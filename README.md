@@ -23,7 +23,7 @@ belongs here.
 |---|---|
 | `make mac` | MicroPython unix port + surfer in an SDL2 window |
 | `make esp32-p4` | MicroPython esp32 port, `SURFER_P4` board (needs IDF v5.5.1) |
-| `make web` | pending surfer's emscripten hal |
+| `make web` | MicroPython webassembly port + surfer in a canvas (needs emscripten); `make web-run` serves it |
 
 ## Quickstart (mac)
 

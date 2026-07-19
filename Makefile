@@ -15,7 +15,7 @@ MPY_UNIX := $(MPY)/ports/unix/build-standard/micropython
 # examples (gamma9001.py), plus our app layer once it exists
 TULIP_PATH := .frozen:$(SURFER)/bindings/surfer:$(SURFER)/bindings/surfer/examples
 
-.PHONY: submodules mac run test web esp32-p4 esp32-p4-flash clean
+.PHONY: submodules mac run test web web-run esp32-p4 esp32-p4-flash clean
 
 # one-time setup: pull the sub-submodules the unix build needs
 submodules:
@@ -42,12 +42,16 @@ test: mac
 		$(MPY_UNIX) bindings/surfer/tulip.py
 	@test -s build/tulip5_smoke.ppm && echo "OK → build/tulip5_smoke.ppm"
 
-# ---- web: pending surfer's emscripten hal ----
+# ---- web: tulip mode in the browser ----
+# micropython webassembly port + surfer, via surfer's web variant.
+# Needs emscripten (brew install emscripten).
 
 web:
-	@echo "web target not wired up yet: needs surfer's emscripten hal +"
-	@echo "micropython's webassembly port. Tracked for a later milestone."
-	@false
+	$(MAKE) -C $(SURFER) mpy-web MPY_DIR=$(MPY)
+
+web-run: web
+	@echo "→ http://localhost:8000/index.html"
+	python3 -m http.server 8000 -d $(SURFER)/build/web
 
 # ---- esp32-p4: MicroPython esp32 port, SURFER_P4 board ----
 # needs IDF v5.5.1 (micropython v1.28's recommended IDF; its P4 code

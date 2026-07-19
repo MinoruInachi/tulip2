@@ -29,6 +29,8 @@ make test         # headless: feeds `import gamma9001` to the REPL,
                   # screenshots to build/tulip5_smoke.ppm — the
                   # acceptance test for any change
 make esp32-p4     # SURFER_P4 board; needs IDF v5.5.1 (IDF_EXPORT=...)
+make web          # tulip mode in a canvas (needs emscripten);
+                  # make web-run serves surfer/build/web on :8000
 ```
 
 `make test` must stay green. Device-only work uses `make esp32-p4-flash
