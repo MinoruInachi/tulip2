@@ -1,0 +1,9 @@
+[submodule "amy"]
+	path = amy
+	url = https://github.com/shorepine/amy
+[submodule "surfer"]
+	path = surfer
+	url = https://github.com/shorepine/surfer
+[submodule "micropython"]
+	path = micropython
+	url = https://github.com/micropython/micropython
