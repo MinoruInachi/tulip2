@@ -38,9 +38,29 @@ PORT=/dev/...`.
 
 ## Current state
 
-Day one: repo scaffold + the three submodules + build glue delegating to
-surfer's `mpy` / `mpy-p4` targets with `MPY_DIR` pointed at our vendored
-micropython. Tulip mode itself still lives in surfer
-(`bindings/surfer/tulip.py`, examples in `bindings/surfer/examples/`); the
-application layer will migrate here and grow. AMY is vendored but not yet
-wired into any build.
+tulip5 owns the **ESP32-P4 device layer**. `make esp32-p4` builds it here
+(not by delegating to surfer): `boards/TULIP_P4/` is the board def,
+`micropython.cmake` pulls surfer's core/hal/widgets/`surfer` module as a
+pure library plus tulip5's own hardware drivers in `drivers/`:
+
+- `drivers/usb_input.c` — USB-host HID keyboard + XInput gamepad. Reads
+  USB and PUSHES abstract input into surfer's feed API
+  (`surf_key_event`/`surf_key_set_held`, `surf_pad_*`); surfer never sees
+  USB. Runs on the P4's **Full-Speed OTG** (peripheral 1, GPIO 26/27) so a
+  hub enumerates at FS with no Transaction Translator — keyboard + joystick
+  through one hub (see [[p4-usb-host]]; needs the bench rewire: LCD
+  backlight/reset moved to GPIO 4/5).
+- `drivers/port_p4.c` — DSI panel + GT911 i2c touch + USB bringup;
+  implements surfer's host/hal port interface.
+
+**The boundary rule (now enforced):** surfer is a UI library with an
+abstract input-feed API and holds NO usb/i2c/HID/board code; tulip5 owns
+the hardware drivers and the board. Input flows driver → `surf_*` feed API
+→ the `surfer` Python module. A game reads `surfer.pad(0)` / `surfer.keys()`
+and never learns the source (keyboard vs gamepad merge on one pad).
+
+Tulip mode + examples still live in surfer (`bindings/surfer/tulip.py`,
+`bindings/surfer/examples/`); the TULIP_P4 manifest freezes them from the
+submodule. That application layer is next to migrate here. `make mac` /
+`make web` still build surfer's desktop/browser forms (surfer's own SDL
+port drives those). AMY is vendored but not yet wired into any build.
