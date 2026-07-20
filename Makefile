@@ -59,11 +59,26 @@ web-run: web
 
 IDF_EXPORT ?= $(HOME)/esp/esp-idf-v5.5.1/export.sh
 
+# tulip5 owns the device build: the TULIP_P4 board + drivers/ pull surfer
+# (a pure lib) via micropython.cmake. surfer's gen builds its asset
+# headers (build/gen) first.
 esp32-p4:
-	$(MAKE) -C $(SURFER) mpy-p4 MPY_P4_DIR=$(MPY) IDF_EXPORT=$(IDF_EXPORT)
+	$(MAKE) -C $(SURFER) gen
+	cp boards/TULIP_P4/partitions-surfer-16MiB.csv $(MPY)/ports/esp32/
+	bash -c "source $(IDF_EXPORT) >/dev/null 2>&1 && \
+		$(MAKE) -C $(MPY)/ports/esp32 \
+		BOARD=TULIP_P4 \
+		BOARD_DIR=$(abspath boards/TULIP_P4) \
+		USER_C_MODULES=$(abspath micropython.cmake)"
+	@echo "→ $(MPY)/ports/esp32/build-TULIP_P4/  (make esp32-p4-flash PORT=...)"
 
 esp32-p4-flash:
-	$(MAKE) -C $(SURFER) mpy-p4-flash MPY_P4_DIR=$(MPY) IDF_EXPORT=$(IDF_EXPORT) PORT=$(PORT)
+	bash -c "source $(IDF_EXPORT) >/dev/null 2>&1 && \
+		$(MAKE) -C $(MPY)/ports/esp32 \
+		BOARD=TULIP_P4 \
+		BOARD_DIR=$(abspath boards/TULIP_P4) \
+		USER_C_MODULES=$(abspath micropython.cmake) \
+		PORT=$(PORT) deploy" 
 
 clean:
 	rm -rf build
