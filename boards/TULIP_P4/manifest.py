@@ -20,3 +20,9 @@ module("pulse.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/examples
 module("padtest.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/examples")
 # TULIP console font (BigBlue Terminal Plus 8x12), loaded at runtime
 module("bigblue_font.py", base_path="$(BOARD_DIR)/../../build/gen")
+# SF Mono Terminal textgrid ladder, named by cell width:
+#   sfmono8  8x15 (128x40)   sfmono12 12x23 (85x26)   sfmono16 16x31 (64x19)
+#   sfmono10 10x19 (102x31)  sfmono14 14x27 (73x22)
+# surfer.font(sfmono12.FONT) -> surfer.textgrid(cols, rows, fg, bg, f)
+for _w in (8, 10, 12, 14, 16):
+    module("sfmono%d.py" % _w, base_path="$(BOARD_DIR)/../../build/gen")

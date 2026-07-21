@@ -15,8 +15,53 @@ MPY_UNIX := $(MPY)/ports/unix/build-standard/micropython
 # examples (gamma9001.py), plus our app layer once it exists
 TULIP_PATH := .frozen:$(abspath build/gen):$(SURFER)/bindings/surfer:$(SURFER)/bindings/surfer/examples
 
+# ---- fonts (defined before the rules that depend on them: make
+# expands prerequisites at parse time, so a font var referenced
+# above its definition silently expands to nothing) ----
+
+TULIP_FONT := build/gen/bigblue_font.py
+$(TULIP_FONT): fonts/BigBlue_TerminalPlus.ttf
+	$(MAKE) -C $(SURFER) build/tools/fontbake
+	mkdir -p build/gen
+	FONTBAKE_THRESHOLD=1 $(SURFER)/build/tools/fontbake \
+		bigblue 12 fonts/BigBlue_TerminalPlus.ttf $(TULIP_FONT)
+
+# SF Mono Terminal, a ladder of textgrid sizes. Named by cell WIDTH,
+# because that is the number that decides how many columns fit — the
+# height follows from the face. Also no antialiasing (THRESHOLD=1):
+# these are terminal fonts, and a 1-bit atlas keeps the textgrid cell
+# composer cheap.
+#
+# fontbake takes an em size, not a cell size. For this face the cell
+# width is exactly (em + 1) / 2 over the whole range, so em = 2w - 1;
+# verified by baking every width in the list and reading back the cell
+# each one reports. Widths and the cells they produce:
+#
+#     8 -> 8x15 (128x40 grid)    14 -> 14x27 (73x22)
+#    10 -> 10x19 (102x31)        16 -> 16x31 (64x19)
+#    12 -> 12x23 (85x26)
+SFMONO_WIDTHS := 8 10 12 14 16
+SFMONO_FONTS  := $(patsubst %,build/gen/sfmono%.py,$(SFMONO_WIDTHS))
+
+# The 8px cell — and only it — needs the 1-bit coverage cut lowered.
+# stb_truetype does not hint, so at a 15px em SF Mono's stems sit near
+# 40% coverage and vanish at the default halfway cut: "quick brown fox"
+# comes out "cuick browr". 85 puts them back. Do NOT extend this to the
+# larger sizes; there it makes weight inconsistent between glyphs
+# (some land above the cut, some below) for no gain.
+SFMONO_CUT_8 := 85
+
+build/gen/sfmono%.py: fonts/SFMono-Terminal.ttf
+	$(MAKE) -C $(SURFER) build/tools/fontbake
+	@mkdir -p build/gen
+	FONTBAKE_THRESHOLD=1 FONTBAKE_THRESHOLD_CUT=$(or $(SFMONO_CUT_$*),128) \
+		$(SURFER)/build/tools/fontbake \
+		sfmono$* $$(( $* * 2 - 1 )) $< $@
+
+fonts: $(TULIP_FONT) $(SFMONO_FONTS)
+
 .PHONY: submodules mac run test web web-run esp32-p4 esp32-p4-flash \
-        esp32-p4x esp32-p4x-flash clean
+        esp32-p4x esp32-p4x-flash fonts clean
 
 # one-time setup: pull the sub-submodules the unix build needs
 submodules:
@@ -29,13 +74,13 @@ mac:
 	$(MAKE) -C $(MPY)/mpy-cross
 	$(MAKE) -C $(SURFER) mpy MPY_DIR=$(MPY)
 
-run: mac $(TULIP_FONT)
+run: mac $(TULIP_FONT) $(SFMONO_FONTS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tulip.py)
 
 # smoke test: boot tulip mode, type `import gamma9001` into the on-screen
 # REPL, screenshot, exit. Passing = the gamma9001 UI came up.
-test: mac $(TULIP_FONT)
+test: mac $(TULIP_FONT) $(SFMONO_FONTS)
 	@mkdir -p build
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'import gamma9001\n' \
@@ -84,12 +129,6 @@ BOARD      ?= TULIP_P4
 # TULIP's console font: BigBlue Terminal Plus, 8x12, no antialiasing.
 # Loaded at RUNTIME via surfer.font() (works on every port), baked from
 # the TTF into a bytes module.
-TULIP_FONT := build/gen/bigblue_font.py
-$(TULIP_FONT): fonts/BigBlue_TerminalPlus.ttf
-	$(MAKE) -C $(SURFER) build/tools/fontbake
-	mkdir -p build/gen
-	FONTBAKE_THRESHOLD=1 $(SURFER)/build/tools/fontbake \
-		bigblue 12 fonts/BigBlue_TerminalPlus.ttf $(TULIP_FONT)
 
 # the one recipe both boards use; BOARD + IDF_EXPORT select which
 define device_build
@@ -102,7 +141,7 @@ define device_build
 		USER_C_MODULES=$(abspath micropython.cmake) $(1)"
 endef
 
-esp32-p4: $(TULIP_FONT)
+esp32-p4: $(TULIP_FONT) $(SFMONO_FONTS)
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4-flash PORT=...)"
 
@@ -112,7 +151,7 @@ esp32-p4-flash:
 # rev v3.1 silicon: same sources, different board def + IDF
 esp32-p4x: BOARD := TULIP_P4X
 esp32-p4x: IDF_EXPORT := $(IDF_V3X)
-esp32-p4x: $(TULIP_FONT)
+esp32-p4x: $(TULIP_FONT) $(SFMONO_FONTS)
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4x-flash PORT=...)"
 
