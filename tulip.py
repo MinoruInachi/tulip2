@@ -51,11 +51,14 @@ class Console:
     """A terminal-lite on a textgrid: sequential write() with wrap and
     scroll, plus an edited input line with an inverse-video cursor."""
 
-    def __init__(self, cols, rows, x=0, y=0):
+    def __init__(self, cols, rows, font=None, x=0, y=0):
         self.cols, self.rows = cols, rows
         self.fg = surfer.rgb(255, 255, 255)   # white on black — BigBlue terminal
         self.bg = surfer.rgb(0, 0, 0)
-        self.grid = surfer.textgrid(cols, rows, self.fg, self.bg)
+        if font is not None:
+            self.grid = surfer.textgrid(cols, rows, self.fg, self.bg, font)
+        else:
+            self.grid = surfer.textgrid(cols, rows, self.fg, self.bg)
         self.grid.x_pos = x
         self.grid.y_pos = y
         surfer.screen().add(self.grid)
@@ -186,13 +189,24 @@ def main():
     surfer.init(W, H)
     print("Welcome to Tulip 5")
 
-    cell = surfer.textgrid(1, 1)  # probe cell metrics
+    # TULIP's console font: BigBlue Terminal Plus, 8x12, no antialiasing,
+    # loaded at runtime (surfer.font). Falls back to surfer's default if
+    # the blob module isn't on the path.
+    try:
+        import bigblue_font
+        font = surfer.font(bigblue_font.FONT)
+    except (ImportError, ValueError):
+        font = None
+
+    white, black = surfer.rgb(255, 255, 255), surfer.rgb(0, 0, 0)
+    cell = surfer.textgrid(1, 1, white, black, font) if font \
+        else surfer.textgrid(1, 1)
     cols, rows = W // max(1, cell.w), H // max(1, cell.h)
     cell.destroy()
 
     # module globals: app/hosts reach these as tulip.console / .screen / .repl
     global console, screen, repl
-    console = Console(cols, rows)
+    console = Console(cols, rows, font)
     console.write("Welcome to Tulip 5 (%dx%d)\n" % (W, H))
 
     # UI layer sits in front of the console text, tulip-style

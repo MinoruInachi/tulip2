@@ -26,6 +26,7 @@ target_sources(usermod_surfer INTERFACE
     ${SURFER_DIR}/src/text/label.c
     ${SURFER_DIR}/src/text/textinput.c
     ${SURFER_DIR}/src/text/textgrid.c
+    ${SURFER_DIR}/src/text/fontload.c
     ${SURFER_DIR}/src/widgets/knob.c
     ${SURFER_DIR}/src/widgets/slider.c
     ${SURFER_DIR}/src/widgets/checkbox.c
@@ -42,7 +43,6 @@ target_include_directories(usermod_surfer INTERFACE
     ${SURFER_DIR}/include
     ${SURFER_DIR}/src/core
     ${SURFER_DIR}/src/hal/p4
-    ${TULIP_DIR}/build/gen   # tulip5's font_mono16.h (BigBlue) shadows surfer's
     ${SURFER_DIR}/build/gen
     ${SURFER_DIR}/tools
     ${DRIVERS_DIR}

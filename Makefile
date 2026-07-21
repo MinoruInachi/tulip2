@@ -13,7 +13,7 @@ MPY_UNIX := $(MPY)/ports/unix/build-standard/micropython
 
 # runtime import path for tulip mode: surfer's binding dir (tulip.py) and
 # examples (gamma9001.py), plus our app layer once it exists
-TULIP_PATH := .frozen:$(SURFER)/bindings/surfer:$(SURFER)/bindings/surfer/examples
+TULIP_PATH := .frozen:$(abspath build/gen):$(SURFER)/bindings/surfer:$(SURFER)/bindings/surfer/examples
 
 .PHONY: submodules mac run test web web-run esp32-p4 esp32-p4-flash clean
 
@@ -28,13 +28,13 @@ mac:
 	$(MAKE) -C $(MPY)/mpy-cross
 	$(MAKE) -C $(SURFER) mpy MPY_DIR=$(MPY)
 
-run: mac
+run: mac $(TULIP_FONT)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tulip.py)
 
 # smoke test: boot tulip mode, type `import gamma9001` into the on-screen
 # REPL, screenshot, exit. Passing = the gamma9001 UI came up.
-test: mac
+test: mac $(TULIP_FONT)
 	@mkdir -p build
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'import gamma9001\n' \
@@ -62,14 +62,18 @@ IDF_EXPORT ?= $(HOME)/esp/esp-idf-v5.5.1/export.sh
 # tulip5 owns the device build: the TULIP_P4 board + drivers/ pull surfer
 # (a pure lib) via micropython.cmake. surfer's gen builds its asset
 # headers (build/gen) first.
-esp32-p4:
-	$(MAKE) -C $(SURFER) gen
-	# TULIP's fast-text font: BigBlue Terminal Plus, 8x12, no antialiasing.
-	# Baked into tulip5's own font_mono16.h, which micropython.cmake's
-	# include order shadows in front of surfer's default (JetBrains Mono).
+# TULIP's console font: BigBlue Terminal Plus, 8x12, no antialiasing.
+# Loaded at RUNTIME via surfer.font() (works on every port), baked from
+# the TTF into a bytes module.
+TULIP_FONT := build/gen/bigblue_font.py
+$(TULIP_FONT): fonts/BigBlue_TerminalPlus.ttf
+	$(MAKE) -C $(SURFER) build/tools/fontbake
 	mkdir -p build/gen
 	FONTBAKE_THRESHOLD=1 $(SURFER)/build/tools/fontbake \
-		mono16 12 fonts/BigBlue_TerminalPlus.ttf build/gen/font_mono16.h
+		bigblue 12 fonts/BigBlue_TerminalPlus.ttf $(TULIP_FONT)
+
+esp32-p4: $(TULIP_FONT)
+	$(MAKE) -C $(SURFER) gen
 	cp boards/TULIP_P4/partitions-surfer-16MiB.csv $(MPY)/ports/esp32/
 	bash -c "source $(IDF_EXPORT) >/dev/null 2>&1 && \
 		$(MAKE) -C $(MPY)/ports/esp32 \
