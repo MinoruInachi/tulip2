@@ -212,6 +212,20 @@ def main():
     # UI layer sits in front of the console text, tulip-style
     screen = UIScreen()
 
+    # AMY, the synth: on the device the AMYboard shell hangs off
+    # I2S/I2C/UART (drivers/amy_p4.c). start() probes for the shell's
+    # codec and quietly declines when it isn't wired, so the same
+    # firmware boots with or without it. Desktop/web have no c_amy yet.
+    try:
+        import c_amy
+        if c_amy.start():
+            console.write("AMY running - try: import amy; "
+                          "amy.send(synth=1, vel=1, note=60)\n")
+        else:
+            console.write("AMY: no AMYboard shell detected\n")
+    except ImportError:
+        pass
+
     ns = {"surfer": surfer, "screen": screen, "console": console}
     repl = Repl(console, ns)
     ns["repl"] = repl

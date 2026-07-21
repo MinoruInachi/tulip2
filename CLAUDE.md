@@ -108,4 +108,25 @@ Tulip mode + examples still live in surfer (`bindings/surfer/tulip.py`,
 `bindings/surfer/examples/`); the TULIP_P4 manifest freezes them from the
 submodule. That application layer is next to migrate here. `make mac` /
 `make web` still build surfer's desktop/browser forms (surfer's own SDL
-port drives those). AMY is vendored but not yet wired into any build.
+port drives those).
+
+**AMY is live on device** (ear-verified 2026-07-21): the pinned `amy/`
+submodule compiles unmodified into both boards, driven by
+`drivers/amy_p4.c` — the clean-room replacement for tulipcc's
+amy_connector. The hardware is the "AMYboard shell": a real AMYboard
+with its S3 held in reset, jacked to the P4X over 11 wires (pin map in
+amy_p4.c's header; I2S slave on the PCM9211's external 512·fs clock,
+shell I2C on controller 0 — **controller 1 belongs to touch**, MIDI on
+UART1 46/47). tulip.py auto-starts it; `start()` probes the PCM9211 and
+declines cleanly when no shell is wired, so one firmware serves both
+benches. Test: `import amy; amy.send(synth=1, vel=1, note=60)` → C4 out
+the shell's jack. `c_amy` is the C module (send_wire, midi_in, cv_out/
+cv_in, set_cv_from_osc); the frozen `amy` package binds it.
+
+Build landmines documented in micropython.cmake, learned the hard way:
+MP compiles usermod sources into TWO cmake targets in different
+directory scopes, so per-file `set_source_files_properties` silently
+diverges the copies (use wrapper TUs like `drivers/amy_i2s.c` instead),
+and the elf-side compile does not inherit IDF's `ESP_PLATFORM` define
+(set via INTERFACE definitions or amy compiles hollow and the link
+fails with multiple definitions).

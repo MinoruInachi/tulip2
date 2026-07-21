@@ -6,8 +6,54 @@ set(TULIP_DIR ${CMAKE_CURRENT_LIST_DIR})
 set(SURFER_DIR ${TULIP_DIR}/surfer)
 set(SURFER_MOD_DIR ${SURFER_DIR}/bindings/surfer)
 set(DRIVERS_DIR ${TULIP_DIR}/drivers)
+set(AMY_DIR ${TULIP_DIR}/amy)
 
 add_library(usermod_surfer INTERFACE)
+
+# ---- AMY (the synth): the pinned submodule, compiled as-is ----
+# NOTE no set_source_files_properties here, ever: the MP esp32 build
+# compiles usermod sources into TWO targets in different cmake directory
+# scopes (main component + elf), and a directory-scoped file property
+# reaches only one — the copies then differ and the link fails with
+# multiple definitions. Per-file defines go via wrapper TUs instead
+# (drivers/amy_i2s.c); global ones via target_compile_definitions below.
+# amy/src/i2s.c is compiled ONLY through the wrapper.
+set(AMY_SOURCES
+    ${AMY_DIR}/src/amy.c
+    ${AMY_DIR}/src/api.c
+    ${AMY_DIR}/src/algorithms.c
+    ${AMY_DIR}/src/custom.c
+    ${AMY_DIR}/src/patches.c
+    ${AMY_DIR}/src/instrument.c
+    ${AMY_DIR}/src/amy_midi.c
+    ${AMY_DIR}/src/parse.c
+    ${AMY_DIR}/src/delay.c
+    ${AMY_DIR}/src/envelope.c
+    ${AMY_DIR}/src/filters.c
+    ${AMY_DIR}/src/oscillators.c
+    ${AMY_DIR}/src/transfer.c
+    ${AMY_DIR}/src/sequencer.c
+    ${AMY_DIR}/src/pcm.c
+    ${AMY_DIR}/src/log2_exp2.c
+    ${AMY_DIR}/src/interp_partials.c
+    ${AMY_DIR}/src/midi_mappings.c
+    ${AMY_DIR}/src/cv_trigger.c
+)
+# AMY_WAVETABLE is amy's wavetable-oscillator feature flag; INTERFACE so
+# every target that compiles amy sources sees the same value (see NOTE).
+# Only amy checks it, so the rest of the firmware is unaffected.
+#
+# ESP_PLATFORM: IDF defines it for COMPONENT compiles only, but MP's
+# esp32 build also compiles usermod sources into the elf target, which
+# doesn't inherit it. amy's platform code is #ifdef ESP_PLATFORM-gated,
+# so without this the elf copies compile hollow, the linker pulls the
+# component archive's full copies to fill the holes, and every shared
+# symbol turns into a multiple-definition error. (surfer/drivers never
+# hit this: they don't test ESP_PLATFORM.)
+target_compile_definitions(usermod_surfer INTERFACE
+    AMY_WAVETABLE=1
+    ESP_PLATFORM=1
+)
 
 target_sources(usermod_surfer INTERFACE
     # ---- surfer: the MicroPython module + core + hal + widgets ----
@@ -36,6 +82,10 @@ target_sources(usermod_surfer INTERFACE
     # ---- tulip5: the hardware drivers (device bringup + USB input) ----
     ${DRIVERS_DIR}/port_p4.c
     ${DRIVERS_DIR}/usb_input.c
+    # ---- AMY: the synth + the AMYboard-shell driver / c_amy module ----
+    ${DRIVERS_DIR}/amy_p4.c
+    ${DRIVERS_DIR}/amy_i2s.c
+    ${AMY_SOURCES}
 )
 
 target_include_directories(usermod_surfer INTERFACE
@@ -46,6 +96,7 @@ target_include_directories(usermod_surfer INTERFACE
     ${SURFER_DIR}/build/gen
     ${SURFER_DIR}/tools
     ${DRIVERS_DIR}
+    ${AMY_DIR}/src
     # esp_async_fbcpy (DMA2D rect copy) ships in esp_lcd's priv_include
     $ENV{IDF_PATH}/components/esp_lcd/priv_include
 )
@@ -55,6 +106,9 @@ target_link_libraries(usermod_surfer INTERFACE
     idf::esp_lcd
     idf::esp_driver_i2c
     idf::usb
+    # AMY: I2S audio + MIDI UART
+    idf::esp_driver_i2s
+    idf::esp_driver_uart
 )
 
 target_link_libraries(usermod INTERFACE usermod_surfer)
