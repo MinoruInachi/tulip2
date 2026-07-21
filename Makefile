@@ -30,7 +30,7 @@ mac:
 
 run: mac
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_UNIX) bindings/surfer/tulip.py
+		$(MPY_UNIX) $(abspath tulip.py)
 
 # smoke test: boot tulip mode, type `import gamma9001` into the on-screen
 # REPL, screenshot, exit. Passing = the gamma9001 UI came up.
@@ -39,7 +39,7 @@ test: mac
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'import gamma9001\n' \
 		SURF_SHOT=$(abspath build)/tulip5_smoke.ppm \
-		$(MPY_UNIX) bindings/surfer/tulip.py
+		$(MPY_UNIX) $(abspath tulip.py)
 	@test -s build/tulip5_smoke.ppm && echo "OK → build/tulip5_smoke.ppm"
 
 # ---- web: tulip mode in the browser ----

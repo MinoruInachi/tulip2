@@ -1,8 +1,8 @@
 include("$(PORT_DIR)/boards/manifest.py")
 # boot straight into tulip mode (frozen main.py runs after boot.py)
 module("main.py", base_path="$(BOARD_DIR)")
-# tulip mode, frozen in: `import tulip` at the REPL starts it
-module("tulip.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer")
+# Tulip 5 environment (tulip5's own tulip.py): boots on the panel
+module("tulip.py", base_path="$(BOARD_DIR)/../..")
 # the Gamma 9001 drum machine UI: `import gamma9001`
 module("gamma9001.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/examples")
 # the sprite demo (Kenney CC0 art): `import space`
