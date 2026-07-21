@@ -64,6 +64,12 @@ IDF_EXPORT ?= $(HOME)/esp/esp-idf-v5.5.1/export.sh
 # headers (build/gen) first.
 esp32-p4:
 	$(MAKE) -C $(SURFER) gen
+	# TULIP's fast-text font: BigBlue Terminal Plus, 8x12, no antialiasing.
+	# Baked into tulip5's own font_mono16.h, which micropython.cmake's
+	# include order shadows in front of surfer's default (JetBrains Mono).
+	mkdir -p build/gen
+	FONTBAKE_THRESHOLD=1 $(SURFER)/build/tools/fontbake \
+		mono16 12 fonts/BigBlue_TerminalPlus.ttf build/gen/font_mono16.h
 	cp boards/TULIP_P4/partitions-surfer-16MiB.csv $(MPY)/ports/esp32/
 	bash -c "source $(IDF_EXPORT) >/dev/null 2>&1 && \
 		$(MAKE) -C $(MPY)/ports/esp32 \

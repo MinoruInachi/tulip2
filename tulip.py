@@ -53,8 +53,8 @@ class Console:
 
     def __init__(self, cols, rows, x=0, y=0):
         self.cols, self.rows = cols, rows
-        self.fg = surfer.rgb(200, 205, 215)
-        self.bg = surfer.rgb(18, 20, 25)
+        self.fg = surfer.rgb(255, 255, 255)   # white on black — BigBlue terminal
+        self.bg = surfer.rgb(0, 0, 0)
         self.grid = surfer.textgrid(cols, rows, self.fg, self.bg)
         self.grid.x_pos = x
         self.grid.y_pos = y
