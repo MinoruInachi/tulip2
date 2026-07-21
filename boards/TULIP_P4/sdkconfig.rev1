@@ -1,0 +1,9 @@
+# Silicon: ESP32-P4 revision v1.x (the ESP32-P4-Function-EV-Board v1.4).
+# Built with IDF v5.5.1, where ESP32P4_SELECTS_REV_LESS_V3 does not exist
+# yet and rev-<3 is simply what the toolchain targets — so there is
+# nothing to assert here beyond the clock.
+#
+# v1.x tops out at 360 MHz. (IDF >= 5.5.3 offers a 400 MHz "force" knob
+# for rev <3.0, but only for chips Espressif has separately qualified —
+# not ours.) See TULIP_P4X/sdkconfig.rev3 for the v3.1 side.
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_360=y

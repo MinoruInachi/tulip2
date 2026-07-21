@@ -1,0 +1,22 @@
+# Silicon: ESP32-P4 revision v3.1 — the "P4X", on the
+# ESP32-P4X-Function-EV-Board. Needs IDF >= v5.5.3 (or >= 6.0); a v5.5.1
+# image will NOT boot on this chip, and a v3.x image will not boot on the
+# v1.x board. The two revisions genuinely cannot share a binary, which is
+# why TULIP_P4 and TULIP_P4X are separate boards rather than one board
+# with a flag.
+#
+# Every value below is already the IDF 5.5.3 default for this target. They
+# are spelled out anyway: this file is the record of which silicon the
+# board def means, and it turns a future default change into a diff
+# instead of a surprise.
+
+# n = target rev v3.x. If a stale sdkconfig ever leaves this =y, the
+# board boots to "chip revision check failed" — the documented trap when
+# upgrading IDF.
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=n
+CONFIG_ESP32P4_REV_MIN_301=y
+
+# v3.x raises the HP CPU ceiling 360 -> 400 MHz. Worth having: the frame
+# loop is MicroPython and the textgrid cell composer is our one sanctioned
+# per-pixel path, so this is CPU-bound work that scales straight with it.
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_400=y

@@ -28,13 +28,47 @@ make run          # boot tulip mode (on-screen REPL)
 make test         # headless: feeds `import gamma9001` to the REPL,
                   # screenshots to build/tulip5_smoke.ppm — the
                   # acceptance test for any change
-make esp32-p4     # SURFER_P4 board; needs IDF v5.5.1 (IDF_EXPORT=...)
+make esp32-p4     # TULIP_P4  board: chip rev v1.x, IDF v5.5.1, 360 MHz
+make esp32-p4x    # TULIP_P4X board: chip rev v3.1, IDF v5.5.3, 400 MHz
 make web          # tulip mode in a canvas (needs emscripten);
                   # make web-run serves surfer/build/web on :8000
 ```
 
 `make test` must stay green. Device-only work uses `make esp32-p4-flash
-PORT=/dev/...`.
+PORT=/dev/...` (or `esp32-p4x-flash`).
+
+## Two P4 boards, two toolchains — images are NOT interchangeable
+
+Espressif split the P4 at chip revision v3.x (marketed "P4X"): v1.x and
+v3.x silicon **cannot share a firmware image**, and IDF < 5.5.3 cannot
+build for v3.x at all. So each board gets its own IDF and its own board
+def, selected by target:
+
+| target | board | silicon | IDF | CPU |
+|---|---|---|---|---|
+| `esp32-p4`  | `boards/TULIP_P4/`  | rev v1.x (EV-Board v1.4) | v5.5.1 | 360 MHz |
+| `esp32-p4x` | `boards/TULIP_P4X/` | rev v3.1 (P4X EV-Board)  | v5.5.3 | 400 MHz |
+
+Everything except the revision is shared: `TULIP_P4X` references
+`TULIP_P4/sdkconfig.surfer` and includes its manifest, so PSRAM/flash/
+partitions/USB-hub config and the frozen payload have one source of
+truth. Only `sdkconfig.rev1` / `sdkconfig.rev3` differ. **Do not put a
+CPU-frequency or revision knob in the shared file** — on IDF ≥ 5.5.3 the
+360 MHz option is gated behind `ESP32P4_SELECTS_REV_LESS_V3`, so it would
+be silently dropped from the P4X build.
+
+`make esp32-p4-idf` installs the v5.5.3 toolchain (one-time; expects the
+repo cloned at `~/esp/esp-idf-v5.5.3`). Override either with
+`IDF_V1X=` / `IDF_V3X=`.
+
+What rev v3.1 changes that we care about: PPA SRM block size 8×8 → 32×32
+and 2D-DMA widened to match (should cut the *per-area* cost of large
+blits — the ~85 µs per-op setup floor is unchanged, so "bake at final
+size, avoid many small ops" still holds); 2D-DMA now 4 TX / 3 RX channels
+(less contention between PPA and `esp_async_fbcpy`); 360 → 400 MHz. Not
+changed: MIPI DSI (expect the same ~69.7 Hz panel), and IDF still has no
+USB Transaction Translator even at 6.0 — the FS-OTG host path stays
+mandatory.
 
 ## Current state
 

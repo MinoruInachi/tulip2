@@ -27,11 +27,22 @@
 
 #define TAG "surfer_p4"
 
-/* ESP32-P4-Function-EV-Board wiring (from the BSP) */
+/* ESP32-P4[X]-Function-EV-Board wiring (from the BSP).
+ *
+ * Backlight and panel reset are NOT on their stock pins: GPIO 26/27 are
+ * the Full-Speed OTG PHY (D-/D+), which is the port we run USB host on
+ * so that a hub can enumerate at FS with no Transaction Translator —
+ * IDF's external-hub driver still has no TT layer as of 6.0, so a FS
+ * keyboard behind an HS hub is impossible. So the panel's two signals
+ * move to 4/5, which on both EV boards is a pair of dupont jumpers from
+ * the header to the display header, not a solder mod.
+ *
+ * Both boards are wired the same way. If a future board's stock pins
+ * differ, override here — this is the only place they are named. */
 #define LCD_W            1024
 #define LCD_H            600
-#define PIN_BACKLIGHT    4     /* moved off 26: FS-USB D- */
-#define PIN_LCD_RST      5     /* moved off 27: FS-USB D+ */
+#define PIN_BACKLIGHT    4     /* jumpered off 26: FS-USB D- */
+#define PIN_LCD_RST      5     /* jumpered off 27: FS-USB D+ */
 #define PIN_I2C_SDA      7
 #define PIN_I2C_SCL      8
 #define DSI_LANES        2
