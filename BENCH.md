@@ -72,7 +72,77 @@ The flattening to ~56 us/kpx at the top two sizes is the bandwidth
 floor; the higher per-pixel cost at small sizes is the fixed per-op
 overhead (the ~85 us PPA floor) spread over fewer pixels.
 
-## What to expect from the P4X (chip rev v3.1)
+## Result: P4X (chip rev v3.2) vs P4 (rev v1.x)
+
+Same frozen bench, two runs each, 630/630 drive calls every time.
+P4X board reports **rev v3.2** (not v3.1; our REV_MIN_301 window is
+301-399, so it is in range).
+
+```
+  metric      P4 v1.x    P4X v3.2    change
+    min fps      38.0       37.3      -1.7%
+    median       51.3       61.3     +19.4%
+    mean         51.5       60.3     +17.1%
+    max          70.6       84.6     +19.9%
+    panel      69.7 Hz    60.4 Hz    (changed — see below)
+```
+
+```
+  damaged area    P4 us     P4X us     change
+    64x64           693        442     -36.2%   (noisy, ignore)
+    128x128        2491       1208     -51.5%
+    256x256        8030       3950     -50.8%
+    512x512       14827      11342     -23.5%
+    1024x600      34582      20109     -41.9%
+```
+
+Run-to-run spread is under 0.5% on both boards for everything except
+the 64x64 row, so these deltas are real.
+
+**The PPA change is doing real work.** The clock only went up 11%
+(360 -> 400 MHz), but compose cost at large areas fell 42-51%, and
+full-screen us/kpx went 56.3 -> 32.7. That is far more than the clock
+can explain, so the credit belongs to the wider PPA SRM block / 2D-DMA
+(8x8 -> 32x32). This is exactly what phase 2 exists to separate, and it
+answers the question the fps number alone could not.
+
+Three things worth staring at:
+
+1. **Minimum fps did not improve at all** (-1.7%, i.e. unchanged within
+   noise) while median and max went up ~20%. Whatever bounds the worst
+   frames is not compose bandwidth and did not change with the silicon.
+   For a game the min is what you feel, so this is the number to chase
+   next — it is now the whole story of parallax's frame-time spread.
+2. **512x512 improved much less than its neighbours** (-23.5%, against
+   -51% at 256x256 and -42% at full screen). Non-monotonic, repeatable
+   across both runs. Unexplained; possibly how that size tiles into the
+   new 32x32 block. Worth a look before trusting any "cost per area"
+   model.
+3. **The panel refresh changed, 69.7 -> 60.4 Hz.** Not a rev v3.x
+   feature — a side effect of the DSI PHY PLL reference clock moving
+   from PLL_F20M to XTAL (see the port_p4.c comment). Arguably an
+   improvement: 60.4 is nearly the standard 60, so `frame_rate(30)`
+   locks to 30.2 instead of the old 34.8.
+
+### The one porting bug this shook out
+
+The first P4X image booted MicroPython and then abort()ed with no
+message (the board logs at ERROR level, and the HAL abort prints
+nothing). addr2line on the crash PC pinned it to
+`_mipi_dsi_ll_set_phy_pllref_clock_source`, inlined into
+`esp_lcd_new_dsi_bus`.
+
+Cause: `drivers/port_p4.c` set `.phy_clk_src = MIPI_DSI_PHY_CLK_SRC_DEFAULT`.
+On IDF >= 5.5.3 that name is a compatibility #define for
+`MIPI_DSI_PHY_PLLREF_CLK_SRC_DEFAULT_LEGACY` (PLL_F20M), which is not a
+legal PLL reference on v3.x silicon — so it compiles clean and hits
+`default: abort()` in the HAL switch at boot.
+
+Fix: leave `phy_clk_src` at 0. `esp_lcd_new_dsi_bus` then picks
+PLL_F20M for v1.x and XTAL for v3.x based on the configured minimum
+revision, so one line is correct for both boards.
+
+## What was expected from the P4X (written before the board arrived)
 
 Rev v3.1 changes two things that both push this number up, which is why
 the second phase is here at all — mean fps alone cannot separate them:
@@ -90,6 +160,10 @@ materially, the wider block is doing real work.
 
 Not expected to change: the panel. MIPI DSI is untouched in rev v3.x, so
 `frame_rate(0)` should still report ~69.7 Hz.
+
+*(Both halves of that last paragraph turned out wrong in practice — the
+DSI block is unchanged, but the PHY's PLL reference clock source is not,
+and the panel landed at 60.4 Hz. Kept here as written for the record.)*
 
 ## Running it
 

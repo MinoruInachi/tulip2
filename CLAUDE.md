@@ -61,14 +61,25 @@ be silently dropped from the P4X build.
 repo cloned at `~/esp/esp-idf-v5.5.3`). Override either with
 `IDF_V1X=` / `IDF_V3X=`.
 
-What rev v3.1 changes that we care about: PPA SRM block size 8×8 → 32×32
-and 2D-DMA widened to match (should cut the *per-area* cost of large
-blits — the ~85 µs per-op setup floor is unchanged, so "bake at final
-size, avoid many small ops" still holds); 2D-DMA now 4 TX / 3 RX channels
-(less contention between PPA and `esp_async_fbcpy`); 360 → 400 MHz. Not
-changed: MIPI DSI (expect the same ~69.7 Hz panel), and IDF still has no
-USB Transaction Translator even at 6.0 — the FS-OTG host path stays
-mandatory.
+**Measured** (BENCH.md; our P4X board reports rev **v3.2**): parallax
+mean 51.5 → 60.3 fps (+17%), and compose cost at large damaged areas
+fell 42–51% — far more than the 11% clock bump, so the wider PPA SRM
+block / 2D-DMA (8×8 → 32×32) is doing real work. The ~85 µs per-op
+setup floor is unchanged, so "bake at final size, avoid many small ops"
+still holds. **Minimum fps did not improve** (38.0 → 37.3): the worst
+frames are bound by something other than compose bandwidth, and that is
+the thing to chase next. IDF still has no USB Transaction Translator
+even at 6.0 — the FS-OTG host path stays mandatory.
+
+**DSI gotcha, cost a boot loop:** do not set
+`.phy_clk_src = MIPI_DSI_PHY_CLK_SRC_DEFAULT` in the DSI bus config. On
+IDF ≥ 5.5.3 that name is a compat #define for the *legacy* PLL_F20M
+reference, which is illegal on v3.x silicon — it compiles and then
+abort()s in the HAL with no message. Leave the field 0 and let
+`esp_lcd_new_dsi_bus` choose per revision. Consequence: the PHY PLL
+reference is XTAL on v3.x, not PLL_F20M, and the panel runs **60.4 Hz**
+there vs 69.7 Hz on v1.x — so never hardcode the refresh, always use the
+measured `surfer.frame_rate()` return.
 
 ## Current state
 

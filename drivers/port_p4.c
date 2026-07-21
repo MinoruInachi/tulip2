@@ -89,10 +89,20 @@ static esp_err_t display_init(void)
     ESP_RETURN_ON_ERROR(esp_ldo_acquire_channel(&ldo_cfg, &ldo), TAG, "ldo");
 
     esp_lcd_dsi_bus_handle_t bus = NULL;
+    /* phy_clk_src is deliberately left 0 = "let IDF choose". It is the
+     * PHY's PLL *reference* clock, and the valid sources differ by chip
+     * revision: v1.x wants PLL_F20M, v3.x wants XTAL. esp_lcd_new_dsi_bus
+     * already branches on the configured minimum revision when the field
+     * is 0, so one line covers both boards.
+     *
+     * Do NOT put MIPI_DSI_PHY_CLK_SRC_DEFAULT back here. On IDF >= 5.5.3
+     * that name is a compatibility #define for ..._PLLREF_CLK_SRC_DEFAULT
+     * _LEGACY (PLL_F20M), which is not a legal reference on v3.x silicon:
+     * it compiles fine and then abort()s inside the HAL switch at boot,
+     * with no error message because the board logs at ERROR level. */
     esp_lcd_dsi_bus_config_t bus_cfg = {
         .bus_id = 0,
         .num_data_lanes = DSI_LANES,
-        .phy_clk_src = MIPI_DSI_PHY_CLK_SRC_DEFAULT,
         .lane_bit_rate_mbps = DSI_LANE_MBPS,
     };
     ESP_RETURN_ON_ERROR(esp_lcd_new_dsi_bus(&bus_cfg, &bus), TAG, "dsi bus");
