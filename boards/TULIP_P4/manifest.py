@@ -18,6 +18,8 @@ module("forest_assets.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/
 module("pulse.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/examples")
 
 module("padtest.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/examples")
+# the canned no-vsync parallax benchmark: `import bench` (board compare)
+module("bench.py", base_path="$(BOARD_DIR)/../..")
 # TULIP console font (BigBlue Terminal Plus 8x12), loaded at runtime
 module("bigblue_font.py", base_path="$(BOARD_DIR)/../../build/gen")
 # SF Mono Terminal textgrid ladder, named by cell width:
