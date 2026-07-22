@@ -110,21 +110,34 @@ submodule. That application layer is next to migrate here. `make mac` /
 `make web` still build surfer's desktop/browser forms (surfer's own SDL
 port drives those).
 
-**AMY is live on device** (ear-verified 2026-07-21): the pinned `amy/`
-submodule compiles unmodified into both boards, driven by
-`drivers/amy_p4.c` — the clean-room replacement for tulipcc's
-amy_connector. The hardware is the "AMYboard shell": a real AMYboard
-with its S3 held in reset, jacked to the P4X over 11 wires (pin map in
-amy_p4.c's header; I2S slave on the PCM9211's external 512·fs clock,
-shell I2C on controller 0 — **controller 1 belongs to touch**, MIDI on
-UART1 46/47). tulip.py auto-starts it; `start()` probes the PCM9211 and
-declines cleanly when no shell is wired, so one firmware serves both
-benches. Test: `import amy; amy.send(synth=1, vel=1, note=60)` → C4 out
-the shell's jack. MIDI IN is ear-verified too (keyboard → opto → UART1;
-channel 1 plays synth 1). Still unexercised: MIDI OUT, CV calibration
-(the ADS1015 constants are copied from the S3 build, unchecked), and
-audio-in through the DIR. `c_amy` is the C module (send_wire, midi_in, cv_out/
-cv_in, set_cv_from_osc); the frozen `amy` package binds it.
+**AMY is live on device**: the pinned `amy/` submodule compiles
+unmodified into both boards, driven by `drivers/amy_p4.c` — the
+clean-room replacement for tulipcc's amy_connector. Two bench setups,
+selected in `drivers/amy_hw.h` (pin maps in amy_p4.c's header; both use
+shell I2C on controller 0 — **controller 1 belongs to touch** — and
+MIDI on UART1 46/47):
+
+- **AMY_PROTO (current)**: PCM5101 DAC + PCM1808 ADC + MIDI FeatherWing,
+  P4 as I2S master (the amy/docs/arduino.md audio-in rig). CV via the
+  AMYboard shell's I2C chips iff the GP8413 answers a probe at start.
+  Ear-verified 2026-07-22: audio out + MIDI IN. Unverified: PCM1808
+  audio-in, CV (calibration constants copied from S3, unchecked),
+  MIDI OUT.
+- **AMYBOARD_SHELL**: the full AMYboard with its S3 held in reset, P4 as
+  I2S slave on the PCM9211's 512·fs clock. Ear-verified 2026-07-21.
+
+tulip.py auto-starts AMY. Test: `import amy;
+amy.send(synth=1, vel=1, note=60)`. `c_amy` is the C module (send_wire,
+midi_in, cv_out/cv_in, set_cv_from_osc); the frozen `amy` package binds
+it.
+
+**FreeRTOS tick is 1 kHz (sdkconfig.surfer), and must stay 1 kHz**: amy
+computes its MIDI uart timeout as `1/portTICK_PERIOD_MS`, which at MP's
+default 100 Hz tick is integer-zero — the MIDI task then busy-spins
+core 0 at 100% at priority MAX-2, starving esp_timer. Found as
+"parallax cpu reads 100%/14%". Note sdkconfig defaults only apply to a
+FRESH build dir: after changing them, delete build-*/sdkconfig or the
+cached config silently wins.
 
 Build landmines documented in micropython.cmake, learned the hard way:
 MP compiles usermod sources into TWO cmake targets in different

@@ -6,9 +6,15 @@
  * then differ and the link explodes in multiple-definition errors.
  *
  * Why AMYBOARD here at all: it selects amy's slave-role I2S with the
- * external 512*fs MCLK — exactly the AMYboard-shell hardware (PCM9211
- * is clock master). It is scoped to this one TU because elsewhere in
- * amy the same define implies a TinyUSB MIDI gadget this build doesn't
- * have (the OTG port is surfer's USB host). */
+ * external 512*fs MCLK — the AMYboard-shell hardware (PCM9211 is clock
+ * master). It is scoped to this one TU because elsewhere in amy the
+ * same define implies a TinyUSB MIDI gadget this build doesn't have
+ * (the OTG port is surfer's USB host).
+ *
+ * AMY_PROTO (bare PCM5101) is the opposite: the P4 is I2S MASTER and
+ * amy's default ESP path is the right one, so no define. */
+#include "amy_hw.h"
+#if TULIP_AMY_HW_SHELL
 #define AMYBOARD 1
+#endif
 #include "i2s.c"

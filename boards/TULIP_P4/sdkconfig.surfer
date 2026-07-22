@@ -17,6 +17,12 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-surfer-16MiB.csv"
 # per-core CPU%% for surfer.cpu(): idle-task runtime counters
 CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y
+# 1 kHz tick, same as tulipcc ships. NOT a tuning preference: amy's MIDI
+# task computes its uart timeout as 1/portTICK_PERIOD_MS, which at the
+# MP-default 100 Hz tick is 1/10 == 0 — a zero timeout, so the task
+# busy-spins core 0 at 100% (at priority MAX-2, starving esp_timer).
+# At 1 kHz the same expression is 1 tick and the task sleeps properly.
+CONFIG_FREERTOS_HZ=1000
 # external USB hub support (keyboard + joystick share one hub). LS-
 # behind-hub is default-on in IDF 5.5; the explicit EXT_PORT_SUPPORT_LS
 # knob that older Tulip used no longer exists here.

@@ -1,30 +1,36 @@
-/* AMY on Tulip 5: drives the "AMYboard shell" — a real AMYboard with its
- * ESP32-S3 held in reset (EN low), jacked into the P4X EV board over 11
- * wires. The P4 takes over every role the S3 had: I2S audio to/from the
- * PCM9211 codec, I2C master for the codec + CV DAC/ADC, and MIDI on a
- * UART. Clean-room tulip5 replacement for tulipcc's amy_connector.c;
- * AMY itself is the pinned amy/ submodule, unmodified.
+/* AMY on Tulip 5. Two bench hardware setups, selected in amy_hw.h:
  *
- * Wiring (P4 side; shell nets named by the S3 pin they tap):
- *   I2S — the PCM9211 is CLOCK MASTER, so all three clocks are inputs:
- *     MCLK  GPIO 20  <- PCM9211 SCK, 512*fs (22.5792 MHz at 44100)
- *     BCLK  GPIO 21  <-             (inverted in the I2S config)
- *     LRCLK GPIO 22  <-
- *     DOUT  GPIO 23  -> DAC data   ("AMYOUT", S3 pin 6 net)
- *     DIN   GPIO  6  <- ADC/DIR    ("AMYIN",  S3 pin 9 net)
- *   (AMY's i2s.c has the matching slave-role/external-clock setup under
- *    its AMYBOARD define — micropython.cmake sets that define for that
- *    one file only, because elsewhere AMYBOARD implies a TinyUSB gadget
- *    we don't build.)
- *   I2C0 master, 400 kHz (port 1 is the GT911 touch bus):
- *     SDA GPIO 32, SCL GPIO 33 (S3 17/18 net —
- *     the shell's chip bus): PCM9211 @0x40, GP8413 CV DAC @0x58,
- *     ADS1015 CV ADC @0x48. Separate controller from the GT911 touch
- *     bus on purpose: a flaky dupont must not take the panel down.
- *   MIDI UART1: RX GPIO 46 (after the opto), TX GPIO 47 (TRS Type-A leg).
+ * AMY_PROTO (current): PCM5101 DAC out + PCM1808 ADC in + MIDI
+ *   FeatherWing, plus (optionally) the AMYboard shell jacked in over
+ *   I2C for its CV chips. P4 is I2S MASTER (the amy/docs/arduino.md
+ *   "Audio input DACs" rig, on the P4):
+ *     MCLK  GPIO 20 -> 1808 SCKI    (J1-13; 256fs; 5101 SCK stays low)
+ *     BCLK  GPIO 21 -> both BCK     (J1-11, bottom row 6th from left)
+ *     LRCLK GPIO 22 -> both LRC/LCK (J1-12, top row 6th from left)
+ *     DOUT  GPIO 23 -> 5101 DIN     (J1-7,  bottom row 4th from left)
+ *     DIN   GPIO  6 <- 1808 OUT     (J1-15, bottom row 8th from left)
+ *     MIDI IN  GPIO 46 <- wing RX   (J1-36, top row 3rd from right)
+ *     MIDI OUT GPIO 47 -> wing TX   (J1-37, bottom row 2nd from right)
+ *     I2C SDA/SCL GPIO 32/33        (J1-26/J1-29; shell CV chips)
+ *   1808 straps MD0/MD1/FMT to GND (slave, I2S). Audio needs no bus so
+ *   start() always succeeds; CV exists iff the GP8413 answers the I2C
+ *   probe. NOTE the P4 is NOT 5V tolerant; the FeatherWing is a 3.3V
+ *   board — power it from 3V3.
  *
- * The same firmware must boot with NO shell attached: start() probes the
- * PCM9211 first and quietly declines if nobody answers.
+ * AMYBOARD_SHELL: a real AMYboard with its S3 held in reset (EN low),
+ *   11 wires. The PCM9211 is I2S clock master — P4 is SLAVE on its
+ *   external 512*fs SCK (MCLK 20 / BCLK 21 / LRCLK 22 in, DOUT 23,
+ *   DIN 6), shell I2C on controller 0 (SDA 32 / SCL 33; PCM9211 @0x40,
+ *   GP8413 CV DAC @0x58, ADS1015 CV ADC @0x48 — controller 1 belongs
+ *   to the GT911 touch), MIDI on the same UART pins. start() probes
+ *   the PCM9211 and declines cleanly when no shell is wired.
+ *   Ear-verified 2026-07-21: notes out the jack + MIDI IN.
+ *
+ * Either way this is the clean-room tulip5 replacement for tulipcc's
+ * amy_connector.c; AMY itself is the pinned amy/ submodule, unmodified.
+ * The matching I2S code inside amy is chosen by amy_i2s.c (the shell
+ * needs amy's AMYBOARD slave path; AMY_PROTO uses the default master
+ * path).
  */
 #include <stdio.h>
 #include <string.h>
@@ -38,18 +44,21 @@
 #include "py/obj.h"
 #include "py/runtime.h"
 
+#include "amy_hw.h"
 #include "amy.h"
 
-/* ---- pins (P4X EV header J1) ---- */
+/* ---- pins (P4X EV header J1); same numbers in both setups. On the
+ * shell, MCLK is an INPUT (PCM9211's 512fs SCK); on AMY_PROTO it is an
+ * OUTPUT (256fs SCKI feeding the PCM1808). ---- */
 #define AMY_PIN_I2S_MCLK   20
 #define AMY_PIN_I2S_BCLK   21
 #define AMY_PIN_I2S_LRCLK  22
 #define AMY_PIN_I2S_DOUT   23
 #define AMY_PIN_I2S_DIN     6
-#define AMY_PIN_I2C_SDA    32
-#define AMY_PIN_I2C_SCL    33
 #define AMY_PIN_MIDI_IN    46
 #define AMY_PIN_MIDI_OUT   47
+#define AMY_PIN_I2C_SDA    32
+#define AMY_PIN_I2C_SCL    33
 
 #define SHELL_I2C_PORT     I2C_NUM_0   /* the GT911 touch bus owns port 1
                                         * (port_p4.c) — a collision here
@@ -61,10 +70,12 @@
 #define GP8413_ADDR        0x58
 #define ADS1015_ADDR       0x48
 
-static bool amy_running = false;
-static const char *start_fail;     /* set on hard failure; c_amy raises it */
 static i2c_master_bus_handle_t shell_bus;
 static i2c_master_dev_handle_t dev_pcm9211, dev_gp8413, dev_ads1015;
+
+static bool amy_running = false;
+static bool cv_present;            /* GP8413 answered during start */
+static const char *start_fail;     /* set on hard failure; c_amy raises it */
 
 /* ------------------------------------------------------------------ */
 /* I2C bus + codec bring-up                                           */
@@ -99,6 +110,7 @@ static esp_err_t shell_i2c_init(void)
     return err;
 }
 
+#if TULIP_AMY_HW_SHELL
 /* PCM9211 register recipe (same values amyboard.py writes): power the
  * ADC/DIR/DIT + oscillator, route DIR from RXIN0, main output auto
  * DIR/ADC, and — the part AMY's I2S slave depends on — the PLL and XTI
@@ -133,6 +145,7 @@ static bool pcm9211_init(void)
     }
     return true;
 }
+#endif /* TULIP_AMY_HW_SHELL */
 
 /* ------------------------------------------------------------------ */
 /* CV out: AMY render hook -> GP8413 DAC                              */
@@ -255,6 +268,8 @@ static bool tulip_amy_start(void)
 {
     if (amy_running)
         return true;
+
+#if TULIP_AMY_HW_SHELL
     if (shell_bus == NULL && shell_i2c_init() != ESP_OK) {
         start_fail = "shell i2c bus init failed (controller in use?)";
         return false;
@@ -271,13 +286,27 @@ static bool tulip_amy_start(void)
         start_fail = "pcm9211 register writes failed";
         return false;
     }
+    cv_present = true;      /* the shell always carries the CV chips */
+#else
+    /* AMY_PROTO: audio needs no bus, but the AMYboard shell's I2C can
+     * be jacked in for its CV DAC/ADC. Probe, never gate: a missing
+     * shell just means no CV. */
+    if (shell_bus == NULL && shell_i2c_init() != ESP_OK)
+        printf("amy: shell i2c unavailable, CV disabled\n");
+    else
+        cv_present = i2c_master_probe(shell_bus, GP8413_ADDR, 50) == ESP_OK;
+#endif
 
     amy_config_t c = amy_default_config();
     c.audio = AMY_AUDIO_IS_I2S;
-    c.i2s_mclk = AMY_PIN_I2S_MCLK;
     c.i2s_bclk = AMY_PIN_I2S_BCLK;
     c.i2s_lrc = AMY_PIN_I2S_LRCLK;
     c.i2s_dout = AMY_PIN_I2S_DOUT;
+    /* Same fields both ways, opposite clock direction: on the shell,
+     * MCLK is the PCM9211's 512fs SCK coming IN (amy's slave path); on
+     * AMY_PROTO amy is master and EMITS 256fs on MCLK, which is exactly
+     * the SCKI the PCM1808 ADC wants (its data comes back on DIN). */
+    c.i2s_mclk = AMY_PIN_I2S_MCLK;
     c.i2s_din = AMY_PIN_I2S_DIN;
     c.features.audio_in = 1;
 
@@ -286,7 +315,7 @@ static bool tulip_amy_start(void)
     c.midi_in = AMY_PIN_MIDI_IN;
     c.midi_out = AMY_PIN_MIDI_OUT;
 
-    /* synth 1 etc. ready at boot, and an audible bleep so a wired shell
+    /* synth 1 etc. ready at boot, and an audible bleep so wired audio
      * proves itself without anyone typing a thing */
     c.features.default_synths = 1;
     c.features.startup_bleep = 1;
@@ -300,18 +329,27 @@ static bool tulip_amy_start(void)
     c.ram_caps_sysex = MALLOC_CAP_SPIRAM;
 
     c.amy_external_midi_input_hook = midi_input_hook;
-    c.amy_external_render_hook = cv_render_hook;
-    c.amy_external_coef_hook = cv_coef_hook;
+    if (cv_present) {
+        c.amy_external_render_hook = cv_render_hook;
+        c.amy_external_coef_hook = cv_coef_hook;
+    }
 
     amy_start(c);
 
-    cv_map = malloc_caps(c.max_oscs, MALLOC_CAP_INTERNAL);
-    if (cv_map)
-        memset(cv_map, 0, c.max_oscs);
-    xTaskCreatePinnedToCore(cv_read_task, "amy_cv", 4096, NULL,
-                            tskIDLE_PRIORITY + 1, NULL, 0);
+    if (cv_present) {
+        cv_map = malloc_caps(c.max_oscs, MALLOC_CAP_INTERNAL);
+        if (cv_map)
+            memset(cv_map, 0, c.max_oscs);
+        xTaskCreatePinnedToCore(cv_read_task, "amy_cv", 4096, NULL,
+                                tskIDLE_PRIORITY + 1, NULL, 0);
+    }
+#if TULIP_AMY_HW_SHELL
+    printf("amy: running (shell: I2S slave on ext 512fs, MIDI uart1)\n");
+#else
+    printf("amy: running (AMY_PROTO: I2S master, MIDI uart1, cv %s)\n",
+           cv_present ? "yes" : "no");
+#endif
     amy_running = true;
-    printf("amy: running (I2S slave on ext 512fs, MIDI uart1)\n");
     return true;
 }
 
@@ -359,7 +397,18 @@ static mp_obj_t c_amy_midi_in(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_midi_in_obj, c_amy_midi_in);
 
-/* route osc -> CV channel (and silence it from the mix); channel -1 clears */
+/* CV lives on the shell's I2C chips; cv_present says whether they
+ * answered at start (always on the shell, probed on AMY_PROTO). */
+static void require_cv(void)
+{
+    if (!cv_present)
+        mp_raise_msg(&mp_type_RuntimeError,
+                     MP_ERROR_TEXT("no CV hardware detected (GP8413 absent)"));
+}
+
+/* route osc -> CV channel (and silence it from the mix); channel -1
+ * clears. Bound by the amy package at import, so it must not raise on
+ * a CV-less bench — it just does nothing there. */
 static mp_obj_t c_amy_set_cv_from_osc(mp_obj_t ch_in, mp_obj_t osc_in)
 {
     mp_int_t ch = mp_obj_get_int(ch_in), osc = mp_obj_get_int(osc_in);
@@ -375,8 +424,7 @@ static MP_DEFINE_CONST_FUN_OBJ_2(c_amy_set_cv_from_osc_obj, c_amy_set_cv_from_os
 /* direct CV DAC write, for bench-testing the analog path from the REPL */
 static mp_obj_t c_amy_cv_out(mp_obj_t ch_in, mp_obj_t volts_in)
 {
-    if (dev_gp8413 == NULL)
-        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("shell i2c not up"));
+    require_cv();
     gp8413_write((uint8_t)mp_obj_get_int(ch_in),
                  (float)mp_obj_get_float(volts_in) / 10.0f);
     return mp_const_none;
@@ -386,6 +434,7 @@ static MP_DEFINE_CONST_FUN_OBJ_2(c_amy_cv_out_obj, c_amy_cv_out);
 /* read the cached CV input, volts */
 static mp_obj_t c_amy_cv_in(mp_obj_t ch_in)
 {
+    require_cv();
     mp_int_t ch = mp_obj_get_int(ch_in);
     return mp_obj_new_float(ch >= 0 && ch < 2 ? cv_cached[ch] : 0.0f);
 }
