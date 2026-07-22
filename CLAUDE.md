@@ -120,7 +120,10 @@ shell I2C on controller 0 — **controller 1 belongs to touch**, MIDI on
 UART1 46/47). tulip.py auto-starts it; `start()` probes the PCM9211 and
 declines cleanly when no shell is wired, so one firmware serves both
 benches. Test: `import amy; amy.send(synth=1, vel=1, note=60)` → C4 out
-the shell's jack. `c_amy` is the C module (send_wire, midi_in, cv_out/
+the shell's jack. MIDI IN is ear-verified too (keyboard → opto → UART1;
+channel 1 plays synth 1). Still unexercised: MIDI OUT, CV calibration
+(the ADS1015 constants are copied from the S3 build, unchecked), and
+audio-in through the DIR. `c_amy` is the C module (send_wire, midi_in, cv_out/
 cv_in, set_cv_from_osc); the frozen `amy` package binds it.
 
 Build landmines documented in micropython.cmake, learned the hard way:
