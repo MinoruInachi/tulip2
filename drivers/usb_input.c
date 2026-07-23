@@ -18,6 +18,10 @@
 #include "surfer.h"       /* surf_key_* + surf_pad_* feed API */
 #include "usb_input.h"
 
+/* py/runtime.h drags in the whole MP config; this one prototype is all
+ * the driver needs (safe to call from any task, like the UART ISR does) */
+extern void mp_sched_keyboard_interrupt(void);
+
 #define TAG "tulip_usb"
 #define MAX_HID_DEV 4
 
@@ -98,6 +102,17 @@ static bool usage_to_key(uint8_t u, uint8_t mods, surfer_key *out)
 
 static void emit_usage(uint8_t u, uint8_t mods)
 {
+    /* Ctrl-C on the USB keyboard = the same universal interrupt serial
+     * Ctrl-C is: schedule KeyboardInterrupt in the MicroPython VM. This
+     * is how you leave `import parallax` (any app loop, any runaway
+     * code) and land back at the tulip REPL without the RST button.
+     * tulip.py catches it and re-fronts the console. The key does NOT
+     * also go to surfer's queue — apps never see the ^C. 0x06 = HID
+     * usage for C; 0x11 = LCtrl/RCtrl modifier bits. */
+    if (u == 0x06 && (mods & 0x11) != 0) {
+        mp_sched_keyboard_interrupt();
+        return;
+    }
     surfer_key k;
     if (usage_to_key(u, mods, &k))
         surf_key_event(&k);   /* -> surfer's key queue (surfer.keys()) */

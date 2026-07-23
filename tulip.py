@@ -125,6 +125,16 @@ class Repl:
                     self.c.write(repr(r) + "\n")
             except SyntaxError:
                 exec(src, self.g)
+        except KeyboardInterrupt:
+            # Ctrl-C (USB keyboard or serial) killed whatever src was
+            # running — usually an app loop like `import parallax`. The
+            # app's scene is still parented on screen, likely covering
+            # the console: re-front the console so the prompt is visible.
+            # (The app's nodes leak until a soft reset; the app model
+            # will own real cleanup later.)
+            self.c.write("^C\n")
+            self.c.grid.detach()
+            surfer.screen().add(self.c.grid)
         except Exception as e:
             # sys.print_exception needs a native stream on the unix port
             buf = io.StringIO()
@@ -260,8 +270,14 @@ def main():
         # the browser owns the loop; looping here would wedge the VM.
         return
 
-    while frame():
-        pass
+    while True:
+        try:
+            if not frame():
+                break
+        except KeyboardInterrupt:
+            # Ctrl-C with nothing running: just show it and keep going
+            console.write("^C\n")
+            repl._prompt()
 
 
 main()
