@@ -197,8 +197,11 @@ panned saucer warbles):
 - Python-scheduled beats: mean 41.3, min 20.9 fps (47.8 ms spikes) —
   the per-beat wire-string churn triggers MicroPython GC pauses.
 - AMY C sequencer (song uploaded once as tagged periodic events):
-  mean 49.3, min 35.9 fps (27.9 ms) — spikes gone, min within 5% of
-  the no-music baseline. Music costs ~4.5 mean fps total.
+  mean 42.5, min 27.8 fps (36.0 ms). Worst frames improve 48 -> 36 ms
+  vs Python scheduling; the rest is music render coinciding with the
+  game's heavy frames, not GC. (An earlier 49.3/35.9 reading here was
+  bogus — the song was silent: amy's wire encoder str()s a TUPLE
+  sequence= arg into "H(0, 192, 100)" garbage. Pass a LIST.)
 
-Rule: sequence music in AMY (sequence=(tick, period, tag)); keep Python
-for event sounds only.
+Rule: sequence music in AMY (sequence=[tick, period, tag] — list, not
+tuple); keep Python for event sounds only.

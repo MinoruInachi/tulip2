@@ -308,7 +308,10 @@ def main():
     seq_tags = []
 
     def _seq(tag, **kw):
-        amy.send(sequence=(kw.pop("tick") % LOOP, LOOP, tag), **kw)
+        # MUST be a list: amy's wire encoder str()s a tuple whole —
+        # "H(0, 192, 100)" — and the parser reads garbage (found as
+        # "sfx work, music silent")
+        amy.send(sequence=[kw.pop("tick") % LOOP, LOOP, tag], **kw)
         seq_tags.append(tag)
 
     def snd_start():
@@ -343,7 +346,7 @@ def main():
         """Runs on ANY exit (normal or Ctrl-C): the sequencer lives in
         C and would keep the band playing after the game died."""
         for tag in seq_tags:
-            amy.send(sequence=(0, 0, tag))
+            amy.send(sequence=[0, 0, tag])
         for s_ in (S_BASS, S_STAB, S_LASER):
             amy.send(synth=s_, note=0, vel=0)      # all notes off
         for i in range(len(ufos)):
