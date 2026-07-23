@@ -127,14 +127,24 @@ class Repl:
                     self.c.write(repr(r) + "\n")
             except SyntaxError:
                 exec(src, self.g)
-        except KeyboardInterrupt:
+        except KeyboardInterrupt as e:
             # Ctrl-C (USB keyboard or serial) killed whatever src was
             # running — usually an app loop like `import parallax`. The
             # app's scene is still parented on screen, likely covering
             # the console: re-front the console so the prompt is visible.
             # (The app's nodes leak until a soft reset; the app model
             # will own real cleanup later.)
-            self.c.write("^C\n")
+            #
+            # The traceback is the debugging payload: it names the exact
+            # line the app was on when interrupted, which for a
+            # Python-level hang IS the hang site. Show it on the console
+            # and mirror it to serial (a C-level hang never gets here —
+            # see tools/hang_autopsy.py for that class).
+            buf = io.StringIO()
+            sys.print_exception(e, buf)
+            tb = buf.getvalue()
+            self.c.write("^C interrupted at:\n" + tb)
+            print("^C interrupted at:\n" + tb, end="")
             self.c.grid.detach()
             surfer.screen().add(self.c.grid)
         except Exception as e:
