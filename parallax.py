@@ -289,13 +289,8 @@ def main():
     except ImportError:
         SND = False
     BPM = 132
-    STEP_MS = 60000 // BPM // 4          # 16th notes
     S_BASS, S_STAB, S_LASER, S_DRUM = 5, 6, 7, 10
     LASER_PATCH = 143                    # DX7 bank: tweak to taste
-    if SND:
-        amy.send(synth=S_BASS, patch=1, num_voices=2)    # Juno bass
-        amy.send(synth=S_STAB, patch=7, num_voices=4)    # Juno stabs
-        amy.send(synth=S_LASER, patch=LASER_PATCH, num_voices=3)
     # 16-step patterns; . = rest. Drums are the GM kit on synth 10.
     KICK  = "x...x...x...x..."
     SNARE = "....x.......x..."
@@ -304,34 +299,58 @@ def main():
     BASSN = {"a": 45, "c": 48, "e": 52, "g": 55}
     STAB  = "..s.....t.....s."
     STABC = {"s": (57, 60, 64), "t": (55, 59, 62)}
-    snd = {"step": 0, "next": 0}
+    # The whole loop is uploaded ONCE into AMY's C sequencer (48 PPQ:
+    # a 16th is 12 ticks, the loop is 192) and plays with zero per-frame
+    # Python work — the first version scheduled each beat from the game
+    # loop and its string churn doubled the worst frame times (GC).
+    TICK = 12
+    LOOP = 16 * TICK
+    seq_tags = []
 
-    def snd_pump():
-        """Schedule the next beat ~120ms ahead with AMY timestamps."""
-        now = c_amy.ticks_ms()
-        if snd["next"] == 0:
-            snd["next"] = now + 100
-        while snd["next"] < now + 120:
-            t = snd["next"]
-            i = snd["step"] % 16
+    def _seq(tag, **kw):
+        amy.send(sequence=(kw.pop("tick") % LOOP, LOOP, tag), **kw)
+        seq_tags.append(tag)
+
+    def snd_start():
+        amy.send(synth=S_BASS, patch=1, num_voices=2)    # Juno bass
+        amy.send(synth=S_STAB, patch=7, num_voices=4)    # Juno stabs
+        amy.send(synth=S_LASER, patch=LASER_PATCH, num_voices=3)
+        amy.send(tempo=BPM)
+        tag = 100                        # tags 100+ belong to this song
+        for i in range(16):
+            t = i * TICK
             if KICK[i] == "x":
-                amy.send(synth=S_DRUM, note=36, vel=1.0, time=t)
+                _seq(tag, synth=S_DRUM, note=36, vel=1.0, tick=t); tag += 1
             if SNARE[i] == "x":
-                amy.send(synth=S_DRUM, note=38, vel=0.8, time=t)
+                _seq(tag, synth=S_DRUM, note=38, vel=0.8, tick=t); tag += 1
             if HAT[i] == "x":
-                amy.send(synth=S_DRUM, note=42, vel=0.4, time=t)
+                _seq(tag, synth=S_DRUM, note=42, vel=0.4, tick=t); tag += 1
             b = BASS[i]
             if b != ".":
-                amy.send(synth=S_BASS, note=BASSN[b] - 12, vel=0.9, time=t)
-                amy.send(synth=S_BASS, note=BASSN[b] - 12, vel=0,
-                         time=t + STEP_MS - 20)
+                _seq(tag, synth=S_BASS, note=BASSN[b] - 12, vel=0.9, tick=t)
+                _seq(tag + 1, synth=S_BASS, note=BASSN[b] - 12, vel=0,
+                     tick=t + TICK - 2)
+                tag += 2
             c = STAB[i]
             if c != ".":
                 for n in STABC[c]:
-                    amy.send(synth=S_STAB, note=n, vel=0.5, time=t)
-                    amy.send(synth=S_STAB, note=n, vel=0, time=t + STEP_MS * 2)
-            snd["step"] += 1
-            snd["next"] += STEP_MS
+                    _seq(tag, synth=S_STAB, note=n, vel=0.5, tick=t)
+                    _seq(tag + 1, synth=S_STAB, note=n, vel=0,
+                         tick=t + 2 * TICK)
+                    tag += 2
+
+    def snd_stop():
+        """Runs on ANY exit (normal or Ctrl-C): the sequencer lives in
+        C and would keep the band playing after the game died."""
+        for tag in seq_tags:
+            amy.send(sequence=(0, 0, tag))
+        for s_ in (S_BASS, S_STAB, S_LASER):
+            amy.send(synth=s_, note=0, vel=0)      # all notes off
+        for i in range(len(ufos)):
+            warb_off(i)
+
+    if SND:
+        snd_start()
 
     # one warble osc per saucer slot: sine with a slow siren wobble, pan
     # tracking the saucer across the stereo field
@@ -365,8 +384,6 @@ def main():
         # while pushed, drag when centered. keys() drains the event
         # queue so nothing leaks to the REPL.
         surfer.keys()
-        if SND:
-            snd_pump()
         if auto:
             auto.drive(f, pad)
         if cool[0] > 0:
@@ -550,12 +567,16 @@ def main():
     except (ImportError, AttributeError):
         shot = None
 
-    while surfer.tick():
-        if _step() is False:
-            return
-        if shot and state["frames"] == 75:
-            surfer.screenshot(shot)
-            return
+    try:
+        while surfer.tick():
+            if _step() is False:
+                return
+            if shot and state["frames"] == 75:
+                surfer.screenshot(shot)
+                return
+    finally:
+        if SND:
+            snd_stop()
 
 
 def build_ground():

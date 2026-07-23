@@ -188,3 +188,17 @@ Same bench with AMY live (I2S master duplex + render tasks + MIDI task,
 1 kHz tick): mean 53.8 fps vs 60.3 idle (min 37.7 — unchanged, max
 71.1). The audio stack costs ~11% of mean compose throughput in
 PSRAM/CPU contention; the worst frames are still bound elsewhere.
+
+## Addendum: parallax with music (2026-07-22)
+
+Bench with the full soundtrack (Juno groove + drums via AMY, DX7 zaps,
+panned saucer warbles):
+
+- Python-scheduled beats: mean 41.3, min 20.9 fps (47.8 ms spikes) —
+  the per-beat wire-string churn triggers MicroPython GC pauses.
+- AMY C sequencer (song uploaded once as tagged periodic events):
+  mean 49.3, min 35.9 fps (27.9 ms) — spikes gone, min within 5% of
+  the no-music baseline. Music costs ~4.5 mean fps total.
+
+Rule: sequence music in AMY (sequence=(tick, period, tag)); keep Python
+for event sounds only.
