@@ -291,20 +291,23 @@ def main():
     BPM = 132
     S_BASS, S_STAB, S_LASER, S_DRUM = 5, 6, 7, 10
     LASER_PATCH = 143                    # DX7 bank: tweak to taste
-    # 16-step patterns; . = rest. Drums are the GM kit on synth 10.
-    KICK  = "x...x...x...x..."
-    SNARE = "....x.......x..."
-    HAT   = "x.xxx.xxx.xxx.xx"
-    BASS  = "a.a.c.a.e.g.a.g."          # letters = scale degrees below
-    BASSN = {"a": 45, "c": 48, "e": 52, "g": 55}
-    STAB  = "..s.....t.....s."
-    STABC = {"s": (57, 60, 64), "t": (55, 59, 62)}
+    # 32-step loop (2 bars): bar A vamps Am, bar B walks F -> G with a
+    # snare fill into the repeat. Drums are the GM kit on synth 10.
+    KICK  = "x...x...x...x..." "x...x...x..xx..."
+    SNARE = "....x.......x..." "....x.......x.xx"
+    HAT   = "x.xxx.xxx.xxx.xx" "x.xxx.xxxxxxx.xx"
+    BASS  = "a.a.c.a.e.g.a.g." "f.f.a.f.c.f.g.b."   # letters below
+    BASSN = {"a": 45, "c": 48, "e": 52, "g": 55, "f": 53, "b": 59}
+    STAB  = "..s.....t.....s." "..u.....u...t.t."
+    STABC = {"s": (57, 60, 64),          # Am
+             "t": (55, 59, 62),          # G
+             "u": (57, 60, 65)}          # F (A C F voicing)
     # The whole loop is uploaded ONCE into AMY's C sequencer (48 PPQ:
     # a 16th is 12 ticks, the loop is 192) and plays with zero per-frame
     # Python work — the first version scheduled each beat from the game
     # loop and its string churn doubled the worst frame times (GC).
     TICK = 12
-    LOOP = 16 * TICK
+    LOOP = 32 * TICK
     seq_tags = []
 
     def _seq(tag, **kw):
@@ -320,7 +323,7 @@ def main():
         amy.send(synth=S_LASER, patch=LASER_PATCH, num_voices=3)
         amy.send(tempo=BPM)
         tag = 100                        # tags 100+ belong to this song
-        for i in range(16):
+        for i in range(32):
             t = i * TICK
             if KICK[i] == "x":
                 _seq(tag, synth=S_DRUM, note=36, vel=1.0, tick=t); tag += 1
@@ -349,11 +352,15 @@ def main():
             amy.send(sequence=[0, 0, tag])
         for s_ in (S_BASS, S_STAB, S_LASER):
             amy.send(synth=s_, note=0, vel=0)      # all notes off
+        amy.send(osc=ENG_OSC, vel=0)
         for i in range(len(ufos)):
             warb_off(i)
 
     if SND:
         snd_start()
+        amy.send(osc=ENG_OSC, wave=amy.NOISE, freq=800, vel=0.15,
+                 filter_type=amy.FILTER_LPF, resonance=2.0,
+                 filter_freq=600)
 
     # one warble osc per saucer slot: sine with a slow siren wobble, pan
     # tracking the saucer across the stereo field
@@ -363,11 +370,19 @@ def main():
         o = WARB_BASE + i
         freq = (300 + i * 60) * (1.0 + 0.10 *
                                  math.sin((f + i * 7) * 0.35))
-        amy.send(osc=o, wave=amy.SINE, freq=freq, vel=0.18,
+        amy.send(osc=o, wave=amy.SINE, freq=freq, vel=0.36,
                  pan=max(0.0, min(1.0, x01)))
 
     def warb_off(i):
         amy.send(osc=WARB_BASE + i, vel=0)
+
+    # engine: a lowpassed noise bed whose cutoff (and a little level)
+    # rides the ship's throttle — x position maps to boost 0.5..2
+    ENG_OSC = WARB_BASE - 1
+
+    def engine(boost):
+        amy.send(osc=ENG_OSC, filter_freq=int(200 + 1400 * (boost - 0.5)),
+                 vel=0.10 + 0.10 * (boost - 0.5))
 
     # on-screen meters (top-left, over the slow sky band; static
     # overlays on a fast band cost their small bboxes per frame):
@@ -426,6 +441,8 @@ def main():
         # forward position sets the pace: 0.5x at the left edge up to
         # 2x at the 2/3 line — pushing ahead feels like accelerating
         boost = 0.5 + 1.5 * (pos[0] - XMIN) / (XMAX - XMIN)
+        if SND and f % 2 == 1:
+            engine(boost)
         for i, l in enumerate(layers):
             offs[i] = (offs[i] + speeds[i] * boost) % SW
             l.set_offset(offs[i])
