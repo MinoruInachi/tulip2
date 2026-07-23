@@ -370,11 +370,14 @@ def main():
             y += ROWH
         return title
 
-    chooser_title = build_chooser()
+    # built lazily on first open: ~330 nodes it shouldn't hold at boot
+    chooser_title = [None]
 
     def open_chooser(ch):
+        if chooser_title[0] is None:
+            chooser_title[0] = build_chooser()
         chooser_for[0] = ch
-        chooser_title.set_text("channel %d: pick a sound" % (ch + 1))
+        chooser_title[0].set_text("channel %d: pick a sound" % (ch + 1))
         root.add(chooser)
 
     def close_chooser():
