@@ -98,7 +98,10 @@ CH_KNOB_DEFS = [
 ]
 
 state = {
-    "bpm": 120, "shuffle": 0.0, "master": 0.8, "playing": False,
+    "bpm": 120, "shuffle": 0.0, "master": 1.0, "playing": False,
+    "fx": {"reverb": 0.0, "liveness": 0.85, "chorus": 0.0, "echo": 0.0,
+           "echoDelay": 250, "echoFb": 0.3, "echoSync": None,
+           "eqL": 0.0, "eqM": 0.0, "eqH": 0.0},
     "pattern": 0, "step": 0,
     "patterns": [[[0] * NUM_STEPS for _ in range(NUM_CH)]
                  for _ in range(NUM_PATTERNS)],
@@ -155,6 +158,17 @@ def snd_preview(ch):
     name, preset, root, _ = SOUNDS[c["sample"]]
     amy.send(osc=OSC_BASE + ch, wave=amy.PCM, preset=preset,
              note=root + int(round(c["Pit"])), vel=c["Vol"], pan=c["Pan"])
+
+
+def snd_fx():
+    """Mirror of the web app's applyFx(), same wire values."""
+    if not SND:
+        return
+    x = state["fx"]
+    amy.send(reverb=[x["reverb"], x["liveness"], 0.5, 3000])
+    amy.send(chorus=[x["chorus"]])
+    amy.send(echo=[x["echo"], x["echoDelay"], 743, x["echoFb"], 0])
+    amy.send(eq=[x["eqL"], x["eqM"], x["eqH"]])
 
 
 def snd_transport(on):
@@ -283,6 +297,10 @@ def main():
         state["bpm"] = int(v)
         if SND:
             amy.send(tempo=state["bpm"])
+        try:
+            refresh_echo_sync()
+        except NameError:
+            pass                      # bpm knob fires once during build
 
     bpm = GKnob(root, 530, 3, "", 60, 240, 120,
                 lambda v: "bpm %d" % int(v), bpm_changed)
@@ -333,6 +351,7 @@ def main():
         for p in row:
             p.refresh()
     snd_pattern()
+    snd_fx()
     snd_transport(False)      # armed, silent until play
 
     # ---------------- sound chooser overlay (scrolling list of all 155)
@@ -348,11 +367,13 @@ def main():
         close = surfer.button(770, 40, 80, 30, "close")
         chooser.add(close)
         close.callback = lambda _v: close_chooser()
-        lsv = surfer.scrollview(170, 84, 684, 476)
+        lsv = surfer.scrollview(170, 118, 684, 442)
         chooser.add(lsv)
         y = 0
+        banks = []                        # (bank name, list y of its header)
         for idx, (name, preset, root_n, hdr) in enumerate(SOUNDS):
             if name is None:
+                banks.append((hdr, y))
                 lsv.add(surfer.label(hdr, 16, y + 8, C_TITLE))
                 y += ROWH
                 continue
@@ -368,6 +389,13 @@ def main():
                 snd_preview(ch)
             tappable(r, pick)
             y += ROWH
+        # kit shortcuts: one button per bank, jump the list to its header
+        bw = 684 // max(1, len(banks))
+        for i, (bname, by) in enumerate(banks):
+            short = bname.replace("Roland ", "")[:9]
+            b = surfer.button(170 + i * bw, 82, bw - 6, 28, short)
+            chooser.add(b)
+            b.callback = lambda _v, yy=by: lsv.scroll_to(0, yy)
         return title
 
     # built lazily on first open: ~330 nodes it shouldn't hold at boot
@@ -450,38 +478,78 @@ def main():
     GKnob(page2, px + 34, 260, "shuffle", 0.0, 0.6, 0.0,
           lambda v: "%d%%" % int(v * 100), shuffle_changed)
 
-    px = panel(320, 340, "effects")
+    px = panel(320, 560, "effects")
+    # (label, fx key, lo, hi, default, fmt) — exactly the web app's defs
     fx_defs = [
-        ("Reverb", 0.0, 1.0, 0.0),
-        ("Chorus", 0.0, 1.0, 0.0),
-        ("Echo", 0.0, 1.0, 0.0),
+        ("Reverb", "reverb", 0.0, 1.0, 0.0, lambda v: "%.2f" % v),
+        ("Livens", "liveness", 0.0, 1.0, 0.85, lambda v: "%.2f" % v),
+        ("Chorus", "chorus", 0.0, 1.0, 0.0, lambda v: "%.2f" % v),
+        ("Echo", "echo", 0.0, 1.0, 0.0, lambda v: "%.2f" % v),
+        ("Time", "echoDelay", 20.0, 743.0, 250.0, lambda v: "%dms" % int(v)),
+        ("Feedbk", "echoFb", 0.0, 0.95, 0.3, lambda v: "%.2f" % v),
+        ("EQ Lo", "eqL", -15.0, 15.0, 0.0, lambda v: "%+.1fdB" % v),
+        ("EQ Mid", "eqM", -15.0, 15.0, 0.0, lambda v: "%+.1fdB" % v),
+        ("EQ Hi", "eqH", -15.0, 15.0, 0.0, lambda v: "%+.1fdB" % v),
     ]
+    fx_knobs = {}
 
-    def fx_changed(name, v):
-        if not SND:
+    def fx_changed(key, v):
+        state["fx"][key] = int(v) if key == "echoDelay" else v
+        if key == "echoDelay":
+            set_echo_sync(None, from_knob=True)   # manual move unsyncs
+        snd_fx()
+
+    for i, (name, key, lo, hi, dv, fmt) in enumerate(fx_defs):
+        kx = px + 44 + (i % 5) * 104
+        ky = 40 + (i // 5) * 104
+        fx_knobs[key] = GKnob(page2, kx, ky, name, lo, hi, dv, fmt,
+                              lambda v, k=key: fx_changed(k, v))
+
+    # echo tempo sync (the web's 1/4..1/32 buttons): re-tap unsyncs,
+    # manual Time knob moves unsync, bpm changes retune a synced delay
+    ECHO_SYNCS = [("1/4", 1), ("1/8", 2), ("1/16", 4), ("1/32", 8)]
+    sync_mark = surfer.rect(px + 40, 252, 62, 30, C_MARK)
+    sync_mark.hidden = True
+    page2.add(sync_mark)
+    page2.add(surfer.label("echo sync", px + 320, 260, C_DIM))
+
+    def echo_sync_ms(div):
+        return min(743, int(60000 / state["bpm"] / div))
+
+    def set_echo_sync(div, from_knob=False):
+        state["fx"]["echoSync"] = div
+        if div is None:
+            sync_mark.hidden = True
             return
-        if name == "Reverb":
-            amy.send(reverb=[v])
-        elif name == "Chorus":
-            amy.send(chorus=[v])
-        elif name == "Echo":
-            amy.send(echo=[v, 250, 0.3])
+        for i, (_lbl, d) in enumerate(ECHO_SYNCS):
+            if d == div:
+                sync_mark.x_pos = px + 40 + i * 70
+                sync_mark.hidden = False
+        state["fx"]["echoDelay"] = echo_sync_ms(div)
+        fx_knobs["echoDelay"].set(state["fx"]["echoDelay"], fire=False)
+        snd_fx()
 
-    for i, (name, lo, hi, dv) in enumerate(fx_defs):
-        GKnob(page2, px + 40 + i * 100, 44, name, lo, hi, dv,
-              lambda v: "%.2f" % v, lambda v, n=name: fx_changed(n, v))
+    def refresh_echo_sync():
+        if state["fx"]["echoSync"] is not None:
+            set_echo_sync(state["fx"]["echoSync"])
 
-    px = panel(680, 300, "global")
+    for i, (lbl, div) in enumerate(ECHO_SYNCS):
+        b = surfer.button(px + 42 + i * 70, 254, 58, 26, lbl)
+        page2.add(b)
+        b.callback = lambda _v, d=div: set_echo_sync(
+            None if state["fx"]["echoSync"] == d else d)
+
+    px = panel(900, 116, "global")
 
     def master_changed(v):
         state["master"] = v
         if SND:
             amy.send(volume=v)
-    GKnob(page2, px + 40, 44, "master", 0.0, 1.5, 0.8,
-          lambda v: "%.2f" % v, master_changed)
-    page2.add(surfer.label("Gamma 9001 on AMY\ntap a channel name to\n"
-                           "choose from all %d sounds" %
-                           sum(1 for s_ in SOUNDS if s_[0]), px + 20, 160, C_DIM))
+    GKnob(page2, px + 40, 44, "Volume", 0.0, 10.0, 1.0,
+          lambda v: "%.1f" % v, master_changed)
+    page2.add(surfer.label("%d\nsounds" %
+                           sum(1 for s_ in SOUNDS if s_[0]),
+                           px + 16, 160, C_DIM))
 
     # ---------------- page switching
     current = ["pattern"]
