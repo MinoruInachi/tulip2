@@ -356,12 +356,6 @@ def main():
         for i in range(len(ufos)):
             warb_off(i)
 
-    if SND:
-        snd_start()
-        amy.send(osc=ENG_OSC, wave=amy.NOISE, freq=800, vel=0.15,
-                 filter_type=amy.FILTER_LPF, resonance=2.0,
-                 filter_freq=600)
-
     # one warble osc per saucer slot: sine with a slow siren wobble, pan
     # tracking the saucer across the stereo field
     WARB_BASE = 900                      # raw osc range well above synths
@@ -383,6 +377,15 @@ def main():
     def engine(boost):
         amy.send(osc=ENG_OSC, filter_freq=int(200 + 1400 * (boost - 0.5)),
                  vel=0.10 + 0.10 * (boost - 0.5))
+
+    # start everything only now — AFTER every osc constant above exists
+    # (the first version started the band before ENG_OSC was defined:
+    # NameError mid-setup, frozen game under a happily looping song)
+    if SND:
+        snd_start()
+        amy.send(osc=ENG_OSC, wave=amy.NOISE, freq=800, vel=0.15,
+                 filter_type=amy.FILTER_LPF, resonance=2.0,
+                 filter_freq=600)
 
     # on-screen meters (top-left, over the slow sky band; static
     # overlays on a fast band cost their small bboxes per frame):
