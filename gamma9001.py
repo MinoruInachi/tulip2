@@ -1,0 +1,585 @@
+# Gamma 9001 — TULIP5's real drum machine. Grown from surfer's UI demo:
+# same layout bones (8 channels x 16 steps, ganged knobs, two pages) but
+# now it PLAYS — the pattern lives in AMY's C sequencer (one tagged
+# periodic event per lit step, zero per-frame Python in the audio path),
+# drum sounds come from the Gamma9001 PCM banks (TR-808 kit baked in the
+# firmware, 136 more samples mmapped from the drums flash partition),
+# and every channel name opens a scrolling chooser over all 155 sounds.
+# Skin: the Koblo purple of the web gamma9001 (amy/docs/gamma9001).
+#
+# Sound mapping (per lit step): raw osc 200+ch, wave=PCM,
+# preset=channel sample, note=root+pitch, pan/vel/filter from the
+# channel knobs, sequence=[step*12 (+swing), 192, ch*16+step].
+# Transport = amy sequencer_run; playhead = c_amy.seq_tick().
+# Desktop/web (no c_amy): the UI runs silent, same as the old demo.
+import math
+import time
+import surfer
+
+W, H = 1024, 600
+NUM_CH = 8
+NUM_STEPS = 16
+NUM_PATTERNS = 16
+ROW_H = 92
+
+TICK = 12                    # 48 PPQ -> a 16th is 12 ticks
+LOOP = NUM_STEPS * TICK
+OSC_BASE = 200
+TAG_BASE = 0                 # tags 0..127: (ch << 4) | step
+
+try:
+    import c_amy
+    import amy
+    SND = c_amy.start()
+except ImportError:
+    SND = False
+
+try:
+    from gamma_sounds import SOUNDS      # (name, preset, root, bank_hdr)
+except ImportError:
+    SOUNDS = [("909 Kick", 19, 60, None), ("909 Snare", 20, 60, None),
+              ("909 Clap", 21, 60, None), ("Conga", 3, 60, None),
+              ("909 CH", 22, 60, None), ("909 OH", 23, 60, None),
+              ("Cowbell", 8, 60, None), ("909 Ride", 24, 60, None)]
+
+# default kit: the web app's (909 core + 808 color), by manifest name
+_DEF_NAMES = ["909BD", "909SD", "909CLAP", "TR-808 Conga Mid",
+              "909HH", "909OH", "TR-808 Cowbell", "909RIDE"]
+_FIRST_REAL = next(i for i, s_ in enumerate(SOUNDS) if s_[0])
+
+
+def _find_sound(frag):
+    for i, (name, _p, _r, hdr) in enumerate(SOUNDS):
+        if name and frag.lower() in name.lower():
+            return i
+    return _FIRST_REAL       # never a bank-header row
+
+
+DEFAULT_KIT = [_find_sound(n) for n in _DEF_NAMES]
+
+# ---- the Koblo purple (amy/docs/gamma9001/style.css) ----
+C_BG = surfer.rgb(26, 18, 38)              # #1a1226
+C_ROW = [surfer.rgb(50, 37, 81), surfer.rgb(61, 47, 99)]   # #322551/#3d2f63
+C_PANEL = surfer.rgb(45, 33, 74)
+C_TOP = surfer.rgb(68, 52, 101)            # #443465
+C_TEXT = surfer.rgb(232, 224, 244)         # #e8e0f4
+C_DIM = surfer.rgb(202, 191, 228)          # #cabfe4
+C_TITLE = surfer.rgb(255, 177, 77)         # #ffb14d (the 9001 orange)
+C_VAL = surfer.rgb(255, 206, 138)          # #ffce8a
+C_PAD = [surfer.rgb(36, 26, 62),           # off  #241a3e
+         surfer.rgb(255, 140, 26),         # hit  #ff8c1a
+         surfer.rgb(255, 106, 77)]         # accent #ff6a4d
+C_PAD_BEAT = surfer.rgb(44, 32, 80)        # #2c2050
+C_PAD_PLAY = surfer.rgb(160, 140, 200)     # #a08cc8 playhead
+C_MARK = surfer.rgb(122, 107, 163)         # #7a6ba3
+C_LIST = surfer.rgb(23, 16, 43)            # #17102b chooser rows
+C_LIST_SEL = surfer.rgb(85, 68, 127)       # #55447f
+
+LOG_CUT_MIN = math.log(50, 2)
+LOG_CUT_MAX = math.log(16000, 2)
+
+
+def fmt_hz(v):
+    hz = int(2 ** v)
+    if hz >= 15800:
+        return "OPEN"
+    if hz >= 1000:
+        return "%.1fk" % (hz / 1000)
+    return str(hz)
+
+
+# per-channel knob defs: (label, lo, hi, default, fmt) — from the web app
+CH_KNOB_DEFS = [
+    ("Pit", -24, 24, 0, lambda v: "%+d" % int(round(v))),
+    ("Pan", 0.0, 1.0, 0.5, lambda v: "%.2f" % v),
+    ("Vol", 0.0, 1.2, 0.8, lambda v: "%.2f" % v),
+    ("Cut", LOG_CUT_MIN, LOG_CUT_MAX, LOG_CUT_MAX, fmt_hz),
+    ("Res", 0.1, 8.0, 0.7, lambda v: "%.2f" % v),
+]
+
+state = {
+    "bpm": 120, "shuffle": 0.0, "master": 0.8, "playing": False,
+    "pattern": 0, "step": 0,
+    "patterns": [[[0] * NUM_STEPS for _ in range(NUM_CH)]
+                 for _ in range(NUM_PATTERNS)],
+    "channels": [dict([(d[0], d[3]) for d in CH_KNOB_DEFS],
+                      sample=DEFAULT_KIT[c]) for c in range(NUM_CH)],
+}
+
+
+# ------------------------------------------------------------------ sound
+def snd_step(ch, step):
+    """(Re)write the sequencer event for one step of one channel; a step
+    that's off deletes its tag. This is the whole audio path — the C
+    sequencer replays these on its own clock."""
+    if not SND:
+        return
+    tag = TAG_BASE + ((ch << 4) | step)
+    v = state["patterns"][state["pattern"]][ch][step]
+    if not v:
+        amy.send(sequence=[0, 0, tag])
+        return
+    c = state["channels"][ch]
+    name, preset, root, _ = SOUNDS[c["sample"]]
+    tick = step * TICK
+    if step % 2 == 1:
+        tick += int(TICK * 0.5 * state["shuffle"])
+    cut = 2 ** c["Cut"]
+    kw = {"osc": OSC_BASE + ch, "wave": amy.PCM, "preset": preset,
+          "note": root + int(round(c["Pit"])),
+          "vel": c["Vol"] * (1.5 if v == 2 else 1.0),
+          "pan": c["Pan"],
+          "sequence": [tick % LOOP, LOOP, tag]}
+    if cut < 15800:
+        kw["filter_type"] = amy.FILTER_LPF
+        kw["filter_freq"] = int(cut)
+        kw["resonance"] = c["Res"]
+    amy.send(**kw)
+
+
+def snd_channel(ch):
+    for st in range(NUM_STEPS):
+        snd_step(ch, st)
+
+
+def snd_pattern():
+    for ch in range(NUM_CH):
+        snd_channel(ch)
+
+
+def snd_preview(ch):
+    """One immediate hit with the channel's current settings."""
+    if not SND:
+        return
+    c = state["channels"][ch]
+    name, preset, root, _ = SOUNDS[c["sample"]]
+    amy.send(osc=OSC_BASE + ch, wave=amy.PCM, preset=preset,
+             note=root + int(round(c["Pit"])), vel=c["Vol"], pan=c["Pan"])
+
+
+def snd_transport(on):
+    if not SND:
+        return
+    amy.send(tempo=state["bpm"])
+    amy.send(sequencer_run=1 if on else 0)
+
+
+def snd_stop_all():
+    """Every exit path: delete our tags, restart the global transport."""
+    if not SND:
+        return
+    for ch in range(NUM_CH):
+        for st in range(NUM_STEPS):
+            amy.send(sequence=[0, 0, TAG_BASE + ((ch << 4) | st)])
+    amy.send(sequencer_run=1)
+
+
+# ------------------------------------------------------------------ ui
+def tappable(node, fn):
+    """Call fn() on a tap (release near the press) — drags stay scrolls."""
+    down = [0, 0]
+
+    def touch(phase, x, y):
+        if phase == surfer.TOUCH_DOWN:
+            down[0], down[1] = x, y
+        elif phase == surfer.TOUCH_UP:
+            dx, dy = x - down[0], y - down[1]
+            if dx * dx + dy * dy < 36:
+                fn()
+    node.on_touch = touch
+
+
+class GKnob:
+    """Ganged knob: dial + name + live readout in real units."""
+
+    def __init__(self, parent, x, y, label, lo, hi, default, fmt, on=None):
+        self.lo, self.hi, self.default = lo, hi, default
+        self.fmt = fmt
+        self.on = on
+        self.k = surfer.knob(x, y, 40)
+        parent.add(self.k)
+        self.name = surfer.label(label, x - 8, y + 42, C_DIM)
+        self.name.set_wrap(56)
+        self.name.set_align(surfer.ALIGN_CENTER)
+        parent.add(self.name)
+        self.val = surfer.label("", x - 8, y + 58, C_VAL)
+        self.val.set_wrap(56)
+        self.val.set_align(surfer.ALIGN_CENTER)
+        parent.add(self.val)
+        tappable(self.val, self.reset)
+        self.k.callback = self._turned
+        self.set(default, fire=False)
+
+    def _turned(self, frac):
+        v = self.lo + frac * (self.hi - self.lo)
+        self.val.set_text(self.fmt(v))
+        if self.on:
+            self.on(v)
+
+    def set(self, v, fire=True):
+        v = min(self.hi, max(self.lo, v))
+        self.k.value = (v - self.lo) / (self.hi - self.lo)
+        self.val.set_text(self.fmt(v))
+        if fire and self.on:
+            self.on(v)
+
+    def reset(self):
+        self.set(self.default)
+
+
+class Pad:
+    """One step cell: tap cycles off/hit/accent — and rewrites its
+    sequencer event on the spot."""
+
+    def __init__(self, parent, x, y, ch, step):
+        self.ch, self.step = ch, step
+        self.lit = False
+        self.node = surfer.rect(x, y, 34, 44, C_PAD[0])
+        parent.add(self.node)
+        tappable(self.node, self.cycle)
+        self.refresh()
+
+    def val(self):
+        return state["patterns"][state["pattern"]][self.ch][self.step]
+
+    def cycle(self):
+        pat = state["patterns"][state["pattern"]]
+        pat[self.ch][self.step] = (pat[self.ch][self.step] + 1) % 3
+        snd_step(self.ch, self.step)
+        self.refresh()
+
+    def refresh(self):
+        v = self.val()
+        if v:
+            c = C_PAD[v]
+        elif self.lit:
+            c = C_PAD_PLAY
+        elif self.step % 4 == 0:
+            c = C_PAD_BEAT
+        else:
+            c = C_PAD[0]
+        self.node.set_color(c)
+
+
+def main():
+    surfer.init(W, H)
+    root = surfer.screen()
+    root.add(surfer.rect(0, 0, W, H, C_BG))
+
+    # ---------------- top bar
+    root.add(surfer.rect(0, 0, W, 48, C_TOP))
+    root.add(surfer.label("Gamma", 16, 8, C_TEXT, surfer.FONT_UI28))
+    root.add(surfer.label("9001", 106, 8, C_TITLE, surfer.FONT_UI28))
+
+    pos_lbl = surfer.label("1.1", 420, 14, C_TEXT, surfer.FONT_UI28)
+    root.add(pos_lbl)
+
+    play = surfer.button(230, 9, 48, 30, "play")
+    stop = surfer.button(282, 9, 48, 30, "stop")
+    root.add(play)
+    root.add(stop)
+
+    def bpm_changed(v):
+        state["bpm"] = int(v)
+        if SND:
+            amy.send(tempo=state["bpm"])
+
+    bpm = GKnob(root, 530, 3, "", 60, 240, 120,
+                lambda v: "bpm %d" % int(v), bpm_changed)
+    bpm.val.x_pos = 578
+    bpm.val.y_pos = 16
+    bpm.val.set_wrap(90)
+    bpm.val.set_align(surfer.ALIGN_LEFT)
+
+    page_btn = surfer.button(880, 9, 128, 30, "controls >")
+    root.add(page_btn)
+
+    # ---------------- page 1: channel rows
+    sv = surfer.scrollview(0, 52, W, H - 52)
+    root.add(sv)
+    sv.fast_scroll(True)
+
+    pads = []
+    name_lbls = []
+    for ch in range(NUM_CH):
+        y = ch * ROW_H
+        sv.add(surfer.rect(0, y, W - 16, ROW_H - 4, C_ROW[ch % 2]))
+        nm = surfer.label(SOUNDS[state["channels"][ch]["sample"]][0][:14],
+                          10, y + 36, C_TITLE)
+        sv.add(nm)
+        name_lbls.append(nm)
+        tappable(nm, lambda c=ch: open_chooser(c))
+        for i, (lbl, lo, hi, dv, fmt) in enumerate(CH_KNOB_DEFS):
+            kx = 130 + i * 50
+
+            def on_change(v, c=ch, key=CH_KNOB_DEFS[i][0]):
+                state["channels"][c][key] = v
+                snd_channel(c)
+            GKnob(sv, kx, y + 2, lbl, lo, hi, dv, fmt, on_change)
+        row_pads = []
+        for st in range(NUM_STEPS):
+            row_pads.append(Pad(sv, 396 + st * 38, y + 22, ch, st))
+        pads.append(row_pads)
+
+    # starter beat: four-on-the-floor + snare + hats
+    pat0 = state["patterns"][0]
+    for st in range(0, 16, 4):
+        pat0[0][st] = 2 if st == 0 else 1
+    for st in (4, 12):
+        pat0[1][st] = 1
+    for st in range(0, 16, 2):
+        pat0[4][st] = 1
+    for row in pads:
+        for p in row:
+            p.refresh()
+    snd_pattern()
+    snd_transport(False)      # armed, silent until play
+
+    # ---------------- sound chooser overlay (scrolling list of all 155)
+    chooser = surfer.group(0, 0)
+    chooser_for = [0]
+    ROWH = 30
+
+    def build_chooser():
+        chooser.add(surfer.rect(160, 30, 704, 540, C_PANEL))
+        title = surfer.label("pick a sound", 180, 42, C_TITLE,
+                             surfer.FONT_UI28)
+        chooser.add(title)
+        close = surfer.button(770, 40, 80, 30, "close")
+        chooser.add(close)
+        close.callback = lambda _v: close_chooser()
+        lsv = surfer.scrollview(170, 84, 684, 476)
+        chooser.add(lsv)
+        y = 0
+        for idx, (name, preset, root_n, hdr) in enumerate(SOUNDS):
+            if name is None:
+                lsv.add(surfer.label(hdr, 16, y + 8, C_TITLE))
+                y += ROWH
+                continue
+            r = surfer.rect(8, y + 2, 650, ROWH - 4, C_LIST)
+            lsv.add(r)
+            lsv.add(surfer.label(name, 20, y + 8, C_TEXT))
+
+            def pick(i=idx, rr=r):
+                ch = chooser_for[0]
+                state["channels"][ch]["sample"] = i
+                name_lbls[ch].set_text(SOUNDS[i][0][:14])
+                snd_channel(ch)
+                snd_preview(ch)
+            tappable(r, pick)
+            y += ROWH
+        return title
+
+    chooser_title = build_chooser()
+
+    def open_chooser(ch):
+        chooser_for[0] = ch
+        chooser_title.set_text("channel %d: pick a sound" % (ch + 1))
+        root.add(chooser)
+
+    def close_chooser():
+        chooser.detach()
+
+    # ---------------- page 2: patterns + fx
+    page2 = surfer.group(0, 52)
+
+    def panel(x, w, title):
+        page2.add(surfer.rect(x, 0, w, H - 60, C_PANEL))
+        page2.add(surfer.label(title, x + 10, 8, C_TITLE))
+        return x
+
+    px = panel(8, 300, "pattern")
+    pat_mark = surfer.rect(px + 8, 38, 54, 32, C_MARK)
+    page2.add(pat_mark)
+
+    def select_pattern(idx):
+        state["pattern"] = idx
+        pat_mark.x_pos = px + 8 + (idx % 4) * 56
+        pat_mark.y_pos = 38 + (idx // 4) * 36
+        for row in pads:
+            for p in row:
+                p.refresh()
+        snd_pattern()
+
+    for i in range(NUM_PATTERNS):
+        b = surfer.button(px + 10 + (i % 4) * 56, 40 + (i // 4) * 36, 50, 28,
+                          str(i + 1))
+        page2.add(b)
+        b.callback = lambda _v, idx=i: select_pattern(idx)
+
+    copy_b = surfer.button(px + 10, 196, 62, 26, "copy")
+    paste_b = surfer.button(px + 78, 196, 62, 26, "paste")
+    clear_b = surfer.button(px + 146, 196, 62, 26, "clear")
+    for b in (copy_b, paste_b, clear_b):
+        page2.add(b)
+    clipboard = [[0] * NUM_STEPS for _ in range(NUM_CH)]
+
+    def copy_cb(_v):
+        pat = state["patterns"][state["pattern"]]
+        for c in range(NUM_CH):
+            clipboard[c] = list(pat[c])
+
+    def paste_cb(_v):
+        pat = state["patterns"][state["pattern"]]
+        for c in range(NUM_CH):
+            pat[c] = list(clipboard[c])
+        for row in pads:
+            for p in row:
+                p.refresh()
+        snd_pattern()
+
+    def clear_cb(_v):
+        pat = state["patterns"][state["pattern"]]
+        for c in range(NUM_CH):
+            for s in range(NUM_STEPS):
+                pat[c][s] = 0
+        for row in pads:
+            for p in row:
+                p.refresh()
+        snd_pattern()
+    copy_b.callback = copy_cb
+    paste_b.callback = paste_cb
+    clear_b.callback = clear_cb
+
+    def shuffle_changed(v):
+        state["shuffle"] = v
+        snd_pattern()
+    GKnob(page2, px + 34, 260, "shuffle", 0.0, 0.6, 0.0,
+          lambda v: "%d%%" % int(v * 100), shuffle_changed)
+
+    px = panel(320, 340, "effects")
+    fx_defs = [
+        ("Reverb", 0.0, 1.0, 0.0),
+        ("Chorus", 0.0, 1.0, 0.0),
+        ("Echo", 0.0, 1.0, 0.0),
+    ]
+
+    def fx_changed(name, v):
+        if not SND:
+            return
+        if name == "Reverb":
+            amy.send(reverb=[v])
+        elif name == "Chorus":
+            amy.send(chorus=[v])
+        elif name == "Echo":
+            amy.send(echo=[v, 250, 0.3])
+
+    for i, (name, lo, hi, dv) in enumerate(fx_defs):
+        GKnob(page2, px + 40 + i * 100, 44, name, lo, hi, dv,
+              lambda v: "%.2f" % v, lambda v, n=name: fx_changed(n, v))
+
+    px = panel(680, 300, "global")
+
+    def master_changed(v):
+        state["master"] = v
+        if SND:
+            amy.send(volume=v)
+    GKnob(page2, px + 40, 44, "master", 0.0, 1.5, 0.8,
+          lambda v: "%.2f" % v, master_changed)
+    page2.add(surfer.label("Gamma 9001 on AMY\ntap a channel name to\n"
+                           "choose from all %d sounds" %
+                           sum(1 for s_ in SOUNDS if s_[0]), px + 20, 160, C_DIM))
+
+    # ---------------- page switching
+    current = ["pattern"]
+
+    def show_page(which):
+        current[0] = which
+        if which == "pattern":
+            page2.detach()
+            root.add(sv)
+            page_btn.label = "controls >"
+        else:
+            sv.detach()
+            root.add(page2)
+            page_btn.label = "< pattern"
+
+    page_btn.callback = lambda _v: show_page(
+        "controls" if current[0] == "pattern" else "pattern")
+
+    # ---------------- transport + playhead
+    def play_cb(_v):
+        state["playing"] = True
+        if SND:
+            amy.send(reset=amy.RESET_TIMEBASE)   # bar restarts at step 0
+        snd_transport(True)
+        state["_next"] = time.ticks_ms()
+        state["step"] = 0
+
+    def stop_cb(_v):
+        state["playing"] = False
+        snd_transport(False)
+        set_playhead(-1)
+        pos_lbl.set_text("1.1")
+    play.callback = play_cb
+    stop.callback = stop_cb
+
+    lit_col = [-1]
+
+    def set_playhead(col):
+        old = lit_col[0]
+        if old == col:
+            return
+        lit_col[0] = col
+        for row in pads:
+            if old >= 0:
+                row[old].lit = False
+                row[old].refresh()
+            if col >= 0:
+                row[col].lit = True
+                row[col].refresh()
+
+    # ---------------- main loop
+    try:
+        import os
+        shot = os.getenv("SURF_SHOT")
+    except (ImportError, AttributeError):
+        shot = None
+    frames = 0
+
+    def _step():
+        nonlocal frames
+        for k in surfer.keys():
+            pass
+        if state["playing"]:
+            if SND:
+                col = (c_amy.seq_tick() % LOOP) // TICK
+                set_playhead(col)
+                pos_lbl.set_text("%d.%d" % (col // 4 + 1, col % 4 + 1))
+            else:                          # silent UI fallback playhead
+                now = time.ticks_ms()
+                if time.ticks_diff(now, state["_next"]) >= 0:
+                    step = state["step"]
+                    set_playhead(step)
+                    pos_lbl.set_text("%d.%d" % (step // 4 + 1, step % 4 + 1))
+                    state["_next"] = time.ticks_add(
+                        state["_next"], 60000 // state["bpm"] // 4)
+                    state["step"] = (step + 1) % NUM_STEPS
+
+        if shot:
+            frames += 1
+            if frames == 2:
+                play_cb(1)
+            elif frames == 40:
+                surfer.screenshot(shot + "_p1.ppm")
+                show_page("controls")
+            elif frames == 60:
+                surfer.screenshot(shot + "_p2.ppm")
+                return False
+        return True
+
+    import sys
+    if sys.platform == "webassembly":
+        import repl
+        repl.app_frame = _step
+        return
+
+    try:
+        while surfer.tick():
+            if _step() is False:
+                return
+    finally:
+        snd_stop_all()
+
+
+main()

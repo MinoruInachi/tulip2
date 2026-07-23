@@ -3,8 +3,10 @@ include("$(PORT_DIR)/boards/manifest.py")
 module("main.py", base_path="$(BOARD_DIR)")
 # Tulip 5 environment (tulip5's own tulip.py): boots on the panel
 module("tulip.py", base_path="$(BOARD_DIR)/../..")
-# the Gamma 9001 drum machine UI: `import gamma9001`
-module("gamma9001.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/examples")
+# the Gamma 9001 drum machine — TULIP5's real one (AMY sequencer +
+# gamma drum banks); surfer keeps the silent UI demo.
+module("gamma9001.py", base_path="$(BOARD_DIR)/../..")
+module("gamma_sounds.py", base_path="$(BOARD_DIR)/../../build/gen")
 # the sprite demo (Kenney CC0 art): `import space`
 module("space.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/examples")
 module("space_assets.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/examples")

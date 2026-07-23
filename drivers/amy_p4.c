@@ -479,6 +479,13 @@ static mp_obj_t c_amy_ticks_ms(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_ticks_ms_obj, c_amy_ticks_ms);
 
+/* current sequencer tick (48 PPQ) — UIs derive their playhead from it */
+static mp_obj_t c_amy_seq_tick(void)
+{
+    return mp_obj_new_int_from_uint(amy_global.sequencer_tick_count);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_seq_tick_obj, c_amy_seq_tick);
+
 static mp_obj_t c_amy_render_load(void)
 {
     return mp_obj_new_float(amy_get_render_load());
@@ -524,6 +531,7 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_cv_out), MP_ROM_PTR(&c_amy_cv_out_obj)},
     {MP_ROM_QSTR(MP_QSTR_cv_in), MP_ROM_PTR(&c_amy_cv_in_obj)},
     {MP_ROM_QSTR(MP_QSTR_ticks_ms), MP_ROM_PTR(&c_amy_ticks_ms_obj)},
+    {MP_ROM_QSTR(MP_QSTR_seq_tick), MP_ROM_PTR(&c_amy_seq_tick_obj)},
     {MP_ROM_QSTR(MP_QSTR_render_load), MP_ROM_PTR(&c_amy_render_load_obj)},
     {MP_ROM_QSTR(MP_QSTR_set_render_load_threshold),
      MP_ROM_PTR(&c_amy_set_render_load_threshold_obj)},
