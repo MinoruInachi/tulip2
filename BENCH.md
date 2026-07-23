@@ -181,3 +181,10 @@ Gotcha that cost an hour: macOS will report the port as unopenable
 device. Check with
 `ioreg -l -w 0 -r -n "CP2102N USB to UART Bridge Controller" -d 8 | grep IOUserClientCreator`
 — a Chrome tab using Web Serial will show up there. Close it or replug.
+
+## Addendum: full AMY_PROTO load (2026-07-22)
+
+Same bench with AMY live (I2S master duplex + render tasks + MIDI task,
+1 kHz tick): mean 53.8 fps vs 60.3 idle (min 37.7 — unchanged, max
+71.1). The audio stack costs ~11% of mean compose throughput in
+PSRAM/CPU contention; the worst frames are still bound elsewhere.
