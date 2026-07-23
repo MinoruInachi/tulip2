@@ -15,7 +15,8 @@ MPY_UNIX := $(MPY)/ports/unix/build-standard/micropython
 # examples (gamma9001.py), plus our app layer once it exists
 # (amy/ holds the amy Python package; no c_amy C module on desktop yet,
 # so `import amy` works but sound does not)
-TULIP_PATH := .frozen:$(abspath build/gen):$(abspath amy):$(SURFER)/bindings/surfer:$(SURFER)/bindings/surfer/examples
+# repo root first: tulip5's parallax.py (AMY sound) shadows surfer's
+TULIP_PATH := .frozen:$(abspath .):$(abspath build/gen):$(abspath amy):$(SURFER)/bindings/surfer:$(SURFER)/bindings/surfer/examples
 
 # ---- fonts (defined before the rules that depend on them: make
 # expands prerequisites at parse time, so a font var referenced

@@ -8,8 +8,9 @@ module("gamma9001.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/exam
 # the sprite demo (Kenney CC0 art): `import space`
 module("space.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/examples")
 module("space_assets.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/examples")
-# the parallax scrolling benchmark: `import parallax`
-module("parallax.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/examples")
+# the parallax game — TULIP5's copy (plays music/sfx through AMY);
+# surfer keeps a silent compositor-demo version. Assets stay in surfer.
+module("parallax.py", base_path="$(BOARD_DIR)/../..")
 module("parallax_assets.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/examples")
 # the forest game (arrow keys / touch-drag the elf): `import forest`
 module("forest.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/examples")
