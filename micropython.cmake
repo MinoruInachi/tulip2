@@ -53,6 +53,9 @@ set(AMY_SOURCES
 target_compile_definitions(usermod_surfer INTERFACE
     AMY_WAVETABLE=1
     ESP_PLATFORM=1
+    # Gamma9001 drum banks: gates the gamma PCM preset range in amy
+    # (256+ from the mmapped drums partition; the TR-808 kit is baked)
+    GAMMA9001=1
 )
 
 target_sources(usermod_surfer INTERFACE

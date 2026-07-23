@@ -40,6 +40,7 @@
 #include "freertos/idf_additions.h"   /* xTaskCreatePinnedToCore */
 #include "driver/i2c_master.h"
 #include "esp_err.h"
+#include "esp_partition.h"
 
 #include "py/obj.h"
 #include "py/runtime.h"
@@ -264,10 +265,34 @@ static void midi_input_hook(uint8_t *bytes, uint16_t len, uint8_t is_sysex)
 /* ------------------------------------------------------------------ */
 /* start                                                              */
 
+/* Gamma9001 drum banks: mmap the raw drums.bin from the `drums` flash
+ * partition and hand it to AMY, which serves PCM presets 256+ straight
+ * out of mapped flash (the TR-808 kit at presets 0..18 is baked into
+ * the binary). Missing partition = those presets stay silent; nothing
+ * else is affected. Mirror of tulipcc's mount_gamma9001_drums. */
+static void mount_drums(void)
+{
+    const esp_partition_t *part = esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "drums");
+    if (part == NULL) {
+        printf("amy: no drums partition, gamma presets unavailable\n");
+        return;
+    }
+    const void *map = NULL;
+    esp_partition_mmap_handle_t handle;   /* lives as long as AMY: never unmapped */
+    if (esp_partition_mmap(part, 0, part->size, ESP_PARTITION_MMAP_DATA,
+                           &map, &handle) != ESP_OK || map == NULL) {
+        printf("amy: drums partition mmap failed\n");
+        return;
+    }
+    amy_set_gamma9001_pcm((const int16_t *)map);
+}
+
 static bool tulip_amy_start(void)
 {
     if (amy_running)
         return true;
+    mount_drums();
 
 #if TULIP_AMY_HW_SHELL
     if (shell_bus == NULL && shell_i2c_init() != ESP_OK) {

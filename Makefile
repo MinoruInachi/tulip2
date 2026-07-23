@@ -64,7 +64,7 @@ build/gen/sfmono%.py: fonts/SFMono-Terminal.ttf
 fonts: $(TULIP_FONT) $(SFMONO_FONTS)
 
 .PHONY: submodules mac run test web web-run esp32-p4 esp32-p4-flash \
-        esp32-p4x esp32-p4x-flash fonts clean
+        esp32-p4x esp32-p4x-flash esp32-p4-drums esp32-p4x-drums fonts clean
 
 # one-time setup: pull the sub-submodules the unix build needs
 submodules:
@@ -162,6 +162,21 @@ esp32-p4x-flash: BOARD := TULIP_P4X
 esp32-p4x-flash: IDF_EXPORT := $(IDF_V3X)
 esp32-p4x-flash:
 	$(call device_build,PORT=$(PORT) deploy)
+
+# Gamma9001 drum banks: build drums.bin from the pinned amy and flash it
+# into the `drums` partition (see partitions-surfer-16MiB.csv). Only
+# needed once per board (or when amy's sample set changes).
+AMY_DRUMS := $(AMY)/build/drums.bin
+$(AMY_DRUMS): $(AMY)/sounds/gamma9001/manifest.json
+	cd $(AMY) && python3 -m amy.headers gamma9001
+
+esp32-p4-drums: $(AMY_DRUMS)
+	bash -c "source $(IDF_V1X) >/dev/null 2>&1 && \
+		esptool.py -p $(PORT) write_flash 0xC10000 $(AMY_DRUMS)"
+
+esp32-p4x-drums: $(AMY_DRUMS)
+	bash -c "source $(IDF_V3X) >/dev/null 2>&1 && \
+		esptool.py -p $(PORT) write_flash 0xC10000 $(AMY_DRUMS)"
 
 # one-time: the v3.x toolchain (v5.5.3 alongside the existing v5.5.1)
 esp32-p4-idf:
