@@ -320,6 +320,14 @@ static bool tulip_amy_start(void)
     c.features.default_synths = 1;
     c.features.startup_bleep = 1;
 
+    /* pool sizes: amy's defaults (250 oscs / 64 voices) are sized for
+     * the S3. The P4 has 32 MB PSRAM and these structs live there
+     * (ram_caps_synth below); idle oscs cost no render time, so size
+     * for the CPU we actually have. amybench measured the default pool
+     * running dry at ~22 Juno voices while the cores sat half idle. */
+    c.max_oscs = 1024;
+    c.max_voices = 128;
+
     /* big structures to PSRAM (32 MB), block/fbl stay internal for the
      * render loop — the same split the S3 amyboard uses */
     c.ram_caps_events = MALLOC_CAP_SPIRAM;

@@ -5,6 +5,8 @@
 # Boots on the panel; `import tulip` at the raw REPL comes back to it.
 import io
 import sys
+import time
+
 import surfer
 
 W, H = 1024, 600
@@ -270,13 +272,23 @@ def main():
         # the browser owns the loop; looping here would wedge the VM.
         return
 
+    # Single Ctrl-C interrupts the running app (handled in Repl._run) or
+    # just echoes ^C at an idle prompt. A SECOND Ctrl-C within 1.5 s
+    # exits tulip to the raw serial REPL — that path must stay reachable
+    # or serial automation (and mpremote) is locked out while tulip runs,
+    # which is exactly the bug this replaced.
+    last_int = 0
     while True:
         try:
             if not frame():
                 break
         except KeyboardInterrupt:
-            # Ctrl-C with nothing running: just show it and keep going
-            console.write("^C\n")
+            now = time.ticks_ms()
+            if last_int and time.ticks_diff(now, last_int) < 1500:
+                console.write("^C -> serial REPL (import tulip to return)\n")
+                break
+            last_int = now
+            console.write("^C  (again within 1.5s for serial REPL)\n")
             repl._prompt()
 
 
