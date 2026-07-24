@@ -7,6 +7,9 @@ module("tulip.py", base_path="$(BOARD_DIR)/../..")
 # gamma drum banks); surfer keeps the silent UI demo.
 module("gamma9001.py", base_path="$(BOARD_DIR)/../..")
 module("gamma_sounds.py", base_path="$(BOARD_DIR)/../../build/gen")
+# Voices: multitouch piano + patch browser: `import voices`
+module("voices.py", base_path="$(BOARD_DIR)/../..")
+module("voices_patches.py", base_path="$(BOARD_DIR)/../../build/gen")
 # the sprite demo (Kenney CC0 art): `import space`
 module("space.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/examples")
 module("space_assets.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/examples")

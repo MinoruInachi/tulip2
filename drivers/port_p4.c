@@ -53,6 +53,7 @@
 #define GT911_ADDR_ALT   0x14
 #define GT911_REG_STATUS 0x814E
 #define GT911_REG_POINT  0x8150
+#define GT911_REG_TRACK  0x814F   /* track-id byte precedes each point */
 
 static struct {
     esp_lcd_panel_handle_t panel;
@@ -207,6 +208,62 @@ static esp_err_t touch_init(void)
     return ESP_ERR_NOT_FOUND;
 }
 
+/* multitouch: up to 5 contacts, GT911 track ids preserved so a UI can
+ * follow individual fingers (surfer's touches() poll API). Each point
+ * record is 8 bytes at 0x814F: id, x lo/hi, y lo/hi, size lo/hi, resv. */
+static int touch_poll_multi(surf_touch_pt *out, int max)
+{
+    if (!P.touch)
+        return 0;
+    uint8_t status = 0;
+    if (gt911_read(GT911_REG_STATUS, &status, 1) != ESP_OK)
+        return -1;                    /* i2c hiccup: keep previous state */
+    if (!(status & 0x80))
+        return -1;                    /* no fresh data yet */
+    int n = status & 0x0f;
+    if (n > max) n = max;
+    int wrote = 0;
+    if (n > 0) {
+        uint8_t p[5 * 8];
+        if (gt911_read(GT911_REG_TRACK, p, (uint16_t)(n * 8)) == ESP_OK) {
+            for (int i = 0; i < n; i++) {
+                const uint8_t *r = p + i * 8;
+                int16_t rx = (int16_t)(r[1] | (r[2] << 8));
+                int16_t ry = (int16_t)(r[3] | (r[4] << 8));
+                if (rx < 0) rx = 0;
+                if (rx >= LCD_W) rx = LCD_W - 1;
+                if (ry < 0) ry = 0;
+                if (ry >= LCD_H) ry = LCD_H - 1;
+                /* same 180° mount flip as the single-point path */
+                out[wrote++] = (surf_touch_pt){
+                    (int16_t)(LCD_W - 1 - rx), (int16_t)(LCD_H - 1 - ry), r[0]};
+            }
+        }
+    }
+    gt911_write0(GT911_REG_STATUS);   /* ack */
+    return wrote;
+}
+
+/* -1 from the raw poll means "no fresh report": GT911 only raises its
+ * ready bit at its own scan rate, and treating that as "no fingers"
+ * would synthesize touch-ups between reports. Hold the last state. */
+static int touch_poll_multi_held(surf_touch_pt *out, int max)
+{
+    static surf_touch_pt last[5];
+    static int nlast;
+    int n = touch_poll_multi(out, max);
+    if (n < 0) {
+        n = nlast < max ? nlast : max;
+        for (int i = 0; i < n; i++)
+            out[i] = last[i];
+        return n;
+    }
+    nlast = n > 5 ? 5 : n;
+    for (int i = 0; i < nlast; i++)
+        last[i] = out[i];
+    return n;
+}
+
 static bool touch_poll(int16_t *x, int16_t *y)
 {
     if (!P.touch)
@@ -259,6 +316,7 @@ const surf_hal *surfer_port_init(int16_t w, int16_t h, bool single_buffer)
         .w = LCD_W,
         .h = LCD_H,
         .touch_poll = touch_poll,
+        .touch_poll_multi = touch_poll_multi_held,
         .single_buffer = single_buffer,
     };
     return surf_hal_p4_init(&cfg);

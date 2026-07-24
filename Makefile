@@ -70,6 +70,12 @@ $(GAMMA_SOUNDS): $(AMY)/docs/gamma9001/samples/manifest.json tools/gen_gamma_sou
 	@mkdir -p build/gen
 	python3 tools/gen_gamma_sounds.py $< $@
 
+# Voices app: Juno/DX7 patch names from amy's patches.h
+VOICES_PATCHES := build/gen/voices_patches.py
+$(VOICES_PATCHES): $(AMY)/src/patches.h tools/gen_voices_patches.py
+	@mkdir -p build/gen
+	python3 tools/gen_voices_patches.py $< $@
+
 fonts: $(TULIP_FONT) $(SFMONO_FONTS)
 
 .PHONY: submodules mac run test web web-run esp32-p4 esp32-p4-flash \
@@ -86,13 +92,13 @@ mac:
 	$(MAKE) -C $(MPY)/mpy-cross
 	$(MAKE) -C $(SURFER) mpy MPY_DIR=$(MPY)
 
-run: mac $(TULIP_FONT) $(SFMONO_FONTS) $(GAMMA_SOUNDS)
+run: mac $(TULIP_FONT) $(SFMONO_FONTS) $(GAMMA_SOUNDS) $(VOICES_PATCHES)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tulip.py)
 
 # smoke test: boot tulip mode, type `import gamma9001` into the on-screen
 # REPL, screenshot, exit. Passing = the gamma9001 UI came up.
-test: mac $(TULIP_FONT) $(SFMONO_FONTS) $(GAMMA_SOUNDS)
+test: mac $(TULIP_FONT) $(SFMONO_FONTS) $(GAMMA_SOUNDS) $(VOICES_PATCHES)
 	@mkdir -p build
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'import gamma9001\n' \
@@ -153,7 +159,7 @@ define device_build
 		USER_C_MODULES=$(abspath micropython.cmake) $(1)"
 endef
 
-esp32-p4: $(TULIP_FONT) $(SFMONO_FONTS) $(GAMMA_SOUNDS)
+esp32-p4: $(TULIP_FONT) $(SFMONO_FONTS) $(GAMMA_SOUNDS) $(VOICES_PATCHES)
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4-flash PORT=...)"
 
@@ -163,7 +169,7 @@ esp32-p4-flash:
 # rev v3.1 silicon: same sources, different board def + IDF
 esp32-p4x: BOARD := TULIP_P4X
 esp32-p4x: IDF_EXPORT := $(IDF_V3X)
-esp32-p4x: $(TULIP_FONT) $(SFMONO_FONTS) $(GAMMA_SOUNDS)
+esp32-p4x: $(TULIP_FONT) $(SFMONO_FONTS) $(GAMMA_SOUNDS) $(VOICES_PATCHES)
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4x-flash PORT=...)"
 

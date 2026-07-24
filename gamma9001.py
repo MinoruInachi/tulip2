@@ -379,7 +379,8 @@ def main():
                 continue
             r = surfer.rect(8, y + 2, 650, ROWH - 4, C_LIST)
             lsv.add(r)
-            lsv.add(surfer.label(name, 20, y + 8, C_TEXT))
+            lb = surfer.label(name, 20, y + 8, C_TEXT)
+            lsv.add(lb)
 
             def pick(i=idx, rr=r):
                 ch = chooser_for[0]
@@ -387,7 +388,9 @@ def main():
                 name_lbls[ch].set_text(SOUNDS[i][0][:14])
                 snd_channel(ch)
                 snd_preview(ch)
+            # tap on the text must also pick (sibling label eats the hit)
             tappable(r, pick)
+            tappable(lb, pick)
             y += ROWH
         # kit shortcuts: one button per bank, jump the list to its header
         bw = 684 // max(1, len(banks))

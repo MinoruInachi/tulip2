@@ -1,0 +1,335 @@
+# Voices — TULIP5's synth playground. A multitouch piano across the
+# bottom; above it the Juno-6 and DX7 patch banks as scrolling lists and
+# a MIDI channel selector. Tap a patch, play.
+#
+# The keyboard is NOT built from widgets: it reads surfer.touches() —
+# the multitouch poll API (GT911 track ids on device, the held mouse on
+# desktop) — and diffs contacts against last frame. A finger sliding
+# from key to key retriggers; sliding or lifting OFF the keyboard is a
+# note-off (contact-id diffing makes that free); several fingers on one
+# key refcount so no note sticks. amy.send(synth=channel, ...) plays.
+import time
+import surfer
+
+W, H = 1024, 600
+KB_Y = 380                    # keyboard occupies KB_Y..H
+KB_H = H - KB_Y
+NWHITE = 21                   # 3 octaves
+BLACK_H = int(KB_H * 0.58)
+VEL = 0.9
+NUM_VOICES = 8
+
+try:
+    import c_amy
+    import amy
+    SND = c_amy.start()
+except ImportError:
+    SND = False
+
+try:
+    from voices_patches import PATCHES
+except ImportError:
+    PATCHES = ["patch %d" % i for i in range(256)]
+
+# ---- the house purple (same family as gamma9001) ----
+C_BG = surfer.rgb(26, 18, 38)
+C_TOP = surfer.rgb(68, 52, 101)
+C_PANEL = surfer.rgb(45, 33, 74)
+C_TEXT = surfer.rgb(232, 224, 244)
+C_DIM = surfer.rgb(202, 191, 228)
+C_TITLE = surfer.rgb(255, 177, 77)
+C_LIST = surfer.rgb(23, 16, 43)
+C_SEL = surfer.rgb(255, 140, 26)
+C_MARK = surfer.rgb(122, 107, 163)
+C_WHITE = surfer.rgb(232, 228, 240)
+C_WHITE_ON = surfer.rgb(255, 177, 77)
+C_BLACK = surfer.rgb(23, 16, 43)
+C_BLACK_ON = surfer.rgb(255, 140, 26)
+
+state = {"channel": 1, "patch": 0, "octave": 3}   # octave = MIDI C octave
+
+
+# ------------------------------------------------------------------ sound
+def apply_patch():
+    if SND:
+        amy.send(synth=state["channel"], patch=state["patch"],
+                 num_voices=NUM_VOICES)
+
+
+def note_on(midi):
+    if SND:
+        amy.send(synth=state["channel"], note=midi, vel=VEL)
+
+
+def note_off(midi):
+    if SND:
+        amy.send(synth=state["channel"], note=midi, vel=0)
+
+
+def all_off():
+    if SND:
+        amy.send(synth=state["channel"], note=0, vel=0)
+
+
+# ------------------------------------------------------------------ keyboard
+# geometry: NWHITE white keys across the full width; black keys sit
+# between whites in the 2-3 pattern, hit-tested first (they're on top)
+WHITE_SEMIS = [0, 2, 4, 5, 7, 9, 11]
+BLACK_AFTER = {0: 1, 1: 3, 3: 6, 4: 8, 5: 10}   # white idx in octave -> semi
+
+
+def white_x(i):
+    return i * W // NWHITE
+
+
+def key_at(x, y):
+    """(x, y) -> MIDI note, or None when outside the keyboard."""
+    if y < KB_Y or y >= H or x < 0 or x >= W:
+        return None
+    base = (state["octave"] + 1) * 12          # C of the base octave
+    if y < KB_Y + BLACK_H:                     # black keys first (on top)
+        for i in range(NWHITE):
+            oi = i % 7
+            if oi in BLACK_AFTER and i + 1 < NWHITE:
+                bx = white_x(i + 1) - W // (NWHITE * 3)
+                bw = 2 * W // (NWHITE * 3)
+                if bx <= x < bx + bw:
+                    return base + (i // 7) * 12 + BLACK_AFTER[oi]
+    wi = x * NWHITE // W
+    return base + (wi // 7) * 12 + WHITE_SEMIS[wi % 7]
+
+
+class Keyboard:
+    """Draws the keys and turns surfer.touches() into note on/offs."""
+
+    def __init__(self, parent):
+        self.white = []
+        self.black = {}                        # midi-offset-in-view -> rect
+        for i in range(NWHITE):
+            x = white_x(i)
+            w = white_x(i + 1) - x
+            r = surfer.rect(x + 1, KB_Y, w - 2, KB_H, C_WHITE)
+            parent.add(r)
+            self.white.append(r)
+        for i in range(NWHITE):
+            oi = i % 7
+            if oi in BLACK_AFTER and i + 1 < NWHITE:
+                bx = white_x(i + 1) - W // (NWHITE * 3)
+                bw = 2 * W // (NWHITE * 3)
+                r = surfer.rect(bx, KB_Y, bw, BLACK_H, C_BLACK)
+                parent.add(r)
+                self.black[(i // 7) * 12 + BLACK_AFTER[oi]] = r
+        self.held = {}                         # contact id -> midi note
+        self.count = {}                        # midi note -> finger count
+
+    def _paint(self, midi, on):
+        base = (state["octave"] + 1) * 12
+        off = midi - base
+        if off in self.black:
+            self.black[off].set_color(C_BLACK_ON if on else C_BLACK)
+            return
+        octv, semi = off // 12, off % 12
+        if semi in WHITE_SEMIS:
+            wi = octv * 7 + WHITE_SEMIS.index(semi)
+            if 0 <= wi < NWHITE:
+                self.white[wi].set_color(C_WHITE_ON if on else C_WHITE)
+
+    def _press(self, midi):
+        n = self.count.get(midi, 0)
+        self.count[midi] = n + 1
+        if n == 0:
+            note_on(midi)
+            self._paint(midi, True)
+
+    def _release(self, midi):
+        n = self.count.get(midi, 0) - 1
+        if n <= 0:
+            self.count.pop(midi, None)
+            note_off(midi)
+            self._paint(midi, False)
+        else:
+            self.count[midi] = n
+
+    def frame(self, pts):
+        """pts: iterable of (id, x, y). The whole multitouch engine:
+        new contact on a key -> on; contact moved to another key ->
+        off+on (glide); moved off the keyboard or lifted -> off."""
+        seen = {}
+        for cid, x, y in pts:
+            seen[cid] = key_at(x, y)
+        for cid, midi in list(self.held.items()):
+            now = seen.get(cid)
+            if now != midi:
+                self._release(midi)
+                del self.held[cid]
+        for cid, midi in seen.items():
+            if midi is not None and self.held.get(cid) != midi:
+                self.held[cid] = midi
+                self._press(midi)
+
+    def silence(self):
+        for midi in list(self.count):
+            note_off(midi)
+            self._paint(midi, False)
+        self.count.clear()
+        self.held.clear()
+
+
+# ------------------------------------------------------------------ ui
+def tappable(node, fn):
+    down = [0, 0]
+
+    def touch(phase, x, y):
+        if phase == surfer.TOUCH_DOWN:
+            down[0], down[1] = x, y
+        elif phase == surfer.TOUCH_UP:
+            dx, dy = x - down[0], y - down[1]
+            if dx * dx + dy * dy < 36:
+                fn()
+    node.on_touch = touch
+
+
+ROWH = 30
+
+
+def patch_list(root, x, w, title, base, count, on_pick):
+    """One scrolling patch bank; returns the select-highlight setter."""
+    root.add(surfer.rect(x, 52, w, KB_Y - 60, C_PANEL))
+    root.add(surfer.label(title, x + 12, 60, C_TITLE))
+    sv = surfer.scrollview(x + 6, 86, w - 12, KB_Y - 100)
+    root.add(sv)
+    rows = []
+    for i in range(count):
+        r = surfer.rect(2, i * ROWH + 1, w - 32, ROWH - 2, C_LIST)
+        sv.add(r)
+        lb = surfer.label(PATCHES[base + i][:24], 12, i * ROWH + 8, C_TEXT)
+        sv.add(lb)
+        rows.append(r)
+        # the label overlays the rect as a SIBLING: a tap on the text
+        # hits the label and bubbles to the scrollview, not the rect —
+        # both need the handler or taps on text land nowhere
+        tappable(r, lambda p=base + i: on_pick(p))
+        tappable(lb, lambda p=base + i: on_pick(p))
+    def mark(patch):
+        for i, r in enumerate(rows):
+            r.set_color(C_SEL if base + i == patch else C_LIST)
+    return mark
+
+
+def main():
+    surfer.init(W, H)
+    root = surfer.screen()
+    root.add(surfer.rect(0, 0, W, H, C_BG))
+    root.add(surfer.rect(0, 0, W, 48, C_TOP))
+    root.add(surfer.label("Voices", 16, 8, C_TEXT, surfer.FONT_UI28))
+    patch_lbl = surfer.label(PATCHES[0][:32], 140, 14, C_TITLE)
+    root.add(patch_lbl)
+
+    kb = Keyboard(root)
+
+    marks = []
+
+    def pick(p):
+        state["patch"] = p
+        patch_lbl.set_text(PATCHES[p][:32])
+        kb.silence()
+        apply_patch()
+        for m in marks:
+            m(p)
+
+    marks.append(patch_list(root, 8, 330, "Juno-6", 0, 128, pick))
+    marks.append(patch_list(root, 346, 330, "DX7", 128, 128, pick))
+
+    # ---- right panel: MIDI channel + octave
+    px = 684
+    root.add(surfer.rect(px, 52, W - px - 8, KB_Y - 60, C_PANEL))
+    root.add(surfer.label("MIDI channel", px + 12, 60, C_TITLE))
+    ch_mark = surfer.rect(px + 10, 86, 74, 32, C_MARK)
+    root.add(ch_mark)
+
+    def set_channel(ch):
+        kb.silence()
+        state["channel"] = ch
+        ch_mark.x_pos = px + 10 + ((ch - 1) % 4) * 78
+        ch_mark.y_pos = 86 + ((ch - 1) // 4) * 40
+        apply_patch()
+
+    for i in range(16):
+        b = surfer.button(px + 12 + (i % 4) * 78, 88 + (i // 4) * 40, 70, 28,
+                          str(i + 1) + (" dr" if i + 1 == 10 else ""))
+        root.add(b)
+        b.callback = lambda _v, c=i + 1: set_channel(c)
+
+    root.add(surfer.label("octave", px + 12, 262, C_DIM))
+    oct_lbl = surfer.label("C3", px + 150, 288, C_TEXT, surfer.FONT_UI28)
+    root.add(oct_lbl)
+
+    def shift_oct(d):
+        o = max(0, min(6, state["octave"] + d))
+        if o != state["octave"]:
+            kb.silence()
+            state["octave"] = o
+            oct_lbl.set_text("C%d" % o)
+
+    down_b = surfer.button(px + 12, 284, 60, 30, "oct -")
+    up_b = surfer.button(px + 210, 284, 60, 30, "oct +")
+    root.add(down_b)
+    root.add(up_b)
+    down_b.callback = lambda _v: shift_oct(-1)
+    up_b.callback = lambda _v: shift_oct(1)
+
+    apply_patch()
+
+    # ---------------- main loop
+    try:
+        import os
+        shot = os.getenv("SURF_SHOT")
+    except (ImportError, AttributeError):
+        shot = None
+    frames = 0
+
+    def _step():
+        nonlocal frames
+        for k in surfer.keys():
+            pass
+        kb.frame(surfer.touches())
+
+        if shot:
+            frames += 1
+            if frames == 4:
+                # keyboard engine self-test with synthetic contacts:
+                # press C, glide to D, drag off the bottom edge is
+                # impossible (edge of screen) so drift above the keys
+                kb.frame([(7, white_x(0) + 10, KB_Y + KB_H - 10)])
+                ok1 = len(kb.count) == 1
+                kb.frame([(7, white_x(1) + 10, KB_Y + KB_H - 10)])
+                ok2 = len(kb.count) == 1        # glid, old note released
+                kb.frame([(7, white_x(1) + 10, KB_Y - 40)])
+                ok3 = len(kb.count) == 0        # dragged off -> note off
+                kb.frame([(1, white_x(2) + 5, H - 9), (2, white_x(4) + 5, H - 9)])
+                ok4 = len(kb.count) == 2        # two fingers, two notes
+                kb.frame([])
+                ok5 = len(kb.count) == 0        # both lifted
+                print("kb engine:", "OK" if all((ok1, ok2, ok3, ok4, ok5))
+                      else "FAIL %s" % [ok1, ok2, ok3, ok4, ok5])
+            elif frames == 10:
+                surfer.screenshot(shot + "_voices.ppm")
+                return False
+        return True
+
+    import sys
+    if sys.platform == "webassembly":
+        import repl
+        repl.app_frame = _step
+        return
+
+    try:
+        while surfer.tick():
+            if _step() is False:
+                return
+    finally:
+        kb.silence()
+        all_off()
+
+
+main()
