@@ -180,8 +180,45 @@ class Console:
         self.grid.x_pos = x
         self.grid.y_pos = y
         surfer.screen().add(self.grid)
+        # The bar is surfer's generic scrollbar, not something the grid
+        # draws: it hides itself until there is history, and reports a
+        # position we hand straight back to the grid. sync() keeps the two
+        # in step, since dragging the TEXT moves the view too.
+        self.bar = None
+        if self.scrollback:
+            self.bar = surfer.scrollbar(W - 10, 0, H)
+            surfer.screen().add(self.bar)
+            self.bar.callback = self._bar_moved
+            self._synced = (-1, -1)
         self.row = 0
         self.col = 0
+
+    def present(self):
+        """Bring the console back to the front — grid AND bar, in that
+        order. Re-adding only the grid buries the bar underneath it,
+        which is what made the scrollbar invisible after every ^C."""
+        self.grid.detach()
+        surfer.screen().add(self.grid)
+        if self.bar is not None:
+            self.bar.detach()
+            surfer.screen().add(self.bar)
+
+    def _bar_moved(self, pos):
+        """Bar dragged: pos counts from the top, the grid's view counts
+        rows back from live, so they are mirror images of each other."""
+        self.grid.view(self.grid.history() - int(pos))
+
+    def sync_bar(self):
+        """Once a frame: publish the grid's model to the bar. Cheap enough
+        to poll, and it catches every way the view can move — typing,
+        printing, or a drag on the text itself."""
+        if self.bar is None:
+            return
+        hist, view = self.grid.history(), self.grid.view()
+        if (hist, view) == self._synced:
+            return
+        self._synced = (hist, view)
+        self.bar.set_range(hist + self.rows, self.rows, hist - view)
 
     def _newline(self):
         self.col = 0
@@ -284,8 +321,7 @@ class Repl:
             tb = buf.getvalue()
             self.c.write("^C interrupted at:\n" + tb)
             print("^C interrupted at:\n" + tb, end="")
-            self.c.grid.detach()
-            surfer.screen().add(self.c.grid)
+            self.c.present()
         except Exception as e:
             # sys.print_exception needs a native stream on the unix port
             buf = io.StringIO()
@@ -299,8 +335,7 @@ class Repl:
             # lands on a grid nobody can see, and the symptom presents as
             # "the UI came up but the buttons do nothing" (they do: the
             # callbacks are assigned after the line that threw).
-            self.c.grid.detach()
-            surfer.screen().add(self.c.grid)
+            self.c.present()
 
     TAB_WIDTH = 4          # what a Tab inserts at the prompt
 
@@ -448,6 +483,7 @@ def main():
         global app_frame
         if not surfer.tick():
             return False
+        console.sync_bar()
         if fs_sync_every and state["frames"] % fs_sync_every == 0:
             import fs
             fs.sync()

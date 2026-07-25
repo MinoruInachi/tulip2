@@ -38,6 +38,18 @@ to the console on the glass, not to stdout, so pysh routes output through
 `pysh.echo`, which tulip.py rebinds at boot. Leave it as the builtin
 `print` and every listing lands in the serial terminal instead.
 
+## Scrollbars
+
+One surfer widget, three units. `surfer.scrollbar(x, y, len)` takes
+`set_range(total, visible, pos)` and reports a dragged position through
+`.callback`; it hides itself when there is nothing to scroll. The console
+feeds it rows of scrollback, the editor lines of the document (tulip-pye
+calls `io_device.on_view` after each redraw, a TULIP hook upstream has
+no), and gamma9001's sound chooser pixels of scrollview offset. Each
+polls once a frame to stay in step, because the underlying thing can also
+be moved directly — dragging the console text, paging in the editor,
+flicking the list.
+
 ## Console scrollback
 
 The console keeps ten screens of history (`SCROLLBACK` in tulip.py):

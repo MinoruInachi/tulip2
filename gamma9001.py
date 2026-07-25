@@ -329,6 +329,11 @@ def main():
     sv = surfer.scrollview(0, 52, W, H - 52)
     root.add(sv)
     sv.fast_scroll(True)
+    # the rows already leave a 16px gutter on the right (they are W - 16
+    # wide); this is what it was for
+    row_bar = surfer.scrollbar(W - 12, 52, H - 52)
+    root.add(row_bar)
+    row_bar.callback = lambda pos: sv.scroll_to(0, int(pos))
 
     pads = []
     name_lbls = []
@@ -382,6 +387,13 @@ def main():
         close.callback = lambda _v: close_chooser()
         lsv = surfer.scrollview(170, 118, 684, 442)
         chooser.add(lsv)
+        # a bar for the 155-sound list. Same widget the console and the
+        # editor use; here the unit is pixels rather than rows or lines,
+        # which is the point of it not knowing what it scrolls.
+        lbar = surfer.scrollbar(846, 118, 442)
+        chooser.add(lbar)
+        lbar.callback = lambda pos: lsv.scroll_to(0, int(pos))
+        chooser_bar[0] = (lbar, lsv)
         y = 0
         banks = []                        # (bank name, list y of its header)
         for idx, (name, preset, root_n, hdr) in enumerate(SOUNDS):
@@ -406,6 +418,7 @@ def main():
             tappable(lb, pick)
             y += ROWH
         # kit shortcuts: one button per bank, jump the list to its header
+        chooser_bar[1] = y                # total list height, in pixels
         bw = 684 // max(1, len(banks))
         for i, (bname, by) in enumerate(banks):
             short = bname.replace("Roland ", "")[:9]
@@ -416,6 +429,7 @@ def main():
 
     # built lazily on first open: ~330 nodes it shouldn't hold at boot
     chooser_title = [None]
+    chooser_bar = [None, 0]           # (bar, scrollview), list height
 
     def open_chooser(ch):
         if chooser_title[0] is None:
@@ -575,9 +589,11 @@ def main():
         if which == "pattern":
             page2.detach()
             root.add(sv)
+            root.add(row_bar)
             page_btn.label = "controls >"
         else:
             sv.detach()
+            row_bar.detach()
             root.add(page2)
             page_btn.label = "< pattern"
 
@@ -628,6 +644,12 @@ def main():
         nonlocal frames
         for k in surfer.keys():
             pass
+        row_bar.set_range(NUM_CH * ROW_H, H - 52, sv.scroll_offset()[1])
+        if chooser_bar[0] is not None and chooser_title[0] is not None:
+            # NOT `bar, sv = ...`: assigning sv here would make it local to
+            # _step and shadow the rows scrollview read just above
+            cbar, csv = chooser_bar[0]
+            cbar.set_range(chooser_bar[1], 442, csv.scroll_offset()[1])
         if state["playing"]:
             if SND:
                 col = (c_amy.seq_tick() % LOOP) // TICK

@@ -10,6 +10,10 @@
 #     emits 24-bit SGR runs. Upstream draws every line as one plain
 #     string; there is no colour in it beyond the status bar and the
 #     selection.
+#   * indent as one unit — tab_width spaces move and delete together, and
+#     a line ending in ':' opens a block.
+#   * io_device.on_view(editor, top, total, height) after each redraw, so
+#     a host can drive a scrollbar. Upstream has no such hook.
 PYE_VERSION = " V2.79-tulip "
 
 # ---- TULIP: syntax highlighting -------------------------------------
@@ -473,6 +477,11 @@ class Editor:
                         self.clear_to_eol()
                     Editor.scrbuf[c] = l
                 line += 1
+        # TULIP: tell the host where we are in the document, so it can
+        # keep a scrollbar in step. The io_device is free not to care.
+        if hasattr(self.io_device, "on_view"):
+            self.io_device.on_view(self, self.top_line, self.total_lines,
+                                   Editor.height)
         self.goto(Editor.height, 0)
         self.hilite(1)
         self.wr(
