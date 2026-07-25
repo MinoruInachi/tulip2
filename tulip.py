@@ -11,6 +11,109 @@ import surfer
 
 W, H = 1024, 600
 
+# tulip5's fonts, all surfer built-ins reached by name — nothing is baked
+# in this repo. The console needs a monospace face (a textgrid sizes its
+# cell from 'M' and surfer refuses a proportional one); the UI is Adobe
+# X11 Helvetica, which is a real bitmap font at each designed size rather
+# than one outline scaled, so it stays crisp with no antialiasing.
+CONSOLE_FONT = "bigblue12"
+# The console's ground: gamma9001's unselected-beat purple, so the REPL
+# sits in the app palette instead of on black. Text stays white — this is
+# dark enough (#241a3e) to keep a 1-bit terminal face crisp against it.
+CONSOLE_BG = surfer.rgb(36, 26, 62)
+SCROLLBACK = (10, 4, 2)   # screens of console history to try, most first
+FONT_SMALL = "helvR08"
+FONT_BIG = "helvR18"
+
+
+# ---- the boot banner's module list ----
+#
+# Scanned off sys.path, so a .py dropped next to tulip.py shows up with no
+# edit here. The catch: MicroPython cannot enumerate FROZEN modules, and on
+# device (and web) every shipped app is frozen — invisible to a directory
+# scan. So those are named, and only used where the scan can't see them.
+# Two lists because the two builds freeze different sets — keep each in
+# step with its manifest.
+FROZEN_MODULES = ("amy", "amybench", "bench", "fontshow", "forest",   # device
+                  "gamma9001", "padtest", "parallax", "pulse", "space",
+                  "voices")
+# web (bindings/tulip5/web/manifest.py) is smaller: no c_amy is built for
+# the browser, so every app that makes a sound is left out rather than
+# listed here and then failing to import.
+WEB_MODULES = ("fontshow", "forest", "padtest", "pulse", "space")
+
+# on the path but not things to type at a prompt: the environment itself,
+# its tests, and the generated data/asset tables that apps import
+_NOT_MODULES = ("tulip", "repl", "main", "boot", "setup", "test_surfer",
+                "fs", "pysh", "vt", "edit", "tulip_pye")   # plumbing, not apps
+_DATA_TAILS = ("_assets", "_sounds", "_patches", "_font")
+
+
+def modules():
+    """Sorted names the user can `import` from here."""
+    import os
+    names = {}
+    if sys.platform == "webassembly":
+        for n in WEB_MODULES:
+            names[n] = True
+    elif sys.platform not in ("linux", "darwin"):
+        # device: the apps are frozen, so a scan would show nothing
+        for n in FROZEN_MODULES:
+            names[n] = True
+    for p in sys.path:
+        if not p or p == ".frozen":
+            continue
+        try:
+            entries = os.listdir(p)
+        except OSError:
+            continue                    # not a directory we can read
+        for e in entries:
+            if e.endswith(".py"):
+                n = e[:-3]
+            else:
+                try:
+                    os.stat(p + "/" + e + "/__init__.py")   # a package
+                    n = e
+                except OSError:
+                    continue
+            if n.startswith("_") or n in _NOT_MODULES:
+                continue
+            data = False
+            for tail in _DATA_TAILS:     # MP's endswith takes no tuple
+                if n.endswith(tail):
+                    data = True
+            if not data:
+                names[n] = True
+    return sorted(names.keys())
+
+
+def _fix_amy_path():
+    """Make `import amy` find amy's Python PACKAGE, not the submodule.
+
+    MicroPython puts the main script's directory at sys.path[0], and on
+    the desktop that is the repo root — which holds the amy submodule as
+    a plain directory. `import amy` finds THAT first and gets an empty
+    namespace package: it imports fine, `amy.send` and `amy.PCM` don't
+    exist, and an app dies at its first note. Half-built UI, no obvious
+    cause. So hoist whichever path entry actually holds amy/__init__.py.
+
+    A no-op on device (the manifest freezes the package) and whenever the
+    right entry is already first.
+    """
+    import os
+    for p in list(sys.path):
+        try:
+            os.stat(p + "/amy/__init__.py")
+        except OSError:
+            continue                 # no package here — keep looking
+        if sys.path[0] != p:
+            sys.path.remove(p)
+            sys.path.insert(0, p)
+        return
+
+
+_fix_amy_path()
+
 # Apps that need per-frame work (playback, animation) set this to a
 # callable instead of running their own loop — on web a blocking loop
 # inside an exec freezes the tab. Called once per frame after the REPL;
@@ -53,14 +156,27 @@ class Console:
     """A terminal-lite on a textgrid: sequential write() with wrap and
     scroll, plus an edited input line with an inverse-video cursor."""
 
-    def __init__(self, cols, rows, font=None, x=0, y=0):
+    def __init__(self, cols, rows, font=CONSOLE_FONT, x=0, y=0):
         self.cols, self.rows = cols, rows
-        self.fg = surfer.rgb(255, 255, 255)   # white on black — BigBlue terminal
-        self.bg = surfer.rgb(0, 0, 0)
-        if font is not None:
-            self.grid = surfer.textgrid(cols, rows, self.fg, self.bg, font)
-        else:
-            self.grid = surfer.textgrid(cols, rows, self.fg, self.bg)
+        self.fg = surfer.rgb(255, 255, 255)   # white on purple — BigBlue terminal
+        self.bg = CONSOLE_BG
+        self.grid = surfer.textgrid(cols, rows, self.fg, self.bg, font)
+        # Scrollback: drag the console to look back at what scrolled off,
+        # and a thin bar appears on the right while there is history. Any
+        # write snaps to the bottom, so typing brings you back.
+        #
+        # Ten screens is ~500 KB of cells at 128x50. That is a plain
+        # calloc, and on the P4 it lands in PSRAM: IDF's SPIRAM_USE choice
+        # defaults to SPIRAM_USE_MALLOC (nothing has to enable it), and
+        # SPIRAM_MALLOC_ALWAYSINTERNAL defaults to 16 KB, so an allocation
+        # this size prefers external RAM. The ladder is belt-and-braces
+        # for a full heap, not an expected fallback; 0 means the console
+        # behaves exactly as it did before.
+        self.scrollback = 0
+        for mult in SCROLLBACK:
+            if self.grid.scrollback(mult):
+                self.scrollback = mult
+                break
         self.grid.x_pos = x
         self.grid.y_pos = y
         surfer.screen().add(self.grid)
@@ -92,9 +208,32 @@ class Console:
             under = text[ccol] if ccol < len(text) else " "
             self.grid.set_cell(ccol, self.row, under, self.bg, self.fg)
 
+    def clear(self):
+        """Blank the console. `clear` at the prompt goes through _Clear."""
+        blank = " " * self.cols
+        for r in range(self.rows):
+            self.grid.set_row(r, blank)
+        self.row = 0
+        self.col = 0
+
     def commit_input(self, prompt, line):
         self.grid.set_row(self.row, prompt + line)
         self._newline()
+
+
+class _Clear:
+    """`clear` bare at the prompt — upysh's idiom: __repr__ does the work
+    and returns "", so evaluating the name is the command."""
+
+    def __init__(self, console):
+        self.c = console
+
+    def __repr__(self):
+        self.c.clear()
+        return ""
+
+    def __call__(self):
+        self.c.clear()
 
 
 class Repl:
@@ -151,10 +290,26 @@ class Repl:
             # sys.print_exception needs a native stream on the unix port
             buf = io.StringIO()
             sys.print_exception(e, buf)
-            self.c.write(buf.getvalue())
+            tb = buf.getvalue()
+            self.c.write(tb)
+            print(tb, end="")
+            # Re-front the console, exactly as the ^C path does. An app
+            # that throws PART WAY through building its scene leaves that
+            # scene parented and covering the console — the traceback
+            # lands on a grid nobody can see, and the symptom presents as
+            # "the UI came up but the buttons do nothing" (they do: the
+            # callbacks are assigned after the line that threw).
+            self.c.grid.detach()
+            surfer.screen().add(self.c.grid)
+
+    TAB_WIDTH = 4          # what a Tab inserts at the prompt
 
     def key(self, kind, text, shift):
         if kind == surfer.KEY_TEXT:
+            # the console has no tab stops, and an unrendered \t would
+            # show as a hole in the line
+            if text == "\t":
+                text = " " * self.TAB_WIDTH
             self.line = self.line[: self.cursor] + text + self.line[self.cursor :]
             self.cursor += len(text)
         elif kind == surfer.KEY_BACKSPACE and self.cursor > 0:
@@ -211,33 +366,26 @@ def main():
     surfer.init(W, H)
     print("Welcome to Tulip 5")
 
-    # TULIP's console font: BigBlue Terminal Plus, 8x12, no antialiasing,
-    # loaded at runtime (surfer.font). Falls back to surfer's default if
-    # the blob module isn't on the path.
-    try:
-        import bigblue_font
-        font = surfer.font(bigblue_font.FONT)
-    except (ImportError, ValueError):
-        font = None
-
-    white, black = surfer.rgb(255, 255, 255), surfer.rgb(0, 0, 0)
-    cell = surfer.textgrid(1, 1, white, black, font) if font \
-        else surfer.textgrid(1, 1)
-    cols, rows = W // max(1, cell.w), H // max(1, cell.h)
-    cell.destroy()
+    # TULIP's console font: BigBlue Terminal Plus at its 8x12 design size,
+    # a surfer built-in reached by name. It is a true bitmap face — the
+    # bake carries no antialiasing at all — which is what keeps the
+    # textgrid cell composer cheap and the terminal crisp.
+    cell = surfer.font(CONSOLE_FONT)
+    cols, rows = W // max(1, cell.cell_w), H // max(1, cell.cell_h)
 
     # module globals: app/hosts reach these as tulip.console / .screen / .repl
     global console, screen, repl
-    console = Console(cols, rows, font)
+    console = Console(cols, rows)
     console.write("Welcome to Tulip 5 (%dx%d)\n" % (W, H))
 
     # UI layer sits in front of the console text, tulip-style
     screen = UIScreen()
 
-    # AMY, the synth: on the device the AMYboard shell hangs off
-    # I2S/I2C/UART (drivers/amy_p4.c). start() probes for the shell's
-    # codec and quietly declines when it isn't wired, so the same
-    # firmware boots with or without it. Desktop/web have no c_amy yet.
+    # AMY, the synth. Two drivers behind one module: on device the
+    # AMYboard shell hangs off I2S/I2C/UART (drivers/amy_p4.c) and start()
+    # probes for its codec, quietly declining when it isn't wired, so the
+    # same firmware boots either way. On the desktop it is miniaudio and
+    # the default output device (drivers/amy_desktop.c). Web has no c_amy.
     try:
         import c_amy
         if c_amy.start():
@@ -248,20 +396,61 @@ def main():
     except ImportError:
         pass
 
+    # The user's filesystem: a real directory on the desktop, the board's
+    # vfs partition on device. Done before the module list, because the
+    # scan picks up whatever .py files live there.
+    try:
+        import fs
+        here = fs.setup()
+        console.write("files: %s  (ls, cd, cat, edit, man)\n" % here)
+    except Exception as e:      # a read-only or missing home is not fatal
+        console.write("files: unavailable (%s)\n" % e)
+
+    console.write("including modules: " + ", ".join(modules()) + "\n")
+
     ns = {"surfer": surfer, "screen": screen, "console": console}
     repl = Repl(console, ns)
     ns["repl"] = repl
+
+    # pysh at the prompt: `ls` bare, `cd("x")`, `cat("f")`. Its output has
+    # to reach the console rather than the serial terminal, so hand it the
+    # REPL's print — the module keeps the builtin otherwise.
+    try:
+        import pysh
+        pysh.echo = repl._print
+        for _n in ("ls", "pwd", "cd", "cat", "head", "cp", "mv", "rm",
+                   "mkdir", "rmdir", "df", "man"):
+            ns[_n] = getattr(pysh, _n)
+        ns["pysh"] = pysh
+        ns["clear"] = _Clear(console)
+    except ImportError:
+        pass
+
+    # the editor: edit("file.py"), or edit() for an empty buffer
+    try:
+        from edit import edit
+        ns["edit"] = edit
+    except ImportError:
+        pass
 
     import os
     feed = os.getenv("SURF_REPL_FEED") if hasattr(os, "getenv") else None
     shot = os.getenv("SURF_SHOT") if hasattr(os, "getenv") else None
     state = {"frames": 0}
 
+    # Web: writes land in memory and reach IndexedDB only on syncfs, so
+    # flush on a divider. ~2s at 60fps, tulipcc's approach — emscripten's
+    # autoPersist alone drops the last edits often enough to matter.
+    fs_sync_every = 120 if sys.platform == "webassembly" else 0
+
     def _frame():
         """One tick of Tulip 5; False when the host wants to quit."""
         global app_frame
         if not surfer.tick():
             return False
+        if fs_sync_every and state["frames"] % fs_sync_every == 0:
+            import fs
+            fs.sync()
         for kind, text, shift in surfer.keys():
             repl.key(kind, text, shift)
         if app_frame is not None and app_frame() is False:

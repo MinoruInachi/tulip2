@@ -9,9 +9,15 @@
 # note-off (contact-id diffing makes that free); several fingers on one
 # key refcount so no note sticks. amy.send(synth=channel, ...) plays.
 import time
+import sys
+
 import surfer
 
 W, H = 1024, 600
+
+# tulip5's UI faces, surfer built-ins by name (see tulip.py): Adobe X11
+# Helvetica, a real bitmap face at each designed size.
+FONT_SMALL, FONT_BIG = "helvR08", "helvR18"
 KB_Y = 380                    # keyboard occupies KB_Y..H
 KB_H = H - KB_Y
 NWHITE = 21                   # 3 octaves
@@ -195,14 +201,15 @@ ROWH = 30
 def patch_list(root, x, w, title, base, count, on_pick):
     """One scrolling patch bank; returns the select-highlight setter."""
     root.add(surfer.rect(x, 52, w, KB_Y - 60, C_PANEL))
-    root.add(surfer.label(title, x + 12, 60, C_TITLE))
+    root.add(surfer.label(title, x + 12, 60, C_TITLE, FONT_SMALL))
     sv = surfer.scrollview(x + 6, 86, w - 12, KB_Y - 100)
     root.add(sv)
     rows = []
     for i in range(count):
         r = surfer.rect(2, i * ROWH + 1, w - 32, ROWH - 2, C_LIST)
         sv.add(r)
-        lb = surfer.label(PATCHES[base + i][:24], 12, i * ROWH + 8, C_TEXT)
+        lb = surfer.label(PATCHES[base + i][:24], 12, i * ROWH + 8, C_TEXT,
+                         FONT_SMALL)
         sv.add(lb)
         rows.append(r)
         # the label overlays the rect as a SIBLING: a tap on the text
@@ -217,12 +224,19 @@ def patch_list(root, x, w, title, base, count, on_pick):
 
 
 def main():
-    surfer.init(W, H)
+    # Only bring the screen up when we ARE the program. Imported by a
+    # host (tulip mode: `import gamma9001` at the REPL) the screen is
+    # already live, and surfer.init() on a live scene is the SOFT-RESET
+    # path — surf_deinit() then rebuild — which invalidates every node
+    # the host still holds. Tulip's console is one of them, so ^C out of
+    # the app used to land on a REPL that could no longer draw.
+    if __name__ == "__main__":
+        surfer.init(W, H)
     root = surfer.screen()
     root.add(surfer.rect(0, 0, W, H, C_BG))
     root.add(surfer.rect(0, 0, W, 48, C_TOP))
-    root.add(surfer.label("Voices", 16, 8, C_TEXT, surfer.FONT_UI28))
-    patch_lbl = surfer.label(PATCHES[0][:32], 140, 14, C_TITLE)
+    root.add(surfer.label("Voices", 16, 8, C_TEXT, FONT_BIG))
+    patch_lbl = surfer.label(PATCHES[0][:32], 140, 14, C_TITLE, FONT_SMALL)
     root.add(patch_lbl)
 
     kb = Keyboard(root)
@@ -243,7 +257,7 @@ def main():
     # ---- right panel: MIDI channel + octave
     px = 684
     root.add(surfer.rect(px, 52, W - px - 8, KB_Y - 60, C_PANEL))
-    root.add(surfer.label("MIDI channel", px + 12, 60, C_TITLE))
+    root.add(surfer.label("MIDI channel", px + 12, 60, C_TITLE, FONT_SMALL))
     ch_mark = surfer.rect(px + 10, 86, 74, 32, C_MARK)
     root.add(ch_mark)
 
@@ -260,8 +274,8 @@ def main():
         root.add(b)
         b.callback = lambda _v, c=i + 1: set_channel(c)
 
-    root.add(surfer.label("octave", px + 12, 262, C_DIM))
-    oct_lbl = surfer.label("C3", px + 150, 288, C_TEXT, surfer.FONT_UI28)
+    root.add(surfer.label("octave", px + 12, 262, C_DIM, FONT_SMALL))
+    oct_lbl = surfer.label("C3", px + 150, 288, C_TEXT, FONT_BIG)
     root.add(oct_lbl)
 
     def shift_oct(d):
@@ -317,7 +331,6 @@ def main():
                 return False
         return True
 
-    import sys
     if sys.platform == "webassembly":
         import repl
         repl.app_frame = _step

@@ -19,6 +19,146 @@ user of surfer want this?" If no, find a way to do it on top of surfer's
 Python API instead. Submodule bumps are fine; drive-by feature additions to
 surfer from a tulip5 task are not — ask first.
 
+## The filesystem
+
+`fs.py` gives every target one user directory and `setup()` chdirs into
+it at boot, putting it and its `lib/` on `sys.path` — so a `.py` dropped
+there is importable and shows up in the boot banner's module list.
+
+| | where | notes |
+|---|---|---|
+| desktop | `~/.local/share/tulipcc2/` | `~/Documents/tulipcc2/` if there's no XDG dir — tulipcc's fallback |
+| device | `/` | **nothing to mount.** MicroPython's own frozen `_boot.py` mounts the board's `vfs` FAT partition there and formats it on first boot; the partition CSV already gives it the 6 MiB left after the 6 MiB app and 4 MiB drum banks |
+| web | `/tulipcc2/` | **IDBFS** (IndexedDB), so files survive a reload. `drivers/fs_web.c` mounts it; the host page waits for the initial `syncfs(true)` before booting tulip, so the first `ls` is the truth. Writes reach the store on `fs.sync()` — tulip.py calls it on a 120-frame divider and `pagehide` flushes a closing tab |
+
+`pysh.py` is the shell: `ls` bare, `cd("x")`, `cat`, `head`, `cp`, `mv`,
+`rm`, `mkdir`, `rmdir`, `df`, `man`, `clear`. Adapted from upysh
+(micropython-lib, MIT) with one change that matters — tulip's REPL prints
+to the console on the glass, not to stdout, so pysh routes output through
+`pysh.echo`, which tulip.py rebinds at boot. Leave it as the builtin
+`print` and every listing lands in the serial terminal instead.
+
+## Console scrollback
+
+The console keeps ten screens of history (`SCROLLBACK` in tulip.py):
+drag it to look back, a thin bar shows on the right while there is
+history, and typing snaps to the bottom. That is surfer's textgrid
+feature (`grid.scrollback(mult)`, `grid.view()`, `grid.history()`), not
+tulip code — see surfer's CLAUDE.md for the ring.
+
+Those cells are a plain calloc, and on the P4 that lands in **PSRAM**:
+IDF's `choice SPIRAM_USE` defaults to `SPIRAM_USE_MALLOC` — no fragment
+has to enable it, and none of ours overrides it — while
+`SPIRAM_MALLOC_ALWAYSINTERNAL` defaults to 16 KB, so an allocation this
+size prefers external RAM. (`sdkconfig.p4` setting
+`SPIRAM_MALLOC_RESERVE_INTERNAL` is the tell: that option only exists
+under `SPIRAM_USE_MALLOC`.) This is a different mechanism from AMY's
+`ram_caps_* = MALLOC_CAP_SPIRAM`, which is an explicit
+`heap_caps_malloc`. The `(10, 4, 2)` ladder is belt-and-braces for a full
+heap rather than an expected fallback; `Console.scrollback` records what
+was granted. Still unrun on hardware.
+
+## The editor, and the terminal under it
+
+`edit("file.py")` opens **tulip-pye** (`tulip_pye.py`), tulip5's fork of
+robert-hh's Micropython-Editor (MIT) — forked, not vendored, because it is
+expected to diverge; every change is marked `TULIP` in the body. `edit()`
+with no argument gives an empty buffer that asks for a name on save.
+Commands are pye's: Ctrl-S save, Ctrl-Q quit, Ctrl-F find, Ctrl-Z undo.
+
+Divergence so far: **syntax highlighting**. Upstream draws each line as
+one plain string and has no colour beyond the status bar and the
+selection. The fork adds a Python scanner (`tokenize()` — a scanner, not
+a regex, since it runs per visible line on every redraw) and
+`wr_syntax()`, which tokenizes the FULL line and clips the runs to the
+visible window, so a string starting left of the margin keeps its colour
+when you scroll right. Monokai, emitted as 24-bit SGR. Selected text
+stays plain — it is already inverted, and colour would fight it. A
+triple-quoted block colours only on the lines its quotes appear on: the
+scanner carries no state between lines.
+
+Second divergence: **indent as one unit**, `Editor.tab_width` (4). Tab
+inserts to the next stop; backspace over a full indent removes all four
+spaces; left/right step across one; and Enter after a line whose code
+ends in `:` opens a block one level deeper (a `:` inside a comment does
+not count). Python is indented in spaces, and an editor that moves one
+space at a time makes you press the key four times for something you
+think of as one keystroke.
+
+Tab needed plumbing before any of that could work: SDL only sometimes
+emits `0x09` as text and the control-character filter drops it, so the
+hal now pushes Tab explicitly, and the device's HID path used to turn it
+into a *space*. tulip's REPL expands a typed Tab to `Repl.TAB_WIDTH`
+spaces, since the console has no tab stops and would draw a raw `\t` as
+a hole.
+
+`Editor.syntax = False` turns highlighting off. And note MicroPython's `str` has
+`isalpha`/`isdigit` but **not** `isalnum` — using it raised on every
+redraw, and pye catches exceptions into its status line and retries, so
+the editor spun until the OOM killer arrived instead of showing an error.
+
+pye is written against a *terminal*: it emits VT escape sequences and
+reads keystrokes as characters, and knows nothing about a textgrid. So:
+
+- `vt.py` is a VT100/ANSI terminal on a surfer textgrid — CUP, EL, ED,
+  SGR colour, DECSTBM scroll regions, IND/RI, cursor visibility. It keeps
+  a **shadow buffer**, because surfer's textgrid can be written but not
+  read and a scroll region has to move rows the terminal cannot see. The
+  region scroll leans on `grid_scroll` (one operation for the whole grid)
+  and then repaints only the rows that were supposed to stay put — two
+  rows for pye, not fifty.
+- `edit.py` hands pye an io_device joining that terminal to surfer's key
+  queue, with `vt.key_bytes()` turning key events into the sequences
+  pye's KEYMAP expects. pye's loop blocks in `rd()`, so that is where the
+  frame pump lives: every wait tick advances surfer and paints the cursor.
+
+This is deliberately a *stream* parser rather than a set of goto/clear
+calls, because an ssh session is the same problem with the bytes arriving
+from a socket. `make test-edit` drives the whole chain headlessly.
+
+Two Tulip-specific deviations from stock pye: Ctrl-C stays the global
+interrupt rather than pye's copy, and Esc closes the surfer window rather
+than reaching the editor — so quit with Ctrl-Q. Ctrl+letter reaches
+programs as its control character (surfer's SDL hal), which is what makes
+pye's command set work at all.
+
+## An app must not re-init the screen
+
+`surfer.init()` on an already-live scene is the **soft-reset** path:
+`surf_deinit()` then rebuild, because after Ctrl-D the VM has dropped
+every Python object and stale nodes must not outlive it. An app that
+calls it while a host is running invalidates every node the host still
+holds — tulip's console among them, so ^C out of the app lands on a REPL
+that can no longer draw (a solid-colour screen that still accepts typed
+commands). Every app therefore guards it:
+
+```python
+if __name__ == "__main__":      # imported by tulip mode -> screen is up
+    surfer.init(W, H)
+```
+
+## Fonts: none live here
+
+Every face tulip5 draws is a **surfer built-in, reached by name** —
+`surfer.label(s, x, y, c, "helvR18")`, `surfer.textgrid(..., "bigblue12")`.
+This repo bakes nothing, ships no TTF, and freezes no font module;
+surfer's `gen` (already a prerequisite of `mpy` and of the device build)
+produces the whole registry. `surfer.fonts()` lists what exists,
+`surfer.fonts(True)` the monospace subset — a textgrid sizes its cell
+from 'M', so surfer refuses a proportional face outright.
+
+The house convention, defined in tulip.py and mirrored by each app:
+
+| | face | why |
+|---|---|---|
+| small labels | `helvR08` | Adobe X11 Helvetica — a *designed* bitmap at each size, so it stays crisp with no AA |
+| titles, big readouts | `helvR18` | same family; `helvB*` is the bold cut if a title needs weight |
+| the console | `bigblue12` | mono, and a true bitmap (0.0% gray) — keeps the textgrid cell composer cheap |
+
+A new size is a rule in **surfer's** Makefile plus its name in
+`TTF_NAMES`, never a bake here. `import fontshow` (or `make fontshow`)
+draws every registered face, one line each, with its measured metrics.
+
 ## Build & test
 
 ```
@@ -28,10 +168,13 @@ make run          # boot tulip mode (on-screen REPL)
 make test         # headless: feeds `import gamma9001` to the REPL,
                   # screenshots to build/tulip5_smoke.ppm — the
                   # acceptance test for any change
+make fontshow     # every font in surfer's registry, paged
+make test-fontshow # ... headless, one screenshot per page
 make esp32-p4     # TULIP_P4  board: chip rev v1.x, IDF v5.5.1, 360 MHz
 make esp32-p4x    # TULIP_P4X board: chip rev v3.1, IDF v5.5.3, 400 MHz
-make web          # tulip mode in a canvas (needs emscripten);
-                  # make web-run serves surfer/build/web on :8000
+make web          # tulip mode in a canvas (needs emscripten); tulip5's
+                  # own variant, bindings/tulip5/web/
+make web-run      # ... served on :8000
 ```
 
 `make test` must stay green. Device-only work uses `make esp32-p4-flash
@@ -109,6 +252,26 @@ Tulip mode + examples still live in surfer (`bindings/surfer/tulip.py`,
 submodule. That application layer is next to migrate here. `make mac` /
 `make web` still build surfer's desktop/browser forms (surfer's own SDL
 port drives those).
+
+**AMY is live on the mac build too**, through the same `c_amy` module:
+`drivers/amy_desktop.c` is the desktop twin of `amy_p4.c`, wired to amy's
+miniaudio backend (default output device, 44.1 kHz) instead of I2S, plus
+CoreMIDI in via amy's `macos_midi.m`. tulip.py auto-starts it and the
+startup bleep tells you the chain works. Gamma 9001's banks are real
+here: `amy/build/drums_bin.c` (3.7 MB, generated) links the same bytes
+the device mmaps from its `drums` partition, so presets 256+ sound.
+
+`make mac` is driven by **tulip5**, not by surfer's `mpy` target —
+`bindings/tulip5/micropython.mk` is the make-side twin of
+`micropython.cmake`: it includes surfer's own usermod fragment (with
+`USERMOD_DIR` pinned to surfer's dir), then adds amy and our driver.
+Three traps, all documented in-file: amy's warning relaxations must ride
+`CFLAGS_EXTRA` (the port appends `CFLAGS_USERMOD` *before* its own
+`-Werror`, and the last flag wins); `-DMACOS` is what makes amy_midi.h
+hand MIDI to the host, without which the link fails on `run_midi`; and
+MP's rules compile `.c` only, so the Objective-C MIDI backend is
+pre-built into a one-object archive. MP does not rebuild on flag changes
+— after touching those defines, delete `micropython/ports/unix/build-standard`.
 
 **AMY is live on device**: the pinned `amy/` submodule compiles
 unmodified into both boards, driven by `drivers/amy_p4.c` — the

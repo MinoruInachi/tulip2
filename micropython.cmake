@@ -76,6 +76,11 @@ target_sources(usermod_surfer INTERFACE
     ${SURFER_DIR}/src/text/textinput.c
     ${SURFER_DIR}/src/text/textgrid.c
     ${SURFER_DIR}/src/text/fontload.c
+    # surfer's built-in font registry (surf_font_builtin*): ONE generated
+    # TU owning every baked atlas, because font headers declare their
+    # pixels static const — a second includer would duplicate 1.25 MiB.
+    # `make -C surfer gen` (run by device_build) produces it.
+    ${SURFER_DIR}/build/gen/font_registry.c
     ${SURFER_DIR}/src/widgets/knob.c
     ${SURFER_DIR}/src/widgets/slider.c
     ${SURFER_DIR}/src/widgets/checkbox.c

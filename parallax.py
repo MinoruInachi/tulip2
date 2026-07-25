@@ -29,6 +29,10 @@ import time
 import surfer
 
 W, H = 1024, 600
+
+# tulip5's UI faces, surfer built-ins by name (see tulip.py): Adobe X11
+# Helvetica, a real bitmap face at each designed size.
+FONT_SMALL, FONT_BIG = "helvR08", "helvR18"
 SW = 2048                     # strip width; % 64 == 0 so tiles seam cleanly
 SKY_H = 212                   # disjoint bands: sky / mountains / ground
 MT_H = 260
@@ -390,9 +394,9 @@ def main():
     # on-screen meters (top-left, over the slow sky band; static
     # overlays on a fast band cost their small bboxes per frame):
     # "34 fps (35)" = measured (vsync lock target), cpu busy per core
-    meter = surfer.label("-- fps", 12, 8, surfer.rgb(255, 255, 160))
+    meter = surfer.label("-- fps", 12, 8, surfer.rgb(255, 255, 160), FONT_SMALL)
     scene.add(meter)
-    cpu_meter = surfer.label("", 12, 30, surfer.rgb(255, 255, 160))
+    cpu_meter = surfer.label("", 12, 30, surfer.rgb(255, 255, 160), FONT_SMALL)
     scene.add(cpu_meter)
 
     state = {"frames": 0, "t0": time.ticks_ms(), "n": 0}

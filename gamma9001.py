@@ -14,9 +14,15 @@
 # Desktop/web (no c_amy): the UI runs silent, same as the old demo.
 import math
 import time
+import sys
+
 import surfer
 
 W, H = 1024, 600
+
+# tulip5's UI faces, surfer built-ins by name (see tulip.py): Adobe X11
+# Helvetica, a real bitmap face at each designed size.
+FONT_SMALL, FONT_BIG = "helvR08", "helvR18"
 NUM_CH = 8
 NUM_STEPS = 16
 NUM_PATTERNS = 16
@@ -212,11 +218,11 @@ class GKnob:
         self.on = on
         self.k = surfer.knob(x, y, 40)
         parent.add(self.k)
-        self.name = surfer.label(label, x - 8, y + 42, C_DIM)
+        self.name = surfer.label(label, x - 8, y + 42, C_DIM, FONT_SMALL)
         self.name.set_wrap(56)
         self.name.set_align(surfer.ALIGN_CENTER)
         parent.add(self.name)
-        self.val = surfer.label("", x - 8, y + 58, C_VAL)
+        self.val = surfer.label("", x - 8, y + 58, C_VAL, FONT_SMALL)
         self.val.set_wrap(56)
         self.val.set_align(surfer.ALIGN_CENTER)
         parent.add(self.val)
@@ -276,16 +282,23 @@ class Pad:
 
 
 def main():
-    surfer.init(W, H)
+    # Only bring the screen up when we ARE the program. Imported by a
+    # host (tulip mode: `import gamma9001` at the REPL) the screen is
+    # already live, and surfer.init() on a live scene is the SOFT-RESET
+    # path — surf_deinit() then rebuild — which invalidates every node
+    # the host still holds. Tulip's console is one of them, so ^C out of
+    # the app used to land on a REPL that could no longer draw.
+    if __name__ == "__main__":
+        surfer.init(W, H)
     root = surfer.screen()
     root.add(surfer.rect(0, 0, W, H, C_BG))
 
     # ---------------- top bar
     root.add(surfer.rect(0, 0, W, 48, C_TOP))
-    root.add(surfer.label("Gamma", 16, 8, C_TEXT, surfer.FONT_UI28))
-    root.add(surfer.label("9001", 106, 8, C_TITLE, surfer.FONT_UI28))
+    root.add(surfer.label("Gamma", 16, 8, C_TEXT, FONT_BIG))
+    root.add(surfer.label("9001", 106, 8, C_TITLE, FONT_BIG))
 
-    pos_lbl = surfer.label("1.1", 420, 14, C_TEXT, surfer.FONT_UI28)
+    pos_lbl = surfer.label("1.1", 420, 14, C_TEXT, FONT_BIG)
     root.add(pos_lbl)
 
     play = surfer.button(230, 9, 48, 30, "play")
@@ -323,7 +336,7 @@ def main():
         y = ch * ROW_H
         sv.add(surfer.rect(0, y, W - 16, ROW_H - 4, C_ROW[ch % 2]))
         nm = surfer.label(SOUNDS[state["channels"][ch]["sample"]][0][:14],
-                          10, y + 36, C_TITLE)
+                          10, y + 36, C_TITLE, FONT_SMALL)
         sv.add(nm)
         name_lbls.append(nm)
         tappable(nm, lambda c=ch: open_chooser(c))
@@ -362,7 +375,7 @@ def main():
     def build_chooser():
         chooser.add(surfer.rect(160, 30, 704, 540, C_PANEL))
         title = surfer.label("pick a sound", 180, 42, C_TITLE,
-                             surfer.FONT_UI28)
+                             FONT_BIG)
         chooser.add(title)
         close = surfer.button(770, 40, 80, 30, "close")
         chooser.add(close)
@@ -374,12 +387,12 @@ def main():
         for idx, (name, preset, root_n, hdr) in enumerate(SOUNDS):
             if name is None:
                 banks.append((hdr, y))
-                lsv.add(surfer.label(hdr, 16, y + 8, C_TITLE))
+                lsv.add(surfer.label(hdr, 16, y + 8, C_TITLE, FONT_SMALL))
                 y += ROWH
                 continue
             r = surfer.rect(8, y + 2, 650, ROWH - 4, C_LIST)
             lsv.add(r)
-            lb = surfer.label(name, 20, y + 8, C_TEXT)
+            lb = surfer.label(name, 20, y + 8, C_TEXT, FONT_SMALL)
             lsv.add(lb)
 
             def pick(i=idx, rr=r):
@@ -419,7 +432,7 @@ def main():
 
     def panel(x, w, title):
         page2.add(surfer.rect(x, 0, w, H - 60, C_PANEL))
-        page2.add(surfer.label(title, x + 10, 8, C_TITLE))
+        page2.add(surfer.label(title, x + 10, 8, C_TITLE, FONT_SMALL))
         return x
 
     px = panel(8, 300, "pattern")
@@ -514,7 +527,7 @@ def main():
     sync_mark = surfer.rect(px + 40, 252, 62, 30, C_MARK)
     sync_mark.hidden = True
     page2.add(sync_mark)
-    page2.add(surfer.label("echo sync", px + 320, 260, C_DIM))
+    page2.add(surfer.label("echo sync", px + 320, 260, C_DIM, FONT_SMALL))
 
     def echo_sync_ms(div):
         return min(743, int(60000 / state["bpm"] / div))
@@ -552,7 +565,7 @@ def main():
           lambda v: "%.1f" % v, master_changed)
     page2.add(surfer.label("%d\nsounds" %
                            sum(1 for s_ in SOUNDS if s_[0]),
-                           px + 16, 160, C_DIM))
+                           px + 16, 160, C_DIM, FONT_SMALL))
 
     # ---------------- page switching
     current = ["pattern"]
@@ -642,7 +655,6 @@ def main():
                 return False
         return True
 
-    import sys
     if sys.platform == "webassembly":
         import repl
         repl.app_frame = _step

@@ -75,9 +75,9 @@ static bool usage_to_key(uint8_t u, uint8_t mods, surfer_key *out)
     switch (u) {
     case 0x28: out->kind = SURFER_KEY_ENTER; return true;
     case 0x2a: out->kind = SURFER_KEY_BACKSPACE; return true;
-    case 0x2b: out->kind = SURFER_KEY_TEXT;  /* tab → space-ish */
+    case 0x2b: out->kind = SURFER_KEY_TEXT;  /* tab, as a terminal sends it */
                out->shift = false;
-               out->utf8[0] = ' ';
+               out->utf8[0] = '\t';
                return true;
     case 0x4a: out->kind = SURFER_KEY_HOME; return true;
     case 0x4b: out->kind = SURFER_KEY_PGUP; return true;
@@ -109,9 +109,26 @@ static void emit_usage(uint8_t u, uint8_t mods)
      * tulip.py catches it and re-fronts the console. The key does NOT
      * also go to surfer's queue — apps never see the ^C. 0x06 = HID
      * usage for C; 0x11 = LCtrl/RCtrl modifier bits. */
-    if (u == 0x06 && (mods & 0x11) != 0) {
-        mp_sched_keyboard_interrupt();
-        return;
+    if ((mods & 0x11) != 0) {
+        surfer_key c;
+        memset(&c, 0, sizeof c);
+        switch (u) {
+        case 0x06:                      /* ^C */
+            mp_sched_keyboard_interrupt();
+            return;
+        /* readline's line editing, delivered as the named keys so nothing
+         * downstream needs chord handling (0x04 = A, 0x08 = E) */
+        case 0x04:                      /* ^A -> start of line */
+            c.kind = SURFER_KEY_HOME;
+            surf_key_event(&c);
+            return;
+        case 0x08:                      /* ^E -> end of line */
+            c.kind = SURFER_KEY_END;
+            surf_key_event(&c);
+            return;
+        default:
+            break;                      /* other chords: plain keys */
+        }
     }
     surfer_key k;
     if (usage_to_key(u, mods, &k))

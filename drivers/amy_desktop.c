@@ -1,0 +1,210 @@
+/* AMY on the desktop (MicroPython unix port, the SDL build).
+ *
+ * The same `c_amy` module drivers/amy_p4.c exposes on the P4, wired to
+ * amy's miniaudio backend instead of I2S: amy_start() opens the default
+ * output device and runs its own render thread, so from Python this is
+ * the device surface exactly — `import amy; amy.send(synth=1, vel=1,
+ * note=60)` and you hear it. tulip.py's auto-start needs no target
+ * knowledge; it just imports c_amy and calls start().
+ *
+ * amy's render runs on miniaudio's audio thread and never enters the
+ * MicroPython VM — the only crossing is amy_add_message() from the VM
+ * thread, which amy's own event queue serializes. That is why this file
+ * needs no locking of its own.
+ *
+ * What is NOT here, because the hardware isn't:
+ *   MIDI — the device reads a UART; the mac equivalent is CoreMIDI,
+ *          which is an Objective-C TU (amy ships src/macos_midi.m) and
+ *          a permission surface, so midi_in() stays empty here.
+ *   CV   — I2C DACs on the AMYboard shell. cv_out/cv_in raise; the
+ *          osc->CV routing call no-ops, because the amy package binds it
+ *          at import and must not blow up on a board without it.
+ */
+#include <string.h>
+
+#include "py/obj.h"
+#include "py/runtime.h"
+
+#include "amy.h"
+
+static bool amy_running;
+
+#ifdef GAMMA9001
+/* The Gamma 9001 drum banks (presets 256+): a raw int16 blob the platform
+ * hands amy before it renders. The device mmaps it from a flash
+ * partition; here it is linked in as C data (amy/build/drums_bin.c, the
+ * same file the web build uses). Until the pointer is set those presets
+ * are silently absent — which is exactly how a missing blob presents:
+ * gamma9001's UI runs, its baked TR-808 kit sounds, and every gamma-bank
+ * pad is quiet. */
+extern const int16_t gamma9001_pcm_data[];
+#endif
+
+/* ------------------------------------------------------------------ */
+
+static bool desktop_amy_start(void)
+{
+    if (amy_running)
+        return true;
+
+    amy_config_t c = amy_default_config();
+    c.audio = AMY_AUDIO_IS_MINIAUDIO;
+    /* -1 = let miniaudio pick the system default device, which is what
+     * "it should just work" means on a laptop whose output moves between
+     * speakers, headphones and whatever HDMI thing got plugged in. */
+    c.playback_device_id = -1;
+    c.capture_device_id = -1;
+    /* Explicitly OFF, and not a default worth inheriting: opening a
+     * capture device on macOS raises the microphone permission dialog,
+     * and nothing in tulip5 reads audio in on the desktop yet. */
+    c.features.audio_in = 0;
+
+    /* Parity with the P4: synth 1 etc. are ready the moment tulip boots,
+     * and the startup bleep proves the whole chain — render thread,
+     * device, volume — without anyone typing a note. */
+    c.features.default_synths = 1;
+    c.features.startup_bleep = 1;
+
+    amy_start(c);
+#ifdef GAMMA9001
+    amy_set_gamma9001_pcm(gamma9001_pcm_data);
+#endif
+    amy_running = true;
+    printf("amy: running (miniaudio, %d Hz, default output device)\n",
+           AMY_SAMPLE_RATE);
+    return true;
+}
+
+/* ------------------------------------------------------------------ */
+/* the c_amy MicroPython module — the same surface amy/__init__.py      */
+/* binds in its `import c_amy` branch, plus start() and midi_in()       */
+
+static mp_obj_t c_amy_start(void)
+{
+    return mp_obj_new_bool(desktop_amy_start());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_start_obj, c_amy_start);
+
+static mp_obj_t c_amy_send_wire(mp_obj_t msg_in)
+{
+    /* amy_add_message takes a mutable char*; MP strings are const, and
+     * stored patches can run long — bounce through a static buffer */
+    static char buf[4096];
+    size_t len;
+    const char *s = mp_obj_str_get_data(msg_in, &len);
+    if (!amy_running)
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("amy not running"));
+    if (len >= sizeof buf)
+        mp_raise_ValueError(MP_ERROR_TEXT("amy message too long"));
+    memcpy(buf, s, len);
+    buf[len] = 0;
+    amy_add_message(buf);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_send_wire_obj, c_amy_send_wire);
+
+/* No MIDI source on the desktop yet (see the file header) — None means
+ * "nothing queued", which is what the callers already handle. */
+static mp_obj_t c_amy_midi_in(void)
+{
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_midi_in_obj, c_amy_midi_in);
+
+static mp_obj_t c_amy_set_cv_from_osc(mp_obj_t ch_in, mp_obj_t osc_in)
+{
+    (void)ch_in;
+    (void)osc_in;
+    return mp_const_none;              /* no CV hardware: quietly nothing */
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(c_amy_set_cv_from_osc_obj, c_amy_set_cv_from_osc);
+
+static mp_obj_t c_amy_cv_out(mp_obj_t ch_in, mp_obj_t volts_in)
+{
+    (void)ch_in;
+    (void)volts_in;
+    mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("no CV on the desktop"));
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(c_amy_cv_out_obj, c_amy_cv_out);
+
+static mp_obj_t c_amy_cv_in(mp_obj_t ch_in)
+{
+    (void)ch_in;
+    mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("no CV on the desktop"));
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_cv_in_obj, c_amy_cv_in);
+
+static mp_obj_t c_amy_ticks_ms(void)
+{
+    return mp_obj_new_int_from_uint(amy_sysclock());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_ticks_ms_obj, c_amy_ticks_ms);
+
+/* current sequencer tick (48 PPQ) — UIs derive their playhead from it */
+static mp_obj_t c_amy_seq_tick(void)
+{
+    return mp_obj_new_int_from_uint(amy_global.sequencer_tick_count);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_seq_tick_obj, c_amy_seq_tick);
+
+static mp_obj_t c_amy_render_load(void)
+{
+    return mp_obj_new_float(amy_get_render_load());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_render_load_obj, c_amy_render_load);
+
+static mp_obj_t c_amy_set_render_load_threshold(mp_obj_t t_in)
+{
+    amy_set_render_load_threshold((float)mp_obj_get_float(t_in));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_set_render_load_threshold_obj,
+                                 c_amy_set_render_load_threshold);
+
+static mp_obj_t c_amy_dump_state(void)
+{
+    show_debug(1);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_dump_state_obj, c_amy_dump_state);
+
+static mp_obj_t c_amy_live(void)
+{
+    return mp_const_none;              /* audio is already live */
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_live_obj, c_amy_live);
+
+static mp_obj_t c_amy_get_synth_commands(size_t n_args, const mp_obj_t *args)
+{
+    (void)n_args;
+    (void)args;
+    return mp_obj_new_list(0, NULL);   /* patch capture: not wired yet */
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_get_synth_commands_obj, 1, 2,
+                                           c_amy_get_synth_commands);
+
+static const mp_rom_map_elem_t c_amy_globals_table[] = {
+    {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_c_amy)},
+    {MP_ROM_QSTR(MP_QSTR_start), MP_ROM_PTR(&c_amy_start_obj)},
+    {MP_ROM_QSTR(MP_QSTR_send_wire), MP_ROM_PTR(&c_amy_send_wire_obj)},
+    {MP_ROM_QSTR(MP_QSTR_midi_in), MP_ROM_PTR(&c_amy_midi_in_obj)},
+    {MP_ROM_QSTR(MP_QSTR_set_cv_from_osc), MP_ROM_PTR(&c_amy_set_cv_from_osc_obj)},
+    {MP_ROM_QSTR(MP_QSTR_cv_out), MP_ROM_PTR(&c_amy_cv_out_obj)},
+    {MP_ROM_QSTR(MP_QSTR_cv_in), MP_ROM_PTR(&c_amy_cv_in_obj)},
+    {MP_ROM_QSTR(MP_QSTR_ticks_ms), MP_ROM_PTR(&c_amy_ticks_ms_obj)},
+    {MP_ROM_QSTR(MP_QSTR_seq_tick), MP_ROM_PTR(&c_amy_seq_tick_obj)},
+    {MP_ROM_QSTR(MP_QSTR_render_load), MP_ROM_PTR(&c_amy_render_load_obj)},
+    {MP_ROM_QSTR(MP_QSTR_set_render_load_threshold),
+     MP_ROM_PTR(&c_amy_set_render_load_threshold_obj)},
+    {MP_ROM_QSTR(MP_QSTR_dump_state), MP_ROM_PTR(&c_amy_dump_state_obj)},
+    {MP_ROM_QSTR(MP_QSTR_live), MP_ROM_PTR(&c_amy_live_obj)},
+    {MP_ROM_QSTR(MP_QSTR_get_synth_commands),
+     MP_ROM_PTR(&c_amy_get_synth_commands_obj)},
+};
+static MP_DEFINE_CONST_DICT(c_amy_module_globals, c_amy_globals_table);
+
+const mp_obj_module_t c_amy_module = {
+    .base = {&mp_type_module},
+    .globals = (mp_obj_dict_t *)&c_amy_module_globals,
+};
+MP_REGISTER_MODULE(MP_QSTR_c_amy, c_amy_module);

@@ -1,0 +1,98 @@
+/* The user filesystem in the browser: emscripten's IDBFS, so files
+ * survive a reload. This is tulipcc's approach (tulip/web/main.c), moved
+ * out of the host's C main and into a module tulip5 can call.
+ *
+ * The whole thing exists because emscripten's default MEMFS is RAM: a
+ * file written at the Tulip prompt is gone on refresh. IDBFS is the same
+ * POSIX filesystem backed by IndexedDB, with two explicit sync points —
+ * syncfs(true) reads the store into memory, syncfs(false) writes it back.
+ *
+ * Both are ASYNCHRONOUS, and this build has no ASYNCIFY (deliberately —
+ * a suspend inside the VM wedges it), so Python cannot wait for either.
+ * mount() therefore parks a flag on globalThis when the initial load
+ * lands, and the host page spins on ready() before importing tulip. That
+ * is stricter than tulipcc, which boots into a filesystem that may still
+ * be filling.
+ *
+ * autoPersist:true is set the way tulipcc sets it, and like tulipcc we do
+ * not trust it: tulip.py also calls sync() on a frame divider.
+ *
+ * EM_JS, not tulipcc's EM_ASM: the webassembly port compiles -std=c99
+ * with no CFLAGS_EXTRA hook to override it, and EM_ASM is a GNU-extension
+ * macro that hard-errors outside -std=gnu*. EM_JS has no such limit.
+ */
+#include <emscripten.h>
+
+#include "py/obj.h"
+#include "py/runtime.h"
+
+EM_JS(void, tulip_fs_mount, (const char *path), {
+    var p = UTF8ToString(path);
+    globalThis.__tulip_fs_ready = false;
+    try {
+        FS.mkdir(p);
+    } catch (e) {
+        // already there: a remount within the same page load
+    }
+    try {
+        FS.mount(IDBFS, {autoPersist: true}, p);
+    } catch (e) {
+        // already mounted — keep it, and fall through to the load, which
+        // is idempotent
+    }
+    FS.syncfs(true, function(err) {
+        if (err)
+            console.error("tulip: IDBFS load failed", err);
+        globalThis.__tulip_fs_ready = true;
+    });
+});
+
+EM_JS(int, tulip_fs_ready, (void), {
+    return globalThis.__tulip_fs_ready ? 1 : 0;
+});
+
+EM_JS(void, tulip_fs_sync, (void), {
+    FS.syncfs(false, function(err) {
+        if (err)
+            console.error("tulip: IDBFS store failed", err);
+    });
+});
+
+static mp_obj_t c_fs_mount(mp_obj_t path_in)
+{
+    tulip_fs_mount(mp_obj_str_get_str(path_in));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_fs_mount_obj, c_fs_mount);
+
+/* True once the initial syncfs(true) has landed. The host page waits on
+ * this before booting tulip, so `ls` at the first prompt is the truth. */
+static mp_obj_t c_fs_ready(void)
+{
+    return mp_obj_new_bool(tulip_fs_ready());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_fs_ready_obj, c_fs_ready);
+
+/* Push memory -> IndexedDB. Cheap when nothing changed, so a frame
+ * divider calling this is fine; the alternative is losing the last edits
+ * when the tab closes. */
+static mp_obj_t c_fs_sync(void)
+{
+    tulip_fs_sync();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_fs_sync_obj, c_fs_sync);
+
+static const mp_rom_map_elem_t c_fs_globals_table[] = {
+    {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_c_fs)},
+    {MP_ROM_QSTR(MP_QSTR_mount), MP_ROM_PTR(&c_fs_mount_obj)},
+    {MP_ROM_QSTR(MP_QSTR_ready), MP_ROM_PTR(&c_fs_ready_obj)},
+    {MP_ROM_QSTR(MP_QSTR_sync), MP_ROM_PTR(&c_fs_sync_obj)},
+};
+static MP_DEFINE_CONST_DICT(c_fs_module_globals, c_fs_globals_table);
+
+const mp_obj_module_t c_fs_module = {
+    .base = {&mp_type_module},
+    .globals = (mp_obj_dict_t *)&c_fs_module_globals,
+};
+MP_REGISTER_MODULE(MP_QSTR_c_fs, c_fs_module);

@@ -1,0 +1,367 @@
+"""A VT100/ANSI terminal on a surfer textgrid.
+
+Tulip's console is a Python object that draws where you tell it. Programs
+written for a terminal instead emit a byte stream with escape sequences in
+it — "go to row 3 column 1", "erase to end of line", "white on blue". This
+module is the piece in between: feed write() that stream and it lands on
+the glass.
+
+The editor (pye) is the first consumer; an ssh session is the same problem
+with the bytes arriving from a socket instead of a local library, which is
+why this parses a stream rather than exposing goto/clear calls.
+
+What it implements is what those two need, not the whole DEC repertoire:
+
+  CUP/HVP    ESC[row;colH        cursor to a cell
+  CUU/D/C/B  ESC[nA ESC[nB ...   relative moves
+  EL         ESC[nK              erase in line (to end / to start / all)
+  ED         ESC[nJ              erase in display
+  SGR        ESC[n;n;nm          colour, bold, reverse, reset
+  DECSTBM    ESC[top;botr        scroll region  (ESC[r resets)
+  DECTCEM    ESC[?25h / ESC[?25l cursor visible
+  IND/RI     ESC D / ESC M       scroll within the region
+  plus \\r \\n \\b \\t, and private modes are swallowed so pye turning on
+  mouse reporting (ESC[?9h) doesn't print as garbage.
+
+Anything else is parsed and dropped rather than printed — an unknown
+sequence should leave no litter on screen.
+
+THE SHADOW BUFFER is not optional. surfer's textgrid can be written but
+not read, and a scroll region has to move rows the terminal cannot see.
+So this keeps its own copy of every cell, and the grid is a projection of
+it. That also makes the scroll fast path work: grid_scroll moves the whole
+grid in one operation, so a region scroll does that and then repaints just
+the rows that were supposed to stay put — two rows for pye, rather than
+repainting the fifty-row screen a cell at a time.
+"""
+import surfer
+
+# xterm's first 8 colours and their bright variants, close enough to the
+# palette pye and ncurses programs assume they have.
+_BASE = ((0, 0, 0), (205, 49, 49), (13, 188, 121), (229, 229, 16),
+         (36, 114, 200), (188, 63, 188), (17, 168, 205), (229, 229, 229))
+_BRIGHT = ((102, 102, 102), (241, 76, 76), (35, 209, 139), (245, 245, 67),
+           (59, 142, 234), (214, 112, 214), (41, 184, 219), (255, 255, 255))
+
+
+def _rgb(idx, bright):
+    r, g, b = (_BRIGHT if bright else _BASE)[idx & 7]
+    return surfer.rgb(r, g, b)
+
+
+def _rgb256(n):
+    """xterm's 256-colour cube: 16 named, a 6x6x6 cube, then 24 greys.
+    Programs reach for this constantly over ssh, and the editor's syntax
+    palette needs colours the 8 ANSI slots simply don't have."""
+    if n < 8:
+        return _rgb(n, False)
+    if n < 16:
+        return _rgb(n - 8, True)
+    if n < 232:
+        n -= 16
+        lv = (0, 95, 135, 175, 215, 255)
+        return surfer.rgb(lv[(n // 36) % 6], lv[(n // 6) % 6], lv[n % 6])
+    g = 8 + (n - 232) * 10
+    return surfer.rgb(g, g, g)
+
+
+class Terminal:
+    """A terminal screen. Owns its own textgrid node, on top of whatever
+    is already on screen; close() takes it away again."""
+
+    def __init__(self, w=1024, h=600, font="bigblue12", parent=None):
+        cell = surfer.font(font)
+        self.cols = max(1, w // cell.cell_w)
+        self.rows = max(1, h // cell.cell_h)
+        self.fg_default = surfer.rgb(229, 229, 229)
+        self.bg_default = surfer.rgb(0, 0, 0)
+        self.grid = surfer.textgrid(self.cols, self.rows,
+                                    self.fg_default, self.bg_default, font)
+        (parent or surfer.screen()).add(self.grid)
+        # the shadow: what each cell holds, since the grid can't be read
+        self.ch = [[" "] * self.cols for _ in range(self.rows)]
+        self.cfg = [[self.fg_default] * self.cols for _ in range(self.rows)]
+        self.cbg = [[self.bg_default] * self.cols for _ in range(self.rows)]
+        self.row = 0
+        self.col = 0
+        self.fg = self.fg_default
+        self.bg = self.bg_default
+        self.bold = False
+        self.reverse = False
+        self.top = 0                      # scroll region, inclusive rows
+        self.bot = self.rows - 1
+        self.cursor_on = True
+        self._esc = ""                    # partial escape sequence
+        self._cursor_at = None            # where draw_cursor last painted
+        self.clear()
+
+    # ------------------------------------------------------------ screen
+    def close(self):
+        self.grid.destroy()
+
+    def _set(self, r, c, ch, fg, bg):
+        if self.ch[r][c] == ch and self.cfg[r][c] == fg and self.cbg[r][c] == bg:
+            return                        # already right: no damage
+        self.ch[r][c] = ch
+        self.cfg[r][c] = fg
+        self.cbg[r][c] = bg
+        self.grid.set_cell(c, r, ch, fg, bg)
+
+    def _repaint_row(self, r):
+        """Push a shadow row back onto the grid, cell by cell (the only
+        way to carry per-cell colour)."""
+        ch, cfg, cbg = self.ch[r], self.cfg[r], self.cbg[r]
+        for c in range(self.cols):
+            self.grid.set_cell(c, r, ch[c], cfg[c], cbg[c])
+
+    def _blank_row(self, r):
+        for c in range(self.cols):
+            self.ch[r][c] = " "
+            self.cfg[r][c] = self.fg_default
+            self.cbg[r][c] = self.bg_default
+
+    def clear(self):
+        for r in range(self.rows):
+            self._blank_row(r)
+            self.grid.set_row(r, " " * self.cols)
+
+    def _erase(self, r, c0, c1):
+        for c in range(c0, min(c1, self.cols)):
+            self._set(r, c, " ", self.fg_default, self.bg_default)
+
+    def _put(self, ch):
+        if self.col >= self.cols:         # wrap like a terminal does
+            self.col = 0
+            self._index()
+        fg, bg = (self.bg, self.fg) if self.reverse else (self.fg, self.bg)
+        self._set(self.row, self.col, ch, fg, bg)
+        self.col += 1
+
+    def _index(self):
+        """Line feed: down one, scrolling the region when at its bottom."""
+        if self.row == self.bot:
+            self._scroll(1)
+        elif self.row < self.rows - 1:
+            self.row += 1
+
+    def _reverse_index(self):
+        if self.row == self.top:
+            self._scroll(-1)
+        elif self.row > 0:
+            self.row -= 1
+
+    def _scroll(self, n):
+        """Move the scroll region by n rows (+ up, - down)."""
+        # shadow first: it is the truth the repaint below reads from
+        if n > 0:
+            for r in range(self.top, self.bot):
+                self.ch[r], self.cfg[r], self.cbg[r] = \
+                    self.ch[r + 1], self.cfg[r + 1], self.cbg[r + 1]
+            self.ch[self.bot] = [" "] * self.cols
+            self.cfg[self.bot] = [self.fg_default] * self.cols
+            self.cbg[self.bot] = [self.bg_default] * self.cols
+        else:
+            for r in range(self.bot, self.top, -1):
+                self.ch[r], self.cfg[r], self.cbg[r] = \
+                    self.ch[r - 1], self.cfg[r - 1], self.cbg[r - 1]
+            self.ch[self.top] = [" "] * self.cols
+            self.cfg[self.top] = [self.fg_default] * self.cols
+            self.cbg[self.top] = [self.bg_default] * self.cols
+        # grid_scroll moves the WHOLE grid in one op — much cheaper than
+        # repainting the region, so use it and then put back the rows
+        # outside the region, which were not supposed to move.
+        self.grid.grid_scroll(n)
+        for r in range(self.rows):
+            if r < self.top or r > self.bot:
+                self._repaint_row(r)
+        self._repaint_row(self.bot if n > 0 else self.top)
+
+    # ------------------------------------------------------------ stream
+    def write(self, s):
+        """Feed the terminal a chunk of the byte stream."""
+        self._undraw_cursor()
+        for ch in s:
+            if self._esc:
+                self._esc += ch
+                if self._complete(self._esc):
+                    self._run(self._esc)
+                    self._esc = ""
+                elif len(self._esc) > 32:      # runaway: give up, drop it
+                    self._esc = ""
+            elif ch == "\x1b":
+                self._esc = ch
+            elif ch == "\r":
+                self.col = 0
+            elif ch == "\n":
+                self.col = 0
+                self._index()
+            elif ch == "\b":
+                if self.col > 0:
+                    self.col -= 1
+            elif ch == "\t":
+                self.col = min(self.cols - 1, (self.col + 8) & ~7)
+            elif ch >= " ":
+                self._put(ch)
+
+    @staticmethod
+    def _complete(seq):
+        """Is this escape sequence finished? CSI runs until a letter."""
+        if len(seq) < 2:
+            return False
+        if seq[1] == "[":
+            return len(seq) > 2 and ("@" <= seq[-1] <= "~")
+        if seq[1] in "]P":                 # OSC/DCS: ends at BEL or ESC\
+            return seq.endswith("\x07") or seq.endswith("\x1b\\")
+        return True                        # two-character escape
+
+    def _run(self, seq):
+        if seq[1] != "[":
+            if seq[1] == "M":
+                self._reverse_index()
+            elif seq[1] == "D":
+                self._index()
+            return                         # other two-char escapes: ignore
+        body, final = seq[2:-1], seq[-1]
+        if body.startswith("?"):           # DEC private modes
+            if body[1:] == "25":
+                self.cursor_on = final == "h"
+            return                         # ?9 mouse reporting etc: ignore
+        args = [int(p) if p.isdigit() else 0 for p in body.split(";")]
+        n = args[0] if args else 0
+
+        if final in "Hf":
+            self.row = min(self.rows - 1, max(0, (args[0] if args else 1) - 1))
+            self.col = min(self.cols - 1,
+                           max(0, (args[1] if len(args) > 1 else 1) - 1))
+        elif final == "A":
+            self.row = max(0, self.row - max(1, n))
+        elif final == "B":
+            self.row = min(self.rows - 1, self.row + max(1, n))
+        elif final == "C":
+            self.col = min(self.cols - 1, self.col + max(1, n))
+        elif final == "D":
+            self.col = max(0, self.col - max(1, n))
+        elif final == "K":
+            if n == 0:
+                self._erase(self.row, self.col, self.cols)
+            elif n == 1:
+                self._erase(self.row, 0, self.col + 1)
+            else:
+                self._erase(self.row, 0, self.cols)
+        elif final == "J":
+            if n == 0:
+                self._erase(self.row, self.col, self.cols)
+                for r in range(self.row + 1, self.rows):
+                    self._erase(r, 0, self.cols)
+            elif n == 1:
+                for r in range(0, self.row):
+                    self._erase(r, 0, self.cols)
+                self._erase(self.row, 0, self.col + 1)
+            else:
+                self.clear()
+                self.row = self.col = 0
+        elif final == "r":
+            self.top = max(0, (args[0] if args else 1) - 1)
+            self.bot = min(self.rows - 1,
+                           (args[1] - 1) if len(args) > 1 and args[1]
+                           else self.rows - 1)
+            if self.bot <= self.top:
+                self.top, self.bot = 0, self.rows - 1
+            self.row = self.col = 0
+        elif final == "m":
+            self._sgr(args or [0])
+
+    def _sgr(self, args):
+        i = 0
+        while i < len(args):
+            a = args[i]
+            # extended colour: 38/48 ;5;n (256) or ;2;r;g;b (24-bit)
+            if a in (38, 48) and i + 1 < len(args):
+                fg = a == 38
+                if args[i + 1] == 5 and i + 2 < len(args):
+                    c = _rgb256(args[i + 2])
+                    i += 3
+                elif args[i + 1] == 2 and i + 4 < len(args):
+                    c = surfer.rgb(args[i + 2], args[i + 3], args[i + 4])
+                    i += 5
+                else:
+                    i += 2
+                    continue
+                if fg:
+                    self.fg = c
+                else:
+                    self.bg = c
+                continue
+            i += 1
+            if a == 0:
+                self.fg, self.bg = self.fg_default, self.bg_default
+                self.bold = self.reverse = False
+            elif a == 1:
+                self.bold = True
+            elif a == 7:
+                self.reverse = True
+            elif a == 22:
+                self.bold = False
+            elif a == 27:
+                self.reverse = False
+            elif 30 <= a <= 37:
+                self.fg = _rgb(a - 30, self.bold)
+            elif a == 39:
+                self.fg = self.fg_default
+            elif 40 <= a <= 47:
+                self.bg = _rgb(a - 40, False)
+            elif a == 49:
+                self.bg = self.bg_default
+            elif 90 <= a <= 97:
+                self.fg = _rgb(a - 90, True)
+            elif 100 <= a <= 107:
+                self.bg = _rgb(a - 100, True)
+
+    # ------------------------------------------------------------ cursor
+    # The grid has no cursor of its own, so it is painted as an inverted
+    # cell and lifted again before the next write — otherwise it would be
+    # baked into the shadow and smear across the screen.
+    def _undraw_cursor(self):
+        if self._cursor_at is not None:
+            r, c = self._cursor_at
+            self.grid.set_cell(c, r, self.ch[r][c], self.cfg[r][c],
+                               self.cbg[r][c])
+            self._cursor_at = None
+
+    def draw_cursor(self):
+        """Call once per frame, after the program has written."""
+        self._undraw_cursor()
+        if not self.cursor_on:
+            return
+        r, c = self.row, min(self.col, self.cols - 1)
+        self.grid.set_cell(c, r, self.ch[r][c], self.cbg[r][c], self.cfg[r][c])
+        self._cursor_at = (r, c)
+
+
+# ---------------------------------------------------------------- keys
+# surfer key events -> what a terminal program expects to read. These are
+# the sequences pye's KEYMAP matches, and the ones an ssh server sends.
+_KEYSEQ = {
+    surfer.KEY_UP: "\x1b[A",
+    surfer.KEY_DOWN: "\x1b[B",
+    surfer.KEY_RIGHT: "\x1b[C",
+    surfer.KEY_LEFT: "\x1b[D",
+    surfer.KEY_HOME: "\x1b[H",
+    surfer.KEY_END: "\x1b[F",
+    surfer.KEY_PGUP: "\x1b[5~",
+    surfer.KEY_PGDN: "\x1b[6~",
+    surfer.KEY_DELETE: "\x1b[3~",
+    surfer.KEY_BACKSPACE: "\x7f",
+    surfer.KEY_ENTER: "\r",
+}
+
+
+def key_bytes(kind, text, shift):
+    """One surfer key event as the characters a terminal would deliver."""
+    if kind == surfer.KEY_TEXT:
+        return text
+    seq = _KEYSEQ.get(kind, "")
+    if shift and kind in (surfer.KEY_UP, surfer.KEY_DOWN,
+                          surfer.KEY_LEFT, surfer.KEY_RIGHT):
+        return "\x1b[1;2" + seq[-1]        # pye's selection keys
+    return seq

@@ -1,8 +1,20 @@
+# NOTE: adding or removing an app here also means editing FROZEN_MODULES
+# in tulip.py — the boot banner lists what you can import, and MicroPython
+# cannot enumerate frozen modules, so on device that list is the only way
+# it knows. On the desktop the same list is scanned off sys.path.
 include("$(PORT_DIR)/boards/manifest.py")
 # boot straight into tulip mode (frozen main.py runs after boot.py)
 module("main.py", base_path="$(BOARD_DIR)")
 # Tulip 5 environment (tulip5's own tulip.py): boots on the panel
 module("tulip.py", base_path="$(BOARD_DIR)/../..")
+# the user filesystem (here: the `vfs` partition MicroPython's own _boot
+# already mounted at /) and the shell that browses it
+module("fs.py", base_path="$(BOARD_DIR)/../..")
+module("pysh.py", base_path="$(BOARD_DIR)/../..")
+# the editor: edit("file.py") — pye on a VT terminal (vt.py) on the glass
+module("vt.py", base_path="$(BOARD_DIR)/../..")
+module("edit.py", base_path="$(BOARD_DIR)/../..")
+module("tulip_pye.py", base_path="$(BOARD_DIR)/../..")
 # the Gamma 9001 drum machine — TULIP5's real one (AMY sequencer +
 # gamma drum banks); surfer keeps the silent UI demo.
 module("gamma9001.py", base_path="$(BOARD_DIR)/../..")
@@ -10,6 +22,8 @@ module("gamma_sounds.py", base_path="$(BOARD_DIR)/../../build/gen")
 # Voices: multitouch piano + patch browser: `import voices`
 module("voices.py", base_path="$(BOARD_DIR)/../..")
 module("voices_patches.py", base_path="$(BOARD_DIR)/../../build/gen")
+# every baked font on screen, paged: `import fontshow`
+module("fontshow.py", base_path="$(BOARD_DIR)/../..")
 # the sprite demo (Kenney CC0 art): `import space`
 module("space.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/examples")
 module("space_assets.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/examples")
@@ -31,11 +45,6 @@ module("amybench.py", base_path="$(BOARD_DIR)/../..")
 # AMY's Python package from the pinned submodule: `import amy` ->
 # amy.send(...). It binds the c_amy C module (drivers/amy_p4.c).
 package("amy", base_path="$(BOARD_DIR)/../../amy")
-# TULIP console font (BigBlue Terminal Plus 8x12), loaded at runtime
-module("bigblue_font.py", base_path="$(BOARD_DIR)/../../build/gen")
-# SF Mono Terminal textgrid ladder, named by cell width:
-#   sfmono8  8x15 (128x40)   sfmono12 12x23 (85x26)   sfmono16 16x31 (64x19)
-#   sfmono10 10x19 (102x31)  sfmono14 14x27 (73x22)
-# surfer.font(sfmono12.FONT) -> surfer.textgrid(cols, rows, fg, bg, f)
-for _w in (8, 10, 12, 14, 16):
-    module("sfmono%d.py" % _w, base_path="$(BOARD_DIR)/../../build/gen")
+# No font modules: every face is a surfer built-in compiled into the
+# firmware and reached by name (surfer.fonts() lists them). The console
+# uses bigblue12; the UI uses helvR08 / helvR18.

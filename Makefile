@@ -12,54 +12,29 @@ MPY    := $(abspath micropython)
 MPY_UNIX := $(MPY)/ports/unix/build-standard/micropython
 
 # runtime import path for tulip mode: surfer's binding dir (tulip.py) and
-# examples (gamma9001.py), plus our app layer once it exists
-# (amy/ holds the amy Python package; no c_amy C module on desktop yet,
-# so `import amy` works but sound does not)
-# repo root first: tulip5's parallax.py (AMY sound) shadows surfer's
-TULIP_PATH := .frozen:$(abspath .):$(abspath build/gen):$(abspath amy):$(SURFER)/bindings/surfer:$(SURFER)/bindings/surfer/examples
-
-# ---- fonts (defined before the rules that depend on them: make
-# expands prerequisites at parse time, so a font var referenced
-# above its definition silently expands to nothing) ----
-
-TULIP_FONT := build/gen/bigblue_font.py
-$(TULIP_FONT): fonts/BigBlue_TerminalPlus.ttf
-	$(MAKE) -C $(SURFER) build/tools/fontbake
-	mkdir -p build/gen
-	FONTBAKE_THRESHOLD=1 $(SURFER)/build/tools/fontbake \
-		bigblue 12 fonts/BigBlue_TerminalPlus.ttf $(TULIP_FONT)
-
-# SF Mono Terminal, a ladder of textgrid sizes. Named by cell WIDTH,
-# because that is the number that decides how many columns fit — the
-# height follows from the face. Also no antialiasing (THRESHOLD=1):
-# these are terminal fonts, and a 1-bit atlas keeps the textgrid cell
-# composer cheap.
+# examples (gamma9001.py), plus our app layer and amy's Python package.
 #
-# fontbake takes an em size, not a cell size. For this face the cell
-# width is exactly (em + 1) / 2 over the whole range, so em = 2w - 1;
-# verified by baking every width in the list and reading back the cell
-# each one reports. Widths and the cells they produce:
+# amy/ FIRST, then the repo root: `import amy` must find the package at
+# amy/amy/__init__.py, and the repo root contains a DIRECTORY named amy
+# (the submodule) that MicroPython otherwise imports as an empty module —
+# `amy.send` then doesn't exist. On device the manifest freezes the
+# package, so this is a desktop-only trap.
+# Repo root still precedes surfer's dirs: tulip5's parallax.py (AMY
+# sound) shadows surfer's copy.
+TULIP_PATH := .frozen:$(abspath amy):$(abspath .):$(abspath build/gen):$(SURFER)/bindings/surfer:$(SURFER)/bindings/surfer/examples
+
+# ---- fonts: NONE are baked here ----
 #
-#     8 -> 8x15 (128x40 grid)    14 -> 14x27 (73x22)
-#    10 -> 10x19 (102x31)        16 -> 16x31 (64x19)
-#    12 -> 12x23 (85x26)
-SFMONO_WIDTHS := 8 10 12 14 16
-SFMONO_FONTS  := $(patsubst %,build/gen/sfmono%.py,$(SFMONO_WIDTHS))
-
-# The 8px cell — and only it — needs the 1-bit coverage cut lowered.
-# stb_truetype does not hint, so at a 15px em SF Mono's stems sit near
-# 40% coverage and vanish at the default halfway cut: "quick brown fox"
-# comes out "cuick browr". 85 puts them back. Do NOT extend this to the
-# larger sizes; there it makes weight inconsistent between glyphs
-# (some land above the cut, some below) for no gain.
-SFMONO_CUT_8 := 85
-
-build/gen/sfmono%.py: fonts/SFMono-Terminal.ttf
-	$(MAKE) -C $(SURFER) build/tools/fontbake
-	@mkdir -p build/gen
-	FONTBAKE_THRESHOLD=1 FONTBAKE_THRESHOLD_CUT=$(or $(SFMONO_CUT_$*),128) \
-		$(SURFER)/build/tools/fontbake \
-		sfmono$* $$(( $* * 2 - 1 )) $< $@
+# Every font tulip5 draws is a surfer built-in, reached by name:
+# surfer.label(s, x, y, c, "helvR18"), surfer.textgrid(..., "bigblue12").
+# surfer's `gen` (a prerequisite of both `mpy` and the device build)
+# bakes the whole registry, so there is nothing for this Makefile to do
+# and no font module to freeze. Adding a size is a rule in surfer's
+# Makefile plus its name in TTF_NAMES — never a bake here.
+#
+# tulip5's own conventions, applied across the app layer:
+#   helvR08  small labels          bigblue12  the console textgrid
+#   helvR18  titles / big readouts
 
 # Gamma9001 chooser list: sample names/presets from amy's manifest
 # NOTE the docs/ manifest, not sounds/: preset numbers are assigned at
@@ -76,10 +51,9 @@ $(VOICES_PATCHES): $(AMY)/src/patches.h tools/gen_voices_patches.py
 	@mkdir -p build/gen
 	python3 tools/gen_voices_patches.py $< $@
 
-fonts: $(TULIP_FONT) $(SFMONO_FONTS)
-
-.PHONY: submodules mac run test web web-run esp32-p4 esp32-p4-flash \
-        esp32-p4x esp32-p4x-flash esp32-p4-drums esp32-p4x-drums fonts clean
+.PHONY: submodules mac run test test-edit fontshow test-fontshow web web-run \
+        esp32-p4 esp32-p4-flash \
+        esp32-p4x esp32-p4x-flash esp32-p4-drums esp32-p4x-drums clean
 
 # one-time setup: pull the sub-submodules the unix build needs
 submodules:
@@ -88,34 +62,124 @@ submodules:
 
 # ---- mac: MicroPython unix port + surfer, SDL2 window ----
 
-mac:
-	$(MAKE) -C $(MPY)/mpy-cross
-	$(MAKE) -C $(SURFER) mpy MPY_DIR=$(MPY)
+# The unix port builds -Wall -Werror -Wextra; amy and the vendored
+# miniaudio.h were written under a looser set (see amy/Makefile), so we
+# relax exactly those. It has to be CFLAGS_EXTRA and not the usermod
+# fragment's CFLAGS_USERMOD: the port appends CFLAGS_EXTRA last, and for
+# warning flags the last one on the command line is the one that counts.
+# -Wno-gnu-folding-constant is the older, unrelated one: newer clang vs
+# MP v1.28's moductypes.c.
+MAC_CFLAGS_EXTRA := -Wno-gnu-folding-constant \
+	-Wno-double-promotion -Wno-float-conversion -Wno-strict-aliasing \
+	-Wno-sign-compare -Wno-unused-but-set-variable -Wno-unused-function \
+	-Wno-missing-declarations
 
-run: mac $(TULIP_FONT) $(SFMONO_FONTS) $(GAMMA_SOUNDS) $(VOICES_PATCHES)
+# amy's CoreMIDI backend, the one Objective-C file in the build. MP's
+# make rules compile .c only, so it becomes a one-object archive that
+# bindings/tulip5/micropython.mk passes to the linker. Not built (or
+# needed) off macOS: amy_midi.c stubs run_midi there itself.
+ifeq ($(shell uname -s),Darwin)
+AMY_MIDI_LIB := build/libamy_macos_midi.a
+$(AMY_MIDI_LIB): $(AMY)/src/macos_midi.m
+	@mkdir -p build
+	clang -c -O2 -DMACOS -I$(AMY)/src -o build/amy_macos_midi.o $<
+	ar rcs $@ build/amy_macos_midi.o
+endif
+
+# the Gamma 9001 drum banks as C data (3.7 MB), linked into the desktop
+# build the way the web build does it — the device reads the same bytes
+# from its `drums` flash partition instead. One generator makes both.
+AMY_DRUMS_C := $(AMY)/build/drums_bin.c
+$(AMY_DRUMS_C): $(AMY)/sounds/gamma9001/manifest.json
+	cd $(AMY) && python3 -m amy.headers gamma9001
+
+# tulip5 drives this build (bindings/tulip5/micropython.mk), the same way
+# micropython.cmake drives the device one: surfer comes in as a pure
+# library, AMY and tulip5's c_amy ride alongside it. surfer's own `mpy`
+# target still works standalone — it just has no AMY in it.
+# MP only knows libsurfer.a as a linker flag, not a dependency, so drop
+# the binary to force a relink when the lib changes.
+mac: $(AMY_MIDI_LIB) $(AMY_DRUMS_C)
+	$(MAKE) -C $(MPY)/mpy-cross
+	$(MAKE) -C $(SURFER) gen build/libsurfer.a
+	rm -f $(MPY_UNIX)
+	$(MAKE) -C $(MPY)/ports/unix USER_C_MODULES=$(abspath bindings) \
+		SURFER_DIR=$(SURFER) \
+		CFLAGS_EXTRA="$(MAC_CFLAGS_EXTRA)"
+	@echo "→ $(MPY_UNIX)"
+
+run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tulip.py)
 
 # smoke test: boot tulip mode, type `import gamma9001` into the on-screen
 # REPL, screenshot, exit. Passing = the gamma9001 UI came up.
-test: mac $(TULIP_FONT) $(SFMONO_FONTS) $(GAMMA_SOUNDS) $(VOICES_PATCHES)
+#
+# A screenshot alone is NOT enough, learned the hard way: an app that
+# throws part way through building its scene still leaves a plausible
+# half-built UI on the glass, and the file was non-empty, so this target
+# went green while the drum machine was dead. tulip.py mirrors every
+# traceback to stdout, so fail on that too.
+test: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES)
 	@mkdir -p build
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'import gamma9001\n' \
 		SURF_SHOT=$(abspath build)/tulip5_smoke.ppm \
+		$(MPY_UNIX) $(abspath tulip.py) 2>&1 | tee $(abspath build)/smoke.log
+	@test -s build/tulip5_smoke.ppm || { echo "FAIL: no screenshot"; exit 1; }
+	@if grep -q Traceback build/smoke.log; then \
+		echo "FAIL: the app raised —"; cat build/smoke.log; exit 1; fi
+	@echo "OK → build/tulip5_smoke.ppm"
+
+# the editor chain, headless: keys -> pye -> VT parser -> textgrid -> disk.
+# Scripted keystrokes go in through the same io_device the keyboard uses,
+# so what runs is what ships.
+test-edit: mac
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		$(MPY_UNIX) $(abspath tools/test_edit.py)
+
+# fontshow: every font in surfer's registry on screen at once, paged.
+# Arrows or the buttons page. The list is enumerated, so a face added to
+# surfer's TTF_NAMES shows up here with no edit.
+fontshow: mac
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		SURF_REPL_FEED=$$'import fontshow\n' \
 		$(MPY_UNIX) $(abspath tulip.py)
-	@test -s build/tulip5_smoke.ppm && echo "OK → build/tulip5_smoke.ppm"
+
+# headless: one screenshot per page, so a font rebake can be eyeballed
+# without a window. Page count follows the fonts, hence the glob.
+test-fontshow: mac
+	@mkdir -p build
+	@rm -f build/tulip5_fontshow*.ppm
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		SURF_REPL_FEED=$$'import fontshow\n' \
+		SURF_SHOT=$(abspath build)/tulip5.ppm \
+		$(MPY_UNIX) $(abspath tulip.py)
+	@ls build/tulip5_fontshow*.ppm
 
 # ---- web: tulip mode in the browser ----
 # micropython webassembly port + surfer, via surfer's web variant.
 # Needs emscripten (brew install emscripten).
 
-web:
-	$(MAKE) -C $(SURFER) mpy-web MPY_DIR=$(MPY)
+# tulip5 owns this build too (see `mac`): its own variant + manifest, with
+# surfer pulled in as the UI library. The user filesystem is IDBFS, so a
+# file written at the prompt is still there after a reload.
+WEB_DIR := build/web
+web: $(GAMMA_SOUNDS) $(VOICES_PATCHES)
+	$(MAKE) -C $(SURFER) build/libsurfer-web.a
+	$(MAKE) -C $(MPY)/ports/webassembly \
+		VARIANT_DIR=$(abspath bindings/tulip5/web) \
+		USER_C_MODULES=$(abspath bindings) \
+		SURFER_DIR=$(SURFER)
+	@mkdir -p $(WEB_DIR)
+	cp $(MPY)/ports/webassembly/build-web/micropython.mjs \
+	   $(MPY)/ports/webassembly/build-web/micropython.wasm \
+	   bindings/tulip5/web/index.html $(WEB_DIR)/
+	@echo "→ $(WEB_DIR)/index.html  (make web-run)"
 
 web-run: web
 	@echo "→ http://localhost:8000/index.html"
-	python3 -m http.server 8000 -d $(SURFER)/build/web
+	python3 -m http.server 8000 -d $(WEB_DIR)
 
 # ---- esp32-p4 / esp32-p4x: MicroPython esp32 port, TULIP_P4* boards ----
 #
@@ -143,10 +207,8 @@ BOARD      ?= TULIP_P4
 
 # tulip5 owns the device build: the TULIP_P4 board + drivers/ pull surfer
 # (a pure lib) via micropython.cmake. surfer's gen builds its asset
-# headers (build/gen) first.
-# TULIP's console font: BigBlue Terminal Plus, 8x12, no antialiasing.
-# Loaded at RUNTIME via surfer.font() (works on every port), baked from
-# the TTF into a bytes module.
+# headers (build/gen) first — including the font registry, which is where
+# the console face (bigblue12) and every UI face now come from.
 
 # the one recipe both boards use; BOARD + IDF_EXPORT select which
 define device_build
@@ -159,7 +221,7 @@ define device_build
 		USER_C_MODULES=$(abspath micropython.cmake) $(1)"
 endef
 
-esp32-p4: $(TULIP_FONT) $(SFMONO_FONTS) $(GAMMA_SOUNDS) $(VOICES_PATCHES)
+esp32-p4: $(GAMMA_SOUNDS) $(VOICES_PATCHES)
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4-flash PORT=...)"
 
@@ -169,7 +231,7 @@ esp32-p4-flash:
 # rev v3.1 silicon: same sources, different board def + IDF
 esp32-p4x: BOARD := TULIP_P4X
 esp32-p4x: IDF_EXPORT := $(IDF_V3X)
-esp32-p4x: $(TULIP_FONT) $(SFMONO_FONTS) $(GAMMA_SOUNDS) $(VOICES_PATCHES)
+esp32-p4x: $(GAMMA_SOUNDS) $(VOICES_PATCHES)
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4x-flash PORT=...)"
 
@@ -178,12 +240,12 @@ esp32-p4x-flash: IDF_EXPORT := $(IDF_V3X)
 esp32-p4x-flash:
 	$(call device_build,PORT=$(PORT) deploy)
 
-# Gamma9001 drum banks: build drums.bin from the pinned amy and flash it
-# into the `drums` partition (see partitions-surfer-16MiB.csv). Only
-# needed once per board (or when amy's sample set changes).
+# Gamma9001 drum banks on the device: flash drums.bin into the `drums`
+# partition (see partitions-surfer-16MiB.csv). Only needed once per board
+# (or when amy's sample set changes). Same generator as $(AMY_DRUMS_C)
+# above — one run writes both the binary and the C array.
 AMY_DRUMS := $(AMY)/build/drums.bin
-$(AMY_DRUMS): $(AMY)/sounds/gamma9001/manifest.json
-	cd $(AMY) && python3 -m amy.headers gamma9001
+$(AMY_DRUMS): $(AMY_DRUMS_C)
 
 esp32-p4-drums: $(AMY_DRUMS)
 	bash -c "source $(IDF_V1X) >/dev/null 2>&1 && \

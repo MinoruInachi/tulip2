@@ -1,0 +1,94 @@
+<!doctype html>
+<!-- Tulip 5 in a canvas. Serve this directory and open the page; it
+     expects micropython.mjs + micropython.wasm next to it.
+
+     Everything is synchronous: `import tulip` sets up and returns
+     (tulip.py skips its own loop on webassembly), then the rAF loop below
+     drives one tulip.frame() per animation frame.
+
+     The one asynchronous thing is the filesystem. IDBFS reads IndexedDB
+     into memory through a callback, and with no ASYNCIFY in this build
+     Python cannot wait for it — so we mount first, spin here until the
+     load lands, and only then boot Tulip. That way the first `ls` at the
+     prompt shows the files you saved last session, rather than an empty
+     directory that fills in a moment later. -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Tulip 5</title>
+<style>
+  html, body { margin: 0; background: #12141a; height: 100%; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { outline: none; width: 1024px; height: 600px; }
+  #status { position: fixed; top: 8px; left: 12px; color: #78808f;
+            font: 13px system-ui; }
+</style>
+</head>
+<body>
+<div id="status">loading…</div>
+<canvas id="canvas" width="1024" height="600" tabindex="0"
+        oncontextmenu="event.preventDefault()"></canvas>
+<script type="module">
+  import createMicroPythonModule from "./micropython.mjs";
+
+  const status = document.getElementById("status");
+  const canvas = document.getElementById("canvas");
+  const Module = await createMicroPythonModule({
+    canvas,
+    // surfer presents on damage, not every frame — the drawing buffer
+    // must survive compositing or idle frames show black
+    webglContextAttributes: { preserveDrawingBuffer: true },
+    print: (t) => console.log(t),
+    printErr: (t) => console.warn(t),
+  });
+  // minimal runtime init, matching what api.js's loadMicroPython does
+  // (we skip the JS-proxy layer: tulip mode lives on the canvas).
+  Module.ccall("mp_js_init", "null", ["number", "number"],
+               [2 * 1024, 64 * 1024 * 1024]);
+  window.Module = Module;  // debug access from the console
+  const run = (src) =>
+    Module.ccall("surfer_web_run", "null", ["string"], [src]);
+
+  if (new URLSearchParams(location.search).has("probe")) {
+    status.textContent = "probe mode";
+  } else {
+    // 1. attach IndexedDB and pull it in (drivers/fs_web.c sets the flag
+    //    from the syncfs callback)
+    run("import fs; fs.mount()");
+    status.textContent = "loading files…";
+
+    const boot = () => {
+      if (!globalThis.__tulip_fs_ready) {
+        setTimeout(boot, 16);      // still reading IndexedDB
+        return;
+      }
+      // 2. now the filesystem is real, boot Tulip on top of it
+      run("import tulip");
+      status.textContent = "";
+      canvas.focus();
+      // arm BOTH rAF and a fallback timeout, first to fire wins: rAF for
+      // vsync pacing in a visible tab, the timeout because rAF can be
+      // starved indefinitely (hidden/embedded pages — checking
+      // visibilityState is not reliable enough to pick just one)
+      let rafId = 0, toId = 0;
+      const step = () => {
+        cancelAnimationFrame(rafId);
+        clearTimeout(toId);
+        run("tulip.frame()");
+        schedule();
+      };
+      const schedule = () => {
+        rafId = requestAnimationFrame(step);
+        toId = setTimeout(step, 50);
+      };
+      schedule();
+    };
+    boot();
+
+    // last-ditch flush: a closing tab gets no more frames, so the divider
+    // in tulip.py never runs again
+    addEventListener("pagehide", () => run("import fs; fs.sync()"));
+  }
+</script>
+</body>
+</html>
