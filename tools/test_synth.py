@@ -150,13 +150,21 @@ check("...and its filter shape, and the new cutoff",
 # ---- 3. quit gives the numbers back -------------------------------------
 del sent[:]
 before_all = len(synth.owned())
+# Count what parallax actually holds rather than hardcoding it: an app is
+# free to change its instrument list (the laser stopped being a Synth and
+# became a raw osc), and a fixed number here fails for that rather than
+# for anything being wrong. An adopted synth is NOT freed — it belongs to
+# the machine — so it does not count.
+want_freed = len([a for a in synth.owned("parallax")
+                  if a.kind == "synth" and not isinstance(a, synth.Adopted)])
 [s for s in ui.apps() if s.name == "parallax"][0].quit()
 check("parallax holds nothing after quit", not synth.owned("parallax"),
       str(synth.owned("parallax")))
 check("gamma9001 is untouched by it", len(synth.owned("gamma9001")) > 0)
 freed = [m for m in sent if "iv0Z" in m]
-check("quit hands the voices back (num_voices=0)", len(freed) >= 3,
-      "%d" % len(freed))
+check("quit hands the voices back (num_voices=0)",
+      len(freed) == want_freed and want_freed > 0,
+      "freed %d of %d" % (len(freed), want_freed))
 
 # and the freed numbers really are reusable
 again = synth.Synth(polyphony=2, tag="after")
