@@ -70,8 +70,11 @@ static bool desktop_amy_start(void)
      * through python/synth.py has to get the same answer on a laptop as
      * on the board, or "it worked on the mac" means nothing — parallax
      * hardcoded raw oscs at 900, which was fine on device and off the
-     * end of the pool here. 192 voices is the practical ceiling: amy's
-     * osc_to_voice map is uint8_t and 255 is its "unset" sentinel. */
+     * end of the pool here.
+     *
+     * 192 voices is sized to the OSC pool, not to any limit of amy's:
+     * at the Juno's 5 oscs a voice, 1024 oscs run dry around 204. See
+     * the longer note in drivers/amy_p4.c. */
     c.max_oscs = 1024;
     c.max_voices = 192;
 

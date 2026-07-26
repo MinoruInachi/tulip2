@@ -270,15 +270,43 @@ and oscs 1016..1023, parallax synths 17/18/19 + adopted 10, slots
 128..241 (114, the same count as before) and oscs 1009..1015. No
 overlap; the switch cycle deletes 114 and writes back exactly 114.
 
-**Pool sizes are now identical on device and desktop** — 1024 oscs, 192
+**Pool sizes are identical on device and desktop** — 1024 oscs, 192
 voices, set in both `drivers/amy_p4.c` and `drivers/amy_desktop.c`
 rather than taking amy's own S3-sized defaults (250/64) on the mac.
 An app allocating through synth.py has to get the same answer on a
 laptop as on the board, or "it worked on the mac" means nothing: this is
 exactly how parallax's hardcoded raw oscs at 900 were fine on the P4 and
-off the end of the pool here. 192 is the practical voice ceiling —
-amy's `osc_to_voice` map is `uint8_t` and 255 is its "unset" sentinel.
+off the end of the pool here. 192 voices is sized to the OSC pool, not
+to any limit of amy's — a voice costs `oscs_per_voice` oscs, so 1024 run
+dry around 204 Juno voices. (It was capped at 255 by amy's `uint8_t`
+`osc_to_voice` map until shorepine/amy#977 widened it; the ceiling is now
+65535 and the number here is purely a tuning choice.)
 `c_amy.limits()` reports the running values; synth.py reads it once.
+
+## `import tulip` is a name amy also wants
+
+amy's Python package resolves its C API at import with, in effect,
+`try: import tulip except ImportError` — it means **tulipcc's** C module,
+and getattrs `amy_send`, `amy_ticks_ms` and friends off whatever it
+finds, preferring `c_amy`. What it finds on our `sys.path` is
+`python/tulip.py`, an application entry point that BOOTS THE MACHINE
+when imported. Two consequences, both fixed:
+
+- **Never run `tulip.py` as a script.** As `__main__` the name `tulip`
+  is still free, so amy's import re-executes the file and builds a
+  second Tulip on top of the first — two consoles, two REPLs, and
+  surfer's 2048-node pool exhausted before the app draws anything. The
+  Makefile boots with `micropython -c 'import tulip'`, which is what
+  device (`main.py`) and web already do; the name is then claimed before
+  amy can claim it.
+- **`synth.py` claims the name around its own `import amy`** and hands
+  it straight back, so `import amy` from something that is *not* a
+  running Tulip — a headless test, `micropython apps/parallax.py` — gets
+  an inert stand-in instead of a boot. Every `amy_*` getattr on it comes
+  back None, which is correct: `c_amy` supplies all of them.
+
+This arrived with amy 1.2.94 (its resolver used to be inside an
+`except AttributeError` that never fired when `c_amy` was present).
 
 ## Scrollbars
 

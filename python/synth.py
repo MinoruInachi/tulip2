@@ -66,13 +66,46 @@ The ceilings are the running AMY's, read once from `c_amy.limits()`.
 tulip5 sizes the pools the same on device and desktop (1024 oscs, 192
 voices) so that an app allocating here behaves the same in both places —
 amy's own defaults are 250/64, which is how parallax's hardcoded osc 900
-was fine on the P4 and off the end of the pool on a mac.
+was fine on the P4 and off the end of the pool on a mac. The voice count
+is sized to the osc pool (a voice costs oscs_per_voice oscs, so 1024
+oscs run dry around 204 Juno voices), not to any limit of amy's.
 
 WITH NO AMY (web, or a desktop build without c_amy) every allocation
 still succeeds and every send is dropped, so an app has one code path
 rather than `if not SND: return` down every function.
 """
 
+import sys
+
+
+class _NotTulipcc:
+    """Stand-in for the `tulip` module amy goes looking for.
+
+    Since amy 1.2.94 its generated C-API resolver runs, at import:
+
+        try:  import tulip as _capi_tulip
+        except ImportError:  _capi_tulip = None
+
+    and then getattrs `amy_send`, `amy_ticks_ms` and friends off it,
+    preferring c_amy and falling back to that. It means tulipcc's C
+    module. What it finds on sys.path here is python/tulip.py — an
+    application entry point that BOOTS THE WHOLE MACHINE when imported.
+
+    So `import amy` from a context that is not already a running Tulip
+    (a headless test, `micropython apps/parallax.py`) built a second
+    Tulip on top of the first: two consoles, two REPLs, and surfer's
+    2048-node pool exhausted before the real app drew anything.
+
+    Claiming the name for the duration of amy's import gives the
+    resolver something inert — every `amy_*` getattr comes back None,
+    which is right, because c_amy supplies all of them. Then we hand the
+    name back, so `import tulip` at the REPL still boots Tulip the way
+    it is documented to."""
+
+
+_tulip_claimed = "tulip" in sys.modules
+if not _tulip_claimed:
+    sys.modules["tulip"] = _NotTulipcc()
 try:
     import c_amy
     import amy
@@ -81,6 +114,9 @@ except (ImportError, AttributeError):
     c_amy = None
     amy = None
     _live = False
+finally:
+    if not _tulip_claimed:
+        del sys.modules["tulip"]
 
 
 class _NoAmy:

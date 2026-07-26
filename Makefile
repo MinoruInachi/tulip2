@@ -111,9 +111,15 @@ mac: $(AMY_MIDI_LIB) $(AMY_DRUMS_C)
 		CFLAGS_EXTRA="$(MAC_CFLAGS_EXTRA)"
 	@echo "→ $(MPY_UNIX)"
 
+# `-c 'import tulip'` rather than running python/tulip.py as a script, so
+# the name `tulip` is claimed by the real module before anything else can
+# claim it. amy's C-API resolver does `import tulip` at import (it wants
+# tulipcc's C module) — as a script this file is __main__, the name is
+# free, and that import RE-EXECUTES it, booting a second Tulip on top of
+# the first. Importing it by name is also what device and web do.
 run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_UNIX) $(abspath python/tulip.py)
+		$(MPY_UNIX) -c 'import tulip'
 
 # smoke test: boot tulip mode, type `import gamma9001` into the on-screen
 # REPL, screenshot, exit. Passing = the gamma9001 UI came up.
@@ -128,7 +134,7 @@ test: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'import gamma9001\n' \
 		SURF_SHOT=$(abspath build)/tulip5_smoke.ppm \
-		$(MPY_UNIX) $(abspath python/tulip.py) 2>&1 | tee $(abspath build)/smoke.log
+		$(MPY_UNIX) -c 'import tulip' 2>&1 | tee $(abspath build)/smoke.log
 	@test -s build/tulip5_smoke.ppm || { echo "FAIL: no screenshot"; exit 1; }
 	@if grep -q Traceback build/smoke.log; then \
 		echo "FAIL: the app raised —"; cat build/smoke.log; exit 1; fi
@@ -156,7 +162,7 @@ test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES)
 fontshow: mac
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'import fontshow\n' \
-		$(MPY_UNIX) $(abspath python/tulip.py)
+		$(MPY_UNIX) -c 'import tulip'
 
 # headless: one screenshot per page, so a font rebake can be eyeballed
 # without a window. Page count follows the fonts, hence the glob.
@@ -166,7 +172,7 @@ test-fontshow: mac
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'import fontshow\n' \
 		SURF_SHOT=$(abspath build)/tulip5.ppm \
-		$(MPY_UNIX) $(abspath python/tulip.py)
+		$(MPY_UNIX) -c 'import tulip'
 	@ls build/tulip5_fontshow*.ppm
 
 # ---- web: tulip mode in the browser ----
