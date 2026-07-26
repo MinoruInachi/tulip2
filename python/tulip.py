@@ -346,15 +346,6 @@ def main():
     surfer.init(W, H)
     print("Welcome to Tulip 5")
 
-    # TULIP's console font: BigBlue Terminal Plus at its 8x12 design size,
-    # a surfer built-in reached by name. It is a true bitmap face — the
-    # bake carries no antialiasing at all — which is what keeps the
-    # textgrid cell composer cheap and the terminal crisp.
-    cell = surfer.font(ui.FONT_MONO)
-    cols, rows = W // max(1, cell.cell_w), H // max(1, cell.cell_h)
-
-    # module globals: app/hosts reach these as tulip.console / .screen / .repl
-    global console, screen, repl, repl_screen
     # The user's filesystem, then their settings — both BEFORE the console
     # exists, because the console's font and its background are settings.
     # Neither is worth failing a boot over: a read-only home or a broken
@@ -378,6 +369,16 @@ def main():
         global CONSOLE_BG
         CONSOLE_BG = bg
 
+    # The console font, and the grid sized FROM it. This has to come after
+    # the settings above: cols/rows are W/H divided by the cell, so
+    # computing them against the default face and then drawing with the
+    # user's gives a grid that covers part of the screen — a purple box
+    # 80% of the way across, with the text wrapping early inside it.
+    cell = surfer.font(ui.FONT_MONO)
+    cols, rows = W // max(1, cell.cell_w), H // max(1, cell.cell_h)
+
+    # module globals: app/hosts reach these as tulip.console / .screen / .repl
+    global console, screen, repl, repl_screen
     # The REPL is app #0 — the one you switch back to, and the one whose
     # presence means "no app is running". Everything else is a UIScreen
     # alongside it (ui.py).

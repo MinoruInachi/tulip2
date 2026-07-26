@@ -67,19 +67,29 @@ def main():
         root.add(b)
         slot_btns[key] = b
 
+    slot_now = surfer.label("", 40, 122, INK, FONT_SMALL)
+    root.add(slot_now)
+
     def slot_text():
+        # the button says only which SLOT it is: putting the face name in
+        # there wrapped the button open the moment someone picked ui48
         for key, label in SLOTS:
-            mark = ">" if armed[0] == key else " "
-            slot_btns[key].label = "%s%s: %s" % (mark, label, prefs.get(key))
+            slot_btns[key].label = ("[%s]" % label) if armed[0] == key else label
+        slot_now.set_text("  ".join("%s %s" % (lab, prefs.get(k))
+                                    for k, lab in SLOTS))
 
-    mono_only = surfer.label("", 40, 126, DIM, FONT_SMALL)
+    mono_only = surfer.label("", 40, 138, DIM, FONT_SMALL)
     root.add(mono_only)
+    SEL_BG = surfer.rgb(52, 84, 120)
+    SEL_EDGE = surfer.rgb(120, 200, 255)
 
-    sv = surfer.scrollview(36, 146, 440, 396)
+    sv = surfer.scrollview(36, 156, 440, 386)
     root.add(sv)
-    bar = surfer.scrollbar(480, 146, 396)
+    bar = surfer.scrollbar(480, 156, 386)
     root.add(bar)
     rows = []
+    row_of = {}          # face name -> (background rect, its plain colour)
+    edges = []           # the accent bar down the selected row
 
     def fill_list():
         """Rebuild the face list. The console slot takes mono only — a
@@ -100,11 +110,17 @@ def main():
                 h = max(ROWH, surfer.font(name).cell_h + 4)
             except Exception:
                 continue                  # a face the binding will not take
-            bgr = surfer.rect(0, y, 424, h - 2,
-                              surfer.rgb(44, 44, 54) if i % 2
-                              else surfer.rgb(38, 38, 47))
+            plain = (surfer.rgb(44, 44, 54) if i % 2
+                     else surfer.rgb(38, 38, 47))
+            bgr = surfer.rect(0, y, 424, h - 2, plain)
             sv.add(bgr)
             rows.append(bgr)
+            row_of[name] = (bgr, plain)
+            edge = surfer.rect(0, y, 4, h - 2, SEL_EDGE)
+            edge.hidden = True
+            sv.add(edge)
+            rows.append(edge)
+            edges.append((name, edge))
             lb = surfer.label(name, 10, y + h // 2 - 6, DIM, FONT_SMALL)
             sv.add(lb)
             rows.append(lb)
@@ -113,8 +129,19 @@ def main():
             rows.append(pv)
             tap(bgr, name)
             y += h
-        bar.set_range(y, 396, 0)
+        bar.set_range(y, 386, 0)
         sv.scroll_to(0, 0)
+        mark_selected()
+
+    def mark_selected():
+        """Show which face the armed slot is using. The button used to be
+        the only feedback, which meant reading the far side of the panel
+        to see the effect of a tap on this side."""
+        cur = prefs.get(armed[0])
+        for name, (bgr, plain) in row_of.items():
+            bgr.set_color(SEL_BG if name == cur else plain)
+        for name, edge in edges:
+            edge.hidden = name != cur
 
     def tap(node, name):
         down = [0, 0]
@@ -134,6 +161,7 @@ def main():
         if armed[0] == "font_small":
             surfer.widget_font(name)      # chrome built from here on
         slot_text()
+        mark_selected()
         say("%s = %s  (existing text keeps its face until reboot)"
             % (armed[0], name))
 
@@ -151,9 +179,11 @@ def main():
     root.add(surfer.label("console background", 532, 66, ACC, FONT_MID))
     cp = surfer.colorpicker(532, 96, 150)
     root.add(cp)
-    swatch = surfer.rect(700, 96, 120, 60, surfer.rgb(36, 26, 62))
+    # the picker is size + 6 + hue strip wide (181 for a 150 square), so
+    # the swatch starts clear of it rather than on top of it
+    swatch = surfer.rect(736, 96, 240, 96, surfer.rgb(36, 26, 62))
     root.add(swatch)
-    swatch_lbl = surfer.label("", 700, 162, DIM, FONT_SMALL)
+    swatch_lbl = surfer.label("", 736, 198, DIM, FONT_SMALL)
     root.add(swatch_lbl)
 
     def set_bg(col):
@@ -174,9 +204,8 @@ def main():
     root.add(surfer.label("volume", 532, 318, ACC, FONT_MID))
     vol_lbl = surfer.label("", 700, 322, DIM, FONT_SMALL)
     root.add(vol_lbl)
-    # sliders are vertical, so this one lies on its side in spirit: a row
-    # of the same widget the mixer uses, tall enough to grab
-    vol = surfer.slider(532, 344, 48, 64)
+    # wider than tall, so surfer gives a horizontal one
+    vol = surfer.slider(532, 348, 300, 40)
     root.add(vol)
 
     def set_vol(v):
