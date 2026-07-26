@@ -13,6 +13,8 @@ import sys
 
 import surfer
 
+import ui
+
 W, H = 1024, 600
 
 # tulip5's UI faces, surfer built-ins by name (see tulip.py): Adobe X11
@@ -232,7 +234,12 @@ def main():
     # the app used to land on a REPL that could no longer draw.
     if __name__ == "__main__":
         surfer.init(W, H)
-    root = surfer.screen()
+    # deactivate as well as quit: a held note would sustain for as long
+    # as you were away, since AMY keeps sounding whatever it was told to.
+    scr = ui.UIScreen("voices", frame=lambda _s: _step(),
+                      deactivate=lambda _s: _silence(),
+                      quit=lambda _s: _silence(release=True))
+    root = scr
     root.add(surfer.rect(0, 0, W, H, C_BG))
     root.add(surfer.rect(0, 0, W, 48, C_TOP))
     root.add(surfer.label("Voices", 16, 8, C_TEXT, FONT_BIG))
@@ -294,6 +301,16 @@ def main():
 
     apply_patch()
 
+    def _silence(release=False):
+        """deactivate: stop the notes. quit: hand the voices back too —
+        every MIDI channel you touched has 8 of AMY's oscillators
+        allocated to it, and they are not freed by falling silent."""
+        kb.silence()
+        all_off()
+        if release and SND:
+            for ch in range(1, 17):
+                amy.send(synth=ch, num_voices=0)
+
     # ---------------- main loop
     try:
         import os
@@ -336,13 +353,9 @@ def main():
         repl.app_frame = _step
         return
 
-    try:
-        while surfer.tick():
-            if _step() is False:
-                return
-    finally:
-        kb.silence()
-        all_off()
+    scr.present()
+    if __name__ == "__main__":
+        ui.run_standalone()
 
 
 main()

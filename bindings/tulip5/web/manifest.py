@@ -6,22 +6,23 @@ include("$(PORT_DIR)/variants/manifest.py")
 
 # the Tulip 5 environment itself: `import tulip` boots it, the host page
 # then drives tulip.frame() per animation frame
-module("tulip.py", base_path="../../..")
+module("tulip.py", base_path="../../../python")
 # the user filesystem (IDBFS here) and the shell that browses it
-module("fs.py", base_path="../../..")
-module("pysh.py", base_path="../../..")
+module("ui.py", base_path="../../../python")
+module("fs.py", base_path="../../../python")
+module("pysh.py", base_path="../../../python")
 # the editor. NOTE it blocks in its own key loop, which on web means the
 # tab stops painting — usable only once that loop is driven by frames.
-module("vt.py", base_path="../../..")
-module("edit.py", base_path="../../..")
-module("tulip_pye.py", base_path="../../..")
+module("vt.py", base_path="../../../python")
+module("edit.py", base_path="../../../python")
+module("tulip_pye.py", base_path="../../../python")
 
 # apps. gamma9001/voices need AMY, which the web build has no driver for;
 # fontshow and the surfer demos are all silent, so those come along.
-module("fontshow.py", base_path="../../..")
-module("space.py", base_path="../../../surfer/bindings/surfer/examples")
+module("fontshow.py", base_path="../../../apps")
+module("space.py", base_path="../../../apps")
 module("space_assets.py", base_path="../../../surfer/bindings/surfer/examples")
-module("forest.py", base_path="../../../surfer/bindings/surfer/examples")
+module("forest.py", base_path="../../../apps")
 module("forest_assets.py", base_path="../../../surfer/bindings/surfer/examples")
-module("pulse.py", base_path="../../../surfer/bindings/surfer/examples")
-module("padtest.py", base_path="../../../surfer/bindings/surfer/examples")
+module("pulse.py", base_path="../../../apps")
+module("padtest.py", base_path="../../../apps")

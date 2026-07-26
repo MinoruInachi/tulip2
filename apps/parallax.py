@@ -28,6 +28,8 @@ import time
 
 import surfer
 
+import ui
+
 W, H = 1024, 600
 
 # tulip5's UI faces, surfer built-ins by name (see tulip.py): Adobe X11
@@ -172,9 +174,31 @@ def main():
     # a 45-70 swing. The panel's real refresh is measured (69.7 Hz on
     # the P4 bench board), so this locks 34.8 there; the meter should
     # sit dead flat on it.
-    locked = surfer.frame_rate(30)
-    print("parallax: locked to %.1f fps" % locked)
-    root = surfer.screen()
+    # A game: it locks the frame rate and drives AMY. Both are global, so
+    # both have to be handed back when it is not the app on screen —
+    # otherwise the REPL would run at half rate with the band still
+    # playing. activate re-takes them, so switching back resumes.
+    lock = [30.0]                 # what the panel actually gave us
+
+    def _wake(_s=None):
+        lock[0] = surfer.frame_rate(30)
+        print("parallax: locked to %.1f fps" % lock[0])
+        snd_resume()
+
+    def _sleep(_s=None):
+        surfer.frame_rate(0)          # give the host its pacing back
+        if SND:
+            snd_stop()
+
+    def _bye(_s=None):
+        _sleep()
+        if SND:
+            snd_stop(release=True)    # gone for good: free the voices too
+
+    scr = ui.UIScreen("parallax", frame=lambda _s: _step(),
+                      activate=_wake, deactivate=_sleep, quit=_bye,
+                      game=True)
+    root = scr        # present() calls _wake for us
     scene = surfer.group(0, 0)
     root.add(scene)
 
@@ -349,16 +373,29 @@ def main():
                          tick=t + 2 * TICK)
                     tag += 2
 
-    def snd_stop():
-        """Runs on ANY exit (normal or Ctrl-C): the sequencer lives in
-        C and would keep the band playing after the game died."""
+    def snd_stop(release=False):
+        """Runs on deactivate AND quit: everything this app can make a
+        noise with lives in C and would carry on without us.
+
+        Silence is by RANGE, not by what we think is currently sounding —
+        a saucer that died mid-flight, a drum still ringing. WAVE_OFF as
+        well as vel=0 because vel=0 is a note-off: it starts a release,
+        and the engine's noise runs through a resonant filter that can go
+        on humming after the note ends.
+
+        release=True (quit, not deactivate) also hands the voices back —
+        num_voices=0 frees a synth's oscillators, and S_DRUM was simply
+        missing from the note-off list before."""
         for tag in seq_tags:
             amy.send(sequence=[0, 0, tag])
-        for s_ in (S_BASS, S_STAB, S_LASER):
+        del seq_tags[:]                   # snd_resume re-adds them
+        for s_ in (S_BASS, S_STAB, S_LASER, S_DRUM):
             amy.send(synth=s_, note=0, vel=0)      # all notes off
-        amy.send(osc=ENG_OSC, vel=0)
-        for i in range(len(ufos)):
-            warb_off(i)
+        for o in range(ENG_OSC, WARB_BASE + len(ufos)):
+            amy.send(osc=o, vel=0, wave=amy.WAVE_OFF)
+        if release:
+            for s_ in (S_BASS, S_STAB, S_LASER, S_DRUM):
+                amy.send(synth=s_, num_voices=0)   # give the voices back
 
     # one warble osc per saucer slot: sine with a slow siren wobble, pan
     # tracking the saucer across the stereo field
@@ -382,10 +419,19 @@ def main():
         amy.send(osc=ENG_OSC, filter_freq=int(200 + 1400 * (boost - 0.5)),
                  vel=0.10 + 0.10 * (boost - 0.5))
 
-    # start everything only now — AFTER every osc constant above exists
-    # (the first version started the band before ENG_OSC was defined:
-    # NameError mid-setup, frozen game under a happily looping song)
-    if SND:
+    def snd_resume():
+        """Arm the band and the engine. Called on every ACTIVATE, not just
+        at startup: deactivate tears the sequence down (snd_stop deletes
+        the tags, because AMY would otherwise keep the song playing while
+        you are in another app), so coming back has to build it again.
+        Without this you get the sfx — engine, lasers, warbles, all sent
+        live — over a silent loop.
+
+        Defined here, AFTER every osc constant above exists: the first
+        version started the band before ENG_OSC was defined and got a
+        NameError mid-setup, a frozen game under a happily looping song."""
+        if not SND:
+            return
         snd_start()
         amy.send(osc=ENG_OSC, wave=amy.NOISE, freq=800, vel=0.15,
                  filter_type=amy.FILTER_LPF, resonance=2.0,
@@ -573,7 +619,7 @@ def main():
         if dt >= 1000:
             fps = state["n"] * 1000.0 / dt
             print("parallax: %.1f fps (%.2f ms/frame)" % (fps, dt / state["n"]))
-            meter.set_text("%d fps (%d)" % (int(fps + 0.5), int(locked + 0.5)))
+            meter.set_text("%d fps (%d)" % (int(fps + 0.5), int(lock[0] + 0.5)))
             cpu = surfer.cpu()
             if cpu:
                 cpu_meter.set_text("cpu " + " / ".join(
@@ -594,16 +640,18 @@ def main():
     except (ImportError, AttributeError):
         shot = None
 
-    try:
-        while surfer.tick():
-            if _step() is False:
-                return
-            if shot and state["frames"] == 75:
-                surfer.screenshot(shot)
-                return
-    finally:
-        if SND:
-            snd_stop()
+    def _frame(_s):
+        if _step() is False:
+            return False
+        if shot and state["frames"] == 75:
+            surfer.screenshot(shot)     # a settled scene, mid-flight
+            return False
+        return True
+
+    scr.frame_cb = _frame
+    scr.present()
+    if __name__ == "__main__":
+        ui.run_standalone()
 
 
 def build_ground():

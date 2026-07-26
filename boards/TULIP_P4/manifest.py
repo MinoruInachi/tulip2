@@ -6,42 +6,46 @@ include("$(PORT_DIR)/boards/manifest.py")
 # boot straight into tulip mode (frozen main.py runs after boot.py)
 module("main.py", base_path="$(BOARD_DIR)")
 # Tulip 5 environment (tulip5's own tulip.py): boots on the panel
-module("tulip.py", base_path="$(BOARD_DIR)/../..")
+module("tulip.py", base_path="$(BOARD_DIR)/../../python")
 # the user filesystem (here: the `vfs` partition MicroPython's own _boot
 # already mounted at /) and the shell that browses it
-module("fs.py", base_path="$(BOARD_DIR)/../..")
-module("pysh.py", base_path="$(BOARD_DIR)/../..")
+# the app model: UIScreen, the task bar and the app launcher
+module("ui.py", base_path="$(BOARD_DIR)/../../python")
+module("fs.py", base_path="$(BOARD_DIR)/../../python")
+module("pysh.py", base_path="$(BOARD_DIR)/../../python")
 # the editor: edit("file.py") — pye on a VT terminal (vt.py) on the glass
-module("vt.py", base_path="$(BOARD_DIR)/../..")
-module("edit.py", base_path="$(BOARD_DIR)/../..")
-module("tulip_pye.py", base_path="$(BOARD_DIR)/../..")
+module("vt.py", base_path="$(BOARD_DIR)/../../python")
+module("edit.py", base_path="$(BOARD_DIR)/../../python")
+module("tulip_pye.py", base_path="$(BOARD_DIR)/../../python")
 # the Gamma 9001 drum machine — TULIP5's real one (AMY sequencer +
 # gamma drum banks); surfer keeps the silent UI demo.
-module("gamma9001.py", base_path="$(BOARD_DIR)/../..")
+module("gamma9001.py", base_path="$(BOARD_DIR)/../../apps")
 module("gamma_sounds.py", base_path="$(BOARD_DIR)/../../build/gen")
 # Voices: multitouch piano + patch browser: `import voices`
-module("voices.py", base_path="$(BOARD_DIR)/../..")
+module("voices.py", base_path="$(BOARD_DIR)/../../apps")
 module("voices_patches.py", base_path="$(BOARD_DIR)/../../build/gen")
 # every baked font on screen, paged: `import fontshow`
-module("fontshow.py", base_path="$(BOARD_DIR)/../..")
+module("fontshow.py", base_path="$(BOARD_DIR)/../../apps")
+# The demos, converted to the app model and now OURS — surfer keeps its
+# own copies for its own repl. Their assets still come from surfer.
 # the sprite demo (Kenney CC0 art): `import space`
-module("space.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/examples")
+module("space.py", base_path="$(BOARD_DIR)/../../apps")
 module("space_assets.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/examples")
 # the parallax game — TULIP5's copy (plays music/sfx through AMY);
 # surfer keeps a silent compositor-demo version. Assets stay in surfer.
-module("parallax.py", base_path="$(BOARD_DIR)/../..")
+module("parallax.py", base_path="$(BOARD_DIR)/../../apps")
 module("parallax_assets.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/examples")
 # the forest game (arrow keys / touch-drag the elf): `import forest`
-module("forest.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/examples")
+module("forest.py", base_path="$(BOARD_DIR)/../../apps")
 module("forest_assets.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/examples")
 # A8 tint color cycling (hardware one-entry palette): `import pulse`
-module("pulse.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/examples")
+module("pulse.py", base_path="$(BOARD_DIR)/../../apps")
 
-module("padtest.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/examples")
+module("padtest.py", base_path="$(BOARD_DIR)/../../apps")
 # the canned no-vsync parallax benchmark: `import bench` (board compare)
-module("bench.py", base_path="$(BOARD_DIR)/../..")
+module("bench.py", base_path="$(BOARD_DIR)/../../apps")
 # AMY polyphony ramp: `import amybench` (voices vs render load vs CPU)
-module("amybench.py", base_path="$(BOARD_DIR)/../..")
+module("amybench.py", base_path="$(BOARD_DIR)/../../apps")
 # AMY's Python package from the pinned submodule: `import amy` ->
 # amy.send(...). It binds the c_amy C module (drivers/amy_p4.c).
 package("amy", base_path="$(BOARD_DIR)/../../amy")

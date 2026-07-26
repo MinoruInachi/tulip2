@@ -9,6 +9,8 @@ import time
 
 import surfer
 
+import ui
+
 W, H = 1024, 600
 
 # tulip5's fonts, all surfer built-ins reached by name — nothing is baked
@@ -24,67 +26,6 @@ CONSOLE_BG = surfer.rgb(36, 26, 62)
 SCROLLBACK = (10, 4, 2)   # screens of console history to try, most first
 FONT_SMALL = "helvR08"
 FONT_BIG = "helvR18"
-
-
-# ---- the boot banner's module list ----
-#
-# Scanned off sys.path, so a .py dropped next to tulip.py shows up with no
-# edit here. The catch: MicroPython cannot enumerate FROZEN modules, and on
-# device (and web) every shipped app is frozen — invisible to a directory
-# scan. So those are named, and only used where the scan can't see them.
-# Two lists because the two builds freeze different sets — keep each in
-# step with its manifest.
-FROZEN_MODULES = ("amy", "amybench", "bench", "fontshow", "forest",   # device
-                  "gamma9001", "padtest", "parallax", "pulse", "space",
-                  "voices")
-# web (bindings/tulip5/web/manifest.py) is smaller: no c_amy is built for
-# the browser, so every app that makes a sound is left out rather than
-# listed here and then failing to import.
-WEB_MODULES = ("fontshow", "forest", "padtest", "pulse", "space")
-
-# on the path but not things to type at a prompt: the environment itself,
-# its tests, and the generated data/asset tables that apps import
-_NOT_MODULES = ("tulip", "repl", "main", "boot", "setup", "test_surfer",
-                "fs", "pysh", "vt", "edit", "tulip_pye")   # plumbing, not apps
-_DATA_TAILS = ("_assets", "_sounds", "_patches", "_font")
-
-
-def modules():
-    """Sorted names the user can `import` from here."""
-    import os
-    names = {}
-    if sys.platform == "webassembly":
-        for n in WEB_MODULES:
-            names[n] = True
-    elif sys.platform not in ("linux", "darwin"):
-        # device: the apps are frozen, so a scan would show nothing
-        for n in FROZEN_MODULES:
-            names[n] = True
-    for p in sys.path:
-        if not p or p == ".frozen":
-            continue
-        try:
-            entries = os.listdir(p)
-        except OSError:
-            continue                    # not a directory we can read
-        for e in entries:
-            if e.endswith(".py"):
-                n = e[:-3]
-            else:
-                try:
-                    os.stat(p + "/" + e + "/__init__.py")   # a package
-                    n = e
-                except OSError:
-                    continue
-            if n.startswith("_") or n in _NOT_MODULES:
-                continue
-            data = False
-            for tail in _DATA_TAILS:     # MP's endswith takes no tuple
-                if n.endswith(tail):
-                    data = True
-            if not data:
-                names[n] = True
-    return sorted(names.keys())
 
 
 def _fix_amy_path():
@@ -156,7 +97,8 @@ class Console:
     """A terminal-lite on a textgrid: sequential write() with wrap and
     scroll, plus an edited input line with an inverse-video cursor."""
 
-    def __init__(self, cols, rows, font=CONSOLE_FONT, x=0, y=0):
+    def __init__(self, cols, rows, font=CONSOLE_FONT, x=0, y=0, parent=None):
+        self.parent = parent
         self.cols, self.rows = cols, rows
         self.fg = surfer.rgb(255, 255, 255)   # white on purple — BigBlue terminal
         self.bg = CONSOLE_BG
@@ -179,7 +121,7 @@ class Console:
                 break
         self.grid.x_pos = x
         self.grid.y_pos = y
-        surfer.screen().add(self.grid)
+        (parent or surfer.screen()).add(self.grid)
         # The bar is surfer's generic scrollbar, not something the grid
         # draws: it hides itself until there is history, and reports a
         # position we hand straight back to the grid. sync() keeps the two
@@ -187,7 +129,7 @@ class Console:
         self.bar = None
         if self.scrollback:
             self.bar = surfer.scrollbar(W - 10, 0, H)
-            surfer.screen().add(self.bar)
+            (parent or surfer.screen()).add(self.bar)
             self.bar.callback = self._bar_moved
             self._synced = (-1, -1)
         self.row = 0
@@ -197,11 +139,12 @@ class Console:
         """Bring the console back to the front — grid AND bar, in that
         order. Re-adding only the grid buries the bar underneath it,
         which is what made the scrollbar invisible after every ^C."""
+        into = self.parent or surfer.screen()
         self.grid.detach()
-        surfer.screen().add(self.grid)
+        into.add(self.grid)
         if self.bar is not None:
             self.bar.detach()
-            surfer.screen().add(self.bar)
+            into.add(self.bar)
 
     def _bar_moved(self, pos):
         """Bar dragged: pos counts from the top, the grid's view counts
@@ -409,12 +352,17 @@ def main():
     cols, rows = W // max(1, cell.cell_w), H // max(1, cell.cell_h)
 
     # module globals: app/hosts reach these as tulip.console / .screen / .repl
-    global console, screen, repl
-    console = Console(cols, rows)
+    global console, screen, repl, repl_screen
+    # The REPL is app #0 — the one you switch back to, and the one whose
+    # presence means "no app is running". Everything else is a UIScreen
+    # alongside it (ui.py).
+    repl_screen = ui.UIScreen("repl")
+    console = Console(cols, rows, parent=repl_screen.group)
     console.write("Welcome to Tulip 5 (%dx%d)\n" % (W, H))
 
     # UI layer sits in front of the console text, tulip-style
     screen = UIScreen()
+    repl_screen.present()
 
     # AMY, the synth. Two drivers behind one module: on device the
     # AMYboard shell hangs off I2S/I2C/UART (drivers/amy_p4.c) and start()
@@ -441,7 +389,7 @@ def main():
     except Exception as e:      # a read-only or missing home is not fatal
         console.write("files: unavailable (%s)\n" % e)
 
-    console.write("including modules: " + ", ".join(modules()) + "\n")
+    console.write("including modules: " + ", ".join(ui.modules()) + "\n")
 
     ns = {"surfer": surfer, "screen": screen, "console": console}
     repl = Repl(console, ns)
@@ -484,19 +432,32 @@ def main():
         if not surfer.tick():
             return False
         console.sync_bar()
+        ui.tick()                    # the active app's frame, if any
         if fs_sync_every and state["frames"] % fs_sync_every == 0:
             import fs
             fs.sync()
-        for kind, text, shift in surfer.keys():
-            repl.key(kind, text, shift)
+        # Keys go to whoever is on screen. The REPL only reads them when
+        # it IS the current app — otherwise it would drain the queue an
+        # app is about to read, and typing would land at a prompt nobody
+        # can see.
+        if ui.current() is repl_screen:
+            for kind, text, shift in surfer.keys():
+                repl.key(kind, text, shift)
         if app_frame is not None and app_frame() is False:
             app_frame = None
         state["frames"] += 1
         if feed and state["frames"] == 5:
             repl.feed(feed)
         if shot and state["frames"] == 10:
-            surfer.screenshot(shot)
-            if feed:
+            surfer.screenshot(shot)      # whatever is on screen by now
+        # A scripted run ends when the app under test has finished — it
+        # quits itself and hands the screen back — rather than at a fixed
+        # frame. Apps share this loop now instead of blocking it, so a
+        # fixed exit would cut them off mid-run (it cut fontshow off
+        # before its own per-page screenshots). The frame cap is the
+        # backstop for an app that never quits.
+        if feed and state["frames"] > 10:
+            if ui.current() is repl_screen or state["frames"] > 600:
                 return False
         return True
 
@@ -523,6 +484,10 @@ def main():
                 console.write("^C -> serial REPL (import tulip to return)\n")
                 break
             last_int = now
+            # apps no longer block the loop, so ^C is not how you leave
+            # one — but it should still get you back to the prompt.
+            if ui.current() is not repl_screen:
+                repl_screen.present()
             console.write("^C  (again within 1.5s for serial REPL)\n")
             repl._prompt()
 

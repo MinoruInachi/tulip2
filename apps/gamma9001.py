@@ -18,6 +18,8 @@ import sys
 
 import surfer
 
+import ui
+
 W, H = 1024, 600
 
 # tulip5's UI faces, surfer built-ins by name (see tulip.py): Adobe X11
@@ -290,7 +292,12 @@ def main():
     # the app used to land on a REPL that could no longer draw.
     if __name__ == "__main__":
         surfer.init(W, H)
-    root = surfer.screen()
+    # A UIScreen, so the drum machine can sit alongside the REPL and other
+    # apps. snd_stop_all on quit: our sequencer tags outlive the UI unless
+    # somebody deletes them, and AMY keeps playing them.
+    scr = ui.UIScreen("gamma9001", frame=lambda _s: _step(),
+                      quit=lambda _s: snd_stop_all())
+    root = scr
     root.add(surfer.rect(0, 0, W, H, C_BG))
 
     # ---------------- top bar
@@ -322,7 +329,8 @@ def main():
     bpm.val.set_wrap(90)
     bpm.val.set_align(surfer.ALIGN_LEFT)
 
-    page_btn = surfer.button(880, 9, 128, 30, "controls >")
+    # left of the task bar (switch/quit live at the top right now)
+    page_btn = surfer.button(720, 9, 128, 30, "controls >")
     root.add(page_btn)
 
     # ---------------- page 1: channel rows
@@ -677,17 +685,9 @@ def main():
                 return False
         return True
 
-    if sys.platform == "webassembly":
-        import repl
-        repl.app_frame = _step
-        return
-
-    try:
-        while surfer.tick():
-            if _step() is False:
-                return
-    finally:
-        snd_stop_all()
+    scr.present()
+    if __name__ == "__main__":
+        ui.run_standalone()
 
 
 main()

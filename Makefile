@@ -11,8 +11,11 @@ MPY    := $(abspath micropython)
 
 MPY_UNIX := $(MPY)/ports/unix/build-standard/micropython
 
-# runtime import path for tulip mode: surfer's binding dir (tulip.py) and
-# examples (gamma9001.py), plus our app layer and amy's Python package.
+# runtime import path for tulip mode. The repo's own Python is split:
+#   python/  the environment — tulip, ui, fs, pysh, the editor
+#   apps/    what a user runs, and what the launcher lists
+# surfer's examples dir stays on the path for the ASSET modules our
+# copies of space/forest/parallax import.
 #
 # amy/ FIRST, then the repo root: `import amy` must find the package at
 # amy/amy/__init__.py, and the repo root contains a DIRECTORY named amy
@@ -21,7 +24,7 @@ MPY_UNIX := $(MPY)/ports/unix/build-standard/micropython
 # package, so this is a desktop-only trap.
 # Repo root still precedes surfer's dirs: tulip5's parallax.py (AMY
 # sound) shadows surfer's copy.
-TULIP_PATH := .frozen:$(abspath amy):$(abspath .):$(abspath build/gen):$(SURFER)/bindings/surfer:$(SURFER)/bindings/surfer/examples
+TULIP_PATH := .frozen:$(abspath amy):$(abspath python):$(abspath apps):$(abspath build/gen):$(SURFER)/bindings/surfer:$(SURFER)/bindings/surfer/examples
 
 # ---- fonts: NONE are baked here ----
 #
@@ -110,7 +113,7 @@ mac: $(AMY_MIDI_LIB) $(AMY_DRUMS_C)
 
 run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_UNIX) $(abspath tulip.py)
+		$(MPY_UNIX) $(abspath python/tulip.py)
 
 # smoke test: boot tulip mode, type `import gamma9001` into the on-screen
 # REPL, screenshot, exit. Passing = the gamma9001 UI came up.
@@ -125,7 +128,7 @@ test: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'import gamma9001\n' \
 		SURF_SHOT=$(abspath build)/tulip5_smoke.ppm \
-		$(MPY_UNIX) $(abspath tulip.py) 2>&1 | tee $(abspath build)/smoke.log
+		$(MPY_UNIX) $(abspath python/tulip.py) 2>&1 | tee $(abspath build)/smoke.log
 	@test -s build/tulip5_smoke.ppm || { echo "FAIL: no screenshot"; exit 1; }
 	@if grep -q Traceback build/smoke.log; then \
 		echo "FAIL: the app raised —"; cat build/smoke.log; exit 1; fi
@@ -144,7 +147,7 @@ test-edit: mac
 fontshow: mac
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'import fontshow\n' \
-		$(MPY_UNIX) $(abspath tulip.py)
+		$(MPY_UNIX) $(abspath python/tulip.py)
 
 # headless: one screenshot per page, so a font rebake can be eyeballed
 # without a window. Page count follows the fonts, hence the glob.
@@ -154,7 +157,7 @@ test-fontshow: mac
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'import fontshow\n' \
 		SURF_SHOT=$(abspath build)/tulip5.ppm \
-		$(MPY_UNIX) $(abspath tulip.py)
+		$(MPY_UNIX) $(abspath python/tulip.py)
 	@ls build/tulip5_fontshow*.ppm
 
 # ---- web: tulip mode in the browser ----

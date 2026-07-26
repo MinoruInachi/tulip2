@@ -38,6 +38,115 @@ to the console on the glass, not to stdout, so pysh routes output through
 `pysh.echo`, which tulip.py rebinds at boot. Leave it as the builtin
 `print` and every listing lands in the serial terminal instead.
 
+## Layout
+
+```
+python/   the environment: tulip, ui, fs, pysh, vt, edit, tulip_pye
+apps/     what a user runs — and what the launcher lists
+drivers/  the C hardware layer (device + desktop + web)
+bindings/ tulip5's own MicroPython builds (desktop mk, web variant)
+boards/   the P4 board defs
+tools/    generators and the headless editor test
+```
+
+Both `python/` and `apps/` are on the import path; the split is what the
+launcher's app list keys off. surfer's examples dir stays on the path for
+the ASSET modules (`space_assets`, `forest_assets`, `parallax_assets`)
+that our copies of those apps import.
+
+## The app model
+
+`ui.py` is tulipcc's UIScreen without LVGL. An app is a `UIScreen`: a
+group to build into, a name, and hooks — `activate`, `deactivate`,
+`quit`, `frame`. Several are alive at once; one is on screen.
+
+```python
+scr = ui.UIScreen("myapp", frame=step, quit=cleanup)
+scr.add(surfer.label("hello", 10, 10))
+scr.present()
+```
+
+**The host owns the loop.** An app builds its UI and RETURNS; it may not
+sit in `while surfer.tick()`, because a loop that never returns is a loop
+no other app can run beside. tulip.py drives `ui.tick()`, which calls the
+active app's `frame`. Returning False from `frame` quits the app. An app
+that wants to run standalone (`micropython fontshow.py`) calls
+`ui.run_standalone()` — the same loop, hosted by itself.
+
+Backgrounded apps are **fully suspended**: hidden, and `frame` stops
+being called, so a game's loop sleeps with no code of its own. Anything
+in C carries on — AMY keeps sequencing, so gamma9001 still plays while
+you read the REPL; only its on-screen playhead pauses.
+
+The **REPL is app #0** — the one `switch` wraps to, the one that means
+"no app is running", and the only one with no quit button. Its console
+and scrollbar live in its group, so they hide with it. Keys go to the app
+on screen: tulip only feeds the REPL while the REPL is current, or it
+would drain a queue the app is about to read.
+
+Chrome: `switch` and `quit` top right, `apps` bottom right. The popup
+lists **running** apps (tap to switch) and **available** ones (tap to
+start), in one scrollview with a scrollbar — the same widget the console
+and editor use, since the available list is however many `.py` files are
+on the path. It sits above every app group and is re-fronted on each
+`present()`. **Apps must leave the top-right corner free** — gamma9001's
+page button moved left to make room.
+
+`ui.modules()` is the scan (it also feeds the boot banner) and
+`available()` filters it to apps that are not running. **An app is one
+that follows the protocol**, decided by `is_app()` reading the source for
+`ui.UIScreen(` — NOT by importing it, since importing to find out would
+run it, and a half-finished scratch file in the user's directory is
+exactly what should not run. That keeps `dog.py`, the benchmarks (`bench`,
+`amybench`, which print rather than present) and the `amy` library out of
+the launcher while leaving them importable. Frozen modules have no source
+to read, so `FROZEN_APPS` names them — keep it in step with the
+manifests. `ui.start(name)` focuses a running app or imports it — and
+drops it from `sys.modules` first, because a module only executes on
+first import and an app that has quit would otherwise refuse to restart.
+
+All eight apps are converted: fontshow, gamma9001, voices, parallax, and
+the four demos (space, forest, padtest, pulse) copied out of surfer's
+examples — CLAUDE.md always said that layer would migrate here; surfer
+keeps its own copies for its own repl.
+`_order` is an explicit list because **MicroPython dicts are not
+insertion-ordered** (CPython's are), which made "switch" cycle by hash.
+
+What the hooks are FOR, from the two hard cases:
+
+- **voices** silences on `deactivate` as well as `quit`. AMY keeps
+  sounding whatever it was last told, so a note held as you switch away
+  would sustain for as long as you were gone.
+- **parallax** is a game and owns two GLOBAL things: the frame-rate lock
+  and the sequencer. `activate` takes them, `deactivate` hands them back
+  (`frame_rate(0)`, `snd_stop()`), so the REPL is not left running at
+  half rate with the band still playing. Measured: 33 ms/frame while it
+  is up, back to uncapped the moment you switch away, 33 again on
+  return.
+
+  The pair has to be SYMMETRIC, which is easy to get half-right:
+  `deactivate` deletes the song's sequencer tags, so `activate` must
+  build them again. Arming sound only at startup gave a game whose sfx
+  (engine, lasers — all sent live) worked on the second visit over a
+  silent loop. Measured across a switch cycle: 114 song tags, 0, 114, 0.
+  The rule generalises — whatever an app tears down on the way out, it
+  owns putting back on the way in.
+
+**Quit means silence, and it is not the same as deactivate.** An app's
+sound lives in C and does not care that its Python died:
+
+- Silence by RANGE, not by what you think is sounding: a saucer that died
+  mid-flight, a drum still ringing. parallax walks every oscillator it
+  owns rather than the ones it believes are live.
+- `WAVE_OFF` as well as `vel=0`. vel=0 is a note-OFF — it starts a
+  release, and parallax's engine noise runs through a resonant filter
+  that can hum on after the note ends.
+- Quit (not deactivate) also **releases the voices**: `num_voices=0`
+  frees a synth's oscillators. Falling silent does not give them back,
+  so an app started and quit repeatedly would leak AMY's voice pool.
+
+parallax measured across start/quit/restart: loud, 0.000, loud again.
+
 ## Scrollbars
 
 One surfer widget, three units. `surfer.scrollbar(x, y, len)` takes

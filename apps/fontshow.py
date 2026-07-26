@@ -19,6 +19,8 @@ import sys
 
 import surfer
 
+import ui
+
 W, H = 1024, 600
 TOP = 46
 PAD = 12
@@ -102,14 +104,16 @@ def paginate(rows, body_h):
 
 def main():
     # Only bring the screen up when we ARE the program. Imported by a
-    # host (tulip mode: `import gamma9001` at the REPL) the screen is
+    # host (tulip mode: `import fontshow` at the REPL) the screen is
     # already live, and surfer.init() on a live scene is the SOFT-RESET
     # path — surf_deinit() then rebuild — which invalidates every node
-    # the host still holds. Tulip's console is one of them, so ^C out of
-    # the app used to land on a REPL that could no longer draw.
+    # the host still holds.
     if __name__ == "__main__":
         surfer.init(W, H)
-    root = surfer.screen()
+    # An app is a UIScreen: build into it, present it, return. The host
+    # calls _step once a frame while we are the app on screen.
+    scr = ui.UIScreen("fontshow", frame=lambda _s: _step())
+    root = scr
     root.add(surfer.rect(0, 0, W, H, C_BG))
     root.add(surfer.rect(0, 0, W, TOP, C_TOP))
     root.add(surfer.label("Fontshow", 16, 6, C_TEXT, "helvR18"))
@@ -144,8 +148,8 @@ def main():
         state["page"] = i
         page_lbl.set_text("page %d of %d" % (i + 1, len(groups)))
 
-    prev_b = surfer.button(W - 200, 8, 80, 30, "< prev")
-    next_b = surfer.button(W - 110, 8, 80, 30, "next >")
+    prev_b = surfer.button(W - 350, 8, 80, 30, "< prev")
+    next_b = surfer.button(W - 260, 8, 80, 30, "next >")
     root.add(prev_b)
     root.add(next_b)
     prev_b.callback = lambda _v: show(state["page"] - 1)
@@ -187,14 +191,9 @@ def main():
                 show(i)
         return True
 
-    if sys.platform == "webassembly":
-        import repl
-        repl.app_frame = _step
-        return
-
-    while surfer.tick():
-        if _step() is False:
-            return
+    scr.present()
+    if __name__ == "__main__":
+        ui.run_standalone()      # no host to drive us: be one
 
 
 main()
