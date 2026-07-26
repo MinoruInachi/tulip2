@@ -39,6 +39,13 @@ bug this repo has already written by hand twice — parallax's deactivate
 deleted the song's sequencer tags and its activate never rebuilt them,
 so the second visit was sfx over a silent loop.
 
+But that shape is for a GAME (parallax) or an instrument (voices), whose
+sound nobody asked to keep hearing. A MUSIC app — gamma9001, tb303 — has
+no deactivate at all: two of them loaded together are meant to run on one
+clock, in sync, while you are somewhere else entirely. Such an app stops
+by muting its own Seq rather than by sending `sequencer_run=0`, which
+would stop every other app on the machine as well (see send() below).
+
 `synth.report()` prints who holds what. `synth.release_tag(name)` works
 from the REPL when an app died without cleaning up.
 
@@ -123,10 +130,46 @@ def send(**kw):
     tempo and one reverb — so they are not allocated, just passed
     through, and dropped when there is no AMY to hear them.
 
+    Two of them are sharper than they look, because tulip5 runs several
+    apps at once and they are meant to play TOGETHER:
+
+    `sequencer_run=0` stops the machine's clock, so it stops every other
+    app's pattern too. A music app that wants to stop should mute its own
+    Seq — the events go away, the clock keeps running, and the drum
+    machine in the next window does not miss a beat. Nothing here should
+    ever send 0; the C sequencer with no events costs nothing.
+
+    `reset=RESET_TIMEBASE` restarts the bar for everyone, which is what
+    you want from a START button and NOT what you want on the way back
+    into an app that was already running.
+
     An app that sets one of these owns putting it back the way it wants
     it on activate, because the app it switched away from is just as
     entitled to have changed it."""
+    if "tempo" in kw:
+        try:
+            _TEMPO[0] = float(kw["tempo"])
+        except (TypeError, ValueError):
+            pass
     _send(**kw)
+
+
+# AMY starts at 108 (amy.c: amy_global.tempo = 108.0). There is no getter
+# on the C side, so this remembers what the machine was last told.
+_TEMPO = [108.0]
+
+
+def tempo(new=None):
+    """The machine's tempo, in BPM — read it, or set it.
+
+    There is only ONE, shared by every app on the clock, which is the
+    point: a drum machine and a bass line loaded together are in sync
+    because they are on the same transport. So a music app should ADOPT
+    this on activate rather than re-assert its own, or switching windows
+    would drag the tempo around."""
+    if new is not None:
+        send(tempo=new)
+    return _TEMPO[0]
 
 
 def ticks_ms():

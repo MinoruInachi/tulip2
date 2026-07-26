@@ -138,6 +138,36 @@ nothing left for the envelope to open.
 `_order` is an explicit list because **MicroPython dicts are not
 insertion-ordered** (CPython's are), which made "switch" cycle by hash.
 
+**A music app does NOT stop when you switch away from it.** This is the
+divide that decides what `deactivate` is for:
+
+- **Music boxes** — gamma9001, tb303 — keep playing. That is the whole
+  point of the app model here: load a drum machine and a bass line, and
+  they run TOGETHER, on one clock, in sync, while you are off in the
+  REPL or in either of their windows. They have no `mute` on deactivate
+  at all; only a note played by HAND is stopped, because nothing is
+  coming along to retrigger that one. Measured with both backgrounded
+  and the REPL on screen: 128 of 140 sampled blocks sounding.
+- **Games and instruments** — parallax, voices — do stop. A game's
+  engine rumble and a keyboard's held note are not music anyone asked to
+  keep hearing, so `deactivate` mutes and `activate` unmutes.
+
+Two things follow for anything on the clock, and both were bugs first:
+
+- **`sequencer_run=0` stops the MACHINE**, so an app that stops itself
+  that way stops every other app's pattern too — opening gamma9001 used
+  to silence a tb303 that was already running, because it arms itself
+  with a `snd_transport(False)` at build time. A music app stops by
+  muting its own `Seq`: the slots go away, they are remembered, edits
+  made while stopped are recorded, and play writes the lot back. The
+  clock itself always runs; the C sequencer with no events costs nothing.
+- **There is one tempo.** An app must not re-assert its own on
+  `activate` or switching windows would drag the tempo around. It goes
+  the other way: `synth.tempo()` reads what the machine is on and the
+  app ADOPTS it, so both readouts tell the truth. Only turning that
+  app's tempo knob changes it. `RESET_TIMEBASE` restarts the bar for
+  everyone, so it belongs to a start button and nowhere else.
+
 What the hooks are FOR, from the two hard cases:
 
 - **voices** silences on `deactivate` as well as `quit`. AMY keeps

@@ -213,11 +213,21 @@ def snd_pattern():
 
 
 def snd_transport(on):
-    # tempo and the transport are the MACHINE's, not ours — so they go
-    # through the passthrough, and an app that changes them owns setting
-    # them the way it wants on the way back in
-    synth.send(tempo=state["bpm"])
-    synth.send(sequencer_run=1 if on else 0)
+    """RUN/STOP owns OUR EVENTS, not the machine's clock.
+
+    sequencer_run=0 would stop every other app's pattern too — the whole
+    point of leaving a drum machine and a bass line running together is
+    that they stay in step, and one of them being switched off should not
+    take the other with it. Muting the Seq deletes our slots and
+    remembers them; unmuting writes them back exactly as they were, so
+    edits made while stopped are already there when you start."""
+    if on:
+        seq.unmute()
+        snd_pattern()
+        synth.send(sequencer_run=1)   # idempotent: the clock always runs
+    else:
+        seq.mute()
+        snd_release()
 
 
 def snd_play(note):
@@ -229,10 +239,6 @@ def snd_play(note):
 
 def snd_release():
     voice.send(0, vel=0)
-
-
-def snd_clear_tags():
-    seq.clear_all()
 
 
 def snd_silence():
@@ -575,13 +581,9 @@ def main():
         state["playing"] = on
         run_led.value = on
         if on:
-            snd_pattern()
             state["_bar"] = -1
             state["_next"] = time.ticks_ms()
             state["_step"] = 0
-        else:
-            snd_clear_tags()
-            snd_release()
         snd_transport(on)
         show()
 
@@ -641,8 +643,9 @@ def main():
         k.callback = lambda v, kk=key: knob_moved(kk, v)
 
     def set_tempo(v):
+        # the knob is the one place the machine's tempo gets changed
         state["bpm"] = 40.0 + 160.0 * v
-        synth.send(tempo=state["bpm"])
+        synth.tempo(state["bpm"])
         show()
     tempo_k.callback = set_tempo
 
@@ -708,15 +711,21 @@ def main():
         return True
 
     def wake(_s=None):
-        snd_params()
-        if state["playing"]:
-            snd_pattern()
-            snd_transport(True)
+        # NOTHING to restart: the pattern is in C and never stopped.
+        # Re-asserting tempo or sequencer_run here would be worse than
+        # useless — both are MACHINE-wide, so switching to this app would
+        # yank a drum machine playing alongside it out of sync. It goes
+        # the other way instead: ADOPT whatever tempo the machine is on,
+        # so the knob and the readout tell the truth.
+        state["bpm"] = synth.tempo()
+        tempo_k.value = max(0.0, min(1.0, (state["bpm"] - 40.0) / 160.0))
         show()
 
     def sleep(_s=None):
-        # backgrounded: the groove keeps running (it lives in C), but a
-        # note held by hand must not sustain while we are away
+        # backgrounded: the groove keeps running (it lives in C, and two
+        # music boxes left running together stay in step). Only the note
+        # played by HAND is stopped — that one has no sequencer coming
+        # along to retrigger it, so it would drone until you came back.
         snd_release()
 
     def bye(_s=None):

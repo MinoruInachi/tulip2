@@ -195,8 +195,19 @@ def snd_fx():
 
 
 def snd_transport(on):
-    synth.send(tempo=state["bpm"])
-    synth.send(sequencer_run=1 if on else 0)
+    """Play/stop owns OUR SLOTS, not the machine's clock.
+
+    sequencer_run=0 stops every app on the transport, and the whole point
+    of leaving this running while you go somewhere else is that it stays
+    in step with what is over there. So stopping mutes the Seq — the
+    slots go away and are remembered, editing a pad while stopped is
+    recorded, and play writes the lot back."""
+    if on:
+        seq.unmute()
+        synth.send(sequencer_run=1)   # idempotent: the clock always runs
+    else:
+        seq.mute()
+        oscs.all_off()
 
 
 def snd_stop_all():
@@ -326,7 +337,7 @@ def main():
 
     def bpm_changed(v):
         state["bpm"] = int(v)
-        synth.send(tempo=state["bpm"])
+        synth.tempo(state["bpm"])
         try:
             refresh_echo_sync()
         except NameError:
@@ -388,7 +399,9 @@ def main():
             p.refresh()
     snd_pattern()
     snd_fx()
-    snd_transport(False)      # armed, silent until play
+    snd_transport(False)      # armed, silent until play — mutes OUR slots
+                              # only, so opening this does not stop a
+                              # tb303 that is already running
 
     # ---------------- sound chooser overlay (scrolling list of all 155)
     chooser = surfer.group(0, 0)
@@ -620,7 +633,9 @@ def main():
     # ---------------- transport + playhead
     def play_cb(_v):
         state["playing"] = True
-        synth.send(reset=amy.RESET_TIMEBASE)   # bar restarts at step 0
+        # RESET_TIMEBASE restarts the bar for EVERY app on the clock, so
+        # it belongs to a start button and nowhere else
+        synth.send(reset=amy.RESET_TIMEBASE)
         snd_transport(True)
         state["_next"] = time.ticks_ms()
         state["step"] = 0
@@ -661,6 +676,12 @@ def main():
         for k in surfer.keys():
             pass
         row_bar.set_range(NUM_CH * ROW_H, H - 52, sv.scroll_offset()[1])
+        # there is ONE tempo on the machine and another music app may have
+        # moved it — adopt rather than fight, so the readout is not a lie
+        # about what this pattern is actually running at
+        if int(synth.tempo()) != state["bpm"]:
+            state["bpm"] = int(synth.tempo())
+            bpm.set(state["bpm"], fire=False)   # adopting, not setting
         if chooser_bar[0] is not None and chooser_title[0] is not None:
             # NOT `bar, sv = ...`: assigning sv here would make it local to
             # _step and shadow the rows scrollview read just above
