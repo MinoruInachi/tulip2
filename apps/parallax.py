@@ -33,6 +33,11 @@ import ui
 
 W, H = 1024, 600
 
+# The run, at module scope so `parallax.state["score"]` works from the
+# REPL and a test can watch a crash happen. "dead" is the frames left in
+# the you-died sequence and "sigh" the index of the next note of it.
+state = {"frames": 0, "t0": 0, "n": 0, "score": 0, "dead": 0, "sigh": 0}
+
 # tulip5's UI faces, surfer built-ins by name (see tulip.py): Adobe X11
 # Helvetica, a real bitmap face at each designed size.
 FONT_SMALL, FONT_BIG = ui.FONT_SMALL, ui.FONT_BIG
@@ -333,10 +338,9 @@ def main():
     # message nobody will hear.
     SND = synth.live()
     BPM = 132
-    LASER_PATCH = 143                    # DX7 bank: tweak to taste
     bass = snd.Synth(polyphony=2, patch=1)            # Juno bass
     stab = snd.Synth(polyphony=4, patch=7)            # Juno stabs
-    laser = snd.Synth(polyphony=3, patch=LASER_PATCH)
+
     # The GM drum kit is one of AMY's standing synths, set up at boot for
     # the whole machine. adopt() borrows it: muted and silenced with the
     # rest of this app's audio, but never freed, because channel 10 is
@@ -396,7 +400,28 @@ def main():
     # allocator looks last — the old hardcoded 900 was above the desktop
     # build's entire 250-osc pool, so the engine was silent on a mac.
     ENG, WARB = 0, 1
-    oscs = snd.Oscs(1 + len(ufos))
+    PEW = 1 + len(ufos)
+    oscs = snd.Oscs(2 + len(ufos))
+
+    # A laser is a pitch that FALLS. The first version fired a fixed note
+    # on a DX7 patch with a fast decay, which is the definition of a peep:
+    # the sweep is the whole sound. eg1 adds OCTAVES to the frequency (the
+    # coefs combine in the log domain), so a 2.6-octave envelope decaying
+    # over 110ms drops it from ~1.2kHz to 200Hz — and 'note' has to be
+    # zeroed or the note sent to retrigger would pitch it as well.
+    def pew_setup():
+        oscs.send(PEW, wave=amy.SAW_DOWN,
+                  freq={"const": 200, "note": 0, "eg1": 2.6},
+                  bp0="0,1,150,0,10,0",          # amp: gone in 150ms
+                  bp1="0,1,110,0,10,0",          # pitch: the fall
+                  filter_type=amy.FILTER_LPF, resonance=2.6,
+                  filter_freq={"const": 900, "eg1": 2.0},
+                  amp="0.55,0,1,1")
+
+    def pew():
+        # note-on retriggers both envelopes; the amp env ends at zero, so
+        # it needs no note-off of its own
+        oscs.send(PEW, note=60, vel=1.0)
 
     def warb(i, x01, f):
         import math
@@ -416,6 +441,7 @@ def main():
 
     oscs.send(ENG, wave=amy.NOISE, freq=800, vel=0.15,
               filter_type=amy.FILTER_LPF, resonance=2.0, filter_freq=600)
+    pew_setup()      # remembered by Oscs, so unmute puts it back
 
     # on-screen meters (top-left, over the slow sky band; static
     # overlays on a fast band cost their small bboxes per frame):
@@ -425,7 +451,73 @@ def main():
     cpu_meter = surfer.label("", 12, 30, surfer.rgb(255, 255, 160), FONT_SMALL)
     scene.add(cpu_meter)
 
-    state = {"frames": 0, "t0": time.ticks_ms(), "n": 0}
+    # Score, centre-top in the big face: the corners belong to tulip's
+    # chrome and the left is the fps meters. A kill is worth the ship's X,
+    # so pushing forward — where the saucers arrive with less warning —
+    # is what pays.
+    score_lbl = surfer.label("0", W // 2 - 20, 6, surfer.rgb(255, 236, 150),
+                             FONT_BIG)
+    scene.add(score_lbl)
+
+    state.update({"frames": 0, "t0": time.ticks_ms(), "n": 0, "score": 0,
+                  "dead": 0, "sigh": 0})
+
+    def show_score():
+        t = "%d" % state["score"]
+        score_lbl.set_text(t)
+        score_lbl.x_pos = W // 2 - 9 * len(t)      # measured centring
+
+    def boom_at(cx, cy):
+        for bo in booms:
+            if bo["t"] == 0:
+                bo["t"] = 12
+                bo["cx"], bo["cy"] = cx, cy
+                return True
+        return False
+
+    DEATH_FRAMES = 96                 # ~3s at the locked 30 fps
+    SIGH = (52, 51, 48, 45)           # a chromatic slide down, then a drop
+
+    def die(uo):
+        """Ship met saucer. Both go up, the music stops, and the sigh
+        plays over the wreckage until the restart."""
+        state["dead"] = DEATH_FRAMES
+        state["sigh"] = 0
+        ship.hidden = True
+        for fs, _fm in flames:
+            fs.hidden = True
+        boom_at(int(pos[0]) + ship.w // 2, int(pos[1]) + ship.h // 2)
+        boom_at(int(uo["x"]) + uo["s"].w // 2,
+                uo["s"].y_pos + uo["s"].h // 2)
+        uo["live"] = False
+        uo["s"].hidden = True
+        if SND:
+            # the song is the Seq: muting deletes its events and REMEMBERS
+            # them, so coming back is one call and not a rebuild
+            seq.mute()
+            oscs.all_off()             # engine bed and every warble
+            drum.send(note=49, vel=1.0)
+            drum.send(note=45, vel=1.0)
+
+    def restart():
+        state["dead"] = 0
+        state["score"] = 0
+        show_score()
+        pos[0], pos[1] = 180.0, float(SKY_H + MT_H - ship.h - 40)
+        vel[0] = vel[1] = 0.0
+        ship.x_pos, ship.y_pos = int(pos[0]), int(pos[1])
+        ship.hidden = False
+        for uo in ufos:
+            uo["live"] = False
+            uo["s"].hidden = True
+        for sh in shots:
+            sh["live"] = False
+            sh["s"].hidden = True
+        spawn["t"] = 60
+        cool[0] = 0
+        if SND:
+            seq.unmute()
+            stab.all_off()
 
     def _step():
         f = state["frames"] = state["frames"] + 1
@@ -439,6 +531,20 @@ def main():
             auto.drive(f, pad)
         if cool[0] > 0:
             cool[0] -= 1
+
+        if state["dead"]:
+            # the world rushes on without you: layers keep scrolling (the
+            # boost freezes at whatever the ship had), the wreck burns
+            # down, and the sigh plays a note every 16 frames
+            state["dead"] -= 1
+            n = (DEATH_FRAMES - state["dead"]) // 16
+            if SND and n < len(SIGH) and n == state["sigh"]:
+                state["sigh"] = n + 1
+                if n:
+                    stab.send(note=SIGH[n - 1], vel=0)
+                stab.send(note=SIGH[n], vel=0.75)
+            if state["dead"] == 0:
+                restart()
         ax = pad.lx
         if abs(ax) < 0.2:
             ax = 1.0 if pad.right else -1.0 if pad.left else 0.0
@@ -446,6 +552,10 @@ def main():
         if abs(ay) < 0.2:
             ay = 1.0 if pad.down else -1.0 if pad.up else 0.0
         firing = pad.a
+        if state["dead"]:
+            ax = ay = 0.0
+            firing = False
+            vel[0] = vel[1] = 0.0     # the wreck holds its place in the world
         vel[0] = (vel[0] + ax * ACC) if ax else vel[0] * DRAG
         vel[1] = (vel[1] + ay * ACC) if ay else vel[1] * DRAG
         vel[0] = min(max(vel[0], -VMAX), VMAX)
@@ -466,9 +576,7 @@ def main():
                     sh["s"].hidden = False
                     cool[0] = 8
                     if SND:
-                        laser.send(note=100, vel=1.0)
-                        laser.send(note=100, vel=0,
-                                   time=synth.ticks_ms() + 90)
+                        pew()
                     break
 
         # forward position sets the pace: 0.5x at the left edge up to
@@ -488,7 +596,11 @@ def main():
 
         # flame: length follows the throttle (boost 0.5..2 -> mask 0..5),
         # one-step flicker, ember tint cycling
-        fi = int((boost - 0.5) * (len(flames) - 1) / 1.5 + 0.5)
+        # -1 while dead: the flame belongs to an engine that just exploded,
+        # and this block unhides one every frame — so hiding them in die()
+        # lasted exactly one frame
+        fi = -1 if state["dead"] else int((boost - 0.5) * (len(flames) - 1)
+                                          / 1.5 + 0.5)
         if fi > 0 and f % 3 == 0:
             fi -= 1
         ft = (f * 0.13) % 1.0
@@ -533,6 +645,15 @@ def main():
             if SND and f % 2 == 0:
                 warb(i, uo["x"] / W, f)
 
+        # ship vs saucer: the one collision that ends the run. Checked
+        # after the saucers move, so a UFO cannot pass through the ship
+        # inside a single frame's step.
+        if not state["dead"]:
+            for uo in ufos:
+                if uo["live"] and ship.hits(uo["s"]):
+                    die(uo)
+                    break
+
         # shot vs saucer: footprint collision -> fireball, both vanish
         for sh in shots:
             if not sh["live"]:
@@ -543,6 +664,8 @@ def main():
                     uo["s"].hidden = True
                     sh["live"] = False
                     sh["s"].hidden = True
+                    state["score"] += int(pos[0])
+                    show_score()
                     if SND:
                         warb_off(ufos.index(uo))
                         drum.send(note=49, vel=1.0)

@@ -202,6 +202,19 @@ What the hooks are FOR, from the two hard cases:
 - **voices** silences on `deactivate` as well as `quit`. AMY keeps
   sounding whatever it was last told, so a note held as you switch away
   would sustain for as long as you were gone.
+parallax is also the only app with a fail state: fly into a saucer and
+both explode, the song mutes (`Seq.mute()` — the events are remembered,
+so coming back is one call), a four-note sigh plays over the wreckage,
+and the run restarts. Two things about it generalise:
+
+- **The wreck has to stop being driven, not just hidden.** Hiding the
+  engine flame in the death handler lasted exactly one frame, because the
+  frame loop unhides one every pass — the loop is the thing that has to
+  know.
+- Score is the ship's X per kill, which is the whole design: the saucers
+  arrive from the right, so scoring well means flying where you have the
+  least time to react.
+
 - **parallax** is a game and owns two GLOBAL things: the frame-rate lock
   and the sequencer. `activate` takes them, `deactivate` hands them back
   (`frame_rate(0)`, `snd_stop()`), so the REPL is not left running at
