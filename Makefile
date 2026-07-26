@@ -63,6 +63,67 @@ $(CARD_ASSETS): tools/gen_cards.py
 	@mkdir -p build/gen
 	python3 tools/gen_cards.py "$(CARDS_DIR)" > $@
 
+# ---- the mac .app ----------------------------------------------------
+#
+# The desktop build is a MicroPython binary plus a tree of .py (nothing is
+# frozen here, unlike the device), so the bundle carries both and a shell
+# launcher points MICROPYPATH at the copy in Resources.
+#
+# NOT signed with an identity and NOT notarized — that is a release step,
+# not a build step. It IS re-signed ad-hoc, because rewriting the SDL2
+# load command invalidates the linker's own signature and an unsigned
+# arm64 binary will not start at all.
+APP_DIR := build/Tulip 5.app
+ICONSET := build/gen/tulip5.iconset
+ICNS := build/gen/tulip5.icns
+SDL_DYLIB := $(shell otool -L $(MPY_UNIX) 2>/dev/null | \
+                awk '/libSDL2/ {print $$1; exit}')
+
+$(ICNS): tools/gen_icon.py
+	@mkdir -p build/gen
+	python3 tools/gen_icon.py "$(ICONSET)"
+	iconutil -c icns "$(ICONSET)" -o $@
+
+.PHONY: app app-run
+app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(ICNS)
+	rm -rf "$(APP_DIR)"
+	mkdir -p "$(APP_DIR)/Contents/MacOS" \
+	         "$(APP_DIR)/Contents/Resources/lib" \
+	         "$(APP_DIR)/Contents/Frameworks"
+	cp macos/Info.plist "$(APP_DIR)/Contents/"
+	cp $(ICNS) "$(APP_DIR)/Contents/Resources/tulip5.icns"
+	cp macos/launch.sh "$(APP_DIR)/Contents/MacOS/tulip5"
+	chmod +x "$(APP_DIR)/Contents/MacOS/tulip5"
+	cp $(MPY_UNIX) "$(APP_DIR)/Contents/MacOS/micropython"
+	cp -R python "$(APP_DIR)/Contents/Resources/lib/python"
+	cp -R apps "$(APP_DIR)/Contents/Resources/lib/apps"
+	mkdir -p "$(APP_DIR)/Contents/Resources/lib/gen" \
+	         "$(APP_DIR)/Contents/Resources/lib/amy" \
+	         "$(APP_DIR)/Contents/Resources/lib/examples"
+	cp build/gen/*.py "$(APP_DIR)/Contents/Resources/lib/gen/"
+	cp -R $(AMY)/amy "$(APP_DIR)/Contents/Resources/lib/amy/amy"
+	cp $(SURFER)/bindings/surfer/examples/*_assets.py \
+	   "$(APP_DIR)/Contents/Resources/lib/examples/"
+	find "$(APP_DIR)/Contents/Resources/lib" -name '__pycache__' -type d \
+	   -exec rm -rf {} + 2>/dev/null || true
+	@# SDL2 comes from homebrew; carry it so the .app runs on a machine
+	@# that has never heard of brew, and point the binary at our copy.
+	if [ -n "$(SDL_DYLIB)" ] && [ -f "$(SDL_DYLIB)" ]; then \
+	    cp "$(SDL_DYLIB)" "$(APP_DIR)/Contents/Frameworks/"; \
+	    chmod u+w "$(APP_DIR)/Contents/Frameworks/$(notdir $(SDL_DYLIB))"; \
+	    install_name_tool -change "$(SDL_DYLIB)" \
+	        "@executable_path/../Frameworks/$(notdir $(SDL_DYLIB))" \
+	        "$(APP_DIR)/Contents/MacOS/micropython"; \
+	fi
+	codesign --force --sign - --timestamp=none \
+	    "$(APP_DIR)/Contents/MacOS/micropython" 2>/dev/null || true
+	codesign --force --deep --sign - --timestamp=none "$(APP_DIR)" \
+	    2>/dev/null || true
+	@echo "→ $(APP_DIR)   (open it, or: make app-run)"
+
+app-run: app
+	open "$(APP_DIR)"
+
 .PHONY: submodules mac run test test-edit fontshow test-fontshow web web-run \
         esp32-p4 esp32-p4-flash \
         esp32-p4x esp32-p4x-flash esp32-p4-drums esp32-p4x-drums clean

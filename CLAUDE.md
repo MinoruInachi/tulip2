@@ -491,6 +491,7 @@ make test-synth   # headless: gamma9001 AND parallax alive at once,
                   # a switch cycle checked for symmetry
 make fontshow     # every font in surfer's registry, paged
 make test-fontshow # ... headless, one screenshot per page
+make app          # a real .app: build/Tulip 5.app (make app-run opens it)
 make esp32-p4     # TULIP_P4  board: chip rev v1.x, IDF v5.5.1, 360 MHz
 make esp32-p4x    # TULIP_P4X board: chip rev v3.1, IDF v5.5.3, 400 MHz
 make web          # tulip mode in a canvas (needs emscripten); tulip5's
@@ -501,6 +502,30 @@ make web-run      # ... served on :8000
 `make test`, `make test-synth` and `make test-edit` must stay green.
 Device-only work uses `make esp32-p4-flash PORT=/dev/...` (or
 `esp32-p4x-flash`).
+
+## The mac .app
+
+`make app` assembles `build/Tulip 5.app`. The desktop build is a
+MicroPython binary plus a tree of `.py` — nothing is frozen here, unlike
+the device — so the bundle carries both, and `macos/launch.sh` (a legal
+`CFBundleExecutable`) points MICROPYPATH at the copy in `Resources/lib`
+before starting tulip mode. Launched from Finder the working directory is
+`/`, which does not matter: fs.py chdirs into the user's own directory at
+boot and every path in the launcher is absolute.
+
+SDL2 comes from homebrew, so the bundle copies the dylib into
+`Frameworks/` and rewrites the load command — otherwise the .app only
+runs on a machine that has brew and the same version of it. That rewrite
+invalidates the linker's own signature, and **an unsigned arm64 binary
+does not start at all**, so the target re-signs ad-hoc (`codesign -s -`).
+That is not the release step: signing with an identity and notarizing is
+still to do, and tulipcc's `tulip/macos/package.sh` is the model for it.
+
+The icon is generated, not committed: `tools/gen_icon.py` draws it as
+bezier petals and emits an `.iconset` that `iconutil` turns into
+`.icns` — so it can be re-cut at any size and restyled by editing three
+colours, and it diffs like code. Stdlib only, with its own scanline
+filler, because there is no PIL on the build machines.
 
 ## Two P4 boards, two toolchains — images are NOT interchangeable
 

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>English</string>
+    <key>CFBundleExecutable</key>
+    <string>tulip5</string>
+    <key>CFBundleIconFile</key>
+    <string>tulip5.icns</string>
+    <key>CFBundleIdentifier</key>
+    <string>computer.tulip.tulip5</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Tulip 5</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>5.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>CFBundleSupportedPlatforms</key>
+    <array>
+        <string>MacOSX</string>
+    </array>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.music</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>11.0</string>
+    <!-- Without this the window is scaled up from a 1x backing store and
+         every glyph is soft — which also makes SURF_NATIVE meaningless,
+         since there would be no 2x drawable to map one framebuffer pixel
+         onto. -->
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Tulip 5</string>
+    <!-- The user filesystem lives in ~/.local/share/tulipcc2 (fs.py), but
+         a file dropped on the app or opened from elsewhere can be
+         anywhere the user keeps things. -->
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>Tulip can store your files in the Desktop folder.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>Tulip can store your files in the Documents folder.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Tulip can store your files in the Downloads folder.</string>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>Tulip can store your files on removable disks.</string>
+</dict>
+</plist>

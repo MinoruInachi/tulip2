@@ -1,0 +1,25 @@
+#!/bin/sh
+# Tulip 5's bundle executable.
+#
+# The app is a MicroPython binary plus a tree of .py — nothing is frozen
+# into the desktop build — so something has to point MICROPYPATH at the
+# copy inside Resources before starting tulip mode. A shell script is a
+# legal CFBundleExecutable and is the smallest thing that can.
+#
+# Launched from Finder the working directory is /, which does not matter:
+# fs.py chdirs into the user's own directory (~/.local/share/tulipcc2) at
+# boot, and every path below is absolute.
+#
+# Anything already in the environment wins, so
+#   SURF_NATIVE=1 open -a "Tulip 5"      (via launchctl setenv)
+# and running this script straight from a terminal both behave.
+here=$(cd "$(dirname "$0")" && pwd)
+res="$here/../Resources"
+lib="$res/lib"
+
+# `.frozen` first, then ours before surfer's: surfer ships a tulip.py of
+# its own and this one has to win.
+MICROPYPATH=".frozen:$lib/amy:$lib/python:$lib/apps:$lib/gen:$lib/examples"
+export MICROPYPATH
+
+exec "$here/micropython" "$lib/python/tulip.py" "$@"
