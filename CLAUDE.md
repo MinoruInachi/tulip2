@@ -154,6 +154,16 @@ whole table is driven by ONE handler on the app's group:
   their ancestor. `scr.group.on_touch` is the ancestor of every card, and
   widgets keep their own handlers, which are found first on the way up.
 
+Owning the hit test then means owning its edge cases, and two shipped:
+the top row sits directly ABOVE the columns and shares their x (the waste
+over column 1, the foundations over columns 3..6), so testing columns
+first and giving up when their y missed made the waste grabbable only by
+the sliver of card overhanging the gap, and made a card impossible to
+take back off a foundation. Split on the BAND first. And a tap needs a
+few pixels of slop before it becomes a drag, or a finger that wobbles by
+one pixel drops the card back where it started instead of sending it
+home.
+
 `_order` is an explicit list because **MicroPython dicts are not
 insertion-ordered** (CPython's are), which made "switch" cycle by hash.
 

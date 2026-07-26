@@ -40,6 +40,7 @@ TOP = 44                               # clear of tulip's chrome
 TABLEAU_Y = TOP + CARD_H + 20
 FAN_DOWN, FAN_UP = 12, 24              # preferred fan; squeezed if needed
 BOTTOM = 566                           # keep clear of the launcher button
+TAP_SLOP = 8                           # px of wobble a tap is allowed
 
 RED = (1, 2)                           # diamonds and hearts, by atlas row
 N_CARDS = 52
@@ -58,6 +59,18 @@ piles = [[] for _ in range(13)]        # stock, waste, 4 foundations, 7 columns
 down = [0] * 7                         # face-down count per tableau column
 undo = []                              # (n_cards, src, dst, flipped)
 stats = {"moves": 0, "deals": 0, "draw": 3, "won": False}
+
+
+# The screen is derived state: the piles above are the game, and one
+# function rebuilds the table from them. main() fills this in, so the
+# REPL (and a headless test) can poke a board into `piles` and then
+# `solitaire.redraw()` to see it.
+_view = {"relayout": None}
+
+
+def redraw():
+    if _view["relayout"]:
+        _view["relayout"]()
 
 
 def suit_of(c):
@@ -386,7 +399,8 @@ def main():
     # sibling, not an ancestor, so it never hears a thing. The group is
     # the ancestor of every card, and the buttons keep their own handlers,
     # which are found first on the way up.
-    drag = {"cards": [], "src": None, "dx": 0, "dy": 0, "moved": False}
+    drag = {"cards": [], "src": None, "dx": 0, "dy": 0, "ox": 0, "oy": 0,
+            "moved": False}
 
     def pile_at(x, y):
         """Which pile is under this point? Tableau columns are generous —
@@ -408,30 +422,42 @@ def main():
         return None
 
     def card_at(x, y):
-        """Topmost card under the point, as (pile, index). Walking each
-        column from its top card down is the whole hit test: the card
-        drawn last is the one you can see."""
-        for p in range(P_TAB, P_TAB + 7):
-            px = pile_x(p)
-            if not (px <= x < px + CARD_W):
-                continue
-            offs, col = fan(p), piles[p]
-            for i in range(len(col) - 1, -1, -1):
-                cy = pile_y(p) + offs[i]
-                if cy <= y < cy + CARD_H:
-                    return p, i
-            return None, -1
-        py = pile_y(P_WASTE)
-        if py <= y < py + CARD_H:
-            vis = piles[P_WASTE][-3:]
-            for k in range(len(vis) - 1, -1, -1):
-                wx = pile_x(P_WASTE) + k * 20
-                if wx <= x < wx + CARD_W:
-                    return P_WASTE, len(piles[P_WASTE]) - len(vis) + k
-            for p in (P_STOCK, P_FOUND, P_FOUND + 1, P_FOUND + 2, P_FOUND + 3):
+        """Topmost card under the point, as (pile, index).
+
+        Split on the BAND first, not on x. The top row sits directly above
+        the columns and shares their x: the waste is over column 1 and the
+        four foundations are over columns 3..6. Testing columns first and
+        giving up when their y missed meant the waste could only be
+        grabbed by the sliver of the top card that overhangs into the gap,
+        and a card could never be taken back off a foundation at all."""
+        if y >= TABLEAU_Y:
+            for p in range(P_TAB, P_TAB + 7):
                 px = pile_x(p)
-                if px <= x < px + CARD_W and piles[p]:
-                    return p, len(piles[p]) - 1
+                if not (px <= x < px + CARD_W):
+                    continue
+                offs, col = fan(p), piles[p]
+                for i in range(len(col) - 1, -1, -1):
+                    cy = pile_y(p) + offs[i]
+                    if cy <= y < cy + CARD_H:
+                        return p, i
+            return None, -1
+
+        py = pile_y(P_WASTE)
+        if not (py <= y < py + CARD_H):
+            return None, -1
+        waste = piles[P_WASTE]
+        if waste:
+            # anywhere on the fan takes the TOP card — the older two are
+            # showing only to tell you what went by, and every solitaire
+            # ever written lets you grab the pile rather than aim at it
+            wx = pile_x(P_WASTE)
+            span = (min(3, len(waste)) - 1) * 20 + CARD_W
+            if wx <= x < wx + span:
+                return P_WASTE, len(waste) - 1
+        for p in (P_STOCK, P_FOUND, P_FOUND + 1, P_FOUND + 2, P_FOUND + 3):
+            px = pile_x(p)
+            if px <= x < px + CARD_W and piles[p]:
+                return p, len(piles[p]) - 1
         return None, -1
 
     def table_touch(phase, x, y):
@@ -461,13 +487,21 @@ def main():
             drag["cards"] = piles[p][i:]
             drag["dx"] = x - sprites[c].x_pos
             drag["dy"] = y - sprites[c].y_pos
+            drag["ox"], drag["oy"] = x, y
             for n in drag["cards"]:        # lift the run above the table
                 sprites[n].detach()
                 root.add(sprites[n])
         elif phase == surfer.TOUCH_MOVE:
             if not drag["cards"]:
                 return
-            drag["moved"] = True
+            if not drag["moved"]:
+                # a finger is never still: without a slop a tap wobbles by
+                # a pixel, counts as a drag, and lands back where it
+                # started instead of flying to a foundation
+                dx, dy = x - drag["ox"], y - drag["oy"]
+                if dx * dx + dy * dy < TAP_SLOP * TAP_SLOP:
+                    return
+                drag["moved"] = True
             for k, n in enumerate(drag["cards"]):
                 sprites[n].x_pos = x - drag["dx"]
                 sprites[n].y_pos = y - drag["dy"] + k * FAN_UP
@@ -504,6 +538,7 @@ def main():
     def bye(_s=None):
         snd.release()
 
+    _view["relayout"] = relayout
     scr.activate_cb = wake
     scr.deactivate_cb = sleep
     scr.quit_cb = bye
