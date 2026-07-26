@@ -65,6 +65,16 @@ static bool desktop_amy_start(void)
     c.features.default_synths = 1;
     c.features.startup_bleep = 1;
 
+    /* Pool sizes IDENTICAL to the P4 (drivers/amy_p4.c), not amy's own
+     * S3-sized defaults (250 oscs / 64 voices). An app that allocates
+     * through python/synth.py has to get the same answer on a laptop as
+     * on the board, or "it worked on the mac" means nothing — parallax
+     * hardcoded raw oscs at 900, which was fine on device and off the
+     * end of the pool here. 192 voices is the practical ceiling: amy's
+     * osc_to_voice map is uint8_t and 255 is its "unset" sentinel. */
+    c.max_oscs = 1024;
+    c.max_voices = 192;
+
     amy_start(c);
 #ifdef GAMMA9001
     amy_set_gamma9001_pcm(gamma9001_pcm_data);
@@ -174,6 +184,25 @@ static mp_obj_t c_amy_live(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_live_obj, c_amy_live);
 
+/* Pool sizes, for python/synth.py to allocate against. They are NOT the
+ * same on every build — the desktop takes amy's defaults (250 oscs) while
+ * the P4 asks for 1024 — so an app that hardcodes "raw oscs live at 900,
+ * well above the synths" is out of range here and silently mute. */
+static mp_obj_t c_amy_limits(void)
+{
+    mp_obj_t d = mp_obj_new_dict(4);
+    mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_oscs),
+                      MP_OBJ_NEW_SMALL_INT(amy_global.config.max_oscs));
+    mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_voices),
+                      MP_OBJ_NEW_SMALL_INT(amy_global.config.max_voices));
+    mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_synths),
+                      MP_OBJ_NEW_SMALL_INT(amy_global.config.max_synths));
+    mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_slots),
+                      MP_OBJ_NEW_SMALL_INT(amy_global.config.max_sequencer_tags));
+    return d;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_limits_obj, c_amy_limits);
+
 static mp_obj_t c_amy_get_synth_commands(size_t n_args, const mp_obj_t *args)
 {
     (void)n_args;
@@ -198,6 +227,7 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
      MP_ROM_PTR(&c_amy_set_render_load_threshold_obj)},
     {MP_ROM_QSTR(MP_QSTR_dump_state), MP_ROM_PTR(&c_amy_dump_state_obj)},
     {MP_ROM_QSTR(MP_QSTR_live), MP_ROM_PTR(&c_amy_live_obj)},
+    {MP_ROM_QSTR(MP_QSTR_limits), MP_ROM_PTR(&c_amy_limits_obj)},
     {MP_ROM_QSTR(MP_QSTR_get_synth_commands),
      MP_ROM_PTR(&c_amy_get_synth_commands_obj)},
 };

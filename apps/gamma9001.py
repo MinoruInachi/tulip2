@@ -7,17 +7,20 @@
 # and every channel name opens a scrolling chooser over all 155 sounds.
 # Skin: the Koblo purple of the web gamma9001 (amy/docs/gamma9001).
 #
-# Sound mapping (per lit step): raw osc 200+ch, wave=PCM,
+# Sound mapping (per lit step): one raw osc per channel, wave=PCM,
 # preset=channel sample, note=root+pitch, pan/vel/filter from the
-# channel knobs, sequence=[step*12 (+swing), 192, ch*16+step].
-# Transport = amy sequencer_run; playhead = c_amy.seq_tick().
-# Desktop/web (no c_amy): the UI runs silent, same as the old demo.
+# channel knobs, on a sequencer slot at tick step*12 (+swing) of 192.
+# The osc and slot NUMBERS come from synth.py, not from this file.
+# Transport = amy sequencer_run; playhead = synth.seq_tick().
+# Web (no AMY at all): the UI runs silent, same as the old demo —
+# synth.py drops the sends, so there is only one code path here.
 import math
 import time
 import sys
 
 import surfer
 
+import synth
 import ui
 
 W, H = 1024, 600
@@ -32,15 +35,31 @@ ROW_H = 92
 
 TICK = 12                    # 48 PPQ -> a 16th is 12 ticks
 LOOP = NUM_STEPS * TICK
-OSC_BASE = 200
-TAG_BASE = 0                 # tags 0..127: (ch << 4) | step
 
-try:
-    import c_amy
-    import amy
-    SND = c_amy.start()
-except ImportError:
-    SND = False
+# The AMY numbers this app plays on are ALLOCATED, not picked. One raw
+# osc per channel and one sequencer slot per pad — 128 of them, which is
+# half the machine's slots, and when they were written in by hand as
+# "tags 0..127" they overlapped parallax's song (tags 100+) exactly. Two
+# apps can be alive at once here; that is the whole point of the app
+# model, and it means the numbers cannot be a constant in either file.
+#
+# oneshot: every send to these oscs strikes a drum. Nothing to restore
+# after a mute, and re-sending the last one would be a phantom hit.
+#
+# NOTE there is no mute here at all: gamma9001 deliberately keeps playing
+# while you are in another app (that is what "backgrounded apps are fully
+# suspended, but anything in C carries on" buys you), so it has no
+# deactivate hook — only quit, which releases.
+amy = synth.amy              # constants (PCM, FILTER_LPF); sends go below
+SND = synth.live()
+snd = synth.Group("gamma9001")
+oscs = snd.Oscs(NUM_CH, oneshot=True)
+seq = snd.Seq(NUM_CH * NUM_STEPS)
+
+
+def _slot(ch, step):
+    return (ch << 4) | step
+
 
 try:
     from gamma_sounds import SOUNDS      # (name, preset, root, bank_hdr)
@@ -123,12 +142,10 @@ def snd_step(ch, step):
     """(Re)write the sequencer event for one step of one channel; a step
     that's off deletes its tag. This is the whole audio path — the C
     sequencer replays these on its own clock."""
-    if not SND:
-        return
-    tag = TAG_BASE + ((ch << 4) | step)
+    slot = _slot(ch, step)
     v = state["patterns"][state["pattern"]][ch][step]
     if not v:
-        amy.send(sequence=[0, 0, tag])
+        seq.clear(slot)
         return
     c = state["channels"][ch]
     name, preset, root, _ = SOUNDS[c["sample"]]
@@ -136,16 +153,15 @@ def snd_step(ch, step):
     if step % 2 == 1:
         tick += int(TICK * 0.5 * state["shuffle"])
     cut = 2 ** c["Cut"]
-    kw = {"osc": OSC_BASE + ch, "wave": amy.PCM, "preset": preset,
+    kw = {"osc": oscs.osc(ch), "wave": amy.PCM, "preset": preset,
           "note": root + int(round(c["Pit"])),
           "vel": c["Vol"] * (1.5 if v == 2 else 1.0),
-          "pan": c["Pan"],
-          "sequence": [tick % LOOP, LOOP, tag]}
+          "pan": c["Pan"]}
     if cut < 15800:
         kw["filter_type"] = amy.FILTER_LPF
         kw["filter_freq"] = int(cut)
         kw["resonance"] = c["Res"]
-    amy.send(**kw)
+    seq.set(slot, tick=tick, period=LOOP, **kw)
 
 
 def snd_channel(ch):
@@ -160,40 +176,35 @@ def snd_pattern():
 
 def snd_preview(ch):
     """One immediate hit with the channel's current settings."""
-    if not SND:
-        return
     c = state["channels"][ch]
     name, preset, root, _ = SOUNDS[c["sample"]]
-    amy.send(osc=OSC_BASE + ch, wave=amy.PCM, preset=preset,
-             note=root + int(round(c["Pit"])), vel=c["Vol"], pan=c["Pan"])
+    oscs.send(ch, wave=amy.PCM, preset=preset,
+              note=root + int(round(c["Pit"])), vel=c["Vol"], pan=c["Pan"])
 
 
+# The FX rack, the tempo and the transport are AMY-wide — one reverb, one
+# clock — so they go out unallocated. An app that changes them owns
+# putting them back the way it wants them; nobody owns them outright.
 def snd_fx():
     """Mirror of the web app's applyFx(), same wire values."""
-    if not SND:
-        return
     x = state["fx"]
-    amy.send(reverb=[x["reverb"], x["liveness"], 0.5, 3000])
-    amy.send(chorus=[x["chorus"]])
-    amy.send(echo=[x["echo"], x["echoDelay"], 743, x["echoFb"], 0])
-    amy.send(eq=[x["eqL"], x["eqM"], x["eqH"]])
+    synth.send(reverb=[x["reverb"], x["liveness"], 0.5, 3000])
+    synth.send(chorus=[x["chorus"]])
+    synth.send(echo=[x["echo"], x["echoDelay"], 743, x["echoFb"], 0])
+    synth.send(eq=[x["eqL"], x["eqM"], x["eqH"]])
 
 
 def snd_transport(on):
-    if not SND:
-        return
-    amy.send(tempo=state["bpm"])
-    amy.send(sequencer_run=1 if on else 0)
+    synth.send(tempo=state["bpm"])
+    synth.send(sequencer_run=1 if on else 0)
 
 
 def snd_stop_all():
-    """Every exit path: delete our tags, restart the global transport."""
-    if not SND:
-        return
-    for ch in range(NUM_CH):
-        for st in range(NUM_STEPS):
-            amy.send(sequence=[0, 0, TAG_BASE + ((ch << 4) | st)])
-    amy.send(sequencer_run=1)
+    """Quit: hand the slots and oscs back, and leave the global transport
+    running — parallax's song is on the same clock and did not ask to be
+    stopped just because the drum machine closed."""
+    snd.release()
+    synth.send(sequencer_run=1)
 
 
 # ------------------------------------------------------------------ ui
@@ -315,8 +326,7 @@ def main():
 
     def bpm_changed(v):
         state["bpm"] = int(v)
-        if SND:
-            amy.send(tempo=state["bpm"])
+        synth.send(tempo=state["bpm"])
         try:
             refresh_echo_sync()
         except NameError:
@@ -581,8 +591,7 @@ def main():
 
     def master_changed(v):
         state["master"] = v
-        if SND:
-            amy.send(volume=v)
+        synth.send(volume=v)
     GKnob(page2, px + 40, 44, "Volume", 0.0, 10.0, 1.0,
           lambda v: "%.1f" % v, master_changed)
     page2.add(surfer.label("%d\nsounds" %
@@ -611,8 +620,7 @@ def main():
     # ---------------- transport + playhead
     def play_cb(_v):
         state["playing"] = True
-        if SND:
-            amy.send(reset=amy.RESET_TIMEBASE)   # bar restarts at step 0
+        synth.send(reset=amy.RESET_TIMEBASE)   # bar restarts at step 0
         snd_transport(True)
         state["_next"] = time.ticks_ms()
         state["step"] = 0
@@ -660,7 +668,7 @@ def main():
             cbar.set_range(chooser_bar[1], 442, csv.scroll_offset()[1])
         if state["playing"]:
             if SND:
-                col = (c_amy.seq_tick() % LOOP) // TICK
+                col = (synth.seq_tick() % LOOP) // TICK
                 set_playhead(col)
                 pos_lbl.set_text("%d.%d" % (col // 4 + 1, col % 4 + 1))
             else:                          # silent UI fallback playhead

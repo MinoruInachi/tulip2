@@ -141,6 +141,15 @@ test-edit: mac
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_edit.py)
 
+# the AMY allocator, headless: gamma9001 and parallax alive at once, and
+# the numbers they were handed checked for collisions -- plus a switch
+# cycle, which is where the audio teardown/rebuild pair has to be
+# symmetric. Captures the real wire messages.
+.PHONY: test-synth
+test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES)
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		$(MPY_UNIX) $(abspath tools/test_synth.py)
+
 # fontshow: every font in surfer's registry on screen at once, paged.
 # Arrows or the buttons page. The list is enumerated, so a face added to
 # surfer's TTF_NAMES shows up here with no edit.

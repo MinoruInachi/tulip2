@@ -9,6 +9,10 @@ include("$(PORT_DIR)/variants/manifest.py")
 module("tulip.py", base_path="../../../python")
 # the user filesystem (IDBFS here) and the shell that browses it
 module("ui.py", base_path="../../../python")
+# the AMY resource allocator. It comes along even with no c_amy here: it
+# allocates and drops every send, which is what lets an app that makes a
+# noise on device be the same file on web.
+module("synth.py", base_path="../../../python")
 module("fs.py", base_path="../../../python")
 module("pysh.py", base_path="../../../python")
 # the editor. NOTE it blocks in its own key loop, which on web means the

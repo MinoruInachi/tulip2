@@ -1,0 +1,692 @@
+"""synth — who owns which AMY synth, oscillator and sequencer slot.
+
+AMY's numbers are GLOBAL. `amy.send(synth=5, ...)` reconfigures synth 5
+for the whole machine, and tulip5 runs several apps at once, so an app
+that picks its own numbers is betting that nothing else picked the same
+ones. That bet was already lost before this module existed: gamma9001
+wrote sequencer tags 0..127 and parallax's song wrote 100+, so running
+both wiped out half a drum pattern. This module hands the numbers out
+instead.
+
+    import synth
+
+    drums = synth.Synth(polyphony=10, patch=385, tag="mygame")
+    drums.send(note=36, vel=2, pan=0.1)
+    drums.release()             # num_voices=0: the voices go back
+
+Three pools, because a real app needs all three:
+
+    Synth(polyphony=n)   an AMY instrument — notes, patches, polyphony
+    Oscs(n)              raw oscillators — PCM one-shots, noise beds
+    Seq(n)               sequencer slots ("tags") — a pattern in C
+
+Each takes a `tag`: a label, normally the app's name. A Group is that
+label with the three constructors hanging off it, which is how an app
+should do it:
+
+    snd = synth.Group("parallax")
+    bass = snd.Synth(polyphony=2, patch=1)
+    song = snd.Seq(120)
+
+    scr = ui.UIScreen("parallax", activate=lambda _s: snd.unmute(),
+                      deactivate=lambda _s: snd.mute(),
+                      quit=lambda _s: snd.release())
+
+Those three hooks are the point. unmute really is the mirror of mute:
+Seq remembers the events it wrote and puts them back, Oscs re-drives
+what it was last told, Synth restores its level. That symmetry is the
+bug this repo has already written by hand twice — parallax's deactivate
+deleted the song's sequencer tags and its activate never rebuilt them,
+so the second visit was sfx over a silent loop.
+
+`synth.report()` prints who holds what. `synth.release_tag(name)` works
+from the REPL when an app died without cleaning up.
+
+WHERE THE NUMBERS COME FROM
+
+    synths   17.. -- 0, 1, 2 and 10 are AMY's default synths, and 1..16
+                     are the MIDI channels, so an allocator that handed
+                     out 5 would answer to a MIDI keyboard.
+    oscs     top-down -- AMY gives a synth's voices oscs from the middle
+                     and the bottom (patches.c scans from AMY_OSCS/2 and
+                     from 0), so raw oscs are safest at the far end.
+                     Best-effort only: AMY does not know an osc is
+                     spoken for, and will still hand out a busy one when
+                     the pool is full.
+    slots    0.. -- contiguous blocks.
+
+The ceilings are the running AMY's, read once from `c_amy.limits()`.
+tulip5 sizes the pools the same on device and desktop (1024 oscs, 192
+voices) so that an app allocating here behaves the same in both places —
+amy's own defaults are 250/64, which is how parallax's hardcoded osc 900
+was fine on the P4 and off the end of the pool on a mac.
+
+WITH NO AMY (web, or a desktop build without c_amy) every allocation
+still succeeds and every send is dropped, so an app has one code path
+rather than `if not SND: return` down every function.
+"""
+
+try:
+    import c_amy
+    import amy
+    _live = bool(c_amy.start())
+except (ImportError, AttributeError):
+    c_amy = None
+    amy = None
+    _live = False
+
+
+class _NoAmy:
+    """Stand-in so an app can name a wave (`synth.amy.PCM`) on a build
+    that has no amy package at all — the web one. Nothing is being sent
+    there anyway, so the value never has to be right; it only has to
+    exist instead of raising halfway through building a screen."""
+
+    def __getattr__(self, name):
+        return 0
+
+
+# amy's constants, reachable from an app that must not `import amy`
+# itself: synth.amy.PCM, synth.amy.SINE, synth.amy.FILTER_LPF...
+if amy is None:
+    amy = _NoAmy()
+    _wire = None
+else:
+    _wire = amy
+
+# 0..16 are spoken for: AMY's default_synths sets up 0 (bleeper), 1 (Juno),
+# 2 (DX7) and 10 (GM drums), and amy_midi.c routes MIDI channel n straight
+# at synth n. Allocating from 17 keeps a plugged-in keyboard working.
+FIRST_SYNTH = 17
+
+_LIMITS = {"oscs": 1024, "voices": 192, "synths": 64, "slots": 256}
+if _live:
+    try:
+        _LIMITS = c_amy.limits()
+    except AttributeError:
+        pass            # older firmware: the defaults above are amy's own
+
+
+def live():
+    """Is there an AMY to talk to? Allocation works either way."""
+    return _live
+
+
+def limits():
+    """The running AMY's pool sizes: oscs, voices, synths, slots."""
+    return dict(_LIMITS)
+
+
+def send(**kw):
+    """An AMY message that belongs to nobody: tempo, volume, reverb,
+    sequencer_run, reset. These really are machine-wide — there is one
+    tempo and one reverb — so they are not allocated, just passed
+    through, and dropped when there is no AMY to hear them.
+
+    An app that sets one of these owns putting it back the way it wants
+    it on activate, because the app it switched away from is just as
+    entitled to have changed it."""
+    _send(**kw)
+
+
+def ticks_ms():
+    """AMY's clock, for scheduling a message a few ms out (`time=`).
+    0 with no AMY, which no one will be scheduling against."""
+    return c_amy.ticks_ms() if _live else 0
+
+
+def seq_tick():
+    """The C sequencer's current tick (48 PPQ) — where a playhead goes.
+    0 with no AMY, so a UI has to have its own fallback clock."""
+    return c_amy.seq_tick() if _live else 0
+
+
+# ---------------------------------------------------------------- registry
+_owned = []             # every live Alloc, in allocation order
+_default_tag = [None]
+
+
+def tag(name):
+    """The tag new allocations get when they don't name one.
+
+    An app sets it once at the top instead of threading tag= through
+    every call:  synth.tag("parallax")"""
+    _default_tag[0] = name
+    return name
+
+
+def _tag_of(t):
+    if t is not None:
+        return t
+    # "untagged" rather than None so report() reads, and so a stray
+    # allocation made at the REPL can still be swept up by name.
+    return _default_tag[0] or "untagged"
+
+
+def _send(**kw):
+    """Every wire message this module sends goes through here, so a build
+    with no AMY is a build where allocation still works and nothing
+    makes a sound."""
+    if _live:
+        _wire.send(**kw)
+
+
+class _Alloc:
+    """Shared bookkeeping: a tag, a mute flag, and a place in _owned."""
+
+    kind = "?"
+
+    def __init__(self, tag=None):
+        self.tag = _tag_of(tag)
+        self.muted = False
+        self.live = True
+        _owned.append(self)
+
+    def _check(self):
+        if not self.live:
+            raise ValueError("%s was released" % self.kind)
+
+    def mute(self):
+        if self.live and not self.muted:
+            self.muted = True
+            self._mute()
+
+    def unmute(self):
+        if self.live and self.muted:
+            self.muted = False
+            self._unmute()
+
+    def release(self):
+        """Give the numbers back. Idempotent — quit paths run twice."""
+        if not self.live:
+            return
+        self._release()
+        self.live = False
+        if self in _owned:
+            _owned.remove(self)
+
+    # subclasses fill these in
+    def _mute(self):
+        pass
+
+    def _unmute(self):
+        pass
+
+    def _release(self):
+        pass
+
+
+# ------------------------------------------------------------------ synths
+def _synths_in_use():
+    """number -> holder, for both allocated and adopted synths: the
+    allocator must step over an adopted one too."""
+    used = {}
+    for a in _owned:
+        if a.kind in ("synth", "adopted"):
+            used[a.number] = a
+    return used
+
+
+class Synth(_Alloc):
+    """One AMY instrument: `polyphony` voices, playing `patch`.
+
+        pads = synth.Synth(polyphony=3, patch=0, tag="mygame")
+        pads.send(note=60, vel=1.0)
+        pads.all_off()
+        pads.release()
+
+    Any other keyword (oscs_per_voice, patch_string, synth_flags, bus…)
+    is passed to the setup message untouched.
+
+    The patch can come later, which is the shape a drum machine wants:
+
+        drums = synth.Synth(polyphony=10)
+        drums.send(patch=385)          # kit chosen once the UI knows one
+
+    In that form the constructor only RESERVES the number and sends
+    nothing — `num_voices` rides out with the first send instead. AMY
+    given voices but no patch complains ("patch_number 65535 has 0
+    num_deltas ... ignored") and leaves the instrument with no
+    oscillators, so there is nothing to gain by telling it early.
+
+    mute() is for going OFF SCREEN, not for a mixer: all notes off AND
+    per-instrument level 0, so nothing sustains while you are away (the
+    thing voices.py had to learn: a note held as you switch apps holds
+    for as long as you are gone) and nothing is being rendered for an app
+    nobody can see. unmute() puts the level back. To ride the level on a
+    synth that is still on screen, use set_level()."""
+
+    kind = "synth"
+
+    def __init__(self, polyphony=1, patch=None, tag=None, number=None,
+                 level=1.0, **kw):
+        # amy caps an instrument at MAX_VOICES_PER_INSTRUMENT and ASKING
+        # for more abort()s the board rather than failing (see amybench).
+        if polyphony < 1 or polyphony > 32:
+            raise ValueError("polyphony must be 1..32")
+        used = _synths_in_use()
+        if number is None:
+            number = FIRST_SYNTH
+            while number in used:
+                number += 1
+            if number >= _LIMITS["synths"]:
+                raise MemoryError("no free AMY synth (%d in use, max %d)"
+                                  % (len(used), _LIMITS["synths"]))
+        elif number in used:
+            raise ValueError("synth %d is held by '%s'"
+                             % (number, used[number].tag))
+        self.number = number
+        self.polyphony = polyphony
+        self.patch = patch
+        self.level = level
+        self.configured = False
+        _Alloc.__init__(self, tag)
+        if patch is not None:
+            kw["patch"] = patch
+        if kw:
+            self.send(**kw)
+
+    def send(self, **kw):
+        """amy.send() aimed at this synth. The first one carries
+        num_voices, so an app that names its patch later still gets the
+        voices it asked for."""
+        self._check()
+        if not self.configured:
+            self.configured = True
+            kw["num_voices"] = self.polyphony
+            if "patch" in kw:
+                self.patch = kw["patch"]
+        _send(synth=self.number, **kw)
+
+    def all_off(self):
+        """Note 0 velocity 0 is AMY's all-notes-off for an instrument."""
+        self._check()
+        _send(synth=self.number, note=0, vel=0)
+
+    def set_level(self, level):
+        self.level = level
+        if not self.muted:
+            _send(synth=self.number, synth_level=level)
+
+    def _mute(self):
+        _send(synth=self.number, note=0, vel=0)     # all notes off
+        _send(synth=self.number, synth_level=0)
+
+    def _unmute(self):
+        _send(synth=self.number, synth_level=self.level)
+
+    def _release(self):
+        # Falling silent is not the same as giving the voices back: an app
+        # started and quit repeatedly would leak AMY's voice pool.
+        if not self.configured:
+            return          # AMY was never told about it; nothing to undo
+        _send(synth=self.number, note=0, vel=0)
+        _send(synth=self.number, num_voices=0)
+
+    def __repr__(self):
+        return "<Synth %d x%d '%s'>" % (self.number, self.polyphony, self.tag)
+
+
+class Adopted(Synth):
+    """A synth this app did not create and must not free — one of AMY's
+    default instruments, or a MIDI channel.
+
+        drums = synth.adopt(10, tag="mygame")    # the GM drum channel
+
+    Sends, mutes and reports like a Synth, but release() only lets go:
+    no num_voices=0, because that kit belongs to the machine and the next
+    app to ask for channel 10 expects to find it there. Two apps may
+    adopt the same number — sharing is the point — so unlike Synth this
+    never refuses."""
+
+    kind = "adopted"
+
+    def __init__(self, number, tag=None):
+        self.number = number
+        self.polyphony = 0          # not ours to know, and not ours to count
+        self.patch = None
+        self.level = 1.0
+        # already set up by whoever owns it — never send it a num_voices
+        self.configured = True
+        _Alloc.__init__(self, tag)
+
+    def _mute(self):
+        # All notes off, but NOT synth_level=0 the way a Synth does it: a
+        # level is a persistent property of a synth we are only borrowing,
+        # and leaving it at zero would silence whoever else is on it.
+        _send(synth=self.number, note=0, vel=0)
+
+    def _unmute(self):
+        pass                # nothing was taken away
+
+    def _release(self):
+        _send(synth=self.number, note=0, vel=0)     # silence, but keep it
+
+    def __repr__(self):
+        return "<Adopted %d '%s'>" % (self.number, self.tag)
+
+
+def adopt(number, tag=None):
+    """Share one of AMY's standing synths (0, 1, 2, 10, or a MIDI
+    channel) without taking it away from anyone else."""
+    return Adopted(number, tag)
+
+
+# -------------------------------------------------------------------- oscs
+def _osc_blocks():
+    return [a for a in _owned if a.kind == "oscs"]
+
+
+class Oscs(_Alloc):
+    """A contiguous run of `count` raw oscillators.
+
+        o = synth.Oscs(8, tag="gamma9001")
+        o.send(3, wave=amy.PCM, preset=19, note=60, vel=0.8)
+        o.osc(3)            # the AMY number, for a sequence= message
+        o.off(3)
+        o.release()
+
+    Indices are 0..count-1; the AMY numbers behind them are none of the
+    app's business.
+
+    What each index has been told is remembered and ACCUMULATED, because
+    a raw osc is a standing thing that messages nudge — parallax's engine
+    is one `wave=NOISE, freq, filter_type, resonance` at startup and then
+    `filter_freq, vel` every frame. So mute() can silence the whole run
+    and unmute() rebuild it from the merged state. off() forgets, so a
+    voice that stopped for a reason stays stopped.
+
+    oneshot=True for a run that RETRIGGERS instead — gamma9001's PCM
+    hits, where each send is a drum being struck. Nothing is remembered
+    and unmute() stays quiet, rather than playing one phantom hit of
+    whatever was last tapped."""
+
+    kind = "oscs"
+
+    def __init__(self, count, tag=None, oneshot=False):
+        top = _LIMITS["oscs"]
+        # AMY's voice allocator scans up from AMY_OSCS/2 and from 0, so
+        # the top of the pool is the last place it looks. Walk our own
+        # blocks downward, stepping below any this one would overlap.
+        base = top - count
+        for blk in sorted(_osc_blocks(), key=lambda b: -b.base):
+            if base < blk.base + blk.count and base + count > blk.base:
+                base = blk.base - count
+        if base < 0:
+            raise MemoryError("no room for %d oscs (pool is %d)" % (count, top))
+        self.base = base
+        self.count = count
+        self.oneshot = oneshot
+        self._last = {}
+        _Alloc.__init__(self, tag)
+
+    def osc(self, i):
+        """The AMY oscillator number for index i."""
+        if i < 0 or i >= self.count:
+            raise IndexError("osc %d of %d" % (i, self.count))
+        return self.base + i
+
+    def send(self, i, **kw):
+        self._check()
+        if not self.oneshot:
+            held = self._last.get(i)
+            self._last[i] = dict(held, **kw) if held else dict(kw)
+        if not self.muted:
+            _send(osc=self.osc(i), **kw)
+
+    def off(self, i):
+        """Silence one index and forget it: velocity 0 starts a release,
+        WAVE_OFF stops a resonant filter humming on after it."""
+        self._check()
+        self._last.pop(i, None)
+        self._off(self.osc(i))
+
+    def all_off(self):
+        self._check()
+        self._last = {}
+        for o in range(self.base, self.base + self.count):
+            self._off(o)
+
+    def _off(self, o):
+        if _live:
+            _wire.send(osc=o, vel=0, wave=amy.WAVE_OFF)
+
+    def _mute(self):
+        for o in range(self.base, self.base + self.count):
+            self._off(o)
+
+    def _unmute(self):
+        for i, kw in self._last.items():
+            _send(osc=self.osc(i), **kw)
+
+    def _release(self):
+        for o in range(self.base, self.base + self.count):
+            self._off(o)
+
+    def __repr__(self):
+        return "<Oscs %d..%d '%s'>" % (self.base, self.base + self.count - 1,
+                                       self.tag)
+
+
+# --------------------------------------------------------- sequencer slots
+def _seq_blocks():
+    return [a for a in _owned if a.kind == "seq"]
+
+
+class Seq(_Alloc):
+    """A contiguous block of `count` sequencer slots — AMY calls them
+    tags; each one is a repeating event in the C sequencer.
+
+        s = synth.Seq(128, tag="gamma9001")
+        s.set(17, tick=36, period=192, synth=drums.number, note=36, vel=1)
+        s.clear(17)
+        s.release()
+
+    period=0 (the default) is a one-shot at `tick`.
+
+    Every set() is remembered, so mute() deletes the block from the
+    sequencer and unmute() writes it back exactly as it was. AMY's
+    sequencer runs in C and does not stop because your app went off
+    screen, so deleting really is what deactivate wants — and the
+    remembering is what makes coming back symmetric."""
+
+    kind = "seq"
+
+    def __init__(self, count, tag=None):
+        top = _LIMITS["slots"]
+        base = 0
+        for blk in sorted(_seq_blocks(), key=lambda b: b.base):
+            if base < blk.base + blk.count and base + count > blk.base:
+                base = blk.base + blk.count
+        if base + count > top:
+            raise MemoryError("no room for %d sequencer slots (pool is %d)"
+                              % (count, top))
+        self.base = base
+        self.count = count
+        self._events = {}
+        _Alloc.__init__(self, tag)
+
+    def slot(self, i):
+        """The AMY tag for index i."""
+        if i < 0 or i >= self.count:
+            raise IndexError("slot %d of %d" % (i, self.count))
+        return self.base + i
+
+    def set(self, i, tick=0, period=0, **kw):
+        """Write one slot. kw is a normal amy.send() — synth= or osc=,
+        note, vel, whatever the event should do when it fires."""
+        self._check()
+        self._events[i] = (tick, period, kw)
+        if not self.muted:
+            self._write(i, tick, period, kw)
+
+    def clear(self, i):
+        self._check()
+        self._events.pop(i, None)
+        # MUST be a list: amy's wire encoder str()s a tuple whole and the
+        # parser then reads garbage.
+        _send(sequence=[0, 0, self.slot(i)])
+
+    def clear_all(self):
+        self._check()
+        self._events = {}
+        self._wipe()
+
+    def _write(self, i, tick, period, kw):
+        _send(sequence=[tick % period if period else tick, period,
+                        self.slot(i)], **kw)
+
+    def _wipe(self):
+        for t in range(self.base, self.base + self.count):
+            _send(sequence=[0, 0, t])
+
+    def _mute(self):
+        self._wipe()
+
+    def _unmute(self):
+        for i, (tick, period, kw) in self._events.items():
+            self._write(i, tick, period, kw)
+
+    def _release(self):
+        self._wipe()
+
+    def __repr__(self):
+        return "<Seq %d..%d '%s'>" % (self.base, self.base + self.count - 1,
+                                      self.tag)
+
+
+# ------------------------------------------------------------------ groups
+class Group:
+    """Everything one app owns, under one name.
+
+        snd = synth.Group("parallax")
+        bass = snd.Synth(polyphony=2, patch=1)
+        oscs = snd.Oscs(9)
+        song = snd.Seq(120)
+
+        scr = ui.UIScreen("parallax", activate=lambda _s: snd.unmute(),
+                          deactivate=lambda _s: snd.mute(),
+                          quit=lambda _s: snd.release())
+
+    Those three hooks are the whole reason this exists. An app's audio
+    lives in C and does not care that its Python went off screen, and
+    getting the teardown/rebuild pair symmetric by hand is the bug that
+    has already been written twice here."""
+
+    def __init__(self, name):
+        self.name = name
+
+    def Synth(self, polyphony=1, patch=None, **kw):
+        return Synth(polyphony, patch, tag=self.name, **kw)
+
+    def adopt(self, number):
+        return Adopted(number, self.name)
+
+    def Oscs(self, count, oneshot=False):
+        return Oscs(count, self.name, oneshot)
+
+    def Seq(self, count):
+        return Seq(count, self.name)
+
+    def owned(self):
+        return owned(self.name)
+
+    def mute(self):
+        mute_tag(self.name)
+
+    def unmute(self):
+        unmute_tag(self.name)
+
+    def release(self):
+        release_tag(self.name)
+
+    def __repr__(self):
+        return "<Group '%s' %d>" % (self.name, len(self.owned()))
+
+
+# ----------------------------------------------------------------- by tag
+def owned(tag=None):
+    """Everything allocated, or everything under one tag."""
+    if tag is None:
+        return list(_owned)
+    return [a for a in _owned if a.tag == tag]
+
+
+def tags():
+    """Every tag holding something, in first-allocation order."""
+    out = []
+    for a in _owned:
+        if a.tag not in out:
+            out.append(a.tag)
+    return out
+
+
+def mute_tag(name):
+    """Silence everything one app owns — its deactivate hook."""
+    for a in owned(name):
+        a.mute()
+
+
+def unmute_tag(name):
+    """Put back exactly what mute_tag() took away — its activate hook."""
+    for a in owned(name):
+        a.unmute()
+
+
+def release_tag(name):
+    """Hand back every number one app holds — its quit hook."""
+    for a in owned(name):
+        a.release()
+
+
+def in_use():
+    """How much of each pool is spoken for: (used, total) per kind.
+
+    Adopted synths are counted under 'adopted' and not against the
+    allocatable range — they were already there."""
+    synths = len([a for a in _owned if a.kind == "synth"])
+    adopted = len([a for a in _owned if a.kind == "adopted"])
+    voices = sum(a.polyphony for a in _owned if a.kind == "synth")
+    oscs = sum(a.count for a in _owned if a.kind == "oscs")
+    slots = sum(a.count for a in _owned if a.kind == "seq")
+    return {"synths": (synths, _LIMITS["synths"] - FIRST_SYNTH),
+            "adopted": (adopted, FIRST_SYNTH),
+            "voices": (voices, _LIMITS["voices"]),
+            "oscs": (oscs, _LIMITS["oscs"]),
+            "slots": (slots, _LIMITS["slots"])}
+
+
+def report():
+    """Print who holds what. `import synth; synth.report()` at the REPL."""
+    u = in_use()
+    print("AMY: %s" % ("running" if _live else "not running"))
+    print("  synths %d/%d   voices %d/%d   oscs %d/%d   slots %d/%d"
+          % (u["synths"][0], u["synths"][1], u["voices"][0], u["voices"][1],
+             u["oscs"][0], u["oscs"][1], u["slots"][0], u["slots"][1]))
+    if not _owned:
+        print("  nothing allocated")
+        return
+    for name in tags():
+        held = owned(name)
+        print("  %-14s %s%s"
+              % (name, ", ".join(repr(a) for a in held),
+                 "  (muted)" if held and all(a.muted for a in held) else ""))
+
+
+def reset():
+    """Forget everything and put AMY back the way it boots.
+
+    tulip.py calls this at startup, which matters after a SOFT RESET:
+    Ctrl-D drops every Python object, so the registry comes back empty
+    while AMY — running in C — still has whatever the last session set
+    up. Without this the second boot's first allocation lands on a synth
+    that is still configured and still sounding."""
+    for a in list(_owned):
+        a.live = False
+    del _owned[:]
+    _default_tag[0] = None
+    if not _live:
+        return
+    _wire.send(reset=amy.RESET_SEQUENCER)
+    for n in range(FIRST_SYNTH, _LIMITS["synths"]):
+        _wire.send(synth=n, num_voices=0)

@@ -28,6 +28,7 @@ import time
 
 import surfer
 
+import synth
 import ui
 
 W, H = 1024, 600
@@ -178,22 +179,29 @@ def main():
     # both have to be handed back when it is not the app on screen —
     # otherwise the REPL would run at half rate with the band still
     # playing. activate re-takes them, so switching back resumes.
+    #
+    # The audio half of that pair used to be hand-written and was the
+    # place this app got it wrong: deactivate deleted the song's
+    # sequencer tags and activate rebuilt only the sound effects, so the
+    # second visit was lasers over a silent loop. snd.mute()/unmute() is
+    # the same pair with the symmetry guaranteed — the Seq remembers
+    # every event it wrote and puts it back. Tempo is genuinely global
+    # (another app can have changed it), so re-send that by hand.
     lock = [30.0]                 # what the panel actually gave us
 
     def _wake(_s=None):
         lock[0] = surfer.frame_rate(30)
         print("parallax: locked to %.1f fps" % lock[0])
-        snd_resume()
+        synth.send(tempo=BPM)
+        snd.unmute()
 
     def _sleep(_s=None):
         surfer.frame_rate(0)          # give the host its pacing back
-        if SND:
-            snd_stop()
+        snd.mute()
 
     def _bye(_s=None):
         _sleep()
-        if SND:
-            snd_stop(release=True)    # gone for good: free the voices too
+        snd.release()                 # gone for good: the numbers go back
 
     scr = ui.UIScreen("parallax", frame=lambda _s: _step(),
                       activate=_wake, deactivate=_sleep, quit=_bye,
@@ -304,23 +312,39 @@ def main():
     except ImportError:
         auto = None
 
-    # ---- sound: AMY (device builds only; silent elsewhere) ----------
+    # ---- sound: AMY, through synth.py ------------------------------
     # A Juno-6 groove sequenced with AMY timestamps (jitter-free no
     # matter what the frame loop does), DX7 zaps for the laser, and one
     # raw panned osc per saucer for its warble. This doubles as the
     # audio+graphics stress test: the sequencer, the game, and the
     # compositor all run flat out together.
-    try:
-        import c_amy
-        import amy
-        SND = c_amy.start()
-    except ImportError:
-        SND = False
+    #
+    # NOTHING here picks an AMY number. synth.Group hands them out and
+    # knows which app holds what, so the drum machine can be running in
+    # the next app over without the two of them scribbling on each
+    # other's synths and sequencer slots (which, with the numbers written
+    # in by hand, they did: this song's tags started at 100 and
+    # gamma9001's pattern covers 0..127).
+    amy = synth.amy                  # constants only; sends go via snd
+    snd = synth.Group("parallax")
+    # synth drops every send when there is no AMY, so this is not needed
+    # for correctness — it is here because the per-frame callers below
+    # are in the game loop and should not build a kwargs dict for a
+    # message nobody will hear.
+    SND = synth.live()
     BPM = 132
-    S_BASS, S_STAB, S_LASER, S_DRUM = 5, 6, 7, 10
     LASER_PATCH = 143                    # DX7 bank: tweak to taste
+    bass = snd.Synth(polyphony=2, patch=1)            # Juno bass
+    stab = snd.Synth(polyphony=4, patch=7)            # Juno stabs
+    laser = snd.Synth(polyphony=3, patch=LASER_PATCH)
+    # The GM drum kit is one of AMY's standing synths, set up at boot for
+    # the whole machine. adopt() borrows it: muted and silenced with the
+    # rest of this app's audio, but never freed, because channel 10 is
+    # where the next app to want drums will look too.
+    drum = snd.adopt(10)
+
     # 32-step loop (2 bars): bar A vamps Am, bar B walks F -> G with a
-    # snare fill into the repeat. Drums are the GM kit on synth 10.
+    # snare fill into the repeat.
     KICK  = "x...x...x...x..." "x...x...x..xx..."
     SNARE = "....x.......x..." "....x.......x.xx"
     HAT   = "x.xxx.xxx.xxx.xx" "x.xxx.xxxxxxx.xx"
@@ -336,106 +360,62 @@ def main():
     # loop and its string churn doubled the worst frame times (GC).
     TICK = 12
     LOOP = 32 * TICK
-    seq_tags = []
 
-    def _seq(tag, **kw):
-        # MUST be a list: amy's wire encoder str()s a tuple whole —
-        # "H(0, 192, 100)" — and the parser reads garbage (found as
-        # "sfx work, music silent")
-        amy.send(sequence=[kw.pop("tick") % LOOP, LOOP, tag], **kw)
-        seq_tags.append(tag)
+    # Build the event list first, THEN ask for exactly that many slots.
+    # 114 today; asking for a round 128 would take half the pool off
+    # everyone else for the sake of a number nobody reads.
+    song = []
+    for i in range(32):
+        t = i * TICK
+        if KICK[i] == "x":
+            song.append((t, {"synth": drum.number, "note": 36, "vel": 1.0}))
+        if SNARE[i] == "x":
+            song.append((t, {"synth": drum.number, "note": 38, "vel": 0.8}))
+        if HAT[i] == "x":
+            song.append((t, {"synth": drum.number, "note": 42, "vel": 0.4}))
+        b = BASS[i]
+        if b != ".":
+            song.append((t, {"synth": bass.number,
+                             "note": BASSN[b] - 12, "vel": 0.9}))
+            song.append((t + TICK - 2, {"synth": bass.number,
+                                        "note": BASSN[b] - 12, "vel": 0}))
+        c = STAB[i]
+        if c != ".":
+            for n in STABC[c]:
+                song.append((t, {"synth": stab.number,
+                                 "note": n, "vel": 0.5}))
+                song.append((t + 2 * TICK, {"synth": stab.number,
+                                            "note": n, "vel": 0}))
 
-    def snd_start():
-        amy.send(synth=S_BASS, patch=1, num_voices=2)    # Juno bass
-        amy.send(synth=S_STAB, patch=7, num_voices=4)    # Juno stabs
-        amy.send(synth=S_LASER, patch=LASER_PATCH, num_voices=3)
-        amy.send(tempo=BPM)
-        tag = 100                        # tags 100+ belong to this song
-        for i in range(32):
-            t = i * TICK
-            if KICK[i] == "x":
-                _seq(tag, synth=S_DRUM, note=36, vel=1.0, tick=t); tag += 1
-            if SNARE[i] == "x":
-                _seq(tag, synth=S_DRUM, note=38, vel=0.8, tick=t); tag += 1
-            if HAT[i] == "x":
-                _seq(tag, synth=S_DRUM, note=42, vel=0.4, tick=t); tag += 1
-            b = BASS[i]
-            if b != ".":
-                _seq(tag, synth=S_BASS, note=BASSN[b] - 12, vel=0.9, tick=t)
-                _seq(tag + 1, synth=S_BASS, note=BASSN[b] - 12, vel=0,
-                     tick=t + TICK - 2)
-                tag += 2
-            c = STAB[i]
-            if c != ".":
-                for n in STABC[c]:
-                    _seq(tag, synth=S_STAB, note=n, vel=0.5, tick=t)
-                    _seq(tag + 1, synth=S_STAB, note=n, vel=0,
-                         tick=t + 2 * TICK)
-                    tag += 2
+    seq = snd.Seq(len(song))
+    for i, (t, kw) in enumerate(song):
+        seq.set(i, tick=t, period=LOOP, **kw)
 
-    def snd_stop(release=False):
-        """Runs on deactivate AND quit: everything this app can make a
-        noise with lives in C and would carry on without us.
+    # Raw oscs: 0 is the engine bed, 1..6 the saucer warbles. They are a
+    # block, allocated at the top of the pool where AMY's own voice
+    # allocator looks last — the old hardcoded 900 was above the desktop
+    # build's entire 250-osc pool, so the engine was silent on a mac.
+    ENG, WARB = 0, 1
+    oscs = snd.Oscs(1 + len(ufos))
 
-        Silence is by RANGE, not by what we think is currently sounding —
-        a saucer that died mid-flight, a drum still ringing. WAVE_OFF as
-        well as vel=0 because vel=0 is a note-off: it starts a release,
-        and the engine's noise runs through a resonant filter that can go
-        on humming after the note ends.
-
-        release=True (quit, not deactivate) also hands the voices back —
-        num_voices=0 frees a synth's oscillators, and S_DRUM was simply
-        missing from the note-off list before."""
-        for tag in seq_tags:
-            amy.send(sequence=[0, 0, tag])
-        del seq_tags[:]                   # snd_resume re-adds them
-        for s_ in (S_BASS, S_STAB, S_LASER, S_DRUM):
-            amy.send(synth=s_, note=0, vel=0)      # all notes off
-        for o in range(ENG_OSC, WARB_BASE + len(ufos)):
-            amy.send(osc=o, vel=0, wave=amy.WAVE_OFF)
-        if release:
-            for s_ in (S_BASS, S_STAB, S_LASER, S_DRUM):
-                amy.send(synth=s_, num_voices=0)   # give the voices back
-
-    # one warble osc per saucer slot: sine with a slow siren wobble, pan
-    # tracking the saucer across the stereo field
-    WARB_BASE = 900                      # raw osc range well above synths
     def warb(i, x01, f):
         import math
-        o = WARB_BASE + i
         freq = (300 + i * 60) * (1.0 + 0.10 *
                                  math.sin((f + i * 7) * 0.35))
-        amy.send(osc=o, wave=amy.SINE, freq=freq, vel=0.36,
-                 pan=max(0.0, min(1.0, x01)))
+        oscs.send(WARB + i, wave=amy.SINE, freq=freq, vel=0.36,
+                  pan=max(0.0, min(1.0, x01)))
 
     def warb_off(i):
-        amy.send(osc=WARB_BASE + i, vel=0)
+        oscs.off(WARB + i)
 
     # engine: a lowpassed noise bed whose cutoff (and a little level)
     # rides the ship's throttle — x position maps to boost 0.5..2
-    ENG_OSC = WARB_BASE - 1
-
     def engine(boost):
-        amy.send(osc=ENG_OSC, filter_freq=int(200 + 1400 * (boost - 0.5)),
-                 vel=0.10 + 0.10 * (boost - 0.5))
+        oscs.send(ENG, filter_freq=int(200 + 1400 * (boost - 0.5)),
+                  vel=0.10 + 0.10 * (boost - 0.5))
 
-    def snd_resume():
-        """Arm the band and the engine. Called on every ACTIVATE, not just
-        at startup: deactivate tears the sequence down (snd_stop deletes
-        the tags, because AMY would otherwise keep the song playing while
-        you are in another app), so coming back has to build it again.
-        Without this you get the sfx — engine, lasers, warbles, all sent
-        live — over a silent loop.
-
-        Defined here, AFTER every osc constant above exists: the first
-        version started the band before ENG_OSC was defined and got a
-        NameError mid-setup, a frozen game under a happily looping song."""
-        if not SND:
-            return
-        snd_start()
-        amy.send(osc=ENG_OSC, wave=amy.NOISE, freq=800, vel=0.15,
-                 filter_type=amy.FILTER_LPF, resonance=2.0,
-                 filter_freq=600)
+    oscs.send(ENG, wave=amy.NOISE, freq=800, vel=0.15,
+              filter_type=amy.FILTER_LPF, resonance=2.0, filter_freq=600)
 
     # on-screen meters (top-left, over the slow sky band; static
     # overlays on a fast band cost their small bboxes per frame):
@@ -486,9 +466,9 @@ def main():
                     sh["s"].hidden = False
                     cool[0] = 8
                     if SND:
-                        amy.send(synth=S_LASER, note=100, vel=1.0)
-                        amy.send(synth=S_LASER, note=100, vel=0,
-                                 time=c_amy.ticks_ms() + 90)
+                        laser.send(note=100, vel=1.0)
+                        laser.send(note=100, vel=0,
+                                   time=synth.ticks_ms() + 90)
                     break
 
         # forward position sets the pace: 0.5x at the left edge up to
@@ -565,8 +545,8 @@ def main():
                     sh["s"].hidden = True
                     if SND:
                         warb_off(ufos.index(uo))
-                        amy.send(synth=S_DRUM, note=49, vel=1.0)
-                        amy.send(synth=S_DRUM, note=45, vel=0.9)
+                        drum.send(note=49, vel=1.0)
+                        drum.send(note=45, vel=0.9)
                     for bo in booms:
                         if bo["t"] == 0:
                             bo["t"] = 12

@@ -379,6 +379,18 @@ def main():
     except ImportError:
         pass
 
+    # The AMY resource allocator (python/synth.py). reset() here is what
+    # makes a SOFT RESET clean: Ctrl-D throws away every Python object,
+    # so the registry comes back empty while AMY — running in C — still
+    # holds whatever the last session's apps set up. Without it the first
+    # allocation of the second boot lands on a synth that is still
+    # configured, and possibly still sounding.
+    try:
+        import synth
+        synth.reset()
+    except ImportError:
+        pass
+
     # The user's filesystem: a real directory on the desktop, the board's
     # vfs partition on device. Done before the module list, because the
     # scan picks up whatever .py files live there.

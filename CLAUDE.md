@@ -41,7 +41,7 @@ to the console on the glass, not to stdout, so pysh routes output through
 ## Layout
 
 ```
-python/   the environment: tulip, ui, fs, pysh, vt, edit, tulip_pye
+python/   the environment: tulip, ui, synth, fs, pysh, vt, edit, tulip_pye
 apps/     what a user runs — and what the launcher lists
 drivers/  the C hardware layer (device + desktop + web)
 bindings/ tulip5's own MicroPython builds (desktop mk, web variant)
@@ -143,8 +143,7 @@ What the hooks are FOR, from the two hard cases:
 sound lives in C and does not care that its Python died:
 
 - Silence by RANGE, not by what you think is sounding: a saucer that died
-  mid-flight, a drum still ringing. parallax walks every oscillator it
-  owns rather than the ones it believes are live.
+  mid-flight, a drum still ringing.
 - `WAVE_OFF` as well as `vel=0`. vel=0 is a note-OFF — it starts a
   release, and parallax's engine noise runs through a resonant filter
   that can hum on after the note ends.
@@ -153,6 +152,84 @@ sound lives in C and does not care that its Python died:
   so an app started and quit repeatedly would leak AMY's voice pool.
 
 parallax measured across start/quit/restart: loud, 0.000, loud again.
+**All three of those rules now live in `synth.py`, not in the apps** —
+see below.
+
+## synth.py — who owns which AMY number
+
+AMY's numbers are GLOBAL. `amy.send(synth=5, ...)` reconfigures synth 5
+for the whole machine, and this repo's whole point is that several apps
+are alive at once. With the numbers written in by hand that bet was
+already lost: gamma9001 wrote sequencer tags 0..127 and parallax's song
+wrote 100+, so running both wiped out half a drum pattern.
+
+`python/synth.py` hands them out. Three pools, because a real app needs
+all three, and a `Group` is one app's holdings under one name:
+
+```python
+snd  = synth.Group("parallax")
+bass = snd.Synth(polyphony=2, patch=1)   # an AMY instrument
+oscs = snd.Oscs(7)                       # raw oscillators
+song = snd.Seq(114)                      # sequencer slots ("tags")
+
+scr = ui.UIScreen("parallax", activate=lambda _s: snd.unmute(),
+                  deactivate=lambda _s: snd.mute(),
+                  quit=lambda _s: snd.release())
+```
+
+Those three hooks are the point, and `unmute` really is the mirror of
+`mute`: **Seq remembers every event it wrote** and puts it back, **Oscs
+accumulates** what each osc has been told (parallax's engine is one
+`wave=NOISE, freq, filter_type, resonance` at startup and then
+`filter_freq, vel` every frame — the merge is what makes restoring it
+possible), Synth restores its level. The teardown/rebuild asymmetry
+above is now unwritable.
+
+Where the numbers come from, and why:
+
+| | range | why |
+|---|---|---|
+| synths | **17+** | 0/1/2/10 are AMY's `default_synths`, and `amy_midi.c` routes MIDI channel *n* straight at synth *n* — an allocator handing out 5 would answer to a plugged-in keyboard. This is also why `voices.py` (which IS a MIDI-channel keyboard) needs no port |
+| oscs | **top-down** | AMY's voice allocator scans up from `AMY_OSCS/2` and from 0 (patches.c), so raw oscs are safest at the far end. Best-effort only: AMY does not know an osc is spoken for and will still hand out a busy one when the pool is dry |
+| slots | **0+, contiguous** | 256 of them, and gamma9001 alone wants 128 |
+
+Other pieces:
+
+- `synth.adopt(10)` **shares** one of AMY's standing synths — parallax
+  plays the GM drum kit this way. Registered like anything else so
+  `report()` and `mute()` see it, but `release()` only lets go, and
+  `mute()` is all-notes-off *without* `synth_level=0`, because a level is
+  a persistent property of a synth we are only borrowing.
+- `synth.send(...)` is for what genuinely IS machine-wide — tempo,
+  volume, reverb, `sequencer_run`. Not allocated, just passed through.
+  An app that changes one owns putting it back on activate.
+- `Oscs(n, oneshot=True)` for a run that RETRIGGERS rather than sustains
+  (gamma9001's PCM hits). Nothing is remembered, so unmute stays quiet
+  instead of playing one phantom hit of whatever was last tapped.
+- **With no AMY at all** (web) every allocation still succeeds and every
+  send is dropped, so an app has ONE code path instead of `if not SND:
+  return` down every function. `synth.amy` is amy's constants when there
+  are any and a zero-returning stand-in when there are not, so an app can
+  name `amy.PCM` without importing a package the build does not ship.
+- `synth.report()` prints who holds what. `synth.reset()` runs at boot,
+  which is what makes a SOFT RESET clean: Ctrl-D throws away every Python
+  object, so the registry comes back empty while AMY — in C — still holds
+  the last session's setup.
+
+Measured with both apps up (`make test-synth`): gamma9001 slots 0..127
+and oscs 1016..1023, parallax synths 17/18/19 + adopted 10, slots
+128..241 (114, the same count as before) and oscs 1009..1015. No
+overlap; the switch cycle deletes 114 and writes back exactly 114.
+
+**Pool sizes are now identical on device and desktop** — 1024 oscs, 192
+voices, set in both `drivers/amy_p4.c` and `drivers/amy_desktop.c`
+rather than taking amy's own S3-sized defaults (250/64) on the mac.
+An app allocating through synth.py has to get the same answer on a
+laptop as on the board, or "it worked on the mac" means nothing: this is
+exactly how parallax's hardcoded raw oscs at 900 were fine on the P4 and
+off the end of the pool here. 192 is the practical voice ceiling —
+amy's `osc_to_voice` map is `uint8_t` and 255 is its "unset" sentinel.
+`c_amy.limits()` reports the running values; synth.py reads it once.
 
 ## Scrollbars
 
@@ -296,6 +373,9 @@ make run          # boot tulip mode (on-screen REPL)
 make test         # headless: feeds `import gamma9001` to the REPL,
                   # screenshots to build/tulip5_smoke.ppm — the
                   # acceptance test for any change
+make test-synth   # headless: gamma9001 AND parallax alive at once,
+                  # the AMY numbers they got checked for collisions and
+                  # a switch cycle checked for symmetry
 make fontshow     # every font in surfer's registry, paged
 make test-fontshow # ... headless, one screenshot per page
 make esp32-p4     # TULIP_P4  board: chip rev v1.x, IDF v5.5.1, 360 MHz
@@ -305,8 +385,9 @@ make web          # tulip mode in a canvas (needs emscripten); tulip5's
 make web-run      # ... served on :8000
 ```
 
-`make test` must stay green. Device-only work uses `make esp32-p4-flash
-PORT=/dev/...` (or `esp32-p4x-flash`).
+`make test`, `make test-synth` and `make test-edit` must stay green.
+Device-only work uses `make esp32-p4-flash PORT=/dev/...` (or
+`esp32-p4x-flash`).
 
 ## Two P4 boards, two toolchains — images are NOT interchangeable
 
@@ -419,8 +500,9 @@ MIDI on UART1 46/47):
 
 tulip.py auto-starts AMY. Test: `import amy;
 amy.send(synth=1, vel=1, note=60)`. `c_amy` is the C module (send_wire,
-midi_in, cv_out/cv_in, set_cv_from_osc); the frozen `amy` package binds
-it.
+midi_in, cv_out/cv_in, set_cv_from_osc, limits); the frozen `amy` package
+binds it. An APP should not send to a hardcoded synth number — see
+`synth.py` above.
 
 **FreeRTOS tick is 1 kHz (sdkconfig.surfer), and must stay 1 kHz**: amy
 computes its MIDI uart timeout as `1/portTICK_PERIOD_MS`, which at MP's
