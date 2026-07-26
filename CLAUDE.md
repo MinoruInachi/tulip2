@@ -461,6 +461,38 @@ if __name__ == "__main__":      # imported by tulip mode -> screen is up
     surfer.init(W, H)
 ```
 
+## Settings
+
+`settings` is the app; **`prefs.py` is the file behind it** — one file of
+plain Python in the user's own directory (`tulip_settings.py`), holding
+`FONT_SMALL = "ui12"`, `CONSOLE_BG = 0x1234`, `VOLUME = 1.0`. Python on
+purpose: tulip already has an editor and a REPL, so a settings file you
+can `edit()` and read out loud beats a format needing a parser. It is
+EXECUTED, not imported, so fixing it and re-running `load()` takes effect
+without the import cache in the way — and a broken one is reported and
+skipped rather than taking the boot down with it.
+
+**Boot order matters**: fs.setup() then prefs.load() then the console,
+because the console's face and its background ARE settings. That is why
+tulip.py reads `ui.FONT_MONO` at call time rather than caching it at
+import, and why the "files:" line is buffered until there is a console to
+print it to.
+
+What the app changes applies live where it can — a settings screen you
+have to reboot to believe is one you stop trusting:
+
+| | |
+|---|---|
+| fonts | for anything drawn AFTER the change (surfer bakes a label's face when the node is made), so the REPL catches up next boot |
+| colour | immediately, via `grid.set_colors()` |
+| volume | immediately, one machine-wide AMY message |
+| wifi | device only (`prefs.wifi_supported()`), and not wired to a radio — the fields exist so the file has somewhere to keep them |
+
+The font picker is a LIST, not four dropdowns: the registry has 44 faces
+and a 44-item popup is taller than the screen. Each row draws its own
+name in its own face at its own line height — the only honest way to pick
+a font, and a fixed row height had ui48 writing over its neighbours.
+
 ## Fonts: none live here
 
 Every face tulip5 draws is a **surfer built-in, reached by name** —

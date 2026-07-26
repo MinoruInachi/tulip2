@@ -29,6 +29,7 @@ one. It lives above every app's group and is re-fronted on each present().
 """
 import sys
 
+import prefs
 import surfer
 
 W, H = 1024, 600
@@ -77,10 +78,13 @@ C_ROW = surfer.rgb(23, 16, 43)
 # The bitmap alternative is still there and still good: helvR08/12/18 (a
 # separately DESIGNED Adobe X11 bitmap at each size) and bigblue12 for the
 # console. Swap these four names to go back.
-FONT_SMALL = "ui12"
-FONT_MID = "ui16"
-FONT_BIG = "ui28"
-FONT_MONO = "mono16"      # the console: a textgrid demands a mono face
+# ...and the user can change them: prefs holds what they picked (and the
+# same defaults), read from their own file at boot. tulip.py loads it
+# before anything draws.
+FONT_SMALL = prefs.get("font_small")
+FONT_MID = prefs.get("font_mid")
+FONT_BIG = prefs.get("font_big")
+FONT_MONO = prefs.get("font_mono")   # the console: a textgrid needs mono
 
 # Button and dropdown labels are drawn inside surfer, which has its own
 # default — so the house has to SAY so, or every piece of chrome in the
@@ -99,21 +103,22 @@ surfer.widget_font(FONT_SMALL)
 # step with its manifest.
 FROZEN_MODULES = ("amy", "amybench", "bench", "fontshow", "forest",   # device
                   "gamma9001", "padtest", "parallax", "pulse", "space",
-                  "solitaire", "synth", "tb303", "voices",
-                  "widgets")   # everything importable;
+                  "prefs", "settings", "solitaire", "synth", "tb303",
+                  "voices", "widgets")   # everything importable;
                               # FROZEN_APPS is the subset that is an app
 # web (bindings/tulip5/web/manifest.py) is smaller: no c_amy is built for
 # the browser, so every app that makes a sound is left out rather than
 # listed here and then failing to import. `synth` is the exception and
 # ships anyway: with no AMY it allocates and drops every send, which is
 # exactly what makes it importable and useful (synth.report()) here.
-WEB_MODULES = ("fontshow", "forest", "padtest", "pulse", "solitaire",
-               "space", "synth", "widgets")
+WEB_MODULES = ("fontshow", "forest", "padtest", "pulse", "prefs",
+               "settings", "solitaire", "space", "synth", "widgets")
 
 # on the path but not things to type at a prompt: the environment itself,
 # its tests, and the generated data/asset tables that apps import
 _NOT_MODULES = ("tulip", "repl", "main", "boot", "setup", "test_surfer",
-                "fs", "pysh", "vt", "edit", "tulip_pye", "ui")  # plumbing
+                "fs", "pysh", "vt", "edit", "tulip_pye", "ui",
+                "prefs")   # plumbing
 _DATA_TAILS = ("_assets", "_sounds", "_patches", "_font")
 
 
@@ -160,7 +165,8 @@ def modules():
 # source, so the launcher cannot look for the marker below and takes this
 # list as read — keep it in step with the manifests.
 FROZEN_APPS = ("fontshow", "forest", "gamma9001", "padtest", "parallax",
-               "pulse", "solitaire", "space", "tb303", "voices", "widgets")
+               "pulse", "settings", "solitaire", "space", "tb303", "voices",
+               "widgets")
 
 _is_app_cache = {}
 

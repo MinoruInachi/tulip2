@@ -1,0 +1,271 @@
+# Settings — fonts, the console's colour, volume, and (on device) WiFi.
+#
+# What it changes is `prefs`, which is one file of plain Python in the
+# user's own directory, read at boot. Everything here applies LIVE where
+# that is possible, because a settings screen you have to reboot to
+# believe is a settings screen you stop trusting:
+#
+#   fonts      the four slots take effect for anything drawn AFTER the
+#              change (surfer bakes a label's face when the node is made),
+#              so the picker previews every face in itself and the REPL
+#              catches up on the next boot
+#   colour     immediately: the console grid recolours under you
+#   volume     immediately: one machine-wide AMY message
+#   wifi       device only, and not wired to a radio yet — the fields are
+#              here so the settings file has somewhere to keep them
+#
+# Save writes the file. Nothing is written until you do.
+import sys
+
+import surfer
+
+import prefs
+import synth
+import ui
+
+W, H = 1024, 600
+
+FONT_SMALL, FONT_MID, FONT_BIG = ui.FONT_SMALL, ui.FONT_MID, ui.FONT_BIG
+
+BG = surfer.rgb(22, 22, 28)
+PANEL = surfer.rgb(34, 34, 42)
+INK = surfer.rgb(228, 230, 236)
+DIM = surfer.rgb(140, 144, 156)
+ACC = surfer.rgb(120, 200, 255)
+OK = surfer.rgb(90, 230, 130)
+ROWH = 26
+
+# the four font slots, in the order they are shown
+SLOTS = (("font_small", "labels"), ("font_mid", "body"),
+         ("font_big", "titles"), ("font_mono", "console"))
+
+
+def main():
+    scr = ui.UIScreen("settings")
+    root = scr
+    root.add(surfer.rect(0, 0, W, H, BG))
+    root.add(surfer.label("Settings", 24, 12, INK, FONT_BIG))
+    note = surfer.label("", 200, 22, DIM, FONT_SMALL)
+    root.add(note)
+
+    def say(msg):
+        note.set_text(msg)
+
+    # ------------------------------------------------------------ fonts
+    # One list of every face, drawn in ITSELF — the only honest way to
+    # pick a font — and four slot buttons saying where the next pick
+    # goes. Four dropdowns would have been the obvious build, but the
+    # registry has 44 faces and a 44-item popup is taller than the screen.
+    root.add(surfer.rect(24, 56, 470, 500, PANEL))
+    root.add(surfer.label("fonts", 40, 66, ACC, FONT_MID))
+    root.add(surfer.label("pick a slot, then a face", 120, 70, DIM, FONT_SMALL))
+
+    armed = ["font_small"]
+    slot_btns = {}
+    for i, (key, label) in enumerate(SLOTS):
+        b = surfer.button(40 + i * 112, 92, 104, 26, "")
+        root.add(b)
+        slot_btns[key] = b
+
+    def slot_text():
+        for key, label in SLOTS:
+            mark = ">" if armed[0] == key else " "
+            slot_btns[key].label = "%s%s: %s" % (mark, label, prefs.get(key))
+
+    mono_only = surfer.label("", 40, 126, DIM, FONT_SMALL)
+    root.add(mono_only)
+
+    sv = surfer.scrollview(36, 146, 440, 396)
+    root.add(sv)
+    bar = surfer.scrollbar(480, 146, 396)
+    root.add(bar)
+    rows = []
+
+    def fill_list():
+        """Rebuild the face list. The console slot takes mono only — a
+        textgrid sizes its cell from 'M' and surfer refuses anything
+        proportional, so offering the rest would be offering an error."""
+        for r in rows:
+            r.detach()
+        del rows[:]
+        mono = armed[0] == "font_mono"
+        names = surfer.fonts(True) if mono else surfer.fonts()
+        mono_only.set_text("monospace only, for the console"
+                           if mono else "%d faces" % len(names))
+        y = 0
+        for i, name in enumerate(names):
+            # the row is as tall as the face needs: ui48 has a 65px line
+            # and a fixed row height had it writing over its neighbours
+            try:
+                h = max(ROWH, surfer.font(name).cell_h + 4)
+            except Exception:
+                continue                  # a face the binding will not take
+            bgr = surfer.rect(0, y, 424, h - 2,
+                              surfer.rgb(44, 44, 54) if i % 2
+                              else surfer.rgb(38, 38, 47))
+            sv.add(bgr)
+            rows.append(bgr)
+            lb = surfer.label(name, 10, y + h // 2 - 6, DIM, FONT_SMALL)
+            sv.add(lb)
+            rows.append(lb)
+            pv = surfer.label("Handgloves 123", 120, y + 2, INK, name)
+            sv.add(pv)
+            rows.append(pv)
+            tap(bgr, name)
+            y += h
+        bar.set_range(y, 396, 0)
+        sv.scroll_to(0, 0)
+
+    def tap(node, name):
+        down = [0, 0]
+
+        def touch(phase, x, y):
+            if phase == surfer.TOUCH_DOWN:
+                down[0], down[1] = x, y
+            elif phase == surfer.TOUCH_UP:
+                dx, dy = x - down[0], y - down[1]
+                if dx * dx + dy * dy < 64:
+                    choose(name)
+        node.on_touch = touch
+
+    def choose(name):
+        prefs.set(armed[0], name)
+        setattr(ui, armed[0].upper(), name)
+        if armed[0] == "font_small":
+            surfer.widget_font(name)      # chrome built from here on
+        slot_text()
+        say("%s = %s  (existing text keeps its face until reboot)"
+            % (armed[0], name))
+
+    def arm(key):
+        armed[0] = key
+        slot_text()
+        fill_list()
+    for key, _label in SLOTS:
+        slot_btns[key].callback = lambda _v, k=key: arm(k)
+
+    bar.callback = lambda pos: sv.scroll_to(0, int(pos))
+
+    # ------------------------------------------------------ colour
+    root.add(surfer.rect(516, 56, 484, 240, PANEL))
+    root.add(surfer.label("console background", 532, 66, ACC, FONT_MID))
+    cp = surfer.colorpicker(532, 96, 150)
+    root.add(cp)
+    swatch = surfer.rect(700, 96, 120, 60, surfer.rgb(36, 26, 62))
+    root.add(swatch)
+    swatch_lbl = surfer.label("", 700, 162, DIM, FONT_SMALL)
+    root.add(swatch_lbl)
+
+    def set_bg(col):
+        prefs.set("console_bg", col)
+        swatch.set_color(col)
+        swatch_lbl.set_text("0x%04x" % col)
+        # live: the REPL's grid recolours under you
+        try:
+            import tulip
+            tulip.CONSOLE_BG = col
+            tulip.console.grid.set_colors(surfer.rgb(255, 255, 255), col)
+        except Exception as e:
+            say("colour: %s" % e)
+    cp.callback = set_bg
+
+    # ------------------------------------------------------ volume
+    root.add(surfer.rect(516, 308, 484, 110, PANEL))
+    root.add(surfer.label("volume", 532, 318, ACC, FONT_MID))
+    vol_lbl = surfer.label("", 700, 322, DIM, FONT_SMALL)
+    root.add(vol_lbl)
+    # sliders are vertical, so this one lies on its side in spirit: a row
+    # of the same widget the mixer uses, tall enough to grab
+    vol = surfer.slider(532, 344, 48, 64)
+    root.add(vol)
+
+    def set_vol(v):
+        # 0..2, so 1.0 (the default) sits in the middle of the throw
+        value = round(v * 2.0, 2)
+        prefs.set("volume", value)
+        vol_lbl.set_text("%.2f   (1.00 is unity)" % value)
+        synth.send(volume=value)
+    vol.callback = set_vol
+
+    # ------------------------------------------------------ wifi
+    y = 430
+    if prefs.wifi_supported():
+        root.add(surfer.rect(516, y, 484, 92, PANEL))
+        root.add(surfer.label("wifi", 532, y + 8, ACC, FONT_MID))
+        root.add(surfer.label("not connected to a radio yet", 580, y + 12,
+                              DIM, FONT_SMALL))
+        fields = {}
+        for i, (key, label, mask) in enumerate((("wifi_ssid", "network", None),
+                                                ("wifi_password", "password",
+                                                 "*"))):
+            root.add(surfer.label(label, 532, y + 34 + i * 26, DIM, FONT_SMALL))
+            root.add(surfer.rect(600, y + 30 + i * 26, 380, 22,
+                                 surfer.rgb(18, 18, 24)))
+            ti = surfer.textinput(605, y + 33 + i * 26, 370, INK, FONT_SMALL)
+            ti.text = prefs.get(key) or ""
+            if mask:
+                ti.mask = mask
+            root.add(ti)
+            fields[key] = ti
+    else:
+        root.add(surfer.label("wifi is device-only (this build has none)",
+                              532, y + 8, DIM, FONT_SMALL))
+        fields = {}
+
+    # ------------------------------------------------------ save
+    save_b = surfer.button(760, 540, 110, 30, "save")
+    root.add(save_b)
+    reset_b = surfer.button(640, 540, 110, 30, "defaults")
+    root.add(reset_b)
+
+    def do_save(_v=None):
+        for key, ti in fields.items():
+            prefs.set(key, ti.text)
+        if prefs.save():
+            say("written to %s" % prefs.path())
+        else:
+            say("could not write %s" % prefs.path())
+    save_b.callback = do_save
+
+    def do_reset(_v=None):
+        for k, v in prefs.DEFAULTS.items():
+            prefs.set(k, v)
+        for key, ti in fields.items():
+            ti.text = prefs.get(key) or ""
+        slot_text()
+        fill_list()
+        cp.value = surfer.rgb(36, 26, 62)
+        vol.value = 0.5
+        set_vol(0.5)
+        say("defaults restored — not saved until you press save")
+    reset_b.callback = do_reset
+
+    # ------------------------------------------------------ keys
+    def step(_s):
+        # the wifi fields want the keyboard; whichever was tapped last
+        # keeps it, which is what focus() already tracks per node
+        for k in surfer.keys():
+            for ti in fields.values():
+                ti.key(k)
+        return True
+
+    slot_text()
+    fill_list()
+    bgc = prefs.get("console_bg")
+    cp.value = bgc if bgc is not None else surfer.rgb(36, 26, 62)
+    swatch.set_color(cp.value)
+    swatch_lbl.set_text("0x%04x" % cp.value)
+    v = prefs.get("volume") or 1.0
+    vol.value = min(1.0, v / 2.0)
+    vol_lbl.set_text("%.2f   (1.00 is unity)" % v)
+    say("settings live in %s" % prefs.path())
+
+    scr.frame_cb = step
+    scr.present()
+    if __name__ == "__main__":
+        ui.run_standalone()
+
+
+if __name__ == "__main__":
+    surfer.init(W, H)
+main()

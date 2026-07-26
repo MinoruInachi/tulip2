@@ -17,7 +17,7 @@ W, H = 1024, 600
 # them (see the note there on why the AA ramp is usable now). The console
 # needs a monospace face: a textgrid sizes its cell from 'M' and surfer
 # refuses a proportional one.
-CONSOLE_FONT = ui.FONT_MONO
+CONSOLE_FONT = ui.FONT_MONO      # the boot default; prefs may replace it
 # The console's ground: gamma9001's unselected-beat purple, so the REPL
 # sits in the app palette instead of on black. Text stays white — this is
 # dark enough (#241a3e) to keep a 1-bit terminal face crisp against it.
@@ -96,7 +96,10 @@ class Console:
     """A terminal-lite on a textgrid: sequential write() with wrap and
     scroll, plus an edited input line with an inverse-video cursor."""
 
-    def __init__(self, cols, rows, font=CONSOLE_FONT, x=0, y=0, parent=None):
+    def __init__(self, cols, rows, font=None, x=0, y=0, parent=None):
+        # read at CALL time, not import: the user's settings land in
+        # ui.FONT_* during boot, after this module was imported
+        font = font or ui.FONT_MONO
         self.parent = parent
         self.cols, self.rows = cols, rows
         self.fg = surfer.rgb(255, 255, 255)   # white on purple — BigBlue terminal
@@ -347,11 +350,34 @@ def main():
     # a surfer built-in reached by name. It is a true bitmap face — the
     # bake carries no antialiasing at all — which is what keeps the
     # textgrid cell composer cheap and the terminal crisp.
-    cell = surfer.font(CONSOLE_FONT)
+    cell = surfer.font(ui.FONT_MONO)
     cols, rows = W // max(1, cell.cell_w), H // max(1, cell.cell_h)
 
     # module globals: app/hosts reach these as tulip.console / .screen / .repl
     global console, screen, repl, repl_screen
+    # The user's filesystem, then their settings — both BEFORE the console
+    # exists, because the console's font and its background are settings.
+    # Neither is worth failing a boot over: a read-only home or a broken
+    # settings file leaves the defaults and says so once there is
+    # somewhere to say it.
+    boot_notes = []
+    try:
+        import fs
+        boot_notes.append("files: %s  (ls, cd, cat, edit, man)" % fs.setup())
+    except Exception as e:      # a read-only or missing home is not fatal
+        boot_notes.append("files: unavailable (%s)" % e)
+    import prefs
+    prefs.load()
+    ui.FONT_SMALL = prefs.get("font_small")
+    ui.FONT_MID = prefs.get("font_mid")
+    ui.FONT_BIG = prefs.get("font_big")
+    ui.FONT_MONO = prefs.get("font_mono")
+    surfer.widget_font(ui.FONT_SMALL)
+    bg = prefs.get("console_bg")
+    if bg is not None:
+        global CONSOLE_BG
+        CONSOLE_BG = bg
+
     # The REPL is app #0 — the one you switch back to, and the one whose
     # presence means "no app is running". Everything else is a UIScreen
     # alongside it (ui.py).
@@ -387,18 +413,14 @@ def main():
     try:
         import synth
         synth.reset()
+        vol = prefs.get("volume")
+        if vol is not None and vol != 1.0:
+            synth.send(volume=vol)
     except ImportError:
         pass
 
-    # The user's filesystem: a real directory on the desktop, the board's
-    # vfs partition on device. Done before the module list, because the
-    # scan picks up whatever .py files live there.
-    try:
-        import fs
-        here = fs.setup()
-        console.write("files: %s  (ls, cd, cat, edit, man)\n" % here)
-    except Exception as e:      # a read-only or missing home is not fatal
-        console.write("files: unavailable (%s)\n" % e)
+    for note in boot_notes:
+        console.write(note + "\n")
 
     console.write("including modules: " + ", ".join(ui.modules()) + "\n")
 

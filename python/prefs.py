@@ -1,0 +1,127 @@
+"""prefs — what the user chose, and where it is kept.
+
+One file in the user's own directory, `tulip_settings.py`, holding plain
+assignments:
+
+    FONT_SMALL = "helvR08"
+    CONSOLE_BG = 0x1234
+    VOLUME = 1.4
+
+It is PYTHON on purpose. tulip already has an editor and a REPL, so a
+settings file you can `edit("tulip_settings.py")` and read out loud beats
+a format that needs a parser — and beats a binary blob you cannot fix
+when a bad value stops the machine booting.
+
+It is executed (not imported) so that fixing it and re-running `load()`
+takes effect without the import cache in the way, and so a syntax error
+there cannot take the boot down: a broken file is reported and skipped,
+leaving the defaults.
+
+    import prefs
+    prefs.get("volume")
+    prefs.set("volume", 1.5)      # in memory, applied live by the caller
+    prefs.save()                  # ...and written for next boot
+
+WHY A SEPARATE MODULE FROM `settings` (the app): the app is a UI and gets
+imported when someone opens it. This is read at BOOT, before the console
+exists, by tulip.py and ui.py — so it can import nothing of theirs.
+"""
+import sys
+
+FILE = "tulip_settings.py"
+
+# Keys are lower_snake here and UPPER in the file, which is the usual
+# split between a program's variables and a user's config.
+DEFAULTS = {
+    "font_small": "ui12",
+    "font_mid": "ui16",
+    "font_big": "ui28",
+    "font_mono": "mono16",       # the console and the editor
+    "console_bg": None,          # None = tulip.py's own default
+    "volume": 1.0,               # amy.send(volume=...)
+    "wifi_ssid": "",
+    "wifi_password": "",
+}
+
+_v = dict(DEFAULTS)
+_loaded = [False]
+
+
+def get(key, fallback=None):
+    return _v.get(key, DEFAULTS.get(key, fallback))
+
+
+def set(key, value):
+    """In memory only. The caller applies it live; save() makes it last."""
+    _v[key] = value
+
+
+def all():
+    return dict(_v)
+
+
+def path():
+    """Where the file lives. fs.setup() has chdir'd into the user
+    directory by the time anything calls this, so the bare name is right
+    — and stays right on a device where root() is '/'."""
+    return FILE
+
+
+def load():
+    """Read the file if it is there. A bad one is reported and skipped:
+    settings are not worth failing a boot over, and the REPL that would
+    let you fix it is the thing that would not come up."""
+    _loaded[0] = True
+    try:
+        f = open(FILE)
+    except OSError:
+        return False
+    try:
+        src = f.read()
+    finally:
+        f.close()
+    ns = {}
+    try:
+        exec(src, ns)
+    except Exception as e:
+        print("settings: %s is broken (%s); using defaults" % (FILE, e))
+        return False
+    for k in DEFAULTS:
+        up = k.upper()
+        if up in ns:
+            _v[k] = ns[up]
+    return True
+
+
+def loaded():
+    return _loaded[0]
+
+
+def save():
+    """Write the whole set back. Rewritten wholesale rather than patched,
+    so the file always matches what is running and a stale key cannot
+    linger."""
+    lines = ["# Tulip 5 settings — plain Python, read at boot by prefs.py.",
+             "# Edit it by hand or from the settings app; a broken file is",
+             "# reported and ignored, so you cannot lock yourself out.",
+             ""]
+    for k in sorted(DEFAULTS):
+        v = _v.get(k, DEFAULTS[k])
+        lines.append("%s = %r" % (k.upper(), v))
+    try:
+        f = open(FILE, "w")
+    except OSError as e:
+        print("settings: cannot write %s (%s)" % (FILE, e))
+        return False
+    try:
+        f.write("\n".join(lines) + "\n")
+    finally:
+        f.close()
+    return True
+
+
+def wifi_supported():
+    """WiFi is a device thing. The desktop and the browser have their own
+    networking and none of this applies, so the app hides the section
+    rather than offering a control that cannot do anything."""
+    return sys.platform not in ("linux", "darwin", "webassembly")

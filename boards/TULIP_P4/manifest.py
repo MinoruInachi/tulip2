@@ -45,6 +45,10 @@ module("forest_assets.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/
 module("pulse.py", base_path="$(BOARD_DIR)/../../apps")
 
 module("padtest.py", base_path="$(BOARD_DIR)/../../apps")
+# settings: fonts, console colour, volume, wifi — and prefs, the file of
+# plain Python behind them that boot reads
+module("prefs.py", base_path="$(BOARD_DIR)/../../python")
+module("settings.py", base_path="$(BOARD_DIR)/../../apps")
 # Klondike, with Kenney's card deck baked into one atlas: `import solitaire`
 module("solitaire.py", base_path="$(BOARD_DIR)/../../apps")
 module("card_assets.py", base_path="$(BOARD_DIR)/../../build/gen")
