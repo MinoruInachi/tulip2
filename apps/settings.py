@@ -112,22 +112,26 @@ def main():
                 continue                  # a face the binding will not take
             plain = (surfer.rgb(44, 44, 54) if i % 2
                      else surfer.rgb(38, 38, 47))
-            bgr = surfer.rect(0, y, 424, h - 2, plain)
-            sv.add(bgr)
-            rows.append(bgr)
+            # A GROUP per row, and the handler goes on THAT. The obvious
+            # build — a handler on the background rect, with the name and
+            # the specimen drawn over it — is unclickable where it counts:
+            # a hit walks UP from the topmost node, and those labels are
+            # the rect's SIBLINGS, so tapping the text finds nobody. You
+            # end up hunting for the bare strip between them.
+            row = surfer.group(0, y)
+            row.set_clip(424, h)          # a group needs a size to be hit
+            sv.add(row)
+            rows.append(row)
+            bgr = surfer.rect(0, 0, 424, h - 2, plain)
+            row.add(bgr)
             row_of[name] = (bgr, plain)
-            edge = surfer.rect(0, y, 4, h - 2, SEL_EDGE)
+            edge = surfer.rect(0, 0, 4, h - 2, SEL_EDGE)
             edge.hidden = True
-            sv.add(edge)
-            rows.append(edge)
+            row.add(edge)
             edges.append((name, edge))
-            lb = surfer.label(name, 10, y + h // 2 - 6, DIM, FONT_SMALL)
-            sv.add(lb)
-            rows.append(lb)
-            pv = surfer.label("Handgloves 123", 120, y + 2, INK, name)
-            sv.add(pv)
-            rows.append(pv)
-            tap(bgr, name)
+            row.add(surfer.label(name, 10, h // 2 - 6, DIM, FONT_SMALL))
+            row.add(surfer.label("Handgloves 123", 120, 2, INK, name))
+            tap(row, name)
             y += h
         bar.set_range(y, 386, 0)
         sv.scroll_to(0, 0)
@@ -144,6 +148,10 @@ def main():
             edge.hidden = name != cur
 
     def tap(node, name):
+        """A tap is a press and release without much travel. The bound is
+        the scrollview's: it steals a gesture after 8px along the axis it
+        scrolls, so anything looser here would be a tap the list has
+        already turned into a scroll."""
         down = [0, 0]
 
         def touch(phase, x, y):

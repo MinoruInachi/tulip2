@@ -154,6 +154,13 @@ whole table is driven by ONE handler on the app's group:
   their ancestor. `scr.group.on_touch` is the ancestor of every card, and
   widgets keep their own handlers, which are found first on the way up.
 
+That second one is the easiest mistake here to make twice, and it was:
+the settings font list put its handler on each row's background rect and
+drew the name and the specimen ON TOP, leaving the bare strip between
+them as the only clickable part of a row. **A row of things you can tap
+is a GROUP with the handler on it** — `g.set_clip(w, h)` gives the group
+the size that makes it hittable — not a rect with labels stacked over it.
+
 Owning the hit test then means owning its edge cases, and two shipped:
 the top row sits directly ABOVE the columns and shares their x (the waste
 over column 1, the foundations over columns 3..6), so testing columns
