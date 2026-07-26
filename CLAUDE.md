@@ -441,6 +441,13 @@ edit. tulip.py takes them from there; so does every app.
 | `FONT_BIG` | `ui28` | |
 | `FONT_MONO` | `mono16` | JetBrains Mono — the console and the editor, since a textgrid sizes its cell from 'M' and surfer refuses a proportional face |
 
+Button and dropdown labels are drawn inside **surfer**, not by the app,
+so ui.py also calls `surfer.widget_font(FONT_SMALL)` — otherwise every
+piece of chrome in the system quietly disagrees with the text beside it,
+which is exactly what happened when the house moved to the AA ramp and
+the buttons stayed on 8px bitmap Helvetica. It applies to widgets built
+after the call, and nothing is built before it.
+
 **The AA ramp only became usable when surfer fixed two things.** fontbake
 read SIZE as ascent-descent, so every face came out ~32% smaller than its
 name (`ui12` was a 9.1 ppem bake), and stb_truetype interprets no hints,

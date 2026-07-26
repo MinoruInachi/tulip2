@@ -82,6 +82,13 @@ FONT_MID = "ui16"
 FONT_BIG = "ui28"
 FONT_MONO = "mono16"      # the console: a textgrid demands a mono face
 
+# Button and dropdown labels are drawn inside surfer, which has its own
+# default — so the house has to SAY so, or every piece of chrome in the
+# system quietly disagrees with the text beside it. Widgets built after
+# this call follow (a button bakes its label node when it is made), and
+# nothing here is built before it.
+surfer.widget_font(FONT_SMALL)
+
 # ---- what can be run ----
 #
 # Scanned off sys.path, so a .py dropped next to tulip.py shows up with no
