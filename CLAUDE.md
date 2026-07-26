@@ -112,10 +112,10 @@ keeps its own copies for its own repl. `widgets` is tulip5's own: every
 widget the `surfer` module exposes, on one screen, each under a live
 readout of what its callback reported — a specimen sheet that doubles as
 a manual test, since a widget that stops reporting stops moving a number.
-It found two real bugs on its first run (horizontal scrollbars drew as
-beads, and their MicroPython callback reported a Q16 fraction instead of
-the caller's unit). The one gap: `textinput` exists in surfer's C but is
-not bound to MicroPython.
+It found three real bugs on its first run — horizontal scrollbars drew as
+beads, their MicroPython callback reported a Q16 fraction instead of the
+caller's unit, and `textinput` turned out never to have been bound at
+all. All three fixed in surfer; the sheet is now complete.
 `_order` is an explicit list because **MicroPython dicts are not
 insertion-ordered** (CPython's are), which made "switch" cycle by hash.
 

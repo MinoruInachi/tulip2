@@ -169,8 +169,8 @@ def main():
     # ------------------------------------------- scrollbar (horizontal)
     # Same widget, vertical=False. Here the unit is "columns of a strip",
     # to make the point that the bar never learns what it scrolls.
-    card(24, 456, 536, 122, "scrollbar (horizontal)")
-    strip = surfer.scrollview(48, 490, 480, 34)   # clips, so it can pan
+    card(24, 456, 400, 122, "scrollbar (horizontal)")
+    strip = surfer.scrollview(48, 490, 352, 34)   # clips, so it can pan
     root.add(strip)
     COLS = 40
     for i in range(COLS):
@@ -178,23 +178,32 @@ def main():
                               surfer.rgb(40 + i * 4 % 140, 60, 120)))
         strip.add(surfer.label("%d" % i, i * 30 + 6, 8, INK, FONT_SMALL))
     h_out = readout(48, 550, "column 0 of 40")
-    hbar = surfer.scrollbar(48, 532, 480, False)
+    hbar = surfer.scrollbar(48, 532, 352, False)
     root.add(hbar)
-    hbar.set_range(COLS * 30, 480, 0)
+    hbar.set_range(COLS * 30, 352, 0)
 
     hbar.callback = lambda pos: strip.scroll_to(int(pos), 0)
+
+    # ------------------------------------------------------- textinput
+    # surfer.textinput(x, y, w, color, font) draws the TEXT only - no box,
+    # no border, no keyboard - so a field is a rect with one of these on
+    # top. Taps place the caret; keys arrive through .key(), one event at
+    # a time, and it says whether it took them.
+    card(436, 456, 240, 122, "textinput")
+    root.add(surfer.rect(452, 492, 208, 26, surfer.rgb(18, 20, 26)))
+    field = surfer.textinput(457, 497, 198, INK, FONT_MID)
+    field.text = "type here"
+    root.add(field)
+    t_out = readout(452, 528, "9 chars, caret 9")
+    root.add(surfer.label("tap to place the caret", 452, 548, DIM, FONT_SMALL))
 
     # ----------------------------------------------------------- label
     # Not interactive, but part of the widget set: text is a node, drawn
     # from a named built-in face.
-    card(576, 456, 300, 122, "label")
-    root.add(surfer.label("helvR08 - small chrome", 596, 490, INK, FONT_SMALL))
-    root.add(surfer.label("helvR12 - body", 596, 508, INK, FONT_MID))
-    root.add(surfer.label("helvR18 - titles", 596, 530, INK, FONT_BIG))
-
-    root.add(surfer.label("textinput exists in C but is not bound to "
-                          "MicroPython yet - the one gap in this sheet",
-                          24, 584, DIM, FONT_SMALL))
+    card(688, 456, 188, 122, "label")
+    root.add(surfer.label("helvR08 small", 704, 490, INK, FONT_SMALL))
+    root.add(surfer.label("helvR12 body", 704, 508, INK, FONT_MID))
+    root.add(surfer.label("helvR18 title", 704, 530, INK, FONT_BIG))
 
     # a scrollview can also be dragged DIRECTLY, so each bar polls its
     # view once a frame to stay in step — the same loop the console and
@@ -202,6 +211,12 @@ def main():
     last = [-1, -1]
 
     def _step(_s):
+        # keys reach an app only while it is the one on screen (tulip
+        # feeds the REPL otherwise), so reading the queue here is safe
+        for k in surfer.keys():
+            if field.key(k):
+                t_out.set_text("%d chars, caret %d"
+                               % (len(field.text), field.caret))
         off = sv.scroll_offset()[1]
         if off != last[0]:
             last[0] = off
@@ -215,6 +230,8 @@ def main():
         return True
 
     scr.frame_cb = _step
+    scr.activate_cb = lambda _s: field.focus(True)
+    scr.deactivate_cb = lambda _s: field.focus(False)
     scr.present()
     if __name__ == "__main__":
         ui.run_standalone()
