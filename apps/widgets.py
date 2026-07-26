@@ -205,12 +205,48 @@ def main():
     root.add(surfer.label("helvR12 body", 704, 508, INK, FONT_MID))
     root.add(surfer.label("helvR18 title", 704, 530, INK, FONT_BIG))
 
+    # --------------------------------------------------------------- led
+    # surfer.led(x, y, color) is the only widget with no callback: a lamp
+    # is an output. .value takes True/False or a brightness, and .color is
+    # settable because the art is A8 — a retint, not new pixels.
+    card(884, 252, 124, 190, "led")
+    ramp = []
+    for i in range(5):
+        l = surfer.led(900, 292 + i * 22, surfer.rgb(255, 46, 32))
+        root.add(l)
+        l.value = i / 4.0
+        ramp.append(l)
+    root.add(surfer.label("level", 926, 296, DIM, FONT_SMALL))
+    root.add(surfer.label("0..1", 926, 340, DIM, FONT_SMALL))
+    for i, c in enumerate(((255, 46, 32), (255, 176, 30), (70, 240, 120),
+                           (90, 170, 255))):
+        l = surfer.led(900 + i * 26, 406, surfer.rgb(*c))
+        root.add(l)
+        l.value = True
+    blink = surfer.led(900, 430, surfer.rgb(255, 46, 32))
+    root.add(blink)
+    root.add(surfer.label("blink", 926, 434, DIM, FONT_SMALL))
+
+    # ---------------------------------------------------------- selector
+    # A knob with detents: .value is an INDEX. Drag snaps as it goes, and
+    # a TAP advances one position — how you nudge a mode switch by finger.
+    # ...and it stops short of the bottom-right corner, which the app
+    # launcher button owns
+    card(884, 456, 124, 100, "selector")
+    sel = surfer.selector(896, 482, 4)
+    root.add(sel)
+    sel_out = readout(892, 540, "position 0 of 4")
+    sel.callback = lambda i: sel_out.set_text("position %d of 4" % i)
+
     # a scrollview can also be dragged DIRECTLY, so each bar polls its
     # view once a frame to stay in step — the same loop the console and
     # the editor run, and the reason the bar reports rather than owns
-    last = [-1, -1]
+    last = [-1, -1, 0]
 
     def _step(_s):
+        # the lamp fades rather than flashes: a level, not a bool
+        last[2] = (last[2] + 1) % 60
+        blink.value = abs(30 - last[2]) / 30.0
         # keys reach an app only while it is the one on screen (tulip
         # feeds the REPL otherwise), so reading the queue here is safe
         for k in surfer.keys():

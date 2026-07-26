@@ -116,6 +116,25 @@ It found three real bugs on its first run — horizontal scrollbars drew as
 beads, their MicroPython callback reported a Q16 fraction instead of the
 caller's unit, and `textinput` turned out never to have been bound at
 all. All three fixed in surfer; the sheet is now complete.
+`tb303` is a Roland TB-303: the real panel (three bands, the six sound
+knobs, the two big selector knobs, the black key section with its lamps)
+over one AMY oscillator — saw or square into a resonant LPF24 with the
+filter swept by an envelope, which is the whole machine. The pattern
+lives in AMY's C sequencer, two slots a step, so SLIDE is literally the
+absence of a note-off plus a portamento on the next note-on. surfer's
+`led` and `selector` widgets were added for its panel.
+
+Two things it learned the hard way, both now in `synth`'s remit: AMY's
+sequencer slots are a fixed 256 and a tag at or above the ceiling is
+REJECTED with a printed complaint rather than an error (the first version
+hand-picked 256 and played nothing), and AMY clamps the filter's floor
+but **not its ceiling** — env mod and accent each add octaves in the log
+domain, so cutoff+envmod+accent all up drove the LPF24 unstable and the
+output saturated at full scale (measured: peak 255.98 against 0.5
+nominal). tb303 shares out the octaves under a ceiling instead, which is
+also what the hardware does: with the filter already open there is
+nothing left for the envelope to open.
+
 `_order` is an explicit list because **MicroPython dicts are not
 insertion-ordered** (CPython's are), which made "switch" cycle by hash.
 
