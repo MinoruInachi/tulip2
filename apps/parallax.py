@@ -495,7 +495,12 @@ def main():
             # the song is the Seq: muting deletes its events and REMEMBERS
             # them, so coming back is one call and not a rebuild
             seq.mute()
-            oscs.all_off()             # engine bed and every warble
+            # mute(), NOT all_off(): all_off FORGETS every send it has
+            # made, and these oscs are standing configurations that later
+            # calls only nudge — pew() sends a note, engine() a cutoff.
+            # Forgetting the wave and the envelopes left the laser
+            # silent for the rest of the session.
+            oscs.mute()
             drum.send(note=49, vel=1.0)
             drum.send(note=45, vel=1.0)
 
@@ -517,6 +522,9 @@ def main():
         cool[0] = 0
         if SND:
             seq.unmute()
+            oscs.unmute()              # re-drives the engine and the laser
+            for i in range(len(ufos)):
+                warb_off(i)            # ...but not saucers that are gone
             stab.all_off()
 
     def _step():
