@@ -42,6 +42,8 @@ module("forest_assets.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/
 module("pulse.py", base_path="$(BOARD_DIR)/../../apps")
 
 module("padtest.py", base_path="$(BOARD_DIR)/../../apps")
+# every surfer widget on one screen, with live readouts: `import widgets`
+module("widgets.py", base_path="$(BOARD_DIR)/../../apps")
 # the canned no-vsync parallax benchmark: `import bench` (board compare)
 module("bench.py", base_path="$(BOARD_DIR)/../../apps")
 # AMY polyphony ramp: `import amybench` (voices vs render load vs CPU)

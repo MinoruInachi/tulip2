@@ -69,12 +69,12 @@ C_ROW = surfer.rgb(23, 16, 43)
 # step with its manifest.
 FROZEN_MODULES = ("amy", "amybench", "bench", "fontshow", "forest",   # device
                   "gamma9001", "padtest", "parallax", "pulse", "space",
-                  "voices")   # everything importable; FROZEN_APPS is the
-                              # subset that is an app (see is_app)
+                  "voices", "widgets")   # everything importable;
+                              # FROZEN_APPS is the subset that is an app
 # web (bindings/tulip5/web/manifest.py) is smaller: no c_amy is built for
 # the browser, so every app that makes a sound is left out rather than
 # listed here and then failing to import.
-WEB_MODULES = ("fontshow", "forest", "padtest", "pulse", "space")
+WEB_MODULES = ("fontshow", "forest", "padtest", "pulse", "space", "widgets")
 
 # on the path but not things to type at a prompt: the environment itself,
 # its tests, and the generated data/asset tables that apps import
@@ -126,7 +126,7 @@ def modules():
 # source, so the launcher cannot look for the marker below and takes this
 # list as read — keep it in step with the manifests.
 FROZEN_APPS = ("fontshow", "forest", "gamma9001", "padtest", "parallax",
-               "pulse", "space", "voices")
+               "pulse", "space", "voices", "widgets")
 
 _is_app_cache = {}
 
