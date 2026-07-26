@@ -116,7 +116,7 @@ def main():
     root = scr
     root.add(surfer.rect(0, 0, W, H, C_BG))
     root.add(surfer.rect(0, 0, W, TOP, C_TOP))
-    root.add(surfer.label("Fontshow", 16, 6, C_TEXT, "helvR18"))
+    root.add(surfer.label("Fontshow", 16, 6, C_TEXT, ui.FONT_BIG))
 
     body_y = TOP + PAD
     body_h = H - body_y - PAD

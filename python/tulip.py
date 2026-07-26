@@ -13,19 +13,18 @@ import ui
 
 W, H = 1024, 600
 
-# tulip5's fonts, all surfer built-ins reached by name — nothing is baked
-# in this repo. The console needs a monospace face (a textgrid sizes its
-# cell from 'M' and surfer refuses a proportional one); the UI is Adobe
-# X11 Helvetica, which is a real bitmap font at each designed size rather
-# than one outline scaled, so it stays crisp with no antialiasing.
-CONSOLE_FONT = "bigblue12"
+# tulip5's fonts live in ui.py — one place, since every app draws with
+# them (see the note there on why the AA ramp is usable now). The console
+# needs a monospace face: a textgrid sizes its cell from 'M' and surfer
+# refuses a proportional one.
+CONSOLE_FONT = ui.FONT_MONO
 # The console's ground: gamma9001's unselected-beat purple, so the REPL
 # sits in the app palette instead of on black. Text stays white — this is
 # dark enough (#241a3e) to keep a 1-bit terminal face crisp against it.
 CONSOLE_BG = surfer.rgb(36, 26, 62)
 SCROLLBACK = (10, 4, 2)   # screens of console history to try, most first
-FONT_SMALL = "helvR08"
-FONT_BIG = "helvR18"
+FONT_SMALL = ui.FONT_SMALL
+FONT_BIG = ui.FONT_BIG
 
 
 def _fix_amy_path():

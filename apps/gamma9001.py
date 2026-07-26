@@ -27,7 +27,7 @@ W, H = 1024, 600
 
 # tulip5's UI faces, surfer built-ins by name (see tulip.py): Adobe X11
 # Helvetica, a real bitmap face at each designed size.
-FONT_SMALL, FONT_BIG = "helvR08", "helvR18"
+FONT_SMALL, FONT_BIG = ui.FONT_SMALL, ui.FONT_BIG
 NUM_CH = 8
 NUM_STEPS = 16
 NUM_PATTERNS = 16
@@ -324,8 +324,11 @@ def main():
 
     # ---------------- top bar
     root.add(surfer.rect(0, 0, W, 48, C_TOP))
-    root.add(surfer.label("Gamma", 16, 8, C_TEXT, FONT_BIG))
-    root.add(surfer.label("9001", 106, 8, C_TITLE, FONT_BIG))
+    # two labels, one word: the second is placed from the FIRST's
+    # measured width, so the wordmark survives a change of face
+    g1 = surfer.label("Gamma", 16, 8, C_TEXT, FONT_BIG)
+    root.add(g1)
+    root.add(surfer.label("9001", 16 + g1.w + 8, 8, C_TITLE, FONT_BIG))
 
     pos_lbl = surfer.label("1.1", 420, 14, C_TEXT, FONT_BIG)
     root.add(pos_lbl)

@@ -423,20 +423,48 @@ if __name__ == "__main__":      # imported by tulip mode -> screen is up
 ## Fonts: none live here
 
 Every face tulip5 draws is a **surfer built-in, reached by name** —
-`surfer.label(s, x, y, c, "helvR18")`, `surfer.textgrid(..., "bigblue12")`.
+`surfer.label(s, x, y, c, ui.FONT_BIG)`, `surfer.textgrid(..., ui.FONT_MONO)`.
 This repo bakes nothing, ships no TTF, and freezes no font module;
 surfer's `gen` (already a prerequisite of `mpy` and of the device build)
 produces the whole registry. `surfer.fonts()` lists what exists,
 `surfer.fonts(True)` the monospace subset — a textgrid sizes its cell
 from 'M', so surfer refuses a proportional face outright.
 
-The house convention, defined in tulip.py and mirrored by each app:
+The house faces live in **`ui.py`**, in one place, because every app
+draws with them and the point of a house style is changing it in a single
+edit. tulip.py takes them from there; so does every app.
 
-| | face | why |
+| | face | |
 |---|---|---|
-| small labels | `helvR08` | Adobe X11 Helvetica — a *designed* bitmap at each size, so it stays crisp with no AA |
-| titles, big readouts | `helvR18` | same family; `helvB*` is the bold cut if a title needs weight |
-| the console | `bigblue12` | mono, and a true bitmap (0.0% gray) — keeps the textgrid cell composer cheap |
+| `FONT_SMALL` | `ui12` | Roboto, antialiased |
+| `FONT_MID` | `ui16` | |
+| `FONT_BIG` | `ui28` | |
+| `FONT_MONO` | `mono16` | JetBrains Mono — the console and the editor, since a textgrid sizes its cell from 'M' and surfer refuses a proportional face |
+
+**The AA ramp only became usable when surfer fixed two things.** fontbake
+read SIZE as ascent-descent, so every face came out ~32% smaller than its
+name (`ui12` was a 9.1 ppem bake), and stb_truetype interprets no hints,
+so a stem thinner than a pixel spread over two columns at 30-50% each and
+never reached ink — unhinted Roboto at 9 ppem is **0.0% solid**. With
+ppem sizes and FreeType's autohinter the names mean what they say and the
+stems are solid (ui12 is 29.6% solid), which is the whole difference
+between AA text that reads and AA text that smears.
+
+The bitmap alternative is still there and still good: `helvR08/12/18`
+(Adobe X11 Helvetica, a separately DESIGNED bitmap at each size) and
+`bigblue12` for the console. Swapping the four names in ui.py goes back.
+
+**Centre labels by MEASURING them.** A label node carries the width of
+its own text once built (`n.w`), so `x = cx - n.w // 2` is exact at any
+face. Estimating px-per-glyph works right up until the house font changes
+underneath and every legend on a panel drifts into its neighbour, which
+is exactly what happened to tb303's silkscreen and gamma9001's wordmark.
+
+On the desktop, **`SURF_NATIVE=1`** draws one framebuffer pixel per
+PHYSICAL display pixel (~220dpi on a 2x laptop) instead of per point
+(110-140dpi), which is much closer to the P4 panel's 169dpi — the default
+window always errs coarser than the hardware, and that is most of why a
+face can look worse in the window than on the glass.
 
 A new size is a rule in **surfer's** Makefile plus its name in
 `TTF_NAMES`, never a bake here. `import fontshow` (or `make fontshow`)

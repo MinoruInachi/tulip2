@@ -59,6 +59,29 @@ C_TITLE = surfer.rgb(255, 177, 77)
 C_ROW = surfer.rgb(23, 16, 43)
 
 
+# ---- the house faces ----
+#
+# ONE place, because every app draws with them and the point of a house
+# style is being able to change it in a single edit. All surfer built-ins,
+# reached by name; nothing is baked in this repo.
+#
+# These are the ANTIALIASED ramp — Roboto for the UI, JetBrains Mono for
+# the console. surfer's fontbake used to read SIZE as ascent-descent, so
+# every face came out ~32% smaller than its name, and stb_truetype
+# interprets no hints, so a stem thinner than a pixel spread across two
+# columns at 30-50% each and never reached ink: `ui12` was a 9.1ppem bake
+# with 0.0% solid coverage. With ppem sizes and FreeType's autohinter
+# those names finally mean what they say and the stems are solid, which
+# is what makes an AA face readable at UI sizes at all.
+#
+# The bitmap alternative is still there and still good: helvR08/12/18 (a
+# separately DESIGNED Adobe X11 bitmap at each size) and bigblue12 for the
+# console. Swap these four names to go back.
+FONT_SMALL = "ui12"
+FONT_MID = "ui16"
+FONT_BIG = "ui28"
+FONT_MONO = "mono16"      # the console: a textgrid demands a mono face
+
 # ---- what can be run ----
 #
 # Scanned off sys.path, so a .py dropped next to tulip.py shows up with no
@@ -383,12 +406,12 @@ def toggle_launcher():
     y = 0
     for text, target, head in rows:
         if head:
-            sv.add(surfer.label(text, 6, y + 6, C_TITLE, "helvR08"))
+            sv.add(surfer.label(text, 6, y + 4, C_TITLE, FONT_SMALL))
             y += HEAD_H
             continue
         r = surfer.rect(2, y + 1, PANEL_W - 34, ROW_H - 4, C_ROW)
         sv.add(r)
-        lb = surfer.label(text[:26], 10, y + 6, C_TEXT, "helvR08")
+        lb = surfer.label(text[:26], 10, y + 4, C_TEXT, FONT_SMALL)
         sv.add(lb)
         # the label is a SIBLING over the rect, so a tap can land on
         # either one — both need the handler

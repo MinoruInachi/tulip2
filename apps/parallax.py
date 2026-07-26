@@ -35,7 +35,7 @@ W, H = 1024, 600
 
 # tulip5's UI faces, surfer built-ins by name (see tulip.py): Adobe X11
 # Helvetica, a real bitmap face at each designed size.
-FONT_SMALL, FONT_BIG = "helvR08", "helvR18"
+FONT_SMALL, FONT_BIG = ui.FONT_SMALL, ui.FONT_BIG
 SW = 2048                     # strip width; % 64 == 0 so tiles seam cleanly
 SKY_H = 212                   # disjoint bands: sky / mountains / ground
 MT_H = 260

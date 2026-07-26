@@ -69,7 +69,12 @@ class Terminal:
     """A terminal screen. Owns its own textgrid node, on top of whatever
     is already on screen; close() takes it away again."""
 
-    def __init__(self, w=1024, h=600, font="bigblue12", parent=None):
+    def __init__(self, w=1024, h=600, font=None, parent=None):
+        # the house mono face by default (ui.py), so the editor changes
+        # with the rest of the system rather than pinning its own
+        if font is None:
+            import ui
+            font = ui.FONT_MONO
         cell = surfer.font(font)
         self.cols = max(1, w // cell.cell_w)
         self.rows = max(1, h // cell.cell_h)

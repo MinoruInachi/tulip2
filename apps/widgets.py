@@ -15,9 +15,7 @@ DIM = surfer.rgb(140, 148, 166)
 VAL = surfer.rgb(120, 200, 255)
 ACC = surfer.rgb(90, 230, 130)
 
-FONT_SMALL = "helvR08"
-FONT_MID = "helvR12"
-FONT_BIG = "helvR18"
+FONT_SMALL, FONT_MID, FONT_BIG = ui.FONT_SMALL, ui.FONT_MID, ui.FONT_BIG
 
 
 def main():
@@ -142,7 +140,7 @@ def main():
     root.add(s2)
     s1.value = 0.75
     s2.value = 0.25
-    root.add(surfer.label("vertical only", 360, 384, DIM, FONT_SMALL))
+    root.add(surfer.label("vertical only", 360, 426, DIM, FONT_SMALL))
 
     # -------------------------------------- scrollview + scrollbar (v)
     # The canonical pair: the scrollview owns the content, the bar owns
@@ -201,9 +199,9 @@ def main():
     # Not interactive, but part of the widget set: text is a node, drawn
     # from a named built-in face.
     card(688, 456, 188, 122, "label")
-    root.add(surfer.label("helvR08 small", 704, 490, INK, FONT_SMALL))
-    root.add(surfer.label("helvR12 body", 704, 508, INK, FONT_MID))
-    root.add(surfer.label("helvR18 title", 704, 530, INK, FONT_BIG))
+    root.add(surfer.label("small", 704, 488, INK, FONT_SMALL))
+    root.add(surfer.label("body", 704, 508, INK, FONT_MID))
+    root.add(surfer.label("title", 704, 532, INK, FONT_BIG))
 
     # --------------------------------------------------------------- led
     # surfer.led(x, y, color) is the only widget with no callback: a lamp

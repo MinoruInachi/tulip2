@@ -23,7 +23,7 @@ from card_assets import ATLAS, CARD_W, CARD_H
 
 W, H = 1024, 600
 
-FONT_SMALL, FONT_MID, FONT_BIG = "helvR08", "helvR12", "helvR18"
+FONT_SMALL, FONT_MID, FONT_BIG = ui.FONT_SMALL, ui.FONT_MID, ui.FONT_BIG
 
 FELT = surfer.rgb(24, 104, 62)         # the green table
 FELT_D = surfer.rgb(18, 84, 50)
@@ -277,9 +277,10 @@ def main():
             sprites[c].hidden = False
             sprites[c].detach()
             root.add(sprites[c])       # re-add == to the front
-        status.set_text("%d moves    %d passes    %s"
-                        % (stats["moves"], stats["deals"],
-                           "draw 3" if stats["draw"] == 3 else "draw 1"))
+        # the draw mode is on its own button; repeating it here only
+        # made this line long enough to run under that button
+        status.set_text("%d moves   %d passes"
+                        % (stats["moves"], stats["deals"]))
 
     def check_win():
         if all(len(piles[P_FOUND + i]) == 13 for i in range(4)):

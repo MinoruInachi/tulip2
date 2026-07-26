@@ -39,8 +39,8 @@ import ui
 
 W, H = 1024, 600
 
-FONT_SMALL, FONT_BIG = "helvR08", "helvR18"
-FONT_MID = "helvR12"
+FONT_SMALL, FONT_BIG = ui.FONT_SMALL, ui.FONT_BIG
+FONT_MID = ui.FONT_MID
 
 # ---- the paint. A 303 is warm grey-silver with a black key section, red
 # lamps and orange-red legends for the step numbers.
@@ -278,10 +278,14 @@ def main():
         return n
 
     def clab(s, cx, y, c=INK, f=FONT_SMALL):
-        """Centred label. helvR08 averages ~4.6px a glyph and there is no
-        measure call in the binding, so this is close enough for legends
-        and keeps them off each other."""
-        return lab(s, int(cx - len(s) * 2.9), int(y), c, f)
+        """Centred label — MEASURED, not estimated. A label node carries
+        the width of its own text once it is built, so this is exact at
+        any face. Guessing px-per-glyph was fine right up until the house
+        font changed under it and every legend drifted into its
+        neighbour."""
+        n = lab(s, 0, int(y), c, f)
+        n.x_pos = int(cx - n.w // 2)
+        return n
 
     # tulip's own chrome owns the top right, so the machine starts below it
     TOP = 36
@@ -306,13 +310,16 @@ def main():
     lab("saw", 168, TOP + 84)
     lab("sqr", 246, TOP + 84)
 
-    KNOBS = (("TUNING", "tuning"), ("CUT OFF FREQ", "cutoff"),
+    # "CUT OFF FREQ" is wider than the knob pitch in any face big enough
+    # to read comfortably, so it wraps — the one legend that has to
+    KNOBS = (("TUNING", "tuning"), ("CUT OFF|FREQ", "cutoff"),
              ("RESONANCE", "reso"), ("ENV MOD", "envmod"),
              ("DECAY", "decay"), ("ACCENT", "accent"))
     knob_w = {}
     for i, (name, key) in enumerate(KNOBS):
         x = 322 + i * 72
-        clab(name, x + 20, TOP + 8)
+        for k, part in enumerate(name.split("|")):
+            clab(part, x + 20, TOP + 2 + k * 12)
         root.add(surfer.rect(x + 19, TOP + 22, 2, 6, SILVER_D))
         k = surfer.knob(x, TOP + 32, 40)
         root.add(k)
