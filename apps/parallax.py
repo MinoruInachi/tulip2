@@ -174,6 +174,16 @@ def build_fireball():
 
 
 def main():
+    # Bring the screen up only when we ARE the program. Imported by a
+    # host (tulip mode: `import parallax` at the REPL) the scene is
+    # already live, and surfer.init() on a live one is the SOFT-RESET
+    # path, which invalidates every node the host still holds. Without
+    # this guard `micropython apps/parallax.py` had no scene at all and
+    # died on the first node — gamma9001 has had the guard, this never
+    # did.
+    if __name__ == "__main__":
+        surfer.init(W, H)
+
     # game mode: vsync-lock near 30 — heavy frames (two volcanoes + a
     # full laser stream) run ~15-21 ms, so a 60-class lock would wobble
     # between whole and half rate; a steady half-rate plays better than

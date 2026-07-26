@@ -354,8 +354,15 @@ static bool tulip_amy_start(void)
      * Kept IDENTICAL to the desktop (drivers/amy_desktop.c) on purpose:
      * an app that allocates through python/synth.py must get the same
      * answer on a laptop as on the board, or "it worked on the mac"
-     * means nothing. 192 voices is the practical ceiling — amy's
-     * osc_to_voice map is uint8_t and 255 is its "unset" sentinel. */
+     * means nothing.
+     *
+     * 192 voices is sized to the OSC pool, not to any limit of amy's:
+     * a voice costs oscs_per_voice oscs, and at the Juno's 5 that is
+     * ~204 voices before 1024 oscs run dry. Raising it only helps
+     * patches small enough that many more voices fit. (It used to be
+     * capped at 255 by amy's uint8_t osc_to_voice map; shorepine/amy#977
+     * widened that, so the ceiling is now 65535 and this is purely a
+     * tuning choice.) */
     c.max_oscs = 1024;
     c.max_voices = 192;
 

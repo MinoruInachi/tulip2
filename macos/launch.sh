@@ -22,4 +22,9 @@ lib="$res/lib"
 MICROPYPATH=".frozen:$lib/amy:$lib/python:$lib/apps:$lib/gen:$lib/examples"
 export MICROPYPATH
 
-exec "$here/micropython" "$lib/python/tulip.py" "$@"
+# `-c 'import tulip'`, not the path to tulip.py: run as a SCRIPT the file
+# is __main__ and the name `tulip` stays free, so amy's C-API resolver
+# (which does `import tulip` looking for tulipcc's C module) re-executes
+# it and boots a second Tulip on top of the first. Importing it by name
+# is what `make run`, the device and the web build all do.
+exec "$here/micropython" -c 'import tulip' "$@"
