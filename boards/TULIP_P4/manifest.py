@@ -45,6 +45,9 @@ module("forest_assets.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/
 module("pulse.py", base_path="$(BOARD_DIR)/../../apps")
 
 module("padtest.py", base_path="$(BOARD_DIR)/../../apps")
+# Klondike, with Kenney's card deck baked into one atlas: `import solitaire`
+module("solitaire.py", base_path="$(BOARD_DIR)/../../apps")
+module("card_assets.py", base_path="$(BOARD_DIR)/../../build/gen")
 # the TB-303: one AMY osc through a resonant lowpass, on the real panel
 module("tb303.py", base_path="$(BOARD_DIR)/../../apps")
 # every surfer widget on one screen, with live readouts: `import widgets`

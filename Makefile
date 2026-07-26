@@ -54,6 +54,15 @@ $(VOICES_PATCHES): $(AMY)/src/patches.h tools/gen_voices_patches.py
 	@mkdir -p build/gen
 	python3 tools/gen_voices_patches.py $< $@
 
+# Solitaire: Kenney's playing cards (CC0, in surfer's sprite library)
+# downscaled and packed into ONE atlas PNG. Stdlib only — there is no PIL
+# on the build machines, so the tool carries its own PNG codec.
+CARD_ASSETS := build/gen/card_assets.py
+CARDS_DIR := $(SURFER)/assets/kenney/lib/2d/Boardgame Pack/Cards
+$(CARD_ASSETS): tools/gen_cards.py
+	@mkdir -p build/gen
+	python3 tools/gen_cards.py "$(CARDS_DIR)" > $@
+
 .PHONY: submodules mac run test test-edit fontshow test-fontshow web web-run \
         esp32-p4 esp32-p4-flash \
         esp32-p4x esp32-p4x-flash esp32-p4-drums esp32-p4x-drums clean
@@ -111,7 +120,7 @@ mac: $(AMY_MIDI_LIB) $(AMY_DRUMS_C)
 		CFLAGS_EXTRA="$(MAC_CFLAGS_EXTRA)"
 	@echo "→ $(MPY_UNIX)"
 
-run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES)
+run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath python/tulip.py)
 
@@ -123,7 +132,7 @@ run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES)
 # half-built UI on the glass, and the file was non-empty, so this target
 # went green while the drum machine was dead. tulip.py mirrors every
 # traceback to stdout, so fail on that too.
-test: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES)
+test: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS)
 	@mkdir -p build
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'import gamma9001\n' \
@@ -146,7 +155,7 @@ test-edit: mac
 # cycle, which is where the audio teardown/rebuild pair has to be
 # symmetric. Captures the real wire messages.
 .PHONY: test-synth
-test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES)
+test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_synth.py)
 
@@ -177,7 +186,7 @@ test-fontshow: mac
 # surfer pulled in as the UI library. The user filesystem is IDBFS, so a
 # file written at the prompt is still there after a reload.
 WEB_DIR := build/web
-web: $(GAMMA_SOUNDS) $(VOICES_PATCHES)
+web: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS)
 	$(MAKE) -C $(SURFER) build/libsurfer-web.a
 	$(MAKE) -C $(MPY)/ports/webassembly \
 		VARIANT_DIR=$(abspath bindings/tulip5/web) \
@@ -233,7 +242,7 @@ define device_build
 		USER_C_MODULES=$(abspath micropython.cmake) $(1)"
 endef
 
-esp32-p4: $(GAMMA_SOUNDS) $(VOICES_PATCHES)
+esp32-p4: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS)
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4-flash PORT=...)"
 
@@ -243,7 +252,7 @@ esp32-p4-flash:
 # rev v3.1 silicon: same sources, different board def + IDF
 esp32-p4x: BOARD := TULIP_P4X
 esp32-p4x: IDF_EXPORT := $(IDF_V3X)
-esp32-p4x: $(GAMMA_SOUNDS) $(VOICES_PATCHES)
+esp32-p4x: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS)
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4x-flash PORT=...)"
 

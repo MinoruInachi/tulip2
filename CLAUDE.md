@@ -135,6 +135,25 @@ nominal). tb303 shares out the octaves under a ceiling instead, which is
 also what the hardware does: with the filter already open there is
 nothing left for the envelope to open.
 
+`solitaire` is Klondike. The 52 faces are Kenney's Boardgame Pack (CC0,
+in surfer's sprite library), and `tools/gen_cards.py` downscales them and
+packs them into ONE atlas PNG — a card is a sprite whose `set_src` picks
+its cell, so the whole deck is a single image, a single decode and a
+single thing the compositor tracks, and moving a card is a reparent
+rather than any drawing. The tool carries its own PNG codec because there
+is no PIL on the build machines.
+
+Its input taught two things about surfer's dispatch, and both are why the
+whole table is driven by ONE handler on the app's group:
+
+- **Detaching the captured node releases the capture.** Picking a card up
+  has to raise it above the others, raising is detach + re-add, and doing
+  that in the DOWN handler killed the drag on its first move.
+- **A hit walks UP from the topmost node**, so a handler on a full-screen
+  rect sitting BEHIND the cards never fires — it is their sibling, not
+  their ancestor. `scr.group.on_touch` is the ancestor of every card, and
+  widgets keep their own handlers, which are found first on the way up.
+
 `_order` is an explicit list because **MicroPython dicts are not
 insertion-ordered** (CPython's are), which made "switch" cycle by hash.
 

@@ -30,4 +30,7 @@ module("forest.py", base_path="../../../apps")
 module("forest_assets.py", base_path="../../../surfer/bindings/surfer/examples")
 module("pulse.py", base_path="../../../apps")
 module("padtest.py", base_path="../../../apps")
+# solitaire is silent apart from a click, and synth drops that with no AMY
+module("solitaire.py", base_path="../../../apps")
+module("card_assets.py", base_path="../../../build/gen")
 module("widgets.py", base_path="../../../apps")
