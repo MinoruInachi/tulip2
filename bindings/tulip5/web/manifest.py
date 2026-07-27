@@ -30,6 +30,8 @@ module("forest.py", base_path="../../../apps")
 module("forest_assets.py", base_path="../../../surfer/bindings/surfer/examples")
 module("pulse.py", base_path="../../../apps")
 module("padtest.py", base_path="../../../apps")
+# rally draws its own card faces, so there is no asset module to ship
+module("rally.py", base_path="../../../apps")
 # solitaire is silent apart from a click, and synth drops that with no AMY
 module("prefs.py", base_path="../../../python")
 module("settings.py", base_path="../../../apps")

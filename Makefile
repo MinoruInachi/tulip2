@@ -124,7 +124,8 @@ app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(ICNS)
 app-run: app
 	open "$(APP_DIR)"
 
-.PHONY: submodules mac run test test-edit fontshow test-fontshow web web-run \
+.PHONY: submodules mac run test test-edit test-rally fontshow test-fontshow \
+        web web-run \
         esp32-p4 esp32-p4-flash \
         esp32-p4x esp32-p4x-flash esp32-p4-drums esp32-p4x-drums clean
 
@@ -225,6 +226,15 @@ test-edit: mac
 test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_synth.py)
+
+# Rally 1000's rule engine, headless: whole games played by the app's own
+# AI on both sides. It counts the deck after every single card, which is
+# the only way to catch a card played twice, and it needs the games rather
+# than the assertions -- the rules that break are the ones that only come
+# up when a Coup Fourre lands on the last card of an extended hand.
+test-rally: mac
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		$(MPY_UNIX) $(abspath tools/test_rally.py)
 
 # fontshow: every font in surfer's registry on screen at once, paged.
 # Arrows or the buttons page. The list is enumerated, so a face added to
