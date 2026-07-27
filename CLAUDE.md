@@ -135,7 +135,22 @@ nominal). tb303 shares out the octaves under a ceiling instead, which is
 also what the hardware does: with the filter already open there is
 nothing left for the envelope to open.
 
-`solitaire` is Klondike. The 52 faces are Kenney's Boardgame Pack (CC0,
+`solitaire` plays **Klondike and Golf**, chosen by the `game:` button.
+Golf is 35 cards face up in seven columns of five, one foundation started
+from the stock, and any card at the FOOT of a column goes on it if it is
+one rank above or below — suit irrelevant, which is what makes it quick.
+**No wrapping** (an ace only plays on a two, a king only on a queen), and
+no draw-3 either: the stock turns one at a time and never turns back, so
+the `draw` button is HIDDEN in golf rather than sitting there doing
+nothing. It is also the one of the two that can be LOST — stock empty and
+nothing playable — which is a state klondike simply has not got.
+
+The same thirteen piles serve both: in golf the waste IS the foundation
+and the four klondike foundations are hidden. Hiding a slot means hiding
+BOTH of its rects — the outline and the well — or four ghost outlines sit
+on the table.
+
+Klondike: The 52 faces are Kenney's Boardgame Pack (CC0,
 in surfer's sprite library), and `tools/gen_cards.py` downscales them and
 packs them into ONE atlas PNG — a card is a sprite whose `set_src` picks
 its cell, so the whole deck is a single image, a single decode and a

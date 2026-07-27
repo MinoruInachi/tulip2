@@ -58,7 +58,26 @@ P_TAB = 6                              # 6..12
 piles = [[] for _ in range(13)]        # stock, waste, 4 foundations, 7 columns
 down = [0] * 7                         # face-down count per tableau column
 undo = []                              # (n_cards, src, dst, flipped)
-stats = {"moves": 0, "deals": 0, "draw": 3, "won": False}
+stats = {"moves": 0, "deals": 0, "draw": 3, "won": False, "game": "klondike"}
+
+# GOLF, the other game these same piles can play:
+#
+#   35 cards dealt face up into seven columns of five, the other 17 the
+#   stock. One foundation, started by turning the top of the stock. Any
+#   card at the FOOT of a column goes on the foundation if it is one rank
+#   above or below what is showing — suit is irrelevant, which is what
+#   makes it fast — and when nothing will go, you turn another stock card.
+#   Clear all 35 to win; run out of stock first and you have lost.
+#
+#   No wrapping: an ace only plays on a two, a king only on a queen. (The
+#   wrapping variant is a different game with a different name.) And no
+#   draw-3 either — the stock turns one at a time — which is why that
+#   button disappears in golf rather than sitting there doing nothing.
+GOLF_COLS, GOLF_ROWS = 7, 5
+
+
+def golf():
+    return stats["game"] == "golf"
 
 
 # The screen is derived state: the piles above are the game, and one
@@ -129,6 +148,12 @@ def can_stack(card, onto):
 
 def accepts(p, card, run=1):
     """Will pile p take this card (as the head of a run of `run`)?"""
+    if golf():
+        # one foundation (the waste), one card at a time, one rank apart
+        if p != P_WASTE or run != 1 or not piles[P_WASTE]:
+            return False
+        d = rank_of(piles[P_WASTE][-1]) - rank_of(card)
+        return d == 1 or d == -1
     if P_FOUND <= p < P_TAB:
         if run != 1:
             return False               # foundations take one at a time
@@ -156,6 +181,9 @@ def movable_run(p, i):
     tableau, and only if they are already a legal sequence — a freshly
     dealt column is not, and Klondike does not let you cheat that."""
     col = piles[p]
+    if golf():
+        # only the foot of a column, and only ever one card
+        return p >= P_TAB and i == len(col) - 1
     if p < P_TAB:
         return i == len(col) - 1 and p != P_STOCK
     if i < down[p - P_TAB]:
@@ -194,24 +222,36 @@ def main():
     # empty-pile markers, and the hot rects that make an empty pile
     # tappable at all (a pile with no cards has nothing to hit)
     slots = []
+    slot_edges = []
     for p in range(P_TAB + 7):
         x, y = pile_x(p), pile_y(p)
-        root.add(surfer.rect(x, y, CARD_W, CARD_H, SLOT_E))   # outline...
+        edge = surfer.rect(x, y, CARD_W, CARD_H, SLOT_E)      # outline...
+        root.add(edge)
         r = surfer.rect(x + 2, y + 2, CARD_W - 4, CARD_H - 4, SLOT)
         root.add(r)                                           # ...and well
+        # BOTH, because a slot is two rects and hiding only the well
+        # leaves its outline sitting there — which is what golf's four
+        # unused foundations looked like
         slots.append(r)
+        slot_edges.append(edge)
     for c in range(N_CARDS):
         root.add(sprites[c])
 
     # ---- chrome
     root.add(surfer.label("Solitaire", LEFT, 12, INK, FONT_BIG))
-    status = surfer.label("", LEFT + 150, 20, DIM, FONT_MID)
+    status = surfer.label("", LEFT + 170, 20, DIM, FONT_MID)
     root.add(status)
-    new_b = surfer.button(LEFT + 3 * STEP, 8, 96, 26, "new game")
-    undo_b = surfer.button(LEFT + 3 * STEP + 104, 8, 70, 26, "undo")
-    draw_b = surfer.button(LEFT + 3 * STEP + 182, 8, 84, 26, "draw 3")
-    for b in (new_b, undo_b, draw_b):
+    # the row has to end clear of x=874, where tulip's switch/quit live
+    new_b = surfer.button(450, 8, 96, 26, "new game")
+    undo_b = surfer.button(554, 8, 70, 26, "undo")
+    game_b = surfer.button(632, 8, 132, 26, "game: klondike")
+    draw_b = surfer.button(772, 8, 84, 26, "draw 3")
+    for b in (new_b, undo_b, game_b, draw_b):
         root.add(b)
+    found_lbl = surfer.label("foundation", LEFT + STEP, TOP + CARD_H + 4,
+                             DIM, FONT_SMALL)
+    found_lbl.hidden = True
+    root.add(found_lbl)
     banner_bg = surfer.rect(W // 2 - 180, H // 2 - 54, 360, 76, FELT_D)
     banner_bg.hidden = True
     root.add(banner_bg)
@@ -236,7 +276,10 @@ def main():
         enough to do whole rather than track deltas: 52 sprites, and only
         when something actually moved."""
         for p in range(P_TAB + 7):
-            slots[p].hidden = bool(piles[p]) and p != P_STOCK
+            gone = golf() and P_FOUND <= p < P_TAB   # golf uses one pile
+            slots[p].hidden = gone or (bool(piles[p]) and p != P_STOCK)
+            slot_edges[p].hidden = gone or (bool(piles[p]) and p != P_STOCK)
+        found_lbl.hidden = not golf()
         order = []
         for p in range(P_TAB + 7):
             x, y = pile_x(p), pile_y(p)
@@ -248,8 +291,9 @@ def main():
                     order.append(c)
             elif p == P_WASTE:
                 # the last three sit fanned, the way a real deal of three
-                # leaves them, so you can see what you turned over
-                vis = col[-3:]
+                # leaves them, so you can see what you turned over. In
+                # golf this pile IS the foundation: only its top matters.
+                vis = col[-1:] if golf() else col[-3:]
                 for i, c in enumerate(col):
                     sprites[c].hidden = c not in vis
                     if c in vis:
@@ -278,11 +322,45 @@ def main():
             sprites[c].detach()
             root.add(sprites[c])       # re-add == to the front
         # the draw mode is on its own button; repeating it here only
-        # made this line long enough to run under that button
-        status.set_text("%d moves   %d passes"
-                        % (stats["moves"], stats["deals"]))
+        # made this line long enough to run under that button. Golf has no
+        # passes — it has a stock that runs out, which is the thing you
+        # actually watch.
+        if golf():
+            status.set_text("%d moves   %d in stock   %d left"
+                            % (stats["moves"], len(piles[P_STOCK]),
+                               sum(len(piles[P_TAB + i]) for i in range(7))))
+        else:
+            status.set_text("%d moves   %d passes"
+                            % (stats["moves"], stats["deals"]))
+
+    def any_golf_move():
+        return any(piles[p] and accepts(P_WASTE, piles[p][-1])
+                   for p in range(P_TAB, P_TAB + 7))
 
     def check_win():
+        if golf():
+            cleared = not any(piles[P_TAB + i] for i in range(7))
+            if not cleared:
+                # golf is the one that can be LOST: no stock left and
+                # nothing that will go on the foundation
+                if not piles[P_STOCK] and not any_golf_move():
+                    stats["won"] = True     # over, either way: freeze it
+                    banner.set_text("Stuck  -  %d left"
+                                    % sum(len(piles[P_TAB + i])
+                                          for i in range(7)))
+                    banner.x_pos, banner.y_pos = W // 2 - 110, H // 2 - 34
+                    banner_bg.hidden = False
+                    banner.hidden = False
+                    click(30, 0.3)
+                return
+            stats["won"] = True
+            banner.set_text("Round complete!  %d moves" % stats["moves"])
+            banner.x_pos, banner.y_pos = W // 2 - 160, H // 2 - 34
+            banner_bg.hidden = False
+            banner.hidden = False
+            for i in range(4):
+                click(40 + i * 20, 0.4)
+            return
         if all(len(piles[P_FOUND + i]) == 13 for i in range(4)):
             stats["won"] = True
             banner.set_text("You win!  %d moves" % stats["moves"])
@@ -327,14 +405,22 @@ def main():
 
     def deal(_v=None):
         if piles[P_STOCK]:
-            n = min(stats["draw"], len(piles[P_STOCK]))
+            # golf turns ONE, always: there is no draw-3 and no second
+            # pass, so the stock is a countdown rather than a loop
+            n = 1 if golf() else min(stats["draw"], len(piles[P_STOCK]))
+            n = min(n, len(piles[P_STOCK]))
             cards = piles[P_STOCK][-n:]
             del piles[P_STOCK][-n:]
             cards.reverse()            # turned over as a packet
             piles[P_WASTE].extend(cards)
             undo.append((n, P_STOCK, P_WASTE, False))
             stats["moves"] += 1
-        elif piles[P_WASTE]:
+            if golf():
+                relayout()
+                click(96, 0.2)
+                check_win()          # that may have been the last card
+                return
+        elif piles[P_WASTE] and not golf():
             piles[P_STOCK].extend(reversed(piles[P_WASTE]))
             del piles[P_WASTE][:]
             undo.append((0, P_STOCK, P_WASTE, False))   # marker: a recycle
@@ -347,6 +433,11 @@ def main():
         if not piles[p]:
             return False
         card = piles[p][-1]
+        if golf():
+            if p >= P_TAB and accepts(P_WASTE, card):
+                do_move(p, P_WASTE)
+                return True
+            return False
         for f in range(P_FOUND, P_FOUND + 4):
             if accepts(f, card):
                 do_move(p, f)
@@ -366,11 +457,21 @@ def main():
             deck[i], deck[j] = deck[j], deck[i]
         for p in range(P_TAB + 7):
             del piles[p][:]
-        for i in range(7):
-            down[i] = i
-            for _ in range(i + 1):
-                piles[P_TAB + i].append(deck.pop())
-        piles[P_STOCK].extend(deck)
+        if golf():
+            # seven columns of five, ALL face up: nothing is hidden in
+            # golf, which is why it plays in a couple of minutes
+            for i in range(GOLF_COLS):
+                down[i] = 0
+                for _ in range(GOLF_ROWS):
+                    piles[P_TAB + i].append(deck.pop())
+            piles[P_STOCK].extend(deck)      # the other 17
+            piles[P_WASTE].append(piles[P_STOCK].pop())   # start it off
+        else:
+            for i in range(7):
+                down[i] = i
+                for _ in range(i + 1):
+                    piles[P_TAB + i].append(deck.pop())
+            piles[P_STOCK].extend(deck)
         del undo[:]
         stats["moves"] = stats["deals"] = 0
         stats["won"] = False
@@ -382,6 +483,15 @@ def main():
         stats["draw"] = 1 if stats["draw"] == 3 else 3
         draw_b.label = "draw %d" % stats["draw"]
         relayout()
+
+    def toggle_game(_v=None):
+        stats["game"] = "golf" if stats["game"] == "klondike" else "klondike"
+        game_b.label = "game: %s" % stats["game"]
+        # golf turns one card at a time and has no second pass, so the
+        # draw control is not "set to 1" — it does not exist
+        draw_b.node.hidden = golf()
+        new_game()
+    game_b.callback = toggle_game
 
     new_b.callback = new_game
     undo_b.callback = undo_move
