@@ -45,6 +45,9 @@ module("forest_assets.py", base_path="$(BOARD_DIR)/../../surfer/bindings/surfer/
 module("pulse.py", base_path="$(BOARD_DIR)/../../apps")
 
 module("padtest.py", base_path="$(BOARD_DIR)/../../apps")
+# Mille Bornes in black and white, card faces drawn at load time from
+# surfer shapes — no art to freeze: `import rally`
+module("rally.py", base_path="$(BOARD_DIR)/../../apps")
 # Klondike, with Kenney's card deck baked into one atlas: `import solitaire`
 module("solitaire.py", base_path="$(BOARD_DIR)/../../apps")
 module("card_assets.py", base_path="$(BOARD_DIR)/../../build/gen")

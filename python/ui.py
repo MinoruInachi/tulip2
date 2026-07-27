@@ -99,7 +99,7 @@ surfer.widget_font(FONT_SMALL)
 # step with its manifest.
 FROZEN_MODULES = ("amy", "amybench", "bench", "fontshow", "forest",   # device
                   "gamma9001", "padtest", "parallax", "pulse", "space",
-                  "solitaire", "synth", "tb303", "voices",
+                  "rally", "solitaire", "synth", "tb303", "voices",
                   "widgets")   # everything importable;
                               # FROZEN_APPS is the subset that is an app
 # web (bindings/tulip5/web/manifest.py) is smaller: no c_amy is built for
@@ -107,8 +107,8 @@ FROZEN_MODULES = ("amy", "amybench", "bench", "fontshow", "forest",   # device
 # listed here and then failing to import. `synth` is the exception and
 # ships anyway: with no AMY it allocates and drops every send, which is
 # exactly what makes it importable and useful (synth.report()) here.
-WEB_MODULES = ("fontshow", "forest", "padtest", "pulse", "solitaire",
-               "space", "synth", "widgets")
+WEB_MODULES = ("fontshow", "forest", "padtest", "pulse", "rally",
+               "solitaire", "space", "synth", "widgets")
 
 # on the path but not things to type at a prompt: the environment itself,
 # its tests, and the generated data/asset tables that apps import
@@ -160,7 +160,8 @@ def modules():
 # source, so the launcher cannot look for the marker below and takes this
 # list as read — keep it in step with the manifests.
 FROZEN_APPS = ("fontshow", "forest", "gamma9001", "padtest", "parallax",
-               "pulse", "solitaire", "space", "tb303", "voices", "widgets")
+               "pulse", "rally", "solitaire", "space", "tb303", "voices",
+               "widgets")
 
 _is_app_cache = {}
 

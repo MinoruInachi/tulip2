@@ -164,6 +164,61 @@ few pixels of slop before it becomes a drag, or a finger that wobbles by
 one pixel drops the card back where it started instead of sending it
 home.
 
+`rally` is Rally 1000 — Mille Bornes, after Dave Mayes' PalmOS game: race
+the "Pilot" to 700 km through hazards, remedies and safeties. **Black on
+white and nothing else**, which is not decoration but the constraint the
+app is designed around: with no colour to tell a hazard from a remedy,
+every card has to read from its SHAPE.
+
+So the fifteen card faces are **drawn, not baked** — `build_atlas` runs
+surfer's shape API (poly/circle/ellipse/line/bezier) into one image at
+load time, and a card is a sprite whose `set_src` picks a cell. Unlike
+solitaire this ships no art, needs no generator and no `build/gen`
+module, which is also why it freezes into the device and web manifests as
+a single `.py`. Three things that fell out of it:
+
+- **Draw into an OPAQUE image, not an A8 mask.** Half these icons are a
+  shape with a bite taken out of it (the gauge's lower half, the wrench's
+  jaws, the ambulance's cross), and on white paper "un-draw" is just
+  drawing white. A mask has no way to erase.
+- Every icon is drawn in a **unit square**, so the same fifteen functions
+  bake the 56px face and the 28px safety chip — and a third time with ink
+  and paper SWAPPED, which is the whole implementation of the Palm's
+  inverse-video Coup Fourre card. A label has no colour setter in surfer,
+  so white-on-black is its own art, not a tint.
+- Each cell is **inset a few pixels**, because a fat stroke that runs off
+  the edge of a cell lands in its neighbour — and a white one silently
+  erases part of an icon baked earlier.
+
+Two surfer facts this cost time on: **`hidden` is write-only on a node**,
+so which overlay is up has to be remembered (`ui_state["panel"]`) rather
+than read back off the tree; and **a widget has no `.hidden` at all** —
+it is `b.node.hidden`. A rect cannot be resized either (`n.w` is
+read-only), so each player's progress bar is 21 blocks shown or hidden
+rather than one stretched rect.
+
+The rules engine is pure — `game` is a dict of lists and every rule is a
+function of it — which is what makes `make test-rally` possible:
+**tools/test_rally.py plays 40 whole games with the app's own AI on both
+sides**, counting the deck after every single card. That is the check
+that matters, because the bugs a card game actually has are a card played
+twice and a hand that never ends, and neither is visible in a screenshot.
+It found the shape of the turn machinery: a safety does not end your
+turn, a Coup Fourre moves the turn to the VICTIM and has already dealt
+them their replacement (so the next `start_turn` must not draw again),
+and once the deck is empty the hand ends the moment the player to move
+has no legal PLAY — a discard is not a play, which is what makes it
+terminate at all.
+
+**The Coup Fourre is offered, never taken.** `play` places the hazard
+and reports `coup_offer`; `take_coup` / `decline_coup` are the two
+answers, and `advance` RAISES on an offer nobody answered rather than
+quietly declining it — a turn that moves past an unanswered question
+is the bug this shape exists to prevent. The first version slapped it
+down automatically for both sides, which is the correct MOVE and the
+wrong game: it is the best card in Mille Bornes and the one moment
+that belongs to the player. The Pilot still answers its own instantly.
+
 `_order` is an explicit list because **MicroPython dicts are not
 insertion-ordered** (CPython's are), which made "switch" cycle by hash.
 
@@ -530,6 +585,8 @@ make test         # headless: feeds `import gamma9001` to the REPL,
 make test-synth   # headless: gamma9001 AND parallax alive at once,
                   # the AMY numbers they got checked for collisions and
                   # a switch cycle checked for symmetry
+make test-rally   # headless: 40 whole games of Rally 1000, both sides
+                  # played by its own AI, the deck counted after every card
 make fontshow     # every font in surfer's registry, paged
 make test-fontshow # ... headless, one screenshot per page
 make app          # a real .app: build/Tulip 5.app (make app-run opens it)
@@ -540,7 +597,8 @@ make web          # tulip mode in a canvas (needs emscripten); tulip5's
 make web-run      # ... served on :8000
 ```
 
-`make test`, `make test-synth` and `make test-edit` must stay green.
+`make test`, `make test-synth`, `make test-edit` and `make test-rally`
+must stay green.
 Device-only work uses `make esp32-p4-flash PORT=/dev/...` (or
 `esp32-p4x-flash`).
 
