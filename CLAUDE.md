@@ -620,12 +620,66 @@ reads keystrokes as characters, and knows nothing about a textgrid. So:
   rows for pye, not fifty.
 - `edit.py` hands pye an io_device joining that terminal to surfer's key
   queue, with `vt.key_bytes()` turning key events into the sequences
-  pye's KEYMAP expects. pye's loop blocks in `rd()`, so that is where the
-  frame pump lives: every wait tick advances surfer and paints the cursor.
+  pye's KEYMAP expects.
 
 This is deliberately a *stream* parser rather than a set of goto/clear
 calls, because an ssh session is the same problem with the bytes arriving
 from a socket. `make test-edit` drives the whole chain headlessly.
+
+### The editor is an app, and pye is a generator
+
+Upstream pye OWNS the loop: it blocks in `io_device.rd()` until a key
+arrives, four frames deep (`pye_edit` → `edit_loop` → `get_input` → `rd`),
+and the host has to run its frames from inside that read. The app model
+says the opposite — an app builds its UI and RETURNS.
+
+So the read path YIELDS instead of blocking. Five functions are on it —
+`get_input`, `line_edit`, `handle_edit_keys`, `edit_loop`, `pye_edit` —
+and each reaches the one below with `yield from`, so a `yield` in `rd()`
+suspends the whole nest and resumes exactly where it stopped. `pye_edit`
+returns a GENERATOR; the app's `frame()` calls `next()` on it and reads
+`StopIteration` as "the editor quit". Nothing else about pye changes: the
+editing logic never learns its keyboard got slower.
+
+**Everything on that path has to be `yield from`**, the nested prompt
+loops included (`line_edit` is Save As, Find, Replace and every y/N), or
+the call quietly returns a generator object instead of an answer and the
+editor compares a filename against `<generator>`.
+
+What it buys: the editor is a `UIScreen` with a task-bar slot, you can
+switch away and back, and the red x quits it. It also unblocks WEB, where
+that loop used to stop the tab painting entirely.
+
+The screen is three parts — a file TREE top left (`ui.W//5` wide, half
+high), four BUTTONS under it, and the grid filling the right four fifths
+down to the task bar:
+
+- **A 4/5-width textgrid is not slower.** Measured, 200 line-scrolls:
+  398 µs against 439 µs at full width. The hal fast path only asks that
+  the grid be fully ON SCREEN, not that it be full width, and fewer
+  columns is less work.
+- **Nothing may be drawn OVER the grid.** A line-scroll shifts pixels in
+  the hal, which drags whatever overlaps and makes `surf_damage_above`
+  repair it every single scroll. So the scrollbar sits in a GUTTER to the
+  right of the grid rather than on top of it — the case the scrollbar
+  rules above call out by name — and the tree and buttons are beside it.
+- **A button is a keystroke.** save is `^S`+Enter, save as `^S`, find
+  `^F`, replace `^R`, and tapping a file in the tree is `^O` + the name +
+  Enter. Routing them through pye's own control characters means the
+  prompts, the overwrite check and the undo history are pye's rather than
+  a second implementation to keep in step. (`save` drops the Enter when
+  the buffer has no name yet, or it would answer an empty prompt and save
+  nothing.)
+- Only **text files** are tappable — `.py .txt .json .md` and friends.
+  Everything else is listed, because you should be able to see the `.png`
+  is there, but is inert: pye would read it as text and leave you looking
+  at mojibake with an unsaved-changes prompt behind it.
+
+`apps/editor.py` is the launcher entry point and is two lines; it exists
+because `ui.start()` runs an app by IMPORTING it, and `python/edit.py`
+cannot build a screen at import time — tulip.py imports it at boot to bind
+the `edit` name. It is in `FROZEN_APPS` because its source has no
+`ui.UIScreen(` for `is_app()` to find.
 
 Two Tulip-specific deviations from stock pye: Ctrl-C stays the global
 interrupt rather than pye's copy, and Esc closes the surfer window rather

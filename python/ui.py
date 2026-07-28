@@ -128,8 +128,8 @@ surfer.widget_font(FONT_SMALL)
 # scan. So those are named, and only used where the scan can't see them.
 # Two lists because the two builds freeze different sets — keep each in
 # step with its manifest.
-FROZEN_MODULES = ("amy", "amybench", "bench", "fontshow", "forest",   # device
-                  "gamma9001", "padtest", "parallax", "pulse", "space",
+FROZEN_MODULES = ("amy", "amybench", "bench", "editor", "fontshow",   # device
+                  "forest", "gamma9001", "padtest", "parallax", "pulse", "space",
                   "prefs", "rally", "settings", "solitaire", "synth",
                   "tb303", "voices", "widgets")   # everything importable;
                               # FROZEN_APPS is the subset that is an app
@@ -138,7 +138,7 @@ FROZEN_MODULES = ("amy", "amybench", "bench", "fontshow", "forest",   # device
 # listed here and then failing to import. `synth` is the exception and
 # ships anyway: with no AMY it allocates and drops every send, which is
 # exactly what makes it importable and useful (synth.report()) here.
-WEB_MODULES = ("fontshow", "forest", "padtest", "prefs", "pulse",
+WEB_MODULES = ("editor", "fontshow", "forest", "padtest", "prefs", "pulse",
                "rally", "settings", "solitaire", "space", "synth",
                "widgets")
 
@@ -192,7 +192,11 @@ def modules():
 # Apps the build ships frozen. On device and web a module has no readable
 # source, so the launcher cannot look for the marker below and takes this
 # list as read — keep it in step with the manifests.
-FROZEN_APPS = ("fontshow", "forest", "gamma9001", "padtest", "parallax",
+# "editor" is here for a different reason from the rest: its source has
+# no `ui.UIScreen(` to find, because edit() builds the screen in
+# python/edit.py. This list is the escape hatch for a module the scan
+# cannot judge, which is exactly that case.
+FROZEN_APPS = ("editor", "fontshow", "forest", "gamma9001", "padtest", "parallax",
                "pulse", "rally", "settings", "solitaire", "space", "tb303",
                "voices", "widgets")
 

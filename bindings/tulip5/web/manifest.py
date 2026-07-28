@@ -22,6 +22,9 @@ module("pysh.py", base_path="../../../python")
 module("vt.py", base_path="../../../python")
 module("edit.py", base_path="../../../python")
 module("tulip_pye.py", base_path="../../../python")
+module("editor_assets.py", base_path="../../../build/gen")
+# ...and the launcher entry point for it: `editor` in the Apps list
+module("editor.py", base_path="../../../apps")
 
 # apps. gamma9001/voices need AMY, which the web build has no driver for;
 # fontshow and the surfer demos are all silent, so those come along.

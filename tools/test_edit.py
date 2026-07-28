@@ -29,22 +29,35 @@ def check(what, got, want):
 
 
 def run(script, args):
-    """Feed `script` to pye and let it write to disk."""
+    """Feed `script` to pye and let it write to disk.
+
+    pye_edit is a GENERATOR now (see its docstring): the host drives it a
+    frame at a time instead of it owning the loop. This drives it exactly
+    the way the editor app does, so the frame-driven path is the one
+    under test rather than a blocking one nothing ships any more."""
     term = vt.Terminal()
     io = edit._TulipIO(term)
     left = list(script)
 
-    def pump():
-        io.term.draw_cursor()
-        surfer.tick()
+    def collect():
         # ^Q when the script runs dry, so a wrong assumption fails the
         # test instead of hanging it
         io.pending += left.pop(0) if left else "\x11"
 
-    io._pump = pump
+    io._collect = collect
+    gen = pye_edit(args, tab_size=4, undo=50, io_device=io)
     try:
-        pye_edit(args, tab_size=4, undo=50, io_device=io)
+        for _ in range(20000):       # bounded: a stuck editor FAILS
+            try:
+                next(gen)
+            except StopIteration:
+                break
+            io.term.draw_cursor()
+            surfer.tick()
+        else:
+            raise AssertionError("editor never finished")
     finally:
+        gen.close()
         term.close()
     return term
 
@@ -110,8 +123,7 @@ def edit_session(script, start):
     io2 = edit._TulipIO(t2)
     left = list(script)
 
-    def pump():
-        surfer.tick()
+    def collect():
         if not left:
             # Never feed a filler key here: a modified buffer answers ^Q
             # with "quit without saving?", and a script that keeps saying
@@ -119,14 +131,23 @@ def edit_session(script, start):
             raise SystemExit("script exhausted; the editor never quit")
         io2.pending += left.pop(0)
 
-    io2._pump = pump
+    io2._collect = collect
     ed = tulip_pye.Editor(tulip_pye.Editor.tab_width, 50, io2)
     ed.content = list(start)
     ed.total_lines = len(ed.content)
     ed.redraw(True)                     # sets Editor.height/width/scrbuf
+    gen = ed.edit_loop()                # a generator now — see pye_edit
     try:
-        ed.edit_loop()
+        for _ in range(20000):          # bounded: a stuck editor FAILS
+            try:
+                next(gen)
+            except StopIteration:
+                break
+            surfer.tick()
+        else:
+            raise SystemExit("the editor never quit")
     finally:
+        gen.close()
         t2.close()
     return ed.content, ed.col
 
@@ -171,6 +192,51 @@ check("new file written", open(FILE).read(), "line one\nline two\n")
 # doesn't depend on any assumption about pye's navigation.
 run(list("X") + ["\x13", "\r", "\x11"], ("test.txt",))
 check("edited in place", open(FILE).read(), "Xline one\nline two\n")
+
+# ---- 4. the editor as an APP
+#
+# The whole point of making pye frame-driven: it is a UIScreen now, so it
+# can be switched away from and come back, and the task bar's x can take
+# it. None of that is possible while a loop owns the machine.
+import ui
+
+ui.W, ui.H            # touch it so a missing ui fails here, not later
+repl = ui.UIScreen("repl")
+repl.present()
+scr = edit.edit(FILE)
+
+
+def frames(n):
+    for _ in range(n):
+        surfer.tick()
+        ui.tick()
+
+
+frames(6)
+check("editor runs as an app", ui.current() is scr, True)
+check("...with a task-bar slot", "edit" in ui.running, True)
+
+repl.present()
+frames(6)
+check("switching away leaves it alive", "edit" in ui.running, True)
+check("...and the REPL is on screen", ui.current() is repl, True)
+
+scr.present()
+frames(6)
+check("switching back works", ui.current() is scr, True)
+
+# a directory listing that says which files can be opened
+check("a .py is offered", edit.is_text("demo.py"), True)
+check("a .txt is offered", edit.is_text("notes.txt"), True)
+check("a .json is offered", edit.is_text("a.json"), True)
+check("a .png is NOT", edit.is_text("image.png"), False)
+check("no extension is NOT", edit.is_text("Makefile"), False)
+
+scr.quit()
+frames(3)
+check("the task bar's x quits it", "edit" in ui.running, False)
+check("...and does not take the REPL with it", ui.current() is repl, True)
+
 
 print("FAIL" if fails else "OK")
 for f in fails:

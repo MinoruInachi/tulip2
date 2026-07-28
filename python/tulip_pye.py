@@ -374,14 +374,14 @@ class Editor:
             if flag:
                 self.message += "{} Bytes Memory available".format(gc.mem_free())
         self.changed = "" if self.hash == self.hash_buffer() else "*"
-    def get_input(
+    def get_input(   # TULIP: a generator — see the note at pye_edit
         self,
     ):
         while True:
-            in_buffer = self.io_device.rd()
+            in_buffer = yield from self.io_device.rd()
             if in_buffer[0] == "\x1b":
                 while True:
-                    in_buffer += self.io_device.rd()
+                    in_buffer += yield from self.io_device.rd()
                     c = in_buffer[-1]
                     if c == "~" or (c.isalpha() and len(in_buffer) > 2):
                         break
@@ -398,9 +398,9 @@ class Editor:
                 if c != KEY_MOUSE:
                     return c, None
                 else:
-                    mouse_fct = ord(self.io_device.rd_raw())
-                    mouse_x = ord(self.io_device.rd_raw()) - 33
-                    mouse_y = ord(self.io_device.rd_raw()) - 33
+                    mouse_fct = ord((yield from self.io_device.rd_raw()))
+                    mouse_x = ord((yield from self.io_device.rd_raw())) - 33
+                    mouse_y = ord((yield from self.io_device.rd_raw())) - 33
                     if mouse_fct == 0x61:
                         return KEY_SCRLDN, 3
                     elif mouse_fct == 0x60:
@@ -528,7 +528,7 @@ class Editor:
     def line_range(self):
         res = self.mark_range()
         return (res[0], res[2]) if res[3] > 0 else (res[0], res[2] - 1)
-    def line_edit(
+    def line_edit(   # TULIP: generator, see pye_edit
         self, prompt, default, zap=None
     ):
         def push_msg(msg):
@@ -543,7 +543,7 @@ class Editor:
         del_all = True
         mouse_last = None
         while True:
-            key, char = self.get_input()
+            key, char = yield from self.get_input()
             if key == KEY_NONE:
                 if len(prompt) + len(res) < self.width - 2:
                     res = res[:pos] + char + res[pos:]
@@ -777,7 +777,7 @@ class Editor:
         self.total_lines = len(self.content)
         self.cur_line = start_row
         self.clear_mark()
-    def handle_edit_keys(self, key, char):
+    def handle_edit_keys(self, key, char):   # TULIP: generator, see pye_edit
         l = self.content[self.cur_line]
         if key == KEY_NONE:
             self.col = self.vcol
@@ -899,7 +899,7 @@ class Editor:
         elif key == KEY_PGDN:
             self.cur_line += Editor.height
         elif key == KEY_FIND:
-            pat = self.line_edit("Find: ", Editor.find_pattern, "_")
+            pat = yield from self.line_edit("Find: ", Editor.find_pattern, "_")
             if pat:
                 self.clear_mark()
                 self.find_in_file(pat, self.col + 1, self.total_lines)
@@ -909,7 +909,7 @@ class Editor:
                 self.find_in_file(Editor.find_pattern, self.col + 1, self.total_lines)
                 self.row = Editor.height >> 1
         elif key == KEY_GOTO:
-            line = self.line_edit("Goto Line: ", "")
+            line = yield from self.line_edit("Goto Line: ", "")
             if line:
                 self.cur_line = int(line) - 1
                 self.row = Editor.height >> 1
@@ -921,7 +921,7 @@ class Editor:
             self.cur_line = self.total_lines - 1
             self.row = Editor.height - 1
         elif key == KEY_TOGGLE:
-            pat = self.line_edit(
+            pat = yield from self.line_edit(
                 "Autoindent {}, Search Case {}"
                 ", Tabsize {}, Comment {}, Tabwrite {}: ".format(
                     Editor.autoindent,
@@ -1125,9 +1125,9 @@ class Editor:
                         self.content[i] = self.content[i][(ns - 1) % self.tab_size + 1 :]
         elif key == KEY_REPLC:
             count = 0
-            pat = self.line_edit("Replace: ", Editor.find_pattern, "_")
+            pat = yield from self.line_edit("Replace: ", Editor.find_pattern, "_")
             if pat:
-                rpat = self.line_edit(
+                rpat = yield from self.line_edit(
                     "With: ", Editor.replc_pattern if Editor.replc_pattern else pat
                 )
                 if rpat is not None:
@@ -1148,7 +1148,7 @@ class Editor:
                         ):
                             if q != "a":
                                 self.display_window()
-                                key, char = self.get_input()
+                                key, char = yield from self.get_input()
                                 q = char.lower()
                             if q == "q" or key == KEY_QUIT:
                                 break
@@ -1216,14 +1216,14 @@ class Editor:
                 Editor.yank_buffer[-1], Editor.yank_buffer[0] = tail, head
                 self.total_lines = len(self.content)
         elif key == KEY_WRITE:
-            fname = self.line_edit(
+            fname = yield from self.line_edit(
                 "Save File: ", self.fname if self.is_dir is False else "", Editor.file_char
             )
             if fname:
                 if fname != self.fname:
                     try:
                         open(fname).close()
-                        res = self.line_edit("The file exists! Overwrite (y/N)? ", "N")
+                        res = yield from self.line_edit("The file exists! Overwrite (y/N)? ", "N")
                         if not res or res[0].upper() != "Y":
                             return
                     except:
@@ -1286,7 +1286,7 @@ class Editor:
             if len(self.undo) > 0:
                 Editor.yank_buffer = self.undo[self.undo_index][2]
         return key
-    def edit_loop(self):
+    def edit_loop(self):   # TULIP: generator, see pye_edit
         if not self.content:
             self.content = [""]
         self.total_lines = len(self.content)
@@ -1294,12 +1294,12 @@ class Editor:
         self.redraw(self.message == "")
         while True:
             self.display_window()
-            key, char = self.get_input()
+            key, char = yield from self.get_input()
             self.message = ""
-            key = self.handle_edit_keys(key, char)
+            key = yield from self.handle_edit_keys(key, char)
             if key == KEY_QUIT:
                 if self.hash != self.hash_buffer():
-                    res = self.line_edit("File changed! Quit (y/N/f)? ", "N")
+                    res = yield from self.line_edit("File changed! Quit (y/N/f)? ", "N")
                     if not res or res[0].upper() == "N":
                         continue
                     if res[0].upper() == "F":
@@ -1391,6 +1391,27 @@ class Editor:
         else:
             return s
 def pye_edit(content, tab_size=4, undo=50, io_device=None):
+    """TULIP: a GENERATOR, not a call. Drive it with next(); it raises
+    StopIteration when the editor quits.
+
+    Upstream pye owns the loop — it blocks in io_device.rd() until a key
+    arrives, four frames deep (pye_edit -> edit_loop -> get_input -> rd),
+    and the host has to run its frames from inside that read. Tulip's app
+    model says the opposite: an app builds its UI and RETURNS, and the
+    host calls frame() once per frame. A loop that never returns is a
+    loop no other app can run beside.
+
+    So the read path yields instead of blocking. Five functions are on it
+    — get_input, line_edit, handle_edit_keys, edit_loop and this — and
+    each is a generator that reaches the one below with `yield from`, so
+    a `yield` in rd() suspends the whole nest and resumes it exactly
+    where it stopped. Nothing else about pye changes: the editing logic
+    never learns that its keyboard got slower.
+
+    Everything on that path has to be `yield from`, including the nested
+    prompt loops (line_edit is Save As, Find, Replace and every y/N), or
+    the call quietly returns a generator object instead of an answer and
+    the editor compares a filename against `<generator>`."""
     if io_device is None:
         print("IO device not defined")
         return
@@ -1421,7 +1442,7 @@ def pye_edit(content, tab_size=4, undo=50, io_device=None):
     while True:
         try:
             index %= len(slot)
-            key = slot[index].edit_loop()
+            key = yield from slot[index].edit_loop()
             if key == KEY_QUIT:
                 if len(slot) == 1:
                     break
