@@ -72,6 +72,14 @@ $(TASKBAR_ASSETS): tools/gen_taskbar_icons.py assets/tulip_logo.png
 	@mkdir -p build/gen
 	python3 tools/gen_taskbar_icons.py "$(SURFER)/assets/kenney/lib" > $@
 
+# amy's keyword map as a C table, for c_amy.message(). Generated from
+# amy's own _KW_MAP_LIST so a fourth hand-copy cannot drift -- see
+# tools/gen_amy_kwmap.py. A build prerequisite, not a checked-in file.
+AMY_KWMAP := build/gen/amy_kwmap.h
+$(AMY_KWMAP): tools/gen_amy_kwmap.py amy/amy/__init__.py
+	@mkdir -p build/gen
+	python3 tools/gen_amy_kwmap.py > $@
+
 # The editor tree's row icons: a Kenney folder and a lined page.
 EDITOR_ASSETS := build/gen/editor_assets.py
 $(EDITOR_ASSETS): tools/gen_editor_icons.py
@@ -343,7 +351,7 @@ define device_build
 		USER_C_MODULES=$(abspath micropython.cmake) $(1)"
 endef
 
-esp32-p4: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(EDITOR_ASSETS)
+esp32-p4: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(EDITOR_ASSETS) $(AMY_KWMAP)
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4-flash PORT=...)"
 
@@ -353,7 +361,7 @@ esp32-p4-flash:
 # rev v3.1 silicon: same sources, different board def + IDF
 esp32-p4x: BOARD := TULIP_P4X
 esp32-p4x: IDF_EXPORT := $(IDF_V3X)
-esp32-p4x: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(EDITOR_ASSETS)
+esp32-p4x: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(EDITOR_ASSETS) $(AMY_KWMAP)
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4x-flash PORT=...)"
 

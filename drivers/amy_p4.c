@@ -554,10 +554,391 @@ static mp_obj_t c_amy_get_synth_commands(size_t n_args, const mp_obj_t *args)
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_get_synth_commands_obj, 1, 2,
                                            c_amy_get_synth_commands);
 
+#ifdef AMY_SEQPROF
+/* TEMPORARY (tulip5): read the message-path instrumentation in amy.
+ * Returns ((name, calls, cycles), ...) plus the CPU MHz so Python can
+ * turn cycles into microseconds, and the unit so a desktop build's
+ * microsecond counters are never read as cycles. Not for merge. */
+static const char *const sp_names[SP_N] = {
+    "add_message", "clear_event", "parse", "add_event",
+    "seq_add", "delta_release", "to_deltas", "ensure_osc",
+    "has_voices", "grab_tier", "voices_for",
+    "scan", "strip", "play_fire",
+};
+
+static mp_obj_t c_amy_seqprof(void)
+{
+    mp_obj_t rows[SP_N];
+    for (int i = 0; i < SP_N; i++) {
+        mp_obj_t t[3] = {
+            mp_obj_new_str(sp_names[i], strlen(sp_names[i])),
+            mp_obj_new_int_from_uint(amy_sp_calls[i]),
+            mp_obj_new_int_from_ull(amy_sp_cycles[i]),
+        };
+        rows[i] = mp_obj_new_tuple(3, t);
+    }
+    mp_obj_t hdr[3] = {
+        mp_obj_new_tuple(SP_N, rows),
+#ifdef CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ
+        MP_OBJ_NEW_SMALL_INT(CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ),
+        mp_obj_new_str("cycles", 6),
+#else
+        MP_OBJ_NEW_SMALL_INT(1),
+        mp_obj_new_str("us", 2),
+#endif
+    };
+    return mp_obj_new_tuple(3, hdr);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_seqprof_obj, c_amy_seqprof);
+
+static mp_obj_t c_amy_seqprof_reset(void)
+{
+    for (int i = 0; i < SP_N; i++) {
+        amy_sp_calls[i] = 0;
+        amy_sp_cycles[i] = 0;
+    }
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_seqprof_reset_obj, c_amy_seqprof_reset);
+#endif
+
+/* ---------------------------------------------------------------- message
+ * c_amy.message(**kwargs) -> the wire string, or None.
+ *
+ * amy.message() in Python costs ~550 us on this board for a 4-argument
+ * message. Almost none of that is the work: it slices the keyword map
+ * twice per argument (`map_code[:-1]` / `[-1]`), calls a handler per
+ * argument, and accumulates with `+=` — every one of those allocates,
+ * and allocation on a PSRAM heap is the expensive thing here. In C the
+ * same message is a table walk into a stack buffer.
+ *
+ * It returns None rather than raising whenever it meets ANYTHING it does
+ * not reproduce exactly — an unknown keyword, a float inside a list, a
+ * ctrl-coef spec, a bool, an overlong result. The caller falls back to
+ * amy.message(), which is the reference implementation and stays the one
+ * that defines the format. That is the whole safety argument: this is an
+ * accelerator for the shapes it is sure about, never a second definition
+ * of the wire protocol. Bailing is always correct; being wrong is not.
+ *
+ * The keyword table is GENERATED from amy's own _KW_MAP_LIST (see
+ * tools/gen_amy_kwmap.py) so it cannot drift from the Python, the JS and
+ * the GDScript maps that are generated from the same list.
+ */
+#include "../build/gen/amy_kwmap.h"
+
+#define AMY_MSG_CAP 512
+#define AMY_MSG_MAX_KW 16
+
+/* The table's keywords as qstrs, interned once on first use.
+ * qstr_find_strn() FINDS without creating: a keyword that no frozen
+ * module or caller ever mentioned has no qstr, stays QSTR_NULL, and so
+ * never matches an incoming kwarg -- which routes that message to
+ * Python, exactly as an unknown keyword should be. */
+static qstr amy_kw_q[AMY_KW_N];
+static bool amy_kw_q_ready = false;
+
+static qstr amy_kw_qstr(int k)
+{
+    if (!amy_kw_q_ready) {
+        for (int i = 0; i < AMY_KW_N; i++)
+            amy_kw_q[i] = qstr_find_strn(AMY_KW[i].name, strlen(AMY_KW[i].name));
+        amy_kw_q_ready = true;
+    }
+    return amy_kw_q[k];
+}
+
+/* Every formatter below calls MICROPYTHON'S OWN, not the C library's.
+ * That is the whole correctness argument. An earlier version used
+ * snprintf("%.6f") and disagreed with Python as soon as a value needed
+ * more significant digits than a 24-bit mantissa carries:
+ *
+ *     999.999      snprintf 999.999023   MicroPython 999.999
+ *     123.456789   snprintf 123.456795   MicroPython 123.456792
+ *
+ * mp_format_float() is literally what `'%.6f' % x` runs (mpprint.c), and
+ * mp_obj_print_helper(PRINT_STR) is literally what `str(x)` runs, so
+ * matching is structural rather than a thing to be sampled for. */
+#include "py/formatfloat.h"
+
+/* append, refusing to overflow */
+static bool amy_put(char *buf, size_t *len, const char *s, size_t n)
+{
+    if (*len + n >= AMY_MSG_CAP)
+        return false;
+    memcpy(buf + *len, s, n);
+    *len += n;
+    buf[*len] = 0;
+    return true;
+}
+
+/* str(o), MicroPython's own, appended. Used where amy's handlers call
+ * str() rather than trunc() -- list elements and coef elements, whose
+ * floats take the repr path and NOT %.6f. */
+static bool amy_put_pystr(char *buf, size_t *len, mp_obj_t o)
+{
+    vstr_t vs;
+    vstr_init(&vs, 24);
+    mp_print_t pr = {.data = &vs, .print_strn = (mp_print_strn_t)vstr_add_strn};
+    mp_obj_print_helper(&pr, o, PRINT_STR);
+    bool ok = amy_put(buf, len, vs.buf, vs.len);
+    vstr_clear(&vs);
+    return ok;
+}
+
+/* A plain decimal, for the int fast path. str(int) IS this, so it is an
+ * exact shortcut around the vstr above rather than a second opinion. */
+static bool amy_put_int(char *buf, size_t *len, mp_int_t i)
+{
+    char tmp[24];
+    int n = snprintf(tmp, sizeof tmp, "%d", (int)i);
+    return n > 0 && amy_put(buf, len, tmp, (size_t)n);
+}
+
+/* amy's trunc():
+ *     str -> '%'-token passthrough, blank -> '', else float(it)
+ *     float -> ('%.6f' % x).rstrip('0').rstrip('.')
+ *     anything else -> str(x)   (so a bool really does come out "True")
+ * The '.' that %.6f always emits is what makes the rstrip safe: it stops
+ * the zero-strip before it can eat an integer part like 100.0 -> "1". */
+static bool amy_put_trunc(char *buf, size_t *len, mp_obj_t v)
+{
+    if (mp_obj_is_str(v)) {
+        size_t sl;
+        const char *sp = mp_obj_str_get_data(v, &sl);
+        if (sl && sp[0] == '%')
+            return amy_put(buf, len, sp, sl);
+        size_t a = 0, b = sl;
+        while (a < b && (sp[a] == ' ' || sp[a] == '\t')) a++;
+        while (b > a && (sp[b-1] == ' ' || sp[b-1] == '\t')) b--;
+        if (a == b)
+            return true;                       /* blank -> '' */
+        return false;                          /* float(str): let Python */
+    }
+    if (mp_obj_is_float(v)) {
+        char tmp[48];
+        int n = mp_format_float((mp_float_t)mp_obj_get_float(v), tmp,
+                                sizeof tmp, 'f', 6, '\0');
+        if (n < 0 || (size_t)n >= sizeof tmp)
+            return false;
+        if (strchr(tmp, '.') != NULL) {        /* inf/nan have none */
+            while (n > 0 && tmp[n-1] == '0') n--;
+            while (n > 0 && tmp[n-1] == '.') n--;
+            tmp[n] = 0;
+        }
+        return amy_put(buf, len, tmp, (size_t)n);
+    }
+    return amy_put_pystr(buf, len, v);         /* ints, bools, everything */
+}
+
+/* amy's str_of_int(): a '%'-token passes through, else str(int(arg)). */
+static bool amy_put_int_of(char *buf, size_t *len, mp_obj_t v)
+{
+    if (mp_obj_is_str(v)) {
+        size_t sl;
+        const char *sp = mp_obj_str_get_data(v, &sl);
+        if (sl && sp[0] == '%')
+            return amy_put(buf, len, sp, sl);
+        return false;                          /* int("12"): let Python */
+    }
+    if (mp_obj_is_float(v))
+        return amy_put_int(buf, len, (mp_int_t)mp_obj_get_float(v));
+    if (mp_obj_is_int(v) || v == mp_const_true || v == mp_const_false)
+        return amy_put_int(buf, len, mp_obj_get_int(v));   /* int(bool) */
+    return false;
+}
+
+static bool amy_seq_items(mp_obj_t v, size_t *n, mp_obj_t **items)
+{
+    if (mp_obj_is_type(v, &mp_type_list)) { mp_obj_list_get(v, n, items); return true; }
+    if (mp_obj_is_type(v, &mp_type_tuple)) { mp_obj_tuple_get(v, n, items); return true; }
+    return false;
+}
+
+/* amy's parse_list_or_comma_string(): ','.join with None as ''. */
+static bool amy_put_list(char *buf, size_t *len, mp_obj_t v)
+{
+    size_t n_items;
+    mp_obj_t *items;
+    if (!amy_seq_items(v, &n_items, &items))
+        return amy_put_pystr(buf, len, v);
+    for (size_t k = 0; k < n_items; k++) {
+        if (k && !amy_put(buf, len, ",", 1))
+            return false;
+        mp_obj_t e = items[k];
+        if (e == mp_const_none)
+            continue;
+        if (mp_obj_is_int(e) && e != mp_const_true && e != mp_const_false) {
+            if (!amy_put_int(buf, len, mp_obj_get_int(e)))
+                return false;
+        } else if (!amy_put_pystr(buf, len, e)) {   /* floats: str(), not %.6f */
+            return false;
+        }
+    }
+    return true;
+}
+
+/* amy's parse_ctrl_coefs(). Four accepted shapes, and note that the
+ * SCALAR one truncs while the list/dict ones str() -- that asymmetry is
+ * amy's, reproduced rather than tidied. */
+static const char *const AMY_COEF_FIELDS[] = {
+    "const", "note", "vel", "eg0", "eg1", "mod", "bend", "ext0", "ext1",
+};
+#define AMY_COEF_N 9
+
+static bool amy_put_coefs(char *buf, size_t *len, mp_obj_t v)
+{
+    if (mp_obj_is_str(v)) {
+        /* ','.join(trunc(x) for x in s.split(',')) */
+        size_t sl;
+        const char *sp = mp_obj_str_get_data(v, &sl);
+        size_t a = 0;
+        bool first = true;
+        while (a <= sl) {
+            size_t b = a;
+            while (b < sl && sp[b] != ',') b++;
+            if (!first && !amy_put(buf, len, ",", 1))
+                return false;
+            first = false;
+            mp_obj_t piece = mp_obj_new_str(sp + a, b - a);
+            if (!amy_put_trunc(buf, len, piece))
+                return false;
+            if (b >= sl) break;
+            a = b + 1;
+        }
+        return true;
+    }
+    if (mp_obj_is_int(v) || mp_obj_is_float(v))
+        return amy_put_trunc(buf, len, v);
+
+    mp_obj_t vals[AMY_COEF_N];
+    size_t n_items = 0;
+    mp_obj_t *items;
+    if (mp_obj_is_type(v, &mp_type_dict)) {
+        for (int i = 0; i < AMY_COEF_N; i++)
+            vals[i] = mp_const_none;
+        mp_map_t *m = mp_obj_dict_get_map(v);
+        for (size_t i = 0; i < m->alloc; i++) {
+            if (m->table[i].key == MP_OBJ_NULL)
+                continue;
+            if (!mp_obj_is_str(m->table[i].key))
+                return false;
+            size_t kl;
+            const char *kp = mp_obj_str_get_data(m->table[i].key, &kl);
+            int slot = -1;
+            for (int f = 0; f < AMY_COEF_N; f++)
+                if (strlen(AMY_COEF_FIELDS[f]) == kl &&
+                    memcmp(AMY_COEF_FIELDS[f], kp, kl) == 0) { slot = f; break; }
+            if (slot < 0)
+                return false;              /* unrecognised: Python raises */
+            vals[slot] = m->table[i].value;
+        }
+        items = vals;
+        n_items = AMY_COEF_N;
+    } else if (!amy_seq_items(v, &n_items, &items)) {
+        return false;
+    }
+    /* trim_trailing(coefs, x is not None) */
+    while (n_items > 0 && items[n_items - 1] == mp_const_none)
+        n_items--;
+    for (size_t k = 0; k < n_items; k++) {
+        if (k && !amy_put(buf, len, ",", 1))
+            return false;
+        if (items[k] == mp_const_none)
+            continue;                      /* to_str(None) -> '' */
+        if (!amy_put_pystr(buf, len, items[k]))
+            return false;
+    }
+    return true;
+}
+
+static bool amy_fmt_arg(char *buf, size_t *len, char type, mp_obj_t v)
+{
+    switch (type) {
+    case 'I': return amy_put_int_of(buf, len, v);
+    case 'F': return amy_put_trunc(buf, len, v);
+    case 'L': return amy_put_list(buf, len, v);
+    case 'S': return amy_put_pystr(buf, len, v);
+    case 'C': return amy_put_coefs(buf, len, v);
+    default:  return false;
+    }
+}
+
+static mp_obj_t c_amy_message(size_t n_args, const mp_obj_t *pos,
+                              mp_map_t *kwargs)
+{
+    (void)pos;
+    if (n_args != 0 || kwargs == NULL)
+        return mp_const_none;
+
+    /* Collect (table index, value), which IS priority order: the
+     * generated table is _KW_MAP_LIST's order and patch_string is last. */
+    uint8_t idx[AMY_MSG_MAX_KW];
+    mp_obj_t val[AMY_MSG_MAX_KW];
+    int n = 0;
+    for (size_t i = 0; i < kwargs->alloc; i++) {
+        if (kwargs->table[i].key == MP_OBJ_NULL)
+            continue;
+        if (n >= AMY_MSG_MAX_KW)
+            return mp_const_none;
+        if (!mp_obj_is_qstr(kwargs->table[i].key))
+            return mp_const_none;
+        qstr q = MP_OBJ_QSTR_VALUE(kwargs->table[i].key);
+        mp_obj_t v = kwargs->table[i].value;
+        int found = -1;
+        for (int k = 0; k < AMY_KW_N; k++)
+            if (amy_kw_qstr(k) == q) { found = k; break; }
+        if (found < 0)
+            return mp_const_none;                /* unknown: let Python raise */
+        if (v == mp_const_none) {
+            /* time=None and sequence=None are ignored; any other None is
+             * an error, and Python is where that error should come from. */
+            if (q == amy_kw_qstr(found) &&
+                (strcmp(AMY_KW[found].name, "time") == 0 ||
+                 strcmp(AMY_KW[found].name, "sequence") == 0))
+                continue;
+            return mp_const_none;
+        }
+        idx[n] = (uint8_t)found;
+        val[n] = v;
+        n++;
+    }
+    /* insertion sort by priority; n is tiny */
+    for (int i = 1; i < n; i++) {
+        uint8_t ki = idx[i];
+        mp_obj_t vi = val[i];
+        int j = i - 1;
+        while (j >= 0 && idx[j] > ki) {
+            idx[j + 1] = idx[j]; val[j + 1] = val[j]; j--;
+        }
+        idx[j + 1] = ki; val[j + 1] = vi;
+    }
+
+    char buf[AMY_MSG_CAP];
+    size_t len = 0;
+    buf[0] = 0;
+    for (int i = 0; i < n; i++) {
+        const amy_kw_t *e = &AMY_KW[idx[i]];
+        if (!amy_put(buf, &len, e->wire, strlen(e->wire)))
+            return mp_const_none;
+        if (!amy_fmt_arg(buf, &len, e->type, val[i]))
+            return mp_const_none;
+    }
+    if (!amy_put(buf, &len, "Z", 1))
+        return mp_const_none;
+    return mp_obj_new_str(buf, len);
+}
+static MP_DEFINE_CONST_FUN_OBJ_KW(c_amy_message_obj, 0, c_amy_message);
+
+
 static const mp_rom_map_elem_t c_amy_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_c_amy)},
     {MP_ROM_QSTR(MP_QSTR_start), MP_ROM_PTR(&c_amy_start_obj)},
     {MP_ROM_QSTR(MP_QSTR_send_wire), MP_ROM_PTR(&c_amy_send_wire_obj)},
+    {MP_ROM_QSTR(MP_QSTR_message), MP_ROM_PTR(&c_amy_message_obj)},
+#ifdef AMY_SEQPROF
+    {MP_ROM_QSTR(MP_QSTR_seqprof), MP_ROM_PTR(&c_amy_seqprof_obj)},
+    {MP_ROM_QSTR(MP_QSTR_seqprof_reset), MP_ROM_PTR(&c_amy_seqprof_reset_obj)},
+#endif
     {MP_ROM_QSTR(MP_QSTR_midi_in), MP_ROM_PTR(&c_amy_midi_in_obj)},
     {MP_ROM_QSTR(MP_QSTR_set_cv_from_osc), MP_ROM_PTR(&c_amy_set_cv_from_osc_obj)},
     {MP_ROM_QSTR(MP_QSTR_cv_out), MP_ROM_PTR(&c_amy_cv_out_obj)},
