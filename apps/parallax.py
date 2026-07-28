@@ -227,7 +227,8 @@ def main():
         snd.unmute()
 
     def _sleep(_s=None):
-        surfer.frame_rate(0)          # give the host its pacing back
+        ui.release_frame_rate()       # give the host its pacing back --
+        # frame_rate(0) is UNCAPPED, which is the opposite of handing it back
         snd.mute()
 
     def _bye(_s=None):

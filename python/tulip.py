@@ -548,6 +548,11 @@ def main():
                 return False
         return True
 
+    # Pace the host loop. Without this a tick with nothing damaged costs
+    # ~0.02 ms and the loop below spins, holding a core at ~99% for no
+    # frames anyone sees. See ui.HOST_FPS.
+    surfer.frame_rate(ui.HOST_FPS)
+
     global frame
     frame = _frame
 
