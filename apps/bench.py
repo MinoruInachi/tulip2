@@ -26,6 +26,12 @@ import time
 
 import surfer
 
+
+def ui_host_fps():
+    import ui
+    return ui.HOST_FPS
+
+
 WARMUP = 30        # frames dropped: first-frame full-screen damage, GC settling
 FRAMES = 600       # measured frames
 
@@ -169,6 +175,9 @@ def blits(reps=40):
         img.destroy()
         gc.collect()
     scene.detach()
+    # hand pacing back: frame_rate(0) above means UNCAPPED, and leaving it
+    # there makes tulip's loop spin a core at thousands of empty ticks
+    surfer.frame_rate(ui_host_fps())
 
 
 def run(frames=FRAMES, warmup=WARMUP, area=True):
@@ -186,8 +195,25 @@ def run(frames=FRAMES, warmup=WARMUP, area=True):
     if _getenv("SURF_SHOT"):
         print("bench: WARNING SURF_SHOT is set — parallax will stop itself")
         print("bench:         at frame 75. Unset it for a valid run.")
+    # Under the app model an app BUILDS AND RETURNS -- it does not run a
+    # loop of its own -- so importing parallax no longer produces frames
+    # and this used to report "no samples". Drive the host loop here
+    # instead, exactly as tulip.py does, until the autopilot has its
+    # count and raises _Done. Safe from the on-screen REPL too: the host
+    # loop is blocked inside this call, so nothing double-ticks.
+    import ui
     try:
-        import parallax                      # runs its own loop; _Done stops it
+        import parallax                      # builds its screen, returns
+        limit = (warmup + frames) * 4 + 600   # backstop, never reached
+        for _ in range(limit):
+            # BOTH halves, in tulip.py's order. surfer.tick() is the
+            # compositor and the present; ui.tick() is only the active
+            # app's frame. Driving ui.tick() alone composites NOTHING and
+            # reports thousands of empty "frames" a second.
+            if not surfer.tick():
+                break
+            ui.tick()
+        print("bench: WARNING autopilot never finished -- frame cap hit")
     except _Done:
         pass
     finally:

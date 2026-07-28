@@ -34,6 +34,23 @@ import surfer
 
 W, H = 1024, 600
 
+# What the host loop paces itself to when no app has asked for something
+# else. NOT a preference: surfer.frame_rate(0) means UNCAPPED, and with
+# nothing damaged a tick costs ~0.02 ms, so an unpaced loop spins at
+# thousands of empty frames a second and holds a core at ~99% (measured
+# on the P4X with gamma9001 idle). One vsync per frame is all a REPL or a
+# settled app can use.
+#
+# An app that wants a different rate calls surfer.frame_rate(n) on
+# activate and hands it back with release_frame_rate() -- NOT
+# frame_rate(0), which hands back no pacing at all.
+HOST_FPS = 60
+
+
+def release_frame_rate():
+    """Give the host its pacing back. The mirror of an app's frame_rate()."""
+    surfer.frame_rate(HOST_FPS)
+
 # name -> UIScreen for lookup, plus an explicit start-ordered list.
 # MicroPython dicts are NOT insertion-ordered (CPython's are, since 3.7),
 # so relying on dict order made "switch" cycle by hash — deterministic,
@@ -111,8 +128,9 @@ FROZEN_MODULES = ("amy", "amybench", "bench", "fontshow", "forest",   # device
 # listed here and then failing to import. `synth` is the exception and
 # ships anyway: with no AMY it allocates and drops every send, which is
 # exactly what makes it importable and useful (synth.report()) here.
-WEB_MODULES = ("fontshow", "forest", "padtest", "prefs", "pulse", "rally",
-               "settings", "solitaire", "space", "synth", "widgets")
+WEB_MODULES = ("fontshow", "forest", "padtest", "prefs", "pulse",
+               "rally", "settings", "solitaire", "space", "synth",
+               "widgets")
 
 # on the path but not things to type at a prompt: the environment itself,
 # its tests, and the generated data/asset tables that apps import

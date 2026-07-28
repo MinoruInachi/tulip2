@@ -23,6 +23,16 @@ CONSOLE_FONT = ui.FONT_MONO      # the boot default; prefs may replace it
 # dark enough (#241a3e) to keep a 1-bit terminal face crisp against it.
 CONSOLE_BG = surfer.rgb(36, 26, 62)
 SCROLLBACK = (10, 4, 2)   # screens of console history to try, most first
+# A visible scrollbar on the console, OFF by default. surfer never adds
+# one — a scrollbar is opt-in, four explicit lines — and a full-height bar
+# over a fast-scrolled grid is the most expensive shape there is: it is
+# repainted every frame its thumb moves, and a stretched 9-patch costs one
+# hal op per source tile. Measured on the P4X against gamma9001's rows,
+# which had the same arrangement: 43-67 ms/frame with the bar, 4.8-7.8
+# without. The scrollback itself is untouched — dragging the TEXT still
+# scrolls it and typing still snaps to the bottom; the bar was only the
+# hint that history was there. Turn it on if you want that hint back.
+CONSOLE_SCROLLBAR = False
 FONT_SMALL = ui.FONT_SMALL
 FONT_BIG = ui.FONT_BIG
 
@@ -105,9 +115,9 @@ class Console:
         self.fg = surfer.rgb(255, 255, 255)   # white on purple — BigBlue terminal
         self.bg = CONSOLE_BG
         self.grid = surfer.textgrid(cols, rows, self.fg, self.bg, font)
-        # Scrollback: drag the console to look back at what scrolled off,
-        # and a thin bar appears on the right while there is history. Any
-        # write snaps to the bottom, so typing brings you back.
+        # Scrollback: drag the console to look back at what scrolled off.
+        # Any write snaps to the bottom, so typing brings you back. The
+        # visible bar is off by default now — see CONSOLE_SCROLLBAR.
         #
         # Ten screens is ~500 KB of cells at 128x50. That is a plain
         # calloc, and on the P4 it lands in PSRAM: IDF's SPIRAM_USE choice
@@ -124,12 +134,8 @@ class Console:
         self.grid.x_pos = x
         self.grid.y_pos = y
         (parent or surfer.screen()).add(self.grid)
-        # The bar is surfer's generic scrollbar, not something the grid
-        # draws: it hides itself until there is history, and reports a
-        # position we hand straight back to the grid. sync() keeps the two
-        # in step, since dragging the TEXT moves the view too.
         self.bar = None
-        if self.scrollback:
+        if CONSOLE_SCROLLBAR and self.scrollback:
             self.bar = surfer.scrollbar(W - 10, 0, H)
             (parent or surfer.screen()).add(self.bar)
             self.bar.callback = self._bar_moved
@@ -216,6 +222,48 @@ class _Clear:
 
     def __call__(self):
         self.c.clear()
+
+
+class _Reboot:
+    """`reboot` bare at the prompt — the same idiom as `clear`.
+
+    This is a HARD reset, and on device it is a different thing from
+    Ctrl-D. A soft reset throws away every Python object but leaves the
+    machine as the last session set it up: AMY still sounding whatever it
+    was last told, the panel and USB host still running, the C scene still
+    holding nodes. That asymmetry is why synth.reset() has to run at boot
+    (see below). `reboot` skips all of it and comes up from the bootloader.
+
+    Guarded on `machine.reset` rather than on the platform name: the unix
+    port builds `machine` too (MICROPY_PY_MACHINE) but gives it no reset,
+    so asking the attribute is the portable question. Desktop and web say
+    so instead of failing with an AttributeError at the prompt.
+    """
+
+    def __init__(self, console):
+        self.c = console
+
+    def __repr__(self):
+        self.__call__()
+        return ""
+
+    def __call__(self):
+        # Web keeps its files in IndexedDB until told; a no-op elsewhere,
+        # but a reboot is exactly the moment an unflushed write is lost.
+        try:
+            import fs
+            fs.sync()
+        except ImportError:
+            pass
+        try:
+            import machine
+            reset = getattr(machine, "reset", None)
+        except ImportError:
+            reset = None
+        if reset is None:
+            self.c.write("reboot: not on this build - close the window instead\n")
+            return
+        reset()                      # does not return
 
 
 class Repl:
@@ -443,6 +491,11 @@ def main():
     except ImportError:
         pass
 
+    # `reboot` at the prompt. Not inside the pysh guard above: it needs
+    # nothing from the file shell, and a build without pysh should still
+    # be able to restart the machine.
+    ns["reboot"] = _Reboot(console)
+
     # the editor: edit("file.py"), or edit() for an empty buffer
     try:
         from edit import edit
@@ -495,8 +548,18 @@ def main():
                 return False
         return True
 
+    # Pace the host loop. Without this a tick with nothing damaged costs
+    # ~0.02 ms and the loop below spins, holding a core at ~99% for no
+    # frames anyone sees. See ui.HOST_FPS.
+    surfer.frame_rate(ui.HOST_FPS)
+
     global frame
     frame = _frame
+
+
+
+
+
 
     if sys.platform == "webassembly":
         # the browser owns the loop; looping here would wedge the VM.

@@ -24,6 +24,11 @@ import synth
 import ui
 
 W, H = 1024, 600
+# Bottom bar: tulip's `apps` button lives at y 566..594, so the scrolling
+# rows stop here and it sits on static black instead of over a hal-shifted
+# view. See the note at the scrollview for why that matters.
+BAR = 36
+ROWS_BOT = H - BAR                # 564
 
 # tulip5's UI faces, surfer built-ins by name (see tulip.py): Adobe X11
 # Helvetica, a real bitmap face at each designed size.
@@ -358,14 +363,40 @@ def main():
     root.add(page_btn)
 
     # ---------------- page 1: channel rows
-    sv = surfer.scrollview(0, 52, W, H - 52)
+    #
+    # The rows stop short of the bottom, and that is a PERFORMANCE rule,
+    # not a layout preference. A fast_scroll view shifts pixels with the
+    # hal, and everything painted ABOVE the shifted rect then has to be
+    # repaired (surf_damage_above — the fix that stopped tulip's task bar
+    # smearing). This view used to run to y=600, which contains tulip's
+    # `apps` button (y 566..594), so every scrolled frame re-damaged the
+    # chrome at scroll rate — the same thing that had parallax at 24 fps.
+    # Ending at ROWS_BOT leaves the button on a static bar with nothing
+    # shifting under it. switch/quit (y 4..30) are already above y=52.
+    # W - 16, not W: the rows already leave a 16px gutter, and the
+    # scrollbar lives in it. A fast_scroll view shifts pixels with the
+    # hal, and everything painted ABOVE the shifted rect must then be
+    # repaired — so a full-width view put the bar over its own shift and
+    # repainted it at scroll rate. Measured: 43-67ms/frame full-width,
+    # 24-39ms with the gutter, 4.8-7.8ms with no bar at all.
+    sv = surfer.scrollview(0, 52, W - 16, ROWS_BOT - 52)
     root.add(sv)
     sv.fast_scroll(True)
     # the rows already leave a 16px gutter on the right (they are W - 16
     # wide); this is what it was for
-    row_bar = surfer.scrollbar(W - 12, 52, H - 52)
-    root.add(row_bar)
-    row_bar.callback = lambda pos: sv.scroll_to(0, int(pos))
+    # No scrollbar on the rows. It is opt-in (surfer never adds one), and
+    # a FULL-HEIGHT bar over a fast_scroll view is the most expensive kind
+    # there is: it is repainted every frame the thumb moves, and a
+    # stretched 9-patch costs one hal op per source tile. Measured on the
+    # P4X, dragging the rows: 43-67ms/frame with it, 4.8-7.8ms without.
+    # The rows are eight big obvious things — you can see where you are.
+    # The sound chooser keeps its bar: 155 rows, and there the position
+    # is genuinely not guessable.
+
+    # The bar the `apps` button sits on. Static and opaque, added AFTER
+    # the scrollview so it paints over anything the view would otherwise
+    # show through at the seam.
+    root.add(surfer.rect(0, ROWS_BOT, W, BAR, surfer.rgb(0, 0, 0)))
 
     pads = []
     name_lbls = []
@@ -622,11 +653,9 @@ def main():
         if which == "pattern":
             page2.detach()
             root.add(sv)
-            root.add(row_bar)
             page_btn.label = "controls >"
         else:
             sv.detach()
-            row_bar.detach()
             root.add(page2)
             page_btn.label = "< pattern"
 
@@ -678,7 +707,6 @@ def main():
         nonlocal frames
         for k in surfer.keys():
             pass
-        row_bar.set_range(NUM_CH * ROW_H, H - 52, sv.scroll_offset()[1])
         # there is ONE tempo on the machine and another music app may have
         # moved it — adopt rather than fight, so the readout is not a lie
         # about what this pattern is actually running at

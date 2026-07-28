@@ -42,9 +42,25 @@ state = {"frames": 0, "t0": 0, "n": 0, "score": 0, "dead": 0, "sigh": 0}
 # Helvetica, a real bitmap face at each designed size.
 FONT_SMALL, FONT_BIG = ui.FONT_SMALL, ui.FONT_BIG
 SW = 2048                     # strip width; % 64 == 0 so tiles seam cleanly
-SKY_H = 212                   # disjoint bands: sky / mountains / ground
-MT_H = 260
-GND_H = 128
+
+# LETTERBOXED, and it is a performance decision as much as a look.
+#
+# Every band-shifted layer must repair whatever is painted ABOVE it —
+# surf_damage_above, the fix that stopped tulip's task bar smearing. When
+# the bands tiled the full 600px, the sky band contained the switch/quit
+# buttons (y 4..30) and the ground band contained `apps` (y 566..594), so
+# each frame's shifts re-damaged tulip's chrome and this app's own HUD.
+# Measured: surfer.tick() was 22-28ms of a 33ms budget, ~9-12 dirty rects
+# over ~52 kpx, and compose cost tracks AREA (~0.17ms/kpx) far more than
+# rect count.
+#
+# So the scrolling world gets a band that touches no chrome, and the bars
+# are plain static rects. Nothing above a layer means nothing to repair.
+BAR = 36                      # clears switch/quit (to y 30) and apps (from 566)
+PLAY_H = 600 - 2 * BAR        # 528
+SKY_H = 187                   # disjoint bands: sky / mountains / ground
+MT_H = 229
+GND_H = 112                   # 187+229+112 == PLAY_H
 ST = SKY_H + MT_H             # the sky gradient spans both bands
 
 LIB = "assets/kenney/lib/"
@@ -211,7 +227,8 @@ def main():
         snd.unmute()
 
     def _sleep(_s=None):
-        surfer.frame_rate(0)          # give the host its pacing back
+        ui.release_frame_rate()       # give the host its pacing back --
+        # frame_rate(0) is UNCAPPED, which is the opposite of handing it back
         snd.mute()
 
     def _bye(_s=None):
@@ -222,7 +239,11 @@ def main():
                       activate=_wake, deactivate=_sleep, quit=_bye,
                       game=True)
     root = scr        # present() calls _wake for us
-    scene = surfer.group(0, 0)
+    # The world lives in the letterbox and is CLIPPED to it, so a layer's
+    # shift can never overlap — and so never damage — the bars or the
+    # chrome sitting on them.
+    scene = surfer.group(0, BAR)
+    scene.set_clip(W, PLAY_H)
     root.add(scene)
 
     sky = build_sky()
@@ -453,21 +474,30 @@ def main():
               filter_type=amy.FILTER_LPF, resonance=2.0, filter_freq=600)
     pew_setup()      # remembered by Oscs, so unmute puts it back
 
-    # on-screen meters (top-left, over the slow sky band; static
-    # overlays on a fast band cost their small bboxes per frame):
+    # The bars. Static, opaque, and OUTSIDE the scrolling group — which is
+    # the whole point: a layer shift has nothing above it to repair here.
+    # Added after `scene` so they paint over it if a sprite ever escapes
+    # the clip.
+    black = surfer.rgb(0, 0, 0)
+    root.add(surfer.rect(0, 0, W, BAR, black))
+    root.add(surfer.rect(0, 600 - BAR, W, BAR, black))
+
+    # HUD on the bars, not in the world. These used to sit inside `scene`
+    # over the sky band, so every sky shift re-damaged them; on a bar they
+    # are repainted only when their text changes.
     # "34 fps (35)" = measured (vsync lock target), cpu busy per core
     meter = surfer.label("-- fps", 12, 8, surfer.rgb(255, 255, 160), FONT_SMALL)
-    scene.add(meter)
-    cpu_meter = surfer.label("", 12, 30, surfer.rgb(255, 255, 160), FONT_SMALL)
-    scene.add(cpu_meter)
+    root.add(meter)
+    cpu_meter = surfer.label("", 150, 8, surfer.rgb(255, 255, 160), FONT_SMALL)
+    root.add(cpu_meter)
 
-    # Score, centre-top in the big face: the corners belong to tulip's
-    # chrome and the left is the fps meters. A kill is worth the ship's X,
-    # so pushing forward — where the saucers arrive with less warning —
-    # is what pays.
-    score_lbl = surfer.label("0", W // 2 - 20, 6, surfer.rgb(255, 236, 150),
+    # Score, centred on the top bar in the big face: the right corner
+    # belongs to tulip's chrome and the left is the fps meters. A kill is
+    # worth the ship's X, so pushing forward — where the saucers arrive
+    # with less warning — is what pays.
+    score_lbl = surfer.label("0", W // 2 - 20, 2, surfer.rgb(255, 236, 150),
                              FONT_BIG)
-    scene.add(score_lbl)
+    root.add(score_lbl)
 
     state.update({"frames": 0, "t0": time.ticks_ms(), "n": 0, "score": 0,
                   "dead": 0, "sigh": 0})

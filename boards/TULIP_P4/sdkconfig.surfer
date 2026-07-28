@@ -17,12 +17,33 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-surfer-16MiB.csv"
 # per-core CPU%% for surfer.cpu(): idle-task runtime counters
 CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y
-# 1 kHz tick, same as tulipcc ships. NOT a tuning preference: amy's MIDI
-# task computes its uart timeout as 1/portTICK_PERIOD_MS, which at the
-# MP-default 100 Hz tick is 1/10 == 0 — a zero timeout, so the task
-# busy-spins core 0 at 100% (at priority MAX-2, starving esp_timer).
-# At 1 kHz the same expression is 1 tick and the task sleeps properly.
-CONFIG_FREERTOS_HZ=1000
+# 250 Hz. This is a MEASURED compromise between two failure modes, and
+# both ends of the range are wrong — do not "simplify" it either way.
+#
+# It was 1000 to work around amy's MIDI task, whose uart timeout was
+# 1/portTICK_PERIOD_MS — integer ZERO at 100 Hz, so the read never
+# blocked and run_midi_task busy-spun core 0 at priority MAX-2, starving
+# esp_timer. amy fixed that upstream (shorepine/amy#960 floors it at one
+# tick; note pdMS_TO_TICKS(1) is ALSO 0 at 100 Hz, so the obvious patch
+# would not have worked).
+#
+# But 1 kHz costs ~2 ms on EVERY frame, and 100 Hz breaks the audio: a
+# tick is then 10 ms against a 5.8 ms AMY block (256 frames @ 44.1k), so
+# anything pacing on ticks misses every block — ear-verified as clicking
+# and pitched-down output. Measured on the P4X, tick rate the only
+# variable:
+#
+#                                    1000 Hz    250 Hz    100 Hz   BENCH.md
+#   bare surfer.tick(), no damage     2472us     486us     518us      -
+#   compose 128x128                   5157us    1237us    1261us    1208us
+#   compose 1024x600                 22645us   20382us   20294us   20109us
+#   audio                              clean     clean   CLICKS       -
+#
+# The cost is a CLIFF, not a gradient: 250 Hz is indistinguishable from
+# 100 Hz and only the 1 ms tick period is expensive. Mechanism still
+# unknown, so treat 250 as empirical. 250 gives a 4 ms wake, inside the
+# block, which is why the audio survives.
+CONFIG_FREERTOS_HZ=250
 # external USB hub support (keyboard + joystick share one hub). LS-
 # behind-hub is default-on in IDF 5.5; the explicit EXT_PORT_SUPPORT_LS
 # knob that older Tulip used no longer exists here.

@@ -250,6 +250,39 @@ def _send(**kw):
         _wire.send(**kw)
 
 
+# A wire message is self-terminating (amy.message() returns "...Z"), so N
+# of them concatenate into one string that the parser walks in one go.
+# That matters because the COST IS PER CALL, not per message: measured on
+# the P4X, 114 sequencer writes cost 55.7 ms as 114 send_raw() calls and
+# 2.7 ms as one — 18x, all of it Python/FFI plumbing rather than AMY.
+#
+# 114 is not a hypothetical: it is parallax's song, and it deletes and
+# rewrites the whole block every time you die and restart. That was two
+# ~54 ms stalls INSIDE a frame (measured: a 91 ms death frame and a 174 ms
+# restart frame, dragging parallax's minimum to 5 fps).
+#
+# Chunked by characters rather than sent as one unbounded string: 2626
+# chars is the longest run actually measured working here, so stay near
+# it instead of assuming the parser has no ceiling.
+_BATCH_CHARS = 2048
+
+
+def _send_batch(msgs):
+    """Send an iterable of amy kwargs dicts in as few calls as possible."""
+    if not _live:
+        return
+    buf, n = [], 0
+    for kw in msgs:
+        m = _wire.message(**kw)
+        if n + len(m) > _BATCH_CHARS and buf:
+            _wire.send_raw("".join(buf))
+            buf, n = [], 0
+        buf.append(m)
+        n += len(m)
+    if buf:
+        _wire.send_raw("".join(buf))
+
+
 class _Alloc:
     """Shared bookkeeping: a tag, a mute flag, and a place in _owned."""
 
@@ -616,15 +649,22 @@ class Seq(_Alloc):
                         self.slot(i)], **kw)
 
     def _wipe(self):
-        for t in range(self.base, self.base + self.count):
-            _send(sequence=[0, 0, t])
+        # batched: this is `count` messages and it runs inside the frame
+        # that an app dies in -- see _send_batch for the measurements
+        _send_batch({"sequence": [0, 0, t]}
+                    for t in range(self.base, self.base + self.count))
 
     def _mute(self):
         self._wipe()
 
     def _unmute(self):
-        for i, (tick, period, kw) in self._events.items():
-            self._write(i, tick, period, kw)
+        def _msgs():
+            for i, (tick, period, kw) in self._events.items():
+                m = dict(kw)
+                m["sequence"] = [tick % period if period else tick, period,
+                                 self.slot(i)]
+                yield m
+        _send_batch(_msgs())
 
     def _release(self):
         self._wipe()

@@ -81,11 +81,19 @@ target_sources(usermod_surfer INTERFACE
     # pixels static const — a second includer would duplicate 1.25 MiB.
     # `make -C surfer gen` (run by device_build) produces it.
     ${SURFER_DIR}/build/gen/font_registry.c
+    # every widget surfer has: modsurfer.c binds the lot unconditionally,
+    # so a face missing here is a LINK error, not a smaller module. The
+    # desktop build never catches it — it links surfer's own libsurfer.a,
+    # built from src/widgets/*.c — so this list is the one that rots.
     ${SURFER_DIR}/src/widgets/knob.c
     ${SURFER_DIR}/src/widgets/slider.c
     ${SURFER_DIR}/src/widgets/checkbox.c
     ${SURFER_DIR}/src/widgets/dropdown.c
     ${SURFER_DIR}/src/widgets/button.c
+    ${SURFER_DIR}/src/widgets/scrollbar.c
+    ${SURFER_DIR}/src/widgets/led.c
+    ${SURFER_DIR}/src/widgets/selector.c
+    ${SURFER_DIR}/src/widgets/colorpicker.c
     ${SURFER_DIR}/src/hal/p4/hal_p4.c
     # ---- tulip5: the hardware drivers (device bringup + USB input) ----
     ${DRIVERS_DIR}/port_p4.c
