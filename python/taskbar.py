@@ -38,6 +38,7 @@ dark bar gets a coherent dark bar rather than grey buttons on it. The
 label colour flips with the bar's luminance for the same reason.
 """
 import math
+import time
 
 import prefs
 import surfer
@@ -67,7 +68,7 @@ DEFAULT_BG = (192, 192, 192)
 C_CLOSE = surfer.rgb(196, 32, 32)
 
 _bar = [None]              # the group holding the whole strip
-_clock = [None]            # [label node, "HH:MM" last drawn]
+_clock = [None]            # [label node, "HH:MM" last drawn, next poll ticks]
 # What the last build() laid down, in order: one entry per button, as
 # (name, x, y, w, h, sunken, closeable). surfer's nodes cannot be walked
 # from Python — there is no children() — so a bar that can be tested has
@@ -311,13 +312,15 @@ def app_icons():
 
 # --------------------------------------------------------------------- clock
 def _now():
+    """(text, seconds into the minute). The seconds are what lets tick()
+    ask again just after the minute rolls rather than on a timer — see
+    there for why asking at all is expensive."""
     try:
-        import time
         t = time.localtime()
-        return "%02d:%02d" % (t[3], t[4])
+        return "%02d:%02d" % (t[3], t[4]), t[5]
     except Exception:
         # no RTC yet (a freshly booted board), or no time module at all
-        return "--:--"
+        return "--:--", 0
 
 
 # --------------------------------------------------------------------- build
@@ -572,10 +575,10 @@ def _controls(g):
         _tappable(ig, tap)
         ix += ICON + 6
 
-    text = _now()
+    text, sec = _now()
     lb = surfer.label(text, ix + 6, y + 5, p.text, ui.FONT_SMALL)
     g.add(lb)
-    _clock[0] = [lb, text]
+    _clock[0] = [lb, text, _next_poll(sec)]
 
 
 def _settings_tap():
@@ -589,15 +592,36 @@ def _wifi_tap():
     ui.start("settings")
 
 
+def _next_poll(sec):
+    """Ticks at which the displayed minute can next have changed: just
+    after the current one rolls over. Floored at a second so a clock with
+    no RTC (sec always 0) cannot spin."""
+    return time.ticks_add(time.ticks_ms(), max(1000, (60 - sec) * 1000))
+
+
 def tick():
     """Once a frame from ui.tick(). Only the clock changes on its own, and
-    only once a minute — a string compare a frame is cheaper than any
-    scheme for avoiding it, and repainting a 34px label is the smallest
-    damage the compositor can be asked for."""
+    only once a minute.
+
+    The obvious shape — build the string every frame and compare — is the
+    one this had, and it cost 9.0 ms A FRAME on the P4: `time.localtime()`
+    is ~2 ms there and the rest goes on the allocation behind it. That is
+    27% of a 30 fps budget spent asking what minute it is, and it is what
+    took parallax from 35.1 fps to 24.6 (measured; BENCH.md). The string
+    compare really is cheap — the call producing the string is not, and
+    that is the assumption that was wrong.
+
+    So ask the OS at most ONCE A MINUTE, scheduled off the seconds field
+    of the last answer, and ride ticks_ms in between: the label still
+    changes within a frame of the true minute boundary, and every other
+    frame costs one ticks_diff."""
     c = _clock[0]
     if c is None:
         return
-    text = _now()
+    if time.ticks_diff(c[2], time.ticks_ms()) > 0:
+        return
+    text, sec = _now()
+    c[2] = _next_poll(sec)
     if text != c[1]:
         c[1] = text
         c[0].set_text(text)

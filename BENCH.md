@@ -1,6 +1,102 @@
 # tulip5 board benchmark
 
-`import bench` from the on-screen REPL (or over serial after Ctrl-C).
+`import bench` from the on-screen REPL, or over serial — and over serial
+note that a SINGLE Ctrl-C only returns you to the on-screen prompt
+(tulip.py's host loop owns it); it takes **two within 1.5 s** to reach
+the serial REPL. Prefer a hard reset to a soft one while
+[the Ctrl-D crash](#2026-07-28-the-clock-cost-a-third-of-every-frame)
+is open.
+
+> ### 2026-07-28: the clock cost a third of every frame
+>
+> parallax measured **mean 24.6 fps / 40.64 ms** on main — down 30% from
+> the 35.1 recorded the evening before, and well outside the 33.3 ms a
+> 30 fps lock has to fit in, which is what made locked play stop holding.
+>
+> It was not the compositor. Compose at 1024x600 measured 20737us
+> against the previous day's 20678 — 0.3%, i.e. flat — so every PPA path,
+> the 9-patch fill and `surf_damage_above` were all doing what they did
+> before. The whole 12 ms was Python, on top.
+>
+> **`taskbar.tick()` cost 9.0 ms A FRAME**, effectively all of it in
+> `taskbar._now()` → `time.localtime()` (~2 ms on this board, the rest
+> in the allocation behind it). The bar polled the wall clock every
+> frame so it could compare the formatted string against the last one.
+> The compare is cheap; producing the string is not, and that was the
+> assumption. The bar's *drawing* cost nothing throughout — a reserved
+> strip has nothing above or below it, exactly as designed.
+>
+> Measured three ways, 630/630 drive calls every run:
+>
+> ```
+>                       mean fps    ms   median   max   compose 1024x600
+>   2026-07-27              35.1   28.5    35.4     -        20678 us
+>   main, as flashed        24.6   40.6    24.4  34.2        20737
+>   ...clock stubbed out    34.4   29.0    34.4  51.3        20711
+>   fixed (poll 1/minute)   34.5   29.0    34.5  50.8        20732
+> ```
+>
+> The middle row is the proof: same firmware, `taskbar._now` monkey-
+> patched to a constant at the REPL, nothing else touched. cpu fell
+> 37%/54% → 28%/42% with the fix.
+>
+> The lesson generalises past the clock: **an OS time call is not free
+> here.** `time.ticks_ms()` is, `time.time()` is nearly, but
+> `localtime()`/`gmtime()` are milliseconds. Nothing on the frame path
+> may call one per frame.
+>
+> Two things this did NOT fix, both still open:
+>
+> - **Soft reset hard-crashed the P4X** while these were taken, 5/5
+>   trials — fixed since, in `ui: the chrome font is set after init, not
+>   at import`. Measure with a HARD reset if you are on anything older.
+> - **Minimum fps is unchanged** by the clock fix: 7.8 before, 8.5
+>   after. That one is parallax's respawn, and it has its own section.
+>
+> ### ...and the minimum is the death sequence, not GC
+>
+> The worst two frames of a 600-frame run land at the SAME sample
+> indices every time — 112 and 208, and `DEATH_FRAMES` is 96, so 112 is
+> `die()` and 112 + 96 = 208 is `restart()`. Nothing else exceeds ~50 ms
+> against a 29 ms median, so those two frames ARE the min-fps number:
+>
+> ```
+>   sample idx   run 1     run 2
+>     112 die()   81.3 ms   76.9 ms
+>     208 restart 167.3    163.0
+>     next worst   54.2      52.7
+> ```
+>
+> **Not GC.** `gc.threshold` from the shipped -1 down to 8192 moved
+> nothing — min stayed 8.5-8.6 fps and the worst frame 116±1 ms across
+> four settings. A collection pause does not repeat to within 1%.
+> (`gc.collect()` itself is 1.8 ms on an empty heap and 38 ms at 359 KB
+> allocated, in a 24.7 MB PSRAM heap — real, but not this.)
+>
+> It is the AMY sequencer. parallax's song is one `Seq` of 114 events;
+> `die()` wipes them and `restart()` writes all 114 back inside a single
+> frame. Measured through synth.py's own `_send_batch`:
+>
+> ```
+>   events   rewrite    per event
+>      10    25.1 ms      2.51 ms
+>      30    96.6 ms      3.22 ms
+>      60   203.3 ms      3.39 ms
+>     120   410.4 ms      3.42 ms
+>     120 clears 25.6 ms  0.21 ms
+> ```
+>
+> Linear, so there is no algorithmic blowup to find — just an expensive
+> constant, and a **16x asymmetry between an add and a clear**. That
+> asymmetry is the interesting part: whatever makes an add cost 3.4 ms
+> is specific to the add path. (Caveat on the absolutes: this harness
+> sent `synth=17` with no Synth allocated there, so AMY did per-message
+> setup the real game does not — in parallax it works out nearer
+> 1.45 ms/event. The shape and the ratio hold either way.)
+>
+> Being fixed in AMY rather than worked around here. When it lands,
+> re-measure the same way and **watch MIN, not mean** — the mean was
+> never affected by this.
 
 > **2026-07-27.** bench drives the host loop itself now. Under the app
 > model an app BUILDS AND RETURNS rather than running a loop, so
