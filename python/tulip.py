@@ -136,7 +136,7 @@ class Console:
         (parent or surfer.screen()).add(self.grid)
         self.bar = None
         if CONSOLE_SCROLLBAR and self.scrollback:
-            self.bar = surfer.scrollbar(W - 10, 0, H)
+            self.bar = surfer.scrollbar(W - 10, 0, ui.APP_H)
             (parent or surfer.screen()).add(self.bar)
             self.bar.callback = self._bar_moved
             self._synced = (-1, -1)
@@ -422,8 +422,11 @@ def main():
     # computing them against the default face and then drawing with the
     # user's gives a grid that covers part of the screen — a purple box
     # 80% of the way across, with the text wrapping early inside it.
+    # ...and rows against ui.APP_H, not H: the task bar owns the bottom
+    # strip permanently, and a grid sized to the whole screen would put
+    # its last line (the one you are typing on) behind it.
     cell = surfer.font(ui.FONT_MONO)
-    cols, rows = W // max(1, cell.cell_w), H // max(1, cell.cell_h)
+    cols, rows = W // max(1, cell.cell_w), ui.APP_H // max(1, cell.cell_h)
 
     # module globals: app/hosts reach these as tulip.console / .screen / .repl
     global console, screen, repl, repl_screen

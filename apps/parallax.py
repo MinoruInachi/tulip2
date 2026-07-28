@@ -31,7 +31,10 @@ import surfer
 import synth
 import ui
 
-W, H = 1024, 600
+# The screen an app gets. NOT the panel: the task bar owns the bottom
+# ui.BAR_H of it permanently, and anything drawn below APP_H is behind
+# it. surfer.init() below still takes the physical ui.H.
+W, H = ui.W, ui.APP_H
 
 # The run, at module scope so `parallax.state["score"]` works from the
 # REPL and a test can watch a crash happen. "dead" is the frames left in
@@ -198,7 +201,7 @@ def main():
     # died on the first node — gamma9001 has had the guard, this never
     # did.
     if __name__ == "__main__":
-        surfer.init(W, H)
+        surfer.init(ui.W, ui.H)
 
     # game mode: vsync-lock near 30 — heavy frames (two volcanoes + a
     # full laser stream) run ~15-21 ms, so a 60-class lock would wobble

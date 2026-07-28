@@ -14,7 +14,10 @@ import surfer
 import ui
 import space_assets as assets
 
-W, H = 1024, 600
+# The screen an app gets. NOT the panel: the task bar owns the bottom
+# ui.BAR_H of it permanently, and anything drawn below APP_H is behind
+# it. surfer.init() below still takes the physical ui.H.
+W, H = ui.W, ui.APP_H
 
 ship_img = surfer.image(assets.SHIP)
 enemy_img = surfer.image(assets.ENEMY)

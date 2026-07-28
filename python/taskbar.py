@@ -1,0 +1,483 @@
+"""taskbar — the strip along the bottom that is ALWAYS there.
+
+    [Apps][ REPL ][ gamma9001 x][ tb303 x]...        [wifi][gear] 14:32
+
+This replaces the floating `switch` / `quit` / `apps` chrome, which sat
+ON TOP of whatever app was running. That is the thing that hurt: a
+button overlapping an animating app is a rectangle the app damages every
+frame and the chrome has to be repaired over the top of
+(`surf_damage_above` — the same cost the scrollbar notes in CLAUDE.md
+warn about, for the same reason). A RESERVED strip has nothing above it
+and nothing below it, so it composes once and then costs nothing until
+something in it actually changes.
+
+The trade is the one Windows 95 made: the screen is `ui.APP_H` tall now,
+not `ui.H`. An app that draws to H puts its bottom rows behind the bar.
+
+Layout, left to right:
+
+- **Apps** opens the launcher popup (`ui.toggle_launcher`) — what is
+  running and what can be started, the same list as before.
+- **REPL** is always slot 0 and is always there. It is app #0, the one
+  that means "nothing is running", so it has no close box.
+- up to `SLOTS` more buttons, one per running app, in start order. Tap
+  the button to switch to it; tap the red x to quit it. Overflow past
+  `SLOTS` is reachable from the Apps popup — the bar just runs out of
+  room, as it does on the machine this is copied from.
+- a control area on the right: wifi, settings, and a clock.
+
+Style is Win95: a 2px bevel, light on the top/left and dark on the
+bottom/right for a RAISED button, reversed for a SUNKEN one. The app
+currently on screen is the sunken one, which is how the bar shows you
+where you are without needing a second colour.
+
+Every colour comes from ONE number, `prefs.taskbar_bg` (default light
+grey). The button face is a darker shade of it and the two bevel
+colours are a lighter and a darker shade again, so a user who picks a
+dark bar gets a coherent dark bar rather than grey buttons on it. The
+label colour flips with the bar's luminance for the same reason.
+"""
+import math
+
+import prefs
+import surfer
+import ui
+
+SLOTS = 7                  # app buttons after REPL; the rest live in the popup
+
+BTN_H = 26
+PAD = 4                    # gap between buttons, and bar edge to button
+APPS_W = 62
+REPL_W = 60
+SLOT_W = 104               # the most a slot gets; build() shrinks it to fit
+CLOSE_W = 18               # the red x's touch box inside an app button
+ICON = 18                  # wifi / gear
+CTRL_W = 150               # the right-hand control area
+
+# Win95's own face colour, which is where "default light grey" comes from.
+DEFAULT_BG = (192, 192, 192)
+C_CLOSE = surfer.rgb(196, 32, 32)
+
+_bar = [None]              # the group holding the whole strip
+_clock = [None]            # [label node, "HH:MM" last drawn]
+# What the last build() laid down, in order: one entry per button, as
+# (name, x, y, w, h, sunken, closeable). surfer's nodes cannot be walked
+# from Python — there is no children() — so a bar that can be tested has
+# to say what it drew. make test-taskbar reads exactly this.
+_layout = []
+_top = [0]                 # the bar's y, so _layout can report absolute
+_plate = [None, None]      # the bar's own rect + its highlight, for recolour
+_pal = [None]              # the derived palette, rebuilt when the pref moves
+_icons = [None]            # (x, wifi, gear) images, baked once
+_skins = {}                # (w, sunken, face) -> the button skin, baked
+
+
+# ------------------------------------------------------------------ palette
+def _unpack(c):
+    """RGB565 back to 0..255 components. The pref is a packed colour so it
+    can share the settings app's colorpicker (and match console_bg's
+    format); shading has to happen in components."""
+    return (((c >> 11) & 0x1f) * 255 // 31,
+            ((c >> 5) & 0x3f) * 255 // 63,
+            (c & 0x1f) * 255 // 31)
+
+
+def _shade(rgb, f):
+    return surfer.rgb(min(255, int(rgb[0] * f)),
+                      min(255, int(rgb[1] * f)),
+                      min(255, int(rgb[2] * f)))
+
+
+class _Palette:
+    """Everything the bar draws with, derived from the one pref."""
+
+    def __init__(self, packed):
+        rgb = _unpack(packed) if packed is not None else DEFAULT_BG
+        self.packed = packed
+        self.bar = _shade(rgb, 1.0)
+        self.face = _shade(rgb, 0.80)      # buttons: a darker bar
+        self.light = _shade(rgb, 1.30)     # bevel highlight
+        self.dark = _shade(rgb, 0.42)      # bevel shadow
+        # ITU-R BT.601 luma: a dark bar needs light text on it, and the
+        # user is allowed to pick a dark bar.
+        lum = (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114) // 1000
+        if lum > 128:
+            self.text = surfer.rgb(16, 16, 16)
+            self.dim = _shade(rgb, 0.35)
+        else:
+            self.text = surfer.rgb(240, 240, 240)
+            self.dim = _shade(rgb, 2.2)
+
+
+def palette():
+    if _pal[0] is None:
+        _pal[0] = _Palette(prefs.get("taskbar_bg"))
+    return _pal[0]
+
+
+def set_color(packed):
+    """Live recolour from the settings app.
+
+    This runs on EVERY colour-picker callback — dozens a second while a
+    finger is down — so it must not build nodes. It repaints the baked
+    skins IN PLACE and damages the strip: the sprites already point at
+    those images, so they redraw in the new colours with nothing
+    allocated and nothing destroyed. `node.damage()` is surfer's own name
+    for this case ("content changed but the node didn't move").
+
+    Rebuilding instead is what made a drag kill the bar with
+    `memory allocation failed`: surfer's `registry_add` pins every node
+    object Python ever creates in a permanent GC root and `destroy()`
+    does not unpin it, so a bar rebuilt per picker event leaked ~4.4 KB
+    a time until the heap was gone. That is surfer's bug, not this
+    module's, but not churning nodes is the right shape here anyway.
+
+    The one thing a repaint cannot do is the LABELS: surfer has no
+    colour setter for a label (rally hit this too), and the text flips
+    between dark and light when the bar crosses mid luminance. That
+    crossing is the only case that still rebuilds, and it happens at
+    most once per drag."""
+    old, new = _pal[0], _Palette(packed)
+    _pal[0] = new
+    if _bar[0] is None:
+        build()
+        return
+    if old is None or old.text != new.text:
+        _destroy()
+        _repaint_skins()
+        build()
+        return
+    _repaint_skins()
+    if _plate[0] is not None:
+        _plate[0].set_color(new.bar)
+        _plate[1].set_color(new.light)
+    for img in icons()[1:]:          # wifi, gear — the x stays red
+        img.tint = new.dim
+    _bar[0].damage()
+
+
+# --------------------------------------------------------------------- skins
+#
+# A button's face and its bevel are ONE baked image, not five rects. Both
+# reasons matter here:
+#
+# - surfer's node pool is 4096 for the whole machine, and the bar is
+#   permanent — five rects a button times nine buttons is 45 nodes held
+#   for the life of the session, against nine sprites.
+# - the compositor's own rule (CLAUDE.md): bake at final size and avoid
+#   many small ops. One blit beats five fills for the same pixels.
+#
+# There are only four widths and two states, so a handful of images cover
+# every bar the machine can draw. They are allocated ONCE and repainted
+# thereafter — see set_color for why re-baking is not an option.
+def _paint_skin(img, w, sunken, plate):
+    """A Win95 button edge: 2px, light on one diagonal and dark on the
+    other. Drawn bottom/right FIRST so the top/left colour owns the two
+    shared corner pixels, which is what keeps the corners from looking
+    chewed."""
+    p = palette()
+    h = BTN_H
+    img.fill(p.bar if plate else p.face)
+    tl = p.dark if sunken else p.light
+    br = p.light if sunken else p.dark
+    img.poly([(0, h - 2), (w, h - 2), (w, h), (0, h)], br)
+    img.poly([(w - 2, 0), (w, 0), (w, h), (w - 2, h)], br)
+    img.poly([(0, 0), (w, 0), (w, 2), (0, 2)], tl)
+    img.poly([(0, 0), (2, 0), (2, h), (0, h)], tl)
+
+
+def _repaint_skins():
+    for (w, sunken, plate), img in _skins.items():
+        _paint_skin(img, w, sunken, plate)
+
+
+def _skin(w, sunken, plate=False):
+    key = (w, sunken, plate)
+    img = _skins.get(key)
+    if img is None:
+        img = surfer.image_new(w, BTN_H)
+        _skins[key] = img
+        _paint_skin(img, w, sunken, plate)
+    return img
+
+
+# -------------------------------------------------------------------- icons
+#
+# Drawn, not shipped — the same approach rally takes with its card faces,
+# and for the same reasons: nothing to freeze, nothing to generate, and
+# they re-cut at any size. A8 so the tint carries the colour, since the
+# red x is red on whatever face the user's palette produced.
+def _x_image(size):
+    img = surfer.image_new(size, size, surfer.A8)
+    w = max(2, size // 7)
+    a, b = size * 0.22, size * 0.78
+    img.line(a, a, b, b, (0xffff, 255), w)
+    img.line(a, b, b, a, (0xffff, 255), w)
+    img.tint = C_CLOSE
+    return img
+
+
+def _wifi_image(size):
+    """Three arcs over a dot. The arcs are polylines because there is no
+    arc primitive — nine points each is plenty at 18px."""
+    img = surfer.image_new(size, size, surfer.A8)
+    cx, cy = size / 2.0, size * 0.80
+    w = max(2, size // 9)
+    for r in (size * 0.24, size * 0.46, size * 0.68):
+        pts = []
+        for k in range(9):
+            # y grows DOWN, so pi..2pi is the upper half
+            a = math.pi * (1.20 + 0.60 * k / 8.0)
+            pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+        img.lines(pts, (0xffff, 255), w)
+    img.circle(cx, cy, max(1.5, size * 0.09), (0xffff, 255))
+    return img
+
+
+def _gear_image(size):
+    img = surfer.image_new(size, size, surfer.A8)
+    cx = cy = size / 2.0
+    r = size * 0.30
+    w = max(2, size // 8)
+    img.circle(cx, cy, r, (0xffff, 255), w)
+    for k in range(8):
+        a = 2.0 * math.pi * k / 8.0
+        ca, sa = math.cos(a), math.sin(a)
+        img.line(cx + r * 0.9 * ca, cy + r * 0.9 * sa,
+                 cx + r * 1.55 * ca, cy + r * 1.55 * sa, (0xffff, 255), w)
+    img.circle(cx, cy, size * 0.10, (0xffff, 255))
+    return img
+
+
+def icons():
+    """Baked once and SHARED — one image behind every close box, the way
+    solitaire's whole deck is one atlas."""
+    if _icons[0] is None:
+        _icons[0] = (_x_image(12), _wifi_image(ICON), _gear_image(ICON))
+    return _icons[0]
+
+
+# --------------------------------------------------------------------- clock
+def _now():
+    try:
+        import time
+        t = time.localtime()
+        return "%02d:%02d" % (t[3], t[4])
+    except Exception:
+        # no RTC yet (a freshly booted board), or no time module at all
+        return "--:--"
+
+
+# --------------------------------------------------------------------- build
+def _destroy():
+    if _bar[0] is not None:
+        _bar[0].destroy()
+    _bar[0] = None
+    _clock[0] = None
+    _plate[0] = _plate[1] = None
+    del _layout[:]
+
+
+def layout():
+    """What the bar last drew: (name, x, y, w, h, sunken, closeable) per
+    button, left to right. For the tests, and for anyone debugging a bar
+    that came out the wrong shape."""
+    return list(_layout)
+
+
+def _tappable(node, on_tap, dismiss=True):
+    """Tap, not drag. A group is the hittable thing here, never a rect
+    with labels stacked over it: a hit walks UP from the topmost node, so
+    a handler on a background rect never sees a tap that landed on the
+    label above it (CLAUDE.md, learned twice).
+
+    `dismiss` closes the Apps popup first. Anything on the bar is a place
+    you have decided to go INSTEAD of picking from that list, so leaving
+    it hanging over the app you just switched to is wrong. The Apps
+    button itself opts out — it toggles, and closing first would make it
+    reopen every time."""
+    down = [0, 0]
+
+    def touch(phase, x, y):
+        if phase == surfer.TOUCH_DOWN:
+            down[0], down[1] = x, y
+        elif phase == surfer.TOUCH_UP:
+            dx, dy = x - down[0], y - down[1]
+            if dx * dx + dy * dy < 64:
+                if dismiss:
+                    ui.close_launcher()
+                on_tap()
+    node.on_touch = touch
+
+
+def _button(into, x, y, w, text, on_tap, sunken=False, close=None,
+            dismiss=True):
+    """One taskbar button: a clipped GROUP with the baked skin and a label
+    in it, the handler on the GROUP. `close` adds a red x at the right
+    with its own handler — a hit walks UP from the topmost node, so the x
+    is found first and anywhere else on the button falls through to the
+    switch."""
+    p = palette()
+    h = BTN_H
+    g = surfer.group(x, y)
+    g.set_clip(w, h)
+    into.add(g)
+    g.add(surfer.sprite(_skin(w, sunken), 0, 0))
+    _layout.append((text, x, y + _top[0], w, h, sunken, close is not None))
+
+    # a pressed button's legend moves with it, which is most of what sells
+    # the bevel as a physical thing
+    off = 1 if sunken else 0
+    room = w - 14 - (CLOSE_W if close else 0)
+    lb = surfer.label(text, 7 + off, 5 + off, p.text, ui.FONT_SMALL)
+    g.add(lb)
+    # measured, not estimated: a label carries the width of its own text
+    # once built, and the house face can change under us
+    if lb.w > room:
+        n = max(1, len(text) * room // max(1, lb.w) - 1)
+        lb.set_text(text[:n] + ".")
+    _tappable(g, on_tap, dismiss)
+
+    if close is not None:
+        xi = icons()[0]
+        cg = surfer.group(w - CLOSE_W - 3 + off, (h - CLOSE_W) // 2 + off)
+        cg.set_clip(CLOSE_W, CLOSE_W)
+        g.add(cg)
+        cg.add(surfer.sprite(xi, (CLOSE_W - xi.w) // 2, (CLOSE_W - xi.h) // 2))
+        _tappable(cg, close)
+    return g
+
+
+def build():
+    """Rebuild the strip. Called whenever the set of running apps or the
+    app on screen changes — ui.present() and ui.quit() both do.
+
+    Nothing in here is allowed to take down the caller. surfer's node
+    pool is finite and shared with every running app, so the bar is the
+    LAST thing built and the first thing that should give way: an app
+    that cannot get its chrome is still an app you can use and quit,
+    whereas an exception out of present() is a machine you cannot switch
+    away from."""
+    _destroy()
+    try:
+        _build()
+    except Exception as e:
+        print("taskbar: %s" % e)
+
+
+def _build():
+    p = palette()
+    top = ui.H - ui.BAR_H
+    _top[0] = top
+
+    # The group sits AT the strip and is clipped to it, which is what
+    # makes it hittable as itself: a tap that misses every button walks
+    # up to this handler and dismisses the popup. Clipping matters —
+    # a full-screen group here would be the frontmost thing on the
+    # machine and would swallow every tap meant for an app.
+    g = surfer.group(0, top)
+    g.set_clip(ui.W, ui.BAR_H)
+    g.on_touch = lambda _phase, _x, _y: ui.close_launcher()
+    surfer.screen().add(g)
+    _bar[0] = g
+
+    # the bar itself: a raised plate, so it reads as sitting in front of
+    # the screen rather than being a strip painted on it
+    # kept, because set_color recolours them in place — surfer's node.add
+    # returns None, so they have to be held before adding
+    _plate[0] = surfer.rect(0, 0, ui.W, ui.BAR_H, p.bar)
+    _plate[1] = surfer.rect(0, 0, ui.W, 2, p.light)
+    g.add(_plate[0])
+    g.add(_plate[1])
+
+    y = (ui.BAR_H - BTN_H) // 2
+    x = PAD
+
+    _button(g, x, y, APPS_W, "Apps", ui.toggle_launcher, dismiss=False)
+    x += APPS_W + PAD
+
+    # REPL is app #0 and always present: the thing switch wraps to, and
+    # the only one with nothing to quit to. Hence no close box.
+    order = ui.apps()
+    repl = order[0] if order else None
+    cur = ui.current()
+    _button(g, x, y, REPL_W, "REPL",
+            (lambda s=repl: s.present()) if repl else (lambda: None),
+            sunken=(cur is not None and cur is repl))
+    x += REPL_W + PAD
+
+    # SLOTS is the promise; the width is whatever keeps that promise
+    # inside the space left before the control area. Fixed at SLOT_W
+    # until the seventh app makes them shrink, which is the point at
+    # which they would otherwise have run over the clock.
+    sw = min(SLOT_W, (ui.W - CTRL_W - PAD * 2 - x) // SLOTS - PAD)
+    for scr in order[1:1 + SLOTS]:
+        _button(g, x, y, sw, scr.name,
+                lambda s=scr: s.present(),
+                sunken=(cur is scr),
+                close=lambda s=scr: s.quit())
+        x += sw + PAD
+
+    _controls(g)
+
+
+def _controls(g):
+    """The right-hand end: wifi, settings, clock. Sunken like a Win95
+    tray, because it is a readout rather than something to press — except
+    the two icons, which are."""
+    p = palette()
+    _, wifi, gear = icons()
+    x0 = ui.W - CTRL_W - PAD
+    y = (ui.BAR_H - BTN_H) // 2
+    g.add(surfer.sprite(_skin(CTRL_W, True, plate=True), x0, y))
+
+    ix = x0 + 6
+    for img, tap in ((wifi, _wifi_tap), (gear, _settings_tap)):
+        # tint lives on the IMAGE, not the sprite node — these two are
+        # one instance each, so re-tinting per build is how they follow
+        # the palette
+        img.tint = p.dim
+        ig = surfer.group(ix, y + (BTN_H - ICON) // 2)
+        ig.set_clip(ICON, ICON)
+        g.add(ig)
+        ig.add(surfer.sprite(img, 0, 0))
+        _tappable(ig, tap)
+        ix += ICON + 6
+
+    text = _now()
+    lb = surfer.label(text, ix + 6, y + 5, p.text, ui.FONT_SMALL)
+    g.add(lb)
+    _clock[0] = [lb, text]
+
+
+def _settings_tap():
+    ui.start("settings")
+
+
+def _wifi_tap():
+    # Not wired to a radio anywhere yet (prefs.wifi_supported() is device
+    # only, and even there the fields are just stored) — so the icon
+    # opens the place the setting lives rather than pretending to toggle.
+    ui.start("settings")
+
+
+def tick():
+    """Once a frame from ui.tick(). Only the clock changes on its own, and
+    only once a minute — a string compare a frame is cheaper than any
+    scheme for avoiding it, and repainting a 34px label is the smallest
+    damage the compositor can be asked for."""
+    c = _clock[0]
+    if c is None:
+        return
+    text = _now()
+    if text != c[1]:
+        c[1] = text
+        c[0].set_text(text)
+
+
+def front():
+    """Back on top. The bar is above every app group, so anything that
+    re-adds a group to the screen has to re-add this after it."""
+    if _bar[0] is not None:
+        _bar[0].detach()
+        surfer.screen().add(_bar[0])

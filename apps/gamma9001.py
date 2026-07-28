@@ -23,7 +23,10 @@ import surfer
 import synth
 import ui
 
-W, H = 1024, 600
+# The screen an app gets. NOT the panel: the task bar owns the bottom
+# ui.BAR_H of it permanently, and anything drawn below APP_H is behind
+# it. surfer.init() below still takes the physical ui.H.
+W, H = ui.W, ui.APP_H
 # Bottom bar: tulip's `apps` button lives at y 566..594, so the scrolling
 # rows stop here and it sits on static black instead of over a hal-shifted
 # view. See the note at the scrollview for why that matters.
@@ -318,7 +321,7 @@ def main():
     # the host still holds. Tulip's console is one of them, so ^C out of
     # the app used to land on a REPL that could no longer draw.
     if __name__ == "__main__":
-        surfer.init(W, H)
+        surfer.init(ui.W, ui.H)
     # A UIScreen, so the drum machine can sit alongside the REPL and other
     # apps. snd_stop_all on quit: our sequencer tags outlive the UI unless
     # somebody deletes them, and AMY keeps playing them.

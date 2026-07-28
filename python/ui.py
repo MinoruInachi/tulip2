@@ -23,9 +23,11 @@ called, so a game's loop sleeps with no code of its own. Anything running
 in C carries on — AMY keeps sequencing, so a drum machine still plays
 while you read the REPL; only its on-screen playhead pauses.
 
-The chrome: switch and quit at the top right, and an "apps" button at the
-bottom right that lists everything running so you can jump straight to
-one. It lives above every app's group and is re-fronted on each present().
+The chrome is a TASK BAR along the bottom (taskbar.py), always there, and
+the screen an app gets is `APP_H` tall rather than `H`. It used to be
+floating switch/quit/apps buttons sitting on top of the running app,
+which is a rectangle an animating app damages every frame and the chrome
+then has to be repaired over — see taskbar.py for why that had to go.
 """
 import sys
 
@@ -33,6 +35,12 @@ import prefs
 import surfer
 
 W, H = 1024, 600
+
+# The task bar owns the bottom strip and is ALWAYS on screen, so an app's
+# screen is this tall. Apps should lay out against APP_H; anything drawn
+# below it is behind the bar. (W is unchanged — the bar is full width.)
+BAR_H = 34
+APP_H = H - BAR_H
 
 # What the host loop paces itself to when no app has asked for something
 # else. NOT a preference: surfer.frame_rate(0) means UNCAPPED, and with
@@ -64,9 +72,9 @@ def apps():
     """Every running app, in the order it started. The REPL is first."""
     return list(_order)
 
-# chrome
-_bar = [None]           # the group holding the task-bar buttons
-_quit_btn = [None]
+# chrome. The bar itself lives in taskbar.py, imported LAZILY (first
+# present()) rather than at the top: it needs this module's app model, and
+# a top-level import each way is a cycle MicroPython resolves badly.
 _popup = [None]         # the launcher, when open
 _bar_sync = [None]      # (bar, scrollview, content_h, view_h) while open
 
@@ -136,7 +144,7 @@ WEB_MODULES = ("fontshow", "forest", "padtest", "prefs", "pulse",
 # its tests, and the generated data/asset tables that apps import
 _NOT_MODULES = ("tulip", "repl", "main", "boot", "setup", "test_surfer",
                 "fs", "pysh", "vt", "edit", "tulip_pye", "ui",
-                "prefs")   # plumbing
+                "prefs", "taskbar")   # plumbing
 _DATA_TAILS = ("_assets", "_sounds", "_patches", "_font")
 
 
@@ -249,6 +257,8 @@ def current():
 def tick():
     """One frame for the active app. The host calls this; an app that
     returns False from frame() is asking to quit."""
+    import taskbar
+    taskbar.tick()
     launcher_tick()
     scr = _current[0]
     if scr is not None and scr.active and scr.frame_cb is not None:
@@ -356,36 +366,21 @@ class UIScreen:
 
 # ------------------------------------------------------------------ chrome
 def _front_bar():
-    if _bar[0] is not None:
-        _bar[0].detach()
-        surfer.screen().add(_bar[0])
+    import taskbar
+    taskbar.front()
     if _popup[0] is not None:
         _popup[0].detach()
         surfer.screen().add(_popup[0])
 
 
 def _build_bar():
-    """Made once, then kept in step: quit only means something when the
-    app on screen is not the first one (the REPL has nothing to quit to)."""
-    if _bar[0] is None:
-        g = surfer.group(0, 0)
-        surfer.screen().add(g)
-        _bar[0] = g
-        sw = surfer.button(W - 150, 4, 68, 26, "switch")
-        sw.callback = lambda _v: _current[0] and _current[0].switch()
-        g.add(sw)
-        qb = surfer.button(W - 78, 4, 68, 26, "quit")
-        qb.callback = lambda _v: _quit_current()
-        g.add(qb)
-        _quit_btn[0] = qb
-        ab = surfer.button(W - 86, H - 34, 76, 28, "apps")
-        ab.callback = lambda _v: toggle_launcher()
-        g.add(ab)
-    first = _order[0] if _order else None
-    _quit_btn[0].hidden = _current[0] is None or _current[0] is first
+    import taskbar
+    taskbar.build()
 
 
 def _quit_current():
+    """Quit the app on screen. The REPL is app #0 and has nothing to quit
+    to, so it is never the one that goes."""
     scr = _current[0]
     first = _order[0] if _order else None
     if scr is not None and scr is not first:
@@ -423,7 +418,8 @@ def toggle_launcher():
 
     content = sum(HEAD_H if head else ROW_H for _, _, head in rows)
     h = min(PANEL_H, content + 16)
-    x0, y0 = W - PANEL_W - 10, H - 44 - h
+    # over the Apps button, which is the leftmost thing on the bar
+    x0, y0 = 4, APP_H - h - 2
 
     g = surfer.group(0, 0)
     g.add(surfer.rect(x0, y0, PANEL_W, h, C_PANEL))

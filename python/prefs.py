@@ -38,6 +38,7 @@ DEFAULTS = {
     "font_big": "ui28",
     "font_mono": "mono16",       # the console and the editor
     "console_bg": None,          # None = tulip.py's own default
+    "taskbar_bg": None,          # None = taskbar.py's own default (light grey)
     "volume": 1.0,               # amy.send(volume=...)
     "wifi_ssid": "",
     "wifi_password": "",

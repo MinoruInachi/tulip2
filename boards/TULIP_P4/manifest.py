@@ -11,6 +11,8 @@ module("tulip.py", base_path="$(BOARD_DIR)/../../python")
 # already mounted at /) and the shell that browses it
 # the app model: UIScreen, the task bar and the app launcher
 module("ui.py", base_path="$(BOARD_DIR)/../../python")
+# the strip along the bottom: Apps, REPL, a slot per running app, clock
+module("taskbar.py", base_path="$(BOARD_DIR)/../../python")
 # who owns which AMY synth/osc/sequencer slot, so two apps can make a
 # noise at once without landing on the same numbers
 module("synth.py", base_path="$(BOARD_DIR)/../../python")

@@ -11,7 +11,10 @@ import surfer
 
 import ui
 
-W, H = 1024, 600
+# The screen an app gets. NOT the panel: the task bar owns the bottom
+# ui.BAR_H of it permanently, and anything drawn below APP_H is behind
+# it. surfer.init() below still takes the physical ui.H.
+W, H = ui.W, ui.APP_H
 OFF = surfer.rgb(40, 46, 60)      # indicator: not pressed
 ON = surfer.rgb(90, 230, 130)     # indicator: pressed
 INK = surfer.rgb(230, 234, 240)

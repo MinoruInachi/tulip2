@@ -21,7 +21,10 @@ import surfer
 
 import ui
 
-W, H = 1024, 600
+# The screen an app gets. NOT the panel: the task bar owns the bottom
+# ui.BAR_H of it permanently, and anything drawn below APP_H is behind
+# it. surfer.init() below still takes the physical ui.H.
+W, H = ui.W, ui.APP_H
 TOP = 46
 PAD = 12
 GAP = 6
@@ -109,7 +112,7 @@ def main():
     # path — surf_deinit() then rebuild — which invalidates every node
     # the host still holds.
     if __name__ == "__main__":
-        surfer.init(W, H)
+        surfer.init(ui.W, ui.H)
     # An app is a UIScreen: build into it, present it, return. The host
     # calls _step once a frame while we are the app on screen.
     scr = ui.UIScreen("fontshow", frame=lambda _s: _step())

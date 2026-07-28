@@ -23,7 +23,10 @@ import prefs
 import synth
 import ui
 
-W, H = 1024, 600
+# The screen an app gets. NOT the panel: the task bar owns the bottom
+# ui.BAR_H of it permanently, and anything drawn below APP_H is behind
+# it. surfer.init() below still takes the physical ui.H.
+W, H = ui.W, ui.APP_H
 
 FONT_SMALL, FONT_MID, FONT_BIG = ui.FONT_SMALL, ui.FONT_MID, ui.FONT_BIG
 
@@ -183,8 +186,13 @@ def main():
     bar.callback = lambda pos: sv.scroll_to(0, int(pos))
 
     # ------------------------------------------------------ colour
+    #
+    # ONE picker, two targets. A second picker would not fit beside this
+    # one and a second panel would push volume off the screen, so the two
+    # buttons underneath say which pref the picker is editing.
     root.add(surfer.rect(516, 56, 484, 240, PANEL))
-    root.add(surfer.label("console background", 532, 66, ACC, FONT_MID))
+    col_head = surfer.label("console background", 532, 66, ACC, FONT_MID)
+    root.add(col_head)
     cp = surfer.colorpicker(532, 96, 150)
     root.add(cp)
     # the picker is size + 6 + hue strip wide (181 for a 150 square), so
@@ -194,18 +202,49 @@ def main():
     swatch_lbl = surfer.label("", 736, 198, DIM, FONT_SMALL)
     root.add(swatch_lbl)
 
+    # which pref the picker writes: "console_bg" or "taskbar_bg"
+    col_target = ["console_bg"]
+
     def set_bg(col):
-        prefs.set("console_bg", col)
+        key = col_target[0]
+        prefs.set(key, col)
         swatch.set_color(col)
         swatch_lbl.set_text("0x%04x" % col)
-        # live: the REPL's grid recolours under you
+        # live, both of them — a colour you have to reboot to see is one
+        # you stop trusting
         try:
-            import tulip
-            tulip.CONSOLE_BG = col
-            tulip.console.grid.set_colors(surfer.rgb(255, 255, 255), col)
+            if key == "console_bg":
+                import tulip
+                tulip.CONSOLE_BG = col
+                tulip.console.grid.set_colors(surfer.rgb(255, 255, 255), col)
+            else:
+                import taskbar
+                taskbar.set_color(col)
         except Exception as e:
             say("colour: %s" % e)
     cp.callback = set_bg
+
+    def col_arm(key, text):
+        col_target[0] = key
+        col_head.set_text(text)
+        cur = prefs.get(key)
+        if cur is None:
+            # never set: show what the thing is actually drawing now
+            if key == "taskbar_bg":
+                import taskbar
+                cur = surfer.rgb(*taskbar.DEFAULT_BG)
+            else:
+                cur = surfer.rgb(36, 26, 62)
+        cp.value = cur
+        swatch.set_color(cur)
+        swatch_lbl.set_text("0x%04x" % cur)
+
+    con_btn = surfer.button(532, 250, 92, 26, "console")
+    root.add(con_btn)
+    con_btn.callback = lambda _v: col_arm("console_bg", "console background")
+    tb_btn = surfer.button(632, 250, 92, 26, "taskbar")
+    root.add(tb_btn)
+    tb_btn.callback = lambda _v: col_arm("taskbar_bg", "taskbar colour")
 
     # ------------------------------------------------------ volume
     root.add(surfer.rect(516, 308, 484, 110, PANEL))
@@ -288,10 +327,7 @@ def main():
 
     slot_text()
     fill_list()
-    bgc = prefs.get("console_bg")
-    cp.value = bgc if bgc is not None else surfer.rgb(36, 26, 62)
-    swatch.set_color(cp.value)
-    swatch_lbl.set_text("0x%04x" % cp.value)
+    col_arm("console_bg", "console background")
     v = prefs.get("volume") or 1.0
     vol.value = min(1.0, v / 2.0)
     vol_lbl.set_text("%.2f   (1.00 is unity)" % v)
@@ -304,5 +340,5 @@ def main():
 
 
 if __name__ == "__main__":
-    surfer.init(W, H)
+    surfer.init(ui.W, ui.H)
 main()

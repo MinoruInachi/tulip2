@@ -35,7 +35,10 @@ import surfer
 import synth
 import ui
 
-W, H = 1024, 600
+# The screen an app gets. NOT the panel: the task bar owns the bottom
+# ui.BAR_H of it permanently, and anything drawn below APP_H is behind
+# it. surfer.init() below still takes the physical ui.H.
+W, H = ui.W, ui.APP_H
 
 FONT_SMALL, FONT_MID, FONT_BIG = ui.FONT_SMALL, ui.FONT_MID, ui.FONT_BIG
 
@@ -1705,5 +1708,5 @@ def main():
 
 
 if __name__ == "__main__":
-    surfer.init(W, H)
+    surfer.init(ui.W, ui.H)
 main()

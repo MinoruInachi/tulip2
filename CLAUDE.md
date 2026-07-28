@@ -84,13 +84,75 @@ and scrollbar live in its group, so they hide with it. Keys go to the app
 on screen: tulip only feeds the REPL while the REPL is current, or it
 would drain a queue the app is about to read.
 
-Chrome: `switch` and `quit` top right, `apps` bottom right. The popup
-lists **running** apps (tap to switch) and **available** ones (tap to
-start), in one scrollview with a scrollbar — the same widget the console
-and editor use, since the available list is however many `.py` files are
-on the path. It sits above every app group and is re-fronted on each
-`present()`. **Apps must leave the top-right corner free** — gamma9001's
-page button moved left to make room.
+## The task bar
+
+`taskbar.py` is a strip along the bottom that is **always there**:
+
+```
+[Apps][ REPL ][ gamma9001 x][ tb303 x]...        [wifi][gear] 14:32
+```
+
+It replaced floating `switch`/`quit`/`apps` buttons that sat ON TOP of
+the running app, and that is the whole reason it exists: a button
+overlapping an animating app is a rectangle the app damages every frame
+and the chrome then has to be repaired over the top of it
+(`surf_damage_above` — the same cost the scrollbar rules below describe).
+A reserved strip has nothing above or below it, so it composes once and
+then costs nothing until something in it changes.
+
+The trade is Windows 95's: **an app's screen is `ui.APP_H`, not `ui.H`**
+(600 − `BAR_H` 34 = 566). Every app takes `W, H = ui.W, ui.APP_H` and
+passes the PHYSICAL `ui.H` to `surfer.init()`, which is the one place the
+bar's own rows have to exist. Anything drawn below APP_H is behind the
+bar. tulip.py sizes the console's rows the same way.
+
+- **Apps** opens the launcher popup — **running** apps (tap to switch)
+  and **available** ones (tap to start), in one scrollview with a
+  scrollbar, since the available list is however many `.py` files are on
+  the path. It is re-fronted on each `present()`.
+- **REPL** is always slot 0 and has no close box — it is app #0, the
+  thing there is nothing to quit to.
+- then one slot per running app, up to `SLOTS` (7). Tap to switch, tap
+  the red x to quit THAT app. The x is a child group of the button, so a
+  hit finds it first on the way up and anywhere else falls through to
+  the switch. Overflow past 7 stays reachable from the Apps popup.
+- the **sunken** button is the app on screen. That bevel is the bar's
+  only way of saying where you are.
+
+Every colour derives from ONE pref, `taskbar_bg` (default Win95 grey,
+192/192/192): the button face is a darker shade, the two bevel colours a
+lighter and a darker one again, and the label colour flips on the bar's
+luminance so a dark bar still reads. Settings edits it with the same
+colorpicker as the console, retargeted by two buttons under it.
+
+Two things learned building it, both now load-bearing:
+
+- **A button is one baked image, not five rects.** surfer's node pool is
+  4096 for the whole machine and the bar is permanent, so five rects a
+  button times nine buttons is 45 nodes held for the session. Eight
+  cached skins (four widths x two states) cover every bar it can draw,
+  and one blit beats five fills for the same pixels — the compositor's
+  own "bake at final size" rule. Before this, opening a sixth app threw
+  `node pool exhausted` from inside `build()` and out of `present()`.
+- **A live recolour repaints, it does not rebuild.** `set_color` runs on
+  every colour-picker callback, and rebuilding the strip each time killed
+  it with `memory allocation failed` inside a second: surfer's
+  `registry_add` pins every node object Python creates in a permanent GC
+  root and `destroy()` never unpins it, so each rebuild leaked ~4.4 KB
+  (measured: 1.33 MB over 300 events). The skins are allocated once and
+  repainted in place; the sprites already point at them, so
+  `node.damage()` is the whole update. **That leak is surfer's and is
+  still there** — anything that churns nodes per frame will hit it.
+- **The bar must never take down its caller.** It is the last thing built
+  and the first that should give way: an app with no chrome is still an
+  app you can use, whereas an exception out of `present()` is a machine
+  you cannot switch away from. `build()` catches and prints.
+
+`make test-taskbar` covers slot layout at every app count (the seventh
+slot used to draw over the clock — the width is derived from the space
+actually left now), which button is sunken, the close boxes, and that a
+full node pool cannot break switching. surfer nodes cannot be walked from
+Python, so `taskbar.layout()` reports what the bar drew.
 
 `ui.modules()` is the scan (it also feeds the boot banner) and
 `available()` filters it to apps that are not running. **An app is one
@@ -399,7 +461,7 @@ when imported. Two consequences, both fixed:
 - **Never run `tulip.py` as a script.** As `__main__` the name `tulip`
   is still free, so amy's import re-executes the file and builds a
   second Tulip on top of the first — two consoles, two REPLs, and
-  surfer's 2048-node pool exhausted before the app draws anything. The
+  surfer's node pool exhausted before the app draws anything. The
   Makefile boots with `micropython -c 'import tulip'`, which is what
   device (`main.py`) and web already do; the name is then claimed before
   amy can claim it.
@@ -645,6 +707,8 @@ make test-synth   # headless: gamma9001 AND parallax alive at once,
                   # a switch cycle checked for symmetry
 make test-rally   # headless: 40 whole games of Rally 1000, both sides
                   # played by its own AI, the deck counted after every card
+make test-taskbar # headless: the bar's slot layout at every app count,
+                  # which button is sunken, and the close boxes
 make fontshow     # every font in surfer's registry, paged
 make test-fontshow # ... headless, one screenshot per page
 make app          # a real .app: build/Tulip 5.app (make app-run opens it)
@@ -655,8 +719,8 @@ make web          # tulip mode in a canvas (needs emscripten); tulip5's
 make web-run      # ... served on :8000
 ```
 
-`make test`, `make test-synth`, `make test-edit` and `make test-rally`
-must stay green.
+`make test`, `make test-synth`, `make test-edit`, `make test-rally` and
+`make test-taskbar` must stay green.
 Device-only work uses `make esp32-p4-flash PORT=/dev/...` (or
 `esp32-p4x-flash`).
 

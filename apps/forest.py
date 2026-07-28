@@ -23,7 +23,10 @@ import surfer
 
 import ui
 
-W, H = 1024, 600
+# The screen an app gets. NOT the panel: the task bar owns the bottom
+# ui.BAR_H of it permanently, and anything drawn below APP_H is behind
+# it. surfer.init() below still takes the physical ui.H.
+W, H = ui.W, ui.APP_H
 WW, WH = 2048, 1200         # world: 2 screens x 2 screens
 CX, CY = WW // 2, WH // 2
 RX, RY = 940, 540           # the rock ring (ellipse radii)

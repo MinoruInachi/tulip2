@@ -6,7 +6,10 @@ import surfer
 
 import ui
 
-W, H = 1024, 600
+# The screen an app gets. NOT the panel: the task bar owns the bottom
+# ui.BAR_H of it permanently, and anything drawn below APP_H is behind
+# it. surfer.init() below still takes the physical ui.H.
+W, H = ui.W, ui.APP_H
 
 BG = surfer.rgb(16, 18, 24)
 CARD = surfer.rgb(28, 32, 42)
@@ -272,5 +275,5 @@ def main():
 
 
 if __name__ == "__main__":
-    surfer.init(W, H)
+    surfer.init(ui.W, ui.H)
 main()

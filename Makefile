@@ -227,6 +227,15 @@ test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_synth.py)
 
+# The task bar, headless: slot layout at every app count, which button is
+# sunken, close boxes, and that a full node pool cannot break switching.
+# Bare UIScreens rather than real apps -- eight real ones do not fit in
+# surfer's node pool, and the bar cannot tell the difference.
+.PHONY: test-taskbar
+test-taskbar: mac
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		$(MPY_UNIX) $(abspath tools/test_taskbar.py)
+
 # Rally 1000's rule engine, headless: whole games played by the app's own
 # AI on both sides. It counts the deck after every single card, which is
 # the only way to catch a card played twice, and it needs the games rather
