@@ -39,7 +39,16 @@ def run(script, args):
     io = edit._TulipIO(term)
     left = list(script)
 
+    slow = [False]
+
     def collect():
+        # Deliver a key every OTHER call, so rd() genuinely runs dry and
+        # YIELDS in between. Feeding one every time means the whole
+        # session runs inside a single next() and the suspend/resume this
+        # test exists to cover never happens.
+        slow[0] = not slow[0]
+        if slow[0]:
+            return
         # ^Q when the script runs dry, so a wrong assumption fails the
         # test instead of hanging it
         io.pending += left.pop(0) if left else "\x11"
@@ -123,7 +132,12 @@ def edit_session(script, start):
     io2 = edit._TulipIO(t2)
     left = list(script)
 
+    slow = [False]
+
     def collect():
+        slow[0] = not slow[0]
+        if slow[0]:
+            return               # make rd() yield between keys, as above
         if not left:
             # Never feed a filler key here: a modified buffer answers ^Q
             # with "quit without saving?", and a script that keeps saying
@@ -192,6 +206,71 @@ check("new file written", open(FILE).read(), "line one\nline two\n")
 # doesn't depend on any assumption about pye's navigation.
 run(list("X") + ["\x13", "\r", "\x11"], ("test.txt",))
 check("edited in place", open(FILE).read(), "Xline one\nline two\n")
+
+# ---- 3b. EVERY call into the generator path must be `yield from`
+#
+# The one that got away was `slot[index].line_edit(...)` in pye_edit --
+# not `self.line_edit(`, so the grep that found the others missed it, and
+# a plain call returns the GENERATOR instead of the answer. It showed up
+# as a file named "<generator object 'line_edit' at ...>" in the status
+# bar. A scenario test only catches the paths it happens to walk; this
+# reads the source and catches all of them.
+GEN_CALLS = (".line_edit(", ".get_input()", ".handle_edit_keys(",
+             ".edit_loop()")
+bad = []
+try:
+    src = open(edit.__file__.rsplit("/", 1)[0] + "/tulip_pye.py").read()
+except OSError:
+    src = ""                     # frozen build: nothing to read, skip
+for i, line in enumerate(src.split("\n")):
+    code = line.split("#")[0]
+    if code.lstrip().startswith("def "):
+        continue
+    for call in GEN_CALLS:
+        if call in code and "yield from" not in code:
+            bad.append("%d: %s" % (i + 1, line.strip()))
+check("every generator call is yield from", bad, [])
+
+# ---- 3c. opening a file the way the tree does: ^O, the name, Enter
+opened = []
+t3 = vt.Terminal()
+io3 = edit._TulipIO(t3)
+_orig_view = io3.on_view
+
+
+def _watch(ed, top, total, height):
+    opened.append(ed.fname)
+    _orig_view(ed, top, total, height)
+
+
+io3.on_view = _watch
+script3 = ["\x0f"] + list("test.txt") + ["\r"] + ["\x11"] * 12
+slow3 = [False]
+
+
+def collect3():
+    slow3[0] = not slow3[0]
+    if slow3[0] or not script3:
+        return
+    io3.pending += script3.pop(0)
+
+
+io3._collect = collect3
+g3 = pye_edit(([""],), tab_size=4, undo=50, io_device=io3)
+try:
+    for _ in range(20000):
+        try:
+            next(g3)
+        except StopIteration:
+            break
+        surfer.tick()
+finally:
+    g3.close()
+    t3.close()
+check("^O opens the named file", "test.txt" in opened, True)
+check("...and not a generator object",
+      [f for f in opened if "generator" in str(f)], [])
+
 
 # ---- 4. the editor as an APP
 #

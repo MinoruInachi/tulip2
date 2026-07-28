@@ -1448,7 +1448,8 @@ def pye_edit(content, tab_size=4, undo=50, io_device=None):
                     break
                 del slot[index]
             elif key == KEY_GET:
-                f = slot[index].line_edit("Open file: ", "", Editor.file_char)
+                f = yield from slot[index].line_edit(
+                    "Open file: ", "", Editor.file_char)
                 if f is not None:
                     slot.append(Editor(tab_size, undo, io_device))
                     index = len(slot) - 1

@@ -643,8 +643,18 @@ editing logic never learns its keyboard got slower.
 
 **Everything on that path has to be `yield from`**, the nested prompt
 loops included (`line_edit` is Save As, Find, Replace and every y/N), or
-the call quietly returns a generator object instead of an answer and the
-editor compares a filename against `<generator>`.
+the call quietly returns a generator object instead of an answer. That
+shipped once: `pye_edit`'s own open-file prompt is
+`slot[index].line_edit(...)`, not `self.line_edit(`, so the grep that
+found the other eleven missed it, and tapping a file in the tree opened a
+buffer named `<generator object 'line_edit' at ...>`. `make test-edit`
+now READS THE SOURCE and fails on any un-yielded call — a scenario test
+only covers the paths it happens to walk, and this is a whole class.
+
+The test harness also hands pye a key on every OTHER `_collect`, so
+`rd()` genuinely runs dry and yields between keystrokes. Feeding one
+every time runs the whole session inside a single `next()`, and the
+suspend/resume the test exists to cover never happens.
 
 What it buys: the editor is a `UIScreen` with a task-bar slot, you can
 switch away and back, and the red x quits it. It also unblocks WEB, where
