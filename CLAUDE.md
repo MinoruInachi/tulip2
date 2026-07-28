@@ -723,6 +723,15 @@ roots inside `surfer.init()` — so the window between `mp_init()` and that
 call is one where any surfer call that writes through a root is a store
 fault, and a store fault at boot is a machine that never comes back.
 
+**Both ends are fixed now.** surfer deleted the only root a pre-init call
+could reach (`surfer_pins`, via `widget_font`) rather than trying to
+reset it — there is no per-session hook to reset it from, since a
+built-in module's `__init__` fires on every import and not once per VM.
+See surfer's CLAUDE.md, "A root pointer dies with the VM". The rule
+below still stands on this side and is the one to design to: **the
+session boundary is `surfer.init()`**, so nothing tulip5 does may reach
+surfer before it.
+
 That window is not theoretical: `ui.py` used to call
 `surfer.widget_font(FONT_SMALL)` at IMPORT time, and `tulip.py` imports
 `ui` at line 12 and reaches `surfer.init()` at line 409. Every single
