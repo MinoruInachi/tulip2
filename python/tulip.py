@@ -426,7 +426,7 @@ def main():
     ui.FONT_MID = prefs.get("font_mid")
     ui.FONT_BIG = prefs.get("font_big")
     ui.FONT_MONO = prefs.get("font_mono")
-    surfer.widget_font(ui.FONT_SMALL)
+    ui.chrome_font()        # after init(), and after prefs picked the face
     bg = prefs.get("console_bg")
     if bg is not None:
         global CONSOLE_BG

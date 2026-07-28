@@ -712,6 +712,43 @@ if __name__ == "__main__":      # imported by tulip mode -> screen is up
     surfer.init(W, H)
 ```
 
+### ...and nothing may call surfer BEFORE init, either
+
+A soft reset is the other half of that rule, and it is the half that
+kills the machine. **MicroPython does not clear a C module's GC roots on
+Ctrl-D, but it does wipe the heap under them**: `mp_init()` leaves every
+`MP_REGISTER_ROOT_POINTER` exactly as the dead session left it, pointing
+into memory `gc_init()` has just handed back. surfer drops its own stale
+roots inside `surfer.init()` — so the window between `mp_init()` and that
+call is one where any surfer call that writes through a root is a store
+fault, and a store fault at boot is a machine that never comes back.
+
+That window is not theoretical: `ui.py` used to call
+`surfer.widget_font(FONT_SMALL)` at IMPORT time, and `tulip.py` imports
+`ui` at line 12 and reaches `surfer.init()` at line 409. Every single
+Ctrl-D on the P4X died there — `MPY: soft reboot` and then `Guru
+Meditation Error: Core 1 panic'ed (Store access fault)`, measured 5/5.
+The chrome font is now `ui.chrome_font()`, called by tulip.py once prefs
+have picked the face and by `UIScreen.__init__` for a standalone app —
+both of which are necessarily after `surfer.init()`, and the latch means
+the face is still set once, before any chrome is baked.
+
+Two things worth keeping:
+
+- **The bisect exonerated the obvious suspect.** surfer's registry rework
+  (`b2c22c3f`, wrappers keyed by pool slot) looked like the cause and was
+  not: `4cd096b5`, its parent's parent, crashes 5/5 the same way. The bug
+  is as old as `registry_add`; what made it fire was a tulip5 commit
+  (`7339d50`, "chrome follows the house font") adding the first surfer
+  call that ran before `surfer.init()`.
+- **Symbolise against the RIGHT rom.** `MEPC` landed at `0x4fc1a59e`,
+  below `.iram0.text` — the boot ROM, so the app `.elf` gives `??`. Our
+  P4X is rev v3.2 and its ROM is **eco7**; IDF only ships
+  `esp32p4_rev0_rom.elf`, which named a plausible but WRONG function.
+  What actually decoded the crash was the **stack**, whose flash-text
+  addresses are all in the app elf: `mod_widget_font` → `registry_pin` →
+  `mp_obj_list_append` (in `T0`), under `mp_import_name` of `ui`.
+
 ## Settings
 
 `settings` is the app; **`prefs.py` is the file behind it** — one file of

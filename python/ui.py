@@ -118,7 +118,25 @@ FONT_MONO = prefs.get("font_mono")   # the console: a textgrid needs mono
 # system quietly disagrees with the text beside it. Widgets built after
 # this call follow (a button bakes its label node when it is made), and
 # nothing here is built before it.
-surfer.widget_font(FONT_SMALL)
+#
+# It is NOT made at import. surfer's contract is init() first, and this
+# module is imported long before tulip.py reaches surfer.init() — which
+# on a SOFT RESET is fatal: MicroPython does not clear a C module's GC
+# roots on Ctrl-D but does wipe the heap under them, and surfer drops its
+# stale roots inside init(). Calling in before that appends to a list
+# that no longer exists: a store fault and a dead machine, every Ctrl-D.
+# tulip.py makes the call itself once prefs are loaded; a standalone app
+# gets it from the first UIScreen, which cannot exist before init either.
+_chrome_font = False
+
+
+def chrome_font():
+    """Point surfer's widget chrome at the house face. Idempotent, and
+    safe to call only once surfer.init() has run."""
+    global _chrome_font
+    if not _chrome_font:
+        surfer.widget_font(FONT_SMALL)
+        _chrome_font = True
 
 # ---- what can be run ----
 #
@@ -308,6 +326,11 @@ def run_standalone():
 class UIScreen:
     def __init__(self, name, activate=None, deactivate=None, quit=None,
                  frame=None, game=False):
+        # The house chrome face, for a standalone app that has no tulip to
+        # set it. Here because a screen needs a node pool, so surfer.init()
+        # has certainly run — and an app builds its widgets after making
+        # its screen, so nothing chrome is baked before this.
+        chrome_font()
         # a second instance of the same app gets its own slot rather than
         # silently replacing the first
         if name in running:
