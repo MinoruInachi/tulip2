@@ -414,21 +414,40 @@ This arrived with amy 1.2.94 (its resolver used to be inside an
 
 ## Scrollbars
 
-One surfer widget, three units. `surfer.scrollbar(x, y, len)` takes
+One surfer widget, two units left. `surfer.scrollbar(x, y, len)` takes
 `set_range(total, visible, pos)` and reports a dragged position through
-`.callback`; it hides itself when there is nothing to scroll. The console
-feeds it rows of scrollback, the editor lines of the document (tulip-pye
-calls `io_device.on_view` after each redraw, a TULIP hook upstream has
-no), and gamma9001's sound chooser pixels of scrollview offset. Each
-polls once a frame to stay in step, because the underlying thing can also
-be moved directly — dragging the console text, paging in the editor,
-flicking the list.
+`.callback`; it hides itself when there is nothing to scroll. The editor
+feeds it lines of the document (tulip-pye calls `io_device.on_view` after
+each redraw, a TULIP hook upstream has no), and gamma9001's sound chooser
+pixels of scrollview offset. Each polls once a frame to stay in step,
+because the underlying thing can also be moved directly — paging in the
+editor, flicking the list.
+
+**A bar is OPT-IN and is NOT free — do not put a full-height one over a
+fast-scrolled view.** Nothing in surfer ever creates one; it is four
+explicit lines (make, add, `.callback`, poll `set_range`). But it is
+repainted every frame its thumb moves, and a stretched 9-patch costs one
+hal op per source tile, so the taller the bar the worse it gets — cost is
+dead proportional to length (measured: a 512px bar costs 5.1x a 100px
+one). Two arrangements make it much worse still:
+
+- a view the FULL WIDTH of the screen with the bar on top of it, so every
+  hal shift has to repair the bar (`surf_damage_above`). Leave the bar a
+  gutter — the scrollview should stop short of it.
+- a bar spanning the whole height, whose thumb is then most of the track.
+
+gamma9001's channel rows had both, and dragging them cost 43-67 ms/frame
+against 4.8-7.8 with no bar. It now has none, and the console's is behind
+`CONSOLE_SCROLLBAR = False`. Whole-screen scrolling does not need one:
+you can see where you are. A bounded list you cannot eyeball — the sound
+chooser's 155 rows — is what a bar is for.
 
 ## Console scrollback
 
 The console keeps ten screens of history (`SCROLLBACK` in tulip.py):
-drag it to look back, a thin bar shows on the right while there is
-history, and typing snaps to the bottom. That is surfer's textgrid
+drag it to look back, and typing snaps to the bottom. The visible bar is
+off (`CONSOLE_SCROLLBAR`) for the reason in Scrollbars above — the
+scrollback itself is untouched. That is surfer's textgrid
 feature (`grid.scrollback(mult)`, `grid.view()`, `grid.history()`), not
 tulip code — see surfer's CLAUDE.md for the ring.
 
@@ -780,13 +799,41 @@ midi_in, cv_out/cv_in, set_cv_from_osc, limits); the frozen `amy` package
 binds it. An APP should not send to a hardcoded synth number — see
 `synth.py` above.
 
-**FreeRTOS tick is 1 kHz (sdkconfig.surfer), and must stay 1 kHz**: amy
-computes its MIDI uart timeout as `1/portTICK_PERIOD_MS`, which at MP's
-default 100 Hz tick is integer-zero — the MIDI task then busy-spins
-core 0 at 100% at priority MAX-2, starving esp_timer. Found as
-"parallax cpu reads 100%/14%". Note sdkconfig defaults only apply to a
-FRESH build dir: after changing them, delete build-*/sdkconfig or the
-cached config silently wins.
+**FreeRTOS tick is 250 Hz (sdkconfig.surfer), and BOTH ends of the range
+are wrong.** It was 1 kHz to work around amy, whose MIDI uart timeout was
+`1/portTICK_PERIOD_MS` — integer-zero at MP's default 100 Hz, so the read
+never blocked and the MIDI task busy-spun core 0 at priority MAX-2,
+starving esp_timer (found as "parallax cpu reads 100%/14%"). amy fixed it
+upstream (shorepine/amy#960 floors it at one tick; the obvious patch is
+also wrong — `pdMS_TO_TICKS(1)` is `(1*100)/1000 == 0` at 100 Hz too).
+
+But 1 kHz costs ~2 ms on EVERY frame, and 100 Hz breaks the AUDIO: a tick
+is then 10 ms against a 5.8 ms AMY block, so anything pacing on ticks
+misses every block — ear-verified as clicking, pitched-down output.
+Measured on the P4X, tick rate the only variable:
+
+| | 1000 Hz | 250 Hz | 100 Hz | BENCH.md |
+|---|---|---|---|---|
+| bare `surfer.tick()`, no damage | 2472 us | 486 us | 518 us | — |
+| compose 128x128 | 5157 | 1237 | 1261 | 1208 |
+| compose 1024x600 | 22645 | 20382 | 20294 | 20109 |
+| audio | clean | clean | **CLICKS** | — |
+
+It is a CLIFF, not a gradient — 250 Hz measures the same as 100 Hz, and
+only the 1 ms period is expensive. Mechanism still unknown, so 250 is
+empirical: it is the lowest rate tested that keeps the audio, and it
+costs nothing measurable. A fixed per-tick cost hits a frame-rate-LOCKED
+game and a scrollview alike, which is why 1 kHz showed up as parallax at
+~22 fps against its own 30 fps lock AND as slow gamma9001 scrolling.
+
+Two process lessons from finding it, both of which cost real time:
+sdkconfig defaults only apply to a FRESH build dir — after changing them
+delete `build-*/sdkconfig` or the cached config silently wins — and that
+applies to BISECTS: reusing one build dir across checkouts pins every
+firmware to the FIRST checkout's config, which silently cleared surfer,
+AMY, the drums partition and Voices in turn before the sdkconfig diff
+exposed it. Diff the generated sdkconfig against the known-bad build
+before believing any bisect verdict.
 
 Build landmines documented in micropython.cmake, learned the hard way:
 MP compiles usermod sources into TWO cmake targets in different
