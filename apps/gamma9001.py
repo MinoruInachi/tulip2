@@ -27,11 +27,18 @@ import ui
 # ui.BAR_H of it permanently, and anything drawn below APP_H is behind
 # it. surfer.init() below still takes the physical ui.H.
 W, H = ui.W, ui.APP_H
-# Bottom bar: tulip's `apps` button lives at y 566..594, so the scrolling
-# rows stop here and it sits on static black instead of over a hal-shifted
-# view. See the note at the scrollview for why that matters.
-BAR = 36
-ROWS_BOT = H - BAR                # 564
+# The rows run to the bottom of the app's screen. They used to stop 36px
+# short, on a static black strip, because tulip's `apps` button then
+# FLOATED OVER the app at y 566..594 and a button sitting on a
+# fast_scroll view is repaired at scroll rate (surf_damage_above).
+#
+# The task bar replaced that floating chrome, and replacing it is the
+# reason the task bar exists: it is a RESERVED strip below APP_H, a
+# sibling of the app's group rather than something on top of it, so
+# nothing overlaps the view any more and there is nothing to repair. The
+# strip was protecting a button that no longer exists, and left 36px of
+# black above the bar for its trouble.
+ROWS_BOT = H
 
 # tulip5's UI faces, surfer built-ins by name (see tulip.py): Adobe X11
 # Helvetica, a real bitmap face at each designed size.
@@ -371,11 +378,12 @@ def main():
     # not a layout preference. A fast_scroll view shifts pixels with the
     # hal, and everything painted ABOVE the shifted rect then has to be
     # repaired (surf_damage_above — the fix that stopped tulip's task bar
-    # smearing). This view used to run to y=600, which contains tulip's
-    # `apps` button (y 566..594), so every scrolled frame re-damaged the
+    # smearing). This view used to run to y=600, which contained tulip's
+    # floating `apps` button, so every scrolled frame re-damaged the
     # chrome at scroll rate — the same thing that had parallax at 24 fps.
-    # Ending at ROWS_BOT leaves the button on a static bar with nothing
-    # shifting under it. switch/quit (y 4..30) are already above y=52.
+    # It now ends at APP_H, where the task bar begins: the bar is a
+    # sibling BELOW the app rather than an overlay on it, so the shift
+    # and the chrome no longer intersect and neither pays for the other.
     # W - 16, not W: the rows already leave a 16px gutter, and the
     # scrollbar lives in it. A fast_scroll view shifts pixels with the
     # hal, and everything painted ABOVE the shifted rect must then be
@@ -395,11 +403,6 @@ def main():
     # The rows are eight big obvious things — you can see where you are.
     # The sound chooser keeps its bar: 155 rows, and there the position
     # is genuinely not guessable.
-
-    # The bar the `apps` button sits on. Static and opaque, added AFTER
-    # the scrollview so it paints over anything the view would otherwise
-    # show through at the seam.
-    root.add(surfer.rect(0, ROWS_BOT, W, BAR, surfer.rgb(0, 0, 0)))
 
     pads = []
     name_lbls = []
