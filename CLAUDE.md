@@ -675,6 +675,16 @@ have to reboot to believe is one you stop trusting:
 | volume | immediately, one machine-wide AMY message |
 | wifi | device only (`prefs.wifi_supported()`), and not wired to a radio — the fields exist so the file has somewhere to keep them |
 
+There is also a **reboot** button, calling `tulip.reboot()` — the same
+API `reboot` at the prompt uses, which returns a message instead of
+resetting on a build whose `machine` has no `reset` (desktop, web). It
+takes TWO taps and the arm lapses after a few seconds: a hard reset
+loses the REPL, every running app and anything unsaved, and this button
+is on a touchscreen next to `save`. It reaches the host through
+`sys.modules["tulip"]`, NOT `import tulip` — importing that name BOOTS a
+Tulip, so a standalone `micropython apps/settings.py` would have
+answered the button by building a second machine on top of the first.
+
 The font picker is a LIST, not four dropdowns: the registry has 44 faces
 and a 44-item popup is taller than the screen. Each row draws its own
 name in its own face at its own line height — the only honest way to pick

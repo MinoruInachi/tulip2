@@ -37,6 +37,7 @@ DIM = surfer.rgb(140, 144, 156)
 ACC = surfer.rgb(120, 200, 255)
 OK = surfer.rgb(90, 230, 130)
 ROWH = 26
+REBOOT_ARM = 240      # frames the reboot button stays armed (~4s at 60)
 
 # the four font slots, in the order they are shown
 SLOTS = (("font_small", "labels"), ("font_mid", "body"),
@@ -289,10 +290,45 @@ def main():
         fields = {}
 
     # ------------------------------------------------------ save
-    save_b = surfer.button(760, 516, 110, 30, "save")
+    #
+    # y=526 clears the wifi panel, which on DEVICE runs 430..522 — at 516
+    # these sat on top of it, and only on device, which is the kind of
+    # thing you find on hardware a month later.
+    save_b = surfer.button(820, 526, 110, 30, "save")
     root.add(save_b)
-    reset_b = surfer.button(640, 516, 110, 30, "defaults")
+    reset_b = surfer.button(700, 526, 110, 30, "defaults")
     root.add(reset_b)
+    # ...and reboot is off on its own at the far left of the row, because
+    # it is the one button here you cannot take back.
+    reboot_b = surfer.button(516, 526, 110, 30, "reboot")
+    root.add(reboot_b)
+
+    # Two taps, not one: a hard reset loses the REPL, every running app
+    # and anything unsaved, and this button is on a touchscreen next to
+    # "save". The arm lapses on its own after a few seconds (counted in
+    # step below) so a stray tap does not leave it cocked.
+    reboot_armed = [0]
+
+    def do_reboot(_v=None):
+        if not reboot_armed[0]:
+            reboot_armed[0] = REBOOT_ARM
+            reboot_b.label = "sure?"
+            say("tap again to restart - unsaved settings will be lost")
+            return
+        reboot_armed[0] = 0
+        reboot_b.label = "reboot"
+        # sys.modules, NOT `import tulip`: importing that name BOOTS a
+        # Tulip (CLAUDE.md, "import tulip is a name amy also wants"), so
+        # a standalone `micropython apps/settings.py` would answer the
+        # reboot button by building a second machine on top of the first.
+        # Nothing to reboot when we are not running under one anyway.
+        host = sys.modules.get("tulip")
+        if host is None:
+            say("reboot: only from tulip (this is a standalone run)")
+            return
+        msg = host.reboot()         # does not come back when it works
+        say("reboot: %s" % msg)
+    reboot_b.callback = do_reboot
 
     def do_save(_v=None):
         for key, ti in fields.items():
@@ -313,7 +349,7 @@ def main():
         cp.value = surfer.rgb(36, 26, 62)
         vol.value = 0.5
         set_vol(0.5)
-        say("defaults restored — not saved until you press save")
+        say("defaults restored - not saved until you press save")
     reset_b.callback = do_reset
 
     # ------------------------------------------------------ keys
@@ -323,6 +359,11 @@ def main():
         for k in surfer.keys():
             for ti in fields.values():
                 ti.key(k)
+        if reboot_armed[0]:
+            reboot_armed[0] -= 1
+            if not reboot_armed[0]:
+                reboot_b.label = "reboot"
+                say("reboot: cancelled")
         return True
 
     slot_text()

@@ -224,6 +224,35 @@ class _Clear:
         self.c.clear()
 
 
+def reboot():
+    """Hard-reset the machine. The API; `reboot` at the prompt and the
+    settings app's button are both this.
+
+    Does NOT return when it works. When it cannot — a build whose
+    `machine` has no reset — it returns a string saying why, so a caller
+    can put that wherever it shows text rather than this having to know
+    about consoles."""
+    # Web keeps its files in IndexedDB until told; a no-op elsewhere, but
+    # a reboot is exactly the moment an unflushed write is lost.
+    try:
+        import fs
+        fs.sync()
+    except ImportError:
+        pass
+    # Guarded on machine.reset rather than on the platform name: the unix
+    # port builds `machine` too (MICROPY_PY_MACHINE) but gives it no
+    # reset, so asking the attribute is the portable question.
+    try:
+        import machine
+        reset = getattr(machine, "reset", None)
+    except ImportError:
+        reset = None
+    if reset is None:
+        return "not on this build - close the window instead"
+    reset()                          # does not return
+    return None                      # unreachable; keeps the shape honest
+
+
 class _Reboot:
     """`reboot` bare at the prompt — the same idiom as `clear`.
 
@@ -234,10 +263,9 @@ class _Reboot:
     holding nodes. That asymmetry is why synth.reset() has to run at boot
     (see below). `reboot` skips all of it and comes up from the bootloader.
 
-    Guarded on `machine.reset` rather than on the platform name: the unix
-    port builds `machine` too (MICROPY_PY_MACHINE) but gives it no reset,
-    so asking the attribute is the portable question. Desktop and web say
-    so instead of failing with an AttributeError at the prompt.
+    All it adds over `tulip.reboot()` is the bare-name idiom and somewhere
+    to print the answer when the machine cannot be reset — desktop and web
+    say so instead of failing with an AttributeError at the prompt.
     """
 
     def __init__(self, console):
@@ -248,22 +276,9 @@ class _Reboot:
         return ""
 
     def __call__(self):
-        # Web keeps its files in IndexedDB until told; a no-op elsewhere,
-        # but a reboot is exactly the moment an unflushed write is lost.
-        try:
-            import fs
-            fs.sync()
-        except ImportError:
-            pass
-        try:
-            import machine
-            reset = getattr(machine, "reset", None)
-        except ImportError:
-            reset = None
-        if reset is None:
-            self.c.write("reboot: not on this build - close the window instead\n")
-            return
-        reset()                      # does not return
+        msg = reboot()
+        if msg:
+            self.c.write("reboot: %s\n" % msg)
 
 
 class Repl:
