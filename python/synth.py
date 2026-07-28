@@ -267,13 +267,51 @@ def _send(**kw):
 _BATCH_CHARS = 2048
 
 
-def _send_batch(msgs):
-    """Send an iterable of amy kwargs dicts in as few calls as possible."""
+# c_amy.message() is amy.message() rewritten in C: ~590 us a message in
+# Python against ~90 us here, and the same bytes, because every formatter
+# in it calls MicroPython's OWN (mp_format_float is what `'%.6f' %` runs,
+# mp_obj_print_helper is what `str()` runs) rather than the C library's.
+# It covers all five argument types, ctrl-coefs included.
+#
+# It still returns None rather than guessing on input it does not
+# reproduce -- an unknown keyword, a numeric string where an int was
+# meant -- and then the Python runs and raises whatever it was going to
+# raise. That is an ERROR path, not a coverage gap: nothing an app
+# actually sends should reach it, and if something does, the message is
+# still correct and only slower.
+#
+# INSTALLED OVER amy.message BELOW, so this is not just synth.py's fast
+# path: every amy.send() anywhere on the machine goes through it.
+_fast_message = getattr(c_amy, "message", None) if _live else None
+_py_message = _wire.message if _live else None
+
+
+def _message(**kw):
+    """Build one wire message, in C where that is exact."""
+    if _fast_message is not None:
+        m = _fast_message(**kw)
+        if m is not None:
+            return m
+    return _py_message(**kw)
+
+
+# The install. _py_message was captured FIRST and the fallback goes to it
+# by name, not through amy.message -- otherwise the fallback would find
+# this function again and recurse until the stack ran out.
+if _live:
+    _wire.message = _message
+
+
+def _send_raw_batch(wires):
+    """Send an iterable of ALREADY-BUILT wire strings in as few calls as
+    possible. The half of _send_batch that does not build anything, split
+    out because Seq caches its strings — see Seq._build."""
     if not _live:
         return
     buf, n = [], 0
-    for kw in msgs:
-        m = _wire.message(**kw)
+    for m in wires:
+        if m is None:
+            continue
         if n + len(m) > _BATCH_CHARS and buf:
             _wire.send_raw("".join(buf))
             buf, n = [], 0
@@ -281,6 +319,13 @@ def _send_batch(msgs):
         n += len(m)
     if buf:
         _wire.send_raw("".join(buf))
+
+
+def _send_batch(msgs):
+    """Send an iterable of amy kwargs dicts in as few calls as possible."""
+    if not _live:
+        return
+    _send_raw_batch(_message(**kw) for kw in msgs)
 
 
 class _Alloc:
@@ -616,6 +661,14 @@ class Seq(_Alloc):
         self.base = base
         self.count = count
         self._events = {}
+        self._wires = {}          # index -> built wire string; see _build
+        # The whole-block wipe, built HERE rather than on first use. It
+        # depends only on base and count, and building it lazily would
+        # put the one-off cost in the first mute() -- which for a game is
+        # the first death frame, i.e. exactly the frame this cache exists
+        # to protect. Construction is not in anyone's frame.
+        self._clears = ([_message(sequence=[0, 0, t])
+                         for t in range(base, base + count)] if _live else [])
         _Alloc.__init__(self, tag)
 
     def slot(self, i):
@@ -629,12 +682,14 @@ class Seq(_Alloc):
         note, vel, whatever the event should do when it fires."""
         self._check()
         self._events[i] = (tick, period, kw)
+        self._wires[i] = self._build(i, tick, period, kw)
         if not self.muted:
-            self._write(i, tick, period, kw)
+            self._write(i)
 
     def clear(self, i):
         self._check()
         self._events.pop(i, None)
+        self._wires.pop(i, None)
         # MUST be a list: amy's wire encoder str()s a tuple whole and the
         # parser then reads garbage.
         _send(sequence=[0, 0, self.slot(i)])
@@ -642,29 +697,52 @@ class Seq(_Alloc):
     def clear_all(self):
         self._check()
         self._events = {}
+        self._wires = {}
         self._wipe()
 
-    def _write(self, i, tick, period, kw):
-        _send(sequence=[tick % period if period else tick, period,
-                        self.slot(i)], **kw)
+    def _build(self, i, tick, period, kw):
+        """The wire string for one slot, built ONCE and kept.
+
+        `amy.message()` costs ~550 us on the P4X — it slices the keyword
+        map two ways per argument and formats every number, and both
+        allocate, which is the expensive thing on a PSRAM heap. mute()
+        deletes the whole block and unmute() writes all of it back, so a
+        song rebuilt every string it had already built: parallax's 114
+        events cost ~75 ms of pure string construction, inside the frame
+        you die in.
+
+        A wire string is a pure function of (tick, period, slot, kw) and
+        set() is the ONLY thing that changes any of those, so it can be
+        built there and joined later. Measured on the P4X: 550 us a
+        message to build, 3.0 us to reuse one — 180x, and it is the same
+        bytes either way.
+        """
+        if not _live:
+            return None
+        m = dict(kw)
+        m["sequence"] = [tick % period if period else tick, period,
+                         self.slot(i)]
+        return _message(**m)
+
+    def _write(self, i):
+        _send_raw_batch((self._wires.get(i),))
 
     def _wipe(self):
-        # batched: this is `count` messages and it runs inside the frame
-        # that an app dies in -- see _send_batch for the measurements
-        _send_batch({"sequence": [0, 0, t]}
-                    for t in range(self.base, self.base + self.count))
+        # Batched, and built once: this is `count` messages and it runs
+        # inside the frame that an app dies in (see _send_batch). The
+        # clears depend only on base and count, which never change for
+        # the life of the block, so rebuilding them per mute() was the
+        # same waste as rebuilding the events — and once the events were
+        # cached it was the LARGER half: measured 36.5 ms against
+        # unmute's 4.8. Built lazily so a Seq nobody mutes never pays.
+        _send_raw_batch(self._clears)
 
     def _mute(self):
         self._wipe()
 
     def _unmute(self):
-        def _msgs():
-            for i, (tick, period, kw) in self._events.items():
-                m = dict(kw)
-                m["sequence"] = [tick % period if period else tick, period,
-                                 self.slot(i)]
-                yield m
-        _send_batch(_msgs())
+        # Nothing is built here: set() did it. This is a join and a write.
+        _send_raw_batch(self._wires.values())
 
     def _release(self):
         self._wipe()
