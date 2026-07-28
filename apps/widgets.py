@@ -111,47 +111,47 @@ def main():
     # ------------------------------------------------------------ knob
     # surfer.knob(x, y, size) — value is a float 0..1; the third arg only
     # picks a style, anything under 52 gets the 40px art.
-    card(24, 252, 300, 190, "knob")
-    k_out = readout(44, 410, "big 0.50   small 0.50")
+    card(24, 246, 300, 190, "knob")
+    k_out = readout(44, 404, "big 0.50   small 0.50")
 
     def knob_moved(_v):
         k_out.set_text("big %.2f   small %.2f" % (kb.value, ks.value))
-    kb = surfer.knob(56, 296, 64)
+    kb = surfer.knob(56, 290, 64)
     kb.callback = knob_moved
     root.add(kb)
-    root.add(surfer.label("64px", 64, 366, DIM, FONT_SMALL))
-    ks = surfer.knob(180, 308, 40)
+    root.add(surfer.label("64px", 64, 360, DIM, FONT_SMALL))
+    ks = surfer.knob(180, 302, 40)
     ks.callback = knob_moved
     root.add(ks)
-    root.add(surfer.label("40px", 186, 366, DIM, FONT_SMALL))
+    root.add(surfer.label("40px", 186, 360, DIM, FONT_SMALL))
     kb.value = 0.5
     ks.value = 0.5
 
     # ---------------------------------------------------------- slider
     # surfer.slider(x, y, w, h) — VERTICAL only (the cap centers on the
     # finger and drags along h); value is a float 0..1.
-    card(340, 252, 220, 190, "slider")
-    s_out = readout(360, 410, "0.75  0.25")
+    card(340, 246, 220, 190, "slider")
+    s_out = readout(360, 404, "0.75  0.25")
 
     def slider_moved(_v):
         s_out.set_text("%.2f  %.2f" % (s1.value, s2.value))
-    s1 = surfer.slider(370, 292, 48, 108)
+    s1 = surfer.slider(370, 286, 48, 108)
     s1.callback = slider_moved
     root.add(s1)
-    s2 = surfer.slider(450, 292, 48, 108)
+    s2 = surfer.slider(450, 286, 48, 108)
     s2.callback = slider_moved
     root.add(s2)
     s1.value = 0.75
     s2.value = 0.25
-    root.add(surfer.label("vertical only", 360, 426, DIM, FONT_SMALL))
+    root.add(surfer.label("vertical only", 360, 420, DIM, FONT_SMALL))
 
     # -------------------------------------- scrollview + scrollbar (v)
     # The canonical pair: the scrollview owns the content, the bar owns
     # nothing and is told the range in whatever unit suits the caller —
     # pixels here. Both directions are wired, because the content can
     # also be dragged directly.
-    card(576, 252, 300, 190, "scrollview + scrollbar")
-    sv = surfer.scrollview(596, 292, 232, 116)
+    card(576, 246, 300, 190, "scrollview + scrollbar")
+    sv = surfer.scrollview(596, 286, 232, 116)
     root.add(sv)
     ROWH = 22
     rows = 18
@@ -160,26 +160,26 @@ def main():
                            surfer.rgb(38, 44, 58) if i % 2 else
                            surfer.rgb(46, 52, 68)))
         sv.add(surfer.label("row %d" % i, 10, i * ROWH + 5, INK, FONT_SMALL))
-    vbar = surfer.scrollbar(838, 292, 116)
+    vbar = surfer.scrollbar(838, 286, 116)
     root.add(vbar)
     total = rows * ROWH
     vbar.set_range(total, 116, 0)
     vbar.callback = lambda pos: sv.scroll_to(0, int(pos))
-    v_out = readout(596, 414, "offset: 0 px")
+    v_out = readout(596, 408, "offset: 0 px")
 
     # ------------------------------------------- scrollbar (horizontal)
     # Same widget, vertical=False. Here the unit is "columns of a strip",
     # to make the point that the bar never learns what it scrolls.
-    card(24, 456, 400, 122, "scrollbar (horizontal)")
-    strip = surfer.scrollview(48, 490, 352, 34)   # clips, so it can pan
+    card(24, 444, 400, 110, "scrollbar (horizontal)")
+    strip = surfer.scrollview(48, 478, 352, 34)   # clips, so it can pan
     root.add(strip)
     COLS = 40
     for i in range(COLS):
         strip.add(surfer.rect(i * 30, 0, 26, 30,
                               surfer.rgb(40 + i * 4 % 140, 60, 120)))
         strip.add(surfer.label("%d" % i, i * 30 + 6, 8, INK, FONT_SMALL))
-    h_out = readout(48, 550, "column 0 of 40")
-    hbar = surfer.scrollbar(48, 532, 352, False)
+    h_out = readout(48, 538, "column 0 of 40")
+    hbar = surfer.scrollbar(48, 520, 352, False)
     root.add(hbar)
     hbar.set_range(COLS * 30, 352, 0)
 
@@ -190,53 +190,51 @@ def main():
     # no border, no keyboard - so a field is a rect with one of these on
     # top. Taps place the caret; keys arrive through .key(), one event at
     # a time, and it says whether it took them.
-    card(436, 456, 240, 122, "textinput")
-    root.add(surfer.rect(452, 492, 208, 26, surfer.rgb(18, 20, 26)))
-    field = surfer.textinput(457, 497, 198, INK, FONT_MID)
+    card(436, 444, 240, 110, "textinput")
+    root.add(surfer.rect(452, 480, 208, 26, surfer.rgb(18, 20, 26)))
+    field = surfer.textinput(457, 485, 198, INK, FONT_MID)
     field.text = "type here"
     root.add(field)
-    t_out = readout(452, 528, "9 chars, caret 9")
-    root.add(surfer.label("tap to place the caret", 452, 548, DIM, FONT_SMALL))
+    t_out = readout(452, 516, "9 chars, caret 9")
+    root.add(surfer.label("tap to place the caret", 452, 536, DIM, FONT_SMALL))
 
     # ----------------------------------------------------------- label
     # Not interactive, but part of the widget set: text is a node, drawn
     # from a named built-in face.
-    card(688, 456, 188, 122, "label")
-    root.add(surfer.label("small", 704, 488, INK, FONT_SMALL))
-    root.add(surfer.label("body", 704, 508, INK, FONT_MID))
-    root.add(surfer.label("title", 704, 532, INK, FONT_BIG))
+    card(688, 444, 188, 110, "label")
+    root.add(surfer.label("small", 704, 476, INK, FONT_SMALL))
+    root.add(surfer.label("body", 704, 496, INK, FONT_MID))
+    root.add(surfer.label("title", 704, 520, INK, FONT_BIG))
 
     # --------------------------------------------------------------- led
     # surfer.led(x, y, color) is the only widget with no callback: a lamp
     # is an output. .value takes True/False or a brightness, and .color is
     # settable because the art is A8 — a retint, not new pixels.
-    card(884, 252, 124, 190, "led")
+    card(884, 246, 124, 190, "led")
     ramp = []
     for i in range(5):
-        l = surfer.led(900, 292 + i * 22, surfer.rgb(255, 46, 32))
+        l = surfer.led(900, 286 + i * 22, surfer.rgb(255, 46, 32))
         root.add(l)
         l.value = i / 4.0
         ramp.append(l)
-    root.add(surfer.label("level", 926, 296, DIM, FONT_SMALL))
-    root.add(surfer.label("0..1", 926, 340, DIM, FONT_SMALL))
+    root.add(surfer.label("level", 926, 290, DIM, FONT_SMALL))
+    root.add(surfer.label("0..1", 926, 334, DIM, FONT_SMALL))
     for i, c in enumerate(((255, 46, 32), (255, 176, 30), (70, 240, 120),
                            (90, 170, 255))):
-        l = surfer.led(900 + i * 26, 406, surfer.rgb(*c))
+        l = surfer.led(900 + i * 26, 400, surfer.rgb(*c))
         root.add(l)
         l.value = True
-    blink = surfer.led(900, 430, surfer.rgb(255, 46, 32))
+    blink = surfer.led(900, 424, surfer.rgb(255, 46, 32))
     root.add(blink)
-    root.add(surfer.label("blink", 926, 434, DIM, FONT_SMALL))
+    root.add(surfer.label("blink", 926, 428, DIM, FONT_SMALL))
 
     # ---------------------------------------------------------- selector
     # A knob with detents: .value is an INDEX. Drag snaps as it goes, and
     # a TAP advances one position — how you nudge a mode switch by finger.
-    # ...and it stops short of the bottom-right corner, which the app
-    # launcher button owns
-    card(884, 456, 124, 100, "selector")
-    sel = surfer.selector(896, 482, 4)
+    card(884, 444, 124, 100, "selector")
+    sel = surfer.selector(896, 470, 4)
     root.add(sel)
-    sel_out = readout(892, 540, "position 0 of 4")
+    sel_out = readout(892, 528, "position 0 of 4")
     sel.callback = lambda i: sel_out.set_text("position %d of 4" % i)
 
     # a scrollview can also be dragged DIRECTLY, so each bar polls its

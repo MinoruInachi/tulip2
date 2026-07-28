@@ -10,6 +10,7 @@ module("tulip.py", base_path="../../../python")
 # the user filesystem (IDBFS here) and the shell that browses it
 module("ui.py", base_path="../../../python")
 module("taskbar.py", base_path="../../../python")
+module("taskbar_assets.py", base_path="../../../build/gen")
 # the AMY resource allocator. It comes along even with no c_amy here: it
 # allocates and drops every send, which is what lets an app that makes a
 # noise on device be the same file on web.

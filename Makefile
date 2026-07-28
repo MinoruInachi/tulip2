@@ -63,6 +63,15 @@ $(CARD_ASSETS): tools/gen_cards.py
 	@mkdir -p build/gen
 	python3 tools/gen_cards.py "$(CARDS_DIR)" > $@
 
+# The task bar's two square buttons: tulip.computer's mark (vendored in
+# assets/, NOT fetched -- a build that reaches the network is a build that
+# fails on a train) and a Kenney CRT for the REPL. Same stdlib-only rule
+# as the cards.
+TASKBAR_ASSETS := build/gen/taskbar_assets.py
+$(TASKBAR_ASSETS): tools/gen_taskbar_icons.py assets/tulip_logo.png
+	@mkdir -p build/gen
+	python3 tools/gen_taskbar_icons.py "$(SURFER)/assets/kenney/lib" > $@
+
 # ---- the mac .app ----------------------------------------------------
 #
 # The desktop build is a MicroPython binary plus a tree of .py (nothing is
@@ -85,7 +94,7 @@ $(ICNS): tools/gen_icon.py
 	iconutil -c icns "$(ICONSET)" -o $@
 
 .PHONY: app app-run
-app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(ICNS)
+app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(ICNS)
 	rm -rf "$(APP_DIR)"
 	mkdir -p "$(APP_DIR)/Contents/MacOS" \
 	         "$(APP_DIR)/Contents/Resources/lib" \
@@ -188,7 +197,7 @@ mac: $(AMY_MIDI_LIB) $(AMY_DRUMS_C)
 # tulipcc's C module) — as a script this file is __main__, the name is
 # free, and that import RE-EXECUTES it, booting a second Tulip on top of
 # the first. Importing it by name is also what device and web do.
-run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS)
+run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) -c 'import tulip'
 
@@ -200,7 +209,7 @@ run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS)
 # half-built UI on the glass, and the file was non-empty, so this target
 # went green while the drum machine was dead. tulip.py mirrors every
 # traceback to stdout, so fail on that too.
-test: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS)
+test: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS)
 	@mkdir -p build
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'import gamma9001\n' \
@@ -223,7 +232,7 @@ test-edit: mac
 # cycle, which is where the audio teardown/rebuild pair has to be
 # symmetric. Captures the real wire messages.
 .PHONY: test-synth
-test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS)
+test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_synth.py)
 
@@ -232,7 +241,7 @@ test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS)
 # Bare UIScreens rather than real apps -- eight real ones do not fit in
 # surfer's node pool, and the bar cannot tell the difference.
 .PHONY: test-taskbar
-test-taskbar: mac
+test-taskbar: mac $(TASKBAR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_taskbar.py)
 
@@ -272,7 +281,7 @@ test-fontshow: mac
 # surfer pulled in as the UI library. The user filesystem is IDBFS, so a
 # file written at the prompt is still there after a reload.
 WEB_DIR := build/web
-web: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS)
+web: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS)
 	$(MAKE) -C $(SURFER) build/libsurfer-web.a
 	$(MAKE) -C $(MPY)/ports/webassembly \
 		VARIANT_DIR=$(abspath bindings/tulip5/web) \
@@ -328,7 +337,7 @@ define device_build
 		USER_C_MODULES=$(abspath micropython.cmake) $(1)"
 endef
 
-esp32-p4: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS)
+esp32-p4: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS)
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4-flash PORT=...)"
 
@@ -338,7 +347,7 @@ esp32-p4-flash:
 # rev v3.1 silicon: same sources, different board def + IDF
 esp32-p4x: BOARD := TULIP_P4X
 esp32-p4x: IDF_EXPORT := $(IDF_V3X)
-esp32-p4x: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS)
+esp32-p4x: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS)
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4x-flash PORT=...)"
 

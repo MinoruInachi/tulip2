@@ -39,7 +39,7 @@ W, H = 1024, 600
 # The task bar owns the bottom strip and is ALWAYS on screen, so an app's
 # screen is this tall. Apps should lay out against APP_H; anything drawn
 # below it is behind the bar. (W is unchanged — the bar is full width.)
-BAR_H = 34
+BAR_H = 40
 APP_H = H - BAR_H
 
 # What the host loop paces itself to when no app has asked for something
@@ -76,6 +76,8 @@ def apps():
 # present()) rather than at the top: it needs this module's app model, and
 # a top-level import each way is a cycle MicroPython resolves badly.
 _popup = [None]         # the launcher, when open
+_scrim = [None]         # the tap-anywhere-else catcher, while it is open
+_panel_img = [None]     # the launcher's backing image — freed by hand, see below
 _bar_sync = [None]      # (bar, scrollview, content_h, view_h) while open
 
 C_BAR = surfer.rgb(68, 52, 101)
@@ -206,6 +208,12 @@ def is_app(name):
     thing they did not ask for. A library (amy), a benchmark that just
     prints (bench, amybench) and a scratch file (dog.py) all fail it.
 
+    The marker has to be in CODE, not in prose about code: synth.py's
+    own docstring shows `ui.UIScreen(...)` in an example, and a library
+    turning up in the launcher as something to run is worse than the
+    scratch file this test exists to exclude. So docstrings and comments
+    come out first — see _code_only.
+
     Frozen modules have no source to read, hence FROZEN_APPS."""
     if name in FROZEN_APPS:
         return True
@@ -221,7 +229,7 @@ def is_app(name):
         except OSError:
             continue
         try:
-            found = "ui.UIScreen(" in f.read()
+            found = "ui.UIScreen(" in _code_only(f.read())
         except (OSError, MemoryError):
             found = False
         finally:
@@ -229,6 +237,24 @@ def is_app(name):
         break
     _is_app_cache[name] = found
     return found
+
+
+def _code_only(src):
+    """Source with triple-quoted blocks and # comments removed.
+
+    A scanner would be more correct and this is not one: it splits on the
+    quote runs and keeps the even pieces, so a stray unbalanced `\"\"\"`
+    inside a normal string throws the parity off. That fails toward NOT
+    an app, which is the safe direction — a file we are unsure about is
+    one the launcher should leave alone rather than offer to run."""
+    for q in ('"""', "'''"):
+        if q in src:
+            src = "".join(src.split(q)[::2])
+    out = []
+    for line in src.split("\n"):
+        i = line.find("#")
+        out.append(line if i < 0 else line[:i])
+    return "\n".join(out)
 
 
 def available():
@@ -368,6 +394,8 @@ class UIScreen:
 def _front_bar():
     import taskbar
     taskbar.front()
+    # the bar sits above the scrim, so its buttons still work with the
+    # launcher open; the panel goes above both
     if _popup[0] is not None:
         _popup[0].detach()
         surfer.screen().add(_popup[0])
@@ -388,76 +416,92 @@ def _quit_current():
 
 
 # ---------------------------------------------------------------- launcher
-PANEL_W = 260
-PANEL_H = 330
-ROW_H = 26
-HEAD_H = 22
+#
+# One flat list of every app on the machine, opened by the tulip button.
+# NOT split into running and available: that split made you look in two
+# places for a name you already knew, and the answer to "what happens if
+# I tap it" is the same either way — you end up in that app. start()
+# already focuses one that is running rather than importing it twice.
+#
+# Styled from the TASK BAR's palette rather than a colour scheme of its
+# own (it used to be a purple panel on a grey bar), so a user who
+# recolours the bar recolours this with it.
+PANEL_W = 220
+ROW_H = 28
 
 
 def toggle_launcher():
-    """The bottom-right popup: what is running, and what you can start.
-
-    Both lists live in one scrollview with a scrollbar, because the
-    available list is however many apps the build ships (eleven today,
-    more once a user drops .py files in their tulip directory)."""
     if _popup[0] is not None:
         close_launcher()
         return
+    open_launcher()
 
-    rows = []                       # (label, screen or module name, is_head)
-    listed = apps()
-    if listed:
-        rows.append(("running", None, True))
-        for scr in listed:
-            rows.append((scr.name, scr, False))
-    avail = available()
-    if avail:
-        rows.append(("available", None, True))
-        for name in avail:
-            rows.append((name, name, False))
 
-    content = sum(HEAD_H if head else ROW_H for _, _, head in rows)
-    h = min(PANEL_H, content + 16)
-    # over the Apps button, which is the leftmost thing on the bar
-    x0, y0 = 4, APP_H - h - 2
+def open_launcher():
+    """Every app, over the tulip button. Tap one to go to it; tap
+    anywhere else to put the list away."""
+    import taskbar
+    p = taskbar.palette()
+
+    names = [n for n in modules() if is_app(n)]
+    if not names:
+        return
+    content = len(names) * ROW_H
+    h = min(APP_H - 20, content + 12)
+    x0, y0 = 2, APP_H - h - 2
+
+    # The SCRIM is why a tap anywhere else closes this: a full-screen
+    # group with a handler, under the panel and under the bar. It has to
+    # be a group with a clip size — that is the only thing that makes a
+    # group hittable — and it must sit BELOW the bar, or the bar's own
+    # buttons would stop working while the list is open.
+    scrim = surfer.group(0, 0)
+    scrim.set_clip(W, H)
+    scrim.on_touch = lambda _phase, _x, _y: close_launcher()
+    surfer.screen().add(scrim)
+    _scrim[0] = scrim
 
     g = surfer.group(0, 0)
-    g.add(surfer.rect(x0, y0, PANEL_W, h, C_PANEL))
-    sv = surfer.scrollview(x0 + 6, y0 + 8, PANEL_W - 26, h - 16)
+    # held, because a surfer Image is NOT freed when Python drops it —
+    # only destroy() releases the pixels, so the panel is torn down by
+    # hand in close_launcher rather than leaking one per open
+    _panel_img[0] = taskbar.panel_skin(PANEL_W, h)
+    g.add(surfer.sprite(_panel_img[0], x0, y0))
+    sv = surfer.scrollview(x0 + 4, y0 + 6, PANEL_W - 8, h - 12)
     g.add(sv)
-    bar = surfer.scrollbar(x0 + PANEL_W - 16, y0 + 8, h - 16)
-    g.add(bar)
-    bar.callback = lambda pos: sv.scroll_to(0, int(pos))
-    bar.set_range(content, h - 16, 0)
 
+    cur = _current[0]
     y = 0
-    for text, target, head in rows:
-        if head:
-            sv.add(surfer.label(text, 6, y + 4, C_TITLE, FONT_SMALL))
-            y += HEAD_H
-            continue
-        r = surfer.rect(2, y + 1, PANEL_W - 34, ROW_H - 4, C_ROW)
-        sv.add(r)
-        lb = surfer.label(text[:26], 10, y + 4, C_TEXT, FONT_SMALL)
-        sv.add(lb)
-        # the label is a SIBLING over the rect, so a tap can land on
-        # either one — both need the handler
-        for node in (r, lb):
-            _tappable(node, target)
+    for name in names:
+        scr = running.get(name)
+        # a ROW is a group with the handler on it, never a rect with a
+        # label stacked over it: a hit walks UP from the topmost node, so
+        # a handler on the background would never see a tap that landed
+        # on the text (CLAUDE.md, learned three times now)
+        row = surfer.group(0, y)
+        row.set_clip(PANEL_W - 8, ROW_H)
+        sv.add(row)
+        if scr is not None and scr is cur:
+            row.add(surfer.rect(0, 1, PANEL_W - 8, ROW_H - 2, p.face))
+        row.add(surfer.label(name[:24], 8, (ROW_H - 12) // 2, p.text,
+                             FONT_SMALL))
+        if scr is not None:
+            # a running app gets a dot, so the list still tells you what
+            # is up without needing a section to say so
+            row.add(surfer.rect(PANEL_W - 22, ROW_H // 2 - 3, 6, 6, p.dark))
+        _tappable(row, scr if scr is not None else name)
         y += ROW_H
 
     surfer.screen().add(g)
     _popup[0] = g
-    _bar_sync[0] = (bar, sv, content, h - 16)
+    _bar_sync[0] = (None, sv, content, h - 12)
     _front_bar()
 
 
 def launcher_tick():
-    """Keep the popup's scrollbar in step with a flick of the list."""
-    if _popup[0] is None or _bar_sync[0] is None:
-        return
-    bar, sv, content, view = _bar_sync[0]
-    bar.set_range(content, view, sv.scroll_offset()[1])
+    """Nothing to poll now the bar is gone — the list scrolls by drag and
+    shows where it is by moving. Kept as the hook tick() calls."""
+    return
 
 
 def close_launcher():
@@ -465,6 +509,13 @@ def close_launcher():
         _popup[0].destroy()
         _popup[0] = None
         _bar_sync[0] = None
+    if _scrim[0] is not None:
+        _scrim[0].destroy()
+        _scrim[0] = None
+    if _panel_img[0] is not None:
+        # nodes first, then the image they were drawn from
+        _panel_img[0].destroy()
+        _panel_img[0] = None
 
 
 def _tappable(node, target):

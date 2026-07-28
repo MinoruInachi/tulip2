@@ -59,7 +59,7 @@ def main():
     # pick a font — and four slot buttons saying where the next pick
     # goes. Four dropdowns would have been the obvious build, but the
     # registry has 44 faces and a 44-item popup is taller than the screen.
-    root.add(surfer.rect(24, 56, 470, 500, PANEL))
+    root.add(surfer.rect(24, 56, 470, 480, PANEL))
     root.add(surfer.label("fonts", 40, 66, ACC, FONT_MID))
     root.add(surfer.label("pick a slot, then a face", 120, 70, DIM, FONT_SMALL))
 
@@ -86,9 +86,9 @@ def main():
     SEL_BG = surfer.rgb(52, 84, 120)
     SEL_EDGE = surfer.rgb(120, 200, 255)
 
-    sv = surfer.scrollview(36, 156, 440, 386)
+    sv = surfer.scrollview(36, 156, 440, 366)
     root.add(sv)
-    bar = surfer.scrollbar(480, 156, 386)
+    bar = surfer.scrollbar(480, 156, 366)
     root.add(bar)
     rows = []
     row_of = {}          # face name -> (background rect, its plain colour)
@@ -136,7 +136,7 @@ def main():
             row.add(surfer.label("Handgloves 123", 120, 2, INK, name))
             tap(row, name)
             y += h
-        bar.set_range(y, 386, 0)
+        bar.set_range(y, 366, 0)
         sv.scroll_to(0, 0)
         mark_selected()
 
@@ -289,9 +289,9 @@ def main():
         fields = {}
 
     # ------------------------------------------------------ save
-    save_b = surfer.button(760, 540, 110, 30, "save")
+    save_b = surfer.button(760, 516, 110, 30, "save")
     root.add(save_b)
-    reset_b = surfer.button(640, 540, 110, 30, "defaults")
+    reset_b = surfer.button(640, 516, 110, 30, "defaults")
     root.add(reset_b)
 
     def do_save(_v=None):

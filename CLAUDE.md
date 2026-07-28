@@ -106,12 +106,29 @@ passes the PHYSICAL `ui.H` to `surfer.init()`, which is the one place the
 bar's own rows have to exist. Anything drawn below APP_H is behind the
 bar. tulip.py sizes the console's rows the same way.
 
-- **Apps** opens the launcher popup — **running** apps (tap to switch)
-  and **available** ones (tap to start), in one scrollview with a
-  scrollbar, since the available list is however many `.py` files are on
-  the path. It is re-fronted on each `present()`.
-- **REPL** is always slot 0 and has no close box — it is app #0, the
-  thing there is nothing to quit to.
+- **Apps** and **REPL** are SQUARE icon buttons: tulip.computer's own
+  mark and a Kenney CRT, baked by `tools/gen_taskbar_icons.py` into
+  `taskbar_assets.py`. They are the only pictures in the bar that are
+  baked rather than drawn — a logo is a logo, and a monitor has more
+  shape in it than poly calls are worth. Each sits in a hit group that is
+  the FULL height of the bar and `SQ + 2*SQ_PAD` wide, so what you can
+  hit is bigger than what you can see; that margin is why `BAR_H` is 40
+  rather than the 34 it was when everything on the bar was lettering.
+  A build that has not run the generator still gets a working bar with
+  two-letter labels on those buttons instead.
+- **Apps** opens the launcher: **one flat list of every app**, running or
+  not. The running/available split made you look in two places for a name
+  you already knew, and the answer to "what happens if I tap it" is the
+  same either way — `start()` focuses one that is running rather than
+  importing it twice. A running app gets a dot; the one on screen gets a
+  filled row. The panel is drawn from the BAR's palette (it used to be a
+  purple panel on a grey bar), so recolouring the bar recolours it.
+- It closes when you **tap anywhere else**. That is a full-screen SCRIM
+  group with a handler, under the panel and under the bar — under the
+  bar specifically, or the bar's own buttons would stop working while the
+  list is open. A group needs `set_clip` to be hittable at all.
+- **REPL** is always the second square and has no close box — it is app
+  #0, the thing there is nothing to quit to.
 - then one slot per running app, up to `SLOTS` (7). Tap to switch, tap
   the red x to quit THAT app. The x is a child group of the button, so a
   hit finds it first on the way up and anywhere else falls through to
@@ -156,12 +173,15 @@ actually left now), which button is sunken, the close boxes, and that a
 full node pool cannot break switching. surfer nodes cannot be walked from
 Python, so `taskbar.layout()` reports what the bar drew.
 
-`ui.modules()` is the scan (it also feeds the boot banner) and
-`available()` filters it to apps that are not running. **An app is one
-that follows the protocol**, decided by `is_app()` reading the source for
-`ui.UIScreen(` — NOT by importing it, since importing to find out would
-run it, and a half-finished scratch file in the user's directory is
-exactly what should not run. That keeps `dog.py`, the benchmarks (`bench`,
+`ui.modules()` is the scan (it also feeds the boot banner). **An app is
+one that follows the protocol**, decided by `is_app()` reading the source
+for `ui.UIScreen(` — NOT by importing it, since importing to find out
+would run it, and a half-finished scratch file in the user's directory is
+exactly what should not run. The marker has to be in CODE: `is_app`
+strips docstrings and comments first, because `synth.py` shows
+`ui.UIScreen(...)` in an example in its own docstring and a LIBRARY
+offered in the launcher as something to run is worse than the scratch
+file the test exists to exclude. That keeps `dog.py`, the benchmarks (`bench`,
 `amybench`, which print rather than present) and the `amy` library out of
 the launcher while leaving them importable. Frozen modules have no source
 to read, so `FROZEN_APPS` names them — keep it in step with the
@@ -725,7 +745,8 @@ make test-synth   # headless: gamma9001 AND parallax alive at once,
 make test-rally   # headless: 40 whole games of Rally 1000, both sides
                   # played by its own AI, the deck counted after every card
 make test-taskbar # headless: the bar's slot layout at every app count,
-                  # which button is sunken, and the close boxes
+                  # which button is sunken, the close boxes, and that
+                  # the launcher dismisses on a tap anywhere else
 make fontshow     # every font in surfer's registry, paged
 make test-fontshow # ... headless, one screenshot per page
 make app          # a real .app: build/Tulip 5.app (make app-run opens it)

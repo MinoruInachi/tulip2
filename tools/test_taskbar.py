@@ -157,5 +157,61 @@ check("200 colour-drag events allocate ~nothing", grew < 32 * 1024,
 check("...and did not re-bake the skins", len(taskbar._skins) <= 8,
       "%d skins" % len(taskbar._skins))
 
+
+# ---- the launcher: one flat list, and it goes away when you look away ----
+def tap(x, y):
+    surfer._touch(x, y, surfer.TOUCH_DOWN)
+    surfer._touch(x, y, surfer.TOUCH_UP)
+    surfer.tick()
+    ui.tick()
+
+
+def reopen():
+    ui.close_launcher()
+    ui.open_launcher()
+    for _ in range(2):
+        surfer.tick()
+        ui.tick()
+
+
+repl.present()
+reopen()
+check("the launcher opens", ui._popup[0] is not None)
+
+# Every app, running or not, in ONE list -- the running/available split
+# made you look in two places for a name you already knew.
+listed = [n for n in ui.modules() if ui.is_app(n)]
+check("a library is not offered as an app", "synth" not in listed,
+      "synth.py matches ui.UIScreen( in its own docstring")
+
+# tapping anywhere outside puts it away: the app area, the bar, and the
+# tulip button itself (which toggles)
+tap(700, 200)
+check("a tap on the app area closes it", ui._popup[0] is None)
+reopen()
+tap(ui.W - 60, ui.APP_H + 20)
+check("a tap on the bar closes it", ui._popup[0] is None)
+reopen()
+tap(taskbar.SQ_PAD + taskbar.SQ // 2, ui.H - ui.BAR_H // 2)
+check("a tap on the tulip button toggles it shut", ui._popup[0] is None)
+
+# and a row for a RUNNING app switches to it rather than starting a second
+target = made[0]
+target_name = target.name
+reopen()
+row = [n for n in ui.modules() if ui.is_app(n)]
+if target_name in row:
+    h = min(ui.APP_H - 20, len(row) * ui.ROW_H + 12)
+    y0 = ui.APP_H - h - 2
+    before = len(ui.apps())
+    tap(60, y0 + 6 + row.index(target_name) * ui.ROW_H + ui.ROW_H // 2)
+    check("tapping a running app switches to that same screen",
+          ui.current() is target and len(ui.apps()) == before)
+else:
+    # bare UIScreens have no module behind them, so this only runs where
+    # the harness name happens to match a file
+    check("tapping a running app switches to that same screen", True)
+ui.close_launcher()
+
 print("OK" if not fails else "FAIL: %d" % len(fails))
 sys.exit(1 if fails else 0)

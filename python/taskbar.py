@@ -47,12 +47,20 @@ SLOTS = 7                  # app buttons after REPL; the rest live in the popup
 
 BTN_H = 26
 PAD = 4                    # gap between buttons, and bar edge to button
-APPS_W = 62
-REPL_W = 60
 SLOT_W = 104               # the most a slot gets; build() shrinks it to fit
 CLOSE_W = 18               # the red x's touch box inside an app button
 ICON = 18                  # wifi / gear
 CTRL_W = 150               # the right-hand control area
+
+# The two square buttons at the left: Apps (the tulip mark) and REPL (a
+# terminal). SQ is what is DRAWN; the hittable group around it is the
+# full height of the bar and SQ + 2*SQ_PAD wide, because a finger is not
+# a mouse pointer and the two things you reach for most should not need
+# aiming. That extra margin is why the bar is 40 rather than the 34 it
+# was when everything on it was a text button.
+SQ = 32
+SQ_PAD = 5                 # dead space around a square button, still tappable
+SQ_ICON = 24               # matches ICON in tools/gen_taskbar_icons.py
 
 # Win95's own face colour, which is where "default light grey" comes from.
 DEFAULT_BG = (192, 192, 192)
@@ -68,7 +76,8 @@ _layout = []
 _top = [0]                 # the bar's y, so _layout can report absolute
 _plate = [None, None]      # the bar's own rect + its highlight, for recolour
 _pal = [None]              # the derived palette, rebuilt when the pref moves
-_icons = [None]            # (x, wifi, gear) images, baked once
+_icons = [None]            # (x, wifi, gear) images, drawn once
+_app_icons = [None]        # (tulip, terminal) images, decoded once
 _skins = {}                # (w, sunken, face) -> the button skin, baked
 
 
@@ -169,13 +178,12 @@ def set_color(packed):
 # There are only four widths and two states, so a handful of images cover
 # every bar the machine can draw. They are allocated ONCE and repainted
 # thereafter — see set_color for why re-baking is not an option.
-def _paint_skin(img, w, sunken, plate):
+def _paint_skin(img, w, h, sunken, plate):
     """A Win95 button edge: 2px, light on one diagonal and dark on the
     other. Drawn bottom/right FIRST so the top/left colour owns the two
     shared corner pixels, which is what keeps the corners from looking
     chewed."""
     p = palette()
-    h = BTN_H
     img.fill(p.bar if plate else p.face)
     tl = p.dark if sunken else p.light
     br = p.light if sunken else p.dark
@@ -186,17 +194,36 @@ def _paint_skin(img, w, sunken, plate):
 
 
 def _repaint_skins():
-    for (w, sunken, plate), img in _skins.items():
-        _paint_skin(img, w, sunken, plate)
+    for (w, h, sunken, plate), img in _skins.items():
+        _paint_skin(img, w, h, sunken, plate)
 
 
-def _skin(w, sunken, plate=False):
-    key = (w, sunken, plate)
+def _skin(w, sunken, plate=False, h=BTN_H):
+    key = (w, h, sunken, plate)
     img = _skins.get(key)
     if img is None:
-        img = surfer.image_new(w, BTN_H)
+        img = surfer.image_new(w, h)
         _skins[key] = img
-        _paint_skin(img, w, sunken, plate)
+        _paint_skin(img, w, h, sunken, plate)
+    return img
+
+
+def panel_skin(w, h):
+    """The launcher's backing plate, in the bar's own colours — a RAISED
+    Win95 panel, the same bevel as a button because that is what a popped
+    menu looked like on that machine.
+
+    Not cached with the buttons: its size follows how many apps are
+    installed, so caching it would hold an image per distinct list length
+    for the life of the session. One panel, made when the list opens and
+    destroyed with it."""
+    img = surfer.image_new(w, h)
+    p = palette()
+    img.fill(p.bar)
+    img.poly([(0, h - 2), (w, h - 2), (w, h), (0, h)], p.dark)
+    img.poly([(w - 2, 0), (w, 0), (w, h), (w - 2, h)], p.dark)
+    img.poly([(0, 0), (w, 0), (w, 2), (0, 2)], p.light)
+    img.poly([(0, 0), (2, 0), (2, h), (0, h)], p.light)
     return img
 
 
@@ -256,6 +283,25 @@ def icons():
     return _icons[0]
 
 
+def app_icons():
+    """The two square buttons' art: the tulip mark and a terminal.
+
+    These are the only pictures in the bar that are BAKED rather than
+    drawn — a logo is a logo and a CRT has more shape in it than poly
+    calls are worth. tools/gen_taskbar_icons.py makes the module; a build
+    that has not run it still gets a working bar with lettering on those
+    two buttons instead, which is much better than no bar."""
+    if _app_icons[0] is None:
+        try:
+            import taskbar_assets
+            _app_icons[0] = (surfer.image(taskbar_assets.TULIP),
+                             surfer.image(taskbar_assets.TERM))
+        except Exception as e:
+            print("taskbar: no button icons (%s)" % e)
+            _app_icons[0] = (None, None)
+    return _app_icons[0]
+
+
 # --------------------------------------------------------------------- clock
 def _now():
     try:
@@ -307,6 +353,33 @@ def _tappable(node, on_tap, dismiss=True):
                     ui.close_launcher()
                 on_tap()
     node.on_touch = touch
+
+
+def _square(into, x, img, name, on_tap, sunken=False, dismiss=True):
+    """A square icon button with a fat invisible margin.
+
+    The GROUP is SQ + 2*SQ_PAD wide and the FULL HEIGHT of the bar, with
+    the visible square drawn inset in it — so the thing you can hit is
+    bigger than the thing you can see, which is what a finger needs and
+    what a mouse does not mind. Returns the next free x."""
+    w = SQ + SQ_PAD * 2
+    y = (ui.BAR_H - SQ) // 2
+    g = surfer.group(x, 0)
+    g.set_clip(w, ui.BAR_H)
+    into.add(g)
+    g.add(surfer.sprite(_skin(SQ, sunken, h=SQ), SQ_PAD, y))
+    off = 1 if sunken else 0
+    if img is not None:
+        d = (SQ - SQ_ICON) // 2
+        g.add(surfer.sprite(img, SQ_PAD + d + off, y + d + off))
+    else:
+        # no generated art: say which button it is rather than draw a
+        # blank square you have to guess at
+        g.add(surfer.label(name[:2], SQ_PAD + 7 + off, y + 9 + off,
+                           palette().text, ui.FONT_SMALL))
+    _tappable(g, on_tap, dismiss)
+    _layout.append((name, x + SQ_PAD, y + _top[0], SQ, SQ, sunken, False))
+    return x + w
 
 
 def _button(into, x, y, w, text, on_tap, sunken=False, close=None,
@@ -390,20 +463,22 @@ def _build():
     g.add(_plate[1])
 
     y = (ui.BAR_H - BTN_H) // 2
-    x = PAD
+    x = 1
+    tulip_img, term_img = app_icons()
 
-    _button(g, x, y, APPS_W, "Apps", ui.toggle_launcher, dismiss=False)
-    x += APPS_W + PAD
+    # Apps does not dismiss on the way in: it TOGGLES, and closing first
+    # would make it reopen on every tap.
+    x = _square(g, x, tulip_img, "Apps", ui.toggle_launcher, dismiss=False)
 
     # REPL is app #0 and always present: the thing switch wraps to, and
     # the only one with nothing to quit to. Hence no close box.
     order = ui.apps()
     repl = order[0] if order else None
     cur = ui.current()
-    _button(g, x, y, REPL_W, "REPL",
-            (lambda s=repl: s.present()) if repl else (lambda: None),
-            sunken=(cur is not None and cur is repl))
-    x += REPL_W + PAD
+    x = _square(g, x, term_img, "REPL",
+                (lambda s=repl: s.present()) if repl else (lambda: None),
+                sunken=(cur is not None and cur is repl))
+    x += PAD
 
     # SLOTS is the promise; the width is whatever keeps that promise
     # inside the space left before the control area. Fixed at SLOT_W

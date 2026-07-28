@@ -13,6 +13,9 @@ module("tulip.py", base_path="$(BOARD_DIR)/../../python")
 module("ui.py", base_path="$(BOARD_DIR)/../../python")
 # the strip along the bottom: Apps, REPL, a slot per running app, clock
 module("taskbar.py", base_path="$(BOARD_DIR)/../../python")
+# ...and its two square buttons' art: the tulip mark + a Kenney CRT,
+# baked by tools/gen_taskbar_icons.py
+module("taskbar_assets.py", base_path="$(BOARD_DIR)/../../build/gen")
 # who owns which AMY synth/osc/sequencer slot, so two apps can make a
 # noise at once without landing on the same numbers
 module("synth.py", base_path="$(BOARD_DIR)/../../python")
