@@ -148,7 +148,7 @@ def chrome_font():
 # step with its manifest.
 FROZEN_MODULES = ("amy", "amybench", "bench", "editor", "fontshow",   # device
                   "forest", "gamma9001", "padtest", "parallax", "pulse", "space",
-                  "prefs", "rally", "settings", "solitaire", "synth",
+                  "paint", "prefs", "rally", "settings", "solitaire", "synth",
                   "tb303", "voices", "widgets")   # everything importable;
                               # FROZEN_APPS is the subset that is an app
 # web (bindings/tulip5/web/manifest.py) is smaller: no c_amy is built for
@@ -156,8 +156,8 @@ FROZEN_MODULES = ("amy", "amybench", "bench", "editor", "fontshow",   # device
 # listed here and then failing to import. `synth` is the exception and
 # ships anyway: with no AMY it allocates and drops every send, which is
 # exactly what makes it importable and useful (synth.report()) here.
-WEB_MODULES = ("editor", "fontshow", "forest", "padtest", "prefs", "pulse",
-               "rally", "settings", "solitaire", "space", "synth",
+WEB_MODULES = ("editor", "fontshow", "forest", "padtest", "paint", "prefs",
+               "pulse", "rally", "settings", "solitaire", "space", "synth",
                "widgets")
 
 # on the path but not things to type at a prompt: the environment itself,
@@ -214,9 +214,9 @@ def modules():
 # no `ui.UIScreen(` to find, because edit() builds the screen in
 # python/edit.py. This list is the escape hatch for a module the scan
 # cannot judge, which is exactly that case.
-FROZEN_APPS = ("editor", "fontshow", "forest", "gamma9001", "padtest", "parallax",
-               "pulse", "rally", "settings", "solitaire", "space", "tb303",
-               "voices", "widgets")
+FROZEN_APPS = ("editor", "fontshow", "forest", "gamma9001", "padtest", "paint",
+               "parallax", "pulse", "rally", "settings", "solitaire", "space",
+               "tb303", "voices", "widgets")
 
 _is_app_cache = {}
 

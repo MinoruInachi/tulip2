@@ -65,6 +65,8 @@ module("solitaire.py", base_path="$(BOARD_DIR)/../../apps")
 module("card_assets.py", base_path="$(BOARD_DIR)/../../build/gen")
 # the TB-303: one AMY osc through a resonant lowpass, on the real panel
 module("tb303.py", base_path="$(BOARD_DIR)/../../apps")
+# multitouch scribble pad, for looking at the touchscreen: `import paint`
+module("paint.py", base_path="$(BOARD_DIR)/../../apps")
 # every surfer widget on one screen, with live readouts: `import widgets`
 module("widgets.py", base_path="$(BOARD_DIR)/../../apps")
 # the canned no-vsync parallax benchmark: `import bench` (board compare)

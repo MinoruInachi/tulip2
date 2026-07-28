@@ -42,4 +42,6 @@ module("prefs.py", base_path="../../../python")
 module("settings.py", base_path="../../../apps")
 module("solitaire.py", base_path="../../../apps")
 module("card_assets.py", base_path="../../../build/gen")
+# paint needs no sound, so it ships here too — one contact from the mouse
+module("paint.py", base_path="../../../apps")
 module("widgets.py", base_path="../../../apps")
