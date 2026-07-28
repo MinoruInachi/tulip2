@@ -1,10 +1,17 @@
-# surfer tulip P4: 16MiB flash. 6MiB app (the binary carries baked fonts
+# surfer tulip P4: 16MiB flash. 7MiB app (the binary carries baked fonts
 # and widget art), the rest is the user filesystem.
+#
+# The app grew past 6MiB once every app was frozen: the image is ~6.7MiB,
+# of which 2.25MiB is surfer's widget filmstrips (the knob's alone is
+# 1MiB — 64 frames of 64x64 RGBA), 1.3MiB baked font atlases and 0.5MiB
+# amy PCM. 16MiB is fully allocated, so the megabyte came from `vfs`.
+# CHANGING THIS REFORMATS THE BOARD: vfs moved and resized, and
+# MicroPython's frozen _boot.py formats a FAT partition it cannot mount.
 # Name,   Type, SubType, Offset,   Size, Flags
 nvs,      data, nvs,     0x9000,   0x6000,
 phy_init, data, phy,     0xf000,   0x1000,
-factory,  app,  factory, 0x10000,  0x600000,
-vfs,      data, fat,     0x610000, 0x600000,
+factory,  app,  factory, 0x10000,  0x700000,
+vfs,      data, fat,     0x710000, 0x500000,
 # Gamma9001 drum banks: raw drums.bin (amy: python -m amy.headers
 # gamma9001), mmapped at AMY start. make esp32-p4x-drums flashes it.
 drums,    data, undefined, 0xC10000, 0x3F0000,
