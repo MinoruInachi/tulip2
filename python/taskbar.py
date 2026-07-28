@@ -126,11 +126,10 @@ def set_color(packed):
     for this case ("content changed but the node didn't move").
 
     Rebuilding instead is what made a drag kill the bar with
-    `memory allocation failed`: surfer's `registry_add` pins every node
-    object Python ever creates in a permanent GC root and `destroy()`
-    does not unpin it, so a bar rebuilt per picker event leaked ~4.4 KB
-    a time until the heap was gone. That is surfer's bug, not this
-    module's, but not churning nodes is the right shape here anyway.
+    `memory allocation failed`: surfer's node registry was append-only
+    and `destroy()` never unpinned, so a bar rebuilt per picker event
+    leaked ~4.4 KB a time until the heap was gone. That is fixed in
+    surfer now, but not churning nodes is the right shape here anyway.
 
     The one thing a repaint cannot do is the LABELS: surfer has no
     colour setter for a label (rally hit this too), and the text flips

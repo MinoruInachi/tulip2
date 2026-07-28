@@ -22,10 +22,10 @@ Everything checked here was wrong at some point while writing it:
     of present() is a machine you cannot switch away from.
   * a colour DRAG not allocating. This one killed the bar outright:
     set_color rebuilt the whole strip on every picker callback, and
-    surfer's registry_add pins every node object Python creates in a
-    permanent GC root that destroy() never unpins, so each rebuild leaked
-    ~4.4 KB — `memory allocation failed` within a few seconds of a drag.
-    set_color repaints the baked skins in place now.
+    surfer's node registry was append-only back then, so each rebuild
+    leaked ~4.4 KB — `memory allocation failed` within a few seconds of
+    a drag. surfer unroots properly now; set_color repaints the baked
+    skins in place regardless, and this guards that.
 
 Prints OK or FAIL and exits non-zero on failure.
 """

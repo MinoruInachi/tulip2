@@ -137,12 +137,14 @@ Two things learned building it, both now load-bearing:
 - **A live recolour repaints, it does not rebuild.** `set_color` runs on
   every colour-picker callback, and rebuilding the strip each time killed
   it with `memory allocation failed` inside a second: surfer's
-  `registry_add` pins every node object Python creates in a permanent GC
-  root and `destroy()` never unpins it, so each rebuild leaked ~4.4 KB
-  (measured: 1.33 MB over 300 events). The skins are allocated once and
-  repainted in place; the sprites already point at them, so
-  `node.damage()` is the whole update. **That leak is surfer's and is
-  still there** — anything that churns nodes per frame will hit it.
+  registry was append-only and `destroy()` never unpinned, so each
+  rebuild leaked ~4.4 KB (measured: 1.33 MB over 300 events). The skins
+  are allocated once and repainted in place; the sprites already point at
+  them, so `node.damage()` is the whole update. That leak is **fixed in
+  surfer now** (the registry is keyed by pool slot and a freed-node
+  callback clears it), but repainting is still the right shape here —
+  rebuilding a permanent strip per picker event is work nobody asked
+  for.
 - **The bar must never take down its caller.** It is the last thing built
   and the first that should give way: an app with no chrome is still an
   app you can use, whereas an exception out of `present()` is a machine
