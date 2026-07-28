@@ -28,6 +28,8 @@ W, H = ui.W, ui.APP_H
 
 FONT_SMALL, FONT_MID, FONT_BIG = ui.FONT_SMALL, ui.FONT_MID, ui.FONT_BIG
 
+_deals = [0]    # monotonic; the one seed term no stopped clock can freeze
+
 FELT = surfer.rgb(24, 104, 62)         # the green table
 FELT_D = surfer.rgb(18, 84, 50)
 SLOT = surfer.rgb(16, 78, 47)          # an empty pile: a shade darker
@@ -454,7 +456,13 @@ def main():
         # The seed matters: a device with no clock boots at the same
         # moment every time, and dealing the same game twice would be a
         # memorable bug — so stir in AMY's running tick as well.
-        random.seed(synth.ticks_ms() ^ (synth.seq_tick() << 7) ^ 0x5EED)
+        #
+        # Both clocks advance only as audio blocks render, so a deal
+        # before the device makes sound reads 0 from each and is the
+        # memorable bug. The deal counter is the term that always moves.
+        _deals[0] += 1
+        random.seed((synth.ticks_ms() ^ (synth.seq_tick() << 7) ^
+                     (_deals[0] * 0x9E3779B1) ^ 0x5EED) & 0x7FFFFFFF)
         for i in range(N_CARDS - 1, 0, -1):
             j = random.randrange(i + 1)
             deck[i], deck[j] = deck[j], deck[i]

@@ -316,6 +316,24 @@ function of it — which is what makes `make test-rally` possible:
 sides**, counting the deck after every single card. That is the check
 that matters, because the bugs a card game actually has are a card played
 twice and a hand that never ends, and neither is visible in a screenshot.
+
+**A shuffle may not be seeded from a clock alone.** Both card games stir
+`synth.ticks_ms()` and `seq_tick()` into the seed so a device with no RTC
+does not deal the same game every boot — but those clocks advance only as
+AMY renders audio blocks, so anything dealing before the machine has made
+a sound reads **0 from both** and deals one identical hand forever. A
+monotonic `_deals` counter is the term that cannot be stopped, and it is
+what actually guarantees the variety (verified: 20 distinct deals out of
+20 with both clocks stubbed to 0).
+
+Getting there cost an hour, so: the failure looked exactly like a
+regression in whatever you just changed. `make test-rally` asserts
+"neither side always winning", and with a frozen seed it reports
+`you 40, pilot 0` — deterministically, so it does not read as flaky.
+It was reachable by **binary layout alone**: adding a C function to
+surfer that was never called, a provably semantics-free change, flipped
+it 3/3. If this test ever fails on a change that cannot plausibly reach
+it, check `synth.ticks_ms()` at deal time before believing the diff.
 It found the shape of the turn machinery: a safety does not end your
 turn, a Coup Fourre moves the turn to the VICTIM and has already dealt
 them their replacement (so the next `start_turn` must not draw again),

@@ -455,6 +455,9 @@ def new_game(level=1):
     new_hand()
 
 
+_deals = [0]    # monotonic; the one seed term no stopped clock can freeze
+
+
 def new_hand():
     g = game
     deck = []
@@ -465,7 +468,16 @@ def new_hand():
     # shuffle: a device with no clock boots at the same instant every
     # time, so AMY's running tick goes in too (the same trick solitaire
     # plays, for the same reason).
-    random.seed(synth.ticks_ms() ^ (synth.seq_tick() << 7) ^ 0xEA51)
+    #
+    # But BOTH of those clocks can be stopped. They advance only as audio
+    # blocks are rendered, so anything that deals before the device has
+    # started producing sound — a headless run, the first moments of a
+    # boot — reads 0 from both, every time, and deals the identical hand
+    # for the whole session. A monotonic counter costs nothing and cannot
+    # be stopped, so it goes in as the one term that always moves.
+    _deals[0] += 1
+    random.seed((synth.ticks_ms() ^ (synth.seq_tick() << 7) ^
+                 (_deals[0] * 0x9E3779B1) ^ 0xEA51) & 0x7FFFFFFF)
     for i in range(len(deck) - 1, 0, -1):
         j = random.randrange(i + 1)
         deck[i], deck[j] = deck[j], deck[i]
