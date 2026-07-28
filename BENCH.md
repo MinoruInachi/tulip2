@@ -3,9 +3,9 @@
 `import bench` from the on-screen REPL, or over serial — and over serial
 note that a SINGLE Ctrl-C only returns you to the on-screen prompt
 (tulip.py's host loop owns it); it takes **two within 1.5 s** to reach
-the serial REPL. Prefer a hard reset to a soft one while
-[the Ctrl-D crash](#2026-07-28-the-clock-cost-a-third-of-every-frame)
-is open.
+the serial REPL. A driver that reopens the port in a loop will also
+strap the board into DOWNLOAD mode; `esptool.py -p <port> run` gets it
+back.
 
 > ### 2026-07-28: the clock cost a third of every frame
 >
@@ -57,8 +57,8 @@ is open.
 >
 > The worst two frames of a 600-frame run land at the SAME sample
 > indices every time — 112 and 208, and `DEATH_FRAMES` is 96, so 112 is
-> `die()` and 112 + 96 = 208 is `restart()`. Nothing else exceeds ~50 ms
-> against a 29 ms median, so those two frames ARE the min-fps number:
+> `die()` and 112 + 96 = 208 is `restart()`. Nothing else exceeded ~50 ms
+> against a 29 ms median, so those two frames WERE the min-fps number:
 >
 > ```
 >   sample idx   run 1     run 2
@@ -73,30 +73,107 @@ is open.
 > (`gc.collect()` itself is 1.8 ms on an empty heap and 38 ms at 359 KB
 > allocated, in a 24.7 MB PSRAM heap — real, but not this.)
 >
-> It is the AMY sequencer. parallax's song is one `Seq` of 114 events;
-> `die()` wipes them and `restart()` writes all 114 back inside a single
-> frame. Measured through synth.py's own `_send_batch`:
+> parallax's song is one `Seq` of 114 events; `die()` wipes them and
+> `restart()` writes all 114 back inside a single frame. The first
+> measurement of that put it at **3.42 ms an event** and blamed AMY's
+> sequencer. **That number was wrong, and wrong in an instructive way.**
+>
+> ### The 3.42 ms was a synth that did not exist
+>
+> The harness sent `synth=17` with no `Synth` allocated there. Sending to
+> a synth that does not exist is a CLIFF in AMY — instrumented on the
+> board at 15.0 ms an event against 78 us for an allocated one, 240x —
+> and the whole figure was measuring that cliff. parallax allocates its
+> synths (`bass`, `stab`, and `drum` via `adopt(10)`), so it was never on
+> that path. Its real cost was 642 us an event.
+>
+> The lesson is about the harness, not AMY: **a synthetic AMY benchmark
+> must allocate what it sends to**, or it measures the error path. The
+> caveat was noted at the time and still under-called it by 5x; "the
+> shape holds either way" was not true.
+>
+> ### Where the 642 us actually went (c_amy.seqprof, on hardware)
+>
+> Instrumenting the message path — a cycle-counter bracket per stage,
+> kept separate from AMY's own AMY_DEBUG profiler so the render loop
+> stays untouched — split it, for 120 events on an allocated synth:
 >
 > ```
->   events   rewrite    per event
->      10    25.1 ms      2.51 ms
->      30    96.6 ms      3.22 ms
->      60   203.3 ms      3.39 ms
->     120   410.4 ms      3.42 ms
->     120 clears 25.6 ms  0.21 ms
+>   wall (MicroPython)          77.0 ms      642 us/event
+>     amy_add_message (all C)    9.4 ms       78 us   12%
+>       parse                    2.0 ms     16.6 us
+>       amy_clear_event          0.18 ms     1.5 us
+>       sequencer_add_event      7.1 ms
+>         delta_release          0.02 ms
+>         amy_event_to_deltas    7.0 ms       59 us
+>   amy.message() alone (Python) 75.2 ms     627 us   ~88%
 > ```
 >
-> Linear, so there is no algorithmic blowup to find — just an expensive
-> constant, and a **16x asymmetry between an add and a clear**. That
-> asymmetry is the interesting part: whatever makes an add cost 3.4 ms
-> is specific to the add path. (Caveat on the absolutes: this harness
-> sent `synth=17` with no Synth allocated there, so AMY did per-message
-> setup the real game does not — in parallax it works out nearer
-> 1.45 ms/event. The shape and the ratio hold either way.)
+> **AMY's C was 12% of it.** The other ~88% was `amy.message(**kwargs)`
+> building the wire string in Python: it slices the keyword map twice per
+> argument, calls a handler per argument and accumulates with `+=`, and
+> every one of those allocates — which on a PSRAM heap is the expensive
+> thing. `amy_clear_event`, the obvious suspect, is 1.5 us.
 >
-> Being fixed in AMY rather than worked around here. When it lands,
-> re-measure the same way and **watch MIN, not mean** — the mean was
-> never affected by this.
+> ### What fixed it
+>
+> Three things, in the order they were measured. Only the first is AMY's:
+>
+> - **amy PR 1001** (sequencer events stored as wire strings, parsed at
+>   play time) took the C add path from 78 us to 13.6 us an event, and —
+>   the real prize — removed the unallocated cliff from the add path
+>   entirely, 15,008 us to 19.2 us. It relocates rather than removes the
+>   expansion: firing costs 64 us an event allocated, ~4.1 ms
+>   unallocated, and that now lands on the sequencer/render side.
+> - **`Seq` caches its wire strings** (synth.py). A wire string is a pure
+>   function of (tick, period, slot, kw) and `set()` is the only writer,
+>   so mute/unmute joins what is already built.
+> - **`c_amy.message()`**, installed over `amy.message`, so every send on
+>   the machine gets it: 580 us -> 99 us.
+>
+> ```
+>   120 events, allocated synth       before     after
+>     mute()                          36.5 ms    2.8 ms
+>     unmute()                        68.6 ms    3.1 ms
+>     Seq build (120 set())             89 ms     25 ms
+>     one amy.message()                580 us     99 us
+>
+>   parallax                          before     after
+>     min fps                            8.5       21.4
+>     mean fps                          34.5       36.3
+>     worst frame                      117 ms    46.7 ms
+> ```
+>
+> The MEAN moved as well as the minimum (34.5 -> 36.3), which the Seq
+> cache alone did not do — that is every other send in the frame loop,
+> `engine()` every frame and `pew()` every shot, getting faster too.
+>
+> Frame 208 is still the worst single frame, but at ~47 ms it is in the
+> same band as ordinary heavy frames rather than a 3x outlier. What is
+> left in it is the non-sequencer work `restart()` does — `oscs.unmute()`,
+> `warb_off()` per saucer, `stab.all_off()` — which has never been
+> measured separately.
+>
+> ### One trap worth keeping
+>
+> C's `snprintf("%.6f")` and MicroPython's own float formatter DISAGREE
+> once a value needs more significant digits than a 24-bit mantissa
+> carries — and single precision is what this port builds
+> (`MICROPY_FLOAT_IMPL_FLOAT`):
+>
+> ```
+>   999.999      snprintf 999.999023    MicroPython 999.999
+>   12345.6789   snprintf 12345.679688  MicroPython 12345.68
+>   123.456789   snprintf 123.456795    MicroPython 123.456792
+> ```
+>
+> The last row is the nasty one: same digit count, different rounding.
+> The first `c_amy.message()` used snprintf and shipped that bug; a
+> 35-case corpus caught it. The fix is not a tolerance but a change of
+> function — `mp_format_float()` IS what `'%.6f' %` runs and
+> `mp_obj_print_helper(PRINT_STR)` IS what `str()` runs, so calling those
+> makes agreement structural. Anything reimplementing an amy wire
+> encoder outside Python has to do the same, in whatever language.
 
 > **2026-07-27.** bench drives the host loop itself now. Under the app
 > model an app BUILDS AND RETURNS rather than running a loop, so
@@ -225,6 +302,9 @@ Three things worth staring at:
    frames is not compose bandwidth and did not change with the silicon.
    For a game the min is what you feel, so this is the number to chase
    next — it is now the whole story of parallax's frame-time spread.
+   **Chased, 2026-07-28** — see the top of this file. It was not compose
+   and not the silicon: it was two frames a run building wire strings in
+   Python, and min went 8.5 -> 21.4 fps once they stopped.
 2. **512x512 improved much less than its neighbours** (-23.5%, against
    -51% at 256x256 and -42% at full screen). Non-monotonic, repeatable
    across both runs. Unexplained; possibly how that size tiles into the
