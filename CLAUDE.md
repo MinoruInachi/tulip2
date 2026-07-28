@@ -101,10 +101,30 @@ A reserved strip has nothing above or below it, so it composes once and
 then costs nothing until something in it changes.
 
 The trade is Windows 95's: **an app's screen is `ui.APP_H`, not `ui.H`**
-(600 − `BAR_H` 34 = 566). Every app takes `W, H = ui.W, ui.APP_H` and
+(600 − `BAR_H` 54 = 546). Every app takes `W, H = ui.W, ui.APP_H` and
 passes the PHYSICAL `ui.H` to `surfer.init()`, which is the one place the
 bar's own rows have to exist. Anything drawn below APP_H is behind the
 bar. tulip.py sizes the console's rows the same way.
+
+**Everything in the bar is sized in MILLIMETRES, not pixels.** The panel
+is 1024x600 over 7 inches — 169 dpi, so a pixel is 0.15 mm — and the
+numbers that matter are Apple's 6.9 mm floor, Google's 9.0, and a
+fingertip patch of 8-10. At `BAR_H` 40 the close box measured 2.7 x
+2.7 mm, about a seventh of a finger, and the two squares 6.3 x 6.0 —
+which was hard to hit ON HARDWARE even though it looks generous in the
+SDL window at 110 dpi. That is the trap: **the desktop window is always
+coarser than the panel, so chrome that feels fine under a mouse is not
+evidence.** `SURF_NATIVE=1` gets closer (see Fonts).
+
+Vertical is the binding constraint and no amount of invisible margin
+fixes it: nothing in the bar can be taller than the bar. Hence 54 — 8.1
+mm — costing 14px of app height, the same trade the bar made going 34 ->
+40. Every hit box is the full height of the strip with its skin drawn
+INSET, so the 14px a button does not draw into is still margin nobody
+has to aim around. The quit box is the one that does NOT get horizontal
+slack past its own button's edge: it is a child of that button and a hit
+finds it before the switch underneath, so reaching into the neighbour
+would mean tapping app N+1 quits app N.
 
 - **Apps** and **REPL** are SQUARE icon buttons: tulip.computer's own
   mark and a Kenney CRT, baked by `tools/gen_taskbar_icons.py` into
@@ -112,8 +132,7 @@ bar. tulip.py sizes the console's rows the same way.
   baked rather than drawn — a logo is a logo, and a monitor has more
   shape in it than poly calls are worth. Each sits in a hit group that is
   the FULL height of the bar and `SQ + 2*SQ_PAD` wide, so what you can
-  hit is bigger than what you can see; that margin is why `BAR_H` is 40
-  rather than the 34 it was when everything on the bar was lettering.
+  hit is bigger than what you can see — 8.4 x 8.1 mm on the panel.
   A build that has not run the generator still gets a working bar with
   two-letter labels on those buttons instead.
 - **Apps** is drawn INSET while the list is open, the same way the app
@@ -136,10 +155,10 @@ bar. tulip.py sizes the console's rows the same way.
   list is open. A group needs `set_clip` to be hittable at all.
 - **REPL** is always the second square and has no close box — it is app
   #0, the thing there is nothing to quit to.
-- then one slot per running app, up to `SLOTS` (7). Tap to switch, tap
+- then one slot per running app, up to `SLOTS` (6). Tap to switch, tap
   the red x to quit THAT app. The x is a child group of the button, so a
   hit finds it first on the way up and anywhere else falls through to
-  the switch. Overflow past 7 stays reachable from the Apps popup.
+  the switch. Overflow stays reachable from the Apps popup.
 - the **sunken** button is the app on screen. That bevel is the bar's
   only way of saying where you are.
 

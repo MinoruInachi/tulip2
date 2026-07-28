@@ -44,12 +44,35 @@ import prefs
 import surfer
 import ui
 
-SLOTS = 7                  # app buttons after REPL; the rest live in the popup
+# 6, not 7. The quit target grew from 18px to 40 (see CLOSE_HIT) and it
+# comes out of the label's room, which at 7 slots x 104 left 48px and
+# truncated `gamma9001` to `gamma.`. A name you cannot read is a button
+# you cannot pick, so the bar trades its seventh slot for wider ones:
+# 6 x 120 leaves 66px, which is `gamma90.` and `solitaire` whole.
+# Overflow was always the launcher's job, and the launcher is now the
+# better way in anyway.
+SLOTS = 6                  # app buttons after REPL; the rest live in the popup
 
-BTN_H = 26
+# Drawn heights. The HIT boxes are the full height of the bar (see
+# _button): a button that draws 40 tall in a 54 bar is still 8.1 mm to a
+# finger, and the 14px it does not draw into is margin nobody has to aim
+# around.
+BTN_H = 40
 PAD = 4                    # gap between buttons, and bar edge to button
-SLOT_W = 104               # the most a slot gets; build() shrinks it to fit
-CLOSE_W = 18               # the red x's touch box inside an app button
+SLOT_W = 120               # the most a slot gets; build() shrinks it to fit
+                           # (120 - 14 - CLOSE_HIT leaves 66px of label)
+CLOSE_W = 18               # the red x AS DRAWN (was a 12px glyph:
+                           # 1.8 mm of visible mark to aim at)
+# ...and what it answers to. 18x18 was 2.7 x 2.7 mm, about a seventh of a
+# fingertip, and quitting the wrong app is the most expensive mis-tap on
+# the bar. The hit box is the full height of the strip and reaches to the
+# button's right edge, with a little slack on the left.
+#
+# It does NOT reach into the next button. The x is a child of its own
+# button, so a hit finds it before the switch underneath — extend it past
+# the edge and tapping the left of app N+1 would quit app N, which is
+# exactly the mistake this is meant to stop making.
+CLOSE_HIT = 40
 ICON = 18                  # wifi / gear
 CTRL_W = 150               # the right-hand control area
 
@@ -59,8 +82,8 @@ CTRL_W = 150               # the right-hand control area
 # a mouse pointer and the two things you reach for most should not need
 # aiming. That extra margin is why the bar is 40 rather than the 34 it
 # was when everything on it was a text button.
-SQ = 32
-SQ_PAD = 5                 # dead space around a square button, still tappable
+SQ = 40                    # drawn (was 32: 4.8 mm, too small to aim at)
+SQ_PAD = 8                 # dead space around it, still tappable -> 56 wide
 SQ_ICON = 24               # matches ICON in tools/gen_taskbar_icons.py
 
 # Win95's own face colour, which is where "default light grey" comes from.
@@ -287,7 +310,8 @@ def icons():
     """Baked once and SHARED — one image behind every close box, the way
     solitaire's whole deck is one atlas."""
     if _icons[0] is None:
-        _icons[0] = (_x_image(12), _wifi_image(ICON), _gear_image(ICON))
+        _icons[0] = (_x_image(CLOSE_W), _wifi_image(ICON),
+                     _gear_image(ICON))
     return _icons[0]
 
 
@@ -447,17 +471,22 @@ def _button(into, x, y, w, text, on_tap, sunken=False, close=None,
     switch."""
     p = palette()
     h = BTN_H
-    g = surfer.group(x, y)
-    g.set_clip(w, h)
+    # The GROUP is the full height of the strip and the skin is drawn
+    # INSET in it, the same trick the square buttons use: what you can hit
+    # is taller than what you can see. y is where the button DRAWS, and
+    # _layout still reports that, because the drawn rect is what a reader
+    # of the bar is checking.
+    g = surfer.group(x, 0)
+    g.set_clip(w, ui.BAR_H)
     into.add(g)
-    g.add(surfer.sprite(_skin(w, sunken), 0, 0))
+    g.add(surfer.sprite(_skin(w, sunken), 0, y))
     _layout.append((text, x, y + _top[0], w, h, sunken, close is not None))
 
     # a pressed button's legend moves with it, which is most of what sells
     # the bevel as a physical thing
     off = 1 if sunken else 0
-    room = w - 14 - (CLOSE_W if close else 0)
-    lb = surfer.label(text, 7 + off, 5 + off, p.text, ui.FONT_SMALL)
+    room = w - 14 - (CLOSE_HIT if close else 0)
+    lb = surfer.label(text, 7 + off, y + 5 + off, p.text, ui.FONT_SMALL)
     g.add(lb)
     # measured, not estimated: a label carries the width of its own text
     # once built, and the house face can change under us
@@ -468,10 +497,13 @@ def _button(into, x, y, w, text, on_tap, sunken=False, close=None,
 
     if close is not None:
         xi = icons()[0]
-        cg = surfer.group(w - CLOSE_W - 3 + off, (h - CLOSE_W) // 2 + off)
-        cg.set_clip(CLOSE_W, CLOSE_W)
+        # full strip height, right up to the button's own edge, and no
+        # further -- see CLOSE_HIT for why the right edge is the limit
+        cg = surfer.group(w - CLOSE_HIT, 0)
+        cg.set_clip(CLOSE_HIT, ui.BAR_H)
         g.add(cg)
-        cg.add(surfer.sprite(xi, (CLOSE_W - xi.w) // 2, (CLOSE_W - xi.h) // 2))
+        cg.add(surfer.sprite(xi, (CLOSE_HIT - xi.w) // 2 + off,
+                             (ui.BAR_H - xi.h) // 2 + off))
         _tappable(cg, close)
     return g
 

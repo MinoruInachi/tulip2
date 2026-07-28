@@ -39,7 +39,14 @@ W, H = 1024, 600
 # The task bar owns the bottom strip and is ALWAYS on screen, so an app's
 # screen is this tall. Apps should lay out against APP_H; anything drawn
 # below it is behind the bar. (W is unchanged — the bar is full width.)
-BAR_H = 40
+# 54, not 40. At the panel's 169 dpi a pixel is 0.15 mm, so a 40px bar
+# made every target in it 6.0 mm TALL at best — under Apple's 6.9 mm
+# floor and well under Google's 9.0, against a fingertip patch of 8-10.
+# Vertical is the binding constraint: nothing in the bar can be taller
+# than the bar, so no amount of invisible margin fixes it. 54 buys 8.1 mm
+# and costs 14px of app height (546, 2.5%), which is the Windows 95 trade
+# this bar already made once — it went 34 -> 40 for the same reason.
+BAR_H = 54
 APP_H = H - BAR_H
 
 # What the host loop paces itself to when no app has asked for something
@@ -76,6 +83,7 @@ def apps():
 # present()) rather than at the top: it needs this module's app model, and
 # a top-level import each way is a cycle MicroPython resolves badly.
 _popup = [None]         # the launcher, when open
+_hl = [None]            # the launcher row lit under a finger
 _scrim = [None]         # the tap-anywhere-else catcher, while it is open
 _panel_img = [None]     # the launcher's backing image — freed by hand, see below
 _bar_sync = [None]      # (bar, scrollview, content_h, view_h) while open
@@ -453,8 +461,16 @@ def _quit_current():
 # Styled from the TASK BAR's palette rather than a colour scheme of its
 # own (it used to be a purple panel on a grey bar), so a user who
 # recolours the bar recolours this with it.
-PANEL_W = 220
-ROW_H = 28
+PANEL_W = 240
+# 48, not 28. 28px is 4.2 mm on the panel and the list is the one place
+# you pick from a column of near-identical targets, which is where a
+# too-small row stops being awkward and starts being wrong.
+ROW_H = 48
+# How far a finger may wander and still count as a tap. Past this the
+# scrollview takes the gesture (STEAL_PX is 8 in surfer's input.c) and
+# synthesises an UP to the row, so without this check every scroll would
+# launch whatever it started on.
+TAP_SLOP2 = 100
 
 
 def toggle_launcher():
@@ -516,13 +532,21 @@ def open_launcher():
         sv.add(row)
         if scr is not None and scr is cur:
             row.add(surfer.rect(0, 1, PANEL_W - 8, ROW_H - 2, p.face))
-        row.add(surfer.label(name[:24], 8, (ROW_H - 12) // 2, p.text,
+        # Pressed feedback, added ABOVE the on-screen-app fill and BELOW
+        # the text so it reads as the row lighting up rather than the
+        # label being covered. Hidden until a finger is on it; `hidden`
+        # is write-only on a node, so which one is lit is remembered in
+        # _hl rather than read back off the tree.
+        hl = surfer.rect(0, 1, PANEL_W - 8, ROW_H - 2, p.light)
+        hl.hidden = True
+        row.add(hl)
+        row.add(surfer.label(name[:24], 10, (ROW_H - 12) // 2, p.text,
                              FONT_SMALL))
         if scr is not None:
             # a running app gets a dot, so the list still tells you what
             # is up without needing a section to say so
-            row.add(surfer.rect(PANEL_W - 22, ROW_H // 2 - 3, 6, 6, p.dark))
-        _tappable(row, scr if scr is not None else name)
+            row.add(surfer.rect(PANEL_W - 24, ROW_H // 2 - 4, 8, 8, p.dark))
+        _tappable(row, scr if scr is not None else name, hl)
         y += ROW_H
 
     surfer.screen().add(g)
@@ -538,7 +562,21 @@ def launcher_tick():
     return
 
 
+def _clear_hl():
+    """Put out whatever row is lit. Guarded because the panel can be
+    destroyed while a finger is still down on it — surfer blanks a
+    destroyed node's wrapper, so touching one is an AttributeError now
+    rather than a write into somebody else's pool slot."""
+    if _hl[0] is not None:
+        try:
+            _hl[0].hidden = True
+        except AttributeError:
+            pass
+        _hl[0] = None
+
+
 def close_launcher():
+    _clear_hl()
     was = _popup[0] is not None
     if _popup[0] is not None:
         _popup[0].destroy()
@@ -556,19 +594,41 @@ def close_launcher():
         taskbar.set_apps_down(False)
 
 
-def _tappable(node, target):
-    """target is a UIScreen (switch to it) or a module name (start it)."""
+def _tappable(node, target, hl=None):
+    """target is a UIScreen (switch to it) or a module name (start it).
+
+    Press lights the row, lift on it starts the app, and dragging puts the
+    light out and scrolls instead — which is the only shape that works
+    here, because the list is taller than the screen and has to do both.
+    surfer's scrollview steals the gesture after 8px along the scroll axis
+    and hands the row a synthetic UP when it does, so the distance check
+    below is what keeps a scroll from launching whatever it began on."""
     down = [0, 0]
+
+    def light(on):
+        if hl is not None:
+            hl.hidden = not on
+            if on:
+                _hl[0] = hl
+            elif _hl[0] is hl:
+                _hl[0] = None
 
     def touch(phase, x, y):
         if phase == surfer.TOUCH_DOWN:
             down[0], down[1] = x, y
-        elif phase == surfer.TOUCH_UP:
-            dx, dy = x - down[0], y - down[1]
-            if dx * dx + dy * dy < 36:      # a tap, not a flick of the list
+            _clear_hl()
+            light(True)
+            return
+        dx, dy = x - down[0], y - down[1]
+        moved = dx * dx + dy * dy >= TAP_SLOP2
+        if phase == surfer.TOUCH_UP:
+            light(False)
+            if not moved:
                 close_launcher()
                 if isinstance(target, str):
                     start(target)
                 else:
                     target.present()
+        elif moved:
+            light(False)            # became a scroll: stop pretending
     node.on_touch = touch
