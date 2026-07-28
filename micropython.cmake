@@ -95,9 +95,11 @@ target_sources(usermod_surfer INTERFACE
     ${SURFER_DIR}/src/widgets/selector.c
     ${SURFER_DIR}/src/widgets/colorpicker.c
     ${SURFER_DIR}/src/hal/p4/hal_p4.c
-    # ---- tulip5: the hardware drivers (device bringup + USB input) ----
+    # ---- tulip5: the hardware drivers (device bringup + input) ----
     ${DRIVERS_DIR}/port_p4.c
     ${DRIVERS_DIR}/usb_input.c
+    ${DRIVERS_DIR}/i2c_shell.c    # shared bus: AMY's CV chips + the pad
+    ${DRIVERS_DIR}/qwstpad.c
     # ---- AMY: the synth + the AMYboard-shell driver / c_amy module ----
     ${DRIVERS_DIR}/amy_p4.c
     ${DRIVERS_DIR}/amy_i2s.c

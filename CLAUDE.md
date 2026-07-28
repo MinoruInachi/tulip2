@@ -1034,6 +1034,35 @@ pure library plus tulip5's own hardware drivers in `drivers/`:
   hub enumerates at FS with no Transaction Translator — keyboard + joystick
   through one hub (see [[p4-usb-host]]; needs the bench rewire: LCD
   backlight/reset moved to GPIO 4/5).
+- `drivers/qwstpad.c` — the Pimoroni **Qw/ST Pad**, an i2c game
+  controller: a TCA9555 expander behind a Qwiic/STEMMA-QT plug, ten
+  buttons in and four LEDs out. The 4-pin cable has no interrupt line,
+  so it POLLS at ~60 Hz and feeds `surf_pad_*` exactly like the USB pad.
+  Its four address jumpers (0x21/0x23/0x25/0x27) map onto surfer's four
+  pad SLOTS, which is what they are for — local multiplayer for the
+  price of a splitter — and each pad lights the LED naming its slot.
+  It writes pad **source 0**, the hardware channel, so a pad at the
+  default 0x21 and a USB gamepad fight over pad 0; that is the right
+  default (both are "player 1's controller") and moving the pad to 0x23
+  uses both at once. Source 1 stays surfer's keyboard map, which is
+  also why an unplug clears only source 0 rather than calling
+  `surf_pad_reset` and dropping the keys with it. Register numbers,
+  config/polarity words and button bit positions are Pimoroni's own
+  driver (`qwstpad-micropython`, MIT) — the expander is general-purpose,
+  so which pin is which button is a fact about the board. Polarity
+  inversion is set IN THE CHIP, so a read gives 1 = pressed. A pad is
+  reconfigured on every ATTACH, not once at boot: one that was
+  unplugged comes back in power-on reset (all inputs, no inversion) and
+  would otherwise read as every button held at once.
+- `drivers/i2c_shell.c` — **the shared i2c bus** (controller 0, SDA 32 /
+  SCL 33). `i2c_new_master_bus` claims the CONTROLLER, so the second
+  caller gets nothing — and the order is not fixed: the pad comes up
+  inside `surfer.init()` while AMY starts later from tulip.py, so
+  whichever ran first would lock the other out. Nobody creates the bus
+  now; everybody asks here and the first ask makes it. IDF takes a
+  per-bus mutex around every transaction *and* around `i2c_master_probe`,
+  so the pad's poll interleaving with AMY's CV writes is safe.
+  Controller 1 belongs to the GT911 touch and is not on offer.
 - `drivers/port_p4.c` — DSI panel + GT911 i2c touch + USB bringup;
   implements surfer's host/hal port interface.
 

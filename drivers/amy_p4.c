@@ -47,6 +47,7 @@
 
 #include "amy_hw.h"
 #include "amy.h"
+#include "i2c_shell.h"
 
 /* ---- pins (P4X EV header J1); same numbers in both setups. On the
  * shell, MCLK is an INPUT (PCM9211's 512fs SCK); on AMY_PROTO it is an
@@ -58,15 +59,11 @@
 #define AMY_PIN_I2S_DIN     6
 #define AMY_PIN_MIDI_IN    46
 #define AMY_PIN_MIDI_OUT   47
-#define AMY_PIN_I2C_SDA    32
-#define AMY_PIN_I2C_SCL    33
-
-#define SHELL_I2C_PORT     I2C_NUM_0   /* the GT911 touch bus owns port 1
-                                        * (port_p4.c) — a collision here
-                                        * fails i2c_new_master_bus and,
-                                        * before start() raised errors,
-                                        * cost a silent bring-up failure */
-#define SHELL_I2C_HZ       400000
+/* I2C pins, port and speed live in i2c_shell.h — the bus is SHARED
+ * (the Qw/ST Pad's expander is on the same two wires), so this file
+ * asks for it rather than creating it. The GT911 touch bus owns port 1
+ * (port_p4.c); a collision there fails i2c_new_master_bus and, before
+ * start() raised errors, cost a silent bring-up failure. */
 #define PCM9211_ADDR       0x40
 #define GP8413_ADDR        0x58
 #define ADS1015_ADDR       0x48
@@ -83,17 +80,7 @@ static const char *start_fail;     /* set on hard failure; c_amy raises it */
 
 static esp_err_t shell_i2c_init(void)
 {
-    i2c_master_bus_config_t bus_cfg = {
-        .i2c_port = SHELL_I2C_PORT,
-        .sda_io_num = AMY_PIN_I2C_SDA,
-        .scl_io_num = AMY_PIN_I2C_SCL,
-        .clk_source = I2C_CLK_SRC_DEFAULT,
-        .glitch_ignore_cnt = 7,
-        /* the shell has its own pullups on the chip bus, but the flying
-         * leads are long — internal pullups in parallel only help */
-        .flags.enable_internal_pullup = true,
-    };
-    esp_err_t err = i2c_new_master_bus(&bus_cfg, &shell_bus);
+    esp_err_t err = shell_i2c_bus(&shell_bus);
     if (err != ESP_OK)
         return err;
     i2c_device_config_t d = {.dev_addr_length = I2C_ADDR_BIT_LEN_7,
