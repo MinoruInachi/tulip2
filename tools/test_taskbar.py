@@ -175,8 +175,20 @@ def reopen():
 
 
 repl.present()
+
+
+def apps_down():
+    e = [x for x in taskbar.layout() if x[0] == "Apps"]
+    return e[0][5] if e else None
+
+
+check("the tulip button starts raised", apps_down() is False)
 reopen()
 check("the launcher opens", ui._popup[0] is not None)
+check("...and the tulip button goes inset with it", apps_down() is True)
+ui.close_launcher()
+check("...and comes back up when it closes", apps_down() is False)
+reopen()
 
 # Every app, running or not, in ONE list -- the running/available split
 # made you look in two places for a name you already knew.
@@ -194,6 +206,7 @@ check("a tap on the bar closes it", ui._popup[0] is None)
 reopen()
 tap(taskbar.SQ_PAD + taskbar.SQ // 2, ui.H - ui.BAR_H // 2)
 check("a tap on the tulip button toggles it shut", ui._popup[0] is None)
+check("...and releases the button", apps_down() is False)
 
 # and a row for a RUNNING app switches to it rather than starting a second
 target = made[0]

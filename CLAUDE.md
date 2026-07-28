@@ -116,6 +116,13 @@ bar. tulip.py sizes the console's rows the same way.
   rather than the 34 it was when everything on the bar was lettering.
   A build that has not run the generator still gets a working bar with
   two-letter labels on those buttons instead.
+- **Apps** is drawn INSET while the list is open, the same way the app
+  on screen is — an open menu over a button still standing proud reads as
+  a menu about to close by itself. It gets a PRIVATE skin image for that,
+  because the shared (SQ, raised) one is what the REPL button is drawn
+  from; toggling repaints it and damages the strip rather than rebuilding
+  the bar, which would mean destroying the very node whose touch handler
+  is running.
 - **Apps** opens the launcher: **one flat list of every app**, running or
   not. The running/available split made you look in two places for a name
   you already knew, and the answer to "what happens if I tap it" is the

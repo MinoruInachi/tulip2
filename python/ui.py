@@ -437,6 +437,12 @@ def toggle_launcher():
     open_launcher()
 
 
+def launcher_open():
+    """Is the app list up? The task bar asks, so it can draw the tulip
+    button pressed while it is."""
+    return _popup[0] is not None
+
+
 def open_launcher():
     """Every app, over the tulip button. Tap one to go to it; tap
     anywhere else to put the list away."""
@@ -495,6 +501,7 @@ def open_launcher():
     surfer.screen().add(g)
     _popup[0] = g
     _bar_sync[0] = (None, sv, content, h - 12)
+    taskbar.set_apps_down(True)
     _front_bar()
 
 
@@ -505,6 +512,7 @@ def launcher_tick():
 
 
 def close_launcher():
+    was = _popup[0] is not None
     if _popup[0] is not None:
         _popup[0].destroy()
         _popup[0] = None
@@ -516,6 +524,9 @@ def close_launcher():
         # nodes first, then the image they were drawn from
         _panel_img[0].destroy()
         _panel_img[0] = None
+    if was:
+        import taskbar
+        taskbar.set_apps_down(False)
 
 
 def _tappable(node, target):

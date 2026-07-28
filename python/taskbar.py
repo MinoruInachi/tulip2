@@ -78,6 +78,9 @@ _plate = [None, None]      # the bar's own rect + its highlight, for recolour
 _pal = [None]              # the derived palette, rebuilt when the pref moves
 _icons = [None]            # (x, wifi, gear) images, drawn once
 _app_icons = [None]        # (tulip, terminal) images, decoded once
+# the Apps button, which is pressed and released on its own as the
+# launcher opens and closes: [private skin, icon node, icon x, icon y]
+_apps = [None, None, 0, 0]
 _skins = {}                # (w, sunken, face) -> the button skin, baked
 
 
@@ -196,6 +199,10 @@ def _paint_skin(img, w, h, sunken, plate):
 def _repaint_skins():
     for (w, h, sunken, plate), img in _skins.items():
         _paint_skin(img, w, h, sunken, plate)
+    # the Apps button keeps its own skin outside the cache (see _square),
+    # so a recolour has to come and find it
+    if _apps[0] is not None:
+        _paint_skin(_apps[0], SQ, SQ, ui.launcher_open(), False)
 
 
 def _skin(w, sunken, plate=False, h=BTN_H):
@@ -318,6 +325,10 @@ def _destroy():
     if _bar[0] is not None:
         _bar[0].destroy()
     _bar[0] = None
+    if _apps[0] is not None:
+        # nodes first, then the image they were drawn from
+        _apps[0].destroy()
+    _apps[0] = _apps[1] = None
     _clock[0] = None
     _plate[0] = _plate[1] = None
     del _layout[:]
@@ -355,31 +366,73 @@ def _tappable(node, on_tap, dismiss=True):
     node.on_touch = touch
 
 
-def _square(into, x, img, name, on_tap, sunken=False, dismiss=True):
+def _square(into, x, img, name, on_tap, sunken=False, dismiss=True,
+            own_skin=False):
     """A square icon button with a fat invisible margin.
 
     The GROUP is SQ + 2*SQ_PAD wide and the FULL HEIGHT of the bar, with
     the visible square drawn inset in it — so the thing you can hit is
     bigger than the thing you can see, which is what a finger needs and
-    what a mouse does not mind. Returns the next free x."""
+    what a mouse does not mind. Returns the next free x.
+
+    `own_skin` gives this one button a PRIVATE skin image instead of the
+    shared cache, so it can be pressed and released on its own. Apps
+    needs that: it is inset while the launcher is open, and the shared
+    (SQ, raised) skin is the same image the REPL button is drawn from."""
     w = SQ + SQ_PAD * 2
     y = (ui.BAR_H - SQ) // 2
     g = surfer.group(x, 0)
     g.set_clip(w, ui.BAR_H)
     into.add(g)
-    g.add(surfer.sprite(_skin(SQ, sunken, h=SQ), SQ_PAD, y))
+    if own_skin:
+        skin = surfer.image_new(SQ, SQ)
+        _paint_skin(skin, SQ, SQ, sunken, False)
+        _apps[0] = skin
+    else:
+        skin = _skin(SQ, sunken, h=SQ)
+    g.add(surfer.sprite(skin, SQ_PAD, y))
     off = 1 if sunken else 0
+    d = (SQ - SQ_ICON) // 2
     if img is not None:
-        d = (SQ - SQ_ICON) // 2
-        g.add(surfer.sprite(img, SQ_PAD + d + off, y + d + off))
+        node = surfer.sprite(img, SQ_PAD + d + off, y + d + off)
     else:
         # no generated art: say which button it is rather than draw a
         # blank square you have to guess at
-        g.add(surfer.label(name[:2], SQ_PAD + 7 + off, y + 9 + off,
-                           palette().text, ui.FONT_SMALL))
+        node = surfer.label(name[:2], SQ_PAD + 7 + off, y + 9 + off,
+                            palette().text, ui.FONT_SMALL)
+        d = 7            # the label's own resting offset, for set_apps_down
+    g.add(node)
+    if own_skin:
+        _apps[1], _apps[2], _apps[3] = node, SQ_PAD + d, y + d
     _tappable(g, on_tap, dismiss)
     _layout.append((name, x + SQ_PAD, y + _top[0], SQ, SQ, sunken, False))
     return x + w
+
+
+def set_apps_down(on):
+    """Press or release the tulip button. Called when the launcher opens
+    and closes — an open menu with its button still standing proud reads
+    as a menu that is about to close by itself.
+
+    A REPAINT, not a rebuild: the skin is this button's own image, so the
+    sprite pointing at it just redraws. Rebuilding the bar here would
+    also mean destroying the very node whose touch handler is running."""
+    skin, node, ix, iy = _apps
+    if skin is None:
+        return
+    _paint_skin(skin, SQ, SQ, on, False)
+    if node is not None:
+        # the legend moves with the button, which is most of what sells
+        # a bevel as a physical thing
+        node.x_pos = ix + (1 if on else 0)
+        node.y_pos = iy + (1 if on else 0)
+    # layout() says what the bar DREW, so it has to hear about this too —
+    # a repaint that skipped it would leave the report quietly lying
+    if _layout and _layout[0][0] == "Apps":
+        e = _layout[0]
+        _layout[0] = (e[0], e[1], e[2], e[3], e[4], on, e[6])
+    if _bar[0] is not None:
+        _bar[0].damage()
 
 
 def _button(into, x, y, w, text, on_tap, sunken=False, close=None,
@@ -468,7 +521,8 @@ def _build():
 
     # Apps does not dismiss on the way in: it TOGGLES, and closing first
     # would make it reopen on every tap.
-    x = _square(g, x, tulip_img, "Apps", ui.toggle_launcher, dismiss=False)
+    x = _square(g, x, tulip_img, "Apps", ui.toggle_launcher, dismiss=False,
+                sunken=ui.launcher_open(), own_skin=True)
 
     # REPL is app #0 and always present: the thing switch wraps to, and
     # the only one with nothing to quit to. Hence no close box.
