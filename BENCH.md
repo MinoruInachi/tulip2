@@ -1,6 +1,22 @@
 # tulip5 board benchmark
 
 `import bench` from the on-screen REPL (or over serial after Ctrl-C).
+
+> **2026-07-27.** bench drives the host loop itself now. Under the app
+> model an app BUILDS AND RETURNS rather than running a loop, so
+> `import parallax` stopped producing frames and bench reported "no
+> samples"; it now runs `surfer.tick()` then `ui.tick()` per frame, in
+> tulip.py's order. Driving only `ui.tick()` composites nothing and
+> reports thousands of empty frames a second — it briefly reported 319
+> fps that way.
+>
+> On that footing parallax measures **mean 35.1 fps / median 35.4**
+> against the 60.3 recorded below. Compose itself is unchanged (1024x600
+> 20678us here vs 20109), so the difference is the FRAME, not the
+> compositor: `surf_damage_above` arrived after these numbers were taken
+> and every band shift now repairs what is painted above it, which the
+> old figure never paid for. Locked play makes its 30 fps budget
+> comfortably (33.1 ms/frame, measured on the panel).
 Frozen into both boards, so the two run byte-identical code.
 
 Why it is built the way it is:
