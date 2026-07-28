@@ -44,7 +44,14 @@ if _amy is not None:
     _real = _amy.send_raw
 
     def _spy(m):
-        sent.append(m)
+        # synth.py batches the sequencer block into one send_raw (18x
+        # cheaper -- see _send_batch), so one call can carry many
+        # messages. Split them back out: every check below counts
+        # MESSAGES, and a batch would otherwise read as a single one that
+        # matches every pattern at once.
+        for part in m.split("Z"):
+            if part:
+                sent.append(part + "Z")
         _real(m)
     _amy.send_raw = _spy
 
