@@ -44,9 +44,36 @@ FONT_SMALL, FONT_MID, FONT_BIG = ui.FONT_SMALL, ui.FONT_MID, ui.FONT_BIG
 
 # The whole palette. GREY is a VALUE, not a colour: it is what "you cannot
 # play this" looks like when there is no colour to say it with.
-INK = surfer.rgb(0, 0, 0)
-PAPER = surfer.rgb(255, 255, 255)
-GREY = surfer.rgb(170, 170, 170)
+# The 1954 Dujardin palette: four flat spot colours on cream, no shading
+# and no outline that is not doing work. Cards were printed, so the art is
+# what a four-plate press could hold — which is also what a 4x4 atlas of
+# unit-square shape calls can hold, and why the wireframe version was
+# always one substitution away from this.
+INK = surfer.rgb(26, 26, 26)
+PAPER = surfer.rgb(250, 248, 242)      # cream, not white
+GREY = surfer.rgb(176, 174, 168)
+RED = surfer.rgb(227, 46, 36)          # hazards, and the borne's cap
+BLUE = surfer.rgb(41, 155, 214)        # remedies, and the cool distances
+LIME = surfer.rgb(190, 214, 47)        # go, grass, the safe end of things
+GREEN = surfer.rgb(28, 122, 60)        # the safeties' diagonal
+
+# What colour a card wears: its border, its caption, and the accent its
+# icon is drawn in. Hazards are red and remedies are blue in the original
+# and it is doing real work here too — the two are otherwise the same
+# picture of the same misfortune, one broken and one mended.
+def card_color(kind):
+    if is_hazard(kind):
+        return RED
+    if is_remedy(kind):
+        return BLUE
+    if is_safety(kind):
+        return GREEN
+    return DIST_COLOR[kind] if is_dist(kind) else INK
+
+
+# The distances alternate the way the printed deck does, so a fan of them
+# reads as a run of colour rather than a column of numerals.
+DIST_COLOR = (BLUE, RED, INK, BLUE, RED)
 
 # ---------------------------------------------------------------- the deck
 #
@@ -657,13 +684,14 @@ def ai_extends(g, who):
 # the 28px safety chip, and each cell is inset a few pixels so a fat
 # stroke cannot bleed into its neighbour.
 (IC_ROAD, IC_LIGHT, IC_STOP, IC_RING, IC_GAUGE, IC_PUMP, IC_FLAT, IC_TIRE,
- IC_CRASH, IC_WRENCH, IC_CAN, IC_PROOF, IC_WHEEL, IC_VAN, IC_BACK) = range(15)
+ IC_CRASH, IC_WRENCH, IC_CAN, IC_PROOF, IC_WHEEL, IC_VAN, IC_BACK,
+ IC_RING_B) = range(16)
 
 ATLAS_COLS = 4
 
 ICON_OF = (IC_ROAD, IC_ROAD, IC_ROAD, IC_ROAD, IC_ROAD,
            IC_GAUGE, IC_FLAT, IC_CRASH, IC_STOP, IC_RING,
-           IC_PUMP, IC_TIRE, IC_WRENCH, IC_LIGHT, IC_RING,
+           IC_PUMP, IC_TIRE, IC_WRENCH, IC_LIGHT, IC_RING_B,
            IC_CAN, IC_PROOF, IC_WHEEL, IC_VAN)
 
 
@@ -672,7 +700,7 @@ class Pen:
     swapped for the inverse-video atlas, which is what makes a Coup Fourre
     card the same fifteen drawing functions rather than new art."""
 
-    def __init__(self, img, ox, oy, size, ink, paper):
+    def __init__(self, img, ox, oy, size, ink, paper, accents=None):
         self.img = img
         self.inset = 3
         self.ox = ox + self.inset
@@ -680,6 +708,15 @@ class Pen:
         self.s = size - 2 * self.inset
         self.ink = ink
         self.paper = paper
+        # The accents fall back to INK when they are not given, which is
+        # what makes the INVERSE atlas work: a Coup Fourre chip is a white
+        # silhouette on black, and a four-colour picture at 28px would be
+        # mud anyway. One palette argument, two very different sheets.
+        a = accents or {}
+        self.red = a.get("red", ink)
+        self.blue = a.get("blue", ink)
+        self.lime = a.get("lime", ink)
+        self.green = a.get("green", ink)
 
     def x(self, u):
         return self.ox + u * self.s
@@ -743,41 +780,57 @@ def _ring_pts(cx, cy, r, n, start=0.0):
 
 
 def _ic_road(p):
-    p.line(0.16, 0.96, 0.36, 0.06, 0.055)
-    p.line(0.84, 0.96, 0.64, 0.06, 0.055)
-    for y0, y1 in ((0.08, 0.24), (0.38, 0.56), (0.72, 0.96)):
-        p.line(0.5, y0, 0.5, y1, 0.075)
+    """The BORNE — the milestone the game is named after (mille bornes,
+    a thousand milestones). It was a road with a dashed centre line, which
+    is a picture of a road and not of the thing you are counting."""
+    p.poly([(0.02, 0.78), (0.98, 0.78), (0.98, 1.0), (0.02, 1.0)], p.lime)
+    p.poly([(0.26, 0.30), (0.74, 0.30), (0.74, 0.88), (0.26, 0.88)],
+           p.paper)
+    p.lines([(0.26, 0.30), (0.26, 0.88), (0.74, 0.88), (0.74, 0.30)], 0.045)
+    # the red dome on top, which is the whole silhouette of a borne
+    p.circle(0.5, 0.30, 0.24, None, p.red)
+    p.poly([(0.26, 0.30), (0.74, 0.30), (0.74, 0.40), (0.26, 0.40)], p.red)
+    p.line(0.26, 0.40, 0.74, 0.40, 0.035)
 
 
 def _ic_light(p):
-    p.lines([(0.28, 0.06), (0.72, 0.06), (0.72, 0.94), (0.28, 0.94),
-             (0.28, 0.06)], 0.055)
-    p.circle(0.5, 0.24, 0.105, 0.04)
-    p.circle(0.5, 0.50, 0.105, 0.04)
-    p.circle(0.5, 0.76, 0.125)                 # the green one, lit
+    p.poly([(0.28, 0.06), (0.72, 0.06), (0.72, 0.94), (0.28, 0.94)])
+    p.circle(0.5, 0.24, 0.105, 0.03, p.paper)
+    p.circle(0.5, 0.50, 0.105, 0.03, p.paper)
+    p.circle(0.5, 0.76, 0.125, None, p.lime)    # the green one, lit
 
 
 def _ic_stop(p):
     import math
-    p.poly(_ring_pts(0.5, 0.5, 0.46, 8, math.pi / 8))
-    p.poly(_ring_pts(0.5, 0.5, 0.36, 8, math.pi / 8), p.paper)
-    p.poly([(0.20, 0.43), (0.80, 0.43), (0.80, 0.57), (0.20, 0.57)])
+    p.poly(_ring_pts(0.5, 0.5, 0.46, 8, math.pi / 8), p.red)
+    p.poly(_ring_pts(0.5, 0.5, 0.34, 8, math.pi / 8), p.paper)
+    p.poly([(0.20, 0.43), (0.80, 0.43), (0.80, 0.57), (0.20, 0.57)], p.red)
 
 
 def _ic_ring(p):
-    p.circle(0.5, 0.5, 0.44, 0.085)
+    """The speed-limit disc: a red annulus with the 50 laid in by the card
+    (see Slot.set), the way the printed sign carries its own number."""
+    p.circle(0.5, 0.5, 0.44, 0.10, p.red)
+
+
+def _ic_ring_b(p):
+    """...and the same sign in blue, for END of limit. Two cells rather
+    than one recoloured at draw time, because a sprite picks a CELL and
+    nothing tints an opaque atlas — and the spare cell was already there
+    in a 4x4 grid holding fifteen icons."""
+    p.circle(0.5, 0.5, 0.44, 0.10, p.blue)
 
 
 def _ic_gauge(p):
     p.circle(0.5, 0.70, 0.44, 0.06)
     p.erase(0.0, 0.72, 1.0, 1.0)
     p.line(0.06, 0.72, 0.94, 0.72, 0.05)
-    p.line(0.5, 0.70, 0.17, 0.44, 0.06)        # the needle, hard on E
+    p.line(0.5, 0.70, 0.17, 0.44, 0.06, p.red)  # the needle, hard on E
     p.circle(0.5, 0.70, 0.07)
 
 
 def _ic_pump(p):
-    p.poly([(0.16, 0.22), (0.56, 0.22), (0.56, 0.88), (0.16, 0.88)])
+    p.poly([(0.16, 0.22), (0.56, 0.22), (0.56, 0.88), (0.16, 0.88)], p.blue)
     p.poly([(0.23, 0.30), (0.49, 0.30), (0.49, 0.48), (0.23, 0.48)], p.paper)
     p.poly([(0.08, 0.88), (0.64, 0.88), (0.64, 0.96), (0.08, 0.96)])
     p.bezier([(0.56, 0.42), (0.84, 0.46), (0.82, 0.70)], 0.05)
@@ -787,18 +840,18 @@ def _ic_pump(p):
 def _ic_flat(p):
     p.ellipse(0.5, 0.60, 0.44, 0.26, 0.13)
     p.line(0.02, 0.92, 0.98, 0.92, 0.055)      # sitting on the road
-    p.line(0.20, 0.26, 0.10, 0.16, 0.045)      # the air, leaving
-    p.line(0.34, 0.20, 0.28, 0.06, 0.045)
+    p.line(0.20, 0.26, 0.10, 0.16, 0.045, p.blue)   # the air, leaving
+    p.line(0.34, 0.20, 0.28, 0.06, 0.045, p.blue)
 
 
 def _ic_tire(p):
-    p.circle(0.5, 0.5, 0.42, 0.14)
+    p.circle(0.5, 0.5, 0.42, 0.14, p.blue)
     p.circle(0.5, 0.5, 0.11)
 
 
 def _ic_proof(p):
-    p.circle(0.5, 0.5, 0.32, 0.11)
-    p.circle(0.5, 0.5, 0.08)
+    p.circle(0.5, 0.5, 0.32, 0.11, p.blue)
+    p.circle(0.5, 0.5, 0.08, None, p.red)
     for x, y in _ring_pts(0.5, 0.5, 1.0, 8):
         p.line(0.5 + (x - 0.5) * 0.40, 0.5 + (y - 0.5) * 0.40,
                0.5 + (x - 0.5) * 0.49, 0.5 + (y - 0.5) * 0.49, 0.05)
@@ -811,30 +864,30 @@ def _ic_crash(p):
         a = i * math.pi / 7.0
         r = 0.48 if i % 2 == 0 else 0.19
         pts.append((0.5 + r * math.cos(a), 0.5 + r * math.sin(a)))
-    p.poly(pts)
+    p.poly(pts, p.red)
 
 
 def _ic_wrench(p):
-    p.line(0.26, 0.78, 0.74, 0.26, 0.15)
-    p.circle(0.76, 0.24, 0.19, 0.11)
+    p.line(0.26, 0.78, 0.74, 0.26, 0.15, p.blue)
+    p.circle(0.76, 0.24, 0.19, 0.11, p.blue)
     p.poly([(0.76, 0.24), (1.0, 0.08), (1.0, 0.36)], p.paper)
-    p.circle(0.24, 0.76, 0.19, 0.11)
+    p.circle(0.24, 0.76, 0.19, 0.11, p.blue)
     p.poly([(0.24, 0.76), (0.0, 0.92), (0.0, 0.64)], p.paper)
 
 
 def _ic_can(p):
-    p.poly([(0.18, 0.26), (0.70, 0.26), (0.70, 0.94), (0.18, 0.94)])
-    p.poly([(0.28, 0.14), (0.60, 0.14), (0.60, 0.26), (0.28, 0.26)])
+    p.poly([(0.18, 0.26), (0.70, 0.26), (0.70, 0.94), (0.18, 0.94)], p.blue)
+    p.poly([(0.28, 0.14), (0.60, 0.14), (0.60, 0.26), (0.28, 0.26)], p.blue)
     p.poly([(0.34, 0.19), (0.54, 0.19), (0.54, 0.26), (0.34, 0.26)], p.paper)
-    p.poly([(0.70, 0.32), (0.94, 0.40), (0.94, 0.52), (0.70, 0.44)])
+    p.poly([(0.70, 0.32), (0.94, 0.40), (0.94, 0.52), (0.70, 0.44)], p.blue)
     p.line(0.24, 0.34, 0.64, 0.86, 0.05, p.paper)
     p.line(0.64, 0.34, 0.24, 0.86, 0.05, p.paper)
 
 
 def _ic_wheel(p):
     import math
-    p.circle(0.5, 0.5, 0.44, 0.11)
-    p.circle(0.5, 0.5, 0.13)
+    p.circle(0.5, 0.5, 0.44, 0.11, p.blue)
+    p.circle(0.5, 0.5, 0.13, None, p.red)
     for i in range(3):
         a = math.pi / 2 + i * 2 * math.pi / 3
         p.line(0.5, 0.5, 0.5 + 0.38 * math.cos(a), 0.5 + 0.38 * math.sin(a),
@@ -842,8 +895,8 @@ def _ic_wheel(p):
 
 
 def _ic_van(p):
-    p.poly([(0.04, 0.44), (0.96, 0.44), (0.96, 0.74), (0.04, 0.74)])
-    p.poly([(0.20, 0.22), (0.66, 0.22), (0.66, 0.44), (0.20, 0.44)])
+    p.poly([(0.04, 0.44), (0.96, 0.44), (0.96, 0.74), (0.04, 0.74)], p.red)
+    p.poly([(0.20, 0.22), (0.66, 0.22), (0.66, 0.44), (0.20, 0.44)], p.red)
     p.poly([(0.26, 0.27), (0.60, 0.27), (0.60, 0.41), (0.26, 0.41)], p.paper)
     p.poly([(0.44, 0.48), (0.56, 0.48), (0.56, 0.70), (0.44, 0.70)], p.paper)
     p.poly([(0.34, 0.53), (0.66, 0.53), (0.66, 0.65), (0.34, 0.65)], p.paper)
@@ -861,10 +914,13 @@ def _ic_back(p):
 
 DRAW = (_ic_road, _ic_light, _ic_stop, _ic_ring, _ic_gauge, _ic_pump,
         _ic_flat, _ic_tire, _ic_crash, _ic_wrench, _ic_can, _ic_proof,
-        _ic_wheel, _ic_van, _ic_back)
+        _ic_wheel, _ic_van, _ic_back, _ic_ring_b)
 
 
-def build_atlas(cell, ink=INK, paper=PAPER):
+ACCENTS = {"red": RED, "blue": BLUE, "lime": LIME, "green": GREEN}
+
+
+def build_atlas(cell, ink=INK, paper=PAPER, accents=ACCENTS):
     """One opaque image, ATLAS_COLS cells wide. Opaque because these are
     black shapes on white paper and nothing else — no alpha to blend, the
     compositor's fast path, and `erase` above only works on paper."""
@@ -873,7 +929,7 @@ def build_atlas(cell, ink=INK, paper=PAPER):
     img.fill(paper)
     for i, fn in enumerate(DRAW):
         fn(Pen(img, (i % ATLAS_COLS) * cell, (i // ATLAS_COLS) * cell,
-               cell, ink, paper))
+               cell, ink, paper, accents))
     return img
 
 
@@ -930,7 +986,7 @@ class Slot:
         self.g.add(self.num)
         self.ring_num = surfer.label("", 0, 0, INK, FONT_MID)
         self.g.add(self.ring_num)
-        cap_y = h - (17 if small else 34)
+        cap_y = h - (17 if small else 42)
         self.cap = surfer.label("", 4, cap_y, INK, FONT_SMALL)
         self.cap.set_wrap(w - 8)
         self.cap.set_align(surfer.ALIGN_CENTER)
@@ -940,6 +996,16 @@ class Slot:
         self.inv_cap.set_align(surfer.ALIGN_CENTER)
         self.inv_cap.hidden = True
         self.g.add(self.inv_cap)
+
+        # A card's colour has to live in RECTS. surf_rect_set_color guards
+        # on the node type, so set_color on a label is a silent no-op —
+        # a label bakes its colour when it is built, and a Slot is built
+        # once and re-pointed forever. So the class reads from the border
+        # and from this band rather than from coloured type, and the
+        # lettering stays ink.
+        self.band = surfer.rect(2, h - 15, w - 4, 11, INK)
+        self.band.hidden = True
+        self.g.add(self.band)
 
         self.slash = None
         if slash is not None:
@@ -974,6 +1040,7 @@ class Slot:
             self.inv_icon.hidden = True
         if self.slash is not None:
             self.slash.hidden = True
+        self.band.hidden = True
         self.num.set_text("")
         self.ring_num.set_text("")
         self.cap.set_text(placeholder)
@@ -997,7 +1064,16 @@ class Slot:
             return
         self.clear()
         self.kind = kind
-        self.border.set_color(GREY if dim else INK)
+        # The border and the caption carry the card's CLASS, which is the
+        # one thing you read a hand for: red is trouble, blue mends it,
+        # green cannot be taken away. A dimmed card drops to grey rather
+        # than to a duller version of its colour — unplayable is a
+        # different axis from what kind of card it is.
+        col = card_color(kind)
+        self.border.set_color(GREY if dim else col)
+        if not inverted:
+            self.band.set_color(GREY if dim else col)
+            self.band.hidden = False
         self.inv_face.hidden = not inverted
         icon = self.inv_icon if (inverted and self.inv_icon) else self.icon
         icon.hidden = False
@@ -1032,9 +1108,16 @@ class Slot:
 
 
 # -------------------------------------------------------------------- the UI
-PILOT_Y, YOU_Y, MID_Y, HAND_Y = 44, 184, 322, 452
+# Sized to ui.APP_H, which the task bar sets and has changed twice. The
+# hand is the row that runs out of room first, so it is placed LAST and
+# everything above is packed to leave it CH + a margin: HAND_Y + CH must
+# stay under APP_H or the cards you are holding are behind the bar.
+PILOT_Y, YOU_Y, MID_Y, HAND_Y = 36, 168, 300, 412
 STRIP_BATTLE_X, STRIP_SPEED_X = 250, 348
 STRIP_SAFE_X = 462
+# The two piles live at the RIGHT end of the middle band, out of the way
+# of the road and the message line rather than between them.
+DRAW_X, DISC_X = 826, 924
 BAR_W, BAR_BLOCKS = 210, 21
 HAND_X, HAND_GAP = 20, 10
 PILOT_PACE = 24                        # frames between the Pilot's moves
@@ -1047,7 +1130,14 @@ def main():
 
     atlas_big = build_atlas(ICON_BIG)
     atlas_small = build_atlas(ICON_SMALL)
-    atlas_small_inv = build_atlas(ICON_SMALL, PAPER, INK)
+    # accents=None: the inverse sheet is a WHITE SILHOUETTE on black,
+    # which is what a Coup Fourre chip is. Four spot colours at 28px
+    # on a dark ground would be mud.
+    atlas_small_inv = build_atlas(ICON_SMALL, PAPER, INK, None)
+    # the same sheet at card size, for a Coup Fourre offered in your hand.
+    # The atlas is OPAQUE, so an inverted card cannot just reuse the
+    # normal icon: it would paste a cream square onto a black face.
+    atlas_big_inv = build_atlas(ICON_BIG, PAPER, INK, None)
     slash = build_slash(ICON_BIG)
 
     # ---- sound: noises, not music, so they stop when you switch away and
@@ -1078,10 +1168,16 @@ def main():
 
     # ---- one player strip: name, kilometres, the road so far, the two
     # piles that decide whether the car moves, and the safeties.
-    def strip(y, title):
+    def strip(y, title, tint):
+        """One racer. `tint` is theirs for the whole strip — the name, the
+        kilometres and the road they have covered — so the two cars are
+        told apart by colour and not by which half of the screen they are
+        on. A label bakes its colour when it is BUILT (surf_rect_set_color
+        refuses anything that is not a rect), which is fine here: a
+        racer's colour never changes, unlike a card's."""
         s = {}
-        root.add(surfer.label(title, 20, y + 2, INK, FONT_MID))
-        s["km"] = surfer.label("0", 20, y + 22, INK, FONT_BIG)
+        root.add(surfer.label(title, 20, y + 2, tint, FONT_MID))
+        s["km"] = surfer.label("0", 20, y + 22, tint, FONT_BIG)
         root.add(s["km"])
         s["goal"] = surfer.label("of 700 km", 108, y + 32, INK, FONT_SMALL)
         root.add(s["goal"])
@@ -1090,7 +1186,7 @@ def main():
         # milestone markers the game is named after anyway.
         blocks = []
         for i in range(BAR_BLOCKS):
-            b = surfer.rect(20 + i * 10, y + 62, 8, 14, INK)
+            b = surfer.rect(20 + i * 10, y + 62, 8, 14, tint)
             b.hidden = True
             root.add(b)
             blocks.append(b)
@@ -1112,18 +1208,16 @@ def main():
         root.add(surfer.label("game total", 700, y + 4, INK, FONT_SMALL))
         return s
 
-    pilot = strip(PILOT_Y, "PILOT")
-    root.add(surfer.rect(20, YOU_Y - 12, W - 40, 2, INK))
-    you = strip(YOU_Y, "YOU")
+    pilot = strip(PILOT_Y, "PILOT", RED)
+    root.add(surfer.rect(20, YOU_Y - 12, W - 40, 2, GREY))
+    you = strip(YOU_Y, "YOU", BLUE)
     strips = (you, pilot)
 
     # ---- the middle: the two piles you draw from and throw to
-    root.add(surfer.label("draw", STRIP_BATTLE_X, MID_Y - 18, INK, FONT_SMALL))
-    root.add(surfer.label("discard", STRIP_SPEED_X, MID_Y - 18, INK,
-                          FONT_SMALL))
-    deck_slot = Slot(root.group, STRIP_BATTLE_X, MID_Y, CW, CH, atlas_big,
-                     ICON_BIG)
-    disc_slot = Slot(root.group, STRIP_SPEED_X, MID_Y, CW, CH, atlas_big,
+    root.add(surfer.label("draw", DRAW_X, MID_Y - 18, INK, FONT_SMALL))
+    root.add(surfer.label("discard", DISC_X, MID_Y - 18, INK, FONT_SMALL))
+    deck_slot = Slot(root.group, DRAW_X, MID_Y, CW, CH, atlas_big, ICON_BIG)
+    disc_slot = Slot(root.group, DISC_X, MID_Y, CW, CH, atlas_big,
                      ICON_BIG, slash=slash)
 
     # whose turn it is, in the one piece of table nothing else wanted.
@@ -1131,21 +1225,20 @@ def main():
     # line answers it only in passing.
     turn_lbl = surfer.label("", 20, MID_Y + 16, INK, FONT_BIG)
     root.add(turn_lbl)
-    turn_sub = surfer.label("", 20, MID_Y + 52, INK, FONT_SMALL)
-    turn_sub.set_wrap(210)
-    root.add(turn_sub)
-
-    say1 = surfer.label("", 462, MID_Y + 4, INK, FONT_MID)
-    say1.set_wrap(220)
+    # The narration line only. The advice that used to sit under it
+    # ("3 of your 6 cards can be played") and beside it ("Drive, or stop
+    # the Pilot") is gone: the cards say both already. An unplayable card
+    # is drawn grey and a playable one is not, which is the same fact in
+    # the place you are already looking, and a line of prose that repeats
+    # what the table shows is a line you stop reading.
+    say1 = surfer.label("", 250, MID_Y + 8, INK, FONT_MID)
+    say1.set_wrap(340)
     root.add(say1)
-    say2 = surfer.label("", 462, MID_Y + 54, INK, FONT_SMALL)
-    say2.set_wrap(220)
-    root.add(say2)
 
-    new_b = surfer.button(700, MID_Y + 2, 116, 28, "new game")
-    rules_b = surfer.button(824, MID_Y + 2, 90, 28, "rules")
-    level_b = surfer.button(700, MID_Y + 38, 150, 28, "pilot: medium")
-    score_b = surfer.button(700, MID_Y + 74, 150, 28, "score")
+    new_b = surfer.button(610, MID_Y + 4, 116, 30, "new game")
+    rules_b = surfer.button(610, MID_Y + 42, 116, 30, "rules")
+    level_b = surfer.button(736, MID_Y + 4, 82, 30, "pilot")
+    score_b = surfer.button(736, MID_Y + 42, 82, 30, "score")
     for b in (new_b, rules_b, level_b, score_b):
         root.add(b)
 
@@ -1155,7 +1248,8 @@ def main():
     for i in range(HAND_SIZE + 1):
         x = HAND_X + i * (CW + HAND_GAP)
         hand_slots.append(Slot(root.group, x, HAND_Y, CW, CH, atlas_big,
-                               ICON_BIG, slash=slash))
+                               ICON_BIG, inv_atlas=atlas_big_inv,
+                               slash=slash))
         m = surfer.rect(x, HAND_Y + CH + 6, CW, 5, INK)
         m.hidden = True
         root.add(m)
@@ -1249,22 +1343,16 @@ def main():
     ask_g.add(yes_b)
     ask_g.add(no_b)
 
-    # The Coup Fourre is OFFERED, never taken for you. It is the best move
-    # in the game and the one moment that belongs to the player; a version
-    # that plays it automatically has quietly taken the game's best joke
-    # away. The card itself is shown, because the answer depends on which
-    # safety you are being asked to spend.
-    coup_g = panel(292, 190, 440, 232)
-    coup_hazard = surfer.label("", 320, 214, INK, FONT_MID)
-    coup_g.add(coup_hazard)
-    coup_hold = surfer.label("", 320, 244, INK, FONT_MID)
-    coup_g.add(coup_hold)
-    coup_slot = Slot(coup_g, 600, 206, CW, CH, atlas_big, ICON_BIG,
-                     slash=slash)
-    coup_yes_b = surfer.button(320, 356, 180, 34, "Coup Fourre!  +300")
-    coup_no_b = surfer.button(512, 356, 130, 34, "let it land")
-    coup_g.add(coup_yes_b)
-    coup_g.add(coup_no_b)
+    # The Coup Fourre is not ASKED any more. It used to stop the game
+    # with a panel and two buttons, which is a modal interruption for a
+    # move the player can simply make: while the offer stands, the safety
+    # sits in your hand drawn in INVERSE VIDEO — the mark this game
+    # already uses for a safety WON by Coup Fourre — and tapping it plays
+    # it. Tapping anything else lets the hazard land.
+    #
+    # The engine is unchanged and still refuses to move the turn past an
+    # unanswered offer (advance() raises); what changed is only who does
+    # the answering and how they are asked. Nothing is asked.
 
     banner = surfer.label("", 700, MID_Y + 108, INK, FONT_BIG)
     banner.hidden = True
@@ -1279,14 +1367,12 @@ def main():
         score_g.hidden = which != "score"
         rules_g.hidden = which != "rules"
         ask_g.hidden = which != "ask"
-        coup_g.hidden = which != "coup"
 
     def close_panel(_v=None):
         open_panel(None)
 
-    def say(a, b=""):
+    def say(a):
         say1.set_text(a)
-        say2.set_text(b)
 
     def flash(text, frames=110):
         banner.set_text(text)
@@ -1347,25 +1433,26 @@ def main():
 
         hand = game["p"][0]["hand"]
         my_turn = g["turn"] == 0 and not g["over"] and not g["ask_extension"]
-        if g["over"]:
+        pend = pending_coup()
+        if pend is not None:
+            turn_lbl.set_text("your move")
+        elif g["over"]:
             turn_lbl.set_text("hand over")
-            turn_sub.set_text("")
         elif my_turn:
             turn_lbl.set_text("your turn")
-            n = 0
-            for c in hand:
-                if legal(g, 0, c):
-                    n += 1
-            turn_sub.set_text("%d of your %d cards can be played"
-                              % (n, len(hand)))
         else:
             turn_lbl.set_text("Pilot's turn")
-            turn_sub.set_text("")
         for i, slot in enumerate(hand_slots):
             if i < len(hand):
                 c = hand[i]
-                playable = my_turn and legal(g, 0, c)
-                slot.set(c, dim=not playable)
+                if pend is not None and c == pend["coup_offer"]:
+                    # inverse video: the same mark this game puts on a
+                    # safety already WON by Coup Fourre, so the card
+                    # says what it would become
+                    slot.set(c, inverted=True)
+                else:
+                    playable = my_turn and legal(g, 0, c)
+                    slot.set(c, dim=not playable)
                 slot.g.y_pos = HAND_Y - (14 if sel["i"] == i else 0)
                 picks[i].hidden = sel["i"] != i
             else:
@@ -1394,28 +1481,6 @@ def main():
         if is_safety(c):
             return "%s played %s." % (who, NAME[c])
         return "%s played %s." % (who, NAME[c])
-
-    def hint():
-        g = game
-        if g["over"]:
-            return "The hand is over."
-        if g["turn"] != 0:
-            return "The Pilot is thinking."
-        me = g["p"][0]
-        # this one goes FIRST: a player with no legal card has to be told
-        # to discard, and "you are stopped, play the remedy" is worse than
-        # useless when the remedy is not in their hand
-        if not any_legal(g, 0):
-            return ("Nothing you can play: pick a card and tap the "
-                    "discard pile.")
-        if not rolling(me):
-            t = top(me["battle"])
-            if t is not None and is_hazard(t):
-                return "You are stopped: play %s." % NAME[REMEDY[t]]
-            return "You need a Go before you can move."
-        if limited(me):
-            return "Speed limit: 25s and 50s only."
-        return "Drive, or stop the Pilot."
 
     def coup_noise():
         play_notes((60, 64, 67, 72), 6, 0.5)
@@ -1448,7 +1513,8 @@ def main():
                 coup_noise()
                 say(describe(ev))
             else:
-                ask_coup(ev)
+                # Wait for the player, with no question on screen: the
+                # card is in their hand and it is lit.
                 refresh()
                 return
         resume(ev)
@@ -1477,32 +1543,29 @@ def main():
         if game["over"]:
             hand_over()
             return
-        say2.set_text(hint())          # now that the turn has actually moved
         ui_state["pace"] = PILOT_PACE
         refresh()
 
     # ---- the offer, and the two answers to it
-    def ask_coup(ev):
-        coup_hazard.set_text("%s! The Pilot played it on you."
-                             % NAME[ev["card"]])
-        coup_hold.set_text("You hold %s." % NAME[ev["coup_offer"]])
-        coup_slot.set(ev["coup_offer"])
-        open_panel("coup")
-
-    def answer_coup(take):
+    def pending_coup():
+        """The unanswered offer, if it is YOURS. The Pilot answers its own
+        the instant it is made, so this only ever describes the player."""
         ev = game["last"]
-        if ev is None or ev["coup_offer"] is None:
-            close_panel()
-            return
+        if ev is not None and ev["coup_offer"] is not None and ev["victim"] == 0:
+            return ev
+        return None
+
+    _view["pending_coup"] = pending_coup
+
+    def resolve_coup(ev, take):
         if take:
             take_coup(game, ev)
             coup_noise()
             say(describe(ev))
         else:
             decline_coup(ev)
-            say("%s stands. You kept %s."
-                % (NAME[ev["card"]], NAME[SAFETY[ev["card"]]]))
-        close_panel()
+            say("%s stands." % NAME[ev["card"]])
+        sel["i"] = -1
         resume(ev)
 
     # ------------------------------------------------------------ hand end
@@ -1567,16 +1630,24 @@ def main():
     # --------------------------------------------------------------- input
     def tap_card(i):
         g = game
-        if g["over"] or g["ask_extension"] is not None or g["turn"] != 0:
-            return
         hand = g["p"][0]["hand"]
         if i >= len(hand):
+            return
+        # An unanswered Coup Fourre comes FIRST, and it is answered by
+        # which card you touch: the offered safety takes it, anything
+        # else lets the hazard land. The turn is still the Pilot's at
+        # this point, so this has to run before the turn guard below.
+        ev = pending_coup()
+        if ev is not None:
+            resolve_coup(ev, hand[i] == ev["coup_offer"])
+            return
+        if g["over"] or g["ask_extension"] is not None or g["turn"] != 0:
             return
         if sel["i"] != i:
             sel["i"] = i
             c = hand[i]
             if legal(g, 0, c):
-                say("%s - tap again to play it." % NAME[c], hint())
+                say("%s - tap again to play it." % NAME[c])
             else:
                 say("%s cannot be played now." % NAME[c],
                     "Tap the discard pile to throw it away.")
@@ -1595,10 +1666,15 @@ def main():
 
     def tap_discard(_phase=None, _x=None, _y=None):
         g = game
+        # the discard pile is also how you say "let it land"
+        ev = pending_coup()
+        if ev is not None:
+            resolve_coup(ev, False)
+            return
         if g["over"] or g["ask_extension"] is not None or g["turn"] != 0:
             return
         if sel["i"] < 0 or sel["i"] >= len(g["p"][0]["hand"]):
-            say("Pick a card first.", hint())
+            say("Pick a card first.")
             refresh()
             return
         c = g["p"][0]["hand"][sel["i"]]
@@ -1619,7 +1695,7 @@ def main():
         new_game(game.get("level", 1))
         sel["i"] = -1
         close_panel()
-        say("New game. Race the Pilot to 700 km.", hint())
+        say("New game. Race the Pilot to 700 km.")
         ui_state["pace"] = PILOT_PACE
         refresh()
 
@@ -1630,7 +1706,7 @@ def main():
         new_hand()
         sel["i"] = -1
         close_panel()
-        say("Hand %d." % (game["hands"] + 1), hint())
+        say("Hand %d." % (game["hands"] + 1))
         ui_state["pace"] = PILOT_PACE
         refresh()
 
@@ -1661,8 +1737,6 @@ def main():
 
     yes_b.callback = lambda _v: do_extend(True)
     no_b.callback = lambda _v: do_extend(False)
-    coup_yes_b.callback = lambda _v: answer_coup(True)
-    coup_no_b.callback = lambda _v: answer_coup(False)
 
     # ---------------------------------------------------------- the frame
     def step(_s):
@@ -1712,7 +1786,7 @@ def main():
     scr.frame_cb = step
 
     new_game(1)
-    say("Tap a card to pick it up, tap it again to play it.", hint())
+    say("Tap a card to pick it up, tap it again to play it.")
     refresh()
     scr.present()
     if __name__ == "__main__":

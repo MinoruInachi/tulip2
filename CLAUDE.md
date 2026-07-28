@@ -297,10 +297,13 @@ one pixel drops the card back where it started instead of sending it
 home.
 
 `rally` is Rally 1000 — Mille Bornes, after Dave Mayes' PalmOS game: race
-the "Pilot" to 700 km through hazards, remedies and safeties. **Black on
-white and nothing else**, which is not decoration but the constraint the
-app is designed around: with no colour to tell a hazard from a remedy,
-every card has to read from its SHAPE.
+the "Pilot" to 700 km through hazards, remedies and safeties. It began
+black-on-white, which forced every card to read from its SHAPE alone;
+it now wears the 1954 Dujardin deck's four spot colours on cream, and
+the shapes it grew under the harder constraint are what make the colour
+legible rather than decorative. **Red is trouble, blue mends it, green
+cannot be taken away** — a hazard and its remedy are otherwise the same
+picture of the same misfortune, one broken and one mended.
 
 So the fifteen card faces are **drawn, not baked** — `build_atlas` runs
 surfer's shape API (poly/circle/ellipse/line/bezier) into one image at
@@ -318,6 +321,18 @@ a single `.py`. Three things that fell out of it:
   and paper SWAPPED, which is the whole implementation of the Palm's
   inverse-video Coup Fourre card. A label has no colour setter in surfer,
   so white-on-black is its own art, not a tint.
+- **A card's colour lives in RECTS, never in type.** `set_color` is bound
+  to `surf_rect_set_color`, which guards on the node type and is a SILENT
+  no-op on a label — and a Slot is built once and re-pointed forever, so
+  its lettering cannot change colour with the card in it. The class shows
+  in the border and in a band along the card's foot, both rects; the
+  lettering stays ink. A colour that never changes CAN be type, which is
+  why the two racers' names and kilometres are tinted and their cards are
+  not.
+- The accent palette is an argument to `Pen`, defaulting to ink, and that
+  default is what makes the INVERSE sheet work: pass no accents and the
+  same fifteen functions bake a white silhouette on black. Four spot
+  colours at 28px on a dark ground would be mud.
 - Each cell is **inset a few pixels**, because a fat stroke that runs off
   the edge of a cell lands in its neighbour — and a white one silently
   erases part of an icon baked earlier.
@@ -368,6 +383,17 @@ is the bug this shape exists to prevent. The first version slapped it
 down automatically for both sides, which is the correct MOVE and the
 wrong game: it is the best card in Mille Bornes and the one moment
 that belongs to the player. The Pilot still answers its own instantly.
+
+But the player is no longer ASKED. There used to be a panel with two
+buttons, which is a modal interruption for a move they can simply make:
+while the offer stands the safety sits in their hand in INVERSE VIDEO —
+the mark this game already puts on a safety WON by Coup Fourre, so the
+card shows what it would become — and tapping it plays it. Tapping any
+other card, or the discard pile, lets the hazard land. The engine did not
+change; only who answers, and how they are asked, which is not at all.
+The turn guard is what makes this safe to do in the UI: `advance` still
+refuses to move past an unanswered offer, so a tap that forgets to
+resolve it raises instead of quietly skipping a turn.
 
 `_order` is an explicit list because **MicroPython dicts are not
 insertion-ordered** (CPython's are), which made "switch" cycle by hash.
