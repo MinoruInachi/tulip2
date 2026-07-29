@@ -242,6 +242,22 @@ def _tag_of(t):
     return _default_tag[0] or "untagged"
 
 
+def wire(*msgs):
+    """Send AMY's own TEXT protocol, already written out.
+
+    `synth.send(**kw)` builds a wire message from keywords, which covers
+    everything an app normally wants. This is the other door, for an app
+    whose parameters ARE wire strings — amyboard's are, because its knob
+    table is the same one the web editor uses and every entry carries its
+    own `i%iv2f%v` to fill in. Rebuilding those as keywords would mean
+    writing a second copy of AMY's grammar and keeping it in step.
+
+    Batched, so N of them cost one call and not N (the note on
+    _send_raw_batch has the 18x measurement), and dropped when there is
+    no AMY, like every other send here — so an app has one code path."""
+    _send_raw_batch(msgs)
+
+
 def _send(**kw):
     """Every wire message this module sends goes through here, so a build
     with no AMY is a build where allocation still works and nothing

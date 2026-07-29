@@ -11,6 +11,7 @@ module("tulip.py", base_path="$(BOARD_DIR)/../../python")
 # already mounted at /) and the shell that browses it
 # the app model: UIScreen, the task bar and the app launcher
 module("ui.py", base_path="$(BOARD_DIR)/../../python")
+module("midi.py", base_path="$(BOARD_DIR)/../../python")
 # the strip along the bottom: Apps, REPL, a slot per running app, clock
 module("taskbar.py", base_path="$(BOARD_DIR)/../../python")
 # ...and its two square buttons' art: the tulip mark + a Kenney CRT,
@@ -30,6 +31,8 @@ module("editor_assets.py", base_path="$(BOARD_DIR)/../../build/gen")
 module("editor.py", base_path="$(BOARD_DIR)/../../apps")
 # the Gamma 9001 drum machine — TULIP5's real one (AMY sequencer +
 # gamma drum banks); surfer keeps the silent UI demo.
+module("amyboard.py", base_path="$(BOARD_DIR)/../../apps")
+module("midimon.py", base_path="$(BOARD_DIR)/../../apps")
 module("gamma9001.py", base_path="$(BOARD_DIR)/../../apps")
 module("gamma_sounds.py", base_path="$(BOARD_DIR)/../../build/gen")
 # Voices: multitouch piano + patch browser: `import voices`

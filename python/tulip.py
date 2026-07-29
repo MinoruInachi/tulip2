@@ -9,6 +9,7 @@ import time
 
 import surfer
 
+import midi
 import ui
 
 W, H = 1024, 600
@@ -532,6 +533,11 @@ def main():
     # nothing from the file shell, and a build without pysh should still
     # be able to restart the machine.
     ns["reboot"] = _Reboot(console)
+    # `run("gamma9001")` — start an app over, every time. See ui.run:
+    # `import` only ever runs a module once, so it cannot restart a
+    # quitted app or pick up an edit.
+    ns["run"] = ui.run
+    ns["midi"] = midi
 
     # the editor: edit("file.py"), or edit() for an empty buffer
     try:
@@ -557,6 +563,11 @@ def main():
         if not surfer.tick():
             return False
         console.sync_bar()
+        # Incoming MIDI, drained from the driver's ring and handed to
+        # whoever subscribed (python/midi.py). Before ui.tick(), so an
+        # app's frame sees this frame's controller moves rather than
+        # last frame's.
+        midi.poll()
         ui.tick()                    # the active app's frame, if any
         if fs_sync_every and state["frames"] % fs_sync_every == 0:
             import fs

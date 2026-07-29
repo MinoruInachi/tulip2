@@ -46,6 +46,7 @@
 #include "py/runtime.h"
 
 #include "amy_hw.h"
+#include "midi_q.h"
 #include "amy.h"
 #include "i2c_shell.h"
 
@@ -227,29 +228,6 @@ static float cv_coef_hook(uint16_t channel)
 }
 
 /* ------------------------------------------------------------------ */
-/* MIDI in: AMY hook -> ring queue -> c_amy.midi_in()                 */
-
-#define MIDI_Q_DEPTH 32
-#define MIDI_Q_MSG   8
-static uint8_t midi_q[MIDI_Q_DEPTH][MIDI_Q_MSG];
-static uint8_t midi_q_len[MIDI_Q_DEPTH];
-static volatile int16_t midi_q_head, midi_q_tail;
-
-static void midi_input_hook(uint8_t *bytes, uint16_t len, uint8_t is_sysex)
-{
-    if (is_sysex || len == 0)
-        return;                       /* v1: channel messages only */
-    if (len > MIDI_Q_MSG)
-        len = MIDI_Q_MSG;
-    memcpy(midi_q[midi_q_tail], bytes, len);
-    midi_q_len[midi_q_tail] = (uint8_t)len;
-    int16_t next = (int16_t)((midi_q_tail + 1) % MIDI_Q_DEPTH);
-    midi_q_tail = next;
-    if (next == midi_q_head)          /* full: drop oldest */
-        midi_q_head = (int16_t)((midi_q_head + 1) % MIDI_Q_DEPTH);
-}
-
-/* ------------------------------------------------------------------ */
 /* start                                                              */
 
 /* Gamma9001 drum banks: mmap the raw drums.bin from the `drums` flash
@@ -361,13 +339,14 @@ static bool tulip_amy_start(void)
     c.ram_caps_sample = MALLOC_CAP_SPIRAM;
     c.ram_caps_sysex = MALLOC_CAP_SPIRAM;
 
-    c.amy_external_midi_input_hook = midi_input_hook;
     if (cv_present) {
         c.amy_external_render_hook = cv_render_hook;
         c.amy_external_coef_hook = cv_coef_hook;
     }
 
     amy_start(c);
+
+    midi_q_install();   /* AFTER start: see midi_q.h */
 
     if (cv_present) {
         cv_map = malloc_caps(c.max_oscs, MALLOC_CAP_INTERNAL);
@@ -394,6 +373,13 @@ static mp_obj_t c_amy_start(void)
 {
     start_fail = NULL;
     bool ok = tulip_amy_start();
+    /* Take the MIDI hook HERE as well as inside the bring-up. Two
+     * reasons, and the second is why it is not just belt-and-braces:
+     * start() is also the call that returns early when amy is already
+     * running, so a re-start would otherwise leave the hook wherever it
+     * was; and anything in amy that installs its own hook later (its
+     * default-synth setup does) has already run by the time we return. */
+    midi_q_install();
     if (!ok && start_fail != NULL)
         mp_raise_msg_varg(&mp_type_RuntimeError, MP_ERROR_TEXT("amy: %s"),
                           start_fail);
@@ -420,13 +406,43 @@ static mp_obj_t c_amy_send_wire(mp_obj_t msg_in)
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_send_wire_obj, c_amy_send_wire);
 
+/* c_amy.midi_bytes(b"...") — feed a MIDI message in as if it had arrived.
+ *
+ * amy_event_midi_message_received() is amy's own entry point for a
+ * received message: the UART path on the P4 and CoreMIDI on the mac both
+ * end up here, and it is where the external hook is called from. So this
+ * exercises the WHOLE path — amy's note handling, the chained Juno CC
+ * handler, and our ring — which is how the hook chain can be tested
+ * without a controller plugged in. It is also how a soft keyboard or a
+ * pattern generator would play the machine. */
+static mp_obj_t c_amy_midi_bytes(mp_obj_t buf_in)
+{
+    mp_buffer_info_t bi;
+    mp_get_buffer_raise(buf_in, &bi, MP_BUFFER_READ);
+    if (bi.len == 0)
+        return mp_const_none;
+    amy_event_midi_message_received((uint8_t *)bi.buf, (uint32_t)bi.len,
+                                    0, 0);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_midi_bytes_obj, c_amy_midi_bytes);
+
+/* c_amy.midi_hook() — (re)take amy's external MIDI hook and report the
+ * ring state. Exposed because the hook is a single slot that anything in
+ * amy may claim: this is how a host takes it back without a reboot. */
+static mp_obj_t c_amy_midi_hook(void)
+{
+    midi_q_install();
+    return midi_q_debug();
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_midi_hook_obj, c_amy_midi_hook);
+
+static mp_obj_t c_amy_midi_debug(void) { return midi_q_debug(); }
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_midi_debug_obj, c_amy_midi_debug);
+
 static mp_obj_t c_amy_midi_in(void)
 {
-    if (midi_q_head == midi_q_tail)
-        return mp_const_none;
-    mp_obj_t o = mp_obj_new_bytes(midi_q[midi_q_head], midi_q_len[midi_q_head]);
-    midi_q_head = (int16_t)((midi_q_head + 1) % MIDI_Q_DEPTH);
-    return o;
+    return midi_q_take();
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_midi_in_obj, c_amy_midi_in);
 
@@ -927,6 +943,9 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_seqprof_reset), MP_ROM_PTR(&c_amy_seqprof_reset_obj)},
 #endif
     {MP_ROM_QSTR(MP_QSTR_midi_in), MP_ROM_PTR(&c_amy_midi_in_obj)},
+    {MP_ROM_QSTR(MP_QSTR_midi_bytes), MP_ROM_PTR(&c_amy_midi_bytes_obj)},
+    {MP_ROM_QSTR(MP_QSTR_midi_debug), MP_ROM_PTR(&c_amy_midi_debug_obj)},
+    {MP_ROM_QSTR(MP_QSTR_midi_hook), MP_ROM_PTR(&c_amy_midi_hook_obj)},
     {MP_ROM_QSTR(MP_QSTR_set_cv_from_osc), MP_ROM_PTR(&c_amy_set_cv_from_osc_obj)},
     {MP_ROM_QSTR(MP_QSTR_cv_out), MP_ROM_PTR(&c_amy_cv_out_obj)},
     {MP_ROM_QSTR(MP_QSTR_cv_in), MP_ROM_PTR(&c_amy_cv_in_obj)},

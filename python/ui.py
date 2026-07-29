@@ -82,6 +82,25 @@ def apps():
 # chrome. The bar itself lives in taskbar.py, imported LAZILY (first
 # present()) rather than at the top: it needs this module's app model, and
 # a top-level import each way is a cycle MicroPython resolves badly.
+#
+# ...but imported lazily ONCE, into here, and not per call. An `import`
+# statement is not free even when the module is already in sys.modules:
+# measured on the P4X, `import taskbar` inside a function costs 3.41 ms,
+# and this used to sit at the top of tick() — 3.4 ms off EVERY FRAME of
+# every app, a fifth of a 60 fps budget, for a name we already had.
+# (A built-in C module is far worse still: `import time` in a hot
+# function measured 54 ms, because a builtin with a const globals dict is
+# never stored in sys.modules and each import rebuilds it. midimon's
+# per-message timestamp was doing exactly that.)
+_taskbar = [None]
+
+
+def _bar():
+    """taskbar, resolved once."""
+    if _taskbar[0] is None:
+        import taskbar
+        _taskbar[0] = taskbar
+    return _taskbar[0]
 _popup = [None]         # the launcher, when open
 _hl = [None]            # the launcher row lit under a finger
 _scrim = [None]         # the tap-anywhere-else catcher, while it is open
@@ -154,7 +173,8 @@ def chrome_font():
 # scan. So those are named, and only used where the scan can't see them.
 # Two lists because the two builds freeze different sets — keep each in
 # step with its manifest.
-FROZEN_MODULES = ("amy", "amybench", "bench", "editor", "fontshow",   # device
+FROZEN_MODULES = ("amy", "amyboard", "amybench", "bench", "editor",   # device
+                  "fontshow", "midi", "midimon",
                   "forest", "gamma9001", "padtest", "parallax", "pulse", "space",
                   "paint", "prefs", "rally", "settings", "solitaire", "synth",
                   "tb303", "voices", "widgets")   # everything importable;
@@ -222,7 +242,8 @@ def modules():
 # no `ui.UIScreen(` to find, because edit() builds the screen in
 # python/edit.py. This list is the escape hatch for a module the scan
 # cannot judge, which is exactly that case.
-FROZEN_APPS = ("editor", "fontshow", "forest", "gamma9001", "padtest", "paint",
+FROZEN_APPS = ("amyboard", "editor", "fontshow", "forest", "gamma9001",
+               "midimon", "padtest", "paint",
                "parallax", "pulse", "rally", "settings", "solitaire", "space",
                "tb303", "voices", "widgets")
 
@@ -305,6 +326,35 @@ def start(name):
     return _current[0]
 
 
+def run(name):
+    """Run an app FRESH — the command line's answer to `import`.
+
+    `import foo` runs a module once and then never again, which is not
+    what you want at a prompt: quit an app and `import` it a second time
+    does nothing at all, and neither does re-importing something you
+    have just edited. tulipcc had `run(x)` for exactly this and this is
+    that, ported.
+
+    So it always starts over: an already-running instance is QUIT first
+    (its quit hook runs, so it gives back its audio and its numbers),
+    the module is dropped from sys.modules, and it is imported again.
+    That is the loop anyone writing an app wants — edit, `run("mine")`,
+    look, repeat — and it needs no editor restart in between.
+
+    `start()` is the other half and stays as it is: the launcher and the
+    task bar FOCUS a running app rather than restarting it, because
+    tapping a name in a list should not throw away the state behind it.
+
+    Takes a name or a module."""
+    name = getattr(name, "__name__", name)
+    scr = running.get(name)
+    if scr is not None:
+        scr.quit()
+    sys.modules.pop(name, None)
+    __import__(name)
+    return _current[0]
+
+
 def current():
     """The app on screen, or None before anything is presented."""
     return _current[0]
@@ -362,8 +412,7 @@ def _take_hotkeys():
 def tick():
     """One frame for the active app. The host calls this; an app that
     returns False from frame() is asking to quit."""
-    import taskbar
-    taskbar.tick()
+    _bar().tick()
     launcher_tick()
     scr = _current[0]
     quit_it, switch = _take_hotkeys()
@@ -646,8 +695,7 @@ class UIScreen:
 
 # ------------------------------------------------------------------ chrome
 def _front_bar():
-    import taskbar
-    taskbar.front()
+    _bar().front()
     # the bar sits above the scrim, so its buttons still work with the
     # launcher open; the panel goes above both
     if _popup[0] is not None:
@@ -656,8 +704,7 @@ def _front_bar():
 
 
 def _build_bar():
-    import taskbar
-    taskbar.build()
+    _bar().build()
 
 
 def _quit_current():
@@ -708,8 +755,7 @@ def launcher_open():
 def open_launcher():
     """Every app, over the tulip button. Tap one to go to it; tap
     anywhere else to put the list away."""
-    import taskbar
-    p = taskbar.palette()
+    p = _bar().palette()
 
     names = [n for n in modules() if is_app(n)]
     if not names:
@@ -733,7 +779,7 @@ def open_launcher():
     # held, because a surfer Image is NOT freed when Python drops it —
     # only destroy() releases the pixels, so the panel is torn down by
     # hand in close_launcher rather than leaking one per open
-    _panel_img[0] = taskbar.panel_skin(PANEL_W, h)
+    _panel_img[0] = _bar().panel_skin(PANEL_W, h)
     g.add(surfer.sprite(_panel_img[0], x0, y0))
     sv = surfer.scrollview(x0 + 4, y0 + 6, PANEL_W - 8, h - 12)
     g.add(sv)
@@ -771,7 +817,7 @@ def open_launcher():
     surfer.screen().add(g)
     _popup[0] = g
     _bar_sync[0] = (None, sv, content, h - 12)
-    taskbar.set_apps_down(True)
+    _bar().set_apps_down(True)
     _front_bar()
 
 
@@ -809,8 +855,7 @@ def close_launcher():
         _panel_img[0].destroy()
         _panel_img[0] = None
     if was:
-        import taskbar
-        taskbar.set_apps_down(False)
+        _bar().set_apps_down(False)
 
 
 def _tappable(node, target, hl=None):

@@ -41,7 +41,8 @@ to the console on the glass, not to stdout, so pysh routes output through
 ## Layout
 
 ```
-python/   the environment: tulip, ui, synth, fs, pysh, vt, edit, tulip_pye
+python/   the environment: tulip, ui, synth, midi, fs, pysh, vt, edit,
+          tulip_pye
 apps/     what a user runs — and what the launcher lists
 drivers/  the C hardware layer (device + desktop + web)
 bindings/ tulip5's own MicroPython builds (desktop mk, web variant)
@@ -1208,6 +1209,75 @@ matter which address a Qw/ST Pad is strapped to or which pad enumerated
 first, and a held direction REPEATS on a keyboard's shape (`DPAD_DELAY`
 frames, then every `DPAD_RATE`) because holding right to cross a line is
 the point. `pad.set_dpad()` is how `make test-edit` drives it.
+
+## Incoming MIDI, and the one hook everybody wants
+
+`python/midi.py` is the subscriber API:
+
+```python
+import midi
+midi.add(lambda m: print(m.kind, m.chan, m.cc))
+```
+
+`m.chan` is **1-based**, like every MIDI display and like AMY's synth
+numbers — channel 1 is synth 1, the convention amyboard and voices are
+built on. A note-on with velocity 0 is reported as a note-OFF, because
+half of all keyboards send it that way and a caller that forgets gets
+stuck notes.
+
+**A callback on top of a poll, and that is forced.** Messages arrive on
+somebody else's thread — a FreeRTOS task on the P4, a CoreMIDI callback
+on the mac — and MicroPython is not reentrant, so the driver may not
+touch the VM there. `drivers/midi_q.h` writes bytes into a ring and
+returns; `midi.poll()` drains it from tulip.py's tick, before
+`ui.tick()`, so an app's frame sees this frame's controller moves. ONE
+copy of that ring, included by both drivers, because two input paths that
+agree only by accident is exactly the ctrl+letter bug.
+
+A LIST of subscribers, since several apps are alive at once and a
+controller belongs to all of them. A subscriber that RAISES is dropped
+with one traceback: it runs inside the host tick, and throwing 60 times a
+second would bury the console and take the frame with it.
+
+**`amy_external_midi_input_hook` is a single slot that several things
+want, and this cost two flash cycles to pin down.** Two separate traps:
+
+- **amy overwrites it inside `amy_start()`.** With
+  `features.default_synths` on — both drivers want it, so synth 1 plays
+  the moment Tulip boots — `amy_start` calls `amy_default_synths()`,
+  which installs its own `juno_filter_midi_handler` (amy/src/api.c). So
+  setting the hook in the config BEFORE start looks right and does
+  nothing. We CHAIN instead: `midi_q_install()` saves whatever it finds
+  and calls through, so amy's Juno CC mappings keep working and we are a
+  tap on top.
+- **Taking it once is not enough.** `amy_default_config()` sets the slot
+  to NULL, so anything re-applying a default config drops the holder. On
+  the P4X the hook measured **0x0** at the prompt — not ours and not
+  amy's — with tulip.py's `synth.reset()` between amy's start and the
+  first look. So `midi.py` claims it on FIRST SUBSCRIBE rather than once
+  at boot, which is robust to however amy started and is better layering
+  besides: the module that wants the hook takes it.
+
+**The symptom of losing it is precisely nothing.** The hook is a tap —
+"Also send the external hooks if set" (amy_midi.c) — so amy's own note
+handling does not depend on it. MIDI plays perfectly and no error is
+raised; the only evidence is that Python never hears anything. That is
+why `c_amy.midi_debug()` returns `(head, tail, installed_ptr, our_ptr)`:
+comparing the two pointers is what turned "nothing prints" into an
+answer, and booleans were not enough (NULL and someone-else's are very
+different bugs).
+
+`c_amy.midi_bytes(b"...")` feeds a message through
+`amy_event_midi_message_received()` — the same entry point the UART and
+CoreMIDI paths use — so the whole chain is testable with no controller
+plugged in, and a soft keyboard or pattern generator has a way to play
+the machine.
+
+Still unconfirmed: whether the P4's UART path
+(`amy_process_single_midi_byte`) reaches
+`amy_event_midi_message_received` where the hook is called. Real MIDI on
+the board works, so it evidently does; if that ever changes, this is the
+paragraph to re-read.
 
 ## An app must not re-init the screen
 

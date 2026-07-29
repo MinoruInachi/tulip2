@@ -15,7 +15,8 @@
  * What is NOT here, because the hardware isn't:
  *   MIDI — the device reads a UART; the mac equivalent is CoreMIDI,
  *          which is an Objective-C TU (amy ships src/macos_midi.m) and
- *          a permission surface, so midi_in() stays empty here.
+ *          a permission surface. MIDI IN does work: amy's own hook fills
+ *          the shared ring in midi_q.h, same as the P4.
  *   CV   — I2C DACs on the AMYboard shell. cv_out/cv_in raise; the
  *          osc->CV routing call no-ops, because the amy package binds it
  *          at import and must not blow up on a board without it.
@@ -23,6 +24,7 @@
 #include <string.h>
 
 #include "py/obj.h"
+#include "midi_q.h"
 #include "py/runtime.h"
 
 #include "amy.h"
@@ -78,7 +80,10 @@ static bool desktop_amy_start(void)
     c.max_oscs = 1024;
     c.max_voices = 192;
 
+
+
     amy_start(c);
+    midi_q_install();   /* AFTER start: see midi_q.h */
 #ifdef GAMMA9001
     amy_set_gamma9001_pcm(gamma9001_pcm_data);
 #endif
@@ -94,7 +99,9 @@ static bool desktop_amy_start(void)
 
 static mp_obj_t c_amy_start(void)
 {
-    return mp_obj_new_bool(desktop_amy_start());
+    bool ok = desktop_amy_start();
+    midi_q_install();   /* see the note in amy_p4.c's c_amy_start */
+    return mp_obj_new_bool(ok);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_start_obj, c_amy_start);
 
@@ -116,11 +123,45 @@ static mp_obj_t c_amy_send_wire(mp_obj_t msg_in)
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_send_wire_obj, c_amy_send_wire);
 
-/* No MIDI source on the desktop yet (see the file header) — None means
- * "nothing queued", which is what the callers already handle. */
+/* c_amy.midi_bytes(b"...") — feed a MIDI message in as if it had arrived.
+ *
+ * amy_event_midi_message_received() is amy's own entry point for a
+ * received message: the UART path on the P4 and CoreMIDI on the mac both
+ * end up here, and it is where the external hook is called from. So this
+ * exercises the WHOLE path — amy's note handling, the chained Juno CC
+ * handler, and our ring — which is how the hook chain can be tested
+ * without a controller plugged in. It is also how a soft keyboard or a
+ * pattern generator would play the machine. */
+static mp_obj_t c_amy_midi_bytes(mp_obj_t buf_in)
+{
+    mp_buffer_info_t bi;
+    mp_get_buffer_raise(buf_in, &bi, MP_BUFFER_READ);
+    if (bi.len == 0)
+        return mp_const_none;
+    amy_event_midi_message_received((uint8_t *)bi.buf, (uint32_t)bi.len,
+                                    0, 0);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_midi_bytes_obj, c_amy_midi_bytes);
+
+/* c_amy.midi_hook() — (re)take amy's external MIDI hook and report the
+ * ring state. Exposed because the hook is a single slot that anything in
+ * amy may claim: this is how a host takes it back without a reboot. */
+static mp_obj_t c_amy_midi_hook(void)
+{
+    midi_q_install();
+    return midi_q_debug();
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_midi_hook_obj, c_amy_midi_hook);
+
+static mp_obj_t c_amy_midi_debug(void) { return midi_q_debug(); }
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_midi_debug_obj, c_amy_midi_debug);
+
+/* One queued MIDI message, or None. Filled by midi_input_hook from
+ * CoreMIDI's thread; drained here from the frame loop. */
 static mp_obj_t c_amy_midi_in(void)
 {
-    return mp_const_none;
+    return midi_q_take();
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_midi_in_obj, c_amy_midi_in);
 
@@ -220,6 +261,9 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_start), MP_ROM_PTR(&c_amy_start_obj)},
     {MP_ROM_QSTR(MP_QSTR_send_wire), MP_ROM_PTR(&c_amy_send_wire_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_in), MP_ROM_PTR(&c_amy_midi_in_obj)},
+    {MP_ROM_QSTR(MP_QSTR_midi_bytes), MP_ROM_PTR(&c_amy_midi_bytes_obj)},
+    {MP_ROM_QSTR(MP_QSTR_midi_debug), MP_ROM_PTR(&c_amy_midi_debug_obj)},
+    {MP_ROM_QSTR(MP_QSTR_midi_hook), MP_ROM_PTR(&c_amy_midi_hook_obj)},
     {MP_ROM_QSTR(MP_QSTR_set_cv_from_osc), MP_ROM_PTR(&c_amy_set_cv_from_osc_obj)},
     {MP_ROM_QSTR(MP_QSTR_cv_out), MP_ROM_PTR(&c_amy_cv_out_obj)},
     {MP_ROM_QSTR(MP_QSTR_cv_in), MP_ROM_PTR(&c_amy_cv_in_obj)},

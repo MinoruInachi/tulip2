@@ -1,0 +1,164 @@
+"""midi — incoming MIDI, delivered as a callback.
+
+    import midi
+    midi.add(lambda m: print(m.kind, m.chan, m.a, m.b))
+
+A message arrives on somebody else's thread — a FreeRTOS task on the P4,
+a CoreMIDI callback on macOS — and MicroPython is not reentrant, so the
+driver cannot call Python from there. It writes bytes into a ring
+(drivers/midi_q.h) and returns; this module drains that ring once a
+frame from tulip.py's tick and calls the subscribers, on the VM's own
+thread, where running Python is legal. So the API is a callback and the
+mechanism underneath is a poll, and that is not an accident.
+
+A LIST of subscribers, not one slot, because tulip5 runs several apps at
+once and a MIDI controller belongs to all of them: amyboard wants CC to
+move its knobs while voices wants notes to play. An app adds on activate
+and removes on quit — or just leaves itself registered, which is fine as
+long as it does not hold a dead screen.
+
+**AMY sees this MIDI too, and first.** amy's own handler runs on the
+message before the hook does — MIDI channel n plays AMY synth n, which
+is why a keyboard makes sound with no app running at all. This is a TAP,
+not an interception: nothing here can stop a note. An app that wants to
+own an input has to be the thing that made the sound in the first place.
+"""
+
+try:
+    import c_amy
+except ImportError:      # a build with no AMY: nothing will ever arrive
+    c_amy = None
+
+# status nibbles, as they come off the wire
+NOTE_OFF = 0x80
+NOTE_ON = 0x90
+POLY_TOUCH = 0xA0
+CC = 0xB0
+PROGRAM = 0xC0
+TOUCH = 0xD0
+BEND = 0xE0
+SYSTEM = 0xF0
+
+
+class Message:
+    """One channel message. `kind` is the status nibble (midi.CC), `chan`
+    is 1-BASED like every MIDI display and like AMY's synth numbers —
+    channel 1 is synth 1, which is the whole convention amyboard and
+    voices are built on. `a` and `b` are the two data bytes; `b` is None
+    for the two-byte messages (program change, channel pressure)."""
+
+    def __init__(self, data):
+        self.data = data
+        st = data[0]
+        self.kind = st & 0xF0
+        self.chan = (st & 0x0F) + 1
+        self.a = data[1] if len(data) > 1 else 0
+        self.b = data[2] if len(data) > 2 else None
+
+    # the two that everything asks about, spelled so a caller does not
+    # have to remember which byte is which
+    @property
+    def cc(self):
+        """(controller, value) for a CC, else None."""
+        return (self.a, self.b) if self.kind == CC else None
+
+    @property
+    def note(self):
+        """(note, velocity) for a note on/off, else None. A note-on with
+        velocity 0 IS a note-off and is reported as one — half of all
+        keyboards send it that way and a caller that forgets gets stuck
+        notes."""
+        if self.kind == NOTE_ON:
+            return (self.a, self.b) if self.b else (self.a, 0)
+        if self.kind == NOTE_OFF:
+            return (self.a, 0)
+        return None
+
+    def __repr__(self):
+        names = {NOTE_OFF: "note_off", NOTE_ON: "note_on", CC: "cc",
+                 PROGRAM: "program", BEND: "bend", TOUCH: "touch",
+                 POLY_TOUCH: "poly_touch"}
+        return "<midi %s ch%d %d %s>" % (
+            names.get(self.kind, hex(self.kind)), self.chan, self.a,
+            "" if self.b is None else self.b)
+
+
+_subs = []
+
+
+def take_hook():
+    """Claim amy's external-MIDI hook. Idempotent, and safe to call often.
+
+    amy has ONE hook slot and several things want it: its own default-synth
+    setup installs a Juno CC handler, and `amy_default_config()` sets the
+    slot to NULL — so anything that re-applies a default config drops
+    whoever was holding it. Taking it at boot is therefore not enough. On
+    the P4 it was measured NULL by the time the prompt appeared, with
+    tulip.py's `synth.reset()` between amy's start and the first look.
+
+    So this is called on first subscribe rather than once at startup, and
+    the C side CHAINS: whatever it finds is called through, so amy's own
+    handler keeps working and we are a tap on top of it."""
+    if c_amy is not None and hasattr(c_amy, "midi_hook"):
+        c_amy.midi_hook()
+
+
+def add(fn):
+    """Call fn(Message) for every message from now on. Returns fn, so it
+    works as a decorator."""
+    if not _subs:
+        take_hook()          # nobody was listening; make sure we can hear
+    if fn not in _subs:
+        _subs.append(fn)
+    return fn
+
+
+def remove(fn):
+    """Stop calling fn. Safe if it was never added."""
+    try:
+        _subs.remove(fn)
+    except ValueError:
+        pass
+
+
+def subscribers():
+    return list(_subs)
+
+
+def poll():
+    """Drain the driver's ring and dispatch. tulip.py calls this once a
+    frame; nothing else needs to.
+
+    A subscriber that RAISES is dropped, and that is deliberate: this
+    runs inside the host's tick, and a callback throwing sixty times a
+    second would bury the console and take the frame with it. The
+    traceback still prints, once, so the bug is visible."""
+    if c_amy is None or not _subs:
+        # ...but still drain, or a ring nobody is reading fills up and
+        # then drops the messages an app WOULD have wanted when it
+        # registered a moment later.
+        _drain()
+        return
+    while True:
+        data = c_amy.midi_in()
+        if not data:
+            return
+        if len(data) < 2 and (data[0] & 0xF0) != SYSTEM:
+            continue                  # a runt: nothing to report
+        m = Message(data)
+        for fn in list(_subs):
+            try:
+                fn(m)
+            except Exception as e:
+                remove(fn)
+                print("midi: callback removed after %r" % (e,))
+                import sys
+                sys.print_exception(e)
+
+
+def _drain():
+    if c_amy is None:
+        return
+    for _ in range(32):               # the ring's depth: never spin
+        if not c_amy.midi_in():
+            return
