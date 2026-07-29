@@ -12,15 +12,25 @@ pye's loop — it is a generator now, driven one frame at a time (the long
 note on pye_edit explains how and why), so the HOST owns the loop the way
 the app model requires.
 
-The screen is in three parts: a file TREE at the top left, four BUTTONS
-under it, and the terminal grid filling the right four fifths down to the
-task bar. Measured (see CLAUDE.md): a 4/5-width grid line-scrolls in
-398us against 439us at full width — narrower is slightly cheaper, and the
-hal fast path still engages because it only asks that the grid be fully
-on screen. What it does NOT tolerate is anything drawn ON TOP of it: a
-pixel shift drags whatever overlaps and surf_damage_above then repairs
-it every scroll. So the scrollbar sits in a gutter to the RIGHT of the
-grid rather than over it, and the tree and buttons are beside it.
+The screen is a TOOLBAR along the top and the terminal grid under it,
+full width down to the task bar. The file tree used to be a permanent
+column down the left, which is a fifth of the screen spent on a list you
+look at when you open a file and never again; it is a modal now, behind
+the Files button, and the width went to the text.
+
+What the grid does NOT tolerate is anything drawn ON TOP of it: a pixel
+shift drags whatever overlaps and surf_damage_above then repairs it
+every scroll. So the scrollbar keeps its GUTTER to the right of the grid
+rather than moving over it, and the toolbar is above rather than
+floating. (Full width costs nothing measurable either way: a 4/5-width
+grid line-scrolls in 398us against 439us at full width, and the hal fast
+path only asks that the grid be fully on screen.)
+
+Several editors run at once — File > New, the launcher, or another
+`edit()` at the prompt each open their own app and their own task-bar
+slot. They are all called "edit", so each puts its FILENAME on the
+second line of its slot (`UIScreen.retitle`); that is the only thing
+that tells them apart, and it is why the bar grew a subtitle.
 
 Commands are pye's (Ctrl-S save, Ctrl-Q quit, Ctrl-F find, Ctrl-Z undo —
 `man` in the editor's own help, or the project README). Two Tulip-specific
@@ -41,16 +51,33 @@ except ImportError:
     pye_edit = None
 
 # ---- the shape of the screen ----
-TREE_W = ui.W // 5              # the left column: tree above, buttons below
-TREE_H = ui.APP_H // 2
 BAR_W = 12                      # the scrollbar's GUTTER, right of the grid
-GRID_X = TREE_W
-GRID_W = ui.W - TREE_W - BAR_W
-ROW_H = 20                      # a tree row
+TOOL_H = 36                     # the toolbar strip along the top
+TOOL_BTN_H = 28
+GRID_X = 0
+GRID_W = ui.W - BAR_W
+GRID_Y = TOOL_H
+GRID_H = ui.APP_H - TOOL_H
 ICON = 16
 
+# The Files modal, centred, and sized from the ROW rather than the other
+# way round. TEN rows, because the number that matters is how big one of
+# them is under a finger, not how many fit: at 15 rows they were 20px —
+# 3.0 mm on the 169 dpi panel, under half of Apple's 6.9 mm floor, and
+# the desktop window is always coarser than the glass so a mouse is no
+# evidence either way (the task bar's note has the whole argument). At
+# 40px a row is 6.0 mm and carries the house MID face instead of SMALL.
+ROW_H = 40
+ROWS = 10
+ROW_FONT = ui.FONT_MID
+TITLE_H, FOOT_H = 30, 50
+DLG_W = 560
+DLG_H = TITLE_H + ROWS * ROW_H + FOOT_H
+DLG_X = (ui.W - DLG_W) // 2
+DLG_Y = (ui.APP_H - DLG_H) // 2
+
 C_PANEL = surfer.rgb(30, 30, 38)
-C_ROW = surfer.rgb(44, 44, 54)
+C_SEL = surfer.rgb(52, 92, 148)  # the row you have chosen, waiting for OK
 C_INK = surfer.rgb(228, 230, 236)
 C_DIM = surfer.rgb(130, 134, 146)
 
@@ -74,17 +101,25 @@ def is_text(name):
     return False
 
 
-# The four buttons, and the keystrokes they stand for. Sending pye its own
-# control characters is deliberate: every one of these already works from
-# the keyboard, and routing the buttons through the same path means the
-# prompts, the overwrite check and the undo history are pye's own rather
-# than a second implementation that has to be kept in step.
-#   save      ^S then Enter — accept the name it pre-fills
-#   save as   ^S alone      — leave the prompt open to type a new one
-#   find      ^F
-#   replace   ^R
-BUTTONS = (("save", "\x13\r"), ("save as", "\x13"),
-           ("find", "\x06"), ("replace", "\x12"))
+# The toolbar, left to right. A keystroke entry is sent to pye as its own
+# control character, which is deliberate: every one of these already works
+# from the keyboard, and routing the button through the same path means
+# the prompts, the overwrite check and the undo history are pye's own
+# rather than a second implementation that has to be kept in step.
+#
+#   Open ^O   \x0f  — pye's open-file prompt
+#   Save ^S   \x13 then Enter, accepting the name it pre-fills
+#   Save As   \x13 alone, leaving the prompt open to type a new one
+#   Find ^F   \x06
+#
+# Save As has NO shortcut shown because it has not got one: pye's only
+# write key is ^S, and Save As is that key with the Enter withheld.
+# ^W is already KEY_NEXT in pye's keymap, so labelling it ^W would name
+# a key that does something else. Replace is still ^R from the keyboard;
+# it lost its button to keep this row to one line of things you reach
+# for while writing.
+KEY_BUTTONS = (("Open ^O", "\x0f"), ("Save ^S", "\x13\r"),
+               ("Save As", "\x13"), ("Find ^F", "\x06"))
 
 
 class _TulipIO:
@@ -98,7 +133,8 @@ class _TulipIO:
         # drags anything painted on top and makes surf_damage_above
         # repair it every single scroll — the case CLAUDE.md's scrollbar
         # rules call out by name.
-        self.bar = surfer.scrollbar(GRID_X + GRID_W + 1, 0, term.grid.h)
+        self.bar = surfer.scrollbar(GRID_X + GRID_W + 1, GRID_Y,
+                                    term.grid.h)
         (parent or surfer.screen()).add(self.bar)
         self.bar.callback = self._bar_moved
         self.editor = None
@@ -195,71 +231,165 @@ class _TulipIO:
         pass
 
 
-class _Tree:
-    """The file list: the current directory, one tappable row a file.
+class _Files:
+    """The Files dialog: the current directory in the middle of the screen,
+    with OK and Cancel.
+
+    It is MODAL rather than the column it used to be, and the modality is
+    real: a full-screen rect under the panel swallows every tap that
+    misses it. Without that, a tap beside the dialog reaches the terminal
+    grid behind and drags the document out from under the list you are
+    reading.
 
     A row is a GROUP with the handler on it, never a rect with a label
     stacked over — a hit walks UP from the topmost node, so a handler on
     the background never sees a tap that landed on the text. That mistake
     has now been made in three different files in this repo.
 
-    Opening happens by feeding pye its OWN open-file key and the name,
-    for the same reason the buttons do: pye then handles the unsaved
-    buffer it may be sitting on, which a direct load would have to
-    reimplement and get subtly wrong."""
+    A tap SELECTS; OK opens. That split is the whole reason the dialog
+    exists rather than the old open-on-tap column: a list you can look
+    through without committing on the first touch. Directories are the
+    exception and open on the tap, because "select a directory and press
+    OK to go into it" is a second meaning for OK and the wrong one.
 
-    def __init__(self, group, io):
+    Opening feeds pye its OWN open-file key and the name, for the same
+    reason the toolbar does: pye then handles the unsaved buffer it may
+    be sitting on, which a direct load would have to reimplement and get
+    subtly wrong."""
+
+    def __init__(self, parent, io):
         self.io = io
-        self.rows = surfer.scrollview(4, 22, TREE_W - 8, TREE_H - 26)
-        group.add(surfer.rect(0, 0, TREE_W, TREE_H, C_PANEL))
-        self.title = surfer.label("", 8, 5, C_DIM, ui.FONT_SMALL)
-        group.add(self.title)
-        group.add(self.rows)
-        self.built = []
-        self.cwd = None
-        self.fill()
+        self.sel = None              # (name, row rect) awaiting OK
+        # `hidden` is write-only on a surfer node, so whether the dialog
+        # is up has to be REMEMBERED rather than read back off the tree —
+        # rally's ui_state["panel"] answers the same question the same
+        # way.
+        self.up = False
+        self.g = surfer.group(0, 0)
+        self.g.hidden = True
+        parent.add(self.g)
 
+        # The scrim: modal, and the reason a tap outside cannot reach the
+        # document. A clipped GROUP with a handler, not a rect — the task
+        # bar's launcher scrim is the same thing for the same reason. A
+        # group draws NOTHING, so the editor stays visible behind the
+        # dialog; a rect would be a sheet of colour over the text you
+        # opened this to go and look at.
+        scrim = surfer.group(0, 0)
+        scrim.set_clip(ui.W, ui.APP_H)
+        scrim.on_touch = lambda _p, _x, _y: None
+        self.g.add(scrim)
+
+        self.g.add(surfer.rect(DLG_X - 2, DLG_Y - 2, DLG_W + 4, DLG_H + 4,
+                               C_DIM))
+        self.g.add(surfer.rect(DLG_X, DLG_Y, DLG_W, DLG_H, C_PANEL))
+        self.title = surfer.label("", DLG_X + 10, DLG_Y + 7, C_DIM,
+                                  ROW_FONT)
+        self.g.add(self.title)
+        self.rows = surfer.scrollview(DLG_X + 8, DLG_Y + TITLE_H,
+                                      DLG_W - 16, ROWS * ROW_H)
+        self.g.add(self.rows)
+
+        by = DLG_Y + DLG_H - FOOT_H + 7
+        ok = surfer.button(DLG_X + DLG_W - 250, by, 110, 36, "OK")
+        cancel = surfer.button(DLG_X + DLG_W - 130, by, 110, 36, "Cancel")
+        self.g.add(ok)
+        self.g.add(cancel)
+        ok.callback = lambda _v: self.accept()
+        cancel.callback = lambda _v: self.close()
+
+        self.built = []
+        self.listing = []            # names in the order they were drawn
+        self.cwd = None
+
+    # ---- open / close
+    def open(self):
+        self.sel = None
+        self.fill()
+        self.g.hidden = False
+        self.up = True
+
+    def close(self, _v=None):
+        self.g.hidden = True
+        self.up = False
+        self.sel = None
+
+    def accept(self, _v=None):
+        if self.sel is not None:
+            # ^O, the name, Enter — pye's own open-file path
+            self.io.pending += "\x0f" + self.sel[0] + "\r"
+        self.close()
+
+    # ---- the list
     def fill(self):
         for n in self.built:
             n.detach()
         del self.built[:]
         cwd = os.getcwd()
         self.cwd = cwd
-        self.title.set_text(cwd[-26:])
+        self.title.set_text(cwd[-46:])
         try:
             names = sorted(os.listdir(cwd))
         except OSError:
             names = []
-        folder, page = icons()
-        y = 0
-        for name in ([".."] if cwd not in ("/", "") else []) + names:
+        # FOLDERS FIRST, then files, each alphabetical. Where you are
+        # going is a different question from what you are opening, and a
+        # directory interleaved with fifty .py files is a door you have
+        # to hunt for. `..` leads, because it is the one every listing
+        # has and the one you want most often.
+        dirs, plain = [], []
+        for name in names:
             try:
-                d = _is_dir(name)
+                (dirs if _is_dir(name) else plain).append(name)
             except OSError:
                 continue
+        up = [".."] if cwd not in ("/", "") else []
+        self.listing = up + dirs + plain
+
+        folder, page = icons()
+        y = 0
+        for name in self.listing:
+            d = name == ".." or name in dirs
             row = surfer.group(0, y)
-            row.set_clip(TREE_W - 12, ROW_H)
+            row.set_clip(DLG_W - 20, ROW_H)
             self.rows.add(row)
             self.built.append(row)
+            # the selection bar is a rect INSIDE the row and behind the
+            # rest of it, so highlighting is set_color rather than a node
+            # made and destroyed on every tap
+            back = surfer.rect(0, 0, DLG_W - 20, ROW_H, C_PANEL)
+            row.add(back)
             img = folder if d else page
             if img is not None:
-                row.add(surfer.sprite(img, 2, (ROW_H - ICON) // 2))
+                row.add(surfer.sprite(img, 6, (ROW_H - ICON) // 2))
             live = d or is_text(name)
-            row.add(surfer.label(name[:22], ICON + 8, (ROW_H - 12) // 2,
-                                 C_INK if live else C_DIM, ui.FONT_SMALL))
+            row.add(surfer.label(name, ICON + 14, (ROW_H - 16) // 2,
+                                 C_INK if live else C_DIM, ROW_FONT))
             if live:
-                self._tap(row, name, d)
+                self._tap(row, back, name, d)
             y += ROW_H
+        # Back to the TOP. Without this the offset survives the refill,
+        # so stepping from a long directory into a short one shows an
+        # empty panel — the rows are all above the window, and the only
+        # clue is a scrollview that will not go down.
+        self.rows.scroll_to(0, 0)
 
     def follow(self):
-        """Once a frame: pye chdirs when it opens a file from another
-        directory, so the list would otherwise be showing somewhere you
-        have left. A string compare a frame is cheaper than any scheme
-        for being told about it."""
+        """Once a frame while it is open: pye chdirs when it opens a file
+        from another directory, so the list would otherwise be showing
+        somewhere you have left. A string compare a frame is cheaper than
+        any scheme for being told about it."""
         if os.getcwd() != self.cwd:
             self.fill()
+            self.sel = None
 
-    def _tap(self, node, name, is_dir):
+    def _select(self, name, back):
+        if self.sel is not None:
+            self.sel[1].set_color(C_PANEL)
+        back.set_color(C_SEL)
+        self.sel = (name, back)
+
+    def _tap(self, node, back, name, is_dir):
         down = [0, 0]
 
         def touch(phase, x, y):
@@ -274,10 +404,10 @@ class _Tree:
                         os.chdir(name)
                     except OSError:
                         return
+                    self.sel = None
                     self.fill()
                 else:
-                    # ^O, the name, Enter — pye's own open-file path
-                    self.io.pending += "\x0f" + name + "\r"
+                    self._select(name, back)
         node.on_touch = touch
 
 
@@ -316,21 +446,45 @@ def edit(*names, tab_size=4, undo=50):
     if pye_edit is None:
         raise ImportError("tulip-pye is not in this build")
     scr = ui.UIScreen("edit")
-    term = vt.Terminal(GRID_W, ui.APP_H, parent=scr.group)
+    term = vt.Terminal(GRID_W, GRID_H, parent=scr.group)
     term.grid.x_pos = GRID_X
+    term.grid.y_pos = GRID_Y
     io = _TulipIO(term, scr.group)
 
-    tree_g = surfer.group(0, 0)
-    scr.group.add(tree_g)
-    tree = _Tree(tree_g, io)
-
-    # the buttons, 2x2 under the tree
-    bw, bh = (TREE_W - 18) // 2, 30
-    for i, (label, keys) in enumerate(BUTTONS):
-        b = surfer.button(6 + (i % 2) * (bw + 6),
-                          TREE_H + 8 + (i // 2) * (bh + 6), bw, bh, label)
+    # ---- the toolbar. Files and New are ours; the rest are keystrokes.
+    files = _Files(scr.group, io)
+    row = [("Files", lambda: files.open()),
+           ("New", lambda: edit(tab_size=tab_size, undo=undo))]
+    row += [(label, (lambda k=keys: _press(io, k)))
+            for label, keys in KEY_BUTTONS]
+    x = 6
+    ty = (TOOL_H - TOOL_BTN_H) // 2
+    tools = []
+    for label, act in row:
+        # sized to the legend rather than to a grid: "Files" and
+        # "Save As" are different words and a uniform width either
+        # truncates one or wastes room on the other. 9px a character is
+        # the house face's own ballpark and the button pads from there.
+        bw = max(64, 9 * len(label) + 16)
+        b = surfer.button(x, ty, bw, TOOL_BTN_H, label)
         scr.group.add(b)
-        b.callback = lambda _v, k=keys: _press(io, k)
+        b.callback = lambda _v, f=act: f()
+        tools.append((label, x, ty, bw, TOOL_BTN_H))
+        x += bw + 4
+
+    # ...and the dialog goes ABOVE the toolbar it was opened from, or its
+    # scrim is under the buttons and a tap on Files while it is open runs
+    # straight through the modal.
+    files.g.detach()
+    scr.group.add(files.g)
+
+    # What this editor put on screen, for anything that has to find it
+    # again: `make test-edit` taps these, and they are reachable from the
+    # REPL too. surfer's nodes cannot be walked from Python, so a screen
+    # that wants to be driven has to say what it drew — the same answer
+    # taskbar.layout() gives.
+    scr.files = files
+    scr.tools = tools
 
     # pye takes a tuple of "slots": a str is a filename, anything else
     # iterable is buffer content — so [""] is one empty line.
@@ -343,7 +497,12 @@ def edit(*names, tab_size=4, undo=50):
             next(gen)
         except StopIteration:
             return False             # pye quit: take the app with it
-        tree.follow()
+        if files.up:
+            files.follow()
+        # the name on the task bar's second line. Compared here and only
+        # written when it moves: retitle() REBUILDS the strip.
+        ed = io.editor
+        scr.retitle(_basename(getattr(ed, "fname", "")) if ed else "")
         return True
 
     def quit(_s):
@@ -355,6 +514,15 @@ def edit(*names, tab_size=4, undo=50):
     scr.quit_cb = quit
     scr.present()
     return scr
+
+
+def _basename(path):
+    """The bar has room for a name, not a path. An unnamed buffer says so
+    rather than showing an empty line, which reads as a bug."""
+    if not path:
+        return "(new)"
+    cut = path.rfind("/")
+    return path[cut + 1:] if cut >= 0 else path
 
 
 def _press(io, keys):

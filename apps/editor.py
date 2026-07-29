@@ -2,7 +2,14 @@
 
 `edit("file.py")` at the prompt is the way in when you already know what
 you want to open. This is the other way: tap it in the launcher and get an
-empty buffer with the file tree beside it, then tap a file to open it.
+empty buffer, then reach a file through the toolbar's Files button.
+
+Tapping it again opens ANOTHER editor rather than switching to the one
+already running — which is what you want from a launcher entry called
+"editor", and what makes several files open at once. It falls out of
+`ui.start()` for free: `running` is keyed by the SCREEN's name, and the
+screen edit() builds is called "edit", not "editor". Each one puts its
+filename on the second line of its own task-bar slot.
 
 It is two lines because that is all it should be. Everything the editor
 is lives in `python/edit.py` — the library, the REPL entry point and the

@@ -347,6 +347,15 @@ class UIScreen:
                 n += 1
             name = "%s %d" % (name, n)
         self.name = name
+        # A second line for this app's task-bar slot, and the reason it
+        # exists: the editor. Several instances are alive at once and
+        # they are all called "edit", so the name alone cannot tell you
+        # which button holds the file you want. The bar has the room —
+        # BTN_H is 40 and one line of the chrome face is 14 — and this
+        # is the only honest place to keep it, because what an app is
+        # SHOWING is the app's business and the bar's job is to draw it.
+        # Set it and call `retitle()`; nothing else looks at it.
+        self.subtitle = ""
         self.group = surfer.group(0, 0)
         self.group.hidden = True
         surfer.screen().add(self.group)
@@ -423,6 +432,20 @@ class UIScreen:
             return
         i = _order.index(self) if self in _order else -1
         _order[(i + 1) % len(_order)].present()
+
+    def retitle(self, subtitle):
+        """Change this app's second line on the bar, and redraw it.
+
+        A REBUILD, which is the expensive answer — the bar bakes its
+        skins and this throws them away. That is right here and would be
+        wrong in a loop: a subtitle changes when a file is opened or
+        saved, not per frame. Callers must compare before calling, and
+        this returns early if nothing moved so that a caller who forgets
+        is merely wasteful rather than fatal."""
+        if subtitle == self.subtitle:
+            return
+        self.subtitle = subtitle
+        _build_bar()
 
 
 # ------------------------------------------------------------------ chrome

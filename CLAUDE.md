@@ -816,36 +816,89 @@ What it buys: the editor is a `UIScreen` with a task-bar slot, you can
 switch away and back, and the red x quits it. It also unblocks WEB, where
 that loop used to stop the tab painting entirely.
 
-The screen is three parts — a file TREE top left (`ui.W//5` wide, half
-high), four BUTTONS under it, and the grid filling the right four fifths
-down to the task bar:
+The screen is a TOOLBAR along the top — Files, New, Open ^O, Save ^S,
+Save As, Find ^F — and the grid under it, full width down to the task
+bar. The file tree used to be a permanent column down the left, `ui.W//5`
+of the screen spent on a list you look at when you open a file and never
+again; it is a modal behind Files now and the width went to the text:
 
-- **A 4/5-width textgrid is not slower.** Measured, 200 line-scrolls:
-  398 µs against 439 µs at full width. The hal fast path only asks that
-  the grid be fully ON SCREEN, not that it be full width, and fewer
-  columns is less work.
+- **A full-width textgrid is not slower**, and neither was the 4/5 one.
+  Measured, 200 line-scrolls: 398 µs at 4/5 against 439 µs at full width.
+  The hal fast path only asks that the grid be fully ON SCREEN, not that
+  it be any particular width, so this is a layout question rather than a
+  performance one.
 - **Nothing may be drawn OVER the grid.** A line-scroll shifts pixels in
   the hal, which drags whatever overlaps and makes `surf_damage_above`
-  repair it every single scroll. So the scrollbar sits in a GUTTER to the
-  right of the grid rather than on top of it — the case the scrollbar
-  rules above call out by name — and the tree and buttons are beside it.
-- **A button is a keystroke.** save is `^S`+Enter, save as `^S`, find
-  `^F`, replace `^R`, and tapping a file in the tree is `^O` + the name +
-  Enter. Routing them through pye's own control characters means the
-  prompts, the overwrite check and the undo history are pye's rather than
-  a second implementation to keep in step. (`save` drops the Enter when
-  the buffer has no name yet, or it would answer an empty prompt and save
-  nothing.)
-- Only **text files** are tappable — `.py .txt .json .md` and friends.
+  repair it every single scroll. So the scrollbar keeps its GUTTER to the
+  right of the grid rather than moving onto it — the case the scrollbar
+  rules above call out by name — and the toolbar is ABOVE, not floating.
+- **A button is a keystroke.** Save is `^S`+Enter, Save As is `^S` alone,
+  Find `^F`, Open `^O`, and picking a file is `^O` + the name + Enter.
+  Routing them through pye's own control characters means the prompts,
+  the overwrite check and the undo history are pye's rather than a second
+  implementation to keep in step. (`save` drops the Enter when the buffer
+  has no name yet, or it would answer an empty prompt and save nothing.)
+  **Save As shows no shortcut because it has not got one** — it is the
+  write key with the Enter withheld, and `^W` is already `KEY_NEXT` in
+  pye's keymap, so labelling it that would name a key that does something
+  else. Replace is still `^R` from the keyboard; it lost its button to
+  keep the row to one line of things you reach for while writing.
+- **Files is MODAL, and the modality is real.** A tap that misses the
+  dialog must not reach the grid behind it and drag the document out from
+  under the list you are reading. The scrim is a clipped GROUP with a
+  handler, not a rect — a group draws nothing, so the text stays visible
+  behind the dialog, where a rect would be a sheet of colour over the
+  thing you opened it to go and find.
+- **A tap CHOOSES, OK opens.** That split is the whole reason it is a
+  dialog rather than the old open-on-tap column: a list you can look
+  through without committing on the first touch. Directories are the
+  exception and open on the tap — "select a directory and press OK to go
+  into it" is a second meaning for OK, and the wrong one.
+- **The dialog is sized from the ROW, not the row from the dialog.** Ten
+  of them, because the number that matters is how big ONE is under a
+  finger: at fifteen they were 20px, which is 3.0 mm on the 169 dpi panel
+  and under half of Apple's floor. `ROW_H` is 40 (6.0 mm) and carries the
+  house MID face; `DLG_H` is whatever that needs. Same trap as the task
+  bar's — it looked perfectly clickable in the SDL window at 110 dpi.
+- **Folders first, then files**, each alphabetical, `..` leading. Where
+  you are going is a different question from what you are opening, and a
+  directory interleaved with fifty `.py` files is a door you have to
+  hunt for.
+- **A refill scrolls back to the top.** Scrolled down in a long folder
+  and then into a short one, the offset survived: every row was above the
+  window, so the panel looked EMPTY and the only clue was a scrollview
+  that would not go down.
+- Only **text files** are selectable — `.py .txt .json .md` and friends.
   Everything else is listed, because you should be able to see the `.png`
   is there, but is inert: pye would read it as text and leave you looking
   at mojibake with an unsaved-changes prompt behind it.
+
+**Several editors run at once**, and that is what the task bar's second
+line is for. File > New, the launcher, and another `edit()` at the prompt
+each open their own app and their own slot — and they are all called
+`edit`, `edit 2`, `edit 3`, so the name cannot tell you which one holds
+the file you want. `UIScreen.subtitle` is that line and `retitle()` sets
+it; `taskbar._button` draws it dim under the name when there is one, and
+draws the single centred line it always did when there is not. `retitle`
+REBUILDS the strip, which is right for a file being opened and would be
+wrong in a loop — it compares first, and returns early when nothing
+moved, so a caller who forgets is wasteful rather than fatal.
+
+Multiple instances fall out of `ui.start()` for free: `running` is keyed
+by the SCREEN's name, and the screen `edit()` builds is called `edit`,
+not `editor` — so tapping the launcher entry never finds one "already
+running" and opens another instead.
 
 `apps/editor.py` is the launcher entry point and is two lines; it exists
 because `ui.start()` runs an app by IMPORTING it, and `python/edit.py`
 cannot build a screen at import time — tulip.py imports it at boot to bind
 the `edit` name. It is in `FROZEN_APPS` because its source has no
 `ui.UIScreen(` for `is_app()` to find.
+
+surfer's nodes cannot be walked from Python, so an editor screen says
+what it drew: `scr.tools` is the toolbar's rects and `scr.files` the
+dialog. `make test-edit` taps through both — the same answer
+`taskbar.layout()` gives to the same problem.
 
 Two Tulip-specific deviations from stock pye: Ctrl-C stays the global
 interrupt rather than pye's copy, and Esc closes the surfer window rather

@@ -58,6 +58,10 @@ SLOTS = 6                  # app buttons after REPL; the rest live in the popup
 # finger, and the 14px it does not draw into is margin nobody has to aim
 # around.
 BTN_H = 40
+# One line of the chrome face, for the optional second line on a slot
+# (UIScreen.subtitle). 40 tall takes two 14s with 12 left over, which is
+# why the subtitle is affordable at all — it needs no more bar.
+LINE_H = 14
 PAD = 4                    # gap between buttons, and bar edge to button
 SLOT_W = 120               # the most a slot gets; build() shrinks it to fit
                            # (120 - 14 - CLOSE_HIT leaves 66px of label)
@@ -462,13 +466,27 @@ def set_apps_down(on):
         _bar[0].damage()
 
 
+def _elide(lb, text, room):
+    """Measured, not estimated: a label carries the width of its own text
+    once built, and the house face can change under us."""
+    if lb.w > room:
+        n = max(1, len(text) * room // max(1, lb.w) - 1)
+        lb.set_text(text[:n] + ".")
+
+
 def _button(into, x, y, w, text, on_tap, sunken=False, close=None,
-            dismiss=True):
+            dismiss=True, sub=""):
     """One taskbar button: a clipped GROUP with the baked skin and a label
     in it, the handler on the GROUP. `close` adds a red x at the right
     with its own handler — a hit walks UP from the topmost node, so the x
     is found first and anywhere else on the button falls through to the
-    switch."""
+    switch.
+
+    `sub` is a second line under the name, in the dim colour — what the
+    app is showing rather than what it is called. The editor is why:
+    three of them are all called "edit". It is drawn only when there is
+    one, so a button with no subtitle is the single centred line it has
+    always been rather than the same line shoved upwards."""
     p = palette()
     h = BTN_H
     # The GROUP is the full height of the strip and the skin is drawn
@@ -486,13 +504,18 @@ def _button(into, x, y, w, text, on_tap, sunken=False, close=None,
     # the bevel as a physical thing
     off = 1 if sunken else 0
     room = w - 14 - (CLOSE_HIT if close else 0)
-    lb = surfer.label(text, 7 + off, y + 5 + off, p.text, ui.FONT_SMALL)
+    ty = y + (5 if not sub else 2)
+    lb = surfer.label(text, 7 + off, ty + off, p.text, ui.FONT_SMALL)
     g.add(lb)
-    # measured, not estimated: a label carries the width of its own text
-    # once built, and the house face can change under us
-    if lb.w > room:
-        n = max(1, len(text) * room // max(1, lb.w) - 1)
-        lb.set_text(text[:n] + ".")
+    _elide(lb, text, room)
+    if sub:
+        # LINE_H under the name, in dim: the two lines are a name and a
+        # caption, not two names, and the bevel has to stay readable as
+        # one button rather than two stacked ones.
+        sb = surfer.label(sub, 7 + off, ty + LINE_H + off, p.dim,
+                          ui.FONT_SMALL)
+        g.add(sb)
+        _elide(sb, sub, room)
     _tappable(g, on_tap, dismiss)
 
     if close is not None:
@@ -578,7 +601,8 @@ def _build():
         _button(g, x, y, sw, scr.name,
                 lambda s=scr: s.present(),
                 sunken=(cur is scr),
-                close=lambda s=scr: s.quit())
+                close=lambda s=scr: s.quit(),
+                sub=getattr(scr, "subtitle", ""))
         x += sw + PAD
 
     _controls(g)

@@ -311,6 +311,149 @@ check("a .json is offered", edit.is_text("a.json"), True)
 check("a .png is NOT", edit.is_text("image.png"), False)
 check("no extension is NOT", edit.is_text("Makefile"), False)
 
+# ---- 5. the toolbar, the Files dialog, and the name on the bar
+#
+# The sidebar is gone: the tree was a permanent fifth of the screen for a
+# list you look at when you open a file and never again. It is a modal
+# behind the Files button now, and the width went to the text.
+def tap(x, y):
+    surfer._touch(x, y, surfer.TOUCH_DOWN)
+    surfer._touch(x, y, surfer.TOUCH_UP)
+    frames(1)
+
+
+def tool(name):
+    """The middle of a toolbar button, from what edit() says it drew."""
+    for label, x, y, w, h in scr.tools:
+        if label.split(" ")[0] == name:
+            return x + w // 2, y + h // 2
+    raise KeyError(name)
+
+
+def _isdir(name):
+    return name == ".." or (os.stat(scr.files.cwd + "/" + name)[0]
+                            & 0x4000) != 0
+
+
+def row_at(i):
+    """The middle of listing row `i`, in SCREEN coordinates — so it has
+    to take the scroll offset off. Without that this helper silently taps
+    whatever row happens to be displayed at row i's unscrolled position,
+    which is a test that passes by hitting the wrong thing."""
+    return (edit.DLG_Y + edit.TITLE_H + i * edit.ROW_H + edit.ROW_H // 2
+            - scr.files.rows.scroll_offset()[1])
+
+
+check("the grid starts at the left edge", edit.GRID_X, 0)
+check("...under the toolbar", edit.GRID_Y, edit.TOOL_H)
+# full width bar the scrollbar's gutter, which may NOT move over the grid:
+# a line-scroll shifts pixels in the hal and drags anything on top of them
+check("...and is full width but the gutter",
+      edit.GRID_X + edit.GRID_W + edit.BAR_W, ui.W)
+check("...down to the task bar", edit.GRID_Y + edit.GRID_H, ui.APP_H)
+
+check("the file it opened is on the bar", scr.subtitle, "test.txt")
+
+check("Files starts closed", scr.files.up, False)
+tap(*tool("Files"))
+check("Files opens the dialog", scr.files.up, True)
+check("...with nothing chosen yet", scr.files.sel, None)
+
+# Folders first, then files: where you are going is a different question
+# from what you are opening. The dialog reports the order it drew, so the
+# test taps a ROW rather than recomputing the sort and hoping it agrees.
+check("`..` leads the listing", scr.files.listing[0], "..")
+check("...folders before files",
+      sorted(scr.files.listing[1:], key=lambda n: not _isdir(n))
+      == scr.files.listing[1:], True)
+
+row_y = row_at(scr.files.listing.index("test.txt"))
+tap(edit.DLG_X + 100, row_y)
+check("a tap CHOOSES rather than opens",
+      (scr.files.sel or ("", ))[0], "test.txt")
+check("...and the dialog is still up", scr.files.up, True)
+
+tap(edit.DLG_X + edit.DLG_W - 155, edit.DLG_Y + edit.DLG_H - 25)   # OK
+check("OK closes it", scr.files.up, False)
+frames(4)
+check("...and opened the file", scr.subtitle, "test.txt")
+
+tap(*tool("Files"))
+tap(edit.DLG_X + 100, row_y)
+tap(edit.DLG_X + edit.DLG_W - 75, edit.DLG_Y + edit.DLG_H - 25)    # Cancel
+check("Cancel closes it", scr.files.up, False)
+check("...and forgets the choice", scr.files.sel, None)
+
+# A refill goes back to the TOP. Scrolled down in a long directory and
+# then stepping into a short one, the offset used to survive: every row
+# was above the window and the panel looked EMPTY, with a scrollview that
+# would not go down as the only clue. Needs a directory longer than the
+# window to reproduce at all — a scrollview clamps, so in a two-file
+# folder there is nowhere to scroll from.
+#
+# All SUBDIRECTORIES, so that once the list is scrolled the row under the
+# finger is still a folder — which is the reported move: scrolled down in
+# a long folder, tap another one, land somewhere short.
+MANY = OUT + "/many"
+DEEP = edit.ROWS + 8
+for path in [MANY] + ["%s/d%02d" % (MANY, i) for i in range(DEEP)]:
+    try:
+        os.mkdir(path)
+    except OSError:
+        pass
+
+tap(*tool("Files"))
+tap(edit.DLG_X + 100, row_at(scr.files.listing.index("many")))
+check("a folder opens on the tap",
+      scr.files.cwd.endswith("/many"), True)
+check("...into a list longer than the window",
+      len(scr.files.listing) > edit.ROWS, True)
+scr.files.rows.scroll_to(0, 4 * edit.ROW_H)
+frames(1)
+check("the list can be scrolled",
+      scr.files.rows.scroll_offset()[1] > 0, True)
+# row 6 is on screen while row 0 is not: tap a folder you can SEE
+target = scr.files.listing[6]
+tap(edit.DLG_X + 100, row_at(6))
+check("...a folder tapped while scrolled is the one under the finger",
+      scr.files.cwd.endswith("/" + target), True)
+check("...and a shorter folder refills from the TOP",
+      scr.files.rows.scroll_offset()[1], 0)
+check("...clearing the choice with it", scr.files.sel, None)
+os.chdir(OUT)
+scr.files.close()
+frames(1)
+
+# ten rows, not fifteen: what matters is how big ONE is under a finger.
+# 40px is 6.0 mm on the 169 dpi panel; 20 was 3.0, under half of Apple's
+# floor, and a mouse in the desktop window is no evidence either way.
+check("the list is ten rows", edit.ROWS, 10)
+check("...and a row is a finger wide", edit.ROW_H >= 40, True)
+check("...inside the dialog it sized",
+      edit.TITLE_H + edit.ROWS * edit.ROW_H + edit.FOOT_H, edit.DLG_H)
+check("...which still fits the screen", edit.DLG_Y >= 0, True)
+
+# New: another editor, another slot. They are all called "edit", which is
+# exactly why each carries its filename on the bar's second line.
+tap(*tool("New"))
+frames(4)
+check("New opens a second editor", "edit 2" in ui.running, True)
+second = ui.running["edit 2"]
+check("...which is the one on screen", ui.current() is second, True)
+check("...and says it has no file yet", second.subtitle, "(new)")
+check("...while the first still holds its own", scr.subtitle, "test.txt")
+
+# the bar has to survive a subtitle: build() catches its own exceptions
+# and prints, so a broken second line would be SILENT rather than loud
+import taskbar
+taskbar.build()
+slots = [e[0] for e in taskbar.layout()]
+check("both editors have a slot on the bar",
+      ("edit" in slots and "edit 2" in slots), True)
+
+second.quit()
+frames(2)
+
 scr.quit()
 frames(3)
 check("the task bar's x quits it", "edit" in ui.running, False)
