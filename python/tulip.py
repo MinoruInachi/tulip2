@@ -179,14 +179,33 @@ class Console:
             self.row += 1
 
     def write(self, s):
-        for ch in s:
-            if ch == "\n":
+        """Text to the console, a RUN at a time.
+
+        `grid.set_cells` writes a whole same-coloured run in one call
+        instead of one call per character — measured 4.2x on the raw
+        writes (2244 cells, 19 ms to 4.5 on the P4X). The console is the
+        right place for it precisely because it keeps NO shadow: it
+        writes and forgets, so the whole loop moves into C. The editor's
+        terminal cannot use it for exactly that reason — see vt.py's
+        _span, where a batched write measured slower because the shadow
+        still has to be recorded on this side."""
+        i, n = 0, len(s)
+        while i < n:
+            if s[i] == "\n":
                 self._newline()
-            else:
-                if self.col >= self.cols:
-                    self._newline()
-                self.grid.set_cell(self.col, self.row, ch, self.fg, self.bg)
-                self.col += 1
+                i += 1
+                continue
+            if self.col >= self.cols:
+                self._newline()
+            # up to the next newline, or the right margin, whichever first
+            room = self.cols - self.col
+            j = i
+            while j < n and s[j] != "\n" and (j - i) < room:
+                j += 1
+            run = s[i:j]
+            self.grid.set_cells(self.col, self.row, run, self.fg, self.bg)
+            self.col += len(run)
+            i = j
 
     def show_input(self, prompt, line, cursor):
         text = prompt + line
@@ -525,6 +544,7 @@ def main():
     feed = os.getenv("SURF_REPL_FEED") if hasattr(os, "getenv") else None
     shot = os.getenv("SURF_SHOT") if hasattr(os, "getenv") else None
     state = {"frames": 0, "last_crash": None, "repeats": 0}
+    pad_cursor = ui.PadCursor()      # a gamepad's d-pad at the prompt
 
     # Web: writes land in memory and reach IndexedDB only on syncfs, so
     # flush on a divider. ~2s at 60fps, tulipcc's approach — emscripten's
@@ -546,7 +566,11 @@ def main():
         # app is about to read, and typing would land at a prompt nobody
         # can see.
         if ui.current() is repl_screen:
-            for kind, text, shift in surfer.keys():
+            # ...and a gamepad's d-pad walks the prompt's cursor and its
+            # history, the same as it walks the editor's caret. Polled
+            # only while the REPL is the app on screen, for exactly the
+            # reason the key queue is: a game reads the pad itself.
+            for kind, text, shift in list(surfer.keys()) + pad_cursor.poll():
                 repl.key(kind, text, shift)
         if app_frame is not None and app_frame() is False:
             app_frame = None

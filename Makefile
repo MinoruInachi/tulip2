@@ -147,7 +147,7 @@ app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(ED
 app-run: app
 	open "$(APP_DIR)"
 
-.PHONY: submodules mac run test test-edit test-rally fontshow test-fontshow \
+.PHONY: submodules mac run test test-edit bench-edit test-rally fontshow test-fontshow \
         web web-run \
         esp32-p4 esp32-p4-flash \
         esp32-p4x esp32-p4x-flash esp32-p4-drums esp32-p4x-drums clean
@@ -282,6 +282,14 @@ lint:
 test-edit: mac $(EDITOR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_edit.py)
+
+# what the editor's redraw paths COST, on a real file. Desktop numbers,
+# so read the ratios: a one-line scroll that costs a full screen is wrong
+# on any machine, and that is what this is here to catch.
+bench-edit: mac $(EDITOR_ASSETS)
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		$(MPY_UNIX) $(abspath tools/bench_edit.py) \
+		$(abspath apps/tb303.py)
 
 # the AMY allocator, headless: gamma9001 and parallax alive at once, and
 # the numbers they were handed checked for collisions -- plus a switch

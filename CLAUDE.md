@@ -73,6 +73,54 @@ active app's `frame`. Returning False from `frame` quits the app. An app
 that wants to run standalone (`micropython fontshow.py`) calls
 `ui.run_standalone()` — the same loop, hosted by itself.
 
+**^Q quits the app on screen and ^Tab moves to the next one**, wrapping,
+the REPL included — `ui.QUIT_KEY` / `ui.SWITCH_KEY`, taken out of the key
+queue by `ui._take_hotkeys()` at the top of `tick()`. ^Q does exactly
+what the task bar's red x does, the editor's unsaved-changes window
+included; a machine with a keyboard attached should not need you to
+reach for the glass, and every app should have a way out.
+
+It has to happen in the HOST's tick because the key queue belongs to
+whoever is on screen — every app drains `surfer.keys()` for itself, so
+this is the only place that sees them all. `surfer.keys()` is a queue and
+not something you can peek at, so it drains, drops the chord and puts the
+rest back IN ORDER. Two things follow:
+
+- **^Q never takes app #0.** The REPL is the thing there is nothing to
+  quit to, which is why the bar gives it no close box either.
+- **An app can hold ^Q for as long as it needs**, via a `holds_quit_key`
+  predicate. The editor holds it while one of pye's prompts is open,
+  because there ^Q is the only Cancel there is (^C, its other one, is
+  tulip's global interrupt) and quitting the whole app mid-Save-As would
+  be a nasty surprise. `line_edit` sets `prompting` in a `try/finally` —
+  it returns from three places, and a flag left set would stop ^Q ever
+  quitting again. ^Tab is never held: switching leaves the app alive and
+  exactly where it was, prompt and all.
+
+**^Tab needs the drivers' help.** Tab is not a letter, so neither the USB
+driver nor the SDL hal can turn the chord into a control character the
+way they do ctrl+letter — without a case of its own it arrives as an
+ordinary `0x09` and an editor indents instead of switching. There is no
+standard code for the chord either, so both send **0x1e** (RS), which
+nothing else here uses: `drivers/usb_input.c` on the device and surfer's
+SDL hal on the desktop, deliberately in step, because a chord that works
+on one platform and not the other is the exact shape of the ctrl+letter
+bug above.
+
+**Both ctrl AND alt are accepted, because neither is portable alone.**
+On Linux and Windows alt+Tab belongs to the window manager and never
+reaches the application; on macOS the system switcher is cmd+Tab, so
+alt+Tab does arrive. ctrl+Tab is free everywhere and is the one to
+document; alt+Tab is taken where it survives.
+
+**An app may REFUSE to quit**, by returning False from its `quit` hook:
+nothing is torn down and it stays on screen. One app uses it — the
+editor, which has to put an unsaved-changes question up and act on the
+answer — and it costs the rest nothing, since a hook that returns None
+goes straight through. It does mean the quit hook runs BEFORE
+`deactivate` rather than after; see the editor's section for why that is
+forced and why it is safe.
+
 Backgrounded apps are **fully suspended**: hidden, and `frame` stops
 being called, so a game's loop sleeps with no code of its own. Anything
 in C carries on — AMY keeps sequencing, so gamma9001 still plays while
@@ -490,6 +538,12 @@ reading the table does and what no test did.
 
 `_order` is an explicit list because **MicroPython dicts are not
 insertion-ordered** (CPython's are), which made "switch" cycle by hash.
+Its sibling trap, found by `make test-edit`: **MicroPython's `sorted()`
+is not STABLE** either. The Files-dialog test asserted "folders first"
+by key-sorting the listing and comparing, which passed only while the
+directory had one file in it — add a second and the tie reorders and a
+correct listing fails. Ask the question directly (no file precedes a
+folder) rather than re-sorting and comparing.
 
 **A music app does NOT stop when you switch away from it.** This is the
 divide that decides what `deactivate` is for:
@@ -733,6 +787,17 @@ expected to diverge; every change is marked `TULIP` in the body. `edit()`
 with no argument gives an empty buffer that asks for a name on save.
 Commands are pye's: Ctrl-S save, Ctrl-Q quit, Ctrl-F find, Ctrl-Z undo.
 
+**None of them worked from a USB keyboard on the device**, and that is
+worth its own line because of how long it hid. `drivers/usb_input.c`
+special-cased ^C, ^A and ^E and let every other chord fall through to the
+plain map, so Ctrl-S typed an `s` INTO THE BUFFER. surfer's SDL hal has
+turned ctrl+letter into its control character all along, so the whole
+command set worked on the mac and on nothing else — the class of bug two
+input paths for one abstraction will always produce. The driver now
+mirrors the hal exactly (HID usage 0x04..0x1d is A..Z, so the character
+is usage−3). ^A/^E stay HOME/END on both, which is what the REPL's line
+editing needs and costs the editor pye's `KEY_TOGGLE` and `KEY_REDRAW`.
+
 Divergence so far: **syntax highlighting**. Upstream draws each line as
 one plain string and has no colour beyond the status bar and the
 selection. The fork adds a Python scanner (`tokenize()` — a scanner, not
@@ -758,6 +823,129 @@ hal now pushes Tab explicitly, and the device's HID path used to turn it
 into a *space*. tulip's REPL expands a typed Tab to `Repl.TAB_WIDTH`
 spaces, since the console has no tab stops and would draw a raw `\t` as
 a hole.
+
+Third divergence: **a scrolling MARGIN**. Stock pye moves the window only
+once the caret has already left it, so arrowing down does nothing at all
+until you hit the last row and then the page jumps a whole screen — you
+read the line you are on with no idea what is under it. `display_window`
+keeps a fifth of the window in hand at each edge (`Editor.height // 5`),
+so the text starts moving while you can still see where you are going.
+A JUMP is left alone: find, goto and the place marks set `self.row` first
+to say where they want to land, and centring a match is the whole point
+of that, so the out-of-window case is still stock pye's rule.
+
+**The margin is what made the redraw cost matter, and it nearly ruined
+the editor.** Stock pye moves the window once per SCREEN, so it never
+mattered that `display_window` has no cheaper path than "compare all N
+rows, repaint the ones that differ" — which after a one-line shift is all
+of them. With a margin the window moves once per LINE, so every arrow
+past 4/5 bought a whole screen. Measured on the desktop (`make
+bench-edit`, tb303.py, a 102x22 grid), and the device is ~30-60x this:
+
+| | before | after |
+|---|---|---|
+| one line down (arrow held) | 6.13 ms | **0.52** |
+| full repaint (page) | 5.78 | **3.17** |
+| caret move, no scroll | 0.46 | 0.37 |
+
+Two fixes, and the first is the one that matters:
+
+- **display_window SCROLLS when the window moved a little.** `scroll_up`
+  / `scroll_down` are pye's own and already do both halves — shift
+  `Editor.scrbuf` so the row loop finds only the newly exposed rows
+  different, and emit the terminal's scroll, which vt.py turns into ONE
+  `grid_scroll`, a hal band shift rather than a repaint. It needs to know
+  what the screen currently shows, which `Editor.shown_top` is: class
+  scope like `scrbuf`, for the same reason (one screen, every slot shares
+  it), and `None`ed by `redraw()`. A jump of a whole window or more has
+  nothing to reuse and still repaints.
+- **vt.py stopped parsing a character at a time.** It is still a stream
+  parser — a sequence CAN be split across two writes and an ssh session
+  will do it — but two fast paths carry the traffic: a run of printable
+  characters goes to `_put_run` whole (one hoisted loop, not write's
+  six-branch chain then `_put` then `_set` per character), and a CSI
+  wholly inside the chunk is found by scanning for its terminator rather
+  than appending and asking `_complete()` after every character. Plus an
+  SGR parameter CACHE keyed by the body: syntax colouring re-states one
+  of Monokai's eight colours per token, hundreds of times a page. That
+  took the syntax overhead of a full repaint from 4.17 ms to 0.48.
+  `_erase` got the same hoisting, because erase-to-end-of-line is the
+  BIGGER half of drawing code — a 40-character line in a 102-column
+  window leaves 62 cells to clear.
+
+**Measured ON THE P4X** (same file and grid, over the serial REPL), which
+is the number that decides how it feels:
+
+| | ms |
+|---|---|
+| full repaint (page) | 112 |
+| ...syntax off | 37 |
+| tokenize alone, 22 lines | 20 |
+| raw `set_cell`, 2244 cells | 19 |
+| one line down | 15 |
+| one `surfer.tick()` compose | ~50 |
+
+So a page is ~112 ms of Python plus up to ~50 ms of compose, and
+**syntax colouring is 75 ms of it while the tokenizer is only 20**. The
+rest is structural and not a mistake anywhere: a coloured line is about
+twelve tokens, so `_put_run` runs 264 times a page instead of 22, each
+walking cells in Python and making one binding call each. Merging
+adjacent same-colour runs and emitting one string per line instead of
+three `wr()` calls per token was worth 3 ms of the 115 — the escapes
+were never the cost.
+
+**The obvious next lever was tried and REFUTED**, which is the useful
+part. surfer grew `grid.set_cells(col, row, s, fg, bg)` — one call for a
+whole same-coloured run — and in isolation it is 4.2x faster: 2244 cells
+went 19 ms to 4.5. Wiring it into vt.py made the editor SLOWER at every
+run length:
+
+| BATCH_MIN | page(syntax) | page(plain) | one line |
+|---|---|---|---|
+| off (per-cell) | **97** | **39** | 9.0 |
+| 24 | 108 | 55 | 8.6 |
+| 12 | 116 | 61 | 8.7 |
+| 1 | 122 | 61 | 8.7 |
+
+The binding calls were never the bottleneck. **The SHADOW is**: a batched
+write still has to record what it wrote, and by slice that is three list
+allocations per span (`list(s)`, `[fg]*k`, `[bg]*k`) whose churn
+outweighs the C loop — and the per-cell path additionally skips a cell
+that already holds what it is given, which a batched write cannot. So
+vt.py stays per-cell, and the next real step would be not keeping a
+per-cell Python shadow at all (rows as strings with run-length colour),
+which is a rewrite of that module rather than a tweak.
+
+`set_cells` earns its place elsewhere: **tulip's CONSOLE keeps no shadow**
+— it writes and forgets — so `Console.write` batches each run between
+newlines and margins and the whole loop moves into C. That is the shape
+to look for: a caller with nothing to keep in step.
+
+Where it landed on the P4X: page **96 ms** with colour, **39** without,
+one line **9.0**. `Editor.syntax = False` is still the escape hatch.
+
+The risk in all of this is DRIFT — a screen assembled from shifts and
+patches that no longer matches the document — so `make test-edit` scrolls
+a long way a line at a time, then forces a repaint of the same state
+(clearing `scrbuf` and `shown_top` only, never `redraw()`, which leaves
+`self.row` behind and lands somewhere else) and compares the terminal's
+shadow cell for cell. Down, up, after a jump, and after a drag.
+
+Fourth: **^R reads a file IN at the caret** (`KEY_READ`), asking in the
+status line the way ^O does — the other half of Open, which puts a file
+in its own buffer. The splice is `KEY_PASTE`'s, so the undo history
+already understands it. It took ^R off Replace, which keeps the ^H it
+already had. And **^V / ^Y are the page keys**, nano's bindings, for a
+laptop keyboard with no PgUp/PgDn; that displaced paste and redo, which
+now have no chord at all.
+
+Fifth, and small but load-bearing for the quit dialog below: **a buffer
+built from CONTENT rather than a file now hashes itself at birth**.
+`get_file` sets `self.hash` and the content path did not, leaving it 0
+against a `hash_buffer()` of 1 for `[""]` — so an untouched File > New
+showed the `*` and answered "yes" to every "is it dirty?" there is.
+Upstream merely asks `File changed! Quit (y/N/f)?` about a buffer nobody
+has typed in; here it would have raised a whole modal.
 
 `Editor.syntax = False` turns highlighting off. And note MicroPython's `str` has
 `isalpha`/`isdigit` but **not** `isalnum` — using it raised on every
@@ -817,10 +1005,11 @@ switch away and back, and the red x quits it. It also unblocks WEB, where
 that loop used to stop the tab painting entirely.
 
 The screen is a TOOLBAR along the top — Files, New, Open ^O, Save ^S,
-Save As, Find ^F — and the grid under it, full width down to the task
-bar. The file tree used to be a permanent column down the left, `ui.W//5`
-of the screen spent on a list you look at when you open a file and never
-again; it is a modal behind Files now and the width went to the text:
+Save As, Find ^F, Read In ^R — and the grid under it, full width down to
+the task bar. The file tree used to be a permanent column down the left,
+`ui.W//5` of the screen spent on a list you look at when you open a file
+and never again; it is a modal behind Files now and the width went to the
+text:
 
 - **A full-width textgrid is not slower**, and neither was the 4/5 one.
   Measured, 200 line-scrolls: 398 µs at 4/5 against 439 µs at full width.
@@ -829,10 +1018,48 @@ again; it is a modal behind Files now and the width went to the text:
   performance one.
 - **Nothing may be drawn OVER the grid.** A line-scroll shifts pixels in
   the hal, which drags whatever overlaps and makes `surf_damage_above`
-  repair it every single scroll. So the scrollbar keeps its GUTTER to the
-  right of the grid rather than moving onto it — the case the scrollbar
-  rules above call out by name — and the toolbar is ABOVE, not floating.
-- **A button is a keystroke.** Save is `^S`+Enter, Save As is `^S` alone,
+  repair it every single scroll. So the toolbar is ABOVE, not floating.
+  The scrollbar used to keep a GUTTER beside the grid for the same
+  reason; there is **no scrollbar now** (`BAR_W` is a named 0). A whole
+  document you scroll with a finger is exactly the case the scrollbar
+  rules above say does not need one — you can see where you are — and it
+  cost a gutter to say nothing.
+- **A finger drags the VIEW, one line per cell of travel.** Drag 50px
+  over a 12px line and the page moves 4 lines, the contract every other
+  full-window scroll in the system honours. It used to drag `cur_line`
+  and let pye's redraw follow, which is a different thing entirely once
+  the caret keeps a margin: the window then trails the finger BY that
+  margin and slides at its own rate. So the drag pins `top_line`
+  (`Editor.pin_top`, which display_window honours by pulling the caret
+  into the window instead of the other way round), and the pin outlasts
+  the gesture — dropped by the next keystroke — so letting go does not
+  snap the page back. Letting go also puts the caret at the END of the
+  line you lifted off from: the finger has just pointed at a line.
+  Travel truncates toward ZERO, not by `//`, or 50px is 4 lines one way
+  and 5 the other (`-50 // 12 == -5`) — an asymmetry a finger feels and
+  cannot name.
+- **Letting go puts the caret WHERE THE FINGER WAS** — the character
+  nearest the lift, row and column both, clamped to the end of a short
+  line. It landed at the end of the line for one release, which meant
+  every touch was followed by arrowing back to where you had actually
+  pointed. A TAP is the same gesture with no travel, so this is also how
+  you place the caret by touching it: down and up in one cell moves the
+  view by zero lines and sets the caret. The column is `margin + cells
+  across`, because the screen scrolls sideways when a line runs off the
+  right and the cell you touched is not the column you touched.
+- **^S on a NAMED buffer just writes it.** Stock pye always opens
+  `Save File:` pre-filled with the name you are already editing, so the
+  commonest act in an editor was ^S and then Enter to confirm something
+  you had said by opening the file. Save As is the case where the name IS
+  the question, and it is its own key (`KEY_WRITE_AS`, `\x1c` — a control
+  character no keyboard here can send, since the USB driver and the SDL
+  hal both only make one out of ctrl+LETTER, which is right because Save
+  As has never had a shortcut and the toolbar is what sends it).
+  This bit once, immediately: Save-and-Quit still sent `^S`+Enter, and
+  with ^S no longer opening a prompt the Enter landed in the document as
+  a newline — saving the file and re-dirtying it in the same breath, so
+  the quit never came.
+- **A button is a keystroke.** Save is `^S`, Save As is `\x1c`,
   Find `^F`, Open `^O`, and picking a file is `^O` + the name + Enter.
   Routing them through pye's own control characters means the prompts,
   the overwrite check and the undo history are pye's rather than a second
@@ -841,8 +1068,41 @@ again; it is a modal behind Files now and the width went to the text:
   **Save As shows no shortcut because it has not got one** — it is the
   write key with the Enter withheld, and `^W` is already `KEY_NEXT` in
   pye's keymap, so labelling it that would name a key that does something
-  else. Replace is still `^R` from the keyboard; it lost its button to
-  keep the row to one line of things you reach for while writing.
+  else. Replace is still on the keyboard, on `^H` now that Read In has
+  `^R`; it has no button, to keep the row to one line of things you
+  reach for while writing.
+- **The toolbar is a GRID**: one width, one pitch (`TOOL_BTN_W` 132,
+  `TOOL_GAP` 14). It used to size each button to its own legend —
+  `max(64, 9*len+16)` — which put Files at 64 and Save As at 79, four
+  pixels apart, and a row of seven different rectangles almost touching
+  reads as one smear rather than as things you can aim at. 132px is
+  19.8 mm on the panel, against a fingertip's 8–10.
+- **Quitting a DIRTY buffer asks in a window**, not in the status line:
+  Cancel / Quit / Save and Quit, left to right in the order they do
+  progressively more. pye's own `File changed! Quit (y/N/f)?` is right
+  for `^Q` — your hands are already on the keys — but the red x is a
+  FINGER, on a machine that may have no keyboard plugged in, and the
+  answer has to be reachable the same way the question was asked.
+  Three things make it work:
+  - **An app may REFUSE to quit.** `UIScreen.quit` honours a `False`
+    from the quit hook by leaving the app completely alone — nothing is
+    torn down, which is what makes Cancel possible at all. The hook now
+    runs BEFORE `deactivate` (it has to: a refused quit must not leave
+    the app hidden), which is safe because every quit hook in the tree
+    is already self-sufficient — parallax's calls its own deactivate,
+    and deactivate is idempotent.
+  - **The Quit button does not call `quit()`.** It runs inside surfer's
+    touch dispatch, from a button living in the very group `quit()`
+    destroys — the task bar's "never destroy the node whose handler is
+    running" rule. It asks the next `frame()` instead.
+  - **Save and Quit is a keystroke**, like every other button here, so
+    the Save As prompt and the overwrite check are pye's. Knowing when
+    it finished takes a heartbeat: `io.views` counts `on_view`, which
+    pye calls from its MAIN loop and never from inside `line_edit`, so
+    the counter moving means the prompt has been answered — clean means
+    it wrote, still dirty means CANCELLED. Waiting for the buffer to go
+    clean instead would leave a cancelled Save-and-Quit lying in wait to
+    fire on the next save you did by hand.
 - **Files is MODAL, and the modality is real.** A tap that misses the
   dialog must not reach the grid behind it and drag the document out from
   under the list you are reading. The scrim is a clipped GROUP with a
@@ -854,6 +1114,12 @@ again; it is a modal behind Files now and the width went to the text:
   through without committing on the first touch. Directories are the
   exception and open on the tap — "select a directory and press OK to go
   into it" is a second meaning for OK, and the wrong one.
+- **OK opens a NEW EDITOR**, its own app and its own task-bar slot,
+  beside the one the dialog was opened from. Going to find a second file
+  is not usually a wish to stop looking at the first, and the machine can
+  hold both — that is what the bar's second line was built for. (The
+  toolbar's Open ^O still swaps the buffer inside THIS editor: it is
+  pye's own key, and pye's slot list is how pye works.)
 - **The dialog is sized from the ROW, not the row from the dialog.** Ten
   of them, because the number that matters is how big ONE is under a
   finger: at fifteen they were 20px, which is 3.0 mm on the 169 dpi panel
@@ -905,6 +1171,43 @@ interrupt rather than pye's copy, and Esc closes the surfer window rather
 than reaching the editor — so quit with Ctrl-Q. Ctrl+letter reaches
 programs as its control character (surfer's SDL hal), which is what makes
 pye's command set work at all.
+
+## A gamepad's d-pad walks a text cursor
+
+`ui.PadCursor` turns any connected pad's d-pad into `surfer.keys()`-shaped
+arrow events — the same `(kind, text, shift)` tuples the keyboard
+delivers, so nothing downstream learns where they came from. The editor
+polls one in `_TulipIO._collect` and the REPL in tulip.py's tick. Moving
+a cursor is what a d-pad is for, and this is a machine you may well be
+sitting at with a controller and no keyboard.
+
+**It must subtract the keyboard, or every arrow key arrives twice.**
+surfer routes HELD KEYS into a pad slot (`surfer.pad_keys`, slot 0 by
+default) so a keyboard can play a game — arrows *and WASD* become a
+d-pad — which means `surfer.pad(0)` reports the keyboard as well, and a
+PadCursor reading it sees each arrow once as the key event and once as
+its own reflection. Measured on the P4X with a diagnostic app: one press
+of Down, `events: 2`. And `s` is `DPAD_DOWN`, so typing in the editor
+would have walked the caret down the file.
+
+`ui.dirs_from_held()` is the inverse of surfer's `pad_pump_keys`,
+computed from the same `surfer.keys_held()` with the same mapping, and a
+direction the keyboard is currently asserting is dropped from the pad.
+A function OF THE HELD LIST rather than of anything global, so it stays
+honest if that mapping changes and a test can hand it one. The
+alternative — `surfer.pad_keys(-1)` while a text app is on screen — is
+machine-wide state that every activate would have to hand back, and one
+forgotten hook away from a game with no keyboard.
+
+It is deliberately **not global**, and that is the whole design: a game
+reads `surfer.pad()` itself, and a d-pad that also typed into whatever
+was on screen would fly parallax's ship and walk a caret at once. The
+rule is the key queue's — input goes to the app on screen, and taking it
+is that app's choice. Any of the four slots drives it, so it does not
+matter which address a Qw/ST Pad is strapped to or which pad enumerated
+first, and a held direction REPEATS on a keyboard's shape (`DPAD_DELAY`
+frames, then every `DPAD_RATE`) because holding right to cross a line is
+the point. `pad.set_dpad()` is how `make test-edit` drives it.
 
 ## An app must not re-init the screen
 
@@ -1089,6 +1392,9 @@ make test-taskbar # headless: the bar's slot layout at every app count,
 make test-crash   # headless: an app that throws from frame() and one
                   # that throws from a touch handler, each checked to
                   # take itself down and nothing else
+make bench-edit   # what the editor's redraw paths COST on a real file:
+                  # a one-line scroll, a page, and the no-scroll floor.
+                  # Desktop numbers — read the RATIOS
 make lint         # call arity against the defs in the same file; no
                   # build, no run, catches a say(a, b) that is a say(a)
 make fontshow     # every font in surfer's registry, paged

@@ -310,6 +310,55 @@ def current():
     return _current[0]
 
 
+QUIT_KEY = "\x11"        # ^Q — quits the app on screen, like the red x
+# ^Tab — the next app in start order, wrapping, the REPL included. Tab is
+# not a letter, so the drivers cannot turn the chord into a control
+# character the way they do ctrl+letter; there is no standard code for it
+# either, so they send 0x1e (RS), which nothing else here uses.
+SWITCH_KEY = "\x1e"
+
+
+def _take_hotkeys():
+    """Pull the host's own chords out of the key queue.
+
+    Returns (quit, switch). ^Q quits the app on screen and ^Tab moves to
+    the next one.
+
+    ^Q quits the app on screen and does exactly what the task bar's red x
+    does — the editor included, so it raises the unsaved-changes window
+    rather than pye's own status-line y/N/f. Every app should have a way
+    out from the keyboard, and a machine with a keyboard attached should
+    not need you to reach for the glass.
+
+    It has to happen HERE because the key queue belongs to whoever is on
+    screen: every app drains `surfer.keys()` for itself, so the host's
+    tick is the only place that sees every app's keys. `surfer.keys()`
+    is a queue and not something you can peek at, so this drains it,
+    drops the ^Q and puts the rest back IN ORDER. That is a handful of
+    events a frame.
+
+    An app can keep ^Q for itself for as long as it needs to, by setting
+    `holds_quit_key` to a predicate — the editor does while one of pye's
+    prompts is open, because there ^Q is the only Cancel there is and
+    quitting the whole app instead would be a nasty surprise."""
+    scr = _current[0]
+    hold = getattr(scr, "holds_quit_key", None) if scr else None
+    held = hold is not None and hold()
+    quit_it = switch = False
+    for k in surfer.keys():
+        if k[0] == surfer.KEY_TEXT and k[1] == QUIT_KEY and not held:
+            quit_it = True
+        elif k[0] == surfer.KEY_TEXT and k[1] == SWITCH_KEY:
+            # ...never held back: switching away leaves the app alive and
+            # exactly where it was, so there is nothing for an app to
+            # protect itself from. A prompt is still open when you come
+            # back to it.
+            switch = True
+        else:
+            surfer._key(k[0], k[1], k[2])
+    return quit_it, switch
+
+
 def tick():
     """One frame for the active app. The host calls this; an app that
     returns False from frame() is asking to quit."""
@@ -317,6 +366,15 @@ def tick():
     taskbar.tick()
     launcher_tick()
     scr = _current[0]
+    quit_it, switch = _take_hotkeys()
+    if switch and scr is not None:
+        scr.switch()
+        return                   # the frame belongs to the new app now
+    # ...but ^Q never takes app #0. The REPL is the thing there is
+    # nothing to quit to, which is why the bar gives it no close box.
+    if quit_it and scr is not None and _order and scr is not _order[0]:
+        scr.quit()
+        return
     if scr is not None and scr.active and scr.frame_cb is not None:
         if scr.frame_cb(scr) is False:
             scr.quit()
@@ -329,6 +387,130 @@ def run_standalone():
         tick()
         if not _order:
             return
+
+
+# A held direction waits this many frames before it starts repeating, and
+# then steps every this-many — a keyboard's shape, because holding right
+# to cross a line is the whole point and one step per press is not it.
+# Frames, not milliseconds: the panel is 60.4 Hz on the P4X and 69.7 on
+# the older board, so this is a touch faster there, which nobody minds.
+DPAD_DELAY = 22
+DPAD_RATE = 3
+
+
+class PadCursor:
+    """The d-pad of any connected gamepad, as arrow keys.
+
+    Moving a text cursor is what a d-pad is FOR, and the P4 is a machine
+    you may well be sitting at with a controller and no keyboard — the
+    Qw/ST Pad plugs into the same i2c connector the panel does. So the
+    editor and the REPL each poll one of these and get events shaped like
+    `surfer.keys()` — the same (kind, text, shift) tuples, so nothing
+    downstream ever learns where they came from.
+
+    Only readers of TEXT do this, and it is deliberately NOT global: a
+    game reads `surfer.pad()` itself, and a d-pad that also typed into
+    whatever was on screen would fly parallax's ship and walk the caret
+    at the same time. The rule is the one the key queue already follows —
+    input goes to the app on screen, and this is that app's choice.
+
+    Any of the four pad slots drives it, so it does not matter which
+    address a Qw/ST Pad is strapped to or whether the USB pad enumerated
+    first."""
+
+    def __init__(self, pads=4):
+        # The Pad objects are made ONCE. They are index wrappers, and
+        # building four of them per direction per frame is 960 objects a
+        # second for a question that is four register reads.
+        self.pads = [surfer.pad(i) for i in range(pads)]
+        self.held = [0, 0, 0, 0]
+        # which directions are currently the keyboard's reflection; see
+        # the latch in poll()
+        self.ghosted = [False, False, False, False]
+
+    def poll(self):
+        """Events for this frame, [] when nothing is held."""
+        out = []
+        ghost = keyboard_dirs()
+        for i in range(4):
+            down = False
+            for p in self.pads:
+                if (p.up if i == 0 else p.down if i == 1 else
+                        p.left if i == 2 else p.right):
+                    down = True
+                    break
+            # LATCH the ghost, do not test it per frame. The pad is
+            # written by surfer's pad_pump_keys inside surfer.tick(), and
+            # keys_held() is read here, later in the same frame — so on
+            # the frame the key is RELEASED the pad still reads the tick's
+            # stale true while the keyboard already reads false, and a
+            # ghost arrives after all. That is one extra event per press,
+            # which is exactly what a keytest on the P4X still showed
+            # after the first attempt at this: `events: 2`.
+            #
+            # So once a direction is known to be the keyboard's, keep
+            # suppressing it until the PAD ITSELF lets go. Both halves
+            # then come from the same cached value and cannot disagree.
+            if down and ghost[i]:
+                self.ghosted[i] = True
+            if not down:
+                self.ghosted[i] = False
+            elif self.ghosted[i]:
+                down = False
+            if not down:
+                self.held[i] = 0
+                continue
+            n = self.held[i]
+            if n == 0 or (n >= DPAD_DELAY and (n - DPAD_DELAY) % DPAD_RATE == 0):
+                out.append((_DPAD_KEYS[i], "", False))
+            self.held[i] = n + 1
+        return out
+
+
+_DPAD_KEYS = (surfer.KEY_UP, surfer.KEY_DOWN, surfer.KEY_LEFT,
+              surfer.KEY_RIGHT)
+
+# 'w'/'s'/'a'/'d' -> the index into _DPAD_KEYS they stand for
+_WASD = {"w": 0, "s": 1, "a": 2, "d": 3}
+
+
+def dirs_from_held(held):
+    """Which of (up, down, left, right) the KEYBOARD is asserting.
+
+    surfer routes held keys into a pad slot (`surfer.pad_keys`, slot 0 by
+    default) so a keyboard can play a game: arrows AND WASD become a
+    d-pad. That is a good feature and games depend on it — but it means
+    `surfer.pad(0)` also reports the keyboard, and a PadCursor reading it
+    sees every arrow TWICE, once as the key event and once as its own
+    reflection in the pad. Measured on the P4X: one press of Down,
+    `events: 2`. Worse, 's' is DPAD_DOWN, so typing in the editor would
+    have walked the caret.
+
+    So subtract exactly what surfer added, computed from the same source
+    it reads (`surfer.keys_held()`) with the same mapping — the inverse
+    of its pad_pump_keys, and the reason this is a function of the held
+    list rather than of anything global: it stays honest if that mapping
+    changes, and `make test-edit` can hand it a list.
+
+    The alternative was turning the mapping off while a text app is on
+    screen (`surfer.pad_keys(-1)`), which is machine-wide state and would
+    have to be handed back on every activate — a lot of ceremony, and one
+    forgotten hook away from a game with no keyboard."""
+    out = [False, False, False, False]
+    for kind, text in held:
+        for i, k in enumerate(_DPAD_KEYS):
+            if kind == k:
+                out[i] = True
+        if kind == surfer.KEY_TEXT and text:
+            i = _WASD.get(text[0].lower())
+            if i is not None:
+                out[i] = True
+    return out
+
+
+def keyboard_dirs():
+    """dirs_from_held for what is held right now."""
+    return dirs_from_held(surfer.keys_held())
 
 
 class UIScreen:
@@ -409,12 +591,26 @@ class UIScreen:
             self.deactivate_cb(self)
 
     def quit(self):
-        """Gone for good: hooks run, nodes freed, slot released."""
+        """Gone for good: hooks run, nodes freed, slot released.
+
+        An app may REFUSE, by returning False from its quit hook: it stays
+        alive and on screen and nothing here runs. That exists for one
+        honest case — the editor with an unsaved buffer, which has to be
+        able to put a question on the screen and act on the answer, and
+        cannot do that from inside a teardown that has already started.
+        An app that answers the question quits by calling quit() again.
+
+        It costs the other apps nothing: a hook that returns None, which
+        is all of them, goes straight through. The hook now runs BEFORE
+        deactivate rather than after — it has to, since a refused quit
+        must not leave the app hidden — and that is safe because every
+        quit hook in the tree is already self-sufficient (parallax's
+        calls its own deactivate first, and deactivate is idempotent)."""
         if not self.running:
             return
+        if self.quit_cb is not None and self.quit_cb(self) is False:
+            return
         self.deactivate()
-        if self.quit_cb is not None:
-            self.quit_cb(self)
         self.running = False
         running.pop(self.name, None)
         if self in _order:

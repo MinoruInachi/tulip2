@@ -109,6 +109,19 @@ static void emit_usage(uint8_t u, uint8_t mods)
      * tulip.py catches it and re-fronts the console. The key does NOT
      * also go to surfer's queue — apps never see the ^C. 0x06 = HID
      * usage for C; 0x11 = LCtrl/RCtrl modifier bits. */
+    /* ctrl OR alt + Tab: switch app. Handled before the ctrl block
+     * because alt alone must reach it too — the SDL hal accepts both for
+     * the same reason (alt+Tab is the window manager's on Linux and
+     * Windows but reaches the app on macOS; ctrl+Tab is free
+     * everywhere). 0x2b = Tab, 0x44 = LAlt|RAlt. */
+    if ((mods & 0x55) != 0 && u == 0x2b) {
+        surfer_key c;
+        memset(&c, 0, sizeof c);
+        c.kind = SURFER_KEY_TEXT;
+        c.utf8[0] = 0x1e;
+        surf_key_event(&c);
+        return;
+    }
     if ((mods & 0x11) != 0) {
         surfer_key c;
         memset(&c, 0, sizeof c);
@@ -127,7 +140,21 @@ static void emit_usage(uint8_t u, uint8_t mods)
             surf_key_event(&c);
             return;
         default:
-            break;                      /* other chords: plain keys */
+            /* Every other ctrl+letter is its CONTROL CHARACTER, which is
+             * what a terminal puts on the wire: ^S is 0x13, ^Q 0x11. The
+             * desktop SDL hal has always done this; this path did not,
+             * and fell through to the plain map below — so ^S on a USB
+             * keyboard typed an 's' into the buffer and the editor's
+             * whole command set was unreachable ON DEVICE ONLY, which is
+             * exactly the split that makes a bug like this survive.
+             * 0x04..0x1d is HID's A..Z, so the character is usage - 3. */
+            if (u >= 0x04 && u <= 0x1d) {
+                c.kind = SURFER_KEY_TEXT;
+                c.utf8[0] = (char)(u - 0x04 + 1);
+                surf_key_event(&c);
+                return;
+            }
+            break;                      /* ctrl+arrow etc: plain keys */
         }
     }
     surfer_key k;

@@ -178,6 +178,8 @@ KEY_PREV_PLACE = const(0xFFE2)
 KEY_UNDO_PREV = const(0xFFE1)
 KEY_UNDO_NEXT = const(0xFFE0)
 KEY_UNDO_YANK = const(0xFFDF)
+KEY_READ = const(0xFFDE)   # TULIP: read a file in at the caret (^R)
+KEY_WRITE_AS = const(0xFFDD)  # TULIP: Save As — the toolbar's, no chord
 class Editor:
     KEYMAP = {
         "\x1b[A": KEY_UP,
@@ -211,13 +213,26 @@ class Editor:
         "\x7f": KEY_BACKSPACE,
         "\x1b[3~": KEY_DELETE,
         "\x1b[Z": KEY_BACKTAB,
-        "\x19": KEY_REDO,
+        # TULIP: ^V and ^Y are the PAGE keys, the way pico/nano bind them,
+        # because a 7" panel's keyboard is as likely to be a laptop's as a
+        # full-size one and PgUp/PgDn is where a chord is wanted most.
+        # They displace paste (^V) and redo (^Y); PgUp/PgDn still work,
+        # undo is still ^Z, and redo has no chord of its own now.
+        "\x16": KEY_PGDN,
+        "\x19": KEY_PGUP,
         "\x08": KEY_REPLC,
-        "\x12": KEY_REPLC,
+        # TULIP: ^R reads a file in at the caret. Replace keeps ^H, which
+        # is the binding it already had — this only takes the second one.
+        "\x12": KEY_READ,
         "\x11": KEY_QUIT,
         "\x1b": KEY_QUIT,
         "\n": KEY_ENTER,
         "\x13": KEY_WRITE,
+        # TULIP: Save As. A control character no keyboard here can send —
+        # the USB driver and the SDL hal both only turn ctrl+LETTER into
+        # one, and 0x1c is ctrl+backslash — which is right, because Save
+        # As has never had a shortcut and the toolbar is what sends this.
+        "\x1c": KEY_WRITE_AS,
         "\x06": KEY_FIND,
         "\x0e": KEY_FIND_AGAIN,
         "\x07": KEY_GOTO,
@@ -226,7 +241,6 @@ class Editor:
         "\x09": KEY_TAB,
         "\x15": KEY_BACKTAB,
         "\x18": KEY_CUT,
-        "\x16": KEY_PASTE,
         "\x04": KEY_UNDO_YANK,
         "\x0c": KEY_MARK,
         "\x00": KEY_MARK,
@@ -285,6 +299,10 @@ class Editor:
     max_places = 20
     def __init__(self, tab_size, undo_limit, io_device):
         self.top_line = self.cur_line = self.row = self.vcol = self.col = self.margin = 0
+        # TULIP: set by a host that is dragging the view; see display_window
+        self.pin_top = False
+        self.shown_top = None    # TULIP: see redraw()
+        self.prompting = False   # TULIP: a line_edit prompt is open
         self.tab_size = tab_size
         self.changed = ""
         self.hash = 0
@@ -314,19 +332,38 @@ class Editor:
         if not Editor.syntax:
             self.wr(text)
             return
+        # ONE string, ONE wr(). This used to make two or three separate
+        # wr() calls per token — thirty-odd entries into the terminal
+        # parser per line, each with its own setup — and re-state the
+        # colour for every token even when it had not changed, so two
+        # plain runs in a row cost a reset and a set that drew nothing.
+        # Measured on the P4X: syntax colouring was 78 ms of a 115 ms
+        # page, and only 20 ms of that was the tokenizer.
         pos = margin
         end = margin + len(text)
+        out = []
+        cur = None                      # colour currently in force
         for start, stop, colour in tokenize(full):
             if stop <= pos or start >= end:
                 continue
             start = max(start, pos)
             stop = min(stop, end)
-            if start > pos:
-                self.wr(full[pos:start])
-            self.wr(colour + full[start:stop] + C_DEFAULT)
+            if start > pos:             # untokenized gap: default colour
+                if cur is not None:
+                    out.append(C_DEFAULT)
+                    cur = None
+                out.append(full[pos:start])
+            if colour != cur:
+                out.append(colour)
+                cur = colour
+            out.append(full[start:stop])
             pos = stop
+        if cur is not None:
+            out.append(C_DEFAULT)
+            cur = None
         if pos < end:
-            self.wr(full[pos:end])
+            out.append(full[pos:end])
+        self.wr("".join(out))
 
     def clear_to_eol(self):
         self.wr(Editor.TERMCMD[1])
@@ -364,6 +401,21 @@ class Editor:
         Editor.height, Editor.width = self.io_device.get_screen_size()
         Editor.height -= 1
         Editor.scrbuf = [(False, "\x00")] * Editor.height
+        # TULIP: what top_line THIS editor's screen is showing, so
+        # display_window can tell a one-line nudge from a jump. None here
+        # because a redraw has just thrown that screen away.
+        #
+        # Per INSTANCE, unlike scrbuf, and that distinction is the whole
+        # point: upstream pye is one editor with several slots sharing
+        # one terminal, but tulip5 runs several pye instances at once —
+        # each `edit()` is its own app with its own vt.Terminal and its
+        # own grid — and switching between them does not redraw(). A
+        # shared scrbuf merely costs the incoming editor some repaints it
+        # did not need, because its own grid still holds its own pixels.
+        # A shared shown_top is actively wrong: the delta would be
+        # measured against the OTHER editor's scroll position, and this
+        # would grid_scroll a screen that was already correct.
+        self.shown_top = None
         self.row = min(Editor.height - 1, self.row)
         self.scroll_region(Editor.height)
         self.mouse_reporting(True)
@@ -411,14 +463,80 @@ class Editor:
                 return KEY_NONE, in_buffer
     def display_window(self):
         self.cur_line = min(self.total_lines - 1, max(self.cur_line, 0))
+        # TULIP: while the host is DRAGGING the view, top_line is the
+        # host's to set and the cursor is pulled into the window — the
+        # opposite of the usual direction. Without this the margin rule
+        # below would haul the window back to wherever the caret was and
+        # the text would slide out from under the finger.
+        if self.pin_top:
+            last = max(0, self.total_lines - Editor.height)
+            self.top_line = max(0, min(self.top_line, last))
+            bottom = min(self.total_lines, self.top_line + Editor.height) - 1
+            self.cur_line = max(self.top_line, min(self.cur_line, bottom))
         self.vcol = max(0, min(self.col, len(self.content[self.cur_line])))
         if self.vcol >= Editor.width + self.margin:
             self.margin = self.vcol - Editor.width + (Editor.width >> 2)
         elif self.vcol < self.margin:
             self.margin = max(self.vcol - (Editor.width >> 2), 0)
-        if not (self.top_line <= self.cur_line < self.top_line + Editor.height):
-            self.top_line = max(self.cur_line - self.row, 0)
+        # TULIP: a scrolling MARGIN. Stock pye moves the window only once
+        # the cursor has already left it, so arrowing down does nothing at
+        # all until you reach the very last row and then the page jumps —
+        # you are reading the line you are on with no idea what is under
+        # it. Keeping a fifth of the window in hand at each edge means the
+        # text starts moving while you can still see where you are going,
+        # which is what every other editor does and what the eye expects.
+        # A drag owns the view outright (pin_top, above) and skips this.
+        if not self.pin_top:
+            pad = max(1, Editor.height // 5)
+            last = max(0, self.total_lines - Editor.height)
+            if not (self.top_line <= self.cur_line
+                    < self.top_line + Editor.height):
+                # A JUMP — find, goto, a place mark, a page key. Those set
+                # self.row first to say where they want to land (Find puts
+                # the match at height>>1, and centring it is the whole
+                # point), so this is stock pye's rule and stays.
+                self.top_line = max(self.cur_line - self.row, 0)
+            elif self.cur_line < self.top_line + pad:
+                self.top_line = max(0, self.cur_line - pad)
+            elif self.cur_line >= self.top_line + Editor.height - pad:
+                # ...but the margin cannot be honoured past the end of the
+                # document: `last` is as far as the window can ever go, so
+                # the final page fills up under the caret as usual.
+                self.top_line = min(last,
+                                    self.cur_line - Editor.height + 1 + pad)
+            self.top_line = max(0, min(self.top_line, last))
+            if self.cur_line < self.top_line:
+                self.top_line = self.cur_line
+            elif self.cur_line >= self.top_line + Editor.height:
+                self.top_line = self.cur_line - Editor.height + 1
         self.row = self.cur_line - self.top_line
+        # TULIP: when the window has only moved a LITTLE, scroll the
+        # terminal instead of repainting every row.
+        #
+        # This is what the scrolling margin above cost, and it is the
+        # difference between an editor and a slideshow. Stock pye moved
+        # the window once per SCREEN — you only paid a full repaint when
+        # the caret fell off the end — so it never mattered that
+        # display_window has no cheaper path than "compare all N rows and
+        # redraw the ones that differ", which after a one-line shift is
+        # all of them. With a margin the window moves once per LINE, so
+        # every arrow-down past 4/5 was buying a whole screen: measured
+        # 6.13 ms against a 0.46 ms floor, and held-key repeats then
+        # stacked into a visibly frozen editor.
+        #
+        # scroll_up/scroll_down are pye's own and already do both halves:
+        # they shift Editor.scrbuf (so the row loop below finds only the
+        # newly exposed rows different) and emit the terminal's scroll,
+        # which vt.py turns into ONE grid_scroll — a hal band shift, not
+        # a repaint. A jump of a full window or more has nothing to reuse
+        # and still repaints.
+        if self.shown_top is not None:
+            delta = self.top_line - self.shown_top
+            if 0 < delta < Editor.height:
+                self.scroll_down(delta)     # window down, content up
+            elif -Editor.height < delta < 0:
+                self.scroll_up(-delta)
+        self.shown_top = self.top_line
         self.cursor(False)
         line = self.top_line
         if self.mark is None:
@@ -533,6 +651,20 @@ class Editor:
     ):
         def push_msg(msg):
             self.wr(msg + Editor.TERMCMD[13] * len(msg))
+        # TULIP: say that a prompt is open, so the host can leave ^Q
+        # alone while it is. ^Q is the only Cancel a prompt has here (^C,
+        # its other one, is tulip's global interrupt), and tulip's ^Q
+        # otherwise quits the whole app — which mid-Save-As would be a
+        # nasty surprise. try/finally because this returns from three
+        # places and a flag left set would keep ^Q from ever quitting.
+        self.prompting = True
+        try:
+            return (yield from self._line_edit(prompt, default, zap,
+                                               push_msg))
+        finally:
+            self.prompting = False
+
+    def _line_edit(self, prompt, default, zap, push_msg):
         self.goto(Editor.height, 0)
         self.hilite(1)
         self.wr(prompt)
@@ -1215,10 +1347,58 @@ class Editor:
                 ] = Editor.yank_buffer
                 Editor.yank_buffer[-1], Editor.yank_buffer[0] = tail, head
                 self.total_lines = len(self.content)
-        elif key == KEY_WRITE:
-            fname = yield from self.line_edit(
-                "Save File: ", self.fname if self.is_dir is False else "", Editor.file_char
-            )
+        elif key == KEY_READ:
+            # TULIP: read a file IN at the caret. pye's ^O opens a file in
+            # a new slot, which is the other question — this is "paste
+            # that file here", and it asks for the name in the status line
+            # exactly the way Open does, because that prompt already knows
+            # how to complete a filename (Editor.file_char).
+            #
+            # The splice is KEY_PASTE's, for the reason the toolbar routes
+            # its buttons through pye's own keys: one implementation of
+            # "put these lines in at the column" that the undo history
+            # already understands, rather than a second one to keep in
+            # step.
+            fn = yield from self.line_edit("Read into: ", "", Editor.file_char)
+            if fn:
+                try:
+                    with open(fn) as f:
+                        lines = [self.expandtabs(ln.rstrip())
+                                 for ln in f.readlines()]
+                except OSError:
+                    self.message = "Error: file '" + fn + "' may not exist"
+                    return key
+                if not lines:            # an empty file inserts nothing
+                    return key
+                self.col = self.vcol
+                cur = self.content[self.cur_line]
+                head, tail = cur[: self.col], cur[self.col :]
+                lines[0] = head + lines[0]
+                lines[-1] = lines[-1] + tail
+                ni = 1 if len(lines) <= 1 else 1 - len(lines)
+                self.undo_add(self.cur_line, [cur], KEY_NONE, ni)
+                self.content[self.cur_line : self.cur_line + 1] = lines
+                self.total_lines = len(self.content)
+                # the caret ends where the inserted text does, not where
+                # it started — you are almost always going to carry on
+                # typing after what you just read in
+                self.cur_line += len(lines) - 1
+                self.col = len(lines[-1]) - len(tail)
+        elif key == KEY_WRITE or key == KEY_WRITE_AS:
+            # TULIP: ^S on a buffer that already HAS a name just writes
+            # it. Stock pye always opens "Save File:" pre-filled with
+            # that name, so the commonest act in any editor — save the
+            # file you are editing — was ^S and then Enter to confirm
+            # something you had already said by opening it. Save As is
+            # the case where the name IS the question, and it is its own
+            # key now.
+            if key == KEY_WRITE and self.fname and self.is_dir is False:
+                fname = self.fname
+            else:
+                fname = yield from self.line_edit(
+                    "Save File: ",
+                    self.fname if self.is_dir is False else "",
+                    Editor.file_char)
             if fname:
                 if fname != self.fname:
                     try:
@@ -1435,6 +1615,15 @@ def pye_edit(content, tab_size=4, undo=50, io_device=None):
                     ]
                 except:
                     slot[index].content = [str(f)]
+                # TULIP: a buffer built from CONTENT has never been
+                # edited, so its hash is that content's. get_file sets
+                # this and this path did not, leaving hash 0 from
+                # __init__ against a hash_buffer() of 1 for [""] — so an
+                # untouched File > New showed the `*` and answered "yes"
+                # to every "is it dirty?" there is. Upstream asks "File
+                # changed! Quit (y/N/f)?" on a buffer nobody has typed
+                # in; here it would raise the whole quit dialog.
+                slot[index].hash = slot[index].hash_buffer()
             index += 1
     else:
         slot = [Editor(tab_size, undo, io_device)]

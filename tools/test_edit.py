@@ -49,9 +49,17 @@ def run(script, args):
         slow[0] = not slow[0]
         if slow[0]:
             return
-        # ^Q when the script runs dry, so a wrong assumption fails the
-        # test instead of hanging it
-        io.pending += left.pop(0) if left else "\x11"
+        if not left:
+            # NEVER feed a filler ^Q here. This used to, on the theory
+            # that it would end a session a wrong assumption had left
+            # running — and it does the opposite: a modified buffer
+            # answers ^Q with "File changed! Quit (y/N/f)?", and inside
+            # that prompt ^Q means CANCEL, so the two spin against each
+            # other forever. On a desktop that is a live SDL window
+            # flickering a prompt too fast to read and refusing to close.
+            # Fail here instead; edit_session has always done this.
+            raise SystemExit("script exhausted; the editor never quit")
+        io.pending += left.pop(0)
 
     io._collect = collect
     gen = pye_edit(args, tab_size=4, undo=50, io_device=io)
@@ -77,6 +85,16 @@ try:
 except OSError:
     pass
 os.chdir(OUT)
+# Start from a KNOWN directory. Leftovers from a previous run are not
+# harmless here: a file that already exists turns a Save As into pye's
+# "The file exists! Overwrite (y/N)?" — a prompt the script does not
+# answer — so the suite passed or hung depending on whether it had been
+# run before. Directories are left alone; `many` is built on demand.
+for _n in os.listdir("."):
+    try:
+        os.remove(_n)
+    except OSError:
+        pass                     # a directory: keep it
 
 # ---- 1. the terminal itself, on the sequences pye actually emits
 t = vt.Terminal()
@@ -126,6 +144,9 @@ check("colour is exact", kw, surfer.rgb(249, 38, 114))
 t.close()
 
 # ---- 2c. TULIP: indent behaviour, driven through the editor itself
+_last = []                       # the Editor edit_session last drove
+
+
 def edit_session(script, start):
     """Run pye over `start` (a list of lines) and return the buffer."""
     t2 = vt.Terminal()
@@ -147,6 +168,8 @@ def edit_session(script, start):
 
     io2._collect = collect
     ed = tulip_pye.Editor(tulip_pye.Editor.tab_width, 50, io2)
+    del _last[:]
+    _last.append(ed)             # so a check can ask the editor itself
     ed.content = list(start)
     ed.total_lines = len(ed.content)
     ed.redraw(True)                     # sets Editor.height/width/scrbuf
@@ -204,8 +227,191 @@ check("new file written", open(FILE).read(), "line one\nline two\n")
 # ---- 4. reopen it, edit, save over (Enter accepts the offered name).
 # Type at the cursor's landing spot — the start of line 1 — so the result
 # doesn't depend on any assumption about pye's navigation.
-run(list("X") + ["\x13", "\r", "\x11"], ("test.txt",))
+run(list("X") + ["\x13", "\x11"], ("test.txt",))   # ^S needs no Enter now
 check("edited in place", open(FILE).read(), "Xline one\nline two\n")
+
+# ---- 4b. TULIP: ^R reads a file IN at the caret
+#
+# The other half of ^O: Open puts a file in its own buffer, this puts one
+# inside the buffer you are in, at the column you are on. It asks in the
+# status line the way Open does, so the script is the same shape.
+open(OUT + "/snip.txt", "w").write("AAA\nBBB\n")
+run(["\x12"] + list("snip.txt") + ["\r"] +      # ^R, the name, Enter
+    ["\x13", "\x11"], ("test.txt",))             # ^S, ^Q
+check("^R reads a file in at the caret", open(FILE).read(),
+      "AAA\nBBBXline one\nline two\n")
+
+# ...and it is a splice, not a paste over: the tail of the caret's line
+# rides along on the last line read in, which is what makes it usable
+# mid-line rather than only on a blank one.
+out, col = edit_session(["\x1b[C", "\x1b[C", "\x12"] + list("snip.txt") +
+                        ["\r"] + QUIT, ["abcd"])
+check("...splicing the line it landed in", out, ["abAAA", "BBBcd"])
+check("...with the caret after what it read", col, 3)
+
+# a name that is not there says so and changes nothing
+out, _ = edit_session(["\x12"] + list("nope.txt") + ["\r"] + QUIT, ["abcd"])
+check("^R on a missing file leaves the buffer alone", out, ["abcd"])
+
+# ---- 4b2. TULIP: ^S on a NAMED buffer writes it, no prompt.
+#
+# Stock pye always opens "Save File:" pre-filled with the name you are
+# already editing, so the commonest act in an editor was ^S then Enter to
+# confirm something you had said by opening the file. Save As is the case
+# where the name IS the question, and it is its own key now.
+open(FILE, "w").write("one\ntwo\n")
+run(list("Z") + ["\x13", "\x11"], ("test.txt",))     # ^S then straight ^Q
+check("^S saves a named buffer outright", open(FILE).read(), "Zone\ntwo\n")
+
+# ...and Save As still asks, which is what the toolbar button sends. The
+# Delete clears the pre-filled name in one press (line_edit's del_all);
+# without it a typed name APPENDS to the one already there, the same trap
+# the QUIT sequence above documents.
+run(list("Q") + ["\x1c", "\x1b[3~"] + list("other.txt") + ["\r", "\x11"],
+    ("test.txt",))
+check("Save As asks for a name", open(OUT + "/other.txt").read(),
+      "QZone\ntwo\n")
+check("...leaving the original alone", open(FILE).read(), "Zone\ntwo\n")
+
+# an unnamed buffer has no name to write to, so ^S has to ask anyway
+run(list("hi") + ["\x13"] + list("named.txt") + ["\r", "\x11"], ([""],))
+check("^S on a new buffer asks for a name",
+      open(OUT + "/named.txt").read(), "hi\n")
+
+# ---- 4c. TULIP: ^V and ^Y are the page keys (pico/nano's bindings).
+# They displace paste and redo, which is the trade, and PgUp/PgDn still
+# work — this is the chord for a keyboard that has no such keys.
+check("^V is page down", tulip_pye.Editor.KEYMAP["\x16"], tulip_pye.KEY_PGDN)
+check("^Y is page up", tulip_pye.Editor.KEYMAP["\x19"], tulip_pye.KEY_PGUP)
+LONG = ["line %d" % i for i in range(400)]
+edit_session(["\x16"] + QUIT, LONG)            # ^V from the top
+paged = _last[0]
+check("...^V moves a page down", paged.cur_line, tulip_pye.Editor.height)
+edit_session(["\x16", "\x16", "\x19"] + QUIT, LONG)
+check("...and ^Y comes back up", _last[0].cur_line,
+      tulip_pye.Editor.height)
+
+# ---- 4d. TULIP: the scrolling MARGIN.
+#
+# Stock pye moves the window only once the caret has left it, so the page
+# sits still until you reach the last row and then jumps a whole screen.
+# A fifth of the window is kept in hand at each edge instead, so the text
+# starts moving while you can still see what you are moving into.
+H = tulip_pye.Editor.height
+PAD = max(1, H // 5)
+edit_session(["\x1b[B"] * (H - PAD - 1) + QUIT, LONG)
+check("the window holds while the caret is inside the margin",
+      _last[0].top_line, 0)
+edit_session(["\x1b[B"] * (H - PAD) + QUIT, LONG)
+check("...and starts scrolling 1/5 short of the bottom",
+      _last[0].top_line, 1)
+# going back up, the same margin at the top edge
+edit_session(["\x1b[B"] * (H + 20) + ["\x1b[A"] * 20 + QUIT, LONG)
+top_after = _last[0]
+check("...leaving the caret a margin above it too",
+      top_after.cur_line - top_after.top_line >= PAD, True)
+# a document shorter than the window never scrolls at all
+edit_session(["\x1b[B"] * 3 + QUIT, ["a", "b", "c", "d"])
+check("a short document does not scroll", _last[0].top_line, 0)
+
+# ---- 4e. TULIP: the incremental scroll draws the SAME SCREEN as a full
+# repaint would.
+#
+# display_window scrolls the terminal when the window has moved a little
+# instead of repainting every row, which is what makes a held arrow key
+# usable (measured 6.13 ms a line before, 0.6 after — `make bench-edit`).
+# The whole risk in that is drift: a screen assembled from shifts and
+# patches that no longer matches the document. So scroll a long way, a
+# line at a time, then render the same view from scratch and compare the
+# terminal's shadow cell for cell.
+t5 = vt.Terminal(edit.GRID_W, edit.GRID_H)
+io5 = edit._TulipIO(t5)
+ed5 = tulip_pye.Editor(4, 50, io5)
+ed5.content = ["def f%d(x):  # line %d" % (i, i) if i % 3 else
+               "    return x + %d" % i for i in range(400)]
+ed5.total_lines = len(ed5.content)
+ed5.redraw(True)
+
+
+def agrees():
+    """Is the screen what a full repaint of THIS state would draw?
+
+    Compared with the window left exactly where it is — clearing scrbuf
+    and shown_top only, never redraw(), which leaves `self.row` behind
+    and lands the next display_window somewhere else entirely. Redrawing
+    is a no-op on the shadow if the incremental path was right, because
+    _set skips a cell that already holds what it is being given."""
+    before = [list(r) for r in t5.ch]
+    tulip_pye.Editor.scrbuf = [(False, "\x00")] * tulip_pye.Editor.height
+    tulip_pye.Editor.shown_top = None
+    ed5.display_window()
+    return [list(r) for r in t5.ch] == before
+
+
+ed5.cur_line = 0
+ed5.display_window()
+for _ in range(120):                    # 120 single-line steps down
+    ed5.cur_line += 1
+    ed5.display_window()
+check("scrolling down a line at a time draws the right screen",
+      agrees(), True)
+for _ in range(60):                     # ...and back up again
+    ed5.cur_line -= 1
+    ed5.display_window()
+check("...and so does scrolling back up", agrees(), True)
+
+# a page moves further than the window is tall, so there is nothing to
+# reuse and it has to fall back to the full repaint rather than shifting
+# a screen's worth one row at a time
+ed5.cur_line += tulip_pye.Editor.height * 3
+ed5.display_window()
+check("...and a jump lands right too", agrees(), True)
+
+# the drag path sets top_line directly and pins it, which reaches the
+# same scroll: it must be just as correct
+ed5.pin_top = True
+for _ in range(30):
+    ed5.top_line += 1
+    ed5.display_window()
+check("...as does a dragged view", agrees(), True)
+ed5.pin_top = False
+t5.close()
+
+# ...and TWO editors alternating, which is tulip5's case and not pye's.
+# Upstream is one editor with several slots sharing one terminal; here
+# every edit() is its own app with its own vt.Terminal and its own grid,
+# and switching between them does not redraw(). Editor.scrbuf being
+# shared only costs the incoming one some repaints it did not need — its
+# grid still holds its own pixels — but a shared "what is on screen"
+# scroll position would measure the delta against the OTHER editor and
+# grid_scroll a screen that was already correct.
+tA, tB = vt.Terminal(edit.GRID_W, edit.GRID_H), vt.Terminal(edit.GRID_W,
+                                                            edit.GRID_H)
+edA = tulip_pye.Editor(4, 50, edit._TulipIO(tA))
+edB = tulip_pye.Editor(4, 50, edit._TulipIO(tB))
+for e_, tag in ((edA, "A"), (edB, "B")):
+    e_.content = ["%s line %d" % (tag, i) for i in range(300)]
+    e_.total_lines = len(e_.content)
+edA.redraw(True)
+edA.cur_line = 0
+edA.display_window()
+edB.redraw(True)                    # B takes the screen; A is untouched
+edB.cur_line = 140
+edB.display_window()
+for _ in range(5):                  # B scrolls a few lines
+    edB.cur_line += 1
+    edB.display_window()
+for _ in range(5):                  # ...then A does, from where it was
+    edA.cur_line += 1
+    edA.display_window()
+beforeA = [list(r) for r in tA.ch]
+tulip_pye.Editor.scrbuf = [(False, "\x00")] * tulip_pye.Editor.height
+edA.shown_top = None
+edA.display_window()
+check("two editors do not scroll each other's screen",
+      [list(r) for r in tA.ch], beforeA)
+tA.close()
+tB.close()
 
 # ---- 3b. EVERY call into the generator path must be `yield from`
 #
@@ -216,7 +422,7 @@ check("edited in place", open(FILE).read(), "Xline one\nline two\n")
 # bar. A scenario test only catches the paths it happens to walk; this
 # reads the source and catches all of them.
 GEN_CALLS = (".line_edit(", ".get_input()", ".handle_edit_keys(",
-             ".edit_loop()")
+             ".edit_loop()", "._line_edit(")
 bad = []
 try:
     src = open(edit.__file__.rsplit("/", 1)[0] + "/tulip_pye.py").read()
@@ -354,6 +560,21 @@ check("...down to the task bar", edit.GRID_Y + edit.GRID_H, ui.APP_H)
 
 check("the file it opened is on the bar", scr.subtitle, "test.txt")
 
+# ---- 5a. the toolbar is a GRID: one width, one pitch, on the screen.
+# It used to size each button to its own legend, which put Files at 64px
+# and Save As at 79 four pixels apart and read as one smear.
+_w = set(t[3] for t in scr.tools)
+_pitch = set(scr.tools[i + 1][1] - scr.tools[i][1]
+             for i in range(len(scr.tools) - 1))
+check("every toolbar button is the same width", len(_w), 1)
+check("...on one pitch", len(_pitch), 1)
+check("...with a gap between them", _pitch.pop() - _w.pop() > 8, True)
+check("...and the row fits the screen",
+      scr.tools[-1][1] + scr.tools[-1][3] <= ui.W, True)
+check("...ending above the grid",
+      scr.tools[0][2] + scr.tools[0][4] <= edit.GRID_Y, True)
+check("Read In is on it", "Read In ^R" in [t[0] for t in scr.tools], True)
+
 check("Files starts closed", scr.files.up, False)
 tap(*tool("Files"))
 check("Files opens the dialog", scr.files.up, True)
@@ -363,9 +584,13 @@ check("...with nothing chosen yet", scr.files.sel, None)
 # from what you are opening. The dialog reports the order it drew, so the
 # test taps a ROW rather than recomputing the sort and hoping it agrees.
 check("`..` leads the listing", scr.files.listing[0], "..")
+# Asked as "no file comes before a folder", NOT by re-sorting the names
+# and comparing: MicroPython's sorted() is not STABLE, so key-sorting the
+# listing reorders entries that tie and the compare fails on a correct
+# listing. It held only while this directory had one file in it.
+_kinds = [_isdir(n) for n in scr.files.listing[1:]]
 check("...folders before files",
-      sorted(scr.files.listing[1:], key=lambda n: not _isdir(n))
-      == scr.files.listing[1:], True)
+      _kinds == sorted(_kinds, reverse=True), True)
 
 row_y = row_at(scr.files.listing.index("test.txt"))
 tap(edit.DLG_X + 100, row_y)
@@ -376,7 +601,19 @@ check("...and the dialog is still up", scr.files.up, True)
 tap(edit.DLG_X + edit.DLG_W - 155, edit.DLG_Y + edit.DLG_H - 25)   # OK
 check("OK closes it", scr.files.up, False)
 frames(4)
-check("...and opened the file", scr.subtitle, "test.txt")
+# ...into a NEW editor, beside the one it was opened from. Going to find
+# a second file is not a wish to stop looking at the first, and the bar's
+# second line exists so two `edit`s can be told apart.
+opened_by_ok = ui.current()
+check("...opening the file in a new editor", opened_by_ok is not scr, True)
+check("...which is the one on screen", opened_by_ok.subtitle, "test.txt")
+check("...leaving the first alone", scr.subtitle, "test.txt")
+check("...and both on the bar", len([n for n in ui.running if
+                                     n.startswith("edit")]), 2)
+opened_by_ok.quit()
+frames(3)
+scr.present()
+frames(2)
 
 tap(*tool("Files"))
 tap(edit.DLG_X + 100, row_y)
@@ -458,6 +695,346 @@ scr.quit()
 frames(3)
 check("the task bar's x quits it", "edit" in ui.running, False)
 check("...and does not take the REPL with it", ui.current() is repl, True)
+
+
+# ---- 6. dragging the TEXT moves the view, one line per cell of travel
+#
+# The requirement in one line: drag 50px over a 12px line and the page
+# moves 4 lines, the same contract every other full-window scroll in the
+# system honours. That is why it moves top_line rather than the caret —
+# with a scrolling margin in play, dragging the caret makes the window
+# trail the finger by that margin and slide at its own rate.
+BIG = OUT + "/big.txt"
+f = open(BIG, "w")
+for i in range(400):
+    f.write("line %d\n" % i)
+f.close()
+
+d = edit.edit(BIG)
+frames(6)
+ed = d.io.editor
+cell = d.term.grid.h // d.term.rows
+check("a long file opens at the top", ed.top_line, 0)
+
+
+def drag(y0, y1):
+    surfer._touch(500, y0, surfer.TOUCH_DOWN)
+    frames(1)
+    surfer._touch(500, y1, surfer.TOUCH_MOVE)
+    frames(1)
+    surfer._touch(500, y1, surfer.TOUCH_UP)
+    frames(1)
+
+
+start = edit.GRID_Y + 20 * cell
+drag(start, start - 4 * cell)           # 4 cells UP: 4 lines further in
+check("dragging up moves the view down by the cells travelled",
+      ed.top_line, 4)
+drag(start, start + 2 * cell)           # ...and back, the same rate
+check("...and dragging down comes back the same distance",
+      ed.top_line, 2)
+
+# lifting off puts the caret WHERE THE FINGER WAS — the character
+# nearest the lift, not the end of the line. Landing at the end instead
+# means every touch is followed by arrowing back to where you meant.
+cw = d.term.cell_w
+lift = edit.GRID_Y + 7 * cell + cell // 2
+
+
+def touch_at(px, py):
+    surfer._touch(px, py, surfer.TOUCH_DOWN)
+    frames(1)
+    surfer._touch(px, py, surfer.TOUCH_UP)
+    frames(1)
+
+
+# a TAP is the same gesture with no travel, so this is also how you put
+# the caret somewhere by touching it
+touch_at(edit.GRID_X + 3 * cw + 2, edit.GRID_Y + 4 * cell + 2)
+check("a tap places the caret", ed.cur_line, ed.top_line + 4)
+check("...on the character tapped", ed.col, 3)
+
+# past the end of the line there is nothing to point at, so it clamps.
+# NOTE: read the line, never assign to ed.content — writing to the buffer
+# from a test dirties it, and every quit after that raises the
+# unsaved-changes dialog instead of quitting.
+touch_at(edit.GRID_X + 60 * cw, edit.GRID_Y + 2 * cell + 2)
+check("...clamping past the end of a short line",
+      ed.col, len(ed.content[ed.top_line + 2]))
+
+drag(lift, lift)
+check("a lift places the caret on the line it left from",
+      ed.cur_line, ed.top_line + 7)
+check("...at the column under the finger",
+      ed.col, min(500 // cw, len(ed.content[ed.cur_line])))
+# and the view stays exactly where the drag left it: the pin outlasts the
+# gesture and is dropped by the next keystroke, so the page does not jump
+# back under the caret's margin the moment you let go
+was_top = ed.top_line
+frames(3)
+check("...leaving the view where the finger put it", ed.top_line, was_top)
+
+d.confirm.close()
+d.quit()
+frames(3)
+check("the drag editor quits clean", "edit" in ui.running, False)
+
+
+# ---- 7. quitting a DIRTY buffer asks in a window, not the status line
+#
+# The x is a finger, on a machine that may have no keyboard attached, so
+# the answer must be reachable with a finger too. It works by REFUSING
+# the quit — UIScreen.quit honours a False from the hook — which is what
+# makes Cancel possible at all: nothing has been torn down yet.
+def conf_button(scr_, name):
+    for label, x, y, w, h in scr_.confirm.buttons:
+        if label == name:
+            return x + w // 2, y + h // 2
+    raise KeyError(name)
+
+
+def dirty_editor():
+    e = edit.edit(FILE)
+    frames(6)
+    surfer._key(surfer.KEY_TEXT, "z", False)
+    frames(4)
+    return e
+
+
+before = open(FILE).read()
+e = dirty_editor()
+check("typing marks the buffer dirty",
+      e.io.editor.hash != e.io.editor.hash_buffer(), True)
+e.quit()
+frames(2)
+check("the x refuses to quit a dirty buffer", "edit" in ui.running, True)
+check("...and asks in a window", e.confirm.up, True)
+check("...offering three ways out",
+      [b[0] for b in e.confirm.buttons],
+      ["Cancel", "Quit", "Save and Quit"])
+
+tap(*conf_button(e, "Cancel"))
+frames(2)
+check("Cancel closes the question", e.confirm.up, False)
+check("...and keeps the editor", "edit" in ui.running, True)
+check("...having written nothing", open(FILE).read(), before)
+
+e.quit()
+frames(2)
+tap(*conf_button(e, "Quit"))
+frames(4)
+check("Quit takes the app", "edit" in ui.running, False)
+check("...and still writes nothing", open(FILE).read(), before)
+
+e = dirty_editor()
+e.quit()
+frames(2)
+tap(*conf_button(e, "Save and Quit"))
+frames(20)                              # the save runs through pye's ^S
+check("Save and Quit writes the file", open(FILE).read() != before, True)
+check("...and then takes the app", "edit" in ui.running, False)
+check("...landing back on the REPL", ui.current() is repl, True)
+
+
+# ---- 8. a gamepad's d-pad walks the caret
+#
+# What a d-pad is for, on a machine you may be sitting at with a
+# controller and no keyboard. It arrives as the same (kind, text, shift)
+# tuples the keyboard delivers, so pye cannot tell them apart — which is
+# why this can be checked by looking at where the caret ended up.
+d = edit.edit(BIG)
+frames(6)
+ed = d.io.editor
+start_line, start_col = ed.cur_line, ed.col
+pad0 = surfer.pad(0)
+pad0.set_dpad(surfer.DPAD_DOWN)
+frames(2)
+check("the d-pad steps the caret down", ed.cur_line, start_line + 1)
+check("...one step, not one per frame", ed.cur_line, start_line + 1)
+
+# holding it repeats, on a keyboard's shape: a pause, then a stream
+for _ in range(ui.DPAD_DELAY + 3 * ui.DPAD_RATE + 2):
+    frames(1)
+check("...and a held direction repeats", ed.cur_line > start_line + 2, True)
+
+pad0.set_dpad(0)
+frames(2)
+settled = ed.cur_line
+frames(6)
+check("...stopping when it is let go", ed.cur_line, settled)
+
+pad0.set_dpad(surfer.DPAD_RIGHT)
+frames(2)
+check("...and right moves the column", ed.col > start_col, True)
+pad0.set_dpad(0)
+frames(2)
+
+# a second pad works too: any of the four slots drives it, so it does not
+# matter which address a Qw/ST Pad is strapped to
+was = ed.cur_line
+surfer.pad(2).set_dpad(surfer.DPAD_UP)
+frames(2)
+check("...from any pad slot", ed.cur_line, was - 1)
+surfer.pad(2).set_dpad(0)
+frames(2)
+
+# ...and the keyboard must NOT arrive twice. surfer routes held keys into
+# pad slot 0 so a keyboard can play a game (arrows AND wasd -> d-pad), so
+# a PadCursor reading pad(0) sees every arrow a second time as its own
+# reflection. On the P4X one press of Down measured `events: 2`: one real
+# key, one ghost. And 's' is DPAD_DOWN, so typing walked the caret.
+check("a held arrow is recognised as the keyboard's",
+      ui.dirs_from_held(((surfer.KEY_DOWN, ""),)), [False, True, False, False])
+check("...and so is wasd, which surfer maps too",
+      ui.dirs_from_held(((surfer.KEY_TEXT, "s"),)),
+      [False, True, False, False])
+check("...case folded, the way surfer folds it",
+      ui.dirs_from_held(((surfer.KEY_TEXT, "D"),)),
+      [False, False, False, True])
+check("...while ordinary typing asserts nothing",
+      ui.dirs_from_held(((surfer.KEY_TEXT, "k"), (surfer.KEY_TEXT, "1"))),
+      [False, False, False, False])
+
+# the ghost is suppressed at the source: a pad direction that the
+# keyboard is currently holding produces no event
+class _FakePad:
+    def __init__(self):
+        self.up = self.down = self.left = self.right = False
+
+
+pc = ui.PadCursor()
+fake = _FakePad()
+pc.pads = [fake]
+_saved = ui.keyboard_dirs
+
+fake.down = True
+ui.keyboard_dirs = lambda: [False, True, False, False]   # Down held
+check("a pad direction the keyboard is holding is ignored", pc.poll(), [])
+
+# THE RACE, and the reason the ghost is latched rather than tested per
+# frame: the pad is written inside surfer.tick() and keys_held() is read
+# later in the same frame, so on the frame the key is RELEASED the pad
+# still reads the tick's stale true while the keyboard already reads
+# false. Testing per frame let exactly one ghost through per press —
+# `events: 2` on the P4X, which is how this was found the second time.
+ui.keyboard_dirs = lambda: [False, False, False, False]  # key released...
+check("...and the stale frame after the key is released is still ignored",
+      pc.poll(), [])
+fake.down = False                                        # ...pad catches up
+check("...clearing when the pad itself lets go", pc.poll(), [])
+
+# a REAL joystick, which never had a key event to go with it, still fires
+fake.down = True
+check("a real pad direction still fires",
+      [e[0] for e in pc.poll()], [surfer.KEY_DOWN])
+fake.down = False
+pc.poll()
+ui.keyboard_dirs = _saved
+
+d.confirm.close()
+d.quit()
+frames(3)
+check("the pad editor quits clean", "edit" in ui.running, False)
+
+
+# ---- 9. ^Q quits the app on screen, exactly like the red x
+#
+# Every app should have a way out from the keyboard. It is taken from the
+# key queue in ui.tick, because the queue belongs to whoever is on
+# screen — each app drains surfer.keys() for itself, so the host's tick
+# is the only place that sees them all.
+def press_quit():
+    surfer._key(surfer.KEY_TEXT, ui.QUIT_KEY, False)
+    frames(2)
+
+
+# a CLEAN buffer goes straight away
+q = edit.edit(BIG)
+frames(6)
+press_quit()
+check("^Q quits a clean editor", "edit" in ui.running, False)
+check("...landing back on the REPL", ui.current() is repl, True)
+
+# ...and a dirty one raises the same window the red x does, not pye's
+# own status-line y/N/f
+q = edit.edit(FILE)
+frames(6)
+surfer._key(surfer.KEY_TEXT, "q", False)
+frames(4)
+press_quit()
+check("^Q on a dirty editor asks first", "edit" in ui.running, True)
+check("...in the window, not the status line", q.confirm.up, True)
+tap(*conf_button(q, "Quit"))
+frames(4)
+check("...and quits when answered", "edit" in ui.running, False)
+
+# the REPL is app #0 — the thing there is nothing to quit to, which is
+# why the task bar gives it no close box either
+check("the REPL is still on screen", ui.current() is repl, True)
+press_quit()
+check("^Q does not quit the REPL", repl.running, True)
+
+# other keys are put back in ORDER, since taking ^Q out means draining
+# the whole queue
+got = []
+for ch in "abc":
+    surfer._key(surfer.KEY_TEXT, ch, False)
+surfer._key(surfer.KEY_TEXT, ui.QUIT_KEY, False)
+for ch in "de":
+    surfer._key(surfer.KEY_TEXT, ch, False)
+ui._take_hotkeys()
+check("the other keys survive, in order",
+      "".join(k[1] for k in surfer.keys()), "abcde")
+
+# an app can hold on to ^Q while it needs it — the editor does while one
+# of pye's prompts is open, where ^Q is the only Cancel there is
+held_scr = ui.UIScreen("holder")
+held_scr.present()
+frames(2)
+held_scr.holds_quit_key = lambda: True
+surfer._key(surfer.KEY_TEXT, ui.QUIT_KEY, False)
+check("an app can hold the quit key", ui._take_hotkeys()[0], False)
+check("...and still receives it itself",
+      [k[1] for k in surfer.keys()], [ui.QUIT_KEY])
+held_scr.holds_quit_key = lambda: False
+
+# ---- 10. ^Tab cycles the app on screen, wrapping, the REPL included.
+#
+# Tab is not a letter, so the drivers cannot make a control character out
+# of the chord the way they do ctrl+letter, and there is no standard code
+# for it — hence 0x1e, which nothing else here uses.
+def press_switch():
+    surfer._key(surfer.KEY_TEXT, ui.SWITCH_KEY, False)
+    frames(2)
+
+
+extra = ui.UIScreen("spare")     # so there is a real ring to walk
+frames(2)
+order = list(ui.apps())
+check("three apps to cycle", len(order) >= 3, True)
+start = ui.current()
+seen = [start.name]
+for _ in range(len(order) - 1):
+    press_switch()
+    seen.append(ui.current().name)
+check("^Tab visits every app once",
+      sorted(seen), sorted(a.name for a in order))
+press_switch()
+check("...and wraps back to where it started", ui.current() is start, True)
+check("...taking nothing with it", len(ui.apps()), len(order))
+
+# it is never held back — switching leaves the app alive and exactly
+# where it was, so there is nothing to protect
+held_scr.holds_quit_key = lambda: True
+here = ui.current()
+press_switch()
+check("...even while an app holds the quit key",
+      ui.current() is not here, True)
+held_scr.holds_quit_key = lambda: False
+
+extra.quit()
+held_scr.quit()
+frames(2)
 
 
 print("FAIL" if fails else "OK")
