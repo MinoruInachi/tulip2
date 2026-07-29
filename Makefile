@@ -234,6 +234,32 @@ test: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(E
 		echo "FAIL: the app raised —"; cat build/smoke.log; exit 1; fi
 	@echo "OK → build/tulip5_smoke.ppm"
 
+# A Python exception in an app must kill THAT APP, not the machine. Fed
+# in at the prompt rather than run as a script, because what is under
+# test is tulip's own host loop -- see tools/test_crash.py. The
+# screenshot is the proof the loop survived: it is taken at frame 10,
+# several frames after the crash.
+.PHONY: test-crash
+test-crash: mac $(TASKBAR_ASSETS)
+	@mkdir -p build
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		SURF_REPL_FEED=$$'exec(open("$(abspath tools/test_crash.py)").read())\n' \
+		SURF_SHOT=$(abspath build)/crash.ppm \
+		$(MPY_UNIX) -c 'import tulip' 2>&1 | tee $(abspath build)/crash.log
+	@test -s build/crash.ppm || { echo "FAIL: the machine died with the app"; exit 1; }
+	@grep -q "CRASH-TEST OK" build/crash.log || { \
+		echo "FAIL: —"; cat build/crash.log; exit 1; }
+	@grep -q "crasher crashed" build/crash.log || { \
+		echo "FAIL: the crash was not reported to the console"; exit 1; }
+	@echo "OK → an app took itself down and nothing else"
+
+# Calls checked against the defs in the same file, without running any
+# of it. Cheap, and it is the check that would have caught rally's say()
+# before a tap did. Needs no build.
+.PHONY: lint
+lint:
+	@python3 tools/check_calls.py
+
 # the editor chain, headless: keys -> pye -> VT parser -> textgrid -> disk.
 # Scripted keystrokes go in through the same io_device the keyboard uses,
 # so what runs is what ships.

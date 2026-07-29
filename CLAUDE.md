@@ -84,6 +84,41 @@ and scrollbar live in its group, so they hide with it. Keys go to the app
 on screen: tulip only feeds the REPL while the REPL is current, or it
 would drain a queue the app is about to read.
 
+**An app's exception kills THAT APP, not the machine.** `_frame` in
+tulip.py is one `try` around the whole frame, and that is the only place
+it can be: an app's code is reached two ways and neither can be wrapped
+closer to the app. Its `frame()` comes through `ui.tick()`, but its touch
+handlers are dispatched by **surfer, from C, inside `surfer.tick()`** —
+so an exception in one arrives at the host having passed through no
+Python of ours at all. That is how a one-line typo in rally (a `say()`
+called with the two arguments it used to take) took down the window, the
+REPL, every other running app and anything unsaved.
+
+The handler prints the traceback to the console AND mirrors it to stdout
+(which is what keeps `make test` honest — it fails on `Traceback` in the
+log), quits the offending app, and hands the screen back to the REPL.
+
+Two judgement calls in it:
+
+- **Blame is the app on screen**, which is a heuristic and a blunt one.
+  A `frame()` belongs to it by definition and a touch lands on visible
+  nodes, so a hit is either its own or the CHROME's — and chrome that
+  throws gets an innocent app quit for it. Worth it: leaving a dead
+  machine is worse than quitting one app too many, and the traceback
+  names the real file either way.
+- **A crash with nobody to blame says so once.** With the REPL on screen
+  there is nothing to quit, so the same traceback would land 60 times a
+  second and bury the console. Consecutive duplicates are counted, not
+  printed. `quit()` gets its own net too — it runs the quit hook of an
+  app that has just proved it can throw, and a failing hook must not
+  stop the teardown.
+
+What this does NOT do is make an app's exception harmless. It is a
+crash; it just costs one app. `make lint` (tools/check_calls.py) is the
+cheap half of the answer — it reads every call in apps/, python/ and
+tools/ against the defs in the same file and would have caught rally's
+`say()` without running anything.
+
 ## The task bar
 
 `taskbar.py` is a strip along the bottom that is **always there**:
@@ -389,7 +424,7 @@ buttons, which is a modal interruption for a move they can simply make:
 while the offer stands the safety sits in their hand in INVERSE VIDEO —
 the mark this game already puts on a safety WON by Coup Fourre, so the
 card shows what it would become — and tapping it plays it. Tapping any
-other card, or the discard pile, lets the hazard land. The engine did not
+other card lets the hazard land. The engine did not
 change; only who answers, and how they are asked, which is not at all.
 The turn guard is what makes this safe to do in the UI: `advance` still
 refuses to move past an unanswered offer, so a tap that forgets to
@@ -937,6 +972,11 @@ make test-rally   # headless: 40 whole games of Rally 1000, both sides
 make test-taskbar # headless: the bar's slot layout at every app count,
                   # which button is sunken, the close boxes, and that
                   # the launcher dismisses on a tap anywhere else
+make test-crash   # headless: an app that throws from frame() and one
+                  # that throws from a touch handler, each checked to
+                  # take itself down and nothing else
+make lint         # call arity against the defs in the same file; no
+                  # build, no run, catches a say(a, b) that is a say(a)
 make fontshow     # every font in surfer's registry, paged
 make test-fontshow # ... headless, one screenshot per page
 make app          # a real .app: build/Tulip 5.app (make app-run opens it)
@@ -947,8 +987,8 @@ make web          # tulip mode in a canvas (needs emscripten); tulip5's
 make web-run      # ... served on :8000
 ```
 
-`make test`, `make test-synth`, `make test-edit`, `make test-rally` and
-`make test-taskbar` must stay green.
+`make test`, `make test-synth`, `make test-edit`, `make test-rally`,
+`make test-taskbar`, `make test-crash` and `make lint` must stay green.
 Device-only work uses `make esp32-p4-flash PORT=/dev/...` (or
 `esp32-p4x-flash`).
 

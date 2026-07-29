@@ -1,0 +1,104 @@
+"""A Python exception in an app must not take the machine down.
+
+Run by `make test-crash`. Unlike the other headless tests this one does
+NOT run as a script: it is EXEC'd at the tulip prompt, because the thing
+under test is tulip's own host loop and the only honest way to reach it
+is from inside a running Tulip. The Makefile feeds
+
+    exec(open("tools/test_crash.py").read())
+
+through SURF_REPL_FEED, exactly the way `make test` feeds `import
+gamma9001`.
+
+What went wrong to make this exist: rally called a one-argument `say()`
+with two, from a touch handler, and the whole window vanished — the
+traceback came out of surfer.tick() (which is where surfer dispatches
+touches), straight past _frame and out of main(). One typo in one app,
+and the REPL, the other running apps and anything unsaved went with it.
+
+BOTH ways an app's code gets called are tested, because they arrive at
+the host by different routes and only the first is obvious: a frame()
+by way of ui.tick(), and a TOUCH HANDLER, which surfer dispatches from
+inside its own C. The second is the one that shipped.
+
+The checks, in order of what actually matters:
+
+  * the loop KEEPS RUNNING. That is the screenshot the Makefile looks
+    for, taken several frames after the first crash: no loop, no file.
+  * the app that threw is GONE — not merely hidden, out of ui.running.
+    A dead app left in the task bar is a button that crashes on sight.
+  * the REPL is back on screen, since that is where the traceback went.
+  * a bystander app is untouched. Blame is per-app, and an unrelated
+    music box should still be playing.
+"""
+import sys
+
+import surfer
+
+import ui
+
+_t = sys.modules["tulip"]
+_s = {"step": 0, "fails": [], "victim": None, "toucher": None}
+
+
+def _fail(msg):
+    _s["fails"].append(msg)
+    sys.stdout.write("FAIL: %s\n" % msg)
+
+
+def _gone(name, scr, how):
+    if name in ui.running:
+        _fail("%s: %s still running" % (how, name))
+    if scr.running:
+        _fail("%s: %s screen still marked running" % (how, name))
+    if "bystander" not in ui.running:
+        _fail("%s: the bystander was taken down with it" % how)
+    if ui.current() is not _t.repl_screen:
+        _fail("%s: the REPL is not on screen" % how)
+
+
+def _boom(_scr):
+    # the shape of the original: a call the author got wrong, raising
+    # from Python the host called
+    raise TypeError("say() takes 2 positional arguments but 3 were given")
+
+
+def _check():
+    """Driven by tulip as app_frame, once a frame. A step machine, since
+    the interesting moments are all "the frame AFTER something"."""
+    _s["step"] += 1
+    step = _s["step"]
+
+    if step == 3:                       # frame() crashed two frames ago
+        _gone("crasher", _s["victim"], "frame")
+        # now the touch path: a full-screen rect whose handler throws
+        scr = ui.UIScreen("toucher")
+        _s["toucher"] = scr
+        r = surfer.rect(0, 0, ui.W, ui.APP_H, 0x0F0F)
+        r.on_touch = _boom_touch
+        scr.add(r)
+        scr.present()
+    elif step == 4:
+        # dispatched synchronously, so this raises right here — out of
+        # app_frame instead of out of surfer.tick(), but into the same
+        # try, which is the whole point of catching it at the host.
+        surfer._touch(ui.W // 2, ui.APP_H // 2, surfer.TOUCH_DOWN)
+        _fail("touch: the handler did not raise")
+    elif step == 5:
+        _gone("toucher", _s["toucher"], "touch")
+        sys.stdout.write("CRASH-TEST %s\n"
+                         % ("OK" if not _s["fails"] else "FAIL"))
+        return False                    # ... and hand the loop back
+    return True
+
+
+def _boom_touch(_phase, _x, _y):
+    raise ValueError("a touch handler is app code too")
+
+
+ui.UIScreen("bystander")
+_s["victim"] = ui.UIScreen("crasher", frame=_boom)
+_s["victim"].present()
+# tulip calls this every frame, after the app's own frame() — so it runs
+# on the frame AFTER the one a crash aborted.
+_t.app_frame = _check

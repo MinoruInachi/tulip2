@@ -524,15 +524,15 @@ def main():
     import os
     feed = os.getenv("SURF_REPL_FEED") if hasattr(os, "getenv") else None
     shot = os.getenv("SURF_SHOT") if hasattr(os, "getenv") else None
-    state = {"frames": 0}
+    state = {"frames": 0, "last_crash": None, "repeats": 0}
 
     # Web: writes land in memory and reach IndexedDB only on syncfs, so
     # flush on a divider. ~2s at 60fps, tulipcc's approach — emscripten's
     # autoPersist alone drops the last edits often enough to matter.
     fs_sync_every = 120 if sys.platform == "webassembly" else 0
 
-    def _frame():
-        """One tick of Tulip 5; False when the host wants to quit."""
+    def _tick():
+        """The frame's real work; False when the host wants to quit."""
         global app_frame
         if not surfer.tick():
             return False
@@ -550,6 +550,70 @@ def main():
                 repl.key(kind, text, shift)
         if app_frame is not None and app_frame() is False:
             app_frame = None
+        return True
+
+    def _crash(e):
+        """An app threw. Kill THAT app, not the machine.
+
+        An app's exception reaches us from two places and both are inside
+        _tick(): its frame() by way of ui.tick(), and its touch handlers,
+        which surfer dispatches from inside surfer.tick(). Neither can be
+        caught closer to the app without wrapping every callback, so the
+        HOST is where it has to be caught — one try around the frame, the
+        same shape as the REPL's own try around exec().
+
+        Who to blame is a heuristic and deliberately a blunt one: the app
+        on screen. A frame() belongs to it by definition, and a touch
+        lands on visible nodes, so a hit is its own or the chrome's — and
+        chrome that throws will be blamed on the innocent app in front of
+        it. That trade is worth taking: leaving a machine dead is worse
+        than quitting one app too many, and the traceback names the real
+        file either way.
+        """
+        buf = io.StringIO()
+        sys.print_exception(e, buf)
+        tb = buf.getvalue()
+        scr = ui.current()
+        who = None
+        if scr is not None and scr is not repl_screen:
+            who = scr.name
+            # quit() runs the app's own quit hook — the hook of an app
+            # that has just proved it can throw — so it gets its own net.
+            # A hook that fails must not stop the app being torn down.
+            try:
+                scr.quit()
+            except Exception as e2:
+                sys.print_exception(e2, buf)
+                tb = buf.getvalue()
+        # A crash with nobody to blame (the REPL is on screen, or the
+        # chrome threw with no app up) would otherwise repeat every frame
+        # at 60 fps and bury the console under one traceback. Say it once.
+        head = ("%s crashed:\n" % who) if who else "crashed:\n"
+        if who is None and state["last_crash"] == tb:
+            state["repeats"] += 1
+            if state["repeats"] == 1:
+                console.write("... repeating, further copies hidden\n")
+                console.present()
+            return
+        state["last_crash"] = tb if who is None else None
+        state["repeats"] = 0
+        console.write(head + tb)
+        print(head + tb, end="")
+        # Back to the prompt: the dead app's scene is gone, but if it was
+        # not the app on screen that died the console is still behind
+        # whatever is.
+        if ui.current() is not repl_screen:
+            repl_screen.present()
+        console.present()
+        repl._prompt()
+
+    def _frame():
+        """One tick of Tulip 5; False when the host wants to quit."""
+        try:
+            alive = _tick()
+        except Exception as e:
+            _crash(e)
+            alive = True             # the machine survives its apps
         state["frames"] += 1
         if feed and state["frames"] == 5:
             repl.feed(feed)
@@ -564,7 +628,7 @@ def main():
         if feed and state["frames"] > 10:
             if ui.current() is repl_screen or state["frames"] > 600:
                 return False
-        return True
+        return alive
 
     # Pace the host loop. Without this a tick with nothing damaged costs
     # ~0.02 ms and the loop below spins, holding a core at ~99% for no
