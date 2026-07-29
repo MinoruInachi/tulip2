@@ -253,6 +253,22 @@ test-crash: mac $(TASKBAR_ASSETS)
 		echo "FAIL: the crash was not reported to the console"; exit 1; }
 	@echo "OK → an app took itself down and nothing else"
 
+# Rally's HAND, driven by real taps through surfer's touch queue: the
+# two badges on a card you have picked up, and the three ways out of it.
+# The rules engine is make test-rally; this is the finger.
+.PHONY: test-rally-ui
+test-rally-ui: mac $(TASKBAR_ASSETS)
+	@mkdir -p build
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		SURF_REPL_FEED=$$'exec(open("$(abspath tools/test_rally_ui.py)").read())\n' \
+		SURF_SHOT=$(abspath build)/rally_ui.ppm \
+		$(MPY_UNIX) -c 'import tulip' 2>&1 | tee $(abspath build)/rally_ui.log
+	@grep -q "RALLY-UI OK" build/rally_ui.log || { \
+		echo "FAIL: —"; cat build/rally_ui.log; exit 1; }
+	@if grep -q Traceback build/rally_ui.log; then \
+		echo "FAIL: it raised —"; cat build/rally_ui.log; exit 1; fi
+	@echo "OK → the badges, and the three ways out"
+
 # Calls checked against the defs in the same file, without running any
 # of it. Cheap, and it is the check that would have caught rally's say()
 # before a tap did. Needs no build.

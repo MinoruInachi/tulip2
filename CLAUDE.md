@@ -379,6 +379,45 @@ it is `b.node.hidden`. A rect cannot be resized either (`n.w` is
 read-only), so each player's progress bar is 21 blocks shown or hidden
 rather than one stretched rect.
 
+**A card you have picked up says what it will do, and there is no
+discard pile.** Pick one up and it flies two marks from its top corners:
+top RIGHT is what a second tap does — a green check if it can be played,
+a red X if it cannot — and top LEFT is the other choice, a red X that
+only a playable card has, for throwing away a card you *could* have
+played. That is a real move in Mille Bornes (a safety is often worth
+holding, a 200 worth keeping), so it needs somewhere to live.
+
+The pile it replaced was a card-shaped box at the other end of the
+table, and it was where an unplayable card had to go: pick it up, be
+told it cannot be played, then travel 800px to do the only thing
+available. Now the answer is under the finger that asked the question.
+Nothing is lost with the box — you can neither play from a discard pile
+nor read anything off it, and what went in is what the narration line
+just said.
+
+- **The marks are children of ROOT, not of the card.** A hit walks UP
+  from the topmost node, so a badge parented to the card would find the
+  card's own handler on the way up and discard would become play. One
+  set is moved to whichever card is up rather than a set per slot —
+  seven idle copies is 21 nodes of a pool the whole machine shares.
+- **They straddle the card's top edge.** Two 30px marks inside the
+  corners of an 88px card cover both sides of its 56px icon, and a card
+  you cannot read is a poor trade for a mark saying what it does. The
+  room above is free precisely BECAUSE a picked-up card lifts out of
+  the row.
+- **What you hit is bigger than what you see**, the task bar's rule
+  again: 30px is 4.5 mm on the panel, under every thumb guideline
+  there is, so each mark sits in a 44px (6.6 mm) group that carries the
+  handler.
+- **Tapping the right-hand mark IS a second tap.** A badge that
+  advertises the default and then swallows the tap is a dead patch on
+  the card it is advertising.
+- `hidden` being write-only (above) means the badges cannot be read off
+  the tree either, so they report what they drew in
+  `_view["badges"]` — the same answer `taskbar.layout()` gives.
+  `make test-rally-ui` drives all three routes out of a picked-up card
+  through surfer's own touch queue.
+
 The rules engine is pure — `game` is a dict of lists and every rule is a
 function of it — which is what makes `make test-rally` possible:
 **tools/test_rally.py plays 40 whole games with the app's own AI on both
@@ -429,6 +468,25 @@ change; only who answers, and how they are asked, which is not at all.
 The turn guard is what makes this safe to do in the UI: `advance` still
 refuses to move past an unanswered offer, so a tap that forgets to
 resolve it raises instead of quietly skipping a turn.
+
+**And an unanswered offer has to STOP THE PILOT'S CLOCK**, which taking
+the panel away broke and nothing noticed for a release. The Pilot's turn
+does not end while the offer stands — `after` returns without advancing,
+which is the whole point — so its frame timer ran straight on and it
+played again `PILOT_PACE` frames later. That replaces `game["last"]`,
+and `pending_coup` reads `game["last"]`: the offer did not expire, it
+was **overwritten**. Symptom, and it is a nasty one to report because
+nothing is visibly wrong: the safety lights up for four tenths of a
+second, and playing it then cancels the hazard exactly as it should but
+scores 100 as an ordinary safety instead of 300 as the slap.
+
+`advance`'s guard cannot catch this — by the time it runs, the event
+holding the unanswered offer is not the event it is looking at. The
+timer stopped for a panel because the question WAS a panel; the general
+rule is the one to keep: **the Pilot does not move while a question is
+open, whatever the question is drawn as.** `make test-rally-ui` waits
+two of the Pilot's turns with an offer standing, which is what a player
+reading the table does and what no test did.
 
 `_order` is an explicit list because **MicroPython dicts are not
 insertion-ordered** (CPython's are), which made "switch" cycle by hash.
@@ -969,6 +1027,9 @@ make test-synth   # headless: gamma9001 AND parallax alive at once,
                   # a switch cycle checked for symmetry
 make test-rally   # headless: 40 whole games of Rally 1000, both sides
                   # played by its own AI, the deck counted after every card
+make test-rally-ui # ... and its HAND, driven by real taps: the two marks
+                  # on a picked-up card, the three ways out of it, and a
+                  # Coup Fourre offer left standing while the Pilot waits
 make test-taskbar # headless: the bar's slot layout at every app count,
                   # which button is sunken, the close boxes, and that
                   # the launcher dismisses on a tap anywhere else
@@ -988,7 +1049,8 @@ make web-run      # ... served on :8000
 ```
 
 `make test`, `make test-synth`, `make test-edit`, `make test-rally`,
-`make test-taskbar`, `make test-crash` and `make lint` must stay green.
+`make test-rally-ui`, `make test-taskbar`, `make test-crash` and
+`make lint` must stay green.
 Device-only work uses `make esp32-p4-flash PORT=/dev/...` (or
 `esp32-p4x-flash`).
 

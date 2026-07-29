@@ -140,7 +140,8 @@ def is_safety(c):
 # the REPL and the headless test can play thousands of hands without going
 # anywhere near a pixel.
 game = {}
-_view = {"refresh": None}
+_view = {"refresh": None, "badges": {"card": None, "right": None,
+                                     "left": False}}
 
 
 def redraw():
@@ -944,6 +945,27 @@ def build_slash(cell, ink=INK):
     return m
 
 
+def build_badge(size, tick, col):
+    """The mark on a card you have picked up: a boxed check or cross.
+
+    Baked WHOLE, box and glyph in one opaque image, so a badge is one
+    sprite rather than a frame plus a face plus two strokes — the task
+    bar's rule, and here it also means the thing you see and the thing
+    you tap are the same node. Drawn with Pen for the same reason the
+    card faces are: it is a unit square, so the two sizes and any later
+    one are the same four lines."""
+    img = surfer.image_new(size, size)
+    img.fill(PAPER)
+    p = Pen(img, 0, 0, size, col, PAPER)
+    p.lines([(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)], 0.09)
+    if tick:
+        p.lines([(0.22, 0.54), (0.42, 0.74), (0.80, 0.28)], 0.13)
+    else:
+        p.line(0.26, 0.26, 0.74, 0.74, 0.13)
+        p.line(0.74, 0.26, 0.26, 0.74, 0.13)
+    return img
+
+
 # ------------------------------------------------------------------ the card
 ICON_BIG, ICON_SMALL = 56, 28
 CW, CH = 88, 118                       # a card in hand or on a battle pile
@@ -1115,9 +1137,18 @@ class Slot:
 PILOT_Y, YOU_Y, MID_Y, HAND_Y = 36, 168, 300, 412
 STRIP_BATTLE_X, STRIP_SPEED_X = 250, 348
 STRIP_SAFE_X = 462
-# The two piles live at the RIGHT end of the middle band, out of the way
-# of the road and the message line rather than between them.
-DRAW_X, DISC_X = 826, 924
+# The draw pile lives at the RIGHT end of the middle band, out of the way
+# of the road and the message line rather than between them. There is no
+# discard pile: you can neither play from it nor read anything off it,
+# and what you threw away is what the narration line just said.
+DRAW_X = 826
+# The two marks on a card you have picked up. BADGE is what is drawn;
+# HIT is what you have to hit, and it is bigger on purpose — 30px is
+# 4.5 mm on the panel, under every thumb guideline there is, so the
+# badge sits inside a 44px (6.6 mm) group that carries the handler. Two
+# of them exactly span the card's width, which is the point: the top of
+# a picked-up card is the two answers, and the rest of it is "again".
+BADGE, HIT = 30, 44
 BAR_W, BAR_BLOCKS = 210, 21
 HAND_X, HAND_GAP = 20, 10
 PILOT_PACE = 24                        # frames between the Pilot's moves
@@ -1213,12 +1244,9 @@ def main():
     you = strip(YOU_Y, "YOU", BLUE)
     strips = (you, pilot)
 
-    # ---- the middle: the two piles you draw from and throw to
+    # ---- the middle: the pile you draw from
     root.add(surfer.label("draw", DRAW_X, MID_Y - 18, INK, FONT_SMALL))
-    root.add(surfer.label("discard", DISC_X, MID_Y - 18, INK, FONT_SMALL))
     deck_slot = Slot(root.group, DRAW_X, MID_Y, CW, CH, atlas_big, ICON_BIG)
-    disc_slot = Slot(root.group, DISC_X, MID_Y, CW, CH, atlas_big,
-                     ICON_BIG, slash=slash)
 
     # whose turn it is, in the one piece of table nothing else wanted.
     # It is the question the screen is asked most often and the message
@@ -1256,6 +1284,40 @@ def main():
         picks.append(m)
 
     sel = {"i": -1}
+
+    # ---- the two answers, drawn on the card you have picked up
+    #
+    # ONE set of badges, moved to whichever card is up, rather than a set
+    # per slot: only one card is ever picked up, and seven idle copies is
+    # 21 nodes of a pool the whole machine shares.
+    #
+    # They are children of ROOT, not of the card — which is exactly what
+    # makes the discard badge work. A hit walks UP from the topmost node,
+    # so a badge parented to the card would find the card's handler on
+    # the way and a badge beside it would not be found at all; parented
+    # to root and added after the hand, a badge is on top, and its own
+    # handler answers before anything else sees the tap.
+    badge_ok_img = build_badge(BADGE, True, GREEN)
+    badge_no_img = build_badge(BADGE, False, RED)
+
+    def badge(img, cb):
+        g = surfer.group(0, 0)
+        g.set_clip(HIT, HIT)          # a group is not hittable without it
+        g.add(surfer.sprite(img, (HIT - BADGE) // 2, (HIT - BADGE) // 2))
+        g.hidden = True
+        g.on_touch = (lambda phase, x, y:
+                      phase == surfer.TOUCH_UP and cb())
+        root.add(g)
+        return g
+
+    # the top RIGHT is what a second tap does, so tapping it IS a second
+    # tap — a badge that showed the default and then swallowed the tap
+    # would be a dead patch on the card it is advertising.
+    ok_badge = badge(badge_ok_img, lambda: do_default())
+    no_badge = badge(badge_no_img, lambda: do_default())
+    # ...and the top LEFT is the other choice, which only a playable card
+    # has. On an unplayable one the right-hand X already IS discard.
+    bin_badge = badge(badge_no_img, lambda: do_discard())
 
     # ---- overlays: the score sheet, the rules, and the one question the
     # game ever asks you.
@@ -1318,9 +1380,12 @@ def main():
         "trip, 300 each for a Coup Fourre, all four safeties, a trip with "
         "no 200s, or one finished after the deck ran out, and 500 for "
         "shutting the Pilot out at zero. First past 5000 wins.",
-        "Tap a card to pick it up, tap it again to play it. Cards you "
-        "cannot play are outlined in grey. To throw a card away, pick it "
-        "up and tap the discard pile.")
+        "Tap a card to pick it up and it shows you what it can do. A "
+        "green check in the top right means tapping again plays it; a "
+        "red X there means it cannot be played and tapping again throws "
+        "it away. A playable card also gets a red X in the top LEFT - "
+        "tap that to throw away a card you could have played. Cards you "
+        "cannot play are outlined in grey.")
     ry = 0
     for para in RULES:
         n = surfer.label(para, 0, ry, INK, FONT_MID)
@@ -1425,11 +1490,6 @@ def main():
             deck_slot.back(len(g["deck"]))
         else:
             deck_slot.clear()
-        t = top(g["discard"])
-        if t is None:
-            disc_slot.clear("empty")
-        else:
-            disc_slot.set(t)
 
         hand = game["p"][0]["hand"]
         my_turn = g["turn"] == 0 and not g["over"] and not g["ask_extension"]
@@ -1459,6 +1519,42 @@ def main():
                 slot.clear()
                 slot.g.hidden = True
                 picks[i].hidden = True
+        place_badges(hand, my_turn, pend)
+
+    def place_badges(hand, my_turn, pend):
+        """The marks follow the card that is up, and only while there is
+        a choice to make: not on the Pilot's turn, and not while a Coup
+        Fourre is on the table — that question is answered by which CARD
+        you touch, and a check mark offering to play one would be a
+        second, contradicting way to answer it."""
+        i = sel["i"]
+        up = pend is None and my_turn and 0 <= i < len(hand)
+        if not up:
+            ok_badge.hidden = no_badge.hidden = bin_badge.hidden = True
+            _view["badges"] = {"card": None, "right": None, "left": False}
+            return
+        playable = legal(game, 0, hand[i])
+        x = HAND_X + i * (CW + HAND_GAP)
+        y = HAND_Y - 14                 # the raise refresh() just applied
+        # They STRADDLE the card's top edge rather than sitting inside
+        # it. Two 30px marks in the corners of an 88px card cover both
+        # sides of a 56px icon, and a picked-up card you can no longer
+        # read is a poor trade for a mark saying what it does — while
+        # the room above is free, and free precisely BECAUSE the card
+        # you have picked up is the one that lifted out of the row.
+        by = y - (BADGE // 2) - (HIT - BADGE) // 2
+        right = ok_badge if playable else no_badge
+        other = no_badge if playable else ok_badge
+        right.x_pos, right.y_pos = x + CW - BADGE + 2 - (HIT - BADGE) // 2, by
+        right.hidden = False
+        other.hidden = True
+        bin_badge.x_pos, bin_badge.y_pos = x - 2 - (HIT - BADGE) // 2, by
+        bin_badge.hidden = not playable
+        # `hidden` is write-only on a surfer node, so what the badges are
+        # showing cannot be read back off the tree — the bar has the same
+        # problem and answers it the same way, by saying what it drew.
+        _view["badges"] = {"card": i, "right": "ok" if playable else "no",
+                           "left": playable}
 
     _view["refresh"] = refresh
 
@@ -1624,7 +1720,7 @@ def main():
             if g["winner"] == 0:
                 play_notes((60, 67, 72), 8, 0.45)
         open_panel("score")
-        say("Hand %d over." % (g["hands"]), "")
+        say("Hand %d over." % (g["hands"]))
         refresh()
 
     # --------------------------------------------------------------- input
@@ -1647,39 +1743,55 @@ def main():
             sel["i"] = i
             c = hand[i]
             if legal(g, 0, c):
-                say("%s - tap again to play it." % NAME[c])
+                say("%s - tap again to play it, or tap the red X to throw "
+                    "it away." % NAME[c])
             else:
-                say("%s cannot be played now." % NAME[c],
-                    "Tap the discard pile to throw it away.")
+                say("%s cannot be played. Tap again to throw it away."
+                    % NAME[c])
             click(96, 0.12)
             refresh()
             return
-        c = hand[i]
+        do_default()
+
+    def picked():
+        """The card that is up, or None. Every action below starts here,
+        because the badge you tapped and the card it belongs to can only
+        disagree if something has gone wrong."""
+        g = game
+        if g["over"] or g["ask_extension"] is not None or g["turn"] != 0:
+            return None
+        hand = g["p"][0]["hand"]
+        i = sel["i"]
+        return hand[i] if 0 <= i < len(hand) else None
+
+    def do_default():
+        """The second tap, which is whatever the top-right badge shows:
+        the play if there is one, and otherwise the bin. An unplayable
+        card used to answer a second tap by repeating that it could not
+        be played, which is a machine telling you what it will not do
+        while the only thing you can do sits somewhere else."""
+        c = picked()
+        if c is None:
+            return
+        if not legal(game, 0, c):
+            do_discard()
+            return
         sel["i"] = -1
-        ev = play(g, 0, c)
+        ev = play(game, 0, c)
         if ev is None:
-            say("%s cannot be played now." % NAME[c],
-                "Tap the discard pile to throw it away.")
+            # legal() said yes, so this is a bug rather than a move —
+            # say so on the glass instead of dropping the tap.
+            say("%s could not be played after all." % NAME[c])
             refresh()
             return
         after(ev)
 
-    def tap_discard(_phase=None, _x=None, _y=None):
-        g = game
-        # the discard pile is also how you say "let it land"
-        ev = pending_coup()
-        if ev is not None:
-            resolve_coup(ev, False)
+    def do_discard():
+        c = picked()
+        if c is None:
             return
-        if g["over"] or g["ask_extension"] is not None or g["turn"] != 0:
-            return
-        if sel["i"] < 0 or sel["i"] >= len(g["p"][0]["hand"]):
-            say("Pick a card first.")
-            refresh()
-            return
-        c = g["p"][0]["hand"][sel["i"]]
         sel["i"] = -1
-        ev = discard(g, 0, c)
+        ev = discard(game, 0, c)
         click(50, 0.18)
         after(ev)
 
@@ -1688,8 +1800,6 @@ def main():
         # labels, so one handler on it catches a tap anywhere on the card
         slot.g.on_touch = (lambda phase, x, y, n=i:
                            phase == surfer.TOUCH_UP and tap_card(n))
-    disc_slot.g.on_touch = (lambda phase, x, y:
-                            phase == surfer.TOUCH_UP and tap_discard())
 
     def do_new_game(_v=None):
         new_game(game.get("level", 1))
@@ -1760,8 +1870,19 @@ def main():
             rules_bar.set_range(ry, 356, rules_sv.scroll_offset()[1])
 
         g = game
+        # An unanswered Coup Fourre STOPS THE PILOT'S CLOCK. Its turn has
+        # not ended — `after` returns without advancing while the offer
+        # stands — so without this the timer runs on and it plays again
+        # 24 frames later, replacing `game["last"]` and taking the offer
+        # with it: the safety lights up for four tenths of a second, and
+        # then playing it is worth 100 as an ordinary safety instead of
+        # 300 as the slap. This used to be covered by the panel guard
+        # below, because the question used to BE a panel; the question is
+        # now the lit card in your hand, and it needed to bring its half
+        # of that guard with it.
         if (g["over"] or g["ask_extension"] is not None or g["turn"] != 1
-                or ui_state["panel"] is not None):
+                or ui_state["panel"] is not None
+                or pending_coup() is not None):
             return
         # the Pilot moves on a timer so you can see it happen
         ui_state["pace"] -= 1
