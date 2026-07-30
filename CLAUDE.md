@@ -1902,12 +1902,22 @@ MIDI on UART1 46/47):
   **The fault that started all this never reproduced once the cables were
   re-seated and the port was read from code.** The readings that sent me
   chasing it — every channel-voice status byte arriving as `00`, system
-  bytes and data clean — came off a monitor window while an AMYboard web
-  editor (WebMIDI) was also holding the interface. That is a suspicion
-  and not a diagnosis; nobody has reproduced it deliberately. The lesson
-  that IS earned: **a second MIDI client on the same interface is a
-  variable, so close them before believing a wire fault**, and prefer
-  reading the port yourself over reporting what a monitor drew.
+  bytes and data clean — came off a monitor window. The AMYboard web
+  editor (WebMIDI) holding the same interface was the leading suspect and
+  **it has been tested and did not reproduce it**: the bench ran clean
+  three times, once deliberately with the editor open. (Not conclusive —
+  nobody confirmed the page had actually opened the port rather than
+  merely being on screen.) So what is left is the cabling, which was
+  re-seated between the failing reads and the passing ones, and no
+  mechanism was ever established.
+
+  The lesson that IS earned, and it is not about MIDI: **the failing
+  reports all came through a human reading a window, and the first two
+  fixes I proposed were resoldering.** Both cheap ways to remove the
+  human — a device loopback, and reading the port from code — were
+  available from the first message and would each have localised it in
+  one run. Do those before theorising about the wire, and certainly
+  before suggesting anyone touch an iron.
 - **AMYBOARD_SHELL**: the full AMYboard with its S3 held in reset, P4 as
   I2S slave on the PCM9211's 512·fs clock. Ear-verified 2026-07-21.
 
