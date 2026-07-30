@@ -1497,8 +1497,26 @@ property of the machine it is running on.
 ## midicontrol
 
 `apps/midicontrol.py` is sixteen faders and sixteen knobs that send MIDI
-CC — the first consumer of both facilities above, and the first user of
-surfer's compact slider (24px across, so the shape picks the narrow art).
+CC — the first consumer of both facilities above.
+
+**A fader is 56 of its column's 62 px, and that is a TOUCH number.** The
+widget clips its group to the size it is asked for, so the declared width
+IS the grab area. It was 24 — the compact slider's own width, which is
+what the app was built on — and that measured 3.6 mm on the 169 dpi
+panel, half of Apple's 6.9 mm floor, with 38 px of dead gutter either
+side doing nothing. It came back from the bench as "often hard to grab".
+The task bar's trap exactly, and the compact slider's own note had said
+so in millimetres: **the SDL window at 110 dpi is always coarser than the
+panel, so chrome that feels aimable under a mouse is not evidence.**
+
+Widening it to 56 (8.4 mm) also put the FULL fader art back, since surfer
+picks the compact art only below the full cap's 30 px — and that is the
+better half of the fix rather than a side effect. The complaint was "I am
+not sure what the touch area is", and a thin bar inside a wide invisible
+target cannot answer that. The 48 px track sits centred in the 56, so
+what you see is a fader and what you hit is a little wider still. The
+compact slider is still the right widget for a dense panel; it was the
+wrong one for the only control on screen you have to grab.
 
 Each of the thirty-two controls has its own CC number, MIDI channel and
 colour, set from a window opened by tapping the little readout above or

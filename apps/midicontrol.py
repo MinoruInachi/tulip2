@@ -52,8 +52,26 @@ KNOB = 40
 Y_KNOB_LCD = 440
 Y_COLNUM = 496
 
-SLIDER_W = 24                       # narrower than the full fader cap, so
-                                    # surfer gives us the compact art
+# A fader is 56 of the column's 62, and that is a TOUCH number, not a
+# drawing one: the widget clips its group to the size it is asked for, so
+# the declared width IS the grab area. It was 24 (the compact slider's
+# own width) and that measured 3.6 mm on the 169 dpi panel — half of
+# Apple's 6.9 mm floor — with 38 px of dead gutter either side doing
+# nothing. Reported from the bench as "often hard to grab", which is what
+# a target that size feels like under a thumb even though it looked
+# perfectly aimable in the SDL window at 110 dpi. The task bar's trap,
+# again, and the compact slider's own note said so in millimetres.
+#
+# 56 px is 8.4 mm and leaves a 6 px gutter. Widening it also puts the
+# FULL fader art back (surfer picks the compact art only below the
+# full cap's 30 px), and that is the better half of the fix: the
+# complaint was "I am not sure what the touch area is", and a thin bar in
+# a wide invisible target cannot answer that. A fader you can see the
+# width of tells you where to put your thumb. The 48 px track sits
+# centred in the 56 — the widget keeps the art's own width and stretches
+# only along its length — so what you see is a fader and what you hit is
+# a little wider still.
+SLIDER_W = 56
 
 BG = surfer.rgb(14, 16, 21)
 CARD = surfer.rgb(24, 28, 36)
