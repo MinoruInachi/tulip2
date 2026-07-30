@@ -547,15 +547,33 @@ def main():
         pass
 
     import os
-    feed = os.getenv("SURF_REPL_FEED") if hasattr(os, "getenv") else None
-    shot = os.getenv("SURF_SHOT") if hasattr(os, "getenv") else None
+
+    def env(name):
+        """**Only the unix port has `os.getenv`.** MicroPython's esp32 `os`
+        does not, so a bare call here is an AttributeError on the way up —
+        and this runs before there is a console, so what you get is a
+        board that drops to the serial REPL with a traceback and never
+        draws anything.
+
+        That happened: two of the four reads below went in without the
+        guard the other two had, and nothing caught it, because every test
+        in this repo runs on the desktop where the call works. One helper
+        rather than four guards, so the next one cannot be missed.
+
+        Everything read through here is a DESKTOP-ONLY hook — the smoke
+        test's scripted REPL input and the screenshot gallery — so on
+        device they are all correctly absent."""
+        return os.getenv(name) if hasattr(os, "getenv") else None
+
+    feed = env("SURF_REPL_FEED")
+    shot = env("SURF_SHOT")
     # Which frame to shoot, and whether to stop afterwards. Both exist for
     # the screenshot gallery (tools/shoot_apps.py): an animated app wants
     # more frames before it looks like itself, and an app that never quits
     # would otherwise hold this loop to its frame cap once the picture has
     # been taken. `make test` passes neither and behaves exactly as before.
-    shot_at = int(os.getenv("SURF_SHOT_FRAME") or 10)
-    shot_quit = bool(os.getenv("SURF_SHOT_QUIT"))
+    shot_at = int(env("SURF_SHOT_FRAME") or 10)
+    shot_quit = bool(env("SURF_SHOT_QUIT"))
     state = {"frames": 0, "last_crash": None, "repeats": 0}
     pad_cursor = ui.PadCursor()      # a gamepad's d-pad at the prompt
 
