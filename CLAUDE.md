@@ -1862,9 +1862,32 @@ MIDI on UART1 46/47):
 - **AMY_PROTO (current)**: PCM5101 DAC + PCM1808 ADC + MIDI FeatherWing,
   P4 as I2S master (the amy/docs/arduino.md audio-in rig). CV via the
   AMYboard shell's I2C chips iff the GP8413 answers a probe at start.
-  Ear-verified 2026-07-22: audio out + MIDI IN. Unverified: PCM1808
-  audio-in, CV (calibration constants copied from S3, unchecked),
-  MIDI OUT.
+  Ear-verified 2026-07-22: audio out + MIDI IN. **MIDI OUT verified
+  2026-07-30 by LOOPBACK** — a DIN cable from the wing's OUT into its own
+  IN, `midi.send` on one end and a `midi.add` subscriber on the other:
+  `B0 01 4C` and `90 40 40` both came back byte for byte, so the P4's TX,
+  the OUT circuit, the cable and the IN opto are all good. Unverified:
+  PCM1808 audio-in, CV (calibration constants copied from S3, unchecked).
+
+  **The loopback is the test to reach for, and it is worth knowing why.**
+  Chasing this the other way — into a USB MIDI interface, reading the
+  bytes off MIDI Monitor — burned two wrong theories. Every channel-voice
+  status byte (`80`-`EF`) was arriving as `00` while data bytes and every
+  system byte (`F0`-`FF`) came through untouched; sysex made the trip
+  byte-perfect, including an `F0` whose leading bit pattern is identical
+  to the `B0` that never survived. That rules out drive current, opto
+  speed and every analog story at once, because nothing analog can
+  distinguish two bytes that look the same on the wire. It also could not
+  say whose fault it was, which is exactly what the loopback answers in
+  one run: it removes the host, the interface and its parser from the
+  path and leaves only the board. Reach for it FIRST next time.
+
+  One thing to read correctly when you do: **realtime and sysex come back
+  empty over the loopback and that is not a failure.** amy routes those
+  away from `amy_event_midi_message_received`, so they never reach a
+  `midi.add` subscriber — `F8` and `F0..F7` are exactly the two that DID
+  reach the outside world, so between the two directions every message
+  type is covered.
 - **AMYBOARD_SHELL**: the full AMYboard with its S3 held in reset, P4 as
   I2S slave on the PCM9211's 512·fs clock. Ear-verified 2026-07-21.
 
