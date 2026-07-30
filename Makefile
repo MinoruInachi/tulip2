@@ -147,7 +147,7 @@ app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(ED
 app-run: app
 	open "$(APP_DIR)"
 
-.PHONY: submodules mac run test test-edit bench-edit test-rally fontshow test-fontshow \
+.PHONY: submodules mac run test test-edit bench-edit shots test-rally fontshow test-fontshow \
         web web-run \
         esp32-p4 esp32-p4-flash \
         esp32-p4x esp32-p4x-flash esp32-p4-drums esp32-p4x-drums clean
@@ -279,6 +279,12 @@ lint:
 # the editor chain, headless: keys -> pye -> VT parser -> textgrid -> disk.
 # Scripted keystrokes go in through the same io_device the keyboard uses,
 # so what runs is what ships.
+# Every app's picture, for the README gallery. One process per app; the
+# list comes from ui.FROZEN_APPS so the gallery cannot drift from what the
+# launcher offers.
+shots: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(EDITOR_ASSETS) $(AMY_KWMAP)
+	TULIP_PATH="$(TULIP_PATH)" python3 tools/shoot_apps.py $(APPS)
+
 test-edit: mac $(EDITOR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_edit.py)

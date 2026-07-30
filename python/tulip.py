@@ -549,6 +549,13 @@ def main():
     import os
     feed = os.getenv("SURF_REPL_FEED") if hasattr(os, "getenv") else None
     shot = os.getenv("SURF_SHOT") if hasattr(os, "getenv") else None
+    # Which frame to shoot, and whether to stop afterwards. Both exist for
+    # the screenshot gallery (tools/shoot_apps.py): an animated app wants
+    # more frames before it looks like itself, and an app that never quits
+    # would otherwise hold this loop to its frame cap once the picture has
+    # been taken. `make test` passes neither and behaves exactly as before.
+    shot_at = int(os.getenv("SURF_SHOT_FRAME") or 10)
+    shot_quit = bool(os.getenv("SURF_SHOT_QUIT"))
     state = {"frames": 0, "last_crash": None, "repeats": 0}
     pad_cursor = ui.PadCursor()      # a gamepad's d-pad at the prompt
 
@@ -652,8 +659,10 @@ def main():
         state["frames"] += 1
         if feed and state["frames"] == 5:
             repl.feed(feed)
-        if shot and state["frames"] == 10:
+        if shot and state["frames"] == shot_at:
             surfer.screenshot(shot)      # whatever is on screen by now
+            if shot_quit:
+                return
         # A scripted run ends when the app under test has finished — it
         # quits itself and hands the screen back — rather than at a fixed
         # frame. Apps share this loop now instead of blocking it, so a

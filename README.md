@@ -22,8 +22,10 @@ belongs here.
 | target | status |
 |---|---|
 | `make mac` | MicroPython unix port + surfer in an SDL2 window |
-| `make esp32-p4` | MicroPython esp32 port, `SURFER_P4` board (needs IDF v5.5.1) |
-| `make web` | MicroPython webassembly port + surfer in a canvas (needs emscripten); `make web-run` serves it |
+| `make esp32-p4x` | esp32 port, `TULIP_P4X` board — chip rev v3.x, IDF v5.5.3 |
+| `make esp32-p4` | ...and rev v1.x, IDF v5.5.1. **Images are not interchangeable** |
+| `make web` | webassembly port + surfer in a canvas (needs emscripten); `make web-run` serves it |
+| `make shots` | every app's screenshot, into `docs/img/` |
 
 ## Quickstart (mac)
 
@@ -38,17 +40,137 @@ make run          # build, then boot tulip mode
 You land in an on-screen MicroPython REPL. Try:
 
 ```python
->>> s = surfer.slider(700, 120)
->>> screen.add(s)
->>> import gamma9001     # the Gamma 9001 drum machine UI
+>>> run("tracker")       # or any app below — see the gallery
+>>> run("amyboard")      # they run side by side; ^Tab switches
+>>> edit("mine.py")      # write your own, then run("mine")
 ```
+
+`run(name)` starts an app fresh every time — `import` only executes a module
+once, so it can neither restart something you quit nor pick up an edit.
 
 `make test` does exactly that headlessly (scripted REPL input + framebuffer
 screenshot) — it's the acceptance test for the whole stack.
 
 ## Current state
 
-Day one. The running "tulip mode" (REPL-on-glass + `import gamma9001`) is
-surfer's `bindings/surfer/tulip.py`, built against the vendored micropython.
-The plan is to grow the real application layer here — boot/app model,
-filesystem, AMY audio wiring — and slim surfer's copy back down to a demo.
+The application layer lives here now: boot, the on-screen REPL, the app model
+and task bar, the filesystem, settings, the editor, AMY wiring and MIDI in.
+Several apps run at once and one is on screen; `^Q` quits the one you are
+looking at and `^Tab` moves to the next. `make esp32-p4x` is the current
+board (chip rev v3.x); `make esp32-p4` still builds for the older v1.x
+silicon, and the two images are not interchangeable.
+
+## The apps
+
+Every one of these is in the launcher, and every picture below is a real
+framebuffer dump from `make shots` — the same headless path `make test`
+uses, so they cannot drift from what the machine actually draws.
+
+### tracker
+
+A Soundtracker on one textgrid: four channels, eight patterns
+
+![tracker](docs/img/tracker.png)
+
+### amyboard
+
+The AMYboard synth panel — every knob, per-channel, with MIDI-CC learn
+
+![amyboard](docs/img/amyboard.png)
+
+### tb303
+
+A Roland TB-303: the real panel over one AMY oscillator
+
+![tb303](docs/img/tb303.png)
+
+### gamma9001
+
+Gamma 9001, the drum machine
+
+![gamma9001](docs/img/gamma9001.png)
+
+### voices
+
+The Juno-6 and DX7 banks, and a multitouch keyboard
+
+![voices](docs/img/voices.png)
+
+### midimon
+
+Incoming MIDI as raw hex beside plain English
+
+![midimon](docs/img/midimon.png)
+
+### editor
+
+tulip-pye — the editor, with syntax colour and a file dialog
+
+![editor](docs/img/editor.png)
+
+### parallax
+
+A three-layer parallax shooter, frame-rate locked
+
+![parallax](docs/img/parallax.png)
+
+### rally
+
+Rally 1000 — Mille Bornes, cards drawn rather than baked
+
+![rally](docs/img/rally.png)
+
+### solitaire
+
+Klondike and Golf, from one Kenney atlas
+
+![solitaire](docs/img/solitaire.png)
+
+### forest
+
+A sprite camera over a baked world
+
+![forest](docs/img/forest.png)
+
+### space
+
+Sprites, transformed
+
+![space](docs/img/space.png)
+
+### pulse
+
+Shapes, baked at load time
+
+![pulse](docs/img/pulse.png)
+
+### paint
+
+Draw with a finger
+
+![paint](docs/img/paint.png)
+
+### widgets
+
+Every widget surfer exposes, each under a live readout
+
+![widgets](docs/img/widgets.png)
+
+### fontshow
+
+All 45 baked faces, with their measured metrics
+
+![fontshow](docs/img/fontshow.png)
+
+### padtest
+
+Gamepads: USB XInput and the i2c Qw/ST Pad
+
+![padtest](docs/img/padtest.png)
+
+### settings
+
+Fonts, colour and volume — a plain-Python prefs file behind it
+
+![settings](docs/img/settings.png)
+
