@@ -16,6 +16,9 @@ module("taskbar_assets.py", base_path="../../../build/gen")
 # noise on device be the same file on web.
 module("synth.py", base_path="../../../python")
 module("fs.py", base_path="../../../python")
+# an app's own saved settings. The store here is IndexedDB, and appdata
+# syncs on every write, so a saved panel survives the tab being closed.
+module("appdata.py", base_path="../../../python")
 module("pysh.py", base_path="../../../python")
 # the editor. NOTE it blocks in its own key loop, which on web means the
 # tab stops painting — usable only once that loop is driven by frames.
@@ -42,6 +45,9 @@ module("prefs.py", base_path="../../../python")
 module("settings.py", base_path="../../../apps")
 module("solitaire.py", base_path="../../../apps")
 module("card_assets.py", base_path="../../../build/gen")
+# midicontrol is NOT here: no c_amy is built for the browser, so both of
+# its exits (the wire and the echo into midi in) are no-ops and the panel
+# would move without ever sending anything. Same call as gamma9001's.
 # paint needs no sound, so it ships here too — one contact from the mouse
 module("paint.py", base_path="../../../apps")
 module("widgets.py", base_path="../../../apps")

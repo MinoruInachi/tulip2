@@ -54,7 +54,8 @@ screenshot) — it's the acceptance test for the whole stack.
 ## Current state
 
 The application layer lives here now: boot, the on-screen REPL, the app model
-and task bar, the filesystem, settings, the editor, AMY wiring and MIDI in.
+and task bar, the filesystem, settings, the editor, AMY wiring, MIDI in and
+out, and per-app saved data.
 Several apps run at once and one is on screen; `^Q` quits the one you are
 looking at and `^Tab` moves to the next. `make esp32-p4x` is the current
 board (chip rev v3.x); `make esp32-p4` still builds for the older v1.x
@@ -101,6 +102,12 @@ The Juno-6 and DX7 banks, and a multitouch keyboard
 Incoming MIDI as raw hex beside plain English
 
 ![midimon](docs/img/midimon.png)
+
+### midicontrol
+
+Sixteen faders and sixteen knobs, each one assignable to its own CC
+
+![midicontrol](docs/img/midicontrol.png)
 
 ### editor
 

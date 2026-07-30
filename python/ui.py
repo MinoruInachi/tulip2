@@ -173,8 +173,8 @@ def chrome_font():
 # scan. So those are named, and only used where the scan can't see them.
 # Two lists because the two builds freeze different sets — keep each in
 # step with its manifest.
-FROZEN_MODULES = ("amy", "amyboard", "amybench", "bench", "editor",   # device
-                  "fontshow", "midi", "midimon",
+FROZEN_MODULES = ("amy", "amyboard", "amybench", "appdata", "bench",  # device
+                  "editor", "fontshow", "midi", "midicontrol", "midimon",
                   "forest", "gamma9001", "padtest", "parallax", "pulse", "space",
                   "paint", "prefs", "rally", "settings", "solitaire", "synth",
                   "tb303", "tracker", "voices", "widgets")  # everything
@@ -185,9 +185,9 @@ FROZEN_MODULES = ("amy", "amyboard", "amybench", "bench", "editor",   # device
 # listed here and then failing to import. `synth` is the exception and
 # ships anyway: with no AMY it allocates and drops every send, which is
 # exactly what makes it importable and useful (synth.report()) here.
-WEB_MODULES = ("editor", "fontshow", "forest", "padtest", "paint", "prefs",
-               "pulse", "rally", "settings", "solitaire", "space", "synth",
-               "widgets")
+WEB_MODULES = ("appdata", "editor", "fontshow", "forest", "padtest",
+               "paint", "prefs", "pulse", "rally", "settings", "solitaire",
+               "space", "synth", "widgets")
 
 # on the path but not things to type at a prompt: the environment itself,
 # its tests, and the generated data/asset tables that apps import
@@ -244,7 +244,7 @@ def modules():
 # python/edit.py. This list is the escape hatch for a module the scan
 # cannot judge, which is exactly that case.
 FROZEN_APPS = ("amyboard", "editor", "fontshow", "forest", "gamma9001",
-               "midimon", "padtest", "paint",
+               "midicontrol", "midimon", "padtest", "paint",
                "parallax", "pulse", "rally", "settings", "solitaire", "space",
                "tb303", "tracker", "voices", "widgets")
 
@@ -571,6 +571,11 @@ class UIScreen:
         # has certainly run — and an app builds its widgets after making
         # its screen, so nothing chrome is baked before this.
         chrome_font()
+        # What this app is CALLED, before the de-duplication below makes
+        # it unique. Saved data is keyed off this, and has to be: the
+        # second editor is "edit 2" on the bar but its settings are the
+        # editor's, not a second app's.
+        self.app = name
         # a second instance of the same app gets its own slot rather than
         # silently replacing the first
         if name in running:
@@ -600,6 +605,24 @@ class UIScreen:
         self.running = True
         running[name] = self
         _order.append(self)
+
+    # -------------------------------------------------------------- data
+    def save_data(self, obj):
+        """Keep this, under the app's name, until next time. One file per
+        app in `data/`, holding a Python literal — see appdata.py for the
+        format and what it cannot hold.
+
+        Keyed by `self.app`, so every instance of an app shares one set of
+        settings. That is right for what this is for (an app's own
+        configuration) and would be wrong for a document, which is what
+        the filesystem and the editor are for."""
+        import appdata
+        return appdata.save(self.app, obj)
+
+    def load_data(self, default=None):
+        """What save_data() last wrote, or `default`. Never raises."""
+        import appdata
+        return appdata.load(self.app, default)
 
     # ---------------------------------------------------------------- ui
     def add(self, node, x=None, y=None):

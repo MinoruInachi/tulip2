@@ -1290,6 +1290,54 @@ first, and a held direction REPEATS on a keyboard's shape (`DPAD_DELAY`
 frames, then every `DPAD_RATE`) because holding right to cross a line is
 the point. `pad.set_dpad()` is how `make test-edit` drives it.
 
+## An app's own saved data
+
+`python/appdata.py` is where an app keeps what it wants to find again —
+one file per app under `data/` in the user's directory, named after the
+app, holding a Python literal:
+
+```python
+scr = ui.UIScreen("midicontrol")
+scr.save_data({"cc": [1, 2, 3]})
+d = scr.load_data({})                    # ...next boot
+appdata.save("name", obj) / appdata.load("name", default)   # without a screen
+```
+
+**Keyed by `scr.app`, NOT `scr.name`.** The bar de-duplicates a second
+instance to `edit 2`; its settings are still the editor's. Getting this
+wrong gives every instance after the first its own private, empty
+configuration, which is why `UIScreen` now records both names.
+
+A folder rather than one shared file, because an app's data is the app's
+and a machine running several at once should not have them corrupting
+each other's — and because `rm data/midicontrol.py` is a reset you can
+explain. Distinct from `prefs.py`, which is the MACHINE's settings, read
+at boot before there is a console, by code that can import nothing.
+
+**The format is `repr` out and `exec` back**, prefs.py's choice and the
+tracker's, for prefs.py's reason: this machine has an editor, so
+`edit("data/midicontrol.py")` beats a format needing a parser. Two things
+fell out of that and both are load-bearing:
+
+- **Only what `repr` round-trips can be saved** — dicts, lists, tuples,
+  strings, numbers, bools, None. An object of your own comes back as
+  `<Foo object at 0x...>`, which is a SyntaxError on the way IN, so
+  `save()` checks by repr-ing and eval-ing before it writes. Otherwise
+  the failure lands next boot, a long way from the mistake.
+- **The file binds a name and is `exec`'d, not `eval`'d as a bare
+  literal**, which is what it was first and which does not work: `eval`
+  takes an EXPRESSION, and the comment header saying what the file is and
+  that you may delete it is not part of one. `DATA = {...}` costs six
+  characters and keeps the file something a human can read and annotate,
+  which is the entire argument for keeping it in Python.
+
+`save()` calls `fs.sync()`, because the web target's filesystem is
+IndexedDB and a write is not durable until it is flushed — tulip.py syncs
+on a frame divider, but an app that just saved deserves to survive a tab
+closed one frame later. A broken file is reported and skipped, exactly
+like a broken settings file: an app should come up with its defaults, not
+fail to open.
+
 ## Incoming MIDI, and the one hook everybody wants
 
 `python/midi.py` is the subscriber API:
@@ -1420,6 +1468,77 @@ Two things worth keeping:
   addresses are all in the app elf: `mod_widget_font` → `registry_pin` →
   `mp_obj_list_append` (in `T0`), under `mp_import_name` of `ui`.
 
+## Outgoing MIDI, and the two exits a message has
+
+`midi.send(data)` puts a message on the WIRE; `midi.inject(data)` feeds
+it in as if it had ARRIVED. `midi.cc_bytes(controller, value, chan)`
+builds the three bytes, with `chan` 1-based like everything else here.
+
+They are separate calls on purpose, because they are different acts and a
+control surface wants to choose. `send` reaches `c_amy.midi_out` →
+`amy_external_midi_output` → whatever `midi_out()` is for the platform
+(UART1 on the P4, CoreMIDI on the mac, WebMIDI in a browser).
+`inject` reaches `c_amy.midi_bytes` →
+`amy_event_midi_message_received`, amy's own entry point for a received
+message — so AMY plays it and every `midi.add` subscriber hears it, and
+nothing anywhere can tell it from a controller on the desk. That is what
+makes an on-screen panel play the machine it is running on, and it is
+also how any of this is testable with no hardware plugged in.
+
+**On macOS the two are not as separate as they look, and that is amy's
+doing, not ours.** `macos_midi.m` sends to EVERY CoreMIDI destination and
+listens to EVERY source, so on a host with an IAC bus enabled anything
+`send` puts out comes straight back in — with the "send to apps" switch
+off. It is a real loop and worth knowing before debugging a phantom. It
+is also why `make test-midicontrol` asserts the negative case on whether
+the app CALLED `inject`, and never on what arrived: what arrives is a
+property of the machine it is running on.
+
+## midicontrol
+
+`apps/midicontrol.py` is sixteen faders and sixteen knobs that send MIDI
+CC — the first consumer of both facilities above, and the first user of
+surfer's compact slider (24px across, so the shape picks the narrow art).
+
+Each of the thirty-two controls has its own CC number, MIDI channel and
+colour, set from a window opened by tapping the little readout above or
+below it. Faders default to CC 1..16 and knobs to 17..32, all on channel
+1 — no standard to honour, just a layout you can predict from the screen
+without opening anything. Everything, positions included, is in
+`data/midicontrol.py`.
+
+Four things it had to get right, all of them things this repo has got
+wrong before:
+
+- **The readout is a GROUP with the handler on the group.** A handler on
+  its background rect leaves the two lines of type dead and only the gap
+  between them tappable — the settings-font-list bug, which is the
+  easiest mistake here to make twice.
+- **The colour lives in a RECT, never in type.** `set_color` guards on
+  the node type and is a silent no-op on a label, so lettering built once
+  can never change colour. The readout's text stays LCD green and a
+  stripe along its foot carries the control's colour — rally's rule.
+- **The window is built ONCE and shown**, not built from inside the tap's
+  own handler. `hidden` is write-only on a node, so what is up has to be
+  remembered anyway (`view["edit"]`), and rebuilding a fixed dialog per
+  tap is node-pool churn for nothing.
+- **A CC is deduped.** A widget reports a float and MIDI carries seven
+  bits, so most of what a slow drag reports is the same number twice.
+
+The readout uses **`bigblue12`, not the house mono**, and that is a
+layout decision rather than a taste one: the column pitch is fixed by 16
+columns in 1024px, so the readout has 48px to say `CC127` in and the face
+has to fit the column. mono16's cell is 10px wide and five of them leave
+no bezel; bigblue12's is 8. (The tracker computes its layout FROM the
+house font because it can — a tracker's column widths are its own
+business. Here they are not.)
+
+It needs no `deactivate` hook to fall silent, and that is worth saying
+because every other sounding app has one: a backgrounded app's `frame()`
+never runs and its widgets get no touches, so a control surface nobody is
+touching is already quiet. Nothing is sustaining that would have to be
+stopped.
+
 ## Settings
 
 `settings` is the app; **`prefs.py` is the file behind it** — one file of
@@ -1544,6 +1663,13 @@ make test-tracker # headless: the tracker's keyboard (where `1` is a cut
 make test-taskbar # headless: the bar's slot layout at every app count,
                   # which button is sunken, the close boxes, and that
                   # the launcher dismisses on a tap anywhere else
+make test-midicontrol # headless: appdata's round trip and its three
+                  # failure modes, that saved data is keyed by app and
+                  # not by bar name, and what a screenshot of a control
+                  # surface cannot show -- which control a tap on a
+                  # readout picked, save vs cancel, the CC reaching the
+                  # wire without repeating itself, and "send to apps"
+                  # coming back round to a midi.add subscriber
 make test-crash   # headless: an app that throws from frame() and one
                   # that throws from a touch handler, each checked to
                   # take itself down and nothing else
@@ -1564,7 +1690,8 @@ make web-run      # ... served on :8000
 
 `make test`, `make test-synth`, `make test-edit`, `make test-rally`,
 `make test-rally-ui`, `make test-taskbar`, `make test-tracker`,
-`make test-crash` and `make lint` must stay green.
+`make test-midicontrol`, `make test-crash` and `make lint` must stay
+green.
 Device-only work uses `make esp32-p4-flash PORT=/dev/...` (or
 `esp32-p4x-flash`).
 

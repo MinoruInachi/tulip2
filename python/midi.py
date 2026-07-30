@@ -1,7 +1,9 @@
-"""midi — incoming MIDI, delivered as a callback.
+"""midi — MIDI in, delivered as a callback; MIDI out, as two calls.
 
     import midi
     midi.add(lambda m: print(m.kind, m.chan, m.a, m.b))
+    midi.send(midi.cc_bytes(74, 100, chan=1))     # out of the machine
+    midi.inject(midi.cc_bytes(74, 100, chan=1))   # ...as if it came IN
 
 A message arrives on somebody else's thread — a FreeRTOS task on the P4,
 a CoreMIDI callback on macOS — and MicroPython is not reentrant, so the
@@ -81,6 +83,43 @@ class Message:
         return "<midi %s ch%d %d %s>" % (
             names.get(self.kind, hex(self.kind)), self.chan, self.a,
             "" if self.b is None else self.b)
+
+
+def cc_bytes(controller, value, chan=1):
+    """The three bytes of a control change. `chan` is 1-BASED, like
+    Message.chan and like everything else here, so the round trip through
+    send()/inject() and back out of poll() reports the number you passed."""
+    return bytes((CC | ((chan - 1) & 0x0F), controller & 0x7F, value & 0x7F))
+
+
+def send(data):
+    """Put a message on the WIRE — the UART on the P4, CoreMIDI on the
+    mac, WebMIDI in a browser, whichever this build has. A no-op on a
+    build with no AMY, since AMY owns the port.
+
+    The counterpart of inject() below, and they are separate on purpose:
+    one leaves the machine and the other never does. A control surface
+    wants both and wants to choose."""
+    if c_amy is None or not hasattr(c_amy, "midi_out"):
+        return False
+    c_amy.midi_out(bytes(data))
+    return True
+
+
+def inject(data):
+    """Feed a message in AS IF IT HAD ARRIVED — the same entry point the
+    UART and CoreMIDI paths use, so everything downstream sees it: AMY's
+    own note handling first, then poll() and every subscriber.
+
+    That is what makes an on-screen control surface play the machine, and
+    it is also how anything here is testable with no controller plugged
+    in. Nothing distinguishes an injected message from a real one, which
+    is the point and also the hazard: a subscriber that sends what it
+    receives will do so forever."""
+    if c_amy is None or not hasattr(c_amy, "midi_bytes"):
+        return False
+    c_amy.midi_bytes(bytes(data))
+    return True
 
 
 _subs = []

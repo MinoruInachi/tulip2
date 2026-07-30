@@ -315,6 +315,16 @@ test-taskbar: mac $(TASKBAR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_taskbar.py)
 
+# appdata (an app's own saved settings, the round trip and the three ways
+# it may fail) and midicontrol -- what a screenshot cannot show: which
+# control a tap on a readout picked, save vs cancel, the CC reaching the
+# wire without repeating itself, and "send to apps" coming back round
+# through amy's receive path to a midi.add subscriber. It chdirs into
+# build/mcdata so it writes ITS app data and not the user's.
+test-midicontrol: mac
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		$(MPY_UNIX) $(abspath tools/test_midicontrol.py)
+
 # the tracker, headless: the keyboard (where `1` is a note cut and where
 # it is the digit 1), the slot budget, the transport, and the two rules
 # it could break in silence -- that a backgrounded music app keeps

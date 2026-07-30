@@ -44,6 +44,15 @@ SETUP = {
     # fontshow QUITS after its last page (~frame 16), and the run ends
     # with the app — so the picture has to be taken before it goes
     "fontshow": ("", 10),
+    # a control surface at rest is thirty-two controls all at zero, which
+    # says nothing about what it does. Move them into a wave — through
+    # the widgets, so the picture is of the real thing being driven.
+    "midicontrol": (
+        "import math, ui\n"
+        "_v = ui.current().view\n"
+        "for _i, _c in enumerate(_v['controls']):\n"
+        "    _c['w'].value = 0.5 + 0.42 * math.sin(_i * 0.8)\n"
+        "\n", 20),
     # the monitor is empty until something arrives, so give it traffic
     "midimon": (
         "import midi, c_amy\n"

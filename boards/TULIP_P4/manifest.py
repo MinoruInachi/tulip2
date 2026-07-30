@@ -12,6 +12,8 @@ module("tulip.py", base_path="$(BOARD_DIR)/../../python")
 # the app model: UIScreen, the task bar and the app launcher
 module("ui.py", base_path="$(BOARD_DIR)/../../python")
 module("midi.py", base_path="$(BOARD_DIR)/../../python")
+# an app's own saved settings, one file per app under data/
+module("appdata.py", base_path="$(BOARD_DIR)/../../python")
 # the strip along the bottom: Apps, REPL, a slot per running app, clock
 module("taskbar.py", base_path="$(BOARD_DIR)/../../python")
 # ...and its two square buttons' art: the tulip mark + a Kenney CRT,
@@ -72,6 +74,9 @@ module("tb303.py", base_path="$(BOARD_DIR)/../../apps")
 # tracker`. It needs voices_patches for the instrument picker's names,
 # which voices.py already freezes above.
 module("tracker.py", base_path="$(BOARD_DIR)/../../apps")
+# 16 faders and 16 knobs sending MIDI CC out of the UART, each one
+# assignable: `import midicontrol`
+module("midicontrol.py", base_path="$(BOARD_DIR)/../../apps")
 # multitouch scribble pad, for looking at the touchscreen: `import paint`
 module("paint.py", base_path="$(BOARD_DIR)/../../apps")
 # every surfer widget on one screen, with live readouts: `import widgets`

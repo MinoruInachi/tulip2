@@ -427,6 +427,28 @@ static mp_obj_t c_amy_midi_bytes(mp_obj_t buf_in)
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_midi_bytes_obj, c_amy_midi_bytes);
 
+/* c_amy.midi_out(b"...") — send a MIDI message OUT of the machine.
+ *
+ * The mirror of midi_bytes above, and deliberately a different call: one
+ * puts a message into the machine as if it had arrived, the other puts it
+ * on the wire. A control surface wants both and wants to choose, which is
+ * midicontrol's "send to apps" checkbox.
+ *
+ * amy owns the port either way — this is its own entry point for exactly
+ * this (amy_midi.c, "for external programs to send MIDI data OUT using
+ * AMY"), and it lands on whatever midi_out() is for the platform: UART1
+ * here (AMY_PIN_MIDI_OUT), CoreMIDI on the mac, WebMIDI in a browser. */
+static mp_obj_t c_amy_midi_out(mp_obj_t buf_in)
+{
+    mp_buffer_info_t bi;
+    mp_get_buffer_raise(buf_in, &bi, MP_BUFFER_READ);
+    if (bi.len == 0)
+        return mp_const_none;
+    amy_external_midi_output((uint8_t *)bi.buf, (uint32_t)bi.len);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_midi_out_obj, c_amy_midi_out);
+
 /* c_amy.midi_hook() — (re)take amy's external MIDI hook and report the
  * ring state. Exposed because the hook is a single slot that anything in
  * amy may claim: this is how a host takes it back without a reboot. */
@@ -944,6 +966,7 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
 #endif
     {MP_ROM_QSTR(MP_QSTR_midi_in), MP_ROM_PTR(&c_amy_midi_in_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_bytes), MP_ROM_PTR(&c_amy_midi_bytes_obj)},
+    {MP_ROM_QSTR(MP_QSTR_midi_out), MP_ROM_PTR(&c_amy_midi_out_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_debug), MP_ROM_PTR(&c_amy_midi_debug_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_hook), MP_ROM_PTR(&c_amy_midi_hook_obj)},
     {MP_ROM_QSTR(MP_QSTR_set_cv_from_osc), MP_ROM_PTR(&c_amy_set_cv_from_osc_obj)},
