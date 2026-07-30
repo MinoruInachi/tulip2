@@ -1888,6 +1888,26 @@ MIDI on UART1 46/47):
   `midi.add` subscriber — `F8` and `F0..F7` are exactly the two that DID
   reach the outside world, so between the two directions every message
   type is covered.
+
+  **`tools/midi_bench.py` is the other half**, and reading the port from
+  code rather than off a monitor window is the whole point of it: it
+  drives the board over serial and watches CoreMIDI itself, both
+  directions, every message class, and then drives midicontrol with
+  injected touches so the chain from a finger on the glass to a CC on
+  this Mac is one run. All green 2026-07-30 — `b0 01 7f` / `b0 01 00` off
+  fader 1, `b0 11 4a` off knob 1, `b0 40 6f` after a reassignment. It
+  needs python-rtmidi and pyserial in a venv; it is a bench tool, not a
+  build dependency, and it says so when they are missing.
+
+  **The fault that started all this never reproduced once the cables were
+  re-seated and the port was read from code.** The readings that sent me
+  chasing it — every channel-voice status byte arriving as `00`, system
+  bytes and data clean — came off a monitor window while an AMYboard web
+  editor (WebMIDI) was also holding the interface. That is a suspicion
+  and not a diagnosis; nobody has reproduced it deliberately. The lesson
+  that IS earned: **a second MIDI client on the same interface is a
+  variable, so close them before believing a wire fault**, and prefer
+  reading the port yourself over reporting what a monitor drew.
 - **AMYBOARD_SHELL**: the full AMYboard with its S3 held in reset, P4 as
   I2S slave on the PCM9211's 512·fs clock. Ear-verified 2026-07-21.
 
