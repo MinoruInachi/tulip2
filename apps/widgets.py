@@ -128,22 +128,35 @@ def main():
     ks.value = 0.5
 
     # ---------------------------------------------------------- slider
-    # surfer.slider(x, y, w, h) — VERTICAL only (the cap centers on the
-    # finger and drags along h); value is a float 0..1.
+    # surfer.slider(x, y, w, h) — the SHAPE says everything: w > h is a
+    # horizontal one, and a cross-axis narrower than the full fader cap
+    # (30px) is the COMPACT one, a thin bar with a small handle riding
+    # across it. Value is a float 0..1 either way. The two on the right
+    # are 24px across against the mixer fader's 48.
     card(340, 246, 220, 190, "slider")
-    s_out = readout(360, 404, "0.75  0.25")
+    s_out = readout(360, 404, "0.75  0.25  0.50  0.90")
 
     def slider_moved(_v):
-        s_out.set_text("%.2f  %.2f" % (s1.value, s2.value))
-    s1 = surfer.slider(370, 286, 48, 108)
+        s_out.set_text("%.2f  %.2f  %.2f  %.2f"
+                       % (s1.value, s2.value, s3.value, s4.value))
+    s1 = surfer.slider(366, 286, 48, 108)
     s1.callback = slider_moved
     root.add(s1)
-    s2 = surfer.slider(450, 286, 48, 108)
+    s2 = surfer.slider(426, 286, 48, 108)
     s2.callback = slider_moved
     root.add(s2)
+    s3 = surfer.slider(500, 286, 24, 108)
+    s3.callback = slider_moved
+    root.add(s3)
+    s4 = surfer.slider(534, 286, 24, 108)
+    s4.callback = slider_moved
+    root.add(s4)
     s1.value = 0.75
     s2.value = 0.25
-    root.add(surfer.label("vertical only", 360, 420, DIM, FONT_SMALL))
+    s3.value = 0.50
+    s4.value = 0.90
+    root.add(surfer.label("48px", 372, 420, DIM, FONT_SMALL))
+    root.add(surfer.label("24px", 502, 420, DIM, FONT_SMALL))
 
     # -------------------------------------- scrollview + scrollbar (v)
     # The canonical pair: the scrollview owns the content, the bar owns
