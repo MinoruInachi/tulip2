@@ -309,6 +309,16 @@ test-taskbar: mac $(TASKBAR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_taskbar.py)
 
+# the tracker, headless: the keyboard (where `1` is a note cut and where
+# it is the digit 1), the slot budget, the transport, and the two rules
+# it could break in silence -- that a backgrounded music app keeps
+# playing, and that a drum kit only sounds on a synth number that is
+# also a MIDI channel.
+.PHONY: test-tracker
+test-tracker: mac $(VOICES_PATCHES) $(TASKBAR_ASSETS)
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		$(MPY_UNIX) $(abspath tools/test_tracker.py)
+
 # Rally 1000's rule engine, headless: whole games played by the app's own
 # AI on both sides. It counts the deck after every single card, which is
 # the only way to catch a card played twice, and it needs the games rather

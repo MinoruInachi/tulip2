@@ -1,0 +1,331 @@
+"""Headless test of the tracker: the keyboard, the transport, the budget.
+
+Run by `make test-tracker`. Everything here was either wrong while
+writing the app or is a rule the app would break silently:
+
+  * `1` MEANS TWO THINGS and which one depends on the field the cursor
+    is in — a note cut in the note column, the hex digit 1 in a velocity
+    column. The first version tested for it before the field split, so
+    typing a velocity of 0x1f wrote `===` over the note instead. That
+    overloading is how every tracker keyboard works and it has no other
+    guard, so it is checked in both directions.
+  * THE SLOT BUDGET. AMY has 256 sequencer slots for the whole machine
+    and this app takes 128, so a 4x64 grid can be filled past what will
+    play. Dropping notes silently is the worst thing a sequencer can do,
+    so a full pattern has to report the overflow and must not raise.
+  * A MUSIC APP DOES NOT STOP WHEN YOU SWITCH AWAY FROM IT. That is the
+    repo's rule and the reason playback lives in AMY's C sequencer at
+    all, and it is one line away from being broken by a `deactivate`
+    that mutes — which is exactly what a game's deactivate should do.
+    So: play, background it, and check the block is still live.
+  * `sequencer_run=0` IS THE MACHINE'S CLOCK. Stopping the transport
+    here must mute this app's own Seq and nothing else, or the drum
+    machine in the next window stops too. Every wire message is
+    captured and the whole session is checked for one.
+  * THE PICKER IS AUDITIONED AS YOU MOVE, so cancelling has to put the
+    old patch back — otherwise looking through the list changes the
+    instrument whether you chose anything or not.
+  * SAVE/LOAD round-trips, since a tracker you cannot save is a toy.
+
+Prints OK or FAIL and exits non-zero on failure.
+"""
+import sys
+
+import surfer
+
+import synth
+import ui
+
+fails = []
+
+
+def check(what, ok, detail=""):
+    if not ok:
+        fails.append("%s %s" % (what, detail))
+    print("%-52s %s%s" % (what, "ok" if ok else "FAIL",
+                          "" if ok else "  " + detail))
+
+
+def eq(what, got, want):
+    check(what, got == want, "got %r, wanted %r" % (got, want))
+
+
+# ---- capture the wire, the way test_synth does --------------------------
+sent = []
+_amy = synth._wire
+if _amy is not None:
+    _real = _amy.send_raw
+
+    def _spy(m):
+        for part in m.split("Z"):
+            if part:
+                sent.append(part + "Z")
+        _real(m)
+    _amy.send_raw = _spy
+
+
+surfer.init(ui.W, ui.H)
+host = ui.UIScreen("host")          # stand-in for the REPL: app #0
+host.present()
+
+import tracker                      # noqa: E402  -- builds on import
+
+t = tracker
+scr = t.screen
+
+
+def frame(n=1):
+    for _ in range(n):
+        scr.frame_cb(scr)
+
+
+def key(text, shift=False):
+    surfer._key(surfer.KEY_TEXT, text, shift)
+    frame()
+
+
+def special(kind):
+    surfer._key(kind, "", False)
+    frame()
+
+
+def tap(x, y):
+    surfer._touch(x, y, surfer.TOUCH_DOWN)
+    surfer._touch(x, y, surfer.TOUCH_UP)
+    frame()
+
+
+def cell(row, chan, pat=None):
+    return t.pattern(pat)[row][chan]
+
+
+# ---- 1. it came up, and the demo is in it -------------------------------
+check("the app presented", ui.current() is scr, str(ui.current()))
+check("a sequencer block was allocated", t.seq.count > 0, str(t.seq))
+check("the demo has events", t.state["events"] > 40,
+      str(t.state["events"]))
+check("...and they fit the budget", t.state["over"] == 0,
+      "over by %d" % t.state["over"])
+eq("channel 4 is a drum kit", t.is_kit(t.chans[3].patch), True)
+eq("a melodic channel is polyphonic", t.chans[0].melodic.polyphony, t.POLY)
+
+
+def kit_lands_on_itself(n):
+    """amy re-routes a kit's notes to MIDI channel ((n-1) & 15) + 1 to
+    pick up the note->sample table (patches.c). Anywhere but 1..16 that
+    is a DIFFERENT synth: on 19 it prints `synth 3 not defined` and is
+    silent, and on 17 it says nothing at all and plays amy's default
+    Juno. That second one is why this is a test and not a comment."""
+    return ((n - 1) & 0x0F) + 1 == n
+
+
+for _i, _c in enumerate(t.chans):
+    if t.is_kit(_c.patch):
+        check("channel %d's kit is on a synth a kit works on" % (_i + 1),
+              kit_lands_on_itself(_c.number()),
+              "synth %d re-routes to %d"
+              % (_c.number(), ((_c.number() - 1) & 0x0F) + 1))
+eq("...which is the machine's drum channel", t.chans[3].number(),
+   t.DRUM_SYNTH)
+check("a melodic channel is NOT on it",
+      t.chans[0].number() != t.DRUM_SYNTH, str(t.chans[0].number()))
+
+# ---- 2. the layout adds up ----------------------------------------------
+check("the pattern block fits the grid", t.X0 + t.BLOCK <= t.COLS,
+      "%d + %d vs %d" % (t.X0, t.BLOCK, t.COLS))
+check("enough rows to be worth looking at", t.VIS >= 8, str(t.VIS))
+check("the buttons fit inside the block",
+      all(x1 <= t.X0 + t.BLOCK for _x0, x1, _a in scr.buttons),
+      str(scr.buttons))
+check("the cell fits its column", t.CIN + t.CELLW <= t.CHW,
+      "%d + %d vs %d" % (t.CIN, t.CELLW, t.CHW))
+
+# ---- 3. typing notes ----------------------------------------------------
+t.state["pat"] = 6                  # an empty one, away from the demo
+t.state["row"], t.state["chan"], t.state["field"] = 0, 0, 0
+t.state["oct"], t.state["step"] = 4, 1
+t.state["vel"] = 0x60
+key("z")
+eq("z at octave 4 writes middle C", cell(0, 0), (60, 0x60))
+eq("...and the cursor dropped by the step", t.state["row"], 1)
+key("q")
+eq("q is the octave above", cell(1, 0), (72, 0x60))
+t.state["step"] = 0
+t.state["row"] = 2
+key("m")
+eq("m is a B", cell(2, 0), (71, 0x60))
+
+# ---- 4. the `1` overload, in both directions ----------------------------
+t.state["row"], t.state["field"] = 3, 0
+key("z")
+key("1")
+eq("1 in the NOTE field is a cut", cell(3, 0), (-1, 0))
+t.state["row"] = 4
+key("z")
+t.state["field"] = 1
+key("1")
+t.state["field"] = 2
+key("f")
+eq("1 in a VELOCITY field is the digit", cell(4, 0), (60, 0x1f))
+t.state["field"] = 1
+key("f")
+eq("...and velocity clamps at 127", cell(4, 0), (60, 127))
+t.state["field"] = 0
+
+# ---- 5. clearing --------------------------------------------------------
+special(surfer.KEY_DELETE)
+eq("delete clears the cell", cell(4, 0), None)
+
+# ---- 6. the transport ---------------------------------------------------
+t.state["pat"] = 0                  # back to the demo
+t.need_rebuild()
+frame()
+before = len(sent)
+key(" ")
+check("space starts it", t.state["playing"], "")
+check("...and the block is live", not t.seq.muted, "")
+check("...and events went out",
+      any("H" in m and "H0,0," not in m for m in sent[before:]),
+      "%d messages" % (len(sent) - before))
+
+# ---- 7. THE RULE: backgrounded, it keeps playing ------------------------
+scr.deactivate_cb(scr)
+check("deactivate does NOT mute the pattern", not t.seq.muted,
+      "a music app that stops when you look away is the bug this "
+      "whole design exists to prevent")
+scr.activate_cb(scr)
+frame()
+
+# ---- 8. stopping is OURS, not the machine's -----------------------------
+key(" ")
+check("space stops it", not t.state["playing"], "")
+check("...by muting our own block", t.seq.muted, "")
+check("...and never with sequencer_run=0",
+      not any("zY0" in m for m in sent),
+      [m for m in sent if "zY0" in m])
+
+# ---- 9. the instrument picker -------------------------------------------
+t.state["chan"] = 2
+was = t.chans[2].patch
+special(surfer.KEY_ENTER)
+eq("enter opens the picker", t.state["mode"], "pick")
+special(surfer.KEY_DOWN)
+special(surfer.KEY_DOWN)
+check("moving auditions a different patch", t.chans[2].patch != was,
+      "%r" % t.chans[2].patch)
+key(ui.QUIT_KEY)
+eq("cancel closes it", t.state["mode"], "pattern")
+eq("...and puts the patch back", t.chans[2].patch, was)
+
+special(surfer.KEY_ENTER)
+opened_on = t.state["pick"]["bank"]
+eq("it opens on the bank the patch is in", opened_on, 1)   # 141 is DX7
+key("\t")
+eq("tab moves to the next bank", t.state["pick"]["bank"], 2)
+key("\t")
+eq("...and wraps", t.state["pick"]["bank"], 0)
+key("\t")
+special(surfer.KEY_DOWN)
+picked = t.state["pick"]["sel"]
+special(surfer.KEY_ENTER)
+eq("enter sets it", t.chans[2].patch, picked)
+check("...from the DX7 bank", 128 <= picked < 256, str(picked))
+
+# ...and round the houses: a melodic channel sent through the Drums bank
+# and back must come out on its own synth again, with its voices.
+t.state["chan"] = 1
+mel_was = t.chans[1].patch
+mel_num = t.chans[1].melodic.number
+special(surfer.KEY_ENTER)
+t.picker_set_bank(2)
+frame()
+eq("a kit sends that channel to the drum synth", t.chans[1].number(),
+   t.DRUM_SYNTH)
+check("...and two columns then share one kit",
+      t.chans[1].kit_shared_with(t.chans) == [3],
+      str(t.chans[1].kit_shared_with(t.chans)))
+t.picker_set_bank(0)
+frame()
+special(surfer.KEY_ENTER)
+eq("...and coming back gives its own synth back",
+   t.chans[1].number(), mel_num)
+t.chans[1].set_patch(mel_was)
+
+# ---- 10. muting ---------------------------------------------------------
+t.state["chan"] = 0
+evs = t.state["events"]
+key("\x0b")                          # ^K
+frame()
+check("^K mutes the channel", t.chans[0].muted, "")
+check("...and its events leave the sequencer", t.state["events"] < evs,
+      "%d -> %d" % (evs, t.state["events"]))
+key("\x0b")
+frame()
+eq("...and come back", t.state["events"], evs)
+
+# ---- 11. touch ----------------------------------------------------------
+t.state["row"], t.state["chan"], t.state["field"] = 0, 0, 0
+t.state["top"] = 0
+want_row = min(5, t.VIS - 1)
+tap(t.GX + (t.cell_x(2) + t.FIELD_X[1]) * t.CW + t.CW // 2,
+    t.GY + (t.R_FIRST + want_row) * t.CH + t.CH // 2)
+eq("a tap lands on that row", t.state["row"], want_row)
+eq("...that channel", t.state["chan"], 2)
+eq("...and that field", t.state["field"], 1)
+
+x0, _x1, _a = scr.buttons[0]
+tap(t.GX + (x0 + 1) * t.CW, t.GY + t.R_BTN * t.CH + t.CH // 2)
+check("the play button plays", t.state["playing"], "")
+x0, _x1, _a = scr.buttons[1]
+tap(t.GX + (x0 + 1) * t.CW, t.GY + t.R_BTN * t.CH + t.CH // 2)
+check("the stop button stops", not t.state["playing"], "")
+
+# ---- 12. the budget, filled past its end --------------------------------
+t.state["pat"] = 7
+full = t.pattern(7)
+for r in range(t.ROWS):
+    for c in range(t.CHANNELS):
+        full[r][c] = (48 + (r % 12), 0x40)
+t.rebuild()
+eq("a full grid writes exactly the budget", t.state["events"], t.seq.count)
+eq("...and reports the rest", t.state["over"],
+   t.ROWS * t.CHANNELS - t.seq.count)
+check("...rather than raising", True, "")
+
+# ---- 13. save and load --------------------------------------------------
+t.state["pat"] = 6
+path = "test_tracker_song.trk"
+t.save_song(path)
+keep = [[cell(r, c, 6) for c in range(t.CHANNELS)] for r in range(t.ROWS)]
+kept_patch = t.chans[2].patch
+t.state["patterns"][6] = None
+t.chans[2].set_patch(0)
+t.load_song(path)
+back = [[cell(r, c, 6) for c in range(t.CHANNELS)] for r in range(t.ROWS)]
+eq("a song round-trips", back, keep)
+eq("...with its patches", t.chans[2].patch, kept_patch)
+try:
+    import os
+    os.remove(path)
+except OSError:
+    pass
+
+t.load_song("no_such_song.trk")
+check("a missing file is a message, not a traceback",
+      t.state["msg"].find("could not read") >= 0, t.state["msg"])
+
+# ---- 14. quitting is silence and the numbers back -----------------------
+held = len(synth.owned("tracker"))
+check("it holds AMY numbers while running", held > 0, str(held))
+scr.quit()
+eq("quit gives them all back", len(synth.owned("tracker")), 0)
+check("...and never stopped the machine's clock",
+      not any("zY0" in m for m in sent), "")
+
+print()
+if fails:
+    print("TRACKER FAIL: %d" % len(fails))
+    for f in fails:
+        print("  " + f)
+    sys.exit(1)
+print("TRACKER OK")

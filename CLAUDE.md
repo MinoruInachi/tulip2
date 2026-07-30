@@ -329,6 +329,54 @@ nominal). tb303 shares out the octaves under a ceiling instead, which is
 also what the hardware does: with the filter already open there is
 nothing left for the envelope to open.
 
+`tracker` is a four-channel pattern tracker and it is **all textgrid** —
+one grid node and a backing rect, no widget anywhere. A tracker's screen
+IS a grid of text, which is why the format won, and the taps it takes
+(a cell to move the cursor, a word along the bottom row to press it) are
+arithmetic on the cell size rather than nodes: surfer cannot hit-test a
+textgrid per cell and does not need to.
+
+**The layout is computed from `surfer.font(ui.FONT_MONO).cell_w/cell_h`,
+never written down**, because the house mono face is a PREFERENCE.
+mono16 gives 102x24 — 19 pattern rows — and mono24 gives 73x16, or 11,
+with the four columns narrowing to suit. A hardcoded column table would
+have been wrong on the glass the first time somebody changed the font.
+
+Playback is in AMY's C sequencer, which is not an optimisation but the
+only shape obeying the rule above: a backgrounded app's `frame()` never
+runs, so notes scheduled from Python would stop the moment you went to
+the REPL. `frame()` only moves the playhead. Two consequences:
+
+- **A slot per event, out of the machine's 256.** It asks for 128 —
+  gamma9001's own footprint, so two music apps of this size fit — down a
+  ladder (128, 96, 64) when something got there first. 4x64 is 256
+  cells, so the budget fills half the grid; the header carries
+  `ev 79/128` at all times and the status line complains the instant a
+  note is dropped, because a note you typed that does not sound with no
+  explanation is the worst thing a sequencer can do.
+- **Note-offs are not automatic** — one would double the cost of every
+  note. A note sounds until the next one in that channel replaces it,
+  which is what a tracker does anyway; `1` writes an explicit `===`.
+
+**Rebuilding the pattern is three messages, not eighty.** `Seq.set()`
+writes straight through while the block is live, so 79 events would be
+79 `send_raw` calls (~55 ms on the P4X — synth.py has the measurement).
+Muting first puts the block in record-only mode, every `set()` then only
+builds its wire string, and `unmute()` sends the lot in one batch. An
+edit while playing is a wipe and a write. `frame()` coalesces, so a held
+key costs one rebuild and not one per character.
+
+Its keyboard is Impulse Tracker's, and **a character means different
+things in different columns**: `z s x d c v...` and `q 2 w 3 e...` are
+the two piano rows in the NOTE field, `0-9 a-f` are the velocity's two
+hex digits in the other two, and `1` is a note cut in the first and the
+digit 1 in the rest. That overloading has no guard other than testing
+the field first, so `make test-tracker` drives it both ways.
+
+Songs save as a **Python literal** — `repr` out, `eval` back — the same
+choice prefs.py makes and for the same reason: this machine has an
+editor, so `edit("song.trk")` beats a format needing a parser.
+
 `solitaire` plays **Klondike and Golf**, chosen by the `game:` button.
 Golf is 35 cards face up in seven columns of five, one foundation started
 from the stock, and any card at the FOOT of a column goes on it if it is
@@ -663,13 +711,45 @@ Where the numbers come from, and why:
 | oscs | **top-down** | AMY's voice allocator scans up from `AMY_OSCS/2` and from 0 (patches.c), so raw oscs are safest at the far end. Best-effort only: AMY does not know an osc is spoken for and will still hand out a busy one when the pool is dry |
 | slots | **0+, contiguous** | 256 of them, and gamma9001 alone wants 128 |
 
+**A DRUM KIT CANNOT GO ON AN ALLOCATED SYNTH NUMBER AT ALL**, which is
+the one place that table has a hole in it. A kit (patch 384+, and 258)
+is not really an instrument — it is a table of MIDI note commands, one
+per drum — and amy plays it by sending the note back out through the
+MIDI interface to pick that table up (`patches.c`, under
+`SYNTH_FLAGS_NOTES_VIA_MIDI`):
+
+```c
+bytes[0] = 0x90 + (0x0F & (e->synth - 1));
+```
+
+So the note arrives at MIDI channel `((n - 1) & 15) + 1`, and
+`amy_midi.c` aims channel *n* at synth *n* — meaning a kit only lands
+back on **itself** for n in 1..16. Allocated numbers start at 17, so a
+kit put on one plays somewhere else entirely. Measured: a kit on synth
+19 prints `synth 3 not defined` three times and is silent, and one on
+synth **17 prints nothing at all and quietly plays AMY's default Juno**,
+which is much the worse of the two — it sounds like a patch that came
+out wrong rather than like a bug, and there is no error anywhere to go
+looking for.
+
+The answer is `adopt(10)`, and it is not a workaround: `AMY_MIDI_CHANNEL_DRUMS`
+is the drum channel this machine has, so several columns of a tracker
+pointing at it is exactly what several tracks on MIDI channel 10 have
+always meant. tracker's drum channels do that (and say so in the status
+line when a second one joins); parallax already did.
+
 Other pieces:
 
 - `synth.adopt(10)` **shares** one of AMY's standing synths — parallax
-  plays the GM drum kit this way. Registered like anything else so
+  and tracker both play the GM drum kit this way, and per the paragraph
+  above it is the ONLY way to play one. Registered like anything else so
   `report()` and `mute()` see it, but `release()` only lets go, and
   `mute()` is all-notes-off *without* `synth_level=0`, because a level is
   a persistent property of a synth we are only borrowing.
+- `Synth(polyphony=n)` with **no patch** reserves the number and sends
+  nothing, which is right — but it means AMY has never heard of that
+  number, so an `all_off()` on it prints `synth 20 not defined`. Check
+  `.configured` before silencing a synth that may never have played.
 - `synth.send(...)` is for what genuinely IS machine-wide — tempo,
   volume, reverb, `sequencer_run`. Not allocated, just passed through.
   An app that changes one owns putting it back on activate.
@@ -1456,6 +1536,11 @@ make test-rally   # headless: 40 whole games of Rally 1000, both sides
 make test-rally-ui # ... and its HAND, driven by real taps: the two marks
                   # on a picked-up card, the three ways out of it, and a
                   # Coup Fourre offer left standing while the Pilot waits
+make test-tracker # headless: the tracker's keyboard (where `1` is a cut
+                  # and where it is the digit 1), the slot budget, the
+                  # transport, and the two rules it can break in
+                  # silence -- backgrounded playback, and a drum kit
+                  # only sounding on a synth that is a MIDI channel
 make test-taskbar # headless: the bar's slot layout at every app count,
                   # which button is sunken, the close boxes, and that
                   # the launcher dismisses on a tap anywhere else
@@ -1478,8 +1563,8 @@ make web-run      # ... served on :8000
 ```
 
 `make test`, `make test-synth`, `make test-edit`, `make test-rally`,
-`make test-rally-ui`, `make test-taskbar`, `make test-crash` and
-`make lint` must stay green.
+`make test-rally-ui`, `make test-taskbar`, `make test-tracker`,
+`make test-crash` and `make lint` must stay green.
 Device-only work uses `make esp32-p4-flash PORT=/dev/...` (or
 `esp32-p4x-flash`).
 

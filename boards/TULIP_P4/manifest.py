@@ -68,6 +68,10 @@ module("solitaire.py", base_path="$(BOARD_DIR)/../../apps")
 module("card_assets.py", base_path="$(BOARD_DIR)/../../build/gen")
 # the TB-303: one AMY osc through a resonant lowpass, on the real panel
 module("tb303.py", base_path="$(BOARD_DIR)/../../apps")
+# a four-channel pattern tracker, all of it on one textgrid: `import
+# tracker`. It needs voices_patches for the instrument picker's names,
+# which voices.py already freezes above.
+module("tracker.py", base_path="$(BOARD_DIR)/../../apps")
 # multitouch scribble pad, for looking at the touchscreen: `import paint`
 module("paint.py", base_path="$(BOARD_DIR)/../../apps")
 # every surfer widget on one screen, with live readouts: `import widgets`

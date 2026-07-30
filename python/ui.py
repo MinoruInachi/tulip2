@@ -177,8 +177,9 @@ FROZEN_MODULES = ("amy", "amyboard", "amybench", "bench", "editor",   # device
                   "fontshow", "midi", "midimon",
                   "forest", "gamma9001", "padtest", "parallax", "pulse", "space",
                   "paint", "prefs", "rally", "settings", "solitaire", "synth",
-                  "tb303", "voices", "widgets")   # everything importable;
-                              # FROZEN_APPS is the subset that is an app
+                  "tb303", "tracker", "voices", "widgets")  # everything
+                              # importable; FROZEN_APPS is the subset
+                              # that is an app
 # web (bindings/tulip5/web/manifest.py) is smaller: no c_amy is built for
 # the browser, so every app that makes a sound is left out rather than
 # listed here and then failing to import. `synth` is the exception and
@@ -245,7 +246,7 @@ def modules():
 FROZEN_APPS = ("amyboard", "editor", "fontshow", "forest", "gamma9001",
                "midimon", "padtest", "paint",
                "parallax", "pulse", "rally", "settings", "solitaire", "space",
-               "tb303", "voices", "widgets")
+               "tb303", "tracker", "voices", "widgets")
 
 _is_app_cache = {}
 
