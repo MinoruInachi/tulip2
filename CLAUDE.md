@@ -1692,6 +1692,17 @@ make web-run      # ... served on :8000
 `make test-rally-ui`, `make test-taskbar`, `make test-tracker`,
 `make test-midicontrol`, `make test-crash` and `make lint` must stay
 green.
+
+**Every one of them runs on the DESKTOP, so the device boot path has no
+test at all**, and that gap has a shape worth knowing: anything the unix
+port has and the esp32 port does not will pass the whole suite and then
+fail on the glass. `os.getenv` is the one that bit — it exists only on
+unix, tulip.py read `SURF_SHOT_FRAME` through it without the guard its
+neighbours had, and the board came up on the backlight, threw
+`AttributeError` before there was a console to print it to, dropped to
+the serial REPL and drew nothing. A green `make test` says nothing about
+this; the only check is a flash. When touching code that runs before
+`Console` exists, look for the desktop-only call.
 Device-only work uses `make esp32-p4-flash PORT=/dev/...` (or
 `esp32-p4x-flash`).
 
