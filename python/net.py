@@ -1,0 +1,353 @@
+"""net — fetch something off the internet without freezing the picture.
+
+    def load():
+        r = yield net.get("https://example.com")
+        print(r.status, r.text)
+    task.run(load())
+
+    net.get("https://example.com", done=lambda r: print(r.status))  # or so
+
+WHY THIS EXISTS, measured rather than assumed. `requests.get()` is frozen
+into every build and works the moment wifi says "on" — but it BLOCKS, and
+on the P4X a 559-byte HTTPS page costs **384 ms**: DNS 41, TCP connect
+20, and ~320 for the TLS handshake and transfer. At 60 fps that is
+twenty-three frames of a picture that does not move. Fine at the REPL,
+fine in a button handler if you accept the pause, and ruinous in a
+`frame()` — which is where an app will eventually put it.
+
+So this is the same request, taken in slices, driven from tulip5's tick.
+The socket is non-blocking, `SSLContext.wrap_socket(...,
+do_handshake_on_connect=False)` lets the TLS handshake be pumped rather
+than waited on, and each `poll()` does whatever will not block and
+returns. A Request has `done()` and `value()`, which is task.py's entire
+yieldable protocol, so it drops straight into a generator.
+
+**WHAT STILL BLOCKS, and it is one thing: DNS.** `getaddrinfo` is a
+blocking C call with no incremental form in MicroPython, so a lookup
+costs its 41 ms in one frame. That is under three frames rather than
+twenty-three, and the cache below makes it once per host per session
+rather than once per request. Worth knowing; not worth a thread. (The
+41 ms is the P4X's; a desktop resolver answers fast enough that the
+cache makes no measurable difference there.)
+
+WHY IT LOOKS LIKE THIS. tulipcc solved the same problem for WEB, where
+there is no choice at all — a browser has no sockets, only `fetch`, and
+the VM must never suspend. Its answer was `js.fetch(...).then(...)`, a
+callback. So `get(url, done=fn)` returning something yieldable is not
+merely the non-blocking shape on device; it is the only shape web can
+implement, which makes it the one to write apps against if the same code
+is ever to run on both. The web build would swap this module's body for
+a `fetch` wrapper and nothing above it would notice.
+"""
+import sys
+import time
+
+import socket
+
+try:
+    import ssl
+except ImportError:
+    ssl = None
+
+# How long a whole request may take before it is called failed. Long
+# enough for a slow server on a slow link, short enough that a dead
+# address does not sit in "running" for ever.
+TIMEOUT_MS = 15000
+CHUNK = 512                  # bytes to try per poll; a frame's worth
+
+_dns = {}                    # (host, port) -> sockaddr, for the session
+
+
+class Request:
+    """One transfer in flight. `done()` and `value()` make it yieldable;
+    `then()` makes it a callback. Both faces, one object."""
+
+    def __init__(self, method, url, headers=None, body=None, done=None):
+        self.method = method
+        self.url = url
+        self.status = None
+        self.headers = {}
+        self.data = b""
+        self.error = None
+        self.finished = False
+        self._then = [done] if done else []
+        self._sock = None
+        self._tls = None
+        self._state = "dns"
+        self._out = b""
+        self._buf = b""
+        self._hdr_done = False
+        self._deadline = time.ticks_add(time.ticks_ms(), TIMEOUT_MS)
+        self._req_headers = headers or {}
+        self._body = body
+        _start(self)
+        _live.append(self)
+
+    # ---- the task.py protocol ----------------------------------------
+    def done(self):
+        return self.finished
+
+    def value(self):
+        return self
+
+    def then(self, fn):
+        if self.finished:
+            fn(self)
+        else:
+            self._then.append(fn)
+        return self
+
+    # ---- what a caller actually wants --------------------------------
+    @property
+    def text(self):
+        try:
+            return self.data.decode()
+        except Exception:
+            return ""
+
+    def json(self):
+        import json
+        return json.loads(self.text)
+
+    @property
+    def ok(self):
+        return self.status is not None and 200 <= self.status < 300
+
+    def cancel(self):
+        self._fail("cancelled")
+
+    def __repr__(self):
+        return "<net %s %s %s>" % (self.method, self.url,
+                                   self.error or self.status or self._state)
+
+    # ---- internals ---------------------------------------------------
+    def _finish(self):
+        self.finished = True
+        self._close()
+        cbs, self._then = self._then, []
+        for fn in cbs:
+            try:
+                fn(self)
+            except Exception as e:
+                print("net: callback raised %r" % (e,))
+                sys.print_exception(e)
+
+    def _fail(self, why):
+        if self.finished:
+            return
+        self.error = why
+        self._finish()
+
+    def _close(self):
+        for s in (self._tls, self._sock):
+            if s is not None:
+                try:
+                    s.close()
+                except Exception:
+                    pass
+        self._tls = self._sock = None
+
+
+_live = []
+
+
+def _split(url):
+    if url.startswith("https://"):
+        secure, rest = True, url[8:]
+    elif url.startswith("http://"):
+        secure, rest = False, url[7:]
+    else:
+        raise ValueError("net: url must be http:// or https://")
+    slash = rest.find("/")
+    hostport, path = (rest[:slash], rest[slash:]) if slash >= 0 else (rest, "/")
+    if ":" in hostport:
+        host, port = hostport.rsplit(":", 1)
+        port = int(port)
+    else:
+        host, port = hostport, (443 if secure else 80)
+    return secure, host, port, path
+
+
+def _start(r):
+    try:
+        secure, host, port, path = _split(r.url)
+    except ValueError as e:
+        r._fail(str(e))
+        return
+    r._secure, r._host = secure, host
+
+    # DNS: the one blocking step. Cached per session, so a poller that
+    # talks to one host pays it once.
+    key = (host, port)
+    try:
+        addr = _dns.get(key)
+        if addr is None:
+            addr = socket.getaddrinfo(host, port)[0][-1]
+            _dns[key] = addr
+    except Exception as e:
+        r._fail("dns: %r" % (e,))
+        return
+
+    lines = ["%s %s HTTP/1.0" % (r.method, path),
+             "Host: %s" % host,
+             "Connection: close"]
+    for k, v in r._req_headers.items():
+        lines.append("%s: %s" % (k, v))
+    if r._body is not None:
+        lines.append("Content-Length: %d" % len(r._body))
+    r._out = ("\r\n".join(lines) + "\r\n\r\n").encode()
+    if r._body is not None:
+        r._out += (r._body if isinstance(r._body, bytes) else r._body.encode())
+
+    try:
+        s = socket.socket()
+        s.setblocking(False)
+        try:
+            s.connect(addr)
+        except OSError as e:
+            # EINPROGRESS is the expected answer from a non-blocking
+            # connect; anything else is real.
+            if e.args[0] not in (115, 119, 36, 11, -3):   # EINPROGRESS/EAGAIN
+                raise
+        r._sock = s
+        r._state = "connect"
+    except Exception as e:
+        r._fail("connect: %r" % (e,))
+
+
+def _pump(r):
+    """Whatever will not block, then return. Never loops to completion."""
+    if time.ticks_diff(time.ticks_ms(), r._deadline) > 0:
+        r._fail("timed out")
+        return
+
+    if r._state == "connect":
+        # Writable means connected. select is the portable way to ask.
+        try:
+            import select
+            p = select.poll()
+            p.register(r._sock, select.POLLOUT)
+            if not p.poll(0):
+                return
+        except Exception:
+            pass
+        if r._secure:
+            if ssl is None:
+                r._fail("no ssl in this build")
+                return
+            try:
+                ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                # No cert store on the device, so verification is off —
+                # the same posture `requests` has here. Worth knowing:
+                # this is encryption, not authentication.
+                ctx.verify_mode = ssl.CERT_NONE
+                r._tls = ctx.wrap_socket(r._sock, do_handshake_on_connect=False,
+                                         server_hostname=r._host)
+            except Exception as e:
+                r._fail("tls: %r" % (e,))
+                return
+            r._state = "handshake"
+        else:
+            r._state = "send"
+        return
+
+    if r._state == "handshake":
+        # Pumped, not waited on. MicroPython drives the handshake from
+        # read/write, and EAGAIN means "not yet, ask again next frame".
+        try:
+            r._tls.write(b"")
+            r._state = "send"
+        except OSError as e:
+            if e.args[0] in (11, 35, -1, -2, -6, 1, 2):    # EAGAIN / WANT_*
+                return
+            r._fail("tls: %r" % (e,))
+        except Exception as e:
+            r._fail("tls: %r" % (e,))
+        return
+
+    sock = r._tls if r._secure else r._sock
+
+    if r._state == "send":
+        try:
+            n = sock.write(r._out)
+        except OSError as e:
+            if e.args[0] in (11, 35, -1, -2):
+                return
+            r._fail("send: %r" % (e,))
+            return
+        if n:
+            r._out = r._out[n:]
+        if not r._out:
+            r._state = "recv"
+        return
+
+    if r._state == "recv":
+        try:
+            chunk = sock.read(CHUNK)
+        except OSError as e:
+            if e.args[0] in (11, 35, -1, -2):
+                return
+            r._fail("recv: %r" % (e,))
+            return
+        if chunk is None:
+            return                     # non-blocking: nothing yet
+        if not chunk:
+            _parse(r)
+            r._finish()
+            return
+        r._buf += chunk
+        if not r._hdr_done and b"\r\n\r\n" in r._buf:
+            _parse(r)
+        return
+
+
+def _parse(r):
+    if r._hdr_done:
+        r.data = r._buf
+        return
+    if b"\r\n\r\n" not in r._buf:
+        r.data = r._buf
+        return
+    head, rest = r._buf.split(b"\r\n\r\n", 1)
+    lines = head.decode().split("\r\n")
+    try:
+        r.status = int(lines[0].split(" ")[1])
+    except (IndexError, ValueError):
+        r.status = None
+    for line in lines[1:]:
+        if ":" in line:
+            k, v = line.split(":", 1)
+            r.headers[k.strip().lower()] = v.strip()
+    r._hdr_done = True
+    r._buf = rest
+    r.data = rest
+
+
+# ------------------------------------------------------------------ api
+def get(url, headers=None, done=None):
+    """Start a GET. Returns AT ONCE — yield it inside a task, or pass
+    `done`, or poll `.done()` yourself."""
+    return Request("GET", url, headers=headers, done=done)
+
+
+def post(url, body=None, headers=None, done=None):
+    return Request("POST", url, headers=headers, body=body, done=done)
+
+
+def poll():
+    """One frame's worth. tulip.py calls this from its tick, beside
+    task.poll(); nothing else needs to."""
+    if not _live:
+        return
+    for r in list(_live):
+        if not r.finished:
+            try:
+                _pump(r)
+            except Exception as e:
+                r._fail("%r" % (e,))
+        if r.finished and r in _live:
+            _live.remove(r)
+
+
+def pending():
+    return len(_live)

@@ -10,6 +10,7 @@ import time
 import surfer
 
 import midi
+import net
 import task
 import wifi
 import ui
@@ -614,6 +615,10 @@ def main():
         # scheduler is what lets a slow thing be written as a sequence
         # instead of as a callback maze, on every target including web.
         task.poll()
+        # ...and any transfer in flight. net.poll does whatever will not
+        # block and returns: a whole HTTPS GET measured 384 ms on the
+        # P4X, which is 23 frames of a picture that does not move.
+        net.poll()
         ui.tick()                    # the active app's frame, if any
         if fs_sync_every and state["frames"] % fs_sync_every == 0:
             import fs

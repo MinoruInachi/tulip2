@@ -18,6 +18,9 @@ module("wifi.py", base_path="$(BOARD_DIR)/../../python")
 # the deferred/coroutine scheduler; tulip.py polls it on the tick, so
 # like wifi.py it MUST be frozen or the boot dies importing it.
 module("task.py", base_path="$(BOARD_DIR)/../../python")
+# ...and the non-blocking fetch built on it. tulip.py polls it, so it
+# is frozen for the same reason task.py and wifi.py are.
+module("net.py", base_path="$(BOARD_DIR)/../../python")
 # an app's own saved settings, one file per app under data/
 module("appdata.py", base_path="$(BOARD_DIR)/../../python")
 # the strip along the bottom: Apps, REPL, a slot per running app, clock

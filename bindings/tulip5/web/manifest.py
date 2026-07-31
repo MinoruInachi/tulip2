@@ -22,6 +22,10 @@ module("wifi.py", base_path="../../../python")
 # ...and the scheduler, which is MOST useful here: generators suspend
 # by returning, so this is the one async shape a browser can run.
 module("task.py", base_path="../../../python")
+# net ships here too so `import net` works, but a browser has no
+# sockets: this body is the DEVICE one, and the web build wants a
+# js.fetch().then() version behind the same get()/done()/value() API.
+module("net.py", base_path="../../../python")
 # an app's own saved settings. The store here is IndexedDB, and appdata
 # syncs on every write, so a saved panel survives the tab being closed.
 module("appdata.py", base_path="../../../python")

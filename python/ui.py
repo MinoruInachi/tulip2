@@ -175,7 +175,7 @@ def chrome_font():
 # step with its manifest.
 FROZEN_MODULES = ("amy", "amyboard", "amybench", "appdata", "bench",  # device
                   "editor", "fontshow", "midi", "midicontrol", "midimon",
-                  "task", "wifi",
+                  "net", "task", "wifi",
                   "forest", "gamma9001", "padtest", "parallax", "pulse", "space",
                   "paint", "prefs", "rally", "settings", "solitaire", "synth",
                   "tb303", "tracker", "voices", "widgets")  # everything
@@ -188,13 +188,13 @@ FROZEN_MODULES = ("amy", "amyboard", "amybench", "appdata", "bench",  # device
 # exactly what makes it importable and useful (synth.report()) here.
 WEB_MODULES = ("appdata", "editor", "fontshow", "forest", "padtest",
                "paint", "prefs", "pulse", "rally", "settings", "solitaire",
-               "space", "synth", "task", "widgets", "wifi")
+               "net", "space", "synth", "task", "widgets", "wifi")
 
 # on the path but not things to type at a prompt: the environment itself,
 # its tests, and the generated data/asset tables that apps import
 _NOT_MODULES = ("tulip", "repl", "main", "boot", "setup", "test_surfer",
                 "fs", "pysh", "vt", "edit", "tulip_pye", "ui", "wifi",
-                "task",
+                "task", "net",
                 "prefs", "taskbar")   # plumbing
 _DATA_TAILS = ("_assets", "_sounds", "_patches", "_font")
 
