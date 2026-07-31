@@ -70,3 +70,26 @@ module("card_assets.py", base_path="../../../build/gen")
 # paint needs no sound, so it ships here too — one contact from the mouse
 module("paint.py", base_path="../../../apps")
 module("widgets.py", base_path="../../../apps")
+
+# ---- the music apps -------------------------------------------------
+#
+# These were left out while the web build had no AMY. It has one now
+# (drivers/amy_web.c, miniaudio on Web Audio), so they ship: same files,
+# same synth.py allocations, same synth numbers as the P4X.
+module("gamma9001.py", base_path="../../../apps")
+module("gamma_sounds.py", base_path="../../../build/gen")
+module("tb303.py", base_path="../../../apps")
+module("voices.py", base_path="../../../apps")
+module("voices_patches.py", base_path="../../../build/gen")
+module("tracker.py", base_path="../../../apps")
+module("amyboard.py", base_path="../../../apps")
+module("midimon.py", base_path="../../../apps")
+module("midicontrol.py", base_path="../../../apps")
+
+# NOT the Gamma 9001 drum BANKS. amy/build/drums_bin.c is 17 MB of C
+# (3.7 MB of samples) that the device mmaps from a flash partition and
+# the desktop links in; here it would land in the wasm every visitor
+# downloads, against a 4.5 MB baseline. Without it gamma9001 runs and its
+# baked TR-808 kit sounds; only the gamma-bank presets (256+) are silent.
+# Worth revisiting as a fetched-on-demand blob, which is what net.py is
+# now for.

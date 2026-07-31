@@ -18,16 +18,32 @@
 <title>Tulip 5</title>
 <style>
   html, body { margin: 0; background: #12141a; height: 100%; }
-  body { display: flex; align-items: center; justify-content: center; }
+  body { display: flex; flex-direction: column; align-items: center;
+         justify-content: center; }
   canvas { outline: none; width: 1024px; height: 600px; }
   #status { position: fixed; top: 8px; left: 12px; color: #78808f;
             font: 13px system-ui; }
+  /* The strip under the canvas is the browser's own business — MIDI
+     ports and the microphone are things only the page can ask for — so
+     it is deliberately page chrome and not part of Tulip's screen. */
+  #hw { display: flex; gap: 14px; align-items: center; width: 1024px;
+        padding: 8px 2px; color: #78808f; font: 13px system-ui; }
+  #hw select, #hw label { font: 13px system-ui; color: #b8c0cf; }
+  #hw select { background: #1b1e26; color: #b8c0cf; border: 1px solid #333844;
+               border-radius: 4px; padding: 3px 6px; max-width: 320px; }
+  #hw label { display: flex; gap: 5px; align-items: center; }
 </style>
 </head>
 <body>
 <div id="status">loading…</div>
 <canvas id="canvas" width="1024" height="600" tabindex="0"
         oncontextmenu="event.preventDefault()"></canvas>
+<div id="hw">
+  <select id="midi-in"><option>MIDI in: asking…</option></select>
+  <select id="midi-out"><option>MIDI out: asking…</option></select>
+  <label><input type="checkbox" id="audio-in"> audio input?</label>
+  <span id="hw-note"></span>
+</div>
 <script type="module">
   import createMicroPythonModule from "./micropython.mjs";
 
@@ -76,6 +92,85 @@
   const run = (src) =>
     Module.ccall("surfer_web_run", "null", ["string"], [src]);
 
+  // ---- the hardware strip: MIDI ports and the microphone ----------
+  //
+  // These are the two things a tab can only get by ASKING, and both
+  // answers arrive late: Web MIDI resolves a promise (and may show a
+  // permission prompt), and the mic prompt only appears when a duplex
+  // device is opened. So the page polls for the port list rather than
+  // waiting for it, and redraws the menus whenever it changes — a
+  // keyboard plugged in after boot should appear without a reload.
+  //
+  // The lists are read straight out of the JS side of drivers/midi_web.c
+  // (globalThis.__tulip_midi_access), but SELECTING goes through Python —
+  // c_midi.select() — so the driver stays the only thing that knows how a
+  // port is wired up. Reading in one language and writing in another
+  // sounds odd and is the right split: one is a fact about the browser,
+  // the other is a change to Tulip's state.
+  const hardware = () => {
+    const inSel = document.getElementById("midi-in");
+    const outSel = document.getElementById("midi-out");
+    const note = document.getElementById("hw-note");
+    const names = (which) => {
+      const a = globalThis.__tulip_midi_access;
+      if (!a) return null;
+      const out = [];
+      (which ? a.outputs : a.inputs).forEach((p) => out.push(p.name));
+      return out;
+    };
+    // "All" first and selected: it is what the other two targets do
+    // (amy's CoreMIDI backend talks to every port), so a machine with one
+    // keyboard needs no decision at all.
+    const fill = (sel, which, list) => {
+      const label = which ? "MIDI out" : "MIDI in";
+      const want = [label + ": all"].concat(list.map((n) => label + ": " + n));
+      if (sel.__shown === want.join("\n")) return;
+      sel.__shown = want.join("\n");
+      const keep = sel.value;
+      sel.options.length = 0;
+      want.forEach((t, i) => { sel.options[i] = new Option(t, String(i - 1)); });
+      sel.value = want.includes(keep) ? keep : "-1";
+    };
+    const tick = () => {
+      const ins = names(0), outs = names(1);
+      if (ins === null) {
+        // Refused, or no Web MIDI at all. Say so IN THE MENUS: a pair of
+        // dropdowns reading "asking…" forever is indistinguishable from a
+        // page that is still starting up, and this answer never changes
+        // without a reload.
+        const err = globalThis.__tulip_midi_err || "";
+        note.textContent = err;
+        if (err) {
+          for (const [sel, label] of [[inSel, "MIDI in"], [outSel, "MIDI out"]]) {
+            if (sel.__shown === "off") continue;
+            sel.__shown = "off";
+            sel.options.length = 0;
+            sel.options[0] = new Option(label + ": unavailable", "-1");
+            sel.disabled = true;
+          }
+          return;                       // nothing else will change
+        }
+      } else {
+        note.textContent = "";
+        fill(inSel, 0, ins);
+        fill(outSel, 1, outs);
+      }
+      setTimeout(tick, 1000);
+    };
+    tick();
+
+    inSel.onchange = () => run("import c_midi; c_midi.select(0, " + inSel.value + ")");
+    outSel.onchange = () => run("import c_midi; c_midi.select(1, " + outSel.value + ")");
+
+    // The mic. This runs inside the change event on purpose — a duplex
+    // device opened outside a gesture is refused, and miniaudio's refusal
+    // path is exit(1), which takes the tab's VM with it.
+    const audio = document.getElementById("audio-in");
+    audio.onchange = () => {
+      run("import c_amy; c_amy.audio_in(" + (audio.checked ? "1" : "0") + ")");
+    };
+  };
+
   if (new URLSearchParams(location.search).has("probe")) {
     status.textContent = "probe mode";
   } else {
@@ -110,6 +205,8 @@
       };
       canvas.addEventListener("pointerdown", wake);
       window.addEventListener("keydown", wake);
+
+      hardware();
 
       let rafId = 0, toId = 0;
       const step = () => {

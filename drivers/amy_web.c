@@ -87,9 +87,11 @@ void emscripten_lock_release(volatile uint32_t *lock)
 }
 
 static bool amy_running;
+static bool web_audio_in;
 
 /* miniaudio's own entry points, from amy/src/libminiaudio-audio.c. */
 void miniaudio_start(void);
+void miniaudio_deinit(void);
 
 /* Is the page's AudioContext actually running? Created without a user
  * gesture it exists but is SUSPENDED, and every render is silently
@@ -139,9 +141,11 @@ static bool web_amy_start(void)
     c.audio = AMY_AUDIO_IS_MINIAUDIO;
     c.playback_device_id = -1;
     c.capture_device_id = -1;
-    /* No microphone in a tab without another permission prompt, and
-     * nothing here reads audio in. */
-    c.features.audio_in = 0;
+    /* Audio in is OFF until somebody asks. Opening a duplex device makes
+     * the browser prompt for the microphone, and a page that asks for the
+     * mic to play a drum machine is a page people close. c_amy.audio_in()
+     * below is how the host page turns it on. */
+    c.features.audio_in = web_audio_in;
 
     /* Parity with the other two: synth 1 is playable the moment tulip
      * boots. The startup bleep is OFF here and only here — it would fire
@@ -194,12 +198,66 @@ static mp_obj_t c_amy_live(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_live_obj, c_amy_live);
 
+/* The two clocks. synth.py reads both — ticks_ms for scheduling a
+ * message a few ms out, seq_tick for a playhead — and BOTH card games
+ * stir them into their shuffle seed, so a build without them cannot
+ * even import rally. The other two drivers have had them all along;
+ * this one did not, and every app that touched synth.ticks_ms() died
+ * with an AttributeError the moment it was tapped. */
+static mp_obj_t c_amy_ticks_ms(void)
+{
+    return mp_obj_new_int_from_uint(amy_sysclock());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_ticks_ms_obj, c_amy_ticks_ms);
+
+static mp_obj_t c_amy_seq_tick(void)
+{
+    return mp_obj_new_int_from_uint(amy_global.sequencer_tick_count);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_seq_tick_obj, c_amy_seq_tick);
+
 static mp_obj_t c_amy_resume(void)
 {
     amy_web_audio_resume();
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_resume_obj, c_amy_resume);
+
+/* c_amy.audio_in(on) — open the device duplex or playback-only.
+ *
+ * miniaudio decides playback-vs-duplex when the DEVICE is created, so
+ * this cannot be a flag flip: the device has to be torn down and made
+ * again. amy ships `amy_live_start_web_audioin()` which does exactly
+ * that, and we do not call it for the reason at the top of this file —
+ * it also installs an emscripten main loop that would fight tulip's own.
+ * So this is its body without that line.
+ *
+ * `amy_global.running` and the amy graph itself are untouched: only the
+ * device moves, so a synth that was sounding keeps its state and picks
+ * up again on the new stream.
+ *
+ * THE PROMPT IS THE POINT. Turning this on makes the browser ask for the
+ * microphone, which is why it is a checkbox on the page and not the
+ * default, and why it can only be answered by a user gesture. A refusal
+ * is a miniaudio failure, and miniaudio's failure path is exit(1) —
+ * which in a tab takes the whole VM down with it. Nothing here can catch
+ * that, so the honest thing is to say so rather than pretend a retry
+ * would help. */
+static mp_obj_t c_amy_audio_in(mp_obj_t on_in)
+{
+    bool want = mp_obj_is_true(on_in);
+    if (want == web_audio_in)
+        return mp_obj_new_bool(web_audio_in);
+    web_audio_in = want;
+    if (amy_running) {
+        amy_global.config.features.audio_in = want ? 1 : 0;
+        miniaudio_deinit();
+        miniaudio_start();
+        amy_web_audio_resume();
+    }
+    return mp_obj_new_bool(web_audio_in);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_audio_in_obj, c_amy_audio_in);
 
 /* What amy's own main_loop__em does, minus the CV globals this build has
  * no hardware for. tulip.py calls it once a frame. */
@@ -271,7 +329,10 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_midi_bytes), MP_ROM_PTR(&c_amy_midi_bytes_obj)},
     {MP_ROM_QSTR(MP_QSTR_limits), MP_ROM_PTR(&c_amy_limits_obj)},
     {MP_ROM_QSTR(MP_QSTR_audio_state), MP_ROM_PTR(&c_amy_audio_state_obj)},
+    {MP_ROM_QSTR(MP_QSTR_ticks_ms), MP_ROM_PTR(&c_amy_ticks_ms_obj)},
+    {MP_ROM_QSTR(MP_QSTR_seq_tick), MP_ROM_PTR(&c_amy_seq_tick_obj)},
     {MP_ROM_QSTR(MP_QSTR_resume), MP_ROM_PTR(&c_amy_resume_obj)},
+    {MP_ROM_QSTR(MP_QSTR_audio_in), MP_ROM_PTR(&c_amy_audio_in_obj)},
     {MP_ROM_QSTR(MP_QSTR_pump), MP_ROM_PTR(&c_amy_pump_obj)},
 };
 static MP_DEFINE_CONST_DICT(c_amy_globals, c_amy_globals_table);

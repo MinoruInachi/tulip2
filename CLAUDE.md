@@ -760,11 +760,13 @@ Other pieces:
 - `Oscs(n, oneshot=True)` for a run that RETRIGGERS rather than sustains
   (gamma9001's PCM hits). Nothing is remembered, so unmute stays quiet
   instead of playing one phantom hit of whatever was last tapped.
-- **With no AMY at all** (web) every allocation still succeeds and every
-  send is dropped, so an app has ONE code path instead of `if not SND:
-  return` down every function. `synth.amy` is amy's constants when there
-  are any and a zero-returning stand-in when there are not, so an app can
-  name `amy.PCM` without importing a package the build does not ship.
+- **With no AMY at all** every allocation still succeeds and every send
+  is dropped, so an app has ONE code path instead of `if not SND: return`
+  down every function. `synth.amy` is amy's constants when there are any
+  and a zero-returning stand-in when there are not, so an app can name
+  `amy.PCM` without importing a package the build does not ship. (No
+  target is in that state today — web has AMY now too — but the path is
+  what makes a headless test and a stripped build possible.)
 - `synth.report()` prints who holds what. `synth.reset()` runs at boot,
   which is what makes a SOFT RESET clean: Ctrl-D throws away every Python
   object, so the registry comes back empty while AMY — in C — still holds
@@ -1636,7 +1638,7 @@ have to reboot to believe is one you stop trusting:
 | fonts | for anything drawn AFTER the change (surfer bakes a label's face when the node is made), so the REPL catches up next boot |
 | colour | immediately, via `grid.set_colors()` |
 | volume | immediately, one machine-wide AMY message |
-| wifi | device only (`prefs.wifi_supported()`), and not wired to a radio — the fields exist so the file has somewhere to keep them |
+| wifi | device only (`prefs.wifi_supported()`); the fields are what `wifi.start()` reads at boot, so saving them and rebooting is how a board joins a network |
 
 There is also a **reboot** button, calling `tulip.reboot()` — the same
 API `reboot` at the prompt uses, which returns a message instead of
@@ -1710,6 +1712,83 @@ A new size is a rule in **surfer's** Makefile plus its name in
 `TTF_NAMES`, never a bake here. `import fontshow` (or `make fontshow`)
 draws every registered face, one line each, with its measured metrics.
 
+## The web build
+
+`make web` is the whole machine in a canvas: the same Python, the same
+apps, AMY making the sound and Web MIDI carrying the notes. Three C
+drivers exist only here — `fs_web.c` (IDBFS), `midi_web.c` (Web MIDI as
+a third `c_midi`), `amy_web.c` (a third `c_amy` on miniaudio) — and each
+is written to the surface the Python above it already had, so
+`python/midi.py` and `python/synth.py` do not learn which target they
+are on.
+
+Four constraints the browser imposes, all documented at the head of
+`drivers/amy_web.c` and worth knowing before touching it:
+
+- **No AudioWorklets.** amy's own web build wants `-sWASM_WORKERS=1`,
+  which means SharedArrayBuffer, which means COOP/COEP headers on the
+  server — a deployment constraint that breaks `python3 -m http.server`.
+  Without the define miniaudio takes its ScriptProcessorNode path, which
+  is deprecated and on the main thread: it works everywhere today and
+  will glitch under load. Worklets are the upgrade when the page can
+  carry the headers, and the two `emscripten_lock_*` no-ops in that file
+  must be DELETED the day they arrive — they would be a data race.
+- **No ASYNCIFY**, so nothing may suspend the VM. That is the same rule
+  `task.py` and `net.py` are built around.
+- **No `emscripten_set_main_loop`.** amy installs one and it would fight
+  tulip's rAF loop. `c_amy.pump()` does that loop's three lines from
+  tulip's own tick instead.
+- **Nothing sounds until a human clicks.** An AudioContext made outside
+  a gesture starts suspended and drops every render silently, which
+  looks exactly like a synth that does not work. The page resumes it on
+  the first pointerdown or keydown.
+
+**MIDI ports and the microphone are the page's business, not Tulip's**,
+so `bindings/tulip5/web/index.html` draws a strip under the canvas: two
+port menus and an `audio input?` checkbox, the same three controls
+tulipcc's page has. Two things about it:
+
+- **The menus are READ from JavaScript and WRITTEN through Python.** The
+  list of ports is a fact about the browser (`__tulip_midi_access`);
+  choosing one is a change to Tulip's state, so it goes through
+  `c_midi.select()` and the driver stays the only thing that knows how a
+  port is wired. `-1` means ALL, which is the default and what the other
+  two targets do — amy's CoreMIDI backend talks to every destination —
+  and `access.onstatechange` re-applies the SELECTION rather than
+  reopening everything, or plugging a keyboard in would silently undo
+  the choice you just made.
+- **Audio in is a device rebuild, not a flag.** miniaudio decides
+  playback-vs-duplex when the device is created, so `c_amy.audio_in()`
+  tears the device down and makes it again. It is off by default because
+  turning it on makes the browser ask for the microphone, and a page
+  that asks for the mic to play a drum machine is a page people close.
+
+**Every app ships except parallax and the 3.7 MB drum banks.**
+`amy/build/drums_bin.c` is 17 MB of C and would dwarf the wasm, so
+gamma9001's baked TR-808 kit still sounds and presets 256+ are silent —
+worth revisiting as a blob fetched on demand, which is what `net.py` is
+now for.
+
+`make test-web` is the check, and it is a REAL browser: headless Chrome
+driven over the DevTools protocol by node, no npm install (node ships a
+WebSocket client and an http server). It boots the page, asserts the
+banner, imports every app `ui.modules()` lists and fails on a traceback.
+That last part is the whole point — **this build's failures all print a
+traceback to the console and let the page carry on looking perfectly
+fine**: a module missing from the manifest, a QSTR the build did not
+rebuild for, a C entry point amy's package getattrs. It found three on
+its first run: `c_amy.ticks_ms`/`seq_tick` missing here but present in
+the other two drivers (so both card games failed to import — they stir
+those clocks into their shuffle seed), and a stale `import repl` branch
+in voices and parallax, left over from surfer's own web arrangement,
+where tulip5's answer is simply `scr.present()` like every other target.
+
+And the trap that has now cost four rebuilds: **MicroPython does not
+rebuild for flag or QSTR changes.** After adding a C function or
+touching the variant's defines, `rm -rf
+micropython/ports/webassembly/build-web` or the link succeeds and the
+name is not there.
+
 ## Build & test
 
 ```
@@ -1763,12 +1842,18 @@ make esp32-p4x    # TULIP_P4X board: chip rev v3.1, IDF v5.5.3, 400 MHz
 make web          # tulip mode in a canvas (needs emscripten); tulip5's
                   # own variant, bindings/tulip5/web/
 make web-run      # ... served on :8000
+make test-web     # ... in a REAL headless Chrome, driven over the
+                  # DevTools protocol by node with no npm install:
+                  # boots, imports every app the launcher lists, and
+                  # fails on the first traceback
 ```
 
 `make test`, `make test-synth`, `make test-edit`, `make test-rally`,
 `make test-rally-ui`, `make test-taskbar`, `make test-tracker`,
 `make test-midicontrol`, `make test-api`, `make test-crash` and
-`make lint` must stay green.
+`make lint` must stay green. `make test-web` too, on a machine with a
+browser and emscripten — it skips itself with a message where there is
+no Chrome rather than failing a build box that has none.
 
 **Every one of them runs on the DESKTOP, so the device boot path has no
 test at all**, and that gap has a shape worth knowing: anything the unix

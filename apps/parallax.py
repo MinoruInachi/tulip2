@@ -782,12 +782,6 @@ def main():
             state["n"] = 0
         return True
 
-    import sys
-    if sys.platform == "webassembly":
-        import repl
-        repl.app_frame = _step
-        return
-
     try:
         import os
         shot = os.getenv("SURF_SHOT")

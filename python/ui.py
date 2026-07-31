@@ -186,9 +186,11 @@ FROZEN_MODULES = ("amy", "amyboard", "amybench", "appdata", "bench",  # device
 # listed here and then failing to import. `synth` is the exception and
 # ships anyway: with no AMY it allocates and drops every send, which is
 # exactly what makes it importable and useful (synth.report()) here.
-WEB_MODULES = ("appdata", "editor", "fontshow", "forest", "padtest",
+WEB_MODULES = ("amyboard", "appdata", "editor", "fontshow", "forest",
+               "gamma9001", "midicontrol", "midimon", "net", "padtest",
                "paint", "prefs", "pulse", "rally", "settings", "solitaire",
-               "net", "space", "synth", "task", "widgets", "wifi")
+               "space", "synth", "task", "tb303", "tracker", "voices",
+               "widgets", "wifi")
 
 # on the path but not things to type at a prompt: the environment itself,
 # its tests, and the generated data/asset tables that apps import

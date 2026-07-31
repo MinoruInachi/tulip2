@@ -1,0 +1,268 @@
+/* A headless smoke test for the WEB build: load the page in a real
+ * browser, boot Tulip, import every app, and fail on a traceback.
+ *
+ * WHY THIS EXISTS. Every other target's test runs the VM directly, so a
+ * broken import is a non-zero exit. The web build cannot be tested that
+ * way — micropython.mjs wants a canvas, a WebGL context and a working
+ * IndexedDB before `import tulip` gets anywhere — and the failures it
+ * actually has are all of the same shape: a module that is not in the
+ * manifest, a QSTR the build did not rebuild for, a C function amy's
+ * package getattrs and this driver does not have. Each of those was
+ * found by hand, in a browser, one page reload at a time. The page
+ * prints the traceback to the console and carries on, so nothing about
+ * "it loaded" tells you the machine works.
+ *
+ * NO DEPENDENCIES, deliberately: node ships a WebSocket client (>= 22)
+ * and an http server, so this drives Chrome over the DevTools protocol
+ * directly rather than pulling puppeteer into a repo that has no
+ * package.json. It is about a hundred lines of CDP and no install step.
+ *
+ * WHAT IT CANNOT SEE: headless Chrome has no MIDI ports and no audio
+ * device, so this proves the code PATHS are reachable and reports what
+ * the browser said — it cannot prove a note was heard. That check is
+ * still a human with the page open.
+ *
+ *   node tools/test_web.mjs [--keep]     (make test-web)
+ */
+import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { accessSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { extname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const WEB = join(ROOT, "build", "web");
+const PORT = 8123;
+const CDP_PORT = 9223;
+
+const CHROME = [
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Chromium.app/Contents/MacOS/Chromium",
+  "/usr/bin/google-chrome",
+  "/usr/bin/chromium",
+];
+
+const MIME = {
+  ".html": "text/html", ".mjs": "text/javascript", ".js": "text/javascript",
+  ".wasm": "application/wasm", ".css": "text/css", ".json": "application/json",
+};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function serve() {
+  const srv = createServer(async (req, res) => {
+    const path = req.url.split("?")[0];
+    try {
+      const body = await readFile(join(WEB, path === "/" ? "index.html" : path));
+      res.writeHead(200, { "content-type": MIME[extname(path)] || "application/octet-stream" });
+      res.end(body);
+    } catch {
+      res.writeHead(404).end("no");
+    }
+  });
+  await new Promise((r) => srv.listen(PORT, "127.0.0.1", r));
+  return srv;
+}
+
+function findChrome() {
+  for (const c of CHROME) {
+    try { accessSync(c); return c; } catch { }
+  }
+  return null;
+}
+
+/* One CDP session on the page target. */
+class Page {
+  constructor(ws) {
+    this.ws = ws;
+    this.id = 0;
+    this.waiting = new Map();
+    this.console = [];
+    this.errors = [];
+    ws.onmessage = (ev) => {
+      const m = JSON.parse(ev.data);
+      if (m.id !== undefined) {
+        const w = this.waiting.get(m.id);
+        if (w) { this.waiting.delete(m.id); w(m); }
+        return;
+      }
+      if (m.method === "Runtime.consoleAPICalled") {
+        this.console.push(m.params.args.map((a) =>
+          a.value !== undefined ? String(a.value) : (a.description || "")).join(" "));
+      } else if (m.method === "Runtime.exceptionThrown") {
+        this.errors.push(m.params.exceptionDetails.text + " " +
+          (m.params.exceptionDetails.exception?.description || ""));
+      }
+    };
+  }
+  send(method, params = {}) {
+    const id = ++this.id;
+    this.ws.send(JSON.stringify({ id, method, params }));
+    return new Promise((res) => this.waiting.set(id, res));
+  }
+  /* Evaluate JS in the page and return its value, awaiting promises. */
+  async eval(expr) {
+    const r = await this.send("Runtime.evaluate", {
+      expression: expr, awaitPromise: true, returnByValue: true,
+    });
+    if (r.result?.exceptionDetails)
+      throw new Error("page threw: " + r.result.exceptionDetails.text);
+    return r.result?.result?.value;
+  }
+  /* Run MicroPython in the booted VM. Output lands in this.console,
+   * because tulip's stdout is the page's console.log. */
+  py(src) {
+    return this.eval(`Module.ccall("surfer_web_run","null",["string"],[${JSON.stringify(src)}]), 1`);
+  }
+}
+
+const fails = [];
+const check = (ok, what, detail = "") => {
+  console.log((ok ? "  ok   " : "  FAIL ") + what + (detail ? "  " + detail : ""));
+  if (!ok) fails.push(what + (detail ? ": " + detail : ""));
+};
+
+async function main() {
+  const chrome = findChrome();
+  if (!chrome) {
+    console.log("no Chrome found — skipping (this test needs a browser)");
+    return 0;
+  }
+  const srv = await serve();
+  const profile = join("/tmp", "tulip5-web-test-profile");
+  const proc = spawn(chrome, [
+    "--headless=new",
+    "--remote-debugging-port=" + CDP_PORT,
+    "--user-data-dir=" + profile,
+    "--no-first-run", "--no-default-browser-check",
+    // surfer draws through WebGL; headless has no GPU, so let it fall
+    // back to the software rasteriser rather than failing to get a
+    // context. Without this the page loads and draws nothing.
+    "--enable-unsafe-swiftshader",
+    "--use-gl=angle", "--use-angle=swiftshader",
+    "--autoplay-policy=no-user-gesture-required",
+    "about:blank",
+  ], { stdio: ["ignore", "ignore", "pipe"] });
+
+  let page = null;
+  try {
+    // wait for the debugging port
+    let target = null;
+    for (let i = 0; i < 100 && !target; i++) {
+      await sleep(100);
+      try {
+        const list = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`)).json();
+        target = list.find((t) => t.type === "page");
+      } catch { }
+    }
+    if (!target) throw new Error("Chrome never opened its debugging port");
+
+    const ws = new WebSocket(target.webSocketDebuggerUrl);
+    await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+    page = new Page(ws);
+    await page.send("Runtime.enable");
+    await page.send("Log.enable");
+    await page.send("Page.enable");
+
+    await page.eval(`location.href = "http://127.0.0.1:${PORT}/index.html"`);
+
+    // Booting is asynchronous: the wasm streams in, IDBFS reads, and only
+    // then does `import tulip` run. Poll for the frame loop rather than
+    // guessing a delay.
+    let booted = false;
+    for (let i = 0; i < 300 && !booted; i++) {
+      await sleep(100);
+      booted = await page.eval(
+        `(() => { try { return !!(window.Module && Module.ccall) && ` +
+        `document.getElementById("status").textContent === ""; } catch (e) { return false; } })()`
+      ).catch(() => false);
+    }
+    check(booted, "the page boots Tulip");
+    if (!booted) throw new Error("never booted: " + page.console.slice(-10).join(" | "));
+
+    // The banner is what proves the boot went all the way through
+    // fs.setup() and prefs.load(); it is printed to the console.
+    const banner = page.console.join("\n");
+    check(/Tulip/i.test(banner), "the boot banner printed",
+      banner.split("\n").find((l) => /Tulip/i.test(l)) || "");
+
+    // Nothing may have thrown on the way in. This is the assertion the
+    // whole test exists for — every web bug so far printed a traceback
+    // here and let the page carry on looking fine.
+    const traceback = page.console.filter((l) => /Traceback|Error:/.test(l));
+    check(traceback.length === 0, "no traceback during boot", traceback[0] || "");
+    check(page.errors.length === 0, "no JS exception during boot", page.errors[0] || "");
+
+    // The three C modules this build adds, each of which has silently
+    // gone missing at least once.
+    page.console.length = 0;
+    await page.py("import c_amy, c_midi, fs\n" +
+      "print('MODS', type(c_amy.limits()) is dict, c_midi.ports())");
+    await sleep(300);
+    const mods = page.console.find((l) => l.startsWith("MODS")) || "";
+    check(mods.includes("True"), "c_amy.limits() is a dict (synth.reset needs it)", mods);
+    check(mods !== "", "c_midi.ports() answers", mods);
+
+    // Every app in the manifest imports. `ui.modules()` is the launcher's
+    // own scan, so this is exactly the list a user can tap.
+    page.console.length = 0;
+    await page.py(
+      "import ui\n" +
+      "for _n in ui.modules():\n" +
+      "    try:\n" +
+      "        __import__(_n)\n" +
+      "        print('APP-OK', _n)\n" +
+      "    except Exception as _e:\n" +
+      "        print('APP-BAD', _n, repr(_e))\n");
+    await sleep(2500);
+    const ok = page.console.filter((l) => l.startsWith("APP-OK"));
+    const bad = page.console.filter((l) => l.startsWith("APP-BAD"));
+    check(ok.length > 0, "the launcher's apps import", ok.length + " of them");
+    check(bad.length === 0, "no app failed to import", bad.join(" | "));
+
+    // The music apps specifically — they are the ones that need amy, and
+    // they are new to this build.
+    for (const app of ["gamma9001", "tb303", "tracker", "voices", "midicontrol"]) {
+      check(ok.some((l) => l.endsWith(" " + app)), "music app present: " + app);
+    }
+
+    // The hardware strip the page draws for MIDI and the mic.
+    check(await page.eval(`!!document.getElementById("midi-in")`), "MIDI in menu exists");
+    check(await page.eval(`!!document.getElementById("midi-out")`), "MIDI out menu exists");
+    check(await page.eval(`!!document.getElementById("audio-in")`), "audio input checkbox exists");
+    // Selecting a port must not throw even with no ports at all, which
+    // is exactly the case headless is in.
+    page.console.length = 0;
+    await page.py("import c_midi; c_midi.select(0, -1); c_midi.select(1, -1); print('SEL-OK')");
+    await sleep(200);
+    check(page.console.some((l) => l.includes("SEL-OK")), "c_midi.select survives no ports",
+      page.console.join(" | "));
+
+    // Audio: headless has an AudioContext but no gesture, so the state
+    // is allowed to be anything. What must hold is that asking does not
+    // take the VM down.
+    page.console.length = 0;
+    await page.py("import c_amy; print('AUDIO', c_amy.audio_state())");
+    await sleep(200);
+    check(page.console.some((l) => l.startsWith("AUDIO")), "audio state readable",
+      page.console.join(" | "));
+
+    // ...and one frame after all that, to prove the host loop still runs.
+    page.console.length = 0;
+    await page.py("import tulip; tulip.frame()");
+    await sleep(200);
+    const late = page.console.filter((l) => /Traceback|Error:/.test(l));
+    check(late.length === 0, "a frame still runs after all that", late[0] || "");
+  } finally {
+    if (!process.argv.includes("--keep")) {
+      proc.kill();
+      srv.close();
+    }
+  }
+
+  console.log(fails.length ? `\nFAILED (${fails.length})` : "\nweb smoke test passed");
+  return fails.length ? 1 : 0;
+}
+
+process.exit(await main());

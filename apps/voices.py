@@ -9,7 +9,6 @@
 # note-off (contact-id diffing makes that free); several fingers on one
 # key refcount so no note sticks. amy.send(synth=channel, ...) plays.
 import time
-import sys
 
 import surfer
 
@@ -350,11 +349,6 @@ def main():
                 surfer.screenshot(shot + "_voices.ppm")
                 return False
         return True
-
-    if sys.platform == "webassembly":
-        import repl
-        repl.app_frame = _step
-        return
 
     scr.present()
     if __name__ == "__main__":

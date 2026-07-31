@@ -8,7 +8,7 @@ and the apps themselves. The layers underneath live in submodules:
 
 - **[surfer](https://github.com/shorepine/surfer)** — widgets, drawing, and
   the MicroPython UI API. High-performance retained-mode compositor for the
-  ESP32-P4, SDL2 desktop, and (later) web.
+  ESP32-P4, SDL2 desktop, and the browser.
 - **[amy](https://github.com/shorepine/amy)** — the music synthesizer.
 - **[micropython](https://github.com/micropython/micropython)** — pinned at
   v1.28.0 (first release with ESP32-P4 support).
@@ -29,7 +29,7 @@ by `make test-api`, so the examples cannot rot.
 | `make mac` | MicroPython unix port + surfer in an SDL2 window |
 | `make esp32-p4x` | esp32 port, `TULIP_P4X` board — chip rev v3.x, IDF v5.5.3 |
 | `make esp32-p4` | ...and rev v1.x, IDF v5.5.1. **Images are not interchangeable** |
-| `make web` | webassembly port + surfer in a canvas (needs emscripten); `make web-run` serves it |
+| `make web` | webassembly port + surfer in a canvas (needs emscripten); `make web-run` serves it. AMY on Web Audio, Web MIDI in and out, and the whole app list bar parallax; `make test-web` boots it in a headless Chrome and fails on a traceback |
 | `make shots` | every app's screenshot, into `docs/img/` |
 
 ## Quickstart (mac)

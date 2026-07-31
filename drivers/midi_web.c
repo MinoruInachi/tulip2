@@ -59,19 +59,31 @@ EM_JS(void, midi_web_start_js, (void), {
     navigator.requestMIDIAccess({ sysex: false }).then(function (access) {
         globalThis.__tulip_midi_access = access;
         var wire = function () {
+            // Re-apply whatever is SELECTED rather than reopening
+            // everything: a port coming or going must not silently undo
+            // the choice the user made in the menu.
+            var si = globalThis.__tulip_midi_in_sel;
+            var so = globalThis.__tulip_midi_out_sel;
             globalThis.__tulip_midi_out = [];
+            var i = 0;
             access.inputs.forEach(function (inp) {
-                inp.onmidimessage = function (ev) {
+                var on = (si === undefined || si < 0 || i === si);
+                inp.onmidimessage = on ? function (ev) {
                     var q = globalThis.__tulip_midi_q;
                     // Realtime clock at 24 PPQ fills this fast; a
                     // consumer that stops draining must not take the tab
                     // down with it.
                     if (q.length > 256) { q.shift(); }
                     q.push(Array.from(ev.data));
-                };
+                } : null;
+                i++;
             });
+            var j = 0;
             access.outputs.forEach(function (o) {
-                globalThis.__tulip_midi_out.push(o);
+                if (so === undefined || so < 0 || j === so) {
+                    globalThis.__tulip_midi_out.push(o);
+                }
+                j++;
             });
         };
         wire();
@@ -81,6 +93,50 @@ EM_JS(void, midi_web_start_js, (void), {
     }, function (e) {
         globalThis.__tulip_midi_err = "Web MIDI refused: " + e;
     });
+});
+
+/* The port NAMES, newline-separated, so Python can build a menu without
+ * a proxy object per port. `which` 0 = inputs, 1 = outputs. */
+EM_JS(int, midi_web_names_js, (int which, char *buf, int max), {
+    var a = globalThis.__tulip_midi_access;
+    if (!a) { HEAPU8[buf] = 0; return 0; }
+    var names = [];
+    (which ? a.outputs : a.inputs).forEach(function (p) { names.push(p.name); });
+    var s = names.join("\n");
+    var n = 0;
+    for (; n < s.length && n < max - 1; n++) { HEAPU8[buf + n] = s.charCodeAt(n); }
+    HEAPU8[buf + n] = 0;
+    return names.length;
+});
+
+/* Choose which port is live. -1 means ALL, which is the default and what
+ * the other two targets do (amy's CoreMIDI backend sends to every
+ * destination). A browser is the one place you routinely have several
+ * and want one, so this exists here and nowhere else. */
+EM_JS(void, midi_web_select_js, (int which, int index), {
+    var a = globalThis.__tulip_midi_access;
+    if (!a) { return; }
+    if (which) {
+        globalThis.__tulip_midi_out_sel = index;
+        globalThis.__tulip_midi_out = [];
+        var i = 0;
+        a.outputs.forEach(function (o) {
+            if (index < 0 || i === index) { globalThis.__tulip_midi_out.push(o); }
+            i++;
+        });
+    } else {
+        globalThis.__tulip_midi_in_sel = index;
+        var j = 0;
+        a.inputs.forEach(function (inp) {
+            var on = (index < 0 || j === index);
+            inp.onmidimessage = on ? function (ev) {
+                var q = globalThis.__tulip_midi_q;
+                if (q.length > 256) { q.shift(); }
+                q.push(Array.from(ev.data));
+            } : null;
+            j++;
+        });
+    }
 });
 
 /* One message out of the JS queue into `buf`; 0 when empty. */
@@ -207,6 +263,36 @@ static mp_obj_t c_midi_ports(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_midi_ports_obj, c_midi_ports);
 
+/* c_midi.names(which) -> (name, ...) for a menu. */
+static mp_obj_t c_midi_names(mp_obj_t which_in)
+{
+    char buf[512];
+    int n = midi_web_names_js(mp_obj_get_int(which_in), buf, sizeof buf);
+    if (n <= 0)
+        return mp_obj_new_tuple(0, NULL);
+    mp_obj_t items[16];
+    int count = 0;
+    char *p = buf;
+    while (count < 16 && *p) {
+        char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        items[count++] = mp_obj_new_str(p, len);
+        if (!nl)
+            break;
+        p = nl + 1;
+    }
+    return mp_obj_new_tuple((size_t)count, items);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_midi_names_obj, c_midi_names);
+
+/* c_midi.select(which, index) — index -1 for all. */
+static mp_obj_t c_midi_select(mp_obj_t which_in, mp_obj_t idx_in)
+{
+    midi_web_select_js(mp_obj_get_int(which_in), mp_obj_get_int(idx_in));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(c_midi_select_obj, c_midi_select);
+
 static const mp_rom_map_elem_t c_midi_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_c_midi)},
     {MP_ROM_QSTR(MP_QSTR_start), MP_ROM_PTR(&c_midi_start_obj)},
@@ -214,6 +300,8 @@ static const mp_rom_map_elem_t c_midi_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_midi_out), MP_ROM_PTR(&c_midi_midi_out_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_bytes), MP_ROM_PTR(&c_midi_midi_bytes_obj)},
     {MP_ROM_QSTR(MP_QSTR_ports), MP_ROM_PTR(&c_midi_ports_obj)},
+    {MP_ROM_QSTR(MP_QSTR_names), MP_ROM_PTR(&c_midi_names_obj)},
+    {MP_ROM_QSTR(MP_QSTR_select), MP_ROM_PTR(&c_midi_select_obj)},
 };
 static MP_DEFINE_CONST_DICT(c_midi_globals, c_midi_globals_table);
 

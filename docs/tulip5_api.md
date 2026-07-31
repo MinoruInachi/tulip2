@@ -644,9 +644,9 @@ Rules that are easy to break and hard to notice:
 - **A drum kit only sounds on a synth number that is also a MIDI
   channel** (1..16), because AMY plays kits by sending notes back out
   through MIDI. Use `synth.adopt(10)`.
-- **With no AMY at all** (web) every allocation still succeeds and every
-  send is dropped, so an app has one code path instead of `if not SND`
-  down every function.
+- **With no AMY at all** every allocation still succeeds and every send
+  is dropped, so an app has one code path instead of `if not SND` down
+  every function. (Every target has AMY today, the browser included.)
 
 ---
 
@@ -682,6 +682,13 @@ is running on — `midicontrol`'s "send to apps" checkbox is exactly this.
 **AMY sees incoming MIDI too, and first.** MIDI channel *n* plays AMY
 synth *n*, which is why a keyboard makes sound with no app running.
 `midi.add` is a tap, not an interception.
+
+**The same code works in a browser**, over Web MIDI. The one difference
+is that a tab has to ASK — the answer arrives on a promise and may be
+"no" — so `midi.ports()` reports `(inputs, outputs, error)` where the
+backend can say, and counts of `-1` mean "still asking" rather than
+"none found". Which port is live is the page's business, not an app's:
+`make web`'s page draws menus for it under the canvas.
 
 ---
 
@@ -892,7 +899,9 @@ make web          # tulip mode in a canvas
 
 Per-area headless tests, all of which must stay green: `test-synth`,
 `test-edit`, `test-rally`, `test-rally-ui`, `test-taskbar`,
-`test-tracker`, `test-midicontrol`, `test-crash`.
+`test-tracker`, `test-midicontrol`, `test-task`, `test-api`,
+`test-crash` — and `test-web`, which boots the web build in a headless
+Chrome, imports every app the launcher lists and fails on a traceback.
 
 **surfer nodes cannot be walked from Python**, so anything a test needs to
 know has to be *reported*. That is why `taskbar.layout()`,

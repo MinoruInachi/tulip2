@@ -462,6 +462,21 @@ web-run: web
 	@echo "→ http://localhost:8000/index.html"
 	python3 -m http.server 8000 -d $(WEB_DIR)
 
+# The web build's smoke test, in a REAL browser (headless Chrome, driven
+# over the DevTools protocol by node -- no npm install, see the header of
+# tools/test_web.mjs). Nothing else can test this target: the failures it
+# has are a module missing from the manifest, a QSTR the build did not
+# rebuild for, a C entry point amy's package getattrs -- all of which
+# print a traceback to the console and let the page carry on looking
+# perfectly fine. It boots, imports every app the launcher lists, and
+# fails on the first traceback.
+#
+# Skips itself with a message where there is no Chrome, rather than
+# failing a build machine that has no browser.
+test-web: web
+	node tools/test_web.mjs
+.PHONY: test-web
+
 # ---- esp32-p4 / esp32-p4x: MicroPython esp32 port, TULIP_P4* boards ----
 #
 # TWO devices, TWO toolchains, and the images are NOT interchangeable:
