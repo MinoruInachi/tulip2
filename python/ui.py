@@ -206,7 +206,8 @@ def chrome_font():
 # scan. So those are named, and only used where the scan can't see them.
 # Two lists because the two builds freeze different sets — keep each in
 # step with its manifest.
-FROZEN_MODULES = ("amy", "amyboard", "amybench", "appdata", "bench",  # device
+FROZEN_MODULES = ("amy", "amyboard", "amybench", "appdata", "audioview",
+                  "bench",  # device
                   "editor", "fontshow", "friend", "midi", "midicontrol",
                   "midimon", "clock", "net", "task", "wifi",
                   "forest", "gamma9001", "padtest", "parallax", "pulse", "space",
@@ -219,7 +220,8 @@ FROZEN_MODULES = ("amy", "amyboard", "amybench", "appdata", "bench",  # device
 # listed here and then failing to import. `synth` is the exception and
 # ships anyway: with no AMY it allocates and drops every send, which is
 # exactly what makes it importable and useful (synth.report()) here.
-WEB_MODULES = ("amyboard", "appdata", "clock", "editor", "fontshow", "forest",
+WEB_MODULES = ("amyboard", "appdata", "audioview", "clock", "editor",
+               "fontshow", "forest",
                "friend", "gamma9001", "midicontrol", "midimon", "net",
                "padtest", "paint", "prefs", "pulse", "rally", "settings",
                "solitaire",

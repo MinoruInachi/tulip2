@@ -1,0 +1,236 @@
+/* A tap on AMY's OUTPUT: the last rendered block, its running peaks, and
+ * an FFT of it — c_amy.scope() / levels() / spectrum().
+ *
+ * ONE copy, included by all three drivers, for midi_q.h's reason: two
+ * pieces of code that agree only by accident are the shape of bug this
+ * repo has already paid for.
+ *
+ * WHERE THE SAMPLES COME FROM. amy keeps `amy_out_block`, a pointer to
+ * the int16 interleaved block it last filled (AMY_BLOCK_SIZE * 2 of
+ * them, 256*2 here). Reading it is a memcpy of 1 KB and needs no
+ * cooperation from the render path at all.
+ *
+ * THE HOOK IS THE OTHER HALF, and it is only for the PEAKS.
+ * `amy_external_block_done_hook` fires once per rendered block — 172
+ * times a second at 44.1 kHz — while a frame loop looks 60 times a
+ * second, so a UI that only sampled at frame rate would miss two blocks
+ * in three and with them the transient that made the waveform
+ * interesting. The hook accumulates a peak per channel between reads;
+ * `levels()` takes it and resets. Everything else (the trace, the
+ * spectrum) is a snapshot and does not care.
+ *
+ * NOTHING HERE MAY TOUCH THE VM. The hook runs on the audio thread — a
+ * FreeRTOS task on the P4, miniaudio's callback on the desktop — and
+ * MicroPython is not reentrant. It does arithmetic on a static buffer
+ * and returns, which is the same bargain midi_q.h makes.
+ *
+ * ...and on WEB it never runs: amy's __EMSCRIPTEN__ branch calls a JS
+ * hook instead of this one. So every accessor REFRESHES from
+ * amy_out_block itself, and the hook is a bonus that improves the peaks
+ * where it exists rather than a thing the tap depends on.
+ */
+#ifndef TULIP_AUDIO_TAP_H
+#define TULIP_AUDIO_TAP_H
+
+#include <math.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "amy.h"
+#include "py/obj.h"
+#include "py/runtime.h"
+
+#define TAP_N (AMY_BLOCK_SIZE)          /* samples per channel per block */
+
+static int16_t tap_buf[TAP_N * AMY_NCHANS];
+static volatile uint32_t tap_peak[2];   /* since the last levels() call */
+static volatile uint32_t tap_blocks;    /* blocks seen, for a rate check */
+static void (*tap_prev_hook)(void);
+
+/* Copy the block amy last filled, and fold its peaks in. Cheap enough to
+ * call from either side: 1 KB and 512 compares. */
+static void tap_grab(void)
+{
+    if (amy_out_block == NULL)
+        return;
+    memcpy(tap_buf, amy_out_block, sizeof tap_buf);
+    uint32_t pl = 0, pr = 0;
+    for (int i = 0; i < TAP_N; i++) {
+        int32_t l = tap_buf[i * 2], r = tap_buf[i * 2 + 1];
+        if (l < 0) l = -l;
+        if (r < 0) r = -r;
+        if ((uint32_t)l > pl) pl = (uint32_t)l;
+        if ((uint32_t)r > pr) pr = (uint32_t)r;
+    }
+    if (pl > tap_peak[0]) tap_peak[0] = pl;
+    if (pr > tap_peak[1]) tap_peak[1] = pr;
+    tap_blocks++;
+}
+
+static void tap_block_done(void)
+{
+    tap_grab();
+    if (tap_prev_hook)
+        tap_prev_hook();
+}
+
+/* Called from the driver's start(), AFTER amy_start() — amy's own
+ * startup overwrites hook slots, which midi_q.h documents at length. */
+static void audio_tap_install(void)
+{
+    if (amy_global.config.amy_external_block_done_hook == tap_block_done)
+        return;
+    tap_prev_hook = amy_global.config.amy_external_block_done_hook;
+    amy_global.config.amy_external_block_done_hook = tap_block_done;
+}
+
+/* ---- the FFT ---------------------------------------------------------
+ *
+ * Radix-2, in place, 256 points, computed here rather than in Python for
+ * the obvious reason: it is 2048 butterflies and MicroPython would spend
+ * the whole frame on it. The window is Hann — a rectangular window on a
+ * signal that does not fit the block exactly smears every partial across
+ * the spectrum, which on a spectrogram looks like the synth is noisy.
+ */
+static float tap_re[TAP_N], tap_im[TAP_N];
+
+static void tap_fft(int chan)
+{
+    for (int i = 0; i < TAP_N; i++) {
+        /* Hann, computed rather than tabled: TAP_N cosines a call is
+         * nothing next to the transform itself, and a table is another
+         * KB of RAM per build for no measurable gain. */
+        float w = 0.5f - 0.5f * cosf(6.2831853f * i / (TAP_N - 1));
+        tap_re[i] = (float)tap_buf[i * AMY_NCHANS + chan] * w / 32768.0f;
+        tap_im[i] = 0.0f;
+    }
+    /* bit-reversal permutation */
+    for (int i = 1, j = 0; i < TAP_N; i++) {
+        int bit = TAP_N >> 1;
+        for (; j & bit; bit >>= 1)
+            j ^= bit;
+        j ^= bit;
+        if (i < j) {
+            float t = tap_re[i]; tap_re[i] = tap_re[j]; tap_re[j] = t;
+            t = tap_im[i]; tap_im[i] = tap_im[j]; tap_im[j] = t;
+        }
+    }
+    for (int len = 2; len <= TAP_N; len <<= 1) {
+        float ang = -6.2831853f / len;
+        float wr = cosf(ang), wi = sinf(ang);
+        for (int i = 0; i < TAP_N; i += len) {
+            float cr = 1.0f, ci = 0.0f;
+            for (int k = 0; k < len / 2; k++) {
+                int a = i + k, b = i + k + len / 2;
+                float xr = tap_re[b] * cr - tap_im[b] * ci;
+                float xi = tap_re[b] * ci + tap_im[b] * cr;
+                tap_re[b] = tap_re[a] - xr;
+                tap_im[b] = tap_im[a] - xi;
+                tap_re[a] += xr;
+                tap_im[a] += xi;
+                float nr = cr * wr - ci * wi;
+                ci = cr * wi + ci * wr;
+                cr = nr;
+            }
+        }
+    }
+}
+
+/* ---- what Python sees ------------------------------------------------ */
+
+/* c_amy.scope(points) -> (left, right), each `points` ints -32768..32767,
+ * decimated from the last block. Decimating in C rather than handing
+ * over 512 samples and letting Python skip: the caller wants one point
+ * per pixel column and everything else is work nobody uses. */
+static mp_obj_t c_amy_scope(mp_obj_t n_in)
+{
+    tap_grab();
+    int n = mp_obj_get_int(n_in);
+    if (n < 1) n = 1;
+    if (n > TAP_N) n = TAP_N;
+    mp_obj_t chans[2];
+    for (int c = 0; c < 2; c++) {
+        mp_obj_t *items = m_new(mp_obj_t, n);
+        for (int i = 0; i < n; i++)
+            items[i] = MP_OBJ_NEW_SMALL_INT(
+                tap_buf[(i * TAP_N / n) * AMY_NCHANS + c]);
+        chans[c] = mp_obj_new_list(n, items);
+        m_del(mp_obj_t, items, n);
+    }
+    return mp_obj_new_tuple(2, chans);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_scope_obj, c_amy_scope);
+
+/* c_amy.levels() -> (left, right) as 0..1 floats: the PEAK since the
+ * last call, not the peak of one block. See the note at the top — the
+ * render runs three times faster than the frame loop, so anything else
+ * would drop transients on the floor. */
+static mp_obj_t c_amy_levels(void)
+{
+    tap_grab();
+    mp_obj_t out[2];
+    for (int c = 0; c < 2; c++) {
+        out[c] = mp_obj_new_float((mp_float_t)tap_peak[c] / 32768.0f);
+        tap_peak[c] = 0;
+    }
+    return mp_obj_new_tuple(2, out);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_levels_obj, c_amy_levels);
+
+/* c_amy.spectrum(bins) -> (left, right), each `bins` ints 0..255.
+ *
+ * dB, not magnitude, and that is the whole difference between a display
+ * you can read and one flat line with an occasional spike: hearing is
+ * logarithmic and so is every spectrum display anyone has ever found
+ * useful. -80 dB is 0 and full scale is 255. Bins are averaged in
+ * groups, which is also what makes 64 columns of a 128-bin transform
+ * mean something rather than sample every other bin. */
+static mp_obj_t c_amy_spectrum(mp_obj_t bins_in)
+{
+    tap_grab();
+    int bins = mp_obj_get_int(bins_in);
+    if (bins < 1) bins = 1;
+    if (bins > TAP_N / 2) bins = TAP_N / 2;
+    mp_obj_t chans[2];
+    for (int c = 0; c < 2; c++) {
+        tap_fft(c);
+        mp_obj_t *items = m_new(mp_obj_t, bins);
+        int per = (TAP_N / 2) / bins;
+        for (int b = 0; b < bins; b++) {
+            float acc = 0.0f;
+            for (int k = 0; k < per; k++) {
+                int i = b * per + k;
+                acc += tap_re[i] * tap_re[i] + tap_im[i] * tap_im[i];
+            }
+            float p = acc / per;
+            /* 10*log10(power), floored at -80 dB, scaled to 0..255 */
+            float db = p > 1e-12f ? 10.0f * log10f(p) : -120.0f;
+            int v = (int)((db + 80.0f) * (255.0f / 80.0f));
+            if (v < 0) v = 0;
+            if (v > 255) v = 255;
+            items[b] = MP_OBJ_NEW_SMALL_INT(v);
+        }
+        chans[c] = mp_obj_new_list(bins, items);
+        m_del(mp_obj_t, items, bins);
+    }
+    return mp_obj_new_tuple(2, chans);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_spectrum_obj, c_amy_spectrum);
+
+/* c_amy.blocks() -> how many blocks the tap has seen. A rate check: at
+ * 44.1 kHz with a 256-sample block this climbs by 172 a second, and a
+ * UI that wants a real time base should count these rather than frames. */
+static mp_obj_t c_amy_blocks(void)
+{
+    return mp_obj_new_int_from_uint(tap_blocks);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_blocks_obj, c_amy_blocks);
+
+/* The table entries, so a driver adds one line rather than five. */
+#define AUDIO_TAP_TABLE_ENTRIES \
+    {MP_ROM_QSTR(MP_QSTR_scope), MP_ROM_PTR(&c_amy_scope_obj)}, \
+    {MP_ROM_QSTR(MP_QSTR_levels), MP_ROM_PTR(&c_amy_levels_obj)}, \
+    {MP_ROM_QSTR(MP_QSTR_spectrum), MP_ROM_PTR(&c_amy_spectrum_obj)}, \
+    {MP_ROM_QSTR(MP_QSTR_blocks), MP_ROM_PTR(&c_amy_blocks_obj)},
+
+#endif /* TULIP_AUDIO_TAP_H */

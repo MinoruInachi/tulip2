@@ -51,6 +51,7 @@
 #undef true
 #undef false
 #include "amy.h"
+#include "audio_tap.h"
 
 /* ------------------------------------------------------------------
  * The lock amy asks for, which this configuration does not need.
@@ -172,6 +173,7 @@ static bool web_amy_start(void)
     c.max_sequencer_tags = 1024;
 
     amy_start(c);
+    audio_tap_install();   /* the output tap; see audio_tap.h */
 #ifdef GAMMA9001
     amy_set_gamma9001_pcm(gamma9001_pcm_data);
 #endif
@@ -366,6 +368,8 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_send_wire), MP_ROM_PTR(&c_amy_send_wire_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_bytes), MP_ROM_PTR(&c_amy_midi_bytes_obj)},
     {MP_ROM_QSTR(MP_QSTR_limits), MP_ROM_PTR(&c_amy_limits_obj)},
+    /* the output tap: scope / levels / spectrum / blocks */
+    AUDIO_TAP_TABLE_ENTRIES
     {MP_ROM_QSTR(MP_QSTR_pcm_len), MP_ROM_PTR(&c_amy_pcm_len_obj)},
     {MP_ROM_QSTR(MP_QSTR_audio_state), MP_ROM_PTR(&c_amy_audio_state_obj)},
     {MP_ROM_QSTR(MP_QSTR_ticks_ms), MP_ROM_PTR(&c_amy_ticks_ms_obj)},

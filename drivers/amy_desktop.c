@@ -25,6 +25,7 @@
 
 #include "py/obj.h"
 #include "midi_q.h"
+#include "audio_tap.h"
 #include "py/runtime.h"
 
 #include "amy.h"
@@ -109,6 +110,7 @@ static bool desktop_amy_start(void)
 
     amy_start(c);
     midi_q_install();   /* AFTER start: see midi_q.h */
+    audio_tap_install();  /* ...and the output tap, for the same reason */
 #ifdef GAMMA9001
     amy_set_gamma9001_pcm(gamma9001_pcm_data);
 #endif
@@ -348,6 +350,8 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_dump_state), MP_ROM_PTR(&c_amy_dump_state_obj)},
     {MP_ROM_QSTR(MP_QSTR_live), MP_ROM_PTR(&c_amy_live_obj)},
     {MP_ROM_QSTR(MP_QSTR_limits), MP_ROM_PTR(&c_amy_limits_obj)},
+    /* the output tap: scope / levels / spectrum / blocks */
+    AUDIO_TAP_TABLE_ENTRIES
     {MP_ROM_QSTR(MP_QSTR_pcm_len), MP_ROM_PTR(&c_amy_pcm_len_obj)},
     {MP_ROM_QSTR(MP_QSTR_get_synth_commands),
      MP_ROM_PTR(&c_amy_get_synth_commands_obj)},

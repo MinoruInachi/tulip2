@@ -116,9 +116,16 @@ Incoming MIDI as raw hex beside plain English
 
 ![midimon](docs/img/midimon.png)
 
+### audioview
+
+What AMY is putting out: scope, waveform, spectrum and spectrogram, L
+and R, drawn from the render tap in `drivers/audio_tap.h`
+
+![audioview](docs/img/audioview.png)
+
 ### midicontrol
 
-Sixteen faders and sixteen knobs, each one assignable to its own CC
+Ten faders and ten knobs, each one assignable to its own CC and namable
 
 ![midicontrol](docs/img/midicontrol.png)
 

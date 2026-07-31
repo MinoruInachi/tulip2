@@ -91,6 +91,9 @@ module("tracker.py", base_path="../../../apps")
 module("amyboard.py", base_path="../../../apps")
 module("midimon.py", base_path="../../../apps")
 module("midicontrol.py", base_path="../../../apps")
+# the render tap made visible: scope, waveform, spectrum, spectrogram.
+# All four draw procedurally into two images, which is what it is for.
+module("audioview.py", base_path="../../../apps")
 
 # NOT the Gamma 9001 drum BANKS. amy/build/drums_bin.c is 17 MB of C
 # (3.7 MB of samples) that the device mmaps from a flash partition and

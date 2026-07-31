@@ -92,6 +92,9 @@ module("tracker.py", base_path="$(BOARD_DIR)/../../apps")
 # 16 faders and 16 knobs sending MIDI CC out of the UART, each one
 # assignable: `import midicontrol`
 module("midicontrol.py", base_path="$(BOARD_DIR)/../../apps")
+# the render tap made visible: scope, waveform, spectrum, spectrogram.
+# All four draw procedurally into two images, which is what it is for.
+module("audioview.py", base_path="$(BOARD_DIR)/../../apps")
 # multitouch scribble pad, for looking at the touchscreen: `import paint`
 module("paint.py", base_path="$(BOARD_DIR)/../../apps")
 # every surfer widget on one screen, with live readouts: `import widgets`

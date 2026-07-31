@@ -698,6 +698,24 @@ Rules that are easy to break and hard to notice:
 
 ---
 
+## Looking at the audio
+
+```python
+import c_amy
+c_amy.scope(256)      # (left, right): the last block, ints -32768..32767
+c_amy.levels()        # (left, right): 0..1, the PEAK since you last asked
+c_amy.spectrum(64)    # (left, right): 0..255 each, dB, from a 256-pt FFT
+c_amy.blocks()        # blocks rendered — 172 a second, and a real time base
+```
+
+A tap on what AMY last rendered (`drivers/audio_tap.h`). `levels()` is
+the one that needs the render hook rather than a poll: the render runs
+three times faster than a frame loop, so a waveform sampled per frame
+drops two blocks in three and the transients with them. `apps/audioview.py`
+draws all four views from these.
+
+---
+
 ## MIDI
 
 ![midimon](img/midimon.png)

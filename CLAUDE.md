@@ -1839,6 +1839,65 @@ The task bar draws through `clock.local()` and asks the OS at most once a
 minute (see below); a zone change or a landed sync is a change to the
 ANSWER rather than to the time, so both call `taskbar.refresh_clock()`.
 
+## The audio tap, and what procedural drawing costs
+
+`drivers/audio_tap.h` is one tap on AMY's output, included by all three
+drivers for midi_q.h's reason. amy keeps `amy_out_block` — the int16
+interleaved block it last filled — and reading it is a memcpy of 1 KB
+that needs no cooperation from the render path:
+
+| | |
+|---|---|
+| `c_amy.scope(n)` | (left, right), n ints, decimated from the last block |
+| `c_amy.levels()` | (left, right) 0..1, the PEAK since the last call |
+| `c_amy.spectrum(n)` | (left, right), n ints 0..255, dB, from a 256-point FFT |
+| `c_amy.blocks()` | blocks rendered — a real time base, not frames |
+
+**The render hook is only for the PEAKS**, and that is the one thing a
+poll cannot do: amy renders 172 blocks a second and a frame loop looks
+60 times, so a waveform sampled at frame rate misses two blocks in three
+and every transient in them. `amy_external_block_done_hook` accumulates
+a peak per channel between reads. It runs on the audio thread, so it
+does arithmetic on a static buffer and nothing else — midi_q.h's
+bargain. On WEB it never runs at all (amy's `__EMSCRIPTEN__` branch
+calls a JS hook instead), which is why every accessor refreshes from
+`amy_out_block` itself and the hook is an improvement rather than a
+dependency.
+
+The FFT is in C for the blunter reason: 2048 butterflies is not
+something MicroPython should be asked to do sixty times a second. It is
+radix-2, Hann-windowed (a rectangular window smears every partial and
+makes a clean synth look noisy), and reported in dB — hearing is
+logarithmic and so is every spectrum display anyone has found useful.
+
+`apps/audioview.py` is what it is for: scope, waveform, spectrum and
+spectrogram, L and R, full width. **It measures its own frame** because
+the point of it is partly the question "how fast is procedural drawing
+here". Desktop numbers:
+
+| | ms |
+|---|---|
+| `img.fill()`, a whole 1024x250 pane | 0.004 |
+| `img.lines()`, a 256-point polyline | 0.700 |
+| `c_amy.scope(256)`, both channels | 0.008 |
+| building those 256 points in Python | 0.023 |
+| a frame: scope / wave / spectrum / spectrogram | 2.3 / 0.08 / 0.22 / 0.06 |
+
+**The first pair is the surprise and it inverted the design.** The
+classic scope trick is to erase the last trace by drawing it again in
+the background colour, on the assumption that a full clear must be
+expensive. Here it is exactly backwards — a fill is a memset and lands
+in microseconds, a polyline is a per-pixel rasteriser and costs 175
+times more — so the scope clears and draws once. That halved its frame,
+4.6 ms to 2.3.
+
+The two timeline views never clear anything: they write ONE column per
+frame into an image used as a RING and let `surfer.layer`'s offset do
+the scrolling, so their cost does not grow with how much history is on
+screen. Ten seconds of audio is a pixels-per-BLOCK sum rather than a
+pixels-per-frame one — a frame loop that drops to 40 fps must not turn
+ten seconds of audio into fifteen seconds of picture.
+
 ## Settings
 
 **It is four TABS now, on surfer's new `tabs` widget** — Fonts, Colours,

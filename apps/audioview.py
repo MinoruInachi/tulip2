@@ -1,0 +1,303 @@
+"""audioview — what AMY is actually putting out, drawn four ways.
+
+Scope, waveform, spectrum, spectrogram; left and right, full width. It
+is a diagnostic — plug a synth in, look at the signal — and it is also
+this repo's answer to "how fast can we draw things that are not baked
+bitmaps", which is why it says how long its own frame took.
+
+WHERE THE SAMPLES COME FROM. amy keeps `amy_out_block`, the int16
+interleaved block it last filled, and `drivers/audio_tap.h` reads it:
+
+    c_amy.scope(n)      -> (left, right), n ints -32768..32767
+    c_amy.levels()      -> (left, right), 0..1, the PEAK since last call
+    c_amy.spectrum(n)   -> (left, right), n ints 0..255, dB
+    c_amy.blocks()      -> blocks rendered, a real time base
+
+The peak is the one that needs the render hook rather than a poll: amy
+renders 172 blocks a second and a frame loop looks 60 times, so a
+waveform sampled at frame rate misses two blocks in three and every
+transient in them. The FFT is in C for the blunter reason — 2048
+butterflies is not something MicroPython should be asked to do 60 times
+a second.
+
+WHAT DOES THE DRAWING. Two images (one per channel) and two
+`surfer.layer` nodes over them. A layer is a WRAP-SCROLLING strip, so
+the two timeline views need no blitting of their own: write one column
+per frame into the image as a ring, move the offset, and the compositor
+does the scroll. The two per-block views leave the offset at zero and
+redraw in place.
+
+WHAT IT COSTS, measured on the desktop (the app reports its own number,
+so a device can be held against this):
+
+    img.fill(), whole 1024x250 pane      0.004 ms
+    img.lines(), 256-point polyline      0.700
+    c_amy.scope(256), both channels      0.008
+    building those 256 points in Python  0.023
+
+That first pair is the surprise, and it decided the design. The classic
+scope trick is to ERASE THE LAST TRACE by drawing it again in the
+background colour, on the assumption that a full clear must be
+expensive — and here it is exactly backwards: a fill is a memset and
+lands in microseconds, while the polyline is a per-pixel rasteriser and
+costs 175 times more. So the scope clears its pane and draws once
+instead of drawing twice.
+
+The other views never clear at all, for a different reason: they touch
+only the column that changed. The two timeline views write ONE column
+per frame into a ring and let the layer's offset do the scrolling, so
+what they cost does not depend on how much history is on screen.
+"""
+import time
+
+import surfer
+
+import ui
+
+try:
+    import c_amy
+except ImportError:                    # a build with no AMY at all
+    c_amy = None
+
+W, H = ui.W, ui.APP_H
+
+BG = surfer.rgb(8, 9, 12)
+PANE_BG = surfer.rgb(14, 16, 22)
+INK = surfer.rgb(230, 234, 240)
+DIM = surfer.rgb(130, 138, 156)
+TRACE_L = surfer.rgb(120, 220, 255)
+TRACE_R = surfer.rgb(140, 255, 170)
+GRID = surfer.rgb(30, 34, 44)
+
+VIEWS = ("Scope", "Wave", "Spectrum", "Spectrogram")
+TAB_H = 34
+TAB_W = 760                    # ...the rest of the row is the readout
+PANE_Y = (TAB_H + 6, TAB_H + 6 + (H - TAB_H - 12) // 2 + 2)
+PANE_H = (H - TAB_H - 12) // 2
+
+POINTS = 256                   # scope points per channel: one per block sample
+BINS = 64                      # spectrum bars / spectrogram rows
+SECONDS = 10.0                 # what the timeline views hold
+
+# A HOT colormap, black through red and orange to white, as 32 steps.
+# Built rather than tabled by hand: the shape is three linear ramps that
+# overlap, which is easier to read as arithmetic than as 32 triples.
+def _hot(n=32):
+    out = []
+    for i in range(n):
+        t = i / (n - 1.0)
+        r = min(1.0, t * 3.0)
+        g = min(1.0, max(0.0, t * 3.0 - 1.0))
+        b = min(1.0, max(0.0, t * 3.0 - 2.0))
+        out.append(surfer.rgb(int(r * 255), int(g * 255), int(b * 255)))
+    return out
+
+
+HOT = _hot()
+
+
+def main():
+    scr = ui.UIScreen("audioview")
+    scr.add(surfer.rect(0, 0, W, H, BG))
+
+    tabs = surfer.tabs(0, 0, TAB_W, TAB_H + 1, VIEWS, TAB_H, PANE_BG,
+                       surfer.rgb(20, 22, 30))
+    scr.add(tabs)
+    stat = surfer.label("", TAB_W + 16, 10, DIM, ui.FONT_SMALL)
+    scr.add(stat)
+
+    # ONE image per channel, shared by every view: 1024 x 250 is half a
+    # megabyte, and four views' worth would be four megabytes of PSRAM
+    # for pictures only one of which is on screen.
+    imgs, layers = [], []
+    for ch in range(2):
+        img = surfer.image_new(W, PANE_H, 0)      # 0 = opaque 565
+        img.fill(PANE_BG)
+        lay = surfer.layer(img, 0, PANE_Y[ch], W)
+        lay.fast_scroll(True)
+        scr.add(lay)
+        imgs.append(img)
+        layers.append(lay)
+    scr.add(surfer.label("L", 8, PANE_Y[0] + 4, DIM, ui.FONT_SMALL))
+    scr.add(surfer.label("R", 8, PANE_Y[1] + 4, DIM, ui.FONT_SMALL))
+
+    mid = PANE_H // 2
+    state = {"view": 0, "cursor": 0, "acc": 0.0, "ms": 0.0,
+             "blocks": 0, "t0": time.ticks_ms(), "rate": 0.0, "dsum": 0,
+             # AUTO GAIN, and a scope wants one: AMY's output at a
+             # comfortable listening level is a few thousand of 32768,
+             # which at 1:1 is a flat line with a wobble. This is the
+             # decaying peak the last few seconds reached; the trace is
+             # scaled to it, so a quiet patch still fills the pane and a
+             # loud one still fits inside it.
+             "gain": 0.05}
+
+    def clear():
+        """Wipe both panes and put the offsets back. Every view owns the
+        whole image, so switching has to hand it over clean."""
+        for ch in range(2):
+            imgs[ch].fill(PANE_BG)
+            imgs[ch].fill(GRID, 0, mid, W, 1)
+            layers[ch].set_offset(0)
+        state["cursor"] = 0
+        state["acc"] = 0.0
+
+    def switched(i):
+        state["view"] = i
+        clear()
+    tabs.callback = switched
+
+    # ------------------------------------------------------------ views
+    def scale_to(peak):
+        """px per unit sample, from the decaying peak. Floored so silence
+        does not divide by nothing and turn dither into a skyline."""
+        if peak > state["gain"]:
+            state["gain"] = peak
+        else:
+            state["gain"] = state["gain"] * 0.985 + peak * 0.015
+        return (mid - 2) / max(0.05, state["gain"])
+
+    def draw_scope():
+        """The last block, one point per sample. CLEAR AND DRAW ONCE —
+        see the note at the top: erasing the old trace with a second
+        polyline is the traditional move and costs 175x what wiping the
+        whole pane does, because a fill is a memset and a line is a
+        rasteriser."""
+        chans = c_amy.scope(POINTS)
+        step = W // POINTS
+        peak = 0
+        for ch in range(2):
+            for v in chans[ch]:
+                if v > peak:
+                    peak = v
+                elif -v > peak:
+                    peak = -v
+        k = scale_to(peak / 32768.0)
+        for ch in range(2):
+            imgs[ch].fill(PANE_BG)
+            imgs[ch].fill(GRID, 0, mid, W, 1)
+            pts = []
+            samples = chans[ch]
+            for i in range(POINTS):
+                y = mid - int(samples[i] / 32768.0 * k)
+                pts.append((i * step, y))
+            imgs[ch].lines(pts, TRACE_L if ch == 0 else TRACE_R, 1)
+            layers[ch].damage()
+
+    def draw_wave(adv):
+        """A wave-editor scroll: one column of peak per step, written
+        into the image as a RING, and the scroll itself is the layer's
+        offset — no pixels move for it."""
+        lv = c_amy.levels()
+        cur = state["cursor"]
+        k = scale_to(max(lv))
+        for ch in range(2):
+            h = int(lv[ch] * k)
+            if h > mid - 2:
+                h = mid - 2
+            imgs[ch].fill(PANE_BG, cur, 0, adv, PANE_H)
+            imgs[ch].fill(GRID, cur, mid, adv, 1)
+            if h > 0:
+                imgs[ch].fill(TRACE_L if ch == 0 else TRACE_R,
+                              cur, mid - h, adv, h * 2 + 1)
+            layers[ch].damage()
+
+    def draw_spectrum():
+        """Bars, in dB. Two fills a bin — the background above it and the
+        bar below — so nothing is cleared that is about to be drawn on."""
+        chans = c_amy.spectrum(BINS)
+        bw = W // BINS
+        for ch in range(2):
+            vals = chans[ch]
+            for b in range(BINS):
+                v = vals[b] * PANE_H // 255
+                x = b * bw
+                imgs[ch].fill(PANE_BG, x, 0, bw - 1, PANE_H - v)
+                if v:
+                    imgs[ch].fill(TRACE_L if ch == 0 else TRACE_R,
+                                  x, PANE_H - v, bw - 1, v)
+            layers[ch].damage()
+
+    def draw_spectrogram(adv):
+        """One column of the same spectrum per step, coloured hot, in the
+        same ring the wave view uses. Low frequencies at the bottom."""
+        chans = c_amy.spectrum(BINS)
+        cur = state["cursor"]
+        bh = PANE_H // BINS + 1
+        for ch in range(2):
+            vals = chans[ch]
+            for b in range(BINS):
+                imgs[ch].fill(HOT[vals[b] >> 3], cur,
+                              PANE_H - (b + 1) * PANE_H // BINS, adv, bh)
+            layers[ch].damage()
+
+    # ------------------------------------------------------------- frame
+    def frame(_s):
+        t0 = time.ticks_us()
+        if c_amy is None:
+            stat.set_text("no AMY in this build")
+            return True
+        view = state["view"]
+        # HOW FAR THE TIMELINE MOVES is counted in BLOCKS, not frames: a
+        # frame loop that drops to 40 fps must not make ten seconds of
+        # audio into fifteen seconds of picture. 172 blocks a second and
+        # W pixels for SECONDS of them gives pixels-per-block; the
+        # accumulator carries the fraction.
+        blocks = c_amy.blocks()
+        d = blocks - state["blocks"]
+        state["blocks"] = blocks
+        per_block = W / (SECONDS * 44100.0 / 256.0)
+        state["acc"] += d * per_block
+        adv = int(state["acc"])
+        if adv > W // 4:                 # came back from another app
+            adv = W // 4
+        state["acc"] -= adv
+
+        if view == 0:
+            draw_scope()
+        elif view == 2:
+            draw_spectrum()
+        elif adv > 0:
+            if view == 1:
+                draw_wave(adv)
+            else:
+                draw_spectrogram(adv)
+            state["cursor"] = (state["cursor"] + adv) % W
+            for ch in range(2):
+                # the newest column is at the RIGHT edge, which is which
+                # way a wave editor and a spectrogram both run
+                layers[ch].set_offset(state["cursor"])
+
+        ms = time.ticks_diff(time.ticks_us(), t0) / 1000.0
+        state["ms"] = state["ms"] * 0.9 + ms * 0.1
+        # blocks per second, smoothed: 172 is the number to expect at
+        # 44.1 kHz with a 256-sample block, and anything less means the
+        # render is not keeping up — which is worth seeing on a screen
+        # that exists to show what the audio is doing.
+        # ...summed over the window, not sampled from the last frame:
+        # `d` is what THIS frame saw and the window is several frames.
+        state["dsum"] += d
+        el = time.ticks_diff(time.ticks_ms(), state["t0"])
+        if el >= 250:
+            state["rate"] = (state["rate"] * 0.5
+                             + (state["dsum"] * 1000.0 / el) * 0.5)
+            state["dsum"] = 0
+            state["t0"] = time.ticks_ms()
+        # the tab already says which view this is, and the row has 250px
+        stat.set_text("draw %.2f ms   %.0f blk/s   x%.0f"
+                      % (state["ms"], state["rate"],
+                         1.0 / max(0.001, state["gain"])))
+        return True
+
+    clear()
+    scr.frame_cb = frame
+    scr.view = {"tabs": tabs, "images": imgs, "layers": layers,
+                "state": state}
+    scr.present()
+    if __name__ == "__main__":
+        ui.run_standalone()
+
+
+if __name__ == "__main__":
+    surfer.init(ui.W, ui.H)
+main()

@@ -63,6 +63,16 @@ SETUP = {
     # an empty chat window is a picture of a box. Send it something —
     # through submit(), which is the same path a typed line takes.
     "friend": ("friend.submit('how do I play a note with amy?')\n", 20),
+    # a scope with nothing to look at is a flat line, so play something
+    # first — and give it long enough that the timeline views have some
+    # history in them rather than one column at the left edge.
+    "audioview": (
+        "import synth\n"
+        "_g = synth.Group('shot')\n"
+        "_s = _g.Synth(polyphony=4, patch=0)\n"
+        "for _n in (48, 55, 60, 64):\n"
+        "    _s.send(vel=0.8, note=_n)\n"
+        "\n", 60),
     # the monitor is empty until something arrives, so give it traffic
     "midimon": (
         "import midi, c_amy\n"
