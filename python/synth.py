@@ -142,7 +142,10 @@ else:
 # at synth n. Allocating from 17 keeps a plugged-in keyboard working.
 FIRST_SYNTH = 17
 
-_LIMITS = {"oscs": 1024, "voices": 192, "synths": 64, "slots": 256}
+# Fallbacks for a build with no AMY at all (web). limits() overwrites
+# them from the running machine, so these only have to match what the
+# drivers ask for — see drivers/amy_desktop.c.
+_LIMITS = {"oscs": 1024, "voices": 192, "synths": 64, "slots": 1024}
 if _live:
     try:
         _LIMITS = c_amy.limits()

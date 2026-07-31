@@ -41,15 +41,17 @@ and loops in C; `frame()` only moves the playhead on screen.
 That has one hard consequence, and it is the design's real constraint:
 
   A SLOT PER EVENT, AND THERE ARE 256 SLOTS ON THE MACHINE. AMY's
-  sequencer has 256 tags for every app on it, and gamma9001 alone wants
-  128. So this asks for 128 — the same footprint as the drum machine,
-  leaving the other half for whatever else is running — and falls back
-  down a ladder (128, 96, 64) when something got there first, the same
-  way the console asks for its scrollback. 4x64 is 256 cells, so a
-  128-slot budget fills half the grid; the header says `ev 79/128` at
-  all times and the status line complains the moment a note is dropped,
-  because a note you typed that does not sound with no explanation is
-  the worst thing a sequencer can do.
+  sequencer's tags are shared by every app on it. This asks for 256 —
+  CHANNELS * ROWS, every cell in the pattern, so nothing you can type
+  can be dropped — and falls back down a ladder when something got there
+  first, the same way the console asks for its scrollback. It used to
+  ask for 128 and fill half the grid, because the machine had 256 tags
+  in total and gamma9001 alone wants 128; tulip5 asks AMY for 1024 now
+  (drivers/amy_p4.c), so a full tracker and a full drum machine fit at
+  once. The header says `ev 79/256` at all times and the status line
+  complains the moment a note is dropped, because a note you typed that
+  does not sound with no explanation is the worst thing a sequencer can
+  do.
 
   NOTE-OFFS ARE NOT AUTOMATIC, for the same reason: one would double the
   cost of every note. A note sounds until the next note in that channel
@@ -141,11 +143,18 @@ CHANNELS = 4
 ROWS = 64                     # rows in a pattern
 PATTERNS = 8
 
-# What we ask AMY's sequencer for, and what we will settle for. 128 is
-# gamma9001's footprint too, which is the point: two music apps of this
-# size fit on one machine. The ladder is the console's scrollback trick —
-# ask for the good number, take what there is, say so.
-SLOT_LADDER = (128, 96, 64)
+# What we ask AMY's sequencer for, and what we will settle for. The
+# ladder is the console's scrollback trick — ask for the good number,
+# take what there is, say so.
+#
+# 256 is CHANNELS * ROWS: every cell in the pattern, so nothing you can
+# type can be dropped. It used to top out at 128 because the machine only
+# had 256 slots in total and gamma9001 wants 128 of them — half a grid was
+# the honest share. tulip5 asks AMY for 1024 now (drivers/amy_p4.c), so a
+# full tracker and a full drum machine and a tb303 all fit at once, and
+# the ladder still steps down rather than failing if something else got
+# there first.
+SLOT_LADDER = (256, 192, 128, 96, 64)
 
 # AMY runs at 48 PPQ, so 12 ticks is a sixteenth note: the default row.
 # `speed` is that number, and it is the tracker knob that turns a

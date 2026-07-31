@@ -319,7 +319,8 @@ absence of a note-off plus a portamento on the next note-on. surfer's
 `led` and `selector` widgets were added for its panel.
 
 Two things it learned the hard way, both now in `synth`'s remit: AMY's
-sequencer slots are a fixed 256 and a tag at or above the ceiling is
+sequencer slots are a ceiling tulip5 sets (1024 — see below) and a tag at
+or above it is
 REJECTED with a printed complaint rather than an error (the first version
 hand-picked 256 and played nothing), and AMY clamps the filter's floor
 but **not its ceiling** — env mod and accent each add octaves in the log
@@ -347,13 +348,16 @@ only shape obeying the rule above: a backgrounded app's `frame()` never
 runs, so notes scheduled from Python would stop the moment you went to
 the REPL. `frame()` only moves the playhead. Two consequences:
 
-- **A slot per event, out of the machine's 256.** It asks for 128 —
-  gamma9001's own footprint, so two music apps of this size fit — down a
-  ladder (128, 96, 64) when something got there first. 4x64 is 256
-  cells, so the budget fills half the grid; the header carries
-  `ev 79/128` at all times and the status line complains the instant a
-  note is dropped, because a note you typed that does not sound with no
-  explanation is the worst thing a sequencer can do.
+- **A slot per event, out of the machine's 1024.** It asks for 256 —
+  `CHANNELS * ROWS`, every cell in the pattern, so nothing you can type
+  can be dropped — down a ladder (256, 192, 128, 96, 64) when something
+  got there first. It used to ask for 128 and fill HALF the grid, because
+  the machine had 256 tags in total and gamma9001 alone wants 128;
+  measured with both up now: tracker 0..255, gamma9001 256..383, 640
+  still free. The header carries `ev 79/256` at all times and the status
+  line complains the instant a note is dropped, because a note you typed
+  that does not sound with no explanation is the worst thing a sequencer
+  can do.
 - **Note-offs are not automatic** — one would double the cost of every
   note. A note sounds until the next one in that channel replaces it,
   which is what a tracker does anyway; `1` writes an explicit `===`.
@@ -709,7 +713,7 @@ Where the numbers come from, and why:
 |---|---|---|
 | synths | **17+** | 0/1/2/10 are AMY's `default_synths`, and `amy_midi.c` routes MIDI channel *n* straight at synth *n* — an allocator handing out 5 would answer to a plugged-in keyboard. This is also why `voices.py` (which IS a MIDI-channel keyboard) needs no port |
 | oscs | **top-down** | AMY's voice allocator scans up from `AMY_OSCS/2` and from 0 (patches.c), so raw oscs are safest at the far end. Best-effort only: AMY does not know an osc is spoken for and will still hand out a busy one when the pool is dry |
-| slots | **0+, contiguous** | 256 of them, and gamma9001 alone wants 128 |
+| slots | **0+, contiguous** | 1024 (amy's default is 256; the drivers raise it) |
 
 **A DRUM KIT CANNOT GO ON AN ALLOCATED SYNTH NUMBER AT ALL**, which is
 the one place that table has a hole in it. A kit (patch 384+, and 258)
@@ -783,6 +787,38 @@ dry around 204 Juno voices. (It was capped at 255 by amy's `uint8_t`
 `osc_to_voice` map until shorepine/amy#977 widened it; the ceiling is now
 65535 and the number here is purely a tuning choice.)
 `c_amy.limits()` reports the running values; synth.py reads it once.
+
+### The sequencer ceiling is tulip5's to set
+
+`max_sequencer_tags` is a config field the host fills in, and amy's own
+default of 256 is just that — a default. `drivers/amy_p4.c` and
+`drivers/amy_desktop.c` both ask for **1024**, and the two have to agree
+for the same reason the osc and voice pools do: an app that allocates
+through synth.py must get the same answer on a laptop as on the board.
+
+The TABLE is cheap — `sequence_info_t` is 12 bytes, so 3 KB becomes
+12 KB, in PSRAM on the P4. **What is not free is the per-tick scan**:
+amy's `sequencer_process_tick` sweeps `0..highest_tag`, and `highest_tag`
+is a high-water mark that never comes down when a sequence is cleared. So
+the ceiling costs nothing by itself; *using* a high tag costs for the
+rest of the session.
+
+Two things make 1024 safe regardless. synth.py packs `Seq` blocks from
+the BOTTOM, so `highest_tag` tracks what is actually allocated rather
+than the ceiling. And the number that bounds the worst case is the
+CATCH-UP BURST: `sequencer_check_and_fill` drains every elapsed tick in
+one call inside the render path, skipping ahead only past a full second
+of backlog — so at 240 BPM that is 192 ticks x 1024 entries ~= 2 ms,
+inside a 5.8 ms audio block. At 4096 the same burst is ~8 ms, longer than
+a block, which is where this stops being free and starts clicking.
+
+**shorepine/amy#1017** replaces that sweep with a list of the tags
+actually scheduled (measured 15.2x -> 0.9x for a lone sequence at tag
+4095); once it lands the ceiling is free at any size and the caveat
+above goes away. **#1016** is a heap overflow in the same function — a
+tag exactly equal to the ceiling wrote one entry past the end of the
+table. synth.py never emits one, since it allocates below `limits()`,
+but `amy.send(sequence="0,16,1024")` at the prompt would.
 
 ## `import tulip` is a name amy also wants
 

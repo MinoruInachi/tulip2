@@ -80,6 +80,31 @@ static bool desktop_amy_start(void)
     c.max_oscs = 1024;
     c.max_voices = 192;
 
+    /* 1024 sequencer slots, four times amy's default of 256.
+     *
+     * The TABLE is cheap: sequence_info_t is 12 bytes, so this is 3 KB
+     * -> 12 KB, and on the P4 it lands in PSRAM with everything else
+     * under ram_caps_synth. What is not free is the per-tick scan --
+     * sequencer_process_tick sweeps 0..highest_tag, and highest_tag is a
+     * HIGH-WATER MARK that never comes down when a sequence is cleared.
+     * So the ceiling costs nothing by itself; using a high tag costs for
+     * the rest of the session.
+     *
+     * Two things make 1024 safe anyway. synth.py packs Seq blocks from
+     * the BOTTOM, so highest_tag tracks what is actually allocated
+     * rather than the ceiling. And the number that bounds the worst case
+     * is the catch-up burst: sequencer_check_and_fill drains every
+     * elapsed tick in one call inside the render path, skipping ahead
+     * only past a full second of backlog, so at 240 BPM that is 192
+     * ticks x 1024 entries ~= 2 ms -- inside a 5.8 ms audio block. At
+     * 4096 the same burst is ~8 ms, longer than a block, which is where
+     * this stops being free and starts clicking.
+     *
+     * shorepine/amy#1017 replaces the sweep with a list of the tags that
+     * are actually scheduled; once that lands the ceiling is free at any
+     * size and this comment's caveat goes away. */
+    c.max_sequencer_tags = 1024;
+
 
 
     amy_start(c);
