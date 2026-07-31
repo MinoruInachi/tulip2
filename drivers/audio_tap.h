@@ -45,6 +45,7 @@
 static int16_t tap_buf[TAP_N * AMY_NCHANS];
 static volatile uint32_t tap_peak[2];   /* since the last levels() call */
 static volatile uint32_t tap_blocks;    /* hook-seen blocks; diagnostics */
+static volatile bool tap_hooked;        /* has the hook ever fired? */
 static void (*tap_prev_hook)(void);
 
 /* Copy the block amy last filled, and fold its peaks in. Cheap enough to
@@ -69,9 +70,22 @@ static void tap_grab(void)
 
 static void tap_block_done(void)
 {
+    tap_hooked = true;
     tap_grab();
     if (tap_prev_hook)
         tap_prev_hook();
+}
+
+/* Refresh only where the hook is NOT feeding us. On the device and the
+ * desktop the block was already copied when it was rendered, at most one
+ * block ago; grabbing it again per accessor was measured at 2.17 ms a
+ * call ON THE PANEL — copying a kilobyte out of PSRAM and walking it,
+ * three times a frame, for data that was already here. On web the hook
+ * never fires, so there it still has to. */
+static void tap_refresh(void)
+{
+    if (!tap_hooked)
+        tap_grab();
 }
 
 /* Called from the driver's start(), AFTER amy_start() — amy's own
@@ -144,7 +158,7 @@ static void tap_fft(int chan)
  * per pixel column and everything else is work nobody uses. */
 static mp_obj_t c_amy_scope(mp_obj_t n_in)
 {
-    tap_grab();
+    tap_refresh();
     int n = mp_obj_get_int(n_in);
     if (n < 1) n = 1;
     if (n > TAP_N) n = TAP_N;
@@ -167,7 +181,7 @@ static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_scope_obj, c_amy_scope);
  * would drop transients on the floor. */
 static mp_obj_t c_amy_levels(void)
 {
-    tap_grab();
+    tap_refresh();
     mp_obj_t out[2];
     for (int c = 0; c < 2; c++) {
         /* BOTH operands mp_float_t, and that is not pedantry: it is
@@ -192,7 +206,7 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_levels_obj, c_amy_levels);
  * mean something rather than sample every other bin. */
 static mp_obj_t c_amy_spectrum(mp_obj_t bins_in)
 {
-    tap_grab();
+    tap_refresh();
     int bins = mp_obj_get_int(bins_in);
     if (bins < 1) bins = 1;
     if (bins > TAP_N / 2) bins = TAP_N / 2;

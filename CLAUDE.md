@@ -1873,7 +1873,44 @@ logarithmic and so is every spectrum display anyone has found useful.
 `apps/audioview.py` is what it is for: scope, waveform, spectrum and
 spectrogram, L and R, full width. **It measures its own frame** because
 the point of it is partly the question "how fast is procedural drawing
-here". Desktop numbers:
+here".
+
+**On the P4 the answer turned out to be mostly about what you DAMAGE,
+not what you draw.** Taking the wave view apart on the panel:
+
+| | ms |
+|---|---|
+| `surfer.tick()`, nothing changed | **16.49** — the panel's own frame, 60.4 Hz |
+| `layer.set_offset()` | 3.46 — a band shift, per pane |
+| `c_amy.levels()` | 2.17 — before the fix below |
+| `img.fill()`, a 2x250 column | 0.57 |
+
+The first number reframes the rest: `tick()` waits for vsync, so 16.5 ms
+is the floor and anything under it is free. The wave view went **31.6 ->
+17.4 ms a frame — to the floor — without changing a single drawing
+call**:
+
+1. **It was damaging the whole pane.** `set_offset` on a fast layer
+   band-shifts what is already composed and dirties only the newly
+   exposed sliver; calling `damage()` as well threw that away and
+   repainted 1024x250 twice a frame. That is the same mistake in reverse
+   as the scrollbar rule above — the fast path exists, and asking for a
+   repaint on top of it is what makes it slow. **-12 ms.**
+2. **`levels()` was re-copying a block the hook already had**, three
+   times a frame, out of PSRAM. The accessors only refresh where no hook
+   exists (web) now. **-2 ms.**
+3. **It was shifting every frame for 1.7 pixels.** A band shift costs
+   its AREA, not its distance, so waiting for a few pixels does the same
+   work a quarter as often. **-5 ms.**
+
+What is left is a scope at 49.8 ms and a spectrum at 26.7, and those are
+surfer's numbers rather than the app's: a full-pane `img.fill()` is
+**8.5 ms** (a memset the PPA could do) and `img.lines()` is **440 us PER
+SEGMENT** (a fixed cost per call, not per pixel). Both are worth fixing
+in surfer; nothing an app can do avoids them while it draws a trace one
+point per sample.
+
+Desktop numbers, for the same calls:
 
 | | ms |
 |---|---|

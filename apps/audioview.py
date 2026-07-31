@@ -94,21 +94,44 @@ SECONDS = 10.0                 # what the timeline views hold
 # first version of this app made the machine look hung — because it was:
 # everything else, the task bar and ^Q included, waits behind a frame.
 #
-# Measured again WITH the budget, on the panel, driving the host loop by
-# hand (^C at the serial prompt stops tulip's loop, so a probe that talks
-# over serial measures nothing at all — that one cost an hour):
+# THEN THE WAVE VIEW WAS TAKEN APART on the panel, because "drawing a few
+# rectangles" had no business costing 31 ms. Per call, on the device:
 #
-#   scope        48.6 ms/frame   (bottomed out: detail 0.12, every 8)
-#   wave         31.6            (full detail, every frame)
-#   spectrum     26.8            (detail 0.12, every 7)
-#   spectrogram  32.9            (detail 0.60, every frame)
+#   surfer.tick(), nothing changed   16.49 ms   <- the PANEL's own frame
+#   layer.set_offset()                3.46      <- a band shift, per pane
+#   c_amy.levels()                    2.17      <- see below
+#   img.fill(), a 2x250 column        0.57
 #
-# Note where the floor is. Two panes 1024 wide is the whole screen, and
-# BENCH.md puts a full-screen compose at ~20 ms on this board — so even
-# a free drawing routine could not beat ~20 ms a frame here while both
-# panes change. What the budget buys is not speed, it is a machine that
-# still answers: the picture drops to 20-30 fps instead of the loop
-# disappearing for a quarter of a second at a time.
+# The first number reframes all of the others: tick() waits for vsync,
+# and the panel is 60.4 Hz, so 16.5 ms is the FLOOR and anything under it
+# is free. The wave view went 31.6 -> 17.4 ms a frame (i.e. to the floor)
+# by fixing three things, none of them the drawing:
+#
+#  1. IT WAS DAMAGING THE WHOLE PANE. `set_offset` on a fast layer band-
+#     shifts what is already composed and asks for only the newly exposed
+#     sliver back; calling damage() as well threw that away and repainted
+#     1024x250 twice a frame. -12 ms.
+#  2. levels() WAS RE-COPYING A BLOCK THE HOOK ALREADY HAD. The render
+#     hook copies every block as it is made; the accessors were copying
+#     it again, three times a frame, out of PSRAM. They only do it now
+#     where no hook exists (web). -2 ms.
+#  3. IT WAS SHIFTING EVERY FRAME FOR 1.7 PIXELS. A band shift costs its
+#     AREA, not its distance, so waiting for MIN_ADV pixels does the same
+#     work a quarter as often. -5 ms.
+#
+# Where the four stand on the panel now, at the settled detail:
+#
+#   scope        49.8 ms/frame   (bottomed out: detail 0.12, every 8)
+#   wave         17.4            (vsync-bound)
+#   spectrum     26.7            (detail 0.12, every 7)
+#   spectrogram  17.3            (vsync-bound, and back to FULL detail)
+#
+# The scope is the one that is still slow, and it is slow for reasons
+# that belong to surfer rather than to this app: a full-pane img.fill()
+# is 8.5 ms (a memset the PPA could do) and img.lines() is 440 us PER
+# SEGMENT (a rasteriser paying a fixed cost per call). Both are worth
+# fixing there; nothing this app does can avoid them while it draws a
+# trace one point per sample.
 #
 # The answer is not a smaller constant, which would be wrong on one of
 # the two machines. The app measures itself and gives up detail until it
@@ -117,6 +140,18 @@ SECONDS = 10.0                 # what the timeline views hold
 # MACHINE does not.
 BUDGET_MS = 12.0
 MIN_DETAIL = 0.12
+
+# ...and how far the timeline must have moved before it is worth moving.
+#
+# `set_offset` on a fast layer is a BAND SHIFT: one DMA that slides the
+# whole 1024x250 band already on screen. Measured at 3.46 ms a pane on
+# the P4 — and the cost is the AREA, not the distance, so shifting one
+# pixel costs what shifting eight does. At 60 fps the timeline advances
+# 1.7 px a frame, which was paying 6.9 ms a frame for a pixel and a half
+# of movement. Waiting until there are MIN_ADV of them to move does the
+# same work a quarter as often, and 4 px at 15 Hz reads as smooth
+# scrolling on a 10-second window.
+MIN_ADV = 4
 
 # A HOT colormap, black through red and orange to white, as 32 steps.
 # Built rather than tabled by hand: the shape is three linear ramps that
@@ -232,7 +267,16 @@ def main():
     def draw_wave(adv):
         """A wave-editor scroll: one column of peak per step, written
         into the image as a RING, and the scroll itself is the layer's
-        offset — no pixels move for it."""
+        offset.
+
+        AND NOTHING IS DAMAGED HERE, which is the whole performance
+        story. `set_offset` on a fast layer BAND-SHIFTS what is already
+        on screen (one DMA) and dirties only the newly exposed sliver —
+        `adv` pixels wide, not 1024. Calling `damage()` as well, which
+        the first version did, threw that away and repainted the entire
+        pane every frame: two of those is the whole screen, and a
+        full-screen compose is ~20 ms on the P4. It is the difference
+        between 31 ms a frame and 3."""
         lv = c_amy.levels()
         cur = state["cursor"]
         k = scale_to(max(lv))
@@ -245,7 +289,6 @@ def main():
             if h > 0:
                 imgs[ch].fill(TRACE_L if ch == 0 else TRACE_R,
                               cur, mid - h, adv, h * 2 + 1)
-            layers[ch].damage()
 
     def draw_spectrum():
         """Bars, in dB. Two fills a bin — the background above it and the
@@ -266,7 +309,9 @@ def main():
 
     def draw_spectrogram(adv):
         """One column of the same spectrum per step, coloured hot, in the
-        same ring the wave view uses. Low frequencies at the bottom."""
+        same ring the wave view uses — and, like it, damaging nothing:
+        the layer's band shift moves what is already composed and asks
+        for only the sliver back. Low frequencies at the bottom."""
         bins = detail(BINS, 8)
         chans = c_amy.spectrum(bins)
         cur = state["cursor"]
@@ -276,7 +321,6 @@ def main():
             for b in range(bins):
                 imgs[ch].fill(HOT[vals[b] >> 3], cur,
                               PANE_H - (b + 1) * PANE_H // bins, adv, bh)
-            layers[ch].damage()
 
     # ------------------------------------------------------------- frame
     def frame(_s):
@@ -305,7 +349,15 @@ def main():
         adv = int(state["acc"])
         if adv > W // 4:                 # came back from another app
             adv = W // 4
-        state["acc"] -= adv
+            state["acc"] = 0
+        elif adv < MIN_ADV and view in (1, 3):
+            # not far enough to be worth a band shift: keep the change
+            # in the accumulator, and let the PEAK keep accumulating in
+            # C — levels() is only read when a column is actually drawn,
+            # so the column covers everything that happened under it.
+            return True
+        else:
+            state["acc"] -= adv
 
         if view == 0:
             draw_scope()
