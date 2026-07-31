@@ -311,6 +311,15 @@ test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSET
 # Bare UIScreens rather than real apps -- eight real ones do not fit in
 # surfer's node pool, and the bar cannot tell the difference.
 .PHONY: test-taskbar
+# what time the machine thinks it is: the two zone behaviours (a host
+# owns its own, a device keeps UTC and applies an offset) and the NTP
+# exchange, driven through a fake socket rather than the network -- a
+# test that reaches the internet is a test that fails on a train.
+test-clock: mac
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		$(MPY_UNIX) $(abspath tools/test_clock.py)
+.PHONY: test-clock
+
 test-taskbar: mac $(TASKBAR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_taskbar.py)

@@ -42,6 +42,11 @@ DEFAULTS = {
     "volume": 1.0,               # amy.send(volume=...)
     "wifi_ssid": "",
     "wifi_password": "",
+    # Minutes east of UTC, for a machine that keeps UTC and has no tz
+    # database — see clock.py. Ignored where the host owns the zone
+    # (desktop, web), which is why it can default to 0 without making
+    # anybody's clock wrong.
+    "tz_offset": 0,
 }
 
 _v = dict(DEFAULTS)

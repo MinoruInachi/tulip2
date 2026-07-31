@@ -35,6 +35,10 @@ module("task.py", base_path="../../../python")
 # sockets: this body is the DEVICE one, and the web build wants a
 # js.fetch().then() version behind the same get()/done()/value() API.
 module("net.py", base_path="../../../python")
+# the clock. A browser owns its own zone, so this is a pass-through
+# here — but tulip.py polls it on the tick, and an import it cannot
+# resolve is a boot that dies before the canvas draws anything.
+module("clock.py", base_path="../../../python")
 # an app's own saved settings. The store here is IndexedDB, and appdata
 # syncs on every write, so a saved panel survives the tab being closed.
 module("appdata.py", base_path="../../../python")

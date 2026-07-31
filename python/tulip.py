@@ -9,6 +9,7 @@ import time
 
 import surfer
 
+import clock
 import midi
 import net
 import task
@@ -610,6 +611,12 @@ def main():
         # freeze the panel and every running app for the duration. This
         # is a state machine that answers "has it landed yet".
         wifi.poll()
+        # ...and the time. A board with no RTC battery boots at
+        # 2000-01-01 and should not have to be told to find out what
+        # time it is: this watches for the radio coming up and asks an
+        # NTP server, in the same one-datagram-per-tick shape. A no-op
+        # where the host owns the clock.
+        clock.poll()
         # ...and the general version of the same idea: timers and tasks
         # an app parked with task.after()/task.run(). See task.py — the
         # scheduler is what lets a slow thing be written as a sequence

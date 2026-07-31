@@ -345,7 +345,8 @@ def _now():
     ask again just after the minute rolls rather than on a timer — see
     there for why asking at all is expensive."""
     try:
-        t = time.localtime()
+        import clock
+        t = clock.local()
         return "%02d:%02d" % (t[3], t[4]), t[5]
     except Exception:
         # no RTC yet (a freshly booted board), or no time module at all
@@ -715,6 +716,18 @@ def tick():
     if text != c[1]:
         c[1] = text
         c[0].set_text(text)
+
+
+def refresh_clock():
+    """Read the time again NOW rather than at the next minute boundary.
+
+    tick() asks the OS once a minute (see there — asking cost 9.0 ms a
+    frame on the P4), which is right until something changes the ANSWER
+    rather than the time: setting the zone, or an NTP sync landing. Both
+    are rare and both want the bar to agree with them immediately."""
+    if _clock[0] is not None:
+        _clock[0][2] = time.ticks_ms()
+        tick()
 
 
 def front():

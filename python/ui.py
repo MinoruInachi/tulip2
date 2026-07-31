@@ -175,7 +175,7 @@ def chrome_font():
 # step with its manifest.
 FROZEN_MODULES = ("amy", "amyboard", "amybench", "appdata", "bench",  # device
                   "editor", "fontshow", "midi", "midicontrol", "midimon",
-                  "net", "task", "wifi",
+                  "clock", "net", "task", "wifi",
                   "forest", "gamma9001", "padtest", "parallax", "pulse", "space",
                   "paint", "prefs", "rally", "settings", "solitaire", "synth",
                   "tb303", "tracker", "voices", "widgets")  # everything
@@ -186,7 +186,7 @@ FROZEN_MODULES = ("amy", "amyboard", "amybench", "appdata", "bench",  # device
 # listed here and then failing to import. `synth` is the exception and
 # ships anyway: with no AMY it allocates and drops every send, which is
 # exactly what makes it importable and useful (synth.report()) here.
-WEB_MODULES = ("amyboard", "appdata", "editor", "fontshow", "forest",
+WEB_MODULES = ("amyboard", "appdata", "clock", "editor", "fontshow", "forest",
                "gamma9001", "midicontrol", "midimon", "net", "padtest",
                "paint", "prefs", "pulse", "rally", "settings", "solitaire",
                "space", "synth", "task", "tb303", "tracker", "voices",
@@ -196,7 +196,7 @@ WEB_MODULES = ("amyboard", "appdata", "editor", "fontshow", "forest",
 # its tests, and the generated data/asset tables that apps import
 _NOT_MODULES = ("tulip", "repl", "main", "boot", "setup", "test_surfer",
                 "fs", "pysh", "vt", "edit", "tulip_pye", "ui", "wifi",
-                "task", "net",
+                "task", "net", "clock",
                 "prefs", "taskbar")   # plumbing
 _DATA_TAILS = ("_assets", "_sounds", "_patches", "_font")
 

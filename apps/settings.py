@@ -20,6 +20,7 @@ import sys
 import surfer
 
 import prefs
+import clock
 import wifi
 import synth
 import ui
@@ -249,12 +250,12 @@ def main():
     tb_btn.callback = lambda _v: col_arm("taskbar_bg", "taskbar colour")
 
     # ------------------------------------------------------ volume
-    root.add(surfer.rect(516, 308, 484, 110, PANEL))
-    root.add(surfer.label("volume", 532, 318, ACC, FONT_MID))
-    vol_lbl = surfer.label("", 700, 322, DIM, FONT_SMALL)
+    root.add(surfer.rect(516, 308, 484, 76, PANEL))
+    root.add(surfer.label("volume", 532, 314, ACC, FONT_MID))
+    vol_lbl = surfer.label("", 700, 318, DIM, FONT_SMALL)
     root.add(vol_lbl)
     # wider than tall, so surfer gives a horizontal one
-    vol = surfer.slider(532, 348, 300, 40)
+    vol = surfer.slider(532, 340, 300, 36)
     root.add(vol)
 
     def set_vol(v):
@@ -264,6 +265,63 @@ def main():
         vol_lbl.set_text("%.2f   (1.00 is unity)" % value)
         synth.send(volume=value)
     vol.callback = set_vol
+
+    # ------------------------------------------------------ time
+    #
+    # TWO MACHINES, and the panel says which one you are on rather than
+    # offering the same control to both. A laptop and a browser get the
+    # zone from the host OS and there is nothing here to set — an offset
+    # applied on top of a clock that is already local would just make it
+    # wrong. The device keeps UTC and has no tz database, so its zone is
+    # a number: minutes east, stepped in half hours because Kolkata and
+    # Adelaide are not on the hour. See python/clock.py.
+    root.add(surfer.rect(516, 392, 484, 34, PANEL))
+    root.add(surfer.label("time", 532, 398, ACC, FONT_MID))
+    tz_lbl = surfer.label("", 588, 402, DIM, FONT_SMALL)
+    root.add(tz_lbl)
+
+    def _bar_refresh():
+        """The bar reads the clock once a minute; a zone change or a sync
+        is a change to the ANSWER rather than to the time, so it has to
+        be told."""
+        try:
+            import taskbar
+            taskbar.refresh_clock()
+        except Exception as e:
+            say("clock: %s" % e)
+
+    def tz_show():
+        t = clock.local()
+        if clock.host_zone():
+            # ASCII only in anything DRAWN: an em dash is not in the ui
+            # faces and comes out as a missing-glyph box.
+            tz_lbl.set_text("%02d:%02d  from the host" % (t[3], t[4]))
+        else:
+            tz_lbl.set_text("%02d:%02d   %s   %s"
+                            % (t[3], t[4], clock.offset_text(),
+                               "synced" if clock.synced() else "not synced"))
+
+    if not clock.host_zone():
+        def tz_bump(by):
+            clock.set_offset(clock.offset() + by)
+            tz_show()
+            _bar_refresh()
+
+        tz_minus = surfer.button(792, 396, 40, 26, "-")
+        tz_plus = surfer.button(836, 396, 40, 26, "+")
+        tz_sync = surfer.button(884, 396, 100, 26, "sync now")
+        for b in (tz_minus, tz_plus, tz_sync):
+            root.add(b)
+        tz_minus.callback = lambda _v: tz_bump(-30)
+        tz_plus.callback = lambda _v: tz_bump(30)
+        # The button does not wait: clock.sync() sends one datagram and
+        # returns, and the answer lands in a later tick — which is the
+        # whole reason clock.py exists rather than a call to ntptime.
+        def synced(_ok):
+            tz_show()
+            _bar_refresh()
+        tz_sync.callback = lambda _v: clock.sync(done=synced)
+    tz_show()
 
     # ------------------------------------------------------ wifi
     _wifi_msg = [None]      # last string drawn; a label costs a repaint
@@ -310,7 +368,7 @@ def main():
         def wifi_frame():
             st = wifi.status()
             if st == "on":
-                msg = "connected — %s" % (wifi.ip() or "?")
+                msg = "connected: %s" % (wifi.ip() or "?")
             elif st == "connecting":
                 msg = "connecting..."
             elif st == "failed":

@@ -21,6 +21,10 @@ module("task.py", base_path="$(BOARD_DIR)/../../python")
 # ...and the non-blocking fetch built on it. tulip.py polls it, so it
 # is frozen for the same reason task.py and wifi.py are.
 module("net.py", base_path="$(BOARD_DIR)/../../python")
+# the zone, and NTP for a board with no RTC battery. tulip.py polls it
+# on the tick and taskbar draws through it, so it is frozen for the same
+# reason the three above are: an unfrozen import here is a dead boot.
+module("clock.py", base_path="$(BOARD_DIR)/../../python")
 # an app's own saved settings, one file per app under data/
 module("appdata.py", base_path="$(BOARD_DIR)/../../python")
 # the strip along the bottom: Apps, REPL, a slot per running app, clock

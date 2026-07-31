@@ -753,6 +753,34 @@ an app's exception makes.
 
 ---
 
+## What time it is
+
+```python
+import clock
+
+clock.local()                  # a localtime tuple in this machine's zone
+clock.offset()                 # minutes east of UTC (0 where the host owns it)
+clock.set_offset(-5 * 60)      # ...prefs.save() makes it last
+clock.offset_text()            # "UTC-05:00"
+clock.host_zone()              # is the zone the host OS's business?
+clock.sync(done=lambda ok: ...)   # ask NTP; returns AT ONCE
+clock.synced(), clock.error()
+```
+
+**Two machines, and picking the wrong one is the whole risk.** A laptop
+and a browser already know the time and the zone — `time.localtime()` is
+local, `host_zone()` is true, and an offset applied on top would just
+make the clock wrong. The device boots at 2000-01-01, keeps **UTC** once
+NTP has told it the time, and gets its zone from a setting, because a
+zone cannot be derived from a network.
+
+`sync()` sends one UDP datagram and returns; the answer lands on a later
+tick, so a "sync now" button does not cost you a frame. It fires itself
+when wifi comes up — a board that joins a network should not need telling
+to find out what time it is — and once a day after that.
+
+---
+
 ## WiFi
 
 The desktop and the browser are already on a network, so this is a
@@ -899,8 +927,8 @@ make web          # tulip mode in a canvas
 
 Per-area headless tests, all of which must stay green: `test-synth`,
 `test-edit`, `test-rally`, `test-rally-ui`, `test-taskbar`,
-`test-tracker`, `test-midicontrol`, `test-task`, `test-api`,
-`test-crash` — and `test-web`, which boots the web build in a headless
+`test-tracker`, `test-midicontrol`, `test-task`, `test-clock`,
+`test-api`, `test-crash` — and `test-web`, which boots the web build in a headless
 Chrome, imports every app the launcher lists and fails on a traceback.
 
 **surfer nodes cannot be walked from Python**, so anything a test needs to

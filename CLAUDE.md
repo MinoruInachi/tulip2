@@ -1676,6 +1676,44 @@ never runs and its widgets get no touches, so a control surface nobody is
 touching is already quiet. Nothing is sustaining that would have to be
 stopped.
 
+## What time it is
+
+`python/clock.py`, and the whole of it is one distinction: **a laptop and
+a browser already know both the time and the zone; the device knows
+neither.**
+
+- On the desktop and on web, `time.localtime()` is already local, the
+  host OS owns the zone, and there is nothing to set. `clock.host_zone()`
+  is true, `offset()` is 0 and `local()` is a pass-through. Applying a
+  saved offset there would make 5 pm in New York read as noon.
+- The device boots at 2000-01-01 with no RTC battery, and once NTP has
+  told it the time what it knows is **UTC**. A zone is not derivable from
+  a network — geolocation is a service, not a fact — so it is a setting,
+  `prefs.tz_offset`, in MINUTES east of UTC because that is the only form
+  needing no database. -300 is New York in winter, 330 is Kolkata.
+  Nothing here knows about daylight saving: a fixed offset is right until
+  the clocks change and then an hour out until you say so, which is
+  honest, and a tz database is not going into 6 MiB of user filesystem.
+
+**The RTC is never written in local time.** It holds UTC and `local()`
+applies the offset on the way out, so changing zone is one number rather
+than a clock that has to be set again.
+
+**The sync is non-blocking, for net.py's reason.** `ntptime.settime()` is
+frozen into the esp32 port and would do this in one line — and it blocks
+on a UDP round trip inside whatever frame called it. `clock.poll()` sends
+one datagram and reads the reply on a later tick; `getaddrinfo` is the
+one part that still blocks, which is net.py's documented residue.
+
+**It fires itself when wifi comes up**, on the rising edge, because a
+board that joins a network should not need telling to find out what time
+it is. Once a day after that — drift, not doubt — and a minute after a
+failure.
+
+The task bar draws through `clock.local()` and asks the OS at most once a
+minute (see below); a zone change or a landed sync is a change to the
+ANSWER rather than to the time, so both call `taskbar.refresh_clock()`.
+
 ## Settings
 
 `settings` is the app; **`prefs.py` is the file behind it** — one file of
@@ -1701,6 +1739,7 @@ have to reboot to believe is one you stop trusting:
 | fonts | for anything drawn AFTER the change (surfer bakes a label's face when the node is made), so the REPL catches up next boot |
 | colour | immediately, via `grid.set_colors()` |
 | volume | immediately, one machine-wide AMY message |
+| time | the zone is device-only for the reason clock.py gives — where the host owns it the row says so and offers nothing. `sync now` returns at once; the answer lands on a later tick |
 | wifi | device only (`prefs.wifi_supported()`); the fields are what `wifi.start()` reads at boot, so saving them and rebooting is how a board joins a network |
 
 There is also a **reboot** button, calling `tulip.reboot()` — the same
@@ -1891,6 +1930,10 @@ make test-tracker # headless: the tracker's keyboard (where `1` is a cut
                   # transport, and the two rules it can break in
                   # silence -- backgrounded playback, and a drum kit
                   # only sounding on a synth that is a MIDI channel
+make test-clock   # headless: the two zone behaviours (a host owns its
+                  # own, a device keeps UTC and applies an offset) and
+                  # the NTP exchange, through a fake socket -- a test
+                  # that reaches the internet fails on a train
 make test-taskbar # headless: the bar's slot layout at every app count,
                   # which button is sunken, the close boxes, and that
                   # the launcher dismisses on a tap anywhere else
@@ -1930,8 +1973,8 @@ make test-web     # ... in a REAL headless Chrome, driven over the
 
 `make test`, `make test-synth`, `make test-edit`, `make test-rally`,
 `make test-rally-ui`, `make test-taskbar`, `make test-tracker`,
-`make test-midicontrol`, `make test-api`, `make test-crash` and
-`make lint` must stay green. `make test-web` too, on a machine with a
+`make test-midicontrol`, `make test-clock`, `make test-api`,
+`make test-crash` and `make lint` must stay green. `make test-web` too, on a machine with a
 browser and emscripten — it skips itself with a message where there is
 no Chrome rather than failing a build box that has none.
 
