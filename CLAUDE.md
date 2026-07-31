@@ -2191,11 +2191,22 @@ those clocks into their shuffle seed), and a stale `import repl` branch
 in voices and parallax, left over from surfer's own web arrangement,
 where tulip5's answer is simply `scr.present()` like every other target.
 
-And the trap that has now cost four rebuilds: **MicroPython does not
-rebuild for flag or QSTR changes.** After adding a C function or
-touching the variant's defines, `rm -rf
+And the trap that cost five rebuilds: **MicroPython does not rebuild for
+flag or QSTR changes.** After touching the variant's defines, `rm -rf
 micropython/ports/webassembly/build-web` or the link succeeds and the
 name is not there.
+
+**The QSTR half of that is automatic now.** `make mac` and `make web`
+delete their build directory when anything in `drivers/*.h` is newer
+than the last QSTR scan — which is where our QSTRs hide, since
+`audio_tap.h` and `midi_q.h` emit them from behind a macro and the
+scanner never sees a header as a source. Two gentler fixes were tried
+and neither works: dropping `genhdr` alone leaves makeqstrdefs taking
+the old set out of its per-source cache (it re-preprocesses only CHANGED
+sources), and touching the `.c` files as well gets the new QSTR in
+twice — "redefinition of enumerator", the failure this note already
+records. A full rebuild is ~9s for web now that both targets use every
+core, and it only fires when a driver header actually moved.
 
 ## Builds use every core
 

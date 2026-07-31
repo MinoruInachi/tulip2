@@ -173,6 +173,38 @@ submodules:
 	git submodule update --init
 	$(MAKE) -C $(MPY)/ports/unix submodules
 
+
+# A QSTR ADDED IN A SHARED DRIVER HEADER IS INVISIBLE TO MICROPYTHON'S
+# CACHE, and that is the trap CLAUDE.md tells you to answer by deleting
+# the build directory. Answering it by hand fails the way hand-answered
+# things do: adding c_amy.tap_source() broke the unix build and then the
+# web build the same afternoon.
+#
+# So the targets do it, and what they do is DELETE THE BUILD DIRECTORY.
+# Two gentler things were tried first and neither works:
+#
+#  - dropping genhdr alone: makeqstrdefs re-preprocesses only its CHANGED
+#    sources ($? in mkrules.mk), and a header moving changes none of
+#    them, so the scan re-ran and took the old QSTR set straight back out
+#    of its per-source cache.
+#  - touching the .c files as well: the new QSTR then appears, but the
+#    incremental pool ends up with it twice — "redefinition of
+#    enumerator", which is the failure CLAUDE.md already records three
+#    times over.
+#
+# A full rebuild is ~9 s for web and ~6 s for the desktop now that both
+# use every core, and it only happens when a driver header actually
+# moved. QSTR_GLOBAL_DEPENDENCIES would be the tidy hook, but a usermod
+# fragment is included after mkrules.mk has already expanded that rule's
+# prerequisites, so it arrives too late to matter.
+define drop_stale_qstrs
+	@stamp=$(1)/genhdr/qstr.i.last; \
+	if [ -f "$$stamp" ] && [ -n "$$(find drivers -name '*.h' -newer $$stamp 2>/dev/null)" ]; then \
+	   echo "  QSTR  a driver header moved -- rebuilding $(notdir $(1)) from clean"; \
+	   rm -rf $(1); \
+	fi
+endef
+
 # ---- mac: MicroPython unix port + surfer, SDL2 window ----
 
 # The unix port builds -Wall -Werror -Wextra; amy and the vendored
@@ -213,6 +245,7 @@ $(AMY_DRUMS_C): $(AMY)/sounds/gamma9001/manifest.json
 # MP only knows libsurfer.a as a linker flag, not a dependency, so drop
 # the binary to force a relink when the lib changes.
 mac: $(AMY_MIDI_LIB) $(AMY_DRUMS_C)
+	$(call drop_stale_qstrs,$(MPY)/ports/unix/build-standard)
 	$(MAKE) -C $(MPY)/mpy-cross
 	$(MAKE) -C $(SURFER) gen build/libsurfer.a
 	rm -f $(MPY_UNIX)
@@ -516,6 +549,7 @@ $(AMY_WEB_LIB): $(AMY_WEB_OBJ)
 	emar rcs $@ $(AMY_WEB_OBJ)
 
 web: $(AMY_DRUMS_C) $(AMY_WEB_LIB) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(EDITOR_ASSETS)
+	$(call drop_stale_qstrs,$(MPY)/ports/webassembly/build-web)
 	$(MAKE) -C $(SURFER) build/libsurfer-web.a
 	$(MAKE) -C $(MPY)/ports/webassembly \
 		VARIANT_DIR=$(abspath bindings/tulip5/web) \

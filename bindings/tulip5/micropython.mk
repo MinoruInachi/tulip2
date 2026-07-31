@@ -10,6 +10,7 @@
 # the repo root.
 
 TULIP5_DIR := $(abspath $(USERMOD_DIR)/../..)
+
 SURFER_DIR ?= $(TULIP5_DIR)/surfer
 AMY_DIR    := $(TULIP5_DIR)/amy
 
