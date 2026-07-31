@@ -138,7 +138,7 @@ _popup = [None]         # the launcher, when open
 _hl = [None]            # the launcher row lit under a finger
 _scrim = [None]         # the tap-anywhere-else catcher, while it is open
 _panel_img = [None]     # the launcher's backing image — freed by hand, see below
-_bar_sync = [None]      # (bar, scrollview, content_h, view_h) while open
+_bar_sync = [None, -1]  # (bar, scrollview, content_h, view_h), last offset
 
 C_BAR = surfer.rgb(68, 52, 101)
 C_PANEL = surfer.rgb(45, 33, 74)
@@ -858,8 +858,17 @@ def open_launcher():
     # hand in close_launcher rather than leaking one per open
     _panel_img[0] = _bar().panel_skin(PANEL_W, h)
     g.add(surfer.sprite(_panel_img[0], x0, y0))
-    sv = surfer.scrollview(x0 + 4, y0 + 6, PANEL_W - 8, h - 12)
+    # A BAR, because this is the case the scrollbar rules describe: a
+    # bounded list you cannot eyeball. It also says the list scrolls at
+    # all, which nothing else here did — and it is a second way to move
+    # it, which matters on a desktop browser where a click-drag may not
+    # reach us the way it does elsewhere (Safari, reported).
+    sv = surfer.scrollview(x0 + 4, y0 + 6, PANEL_W - 14, h - 12)
     g.add(sv)
+    bar = surfer.scrollbar(x0 + PANEL_W - 9, y0 + 6, h - 12)
+    g.add(bar)
+    bar.set_range(content, h - 12, 0)
+    bar.callback = lambda pos: sv.scroll_to(0, int(pos))
 
     cur = _current[0]
     y = 0
@@ -870,16 +879,16 @@ def open_launcher():
         # a handler on the background would never see a tap that landed
         # on the text (CLAUDE.md, learned three times now)
         row = surfer.group(0, y)
-        row.set_clip(PANEL_W - 8, ROW_H)
+        row.set_clip(PANEL_W - 14, ROW_H)
         sv.add(row)
         if scr is not None and scr is cur:
-            row.add(surfer.rect(0, 1, PANEL_W - 8, ROW_H - 2, p.face))
+            row.add(surfer.rect(0, 1, PANEL_W - 14, ROW_H - 2, p.face))
         # Pressed feedback, added ABOVE the on-screen-app fill and BELOW
         # the text so it reads as the row lighting up rather than the
         # label being covered. Hidden until a finger is on it; `hidden`
         # is write-only on a node, so which one is lit is remembered in
         # _hl rather than read back off the tree.
-        hl = surfer.rect(0, 1, PANEL_W - 8, ROW_H - 2, p.light)
+        hl = surfer.rect(0, 1, PANEL_W - 14, ROW_H - 2, p.light)
         hl.hidden = True
         row.add(hl)
         row.add(surfer.label(name[:24], 10, (ROW_H - 12) // 2, p.text,
@@ -887,13 +896,13 @@ def open_launcher():
         if scr is not None:
             # a running app gets a dot, so the list still tells you what
             # is up without needing a section to say so
-            row.add(surfer.rect(PANEL_W - 24, ROW_H // 2 - 4, 8, 8, p.dark))
+            row.add(surfer.rect(PANEL_W - 30, ROW_H // 2 - 4, 8, 8, p.dark))
         _tappable(row, scr if scr is not None else name, hl)
         y += ROW_H
 
     surfer.screen().add(g)
     _popup[0] = g
-    _bar_sync[0] = (None, sv, content, h - 12)
+    _bar_sync[0] = (bar, sv, content, h - 12)
     _bar().set_apps_down(True)
     _front_bar()
 
@@ -975,9 +984,18 @@ def alert_tick():
 
 
 def launcher_tick():
-    """Nothing to poll now the bar is gone — the list scrolls by drag and
-    shows where it is by moving. Kept as the hook tick() calls."""
-    return
+    """Keep the bar in step with the view. The list can also be dragged
+    directly (and wheeled, now that the hal has one), so the bar polls
+    rather than owns — the same arrangement the console and the editor
+    use, and the reason a bar here reports instead of driving."""
+    st = _bar_sync[0]
+    if st is None or st[0] is None:
+        return
+    bar, sv, content, view = st
+    off = sv.scroll_offset()[1]
+    if off != _bar_sync[1]:
+        _bar_sync[1] = off
+        bar.value = off
 
 
 def _clear_hl():
