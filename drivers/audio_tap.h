@@ -43,6 +43,12 @@
 #define TAP_N (AMY_BLOCK_SIZE)          /* samples per channel per block */
 
 static int16_t tap_buf[TAP_N * AMY_NCHANS];
+/* WHICH BLOCK we look at: 0 = what amy rendered, 1 = what came IN.
+ * amy keeps both — amy_out_block is the mix on its way to the DAC,
+ * amy_in_block is the ADC's, where the build has audio in at all. The
+ * views do not change; only the bytes under them do, which is the point
+ * of a switch rather than a second app. */
+static volatile uint8_t tap_src;
 static volatile uint32_t tap_peak[2];   /* since the last levels() call */
 static volatile uint32_t tap_blocks;    /* hook-seen blocks; diagnostics */
 static volatile bool tap_hooked;        /* has the hook ever fired? */
@@ -52,9 +58,10 @@ static void (*tap_prev_hook)(void);
  * call from either side: 1 KB and 512 compares. */
 static void tap_grab(void)
 {
-    if (amy_out_block == NULL)
+    const int16_t *src = tap_src ? amy_in_block : amy_out_block;
+    if (src == NULL)
         return;
-    memcpy(tap_buf, amy_out_block, sizeof tap_buf);
+    memcpy(tap_buf, src, sizeof tap_buf);
     uint32_t pl = 0, pr = 0;
     for (int i = 0; i < TAP_N; i++) {
         int32_t l = tap_buf[i * 2], r = tap_buf[i * 2 + 1];
@@ -252,6 +259,24 @@ static mp_obj_t c_amy_spectrum(mp_obj_t bins_in)
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_spectrum_obj, c_amy_spectrum);
 
+/* c_amy.tap_source(n) -> the source now: 0 = amy's output, 1 = audio in.
+ * Returns what it is set to, so a caller can ask without setting.
+ *
+ * There may be nothing on the input — a build with features.audio_in off
+ * never fills that block, and a board with no ADC wired never will.
+ * That shows as a flat line rather than an error, which is the honest
+ * answer to "what is on the input" in both cases. */
+static mp_obj_t c_amy_tap_source(size_t n_args, const mp_obj_t *args)
+{
+    if (n_args) {
+        tap_src = mp_obj_get_int(args[0]) ? 1 : 0;
+        tap_grab();                    /* answer with the new source */
+    }
+    return MP_OBJ_NEW_SMALL_INT(tap_src);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_tap_source_obj, 0, 1,
+                                           c_amy_tap_source);
+
 /* c_amy.blocks() -> blocks RENDERED, from amy's own clock rather than
  * from the hook. At 44.1 kHz with a 256-sample block this climbs by 172
  * a second, and a UI that wants a real time base should count these
@@ -279,6 +304,7 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_blocks_obj, c_amy_blocks);
     {MP_ROM_QSTR(MP_QSTR_scope), MP_ROM_PTR(&c_amy_scope_obj)}, \
     {MP_ROM_QSTR(MP_QSTR_levels), MP_ROM_PTR(&c_amy_levels_obj)}, \
     {MP_ROM_QSTR(MP_QSTR_spectrum), MP_ROM_PTR(&c_amy_spectrum_obj)}, \
-    {MP_ROM_QSTR(MP_QSTR_blocks), MP_ROM_PTR(&c_amy_blocks_obj)},
+    {MP_ROM_QSTR(MP_QSTR_blocks), MP_ROM_PTR(&c_amy_blocks_obj)}, \
+    {MP_ROM_QSTR(MP_QSTR_tap_source), MP_ROM_PTR(&c_amy_tap_source_obj)},
 
 #endif /* TULIP_AUDIO_TAP_H */

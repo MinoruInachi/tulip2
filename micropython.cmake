@@ -94,6 +94,7 @@ target_sources(usermod_surfer INTERFACE
     ${SURFER_DIR}/src/widgets/led.c
     ${SURFER_DIR}/src/widgets/selector.c
     ${SURFER_DIR}/src/widgets/tabs.c
+    ${SURFER_DIR}/src/widgets/radio.c
     ${SURFER_DIR}/src/widgets/colorpicker.c
     ${SURFER_DIR}/src/hal/p4/hal_p4.c
     # ---- tulip5: the hardware drivers (device bringup + input) ----

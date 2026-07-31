@@ -393,12 +393,31 @@ def main():
     cp.value = surfer.rgb(120, 200, 255)
     cp_out.set_text("0x%04x" % surfer.rgb(120, 200, 255))
 
+    # ------------------------------------------------------------ radio
+    # One of N, and the checkbox's sibling: a checkbox answers yes/no
+    # about itself, a radio answers "which one" for a group. Both axes,
+    # because a settings panel wants a column and a strip wants a row.
+    card(p, 498, 214, 470, 210, "radio")
+    rv = surfer.radio(518, 254, ("Automatically", "When scrolling",
+                                 "Always"))
+    p.add(rv)
+    rh = surfer.radio(518, 356, ("AMY out", "Audio in"), False)
+    p.add(rh)
+    r_out = readout(p, 518, 392, "column 0   row 0")
+
+    def r_show(_i=None):
+        r_out.set_text("column %d   row %d" % (rv.value, rh.value))
+    rv.callback = r_show
+    rh.callback = r_show
+    p.add(surfer.label("vertical is the default; False lays it out in a "
+                       "row", 750, 258, DIM, FONT_SMALL))
+
     p.add(surfer.label("that is every widget the surfer module exposes.",
-                       498, 254, DIM, FONT_SMALL))
+                       498, 440, DIM, FONT_SMALL))
     p.add(surfer.label("if one stops reporting, the number under it "
-                       "stops moving - which is", 498, 278, DIM, FONT_SMALL))
+                       "stops moving - which is", 498, 460, DIM, FONT_SMALL))
     p.add(surfer.label("what makes this a manual test and not a poster.",
-                       498, 298, DIM, FONT_SMALL))
+                       498, 480, DIM, FONT_SMALL))
 
     # a scrollview can also be dragged DIRECTLY, so each bar polls its
     # view once a frame to stay in step — the same loop the console and

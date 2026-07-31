@@ -70,8 +70,13 @@ TRACE_R = surfer.rgb(140, 255, 170)
 GRID = surfer.rgb(30, 34, 44)
 
 VIEWS = ("Scope", "Wave", "Spectrum", "Spectrogram")
-TAB_H = 34
-TAB_W = 760                    # ...the rest of the row is the readout
+TAB_H = 30
+# The top row carries three things now: the tabs, the SOURCE switch and
+# the readout. The tabs gave up the width — four of them at 130 is still
+# 19 mm a tab on the panel, well past a fingertip — because a radio has
+# to be as wide as its labels and the readout has to stay readable.
+TAB_W = 520
+SRC_X = TAB_W + 24
 PANE_Y = (TAB_H + 6, TAB_H + 6 + (H - TAB_H - 12) // 2 + 2)
 PANE_H = (H - TAB_H - 12) // 2
 
@@ -187,8 +192,19 @@ def main():
     tabs = surfer.tabs(0, 0, TAB_W, TAB_H + 1, VIEWS, TAB_H, PANE_BG,
                        surfer.rgb(20, 22, 30))
     scr.add(tabs)
-    stat = surfer.label("", TAB_W + 16, 10, DIM, ui.FONT_SMALL)
+    # THE SOURCE: what amy rendered, or what came in the ADC. A radio
+    # rather than two checkboxes, because it is one choice with two
+    # answers — which is the whole distinction the widget exists for.
+    src = surfer.radio(SRC_X, 4, ("AMY out", "Audio in"), False)
+    scr.add(src)
+    stat = surfer.label("", SRC_X + src.node.w + 20, 9, DIM, ui.FONT_SMALL)
     scr.add(stat)
+
+    def source(i):
+        if c_amy is not None:
+            c_amy.tap_source(i)
+        clear()                       # the old signal is not this one
+    src.callback = source
 
     # ONE image per channel, shared by every view: 1024 x 250 is half a
     # megabyte, and four views' worth would be four megabytes of PSRAM
@@ -470,7 +486,7 @@ def main():
     clear()
     scr.frame_cb = frame
     scr.view = {"tabs": tabs, "images": imgs, "layers": layers,
-                "state": state}
+                "state": state, "source": src}
     scr.present()
     if __name__ == "__main__":
         ui.run_standalone()

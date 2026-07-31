@@ -543,6 +543,23 @@ for k in surfer.keys():
 
 ---
 
+## Radio: one of N
+
+```python
+r = surfer.radio(x, y, ("Automatically", "When scrolling", "Always"))
+row = surfer.radio(x, y, ("AMY out", "Audio in"), False)   # ...or a row
+scr.add(r)
+r.value = 1                    # ...set it yourself (no callback)
+r.callback = lambda i: print("chose", i)
+row.node.w                     # a ROW is as wide as its labels: ask
+```
+
+The checkbox's sibling: a checkbox answers yes/no about itself, a radio
+answers "which one" for a group. Vertical by default; pass False for a
+row. `audioview`'s source switch and the `widgets` sheet both use it.
+
+---
+
 ## Tabs
 
 ```python
