@@ -145,6 +145,12 @@ LEVEL_MIN, LEVEL_MAX, LEVEL_DEF, LEVEL_OFFSET = 0, 9.9, 1.0, 0.1
 # a channel is moved to another bus.
 CC_WIRE = "i%dic%d,%d,%s,%s,%s,%s"
 TAP_TOP = 0.34          # the top third of a knob opens its settings
+# ...and so does its NAME. 20px is 3.0mm on the panel — small for a
+# finger on its own, which is why it is the second way in and not the
+# only one, and why the box is the full width of the cell rather than
+# the width of the word. It stops exactly where the knob starts: two
+# pixels of overlap would put a dead band on the knob's own rim.
+LABEL_HIT_H = 20
 
 # where each section lives, and the colour its knobs wear. The hues are
 # the web editor's section backgrounds, brought up to something that
@@ -563,9 +569,23 @@ def amyboard():
         hue = surfer.rgb(*HUE[section])
         for i, (nm, wire, log, lo, hi, dflt, off) in enumerate(items):
             cx = x0 + i * CELL_W
-            lab = surfer.label(nm, 0, gy + TITLE_H + 8, C_DIM, ui.FONT_SMALL)
-            lab.x_pos = cx + (CELL_W - lab.w) // 2
-            g.add(lab)
+            # THE NAME IS A BUTTON TOO — for the knob's settings, the
+            # same thing the top third of the knob opens. A label cannot
+            # carry a handler (a hit walks UP from the topmost node, and
+            # a bare label has nobody above it that cares), so it goes in
+            # a clipped GROUP and the group carries it: the rule the
+            # settings font list and midicontrol's readout both learned.
+            #
+            # The whole cell width, and taller than the type, because
+            # what you can hit should be bigger than what you can see —
+            # the name is 8px of glyph in a 62px cell and aiming at it is
+            # not the point of it being tappable.
+            lg = surfer.group(cx, gy + TITLE_H + 4)
+            lg.set_clip(CELL_W, LABEL_HIT_H)
+            g.add(lg)
+            lab = surfer.label(nm, 0, 4, C_DIM, ui.FONT_SMALL)
+            lab.x_pos = (CELL_W - lab.w) // 2
+            lg.add(lab)
             ky = gy + TITLE_H + 24
             if log is None:
                 build_wave(g, section, nm, wire, cx, ky, dflt)
@@ -577,10 +597,26 @@ def amyboard():
 
             # A TAP on the top third opens the knob's settings; anywhere
             # else, and any drag, is the knob doing its normal job.
-            def tapped(frac, s2=section, n2=nm, lg=log, a=lo, b=hi, o=off):
+            def tapped(frac, s2=section, n2=nm, l2=log, a=lo, b=hi, o=off):
                 if frac <= TAP_TOP:
-                    open_cc(s2, n2, lg, a, b, o)
+                    open_cc(s2, n2, l2, a, b, o)
             k.on_tap = tapped
+
+            # ...and the name under the title opens the same window. A
+            # tap, not a drag: the bound is the one every tappable group
+            # here uses, so a finger that wanders is not a tap.
+            def name_tap(node, s2=section, n2=nm, l2=log, a=lo, b=hi, o=off):
+                down = [0, 0]
+
+                def touch(phase, tx, ty):
+                    if phase == surfer.TOUCH_DOWN:
+                        down[0], down[1] = tx, ty
+                    elif phase == surfer.TOUCH_UP:
+                        dx, dy = tx - down[0], ty - down[1]
+                        if dx * dx + dy * dy <= 100:
+                            open_cc(s2, n2, l2, a, b, o)
+                node.on_touch = touch
+            name_tap(lg)
             v0 = uncurve(log, lo, hi, dflt, off)
             k.value = v0
             vals[key(state["chan"], section, nm)] = v0

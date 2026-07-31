@@ -377,13 +377,22 @@ All eight apps are converted: fontshow, gamma9001, voices, parallax, and
 the four demos (space, forest, padtest, pulse) copied out of surfer's
 examples — CLAUDE.md always said that layer would migrate here; surfer
 keeps its own copies for its own repl. `widgets` is tulip5's own: every
-widget the `surfer` module exposes, on one screen, each under a live
+widget the `surfer` module exposes, on FIVE TABS, each under a live
 readout of what its callback reported — a specimen sheet that doubles as
 a manual test, since a widget that stops reporting stops moving a number.
 It found three real bugs on its first run — horizontal scrollbars drew as
 beads, their MicroPython callback reported a Q16 fraction instead of the
 caller's unit, and `textinput` turned out never to have been bound at
-all. All three fixed in surfer; the sheet is now complete.
+all. All three fixed in surfer.
+
+It was one screen and one screen was FULL: twelve cards tiled edge to
+edge, with the colorpicker left out entirely because there was nowhere
+to put it — a sheet that cannot show a widget is not a sheet. Tabs
+(buttons, knobs & sliders, scrollers, text, other) gave every page room
+to be laid out for what is on it, and the missing widget a home. The
+tabs card holds TABS INSIDE A TAB, which is not a stunt: it is the check
+that the strip's handler belongs to the strip and not to its page, or
+the outer page would change every time you tapped an inner one.
 `tb303` is a Roland TB-303: the real panel (three bands, the six sound
 knobs, the two big selector knobs, the black key section with its lamps)
 over one AMY oscillator — saw or square into a resonant LPF24 with the
@@ -391,6 +400,18 @@ filter swept by an envelope, which is the whole machine. The pattern
 lives in AMY's C sequencer, two slots a step, so SLIDE is literally the
 absence of a note-off plus a portamento on the next note-on. surfer's
 `led` and `selector` widgets were added for its panel.
+
+Two things the panel taught about drawing on a LIGHT background, both
+reported from the bench: **a pale widget on a pale panel cannot be
+rescued by its art.** surfer's knob and selector art is A8, so the tint
+IS the widget's colour, and the default is a chrome grey that all but
+disappears on this silver. The answer is a tint with contrast — which is
+also what Roland did, since the two selectors and the tempo and volume
+knobs are dark on the hardware and only the six sound knobs are chrome.
+And **the bottom of the screen is 546, not 600**: the readout under the
+panel sat at 548, entirely behind the task bar, and the help line was
+cut through the middle. Both are laid out from MEASURED label heights
+now (a MID label is 22px, a SMALL one 17) rather than eyeballed.
 
 Two things it learned the hard way, both now in `synth`'s remit: AMY's
 sequencer slots are a ceiling tulip5 sets (1024 — see below) and a tag at

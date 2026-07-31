@@ -58,6 +58,13 @@ LAMP = surfer.rgb(255, 46, 32)
 KEY_W = surfer.rgb(224, 222, 214)
 KEY_B = surfer.rgb(40, 39, 42)
 BTN_TAN = surfer.rgb(206, 190, 160)
+# The two big selectors and the tempo/volume knobs are DARK on the real
+# machine, and they have to be here for a reason beyond period accuracy:
+# surfer's knob art is A8, so the tint IS the widget's colour, and the
+# default is a pale chrome that all but disappears on this panel. A light
+# widget on a light background cannot be rescued by its art — the answer
+# is a tint with contrast, which is also what Roland did.
+KNOB_DK = surfer.rgb(96, 94, 96)
 
 NUM_STEPS = 16
 NUM_PATTERNS = 8
@@ -309,6 +316,7 @@ def main():
     # WAVEFORM is a two-position switch on the hardware; here it is the
     # new detented selector, which is exactly the thing it is for
     wave_sel = surfer.selector(194, TOP + 30, 2)
+    wave_sel.color = KNOB_DK
     root.add(wave_sel)
     lab("saw", 168, TOP + 84)
     lab("sqr", 246, TOP + 84)
@@ -343,6 +351,7 @@ def main():
 
     clab("TEMPO", 124, B2 + 6, INK, FONT_MID)
     tempo_k = surfer.knob(92, B2 + 26, 64)
+    tempo_k.color = KNOB_DK
     root.add(tempo_k)
     tempo_k.value = (state["bpm"] - 40.0) / 160.0
     lab("SLOW", 62, B2 + 88)
@@ -352,12 +361,14 @@ def main():
     lab("TRACK", 230, B2 + 5, INK_L)
     clab("PATT. GROUP", 352, B2 + 5, INK, FONT_MID)
     group_sel = surfer.selector(272, B2 + 28, NUM_PATTERNS)
+    group_sel.color = KNOB_DK
     root.add(group_sel)
     arc_labels(300, B2 + 56, NUM_PATTERNS,
                [str(i + 1) for i in range(NUM_PATTERNS)], 42)
 
     clab("MODE", 500, B2 + 5, INK, FONT_MID)
     mode_sel = surfer.selector(472, B2 + 28, 4)
+    mode_sel.color = KNOB_DK
     root.add(mode_sel)
     mode_sel.value = state["mode"]
     arc_labels(500, B2 + 56, 4, ("TRK W", "TRK P", "PAT P", "PAT W"), 44)
@@ -368,6 +379,7 @@ def main():
 
     clab("VOLUME", 954, B2 + 5, INK, FONT_MID)
     vol_k = surfer.knob(922, B2 + 26, 64)
+    vol_k.color = KNOB_DK
     root.add(vol_k)
     vol_k.value = state["volume"]
     lab("OFF", 900, B2 + 88)
@@ -375,7 +387,13 @@ def main():
 
     # ========================================== band 3: the key section
     B3 = B2 + 114
-    root.add(surfer.rect(10, B3, W - 20, 282, SILVER_D))
+    # 254, not 282. The panel used to run to y=542 of the 546 an app
+    # gets, which left the two lines under it nowhere to go: the readout
+    # sat at 548, entirely behind the task bar, and the help line was cut
+    # through the middle by it. The numbers below are MEASURED — a MID
+    # label is 22px tall and a SMALL one 17 — rather than eyeballed,
+    # which is how they ended up off the bottom in the first place.
+    root.add(surfer.rect(10, B3, W - 20, 254, SILVER_D))
     root.add(surfer.rect(18, B3 + 6, W - 36, 268, BLACK))
 
     def tan_button(x, y, w, h, text=""):
@@ -473,18 +491,23 @@ def main():
     secB_b = tan_button(RX + 148, B3 + 222, 40, 26, "B")
 
     NX = RX + 216
-    root.add(surfer.rect(NX - 10, B3 + 14, 100, 250, surfer.rgb(18, 18, 20)))
+    root.add(surfer.rect(NX - 10, B3 + 14, 100, 234, surfer.rgb(18, 18, 20)))
     clab("D.S.", NX + 40, B3 + 20, INK_L)
     clab("BACK", NX + 40, B3 + 36, INK_L, FONT_MID)
     back_b = tan_button(NX, B3 + 54, 80, 34, "<")
-    clab("WRITE/NEXT", NX + 40, B3 + 168, INK_L, FONT_MID)
-    next_b = tan_button(NX, B3 + 186, 80, 48, ">")
-    clab("TAP", NX + 40, B3 + 240, INK_L)
+    clab("WRITE/NEXT", NX + 40, B3 + 158, INK_L, FONT_MID)
+    next_b = tan_button(NX, B3 + 176, 80, 44, ">")
+    clab("TAP", NX + 40, B3 + 226, INK_L)
 
     # ---- the one thing a 303 has not got: a readout. So it lives OUTSIDE
     # the panel, in tulip's furniture rather than Roland's.
-    disp = lab("", 16, B3 + 288, INK_L, FONT_MID)
-    help_l = lab("", 16, H - 22, surfer.rgb(146, 146, 154))
+    # ONE ROW for both, because there is only one row left. The readout
+    # is the house MID face and 516px wide at its longest ("PATT 8
+    # PATTERN WRITE STEP 16 C#4 AC SL 240 BPM T+12 STOP"), so the hint
+    # starts clear of that rather than under it. Both bottoms land at
+    # 544 of 546.
+    disp = lab("", 16, H - 24, INK_L, FONT_MID)
+    help_l = lab("", 548, H - 22, surfer.rgb(146, 146, 154))
 
     # the keys are rects, so the playhead can light the KEY itself and not
     # just its lamp — which is what you actually watch while it runs

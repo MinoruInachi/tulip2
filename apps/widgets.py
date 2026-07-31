@@ -1,7 +1,13 @@
-# Every widget surfer's MicroPython API exposes, on one screen, each with
+# Every widget surfer's MicroPython API exposes, on FIVE TABS, each with
 # a live readout of what it reports. It is a specimen sheet and a manual
 # test at once: if a widget stops reporting, the number under it stops
 # moving. Run from repl mode: import widgets
+#
+# It was one screen, and one screen was full — twelve cards tiled edge to
+# edge with the colorpicker left out entirely because there was nowhere
+# to put it. A sheet that cannot show a widget is not a sheet, so this
+# uses the tabs widget it is also demonstrating: five pages, each laid
+# out for what is on it rather than for what fits.
 import surfer
 
 import ui
@@ -20,51 +26,68 @@ ACC = surfer.rgb(90, 230, 130)
 
 FONT_SMALL, FONT_MID, FONT_BIG = ui.FONT_SMALL, ui.FONT_MID, ui.FONT_BIG
 
+# the tab strip and the page under it
+TAB_X, TAB_Y = 12, 52
+TAB_W, TAB_H = W - 2 * TAB_X, 38
+PAGE_W, PAGE_H = TAB_W, H - TAB_Y - TAB_H - 8
+TABS = ("Buttons & Tabs", "Knobs & Sliders", "Scrollers", "Text", "Other")
+
 
 def main():
     scr = ui.UIScreen("widgets")
     root = scr
     root.add(surfer.rect(0, 0, W, H, BG))
 
-    root.add(surfer.label("surfer widgets", 24, 12, INK, FONT_BIG))
+    root.add(surfer.label("surfer widgets", 20, 8, INK, FONT_BIG))
     root.add(surfer.label("tap, drag and toggle - each readout is what the "
                           "widget's callback reported",
-                          24, 44, DIM, FONT_SMALL))
+                          230, 22, DIM, FONT_SMALL))
 
-    def card(x, y, w, h, title):
-        """A titled panel. Returns nothing - callers place by absolute
-        coords, which keeps the layout readable as one table."""
-        root.add(surfer.rect(x, y, w, h, CARD))
-        root.add(surfer.label(title, x + 12, y + 8, ACC, FONT_MID))
+    # The page background is what the current tab is drawn in, so the tab
+    # joins its page instead of sitting near it.
+    tabs = surfer.tabs(TAB_X, TAB_Y, TAB_W, TAB_H + PAGE_H, TABS, TAB_H,
+                       BG, surfer.rgb(24, 27, 35))
+    root.add(tabs)
+    pages = [tabs.page(i) for i in range(len(TABS))]
 
-    def readout(x, y, text):
+    def card(page, x, y, w, h, title):
+        """A titled panel on one page. Coordinates are the PAGE's, which
+        is what makes a tab worth having: every page starts at 0, 0 and
+        none of them has to know what the others chose."""
+        page.add(surfer.rect(x, y, w, h, CARD))
+        page.add(surfer.label(title, x + 12, y + 8, ACC, FONT_MID))
+
+    def readout(page, x, y, text):
         lbl = surfer.label(text, x, y, VAL, FONT_SMALL)
-        root.add(lbl)
+        page.add(lbl)
         return lbl
+
+    # ================================================= 1. buttons & tabs
+    p = pages[0]
 
     # ---------------------------------------------------------- button
     # surfer.button(x, y, w, h, label) — fires on release, callback gets
     # True (there is no value to report), and .label is settable.
-    card(24, 66, 300, 172, "button")
+    card(p, 12, 12, 320, 190, "button")
     presses = [0]
-    b_out = readout(44, 206, "presses: 0")
+    b_out = readout(p, 32, 168, "presses: 0")
 
     def bumped(_v):
         presses[0] += 1
         b_out.set_text("presses: %d" % presses[0])
-    b1 = surfer.button(44, 104, 124, 40, "press me")
+    b1 = surfer.button(32, 52, 132, 44, "press me")
     b1.callback = bumped
-    root.add(b1)
+    p.add(b1)
 
     def reset(_v):
         presses[0] = 0
         b_out.set_text("presses: 0")
-    b2 = surfer.button(180, 104, 124, 40, "reset")
+    b2 = surfer.button(176, 52, 132, 44, "reset")
     b2.callback = reset
-    root.add(b2)
+    p.add(b2)
 
     # the label is live: this one renames itself as you press it
-    b3 = surfer.button(44, 154, 260, 44, "relabel me")
+    b3 = surfer.button(32, 108, 276, 48, "relabel me")
     names = ["relabel me", "again", "once more", "back to start"]
     which = [0]                # MicroPython functions take no attributes
 
@@ -72,201 +95,310 @@ def main():
         which[0] = (which[0] + 1) % len(names)
         b3.label = names[which[0]]
     b3.callback = relabel
-    root.add(b3)
+    p.add(b3)
 
     # -------------------------------------------------------- checkbox
     # surfer.checkbox(x, y) — 28px, callback gets a bool.
-    card(340, 66, 220, 172, "checkbox")
+    card(p, 348, 12, 260, 190, "checkbox")
     boxes = []
-    c_out = readout(360, 206, "state: 0 0 0")
+    c_out = readout(p, 368, 168, "state: 0 0 0")
 
     def toggled(_v):
         c_out.set_text("state: " + " ".join("1" if c.value else "0"
                                             for c in boxes))
     for i, name in enumerate(("filter", "reverb", "chorus")):
-        cb = surfer.checkbox(360, 104 + i * 32)
+        cb = surfer.checkbox(368, 52 + i * 36)
         cb.callback = toggled
-        root.add(cb)
-        root.add(surfer.label(name, 398, 111 + i * 32, INK, FONT_SMALL))
+        p.add(cb)
+        p.add(surfer.label(name, 408, 59 + i * 36, INK, FONT_SMALL))
         boxes.append(cb)
     boxes[1].value = True                 # set_value does NOT fire the cb
     toggled(None)                         # ...so publish it ourselves
-
-    # -------------------------------------------------------- dropdown
-    # surfer.dropdown(x, y, w, items) — callback gets the index. The
-    # popup and its scrim attach to the SCREEN root, not to this app's
-    # group, so they float above everything while open.
-    card(576, 66, 300, 172, "dropdown")
-    waves = ["sine", "square", "saw", "triangle", "noise", "pulse"]
-    d_out = readout(596, 206, "selected: 0  sine")
-
-    def picked(idx):
-        d_out.set_text("selected: %d  %s" % (idx, waves[idx]))
-    dd = surfer.dropdown(596, 108, 260, waves)
-    dd.callback = picked
-    root.add(dd)
-    root.add(surfer.label("popup attaches to the screen root",
-                          596, 160, DIM, FONT_SMALL))
-
-    # ------------------------------------------------------------ knob
-    # surfer.knob(x, y, size) — value is a float 0..1; the third arg only
-    # picks a style, anything under 52 gets the 40px art.
-    card(24, 246, 300, 190, "knob")
-    k_out = readout(44, 404, "big 0.50   small 0.50")
-
-    def knob_moved(_v):
-        k_out.set_text("big %.2f   small %.2f" % (kb.value, ks.value))
-    kb = surfer.knob(56, 290, 64)
-    kb.callback = knob_moved
-    root.add(kb)
-    root.add(surfer.label("64px", 64, 360, DIM, FONT_SMALL))
-    ks = surfer.knob(180, 302, 40)
-    ks.callback = knob_moved
-    root.add(ks)
-    root.add(surfer.label("40px", 186, 360, DIM, FONT_SMALL))
-    kb.value = 0.5
-    ks.value = 0.5
-
-    # ---------------------------------------------------------- slider
-    # surfer.slider(x, y, w, h) — the SHAPE says everything: w > h is a
-    # horizontal one, and a cross-axis narrower than the full fader cap
-    # (30px) is the COMPACT one, a thin bar with a small handle riding
-    # across it. Value is a float 0..1 either way. The two on the right
-    # are 24px across against the mixer fader's 48.
-    card(340, 246, 220, 190, "slider")
-    s_out = readout(360, 404, "0.75  0.25  0.50  0.90")
-
-    def slider_moved(_v):
-        s_out.set_text("%.2f  %.2f  %.2f  %.2f"
-                       % (s1.value, s2.value, s3.value, s4.value))
-    s1 = surfer.slider(366, 286, 48, 108)
-    s1.callback = slider_moved
-    root.add(s1)
-    s2 = surfer.slider(426, 286, 48, 108)
-    s2.callback = slider_moved
-    root.add(s2)
-    s3 = surfer.slider(500, 286, 24, 108)
-    s3.callback = slider_moved
-    root.add(s3)
-    s4 = surfer.slider(534, 286, 24, 108)
-    s4.callback = slider_moved
-    root.add(s4)
-    s1.value = 0.75
-    s2.value = 0.25
-    s3.value = 0.50
-    s4.value = 0.90
-    root.add(surfer.label("48px", 372, 420, DIM, FONT_SMALL))
-    root.add(surfer.label("24px", 502, 420, DIM, FONT_SMALL))
-
-    # -------------------------------------- scrollview + scrollbar (v)
-    # The canonical pair: the scrollview owns the content, the bar owns
-    # nothing and is told the range in whatever unit suits the caller —
-    # pixels here. Both directions are wired, because the content can
-    # also be dragged directly.
-    card(576, 246, 300, 190, "scrollview + scrollbar")
-    sv = surfer.scrollview(596, 286, 232, 116)
-    root.add(sv)
-    ROWH = 22
-    rows = 18
-    for i in range(rows):
-        sv.add(surfer.rect(0, i * ROWH, 216, ROWH - 2,
-                           surfer.rgb(38, 44, 58) if i % 2 else
-                           surfer.rgb(46, 52, 68)))
-        sv.add(surfer.label("row %d" % i, 10, i * ROWH + 5, INK, FONT_SMALL))
-    vbar = surfer.scrollbar(838, 286, 116)
-    root.add(vbar)
-    total = rows * ROWH
-    vbar.set_range(total, 116, 0)
-    vbar.callback = lambda pos: sv.scroll_to(0, int(pos))
-    v_out = readout(596, 408, "offset: 0 px")
-
-    # ------------------------------------------- scrollbar (horizontal)
-    # Same widget, vertical=False. Here the unit is "columns of a strip",
-    # to make the point that the bar never learns what it scrolls.
-    card(24, 444, 400, 110, "scrollbar (horizontal)")
-    strip = surfer.scrollview(48, 478, 352, 34)   # clips, so it can pan
-    root.add(strip)
-    COLS = 40
-    for i in range(COLS):
-        strip.add(surfer.rect(i * 30, 0, 26, 30,
-                              surfer.rgb(40 + i * 4 % 140, 60, 120)))
-        strip.add(surfer.label("%d" % i, i * 30 + 6, 8, INK, FONT_SMALL))
-    h_out = readout(48, 538, "column 0 of 40")
-    hbar = surfer.scrollbar(48, 520, 352, False)
-    root.add(hbar)
-    hbar.set_range(COLS * 30, 352, 0)
-
-    hbar.callback = lambda pos: strip.scroll_to(int(pos), 0)
-
-    # ------------------------------------------------------- textinput
-    # surfer.textinput(x, y, w, color, font) draws the TEXT only - no box,
-    # no border, no keyboard - so a field is a rect with one of these on
-    # top. Taps place the caret; keys arrive through .key(), one event at
-    # a time, and it says whether it took them.
-    card(436, 444, 240, 110, "textinput")
-    root.add(surfer.rect(452, 480, 208, 26, surfer.rgb(18, 20, 26)))
-    field = surfer.textinput(457, 485, 198, INK, FONT_MID)
-    field.text = "type here"
-    root.add(field)
-    t_out = readout(452, 516, "9 chars, caret 9")
-    root.add(surfer.label("tap to place the caret", 452, 536, DIM, FONT_SMALL))
-
-    # ----------------------------------------------------------- label
-    # Not interactive, but part of the widget set: text is a node, drawn
-    # from a named built-in face.
-    card(688, 444, 188, 110, "label")
-    root.add(surfer.label("small", 704, 476, INK, FONT_SMALL))
-    root.add(surfer.label("body", 704, 496, INK, FONT_MID))
-    root.add(surfer.label("title", 704, 520, INK, FONT_BIG))
-
-    # --------------------------------------------------------------- led
-    # surfer.led(x, y, color) is the only widget with no callback: a lamp
-    # is an output. .value takes True/False or a brightness, and .color is
-    # settable because the art is A8 — a retint, not new pixels.
-    card(884, 246, 124, 190, "led")
-    ramp = []
-    for i in range(5):
-        l = surfer.led(900, 286 + i * 22, surfer.rgb(255, 46, 32))
-        root.add(l)
-        l.value = i / 4.0
-        ramp.append(l)
-    root.add(surfer.label("level", 926, 290, DIM, FONT_SMALL))
-    root.add(surfer.label("0..1", 926, 334, DIM, FONT_SMALL))
-    for i, c in enumerate(((255, 46, 32), (255, 176, 30), (70, 240, 120),
-                           (90, 170, 255))):
-        l = surfer.led(900 + i * 26, 400, surfer.rgb(*c))
-        root.add(l)
-        l.value = True
-    blink = surfer.led(900, 424, surfer.rgb(255, 46, 32))
-    root.add(blink)
-    root.add(surfer.label("blink", 926, 428, DIM, FONT_SMALL))
-
-    # ---------------------------------------------------------- selector
-    # A knob with detents: .value is an INDEX. Drag snaps as it goes, and
-    # a TAP advances one position — how you nudge a mode switch by finger.
-    card(884, 444, 124, 100, "selector")
-    sel = surfer.selector(896, 470, 4)
-    root.add(sel)
-    sel_out = readout(892, 528, "position 0 of 4")
-    sel.callback = lambda i: sel_out.set_text("position %d of 4" % i)
 
     # ------------------------------------------------------------- tabs
     # The only widget that is a CONTAINER: a strip of buttons with a page
     # behind each, and surfer does the hiding. `t.page(i)` is a group to
     # fill — nothing here ever touches `hidden`, which is the point of it
     # being a widget (settings is the app that asked for it).
-    card(884, 66, 124, 172, "tabs")
-    # the CARD's colour goes to the widget, so the current tab joins the
-    # panel under it the way a tab should
-    tabs = surfer.tabs(896, 96, 100, 120, ("A", "B"), 30, CARD, BG)
-    root.add(tabs)
-    for i, (name, col) in enumerate((("one", surfer.rgb(90, 230, 130)),
-                                     ("two", surfer.rgb(255, 176, 30)))):
-        pg = tabs.page(i)
-        pg.add(surfer.rect(0, 8, 100, 40, col))
-        pg.add(surfer.label(name, 8, 56, INK, FONT_SMALL))
-    tab_out = readout(892, 220, "page A")
-    tabs.callback = lambda i: tab_out.set_text("page %s" % "AB"[i])
+    #
+    # These are tabs INSIDE a tab, which is not a stunt: it is the check
+    # that the strip's handler belongs to the strip and not to the page,
+    # or the outer page would change every time you tapped an inner one.
+    card(p, 624, 12, 344, 190, "tabs")
+    p.add(surfer.label("the current tab is drawn in its PAGE's colour",
+                       644, 40, DIM, FONT_SMALL))
+    inner = surfer.tabs(644, 62, 300, 100, ("one", "two", "three"), 30,
+                        CARD, surfer.rgb(20, 23, 30))
+    p.add(inner)
+    for i, col in enumerate((surfer.rgb(90, 230, 130), surfer.rgb(255, 176, 30),
+                             surfer.rgb(120, 200, 255))):
+        pg = inner.page(i)
+        pg.add(surfer.rect(8, 8, 284, 46, col))
+        pg.add(surfer.label("page %d" % (i + 1), 12, 12, BG, FONT_SMALL))
+    tab_out = readout(p, 644, 168, "page 1")
+    inner.callback = lambda i: tab_out.set_text("page %d" % (i + 1))
+
+    p.add(surfer.label("a tab's page is a group: fill it and forget it. "
+                       "h is the WHOLE height, strip included.",
+                       12, 214, DIM, FONT_SMALL))
+
+    # =============================================== 2. knobs & sliders
+    p = pages[1]
+
+    # ------------------------------------------------------------ knob
+    # surfer.knob(x, y, size) — value is a float 0..1; the size only
+    # picks a style, anything under 52 gets the 40px art. `.color` is a
+    # TINT over A8 art, so a panel can be any colour it likes for free.
+    card(p, 12, 12, 300, 250, "knob")
+    k_out = readout(p, 32, 226, "big 0.50   small 0.50   tinted 0.30")
+
+    def knob_moved(_v):
+        k_out.set_text("big %.2f   small %.2f   tinted %.2f"
+                       % (kb.value, ks.value, kt.value))
+    kb = surfer.knob(40, 56, 64)
+    kb.callback = knob_moved
+    p.add(kb)
+    p.add(surfer.label("64px", 48, 126, DIM, FONT_SMALL))
+    ks = surfer.knob(140, 68, 40)
+    ks.callback = knob_moved
+    p.add(ks)
+    p.add(surfer.label("40px", 146, 126, DIM, FONT_SMALL))
+    kt = surfer.knob(212, 56, 64)
+    kt.color = surfer.rgb(255, 140, 60)
+    kt.callback = knob_moved
+    p.add(kt)
+    p.add(surfer.label(".color", 224, 126, DIM, FONT_SMALL))
+    kb.value = 0.5
+    ks.value = 0.5
+    kt.value = 0.3
+
+    # ------------------------------------------------- vertical sliders
+    # surfer.slider(x, y, w, h) — the SHAPE says everything: w > h is a
+    # horizontal one, and a cross-axis narrower than the full fader cap
+    # (30px) is the COMPACT one, a thin bar with a small handle riding
+    # across it. Value is a float 0..1 either way.
+    card(p, 328, 12, 300, 250, "slider (vertical)")
+    s_out = readout(p, 348, 226, "0.75  0.25  0.50  0.90")
+    verts = []
+
+    def slider_moved(_v):
+        s_out.set_text("  ".join("%.2f" % s.value for s in verts))
+    for i, (x, w, col) in enumerate(((352, 48, None),
+                                     (412, 48, surfer.rgb(90, 230, 130)),
+                                     (484, 24, None),
+                                     (520, 24, surfer.rgb(255, 96, 140)))):
+        s = surfer.slider(x, 56, w, 140)
+        if col:
+            s.color = col
+        s.callback = slider_moved
+        p.add(s)
+        verts.append(s)
+    for v, val in zip(verts, (0.75, 0.25, 0.50, 0.90)):
+        v.value = val
+    p.add(surfer.label("48px: the full fader", 352, 202, DIM, FONT_SMALL))
+    p.add(surfer.label("24px: compact", 484, 202, DIM, FONT_SMALL))
+    slider_moved(None)
+
+    # ----------------------------------------------- horizontal sliders
+    # The same widget lying down — WIDER THAN TALL is the whole of the
+    # decision, and the art is a separate bake rather than the vertical
+    # one rotated at runtime (surfer bakes; it does not rasterise).
+    card(p, 644, 12, 324, 250, "slider (horizontal)")
+    h_out = readout(p, 664, 226, "0.30  0.60  0.85")
+    horis = []
+
+    def hslider_moved(_v):
+        h_out.set_text("  ".join("%.2f" % s.value for s in horis))
+    # 24 is the FLOOR for a horizontal compact one, not a taste: the
+    # widget refuses a cross-axis shorter than its cap, and the compact
+    # cap lying down is 24 tall. 22 raised "slider create failed".
+    for i, (y, h, col) in enumerate(((56, 44, None),
+                                     (112, 44, surfer.rgb(120, 200, 255)),
+                                     (168, 24, surfer.rgb(255, 176, 30)))):
+        s = surfer.slider(664, y, 280, h)
+        if col:
+            s.color = col
+        s.callback = hslider_moved
+        p.add(s)
+        horis.append(s)
+    for s, val in zip(horis, (0.30, 0.60, 0.85)):
+        s.value = val
+    p.add(surfer.label("44px tall: the full cap", 664, 100, DIM, FONT_SMALL))
+    p.add(surfer.label("24px: compact, same widget", 664, 196, DIM,
+                       FONT_SMALL))
+    hslider_moved(None)
+
+    p.add(surfer.label("every one of these is A8 art with a TINT, so a "
+                       "colour costs no second asset",
+                       12, 274, DIM, FONT_SMALL))
+
+    # ===================================================== 3. scrollers
+    p = pages[2]
+
+    # -------------------------------------- scrollview + scrollbar (v)
+    # The canonical pair: the scrollview owns the content, the bar owns
+    # nothing and is told the range in whatever unit suits the caller —
+    # pixels here. Both directions are wired, because the content can
+    # also be dragged directly.
+    card(p, 12, 12, 460, 300, "scrollview + scrollbar (vertical)")
+    sv = surfer.scrollview(32, 52, 380, 220)
+    p.add(sv)
+    ROWH = 22
+    rows = 30
+    for i in range(rows):
+        sv.add(surfer.rect(0, i * ROWH, 364, ROWH - 2,
+                           surfer.rgb(38, 44, 58) if i % 2 else
+                           surfer.rgb(46, 52, 68)))
+        sv.add(surfer.label("row %d" % i, 10, i * ROWH + 5, INK, FONT_SMALL))
+    vbar = surfer.scrollbar(424, 52, 220)
+    p.add(vbar)
+    vbar.set_range(rows * ROWH, 220, 0)
+    vbar.callback = lambda pos: sv.scroll_to(0, int(pos))
+    v_out = readout(p, 32, 280, "offset: 0 px")
+
+    # ------------------------------------------- scrollbar (horizontal)
+    # Same widget, wider than tall. Here the unit is "columns of a
+    # strip", to make the point that the bar never learns what it
+    # scrolls — it reports a position in the range it was given.
+    card(p, 488, 12, 480, 300, "scrollbar (horizontal)")
+    strip = surfer.scrollview(508, 52, 440, 120)   # clips, so it can pan
+    p.add(strip)
+    COLS = 40
+    for i in range(COLS):
+        strip.add(surfer.rect(i * 30, 0, 26, 116,
+                              surfer.rgb(40 + i * 4 % 140, 60, 120)))
+        strip.add(surfer.label("%d" % i, i * 30 + 6, 50, INK, FONT_SMALL))
+    hbar = surfer.scrollbar(508, 184, 440, False)
+    p.add(hbar)
+    hbar.set_range(COLS * 30, 440, 0)
+    hbar.callback = lambda pos: strip.scroll_to(int(pos), 0)
+    h_bar_out = readout(p, 508, 214, "column 0 of 40")
+    p.add(surfer.label("a bar is OPT-IN and costs a repaint per moved "
+                       "thumb - see CLAUDE.md, Scrollbars", 508, 240, DIM,
+                       FONT_SMALL))
+
+    # ========================================================== 4. text
+    p = pages[3]
+
+    # ------------------------------------------------------- textinput
+    # surfer.textinput(x, y, w, color, font) draws the TEXT only - no box,
+    # no border, no keyboard - so a field is a rect with one of these on
+    # top. Taps place the caret; keys arrive through .key(), one event at
+    # a time, and it says whether it took them.
+    card(p, 12, 12, 470, 200, "textinput")
+    p.add(surfer.rect(32, 56, 430, 34, surfer.rgb(18, 20, 26)))
+    field = surfer.textinput(38, 62, 418, INK, FONT_MID)
+    field.text = "type here"
+    p.add(field)
+    t_out = readout(p, 32, 100, "9 chars, caret 9")
+    p.add(surfer.label("tap to place the caret; the app hands it keys",
+                       32, 124, DIM, FONT_SMALL))
+
+    # ...and the same widget with a MASK, which is how a password field
+    # is spelled: the buffer is untouched, only the drawing changes.
+    p.add(surfer.rect(32, 150, 430, 34, surfer.rgb(18, 20, 26)))
+    secret = surfer.textinput(38, 156, 418, INK, FONT_MID)
+    secret.text = "hunter2"
+    secret.mask = "*"
+    p.add(secret)
+    p.add(surfer.label(".mask = '*'", 340, 128, DIM, FONT_SMALL))
+
+    # ----------------------------------------------------------- label
+    # Not interactive, but part of the widget set: text is a node, drawn
+    # from a named built-in face. The house four are a PREFERENCE
+    # (ui.FONT_*), so this page says which is which rather than naming a
+    # face that may have been changed in settings.
+    card(p, 498, 12, 470, 200, "label")
+    p.add(surfer.label("small - ui.FONT_SMALL", 518, 52, INK, FONT_SMALL))
+    p.add(surfer.label("body - ui.FONT_MID", 518, 78, INK, FONT_MID))
+    p.add(surfer.label("title - ui.FONT_BIG", 518, 110, INK, FONT_BIG))
+    p.add(surfer.label("a label knows its own width once built (n.w), "
+                       "which is how", 518, 152, DIM, FONT_SMALL))
+    p.add(surfer.label("everything here is centred - never by counting "
+                       "characters", 518, 172, DIM, FONT_SMALL))
+
+    # ========================================================= 5. other
+    p = pages[4]
+
+    # -------------------------------------------------------- dropdown
+    # surfer.dropdown(x, y, w, items) — callback gets the index. The
+    # popup and its scrim attach to the SCREEN root, not to this app's
+    # group, so they float above everything while open — including above
+    # the tab page they were opened from.
+    card(p, 12, 12, 300, 190, "dropdown")
+    waves = ["sine", "square", "saw", "triangle", "noise", "pulse"]
+    d_out = readout(p, 32, 160, "selected: 0  sine")
+
+    def picked(idx):
+        d_out.set_text("selected: %d  %s" % (idx, waves[idx]))
+    dd = surfer.dropdown(32, 56, 260, waves)
+    dd.callback = picked
+    p.add(dd)
+    p.add(surfer.label("popup attaches to the screen root", 32, 108, DIM,
+                       FONT_SMALL))
+
+    # --------------------------------------------------------------- led
+    # surfer.led(x, y, color) is the only widget with no callback: a lamp
+    # is an output. .value takes True/False or a brightness, and .color is
+    # settable because the art is A8 — a retint, not new pixels.
+    card(p, 328, 12, 300, 190, "led")
+    for i in range(5):
+        l = surfer.led(348, 52 + i * 22, surfer.rgb(255, 46, 32))
+        p.add(l)
+        l.value = i / 4.0
+    p.add(surfer.label("a LEVEL, not a bool", 376, 56, DIM, FONT_SMALL))
+    p.add(surfer.label("so a blink can fade", 376, 100, DIM, FONT_SMALL))
+    for i, c in enumerate(((255, 46, 32), (255, 176, 30), (70, 240, 120),
+                           (90, 170, 255))):
+        l = surfer.led(348 + i * 26, 166, surfer.rgb(*c))
+        p.add(l)
+        l.value = True
+    blink = surfer.led(500, 166, surfer.rgb(255, 46, 32))
+    p.add(blink)
+    p.add(surfer.label("blink", 526, 170, DIM, FONT_SMALL))
+
+    # ---------------------------------------------------------- selector
+    # A knob with detents: .value is an INDEX. Drag snaps as it goes, and
+    # a TAP advances one position — how you nudge a mode switch by finger.
+    # The tint matters more here than anywhere: the art is a PALE chrome
+    # by default, which vanishes on a light panel (tb303 found that).
+    card(p, 644, 12, 324, 190, "selector")
+    sel = surfer.selector(664, 52, 4)
+    p.add(sel)
+    sel2 = surfer.selector(740, 52, 4)
+    sel2.color = surfer.rgb(96, 94, 96)
+    p.add(sel2)
+    p.add(surfer.label("default", 668, 122, DIM, FONT_SMALL))
+    p.add(surfer.label(".color", 748, 122, DIM, FONT_SMALL))
+    sel_out = readout(p, 664, 160, "position 0 of 4")
+    sel.callback = lambda i: sel_out.set_text("position %d of 4" % i)
+    sel2.callback = lambda i: sel_out.set_text("position %d of 4" % i)
+
+    # ------------------------------------------------------ colorpicker
+    # The one widget whose art CANNOT be baked: the square's colours
+    # depend on the hue the strip beside it is on, so it is drawn into an
+    # image when the hue moves. .value is a packed surfer colour, in and
+    # out — the same number surfer.rgb() returns.
+    card(p, 12, 214, 460, 210, "colorpicker")
+    cp = surfer.colorpicker(32, 254, 150)
+    p.add(cp)
+    swatch = surfer.rect(240, 254, 210, 120, surfer.rgb(120, 200, 255))
+    p.add(swatch)
+    cp_out = readout(p, 240, 384, "0x...")
+
+    def coloured(c):
+        swatch.set_color(c)
+        cp_out.set_text("0x%04x" % c)
+    cp.callback = coloured
+    cp.value = surfer.rgb(120, 200, 255)
+    cp_out.set_text("0x%04x" % surfer.rgb(120, 200, 255))
+
+    p.add(surfer.label("that is every widget the surfer module exposes.",
+                       498, 254, DIM, FONT_SMALL))
+    p.add(surfer.label("if one stops reporting, the number under it "
+                       "stops moving - which is", 498, 278, DIM, FONT_SMALL))
+    p.add(surfer.label("what makes this a manual test and not a poster.",
+                       498, 298, DIM, FONT_SMALL))
 
     # a scrollview can also be dragged DIRECTLY, so each bar polls its
     # view once a frame to stay in step — the same loop the console and
@@ -292,9 +424,12 @@ def main():
         if hoff != last[1]:
             last[1] = hoff
             hbar.value = hoff
-            h_out.set_text("column %d of %d" % (hoff // 30, COLS))
+            h_bar_out.set_text("column %d of %d" % (hoff // 30, COLS))
         return True
 
+    # surfer nodes cannot be walked from Python, so the app says what it
+    # drew — the same answer taskbar.layout() gives.
+    scr.view = {"tabs": tabs, "names": TABS, "pages": pages}
     scr.frame_cb = _step
     scr.activate_cb = lambda _s: field.focus(True)
     scr.deactivate_cb = lambda _s: field.focus(False)
