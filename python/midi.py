@@ -26,10 +26,25 @@ not an interception: nothing here can stop a note. An app that wants to
 own an input has to be the thing that made the sound in the first place.
 """
 
+# THE BACKEND, and it is picked rather than assumed. midi.py wants four
+# things — take a message, put one on the wire, inject one as if it had
+# arrived, and (on AMY builds) hold the hook. c_amy provides them on
+# device and desktop; c_midi provides them in a browser over the Web MIDI
+# API. Everything below this is written against whichever answered, so an
+# app that subscribes to a controller does not learn which target it is
+# on. A build with neither gets None and nothing ever arrives.
 try:
-    import c_amy
-except ImportError:      # a build with no AMY: nothing will ever arrive
-    c_amy = None
+    import c_amy as _be
+except ImportError:
+    try:
+        import c_midi as _be          # the browser: drivers/midi_web.c
+        _be.start()                   # ask for access now; ports arrive later
+    except ImportError:
+        _be = None
+
+# The old name, kept because it reads better in the paragraphs below and
+# because "is there a backend" is the only question most of them ask.
+c_amy = _be
 
 # status nibbles, as they come off the wire
 NOTE_OFF = 0x80
@@ -100,9 +115,9 @@ def send(data):
     The counterpart of inject() below, and they are separate on purpose:
     one leaves the machine and the other never does. A control surface
     wants both and wants to choose."""
-    if c_amy is None or not hasattr(c_amy, "midi_out"):
+    if _be is None or not hasattr(_be, "midi_out"):
         return False
-    c_amy.midi_out(bytes(data))
+    _be.midi_out(bytes(data))
     return True
 
 
@@ -116,9 +131,9 @@ def inject(data):
     in. Nothing distinguishes an injected message from a real one, which
     is the point and also the hazard: a subscriber that sends what it
     receives will do so forever."""
-    if c_amy is None or not hasattr(c_amy, "midi_bytes"):
+    if _be is None or not hasattr(_be, "midi_bytes"):
         return False
-    c_amy.midi_bytes(bytes(data))
+    _be.midi_bytes(bytes(data))
     return True
 
 
@@ -138,8 +153,10 @@ def take_hook():
     So this is called on first subscribe rather than once at startup, and
     the C side CHAINS: whatever it finds is called through, so amy's own
     handler keeps working and we are a tap on top of it."""
-    if c_amy is not None and hasattr(c_amy, "midi_hook"):
-        c_amy.midi_hook()
+    # Only AMY has a hook to take; the browser backend has no such
+    # thing to lose, so this is a no-op there rather than a branch.
+    if _be is not None and hasattr(_be, "midi_hook"):
+        _be.midi_hook()
 
 
 def add(fn):
@@ -172,14 +189,14 @@ def poll():
     runs inside the host's tick, and a callback throwing sixty times a
     second would bury the console and take the frame with it. The
     traceback still prints, once, so the bug is visible."""
-    if c_amy is None or not _subs:
+    if _be is None or not _subs:
         # ...but still drain, or a ring nobody is reading fills up and
         # then drops the messages an app WOULD have wanted when it
         # registered a moment later.
         _drain()
         return
     while True:
-        data = c_amy.midi_in()
+        data = _be.midi_in()
         if not data:
             return
         if len(data) < 2 and (data[0] & 0xF0) != SYSTEM:
@@ -196,8 +213,17 @@ def poll():
 
 
 def _drain():
-    if c_amy is None:
+    if _be is None:
         return
     for _ in range(32):               # the ring's depth: never spin
-        if not c_amy.midi_in():
+        if not _be.midi_in():
             return
+
+
+def ports():
+    """(inputs, outputs, error) where the backend can say — the browser
+    can, and a UI wants to show "asking" (counts of -1) differently from
+    "none found". Returns None where there is nothing to ask."""
+    if _be is not None and hasattr(_be, "ports"):
+        return _be.ports()
+    return None

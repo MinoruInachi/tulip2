@@ -87,6 +87,10 @@ endif        # ---- end of the desktop-only AMY block ----
 # prompt survives a reload. -lidbfs.js rides the variant's JSFLAGS.
 ifeq ($(SURFER_WEB),1)
 SRC_USERMOD_C += $(TULIP5_DIR)/drivers/fs_web.c
+# Web MIDI, behind the same surface c_amy offers elsewhere, so midi.py
+# needs no branch above it. Independent of AMY on purpose: a browser can
+# have a controller plugged in with no audio engine built.
+SRC_USERMOD_C += $(TULIP5_DIR)/drivers/midi_web.c
 endif
 
 # miniaudio's macOS backend is CoreAudio; on Linux it dlopen()s ALSA and
