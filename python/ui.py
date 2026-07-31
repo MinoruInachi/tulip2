@@ -139,6 +139,7 @@ _hl = [None]            # the launcher row lit under a finger
 _scrim = [None]         # the tap-anywhere-else catcher, while it is open
 _panel_img = [None]     # the launcher's backing image — freed by hand, see below
 _bar_sync = [None, -1]  # (bar, scrollview, content_h, view_h), last offset
+_pending = [None]       # what a tapped row asked for, for the next tick
 
 C_BAR = surfer.rgb(68, 52, 101)
 C_PANEL = surfer.rgb(45, 33, 74)
@@ -813,7 +814,19 @@ ROW_H = 48
 # scrollview takes the gesture (STEAL_PX is 8 in surfer's input.c) and
 # synthesises an UP to the row, so without this check every scroll would
 # launch whatever it started on.
-TAP_SLOP2 = 100
+# A TAP IS SIX PIXELS, AND IT HAS TO BE FEWER THAN SURFER'S EIGHT.
+#
+# surfer's scrollview steals a gesture after STEAL_PX (8) along its axis
+# and hands the node that had it a synthetic UP. If a row calls anything
+# past that distance a "tap", then every drag of 9 pixels launches the
+# app it started on — and, worse, tears down the list while surfer is
+# mid-steal. That is what locked up the web build on Safari: the freed
+# scrollview was captured a line later and the next move called through
+# a recycled slot ("Out of bounds memory access" in the console).
+#
+# surfer is hardened against the second half now, but the number still
+# has to be under 64: a steal must never look like a tap.
+TAP_SLOP2 = 36
 
 
 def toggle_launcher():
@@ -984,10 +997,23 @@ def alert_tick():
 
 
 def launcher_tick():
-    """Keep the bar in step with the view. The list can also be dragged
+    """Do what a tapped row asked for, and keep the bar in step.
+
+    The row cannot act for itself: it is inside the group that closing
+    the launcher destroys, and it is called from inside surfer's touch
+    dispatch. Acting there frees the tree the dispatch is still walking. The list can also be dragged
     directly (and wheeled, now that the hal has one), so the bar polls
     rather than owns — the same arrangement the console and the editor
     use, and the reason a bar here reports instead of driving."""
+    want = _pending[0]
+    if want is not None:
+        _pending[0] = None
+        close_launcher()
+        if isinstance(want, str):
+            start(want)
+        else:
+            want.present()
+        return
     st = _bar_sync[0]
     if st is None or st[0] is None:
         return
@@ -1059,11 +1085,12 @@ def _tappable(node, target, hl=None):
         if phase == surfer.TOUCH_UP:
             light(False)
             if not moved:
-                close_launcher()
-                if isinstance(target, str):
-                    start(target)
-                else:
-                    target.present()
+                # ASK, do not act. This runs inside surfer's dispatch,
+                # from a node inside the very group close_launcher()
+                # destroys — the task bar's rule, and the one this app
+                # was breaking. launcher_tick() does it a frame later,
+                # when nothing is walking the tree.
+                _pending[0] = target
         elif moved:
             light(False)            # became a scroll: stop pretending
     node.on_touch = touch

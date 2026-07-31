@@ -254,6 +254,21 @@ would mean tapping app N+1 quits app N.
   importing it twice. A running app gets a dot; the one on screen gets a
   filled row. The panel is drawn from the BAR's palette (it used to be a
   purple panel on a grey bar), so recolouring the bar recolours it.
+- **A tapped row ASKS; `launcher_tick()` acts.** The row is inside the
+  group that closing the launcher destroys, and it runs from inside
+  surfer's touch dispatch — acting there frees the tree the dispatch is
+  still walking. This is the task bar's "never destroy the node whose
+  handler is running", and the launcher was breaking it.
+- **A tap is SIX pixels, and it must be fewer than surfer's eight.** The
+  scrollview steals a gesture after `STEAL_PX` (8) and hands the row a
+  synthetic UP; a row that calls anything past that a tap launches the
+  app you were only scrolling past. It was 10, and the overlap is what
+  took the WEB BUILD DOWN on Safari — the launcher closed mid-steal, the
+  freed scrollview was captured a line later, and the next move called
+  through a recycled slot: "Out of bounds memory access" in the console
+  and a machine that answers nothing. surfer is hardened against the
+  second half now (it re-checks the contact after every handler), but a
+  steal must never look like a tap in the first place.
 - It closes when you **tap anywhere else**. That is a full-screen SCRIM
   group with a handler, under the panel and under the bar — under the
   bar specifically, or the bar's own buttons would stop working while the
@@ -1014,6 +1029,13 @@ one). Two arrangements make it much worse still:
   hal shift has to repair the bar (`surf_damage_above`). Leave the bar a
   gutter — the scrollview should stop short of it.
 - a bar spanning the whole height, whose thumb is then most of the track.
+
+**A wheel is not a drag, and surfer has one now.** Two fingers on a
+trackpad did nothing at all until `surf_input_wheel` — drag was the only
+way to scroll anything, which is right for the panel and wrong for the
+two targets with a mouse. It matters beyond convenience: it is a second
+way to move a list when a browser's drag does something unexpected,
+which is how the Safari report started.
 
 gamma9001's channel rows had both, and dragging them cost 43-67 ms/frame
 against 4.8-7.8 with no bar. It now has none, and the console's is behind
