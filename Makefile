@@ -387,12 +387,71 @@ test-fontshow: mac
 # surfer pulled in as the UI library. The user filesystem is IDBFS, so a
 # file written at the prompt is still there after a reload.
 WEB_DIR := build/web
-web: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(EDITOR_ASSETS)
+# amy's relaxations for the WEB port, and the same rule as the mac's:
+# CFLAGS_EXTRA and not the usermod fragment's CFLAGS_USERMOD, because the
+# port appends EXTRA last and for warning flags the last one wins.
+#
+# -Wno-macro-redefined is the one that actually blocks: amy.h defines
+# `true`/`false` itself, the webassembly port compiles -std=c99 where
+# stdbool.h has already defined them, and the port builds -Werror. The
+# rest match what `make mac` relaxes, for the same reasons.
+# -std=gnu11 FIRST, and it is the one that makes this possible at all:
+# amy's sources use EM_ASM, which is a statement-expression macro that
+# HARD-ERRORS outside -std=gnu* ("EM_ASM does not work in -std=c* modes").
+# The webassembly port's Makefile sets -std=c99; CFLAGS_EXTRA is appended
+# after it and the last -std wins. tulipcc's web build never hits this
+# because its own Makefile sets no -std at all and inherits the
+# compiler's gnu default.
+WEB_CFLAGS_EXTRA := -std=gnu11 -Wno-macro-redefined -Wno-gnu-folding-constant \
+	-Wno-double-promotion -Wno-float-conversion -Wno-strict-aliasing \
+	-Wno-sign-compare -Wno-unused-but-set-variable -Wno-unused-function \
+	-Wno-missing-declarations -Wno-unused-variable -Wno-unused-parameter
+
+# amy for the browser, PRE-BUILT INTO AN ARCHIVE rather than handed to
+# MicroPython as usermod sources — the same trick libamy_macos_midi.a
+# already uses, and here it is the only thing that works.
+#
+# Two of amy's compile requirements cannot be met inside the webassembly
+# port's build. Its sources use EM_ASM, which HARD-ERRORS outside
+# -std=gnu* ("EM_ASM does not work in -std=c* modes"), and the port sets
+# -std=c99. That port honours no late CFLAGS hook: CFLAGS_EXTRA is read
+# only by dynruntime.mk, and $(VARIANT_DIR)/mpconfigvariant.mk is
+# included at line 23 while -std=c99 lands at line 48, so anything a
+# variant appends is overridden. Worse, the QSTR preprocessing pass runs
+# over every usermod source with those same flags, so even a per-object
+# override would not save the scan.
+#
+# An archive is compiled on our terms and merely linked, so none of that
+# applies. NO MA_ENABLE_AUDIO_WORKLETS: that would want -sAUDIO_WORKLET
+# -sWASM_WORKERS, hence SharedArrayBuffer, hence COOP/COEP headers on
+# whatever serves the page. Without it miniaudio takes its
+# ScriptProcessorNode path, which needs none of that.
+AMY_WEB_LIB := build/libamy_web.a
+AMY_WEB_SRC := $(addprefix $(AMY)/src/, amy.c api.c algorithms.c custom.c \
+	patches.c instrument.c amy_midi.c parse.c delay.c envelope.c \
+	filters.c oscillators.c transfer.c sequencer.c pcm.c log2_exp2.c \
+	interp_partials.c midi_mappings.c cv_trigger.c libminiaudio-audio.c)
+AMY_WEB_CFLAGS := -std=gnu11 -Os -DNDEBUG -DAMY_WAVETABLE=1 -I$(AMY)/src \
+	-Wno-macro-redefined -Wno-strict-aliasing -Wno-double-promotion \
+	-Wno-float-conversion -Wno-sign-compare -Wno-unused-parameter \
+	-Wno-unused-but-set-variable -Wno-unused-function \
+	-Wno-missing-declarations -Wno-unused-variable
+
+$(AMY_WEB_LIB): $(AMY_WEB_SRC)
+	@mkdir -p build/amyweb
+	@for f in $(AMY_WEB_SRC); do \
+	   echo "  EMCC $$(basename $$f)"; \
+	   emcc $(AMY_WEB_CFLAGS) -c $$f -o build/amyweb/$$(basename $$f .c).o || exit 1; \
+	done
+	emar rcs $@ build/amyweb/*.o
+
+web: $(AMY_WEB_LIB) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(EDITOR_ASSETS)
 	$(MAKE) -C $(SURFER) build/libsurfer-web.a
 	$(MAKE) -C $(MPY)/ports/webassembly \
 		VARIANT_DIR=$(abspath bindings/tulip5/web) \
 		USER_C_MODULES=$(abspath bindings) \
-		SURFER_DIR=$(SURFER)
+		SURFER_DIR=$(SURFER) \
+		CFLAGS_EXTRA="$(WEB_CFLAGS_EXTRA)"
 	@mkdir -p $(WEB_DIR)
 	cp $(MPY)/ports/webassembly/build-web/micropython.mjs \
 	   $(MPY)/ports/webassembly/build-web/micropython.wasm \

@@ -26,25 +26,28 @@ not an interception: nothing here can stop a note. An app that wants to
 own an input has to be the thing that made the sound in the first place.
 """
 
-# THE BACKEND, and it is picked rather than assumed. midi.py wants four
-# things — take a message, put one on the wire, inject one as if it had
-# arrived, and (on AMY builds) hold the hook. c_amy provides them on
-# device and desktop; c_midi provides them in a browser over the Web MIDI
-# API. Everything below this is written against whichever answered, so an
-# app that subscribes to a controller does not learn which target it is
-# on. A build with neither gets None and nothing ever arrives.
+# TWO BACKENDS, because on web they are genuinely two different things.
+#
+# midi.py needs a thing with PORTS (take a message, put one on the wire)
+# and a thing that MAKES SOUND (hear a message as if it had arrived). On
+# the P4 and the desktop those are the same object: c_amy owns the UART
+# or CoreMIDI, and amy's own receive path feeds the ring, so one module
+# answers both. In a browser they split — the ports are the Web MIDI API
+# (c_midi, drivers/midi_web.c) and the synth is miniaudio (c_amy,
+# drivers/amy_web.c) — and nothing connects them but this file.
+#
+# Getting that wrong is not subtle: with a single backend picked by
+# import order, web found c_amy first, called c_amy.midi_in(), and every
+# frame died with AttributeError inside the host's tick.
 try:
-    import c_amy as _be
+    import c_amy as _amy              # the synth, where there is one
 except ImportError:
-    try:
-        import c_midi as _be          # the browser: drivers/midi_web.c
-        _be.start()                   # ask for access now; ports arrive later
-    except ImportError:
-        _be = None
-
-# The old name, kept because it reads better in the paragraphs below and
-# because "is there a backend" is the only question most of them ask.
-c_amy = _be
+    _amy = None
+try:
+    import c_midi as _port            # the browser's ports
+    _port.start()                     # ask for access now; ports arrive later
+except ImportError:
+    _port = _amy                      # everywhere else, one module is both
 
 # status nibbles, as they come off the wire
 NOTE_OFF = 0x80
@@ -115,9 +118,9 @@ def send(data):
     The counterpart of inject() below, and they are separate on purpose:
     one leaves the machine and the other never does. A control surface
     wants both and wants to choose."""
-    if _be is None or not hasattr(_be, "midi_out"):
+    if _port is None or not hasattr(_port, "midi_out"):
         return False
-    _be.midi_out(bytes(data))
+    _port.midi_out(bytes(data))
     return True
 
 
@@ -131,10 +134,19 @@ def inject(data):
     in. Nothing distinguishes an injected message from a real one, which
     is the point and also the hazard: a subscriber that sends what it
     receives will do so forever."""
-    if _be is None or not hasattr(_be, "midi_bytes"):
-        return False
-    _be.midi_bytes(bytes(data))
-    return True
+    # BOTH, where they differ. On device one call does everything,
+    # because amy's receive path also fills the ring the subscribers
+    # read; in a browser the synth and the queue are separate objects and
+    # injecting into only one gives you either a note nobody sees or a
+    # message nobody hears.
+    done = False
+    if _amy is not None and hasattr(_amy, "midi_bytes"):
+        _amy.midi_bytes(bytes(data))
+        done = True
+    if _port is not None and _port is not _amy and hasattr(_port, "midi_bytes"):
+        _port.midi_bytes(bytes(data))
+        done = True
+    return done
 
 
 _subs = []
@@ -155,8 +167,8 @@ def take_hook():
     handler keeps working and we are a tap on top of it."""
     # Only AMY has a hook to take; the browser backend has no such
     # thing to lose, so this is a no-op there rather than a branch.
-    if _be is not None and hasattr(_be, "midi_hook"):
-        _be.midi_hook()
+    if _amy is not None and hasattr(_amy, "midi_hook"):
+        _amy.midi_hook()
 
 
 def add(fn):
@@ -189,14 +201,14 @@ def poll():
     runs inside the host's tick, and a callback throwing sixty times a
     second would bury the console and take the frame with it. The
     traceback still prints, once, so the bug is visible."""
-    if _be is None or not _subs:
+    if _port is None or not _subs:
         # ...but still drain, or a ring nobody is reading fills up and
         # then drops the messages an app WOULD have wanted when it
         # registered a moment later.
         _drain()
         return
     while True:
-        data = _be.midi_in()
+        data = _port.midi_in()
         if not data:
             return
         if len(data) < 2 and (data[0] & 0xF0) != SYSTEM:
@@ -213,10 +225,10 @@ def poll():
 
 
 def _drain():
-    if _be is None:
+    if _port is None or not hasattr(_port, "midi_in"):
         return
     for _ in range(32):               # the ring's depth: never spin
-        if not _be.midi_in():
+        if not _port.midi_in():
             return
 
 
@@ -224,6 +236,6 @@ def ports():
     """(inputs, outputs, error) where the backend can say — the browser
     can, and a UI wants to show "asking" (counts of -1) differently from
     "none found". Returns None where there is nothing to ask."""
-    if _be is not None and hasattr(_be, "ports"):
-        return _be.ports()
+    if _port is not None and hasattr(_port, "ports"):
+        return _port.ports()
     return None

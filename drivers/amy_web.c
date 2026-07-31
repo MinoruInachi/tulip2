@@ -1,0 +1,283 @@
+/* AMY in the browser: the same synth, on miniaudio's Web Audio backend.
+ *
+ * The third c_amy — drivers/amy_p4.c drives I2S on the device,
+ * drivers/amy_desktop.c drives miniaudio on a laptop, and this drives
+ * miniaudio in a tab. The Python surface is the same one, because
+ * python/synth.py and python/midi.py are written against it and neither
+ * should learn which target it is on.
+ *
+ * THREE THINGS ARE DELIBERATELY DIFFERENT FROM amy's OWN WEB BUILD, and
+ * each is a constraint tulip5's variant imposes rather than a preference:
+ *
+ * 1. NO AUDIOWORKLETS. amy's Makefile builds with
+ *    MA_ENABLE_AUDIO_WORKLETS + -sAUDIO_WORKLET=1 -sWASM_WORKERS=1.
+ *    WASM_WORKERS means SharedArrayBuffer, which means the page must be
+ *    served with COOP and COEP headers — a deployment constraint, not a
+ *    code one, and one that breaks a plain `python3 -m http.server`.
+ *    Without the define miniaudio takes its ScriptProcessorNode path,
+ *    which needs none of that. It is deprecated and it runs on the main
+ *    thread, so it will glitch under load where a worklet would not.
+ *    That is the trade: this works everywhere today; worklets are the
+ *    upgrade when the page can carry the headers.
+ *
+ * 2. NO ASYNCIFY. tulip5's web variant has it off deliberately — a
+ *    suspend inside the VM wedges it — and amy needs it only for
+ *    miniaudio's worklet init, which the path above does not use.
+ *
+ * 3. NO emscripten_set_main_loop. amy_live_start_web() installs one, and
+ *    it would fight tulip's rAF-driven tulip.frame(): two loops, one
+ *    canvas. What that loop actually does is three lines (replay
+ *    sequencer ticks to the page hook, flush outgoing MIDI clock, read
+ *    CV globals), so start() does miniaudio's part and c_amy.pump()
+ *    does the rest from tulip's own tick.
+ *
+ * AND THE BROWSER WILL NOT MAKE A SOUND UNTIL A HUMAN CLICKS. An
+ * AudioContext created without a user gesture starts suspended, which is
+ * a rule no amount of C can talk its way around. start() is therefore
+ * safe to call early and again later: it reports whether audio is
+ * actually running, and the host page calls it once more on the first
+ * touch or keypress.
+ */
+#include <string.h>
+
+#include "emscripten.h"
+#include "py/obj.h"
+#include "py/runtime.h"
+
+/* amy.h defines `true`/`false` as macros of its own, and by here
+ * MicroPython's headers have already brought in a definition the port
+ * builds -Werror against. Undef locally rather than relax the warning
+ * for every file in the build. */
+#undef true
+#undef false
+#include "amy.h"
+
+/* ------------------------------------------------------------------
+ * The lock amy asks for, which this configuration does not need.
+ *
+ * amy.c's __EMSCRIPTEN__ branch acquires an emscripten_lock_t around the
+ * delta queue, because amy's OWN web build always renders in an
+ * AudioWorklet — a genuine second thread, genuinely needing a lock.
+ * Those primitives live in -sWASM_WORKERS=1, which is the flag that
+ * drags in SharedArrayBuffer and the COOP/COEP headers this build exists
+ * to avoid, so they are simply not linked here and the build fails on
+ * two undefined symbols.
+ *
+ * On the ScriptProcessorNode path there is no second thread: the audio
+ * callback, the VM and tulip's frame loop are all the browser's one
+ * thread, and a mutex between a thread and itself protects nothing. So
+ * these are no-ops, and they are CORRECT no-ops rather than a papering
+ * over — the invariant amy's lock defends (only one writer in the delta
+ * queue at a time) is already guaranteed by the platform.
+ *
+ * The day this build moves to worklets, DELETE THESE. They would then be
+ * silently wrong in the worst way: a data race in the audio path.
+ */
+bool emscripten_lock_busyspin_wait_acquire(volatile uint32_t *lock,
+                                           double max_wait_ms)
+{
+    (void)lock;
+    (void)max_wait_ms;
+    return true;
+}
+
+void emscripten_lock_release(volatile uint32_t *lock)
+{
+    (void)lock;
+}
+
+static bool amy_running;
+
+/* miniaudio's own entry points, from amy/src/libminiaudio-audio.c. */
+void miniaudio_start(void);
+
+/* Is the page's AudioContext actually running? Created without a user
+ * gesture it exists but is SUSPENDED, and every render is silently
+ * dropped — which looks exactly like a synth that is not working. */
+/* Where miniaudio actually keeps the AudioContext, which took a look at
+ * the live object to find: it tracks DEVICES (globalThis.miniaudio.devices),
+ * each with a .webaudio AudioContext. There is no `contexts` list and no
+ * get_context() — guessing at those reported "no context" while audio was
+ * perfectly well set up. */
+EM_JS(int, amy_web_audio_running, (void), {
+    var ma = globalThis.miniaudio;
+    if (!ma || !ma.devices) {
+        return -1;
+    }
+    for (var i = 0; i < ma.devices.length; i++) {
+        var d = ma.devices[i];
+        if (d && d.webaudio) {
+            globalThis.__tulip_audio_ctx = d.webaudio;
+            return d.webaudio.state === "running" ? 1 : 0;
+        }
+    }
+    return -1;                         /* no device open yet */
+});
+
+/* Nudge a suspended context. An AudioContext made outside a user gesture
+ * starts suspended and every render is silently dropped, so the host page
+ * calls this on the first click or keypress. */
+EM_JS(void, amy_web_audio_resume, (void), {
+    var ma = globalThis.miniaudio;
+    if (!ma || !ma.devices) {
+        return;
+    }
+    for (var i = 0; i < ma.devices.length; i++) {
+        var d = ma.devices[i];
+        if (d && d.webaudio) {
+            try { d.webaudio.resume(); } catch (e) { }
+        }
+    }
+});
+
+static bool web_amy_start(void)
+{
+    if (amy_running)
+        return true;
+
+    amy_config_t c = amy_default_config();
+    c.audio = AMY_AUDIO_IS_MINIAUDIO;
+    c.playback_device_id = -1;
+    c.capture_device_id = -1;
+    /* No microphone in a tab without another permission prompt, and
+     * nothing here reads audio in. */
+    c.features.audio_in = 0;
+
+    /* Parity with the other two: synth 1 is playable the moment tulip
+     * boots. The startup bleep is OFF here and only here — it would fire
+     * into a suspended context and be silently swallowed, so its one job
+     * (proving the chain works) it cannot do. */
+    c.features.default_synths = 1;
+    c.features.startup_bleep = 0;
+
+    /* Pool sizes IDENTICAL to the other targets. An app allocating
+     * through python/synth.py has to get the same answer everywhere or
+     * "it worked on the desktop" means nothing. */
+    c.max_oscs = 1024;
+    c.max_voices = 192;
+    c.max_sequencer_tags = 1024;
+
+    amy_start(c);
+    miniaudio_start();
+    amy_running = true;
+    return true;
+}
+
+/* ------------------------------------------------------------------ */
+
+static mp_obj_t c_amy_start(void)
+{
+    bool ok = web_amy_start();
+    amy_web_audio_resume();          /* harmless outside a gesture */
+    return mp_obj_new_bool(ok);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_start_obj, c_amy_start);
+
+/* 1 running, 0 suspended (needs a gesture), -1 no context at all. The
+ * host page shows this rather than guessing, because "no sound" has
+ * three very different causes here. */
+static mp_obj_t c_amy_audio_state(void)
+{
+    return MP_OBJ_NEW_SMALL_INT(amy_web_audio_running());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_audio_state_obj, c_amy_audio_state);
+
+/* amy's own package does `import c_amy; live = _amy.live` inside a try
+ * that catches ImportError ONLY — so on a build where c_amy exists but
+ * has no live(), `import amy` dies with an AttributeError nothing
+ * catches. Both other drivers export it; this is the third. Audio is
+ * already live by the time anything can call it, so like theirs it
+ * returns None. */
+static mp_obj_t c_amy_live(void)
+{
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_live_obj, c_amy_live);
+
+static mp_obj_t c_amy_resume(void)
+{
+    amy_web_audio_resume();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_resume_obj, c_amy_resume);
+
+/* What amy's own main_loop__em does, minus the CV globals this build has
+ * no hardware for. tulip.py calls it once a frame. */
+static mp_obj_t c_amy_pump(void)
+{
+    if (amy_running) {
+        sequencer_check_and_call_js_hook();
+    }
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_pump_obj, c_amy_pump);
+
+static mp_obj_t c_amy_send_wire(mp_obj_t msg_in)
+{
+    static char buf[4096];
+    size_t len;
+    const char *s = mp_obj_str_get_data(msg_in, &len);
+    if (!amy_running)
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("amy not running"));
+    if (len >= sizeof buf)
+        mp_raise_ValueError(MP_ERROR_TEXT("amy message too long"));
+    memcpy(buf, s, len);
+    buf[len] = 0;
+    amy_add_message(buf);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_send_wire_obj, c_amy_send_wire);
+
+/* Feed a message in as if it had arrived, so AMY plays it. The MIDI
+ * PORTS are drivers/midi_web.c's business — this build has no
+ * amy_external_midi_input_hook ring, because Web MIDI hands bytes to JS
+ * and JS is the same thread. midi.py stitches the two together: c_midi
+ * carries the ports, this carries "and let AMY hear it". */
+static mp_obj_t c_amy_midi_bytes(mp_obj_t buf_in)
+{
+    mp_buffer_info_t bi;
+    mp_get_buffer_raise(buf_in, &bi, MP_BUFFER_READ);
+    if (bi.len)
+        amy_event_midi_message_received((uint8_t *)bi.buf, (uint32_t)bi.len,
+                                        0, 0);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_midi_bytes_obj, c_amy_midi_bytes);
+
+/* A DICT keyed by name, exactly as amy_desktop.c and amy_p4.c return —
+ * python/synth.py does limits()["oscs"], so a tuple here is not a
+ * different-but-equivalent shape, it is a TypeError inside synth.reset()
+ * at boot, which on web means a black canvas. */
+static mp_obj_t c_amy_limits(void)
+{
+    mp_obj_t d = mp_obj_new_dict(4);
+    mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_oscs),
+                      MP_OBJ_NEW_SMALL_INT(amy_global.config.max_oscs));
+    mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_voices),
+                      MP_OBJ_NEW_SMALL_INT(amy_global.config.max_voices));
+    mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_synths),
+                      MP_OBJ_NEW_SMALL_INT(amy_global.config.max_synths));
+    mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_slots),
+                      MP_OBJ_NEW_SMALL_INT(amy_global.config.max_sequencer_tags));
+    return d;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_limits_obj, c_amy_limits);
+
+static const mp_rom_map_elem_t c_amy_globals_table[] = {
+    {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_c_amy)},
+    {MP_ROM_QSTR(MP_QSTR_start), MP_ROM_PTR(&c_amy_start_obj)},
+    {MP_ROM_QSTR(MP_QSTR_live), MP_ROM_PTR(&c_amy_live_obj)},
+    {MP_ROM_QSTR(MP_QSTR_send_wire), MP_ROM_PTR(&c_amy_send_wire_obj)},
+    {MP_ROM_QSTR(MP_QSTR_midi_bytes), MP_ROM_PTR(&c_amy_midi_bytes_obj)},
+    {MP_ROM_QSTR(MP_QSTR_limits), MP_ROM_PTR(&c_amy_limits_obj)},
+    {MP_ROM_QSTR(MP_QSTR_audio_state), MP_ROM_PTR(&c_amy_audio_state_obj)},
+    {MP_ROM_QSTR(MP_QSTR_resume), MP_ROM_PTR(&c_amy_resume_obj)},
+    {MP_ROM_QSTR(MP_QSTR_pump), MP_ROM_PTR(&c_amy_pump_obj)},
+};
+static MP_DEFINE_CONST_DICT(c_amy_globals, c_amy_globals_table);
+
+const mp_obj_module_t c_amy_module = {
+    .base = {&mp_type_module},
+    .globals = (mp_obj_dict_t *)&c_amy_globals,
+};
+MP_REGISTER_MODULE(MP_QSTR_c_amy, c_amy_module);

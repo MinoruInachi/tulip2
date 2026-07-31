@@ -28,8 +28,7 @@ USERMOD_DIR := $(TULIP5_USERMOD_DIR)
 # libminiaudio-audio.c — amy's desktop backend, which owns the output
 # device and the render thread. The device's I2S driver is its opposite
 # number; nothing else differs.
-ifneq ($(SURFER_WEB),1)
-SRC_USERMOD_C += $(addprefix $(AMY_DIR)/src/, \
+AMY_SRC := \
 	amy.c \
 	api.c \
 	algorithms.c \
@@ -49,8 +48,10 @@ SRC_USERMOD_C += $(addprefix $(AMY_DIR)/src/, \
 	interp_partials.c \
 	midi_mappings.c \
 	cv_trigger.c \
-	libminiaudio-audio.c \
-	)
+	libminiaudio-audio.c
+
+ifneq ($(SURFER_WEB),1)
+SRC_USERMOD_C += $(addprefix $(AMY_DIR)/src/, $(AMY_SRC))
 
 # tulip5's c_amy for this target (drivers/amy_p4.c is the device one)
 SRC_USERMOD_C += $(TULIP5_DIR)/drivers/amy_desktop.c
@@ -91,6 +92,36 @@ SRC_USERMOD_C += $(TULIP5_DIR)/drivers/fs_web.c
 # needs no branch above it. Independent of AMY on purpose: a browser can
 # have a controller plugged in with no audio engine built.
 SRC_USERMOD_C += $(TULIP5_DIR)/drivers/midi_web.c
+
+# ---- AMY in the browser ------------------------------------------
+#
+# The same sources the desktop compiles, on miniaudio's WEB AUDIO
+# backend. Three things had to be true for this to fit tulip5's web
+# variant, and all three were checked rather than hoped:
+#
+#  * NO AudioWorklets. amy's own web build sets MA_ENABLE_AUDIO_WORKLETS
+#    with -sAUDIO_WORKLET=1 -sWASM_WORKERS=1, and WASM_WORKERS means
+#    SharedArrayBuffer, which means the page must be served with COOP and
+#    COEP headers. Leaving the define off puts miniaudio on its
+#    ScriptProcessorNode path instead: deprecated, main-thread, and
+#    needing none of that. Worklets are the upgrade, not the entry fee.
+#  * NO ASYNCIFY. amy's Makefile passes it, but nothing in amy/src calls
+#    emscripten_sleep — it is miniaudio's device init that wants it, and
+#    the ScriptProcessor path does not. tulip5's variant has ASYNCIFY off
+#    deliberately (a suspend inside the VM wedges it), so this had to be
+#    true and it is.
+#  * NO second main loop. amy_live_start_web() installs
+#    emscripten_set_main_loop(main_loop__em), which would fight tulip's
+#    rAF-driven tulip.frame(). main_loop__em is a three-line pump, so
+#    drivers/amy_web.c calls miniaudio_start() itself and does that work
+#    from tulip's own tick.
+# amy itself is the PRE-BUILT ARCHIVE (tulip5's Makefile builds it with
+# emcc's own flags -- see the long note there for why it cannot be a
+# usermod source). Only our c_amy compiles here, and it is written to
+# stay inside what the port allows: EM_JS rather than EM_ASM.
+SRC_USERMOD_C += $(TULIP5_DIR)/drivers/amy_web.c
+CFLAGS_USERMOD += -I$(AMY_DIR)/src -DAMY_WAVETABLE=1
+LDFLAGS_USERMOD += $(TULIP5_DIR)/build/libamy_web.a
 endif
 
 # miniaudio's macOS backend is CoreAudio; on Linux it dlopen()s ALSA and

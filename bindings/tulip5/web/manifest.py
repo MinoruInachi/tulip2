@@ -15,6 +15,10 @@ module("taskbar_assets.py", base_path="../../../build/gen")
 # allocates and drops every send, which is what lets an app that makes a
 # noise on device be the same file on web.
 module("synth.py", base_path="../../../python")
+# AMY's own Python package, so synth.py's `import amy` finds the real
+# thing rather than its no-AMY stand-in. There IS a c_amy here now
+# (drivers/amy_web.c, on miniaudio's Web Audio backend).
+package("amy", base_path="../../../amy")
 module("fs.py", base_path="../../../python")
 # wifi: no radio in a browser, so supported() is False and every call
 # is a no-op -- but tulip.py imports it unconditionally, so it ships.
