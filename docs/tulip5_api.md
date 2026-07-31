@@ -543,6 +543,27 @@ for k in surfer.keys():
 
 ---
 
+## Tabs
+
+```python
+t = surfer.tabs(x, y, w, h, ("Fonts", "Colours", "Synth"), 40)  # 40 = strip
+scr.add(t)
+page = t.page(0)                # a group to fill; the widget hides the rest
+page.add(surfer.label("hello", 20, 20, INK))
+t.value = 2                     # ...set it yourself (no callback)
+t.callback = lambda i: print("page", i)
+t.set_label(0, "Faces")
+```
+
+`h` is the WHOLE height, tab strip included — a page gets `h - tab_h`,
+which is what you know when you are laying a panel out. **Nothing you
+write ever touches `hidden`**: that is the point of it being a widget,
+since `hidden` cannot be read back off a node and a caller doing this by
+hand keeps its own shadow of which page is up. `settings` is the app it
+was built for.
+
+---
+
 ## Input
 
 **Input goes to the app on screen**, and taking it is that app's choice —

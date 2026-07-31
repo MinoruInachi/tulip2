@@ -1820,6 +1820,33 @@ ANSWER rather than to the time, so both call `taskbar.refresh_clock()`.
 
 ## Settings
 
+**It is four TABS now, on surfer's new `tabs` widget** — Fonts, Colours,
+Synth, WiFi & Time — and the app is why the widget exists. Everything
+used to be four panels tiled into one 1024x546 screen with the save row
+squeezed under them, and every new setting made the fit worse: the time
+row went in at 34 px tall because that was the gap left. A tab is a page
+you cannot see the rest of, so each of these is now laid out for itself.
+
+- **The widget owns the showing and hiding.** `t.page(i)` is a group to
+  fill; nothing in the app touches `hidden`. That matters because
+  `hidden` is write-only on a node, so a caller doing this by hand keeps
+  its own shadow of which page is up.
+- **Reboot / defaults / save stay OUTSIDE the tabs**, at the top right.
+  They act on the whole file: a save button living on one page reads as
+  saving that page.
+- `make test-settings` taps the strip and then taps where a control on
+  ANOTHER page sits, because that is the half a screenshot cannot show —
+  hidden is not the same as covered, and a control still reachable under
+  the page in front of it would look perfectly fine.
+
+That test found a real bug on its first run, and an old one: the colour
+picker's callback did `import tulip` to recolour the console live, which
+BOOTS a Tulip (see "`import tulip` is a name amy also wants"). Under
+`micropython apps/settings.py` the first tap on the picker built a
+second machine on top of the first — screen, console and all. It reaches
+the host through `sys.modules` now, which is what the reboot button
+beside it had been doing all along.
+
 `settings` is the app; **`prefs.py` is the file behind it** — one file of
 plain Python in the user's own directory (`tulip_settings.py`), holding
 `FONT_SMALL = "ui12"`, `CONSOLE_BG = 0x1234`, `VOLUME = 1.0`. Python on
@@ -2034,6 +2061,9 @@ make test-tracker # headless: the tracker's keyboard (where `1` is a cut
                   # transport, and the two rules it can break in
                   # silence -- backgrounded playback, and a drum kit
                   # only sounding on a synth that is a MIDI channel
+make test-settings # headless: the settings app's tabs -- the strip
+                  # picks, and the page you are not looking at is really
+                  # gone (a control on it cannot be tapped through)
 make test-clock   # headless: the two zone behaviours (a host owns its
                   # own, a device keeps UTC and applies an offset) and
                   # the NTP exchange, through a fake socket -- a test

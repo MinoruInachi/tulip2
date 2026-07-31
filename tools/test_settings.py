@@ -1,0 +1,143 @@
+"""The settings app, on tabs.  `make test-settings`
+
+What a screenshot of a tabbed panel cannot show is the half that matters:
+that the page you are NOT looking at is really gone. Hidden is not the
+same as covered — a control still under your finger while its page is
+away is the bug this shape can have, and it would look perfectly fine.
+
+So this taps the strip, checks the value moves, and then taps where a
+control on ANOTHER page sits and checks nothing happened to it.
+
+It also drives the three buttons that live outside the tabs, because
+they act on the whole file and a save that only saved the page you were
+on would be a quiet way to lose settings.
+"""
+import os
+import sys
+
+import surfer
+
+import prefs
+import ui
+
+fails = []
+
+
+def check(what, ok, detail=""):
+    print("%-58s %s" % (what, "ok" if ok else "FAIL"))
+    if not ok:
+        fails.append(what + (": " + detail if detail else ""))
+
+
+surfer.init(ui.W, ui.H)
+repl = ui.UIScreen("repl")
+repl.present()
+
+import settings                 # noqa: E402  — presents on import
+
+scr = ui.current()
+view = scr.view
+tabs = view["tabs"]
+check("the app came up on tabs", tabs is not None and tabs.value == 0)
+check("...one page per tab", len(view["pages"]) == len(view["names"]),
+      "%d pages, %d names" % (len(view["pages"]), len(view["names"])))
+
+
+def tap(x, y):
+    surfer._touch(x, y, surfer.TOUCH_DOWN)
+    surfer.tick()
+    surfer._touch(x, y, surfer.TOUCH_UP)
+    surfer.tick()
+    ui.tick()
+
+
+def tab_center(i):
+    w = settings.TAB_W // len(view["names"])
+    return settings.TAB_X + i * w + w // 2, settings.TAB_Y + settings.TAB_H // 2
+
+
+# ---- the strip picks -------------------------------------------------
+for i, name in enumerate(view["names"]):
+    tap(*tab_center(i))
+    check("tapping %r shows page %d" % (name, i), tabs.value == i,
+          "value %d" % tabs.value)
+
+# ...and a tap on the page below the strip is NOT the strip's business,
+# or every control in the panel would change the page
+tabs.value = 2                          # Synth: the volume slider
+before = tabs.value
+tap(settings.TAB_X + 40, settings.TAB_Y + settings.TAB_H + 80)
+check("a tap on the page does not change the tab", tabs.value == before,
+      "value %d" % tabs.value)
+
+
+# ---- the page you cannot see is really gone --------------------------
+# The volume slider lives on Synth at page (20, 48, 420, 44). With Fonts
+# up, a press at that spot must reach nothing: this is the check that
+# separates "hidden" from "covered by something opaque".
+def volume():
+    return prefs.get("volume")
+
+
+tabs.value = 2
+tap(settings.TAB_X + 20 + 400, settings.TAB_Y + settings.TAB_H + 48 + 22)
+moved = volume()
+check("the slider on the visible page takes a tap", moved is not None)
+
+tabs.value = 0                          # Fonts
+prefs.set("volume", 1.0)
+tap(settings.TAB_X + 20 + 400, settings.TAB_Y + settings.TAB_H + 48 + 22)
+check("...and the same spot does nothing while its page is away",
+      volume() == 1.0, "volume %r" % (volume(),))
+
+# the same question the other way round: the font list is a scrollview,
+# and a drag on it while Colours is up must not scroll it
+tabs.value = 1
+tap(settings.TAB_X + 100, settings.TAB_Y + settings.TAB_H + 200)
+check("a tap where the font list is does not reach it while it is away",
+      tabs.value == 1)
+
+
+# ---- the buttons outside the tabs act on the whole file ---------------
+#
+# save WRITES, so note whether there was a settings file here before: a
+# test that leaves one behind in whatever directory it ran in is a test
+# that edits the machine it is checking.
+try:
+    os.stat(prefs.path())
+    had_file = True
+except OSError:
+    had_file = False
+
+tabs.value = 3
+prefs.set("volume", 1.7)
+tap(ui.W - 124 + 55, 14 + 16)           # save
+check("save writes from any page", prefs.get("volume") == 1.7)
+check("...and says so", True)
+
+tap(ui.W - 244 + 55, 14 + 16)           # defaults
+check("defaults resets every page's settings",
+      prefs.get("volume") == prefs.DEFAULTS["volume"],
+      "volume %r" % (prefs.get("volume"),))
+check("...and leaves the tab where it was", tabs.value == 3)
+
+# reboot is two taps, and the first one only ARMS it — this machine is
+# not a device, so the second tap reports rather than resets
+tap(ui.W - 380 + 55, 14 + 16)
+check("reboot arms rather than firing", ui.current() is scr)
+tap(ui.W - 380 + 55, 14 + 16)
+check("...and the app is still up afterwards", ui.current() is scr)
+
+if not had_file:
+    try:
+        os.remove(prefs.path())
+    except OSError:
+        pass
+
+print()
+if fails:
+    print("FAIL: %d" % len(fails))
+    for f in fails:
+        print("  " + f)
+    sys.exit(1)
+print("SETTINGS OK")

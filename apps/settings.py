@@ -1,4 +1,4 @@
-# Settings — fonts, the console's colour, volume, and (on device) WiFi.
+# Settings — fonts, colours, the synth, wifi and the clock, on TABS.
 #
 # What it changes is `prefs`, which is one file of plain Python in the
 # user's own directory, read at boot. Everything here applies LIVE where
@@ -11,10 +11,29 @@
 #              catches up on the next boot
 #   colour     immediately: the console grid recolours under you
 #   volume     immediately: one machine-wide AMY message
-#   wifi       device only, and not wired to a radio yet — the fields are
-#              here so the settings file has somewhere to keep them
+#   time       the zone is device-only (clock.py); where the host owns it
+#              the row says so and offers nothing
+#   wifi       device only: the fields are what wifi.start() reads at boot
 #
 # Save writes the file. Nothing is written until you do.
+#
+# THE TABS ARE surfer's (`surfer.tabs`), and this app is why they exist.
+# All of this used to be on ONE screen: four panels tiled into 1024x546
+# with the save row squeezed under them, and every new setting made the
+# fit worse — the time row went in at 34px tall because that was the gap
+# left. A tab is a page you cannot see the rest of, which is the point:
+# each of these is now laid out for itself.
+#
+# The widget owns the showing and hiding — `t.page(i)` is a group, and
+# nothing here ever touches `hidden`. That matters more than it sounds:
+# `hidden` is write-only on a node, so a caller doing this by hand keeps
+# its own shadow of which page is up and gets it wrong the first time a
+# page is added later.
+#
+# The three buttons that act on the WHOLE FILE — reboot, defaults, save —
+# stay outside the tabs, at the top right. They are not a setting; they
+# are what you do to the settings, and a save button living on one page
+# reads as saving that page.
 import sys
 
 import surfer
@@ -41,6 +60,12 @@ OK = surfer.rgb(90, 230, 130)
 ROWH = 26
 REBOOT_ARM = 240      # frames the reboot button stays armed (~4s at 60)
 
+# the tab strip, and the page under it
+TAB_X, TAB_Y = 16, 60
+TAB_W, TAB_H = W - 2 * TAB_X, 40
+PAGE_W, PAGE_H = TAB_W, H - TAB_Y - TAB_H - 12
+TABS = ("Fonts", "Colours", "Synth", "WiFi & Time")
+
 # the four font slots, in the order they are shown
 SLOTS = (("font_small", "labels"), ("font_mid", "body"),
          ("font_big", "titles"), ("font_mono", "console"))
@@ -57,24 +82,40 @@ def main():
     def say(msg):
         note.set_text(msg)
 
+    # ---------------------------------------------------- the whole file
+    #
+    # Reboot / defaults / save, top right and OUTSIDE the tabs: they act
+    # on every page at once. Reboot keeps its distance from the other two
+    # because it is the one button here you cannot take back.
+    reboot_b = surfer.button(W - 380, 14, 110, 32, "reboot")
+    reset_b = surfer.button(W - 244, 14, 110, 32, "defaults")
+    save_b = surfer.button(W - 124, 14, 110, 32, "save")
+    for b in (reboot_b, reset_b, save_b):
+        root.add(b)
+
+    tabs = surfer.tabs(TAB_X, TAB_Y, TAB_W, TAB_H + PAGE_H, TABS, TAB_H)
+    root.add(tabs)
+    fonts_p, colour_p, synth_p, net_p = (tabs.page(i) for i in range(4))
+    for p in (fonts_p, colour_p, synth_p, net_p):
+        p.add(surfer.rect(0, 0, PAGE_W, PAGE_H, PANEL))
+
     # ------------------------------------------------------------ fonts
     # One list of every face, drawn in ITSELF — the only honest way to
     # pick a font — and four slot buttons saying where the next pick
     # goes. Four dropdowns would have been the obvious build, but the
     # registry has 44 faces and a 44-item popup is taller than the screen.
-    root.add(surfer.rect(24, 56, 470, 480, PANEL))
-    root.add(surfer.label("fonts", 40, 66, ACC, FONT_MID))
-    root.add(surfer.label("pick a slot, then a face", 120, 70, DIM, FONT_SMALL))
+    fonts_p.add(surfer.label("pick a slot, then a face", 20, 14, DIM,
+                             FONT_SMALL))
 
     armed = ["font_small"]
     slot_btns = {}
     for i, (key, label) in enumerate(SLOTS):
-        b = surfer.button(40 + i * 112, 92, 104, 26, "")
-        root.add(b)
+        b = surfer.button(20 + i * 116, 36, 108, 28, "")
+        fonts_p.add(b)
         slot_btns[key] = b
 
-    slot_now = surfer.label("", 40, 122, INK, FONT_SMALL)
-    root.add(slot_now)
+    slot_now = surfer.label("", 20, 72, INK, FONT_SMALL)
+    fonts_p.add(slot_now)
 
     def slot_text():
         # the button says only which SLOT it is: putting the face name in
@@ -84,15 +125,19 @@ def main():
         slot_now.set_text("  ".join("%s %s" % (lab, prefs.get(k))
                                     for k, lab in SLOTS))
 
-    mono_only = surfer.label("", 40, 138, DIM, FONT_SMALL)
-    root.add(mono_only)
+    mono_only = surfer.label("", 20, 90, DIM, FONT_SMALL)
+    fonts_p.add(mono_only)
     SEL_BG = surfer.rgb(52, 84, 120)
     SEL_EDGE = surfer.rgb(120, 200, 255)
 
-    sv = surfer.scrollview(36, 156, 440, 366)
-    root.add(sv)
-    bar = surfer.scrollbar(480, 156, 366)
-    root.add(bar)
+    # A page is as wide as the screen now, so the list is too: the
+    # specimen has room to be a sentence rather than a word.
+    LIST_W = PAGE_W - 60
+    LIST_H = PAGE_H - 120
+    sv = surfer.scrollview(16, 110, LIST_W, LIST_H)
+    fonts_p.add(sv)
+    bar = surfer.scrollbar(PAGE_W - 36, 110, LIST_H)
+    fonts_p.add(bar)
     rows = []
     row_of = {}          # face name -> (background rect, its plain colour)
     edges = []           # the accent bar down the selected row
@@ -125,10 +170,10 @@ def main():
             # the rect's SIBLINGS, so tapping the text finds nobody. You
             # end up hunting for the bare strip between them.
             row = surfer.group(0, y)
-            row.set_clip(424, h)          # a group needs a size to be hit
+            row.set_clip(LIST_W - 16, h)  # a group needs a size to be hit
             sv.add(row)
             rows.append(row)
-            bgr = surfer.rect(0, 0, 424, h - 2, plain)
+            bgr = surfer.rect(0, 0, LIST_W - 16, h - 2, plain)
             row.add(bgr)
             row_of[name] = (bgr, plain)
             edge = surfer.rect(0, 0, 4, h - 2, SEL_EDGE)
@@ -139,7 +184,7 @@ def main():
             row.add(surfer.label("Handgloves 123", 120, 2, INK, name))
             tap(row, name)
             y += h
-        bar.set_range(y, 366, 0)
+        bar.set_range(y, LIST_H, 0)
         sv.scroll_to(0, 0)
         mark_selected()
 
@@ -188,22 +233,22 @@ def main():
 
     bar.callback = lambda pos: sv.scroll_to(0, int(pos))
 
-    # ------------------------------------------------------ colour
+    # ----------------------------------------------------------- colour
     #
-    # ONE picker, two targets. A second picker would not fit beside this
-    # one and a second panel would push volume off the screen, so the two
-    # buttons underneath say which pref the picker is editing.
-    root.add(surfer.rect(516, 56, 484, 240, PANEL))
-    col_head = surfer.label("console background", 532, 66, ACC, FONT_MID)
-    root.add(col_head)
-    cp = surfer.colorpicker(532, 96, 150)
-    root.add(cp)
-    # the picker is size + 6 + hue strip wide (181 for a 150 square), so
+    # ONE picker, two targets. It was one because a second would not fit
+    # beside it; it stays one now that there is room, because the two
+    # buttons under it say which pref is being edited and a screen with
+    # two identical pickers on it asks you to work out which is which.
+    col_head = surfer.label("console background", 20, 14, ACC, FONT_MID)
+    colour_p.add(col_head)
+    cp = surfer.colorpicker(20, 48, 200)
+    colour_p.add(cp)
+    # the picker is size + 6 + hue strip wide (231 for a 200 square), so
     # the swatch starts clear of it rather than on top of it
-    swatch = surfer.rect(736, 96, 240, 96, surfer.rgb(36, 26, 62))
-    root.add(swatch)
-    swatch_lbl = surfer.label("", 736, 198, DIM, FONT_SMALL)
-    root.add(swatch_lbl)
+    swatch = surfer.rect(280, 48, 300, 200, surfer.rgb(36, 26, 62))
+    colour_p.add(swatch)
+    swatch_lbl = surfer.label("", 280, 256, DIM, FONT_SMALL)
+    colour_p.add(swatch_lbl)
 
     # which pref the picker writes: "console_bg" or "taskbar_bg"
     col_target = ["console_bg"]
@@ -214,12 +259,22 @@ def main():
         swatch.set_color(col)
         swatch_lbl.set_text("0x%04x" % col)
         # live, both of them — a colour you have to reboot to see is one
-        # you stop trusting
+        # you stop trusting.
+        #
+        # sys.modules, NOT `import tulip`: importing that name BOOTS a
+        # Tulip (CLAUDE.md, "import tulip is a name amy also wants"), and
+        # this runs from a touch handler — so `micropython
+        # apps/settings.py` answered its first tap on the picker by
+        # building a second machine on top of the first, screen and all.
+        # The reboot button below already knew this; the picker did not.
         try:
             if key == "console_bg":
-                import tulip
-                tulip.CONSOLE_BG = col
-                tulip.console.grid.set_colors(surfer.rgb(255, 255, 255), col)
+                host = sys.modules.get("tulip")
+                if host is None:
+                    say("colour: console is tulip's (standalone run)")
+                    return
+                host.CONSOLE_BG = col
+                host.console.grid.set_colors(surfer.rgb(255, 255, 255), col)
             else:
                 import taskbar
                 taskbar.set_color(col)
@@ -242,21 +297,22 @@ def main():
         swatch.set_color(cur)
         swatch_lbl.set_text("0x%04x" % cur)
 
-    con_btn = surfer.button(532, 250, 92, 26, "console")
-    root.add(con_btn)
+    con_btn = surfer.button(20, 264, 100, 30, "console")
+    colour_p.add(con_btn)
     con_btn.callback = lambda _v: col_arm("console_bg", "console background")
-    tb_btn = surfer.button(632, 250, 92, 26, "taskbar")
-    root.add(tb_btn)
+    tb_btn = surfer.button(128, 264, 100, 30, "taskbar")
+    colour_p.add(tb_btn)
     tb_btn.callback = lambda _v: col_arm("taskbar_bg", "taskbar colour")
 
-    # ------------------------------------------------------ volume
-    root.add(surfer.rect(516, 308, 484, 76, PANEL))
-    root.add(surfer.label("volume", 532, 314, ACC, FONT_MID))
-    vol_lbl = surfer.label("", 700, 318, DIM, FONT_SMALL)
-    root.add(vol_lbl)
+    # ------------------------------------------------------------ synth
+    synth_p.add(surfer.label("volume", 20, 14, ACC, FONT_MID))
+    vol_lbl = surfer.label("", 200, 18, DIM, FONT_SMALL)
+    synth_p.add(vol_lbl)
     # wider than tall, so surfer gives a horizontal one
-    vol = surfer.slider(532, 340, 300, 36)
-    root.add(vol)
+    vol = surfer.slider(20, 48, 420, 44)
+    synth_p.add(vol)
+    synth_p.add(surfer.label("machine-wide and live: one AMY message, not "
+                             "a per-app setting", 20, 104, DIM, FONT_SMALL))
 
     def set_vol(v):
         # 0..2, so 1.0 (the default) sits in the middle of the throw
@@ -266,19 +322,18 @@ def main():
         synth.send(volume=value)
     vol.callback = set_vol
 
-    # ------------------------------------------------------ time
+    # ------------------------------------------------------------- time
     #
-    # TWO MACHINES, and the panel says which one you are on rather than
+    # TWO MACHINES, and the page says which one you are on rather than
     # offering the same control to both. A laptop and a browser get the
     # zone from the host OS and there is nothing here to set — an offset
     # applied on top of a clock that is already local would just make it
     # wrong. The device keeps UTC and has no tz database, so its zone is
     # a number: minutes east, stepped in half hours because Kolkata and
     # Adelaide are not on the hour. See python/clock.py.
-    root.add(surfer.rect(516, 392, 484, 34, PANEL))
-    root.add(surfer.label("time", 532, 398, ACC, FONT_MID))
-    tz_lbl = surfer.label("", 588, 402, DIM, FONT_SMALL)
-    root.add(tz_lbl)
+    net_p.add(surfer.label("time", 20, 14, ACC, FONT_MID))
+    tz_lbl = surfer.label("", 90, 18, DIM, FONT_SMALL)
+    net_p.add(tz_lbl)
 
     def _bar_refresh():
         """The bar reads the clock once a minute; a zone change or a sync
@@ -307,13 +362,14 @@ def main():
             tz_show()
             _bar_refresh()
 
-        tz_minus = surfer.button(792, 396, 40, 26, "-")
-        tz_plus = surfer.button(836, 396, 40, 26, "+")
-        tz_sync = surfer.button(884, 396, 100, 26, "sync now")
+        tz_minus = surfer.button(430, 10, 44, 30, "-")
+        tz_plus = surfer.button(480, 10, 44, 30, "+")
+        tz_sync = surfer.button(534, 10, 110, 30, "sync now")
         for b in (tz_minus, tz_plus, tz_sync):
-            root.add(b)
+            net_p.add(b)
         tz_minus.callback = lambda _v: tz_bump(-30)
         tz_plus.callback = lambda _v: tz_bump(30)
+
         # The button does not wait: clock.sync() sends one datagram and
         # returns, and the answer lands in a later tick — which is the
         # whole reason clock.py exists rather than a call to ntptime.
@@ -323,47 +379,46 @@ def main():
         tz_sync.callback = lambda _v: clock.sync(done=synced)
     tz_show()
 
-    # ------------------------------------------------------ wifi
+    # ------------------------------------------------------------- wifi
     _wifi_msg = [None]      # last string drawn; a label costs a repaint
-    y = 430
+    y = 70
+    net_p.add(surfer.label("wifi", 20, y, ACC, FONT_MID))
     if prefs.wifi_supported():
-        root.add(surfer.rect(516, y, 484, 92, PANEL))
-        root.add(surfer.label("wifi", 532, y + 8, ACC, FONT_MID))
         # Live status, polled in frame() below. It is polled rather than
         # pushed because associating happens over SECONDS in wifi.poll()
         # on the host's tick, and a callback into a screen that may have
         # been quit by then is a worse bargain than reading a string.
-        wstat = surfer.label("", 580, y + 12, DIM, FONT_SMALL)
-        root.add(wstat)
+        wstat = surfer.label("", 90, y + 4, DIM, FONT_SMALL)
+        net_p.add(wstat)
         fields = {}
         for i, (key, label, mask) in enumerate((("wifi_ssid", "network", None),
                                                 ("wifi_password", "password",
                                                  "*"))):
-            root.add(surfer.label(label, 532, y + 34 + i * 26, DIM, FONT_SMALL))
-            root.add(surfer.rect(600, y + 30 + i * 26, 380, 22,
-                                 surfer.rgb(18, 18, 24)))
-            ti = surfer.textinput(605, y + 33 + i * 26, 370, INK, FONT_SMALL)
+            ry = y + 40 + i * 40
+            net_p.add(surfer.label(label, 20, ry + 6, DIM, FONT_SMALL))
+            net_p.add(surfer.rect(120, ry, 500, 30, surfer.rgb(18, 18, 24)))
+            ti = surfer.textinput(126, ry + 6, 488, INK, FONT_SMALL)
             ti.text = prefs.get(key) or ""
             if mask:
                 ti.mask = mask
-            root.add(ti)
+            net_p.add(ti)
             fields[key] = ti
 
         def join(_pressed):
             """Save what is typed, then start associating. Returns at
-            once — wifi.connect does not block, so the panel stays live
+            once — wifi.connect does not block, so the page stays live
             and the status label tells the story."""
             for k, f in fields.items():
                 prefs.set(k, f.text)
             prefs.save()
             wifi.connect(prefs.get("wifi_ssid"), prefs.get("wifi_password"))
 
-        b = surfer.button(600, y + 62, 110, 24, "connect")
+        b = surfer.button(120, y + 130, 120, 30, "connect")
         b.callback = join
-        root.add(b)
-        b2 = surfer.button(720, y + 62, 110, 24, "forget")
+        net_p.add(b)
+        b2 = surfer.button(250, y + 130, 120, 30, "forget")
         b2.callback = lambda _p: wifi.forget()
-        root.add(b2)
+        net_p.add(b2)
 
         def wifi_frame():
             st = wifi.status()
@@ -378,26 +433,16 @@ def main():
             if msg != _wifi_msg[0]:
                 _wifi_msg[0] = msg
                 wstat.set_text(msg)
-        scr.frame_cb = lambda _s: wifi_frame()
     else:
-        root.add(surfer.label("wifi is device-only (this build has none)",
-                              532, y + 8, DIM, FONT_SMALL))
+        net_p.add(surfer.label("device-only: this build uses the host's own "
+                               "networking", 90, y + 4, DIM, FONT_SMALL))
         fields = {}
 
-    # ------------------------------------------------------ save
-    #
-    # y=526 clears the wifi panel, which on DEVICE runs 430..522 — at 516
-    # these sat on top of it, and only on device, which is the kind of
-    # thing you find on hardware a month later.
-    save_b = surfer.button(820, 526, 110, 30, "save")
-    root.add(save_b)
-    reset_b = surfer.button(700, 526, 110, 30, "defaults")
-    root.add(reset_b)
-    # ...and reboot is off on its own at the far left of the row, because
-    # it is the one button here you cannot take back.
-    reboot_b = surfer.button(516, 526, 110, 30, "reboot")
-    root.add(reboot_b)
+        def wifi_frame():
+            return
 
+    # ----------------------------------------------------------- reboot
+    #
     # Two taps, not one: a hard reset loses the REPL, every running app
     # and anything unsaved, and this button is on a touchscreen next to
     # "save". The arm lapses on its own after a few seconds (counted in
@@ -444,16 +489,18 @@ def main():
         cp.value = surfer.rgb(36, 26, 62)
         vol.value = 0.5
         set_vol(0.5)
+        tz_show()
         say("defaults restored - not saved until you press save")
     reset_b.callback = do_reset
 
-    # ------------------------------------------------------ keys
+    # ------------------------------------------------------------- keys
     def step(_s):
         # the wifi fields want the keyboard; whichever was tapped last
         # keeps it, which is what focus() already tracks per node
         for k in surfer.keys():
             for ti in fields.values():
                 ti.key(k)
+        wifi_frame()
         if reboot_armed[0]:
             reboot_armed[0] -= 1
             if not reboot_armed[0]:
@@ -469,6 +516,11 @@ def main():
     vol_lbl.set_text("%.2f   (1.00 is unity)" % v)
     say("settings live in %s" % prefs.path())
 
+    # surfer nodes cannot be walked from Python, so the app says what it
+    # drew: the tabs widget itself and the page groups behind it. The
+    # same answer taskbar.layout() gives to the same problem.
+    scr.view = {"tabs": tabs, "names": TABS,
+                "pages": (fonts_p, colour_p, synth_p, net_p)}
     scr.frame_cb = step
     scr.present()
     if __name__ == "__main__":

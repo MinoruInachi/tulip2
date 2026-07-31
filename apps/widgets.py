@@ -250,6 +250,22 @@ def main():
     sel_out = readout(892, 528, "position 0 of 4")
     sel.callback = lambda i: sel_out.set_text("position %d of 4" % i)
 
+    # ------------------------------------------------------------- tabs
+    # The only widget that is a CONTAINER: a strip of buttons with a page
+    # behind each, and surfer does the hiding. `t.page(i)` is a group to
+    # fill — nothing here ever touches `hidden`, which is the point of it
+    # being a widget (settings is the app that asked for it).
+    card(884, 66, 124, 172, "tabs")
+    tabs = surfer.tabs(896, 96, 100, 120, ("A", "B"), 30)
+    root.add(tabs)
+    for i, (name, col) in enumerate((("one", surfer.rgb(90, 230, 130)),
+                                     ("two", surfer.rgb(255, 176, 30)))):
+        pg = tabs.page(i)
+        pg.add(surfer.rect(0, 8, 100, 40, col))
+        pg.add(surfer.label(name, 8, 56, INK, FONT_SMALL))
+    tab_out = readout(892, 220, "page A")
+    tabs.callback = lambda i: tab_out.set_text("page %s" % "AB"[i])
+
     # a scrollview can also be dragged DIRECTLY, so each bar polls its
     # view once a frame to stay in step — the same loop the console and
     # the editor run, and the reason the bar reports rather than owns

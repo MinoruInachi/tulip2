@@ -315,6 +315,15 @@ test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSET
 # owns its own, a device keeps UTC and applies an offset) and the NTP
 # exchange, driven through a fake socket rather than the network -- a
 # test that reaches the internet is a test that fails on a train.
+# the settings app, which is what surfer's tabs widget was added for:
+# the strip picks, and — the half a screenshot cannot show — the page you
+# are not looking at is really gone, so a control on it cannot be tapped
+# through the one in front.
+test-settings: mac $(TASKBAR_ASSETS)
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		$(MPY_UNIX) $(abspath tools/test_settings.py)
+.PHONY: test-settings
+
 test-clock: mac
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_clock.py)
