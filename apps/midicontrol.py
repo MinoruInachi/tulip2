@@ -39,34 +39,37 @@ N = 10                              # columns; 10 faders and 10 knobs
 MARGIN = 16
 PITCH = (W - 2 * MARGIN) // N       # 99 px of screen per column
 
-# The LCD faces, and there are TWO because one line will not carry both
-# jobs. A DESIGNED bitmap terminal font rather than the house mono, which
-# is a layout decision rather than a taste one: the column pitch is fixed
-# by the number of columns in 1024 px, and the face has to fit the column
-# — the column cannot grow to fit the face.
+# The LCD face. A DESIGNED bitmap terminal font rather than the house
+# mono, which is a layout decision rather than a taste one: the column
+# pitch is fixed by the number of columns in 1024 px, and the face has to
+# fit the column — the column cannot grow to fit the face. mono16's cell
+# is 10 px wide; bigblue12's is 8, and "CC127 CH16" is ten of them, 80 px
+# in a 92 px readout.
 #
-# At 99 px a column: "CC127 CH16" is ten of bigblue12's 8 px cells, 80 px,
-# so the two numbers share one line with a bezel either side. The NAME
-# under it is up to 15 characters, which bigblue12 would want 120 px for
-# — so the name line drops to courR08, 6 px a cell, exactly 90. Two faces
-# for two jobs, each the widest that fits its own line.
-LCD_FONT = "bigblue12"              # "CC127 CH16"
-NAME_FONT = "courR08"               # the name under it
+# The NAME under it is the SAME face, and the cap is therefore whatever
+# fits: ten characters. A second, narrower face for the name line would
+# buy five more characters and cost the readout looking like one thing —
+# two typefaces 12 px apart read as two panels, not two lines.
+LCD_FONT = "bigblue12"
 LCD_W = 92
 LCD_H = 48
-NAME_MAX = 15                       # characters, and it is a WIDTH
+NAME_MAX = 10                       # characters, and it is a WIDTH
 
 # vertical plan for one column, all of it inside APP_H
 Y_SLIDER_LCD = 56
 Y_SLIDER = 112
 SLIDER_H = 258
-Y_KNOB = 378
+# The readout sits ABOVE the row it names, both times: label, faders,
+# label, knobs. A readout under its own control and above the next one is
+# ambiguous the moment there are two rows — it has to touch the thing it
+# is talking about on one side and nothing on the other.
+Y_KNOB_LCD = 378
+Y_KNOB = 434
 # The knob got the room the sixteenth column gave back: 40 px is 6.0 mm
 # on the 169 dpi panel, under Apple's 6.9 floor, and it is the same
 # mistake the faders were reported for. 56 is 8.4 mm and matches them.
 KNOB = 56
-Y_KNOB_LCD = 440
-Y_COLNUM = 496
+Y_COLNUM = 504
 
 # A fader is 56 of the column's 62, and that is a TOUCH number, not a
 # drawing one: the widget clips its group to the size it is asked for, so
@@ -198,7 +201,6 @@ def main():
 
     font = LCD_FONT if LCD_FONT in surfer.fonts(True) else ui.FONT_MONO
     cell = surfer.font(font).cell_w
-    name_font = NAME_FONT if NAME_FONT in surfer.fonts(True) else font
 
     # ------------------------------------------------------------ header
     scr.add(surfer.label("midi control", 20, 8, INK, ui.FONT_BIG))
@@ -251,7 +253,7 @@ def main():
         g.add(surfer.rect(0, 0, LCD_W, LCD_H, CARD))
         g.add(surfer.rect(3, 3, LCD_W - 6, LCD_H - 6, LCD_BG))
         l1 = surfer.label("", (LCD_W - 10 * cell) // 2, 8, LCD_INK, font)
-        l2 = surfer.label("", 4, 24, LCD_INK, name_font)
+        l2 = surfer.label("", 4, 24, LCD_INK, font)
         g.add(l1)
         g.add(l2)
         stripe = surfer.rect(6, LCD_H - 10, LCD_W - 12, 4, cfg["color"])
