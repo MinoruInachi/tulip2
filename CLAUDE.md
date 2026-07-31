@@ -1980,6 +1980,24 @@ Four constraints the browser imposes, all documented at the head of
   looks exactly like a synth that does not work. The page resumes it on
   the first pointerdown or keydown.
 
+**INCOMING MIDI HAS TO BE HANDED TO AMY HERE, and nothing else does
+it.** On the P4 and the desktop the bytes arrive THROUGH amy — its own
+receive path plays the note and then fills the ring `midi.py` reads — so
+by the time Python sees a message it has already sounded. In a browser
+the ports are the Web MIDI API (`c_midi`) and the synth is miniaudio
+(`c_amy`): two separate objects that meet nowhere but in `midi.py`. So
+`_take()` feeds every drained message to `c_amy.midi_bytes` when the two
+backends differ (`_SPLIT`), including when nobody has subscribed —
+that is what makes a plugged-in keyboard play the machine with no app
+running, the way it does everywhere else.
+
+The symptom of not doing it is a strange one, and it was reported
+exactly this way: **the MIDI monitor lists every note you play, and
+voices and amyboard sit there silent while their own on-screen keyboards
+work fine.** Every layer works; the wire between two of them was never
+run. `inject()` on web therefore pushes into the QUEUE only and lets
+poll() play it — feeding both would sound every injected note twice.
+
 **MIDI ports and the microphone are the page's business, not Tulip's**,
 so `bindings/tulip5/web/index.html` draws a strip under the canvas: two
 port menus and an `audio input?` checkbox, the same three controls

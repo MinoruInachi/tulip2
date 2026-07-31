@@ -49,6 +49,20 @@ try:
 except ImportError:
     _port = _amy                      # everywhere else, one module is both
 
+# ON WEB, NOTHING HAS PLAYED THE MESSAGE YET. On the P4 and the desktop the bytes reach
+# us THROUGH AMY — its own receive path handles the note and then fills
+# the ring we read — so by the time Python sees a message it has already
+# sounded. In a browser the ports are the Web MIDI API and the synth is
+# miniaudio: two separate objects that meet nowhere but here, so a
+# note-on drained from the queue has been seen by nobody.
+#
+# The symptom is a strange one and it was reported exactly this way: the
+# MIDI monitor lists every note you play, and voices and amyboard sit
+# there silent while their own on-screen keyboards work fine. Every layer
+# is working; the wire between two of them was never run.
+_SPLIT = _amy is not None and _port is not None and _amy is not _port
+
+
 # status nibbles, as they come off the wire
 NOTE_OFF = 0x80
 NOTE_ON = 0x90
@@ -134,19 +148,20 @@ def inject(data):
     in. Nothing distinguishes an injected message from a real one, which
     is the point and also the hazard: a subscriber that sends what it
     receives will do so forever."""
-    # BOTH, where they differ. On device one call does everything,
-    # because amy's receive path also fills the ring the subscribers
-    # read; in a browser the synth and the queue are separate objects and
-    # injecting into only one gives you either a note nobody sees or a
-    # message nobody hears.
-    done = False
+    # ONE path each, and on web that path is the QUEUE. On device and
+    # desktop a single call does everything, because amy's receive path
+    # also fills the ring the subscribers read. In a browser the synth
+    # and the queue are separate objects — so this pushes into the queue
+    # only, and poll() hands it to AMY on the way past (see _take).
+    # Feeding both here instead would play every injected note TWICE,
+    # once now and once when it is drained.
+    if _SPLIT and hasattr(_port, "midi_bytes"):
+        _port.midi_bytes(bytes(data))
+        return True
     if _amy is not None and hasattr(_amy, "midi_bytes"):
         _amy.midi_bytes(bytes(data))
-        done = True
-    if _port is not None and _port is not _amy and hasattr(_port, "midi_bytes"):
-        _port.midi_bytes(bytes(data))
-        done = True
-    return done
+        return True
+    return False
 
 
 _subs = []
@@ -193,6 +208,21 @@ def subscribers():
     return list(_subs)
 
 
+def _take():
+    """One message off the driver, or None — and on web, the thing that
+    hands it to AMY (see _SPLIT at the top). That is what makes a
+    plugged-in keyboard play the machine with no app running, the way it
+    does on every other target."""
+    if _port is None or not hasattr(_port, "midi_in"):
+        return None
+    data = _port.midi_in()
+    if not data:
+        return None
+    if _SPLIT:
+        _amy.midi_bytes(bytes(data))
+    return data
+
+
 def poll():
     """Drain the driver's ring and dispatch. tulip.py calls this once a
     frame; nothing else needs to.
@@ -204,11 +234,13 @@ def poll():
     if _port is None or not _subs:
         # ...but still drain, or a ring nobody is reading fills up and
         # then drops the messages an app WOULD have wanted when it
-        # registered a moment later.
+        # registered a moment later. It is also what plays a keyboard on
+        # web when no app has subscribed: _take() is the thing that feeds
+        # AMY there, so a drain is not a discard.
         _drain()
         return
     while True:
-        data = _port.midi_in()
+        data = _take()
         if not data:
             return
         if len(data) < 2 and (data[0] & 0xF0) != SYSTEM:
@@ -225,10 +257,8 @@ def poll():
 
 
 def _drain():
-    if _port is None or not hasattr(_port, "midi_in"):
-        return
     for _ in range(32):               # the ring's depth: never spin
-        if not _port.midi_in():
+        if not _take():
             return
 
 
