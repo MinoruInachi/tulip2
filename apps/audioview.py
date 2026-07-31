@@ -79,6 +79,45 @@ POINTS = 256                   # scope points per channel: one per block sample
 BINS = 64                      # spectrum bars / spectrogram rows
 SECONDS = 10.0                 # what the timeline views hold
 
+# THE FRAME BUDGET, and why this app has one at all.
+#
+# Drawing into an image is CPU work on the pixels, and on the P4 those
+# pixels live in PSRAM. Measured on the panel, against the same calls on
+# a laptop:
+#
+#                            device      desktop
+#   fill a 1024x250 pane     8,525 us      4 us
+#   fill a 4x250 column        364         0.6
+#   lines(), 256 points    112,670       700      (440 us PER SEGMENT)
+#
+# So the desktop's 2.3 ms scope is a QUARTER OF A SECOND there, and the
+# first version of this app made the machine look hung — because it was:
+# everything else, the task bar and ^Q included, waits behind a frame.
+#
+# Measured again WITH the budget, on the panel, driving the host loop by
+# hand (^C at the serial prompt stops tulip's loop, so a probe that talks
+# over serial measures nothing at all — that one cost an hour):
+#
+#   scope        48.6 ms/frame   (bottomed out: detail 0.12, every 8)
+#   wave         31.6            (full detail, every frame)
+#   spectrum     26.8            (detail 0.12, every 7)
+#   spectrogram  32.9            (detail 0.60, every frame)
+#
+# Note where the floor is. Two panes 1024 wide is the whole screen, and
+# BENCH.md puts a full-screen compose at ~20 ms on this board — so even
+# a free drawing routine could not beat ~20 ms a frame here while both
+# panes change. What the budget buys is not speed, it is a machine that
+# still answers: the picture drops to 20-30 fps instead of the loop
+# disappearing for a quarter of a second at a time.
+#
+# The answer is not a smaller constant, which would be wrong on one of
+# the two machines. The app measures itself and gives up detail until it
+# fits: points and bins first, and if the floor is still too slow it
+# draws on every Nth frame instead — so the picture slows down and the
+# MACHINE does not.
+BUDGET_MS = 12.0
+MIN_DETAIL = 0.12
+
 # A HOT colormap, black through red and orange to white, as 32 steps.
 # Built rather than tabled by hand: the shape is three linear ramps that
 # overlap, which is easier to read as arithmetic than as 32 triples.
@@ -124,6 +163,7 @@ def main():
     mid = PANE_H // 2
     state = {"view": 0, "cursor": 0, "acc": 0.0, "ms": 0.0,
              "blocks": 0, "t0": time.ticks_ms(), "rate": 0.0, "dsum": 0,
+             "detail": 1.0, "every": 1, "skip": 0,
              # AUTO GAIN, and a scope wants one: AMY's output at a
              # comfortable listening level is a few thousand of 32768,
              # which at 1:1 is a flat line with a wobble. This is the
@@ -157,14 +197,19 @@ def main():
             state["gain"] = state["gain"] * 0.985 + peak * 0.015
         return (mid - 2) / max(0.05, state["gain"])
 
+    def detail(n, floor):
+        v = int(n * state["detail"])
+        return floor if v < floor else v
+
     def draw_scope():
         """The last block, one point per sample. CLEAR AND DRAW ONCE —
         see the note at the top: erasing the old trace with a second
         polyline is the traditional move and costs 175x what wiping the
         whole pane does, because a fill is a memset and a line is a
         rasteriser."""
-        chans = c_amy.scope(POINTS)
-        step = W // POINTS
+        pts_n = detail(POINTS, 32)
+        chans = c_amy.scope(pts_n)
+        step = W // pts_n
         peak = 0
         for ch in range(2):
             for v in chans[ch]:
@@ -178,7 +223,7 @@ def main():
             imgs[ch].fill(GRID, 0, mid, W, 1)
             pts = []
             samples = chans[ch]
-            for i in range(POINTS):
+            for i in range(pts_n):
                 y = mid - int(samples[i] / 32768.0 * k)
                 pts.append((i * step, y))
             imgs[ch].lines(pts, TRACE_L if ch == 0 else TRACE_R, 1)
@@ -205,11 +250,12 @@ def main():
     def draw_spectrum():
         """Bars, in dB. Two fills a bin — the background above it and the
         bar below — so nothing is cleared that is about to be drawn on."""
-        chans = c_amy.spectrum(BINS)
-        bw = W // BINS
+        bins = detail(BINS, 8)
+        chans = c_amy.spectrum(bins)
+        bw = W // bins
         for ch in range(2):
             vals = chans[ch]
-            for b in range(BINS):
+            for b in range(bins):
                 v = vals[b] * PANE_H // 255
                 x = b * bw
                 imgs[ch].fill(PANE_BG, x, 0, bw - 1, PANE_H - v)
@@ -221,14 +267,15 @@ def main():
     def draw_spectrogram(adv):
         """One column of the same spectrum per step, coloured hot, in the
         same ring the wave view uses. Low frequencies at the bottom."""
-        chans = c_amy.spectrum(BINS)
+        bins = detail(BINS, 8)
+        chans = c_amy.spectrum(bins)
         cur = state["cursor"]
-        bh = PANE_H // BINS + 1
+        bh = PANE_H // bins + 1
         for ch in range(2):
             vals = chans[ch]
-            for b in range(BINS):
+            for b in range(bins):
                 imgs[ch].fill(HOT[vals[b] >> 3], cur,
-                              PANE_H - (b + 1) * PANE_H // BINS, adv, bh)
+                              PANE_H - (b + 1) * PANE_H // bins, adv, bh)
             layers[ch].damage()
 
     # ------------------------------------------------------------- frame
@@ -238,6 +285,13 @@ def main():
             stat.set_text("no AMY in this build")
             return True
         view = state["view"]
+        # ...and on every Nth frame when even the least detail was too
+        # slow. The tab strip, the task bar and ^Q all live on the frames
+        # this skips, which is the whole point of skipping them.
+        if state["every"] > 1:
+            state["skip"] += 1
+            if state["skip"] % state["every"]:
+                return True
         # HOW FAR THE TIMELINE MOVES is counted in BLOCKS, not frames: a
         # frame loop that drops to 40 fps must not make ten seconds of
         # audio into fifteen seconds of picture. 172 blocks a second and
@@ -270,6 +324,18 @@ def main():
 
         ms = time.ticks_diff(time.ticks_us(), t0) / 1000.0
         state["ms"] = state["ms"] * 0.9 + ms * 0.1
+        # GIVE UP DETAIL BEFORE FRAMES: a coarser trace is still a trace,
+        # while a frame nobody gets is a machine that feels broken.
+        if ms > BUDGET_MS:
+            if state["detail"] > MIN_DETAIL:
+                state["detail"] = max(MIN_DETAIL, state["detail"] * 0.6)
+            elif state["every"] < 8:
+                state["every"] += 1
+        elif ms < BUDGET_MS / 3:
+            if state["every"] > 1:
+                state["every"] -= 1
+            elif state["detail"] < 1.0:
+                state["detail"] = min(1.0, state["detail"] * 1.15)
         # blocks per second, smoothed: 172 is the number to expect at
         # 44.1 kHz with a 256-sample block, and anything less means the
         # render is not keeping up — which is worth seeing on a screen
@@ -284,9 +350,10 @@ def main():
             state["dsum"] = 0
             state["t0"] = time.ticks_ms()
         # the tab already says which view this is, and the row has 250px
-        stat.set_text("draw %.2f ms   %.0f blk/s   x%.0f"
+        stat.set_text("%.1f ms  %.0f blk/s  x%.0f  d%.2f%s"
                       % (state["ms"], state["rate"],
-                         1.0 / max(0.001, state["gain"])))
+                         1.0 / max(0.001, state["gain"]), state["detail"],
+                         "" if state["every"] == 1 else "/%d" % state["every"]))
         return True
 
     clear()

@@ -44,7 +44,7 @@
 
 static int16_t tap_buf[TAP_N * AMY_NCHANS];
 static volatile uint32_t tap_peak[2];   /* since the last levels() call */
-static volatile uint32_t tap_blocks;    /* blocks seen, for a rate check */
+static volatile uint32_t tap_blocks;    /* hook-seen blocks; diagnostics */
 static void (*tap_prev_hook)(void);
 
 /* Copy the block amy last filled, and fold its peaks in. Cheap enough to
@@ -222,12 +222,25 @@ static mp_obj_t c_amy_spectrum(mp_obj_t bins_in)
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_spectrum_obj, c_amy_spectrum);
 
-/* c_amy.blocks() -> how many blocks the tap has seen. A rate check: at
- * 44.1 kHz with a 256-sample block this climbs by 172 a second, and a
- * UI that wants a real time base should count these rather than frames. */
+/* c_amy.blocks() -> blocks RENDERED, from amy's own clock rather than
+ * from the hook. At 44.1 kHz with a 256-sample block this climbs by 172
+ * a second, and a UI that wants a real time base should count these
+ * rather than frames.
+ *
+ * It is amy_sysclock() and not the hook's counter for a reason that cost
+ * an afternoon: on WEB the hook never fires (amy calls a JS hook there
+ * instead), so the counter only moved when something else called into
+ * the tap — and audioview's timeline views only call into the tap when
+ * the counter has moved. A perfect little deadlock: the scope and the
+ * spectrum worked in a browser and the two scrolling views sat still.
+ * The clock has no such circularity, is the same number on all three
+ * targets, and advances only as audio is actually rendered — which is
+ * exactly what a timeline of audio wants. */
 static mp_obj_t c_amy_blocks(void)
 {
-    return mp_obj_new_int_from_uint(tap_blocks);
+    uint32_t ms = amy_sysclock();
+    return mp_obj_new_int_from_uint((uint32_t)((uint64_t)ms * 1000u
+                                               / AMY_BLOCK_US));
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_blocks_obj, c_amy_blocks);
 

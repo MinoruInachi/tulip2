@@ -283,7 +283,8 @@ def modules():
 # no `ui.UIScreen(` to find, because edit() builds the screen in
 # python/edit.py. This list is the escape hatch for a module the scan
 # cannot judge, which is exactly that case.
-FROZEN_APPS = ("amyboard", "editor", "fontshow", "forest", "friend", "gamma9001",
+FROZEN_APPS = ("amyboard", "audioview", "editor", "fontshow", "forest",
+               "friend", "gamma9001",
                "midicontrol", "midimon", "padtest", "paint",
                "parallax", "pulse", "rally", "settings", "solitaire", "space",
                "tb303", "tracker", "voices", "widgets")
