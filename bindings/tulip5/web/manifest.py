@@ -19,6 +19,9 @@ module("fs.py", base_path="../../../python")
 # wifi: no radio in a browser, so supported() is False and every call
 # is a no-op -- but tulip.py imports it unconditionally, so it ships.
 module("wifi.py", base_path="../../../python")
+# ...and the scheduler, which is MOST useful here: generators suspend
+# by returning, so this is the one async shape a browser can run.
+module("task.py", base_path="../../../python")
 # an app's own saved settings. The store here is IndexedDB, and appdata
 # syncs on every write, so a saved panel survives the tab being closed.
 module("appdata.py", base_path="../../../python")

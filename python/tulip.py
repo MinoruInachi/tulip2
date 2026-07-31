@@ -10,6 +10,7 @@ import time
 import surfer
 
 import midi
+import task
 import wifi
 import ui
 
@@ -507,6 +508,15 @@ def main():
     except ImportError:
         pass
 
+    # Rejoin the saved network, if there is one. This RETURNS AT ONCE —
+    # associating happens over the next few seconds in wifi.poll(), on
+    # the tick, so the console and the panel come up now rather than
+    # after DHCP. A board with no radio or no saved network says nothing.
+    task.reset()      # Ctrl-D dropped every generator; don't step the dead
+
+    if wifi.start():
+        console.write("wifi: connecting to %s\n" % prefs.get("wifi_ssid"))
+
     for note in boot_notes:
         console.write(note + "\n")
 
@@ -599,6 +609,11 @@ def main():
         # freeze the panel and every running app for the duration. This
         # is a state machine that answers "has it landed yet".
         wifi.poll()
+        # ...and the general version of the same idea: timers and tasks
+        # an app parked with task.after()/task.run(). See task.py — the
+        # scheduler is what lets a slow thing be written as a sequence
+        # instead of as a callback maze, on every target including web.
+        task.poll()
         ui.tick()                    # the active app's frame, if any
         if fs_sync_every and state["frames"] % fs_sync_every == 0:
             import fs

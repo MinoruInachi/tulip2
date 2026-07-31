@@ -325,6 +325,13 @@ test-taskbar: mac $(TASKBAR_ASSETS)
 # module name the markdown mentions, checked to exist. A doc whose
 # examples do not run is a doc you stop trusting; this one found two
 # plausible-looking wrong signatures on its first run.
+# the deferred/coroutine scheduler: timers, drift, and the thing that
+# would make the whole design a lie if it were wrong -- that a task
+# really SUSPENDS between polls rather than running to completion.
+test-task: mac
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		$(MPY_UNIX) $(abspath tools/test_task.py) $(abspath .)
+
 test-api: mac
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_api_doc.py) \

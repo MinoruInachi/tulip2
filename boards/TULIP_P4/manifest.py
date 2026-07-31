@@ -15,6 +15,9 @@ module("midi.py", base_path="$(BOARD_DIR)/../../python")
 # wifi: the C6 over SDIO, driven through network.WLAN. tulip.py imports
 # this unconditionally, so it MUST be frozen or the boot dies on it.
 module("wifi.py", base_path="$(BOARD_DIR)/../../python")
+# the deferred/coroutine scheduler; tulip.py polls it on the tick, so
+# like wifi.py it MUST be frozen or the boot dies importing it.
+module("task.py", base_path="$(BOARD_DIR)/../../python")
 # an app's own saved settings, one file per app under data/
 module("appdata.py", base_path="$(BOARD_DIR)/../../python")
 # the strip along the bottom: Apps, REPL, a slot per running app, clock
