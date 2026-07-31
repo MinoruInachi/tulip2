@@ -124,18 +124,20 @@ view = scr.view
 ctl = view["controls"]
 edit = view["edit"]
 
-check("32 controls: sixteen faders and sixteen knobs",
-      len(ctl) == 32
-      and len([c for c in ctl if c["kind"] == "slider"]) == 16
-      and len([c for c in ctl if c["kind"] == "knob"]) == 16,
+N = midicontrol.N
+check("20 controls: ten faders and ten knobs",
+      len(ctl) == 2 * N
+      and len([c for c in ctl if c["kind"] == "slider"]) == N
+      and len([c for c in ctl if c["kind"] == "knob"]) == N,
       str(len(ctl)))
 check("every one on its own controller number",
-      len(set(c["cfg"]["cc"] for c in ctl)) == 32)
-check("...faders 1..16, knobs 17..32",
+      len(set(c["cfg"]["cc"] for c in ctl)) == 2 * N)
+check("...faders 1..10, knobs 11..20",
       [c["cfg"]["cc"] for c in ctl if c["kind"] == "slider"]
-      == list(range(1, 17))
+      == list(range(1, N + 1))
       and [c["cfg"]["cc"] for c in ctl if c["kind"] == "knob"]
-      == list(range(17, 33)))
+      == list(range(N + 1, 2 * N + 1)))
+check("...and none of them named", all(c["cfg"]["label"] == "" for c in ctl))
 
 
 def tap(x, y):
@@ -147,7 +149,7 @@ def tap(x, y):
 
 def lcd_box(i, kind):
     x = midicontrol.MARGIN + i * midicontrol.PITCH \
-        + (midicontrol.PITCH - midicontrol.LCD) // 2
+        + (midicontrol.PITCH - midicontrol.LCD_W) // 2
     y = (midicontrol.Y_SLIDER_LCD if kind == "slider"
          else midicontrol.Y_KNOB_LCD)
     return x, y
@@ -174,7 +176,7 @@ tap(x + 10, y + 12)
 PX, PY = midicontrol.PX, midicontrol.PY
 tap(PX + 116, PY + 180)                  # cc +
 tap(PX + 116, PY + 268)                  # channel +
-tap(PX + 355, PY + 370)                  # cancel
+tap(PX + 355, PY + 414)                  # cancel
 check("cancel leaves the config alone",
       not edit["open"] and target["cfg"]["cc"] == was_cc
       and target["cfg"]["chan"] == 1)
@@ -186,7 +188,7 @@ for _ in range(3):
 tap(PX + 116, PY + 268)                  # channel +
 tap(PX + 400, PY + 165)                  # a colour, off the picker's square
 saved_color = edit["color"]
-tap(PX + 485, PY + 370)                  # save
+tap(PX + 485, PY + 414)                  # save
 check("save writes the config",
       target["cfg"]["cc"] == was_cc + 3 and target["cfg"]["chan"] == 2,
       "cc %d chan %d" % (target["cfg"]["cc"], target["cfg"]["chan"]))
@@ -263,7 +265,7 @@ midi.add(lambda m: heard.append((m.kind, m.chan, m.a, m.b)))
 midi.poll()                          # drop anything the host looped back
 del heard[:]
 
-tap(574, 28)                         # the checkbox
+tap(674, 28)                         # the "to Tulip apps" checkbox
 fader["last"] = -1
 # ...and mind the last pixel: the widget clips its group to exactly the
 # size it was asked for, so a DOWN at Y_SLIDER + SLIDER_H is one past the
@@ -282,6 +284,58 @@ check("...and reaches a midi.add subscriber, as if a controller sent it",
 
 check("...and the setting is on disk",
       appdata.load("midicontrol")["to_apps"] is True)
+
+# ---- and the OTHER exit, which is on by default and can be turned off.
+# Two destinations, two checkboxes: turning the wire off must not stop
+# the apps hearing it, or they were never independent.
+del sent[:]
+del injected[:]
+fader["last"] = -1
+tap(484, 28)                         # "to MIDI out" -> off
+surfer._touch(sx, midicontrol.Y_SLIDER, 0)
+surfer._touch(sx, midicontrol.Y_SLIDER, 2)
+surfer.tick()
+check("with 'to MIDI out' off, nothing reaches the wire", not sent, str(sent))
+check("...but the apps still hear it", len(injected) == 1, str(injected))
+check("...and that is on disk too",
+      appdata.load("midicontrol")["to_midi"] is False)
+tap(484, 28)                         # back on, for whatever comes next
+
+# ------------------------------------------------------------ the name
+# A textinput has no keyboard of its own: it is the app that must hand it
+# what surfer.keys() reports, and only while its window is up. Typed
+# through ui.tick(), which is the path a real keystroke takes.
+def typed(s):
+    for ch in s:
+        surfer._key(surfer.KEY_TEXT, ch, False)
+    ui.tick()
+
+
+tap(x + 10, y + 12)
+typed("cutoff")
+tap(PX + 485, PY + 414)                  # save
+check("a typed name reaches the config", target["cfg"]["label"] == "cutoff",
+      repr(target["cfg"]["label"]))
+check("...and the readout shows it",
+      target["lcd"]["l2"].w > 0)
+check("...and the file has it",
+      appdata.load("midicontrol")["knobs"][4]["label"] == "cutoff")
+
+# 15 characters is a WIDTH, so the 16th is dropped rather than refused —
+# a field that stops accepting keys reads as a broken keyboard.
+tap(x + 10, y + 12)
+typed("!" * 30)
+tap(PX + 485, PY + 414)
+check("a name is capped at %d characters" % midicontrol.NAME_MAX,
+      len(target["cfg"]["label"]) == midicontrol.NAME_MAX,
+      repr(target["cfg"]["label"]))
+
+# cancel puts the old name back, like every other field in this window
+tap(x + 10, y + 12)
+typed("xyz")
+tap(PX + 355, PY + 414)                  # cancel
+check("cancel leaves the name alone",
+      len(target["cfg"]["label"]) == midicontrol.NAME_MAX)
 
 # ------------------------------------------------------------- the key
 tap(x + 10, y + 12)

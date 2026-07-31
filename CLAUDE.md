@@ -173,7 +173,7 @@ tools/ against the defs in the same file and would have caught rally's
 `taskbar.py` is a strip along the bottom that is **always there**:
 
 ```
-[Apps][ REPL ][ gamma9001 x][ tb303 x]...        [wifi][gear] 14:32
+[Apps][ REPL ][ gamma9001 x][ tb303 x]...          [wifi 14:32]
 ```
 
 It replaced floating `switch`/`quit`/`apps` buttons that sat ON TOP of
@@ -245,6 +245,25 @@ would mean tapping app N+1 quits app N.
   the switch. Overflow stays reachable from the Apps popup.
 - the **sunken** button is the app on screen. That bevel is the bar's
   only way of saying where you are.
+- the **tray** at the right end: the wifi state and the clock, and THE
+  WHOLE TRAY IS THE BUTTON — anywhere in it opens settings. It used to
+  be two 22 px icons you had to hit, one of them a gear that only opened
+  settings; a gear is a picture of the word "settings", and the box next
+  to it was already 132 x 40 (19.8 x 6.0 mm on the panel, against the
+  gear's 3.3). So the gear went, the clock took the room and moved up to
+  the house MID face — it is the one thing in the bar you read from
+  across the room — and the plate carries the handler.
+- the **wifi glyph stays**, because it says something the clock does not:
+  three arcs when this machine is on a network, and the same silhouette
+  HOLLOW when it is not, which is what a laptop shows for a radio that is
+  off. `taskbar.wifi_on()` is the question, and a desktop or a browser
+  answers yes by definition — `wifi.supported()` is false there because
+  the host's own networking is already up, with nothing to connect. Both
+  states are ONE baked image picked with `set_src`, because a sprite's
+  picture is fixed at birth and an icon that follows the radio would
+  otherwise cost an image per change. It is polled on the clock's own
+  lazy cadence, so a state change costs a sprite swap and not a rebuild
+  of the strip.
 
 Every colour derives from ONE pref, `taskbar_bg` (default Win95 grey,
 192/192/192): the button face is a darker shade, the two bevel colours a
@@ -1552,10 +1571,26 @@ property of the machine it is running on.
 
 ## midicontrol
 
-`apps/midicontrol.py` is sixteen faders and sixteen knobs that send MIDI
-CC — the first consumer of both facilities above.
+`apps/midicontrol.py` is ten faders and ten knobs that send MIDI CC —
+the first consumer of both facilities above.
 
-**A fader is 56 of its column's 62 px, and that is a TOUCH number.** The
+**It was sixteen of each, and sixteen fits without reading well.** 62 px
+a column leaves a readout with room for `CC127` and nothing else, so
+what a control is FOR could not be written anywhere — and a panel of
+thirty-two identical numbered squares is a wall rather than an
+instrument. Ten gives 99 px: the CC and the channel share ONE line and a
+NAME goes under it, up to 15 characters, blank by default and typed in
+the same window that sets the number. A name is what you actually look
+for on a control surface, because "cutoff" is what you meant and "CC 74"
+is only how you said it.
+
+That costs two faces, not one: `CC127 CH16` is ten of bigblue12's 8 px
+cells (80 px, fits), and 15 characters of it would want 120 (does not).
+So the name line drops to **courR08** at 6 px a cell — exactly 90. Each
+line gets the widest face that fits it, which is the same reasoning the
+readout's font choice always had, applied twice.
+
+**A fader is 56 of its column's px, and that is a TOUCH number.** The
 widget clips its group to the size it is asked for, so the declared width
 IS the grab area. It was 24 — the compact slider's own width, which is
 what the app was built on — and that measured 3.6 mm on the 169 dpi
@@ -1574,12 +1609,35 @@ what you see is a fader and what you hit is a little wider still. The
 compact slider is still the right widget for a dense panel; it was the
 wrong one for the only control on screen you have to grab.
 
-Each of the thirty-two controls has its own CC number, MIDI channel and
-colour, set from a window opened by tapping the little readout above or
-below it. Faders default to CC 1..16 and knobs to 17..32, all on channel
-1 — no standard to honour, just a layout you can predict from the screen
-without opening anything. Everything, positions included, is in
-`data/midicontrol.py`.
+The knob went 40 -> 56 with the room the sixteenth column gave back: 40
+was 6.0 mm, under the same floor the fader had just been fixed for, and
+leaving it there would have been the identical mistake with a smaller
+widget.
+
+Each of the twenty controls has its own CC number, MIDI channel, colour
+and name, set from a window opened by tapping the little readout above or
+below it. Faders default to CC 1..10 and knobs to 11..20, all on channel
+1 and nothing named — no standard to honour, just a layout you can
+predict from the screen without opening anything. Everything, positions
+included, is in `data/midicontrol.py`.
+
+**Two destinations, two checkboxes**, and they are independent: `to MIDI
+out` is ON by default because a control surface that reaches nothing is
+not one, and `to Tulip apps` — `midi.inject`, so AMY and every
+`midi.add` subscriber hear it as if a controller had sent it — is OFF,
+because a machine that plays itself unasked is a surprise. Both off is
+allowed and is a mute. It used to be one checkbox with a line of small
+print under it explaining what injection meant; two boxes say it without
+the sentence.
+
+The name field is a **`surfer.textinput`, which has no keyboard of its
+own**: it draws text and a caret and nothing else, so the app hands it
+what `surfer.keys()` reports, and only while the window is up. ^Q is
+tested FIRST or closing the window types a control character into the
+name; Enter saves. The 15-character cap is applied after the keystroke
+rather than by refusing it, because a field that stops accepting keys
+reads as a broken keyboard while a tail that vanishes is at least an
+answer.
 
 Four things it had to get right, all of them things this repo has got
 wrong before:
@@ -1600,12 +1658,17 @@ wrong before:
   bits, so most of what a slow drag reports is the same number twice.
 
 The readout uses **`bigblue12`, not the house mono**, and that is a
-layout decision rather than a taste one: the column pitch is fixed by 16
-columns in 1024px, so the readout has 48px to say `CC127` in and the face
-has to fit the column. mono16's cell is 10px wide and five of them leave
-no bezel; bigblue12's is 8. (The tracker computes its layout FROM the
-house font because it can — a tracker's column widths are its own
-business. Here they are not.)
+layout decision rather than a taste one: the column pitch is fixed by the
+number of columns in 1024px, so the face has to fit the column — the
+column cannot grow to fit the face. mono16's cell is 10px wide;
+bigblue12's is 8 and courR08's is 6. (The tracker computes its layout
+FROM the house font because it can — a tracker's column widths are its
+own business. Here they are not.)
+
+The name is centred by **measuring it** — `n.w` after `set_text`, the
+rule the panels already follow — because this is a label whose text
+changes under it, and an estimate in characters would drift the moment
+the name font changed.
 
 It needs no `deactivate` hook to fall silent, and that is worth saying
 because every other sounding app has one: a backgrounded app's `frame()`

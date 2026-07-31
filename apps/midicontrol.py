@@ -1,17 +1,25 @@
-"""midicontrol — sixteen faders and sixteen knobs that send MIDI CC.
+"""midicontrol — ten faders and ten knobs that send MIDI CC.
 
-Thirty-two controls, each with its own controller number, its own MIDI
-channel and its own colour, assigned by tapping the little readout above
-or below it. Everything is kept in `data/midicontrol.py` and comes back
-next boot (see appdata.py).
+Twenty controls, each with its own controller number, its own MIDI
+channel, its own colour and an optional NAME, assigned by tapping the
+little readout above or below it. Everything is kept in
+`data/midicontrol.py` and comes back next boot (see appdata.py).
 
-Two ways out for a message, and the checkbox chooses whether it takes
-both. `midi.send` puts it on the WIRE — the UART on the P4, CoreMIDI on
-the mac. "send to apps" adds `midi.inject`, which feeds the same bytes
-in through amy's receive path, so every `midi.add` subscriber and AMY
-itself see it exactly as if a controller on the desk had sent it. That
-is what makes this a control surface for the machine it is running on
-rather than only for whatever is plugged into it.
+It was sixteen of each, which fits and reads as clutter: 62 px a column
+leaves a readout with room for "CC127" and nothing else, so what a
+control is FOR could not be written anywhere. Ten gives 99 px, which is
+enough for the CC and the channel on ONE line and a name under it — and
+a name is the thing you actually look for on a control surface, since
+"cutoff" is what you meant and "CC 74" is only how you said it.
+
+Two ways out for a message, and each has its own checkbox. `midi.send`
+puts it on the WIRE — the UART on the P4, CoreMIDI on the mac, Web MIDI
+in a tab — and is ON by default, because a control surface that reaches
+nothing is not one. "to Tulip apps" adds `midi.inject`, which feeds the
+same bytes in through amy's receive path so every `midi.add` subscriber
+and AMY itself see them exactly as if a controller on the desk had sent
+them; that is OFF by default, since a machine that plays itself when you
+did not ask is a surprise. Turning both off is allowed and is a mute.
 
 It does NOT mute on deactivate, and needs no hook to say so: a
 backgrounded app's frame() never runs and its widgets get no touches, so
@@ -27,28 +35,36 @@ import ui
 
 W, H = ui.W, ui.APP_H
 
-N = 16                              # columns; 16 faders and 16 knobs
+N = 10                              # columns; 10 faders and 10 knobs
 MARGIN = 16
-PITCH = (W - 2 * MARGIN) // N       # 62 px of screen per column
+PITCH = (W - 2 * MARGIN) // N       # 99 px of screen per column
 
-# The LCD face. A DESIGNED bitmap terminal font rather than the house
-# mono, and that is a layout decision rather than a taste one: the column
-# pitch is fixed by 16 columns in 1024 px, so the readout has 48 px to
-# say "CC127" in and the face has to fit the column — the column cannot
-# grow to fit the face. mono16's cell is 10 px wide and five of them do
-# not leave a bezel; bigblue12's is 8. (The tracker computes its layout
-# FROM the house font because it can: a tracker's column widths are its
-# own business. Here they are not.)
-LCD_FONT = "bigblue12"
-LCD = 48                            # the square readout, in px
-LCD_CHARS = 5                       # "CC127" / "CH 16"
+# The LCD faces, and there are TWO because one line will not carry both
+# jobs. A DESIGNED bitmap terminal font rather than the house mono, which
+# is a layout decision rather than a taste one: the column pitch is fixed
+# by the number of columns in 1024 px, and the face has to fit the column
+# — the column cannot grow to fit the face.
+#
+# At 99 px a column: "CC127 CH16" is ten of bigblue12's 8 px cells, 80 px,
+# so the two numbers share one line with a bezel either side. The NAME
+# under it is up to 15 characters, which bigblue12 would want 120 px for
+# — so the name line drops to courR08, 6 px a cell, exactly 90. Two faces
+# for two jobs, each the widest that fits its own line.
+LCD_FONT = "bigblue12"              # "CC127 CH16"
+NAME_FONT = "courR08"               # the name under it
+LCD_W = 92
+LCD_H = 48
+NAME_MAX = 15                       # characters, and it is a WIDTH
 
 # vertical plan for one column, all of it inside APP_H
 Y_SLIDER_LCD = 56
 Y_SLIDER = 112
-SLIDER_H = 270
-Y_KNOB = 392
-KNOB = 40
+SLIDER_H = 258
+Y_KNOB = 378
+# The knob got the room the sixteenth column gave back: 40 px is 6.0 mm
+# on the 169 dpi panel, under Apple's 6.9 floor, and it is the same
+# mistake the faders were reported for. 56 is 8.4 mm and matches them.
+KNOB = 56
 Y_KNOB_LCD = 440
 Y_COLNUM = 496
 
@@ -84,7 +100,7 @@ PANEL_BG = surfer.rgb(34, 39, 50)
 PANEL_EDGE = surfer.rgb(70, 78, 96)
 
 # the edit window
-PW, PH = 560, 410
+PW, PH = 560, 452
 PX, PY = (W - PW) // 2, (H - PH) // 2
 
 
@@ -105,16 +121,17 @@ def _hsv(h, s, v):
 
 
 def _bank(base_cc):
-    return [{"cc": base_cc + i, "chan": 1, "color": _hsv(i / N, 0.5, 1.0)}
+    return [{"cc": base_cc + i, "chan": 1, "color": _hsv(i / N, 0.5, 1.0),
+             "label": ""}
             for i in range(N)]
 
 
 def _defaults():
-    """Faders on CC 1..16, knobs on CC 17..32, everything on channel 1 —
-    no standard to honour, just a layout you can predict from the screen
-    without opening anything."""
-    return {"v": 1, "to_apps": False,
-            "sliders": _bank(1), "knobs": _bank(17),
+    """Faders on CC 1..10, knobs on CC 11..20, everything on channel 1 and
+    nothing named — no standard to honour, just a layout you can predict
+    from the screen without opening anything."""
+    return {"v": 1, "to_midi": True, "to_apps": False,
+            "sliders": _bank(1), "knobs": _bank(N + 1),
             "slider_v": [0.0] * N, "knob_v": [0.5] * N}
 
 
@@ -125,7 +142,7 @@ def _merge(saved):
     d = _defaults()
     if not isinstance(saved, dict):
         return d
-    for k in ("to_apps",):
+    for k in ("to_midi", "to_apps"):
         if k in saved:
             d[k] = bool(saved[k])
     for bank in ("sliders", "knobs"):
@@ -145,6 +162,14 @@ def _merge(saved):
             if "color" in r:
                 try:
                     d[bank][i]["color"] = int(r["color"])
+                except (TypeError, ValueError):
+                    pass
+            # A name is truncated rather than refused: this file is meant
+            # to be hand-editable, and a long one should cost you the
+            # tail of a word, not the whole control.
+            if "label" in r:
+                try:
+                    d[bank][i]["label"] = str(r["label"])[:NAME_MAX]
                 except (TypeError, ValueError):
                     pass
     for vals in ("slider_v", "knob_v"):
@@ -173,23 +198,36 @@ def main():
 
     font = LCD_FONT if LCD_FONT in surfer.fonts(True) else ui.FONT_MONO
     cell = surfer.font(font).cell_w
+    name_font = NAME_FONT if NAME_FONT in surfer.fonts(True) else font
 
     # ------------------------------------------------------------ header
     scr.add(surfer.label("midi control", 20, 8, INK, ui.FONT_BIG))
 
-    send_box = surfer.checkbox(560, 14)
-    send_box.value = state["to_apps"]
-    scr.add(send_box)
-    scr.add(surfer.label("send to apps", 596, 18, INK, ui.FONT_MID))
-    scr.add(surfer.label("...as if a controller had sent it",
-                         596, 38, DIM, ui.FONT_SMALL))
-    status = surfer.label("", 800, 18, ACC, ui.FONT_MID)
+    # A checkbox EACH, because they are two independent destinations and
+    # not two settings of one. The wire is on by default and the machine
+    # itself is off, which is the asymmetry the app is for: a control
+    # surface exists to reach something else, and playing the Tulip you
+    # are holding is the special case you ask for.
+    wire_box = surfer.checkbox(470, 14)
+    wire_box.value = state["to_midi"]
+    scr.add(wire_box)
+    scr.add(surfer.label("to MIDI out", 506, 18, INK, ui.FONT_MID))
+
+    apps_box = surfer.checkbox(660, 14)
+    apps_box.value = state["to_apps"]
+    scr.add(apps_box)
+    scr.add(surfer.label("to Tulip apps", 696, 18, INK, ui.FONT_MID))
+
+    status = surfer.label("", 850, 18, ACC, ui.FONT_MID)
     scr.add(status)
 
-    def toggled(on):
-        state["to_apps"] = bool(on)
-        save()
-    send_box.callback = toggled
+    def toggled(key):
+        def fn(on):
+            state[key] = bool(on)
+            save()
+        return fn
+    wire_box.callback = toggled("to_midi")
+    apps_box.callback = toggled("to_apps")
 
     # ------------------------------------------------------------ strips
     controls = []
@@ -209,15 +247,14 @@ def main():
         handler under the labels would leave the two lines of text dead
         and only the gaps between them tappable."""
         g = surfer.group(x, y)
-        g.set_clip(LCD, LCD)
-        g.add(surfer.rect(0, 0, LCD, LCD, CARD))
-        g.add(surfer.rect(3, 3, LCD - 6, LCD - 6, LCD_BG))
-        tx = (LCD - LCD_CHARS * cell) // 2
-        l1 = surfer.label("", tx, 9, LCD_INK, font)
-        l2 = surfer.label("", tx, 24, LCD_INK, font)
+        g.set_clip(LCD_W, LCD_H)
+        g.add(surfer.rect(0, 0, LCD_W, LCD_H, CARD))
+        g.add(surfer.rect(3, 3, LCD_W - 6, LCD_H - 6, LCD_BG))
+        l1 = surfer.label("", (LCD_W - 10 * cell) // 2, 8, LCD_INK, font)
+        l2 = surfer.label("", 4, 24, LCD_INK, name_font)
         g.add(l1)
         g.add(l2)
-        stripe = surfer.rect(6, LCD - 10, LCD - 12, 4, cfg["color"])
+        stripe = surfer.rect(6, LCD_H - 10, LCD_W - 12, 4, cfg["color"])
         g.add(stripe)
 
         down = [0, 0]
@@ -234,11 +271,17 @@ def main():
         return {"l1": l1, "l2": l2, "stripe": stripe}
 
     def refresh(c):
-        """Put the config on the glass: the readout's two lines, its
-        colour stripe, and the widget's own tint."""
+        """Put the config on the glass: the numbers, the name under them,
+        the colour stripe, and the widget's own tint."""
         cfg = c["cfg"]
-        c["lcd"]["l1"].set_text("CC%3d" % cfg["cc"])
-        c["lcd"]["l2"].set_text("CH%3d" % cfg["chan"])
+        c["lcd"]["l1"].set_text("CC%3d CH%2d" % (cfg["cc"], cfg["chan"]))
+        name = c["lcd"]["l2"]
+        name.set_text(cfg["label"][:NAME_MAX])
+        # Centred by MEASURING, not by counting characters: a label node
+        # carries the width of its own text once built, and this one's
+        # text changes under it. An estimate would drift the moment the
+        # name font changed.
+        name.x_pos = max(2, (LCD_W - name.w) // 2)
         c["lcd"]["stripe"].set_color(cfg["color"])
         c["w"].color = cfg["color"]
 
@@ -252,7 +295,8 @@ def main():
             return
         c["last"] = val
         data = midi.cc_bytes(c["cfg"]["cc"], val, c["cfg"]["chan"])
-        midi.send(data)
+        if state["to_midi"]:
+            midi.send(data)
         if state["to_apps"]:
             midi.inject(data)
         state[c["store"]][c["i"]] = v01
@@ -277,10 +321,15 @@ def main():
             scr.add(w)
             c = {"kind": kind, "i": i, "cfg": cfg, "w": w, "store": store,
                  "last": -1}
-            c["lcd"] = lcd(x + (PITCH - LCD) // 2, ly, cfg, c)
+            c["lcd"] = lcd(x + (PITCH - LCD_W) // 2, ly, cfg, c)
             w.value = state[store][i]
             w.callback = lambda v, c=c: emit(c, v)
             refresh(c)
+            # Redrawing this control's readout is the app's own function,
+            # and a caller outside it (the screenshot tool, a test) has no
+            # other way to make a config change show: refresh() is a
+            # closure over the build. So each control carries its own.
+            c["refresh"] = lambda c=c: refresh(c)
             controls.append(c)
             view["controls"].append(c)
         scr.add(surfer.label("%d" % (i + 1), x + PITCH // 2 - cell // 2,
@@ -295,7 +344,8 @@ def main():
     # the node being touched), but rebuilding a fixed dialog per tap is
     # node-pool churn for nothing, and `hidden` is write-only on a node,
     # so what is up has to be remembered anyway.
-    edit = {"open": False, "c": None, "cc": 0, "chan": 1, "color": 0}
+    edit = {"open": False, "c": None, "cc": 0, "chan": 1, "color": 0,
+            "label": ""}
     view["edit"] = edit
 
     scrim = surfer.group(0, 0)
@@ -337,8 +387,21 @@ def main():
     swatch = surfer.rect(330, 292, 190, 26, INK)
     panel.add(swatch)
 
-    b_cancel = surfer.button(300, 348, 110, 44, "cancel")
-    b_save = surfer.button(430, 348, 110, 44, "save")
+    # The NAME. surfer.textinput draws the text and nothing else — no
+    # box, no border, no keyboard — so a field is a rect with one on top,
+    # and the keys come from the app's own frame() while the window is
+    # up (see frame() below). It is focused on open, because a dialog you
+    # have to tap a second time before you can type is a dialog that has
+    # asked you the same question twice.
+    panel.add(surfer.label("name", 24, 316, INK, ui.FONT_MID))
+    panel.add(surfer.label("shows under the numbers; up to %d characters"
+                           % NAME_MAX, 90, 322, DIM, ui.FONT_SMALL))
+    panel.add(surfer.rect(24, 346, PW - 48, 34, LCD_BG))
+    name_in = surfer.textinput(32, 352, PW - 64, LCD_INK, ui.FONT_MID)
+    panel.add(name_in)
+
+    b_cancel = surfer.button(300, 392, 110, 44, "cancel")
+    b_save = surfer.button(430, 392, 110, 44, "save")
     panel.add(b_cancel)
     panel.add(b_save)
     scr.add(panel)
@@ -357,6 +420,9 @@ def main():
         edit["cc"] = c["cfg"]["cc"]
         edit["chan"] = c["cfg"]["chan"]
         edit["color"] = c["cfg"]["color"]
+        edit["label"] = c["cfg"]["label"]
+        name_in.text = edit["label"]
+        name_in.focus(True)
         picker.value = edit["color"]
         e_title.set_text("%s %d" % (c["kind"], c["i"] + 1))
         show_edit()
@@ -371,13 +437,25 @@ def main():
             c["cfg"]["cc"] = edit["cc"]
             c["cfg"]["chan"] = edit["chan"]
             c["cfg"]["color"] = edit["color"]
+            c["cfg"]["label"] = _name()
             c["last"] = -1          # a new CC number: say it again
             refresh(c)
             save()
         edit["open"] = False
         edit["c"] = None
+        name_in.focus(False)
         scrim.hidden = True
         panel.hidden = True
+
+    def _name():
+        """What is in the field, clamped to what a readout can show.
+
+        The cap is enforced HERE and after every keystroke rather than by
+        refusing the key: surfer's textinput has no maximum length, and a
+        field that silently stops accepting characters reads as a broken
+        keyboard. Typing past the end and seeing the tail vanish is at
+        least an answer."""
+        return name_in.text[:NAME_MAX]
 
     def bump(field, by, lo, hi):
         edit[field] = max(lo, min(hi, edit[field] + by))
@@ -408,11 +486,23 @@ def main():
         """^Q closes the window rather than quitting the app, which is
         why holds_quit_key is set below — the same bargain the editor
         makes for pye's prompts. The key comes back through the queue
-        when the host declines to take it, so this is where it lands."""
+        when the host declines to take it, so this is where it lands.
+
+        Everything else goes to the NAME FIELD while the window is up,
+        and only while it is up: a textinput has no keyboard of its own,
+        so an app that does not hand it keys has given the user a box
+        they cannot type in. ^Q is tested FIRST, or quitting the window
+        would type a control character into the name."""
         for k in surfer.keys():
-            if (edit["open"] and k[0] == surfer.KEY_TEXT
-                    and k[1] == ui.QUIT_KEY):
+            if not edit["open"]:
+                continue
+            if k[0] == surfer.KEY_TEXT and k[1] == ui.QUIT_KEY:
                 close_edit(False)
+            elif k[0] == surfer.KEY_ENTER:
+                close_edit(True)
+            elif name_in.key(k):
+                if len(name_in.text) > NAME_MAX:
+                    name_in.text = _name()
     scr.frame_cb = frame
     scr.holds_quit_key = lambda: edit["open"]
 

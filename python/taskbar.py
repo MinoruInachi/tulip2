@@ -1,6 +1,6 @@
 """taskbar — the strip along the bottom that is ALWAYS there.
 
-    [Apps][ REPL ][ gamma9001 x][ tb303 x]...        [wifi][gear] 14:32
+    [Apps][ REPL ][ gamma9001 x][ tb303 x]...          [wifi 14:32]
 
 This replaces the floating `switch` / `quit` / `apps` chrome, which sat
 ON TOP of whatever app was running. That is the thing that hurt: a
@@ -24,7 +24,8 @@ Layout, left to right:
   the button to switch to it; tap the red x to quit it. Overflow past
   `SLOTS` is reachable from the Apps popup — the bar just runs out of
   room, as it does on the machine this is copied from.
-- a control area on the right: wifi, settings, and a clock.
+- a control area on the right: the wifi state and the clock, in one
+  sunken tray that is itself the button — it opens settings.
 
 Style is Win95: a 2px bevel, light on the top/left and dark on the
 bottom/right for a RAISED button, reversed for a SUNKEN one. The app
@@ -77,8 +78,8 @@ CLOSE_W = 18               # the red x AS DRAWN (was a 12px glyph:
 # the edge and tapping the left of app N+1 would quit app N, which is
 # exactly the mistake this is meant to stop making.
 CLOSE_HIT = 40
-ICON = 18                  # wifi / gear
-CTRL_W = 150               # the right-hand control area
+ICON = 22                  # the wifi glyph
+CTRL_W = 132               # the right-hand control area
 
 # The two square buttons at the left: Apps (the tulip mark) and REPL (a
 # terminal). SQ is what is DRAWN; the hittable group around it is the
@@ -104,7 +105,8 @@ _layout = []
 _top = [0]                 # the bar's y, so _layout can report absolute
 _plate = [None, None]      # the bar's own rect + its highlight, for recolour
 _pal = [None]              # the derived palette, rebuilt when the pref moves
-_icons = [None]            # (x, wifi, gear) images, drawn once
+_icons = [None]            # (x, wifi atlas) images, drawn once
+_wifi = [None, None]       # [the sprite node, the state it is showing]
 _app_icons = [None]        # (tulip, terminal) images, decoded once
 # the Apps button, which is pressed and released on its own as the
 # launcher opens and closes: [private skin, icon node, icon x, icon y]
@@ -190,7 +192,7 @@ def set_color(packed):
     if _plate[0] is not None:
         _plate[0].set_color(new.bar)
         _plate[1].set_color(new.light)
-    for img in icons()[1:]:          # wifi, gear — the x stays red
+    for img in icons()[1:]:          # both wifi states — the x stays red
         img.tint = new.dim
     _bar[0].damage()
 
@@ -279,43 +281,42 @@ def _x_image(size):
 
 
 def _wifi_image(size):
-    """Three arcs over a dot. The arcs are polylines because there is no
-    arc primitive — nine points each is plenty at 18px."""
-    img = surfer.image_new(size, size, surfer.A8)
-    cx, cy = size / 2.0, size * 0.80
+    """BOTH wifi states in one image, side by side: connected on the
+    left, off on the right. Three arcs over a dot, or the outline of the
+    same shape with nothing in it — which is what a laptop shows when its
+    radio is off, and the reason the two share a silhouette: a glyph that
+    changes outline with its state reads as a different icon rather than
+    as the same icon saying something.
+
+    ONE image and not two because a sprite's picture is fixed at birth —
+    `set_src` picks a CELL, it does not swap images — so an icon that
+    changes with the radio has to be an atlas, exactly like solitaire's
+    deck. The arcs are polylines: there is no arc primitive, and nine
+    points each is plenty at this size."""
+    img = surfer.image_new(size * 2, size, surfer.A8)
     w = max(2, size // 9)
-    for r in (size * 0.24, size * 0.46, size * 0.68):
-        pts = []
-        for k in range(9):
-            # y grows DOWN, so pi..2pi is the upper half
-            a = math.pi * (1.20 + 0.60 * k / 8.0)
-            pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
-        img.lines(pts, (0xffff, 255), w)
-    img.circle(cx, cy, max(1.5, size * 0.09), (0xffff, 255))
-    return img
-
-
-def _gear_image(size):
-    img = surfer.image_new(size, size, surfer.A8)
-    cx = cy = size / 2.0
-    r = size * 0.30
-    w = max(2, size // 8)
-    img.circle(cx, cy, r, (0xffff, 255), w)
-    for k in range(8):
-        a = 2.0 * math.pi * k / 8.0
-        ca, sa = math.cos(a), math.sin(a)
-        img.line(cx + r * 0.9 * ca, cy + r * 0.9 * sa,
-                 cx + r * 1.55 * ca, cy + r * 1.55 * sa, (0xffff, 255), w)
-    img.circle(cx, cy, size * 0.10, (0xffff, 255))
+    dot = max(1.5, size * 0.09)
+    for cell, on in ((0, True), (1, False)):
+        cx, cy = cell * size + size / 2.0, size * 0.80
+        for r in ((size * 0.24, size * 0.46, size * 0.68) if on
+                  else (size * 0.68,)):
+            pts = []
+            for k in range(9):
+                # y grows DOWN, so pi..2pi is the upper half
+                a = math.pi * (1.20 + 0.60 * k / 8.0)
+                pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+            img.lines(pts, (0xffff, 255), w)
+        img.circle(cx, cy, dot, (0xffff, 255),
+                   *(() if on else (max(1, w // 2),)))
     return img
 
 
 def icons():
     """Baked once and SHARED — one image behind every close box, the way
-    solitaire's whole deck is one atlas."""
+    solitaire's whole deck is one atlas. (wifi is itself an atlas: both
+    of its states, picked with set_src.)"""
     if _icons[0] is None:
-        _icons[0] = (_x_image(CLOSE_W), _wifi_image(ICON),
-                     _gear_image(ICON))
+        _icons[0] = (_x_image(CLOSE_W), _wifi_image(ICON))
     return _icons[0]
 
 
@@ -609,42 +610,66 @@ def _build():
 
 
 def _controls(g):
-    """The right-hand end: wifi, settings, clock. Sunken like a Win95
-    tray, because it is a readout rather than something to press — except
-    the two icons, which are."""
+    """The right-hand end: the wifi state and the clock, in one sunken
+    Win95 tray — and THE WHOLE TRAY IS THE BUTTON.
+
+    It used to be two 22 px icons you had to hit, one of which was a gear
+    that only opened settings. A gear is a picture of the word "settings"
+    and the tray already had a place to put your finger: the plate is
+    132 x 40, which is 19.8 x 6.0 mm on the panel against a gear's 3.3.
+    So the gear is gone, the clock got the room, and anywhere in the box
+    opens settings.
+
+    The wifi glyph stays because it SAYS something the clock does not —
+    whether this machine is on a network — and it says it in the shape
+    every laptop uses, hollow for off."""
     p = palette()
-    _, wifi, gear = icons()
     x0 = ui.W - CTRL_W - PAD
     y = (ui.BAR_H - BTN_H) // 2
-    g.add(surfer.sprite(_skin(CTRL_W, True, plate=True), x0, y))
 
-    ix = x0 + 6
-    for img, tap in ((wifi, _wifi_tap), (gear, _settings_tap)):
-        # tint lives on the IMAGE, not the sprite node — these two are
-        # one instance each, so re-tinting per build is how they follow
-        # the palette
-        img.tint = p.dim
-        ig = surfer.group(ix, y + (BTN_H - ICON) // 2)
-        ig.set_clip(ICON, ICON)
-        g.add(ig)
-        ig.add(surfer.sprite(img, 0, 0))
-        _tappable(ig, tap)
-        ix += ICON + 6
+    # one clipped GROUP over the whole tray, with the handler on it: a
+    # hit walks up from the topmost node, so the sprite and the label
+    # inside find this on the way and every pixel of the box is live.
+    tray = surfer.group(x0, y)
+    tray.set_clip(CTRL_W, BTN_H)
+    g.add(tray)
+    tray.add(surfer.sprite(_skin(CTRL_W, True, plate=True), 0, 0))
+    _tappable(tray, _settings_tap)
 
+    on = wifi_on()
+    img = icons()[1]
+    # tint lives on the IMAGE, not the sprite node — one instance, so
+    # re-tinting per build is how it follows the palette
+    img.tint = p.dim
+    sp = surfer.sprite(img, 6, (BTN_H - ICON) // 2)
+    sp.set_src(0 if on else ICON, 0, ICON, ICON)
+    tray.add(sp)
+    _wifi[0], _wifi[1] = sp, on
+
+    # The clock in the house MID face rather than SMALL. It is the one
+    # thing in the bar you read from across the room, and the tray had
+    # 60 px of gear in it doing nothing for legibility.
     text, sec = _now()
-    lb = surfer.label(text, ix + 6, y + 5, p.text, ui.FONT_SMALL)
-    g.add(lb)
+    lb = surfer.label(text, ICON + 16, (BTN_H - 22) // 2, p.text, ui.FONT_MID)
+    tray.add(lb)
     _clock[0] = [lb, text, _next_poll(sec)]
 
 
+def wifi_on():
+    """Is this machine on a network, as far as the bar is concerned?
+
+    A desktop and a browser are: they have the host's own networking and
+    nothing to connect, which is exactly what wifi.supported() being
+    false means here. On the device it is the radio's own answer. Never
+    raises — a bar that cannot draw is worse than a bar that is wrong."""
+    try:
+        import wifi
+        return (not wifi.supported()) or wifi.connected()
+    except Exception:
+        return True
+
+
 def _settings_tap():
-    ui.start("settings")
-
-
-def _wifi_tap():
-    # Not wired to a radio anywhere yet (prefs.wifi_supported() is device
-    # only, and even there the fields are just stored) — so the icon
-    # opens the place the setting lives rather than pretending to toggle.
     ui.start("settings")
 
 
@@ -671,6 +696,15 @@ def tick():
     of the last answer, and ride ticks_ms in between: the label still
     changes within a frame of the true minute boundary, and every other
     frame costs one ticks_diff."""
+    # The radio, on the clock's own lazy cadence — it is polled where the
+    # minute is, so a state that changes costs one sprite swap and not a
+    # rebuild of the strip.
+    if _wifi[0] is not None:
+        on = wifi_on()
+        if on != _wifi[1]:
+            _wifi[1] = on
+            _wifi[0].set_src(0 if on else ICON, 0, ICON, ICON)
+
     c = _clock[0]
     if c is None:
         return
