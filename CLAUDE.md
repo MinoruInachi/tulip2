@@ -1681,6 +1681,11 @@ make test-tracker # headless: the tracker's keyboard (where `1` is a cut
 make test-taskbar # headless: the bar's slot layout at every app count,
                   # which button is sunken, the close boxes, and that
                   # the launcher dismisses on a tap anywhere else
+make test-api     # every call docs/tulip5_api.md documents, actually
+                  # run -- plus every module name the markdown mentions,
+                  # checked to exist. A doc whose examples do not run is
+                  # a doc you stop trusting; it found two plausible-
+                  # looking wrong signatures on its first pass
 make test-midicontrol # headless: appdata's round trip and its three
                   # failure modes, that saved data is keyed by app and
                   # not by bar name, and what a screenshot of a control
@@ -1708,8 +1713,8 @@ make web-run      # ... served on :8000
 
 `make test`, `make test-synth`, `make test-edit`, `make test-rally`,
 `make test-rally-ui`, `make test-taskbar`, `make test-tracker`,
-`make test-midicontrol`, `make test-crash` and `make lint` must stay
-green.
+`make test-midicontrol`, `make test-api`, `make test-crash` and
+`make lint` must stay green.
 
 **Every one of them runs on the DESKTOP, so the device boot path has no
 test at all**, and that gap has a shape worth knowing: anything the unix

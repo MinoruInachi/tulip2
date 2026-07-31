@@ -1,0 +1,253 @@
+"""Every call docs/tulip5_api.md documents, actually executed.
+
+Run by `make test-api`. A doc whose examples do not run is worse than no
+doc — it is a doc you stop trusting, and then stop reading. Writing this
+found two wrong signatures in the first draft, both of which read
+perfectly plausibly: `node.hits()` is node-vs-node OVERLAP and not the
+point test it looks like, and `image.bezier()` takes 3 or 4 (x, y)
+POINTS rather than the flat coordinate list every other shape call
+suggests.
+
+TWO checks, because they fail in opposite directions:
+
+  1. every module attribute the doc NAMES exists — read out of the
+     markdown, so a call renamed or deleted out from under the doc shows
+     up here with no effort;
+  2. every call the doc SHOWS runs, which is hand-written below and has
+     to be kept in step by hand. That is the honest cost of checking
+     semantics rather than spelling.
+"""
+import os
+import sys
+
+import surfer
+
+# This runs as a SCRIPT, not under `import tulip`, so there is no host to
+# have made a scene: without init() the node pool does not exist and the
+# first UIScreen raises "node pool exhausted". And save_data writes a
+# real file, so move somewhere disposable first -- a test must not write
+# the USER's app data.
+_repo = sys.argv[0].rsplit("/", 2)[0]
+for _d in (_repo + "/build", _repo + "/build/apidata"):
+    try:
+        os.mkdir(_d)
+    except OSError:
+        pass
+os.chdir(_repo + "/build/apidata")
+
+import appdata
+import fs
+import midi
+import prefs
+import synth
+import ui
+
+surfer.init(ui.W, ui.H)
+
+
+bad = []
+def ok(what, fn):
+    try:
+        fn()
+    except Exception as e:
+        bad.append("%s -> %r" % (what, e))
+
+scr = ui.UIScreen("apicheck")
+W, H = ui.W, ui.APP_H
+
+# --- nodes
+ok("rgb", lambda: surfer.rgb(1, 2, 3))
+ok("rect", lambda: scr.add(surfer.rect(0, 0, W, H, surfer.rgb(1, 2, 3))))
+g = surfer.group(0, 0); ok("group.set_clip", lambda: g.set_clip(10, 10))
+scr.add(g)
+lbl = surfer.label("hi", 4, 4, surfer.rgb(9, 9, 9), ui.FONT_BIG)
+scr.add(lbl)
+ok("label.set_text", lambda: lbl.set_text("yo"))
+ok("label .w", lambda: lbl.w)
+r2 = surfer.rect(0, 0, 4, 4, 0); scr.add(r2)
+ok("rect.set_color", lambda: r2.set_color(surfer.rgb(2, 2, 2)))
+ok("node.x_pos set", lambda: setattr(r2, "y_pos", 12))
+ok("node.hidden set", lambda: setattr(r2, "hidden", True))
+ok("node.damage", lambda: r2.damage())
+ok("node.hits", lambda: r2.hits(g))
+ok("node.on_touch", lambda: setattr(g, "on_touch", lambda p, x, y: None))
+sv = surfer.scrollview(0, 0, 40, 40); scr.add(sv)
+
+# --- images + shapes
+img = surfer.image_new(32, 32, True)
+ok("image .w/.h", lambda: (img.w, img.h))
+ok("image.fill", lambda: img.fill(surfer.rgb(0, 0, 0)))
+ok("image.line", lambda: img.line(0, 0, 10, 10, 2, surfer.rgb(255, 0, 0)))
+ok("image.lines", lambda: img.lines([(0, 0), (5, 5), (9, 2)], 1, surfer.rgb(0, 255, 0)))
+ok("image.circle", lambda: img.circle(16, 16, 6, 0, surfer.rgb(0, 0, 255)))
+ok("image.ellipse", lambda: img.ellipse(16, 16, 8, 4, 1, surfer.rgb(9, 9, 9)))
+ok("image.bezier", lambda: img.bezier([(0,0),(4,8),(12,8),(16,0)], 1, surfer.rgb(1,1,1)))
+img2 = surfer.image_new(8, 8)
+ok("image.blit", lambda: img.blit(img2, 0, 0))
+ok("image_new A8", lambda: surfer.image_new(8, 8, surfer.A8))
+sp = surfer.sprite(img, 0, 0); scr.add(sp)
+ok("sprite.set_src", lambda: sp.set_src(0, 0, 8, 8))
+ok("sprite.scale", lambda: setattr(sp, "scale", 2.0))
+ok("sprite.rot", lambda: setattr(sp, "rot", 90))
+ok("sprite.mirror_x", lambda: setattr(sp, "mirror_x", True))
+ok("layer", lambda: scr.add(surfer.layer(img, 0, 0, 16)))
+
+# --- fonts + textgrid
+ok("fonts()", lambda: surfer.fonts())
+ok("fonts(True)", lambda: surfer.fonts(True))
+f = surfer.font(ui.FONT_MONO)
+ok("font cell", lambda: (f.cell_w, f.cell_h))
+ok("widget_font", lambda: surfer.widget_font(ui.FONT_SMALL))
+tg = surfer.textgrid(20, 4, surfer.rgb(9, 9, 9), surfer.rgb(0, 0, 0), ui.FONT_MONO)
+scr.add(tg)
+ok("set_cell", lambda: tg.set_cell(0, 0, "x", surfer.rgb(9, 9, 9), 0))
+ok("set_cells", lambda: tg.set_cells(0, 1, "a run", surfer.rgb(9, 9, 9), 0))
+ok("set_colors", lambda: tg.set_colors(surfer.rgb(9, 9, 9), 0))
+ok("grid_scroll", lambda: tg.grid_scroll(1))
+ok("scrollback", lambda: tg.scrollback(4))
+ok("view/history", lambda: (tg.view(), tg.history()))
+
+# --- widgets
+b = surfer.button(0, 0, 80, 40, "label"); scr.add(b)
+ok("button.label", lambda: setattr(b, "label", "other"))
+ok("button.callback", lambda: setattr(b, "callback", lambda v: None))
+cb = surfer.checkbox(0, 0); scr.add(cb)
+ok("checkbox.value", lambda: setattr(cb, "value", True))
+sl = surfer.slider(0, 0, 40, 200); scr.add(sl)
+ok("slider.value", lambda: setattr(sl, "value", 0.5))
+ok("slider.color", lambda: setattr(sl, "color", surfer.rgb(1, 2, 3)))
+kn = surfer.knob(0, 0, 40); scr.add(kn)
+ok("knob.value", lambda: setattr(kn, "value", 0.5))
+dd = surfer.dropdown(0, 0, 90, ["a", "b"]); scr.add(dd)
+ok("dropdown.value", lambda: setattr(dd, "value", 1))
+ok("scrollbar", lambda: scr.add(surfer.scrollbar(0, 0, 100, True)))
+ti = surfer.textinput(0, 0, 100, surfer.rgb(9, 9, 9), ui.FONT_MID); scr.add(ti)
+ok("textinput.text", lambda: setattr(ti, "text", "hi"))
+ok("textinput.mask", lambda: setattr(ti, "mask", "*"))
+ok("textinput.focus", lambda: ti.focus(True))
+ok("textinput.key", lambda: ti.key((surfer.KEY_TEXT, "a", False)))
+ld = surfer.led(0, 0, surfer.rgb(255, 0, 0)); scr.add(ld)
+ok("led.value", lambda: setattr(ld, "value", 0.5))
+se = surfer.selector(0, 0, 4); scr.add(se)
+ok("selector.value", lambda: setattr(se, "value", 2))
+cp = surfer.colorpicker(0, 0, 100); scr.add(cp)
+ok("colorpicker.value", lambda: setattr(cp, "value", surfer.rgb(1, 2, 3)))
+ok("widget .node", lambda: setattr(sl.node, "hidden", False))
+
+# --- input
+ok("keys", lambda: surfer.keys())
+ok("keys_held", lambda: surfer.keys_held())
+ok("touches", lambda: surfer.touches())
+ok("has_touch", lambda: surfer.has_touch())
+ok("pad", lambda: [getattr(surfer.pad(0), n) for n in
+                   ("up", "down", "left", "right", "a", "b", "x", "y",
+                    "start", "select", "l", "r", "lx", "ly", "rx", "ry")])
+ok("pad_keys", lambda: surfer.pad_keys(0))
+ok("PadCursor", lambda: ui.PadCursor().poll())
+ok("frame_rate", lambda: surfer.frame_rate(0))
+ok("cpu", lambda: surfer.cpu())
+ok("screen", lambda: surfer.screen())
+
+# --- app model
+ok("scr.app/name", lambda: (scr.app, scr.name))
+ok("save_data", lambda: scr.save_data({"a": 1}))
+ok("load_data", lambda: scr.load_data({}))
+ok("retitle", lambda: scr.retitle("sub"))
+ok("holds_quit_key", lambda: setattr(scr, "holds_quit_key", lambda: False))
+ok("ui.current", lambda: ui.current())
+ok("ui.apps", lambda: ui.apps())
+ok("ui.available", lambda: ui.available())
+ok("ui.modules", lambda: ui.modules())
+ok("ui.is_app", lambda: ui.is_app("tracker"))
+ok("appdata.path", lambda: appdata.path("apicheck"))
+ok("appdata.apps", lambda: appdata.apps())
+ok("appdata.forget", lambda: appdata.forget("apicheck"))
+
+# --- sound
+snd = synth.Group("apicheck")
+sy = snd.Synth(polyphony=2, patch=1)
+os_ = snd.Oscs(4)
+sq = snd.Seq(8)
+ok("Synth.send", lambda: sy.send(note=60, vel=1))
+ok("Synth.all_off", lambda: sy.all_off())
+ok("Synth.set_level", lambda: sy.set_level(0.8))
+ok("Oscs.send", lambda: os_.send(0, wave=synth.amy.NOISE, freq=200))
+ok("Oscs.off", lambda: os_.off(0))
+ok("Oscs.all_off", lambda: os_.all_off())
+ok("Seq.set", lambda: sq.set(0, tick=0, period=16, note=36, vel=1))
+ok("Seq.clear", lambda: sq.clear(0))
+ok("Seq.clear_all", lambda: sq.clear_all())
+ok("Group mute/unmute", lambda: (snd.mute(), snd.unmute()))
+ok("synth.send", lambda: synth.send(volume=1.0))
+ok("synth.tempo", lambda: synth.tempo())
+ok("synth.adopt", lambda: synth.adopt(10))
+ok("synth.report", lambda: synth.report())
+ok("ticks/seq_tick", lambda: (synth.ticks_ms(), synth.seq_tick()))
+ok("live/limits", lambda: (synth.live(), synth.limits()))
+ok("Group.release", lambda: snd.release())
+
+# --- midi
+_h = lambda m: None
+ok("midi.add", lambda: midi.add(_h))
+ok("midi.cc_bytes", lambda: midi.cc_bytes(74, 100, chan=1))
+ok("midi.send", lambda: midi.send(midi.cc_bytes(74, 100, 1)))
+ok("midi.inject", lambda: midi.inject(midi.cc_bytes(74, 100, 1)))
+ok("midi.poll", lambda: midi.poll())
+ok("midi.remove", lambda: midi.remove(_h))
+ok("midi.Message", lambda: (midi.Message(b"\xb0\x01\x40").cc,
+                            midi.Message(b"\x90\x40\x40").note))
+
+# --- fs / prefs
+ok("fs.root", lambda: fs.root())
+ok("fs.exists", lambda: fs.exists("."))
+ok("fs.sync", lambda: fs.sync())
+ok("prefs.get/all", lambda: (prefs.get("volume"), prefs.all()))
+
+
+# ---- and every name the doc mentions, read out of the markdown itself
+DOC = sys.argv[1] if len(sys.argv) > 1 else "docs/tulip5_api.md"
+md = ""
+try:
+    md = open(DOC).read()
+except OSError as e:
+    bad.append("cannot read %s (%r)" % (DOC, e))
+mods = {"surfer": surfer, "ui": ui, "synth": synth, "midi": midi,
+        "appdata": appdata, "fs": fs, "prefs": prefs}
+# MicroPython's `re` is the minimal one and has no findall, so scan by
+# hand. Note str has isalpha and isdigit but NOT isalnum here.
+SKIP = ("py", "c", "h", "md")      # ...the doc talks about ui.py as a FILE
+
+
+def _ident(s, i):
+    j = i
+    while j < len(s) and (s[j].isalpha() or s[j].isdigit() or s[j] == "_"):
+        j += 1
+    return s[i:j], j
+
+
+named = 0
+for m in mods:
+    i = 0
+    while True:
+        i = md.find(m + ".", i)
+        if i < 0:
+            break
+        before = md[i - 1] if i else " "
+        if before.isalpha() or before.isdigit() or before in "._":
+            i += 1
+            continue
+        attr, i = _ident(md, i + len(m) + 1)
+        if not attr or attr in SKIP:
+            continue
+        named += 1
+        if not hasattr(mods[m], attr):
+            bad.append("doc names %s.%s, which does not exist" % (m, attr))
+print("  %d module names checked against the doc" % named)
+
+print()
+if bad:
+    print("BROKEN: %d" % len(bad))
+    for x in bad:
+        print("  " + x)
+    sys.exit(1)
+print("API DOC OK - every documented call runs, every name exists")

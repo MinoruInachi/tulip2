@@ -1,0 +1,775 @@
+# The Tulip 5 API
+
+Everything Tulip 5 gives you from Python. Modelled on
+[tulipcc's `tulip_api.md`](https://github.com/shorepine/tulipcc/blob/main/docs/tulip_api.md),
+and deliberately a different document: Tulip 5 is a rewrite, LVGL is gone,
+and the drawing layer is [surfer](https://github.com/shorepine/surfer) — a
+small retained-mode compositor — rather than a widget toolkit.
+
+**Every picture below is a real framebuffer dump** from `make shots`, the
+same headless path `make test` uses, so they cannot drift from what the
+machine actually draws.
+
+![tulip5](img/midicontrol.png)
+
+- [General](#general)
+- [The filesystem and the shell](#the-filesystem-and-the-shell)
+- [The editor](#the-editor)
+- [Your first app](#your-first-app)
+- [The app model](#the-app-model)
+- [Saving an app's data](#saving-an-apps-data)
+- [Drawing](#drawing)
+- [Images and shapes](#images-and-shapes)
+- [Fonts and text](#fonts-and-text)
+- [Widgets](#widgets)
+- [Input](#input)
+- [Sound](#sound)
+- [MIDI](#midi)
+- [Settings](#settings)
+- [Building and testing](#building-and-testing)
+- [The apps that ship](#the-apps-that-ship)
+
+---
+
+## General
+
+Tulip 5 boots into a Python prompt drawn on the panel itself. On the
+desktop that panel is an SDL window; on the device it is the 1024x600
+DSI screen; in a browser it is a canvas. The same code runs on all three.
+
+```python
+# Several apps are alive at once and one is on screen.
+#   ^Q      quits the app you are looking at (same as the red x)
+#   ^Tab    moves to the next one, wrapping, the REPL included
+# The REPL is app #0 — the thing there is nothing to quit to, which is
+# why its task-bar button has no close box.
+
+# Reboot the machine. TWO taps in the settings app, and at the prompt it
+# returns a message instead of resetting on a build whose `machine` has
+# no reset (desktop, web).
+reboot()
+
+# Clear the console.
+clear
+```
+
+The screen an app gets is **not** the whole panel. The task bar owns the
+bottom `ui.BAR_H` permanently:
+
+```python
+import ui
+ui.W        # 1024 — the panel's width
+ui.H        # 600  — the PHYSICAL height, which only surfer.init() wants
+ui.BAR_H    # 54   — the task bar's strip along the bottom
+ui.APP_H    # 546  — ui.H - ui.BAR_H: what an app may draw into
+
+W, H = ui.W, ui.APP_H     # every app starts like this
+```
+
+---
+
+## The filesystem and the shell
+
+Every target gets one user directory and boots into it, so a `.py` you
+drop there is importable by name.
+
+| | where |
+|---|---|
+| desktop | `~/.local/share/tulipcc2/` (or `~/Documents/tulipcc2/`) |
+| device | `/` — the board's `vfs` FAT partition |
+| web | `/tulipcc2/`, on IndexedDB, so files survive a reload |
+
+`pysh` is the shell, and it is always imported at the prompt:
+
+```python
+ls                      # bare, no parens — it is an object with a repr
+ls("/some/dir")
+pwd
+cd("mydir")
+cat("notes.txt")
+head("long.py", 20)
+cp("a.py", "b.py")
+mv("a.py", "b.py")
+rm("old.py")            # rm("tree", recursive=True) for a directory
+mkdir("stuff")
+rmdir("stuff")
+df                      # free space
+man                     # the list of all of these
+clear
+```
+
+```python
+import fs
+fs.root()               # this target's user directory, with a trailing /
+fs.setup()              # make it, chdir into it, put it on sys.path (boot does this)
+fs.sync()               # web only: flush writes to IndexedDB. A no-op elsewhere.
+fs.exists("f.py")
+fs.mkdir("d")           # mkdir -p for one component; already-there is success
+```
+
+---
+
+## The editor
+
+`edit()` opens **tulip-pye**, a fork of robert-hh's Micropython-Editor
+with syntax colouring, a toolbar and a file dialog.
+
+![editor](img/editor.png)
+
+```python
+edit("myapp.py")        # ...or edit() for an empty buffer that asks on save
+```
+
+| key | |
+|---|---|
+| `^S` | save (a named buffer just writes — no prompt) |
+| `^Q` | quit (asks in a window if the buffer is dirty) |
+| `^O` | open a file into this buffer |
+| `^R` | read a file IN at the caret |
+| `^F` | find, `^H` replace |
+| `^Z` | undo |
+| `^V` / `^Y` | page down / up (nano's keys, for a laptop with no PgUp) |
+| tab | indent by one unit of 4, and backspace removes all four |
+
+Several editors run at once, each with its own task-bar slot; the bar
+draws the filename under the app name so you can tell them apart. A
+finger drags the view one line per cell of travel, and letting go puts
+the caret where you pointed.
+
+---
+
+## Your first app
+
+Here is a complete Tulip 5 app. It is [`docs/hello.py`](hello.py) in this
+repo — put it in your user directory and `import hello`.
+
+![hello](img/hello.png)
+
+```python
+# hello.py — the smallest Tulip 5 app that is still a real one.
+import surfer
+import ui
+
+W, H = ui.W, ui.APP_H
+
+BG = surfer.rgb(16, 18, 24)
+INK = surfer.rgb(230, 234, 240)
+DIM = surfer.rgb(130, 138, 156)
+VAL = surfer.rgb(120, 200, 255)
+
+
+def main():
+    # Anything the frame hook and the callbacks share lives here. A dict
+    # rather than globals, so a second copy of the app cannot tread on
+    # the first — several apps run at once and one of them may be you.
+    state = {"beats": 0, "level": 0.5}
+
+    # An app IS a UIScreen: a group to build into, a name for the task
+    # bar, and hooks. Every hook is optional.
+    scr = ui.UIScreen("hello", frame=lambda s: tick(),
+                      quit=lambda s: scr.save_data(state))
+
+    # ...and it remembers what it had.
+    state.update(scr.load_data({}) or {})
+
+    scr.add(surfer.rect(0, 0, W, H, BG))
+    scr.add(surfer.label("hello, tulip", 40, 36, INK, ui.FONT_BIG))
+
+    readout = surfer.label("", 40, 300, VAL, ui.FONT_MID)
+    scr.add(readout)
+
+    # A slider is VERTICAL when it is taller than it is wide, horizontal
+    # when it is wider. The shape is the orientation; there is no flag.
+    level = surfer.slider(40, 130, 320, 40)
+    scr.add(level)
+
+    def moved(v):
+        state["level"] = v
+        readout.set_text("level %.2f   beats %d" % (v, state["beats"]))
+    level.callback = moved
+    level.value = state["level"]
+
+    def reset(_pressed):
+        state["beats"] = 0
+        moved(level.value)
+    b = surfer.button(40, 200, 160, 48, "reset")
+    b.callback = reset
+    scr.add(b)
+
+    dot = surfer.rect(420, 140, 24, 24, VAL)
+    scr.add(dot)
+
+    def tick():
+        """The frame hook. The HOST owns the loop — an app builds its UI
+        and RETURNS, and this is called once a frame while the app is on
+        screen. Return False to quit."""
+        state["beats"] += 1
+        dot.y_pos = 140 + (state["beats"] // 20 % 8) * 12
+        if state["beats"] % 20 == 0:
+            moved(level.value)
+
+    moved(state["level"])
+    scr.present()          # ...and put it on screen
+    return scr
+
+
+if __name__ == "__main__":
+    surfer.init(W, ui.H)   # standalone: bring up our own window
+    main()
+    ui.run_standalone()    # ...and host the loop ourselves
+else:
+    main()                 # imported by the launcher: just build and present
+```
+
+Four things in there are the whole model, and getting any of them wrong
+is the usual way a first app misbehaves:
+
+1. **The host owns the loop.** An app builds its UI and *returns*. It may
+   not sit in `while surfer.tick()`, because a loop that never returns is
+   a loop no other app can run beside.
+2. **`frame` is called once a frame, only while your app is on screen.**
+   A backgrounded app is fully suspended — hidden, and `frame` stops
+   being called. Return `False` from it to quit.
+3. **`surfer.init()` is guarded by `__name__`.** Calling it while a host
+   is running is the *soft-reset* path: it tears the scene down and
+   invalidates every node the host still holds, console included.
+4. **State lives in a dict, not in globals**, because a second instance
+   of your app is one launcher tap away.
+
+---
+
+## The app model
+
+```python
+import ui
+
+scr = ui.UIScreen("myapp",
+                  activate=lambda s: ...,    # came to the front
+                  deactivate=lambda s: ...,  # went to the back, still alive
+                  quit=lambda s: ...,        # going away for good
+                  frame=lambda s: ...,       # once a frame while on screen
+                  game=False)                # True: wants the frame-rate lock
+
+scr.add(node)              # add to the app's group; add(node, x, y) sets pos too
+scr.present()              # make this the app on screen
+scr.deactivate()           # off screen, still alive
+scr.quit()                 # gone: hooks run, nodes freed, slot released
+scr.switch()               # the next app in start order, wrapping
+scr.retitle("file.py")     # a second, dim line under the name on the bar
+scr.name                   # "myapp", or "myapp 2" for a second instance
+scr.app                    # "myapp" always — what saved data is keyed by
+```
+
+```python
+ui.current()               # the UIScreen on screen, or None
+ui.apps()                  # every running UIScreen
+ui.start("tracker")        # focus it if running, else import it
+ui.run("tracker")          # ...and host the loop (for a standalone script)
+ui.available()             # every app the launcher would list
+ui.modules()               # everything importable, app or not
+ui.is_app("tracker")       # does it follow the protocol?
+```
+
+**An app may REFUSE to quit** by returning `False` from its quit hook —
+nothing is torn down and it stays on screen. Exactly one app uses it: the
+editor, which puts an unsaved-changes window up and acts on the answer.
+
+**An app may hold `^Q`** by setting a predicate, for when `^Q` is the only
+Cancel a modal has:
+
+```python
+scr.holds_quit_key = lambda: my_dialog_is_open
+```
+
+`^Tab` is never held: switching leaves the app alive and exactly where it
+was.
+
+**An app's exception kills THAT APP, not the machine.** The traceback
+prints to the console, the app quits, and the screen goes back to the
+REPL. It is still a crash — it just costs one app.
+
+---
+
+## Saving an app's data
+
+One file per app under `data/`, named after the app, holding a Python
+literal you can open in the editor.
+
+```python
+scr.save_data({"cc": [1, 2, 3], "on": True})
+d = scr.load_data({})          # the default when there is nothing saved
+```
+
+```python
+import appdata
+appdata.save("myapp", obj)     # without a screen — same file
+appdata.load("myapp", default)
+appdata.forget("myapp")        # delete it; True if there was any
+appdata.apps()                 # every app with something saved
+appdata.path("myapp")          # "data/myapp.py"
+```
+
+Two things to know:
+
+- **Only what `repr` round-trips can be saved** — dicts, lists, tuples,
+  strings, numbers, bools, None. An object of your own comes back as
+  `<Foo object at 0x…>`, so `save()` checks and refuses rather than
+  leaving you a file that only fails next boot.
+- **It is keyed by `scr.app`, not `scr.name`.** The bar calls a second
+  editor `edit 2`; its settings are still the editor's.
+
+This is *not* `prefs.py`, which is the machine's own settings — fonts,
+volume, wifi — read at boot before there is a console.
+
+---
+
+## Drawing
+
+surfer is a retained-mode scene graph. You make nodes, add them to a
+parent, and the compositor repaints only what changed. **There is no
+draw-this-now call**: moving a node is a position change, and the
+compositor repaints what it uncovers.
+
+```python
+import surfer
+
+surfer.screen()                     # the root node
+surfer.rgb(r, g, b)                 # a packed colour
+
+g = surfer.group(x, y)              # positions its children; draws nothing
+g.set_clip(w, h)                    # ...and now it clips AND is hittable
+r = surfer.rect(x, y, w, h, color)
+s = surfer.sprite(img, x, y)
+l = surfer.label("text", x, y, color, font)
+tg = surfer.textgrid(cols, rows, fg, bg, font)
+sv = surfer.scrollview(x, y, w, h)  # drag/flick with momentum
+ly = surfer.layer(img, x, y, view_w)   # a window onto a wide image
+```
+
+Every node:
+
+```python
+n.x_pos, n.y_pos          # position, settable
+n.w, n.h                  # size — READ ONLY (a rect cannot be resized)
+n.hidden = True           # WRITE ONLY: you cannot read back what is up
+n.add(child)
+n.detach()                # take it out of the tree, keep it alive
+n.destroy()
+n.damage()                # force a repaint (after retinting, say)
+n.hits(other)             # do these two nodes OVERLAP? (not a point test)
+n.on_touch = fn           # fn(phase, x, y); phase is TOUCH_DOWN/MOVE/UP
+n.set_color(c)            # RECTS only — a silent no-op on a label
+n.set_text("...")         # labels
+```
+
+Five rules that account for most surprises:
+
+- **A hit walks UP from the topmost node.** A handler on a full-screen
+  rect *behind* some cards never fires — it is their sibling, not their
+  ancestor. Put the handler on a common ancestor group.
+- **A row of things you can tap is a GROUP with the handler on the
+  group**, sized with `set_clip` — not a rect with labels stacked on top,
+  which leaves the labels dead and only the gaps clickable.
+- **A label's colour is baked when the node is made.** `set_color` guards
+  on node type and silently does nothing to a label. If a colour must
+  change, put it in a rect.
+- **`hidden` is write-only.** Remember what you put up.
+- **A node cannot be resized.** Show and hide N of them instead.
+
+---
+
+## Images and shapes
+
+Images are made once, drawn into once, and then blitted. **Never draw
+into an image in the frame path.**
+
+```python
+img = surfer.image(png_bytes)          # decode a PNG (at load time!)
+img = surfer.image(bytes, True)        # ...as an A8 tintable mask
+img = surfer.image_new(w, h)           # 0/False = opaque 565
+img = surfer.image_new(w, h, True)     # ARGB, with alpha
+img = surfer.image_new(w, h, surfer.A8)   # a tintable mask
+img.w, img.h
+img.destroy()
+
+img.fill(color)
+img.line(x0, y0, x1, y1, width, color)
+img.lines([(x, y), ...], width, color)
+img.circle(cx, cy, r, width, color)    # width 0 = filled
+img.ellipse(cx, cy, rx, ry, width, color)
+img.bezier([(x0,y0), (x1,y1), (x2,y2), (x3,y3)], width, color)  # 3 or 4 points
+img.blit(src, x, y)
+
+sp = surfer.sprite(img, x, y)
+sp.set_src(x, y, w, h)                 # pick a cell out of an atlas
+sp.scale = 2.0                         # uniform, 1/16..16
+sp.rot = 90                            # quarter turns only
+sp.tint = surfer.rgb(255, 0, 0)        # A8 images only
+sp.mirror_x = True
+```
+
+**A8 is the trick worth knowing.** An A8 image is a silhouette whose
+`tint` colours it, so one asset is every colour on the panel and a
+retint costs a repaint and no pixels. What it costs is *shading*: alpha
+is coverage, not lightness, so a dark rim becomes see-through rather than
+dark. A8 art is drawn for a dark background.
+
+`rally` draws all fifteen of its card faces this way at load time, from
+shape calls into one atlas image — no art files at all:
+
+![rally](img/rally.png)
+
+---
+
+## Fonts and text
+
+Tulip 5 ships **no fonts of its own**. Every face is a surfer built-in
+reached by name, and the house faces live in one place, `ui.py`, so that
+changing the house style is a single edit.
+
+```python
+ui.FONT_SMALL   # "ui12"    Roboto, antialiased
+ui.FONT_MID     # "ui16"
+ui.FONT_BIG     # "ui28"
+ui.FONT_MONO    # "mono16"  JetBrains Mono — the console and the editor
+
+surfer.fonts()          # every registered face
+surfer.fonts(True)      # ...the monospace subset
+f = surfer.font("mono16")
+f.cell_w, f.cell_h      # a mono face's cell — compute layouts FROM this
+surfer.widget_font("ui12")   # the face buttons and dropdowns draw with
+```
+
+![fontshow](img/fontshow.png)
+
+**Centre labels by measuring them.** A label node carries the width of
+its own text once built, so `x = cx - n.w // 2` is exact at any face.
+Estimating px-per-glyph works right up until the house font changes.
+
+A **textgrid** is a grid of character cells — the console and the editor
+are both one. It sizes its cell from `M`, so it refuses a proportional
+face.
+
+```python
+tg = surfer.textgrid(cols, rows, fg, bg, "mono16")
+tg.set_cell(col, row, "x", fg, bg)
+tg.set_cells(col, row, "a whole run", fg, bg)   # one call, ~4x faster
+tg.set_colors(fg, bg)
+tg.grid_scroll(rows)
+tg.scrollback(10)          # keep 10 screens of history
+tg.view(), tg.history()
+```
+
+`tracker` is *all* textgrid — one grid node and a backing rect, no widget
+anywhere, because a tracker's screen genuinely is a grid of text:
+
+![tracker](img/tracker.png)
+
+---
+
+## Widgets
+
+The widget set is deliberately small and does not grow casually. Every
+one reports through `.callback` and holds its state in `.value`.
+
+![widgets](img/widgets.png)
+
+```python
+b  = surfer.button(x, y, w, h, "label")   # .callback(True) on release; .label
+c  = surfer.checkbox(x, y)                # .value is a bool
+sl = surfer.slider(x, y, w, h)            # .value 0..1 float
+kn = surfer.knob(x, y, size)              # .value 0..1; size < 52 gets the small art
+dd = surfer.dropdown(x, y, w, ["a", "b"]) # .value is the index
+sb = surfer.scrollbar(x, y, length, True)   # True = vertical (positional)
+ti = surfer.textinput(x, y, w, color, font)
+ld = surfer.led(x, y, color)              # .value is a BRIGHTNESS, so a blink can fade
+se = surfer.selector(x, y, n)             # a knob with n detents; .value is an index
+cp = surfer.colorpicker(x, y, size)       # .value is a packed colour
+
+w.callback = fn            # fn(value)
+w.value = 0.5
+w.color = surfer.rgb(...)  # knob, selector, slider cap, led — one A8 asset, any colour
+w.node                     # the underlying node: w.node.hidden = True
+scr.add(w)                 # widgets go on a screen like nodes
+```
+
+**Orientation is the shape, not a flag.** `slider(x, y, 240, 40)` is
+horizontal; `slider(x, y, 40, 240)` is vertical. And a cross-axis
+narrower than 30px gets the *compact* art — a thin bar with a small
+handle — for dense panels.
+
+**The declared size is the grab area.** A slider clips its group to the
+width you asked for, so that number is a *touch* number first. On the
+169dpi panel a pixel is 0.15mm, and the guidelines are Apple's 6.9mm and
+Google's 9.0mm — so a 24px control is 3.6mm and too small to hit,
+however aimable it looks in the SDL window at 110dpi. **The desktop
+window is always coarser than the panel, so chrome that feels fine under
+a mouse is not evidence.** `SURF_NATIVE=1` gets closer.
+
+A **textinput** draws the text and nothing else — no box, no border — so
+a field in practice is a rect with one of these on top:
+
+```python
+ti.text, ti.caret
+ti.focus(True)
+ti.mask = "*"              # a password field; the buffer is untouched
+for k in surfer.keys():
+    if not ti.key(k):      # returns False if it did not consume the event
+        ...                # ...so Enter and hotkeys fall through to you
+```
+
+---
+
+## Input
+
+**Input goes to the app on screen**, and taking it is that app's choice —
+every app drains the same queue.
+
+```python
+for kind, text, shift in surfer.keys():
+    if kind == surfer.KEY_TEXT:
+        print(text)
+    elif kind == surfer.KEY_LEFT:
+        ...
+# KEY_TEXT LEFT RIGHT UP DOWN PGUP PGDN HOME END BACKSPACE DELETE ENTER
+
+surfer.keys_held()          # what is down right now
+surfer.has_touch()
+surfer.touches()            # ((id, x, y), ...) — up to 5 contacts, stable ids
+```
+
+Touch reaches widgets and node handlers as single-pointer events:
+
+```python
+def on_touch(phase, x, y):
+    if phase == surfer.TOUCH_DOWN:
+        ...
+    # TOUCH_MOVE, TOUCH_UP
+node.on_touch = on_touch
+```
+
+> **Multitouch caveat.** The panel reports 5 contacts and
+> `surfer.touches()` gives you all of them — `paint` and `voices` use it.
+> But the *widget* dispatch path has one capture slot and no contact id,
+> so you cannot drag three sliders with three fingers. Use
+> `surfer.touches()` yourself for that today.
+
+Gamepads — USB XInput and the i2c Qw/ST Pad — merge with the keyboard
+onto four pad slots:
+
+![padtest](img/padtest.png)
+
+```python
+p = surfer.pad(0)
+p.up, p.down, p.left, p.right, p.a, p.b, p.x, p.y
+p.start, p.select, p.l, p.r
+p.lx, p.ly, p.rx, p.ry      # analog sticks
+surfer.pad_keys(0)          # which slot the keyboard feeds (arrows + WASD)
+
+cur = ui.PadCursor()        # a d-pad as arrow-key events, for text apps
+for k in cur.poll():        # ...shaped exactly like surfer.keys() tuples
+    ...
+```
+
+---
+
+## Sound
+
+AMY is the synth. **Its numbers are global** — synths, oscillators and
+sequencer slots are machine-wide — and several apps are alive at once, so
+`synth.py` hands them out rather than letting apps hardcode them.
+
+![gamma9001](img/gamma9001.png)
+
+```python
+import synth
+
+snd  = synth.Group("myapp")            # one app's holdings, under one name
+bass = snd.Synth(polyphony=2, patch=1) # an AMY instrument
+oscs = snd.Oscs(7)                     # raw oscillators
+song = snd.Seq(64)                     # sequencer slots
+
+scr = ui.UIScreen("myapp",
+                  activate=lambda s: snd.unmute(),
+                  deactivate=lambda s: snd.mute(),
+                  quit=lambda s: snd.release())
+```
+
+Those three hooks are the point, and `unmute` really is the mirror of
+`mute`: a `Seq` remembers every event it wrote and puts it back, `Oscs`
+accumulates what each osc has been told, `Synth` restores its level.
+
+```python
+bass.send(note=60, vel=1)      # ...and every other amy keyword
+bass.all_off()
+bass.set_level(0.8)
+
+oscs.send(0, wave=synth.amy.NOISE, freq=200)
+oscs.off(0)
+oscs.all_off()
+
+song.set(0, tick=0, period=16, note=36, vel=1)   # one event in slot 0
+song.clear(0)
+song.clear_all()
+
+synth.send(volume=1.0)         # what is genuinely machine-wide
+synth.tempo()                  # READ the machine's tempo and adopt it
+synth.tempo(120)               # ...only a tempo control should set it
+synth.adopt(10)                # share one of AMY's standing synths
+synth.report()                 # who holds what
+synth.ticks_ms(), synth.seq_tick()
+synth.live(), synth.limits()
+```
+
+Rules that are easy to break and hard to notice:
+
+- **A music box does not stop when you switch away from it.** Load a drum
+  machine and a bass line and they run together, on one clock, while you
+  are off in the REPL. Games and instruments *do* stop — a held note is
+  not music anyone asked to keep hearing.
+- **Never `sequencer_run=0`.** That stops the whole machine, including
+  every other app's pattern. Mute your own `Seq` instead.
+- **There is one tempo.** Read it with `synth.tempo()` and adopt it;
+  do not re-assert your own on activate, or switching windows drags the
+  tempo around.
+- **A drum kit only sounds on a synth number that is also a MIDI
+  channel** (1..16), because AMY plays kits by sending notes back out
+  through MIDI. Use `synth.adopt(10)`.
+- **With no AMY at all** (web) every allocation still succeeds and every
+  send is dropped, so an app has one code path instead of `if not SND`
+  down every function.
+
+---
+
+## MIDI
+
+![midimon](img/midimon.png)
+
+```python
+import midi
+
+# IN — a callback on top of a poll, because messages arrive on another
+# thread and MicroPython is not reentrant. tulip.py drains the ring once
+# a frame, before your app's frame(), so you see this frame's moves.
+def got(m):
+    print(m.kind, m.chan, m.a, m.b)   # chan is 1-BASED, like AMY's synths
+    if m.cc:
+        controller, value = m.cc
+    if m.note:
+        note, velocity = m.note       # a note-on with vel 0 IS a note-off
+midi.add(got)
+midi.remove(got)
+
+# OUT — two exits, and they are different acts.
+midi.send(midi.cc_bytes(74, 100, chan=1))     # onto the WIRE
+midi.inject(midi.cc_bytes(74, 100, chan=1))   # ...as if it had ARRIVED
+```
+
+`inject` goes through AMY's own receive path, so AMY plays it and every
+subscriber hears it and nothing can tell it from a controller on the
+desk. That is what makes an on-screen control surface play the machine it
+is running on — `midicontrol`'s "send to apps" checkbox is exactly this.
+
+**AMY sees incoming MIDI too, and first.** MIDI channel *n* plays AMY
+synth *n*, which is why a keyboard makes sound with no app running.
+`midi.add` is a tap, not an interception.
+
+---
+
+## Settings
+
+`settings` is the app; `prefs.py` is the file behind it — one file of
+plain Python in your user directory, `tulip_settings.py`, which you can
+`edit()` and read out loud.
+
+![settings](img/settings.png)
+
+```python
+import prefs
+prefs.get("volume")
+prefs.set("volume", 1.5)     # in memory; the caller applies it live
+prefs.save()                 # ...and written for next boot
+prefs.all()
+```
+
+Fonts apply to anything drawn *after* the change, colour and volume apply
+immediately, and wifi is device-only and not yet wired to a radio.
+
+---
+
+## Building and testing
+
+```
+make submodules   # one-time after clone
+make mac          # mpy-cross + unix port + surfer (SDL2)
+make run          # boot tulip mode
+make test         # headless smoke test + screenshot — the acceptance test
+make lint         # call arity, no build, no run
+make shots        # every app's picture for the README gallery
+make app          # a real macOS .app bundle
+make esp32-p4x    # the device (chip rev v3.x); esp32-p4 for older v1.x
+make web          # tulip mode in a canvas
+```
+
+Per-area headless tests, all of which must stay green: `test-synth`,
+`test-edit`, `test-rally`, `test-rally-ui`, `test-taskbar`,
+`test-tracker`, `test-midicontrol`, `test-crash`.
+
+**surfer nodes cannot be walked from Python**, so anything a test needs to
+know has to be *reported*. That is why `taskbar.layout()`,
+`scr.tools`/`scr.files` in the editor and `scr.view` in midicontrol
+exist — each is an app saying what it drew.
+
+Useful environment variables:
+
+```
+SURF_SHOT=out.ppm         dump the framebuffer
+SURF_SHOT_FRAME=60        ...on this frame
+SURF_REPL_FEED=$'import x\n'   type into the on-screen REPL
+SURF_NATIVE=1             one framebuffer pixel per PHYSICAL display pixel
+SURF_SCALE=2              an N x window, clamped to the desktop
+SURF_STATS=1              frame time statistics
+```
+
+---
+
+## The apps that ship
+
+Every one is in the launcher, and every picture is a real framebuffer
+dump.
+
+| | |
+|---|---|
+| [tracker](img/tracker.png) | four-channel pattern tracker, all textgrid |
+| [midicontrol](img/midicontrol.png) | 16 faders + 16 knobs sending MIDI CC |
+| [amyboard](img/amyboard.png) | the AMYboard panel, with MIDI-CC learn |
+| [tb303](img/tb303.png) | a Roland TB-303 over one AMY oscillator |
+| [gamma9001](img/gamma9001.png) | the drum machine |
+| [voices](img/voices.png) | Juno-6 and DX7 banks, multitouch keyboard |
+| [midimon](img/midimon.png) | incoming MIDI as hex beside plain English |
+| [editor](img/editor.png) | tulip-pye |
+| [parallax](img/parallax.png) | a scrolling shooter |
+| [rally](img/rally.png) | Mille Bornes, card faces drawn at load time |
+| [solitaire](img/solitaire.png) | Klondike and Golf |
+| [forest](img/forest.png) / [space](img/space.png) | sprite demos |
+| [pulse](img/pulse.png) | A8 tint cycling |
+| [paint](img/paint.png) | multitouch scribble pad |
+| [widgets](img/widgets.png) | every widget, with live readouts |
+| [fontshow](img/fontshow.png) | every registered face |
+| [padtest](img/padtest.png) | gamepads |
+| [settings](img/settings.png) | fonts, colour, volume |
+
+---
+
+## Still to come
+
+Documented here so the gaps are honest rather than surprising:
+
+- **Wifi and networking** on device — `prefs` has the fields, nothing
+  drives a radio yet.
+- **Tulip World 2** — file sharing, message passing, high scores.
+- **Tulip Friend** — an app writer, like the AMYboard sketch generator.
+- **On-device C** — compiled audio effects, oscillators and particle
+  generators, the way tulipcc's C API works.
+- **AMY effect buses.**
+- **Multitouch widgets** — see the caveat under [Input](#input).

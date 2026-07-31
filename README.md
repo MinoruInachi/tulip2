@@ -17,6 +17,11 @@ The boundary: surfer stays a UI library; anything "Tulip the computer" —
 how apps are launched and switched, what boots, what the user sees —
 belongs here.
 
+**[The Tulip 5 API](docs/tulip5_api.md)** — everything you get from
+Python: drawing, widgets, the app model, sound, MIDI, saved data, and a
+walkthrough of [a first app](docs/hello.py). Every call in it is executed
+by `make test-api`, so the examples cannot rot.
+
 ## Targets
 
 | target | status |

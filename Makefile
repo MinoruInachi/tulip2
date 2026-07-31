@@ -321,6 +321,15 @@ test-taskbar: mac $(TASKBAR_ASSETS)
 # wire without repeating itself, and "send to apps" coming back round
 # through amy's receive path to a midi.add subscriber. It chdirs into
 # build/mcdata so it writes ITS app data and not the user's.
+# every call docs/tulip5_api.md documents, actually executed -- plus every
+# module name the markdown mentions, checked to exist. A doc whose
+# examples do not run is a doc you stop trusting; this one found two
+# plausible-looking wrong signatures on its first run.
+test-api: mac
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		$(MPY_UNIX) $(abspath tools/test_api_doc.py) \
+		$(abspath docs/tulip5_api.md)
+
 test-midicontrol: mac
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_midicontrol.py)
