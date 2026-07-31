@@ -2043,6 +2043,35 @@ touching the variant's defines, `rm -rf
 micropython/ports/webassembly/build-web` or the link succeeds and the
 name is not there.
 
+## Builds use every core
+
+The top Makefile sets `MAKEFLAGS += -j$(JOBS)` with `JOBS` taken from
+`sysctl -n hw.ncpu` (`nproc` on linux, 4 if neither answers), and surfer's
+own Makefile does the same. MAKEFLAGS rather than a `-j` per recipe line,
+because that carries the JOBSERVER into every sub-make — mpy-cross, the
+unix and webassembly ports, surfer — which is where all the time is, and
+a `make -j2` on the command line still overrides it.
+
+Measured on a ten-core laptop, clean builds: **`make web` 45s -> 8.8s**
+and `make mac` -> 5.9s at 821% CPU. Recipe LINES inside one rule still
+run in order, so nothing that was sequential by intent has changed.
+
+Two things this needed:
+
+- **The amy-for-web archive is per-object rules now, not a shell loop.**
+  A `for f in ...; do emcc; done` is one job however many cores you have,
+  and that loop is twenty-odd translation units of which `drums_bin.c`
+  alone is 17 MB. One `vpath` lets a single pattern rule serve both
+  `amy/src` and `amy/build`.
+- **A generator with two outputs must not be asked for both.** `drums.bin`
+  and `drums_bin.c` come out of one `python3 -m amy.headers gamma9001`
+  run, so `drums.bin` depends on `drums_bin.c` and has no recipe of its
+  own — under `-j` a second rule would race the first. It was already
+  written that way; keep it that way.
+
+The DEVICE build is untouched: `idf.py` drives ninja, which has been
+using every core all along.
+
 ## Build & test
 
 ```

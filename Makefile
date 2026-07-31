@@ -5,6 +5,22 @@
 
 SHELL := /bin/bash
 
+# BUILD ON EVERY CORE. Nothing here is serial by nature — the ports are
+# hundreds of independent .c files and this is a laptop with ten of them
+# — but make defaults to one job, so every build was paying for it.
+#
+# MAKEFLAGS rather than a -j on each recipe line: it carries the
+# JOBSERVER into every sub-make (mpy-cross, the unix and webassembly
+# ports, surfer), which is the whole build, and a `make -j4` on the
+# command line still overrides it. Recipe LINES inside one rule stay in
+# order — parallelism is between prerequisites and inside the sub-makes,
+# which is where the time is.
+#
+# The device build is untouched by this: idf.py drives ninja, which has
+# been using every core all along.
+JOBS ?= $(shell sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
+MAKEFLAGS += -j$(JOBS)
+
 SURFER := $(abspath surfer)
 AMY    := $(abspath amy)
 MPY    := $(abspath micropython)
@@ -485,13 +501,19 @@ AMY_WEB_CFLAGS := -std=gnu11 -Os -DNDEBUG -DAMY_WAVETABLE=1 -DGAMMA9001=1 \
 	-Wno-unused-but-set-variable -Wno-unused-function \
 	-Wno-missing-declarations -Wno-unused-variable
 
-$(AMY_WEB_LIB): $(AMY_WEB_SRC)
+# One RULE per object rather than a shell loop, so -j applies: this is
+# twenty-odd translation units and drums_bin.c alone is 17 MB of C.
+# vpath is what lets one pattern rule serve both amy/src and amy/build.
+AMY_WEB_OBJ := $(addprefix build/amyweb/,$(notdir $(AMY_WEB_SRC:.c=.o)))
+vpath %.c $(AMY)/src $(AMY)/build
+
+build/amyweb/%.o: %.c
 	@mkdir -p build/amyweb
-	@for f in $(AMY_WEB_SRC); do \
-	   echo "  EMCC $$(basename $$f)"; \
-	   emcc $(AMY_WEB_CFLAGS) -c $$f -o build/amyweb/$$(basename $$f .c).o || exit 1; \
-	done
-	emar rcs $@ build/amyweb/*.o
+	@echo "  EMCC $(<F)"
+	@emcc $(AMY_WEB_CFLAGS) -c $< -o $@
+
+$(AMY_WEB_LIB): $(AMY_WEB_OBJ)
+	emar rcs $@ $(AMY_WEB_OBJ)
 
 web: $(AMY_DRUMS_C) $(AMY_WEB_LIB) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(EDITOR_ASSETS)
 	$(MAKE) -C $(SURFER) build/libsurfer-web.a
