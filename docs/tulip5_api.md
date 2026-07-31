@@ -546,7 +546,8 @@ for k in surfer.keys():
 ## Tabs
 
 ```python
-t = surfer.tabs(x, y, w, h, ("Fonts", "Colours", "Synth"), 40)  # 40 = strip
+t = surfer.tabs(x, y, w, h, ("Fonts", "Colours", "Synth"), 40,  # 40 = strip
+                PAGE_BG, DARKER)      # the current tab's colour, and the rest
 scr.add(t)
 page = t.page(0)                # a group to fill; the widget hides the rest
 page.add(surfer.label("hello", 20, 20, INK))
@@ -556,7 +557,13 @@ t.set_label(0, "Faces")
 ```
 
 `h` is the WHOLE height, tab strip included — a page gets `h - tab_h`,
-which is what you know when you are laying a panel out. **Nothing you
+which is what you know when you are laying a panel out.
+
+**Pass your page's own background as the tab colour.** A tab is rounded
+on top and flat at the foot, so drawing the current one in the page's
+colour is what makes the two read as one object; anything else reads as a
+button standing near a panel. `t.color = c` moves it later (for a theme),
+and the label on the current tab is drawn brighter than the rest. **Nothing you
 write ever touches `hidden`**: that is the point of it being a widget,
 since `hidden` cannot be read back off a node and a caller doing this by
 hand keeps its own shadow of which page is up. `settings` is the app it

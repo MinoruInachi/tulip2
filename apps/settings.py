@@ -53,6 +53,7 @@ FONT_SMALL, FONT_MID, FONT_BIG = ui.FONT_SMALL, ui.FONT_MID, ui.FONT_BIG
 
 BG = surfer.rgb(22, 22, 28)
 PANEL = surfer.rgb(34, 34, 42)
+TAB_DIM = surfer.rgb(24, 24, 30)     # the tabs you are not on
 INK = surfer.rgb(228, 230, 236)
 DIM = surfer.rgb(140, 144, 156)
 ACC = surfer.rgb(120, 200, 255)
@@ -93,7 +94,12 @@ def main():
     for b in (reboot_b, reset_b, save_b):
         root.add(b)
 
-    tabs = surfer.tabs(TAB_X, TAB_Y, TAB_W, TAB_H + PAGE_H, TABS, TAB_H)
+    # THE CURRENT TAB IS DRAWN IN THE PAGE'S OWN COLOUR, which is what
+    # makes it read as a tab rather than a button standing near a panel:
+    # its foot is flat, the page starts on the same pixel, and the join
+    # disappears. So PANEL goes to the widget and to the page rects both.
+    tabs = surfer.tabs(TAB_X, TAB_Y, TAB_W, TAB_H + PAGE_H, TABS, TAB_H,
+                       PANEL, TAB_DIM)
     root.add(tabs)
     fonts_p, colour_p, synth_p, net_p = (tabs.page(i) for i in range(4))
     for p in (fonts_p, colour_p, synth_p, net_p):

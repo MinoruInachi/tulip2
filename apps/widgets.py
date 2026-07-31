@@ -256,7 +256,9 @@ def main():
     # fill — nothing here ever touches `hidden`, which is the point of it
     # being a widget (settings is the app that asked for it).
     card(884, 66, 124, 172, "tabs")
-    tabs = surfer.tabs(896, 96, 100, 120, ("A", "B"), 30)
+    # the CARD's colour goes to the widget, so the current tab joins the
+    # panel under it the way a tab should
+    tabs = surfer.tabs(896, 96, 100, 120, ("A", "B"), 30, CARD, BG)
     root.add(tabs)
     for i, (name, col) in enumerate((("one", surfer.rgb(90, 230, 130)),
                                      ("two", surfer.rgb(255, 176, 30)))):

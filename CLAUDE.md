@@ -1827,6 +1827,10 @@ squeezed under them, and every new setting made the fit worse: the time
 row went in at 34 px tall because that was the gap left. A tab is a page
 you cannot see the rest of, so each of these is now laid out for itself.
 
+- **The current tab is drawn in the PAGE's own colour** (`PANEL` goes to
+  the widget and to the page rects both), which is what makes it read as
+  a tab rather than a button near a panel: its foot is flat, the page
+  starts on the same pixel, and the join disappears.
 - **The widget owns the showing and hiding.** `t.page(i)` is a group to
   fill; nothing in the app touches `hidden`. That matters because
   `hidden` is write-only on a node, so a caller doing this by hand keeps
