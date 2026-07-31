@@ -22,6 +22,11 @@ Python: drawing, widgets, the app model, sound, MIDI, saved data, and a
 walkthrough of [a first app](docs/hello.py). Every call in it is executed
 by `make test-api`, so the examples cannot rot.
 
+**[Building the bench](docs/bench_wiring.md)** — wiring a P4X EV kit into
+the machine this repo is developed against: the one jumper modification
+that USB host forces, the I2S DAC and ADC, MIDI, the shared I2C bus, and
+the AMYboard for CV. Pins are quoted from the drivers that use them.
+
 ## Targets
 
 | target | status |

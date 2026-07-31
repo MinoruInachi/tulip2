@@ -1,0 +1,358 @@
+# Building the tulip5 bench
+
+How to wire an ESP32-P4X Function EV Board into the machine this repo is
+developed against: panel and touch, USB host for a keyboard and a
+gamepad, audio out, audio in, MIDI in and out, and — optionally — the
+AMYboard shell for CV.
+
+Everything here is taken from the drivers that actually run it, and each
+section says which file owns the numbers. If you change a pin, change it
+there: the drivers are the only place pins are named, and nothing
+discovers them at runtime.
+
+> **The P4 is not 5 V tolerant.** Every board below is powered from
+> **3V3**, including the MIDI FeatherWing, which will happily run at 5 V
+> and then drive 5 V logic into a P4 pin. Check this before power-up,
+> not after.
+
+---
+
+## 1. What you need
+
+| | | why |
+|---|---|---|
+| **ESP32-P4X-Function-EV-Board** | chip rev v3.x | `make esp32-p4x`. A rev v1.x board is also supported (`make esp32-p4`) but **the images are not interchangeable** and it needs a different IDF — see §7 |
+| the kit's **1024x600 MIPI-DSI panel** | | with the GT911 capacitive touch it ships with |
+| **PCM5102A** I2S DAC breakout | | audio out. The driver header says PCM5101; they are the same family and the same wiring |
+| **PCM1808** I2S ADC breakout | | audio in. Optional — nothing in tulip5 requires it, and audio-in is still unverified on this rig |
+| **MIDI FeatherWing** (Adafruit) | 3V3 | MIDI in and out on DIN sockets |
+| a **USB hub** | | so a keyboard and a gamepad can be plugged in at once |
+| 2x dupont jumpers | | the one modification, §2 |
+| *optional:* an **AMYboard** | | CV in and out, over I2C. §6 |
+| *optional:* a **Pimoroni Qw/ST Pad** | | an I2C game controller. §5.5 |
+
+---
+
+## 2. The one modification: move backlight and panel reset
+
+**Do this first.** It is two jumper wires, no soldering, and nothing
+works properly without it.
+
+The EV board wires the panel's backlight and reset to **GPIO 26 and 27**.
+Those two pins are the **Full-Speed USB OTG PHY** (D− and D+), and the
+FS port is the one tulip5 runs USB host on — because a hub enumerating
+at Full Speed needs no Transaction Translator, and **IDF still has no TT
+layer even at 6.0**, so a Full-Speed keyboard behind a High-Speed hub is
+simply impossible.
+
+So move them:
+
+| signal | stock pin | move to |
+|---|---|---|
+| LCD backlight | GPIO 26 | **GPIO 4** |
+| LCD reset | GPIO 27 | **GPIO 5** |
+
+Owned by `drivers/port_p4.c` (`PIN_BACKLIGHT`, `PIN_LCD_RST`). Both EV
+boards are wired the same way.
+
+**Symptom if you skip it:** USB host and the panel fight over two pins.
+You get some combination of a dark screen, a panel that never resets,
+and a keyboard that never enumerates — and none of it looks like a
+wiring problem, because the firmware boots fine.
+
+---
+
+## 3. The pin map
+
+All on header **J1**. The physical positions in brackets are the ones
+recorded in `drivers/amy_p4.c`; count them once and trust the GPIO
+numbers after that.
+
+| GPIO | J1 | direction | goes to |
+|---|---|---|---|
+| **20** | J1-13 | out | PCM1808 **SCKI** (256·fs master clock) |
+| **21** | J1-11 *(bottom row, 6th from left)* | out | **BCK** on both the 5102 and the 1808 |
+| **22** | J1-12 *(top row, 6th from left)* | out | **LRCK / LCK** on both |
+| **23** | J1-7 *(bottom row, 4th from left)* | out | PCM5102 **DIN** |
+| **6** | J1-15 *(bottom row, 8th from left)* | **in** | PCM1808 **OUT** |
+| **46** | J1-36 *(top row, 3rd from right)* | **in** | MIDI FeatherWing **RX** |
+| **47** | J1-37 *(bottom row, 2nd from right)* | out | MIDI FeatherWing **TX** |
+| **32** | J1-26 | bidir | I2C **SDA** (shared bus) |
+| **33** | J1-29 | bidir | I2C **SCL** (shared bus) |
+| **4** | — | out | LCD backlight *(jumper, §2)* |
+| **5** | — | out | LCD reset *(jumper, §2)* |
+| 26 / 27 | — | — | **USB FS OTG D− / D+.** Do not use for anything else |
+| 7 / 8 | — | — | GT911 touch I2C. **Not yours** — see §5.4 |
+
+Sources: `drivers/amy_p4.c` (I2S + MIDI), `drivers/i2c_shell.h` (the
+shared bus), `drivers/port_p4.c` (panel, touch, USB).
+
+---
+
+## 4. Audio
+
+### 4.1 PCM5102A — audio out
+
+| DAC pin | to |
+|---|---|
+| VIN / 3V3 | **3V3** |
+| GND | GND |
+| BCK | GPIO **21** |
+| LCK (LRCK) | GPIO **22** |
+| DIN | GPIO **23** |
+| **SCK** | **GND** |
+
+**SCK to ground is the one that catches people.** The PCM510x generates
+its own clock from BCK when SCK is held low; leave it floating and the
+part may lock, may not, and may sound fine until the room warms up. The
+driver leaves that pin unused deliberately (`5101 SCK stays low`) — the
+only 256·fs master clock in this rig goes to the *ADC*.
+
+Most breakouts also carry FMT, XSMT, FLT and DEMP. The defaults on a
+typical board (I2S format, un-muted) are what you want; if yours breaks
+them out un-strapped, tie **FMT low** (I2S) and **XSMT high** (un-mute).
+That last paragraph is the part's datasheet rather than this repo — the
+firmware never touches those pins.
+
+### 4.2 PCM1808 — audio in (optional)
+
+| ADC pin | to |
+|---|---|
+| 3.3V | **3V3** |
+| GND | GND |
+| **SCKI** | GPIO **20** |
+| BCK | GPIO **21** |
+| LRC | GPIO **22** |
+| OUT | GPIO **6** |
+| **MD0, MD1, FMT** | **GND** |
+
+MD0/MD1/FMT low straps the 1808 as an I2S **slave** — which is what it
+must be, because in this setup the **P4 is the I2S master** and clocks
+both parts. This is amy's own `docs/arduino.md` "Audio input DACs" rig,
+on a P4.
+
+> **Not verified.** Audio *out* and MIDI are ear- and loopback-verified
+> on this bench; the PCM1808 input path has never been confirmed working.
+> If you get it going, that is worth a note back.
+
+### 4.3 What the firmware does with them
+
+`drivers/amy_hw.h` picks the setup, and exactly one of the two flags is
+1:
+
+```c
+#define TULIP_AMY_HW_PROTO 1     /* this document */
+#define TULIP_AMY_HW_SHELL 0     /* the AMYboard shell — §6 */
+```
+
+`AMY_PROTO` needs no I2C and probes nothing, so AMY always starts. You
+should hear a startup bleep the first time it boots.
+
+---
+
+## 5. Everything else on the board
+
+### 5.1 MIDI
+
+The FeatherWing's **RX → GPIO 46** and **TX → GPIO 47**, on UART1. Power
+it from **3V3** (see the warning at the top).
+
+Both directions are verified — see §8 for the loopback that proves it in
+one run.
+
+### 5.2 USB host: keyboard and gamepad
+
+Use the **Full-Speed OTG port** (the one on GPIO 26/27 that §2 freed
+up). Plug a hub into it and you can have a USB HID keyboard *and* an
+XInput gamepad at once; `drivers/usb_input.c` handles up to four devices
+and feeds surfer's abstract input API, so nothing above the driver
+learns that USB exists.
+
+**Why FS and not HS:** a Full-Speed device behind a High-Speed hub needs
+a Transaction Translator, and IDF has no TT layer. Running the host at
+FS means the hub enumerates at FS and the question never arises.
+
+### 5.3 The shared I2C bus — SDA 32 / SCL 33
+
+One bus, several owners, and **nobody creates it for themselves**:
+everything asks `drivers/i2c_shell.h` and the first ask makes it.
+
+That is not tidiness. `i2c_new_master_bus` claims the *controller*, so
+the second caller gets nothing — and the order is not fixed, because the
+Qw/ST Pad comes up inside `surfer.init()` while AMY starts later from
+`tulip.py`. Whichever ran first would lock the other out.
+
+Addresses currently on it:
+
+| address | device |
+|---|---|
+| 0x21 / 0x23 / 0x25 / 0x27 | Qw/ST Pad (four, one per pad slot) |
+| 0x40 | PCM9211 *(AMYboard shell only)* |
+| 0x48 | ADS1015 CV ADC *(AMYboard)* |
+| 0x58 | GP8413 CV DAC *(AMYboard)* |
+
+### 5.4 The touch bus is NOT that bus
+
+The GT911 touch panel is on **I2C controller 1, GPIO 7/8**, owned by
+`drivers/port_p4.c`. Do not hang anything off it and do not try to
+create controller 1 yourself — that collision fails
+`i2c_new_master_bus`, and before `start()` learned to raise, it was a
+silent bring-up failure.
+
+### 5.5 Qw/ST Pad (optional)
+
+A Pimoroni Qw/ST Pad is a TCA9555 expander behind a Qwiic/STEMMA-QT
+plug: plug it into the shared bus (§5.3) and it works. Its four address
+jumpers (0x21/0x23/0x25/0x27) map onto surfer's four pad slots, so four
+pads and a splitter cable is local multiplayer.
+
+It writes pad **source 0**, the same channel a USB gamepad writes, so a
+pad left at the default 0x21 will fight a plugged-in XInput controller
+over pad 0. That is the right default — both are "player 1's
+controller". Move the pad to 0x23 to use both at once.
+
+---
+
+## 6. The AMYboard shell (optional, for CV)
+
+Two ways to have an AMYboard in this bench, and they are different
+setups, not different wiring of one:
+
+**CV only, on top of §4.** Leave `TULIP_AMY_HW_PROTO` at 1 and connect
+only the AMYboard's **I2C** to the shared bus. The driver probes for the
+**GP8413 at 0x58** during start; CV exists if it answers and is silently
+absent if it does not, so the same firmware runs on a bench with no
+AMYboard at all. Audio still comes from the PCM5102.
+
+> The CV calibration constants were copied from the S3 AMYboard and have
+> **not been checked** on this rig.
+
+**The full shell.** Set `TULIP_AMY_HW_SHELL 1` and `TULIP_AMY_HW_PROTO 0`
+and wire a real AMYboard with its **S3 held in reset (EN low)** — 11
+wires. Now the **PCM9211 is the I2S clock master** and the P4 is a
+*slave* on its external 512·fs SCK: same pins (MCLK 20 / BCLK 21 /
+LRCLK 22 in, DOUT 23, DIN 6), but MCLK is an **input**. `start()` probes
+the PCM9211 and declines cleanly when no shell is wired. Ear-verified
+2026-07-21.
+
+Do not do both: the two setups disagree about who generates the clock,
+which is exactly why `amy_hw.h` refuses to compile with both flags set.
+
+---
+
+## 7. Toolchain, build, flash
+
+The two board revisions need **different IDF versions** and produce
+**images that will not boot on the other board**.
+
+| | board | IDF | CPU |
+|---|---|---|---|
+| `make esp32-p4x` | rev v3.x (P4X) | **v5.5.3** | 400 MHz |
+| `make esp32-p4` | rev v1.x | v5.5.1 | 360 MHz |
+
+```bash
+git clone --recursive https://github.com/shorepine/tulip5
+cd tulip5
+make submodules
+```
+
+Clone ESP-IDF v5.5.3 to `~/esp/esp-idf-v5.5.3` (override with
+`IDF_V3X=`), then once:
+
+```bash
+make esp32-p4-idf
+```
+
+Build and flash:
+
+```bash
+make esp32-p4x-flash PORT=/dev/cu.usbmodemXXXXXXX
+```
+
+And once per board, for gamma9001's drum banks:
+
+```bash
+make esp32-p4x-drums PORT=/dev/cu.usbmodemXXXXXXX
+```
+
+**A `sdkconfig` default only applies to a FRESH build directory.** After
+changing one, delete `micropython/ports/esp32/build-TULIP_P4X/sdkconfig`
+or the cached config silently wins — which has invalidated a whole
+bisect here before now.
+
+---
+
+## 8. Bringing it up
+
+In order, because each step rules out the one before it.
+
+1. **It boots.** The panel lights, the banner prints, the on-screen REPL
+   takes a prompt. If the screen is dark, re-read §2.
+2. **Touch works.** Tap the task bar's **Apps** button and the launcher
+   opens.
+3. **The keyboard works.** Type at the prompt. Over serial, note that a
+   *single* Ctrl-C only returns you to the on-screen prompt — it takes
+   **two within 1.5 s** to reach the serial REPL.
+4. **Audio out.** You should have heard a bleep at boot. Then:
+
+   ```python
+   import amy
+   amy.send(synth=1, vel=1, note=60)
+   ```
+
+5. **MIDI, both directions, in one run.** Put a DIN cable from the
+   FeatherWing's **OUT into its own IN**, then:
+
+   ```python
+   import midi
+   midi.add(lambda m: print(m))
+   midi.send(midi.cc_bytes(74, 100, chan=1))
+   ```
+
+   The message should come back byte for byte.
+
+   **Reach for the loopback FIRST** if MIDI misbehaves. Chasing it the
+   other way — into a USB interface, reading bytes off a monitor window
+   — burned two wrong theories here and produced a reading that no
+   analog fault could explain. The loopback removes the host, the
+   interface and its parser from the path and leaves only the board.
+
+   One thing to read correctly: **realtime and sysex come back empty and
+   that is not a failure.** AMY routes those away from the handler a
+   `midi.add` subscriber sits on.
+
+6. **The benchmark.** `import bench` at the prompt. Compare against
+   [BENCH.md](../BENCH.md) — that file has the numbers this bench has
+   measured, and a board that is wired right but configured wrong tends
+   to show up there rather than as a failure.
+
+---
+
+## 9. Traps worth knowing before you hit them
+
+- **`.phy_clk_src` in the DSI bus config must stay 0.** On IDF ≥ 5.5.3
+  `MIPI_DSI_PHY_CLK_SRC_DEFAULT` is a compatibility alias for the
+  *legacy* PLL_F20M reference, which is illegal on rev v3.x silicon. It
+  compiles, and then `abort()`s in the HAL with no message. Cost a boot
+  loop here.
+- **The panel refresh differs by revision** — 60.4 Hz on v3.x against
+  69.7 on v1.x, because the PHY PLL reference is XTAL rather than
+  PLL_F20M. Never hardcode it; `surfer.frame_rate()` returns what was
+  measured.
+- **A driver that reopens the serial port in a loop straps the board
+  into DOWNLOAD mode.** `esptool.py -p <port> run` gets it back.
+- **The FreeRTOS tick is 250 Hz and both ends of that range are wrong.**
+  1 kHz costs ~2 ms of every frame; 100 Hz makes a tick longer than an
+  AMY block and the audio clicks. Do not "tidy" it.
+- **The device boot path has no test.** Everything in `make test` runs on
+  the desktop, so anything the unix port has and the esp32 port does not
+  will pass the whole suite and then fail on the glass — `os.getenv` did
+  exactly that. When touching code that runs before the console exists,
+  the only check is a flash.
+
+---
+
+*Pins: `drivers/amy_p4.c`, `drivers/i2c_shell.h`, `drivers/port_p4.c`,
+`drivers/usb_input.c`, `drivers/qwstpad.c`. Setup selection:
+`drivers/amy_hw.h`. Measurements: [BENCH.md](../BENCH.md). Everything
+else: [CLAUDE.md](../CLAUDE.md).*
