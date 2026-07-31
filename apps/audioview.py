@@ -76,7 +76,13 @@ PANE_Y = (TAB_H + 6, TAB_H + 6 + (H - TAB_H - 12) // 2 + 2)
 PANE_H = (H - TAB_H - 12) // 2
 
 POINTS = 256                   # scope points per channel: one per block sample
-BINS = 64                      # spectrum bars / spectrogram rows
+BINS = 64                      # spectrum bars
+# The spectrogram gets its own, finer, count: it is drawing ROWS of a
+# picture rather than bars you read individually, and 64 of them over a
+# 250 px pane is a 4 px band per bin — visibly striped. 128 is what a
+# 256-point transform actually has (TAP_N/2), so this asks for all of
+# them. The detail knob still takes them away when the frame cannot pay.
+GRAM_BINS = 128
 SECONDS = 10.0                 # what the timeline views hold
 
 # THE FRAME BUDGET, and why this app has one at all.
@@ -144,14 +150,18 @@ MIN_DETAIL = 0.12
 # ...and how far the timeline must have moved before it is worth moving.
 #
 # `set_offset` on a fast layer is a BAND SHIFT: one DMA that slides the
-# whole 1024x250 band already on screen. Measured at 3.46 ms a pane on
-# the P4 — and the cost is the AREA, not the distance, so shifting one
-# pixel costs what shifting eight does. At 60 fps the timeline advances
-# 1.7 px a frame, which was paying 6.9 ms a frame for a pixel and a half
-# of movement. Waiting until there are MIN_ADV of them to move does the
-# same work a quarter as often, and 4 px at 15 Hz reads as smooth
-# scrolling on a 10-second window.
-MIN_ADV = 4
+# whole band already on screen, and its cost is the AREA rather than the
+# distance — 3.46 ms a pane on the P4 whether it moves one pixel or
+# eight. So this was 4 for a while, which bought back 5 ms a frame and
+# cost every column its width: four pixels of history at a time reads as
+# BLOCKY, because it is.
+#
+# It is 1 again now that surfer's rasterizer and the levels() copy have
+# given the frame its headroom back. Shifting every frame costs ~7 ms of
+# the 16.5 ms the panel allows, and the timeline advances 1.7 px a frame
+# instead of jumping 4 — which is the difference between a wave editor
+# and a bar chart.
+MIN_ADV = 1
 
 # A HOT colormap, black through red and orange to white, as 32 steps.
 # Built rather than tabled by hand: the shape is three linear ramps that
@@ -246,15 +256,16 @@ def main():
         against a 3 ms trace, so redrawing wins. Hard-coding either one
         would be right on one machine and three times too slow on the
         other."""
-        probe = [(i * 8, mid + (i % 7)) for i in range(128)]
         t = time.ticks_us()
         imgs[0].fill(PANE_BG)
         clear_us = time.ticks_diff(time.ticks_us(), t)
-        t = time.ticks_us()
-        imgs[0].lines(probe, PANE_BG, 1)
-        line_us = time.ticks_diff(time.ticks_us(), t)
-        imgs[0].fill(PANE_BG)
-        return line_us < clear_us
+        # The question is only whether a clear is EXPENSIVE HERE. It is 4
+        # us on a laptop and 8,500 on the panel, so the threshold does
+        # not need to be delicate — and comparing against a probe shape
+        # was worse than useless, because the shape it drew was not the
+        # shape the views draw and it chose the clear on the device,
+        # where a clear is the one thing to avoid.
+        return clear_us > 2000
 
     def draw_scope():
         """The last block, one point per sample — erased by whichever of
@@ -315,20 +326,42 @@ def main():
                               cur, mid - h, adv, h * 2 + 1)
 
     def draw_spectrum():
-        """Bars, in dB. Two fills a bin — the background above it and the
-        bar below — so nothing is cleared that is about to be drawn on."""
-        bins = detail(BINS, 8)
+        """Bars, in dB — as ONE filled polygon, not one rectangle per
+        bar.
+
+        A staircase over the bin tops, closed along the bottom, is the
+        same picture in a single call. That matters more than it sounds:
+        a Python-to-C call costs ~150 us on the device, so 64 bars drawn
+        as 128 fills was 19 ms of CALLING, and the budget answered by
+        cutting the bars to eight — which is exactly the blockiness you
+        do not want. One poly is one call, and the rasterizer under it
+        walks an active edge window now."""
+        bins = detail(BINS, 16)
         chans = c_amy.spectrum(bins)
         bw = W // bins
+        redraw = state["erase_redraw"]
         for ch in range(2):
             vals = chans[ch]
+            pts = [(0, PANE_H)]
             for b in range(bins):
-                v = vals[b] * PANE_H // 255
+                v = vals[b] * (PANE_H - 2) // 255
                 x = b * bw
-                imgs[ch].fill(PANE_BG, x, 0, bw - 1, PANE_H - v)
-                if v:
-                    imgs[ch].fill(TRACE_L if ch == 0 else TRACE_R,
-                                  x, PANE_H - v, bw - 1, v)
+                pts.append((x, PANE_H - v))
+                pts.append((x + bw, PANE_H - v))
+            pts.append((W, PANE_H))
+            # ...and STROKED, not filled. A filled staircase covers the
+            # whole pane, and covering the whole pane costs what clearing
+            # it does however you spell it — 20 ms on the device, which
+            # is what forced the bars down to eight. The outline touches
+            # only the pixels the shape actually has, so 64 bars cost
+            # less than 8 filled ones did.
+            old = state["last"][ch]
+            if redraw and old:
+                imgs[ch].lines(old, PANE_BG, 1)
+            elif not redraw:
+                imgs[ch].fill(PANE_BG)
+            imgs[ch].lines(pts, TRACE_L if ch == 0 else TRACE_R, 1)
+            state["last"][ch] = pts
             layers[ch].damage()
 
     def draw_spectrogram(adv):
@@ -336,7 +369,7 @@ def main():
         same ring the wave view uses — and, like it, damaging nothing:
         the layer's band shift moves what is already composed and asks
         for only the sliver back. Low frequencies at the bottom."""
-        bins = detail(BINS, 8)
+        bins = detail(GRAM_BINS, 8)
         chans = c_amy.spectrum(bins)
         cur = state["cursor"]
         bh = PANE_H // bins + 1

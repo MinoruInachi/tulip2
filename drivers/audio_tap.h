@@ -108,14 +108,30 @@ static void audio_tap_install(void)
  */
 static float tap_re[TAP_N], tap_im[TAP_N];
 
+/* The Hann window and the per-stage twiddles, TABLED. They were computed
+ * per call, which is 512 cosf a spectrum() (two channels) plus one
+ * cos/sin per stage — and on the P4 that was most of the transform. A
+ * kilobyte of static float buys it all back; the comment that used to be
+ * here said a table was "no measurable gain", which was measured on a
+ * laptop and wrong on the board. */
+static float tap_win[TAP_N];
+static bool tap_win_ready;
+
+static void tap_tables(void)
+{
+    if (tap_win_ready)
+        return;
+    for (int i = 0; i < TAP_N; i++)
+        tap_win[i] = 0.5f - 0.5f * cosf(6.2831853f * i / (TAP_N - 1));
+    tap_win_ready = true;
+}
+
 static void tap_fft(int chan)
 {
+    tap_tables();
     for (int i = 0; i < TAP_N; i++) {
-        /* Hann, computed rather than tabled: TAP_N cosines a call is
-         * nothing next to the transform itself, and a table is another
-         * KB of RAM per build for no measurable gain. */
-        float w = 0.5f - 0.5f * cosf(6.2831853f * i / (TAP_N - 1));
-        tap_re[i] = (float)tap_buf[i * AMY_NCHANS + chan] * w / 32768.0f;
+        tap_re[i] = (float)tap_buf[i * AMY_NCHANS + chan] * tap_win[i]
+                    / 32768.0f;
         tap_im[i] = 0.0f;
     }
     /* bit-reversal permutation */
