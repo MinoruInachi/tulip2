@@ -42,12 +42,22 @@ a `fetch` wrapper and nothing above it would notice.
 import sys
 import time
 
-import socket
+# A browser has NO SOCKETS. It has `fetch`, which is a promise, which is
+# a callback — so the web branch below is a different implementation of
+# the same three methods rather than a shim over this one. That the two
+# meet at `done()`/`value()`/`then()` is the whole reason the API was
+# shaped this way; see the note at the bottom of the file.
+WEB = sys.platform == "webassembly"
 
-try:
-    import ssl
-except ImportError:
+if WEB:
+    socket = None
     ssl = None
+else:
+    import socket
+    try:
+        import ssl
+    except ImportError:
+        ssl = None
 
 # How long a whole request may take before it is called failed. Long
 # enough for a slow server on a slow link, short enough that a dead
@@ -80,7 +90,7 @@ class Request:
         self._deadline = time.ticks_add(time.ticks_ms(), TIMEOUT_MS)
         self._req_headers = headers or {}
         self._body = body
-        _start(self)
+        (_start_web if WEB else _start)(self)
         _live.append(self)
 
     # ---- the task.py protocol ----------------------------------------
@@ -215,6 +225,93 @@ def _start(r):
         r._fail("connect: %r" % (e,))
 
 
+# ------------------------------------------------------------ the web
+#
+# `fetch` returns a promise, and the promise's callbacks run on the JS
+# event loop — which is the SAME loop that calls tulip.frame() through
+# requestAnimationFrame. JS is single-threaded, so a callback can only
+# land when the stack is empty, i.e. between frames: there is no window
+# in which it can re-enter the VM mid-execution. That is what makes this
+# safe without a lock, and it is also why the tulip5 web variant runs
+# with NO ASYNCIFY — nothing here ever suspends the interpreter.
+#
+# The result is that `poll()` has nothing to do on web. A Request still
+# reports `done()` the same way, so a task yielding one behaves
+# identically; it is just the browser rather than our state machine that
+# moves it along.
+
+def _as_bytes(buf):
+    """A JS ArrayBuffer -> Python bytes.
+
+    Byte at a time, which is what tulipcc's mipweb does and is not a
+    style choice: a JsProxy of a Uint8Array is not a buffer MicroPython
+    can slice wholesale. Fine for a JSON reply, and worth knowing before
+    you fetch a megabyte through it."""
+    import js
+    u8 = js.Uint8Array.new(buf)
+    n = u8.length
+    out = bytearray(n)
+    for i in range(n):
+        out[i] = u8[i]
+    return bytes(out)
+
+
+def _start_web(r):
+    try:
+        import js
+    except ImportError:
+        r._fail("no js module in this build")
+        return
+    # NO _split() here, and that is a real difference rather than a
+    # shortcut: fetch resolves a RELATIVE url against the page, and a
+    # relative url is the one case that is always same-origin and so
+    # never blocked by CORS. Demanding a scheme would have ruled out the
+    # only fetch guaranteed to work.
+    opts = {"method": r.method}
+    if r._req_headers:
+        opts["headers"] = r._req_headers
+    if r._body is not None:
+        opts["body"] = r._body
+
+    def failed(err):
+        # A CORS refusal arrives here as an opaque TypeError with no
+        # detail — the browser will not say which server said no, and the
+        # real message is only ever in the devtools console. Say so in
+        # the error rather than leaving a bare "failed".
+        r._fail("fetch failed (a cross-origin server must allow this "
+                "page's origin; check the browser console): %s" % (err,))
+
+    def got_body(buf):
+        try:
+            r.data = _as_bytes(buf)
+        except Exception as e:
+            r._fail("body: %r" % (e,))
+            return
+        r._finish()
+
+    def got_head(resp):
+        try:
+            r.status = int(resp.status)
+            # Headers is iterable in JS but awkward through a proxy;
+            # take the couple every caller actually asks about.
+            for k in ("content-type", "content-length"):
+                v = resp.headers.get(k)
+                if v is not None:
+                    r.headers[k] = str(v)
+            r._hdr_done = True
+            resp.arrayBuffer().then(got_body, failed)
+        except Exception as e:
+            r._fail("response: %r" % (e,))
+
+    try:
+        import json as _json
+        # options must cross as a JS object, not a Python dict
+        js.fetch(r.url, js.JSON.parse(_json.dumps(opts))).then(got_head, failed)
+        r._state = "fetch"
+    except Exception as e:
+        r._fail("fetch: %r" % (e,))
+
+
 def _pump(r):
     """Whatever will not block, then return. Never loops to completion."""
     if time.ticks_diff(time.ticks_ms(), r._deadline) > 0:
@@ -340,7 +437,11 @@ def poll():
     if not _live:
         return
     for r in list(_live):
-        if not r.finished:
+        # On web there is nothing to pump: the browser owns the transfer
+        # and calls us back. poll() still runs, because it is what reaps
+        # finished requests — and because a caller should not have to
+        # know which target it is on.
+        if not r.finished and not WEB:
             try:
                 _pump(r)
             except Exception as e:

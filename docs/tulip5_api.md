@@ -833,12 +833,25 @@ Three things to know:
   session.
 - **Certificates are not verified.** Same posture `requests` has here:
   this is encryption, not authentication.
-- **The shape is web's shape on purpose.** A browser has no sockets,
-  only `fetch`, and the VM must never suspend — so a callback is the only
-  thing web can implement. `get(url, done=fn)` returning something
-  yieldable is therefore the API to write apps against if the same code
-  is ever to run on both; the web build swaps this module's body for a
-  `fetch` wrapper and nothing above it changes.
+- **Web works, through the same API.** A browser has no sockets, only
+  `fetch`, and the VM must never suspend — so a callback is the only
+  thing web can implement, which is why the API is shaped this way. On
+  web `net` uses `fetch` and `poll()` has nothing to do (the browser
+  drives the transfer and calls back); a Request still reports `done()`
+  identically, so a task yielding one behaves the same on all three
+  targets. Verified in a browser with the snippet above, unmodified.
+
+  Two things only web has:
+
+  - **A relative URL is the one that always works.** `net.get("/x.json")`
+    is resolved against the page, so it is same-origin and CORS cannot
+    refuse it. An absolute URL reaches a third-party server only if that
+    server allows your origin — and a refusal arrives as an opaque
+    failure with the real reason only in the devtools console, so `net`
+    says as much in `.error`.
+  - **The body is copied a byte at a time** out of the `ArrayBuffer`,
+    because a JS proxy is not a buffer MicroPython can slice. Fine for
+    JSON; worth knowing before fetching a megabyte.
 
 ---
 
@@ -931,8 +944,6 @@ dump.
 
 Documented here so the gaps are honest rather than surprising:
 
-- **A `fetch`-backed `net` for web**, behind the API that already
-  exists — see [Fetching things](#fetching-things).
 - **Non-blocking DNS**, the one step of a transfer that still costs a
   frame or three.
 - **Tulip World 2** — file sharing, message passing, high scores.

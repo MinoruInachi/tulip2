@@ -18,6 +18,11 @@ module("synth.py", base_path="../../../python")
 module("fs.py", base_path="../../../python")
 # wifi: no radio in a browser, so supported() is False and every call
 # is a no-op -- but tulip.py imports it unconditionally, so it ships.
+# midi: no controller in a browser (no c_amy here, so nothing ever
+# arrives) — but tulip.py imports it at module scope, so WITHOUT THIS
+# the whole web build dies at boot with "no module named 'midi'". It
+# did, for several commits, because nothing tests the web build.
+module("midi.py", base_path="../../../python")
 module("wifi.py", base_path="../../../python")
 # ...and the scheduler, which is MOST useful here: generators suspend
 # by returning, so this is the one async shape a browser can run.

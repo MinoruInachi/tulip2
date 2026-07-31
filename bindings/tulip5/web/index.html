@@ -46,6 +46,33 @@
   Module.ccall("mp_js_init", "null", ["number", "number"],
                [2 * 1024, 64 * 1024 * 1024]);
   window.Module = Module;  // debug access from the console
+
+  // The JS-PROXY LAYER, which `import js` needs and which this page
+  // otherwise never sets up.
+  //
+  // We call mp_js_init directly instead of api.js's loadMicroPython —
+  // tulip mode lives on the canvas and does not want its stdio or its
+  // pyimport plumbing. But loadMicroPython also calls proxy_js_init(),
+  // and without it the first attribute lookup on a JS object dies with
+  // "proxy_js_ref is not defined" from deep inside the wasm. That is
+  // what `net` needs to reach `fetch`, so the six globals are set here.
+  // proxy_js_init is not exported from the .mjs, so this is a copy of
+  // it — keep it in step with ports/webassembly/proxy_js.js.
+  globalThis.proxy_js_ref = [globalThis, undefined];
+  globalThis.proxy_js_ref_next = 2;          // PROXY_JS_REF_NUM_STATIC
+  globalThis.proxy_js_ref_map = new Map();
+  globalThis.proxy_js_ref_map.set(globalThis, 0);
+  globalThis.proxy_js_map = new Map();
+  globalThis.proxy_js_existing = [undefined];
+  globalThis.pyProxyFinalizationRegistry = new FinalizationRegistry((cRef) => {
+    globalThis.proxy_js_map.delete(cRef);
+    Module.ccall("proxy_c_free_obj", "null", ["number"], [cRef]);
+  });
+  // ...and the C half. Without it `js.fetch(...)` still returns a proxy
+  // and `.then(fn)` still appears to work — the promise resolves and the
+  // Python callback is simply never called, with no error anywhere.
+  Module.ccall("proxy_c_init", "null", [], []);
+
   const run = (src) =>
     Module.ccall("surfer_web_run", "null", ["string"], [src]);
 
