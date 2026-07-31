@@ -170,7 +170,12 @@ static mp_obj_t c_amy_levels(void)
     tap_grab();
     mp_obj_t out[2];
     for (int c = 0; c < 2; c++) {
-        out[c] = mp_obj_new_float((mp_float_t)tap_peak[c] / 32768.0f);
+        /* BOTH operands mp_float_t, and that is not pedantry: it is
+         * `double` on web and `float` on the device, so a literal that
+         * picks either side promotes on the other — which the web
+         * build compiles -Werror=double-promotion and refuses. */
+        out[c] = mp_obj_new_float((mp_float_t)tap_peak[c]
+                                  / (mp_float_t)32768.0);
         tap_peak[c] = 0;
     }
     return mp_obj_new_tuple(2, out);
