@@ -757,6 +757,8 @@ def main():
 
     def _frame():
         """One tick of Tulip 5; False when the host wants to quit."""
+        if not ui.due():
+            return True          # web: a rAF the frame rate did not want
         try:
             alive = _tick()
         except Exception as e:
@@ -783,7 +785,7 @@ def main():
     # Pace the host loop. Without this a tick with nothing damaged costs
     # ~0.02 ms and the loop below spins, holding a core at ~99% for no
     # frames anyone sees. See ui.HOST_FPS.
-    surfer.frame_rate(ui.HOST_FPS)
+    ui.release_frame_rate()
 
     global frame
     frame = _frame

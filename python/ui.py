@@ -30,6 +30,7 @@ which is a rectangle an animating app damages every frame and the chrome
 then has to be repaired over — see taskbar.py for why that had to go.
 """
 import sys
+import time
 
 import prefs
 import surfer
@@ -62,9 +63,60 @@ APP_H = H - BAR_H
 HOST_FPS = 60
 
 
+# ...and the browser does not honour it, which is why the rate goes
+# through HERE rather than straight to surfer. `surfer.frame_rate` is a
+# vsync DIVISOR, waited on inside `tick()` — and on web that wait is a
+# no-op by necessity: the tab's loop is requestAnimationFrame and a
+# blocking wait would stall the page. So a game asking for 30 got
+# whatever the display runs at, which is 60 on a phone and **120 on a
+# ProMotion screen**: parallax played at two to four times its own speed,
+# reported from the deployed page as "it feels fast to control".
+#
+# So the divisor is enforced in Python on the one target that ignores it,
+# by DROPPING the frames in between — which is exactly what the divisor
+# does on the device, where `tick()` waits N vsyncs and the app's own
+# `frame()` runs once per N. Nothing an app can see differs.
+#
+# Timed, not counted: a rAF is 8.3 ms on one screen and 16.7 on another,
+# so counting them would fix the phone and break the laptop.
+_rate = [HOST_FPS, 0]           # fps asked for, when the next one is due
+_WEB = sys.platform == "webassembly"
+
+
+def frame_rate(fps):
+    """Ask the host for a frame rate, and mean it on every target.
+
+    Returns the rate actually in force. Apps should use this rather than
+    `surfer.frame_rate` — see the note above.
+    """
+    hz = surfer.frame_rate(fps)
+    _rate[0] = fps if fps and fps > 0 else 0
+    _rate[1] = 0
+    return float(fps) if (_WEB and _rate[0]) else hz
+
+
 def release_frame_rate():
     """Give the host its pacing back. The mirror of an app's frame_rate()."""
-    surfer.frame_rate(HOST_FPS)
+    frame_rate(HOST_FPS)
+
+
+def due():
+    """Is this the frame we want? (Always yes where the host paces us.)"""
+    if not _WEB or _rate[0] <= 0:
+        return True
+    now = time.ticks_ms()
+    period = 1000 // _rate[0]
+    nxt = _rate[1]
+    if nxt and time.ticks_diff(now, nxt) < 0:
+        return False
+    # anchor on the cadence, but never bank a BACKLOG: a tab that was
+    # hidden for a minute gets no rAF at all, and a game that then ran
+    # 3600 catch-up frames would teleport rather than resume.
+    nxt = nxt + period if nxt else now + period
+    if time.ticks_diff(now, nxt) > period:
+        nxt = now + period
+    _rate[1] = nxt
+    return True
 
 # name -> UIScreen for lookup, plus an explicit start-ordered list.
 # MicroPython dicts are NOT insertion-ordered (CPython's are, since 3.7),

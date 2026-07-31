@@ -198,13 +198,33 @@
   } else {
     // 1. attach IndexedDB and pull it in (drivers/fs_web.c sets the flag
     //    from the syncfs callback)
-    run("import fs; fs.mount()");
+    try {
+      run("import fs; fs.mount()");
+    } catch (e) {
+      console.warn("tulip: mount failed", e);
+    }
     status.textContent = "loading files…";
+
+    // ...but WAIT ONLY SO LONG. `FS.syncfs(true, cb)` is a callback and
+    // nothing guarantees it fires: iOS Safari's IndexedDB can leave an
+    // open request pending forever (and a private window has no store at
+    // all), which spun this page on "loading files…" with no error
+    // anywhere and no machine. A Tulip with no saved files is worth far
+    // more than no Tulip, so the wait is bounded and the page says what
+    // it gave up on. A late load simply merges in behind us.
+    const FS_WAIT_MS = 4000;
+    const t0 = Date.now();
 
     const boot = () => {
       if (!globalThis.__tulip_fs_ready) {
-        setTimeout(boot, 16);      // still reading IndexedDB
-        return;
+        if (Date.now() - t0 < FS_WAIT_MS) {
+          setTimeout(boot, 16);    // still reading IndexedDB
+          return;
+        }
+        console.warn("tulip: IndexedDB did not answer in " + FS_WAIT_MS +
+                     "ms — booting without saved files");
+        document.getElementById("hw-note").textContent =
+          "storage unavailable — files will not be saved";
       }
       // 2. now the filesystem is real, boot Tulip on top of it
       run("import tulip");

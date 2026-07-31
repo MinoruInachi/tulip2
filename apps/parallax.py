@@ -224,7 +224,7 @@ def main():
     lock = [30.0]                 # what the panel actually gave us
 
     def _wake(_s=None):
-        lock[0] = surfer.frame_rate(30)
+        lock[0] = ui.frame_rate(30)
         print("parallax: locked to %.1f fps" % lock[0])
         synth.send(tempo=BPM)
         snd.unmute()

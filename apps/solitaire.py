@@ -368,12 +368,104 @@ def main():
             return
         if all(len(piles[P_FOUND + i]) == 13 for i in range(4)):
             stats["won"] = True
-            banner.set_text("You win!  %d moves" % stats["moves"])
-            banner.x_pos, banner.y_pos = W // 2 - 120, H // 2 - 34
-            banner_bg.hidden = False
-            banner.hidden = False
-            for i in range(4):
-                click(40 + i * 20, 0.4)
+            # ...and the cards come down off the foundations, which is
+            # the only part of Windows Solitaire anybody remembers. The
+            # banner waits until they have all gone (or until you tap).
+            start_cascade()
+
+    # --------------------------------------------------------- cascade
+    #
+    # Windows Solitaire's win: the foundations empty themselves down the
+    # screen, a card at a time, each bouncing off the bottom and drifting
+    # off one side. The original left a trail because it drew straight to
+    # the screen and never repaired what it covered; a compositor repairs
+    # by definition, so here the cards fly clean. That is the one thing
+    # that cannot be reproduced without asking surfer to stop doing its
+    # job, and it is not worth asking.
+    #
+    # A card is a SPRITE THAT ALREADY EXISTS: it comes off the pile and
+    # gets moved, so there is nothing to build and nothing to free — the
+    # deck is one atlas and these are the same 52 nodes as always.
+    FLY_G = 1.15                   # gravity, px per frame per frame
+    FLY_BOUNCE = 0.80              # what is left of the speed after a hit
+    FLY_EVERY = 3                  # frames between launches
+    FLY_VX = (-7, -5, -4, 4, 5, 7)
+
+    def start_cascade():
+        fly["on"] = True
+        fly["cards"] = []
+        fly["tick"] = 0
+        fly["which"] = 0
+        click(40, 0.4)
+
+    def stop_cascade():
+        """The banner, and everything still in the air put away. A tap
+        does this, which is what the original does too."""
+        fly["on"] = False
+        for f in fly["cards"]:
+            sprites[f[0]].hidden = True
+        fly["cards"] = []
+        banner.set_text("You win!  %d moves" % stats["moves"])
+        banner.x_pos, banner.y_pos = W // 2 - 120, H // 2 - 34
+        banner_bg.hidden = False
+        banner.hidden = False
+
+    def launch():
+        """Take the top card off the fullest foundation and throw it."""
+        best, n = -1, 0
+        for i in range(4):
+            if len(piles[P_FOUND + i]) > n:
+                best, n = i, len(piles[P_FOUND + i])
+        if best < 0:
+            return False
+        c = piles[P_FOUND + best].pop()
+        x = pile_x(P_FOUND + best)
+        # the deal's own seed stirs the clocks; this only needs variety,
+        # and cycling the table is variety enough to look unplanned
+        fly["which"] += 1
+        vx = FLY_VX[fly["which"] % len(FLY_VX)]
+        sp = sprites[c]
+        sp.hidden = False
+        sp.detach()
+        root.add(sp)               # last added draws in front
+        fly["cards"].append([c, float(x), float(TOP), float(vx), -2.0])
+        return True
+
+    def cascade_frame():
+        fly["tick"] += 1
+        if fly["tick"] % FLY_EVERY == 0:
+            launch()
+        alive = []
+        for f in fly["cards"]:
+            c, x, y, vx, vy = f
+            vy += FLY_G
+            x += vx
+            y += vy
+            if y + CARD_H >= BOTTOM:
+                y = BOTTOM - CARD_H
+                vy = -vy * FLY_BOUNCE
+                if -vy < 2.0:
+                    # a card that has bounced its energy away would sit
+                    # on the floor for ever; one push keeps it hopping
+                    # until its own sideways speed carries it off, which
+                    # is how the cascade ENDS rather than piling up
+                    vy = -6.0
+            if x < -CARD_W or x > W:
+                sprites[c].hidden = True
+                continue
+            sprites[c].x_pos = int(x)
+            sprites[c].y_pos = int(y)
+            f[1], f[2], f[3], f[4] = x, y, vx, vy
+            alive.append(f)
+        fly["cards"] = alive
+        # done when the foundations are empty and the air is clear
+        if not fly["cards"] and not any(piles[P_FOUND + i] for i in range(4)):
+            stop_cascade()
+
+    def frame(_s):
+        if fly["on"]:
+            cascade_frame()
+        return True
 
     # ------------------------------------------------------------ moves
     def do_move(src, dst, n=1, record=True):
@@ -451,6 +543,11 @@ def main():
 
     # ---------------------------------------------------------- dealing
     def new_game(_v=None):
+        # a deal during the win cascade: the flyers are cards this deck
+        # is about to hand out again, so they stop being in the air
+        # before anything is dealt into them
+        fly["on"] = False
+        del fly["cards"][:]
         deck = list(range(N_CARDS))
         # MicroPython's random has no shuffle, so Fisher-Yates by hand.
         # The seed matters: a device with no clock boots at the same
@@ -583,6 +680,11 @@ def main():
         return None, -1
 
     def table_touch(phase, x, y):
+        # a tap during the cascade ends it, which is what the original
+        # does — you have seen it, and the banner is the point
+        if fly["on"] and phase == surfer.TOUCH_DOWN:
+            stop_cascade()
+            return
         if stats["won"] and phase == surfer.TOUCH_DOWN:
             banner.hidden = banner_bg.hidden = True
             stats["won"] = False
@@ -660,7 +762,12 @@ def main():
     def bye(_s=None):
         snd.release()
 
+    fly = {"on": False, "cards": [], "tick": 0, "which": 0}
     _view["relayout"] = relayout
+    _view["fly"] = fly
+    _view["piles"] = piles
+    _view["win"] = start_cascade
+    scr.frame_cb = frame
     scr.activate_cb = wake
     scr.deactivate_cb = sleep
     scr.quit_cb = bye
