@@ -1,0 +1,39 @@
+# WiFi on a chip with no radio.
+#
+# The ESP32-P4 has no wireless of its own. Both EV boards carry an
+# ESP32-C6 module, reached over SDIO, running Espressif's ESP-Hosted
+# slave firmware; `esp_wifi_remote` then presents the ordinary esp_wifi
+# API on this side, so MicroPython's `network.WLAN` works unchanged.
+# MicroPython's own esp32 port already pulls both components for
+# `target == esp32p4` (ports/esp32/main/idf_component.yml), so they were
+# being COMPILED into every tulip5 image already — just never enabled.
+#
+# The two upstream fragments do the work; this file exists to say what we
+# take and what we deliberately leave out. Both live in micropython's
+# ports/esp32/boards/ and are referenced from the board cmake:
+#
+#   sdkconfig.p4_wifi_common   ESP-Hosted + wifi_remote + lwIP sizing
+#   sdkconfig.p4_wifi_c6       the slave is a C6 (not a C5 or C2)
+#
+# **C6, not C5, and that is not just what is soldered on.** The C5 pin
+# preset for this board puts SDIO on GPIO 20 and 33 — our I2S MCLK and
+# our shared I2C SCL (drivers/amy_p4.c, drivers/i2c_shell.h). The C6
+# preset uses 14/18/19 and its data lines, which is clear of everything
+# tulip5 drives: I2S 20-23 + 6, MIDI 46/47, I2C 32/33, LCD 4/5.
+#
+# The C6 ships pre-flashed with slave firmware and Espressif's board doc
+# says the link is ready on first boot; if it ever needs updating, that
+# is a host-driven OTA over the same SDIO link and needs no ESP-Prog.
+
+# ---- what we turn OFF, and why -------------------------------------
+#
+# BLUETOOTH. sdkconfig.p4_wifi_common enables NimBLE and the Bluedroid
+# host on the slave, and that is a lot of flash for something tulip5 does
+# not use: the app partition is 6 MiB and the image was already 5.4 MB
+# before any of this. Turn it back on the day something wants it, and
+# check the partition table in the same breath.
+CONFIG_BT_ENABLED=n
+CONFIG_BT_NIMBLE_ENABLED=n
+CONFIG_ESP_HOSTED_ENABLE_BT_NIMBLE=n
+CONFIG_ESP_HOSTED_ENABLE_BT_BLUEDROID=n
+CONFIG_ESP_HOSTED_NIMBLE_HCI_VHCI=n

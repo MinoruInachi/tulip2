@@ -20,6 +20,7 @@ import sys
 import surfer
 
 import prefs
+import wifi
 import synth
 import ui
 
@@ -265,12 +266,17 @@ def main():
     vol.callback = set_vol
 
     # ------------------------------------------------------ wifi
+    _wifi_msg = [None]      # last string drawn; a label costs a repaint
     y = 430
     if prefs.wifi_supported():
         root.add(surfer.rect(516, y, 484, 92, PANEL))
         root.add(surfer.label("wifi", 532, y + 8, ACC, FONT_MID))
-        root.add(surfer.label("not connected to a radio yet", 580, y + 12,
-                              DIM, FONT_SMALL))
+        # Live status, polled in frame() below. It is polled rather than
+        # pushed because associating happens over SECONDS in wifi.poll()
+        # on the host's tick, and a callback into a screen that may have
+        # been quit by then is a worse bargain than reading a string.
+        wstat = surfer.label("", 580, y + 12, DIM, FONT_SMALL)
+        root.add(wstat)
         fields = {}
         for i, (key, label, mask) in enumerate((("wifi_ssid", "network", None),
                                                 ("wifi_password", "password",
@@ -284,6 +290,37 @@ def main():
                 ti.mask = mask
             root.add(ti)
             fields[key] = ti
+
+        def join(_pressed):
+            """Save what is typed, then start associating. Returns at
+            once — wifi.connect does not block, so the panel stays live
+            and the status label tells the story."""
+            for k, f in fields.items():
+                prefs.set(k, f.text)
+            prefs.save()
+            wifi.connect(prefs.get("wifi_ssid"), prefs.get("wifi_password"))
+
+        b = surfer.button(600, y + 62, 110, 24, "connect")
+        b.callback = join
+        root.add(b)
+        b2 = surfer.button(720, y + 62, 110, 24, "forget")
+        b2.callback = lambda _p: wifi.forget()
+        root.add(b2)
+
+        def wifi_frame():
+            st = wifi.status()
+            if st == "on":
+                msg = "connected — %s" % (wifi.ip() or "?")
+            elif st == "connecting":
+                msg = "connecting..."
+            elif st == "failed":
+                msg = "failed: %s" % (wifi.error() or "no reason given")
+            else:
+                msg = "not connected"
+            if msg != _wifi_msg[0]:
+                _wifi_msg[0] = msg
+                wstat.set_text(msg)
+        scr.frame_cb = lambda _s: wifi_frame()
     else:
         root.add(surfer.label("wifi is device-only (this build has none)",
                               532, y + 8, DIM, FONT_SMALL))

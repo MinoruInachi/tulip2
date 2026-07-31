@@ -10,6 +10,7 @@ import time
 import surfer
 
 import midi
+import wifi
 import ui
 
 W, H = 1024, 600
@@ -593,6 +594,11 @@ def main():
         # app's frame sees this frame's controller moves rather than
         # last frame's.
         midi.poll()
+        # ...and the radio, for the same reason and in the same shape:
+        # associating plus DHCP takes SECONDS, and a wait here would
+        # freeze the panel and every running app for the duration. This
+        # is a state machine that answers "has it landed yet".
+        wifi.poll()
         ui.tick()                    # the active app's frame, if any
         if fs_sync_every and state["frames"] % fs_sync_every == 0:
             import fs

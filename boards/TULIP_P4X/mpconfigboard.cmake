@@ -7,6 +7,9 @@ set(SDKCONFIG_DEFAULTS
     boards/sdkconfig.base
     boards/sdkconfig.p4
     ${MICROPY_BOARD_DIR}/../TULIP_P4/sdkconfig.surfer
+    boards/sdkconfig.p4_wifi_common
+    boards/sdkconfig.p4_wifi_c6
+    ${MICROPY_BOARD_DIR}/../TULIP_P4/sdkconfig.wifi
     ${MICROPY_BOARD_DIR}/sdkconfig.rev3
 )
 

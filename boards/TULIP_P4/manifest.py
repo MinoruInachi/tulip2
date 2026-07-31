@@ -12,6 +12,9 @@ module("tulip.py", base_path="$(BOARD_DIR)/../../python")
 # the app model: UIScreen, the task bar and the app launcher
 module("ui.py", base_path="$(BOARD_DIR)/../../python")
 module("midi.py", base_path="$(BOARD_DIR)/../../python")
+# wifi: the C6 over SDIO, driven through network.WLAN. tulip.py imports
+# this unconditionally, so it MUST be frozen or the boot dies on it.
+module("wifi.py", base_path="$(BOARD_DIR)/../../python")
 # an app's own saved settings, one file per app under data/
 module("appdata.py", base_path="$(BOARD_DIR)/../../python")
 # the strip along the bottom: Apps, REPL, a slot per running app, clock

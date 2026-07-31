@@ -16,6 +16,9 @@ module("taskbar_assets.py", base_path="../../../build/gen")
 # noise on device be the same file on web.
 module("synth.py", base_path="../../../python")
 module("fs.py", base_path="../../../python")
+# wifi: no radio in a browser, so supported() is False and every call
+# is a no-op -- but tulip.py imports it unconditionally, so it ships.
+module("wifi.py", base_path="../../../python")
 # an app's own saved settings. The store here is IndexedDB, and appdata
 # syncs on every write, so a saved panel survives the tab being closed.
 module("appdata.py", base_path="../../../python")

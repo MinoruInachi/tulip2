@@ -1,0 +1,254 @@
+"""wifi — getting on a network without stopping the picture.
+
+    import wifi
+    wifi.scan()                      # [(ssid, rssi, secure), ...]
+    wifi.connect("ssid", "password") # returns AT ONCE; watch wifi.status()
+    wifi.status()                    # "off" "connecting" "on" "failed"
+    wifi.ip()                        # "192.168.1.44" once it is up
+    wifi.forget()                    # disconnect and stop the radio
+
+The P4 has no radio. Both EV boards carry an **ESP32-C6 over SDIO**
+running Espressif's ESP-Hosted slave firmware, and `esp_wifi_remote`
+presents the ordinary esp_wifi API on this side — so `network.WLAN` here
+is the real thing and nothing above this module can tell the difference.
+On the desktop and in a browser the host already has networking and
+there is nothing to connect, so `supported()` is False and everything
+below is a no-op that reports "on".
+
+**CONNECT DOES NOT BLOCK, AND THAT IS THE WHOLE DESIGN.** Associating
+plus DHCP takes seconds, and tulip5's host owns the frame loop — an app
+builds its UI and returns, and `tulip.py` drives `ui.tick()` sixty times
+a second. A `while not wlan.isconnected(): sleep(1)` would freeze the
+panel, the task bar and every other running app for the duration. So
+`connect()` starts the radio and returns immediately, and `poll()` is
+called once a frame from the host's tick, right beside `midi.poll()` —
+the same shape, for the same reason, and it is not a coincidence: both
+are "something slow is happening elsewhere, tell me when it lands".
+
+The state machine is small on purpose. `network.WLAN` already does the
+retrying; what this adds is a DEADLINE (a wrong password otherwise sits
+in "connecting" forever, which looks exactly like a weak signal) and a
+`done` callback so a UI can react without polling a poller.
+
+WHAT THIS DOES NOT SOLVE, and it is worth being plain about it: once you
+are connected, `requests.get()` is still a BLOCKING call. It is fine at
+the REPL and fine in a button handler if you accept a pause, and it will
+stall every app on the machine if you put it in a `frame()`. Making the
+transfer itself non-blocking is a separate piece of work — see the note
+at the bottom of this file.
+"""
+import sys
+
+try:
+    import network
+except ImportError:                  # a build with no networking at all
+    network = None
+
+# How long to give an association before calling it failed. Long enough
+# for a slow AP and a DHCP lease, short enough that a typo in the
+# password does not look like a hardware problem.
+TIMEOUT_MS = 20000
+
+_state = {"want": None, "status": "off", "since": 0, "done": None,
+          "error": None}
+_wlan = [None]
+
+
+def supported():
+    """Is there a radio here for us to drive?
+
+    The desktop and the browser have the host's own networking and
+    nothing to connect — `requests` already works there, so an app should
+    check this before putting a wifi UI on screen rather than offering a
+    control that cannot do anything. This is the same shape as
+    prefs.wifi_supported(), which answers the narrower question of
+    whether to SHOW the settings fields."""
+    return network is not None and hasattr(network, "WLAN")
+
+
+def _sta():
+    if not supported():
+        return None
+    if _wlan[0] is None:
+        _wlan[0] = network.WLAN(network.STA_IF)
+    return _wlan[0]
+
+
+def _now():
+    import time
+    return time.ticks_ms()
+
+
+def scan():
+    """Every AP in earshot: (ssid, rssi, secure). Sorted strongest first.
+
+    This one IS blocking — a scan takes a second or so and there is no
+    partial answer to hand back. Call it from a button, not from a
+    frame. It returns [] rather than raising where there is no radio, so
+    a caller can show an empty list instead of a traceback."""
+    sta = _sta()
+    if sta is None:
+        return []
+    if not sta.active():
+        sta.active(True)
+    out = []
+    try:
+        for net in sta.scan():
+            ssid = net[0].decode() if isinstance(net[0], bytes) else str(net[0])
+            if ssid:
+                out.append((ssid, net[3], net[4] != 0))
+    except OSError as e:
+        _state["error"] = str(e)
+        return []
+    out.sort(key=lambda n: -n[1])
+    # de-dup: one AP per name, the strongest of any repeats
+    seen, uniq = {}, []
+    for n in out:
+        if n[0] not in seen:
+            seen[n[0]] = True
+            uniq.append(n)
+    return uniq
+
+
+def connect(ssid, password="", done=None):
+    """Start associating. Returns AT ONCE — watch status(), or pass a
+    `done(ok)` callback, which is called from poll() on the VM's own
+    thread where running Python is legal."""
+    if not supported():
+        _state["status"] = "on"      # the host is already on a network
+        if done:
+            done(True)
+        return True
+    if not ssid:
+        return False
+    sta = _sta()
+    _state["want"] = ssid
+    _state["done"] = done
+    _state["error"] = None
+    _state["since"] = _now()
+    _state["status"] = "connecting"
+    try:
+        if not sta.active():
+            sta.active(True)
+        sta.connect(ssid, password)
+    except OSError as e:
+        _state["status"] = "failed"
+        _state["error"] = str(e)
+        return False
+    return True
+
+
+def forget():
+    """Disconnect and stop the radio."""
+    _state["want"] = None
+    _state["done"] = None
+    _state["status"] = "off"
+    sta = _sta()
+    if sta is not None:
+        try:
+            sta.disconnect()
+            sta.active(False)
+        except OSError:
+            pass
+
+
+def status():
+    """"off", "connecting", "on" or "failed"."""
+    return _state["status"]
+
+
+def error():
+    """Why the last attempt failed, or None."""
+    return _state["error"]
+
+
+def ip():
+    """This machine's address, or None when there isn't one."""
+    if not supported():
+        return None
+    sta = _sta()
+    if sta is None or not sta.isconnected():
+        return None
+    try:
+        return sta.ifconfig()[0]
+    except OSError:
+        return None
+
+
+def connected():
+    return status() == "on"
+
+
+def poll():
+    """One frame's worth of watching. tulip.py calls this from its tick,
+    beside midi.poll(); nothing else needs to.
+
+    A callback that RAISES is dropped with one traceback, for the reason
+    midi.py drops one: this runs inside the host's tick, and throwing
+    sixty times a second would bury the console and take the frame with
+    it."""
+    if _state["status"] != "connecting" or not supported():
+        return
+    sta = _sta()
+    ok = None
+    try:
+        if sta.isconnected():
+            ok = True
+    except OSError as e:
+        _state["error"] = str(e)
+        ok = False
+    if ok is None:
+        # A wrong password does not fail, it just never associates — so
+        # the deadline is the only thing that tells the two apart.
+        import time
+        if time.ticks_diff(_now(), _state["since"]) > TIMEOUT_MS:
+            ok = False
+            if _state["error"] is None:
+                _state["error"] = "timed out"
+    if ok is None:
+        return
+    _state["status"] = "on" if ok else "failed"
+    cb, _state["done"] = _state["done"], None
+    if cb:
+        try:
+            cb(ok)
+        except Exception as e:
+            print("wifi: callback raised %r" % (e,))
+            sys.print_exception(e)
+
+
+def start():
+    """Connect using whatever settings hold, if they hold anything.
+
+    tulip.py calls this once at boot. Returns False and does nothing when
+    there is no radio or no saved network, which is the usual case and
+    not worth a message."""
+    if not supported():
+        return False
+    import prefs
+    ssid = prefs.get("wifi_ssid")
+    if not ssid:
+        return False
+    return connect(ssid, prefs.get("wifi_password") or "")
+
+
+# ---------------------------------------------------------------------
+# ...and the part that is still blocking.
+#
+# `requests.get()` is frozen into every build and works the moment this
+# module says "on" — but it blocks until the whole response has arrived,
+# so a frame() that calls it stalls the machine.
+#
+# The fix is a transfer that reports progress the way this module reports
+# association: a non-blocking socket plus select.poll(), driven from the
+# same tick, handing bytes to a callback. That is a real piece of work
+# rather than a wrapper, mostly because TLS over a non-blocking socket
+# means driving mbedtls's handshake by hand.
+#
+# Worth knowing before designing it: tulipcc solved the same problem for
+# WEB, where there is no choice — a browser has no sockets, only fetch,
+# and the MicroPython VM must never suspend. Its answer was `js.fetch`
+# returning a Promise with `.then()`, i.e. a CALLBACK. So an API shaped
+# like `get(url, done=fn)` is not just the non-blocking shape here, it is
+# the only shape web can implement at all — which makes it the one to
+# design to if the same app code is ever to run on both.
