@@ -72,6 +72,14 @@ Every one of these is in the launcher, and every picture below is a real
 framebuffer dump from `make shots` — the same headless path `make test`
 uses, so they cannot drift from what the machine actually draws.
 
+### friend
+
+A code-writing helper, as if it had shipped in 1990 — `friend` at the prompt,
+the way you would type `claude` in a terminal. Today it echoes you back:
+nothing is wired to a model yet.
+
+![friend](docs/img/friend.png)
+
 ### tracker
 
 A Soundtracker on one textgrid: four channels, eight patterns

@@ -976,6 +976,7 @@ dump.
 
 | | |
 |---|---|
+| [friend](img/friend.png) | a code-writing helper, 1990 vintage — a stub |
 | [tracker](img/tracker.png) | four-channel pattern tracker, all textgrid |
 | [midicontrol](img/midicontrol.png) | 16 faders + 16 knobs sending MIDI CC |
 | [amyboard](img/amyboard.png) | the AMYboard panel, with MIDI-CC learn |

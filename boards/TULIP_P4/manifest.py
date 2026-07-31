@@ -44,6 +44,8 @@ module("tulip_pye.py", base_path="$(BOARD_DIR)/../../python")
 module("editor_assets.py", base_path="$(BOARD_DIR)/../../build/gen")
 # ...and the launcher entry point for it: `editor` in the Apps list
 module("editor.py", base_path="$(BOARD_DIR)/../../apps")
+# `friend` at the prompt: the code-writing helper, all textgrid
+module("friend.py", base_path="$(BOARD_DIR)/../../apps")
 # the Gamma 9001 drum machine — TULIP5's real one (AMY sequencer +
 # gamma drum banks); surfer keeps the silent UI demo.
 module("amyboard.py", base_path="$(BOARD_DIR)/../../apps")

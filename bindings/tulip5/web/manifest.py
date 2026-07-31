@@ -51,6 +51,8 @@ module("tulip_pye.py", base_path="../../../python")
 module("editor_assets.py", base_path="../../../build/gen")
 # ...and the launcher entry point for it: `editor` in the Apps list
 module("editor.py", base_path="../../../apps")
+# `friend` at the prompt: the code-writing helper, all textgrid
+module("friend.py", base_path="../../../apps")
 
 # apps. gamma9001/voices need AMY, which the web build has no driver for;
 # fontshow and the surfer demos are all silent, so those come along.

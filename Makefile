@@ -320,6 +320,16 @@ test-clock: mac
 		$(MPY_UNIX) $(abspath tools/test_clock.py)
 .PHONY: test-clock
 
+# `friend`, headless: the keyboard and the finger, which is everything a
+# screenshot of a chat window cannot show — a typed line reaching the
+# transcript, wrapping that neither drops a word nor eats the columns out
+# of /help, scrolling clamped at both ends, and /quit going through the
+# frame instead of tearing down the group it is drawing into.
+test-friend: mac
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		$(MPY_UNIX) $(abspath tools/test_friend.py)
+.PHONY: test-friend
+
 test-taskbar: mac $(TASKBAR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_taskbar.py)

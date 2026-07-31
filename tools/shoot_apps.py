@@ -60,6 +60,9 @@ SETUP = {
         "        _c['cfg']['label'] = _n[_c['i']]\n"
         "        _c['refresh']()\n"
         "\n", 20),
+    # an empty chat window is a picture of a box. Send it something —
+    # through submit(), which is the same path a typed line takes.
+    "friend": ("friend.submit('how do I play a note with amy?')\n", 20),
     # the monitor is empty until something arrives, so give it traffic
     "midimon": (
         "import midi, c_amy\n"

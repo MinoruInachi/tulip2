@@ -305,6 +305,51 @@ class _Reboot:
             self.c.write("reboot: %s\n" % msg)
 
 
+class _Friend:
+    """`friend` bare at the prompt — upysh's idiom, chosen here because
+    it is the shape the thing being imitated has: you cd somewhere and
+    type one word.
+
+        friend            here
+        friend("apps")    ...there, cd'ing on the way
+
+    `cd` and then start, rather than passing the path into the app,
+    because that is what typing `claude` in a terminal means and because
+    the machine has one working directory: an assistant looking at a tree
+    the shell is not standing in would be the confusing half of the
+    trick. The app takes the cwd when it is built and keeps it for the
+    session, so it says where it is even after you have moved on.
+
+    It FOCUSES a session that is already up rather than starting a
+    second, which is `ui.start`'s rule and the right one for a
+    conversation — tapping a name should not throw away what is behind
+    it. `run("friend")` is still the way to start over.
+
+    Not an `import friend` here: apps/ is on the path, so importing it to
+    reach a launcher would RUN the app at boot. ui.start does the import
+    at the moment somebody asks for it."""
+
+    def __init__(self, console):
+        self.c = console
+
+    def __repr__(self):
+        self.__call__()
+        return ""
+
+    def __call__(self, path=None):
+        if path is not None:
+            import os
+            try:
+                os.chdir(path)
+            except OSError as e:
+                self.c.write("friend: %s: %s\n" % (path, e))
+                return
+        try:
+            ui.start("friend")
+        except ImportError:
+            self.c.write("friend: not in this build\n")
+
+
 class Repl:
     def __init__(self, console, namespace):
         self.c = console
@@ -564,6 +609,10 @@ def main():
         ns["edit"] = edit
     except ImportError:
         pass
+
+    # `friend` bare at the prompt — the code-writing helper, at the
+    # drawer you are standing in.
+    ns["friend"] = _Friend(console)
 
     import os
 

@@ -404,6 +404,55 @@ nominal). tb303 shares out the octaves under a ceiling instead, which is
 also what the hardware does: with the filter already open there is
 nothing left for the envelope to open.
 
+`friend` is the CLI coding assistant everyone now runs in a terminal,
+except the terminal is a Tulip and the year is 1990: Workbench blue, a
+title bar naming the drawer you are in, an ASCII tulip in the corner, a
+transcript that grows and a box along the bottom you type into. `friend`
+bare at the prompt starts it, the way you would type `claude` — the
+`_Friend` object in tulip.py, upysh's idiom, and `friend("dir")` cds
+first because that is what typing `claude` in a terminal means and this
+machine has ONE working directory.
+
+**What it does today is echo**, and the screen says so in the header and
+again in `/help`. That is the point of the stub: the thing worth getting
+right first is the SHAPE, and a canned reply fills a transcript perfectly
+well while you look at it. The model goes behind `reply()`, and it will
+have to answer LATER than there — an app may not sit and wait for a
+socket, so `net.py`'s non-blocking fetch is the shape: send, print a
+"thinking" line, let a callback add the answer. Nothing else on the
+screen changes for it.
+
+It is **all textgrid**, the tracker's shape and for the tracker's reason:
+a chat is a column of text. One grid node and one backing rect however
+long the transcript gets, and the input box is three rows of `+---+` and
+`|` rather than a `textinput` — which is what a string gadget looked like
+anyway, and means the caret, the sideways scroll and the history are ours.
+Three things it had to get right:
+
+- **ASCII art has to be drawn WIDE.** A mono cell is about half as wide
+  as it is tall (mono16 is 10x22), so a logo laid out as though the cells
+  were square comes out squeezed to a third of its width: the first cut
+  was ten cells across and read as three small brackets rather than as a
+  flower. Eighteen — roughly two cells per pixel of width — puts it back.
+  The tips take their petal's colour too; two cells of dark outline up
+  there read as a gap rather than as an edge.
+- **A transcript that FITS is drawn from the top**, and only anchors to
+  the bottom once it is longer than the window. An almost-empty chat
+  floated down onto the input box reads as a screen that has scrolled
+  away from you.
+- **Wrapping leaves a line that already fits ALONE.** Splitting on `" "`
+  collapses a run of spaces, so `/help` — whose whole job is two aligned
+  columns — silently lost them. A word wider than the box is broken
+  rather than dropped, since that word is a path or a URL and is exactly
+  what you wanted to read.
+
+`/quit` sets a flag the next `frame()` answers with `False` rather than
+calling `quit()` where it stands: it runs inside the key handler, which
+is drawing into the very group `quit()` destroys. Same rule as the
+editor's Quit button. `make test-friend` covers all of it — the keyboard
+through surfer's own queue, the wrap, the scroll clamps, a tap in the box,
+and that a quitted session starts again.
+
 `tracker` is a four-channel pattern tracker and it is **all textgrid** —
 one grid node and a backing rect, no widget anywhere. A tracker's screen
 IS a grid of text, which is why the format won, and the taps it takes
@@ -1992,6 +2041,12 @@ make test-clock   # headless: the two zone behaviours (a host owns its
 make test-taskbar # headless: the bar's slot layout at every app count,
                   # which button is sunken, the close boxes, and that
                   # the launcher dismisses on a tap anywhere else
+make test-friend  # headless: everything a screenshot of a chat window
+                  # cannot show -- a line typed through surfer's own key
+                  # queue reaching the transcript, a wrap that drops no
+                  # word and does not eat /help's columns, the scroll
+                  # clamped at both ends, and /quit going through the
+                  # frame rather than tearing down the group it is in
 make test-api     # every call docs/tulip5_api.md documents, actually
                   # run -- plus every module name the markdown mentions,
                   # checked to exist. A doc whose examples do not run is
@@ -2028,10 +2083,11 @@ make test-web     # ... in a REAL headless Chrome, driven over the
 
 `make test`, `make test-synth`, `make test-edit`, `make test-rally`,
 `make test-rally-ui`, `make test-taskbar`, `make test-tracker`,
-`make test-midicontrol`, `make test-clock`, `make test-api`,
-`make test-crash` and `make lint` must stay green. `make test-web` too, on a machine with a
-browser and emscripten — it skips itself with a message where there is
-no Chrome rather than failing a build box that has none.
+`make test-friend`, `make test-midicontrol`, `make test-clock`,
+`make test-api`, `make test-crash` and `make lint` must stay green.
+`make test-web` too, on a machine with a browser and emscripten — it
+skips itself with a message where there is no Chrome rather than failing
+a build box that has none.
 
 **Every one of them runs on the DESKTOP, so the device boot path has no
 test at all**, and that gap has a shape worth knowing: anything the unix

@@ -207,8 +207,8 @@ def chrome_font():
 # Two lists because the two builds freeze different sets — keep each in
 # step with its manifest.
 FROZEN_MODULES = ("amy", "amyboard", "amybench", "appdata", "bench",  # device
-                  "editor", "fontshow", "midi", "midicontrol", "midimon",
-                  "clock", "net", "task", "wifi",
+                  "editor", "fontshow", "friend", "midi", "midicontrol",
+                  "midimon", "clock", "net", "task", "wifi",
                   "forest", "gamma9001", "padtest", "parallax", "pulse", "space",
                   "paint", "prefs", "rally", "settings", "solitaire", "synth",
                   "tb303", "tracker", "voices", "widgets")  # everything
@@ -220,8 +220,9 @@ FROZEN_MODULES = ("amy", "amyboard", "amybench", "appdata", "bench",  # device
 # ships anyway: with no AMY it allocates and drops every send, which is
 # exactly what makes it importable and useful (synth.report()) here.
 WEB_MODULES = ("amyboard", "appdata", "clock", "editor", "fontshow", "forest",
-               "gamma9001", "midicontrol", "midimon", "net", "padtest",
-               "paint", "prefs", "pulse", "rally", "settings", "solitaire",
+               "friend", "gamma9001", "midicontrol", "midimon", "net",
+               "padtest", "paint", "prefs", "pulse", "rally", "settings",
+               "solitaire",
                "space", "synth", "task", "tb303", "tracker", "voices",
                "widgets", "wifi")
 
@@ -280,7 +281,7 @@ def modules():
 # no `ui.UIScreen(` to find, because edit() builds the screen in
 # python/edit.py. This list is the escape hatch for a module the scan
 # cannot judge, which is exactly that case.
-FROZEN_APPS = ("amyboard", "editor", "fontshow", "forest", "gamma9001",
+FROZEN_APPS = ("amyboard", "editor", "fontshow", "forest", "friend", "gamma9001",
                "midicontrol", "midimon", "padtest", "paint",
                "parallax", "pulse", "rally", "settings", "solitaire", "space",
                "tb303", "tracker", "voices", "widgets")
