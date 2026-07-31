@@ -2242,6 +2242,30 @@ in a tab as on a laptop.** `c_amy.limits()` reports `pcm` now (24 = 19 +
 5 wavetables) precisely so a test can ask, and `make test-web` does —
 verified to fail with `pcm: 16` when the define is taken away.
 
+**A BUILD IS A URL.** `make web` content-stamps the two big files —
+`micropython-<hash>.{mjs,wasm}`, hashed over both together since the
+loader and the binary are a matched pair — and rewrites the two names
+in `index.html` (`tools/web_stamp.py`). That is what makes an immutable
+year-long cache the honest answer rather than a trap: the wasm is 8 MB
+and changes only when this repo does, so with a FIXED name a phone that
+has loaded it once is entitled to keep it for a year and no amount of
+redeploying reaches it. Reported from an iPhone as a page that would not
+update; the workaround is a hard reload, which is not something you can
+put in a link you are sharing.
+
+**A hash rather than a timestamp**, and that is the choice worth
+keeping: both bust the cache, but a hash also does NOT bust it when
+nothing changed, so redeploying an unmodified build leaves every
+visitor's 8 MB where it is. `index.html` is `no-store` — it is a few KB
+and it is the one file that says which build this is.
+
+The plain names still work: the source page loads
+`./micropython.mjs` and a `WASM_URL` const, and the stamper rewrites
+both, so `build/web/index.html` opened before it ran still boots.
+emscripten's `findWasmBinary()` checks `locateFile` before falling back
+to `new URL(...)`, which is the hook the page uses to point at the
+stamped binary.
+
 `make web-deploy` puts it on the internet: `build/web` is three files
 and a `vercel.json`, so Vercel serves it as static hosting with no build
 step of its own. **No COOP/COEP headers**, unlike tulipcc's page — this

@@ -67,12 +67,22 @@
   <span id="hw-note"></span>
 </div>
 <script type="module">
+  // These two names are REWRITTEN BY `make web` to
+  // micropython-<hash>.{mjs,wasm} — see tools/web_stamp.py. The plain
+  // names are what the build produces and what this page loads if the
+  // stamper never ran, so opening it straight out of the build
+  // directory still works.
   import createMicroPythonModule from "./micropython.mjs";
+  const WASM_URL = "micropython.wasm";
 
   const status = document.getElementById("status");
   const canvas = document.getElementById("canvas");
   const Module = await createMicroPythonModule({
     canvas,
+    // emscripten's loader asks for the binary by its build-time name;
+    // this is what points it at the stamped one (findWasmBinary() checks
+    // locateFile before falling back to `new URL(...)`).
+    locateFile: (p) => (p === "micropython.wasm" ? WASM_URL : p),
     // surfer presents on damage, not every frame — the drawing buffer
     // must survive compositing or idle frames show black
     webglContextAttributes: { preserveDrawingBuffer: true },

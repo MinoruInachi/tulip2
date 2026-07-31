@@ -561,6 +561,7 @@ web: $(AMY_DRUMS_C) $(AMY_WEB_LIB) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSE
 	   $(MPY)/ports/webassembly/build-web/micropython.wasm \
 	   bindings/tulip5/web/index.html bindings/tulip5/web/vercel.json \
 	   $(WEB_DIR)/
+	python3 tools/web_stamp.py $(WEB_DIR)
 	@echo "→ $(WEB_DIR)/index.html  (make web-run)"
 
 web-run: web
@@ -580,8 +581,13 @@ web-run: web
 #
 # `vercel login` once first; this deploys with no project set up and
 # takes whatever URL it is given.
+# Ship it. `web` has already content-stamped the two big files (see
+# tools/web_stamp.py), so what goes up is a self-describing build: the
+# wasm's URL changes when the wasm does and never otherwise, and
+# index.html is the only thing a browser has to fetch again.
 web-deploy: web
-	cp bindings/tulip5/web/vercel.json $(WEB_DIR)/
+	@ls $(WEB_DIR)/micropython-*.wasm >/dev/null || \
+		{ echo "FAIL: nothing stamped — is tools/web_stamp.py wired in?"; exit 1; }
 	cd $(WEB_DIR) && vercel deploy --prod --yes
 .PHONY: web-deploy
 
