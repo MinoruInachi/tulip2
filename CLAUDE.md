@@ -285,6 +285,14 @@ would mean tapping app N+1 quits app N.
   running. `ui.start()` refuses the thirteenth and puts up a modal
   saying so, before importing anything — a launcher tap that silently
   does nothing is indistinguishable from one the machine missed.
+  **The gate is `UIScreen.__init__`, not the launcher**, and that
+  distinction is not theoretical: thirteen `edit('a')`s at the prompt
+  build their screens with their own hands, never go near `start()`, and
+  grew a third page on the bar. A constructor cannot return None, so it
+  raises `ui.TooManyApps` — before allocating anything, since a refusal
+  that has already made a group has leaked one — and tulip's REPL prints
+  that one as a single line rather than a traceback, because it is an
+  answer to what you typed rather than a bug in it.
 - the **sunken** button is the app on screen. That bevel is the bar's
   only way of saying where you are.
 - the **tray** at the right end: the wifi state and the clock, and THE

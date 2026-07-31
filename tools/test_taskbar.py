@@ -160,6 +160,28 @@ check("...and the thirteenth is refused", got is None and
       len(ui.apps()) == before, "%d running" % (len(ui.apps()) - 1))
 check("...with a modal saying so", ui.alert_open())
 
+# ...and NOT only through the launcher. `edit('a')` at the prompt builds
+# a UIScreen with its own hands and never goes near ui.start(), which is
+# how a thirteenth app got onto the bar in the first place — a rule
+# enforced at the launcher is a rule with a door beside it. So the
+# constructor is the gate, and it refuses before allocating anything.
+ui.dismiss_alert()
+raised = None
+try:
+    ui.UIScreen("sneaky")
+except ui.TooManyApps as e:
+    raised = e
+check("...and a UIScreen built by hand is refused too", raised is not None,
+      "no exception")
+check("...without registering it",
+      len(ui.apps()) == before and "sneaky" not in ui.running,
+      "%d running" % (len(ui.apps()) - 1))
+check("...and it says so in a window too", ui.alert_open())
+names = [nm for nm, _x, _y, _w, _h, _s, _c in taskbar.layout()]
+check("...so the bar never grows a third page",
+      names.count(">>") + names.count("<<") <= 1
+      and len(names) <= taskbar.SLOTS + 3, str(names))
+
 # The tap does NOT destroy the modal from inside its own handler — that
 # is the task bar's rule and this is the same hazard — so it asks, and
 # the next tick does it.

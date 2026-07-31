@@ -335,6 +335,12 @@ class Repl:
                     self.c.write(repr(r) + "\n")
             except SyntaxError:
                 exec(src, self.g)
+        except ui.TooManyApps as e:
+            # The machine is full and has already said so in a window.
+            # A traceback here would be the same news twice, in the less
+            # readable of the two forms — and this is not a bug in what
+            # was typed, it is an answer to it.
+            self.c.write("%s\n" % (e,))
         except KeyboardInterrupt as e:
             # Ctrl-C (USB keyboard or serial) killed whatever src was
             # running — usually an app loop like `import parallax`. The

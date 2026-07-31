@@ -93,6 +93,25 @@ def full():
     """Is the machine at its app ceiling? (The REPL does not count.)"""
     return len(_order) - 1 >= MAX_APPS
 
+
+class TooManyApps(RuntimeError):
+    """Raised by UIScreen() when the machine is full.
+
+    A constructor cannot return None, so refusing has to be an exception
+    — and it has to be IN THE CONSTRUCTOR, because that is the only gate
+    every route goes through. `ui.start()` and `ui.run()` check first and
+    never reach it, but `edit('a')` at the prompt builds a UIScreen with
+    its own hands, and so does any app anyone writes. The bar filling up
+    with a thirteenth row was exactly that: a rule enforced at the
+    launcher is a rule with a door beside it."""
+
+
+def _room_or_raise():
+    if full():
+        msg = "You can only boot %d Tulip apps." % MAX_APPS
+        alert(msg)
+        raise TooManyApps(msg)
+
 # chrome. The bar itself lives in taskbar.py, imported LAZILY (first
 # present()) rather than at the top: it needs this module's app model, and
 # a top-level import each way is a cycle MicroPython resolves badly.
@@ -619,6 +638,10 @@ class UIScreen:
         # SHOWING is the app's business and the bar's job is to draw it.
         # Set it and call `retitle()`; nothing else looks at it.
         self.subtitle = ""
+        # BEFORE anything is allocated: a refusal that has already made
+        # a surfer group has leaked one, and the node pool is 4096 for
+        # the whole machine.
+        _room_or_raise()
         self.group = surfer.group(0, 0)
         self.group.hidden = True
         surfer.screen().add(self.group)

@@ -681,8 +681,15 @@ def _build():
 def _flip_page():
     """The >> / <<. It does NOT switch apps: looking at the other page is
     a different act from going there, and a bar that moved you would make
-    the second page impossible to browse."""
-    _page[0] = 1 if _page[0] == 0 else 0
+    the second page impossible to browse.
+
+    It WRAPS over however many pages there are rather than toggling 0/1.
+    ui.MAX_APPS makes two the most the bar can ever have, so the toggle
+    was correct — and a page nobody can reach is the exact failure this
+    button exists to prevent, so it should not depend on that."""
+    n = len(ui.apps()) - 1
+    pages = max(1, (n + SLOTS - 1) // SLOTS)
+    _page[0] = (_page[0] + 1) % pages
     build()
 
 
