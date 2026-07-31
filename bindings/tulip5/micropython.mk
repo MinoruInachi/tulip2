@@ -120,7 +120,11 @@ SRC_USERMOD_C += $(TULIP5_DIR)/drivers/midi_web.c
 # usermod source). Only our c_amy compiles here, and it is written to
 # stay inside what the port allows: EM_JS rather than EM_ASM.
 SRC_USERMOD_C += $(TULIP5_DIR)/drivers/amy_web.c
-CFLAGS_USERMOD += -I$(AMY_DIR)/src -DAMY_WAVETABLE=1
+# GAMMA9001 in step with the archive's own flags (tulip5's Makefile) and
+# with the desktop above: it picks WHICH ROM bank amy bakes, and a build
+# where half the flags say TR-808 and half say amy's tiny set is a build
+# whose drum kit depends on which file a symbol came from.
+CFLAGS_USERMOD += -I$(AMY_DIR)/src -DAMY_WAVETABLE=1 -DGAMMA9001=1
 LDFLAGS_USERMOD += $(TULIP5_DIR)/build/libamy_web.a
 endif
 

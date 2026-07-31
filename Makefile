@@ -431,7 +431,17 @@ AMY_WEB_SRC := $(addprefix $(AMY)/src/, amy.c api.c algorithms.c custom.c \
 	patches.c instrument.c amy_midi.c parse.c delay.c envelope.c \
 	filters.c oscillators.c transfer.c sequencer.c pcm.c log2_exp2.c \
 	interp_partials.c midi_mappings.c cv_trigger.c libminiaudio-audio.c)
-AMY_WEB_CFLAGS := -std=gnu11 -Os -DNDEBUG -DAMY_WAVETABLE=1 -I$(AMY)/src \
+# -DGAMMA9001=1 is NOT optional and NOT about the 3.7 MB banks: it is
+# what makes amy.c bake the TR-808 set (pcm_gamma808.h, 19 samples) as
+# its ROM bank instead of amy's generic pcm_tiny.h (11). gamma9001's own
+# kit is presets 0..18 of that bank, so without the define presets 11..15
+# land on the WAVETABLE entries and 16..18 clamp to 0 -- a drum machine
+# playing raw wavetable data, which is exactly what "corrupt drum sounds"
+# in the browser turned out to be. The desktop has always set it
+# (bindings/tulip5/micropython.mk); this build did not, and the two must
+# agree or a kit sounds different depending on where you opened it.
+AMY_WEB_CFLAGS := -std=gnu11 -Os -DNDEBUG -DAMY_WAVETABLE=1 -DGAMMA9001=1 \
+	-I$(AMY)/src \
 	-Wno-macro-redefined -Wno-strict-aliasing -Wno-double-promotion \
 	-Wno-float-conversion -Wno-sign-compare -Wno-unused-parameter \
 	-Wno-unused-but-set-variable -Wno-unused-function \

@@ -198,11 +198,28 @@ async function main() {
     // gone missing at least once.
     page.console.length = 0;
     await page.py("import c_amy, c_midi, fs\n" +
-      "print('MODS', type(c_amy.limits()) is dict, c_midi.ports())");
+      "print('MODS', type(c_amy.limits()) is dict, c_midi.ports())\n" +
+      "print('LIMITS', c_amy.limits())");
     await sleep(300);
     const mods = page.console.find((l) => l.startsWith("MODS")) || "";
     check(mods.includes("True"), "c_amy.limits() is a dict (synth.reset needs it)", mods);
     check(mods !== "", "c_midi.ports() answers", mods);
+
+    // WHICH ROM SAMPLE BANK amy was baked with, and this is an audible
+    // bug nothing else here can see. -DGAMMA9001 picks the TR-808 set
+    // (19 samples + 5 wavetables = 24); without it amy bakes its generic
+    // pcm_tiny.h (11 + 5 = 16) and gamma9001's own kit -- presets 0..18
+    // of the 808 bank -- runs off the end: 11..15 land on the WAVETABLE
+    // entries and 16..18 clamp to 0. A drum machine playing wavetable
+    // data, reported from the browser as "corrupt drum sounds".
+    //
+    // The pool sizes below it are the same rule this repo already has
+    // for oscs and voices: an app has to get the same answer on a laptop
+    // as in a tab, or "it worked on the desktop" means nothing.
+    const limits = page.console.find((l) => l.startsWith("LIMITS")) || "";
+    check(/'pcm': 24\b/.test(limits), "the TR-808 ROM bank is baked in (-DGAMMA9001)", limits);
+    check(/'oscs': 1024\b/.test(limits) && /'voices': 192\b/.test(limits) &&
+          /'slots': 1024\b/.test(limits), "pool sizes match the other targets", limits);
 
     // Every app in the manifest imports. `ui.modules()` is the launcher's
     // own scan, so this is exactly the list a user can tap.

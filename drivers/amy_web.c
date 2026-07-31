@@ -308,7 +308,7 @@ static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_midi_bytes_obj, c_amy_midi_bytes);
  * at boot, which on web means a black canvas. */
 static mp_obj_t c_amy_limits(void)
 {
-    mp_obj_t d = mp_obj_new_dict(4);
+    mp_obj_t d = mp_obj_new_dict(5);
     mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_oscs),
                       MP_OBJ_NEW_SMALL_INT(amy_global.config.max_oscs));
     mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_voices),
@@ -317,6 +317,14 @@ static mp_obj_t c_amy_limits(void)
                       MP_OBJ_NEW_SMALL_INT(amy_global.config.max_synths));
     mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_slots),
                       MP_OBJ_NEW_SMALL_INT(amy_global.config.max_sequencer_tags));
+    /* How many samples are in the ROM bank amy was BAKED with, which is
+     * a build-time choice (-DGAMMA9001 picks the TR-808 set over amy's
+     * tiny one) and not a config field. It is here because it is the
+     * only way to ask, and a build that picked the wrong one plays
+     * gamma9001's kit as raw wavetable data -- audible, and invisible to
+     * every other check. */
+    mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_pcm),
+                      MP_OBJ_NEW_SMALL_INT(pcm_samples));
     return d;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_limits_obj, c_amy_limits);

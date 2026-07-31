@@ -142,10 +142,14 @@ else:
 # at synth n. Allocating from 17 keeps a plugged-in keyboard working.
 FIRST_SYNTH = 17
 
-# Fallbacks for a build with no AMY at all (web). limits() overwrites
-# them from the running machine, so these only have to match what the
-# drivers ask for — see drivers/amy_desktop.c.
-_LIMITS = {"oscs": 1024, "voices": 192, "synths": 64, "slots": 1024}
+# Fallbacks for a build with no AMY at all. limits() overwrites them
+# from the running machine, so these only have to match what the drivers
+# ask for — see drivers/amy_desktop.c. `pcm` is the size of the ROM
+# sample bank amy was BAKED with rather than a config field: 24 with
+# -DGAMMA9001 (the TR-808 set plus five wavetables), 16 without, and a
+# build that got the wrong one plays gamma9001's kit as wavetable data.
+_LIMITS = {"oscs": 1024, "voices": 192, "synths": 64, "slots": 1024,
+           "pcm": 24}
 if _live:
     try:
         _LIMITS = c_amy.limits()
@@ -159,7 +163,8 @@ def live():
 
 
 def limits():
-    """The running AMY's pool sizes: oscs, voices, synths, slots."""
+    """The running AMY's pool sizes: oscs, voices, synths, slots — plus
+    `pcm`, how many samples are in its baked ROM bank."""
     return dict(_LIMITS)
 
 

@@ -1765,9 +1765,26 @@ tulipcc's page has. Two things about it:
 
 **Every app ships except parallax and the 3.7 MB drum banks.**
 `amy/build/drums_bin.c` is 17 MB of C and would dwarf the wasm, so
-gamma9001's baked TR-808 kit still sounds and presets 256+ are silent —
-worth revisiting as a blob fetched on demand, which is what `net.py` is
-now for.
+gamma9001 plays its baked TR-808 kit and the gamma banks (presets 256+)
+fall through to sample 0 rather than sounding — worth revisiting as a
+blob fetched on demand, which is what `net.py` is now for. That
+fall-through is amy's, not this build's: the device does the same with
+an unflashed `drums` partition.
+
+**WHICH ROM BANK amy bakes is a compile-time flag, and getting it wrong
+is audible and nothing else can see it.** `-DGAMMA9001=1` makes `amy.c`
+include `pcm_gamma808.h` — the TR-808 set, 19 samples — where the
+default is amy's generic `pcm_tiny.h` at 11. gamma9001's own kit IS
+presets 0..18 of the 808 bank, so a build without the define runs off
+the end of the map: `pcm.c` clamps `preset >= pcm_samples` to 0, which
+with `AMY_WAVETABLE` leaves 11..15 pointing at the WAVETABLE entries.
+A drum machine playing raw wavetable data — reported from the browser
+as "corrupt drum sounds", with no error anywhere and every test green.
+The desktop had the flag from the start and the web build did not, which
+is the same class as the pool sizes: **an app has to get the same answer
+in a tab as on a laptop.** `c_amy.limits()` reports `pcm` now (24 = 19 +
+5 wavetables) precisely so a test can ask, and `make test-web` does —
+verified to fail with `pcm: 16` when the define is taken away.
 
 `make test-web` is the check, and it is a REAL browser: headless Chrome
 driven over the DevTools protocol by node, no npm install (node ships a
