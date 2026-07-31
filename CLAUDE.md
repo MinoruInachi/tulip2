@@ -2177,6 +2177,15 @@ in a tab as on a laptop.** `c_amy.limits()` reports `pcm` now (24 = 19 +
 5 wavetables) precisely so a test can ask, and `make test-web` does —
 verified to fail with `pcm: 16` when the define is taken away.
 
+`make web-deploy` puts it on the internet: `build/web` is three files
+and a `vercel.json`, so Vercel serves it as static hosting with no build
+step of its own. **No COOP/COEP headers**, unlike tulipcc's page — this
+build takes miniaudio's ScriptProcessorNode path precisely so it needs
+no SharedArrayBuffer, which is what those headers exist to unlock. The
+only ones that matter are the wasm's content type and an immutable cache
+on it: 8 MB that changes only when this repo does. It needs `vercel
+login` once.
+
 `make test-web` is the check, and it is a REAL browser: headless Chrome
 driven over the DevTools protocol by node, no npm install (node ships a
 WebSocket client and an http server). It boots the page, asserts the

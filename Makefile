@@ -559,12 +559,31 @@ web: $(AMY_DRUMS_C) $(AMY_WEB_LIB) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSE
 	@mkdir -p $(WEB_DIR)
 	cp $(MPY)/ports/webassembly/build-web/micropython.mjs \
 	   $(MPY)/ports/webassembly/build-web/micropython.wasm \
-	   bindings/tulip5/web/index.html $(WEB_DIR)/
+	   bindings/tulip5/web/index.html bindings/tulip5/web/vercel.json \
+	   $(WEB_DIR)/
 	@echo "→ $(WEB_DIR)/index.html  (make web-run)"
 
 web-run: web
 	@echo "→ http://localhost:8000/index.html"
 	python3 -m http.server 8000 -d $(WEB_DIR)
+
+# Put the web build on the internet. Vercel serves a directory of static
+# files, which is exactly what build/web is — three files, no server, no
+# build step there.
+#
+# NO COOP/COEP HEADERS, unlike tulipcc's page, and that is deliberate:
+# this build takes miniaudio's ScriptProcessorNode path precisely so it
+# needs no SharedArrayBuffer (see drivers/amy_web.c), which is what those
+# headers exist to unlock. The only header that matters is the wasm's
+# content type, and the immutable cache on it — it is 8 MB and it only
+# changes when this repo does.
+#
+# `vercel login` once first; this deploys with no project set up and
+# takes whatever URL it is given.
+web-deploy: web
+	cp bindings/tulip5/web/vercel.json $(WEB_DIR)/
+	cd $(WEB_DIR) && vercel deploy --prod --yes
+.PHONY: web-deploy
 
 # The web build's smoke test, in a REAL browser (headless Chrome, driven
 # over the DevTools protocol by node -- no npm install, see the header of
