@@ -581,6 +581,23 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_live_obj, c_amy_live);
  * same on every build — we ask for 1024 oscs below where the desktop
  * takes amy's default 250 — so an app that hardcodes an osc number is
  * portable only by luck. */
+/* c_amy.pcm_len(preset) — how many frames amy would actually play for a
+ * PCM preset, or 0 if it has nothing for it.
+ *
+ * This is the only way to ask whether the drum BANKS are really there.
+ * A missing blob does not make preset 256 silent: pcm.c clamps any
+ * preset past the ROM bank to sample 0, so a bank pad plays a TR-808
+ * bass drum instead — right length, wrong drum, no error. Comparing
+ * lengths is what separates "loaded" from "fell through", and it is
+ * what `make test-web` asserts. */
+static mp_obj_t c_amy_pcm_len(mp_obj_t preset_in)
+{
+    uint32_t len = 0;
+    pcm_get_sample_ram_for_preset((uint16_t)mp_obj_get_int(preset_in), &len);
+    return mp_obj_new_int_from_uint(len);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_pcm_len_obj, c_amy_pcm_len);
+
 static mp_obj_t c_amy_limits(void)
 {
     mp_obj_t d = mp_obj_new_dict(5);
@@ -1013,6 +1030,7 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_dump_state), MP_ROM_PTR(&c_amy_dump_state_obj)},
     {MP_ROM_QSTR(MP_QSTR_live), MP_ROM_PTR(&c_amy_live_obj)},
     {MP_ROM_QSTR(MP_QSTR_limits), MP_ROM_PTR(&c_amy_limits_obj)},
+    {MP_ROM_QSTR(MP_QSTR_pcm_len), MP_ROM_PTR(&c_amy_pcm_len_obj)},
     {MP_ROM_QSTR(MP_QSTR_get_synth_commands),
      MP_ROM_PTR(&c_amy_get_synth_commands_obj)},
 };

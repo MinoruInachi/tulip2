@@ -89,6 +89,16 @@ void emscripten_lock_release(volatile uint32_t *lock)
 static bool amy_running;
 static bool web_audio_in;
 
+#ifdef GAMMA9001
+/* The Gamma 9001 drum banks (presets 256+): a raw int16 blob amy is
+ * handed before it renders. Linked into the wasm as C data, which is
+ * what amy's own web build does and what the desktop does here; the
+ * device mmaps the same bytes from its `drums` flash partition instead.
+ * Until the pointer is set those presets do not fall silent — they fall
+ * through to ROM sample 0 — so setting it is not optional decoration. */
+extern const int16_t gamma9001_pcm_data[];
+#endif
+
 /* miniaudio's own entry points, from amy/src/libminiaudio-audio.c. */
 void miniaudio_start(void);
 void miniaudio_deinit(void);
@@ -162,6 +172,9 @@ static bool web_amy_start(void)
     c.max_sequencer_tags = 1024;
 
     amy_start(c);
+#ifdef GAMMA9001
+    amy_set_gamma9001_pcm(gamma9001_pcm_data);
+#endif
     miniaudio_start();
     amy_running = true;
     return true;
@@ -306,6 +319,23 @@ static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_midi_bytes_obj, c_amy_midi_bytes);
  * python/synth.py does limits()["oscs"], so a tuple here is not a
  * different-but-equivalent shape, it is a TypeError inside synth.reset()
  * at boot, which on web means a black canvas. */
+/* c_amy.pcm_len(preset) — how many frames amy would actually play for a
+ * PCM preset, or 0 if it has nothing for it.
+ *
+ * This is the only way to ask whether the drum BANKS are really there.
+ * A missing blob does not make preset 256 silent: pcm.c clamps any
+ * preset past the ROM bank to sample 0, so a bank pad plays a TR-808
+ * bass drum instead — right length, wrong drum, no error. Comparing
+ * lengths is what separates "loaded" from "fell through", and it is
+ * what `make test-web` asserts. */
+static mp_obj_t c_amy_pcm_len(mp_obj_t preset_in)
+{
+    uint32_t len = 0;
+    pcm_get_sample_ram_for_preset((uint16_t)mp_obj_get_int(preset_in), &len);
+    return mp_obj_new_int_from_uint(len);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_pcm_len_obj, c_amy_pcm_len);
+
 static mp_obj_t c_amy_limits(void)
 {
     mp_obj_t d = mp_obj_new_dict(5);
@@ -336,6 +366,7 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_send_wire), MP_ROM_PTR(&c_amy_send_wire_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_bytes), MP_ROM_PTR(&c_amy_midi_bytes_obj)},
     {MP_ROM_QSTR(MP_QSTR_limits), MP_ROM_PTR(&c_amy_limits_obj)},
+    {MP_ROM_QSTR(MP_QSTR_pcm_len), MP_ROM_PTR(&c_amy_pcm_len_obj)},
     {MP_ROM_QSTR(MP_QSTR_audio_state), MP_ROM_PTR(&c_amy_audio_state_obj)},
     {MP_ROM_QSTR(MP_QSTR_ticks_ms), MP_ROM_PTR(&c_amy_ticks_ms_obj)},
     {MP_ROM_QSTR(MP_QSTR_seq_tick), MP_ROM_PTR(&c_amy_seq_tick_obj)},

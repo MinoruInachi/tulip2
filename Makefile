@@ -431,6 +431,16 @@ AMY_WEB_SRC := $(addprefix $(AMY)/src/, amy.c api.c algorithms.c custom.c \
 	patches.c instrument.c amy_midi.c parse.c delay.c envelope.c \
 	filters.c oscillators.c transfer.c sequencer.c pcm.c log2_exp2.c \
 	interp_partials.c midi_mappings.c cv_trigger.c libminiaudio-audio.c)
+
+# ...and the Gamma 9001 drum banks, LINKED IN, which is what amy's own
+# web build does (amy/Makefile's build/amy.js compiles drums_bin.c with
+# -DGAMMA9001) and what tulipcc's desktop and web builds do. 3.7 MB of
+# int16 in a data segment, out of 17 MB of generated C -- the source is
+# huge and the payload is not, and it gzips on the wire like the sample
+# data it is. Without it every gamma-bank preset (256+) falls through to
+# ROM sample 0, so a bank pad plays a TR-808 bass drum: audible, wrong,
+# and no error anywhere.
+AMY_WEB_SRC += $(AMY_DRUMS_C)
 # -DGAMMA9001=1 is NOT optional and NOT about the 3.7 MB banks: it is
 # what makes amy.c bake the TR-808 set (pcm_gamma808.h, 19 samples) as
 # its ROM bank instead of amy's generic pcm_tiny.h (11). gamma9001's own
@@ -455,7 +465,7 @@ $(AMY_WEB_LIB): $(AMY_WEB_SRC)
 	done
 	emar rcs $@ build/amyweb/*.o
 
-web: $(AMY_WEB_LIB) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(EDITOR_ASSETS)
+web: $(AMY_DRUMS_C) $(AMY_WEB_LIB) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(EDITOR_ASSETS)
 	$(MAKE) -C $(SURFER) build/libsurfer-web.a
 	$(MAKE) -C $(MPY)/ports/webassembly \
 		VARIANT_DIR=$(abspath bindings/tulip5/web) \

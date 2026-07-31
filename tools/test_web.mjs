@@ -221,6 +221,19 @@ async function main() {
     check(/'oscs': 1024\b/.test(limits) && /'voices': 192\b/.test(limits) &&
           /'slots': 1024\b/.test(limits), "pool sizes match the other targets", limits);
 
+    // ...and whether the drum BANKS are really linked in. A missing blob
+    // is not silence — pcm.c clamps any preset past the ROM bank to
+    // sample 0 — so a bank pad plays a TR-808 bass drum: right length,
+    // wrong drum, no error. Preset 256 is 909BD, 18889 frames, which is
+    // nothing like preset 0's, so comparing lengths separates "loaded"
+    // from "fell through".
+    page.console.length = 0;
+    await page.py("import c_amy\nprint('PCM', c_amy.pcm_len(0), c_amy.pcm_len(256))");
+    await sleep(200);
+    const pcm = page.console.find((l) => l.startsWith("PCM")) || "";
+    check(/^PCM \d+ 18889$/.test(pcm.trim()), "the gamma drum banks are linked in", pcm);
+
+
     // Every app in the manifest imports. `ui.modules()` is the launcher's
     // own scan, so this is exactly the list a user can tap.
     page.console.length = 0;
