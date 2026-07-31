@@ -224,8 +224,8 @@ FROZEN_MODULES = ("amy", "amyboard", "amybench", "appdata", "audioview",
 WEB_MODULES = ("amyboard", "appdata", "audioview", "clock", "editor",
                "fontshow", "forest",
                "friend", "gamma9001", "midicontrol", "midimon", "net",
-               "padtest", "paint", "prefs", "pulse", "rally", "settings",
-               "solitaire",
+               "padtest", "paint", "parallax", "prefs", "pulse", "rally",
+               "settings", "solitaire",
                "space", "synth", "task", "tb303", "tracker", "voices",
                "widgets", "wifi")
 

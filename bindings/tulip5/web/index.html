@@ -15,19 +15,41 @@
 <html>
 <head>
 <meta charset="utf-8">
+<!-- Without this a phone lays the page out at 980px and then clips it:
+     the canvas is 1024 wide and nothing scrolls, so the right-hand side
+     and the task bar are simply gone. `viewport-fit=cover` keeps it
+     under the notch, and no user scaling because pinch-zooming a machine
+     you are trying to TAP is only ever an accident. -->
+<meta name="viewport" content="width=device-width, initial-scale=1,
+      maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Tulip 5</title>
 <style>
   html, body { margin: 0; background: #12141a; height: 100%; }
   body { display: flex; flex-direction: column; align-items: center;
-         justify-content: center; }
-  canvas { outline: none; width: 1024px; height: 600px; }
+         justify-content: center; overflow: hidden; }
+  /* THE CANVAS IS ALWAYS 1024x600 OF PIXELS and is only ever SCALED to
+     fit — surfer renders one framebuffer at one size, and stretching it
+     in CSS keeps every layout number in the whole system true. The
+     smaller of "as wide as the viewport" and "as tall as it" is what
+     fits in both orientations without cropping either. Emscripten's SDL
+     scales pointer coordinates by the canvas rect, so taps still land
+     where they look. */
+  canvas { outline: none; display: block;
+           width: min(100vw, calc((100vh - 44px) * 1024 / 600));
+           height: auto; aspect-ratio: 1024 / 600;
+           touch-action: none; }   /* no double-tap zoom over the machine */
   #status { position: fixed; top: 8px; left: 12px; color: #78808f;
             font: 13px system-ui; }
   /* The strip under the canvas is the browser's own business — MIDI
      ports and the microphone are things only the page can ask for — so
      it is deliberately page chrome and not part of Tulip's screen. */
-  #hw { display: flex; gap: 14px; align-items: center; width: 1024px;
-        padding: 8px 2px; color: #78808f; font: 13px system-ui; }
+  #hw { display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+        width: min(100vw, 1024px); justify-content: center;
+        padding: 6px 8px; color: #78808f; font: 13px system-ui;
+        box-sizing: border-box; }
+  /* a phone in landscape has no room for the strip at all: the machine
+     is what you came for, so the chrome goes rather than the screen */
+  @media (max-height: 480px) { #hw { display: none; } }
   #hw select, #hw label { font: 13px system-ui; color: #b8c0cf; }
   #hw select { background: #1b1e26; color: #b8c0cf; border: 1px solid #333844;
                border-radius: 4px; padding: 3px 6px; max-width: 320px; }

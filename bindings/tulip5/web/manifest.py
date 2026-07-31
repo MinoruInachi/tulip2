@@ -57,6 +57,14 @@ module("friend.py", base_path="../../../apps")
 # apps. gamma9001/voices need AMY, which the web build has no driver for;
 # fontshow and the surfer demos are all silent, so those come along.
 module("fontshow.py", base_path="../../../apps")
+# parallax ships here now. It was left out because it carried a stale
+# `import repl` branch from surfer's own web arrangement and could not
+# import at all in a browser; that went when the web smoke test found
+# it. Size was never the reason — the game is 34 KB and its baked
+# scenery 87.
+module("parallax.py", base_path="../../../apps")
+module("parallax_assets.py",
+       base_path="../../../surfer/bindings/surfer/examples")
 module("space.py", base_path="../../../apps")
 module("space_assets.py", base_path="../../../surfer/bindings/surfer/examples")
 module("forest.py", base_path="../../../apps")

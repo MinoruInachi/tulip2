@@ -2156,6 +2156,19 @@ work fine.** Every layer works; the wire between two of them was never
 run. `inject()` on web therefore pushes into the QUEUE only and lets
 poll() play it — feeding both would sound every injected note twice.
 
+**IT FITS A PHONE, and that is three lines of CSS rather than anything
+in Tulip.** Without a viewport meta a phone lays the page out at 980px
+and then clips it: 1024 wide with nothing scrollable means the right
+edge and the task bar are simply gone, which is what the first mobile
+report was. The canvas is always 1024x600 of PIXELS and is only ever
+SCALED — `min(100vw, (100vh - 44px) * 1024/600)` is the smaller of "as
+wide as the viewport" and "as tall as it", so both orientations fit with
+letterboxing and every layout number in the system stays true.
+`touch-action: none` stops a double tap zooming the machine you are
+trying to press, and the hardware strip hides itself under 480px of
+height — in landscape a phone has no room for chrome, and the machine is
+what you came for.
+
 **MIDI ports and the microphone are the page's business, not Tulip's**,
 so `bindings/tulip5/web/index.html` draws a strip under the canvas: two
 port menus and an `audio input?` checkbox, the same three controls
@@ -2176,9 +2189,14 @@ tulipcc's page has. Two things about it:
   turning it on makes the browser ask for the microphone, and a page
   that asks for the mic to play a drum machine is a page people close.
 
-**Every app ships except parallax and the 3.7 MB drum banks.**
-`amy/build/drums_bin.c` is 17 MB of C and would dwarf the wasm, so
-gamma9001 plays its baked TR-808 kit and the gamma banks (presets 256+)
+**Every app ships.** parallax was the last one out and its exclusion was
+never about size — it is 34 KB and its baked scenery 87 — but about the
+stale `import repl` branch that made it unimportable in a browser at
+all. That went when the web smoke test found it, so it ships now.
+
+The 3.7 MB drum banks are linked in (see the note above);
+`amy/build/drums_bin.c` is 17 MB of C, and gamma9001 plays its baked
+TR-808 kit while the gamma banks (presets 256+)
 fall through to sample 0 rather than sounding — worth revisiting as a
 blob fetched on demand, which is what `net.py` is now for. That
 fall-through is amy's, not this build's: the device does the same with
