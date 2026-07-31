@@ -293,6 +293,26 @@ REPL. It is still a crash — it just costs one app.
 
 ---
 
+## Telling the user something
+
+```python
+ui.alert("You can only boot 12 Tulip apps.")   # over everything, tap to dismiss
+ui.alert_open()                                 # is one up?
+ui.dismiss_alert()                              # take it down yourself
+```
+
+The machine talking, not an app: no task-bar slot, nothing to switch to,
+one at a time. The tap does not destroy it from inside its own handler —
+it asks, and the next tick does it, which is the same rule every piece of
+chrome here follows.
+
+**There is a ceiling on running apps** — `ui.MAX_APPS`, twelve, which is
+two pages of task-bar slots. `ui.start()` refuses past it and puts this
+message up rather than doing nothing visible; `ui.full()` is the question
+if you want to ask first.
+
+---
+
 ## Saving an app's data
 
 One file per app under `data/`, named after the app, holding a Python

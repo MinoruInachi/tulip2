@@ -52,7 +52,13 @@ import ui
 # 6 x 120 leaves 66px, which is `gamma90.` and `solitaire` whole.
 # Overflow was always the launcher's job, and the launcher is now the
 # better way in anyway.
-SLOTS = 6                  # app buttons after REPL; the rest live in the popup
+SLOTS = 6                  # app buttons per PAGE; >> reaches the rest
+# ...and the machine's own ceiling. Two pages of slots is what the bar
+# can show without the buttons becoming unreadable, so twelve is what an
+# app can be. ui.py refuses the thirteenth and says so; see ui.MAX_APPS.
+_page = [0]                # which page of slots is on screen
+_followed = [None]         # the app the page was last moved for
+PAGE_W = 52                # the >> button: 7.8 mm on the panel
 
 # Drawn heights. The HIT boxes are the full height of the bar (see
 # _button): a button that draws 40 tall in a 54 bar is still 8.1 mm to a
@@ -79,7 +85,13 @@ CLOSE_W = 18               # the red x AS DRAWN (was a 12px glyph:
 # exactly the mistake this is meant to stop making.
 CLOSE_HIT = 40
 ICON = 22                  # the wifi glyph
-CTRL_W = 132               # the right-hand control area
+# The tray is MEASURED, not guessed: the glyph, the clock label at
+# whatever face the house is on, and one bezel either side. It was a flat
+# 132 chosen when there were two icons in it, and a fixed number here is
+# a number that goes wrong the moment the clock's font changes — which is
+# a PREFERENCE. ctrl_w() below asks the label how wide it is.
+ICON_PAD = 8
+_ctrl_w = [0]
 
 # The two square buttons at the left: Apps (the tulip mark) and REPL (a
 # terminal). SQ is what is DRAWN; the hittable group around it is the
@@ -320,6 +332,25 @@ def icons():
     return _icons[0]
 
 
+def ctrl_w():
+    """How wide the tray needs to be, measured once.
+
+    A label node carries the width of its own text as soon as it is
+    built, so this asks one rather than counting characters — the rule
+    every panel here follows, and the reason a font change cannot leave
+    the clock hanging out of its box. "00:00" is as wide as the clock
+    ever gets: the digits in these faces are tabular."""
+    if not _ctrl_w[0]:
+        try:
+            probe = surfer.label("00:00", 0, 0, 0, ui.FONT_MID)
+            w = probe.w
+            probe.destroy()
+        except Exception:
+            w = 48                      # a face that will not measure
+        _ctrl_w[0] = ICON_PAD + ICON + ICON_PAD + w + ICON_PAD
+    return _ctrl_w[0]
+
+
 def app_icons():
     """The two square buttons' art: the tulip mark and a terminal.
 
@@ -477,7 +508,7 @@ def _elide(lb, text, room):
 
 
 def _button(into, x, y, w, text, on_tap, sunken=False, close=None,
-            dismiss=True, sub=""):
+            dismiss=True, sub="", center=False):
     """One taskbar button: a clipped GROUP with the baked skin and a label
     in it, the handler on the GROUP. `close` adds a red x at the right
     with its own handler — a hit walks UP from the topmost node, so the x
@@ -510,6 +541,13 @@ def _button(into, x, y, w, text, on_tap, sunken=False, close=None,
     lb = surfer.label(text, 7 + off, ty + off, p.text, ui.FONT_SMALL)
     g.add(lb)
     _elide(lb, text, room)
+    if center:
+        # A glyph rather than a name: no close box, no subtitle, nothing
+        # to line up with — so it goes in the middle, measured. (A name
+        # stays left, because it is elided from the right and a centred
+        # ellipsis reads as a mistake.)
+        lb.x_pos = (w - lb.w) // 2 + off
+        lb.y_pos = y + (h - LINE_H) // 2 + off
     if sub:
         # LINE_H under the name, in dim: the two lines are a name and a
         # caption, not two names, and the bevel has to stay readable as
@@ -594,12 +632,33 @@ def _build():
                 sunken=(cur is not None and cur is repl))
     x += PAD
 
-    # SLOTS is the promise; the width is whatever keeps that promise
-    # inside the space left before the control area. Fixed at SLOT_W
-    # until the seventh app makes them shrink, which is the point at
-    # which they would otherwise have run over the clock.
-    sw = min(SLOT_W, (ui.W - CTRL_W - PAD * 2 - x) // SLOTS - PAD)
-    for scr in order[1:1 + SLOTS]:
+    # PAGES. Six slots is what the bar can show without the buttons
+    # becoming unreadable, and ui.MAX_APPS is two of those — so the bar
+    # never needs a third page, and the >> is a toggle rather than a
+    # scrollbar.
+    slots = order[1:]
+    pages = (len(slots) + SLOTS - 1) // SLOTS
+    if _page[0] >= pages:
+        _page[0] = max(0, pages - 1)    # apps quit under us
+    # THE PAGE FOLLOWS THE APP ON SCREEN, which is what makes ^Tab work
+    # with no hook of its own: switching to an app on the other page
+    # would otherwise leave the bar showing six buttons, none of them
+    # sunken, and no clue where you are. Computed here rather than
+    # pushed from present(), so every route in — the chord, the
+    # launcher, an app presenting itself — gets it for free.
+    #
+    # ...but only when the app has actually CHANGED, or a manual >> is
+    # undone by its own rebuild: flip the page, build, and the current
+    # app drags it straight back. Browsing the other page has to outlast
+    # the redraw that shows it.
+    if cur is not None and cur in slots and cur is not _followed[0]:
+        _page[0] = slots.index(cur) // SLOTS
+    _followed[0] = cur
+    paged = pages > 1
+
+    room = ui.W - ctrl_w() - PAD * 2 - x - ((PAGE_W + PAD) if paged else 0)
+    sw = min(SLOT_W, room // SLOTS - PAD)
+    for scr in slots[_page[0] * SLOTS:(_page[0] + 1) * SLOTS]:
         _button(g, x, y, sw, scr.name,
                 lambda s=scr: s.present(),
                 sunken=(cur is scr),
@@ -607,7 +666,29 @@ def _build():
                 sub=getattr(scr, "subtitle", ""))
         x += sw + PAD
 
+    if paged:
+        # ">>" on page one, "<<" on page two — the button says where it
+        # GOES, not where you are. It disappears when the app count drops
+        # back to one page's worth, because a control that can only do
+        # nothing is worse than no control.
+        _button(g, x, y, PAGE_W, ">>" if _page[0] == 0 else "<<",
+                _flip_page, center=True)
+        x += PAGE_W + PAD
+
     _controls(g)
+
+
+def _flip_page():
+    """The >> / <<. It does NOT switch apps: looking at the other page is
+    a different act from going there, and a bar that moved you would make
+    the second page impossible to browse."""
+    _page[0] = 1 if _page[0] == 0 else 0
+    build()
+
+
+def page():
+    """Which page of slots the bar is showing. For the tests."""
+    return _page[0]
 
 
 def _controls(g):
@@ -625,16 +706,17 @@ def _controls(g):
     whether this machine is on a network — and it says it in the shape
     every laptop uses, hollow for off."""
     p = palette()
-    x0 = ui.W - CTRL_W - PAD
+    cw = ctrl_w()
+    x0 = ui.W - cw - PAD
     y = (ui.BAR_H - BTN_H) // 2
 
     # one clipped GROUP over the whole tray, with the handler on it: a
     # hit walks up from the topmost node, so the sprite and the label
     # inside find this on the way and every pixel of the box is live.
     tray = surfer.group(x0, y)
-    tray.set_clip(CTRL_W, BTN_H)
+    tray.set_clip(cw, BTN_H)
     g.add(tray)
-    tray.add(surfer.sprite(_skin(CTRL_W, True, plate=True), 0, 0))
+    tray.add(surfer.sprite(_skin(cw, True, plate=True), 0, 0))
     _tappable(tray, _settings_tap)
 
     on = wifi_on()
@@ -642,7 +724,7 @@ def _controls(g):
     # tint lives on the IMAGE, not the sprite node — one instance, so
     # re-tinting per build is how it follows the palette
     img.tint = p.dim
-    sp = surfer.sprite(img, 6, (BTN_H - ICON) // 2)
+    sp = surfer.sprite(img, ICON_PAD, (BTN_H - ICON) // 2)
     sp.set_src(0 if on else ICON, 0, ICON, ICON)
     tray.add(sp)
     _wifi[0], _wifi[1] = sp, on
@@ -651,7 +733,8 @@ def _controls(g):
     # thing in the bar you read from across the room, and the tray had
     # 60 px of gear in it doing nothing for legibility.
     text, sec = _now()
-    lb = surfer.label(text, ICON + 16, (BTN_H - 22) // 2, p.text, ui.FONT_MID)
+    lb = surfer.label(text, ICON_PAD * 2 + ICON, (BTN_H - 22) // 2,
+                      p.text, ui.FONT_MID)
     tray.add(lb)
     _clock[0] = [lb, text, _next_poll(sec)]
 

@@ -168,6 +168,27 @@ cheap half of the answer — it reads every call in apps/, python/ and
 tools/ against the defs in the same file and would have caught rally's
 `say()` without running anything.
 
+## A system modal
+
+`ui.alert("...")` is the machine talking rather than an app: a message
+over everything, dismissed by a tap. One at a time — a second `alert`
+replaces the first, because a queue of these is a machine arguing with
+itself.
+
+- **Over everything, task bar included.** It is added last and
+  `_front_bar()` is deliberately not called after it.
+- **Not a UIScreen**, so it has no task-bar slot, cannot be switched to,
+  and dismissing it is not quitting anything.
+- **The tap does not destroy it.** The handler runs inside surfer's touch
+  dispatch, from a node inside the very group a destroy would free — the
+  task bar's rule — so it asks and `ui.tick()` does the work a frame
+  later.
+- The scrim is the modal's own clipped GROUP: it draws nothing, so what
+  is behind stays visible, and it swallows every tap that misses the
+  panel.
+
+Its one caller today is the twelve-app ceiling, below.
+
 ## The task bar
 
 `taskbar.py` is a strip along the bottom that is **always there**:
@@ -239,20 +260,46 @@ would mean tapping app N+1 quits app N.
   list is open. A group needs `set_clip` to be hittable at all.
 - **REPL** is always the second square and has no close box — it is app
   #0, the thing there is nothing to quit to.
-- then one slot per running app, up to `SLOTS` (6). Tap to switch, tap
-  the red x to quit THAT app. The x is a child group of the button, so a
-  hit finds it first on the way up and anywhere else falls through to
-  the switch. Overflow stays reachable from the Apps popup.
+- then one slot per running app, `SLOTS` (6) AT A TIME. Tap to switch,
+  tap the red x to quit THAT app. The x is a child group of the button,
+  so a hit finds it first on the way up and anywhere else falls through
+  to the switch.
+- **the bar PAGES rather than dropping apps off the end.** Past six, a
+  `>>` appears — 52px, 7.8 mm, the touch floor again — and the second
+  page holds the rest; it reads `<<` while you are there, because the
+  button says where it GOES rather than where you are, and it disappears
+  entirely when the count falls back to one page's worth. A control that
+  can only do nothing is worse than no control.
+- **The page follows the app on screen, and that is computed in
+  `build()`** rather than pushed from `present()`, so every route in gets
+  it free: ^Tab, the launcher, an app presenting itself. Switching to an
+  app on the other page would otherwise leave six buttons with none of
+  them sunken and no clue where you are.
+  It follows only when the app has actually CHANGED (`_followed`), or a
+  manual `>>` is undone by its own rebuild — flip the page, build, and
+  the current app drags it straight back. Browsing has to outlast the
+  redraw that shows it.
+- **Twelve apps is the machine's ceiling** (`ui.MAX_APPS`), and it is the
+  BAR's number: two pages of slots is what the strip can show with the
+  buttons still readable, and an app you cannot reach may as well not be
+  running. `ui.start()` refuses the thirteenth and puts up a modal
+  saying so, before importing anything — a launcher tap that silently
+  does nothing is indistinguishable from one the machine missed.
 - the **sunken** button is the app on screen. That bevel is the bar's
   only way of saying where you are.
 - the **tray** at the right end: the wifi state and the clock, and THE
   WHOLE TRAY IS THE BUTTON — anywhere in it opens settings. It used to
   be two 22 px icons you had to hit, one of them a gear that only opened
-  settings; a gear is a picture of the word "settings", and the box next
-  to it was already 132 x 40 (19.8 x 6.0 mm on the panel, against the
-  gear's 3.3). So the gear went, the clock took the room and moved up to
-  the house MID face — it is the one thing in the bar you read from
-  across the room — and the plate carries the handler.
+  settings; a gear is a picture of the word "settings", and the box was
+  already 40 tall. So the gear went, the clock took the room and moved
+  up to the house MID face — it is the one thing in the bar you read
+  from across the room — and the plate carries the handler.
+  Its width is **measured, not chosen**: `ctrl_w()` builds one label,
+  asks it how wide "00:00" is in the current face and adds the glyph and
+  three bezels. A fixed 132 was right for the two icons it was written
+  for and would go wrong the moment the clock's font changed — which is
+  a PREFERENCE. Everything else on the bar sizes off what is left, so
+  this number has to be honest.
 - the **wifi glyph stays**, because it says something the clock does not:
   three arcs when this machine is on a network, and the same silhouette
   HOLLOW when it is not, which is what a laptop shows for a radio that is

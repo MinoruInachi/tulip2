@@ -75,9 +75,23 @@ _order = []
 _current = [None]
 
 
+# The most apps that can be alive at once, not counting the REPL. This
+# is the TASK BAR's number: six slots a page and two pages is what the
+# strip can show with the buttons still readable, and an app you cannot
+# reach is an app that may as well not be running. It is also a real
+# ceiling on surfer's 4096-node pool, which several full panels can
+# exhaust between them — but the bar is what sets it.
+MAX_APPS = 12
+
+
 def apps():
     """Every running app, in the order it started. The REPL is first."""
     return list(_order)
+
+
+def full():
+    """Is the machine at its app ceiling? (The REPL does not count.)"""
+    return len(_order) - 1 >= MAX_APPS
 
 # chrome. The bar itself lives in taskbar.py, imported LAZILY (first
 # present()) rather than at the top: it needs this module's app model, and
@@ -326,6 +340,13 @@ def start(name):
     scr = running.get(name)
     if scr is not None:
         return scr.present()
+    # REFUSED, and said out loud. A launcher tap that silently does
+    # nothing is indistinguishable from one the machine missed, and this
+    # is the one place a user meets the ceiling. Nothing is imported, so
+    # nothing half-runs.
+    if full():
+        alert("You can only boot %d Tulip apps." % MAX_APPS)
+        return None
     sys.modules.pop(name, None)
     __import__(name)
     return _current[0]
@@ -419,6 +440,7 @@ def tick():
     returns False from frame() is asking to quit."""
     _bar().tick()
     launcher_tick()
+    alert_tick()
     scr = _current[0]
     quit_it, switch = _take_hotkeys()
     if switch and scr is not None:
@@ -847,6 +869,82 @@ def open_launcher():
     _bar_sync[0] = (None, sv, content, h - 12)
     _bar().set_apps_down(True)
     _front_bar()
+
+
+# ---------------------------------------------------------------- alert
+#
+# A system modal: the machine saying something the app on screen did not.
+# There is exactly one at a time — a second `alert` replaces the first,
+# because a queue of these is a machine arguing with itself.
+_alert = [None, None, False]     # [group, image, dismiss asked for]
+ALERT_W, ALERT_H = 520, 170
+
+
+def alert(text, ok="OK"):
+    """Put a message up over everything and wait for a tap.
+
+    Over EVERYTHING, task bar included: it is the machine talking, not an
+    app, so it is added last and `_front_bar()` is deliberately not
+    called after it. That is also why it is not a UIScreen — it has no
+    slot, cannot be switched to, and quitting is not what dismissing it
+    means.
+
+    The tap does NOT destroy it. The handler runs inside surfer's touch
+    dispatch, from a node inside the very group a destroy would free —
+    the task bar's rule, learned there — so it asks, and tick() does the
+    work one frame later."""
+    dismiss_alert()
+    g = surfer.group(0, 0)
+    g.set_clip(W, H)             # a clipped group is what makes it hittable
+    # the scrim is the group itself: it draws nothing, so what is behind
+    # stays visible, and it swallows every tap that misses the panel
+    x0, y0 = (W - ALERT_W) // 2, (APP_H - ALERT_H) // 2
+    p = _bar().palette()
+    img = _bar().panel_skin(ALERT_W, ALERT_H)
+    _alert[1] = img
+    g.add(surfer.sprite(img, x0, y0))
+    lb = surfer.label(text, 0, y0 + 46, p.text, FONT_MID)
+    lb.x_pos = x0 + max(12, (ALERT_W - lb.w) // 2)   # centred by MEASURING
+    g.add(lb)
+    b = surfer.button(x0 + (ALERT_W - 110) // 2, y0 + ALERT_H - 62, 110, 40,
+                      ok)
+    b.callback = lambda _v: _ask_dismiss()
+    g.add(b)
+    g.on_touch = lambda _phase, _x, _y: _ask_dismiss()
+    surfer.screen().add(g)
+    _alert[0] = g
+    _alert[2] = False
+    return g
+
+
+def alert_open():
+    """Is a modal up? For the tests, and for anything that wants to know
+    whether the machine is waiting on an answer."""
+    return _alert[0] is not None
+
+
+def _ask_dismiss():
+    _alert[2] = True
+
+
+def dismiss_alert():
+    """Take it down. Safe when there is nothing up."""
+    if _alert[0] is not None:
+        _alert[0].destroy()
+        _alert[0] = None
+    if _alert[1] is not None:
+        # nodes first, then the image they were drawn from — the
+        # launcher's rule, and for its reason: a surfer Image is not
+        # freed when Python drops it.
+        _alert[1].destroy()
+        _alert[1] = None
+    _alert[2] = False
+
+
+def alert_tick():
+    """Do what a tap asked for, one frame later."""
+    if _alert[2]:
+        dismiss_alert()
 
 
 def launcher_tick():

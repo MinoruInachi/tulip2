@@ -64,7 +64,19 @@ def overlaps(bs):
     return None
 
 
+def tap(x, y):
+    surfer._touch(x, y, surfer.TOUCH_DOWN)
+    surfer._touch(x, y, surfer.TOUCH_UP)
+    surfer.tick()
+    ui.tick()
+
+
 # ---- geometry, from no apps up to more than there are slots ---------------
+#
+# The bar PAGES now: six slots at a time, and the page follows the app on
+# screen — so opening the seventh app does not show seven buttons, it
+# shows page two with one. That is the shape these counts have to be
+# computed from rather than assumed.
 made = []
 for n in range(0, taskbar.SLOTS + 3):
     if n:
@@ -72,23 +84,105 @@ for n in range(0, taskbar.SLOTS + 3):
         s.present()
         made.append(s)
     bs = taskbar.layout()
-    slots = min(n, taskbar.SLOTS)
-    check("%d apps: Apps + REPL + %d slots" % (n, slots),
-          len(bs) == slots + 2, "got %d" % len(bs))
+    pages = (n + taskbar.SLOTS - 1) // taskbar.SLOTS
+    on_page = n - taskbar.page() * taskbar.SLOTS
+    slots = max(0, min(taskbar.SLOTS, on_page))
+    pager = 1 if pages > 1 else 0
+    check("%d apps: Apps + REPL + %d slots%s"
+          % (n, slots, " + pager" if pager else ""),
+          len(bs) == slots + 2 + pager, "got %d" % len(bs))
     check("%d apps: nothing overlaps" % n, overlaps(bs) is None,
           str(overlaps(bs)))
     right = max(x + w for _nm, x, _y, w, _h, _s, _c in bs)
-    limit = ui.W - taskbar.CTRL_W - taskbar.PAD
+    limit = ui.W - taskbar.ctrl_w() - taskbar.PAD
     check("%d apps: clear of the control area" % n, right <= limit,
           "rightmost %d, control area at %d" % (right, limit))
     inside = all(ui.APP_H <= y and y + h <= ui.H
                  for _nm, _x, y, _w, h, _s, _c in bs)
     check("%d apps: every button inside the bar" % n, inside)
 
-check("more apps than slots: the extra ones are not on the bar",
-      len(taskbar.layout()) == taskbar.SLOTS + 2 and
-      len(ui.apps()) == taskbar.SLOTS + 3,
-      "%d buttons, %d running" % (len(taskbar.layout()), len(ui.apps())))
+
+# ---- paging ---------------------------------------------------------------
+#
+# Nine apps: two pages, and the ninth is on the second one. Everything
+# here was a way to lose an app: a bar that shows six buttons none of
+# which is sunken, a pager that outlives the apps that needed it, and a
+# ^Tab that walks onto a page the bar is not showing.
+names = [nm for nm, _x, _y, _w, _h, _s, _c in taskbar.layout()]
+check("more apps than slots: the bar pages instead of dropping them",
+      ">>" in names or "<<" in names, str(names))
+check("...and the page follows the app on screen",
+      taskbar.page() == 1 and made[-1].name in names, str(names))
+
+made[0].present()               # back to page one, by switching
+names = [nm for nm, _x, _y, _w, _h, _s, _c in taskbar.layout()]
+check("switching to an app on page one brings the bar back",
+      taskbar.page() == 0 and made[0].name in names, str(names))
+check("...and page one offers >> rather than <<", ">>" in names, str(names))
+
+pager = [b for b in taskbar.layout() if b[0] in (">>", "<<")][0]
+check("the pager is big enough to hit", pager[3] >= 44 and pager[4] >= 40,
+      "%dx%d" % (pager[3], pager[4]))
+
+tap(pager[1] + pager[3] // 2, pager[2] + pager[4] // 2)
+names = [nm for nm, _x, _y, _w, _h, _s, _c in taskbar.layout()]
+check("tapping >> shows the next page", taskbar.page() == 1, str(names))
+check("...without switching apps", ui.current() is made[0])
+check("...and it says << now", "<<" in names, str(names))
+
+# ^Tab onto a page the bar is not showing has to bring the bar along, or
+# you are on an app with no button anywhere.
+made[0].present()
+for _ in range(taskbar.SLOTS + 1):
+    ui.current().switch()
+cur = ui.current()
+names = [nm for nm, _x, _y, _w, _h, _s, _c in taskbar.layout()]
+check("switching onto the other page moves the bar with you",
+      cur.name in names or cur is ui.apps()[0], "%s / %s" % (cur.name, names))
+
+
+# ---- the ceiling -----------------------------------------------------------
+#
+# Twelve apps is what two pages of slots can show, and an app you cannot
+# reach is one that may as well not be running — so the thirteenth is
+# REFUSED, out loud. A launcher tap that silently does nothing is
+# indistinguishable from one the machine missed.
+extra = []
+while len(ui.apps()) - 1 < ui.MAX_APPS:
+    e = ui.UIScreen("fill%d" % len(ui.apps()))
+    extra.append(e)
+check("the machine fills up at %d apps" % ui.MAX_APPS, ui.full(),
+      "%d running" % (len(ui.apps()) - 1))
+
+before = len(ui.apps())
+got = ui.start("nosuchapp")
+check("...and the thirteenth is refused", got is None and
+      len(ui.apps()) == before, "%d running" % (len(ui.apps()) - 1))
+check("...with a modal saying so", ui.alert_open())
+
+# The tap does NOT destroy the modal from inside its own handler — that
+# is the task bar's rule and this is the same hazard — so it asks, and
+# the next tick does it.
+ui.dismiss_alert()
+check("...which goes away", not ui.alert_open())
+
+for e in extra:
+    e.quit()
+check("quitting them all leaves room again", not ui.full(),
+      "%d running" % (len(ui.apps()) - 1))
+
+# ...and the pager goes when it has nothing to page to. A control that
+# can only do nothing is worse than no control — and the page it was
+# showing has to come back with it, or the bar is left on an empty page.
+while len(ui.apps()) - 1 > taskbar.SLOTS:
+    ui.apps()[-1].quit()
+names = [nm for nm, _x, _y, _w, _h, _s, _c in taskbar.layout()]
+check("one page's worth of apps: no pager",
+      ">>" not in names and "<<" not in names, str(names))
+check("...and the bar is showing page one", taskbar.page() == 0,
+      str(taskbar.page()))
+check("...with every app on it", len(names) == len(ui.apps()) - 1 + 2,
+      "%d buttons, %d apps" % (len(names), len(ui.apps()) - 1))
 
 
 # ---- the sunken button is the app on screen -------------------------------
@@ -103,7 +197,10 @@ for target in (repl, made[0], made[3]):
 # ---- close boxes ----------------------------------------------------------
 repl.present()
 closeable = [nm for nm, _x, _y, _w, _h, _s, c in taskbar.layout() if c]
-plain = [nm for nm, _x, _y, _w, _h, _s, c in taskbar.layout() if not c]
+# the pager is chrome like Apps and REPL are, so it is not in this
+# question — what it must not have is a close box, which it does not
+plain = [nm for nm, _x, _y, _w, _h, _s, c in taskbar.layout()
+         if not c and nm not in (">>", "<<")]
 check("Apps and REPL have no close box", sorted(plain) == ["Apps", "REPL"],
       str(plain))
 check("every app slot has one", len(closeable) == taskbar.SLOTS,
@@ -159,13 +256,6 @@ check("...and did not re-bake the skins", len(taskbar._skins) <= 8,
 
 
 # ---- the launcher: one flat list, and it goes away when you look away ----
-def tap(x, y):
-    surfer._touch(x, y, surfer.TOUCH_DOWN)
-    surfer._touch(x, y, surfer.TOUCH_UP)
-    surfer.tick()
-    ui.tick()
-
-
 def reopen():
     ui.close_launcher()
     ui.open_launcher()
