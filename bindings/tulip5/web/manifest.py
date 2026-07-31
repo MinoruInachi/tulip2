@@ -10,7 +10,12 @@ module("tulip.py", base_path="../../../python")
 # the user filesystem (IDBFS here) and the shell that browses it
 module("ui.py", base_path="../../../python")
 module("taskbar.py", base_path="../../../python")
+# an app's picture, in the bar and the launcher. appicon.py is the
+# lookup (a user PNG first, then the baked atlas); app_icons.py is
+# the atlas, baked by tools/gen_app_icons.py.
+module("appicon.py", base_path="../../../python")
 module("taskbar_assets.py", base_path="../../../build/gen")
+module("app_icons.py", base_path="../../../build/gen")
 # the AMY resource allocator. It comes along even with no c_amy here: it
 # allocates and drops every send, which is what lets an app that makes a
 # noise on device be the same file on web.

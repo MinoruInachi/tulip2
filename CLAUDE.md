@@ -1537,6 +1537,85 @@ first, and a held direction REPEATS on a keyboard's shape (`DPAD_DELAY`
 frames, then every `DPAD_RATE`) because holding right to cross a line is
 the point. `pad.set_dpad()` is how `make test-edit` drives it.
 
+## An app's picture
+
+Every app has a 32x32 icon with alpha: in the launcher list, and on the
+LEFT of its task-bar button. `python/appicon.py` answers "what does this
+app look like", and it answers in a fixed order — the first hit wins:
+
+1. **`<app>/icon.png`** — the app's own FOLDER. Nothing ships this shape
+   yet (an app here is one `.py`), and it is first on purpose: it is
+   where this is going. tulipcc had app folders — several modules, data
+   files, a picture — and an app somebody else wrote is going to be one.
+2. **`<app>.png` beside `<app>.py`**, or `icons/<app>.png`. This is the
+   answer to "I wrote an app, how do I give it an icon" TODAY: drop a
+   32x32 PNG with an alpha channel in your own directory.
+3. **the baked atlas**, `build/gen/app_icons.py`, which is where the
+   shipped set lives.
+4. **nothing** — and the caller draws no icon rather than a placeholder.
+
+**ONE ATLAS for the shipped set**, solitaire's rule for solitaire's
+reason: a sprite is an image plus a `set_src` rectangle, so 22 icons in
+one PNG is one decode, one allocation and one thing the compositor
+tracks. That matters here because **the bar is rebuilt constantly** — on
+every app start, quit, page flip and retitle — so an icon costing a
+decode per rebuild would be a real cost rather than a theoretical one.
+17.9 KB for the lot.
+
+**Images are cached and never freed**, because a surfer Image is not
+released when Python drops it — only `destroy()` frees the pixels, so a
+per-rebuild decode would leak. Two dozen 4 KB images held for the
+session is cheaper and simpler than tracking who is still drawing one.
+A MISS is cached too: without that, six slots would stat eighteen paths
+per rebuild.
+
+**Keyed by the MODULE name, not the bar's**, `appdata`'s distinction and
+for its reason — the bar de-duplicates a second editor to `edit 2`, and
+its icon is still the editor's. It costs an ALIAS in the generator: the
+launcher entry is `editor` (apps/editor.py, two lines) while the screen
+it builds is called `edit`, so both names point at one cell. Without it
+the editor is the one app with a picture in the launcher and none in the
+bar.
+
+Two things the art itself had to get right, and both are about where it
+lands rather than what it is:
+
+- **It sits on the bar's LIGHT GREY, so a white silhouette is
+  invisible.** Kenney's "Mobile Controls" set has exactly the right
+  vocabulary — a cog for settings, a note for music — and half of it is
+  white, which is why almost none of it is used. settings is a spanner
+  because every cog in the usable set is white.
+- **32 px is 4.8 mm on the panel.** Anything whose meaning lives in a
+  thin line is gone, so every pick is a silhouette with one strong
+  colour. The art is TRIMMED to its ink before being fitted, or sheet
+  art with padding around it comes out smaller than its neighbour and
+  the set reads as random sizes.
+
+**The icon costs the name room, and the bar pays it back by resizing.**
+A 120px slot has 66px of label; take 32 for a picture and `gamma9001`
+becomes `trac.`-sized. So `SLOT_W` went to 156 and the width is derived
+from HOW MANY APPS THERE ARE rather than from how many the bar could
+hold — three apps get 156 each and their names whole, six still get
+~122 and lean on the icon, which is the case an icon is FOR. Windows 95
+resized its task buttons for exactly this reason. It is capped at
+`SLOTS` so both pages of a full bar agree and flipping pages does not
+resize every button under your finger.
+
+**The launcher gives every row one, the bar does not.** A list where
+some rows have a picture and some do not reads as broken, so a launcher
+row with no icon of its own gets the generic FOLDER — which is also what
+a third-party app will literally be. A bar slot gets nothing, because 32
+px of meaningless picture there displaced a name that meant something.
+
+`tools/gen_app_icons.py` bakes it and records WHY each pick was made,
+which for a set of stand-ins is the only thing worth recording. The
+codec is `tools/pnglite.py` — a fourth copy of a stdlib PNG reader was
+where that stopped being reasonable, so new generators share one; the
+three that already carry their own are left alone. It reads every colour
+type and every bit depth, which the copies do not: the older tools name
+a handful of files that happen to be 8-bit, and this one picks out of
+40k Kenney sprites where 4-bit palette and 16-bit RGBA both turn up.
+
 ## An app's own saved data
 
 `python/appdata.py` is where an app keeps what it wants to find again —

@@ -43,6 +43,7 @@ import time
 
 import prefs
 import surfer
+import appicon
 import ui
 
 # 6, not 7. The quit target grew from 18px to 40 (see CLOSE_HIT) and it
@@ -70,8 +71,15 @@ BTN_H = 40
 # why the subtitle is affordable at all — it needs no more bar.
 LINE_H = 14
 PAD = 4                    # gap between buttons, and bar edge to button
-SLOT_W = 120               # the most a slot gets; build() shrinks it to fit
-                           # (120 - 14 - CLOSE_HIT leaves 66px of label)
+# The most a slot gets; build() shrinks it to fit. It was 120, which is
+# what six of them plus the tray leave — and 120 minus the icon, the
+# close box and two margins is 31px of label, or `trac.` where the whole
+# name used to fit. So the width is now taken from HOW MANY APPS THERE
+# ARE rather than from how many the bar could hold: three apps get 156
+# each and their names whole, six still get ~122 and lean on the icon,
+# which is the case an icon is FOR. Windows 95 resized its task buttons
+# for exactly this reason.
+SLOT_W = 156
 CLOSE_W = 18               # the red x AS DRAWN (was a 12px glyph:
                            # 1.8 mm of visible mark to aim at)
 # ...and what it answers to. 18x18 was 2.7 x 2.7 mm, about a seventh of a
@@ -508,7 +516,7 @@ def _elide(lb, text, room):
 
 
 def _button(into, x, y, w, text, on_tap, sunken=False, close=None,
-            dismiss=True, sub="", center=False):
+            dismiss=True, sub="", center=False, app=None):
     """One taskbar button: a clipped GROUP with the baked skin and a label
     in it, the handler on the GROUP. `close` adds a red x at the right
     with its own handler — a hit walks UP from the topmost node, so the x
@@ -519,7 +527,12 @@ def _button(into, x, y, w, text, on_tap, sunken=False, close=None,
     app is showing rather than what it is called. The editor is why:
     three of them are all called "edit". It is drawn only when there is
     one, so a button with no subtitle is the single centred line it has
-    always been rather than the same line shoved upwards."""
+    always been rather than the same line shoved upwards.
+
+    `app` is the MODULE name, which is what an icon is keyed by — not
+    `text`, which the bar de-duplicates to `edit 2` and would find no
+    icon for. It is what UIScreen.app records, the same distinction
+    appdata makes and for the same reason."""
     p = palette()
     h = BTN_H
     # The GROUP is the full height of the strip and the skin is drawn
@@ -536,9 +549,21 @@ def _button(into, x, y, w, text, on_tap, sunken=False, close=None,
     # a pressed button's legend moves with it, which is most of what sells
     # the bevel as a physical thing
     off = 1 if sunken else 0
-    room = w - 14 - (CLOSE_HIT if close else 0)
+    # THE ICON COSTS THE NAME SOME ROOM, and that is the trade this is:
+    # a 120px slot has 66px of label, and 32 of them going to a picture
+    # leaves `gamma9001` elided to about half. Worth it, because the
+    # icon is what you actually recognise the button by — the name was
+    # already too short to read whole, which is what icons are FOR.
+    ind = 7
+    ico = appicon.node(app, 0, 0) if app else None
+    if ico is not None:
+        ico.x_pos = 5 + off
+        ico.y_pos = y + (h - appicon.SIZE) // 2 + off
+        g.add(ico)
+        ind = 5 + appicon.SIZE + 5
+    room = w - ind - 7 - (CLOSE_HIT if close else 0)
     ty = y + (5 if not sub else 2)
-    lb = surfer.label(text, 7 + off, ty + off, p.text, ui.FONT_SMALL)
+    lb = surfer.label(text, ind + off, ty + off, p.text, ui.FONT_SMALL)
     g.add(lb)
     _elide(lb, text, room)
     if center:
@@ -552,7 +577,7 @@ def _button(into, x, y, w, text, on_tap, sunken=False, close=None,
         # LINE_H under the name, in dim: the two lines are a name and a
         # caption, not two names, and the bevel has to stay readable as
         # one button rather than two stacked ones.
-        sb = surfer.label(sub, 7 + off, ty + LINE_H + off, p.dim,
+        sb = surfer.label(sub, ind + off, ty + LINE_H + off, p.dim,
                           ui.FONT_SMALL)
         g.add(sb)
         _elide(sb, sub, room)
@@ -657,13 +682,18 @@ def _build():
     paged = pages > 1
 
     room = ui.W - ctrl_w() - PAD * 2 - x - ((PAGE_W + PAD) if paged else 0)
-    sw = min(SLOT_W, room // SLOTS - PAD)
+    # Divided by the apps there ARE, not by the slots there could be —
+    # but capped at SLOTS, so both pages of a full bar agree on a width
+    # and switching pages does not resize every button under your finger.
+    per = max(1, min(SLOTS, len(slots)))
+    sw = min(SLOT_W, room // per - PAD)
     for scr in slots[_page[0] * SLOTS:(_page[0] + 1) * SLOTS]:
         _button(g, x, y, sw, scr.name,
                 lambda s=scr: s.present(),
                 sunken=(cur is scr),
                 close=lambda s=scr: s.quit(),
-                sub=getattr(scr, "subtitle", ""))
+                sub=getattr(scr, "subtitle", ""),
+                app=getattr(scr, "app", None))
         x += sw + PAD
 
     if paged:

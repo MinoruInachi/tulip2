@@ -346,6 +346,44 @@ volume, wifi — read at boot before there is a console.
 
 ---
 
+## An app's icon
+
+Every app has a 32x32 picture: in the launcher list, and on the left of
+its task-bar button. The shipped ones are baked into one atlas. **Yours
+is a PNG you drop next to it:**
+
+```
+myapp.py
+myapp.png          <- 32x32, with an ALPHA CHANNEL
+```
+
+`icons/myapp.png` works too, and `myapp/icon.png` is looked at first —
+that is where this is going: an app being a FOLDER, with its modules,
+its data and its picture in it, which is what an app somebody else wrote
+will have to be.
+
+```python
+import appicon
+
+appicon.SIZE                              # 32
+appicon.have("solitaire")                 # is there one?
+n = appicon.node("solitaire", 8, 8)       # a sprite node, or None
+n = appicon.node("nosuch", 8, 8, default=True)   # ...or a generic folder
+```
+
+Two things worth knowing:
+
+- **Alpha, or it reads as a sticker.** The bar is a bevelled grey plate,
+  and these sit on it. A white silhouette is a bad idea for the same
+  reason — it disappears.
+- **A PNG that is not 32x32 is scaled, not refused.** That costs a
+  transformed blit where the baked ones cost a plain one, so bake yours
+  at 32 if you care. It is keyed by the MODULE name, like `save_data` —
+  the bar calls a second editor `edit 2` and its icon is still the
+  editor's.
+
+---
+
 ## Drawing
 
 surfer is a retained-mode scene graph. You make nodes, add them to a

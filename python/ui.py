@@ -35,6 +35,8 @@ import time
 import prefs
 import surfer
 
+import appicon
+
 W, H = 1024, 600
 
 # The task bar owns the bottom strip and is ALWAYS on screen, so an app's
@@ -259,7 +261,8 @@ def chrome_font():
 # scan. So those are named, and only used where the scan can't see them.
 # Two lists because the two builds freeze different sets — keep each in
 # step with its manifest.
-FROZEN_MODULES = ("amy", "amyboard", "amybench", "appdata", "audioview",
+FROZEN_MODULES = ("amy", "amyboard", "amybench", "appdata", "appicon",
+                  "audioview",
                   "bench",  # device
                   "editor", "fontshow", "friend", "midi", "midicontrol",
                   "midimon", "clock", "net", "task", "wifi",
@@ -273,7 +276,8 @@ FROZEN_MODULES = ("amy", "amyboard", "amybench", "appdata", "audioview",
 # listed here and then failing to import. `synth` is the exception and
 # ships anyway: with no AMY it allocates and drops every send, which is
 # exactly what makes it importable and useful (synth.report()) here.
-WEB_MODULES = ("amyboard", "appdata", "audioview", "clock", "editor",
+WEB_MODULES = ("amyboard", "appdata", "appicon", "audioview", "clock",
+               "editor",
                "fontshow", "forest",
                "friend", "gamma9001", "midicontrol", "midimon", "net",
                "padtest", "paint", "parallax", "prefs", "pulse", "rally",
@@ -956,7 +960,17 @@ def open_launcher():
         hl = surfer.rect(0, 1, PANEL_W - 14, ROW_H - 2, p.light)
         hl.hidden = True
         row.add(hl)
-        row.add(surfer.label(name[:24], 10, (ROW_H - 12) // 2, p.text,
+        # THE ICON, and here every row gets one — the default folder
+        # included. A list where some rows have a picture and some do
+        # not reads as broken, which is the opposite of the bar, where a
+        # meaningless icon would have displaced a name in 120px.
+        ico = appicon.node(name, 8, (ROW_H - appicon.SIZE) // 2,
+                           default=True)
+        ind = 10
+        if ico is not None:
+            row.add(ico)
+            ind = 8 + appicon.SIZE + 10
+        row.add(surfer.label(name[:24], ind, (ROW_H - 12) // 2, p.text,
                              FONT_SMALL))
         if scr is not None:
             # a running app gets a dot, so the list still tells you what

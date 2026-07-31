@@ -96,6 +96,14 @@ $(AMY_KWMAP): tools/gen_amy_kwmap.py amy/amy/__init__.py
 	@mkdir -p build/gen
 	python3 tools/gen_amy_kwmap.py > $@
 
+# One 32px icon per shipped app, in a single atlas (see appicon.py for
+# why one, and for where a THIRD-PARTY app's icon comes from instead).
+# Kenney art, stand-ins; tools/pnglite.py is the shared codec.
+APP_ICONS := build/gen/app_icons.py
+$(APP_ICONS): tools/gen_app_icons.py tools/pnglite.py
+	@mkdir -p build/gen
+	python3 tools/gen_app_icons.py "$(SURFER)/assets/kenney/lib" > $@
+
 # The editor tree's row icons: a Kenney folder and a lined page.
 EDITOR_ASSETS := build/gen/editor_assets.py
 $(EDITOR_ASSETS): tools/gen_editor_icons.py
@@ -124,7 +132,7 @@ $(ICNS): tools/gen_icon.py
 	iconutil -c icns "$(ICONSET)" -o $@
 
 .PHONY: app app-run
-app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(EDITOR_ASSETS) $(ICNS)
+app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(APP_ICONS) $(EDITOR_ASSETS) $(ICNS)
 	rm -rf "$(APP_DIR)"
 	mkdir -p "$(APP_DIR)/Contents/MacOS" \
 	         "$(APP_DIR)/Contents/Resources/lib" \
@@ -260,7 +268,7 @@ mac: $(AMY_MIDI_LIB) $(AMY_DRUMS_C)
 # tulipcc's C module) — as a script this file is __main__, the name is
 # free, and that import RE-EXECUTES it, booting a second Tulip on top of
 # the first. Importing it by name is also what device and web do.
-run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(EDITOR_ASSETS)
+run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(APP_ICONS) $(EDITOR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) -c 'import tulip'
 
@@ -272,7 +280,7 @@ run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(ED
 # half-built UI on the glass, and the file was non-empty, so this target
 # went green while the drum machine was dead. tulip.py mirrors every
 # traceback to stdout, so fail on that too.
-test: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(EDITOR_ASSETS)
+test: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(APP_ICONS) $(EDITOR_ASSETS)
 	@mkdir -p build
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'import gamma9001\n' \
@@ -289,7 +297,7 @@ test: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(E
 # screenshot is the proof the loop survived: it is taken at frame 10,
 # several frames after the crash.
 .PHONY: test-crash
-test-crash: mac $(TASKBAR_ASSETS)
+test-crash: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	@mkdir -p build
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'exec(open("$(abspath tools/test_crash.py)").read())\n' \
@@ -306,7 +314,7 @@ test-crash: mac $(TASKBAR_ASSETS)
 # two badges on a card you have picked up, and the three ways out of it.
 # The rules engine is make test-rally; this is the finger.
 .PHONY: test-rally-ui
-test-rally-ui: mac $(TASKBAR_ASSETS)
+test-rally-ui: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	@mkdir -p build
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'exec(open("$(abspath tools/test_rally_ui.py)").read())\n' \
@@ -331,7 +339,7 @@ lint:
 # Every app's picture, for the README gallery. One process per app; the
 # list comes from ui.FROZEN_APPS so the gallery cannot drift from what the
 # launcher offers.
-shots: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(EDITOR_ASSETS) $(AMY_KWMAP)
+shots: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(APP_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
 	TULIP_PATH="$(TULIP_PATH)" python3 tools/shoot_apps.py $(APPS)
 
 test-edit: mac $(EDITOR_ASSETS)
@@ -351,7 +359,7 @@ bench-edit: mac $(EDITOR_ASSETS)
 # cycle, which is where the audio teardown/rebuild pair has to be
 # symmetric. Captures the real wire messages.
 .PHONY: test-synth
-test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(EDITOR_ASSETS)
+test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(APP_ICONS) $(EDITOR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_synth.py)
 
@@ -368,7 +376,7 @@ test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSET
 # the strip picks, and — the half a screenshot cannot show — the page you
 # are not looking at is really gone, so a control on it cannot be tapped
 # through the one in front.
-test-settings: mac $(TASKBAR_ASSETS)
+test-settings: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_settings.py)
 .PHONY: test-settings
@@ -388,7 +396,7 @@ test-friend: mac
 		$(MPY_UNIX) $(abspath tools/test_friend.py)
 .PHONY: test-friend
 
-test-taskbar: mac $(TASKBAR_ASSETS)
+test-taskbar: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_taskbar.py)
 
@@ -424,7 +432,7 @@ test-midicontrol: mac
 # playing, and that a drum kit only sounds on a synth number that is
 # also a MIDI channel.
 .PHONY: test-tracker
-test-tracker: mac $(VOICES_PATCHES) $(TASKBAR_ASSETS)
+test-tracker: mac $(VOICES_PATCHES) $(TASKBAR_ASSETS) $(APP_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_tracker.py)
 
@@ -548,7 +556,7 @@ build/amyweb/%.o: %.c
 $(AMY_WEB_LIB): $(AMY_WEB_OBJ)
 	emar rcs $@ $(AMY_WEB_OBJ)
 
-web: $(AMY_DRUMS_C) $(AMY_WEB_LIB) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(EDITOR_ASSETS)
+web: $(AMY_DRUMS_C) $(AMY_WEB_LIB) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(APP_ICONS) $(EDITOR_ASSETS)
 	$(call drop_stale_qstrs,$(MPY)/ports/webassembly/build-web)
 	$(MAKE) -C $(SURFER) build/libsurfer-web.a
 	$(MAKE) -C $(MPY)/ports/webassembly \
@@ -646,7 +654,7 @@ define device_build
 		USER_C_MODULES=$(abspath micropython.cmake) $(1)"
 endef
 
-esp32-p4: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(EDITOR_ASSETS) $(AMY_KWMAP)
+esp32-p4: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(APP_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4-flash PORT=...)"
 
@@ -656,7 +664,7 @@ esp32-p4-flash:
 # rev v3.1 silicon: same sources, different board def + IDF
 esp32-p4x: BOARD := TULIP_P4X
 esp32-p4x: IDF_EXPORT := $(IDF_V3X)
-esp32-p4x: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(EDITOR_ASSETS) $(AMY_KWMAP)
+esp32-p4x: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(APP_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4x-flash PORT=...)"
 

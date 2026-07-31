@@ -36,6 +36,7 @@ for _d in (_repo + "/build", _repo + "/build/apidata"):
 os.chdir(_repo + "/build/apidata")
 
 import appdata
+import appicon
 import fs
 import midi
 import net
@@ -165,6 +166,14 @@ ok("ui.is_app", lambda: ui.is_app("tracker"))
 ok("appdata.path", lambda: appdata.path("apicheck"))
 ok("appdata.apps", lambda: appdata.apps())
 ok("appdata.forget", lambda: appdata.forget("apicheck"))
+
+# --- an app's icon. `node` returns None where there is no atlas (a build
+# that never ran the generator), which is not a failure — the check is
+# that the call works, not that this checkout has art.
+ok("appicon.SIZE", lambda: appicon.SIZE)
+ok("appicon.have", lambda: appicon.have("solitaire"))
+ok("appicon.node", lambda: appicon.node("solitaire", 8, 8))
+ok("appicon.node default", lambda: appicon.node("nosuch", 8, 8, default=True))
 
 # --- sound
 snd = synth.Group("apicheck")

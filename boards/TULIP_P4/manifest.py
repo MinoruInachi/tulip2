@@ -29,9 +29,14 @@ module("clock.py", base_path="$(BOARD_DIR)/../../python")
 module("appdata.py", base_path="$(BOARD_DIR)/../../python")
 # the strip along the bottom: Apps, REPL, a slot per running app, clock
 module("taskbar.py", base_path="$(BOARD_DIR)/../../python")
+# an app's picture, in the bar and the launcher. appicon.py is the
+# lookup (a user PNG first, then the baked atlas); app_icons.py is
+# the atlas, baked by tools/gen_app_icons.py.
+module("appicon.py", base_path="$(BOARD_DIR)/../../python")
 # ...and its two square buttons' art: the tulip mark + a Kenney CRT,
 # baked by tools/gen_taskbar_icons.py
 module("taskbar_assets.py", base_path="$(BOARD_DIR)/../../build/gen")
+module("app_icons.py", base_path="$(BOARD_DIR)/../../build/gen")
 # who owns which AMY synth/osc/sequencer slot, so two apps can make a
 # noise at once without landing on the same numbers
 module("synth.py", base_path="$(BOARD_DIR)/../../python")
