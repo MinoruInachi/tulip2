@@ -25,6 +25,9 @@ machine actually draws.
 - [Input](#input)
 - [Sound](#sound)
 - [MIDI](#midi)
+- [Slow work: timers and tasks](#slow-work-timers-and-tasks)
+- [WiFi](#wifi)
+- [Fetching things](#fetching-things)
 - [Settings](#settings)
 - [Building and testing](#building-and-testing)
 - [The apps that ship](#the-apps-that-ship)
@@ -682,6 +685,163 @@ synth *n*, which is why a keyboard makes sound with no app running.
 
 ---
 
+## Slow work: timers and tasks
+
+**The host owns the frame loop**, so anything that blocks stops the
+panel, the task bar and every other running app. `task.py` is the one way
+to say "start this, tell me when it lands".
+
+```python
+import task
+
+task.after(500, fn, *args)      # once, about half a second from now
+task.soon(fn, *args)            # next frame
+h = task.every(1000, fn)        # until fn returns False, or you cancel
+task.cancel(h)
+task.pending()                  # (timers, tasks) still live
+```
+
+...and the same thing for a *sequence* of slow steps, written as a
+generator rather than a callback maze:
+
+```python
+def load():
+    r = yield net.get("https://example.com")     # suspends until it lands
+    label.set_text(r.text[:40])
+    yield task.wait(1000)                        # ...and again
+    label.set_text("done")
+
+t = task.run(load())
+t.then(lambda result: print("finished", result))
+t.cancel()
+```
+
+**The protocol is one method.** A task yields either `None` (resume next
+frame) or **anything with a `done()` method** — resumed when `done()` is
+true, receiving whatever `value()` returns. That is the whole contract;
+there is no base class. `net.get()` and `task.wait()` are yieldable
+because they have those two methods, and so is anything you write.
+
+**Generators, not `asyncio`, and that is a portability decision.** A
+generator suspends by *returning* to its caller; asyncio's primitives can
+suspend the interpreter itself, which is illegal on web — the MicroPython
+VM must never suspend there. A `yield`-driven scheduler stepped from the
+frame loop has no such problem, so the same app code runs on the P4, on
+a laptop and in a browser. (tulip5 proved the pattern in the small
+first: the editor's key-read `yield`s, so pye returns a generator the
+app's `frame()` steps.)
+
+Two rules, both learned the hard way:
+
+- **Everything on the yield path must be `yield from`.** A helper that
+  yields is a *generator*, and calling it plainly binds the generator
+  object instead of running it — no error, a silently wrong value.
+  `make test-task` reads the source for this.
+- **`time.sleep()` cannot be fixed.** It is a C builtin that blocks the
+  machine. Use `yield task.wait(ms)`; the advice about `sleep` is not to
+  call it.
+
+A task that raises kills *that task* and prints once — the same bargain
+an app's exception makes.
+
+---
+
+## WiFi
+
+The desktop and the browser are already on a network, so this is a
+device thing: `wifi.supported()` is False elsewhere and every call is a
+harmless no-op.
+
+```python
+import wifi
+
+wifi.supported()                        # is there a radio to drive?
+wifi.scan()                             # [(ssid, rssi, secure), ...] strongest first
+wifi.connect("ssid", "password")        # returns AT ONCE
+wifi.status()                           # "off" "connecting" "on" "failed"
+wifi.ip()                               # "192.168.1.44", or None
+wifi.error()                            # why the last attempt failed
+wifi.forget()                           # disconnect and stop the radio
+```
+
+**The P4 has no radio.** Both EV boards carry an **ESP32-C6 over SDIO**
+running ESP-Hosted, and `esp_wifi_remote` presents the ordinary esp_wifi
+API on this side — so `network.WLAN` here is the real thing and nothing
+above it can tell.
+
+**`connect()` does not block.** Associating plus DHCP takes seconds; it
+starts the radio and returns, and `wifi.poll()` on the host's tick
+watches it — the same shape as `midi.poll()`, for the same reason. Pass
+`done=fn` or watch `status()`. What it adds over `network.WLAN` is a
+deadline, because a wrong password never *fails* — it just never
+associates, which looks exactly like a weak signal.
+
+Credentials live in `tulip_settings.py` (see [Settings](#settings)); the
+settings app has the fields, a connect button and a live status line, and
+a saved network is rejoined at boot.
+
+---
+
+## Fetching things
+
+`requests` is frozen into every build and works the moment wifi says
+"on". It also **blocks**: measured on the P4X, a 559-byte HTTPS page
+costs **384 ms** — twenty-three frames of a picture that does not move.
+Fine at the REPL, fine in a button handler if you accept the pause,
+ruinous in a `frame()`.
+
+```python
+import requests                       # blocking — fine at the prompt
+r = requests.get("https://example.com")
+print(r.status_code, r.text)
+r.close()
+```
+
+`net` is the same request taken in slices, driven from the tick:
+
+```python
+import net
+
+r = net.get("https://example.com")            # returns at once
+r = net.post(url, body=b"...", headers={...})
+net.get(url, done=lambda r: print(r.status))  # callback face
+
+r.done(); r.ok; r.status; r.text; r.json(); r.headers; r.error
+r.cancel()
+net.pending()
+```
+
+...and because a Request has `done()`/`value()`, it drops straight into a
+task:
+
+```python
+def load():
+    r = yield net.get("https://example.com")
+    if r.ok:
+        label.set_text(r.json()["name"])
+task.run(load())
+```
+
+Measured on the same board and page: **616 polls, worst single poll
+45 ms**, against 384 ms in one lump.
+
+Three things to know:
+
+- **DNS still blocks**, and it is that 45 ms. `getaddrinfo` has no
+  incremental form in MicroPython, so a lookup costs ~41 ms in one frame
+  — three frames rather than twenty-three, and cached per host per
+  session.
+- **Certificates are not verified.** Same posture `requests` has here:
+  this is encryption, not authentication.
+- **The shape is web's shape on purpose.** A browser has no sockets,
+  only `fetch`, and the VM must never suspend — so a callback is the only
+  thing web can implement. `get(url, done=fn)` returning something
+  yieldable is therefore the API to write apps against if the same code
+  is ever to run on both; the web build swaps this module's body for a
+  `fetch` wrapper and nothing above it changes.
+
+---
+
 ## Settings
 
 `settings` is the app; `prefs.py` is the file behind it — one file of
@@ -771,8 +931,10 @@ dump.
 
 Documented here so the gaps are honest rather than surprising:
 
-- **Wifi and networking** on device — `prefs` has the fields, nothing
-  drives a radio yet.
+- **A `fetch`-backed `net` for web**, behind the API that already
+  exists — see [Fetching things](#fetching-things).
+- **Non-blocking DNS**, the one step of a transfer that still costs a
+  frame or three.
 - **Tulip World 2** — file sharing, message passing, high scores.
 - **Tulip Friend** — an app writer, like the AMYboard sketch generator.
 - **On-device C** — compiled audio effects, oscillators and particle

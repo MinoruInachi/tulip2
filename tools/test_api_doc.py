@@ -38,9 +38,12 @@ os.chdir(_repo + "/build/apidata")
 import appdata
 import fs
 import midi
+import net
 import prefs
 import synth
+import task
 import ui
+import wifi
 
 surfer.init(ui.W, ui.H)
 
@@ -204,6 +207,46 @@ ok("fs.sync", lambda: fs.sync())
 ok("prefs.get/all", lambda: (prefs.get("volume"), prefs.all()))
 
 
+# --- slow work
+task.reset()
+ok("task.after", lambda: task.after(0, lambda: None))
+ok("task.soon", lambda: task.soon(lambda: None))
+_h = task.every(1000, lambda: False)
+ok("task.every/cancel", lambda: task.cancel(_h))
+ok("task.wait is yieldable",
+   lambda: (task.wait(1).done(), task.wait(1).value()))
+ok("task.pending", lambda: task.pending())
+
+
+def _demo():
+    yield task.wait(1)
+    return 1
+
+
+_t = task.run(_demo())
+ok("task.run/then", lambda: _t.then(lambda r: None))
+ok("task.poll", lambda: task.poll())
+task.reset()
+
+# --- wifi (no radio on the desktop: every call is a documented no-op)
+ok("wifi.supported", lambda: wifi.supported())
+ok("wifi.scan", lambda: wifi.scan())
+ok("wifi.status/ip/error",
+   lambda: (wifi.status(), wifi.ip(), wifi.error()))
+ok("wifi.poll", lambda: wifi.poll())
+ok("wifi.forget", lambda: wifi.forget())
+
+# --- net. A bad scheme fails synchronously, which is the one path that
+# needs no network to exercise; the real fetch is covered on hardware.
+_r = net.get("ftp://nope")
+ok("net.get returns a Request", lambda: _r.done() and _r.error)
+ok("net Request surface",
+   lambda: (_r.ok, _r.status, _r.text, _r.headers, _r.value(), repr(_r)))
+ok("net.get done= callback", lambda: net.get("ftp://nope", done=lambda r: None))
+ok("net.post", lambda: net.post("ftp://nope", body=b"x"))
+ok("net.poll", lambda: net.poll())
+ok("net.pending", lambda: net.pending())
+
 # ---- and every name the doc mentions, read out of the markdown itself
 DOC = sys.argv[1] if len(sys.argv) > 1 else "docs/tulip5_api.md"
 md = ""
@@ -212,7 +255,8 @@ try:
 except OSError as e:
     bad.append("cannot read %s (%r)" % (DOC, e))
 mods = {"surfer": surfer, "ui": ui, "synth": synth, "midi": midi,
-        "appdata": appdata, "fs": fs, "prefs": prefs}
+        "appdata": appdata, "fs": fs, "prefs": prefs, "task": task,
+        "net": net, "wifi": wifi}
 # MicroPython's `re` is the minimal one and has no findall, so scan by
 # hand. Note str has isalpha and isdigit but NOT isalnum here.
 SKIP = ("py", "c", "h", "md")      # ...the doc talks about ui.py as a FILE
