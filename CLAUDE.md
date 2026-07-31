@@ -1043,6 +1043,31 @@ against 4.8-7.8 with no bar. It now has none, and the console's is behind
 you can see where you are. A bounded list you cannot eyeball — the sound
 chooser's 155 rows — is what a bar is for.
 
+## Tab at the prompt completes a name
+
+`surfer.la` + Tab types the rest of it, and `surfer.` + Tab lists all 88
+things in the module, in as many columns as the console is wide. It is
+readline's behaviour minus the part that needs a bell: one match
+completes silently, several complete as far as they AGREE, and they list
+themselves only when agreeing adds nothing (`surfer.la` types nothing
+new, so it shows `label layer`). A terminal would ring and wait for a
+second Tab; this console has no bell, and a key that does nothing at all
+reads as a broken keyboard.
+
+**It resolves by LOOKUP and never by eval**, which is the whole safety
+argument for completing at a prompt: a Tab must not RUN anything. So the
+head is walked with `getattr` down a chain of plain names, and
+`foo().<tab>` or `things[0].<tab>` complete nothing — the alternative is
+a keystroke that calls your function to find out what your function is
+called.
+
+Tab still INDENTS when there is no name under the cursor, which is what
+a continuation line wants; the console has no tab stops, so it inserts
+`Repl.TAB_WIDTH` spaces rather than a `\t` that would draw as a hole.
+Two MicroPython notes it is built on: `str.isidentifier` does not exist
+(hence an explicit character set), and `dir()` DOES work on a C module —
+`dir(surfer)` is the 88 names above.
+
 ## Console scrollback
 
 The console keeps ten screens of history (`SCROLLBACK` in tulip.py):

@@ -420,13 +420,126 @@ class Repl:
             # callbacks are assigned after the line that threw).
             self.c.present()
 
-    TAB_WIDTH = 4          # what a Tab inserts at the prompt
+    TAB_WIDTH = 4          # what a Tab inserts when there is nothing to complete
+
+    # Characters a NAME is made of, plus the dot that joins two of them.
+    # `str.isidentifier` is CPython-only, and this is the whole of what
+    # completion has to recognise.
+    NAME_CH = ("abcdefghijklmnopqrstuvwxyz"
+               "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
+
+    def _word(self):
+        """The dotted name the cursor is sitting at the end of."""
+        i = self.cursor
+        while i > 0 and (self.line[i - 1] in self.NAME_CH
+                         or self.line[i - 1] == "."):
+            i -= 1
+        return i, self.line[i:self.cursor]
+
+    def _resolve(self, head):
+        """The object `head` names — by LOOKUP, never by eval.
+
+        This is the whole safety argument for completing at a prompt: a
+        Tab must not RUN anything. `foo().<tab>` and `things[0].<tab>`
+        therefore complete nothing at all, which is the right answer —
+        the alternative is a keystroke that calls a function, and an
+        editor that fires your code when you ask it what your code is
+        called is not a convenience.
+        """
+        parts = head.split(".")
+        if parts[0] in self.g:
+            obj = self.g[parts[0]]
+        else:
+            try:
+                obj = getattr(__import__("builtins"), parts[0])
+            except (ImportError, AttributeError):
+                return None
+        for p in parts[1:]:
+            try:
+                obj = getattr(obj, p)
+            except AttributeError:
+                return None
+        return obj
+
+    def _candidates(self, word):
+        """(what is already typed, the names that could follow it)."""
+        if "." in word:
+            head, _, tail = word.rpartition(".")
+            obj = self._resolve(head)
+            if obj is None:
+                return tail, []
+            try:
+                names = dir(obj)
+            except Exception:
+                return tail, []
+        else:
+            tail = word
+            names = list(self.g)
+            try:
+                names += dir(__import__("builtins"))
+            except ImportError:
+                pass
+        # a leading underscore is private until you type one
+        out = [n for n in names
+               if n.startswith(tail) and (tail.startswith("_")
+                                          or not n.startswith("_"))]
+        # MicroPython's sorted() is not stable, which does not matter for
+        # a list of unique names — but dir() can repeat one across a
+        # class and its bases, so they are de-duplicated first.
+        return tail, sorted(set(out))
+
+    def _complete(self):
+        """Tab: finish the name, or show what it could be.
+
+        readline's behaviour, minus the part of it that needs a bell.
+        One match completes silently; several complete as far as they
+        AGREE, and list themselves only when agreeing adds nothing —
+        `surfer.la<tab>` types nothing new, so it shows `label layer`.
+        Terminals ring the bell there and wait for a second Tab; this
+        console has no bell, and a key that does nothing at all reads as
+        a broken keyboard.
+        """
+        _at, word = self._word()
+        if not word:
+            return False                    # nothing to work with: indent
+        tail, names = self._candidates(word)
+        if not names:
+            return True                     # a name with no matches: no beep
+        # the longest prefix they all share is free to type for you
+        common = names[0]
+        for n in names[1:]:
+            while not n.startswith(common):
+                common = common[:-1]
+        if len(common) > len(tail):
+            add = common[len(tail):]
+            self.line = self.line[:self.cursor] + add + self.line[self.cursor:]
+            self.cursor += len(add)
+            return True
+        if len(names) == 1:
+            return True                     # already complete
+        self.c.commit_input(self.p, self.line)
+        self._columns(names)
+        return True
+
+    def _columns(self, names):
+        """The matches, down the console in as many columns as fit."""
+        wide = max(len(n) for n in names) + 2
+        per = max(1, self.c.cols // wide)
+        for i in range(0, len(names), per):
+            row = names[i:i + per]
+            self.c.write("".join(n + " " * (wide - len(n)) for n in row).rstrip()
+                         + "\n")
 
     def key(self, kind, text, shift):
         if kind == surfer.KEY_TEXT:
-            # the console has no tab stops, and an unrendered \t would
-            # show as a hole in the line
+            # Tab COMPLETES what you are typing, and only falls back to
+            # spaces when there is no name under the cursor — which is
+            # what indenting a continuation line looks like. The console
+            # has no tab stops, so an unrendered \t would be a hole.
             if text == "\t":
+                if self._complete():
+                    self._prompt()
+                    return
                 text = " " * self.TAB_WIDTH
             self.line = self.line[: self.cursor] + text + self.line[self.cursor :]
             self.cursor += len(text)
@@ -577,6 +690,8 @@ def main():
 
     ns = {"surfer": surfer, "screen": screen, "console": console}
     repl = Repl(console, ns)
+    global prompt
+    prompt = repl               # what a test reaches for, like `frame`
     ns["repl"] = repl
 
     # pysh at the prompt: `ls` bare, `cd("x")`, `cat("f")`. Its output has
