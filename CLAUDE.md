@@ -1255,6 +1255,24 @@ pye's command set work at all.
 
 ## A gamepad's d-pad walks a text cursor
 
+## Multitouch, and what an app gets of it
+
+Capture is **per contact** in surfer now, so three fingers on three of
+midicontrol's faders is three independent drags — the panel follows five
+at once. Nothing in tulip5 had to change for it: the widgets are C and
+dispatch routes each finger to whichever one captured it.
+
+What an app does NOT get is a per-finger `on_touch`. The Python callback
+is still `fn(phase, x, y)`, because adding an id would break every
+handler in this repo and MicroPython cannot ask a callable its arity. An
+app with a real per-finger need reads `surfer.touches()` — every contact
+with its id — which is what `paint` and `voices`' keyboard already do.
+`surfer._touch(x, y, phase, id)` drives a contact from a test.
+
+surfer's CLAUDE.md has the design; the part worth knowing here is that a
+widget follows ONE finger, so a second on the same fader is dropped
+rather than fighting the first.
+
 `ui.PadCursor` turns any connected pad's d-pad into `surfer.keys()`-shaped
 arrow events — the same `(kind, text, shift)` tuples the keyboard
 delivers, so nothing downstream learns where they came from. The editor

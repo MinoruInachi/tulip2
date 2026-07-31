@@ -548,11 +548,17 @@ def on_touch(phase, x, y):
 node.on_touch = on_touch
 ```
 
-> **Multitouch caveat.** The panel reports 5 contacts and
-> `surfer.touches()` gives you all of them — `paint` and `voices` use it.
-> But the *widget* dispatch path has one capture slot and no contact id,
-> so you cannot drag three sliders with three fingers. Use
-> `surfer.touches()` yourself for that today.
+**Widgets are multitouch.** Capture is per CONTACT, so three fingers on
+three sliders is three independent drags — the panel follows five at
+once. A widget itself follows one finger: it claims the first contact
+that presses it and ignores the rest until that one lifts, the way a
+physical control does.
+
+The `on_touch` callback stays `fn(phase, x, y)` — three arguments, no
+contact id. Adding one would break every existing handler, and the place
+multitouch pays is dispatch, which is C. Python that wants per-finger
+data reads `surfer.touches()`, which reports every contact with its id
+already; `paint` and `voices`' keyboard both work that way.
 
 Gamepads — USB XInput and the i2c Qw/ST Pad — merge with the keyboard
 onto four pad slots:
@@ -772,4 +778,6 @@ Documented here so the gaps are honest rather than surprising:
 - **On-device C** — compiled audio effects, oscillators and particle
   generators, the way tulipcc's C API works.
 - **AMY effect buses.**
-- **Multitouch widgets** — see the caveat under [Input](#input).
+- **Per-contact `on_touch` in Python.** Widgets are multitouch, but the
+  Python callback still gets three arguments; `surfer.touches()` is the
+  route for per-finger app code.
