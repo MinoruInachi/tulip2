@@ -199,6 +199,7 @@ def main():
     state = {"view": 0, "cursor": 0, "acc": 0.0, "ms": 0.0,
              "blocks": 0, "t0": time.ticks_ms(), "rate": 0.0, "dsum": 0,
              "detail": 1.0, "every": 1, "skip": 0,
+             "erase_redraw": False, "last": [None, None],
              # AUTO GAIN, and a scope wants one: AMY's output at a
              # comfortable listening level is a few thousand of 32768,
              # which at 1:1 is a flat line with a wobble. This is the
@@ -214,6 +215,7 @@ def main():
             imgs[ch].fill(PANE_BG)
             imgs[ch].fill(GRID, 0, mid, W, 1)
             layers[ch].set_offset(0)
+            state["last"][ch] = None
         state["cursor"] = 0
         state["acc"] = 0.0
 
@@ -236,12 +238,27 @@ def main():
         v = int(n * state["detail"])
         return floor if v < floor else v
 
+    def pick_erase():
+        """Clear the pane, or redraw the last trace in the background?
+        MEASURE IT, because the answer is opposite on the two machines.
+        A desktop clear is 0.004 ms against a 0.18 ms polyline, so
+        clearing wins by 40x; on the P4 a clear is 8.5 ms of PSRAM
+        against a 3 ms trace, so redrawing wins. Hard-coding either one
+        would be right on one machine and three times too slow on the
+        other."""
+        probe = [(i * 8, mid + (i % 7)) for i in range(128)]
+        t = time.ticks_us()
+        imgs[0].fill(PANE_BG)
+        clear_us = time.ticks_diff(time.ticks_us(), t)
+        t = time.ticks_us()
+        imgs[0].lines(probe, PANE_BG, 1)
+        line_us = time.ticks_diff(time.ticks_us(), t)
+        imgs[0].fill(PANE_BG)
+        return line_us < clear_us
+
     def draw_scope():
-        """The last block, one point per sample. CLEAR AND DRAW ONCE —
-        see the note at the top: erasing the old trace with a second
-        polyline is the traditional move and costs 175x what wiping the
-        whole pane does, because a fill is a memset and a line is a
-        rasteriser."""
+        """The last block, one point per sample — erased by whichever of
+        the two ways pick_erase() measured as cheaper here."""
         pts_n = detail(POINTS, 32)
         chans = c_amy.scope(pts_n)
         step = W // pts_n
@@ -253,8 +270,14 @@ def main():
                 elif -v > peak:
                     peak = -v
         k = scale_to(peak / 32768.0)
+        redraw = state["erase_redraw"]
         for ch in range(2):
-            imgs[ch].fill(PANE_BG)
+            if redraw:
+                old = state["last"][ch]
+                if old:
+                    imgs[ch].lines(old, PANE_BG, 1)
+            else:
+                imgs[ch].fill(PANE_BG)
             imgs[ch].fill(GRID, 0, mid, W, 1)
             pts = []
             samples = chans[ch]
@@ -262,6 +285,7 @@ def main():
                 y = mid - int(samples[i] / 32768.0 * k)
                 pts.append((i * step, y))
             imgs[ch].lines(pts, TRACE_L if ch == 0 else TRACE_R, 1)
+            state["last"][ch] = pts
             layers[ch].damage()
 
     def draw_wave(adv):
@@ -408,6 +432,8 @@ def main():
                          "" if state["every"] == 1 else "/%d" % state["every"]))
         return True
 
+    clear()
+    state["erase_redraw"] = pick_erase()
     clear()
     scr.frame_cb = frame
     scr.view = {"tabs": tabs, "images": imgs, "layers": layers,

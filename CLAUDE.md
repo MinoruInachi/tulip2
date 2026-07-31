@@ -1903,12 +1903,31 @@ call**:
    its AREA, not its distance, so waiting for a few pixels does the same
    work a quarter as often. **-5 ms.**
 
-What is left is a scope at 49.8 ms and a spectrum at 26.7, and those are
-surfer's numbers rather than the app's: a full-pane `img.fill()` is
-**8.5 ms** (a memset the PPA could do) and `img.lines()` is **440 us PER
-SEGMENT** (a fixed cost per call, not per pixel). Both are worth fixing
-in surfer; nothing an app can do avoids them while it draws a trace one
-point per sample.
+What was left after that was surfer's, and **surfer was fixed**:
+`raster()` tested every edge of the path on every scanline (a 256-point
+stroke is ~4000 edges, so a scope trace was four million edge tests a
+call) and cleared its whole coverage buffer per row. With an active edge
+window and a span-only clear: **113 ms -> 20.6 ms on the P4**, 0.70 ->
+0.18 on the desktop.
+
+**And the ERASE strategy is opposite on the two machines**, which is why
+audioview measures it at startup instead of choosing. A desktop clear is
+0.004 ms against a 0.18 ms polyline — clearing wins by 40x. On the P4 a
+clear is 8.5 ms of PSRAM against a 3 ms trace — redrawing the old trace
+in the background colour wins. Hard-coding either is right on one
+machine and three times too slow on the other.
+
+Where the four views land on the panel, after all of it: **wave 17.2 ms
+a frame and spectrogram 17.2 (both vsync-bound, the panel is 16.5),
+scope 30.8, spectrum 31.2.**
+
+**A WARNING ABOUT MEASURING ANY OF THIS.** Micro-benchmarks typed at the
+serial prompt are unusable on this board: an EMPTY list comprehension
+costs 477 us an iteration there, which swamps anything smaller than a
+few milliseconds and invented a "fixed 490 us per image op" that does
+not exist. Time things from inside the app (audioview reports its own
+frame) or make the measured call big enough that half a millisecond of
+prompt does not matter.
 
 Desktop numbers, for the same calls:
 
