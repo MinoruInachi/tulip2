@@ -96,26 +96,31 @@ C_YELLOW = surfer.rgb(247, 226, 20)
 #
 # ASCII ONLY. Every face here is a bitmap or an AA bake of the printable
 # range, so a box-drawing character would come out as a hole.
+# FOUR ROWS, not five. The stem row (`\____________/`) is the widest and
+# the emptiest, and at a 10x22 cell it read as a horizontal rule under
+# the flower rather than as part of it — so the header is one row
+# shorter and the type beside it has room to breathe.
 ART = ("  /\\    /\\    /\\  ",
        " /##\\  /##\\  /##\\ ",
        "|####\\/####\\/####|",
-       " \\##############/ ",
-       "  \\____________/  ")
+       " \\##############/ ")
 # k outline   p left petal   r the centre drop   y right petal
 # The tips take their petal's colour rather than the outline's: two
 # cells of dark up there read as a gap, not as an edge.
 INK = ("kkppkkkkrrkkkkyykk",
        "kkppkkkkrrkkkkyykk",
        "kppppkkrrrrkkyyyyk",
-       "kkpppprrrrrryyyykk",
-       "kkkkkkkkkkkkkkkkkk")
+       "kkpppprrrrrryyyykk")
 PAINT = {"k": C_BLACK, "p": C_PURPLE, "r": C_RED, "y": C_YELLOW}
 LOGO_H = len(ART)
 LOGO_W = len(ART[0])
 
+# Row 0 blank, the title on 1, one line of what it does on 2, row 3
+# blank. Two lines of explanation under a wordmark is a leaflet; one is
+# a caption, and the blank rows are what make the mark and the type read
+# as one block rather than as a wall.
 TITLE = "T U L I P   F R I E N D"
-BLURB = "a code-writing helper, on the machine it writes for"
-STUB = "ask for an app; I write it and put it in a folder"
+BLURB = "i can help you write tulip apps!"
 
 PROMPT = "> "
 YOU = "> "          # how your own lines are marked in the transcript
@@ -125,7 +130,7 @@ THEM = "* "         # ...and its
 # Everything you type is a change to an app, so which app has to be
 # settled first — otherwise the very first sentence somebody types is a
 # rewrite of whatever happened to be open.
-BANNER = ("Hello. I write Tulip apps. What shall we work on?",
+BANNER = ("Hello! I can help you write Tulip apps. What shall we work on?",
           "`new <name>` for a fresh one, `<name>` to carry on with one "
           "of yours, or `copy parallax` to take a shipped app and make "
           "it yours. /apps lists them.")
@@ -171,9 +176,15 @@ TEXT_X = LOGO_X + LOGO_W + 3         # the header's type, beside the mark
 R_BAR = LOGO_H                        # the Workbench title bar
 R_CHAT = R_BAR + 1
 R_STATUS = GROWS - 1
-R_BOXB = GROWS - 2                    # the input box: three rows,
-R_INPUT = GROWS - 3                   # a border, the line, a border
-R_BOXT = GROWS - 4
+# The input box is FOUR rows now: a border, two lines of typing, a
+# border. A request is a sentence and a sentence does not fit in 100
+# columns as often as you would think — and a line that scrolls
+# sideways hides the beginning of what you are writing, which is
+# exactly the part you re-read before pressing Enter.
+BOX_ROWS = 2
+R_BOXB = GROWS - 2
+R_INPUT = GROWS - 2 - BOX_ROWS        # the FIRST of the typing rows
+R_BOXT = R_INPUT - 1
 CHAT_H = R_BOXT - R_CHAT
 CHAT_X = MARGIN + 1
 CHAT_W = COLS - 2 * CHAT_X
@@ -694,8 +705,7 @@ def draw_header():
             grid.set_cells(LOGO_X + i, r, art[i:j], PAINT[ink[i]], C_BG)
             i = j
     grid.set_cells(TEXT_X, 1, TITLE[:COLS - TEXT_X], C_INK, C_BG)
-    grid.set_cells(TEXT_X, 2, BLURB[:COLS - TEXT_X], C_DIM, C_BG)
-    grid.set_cells(TEXT_X, 3, STUB[:COLS - TEXT_X], C_ORANGE, C_BG)
+    grid.set_cells(TEXT_X, 2, BLURB[:COLS - TEXT_X], C_ORANGE, C_BG)
 
 
 def shorten(path, width):
@@ -748,30 +758,65 @@ def draw_chat():
             grid.set_cells(CHAT_X, y, text[:len(THEM)], mark, C_BG)
 
 
+def box_pos(i):
+    """Where character `i` of the line sits: (column, row).
+
+    The first row is indented past the prompt and the second is not, so
+    they hold different amounts — which is the whole reason this is a
+    function and not `divmod`. Getting it wrong puts the caret one cell
+    off the text on the second line only, which is the sort of thing you
+    stare at for a while.
+    """
+    if i < TEXT_W:
+        return BOX_X + 2 + len(PROMPT) + i, R_INPUT
+    i -= TEXT_W
+    row = min(BOX_ROWS - 1, 1 + i // INNER)
+    return BOX_X + 2 + (i % INNER), R_INPUT + row
+
+
 def draw_box():
     """The input gadget: a drawn box, not a widget.
 
-    The line scrolls sideways rather than wrapping, because the caret has
-    to stay on screen and a box that grows a row would move everything
-    above it."""
+    It WRAPS over two rows rather than scrolling sideways. Sideways
+    scrolling keeps the caret on screen at the cost of hiding the start
+    of the sentence — and re-reading what you wrote before pressing
+    Enter is most of what the box is for. Past two rows it does scroll,
+    because a box that grows would move the transcript above it every
+    time you typed.
+    """
     edge = "+" + "-" * (BOX_W - 2) + "+"
     grid.set_cells(BOX_X, R_BOXT, edge, C_DIM, C_BG)
     grid.set_cells(BOX_X, R_BOXB, edge, C_DIM, C_BG)
-    grid.set_cells(0, R_INPUT, BLANK, C_INK, C_BG)
-    grid.set_cells(BOX_X, R_INPUT, "|", C_DIM, C_BG)
-    grid.set_cells(BOX_X + BOX_W - 1, R_INPUT, "|", C_DIM, C_BG)
+    for r in range(BOX_ROWS):
+        grid.set_cells(0, R_INPUT + r, BLANK, C_INK, C_BG)
+        grid.set_cells(BOX_X, R_INPUT + r, "|", C_DIM, C_BG)
+        grid.set_cells(BOX_X + BOX_W - 1, R_INPUT + r, "|", C_DIM, C_BG)
 
     line, cursor = state["line"], state["cursor"]
+    # What the two rows hold together. Past that the whole thing scrolls
+    # by whole rows, so the caret's line is always the last one shown.
+    room = TEXT_W + INNER * (BOX_ROWS - 1)
     off = state["off"]
     if cursor < off:
-        off = cursor
-    if cursor - off > TEXT_W - 1:
-        off = cursor - TEXT_W + 1
+        off = max(0, cursor - INNER)
+    if cursor - off > room - 1:
+        off = cursor - room + 1
+    # ...on a row boundary, or the wrap point moves as you type and the
+    # text appears to shuffle sideways under the caret
+    if off:
+        off = TEXT_W + ((off - TEXT_W) // INNER) * INNER if off > TEXT_W else 0
     state["off"] = off
-    x = BOX_X + 2
-    grid.set_cells(x, R_INPUT, PROMPT, C_ORANGE, C_BG)
-    shown = line[off:off + TEXT_W]
-    grid.set_cells(x + len(PROMPT), R_INPUT, shown, C_INK, C_BG)
+
+    grid.set_cells(BOX_X + 2, R_INPUT, PROMPT, C_ORANGE, C_BG)
+    shown = line[off:off + room]
+    at = 0
+    while at < len(shown):
+        x, row = box_pos(at)
+        take = min(len(shown) - at, (BOX_X + BOX_W - 1) - x)
+        if take <= 0:
+            break
+        grid.set_cells(x, row, shown[at:at + take], C_INK, C_BG)
+        at += take
     draw_caret()
 
 
@@ -779,14 +824,14 @@ def draw_caret():
     """An inverse block, blinking. Its own function because it is the one
     thing on this screen that changes when nothing has happened, and a
     whole redraw twice a second for a cursor would be silly."""
-    x = BOX_X + 2 + len(PROMPT) + (state["cursor"] - state["off"])
+    x, row = box_pos(state["cursor"] - state["off"])
     i = state["cursor"]
     under = state["line"][i] if i < len(state["line"]) else " "
     on = (state["blink"] // 20) % 2 == 0
     if on:
-        grid.set_cell(x, R_INPUT, under, C_BG, C_ORANGE)
+        grid.set_cell(x, row, under, C_BG, C_ORANGE)
     else:
-        grid.set_cell(x, R_INPUT, under, C_INK, C_BG)
+        grid.set_cell(x, row, under, C_INK, C_BG)
 
 
 LEGEND = ("Enter send   PgUp/PgDn scroll   ^L clear   ^Q quit   "
@@ -889,8 +934,15 @@ def touch(phase, x, y):
     if phase == surfer.TOUCH_DOWN:
         if R_CHAT <= row < R_CHAT + CHAT_H:
             state["drag"] = (y, state["scroll"])
-        elif row == R_INPUT:
-            i = col - (BOX_X + 2 + len(PROMPT)) + state["off"]
+        elif R_INPUT <= row < R_INPUT + BOX_ROWS:
+            # box_pos' inverse: the first row is indented past the
+            # prompt and the rest are not, so a tap on the second line
+            # would land len(PROMPT) cells out if this used one formula.
+            if row == R_INPUT:
+                i = col - (BOX_X + 2 + len(PROMPT))
+            else:
+                i = TEXT_W + (row - R_INPUT - 1) * INNER + (col - BOX_X - 2)
+            i += state["off"]
             state["cursor"] = max(0, min(len(state["line"]), i))
             state["dirty"] = True
         return
