@@ -80,7 +80,12 @@ jobs:
         run: |
           npm i -g vercel@latest
           cd build/web
-          vercel deploy --prod --yes --token "$VERCEL_TOKEN"
+          # The CLI reads VERCEL_TOKEN from the environment, so the token
+          # never goes on a command line — and its `--token` argument
+          # validator is fussy in a way the env path is not (it rejects
+          # a value containing a space, %, -, / or @ with an error that
+          # reads like the flag is wrong rather than the value).
+          vercel deploy --prod --yes
 
       - name: keep the build
         # Even when there is no token — a downloadable build is the
