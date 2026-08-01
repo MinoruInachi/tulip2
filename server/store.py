@@ -1,0 +1,270 @@
+"""Every app Friend has written, kept.
+
+SQLite, one file, no server — the same choice tulipcc's world API makes,
+and for the same reasons: it is in the standard library, it survives a
+restart, and it can answer a search without another moving part.
+
+**IT IS BUILT FOR THE APP STORE, not just for the dashboard.** The
+dashboard is a page somebody looks at; the store is an app on a Tulip
+asking "what has anybody made that plays drums". Those want the same
+rows and different queries, so the schema is shaped for the harder one:
+
+  * every generation is a ROW, including the failures — what people ask
+    for and do not get is the more interesting half of that question;
+  * an update POINTS AT its parent, so a folder's history is a chain and
+    the app store can show the newest of a lineage rather than eight
+    near-identical drafts;
+  * the files come back as one JSON blob, because what a machine wants
+    to download is exactly what was sent;
+  * `fts` is a full-text index over the request and the code, which is
+    the query the store is going to want and is free to keep in step.
+
+WHERE IT LIVES has to survive a deploy, and on Railway that means a
+VOLUME: the container filesystem is thrown away every time. `FRIEND_DB`
+points at it. Without one it still works and still forgets, which is
+correct for a laptop and wrong for production — `/health` reports which,
+so a deploy that quietly lost its disk is visible rather than
+mysterious.
+
+ON IP ADDRESSES. They are stored, because rate limiting and abuse
+handling need them and because the operator asked. They are personal
+data: an IP plus a timestamp identifies a household. So they are never
+returned by the public search — only by the admin views — and
+`FRIEND_IP_DAYS` sets how long they are kept before they are blanked,
+which `prune()` does on a schedule the API calls. Keeping them for ever
+by default would be a decision nobody made on purpose.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import time
+from pathlib import Path
+
+DB = Path(os.getenv("FRIEND_DB", "/tmp/tulip_friend.db")).expanduser()
+IP_DAYS = int(os.getenv("FRIEND_IP_DAYS", "30"))
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS gen (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts       INTEGER NOT NULL,           -- ms since epoch
+    ip       TEXT,                       -- blanked after FRIEND_IP_DAYS
+    app      TEXT NOT NULL,              -- the folder name asked for
+    request  TEXT NOT NULL,              -- what the person typed
+    parent   INTEGER,                    -- the row this one CHANGED
+    kind     TEXT NOT NULL,              -- new | change | repair
+    ok       INTEGER NOT NULL,
+    why      TEXT,                       -- when not ok, in words
+    code     TEXT,                       -- main.py, for search and reading
+    files    TEXT,                       -- {name: text} as JSON, what was sent
+    assets   TEXT,                       -- [{name, path, size}] as JSON
+    note     TEXT,
+    model    TEXT,
+    secs     REAL,
+    tokens   TEXT                        -- {in, out, cache} as JSON
+);
+CREATE INDEX IF NOT EXISTS gen_ts ON gen(ts);
+CREATE INDEX IF NOT EXISTS gen_app ON gen(app);
+CREATE INDEX IF NOT EXISTS gen_parent ON gen(parent);
+CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(
+    request, code, app, content='gen', content_rowid='id');
+"""
+
+# fts5 is compiled into most SQLite builds and not all of them; a search
+# that degrades to LIKE is much better than a server that will not start.
+_fts = True
+
+
+def _conn() -> sqlite3.Connection:
+    DB.parent.mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(str(DB), timeout=10)
+    c.row_factory = sqlite3.Row
+    return c
+
+
+def setup() -> None:
+    global _fts
+    c = _conn()
+    try:
+        for stmt in SCHEMA.strip().split(";\n"):
+            if not stmt.strip():
+                continue
+            try:
+                c.execute(stmt)
+            except sqlite3.OperationalError as exc:
+                if "fts5" in str(exc).lower():
+                    _fts = False
+                else:
+                    raise
+        c.commit()
+    finally:
+        c.close()
+
+
+def durable() -> bool:
+    """Is the database somewhere a deploy will not throw away?
+
+    A path under /tmp is a laptop, or a Railway container with no volume
+    mounted — which looks identical to working until the first redeploy
+    takes the lot.
+    """
+    return not str(DB).startswith("/tmp")
+
+
+def add(**kw) -> int:
+    cols = ("ts", "ip", "app", "request", "parent", "kind", "ok", "why",
+            "code", "files", "assets", "note", "model", "secs", "tokens")
+    row = {k: kw.get(k) for k in cols}
+    row["ts"] = row["ts"] or int(time.time() * 1000)
+    row["ok"] = 1 if row["ok"] else 0
+    for j in ("files", "assets", "tokens"):
+        if row[j] is not None and not isinstance(row[j], str):
+            row[j] = json.dumps(row[j])
+    c = _conn()
+    try:
+        cur = c.execute(
+            "INSERT INTO gen (%s) VALUES (%s)"
+            % (",".join(cols), ",".join("?" * len(cols))),
+            [row[k] for k in cols])
+        rid = cur.lastrowid
+        if _fts:
+            try:
+                c.execute("INSERT INTO fts(rowid, request, code, app) "
+                          "VALUES (?,?,?,?)",
+                          (rid, row["request"] or "", row["code"] or "",
+                           row["app"] or ""))
+            except sqlite3.OperationalError:
+                pass
+        c.commit()
+        return rid
+    finally:
+        c.close()
+
+
+def latest_for(app: str, ip: str) -> int | None:
+    """The row an update is an update OF.
+
+    Keyed by app AND ip, which is the only handle there is: there are no
+    accounts, and two people working on a folder called `ball` are two
+    lineages rather than one. Good enough to chain a session; not a
+    claim about identity.
+    """
+    c = _conn()
+    try:
+        r = c.execute("SELECT id FROM gen WHERE app=? AND ip=? AND ok=1 "
+                      "ORDER BY id DESC LIMIT 1", (app, ip)).fetchone()
+        return r["id"] if r else None
+    finally:
+        c.close()
+
+
+def _public(r: sqlite3.Row) -> dict:
+    """A row as anybody may see it — no IP, ever."""
+    return {"id": r["id"], "ts": r["ts"], "app": r["app"],
+            "request": r["request"], "kind": r["kind"], "ok": bool(r["ok"]),
+            "note": r["note"], "parent": r["parent"],
+            "assets": json.loads(r["assets"] or "[]"),
+            "lines": (r["code"] or "").count("\n")}
+
+
+def recent(limit: int = 50, admin: bool = False) -> list[dict]:
+    c = _conn()
+    try:
+        rows = c.execute("SELECT * FROM gen ORDER BY id DESC LIMIT ?",
+                         (max(1, min(limit, 500)),)).fetchall()
+        out = []
+        for r in rows:
+            d = _public(r)
+            if admin:
+                d["ip"] = r["ip"]
+                d["why"] = r["why"]
+                d["secs"] = r["secs"]
+                d["model"] = r["model"]
+                d["tokens"] = json.loads(r["tokens"] or "{}")
+            out.append(d)
+        return out
+    finally:
+        c.close()
+
+
+def get(rid: int, admin: bool = False) -> dict | None:
+    c = _conn()
+    try:
+        r = c.execute("SELECT * FROM gen WHERE id=?", (rid,)).fetchone()
+        if not r:
+            return None
+        d = _public(r)
+        d["files"] = json.loads(r["files"] or "{}")
+        if admin:
+            d["ip"] = r["ip"]
+            d["why"] = r["why"]
+        return d
+    finally:
+        c.close()
+
+
+def search(q: str, limit: int = 30) -> list[dict]:
+    """What the app store will ask. Successful apps only.
+
+    A failed generation is worth keeping and is not worth offering
+    somebody as a thing to run.
+    """
+    q = (q or "").strip()
+    if not q:
+        return recent(limit)
+    c = _conn()
+    try:
+        lim = max(1, min(limit, 100))
+        if _fts:
+            try:
+                rows = c.execute(
+                    "SELECT gen.* FROM fts JOIN gen ON gen.id = fts.rowid "
+                    "WHERE fts MATCH ? AND gen.ok = 1 "
+                    "ORDER BY gen.id DESC LIMIT ?", (q, lim)).fetchall()
+                return [_public(r) for r in rows]
+            except sqlite3.OperationalError:
+                pass          # a malformed MATCH: fall through to LIKE
+        like = "%" + q.replace("%", "") + "%"
+        rows = c.execute(
+            "SELECT * FROM gen WHERE ok=1 AND (request LIKE ? OR app LIKE ? "
+            "OR code LIKE ?) ORDER BY id DESC LIMIT ?",
+            (like, like, like, lim)).fetchall()
+        return [_public(r) for r in rows]
+    finally:
+        c.close()
+
+
+def stats() -> dict:
+    c = _conn()
+    try:
+        r = c.execute("SELECT COUNT(*) n, SUM(ok) ok, COUNT(DISTINCT ip) ips, "
+                      "AVG(secs) secs FROM gen").fetchone()
+        day = c.execute("SELECT COUNT(*) n FROM gen WHERE ts > ?",
+                        (int((time.time() - 86400) * 1000),)).fetchone()
+        return {"total": r["n"] or 0, "ok": r["ok"] or 0,
+                "people": r["ips"] or 0, "mean_secs": round(r["secs"] or 0, 1),
+                "today": day["n"] or 0, "durable": durable()}
+    finally:
+        c.close()
+
+
+def prune() -> int:
+    """Blank IPs older than FRIEND_IP_DAYS. Returns how many.
+
+    The rows stay — what was asked for and what came back is the point
+    of keeping any of this. Only the part that identifies a household
+    goes, and it goes on a clock rather than when somebody remembers.
+    """
+    if IP_DAYS <= 0:
+        return 0
+    cut = int((time.time() - IP_DAYS * 86400) * 1000)
+    c = _conn()
+    try:
+        cur = c.execute("UPDATE gen SET ip=NULL WHERE ip IS NOT NULL AND ts<?",
+                        (cut,))
+        c.commit()
+        return cur.rowcount
+    finally:
+        c.close()

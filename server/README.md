@@ -123,6 +123,56 @@ Everything in there was found the same way: `make friend-eval` generates
 a spread of apps, runs each under a real tulip, and prints what broke.
 Generating is not the hard part.
 
+## The dashboard, and the app store it is shaped for
+
+**`/dashboard`** — every generation, newest first: what was asked for,
+what came back, how long it took, and (with the admin token) the IP and
+the failures. Click a row for the code. One page, no build step, no
+dependencies — the same argument the rest of this makes.
+
+```
+GET /api/friend/search?q=drums     public: successful apps, no IPs, ever
+GET /api/friend/gen/{id}           one app, with its files
+GET /api/friend/stats              counts
+GET /api/friend/log                the operator's view — X-Admin-Token
+```
+
+**It is built for the app store, not just the page.** The dashboard is
+something a person looks at; the store is an app on a Tulip asking "what
+has anybody made that plays drums". Same rows, harder query, so the
+schema is shaped for the harder one:
+
+- **every generation is a row, failures included** — what people ask for
+  and do not get is the more interesting half of that question;
+- **an update points at its parent**, so a folder's history is a chain
+  and the store can offer the newest of a lineage rather than eight
+  near-identical drafts. Keyed by app AND ip, which is the only handle
+  there is without accounts;
+- **the files come back as one JSON blob**, because what a machine wants
+  to download is exactly what was sent;
+- **`fts5` indexes the request and the code**, which is the query the
+  store will want. It degrades to `LIKE` where fts5 is not compiled in,
+  because a slower search beats a server that will not start.
+
+`/api/friend/search` is already the store's endpoint. What is missing is
+the Tulip app that calls it.
+
+### Storage, and the two things to get right
+
+**It needs a Railway VOLUME.** The container filesystem is thrown away
+on every deploy, so without one the log looks like it works and vanishes
+at the next push. `FRIEND_DB` points at the mount; `/health` and the
+dashboard both say `EPHEMERAL STORE` when it is not on one, because a
+deploy that quietly lost its disk should be visible rather than
+mysterious.
+
+**IPs are personal data.** They are stored — rate limiting and abuse
+handling need them — and they are never returned by the public search,
+only by the admin views. `FRIEND_IP_DAYS` (30) is how long before
+`prune()` blanks them; the rows stay, since what was asked for is the
+point of keeping any of it. Keeping them for ever by default would be a
+decision nobody made on purpose.
+
 ## Environment
 
 | | default | |
@@ -135,6 +185,9 @@ Generating is not the hard part.
 | `FRIEND_GLOBAL_PER_DAY` | 600 | the cap that protects the bill |
 | `FRIEND_SURFER_REF` | `main` | which surfer commit art is fetched from |
 | `FRIEND_ASSET_CACHE` | `/tmp/tulip_friend_assets` | |
+| `FRIEND_DB` | `/tmp/tulip_friend.db` | **point this at a Railway volume** or every deploy forgets |
+| `FRIEND_ADMIN_TOKEN` | — | the dashboard's IPs and failures; without it the page shows the public view |
+| `FRIEND_IP_DAYS` | 30 | how long an IP is kept before it is blanked |
 
 **Quotas are in memory**, which is fine for one process and wrong for
 two: a second worker gets its own idea of "global". If this ever scales

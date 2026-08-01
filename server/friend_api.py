@@ -27,18 +27,21 @@ repo to make it work.
 from __future__ import annotations
 
 import ast
+import hmac
 import os
 import re
 import time
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 import assets
 import prompt as prompt_mod
 import reference
+import store
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -80,7 +83,19 @@ MAX_FILE_CHARS = 24000
 PER_IP_PER_DAY = int(os.getenv("FRIEND_PER_IP_PER_DAY", "40"))
 GLOBAL_PER_DAY = int(os.getenv("FRIEND_GLOBAL_PER_DAY", "600"))
 
+ADMIN_TOKEN = os.getenv("FRIEND_ADMIN_TOKEN", "")
+
 app = FastAPI(title="Tulip Friend")
+
+
+@app.on_event("startup")
+def _startup() -> None:
+    store.setup()
+    n = store.prune()
+    print("[friend] store %s (%s), %d ip%s aged out"
+          % (store.DB, "durable" if store.durable() else "EPHEMERAL — no "
+             "volume mounted, a redeploy will lose it", n,
+             "" if n == 1 else "s"), flush=True)
 
 # THE WEB BUILD IS A BROWSER, and a browser will not call another origin
 # unless the server says it may. Tulip on the device and on the desktop
@@ -103,6 +118,22 @@ app.add_middleware(
 # ever runs on more than one worker it needs a real store, and the
 # global cap is what will silently stop being global.
 _calls: list[tuple[float, str]] = []
+
+
+def _admin(request: Request) -> bool:
+    """Is this the operator? Header, compared in constant time."""
+    tok = request.headers.get("x-admin-token", "")
+    if not ADMIN_TOKEN or not tok:
+        return False
+    return hmac.compare_digest(tok.encode(), ADMIN_TOKEN.encode())
+
+
+def _need_admin(request: Request) -> None:
+    if not ADMIN_TOKEN:
+        raise HTTPException(status_code=503,
+                            detail="No admin token configured")
+    if not _admin(request):
+        raise HTTPException(status_code=403, detail="Admin token required")
 
 
 def _client_ip(request: Request) -> str:
@@ -547,7 +578,8 @@ _APP_NAME = re.compile(r"[a-z][a-z0-9_]{0,23}$")
 @app.get("/health")
 def health() -> dict:
     return {"ok": True, "model": MODEL, "configured": bool(API_KEY),
-            "assets": assets.have_index(), "apps": len(reference.app_names())}
+            "assets": assets.have_index(), "apps": len(reference.app_names()),
+            "store": store.stats()}
 
 
 @app.get("/api/friend/apps")
@@ -567,6 +599,51 @@ def get_app(name: str) -> dict:
     if src is None:
         raise HTTPException(status_code=404, detail="No such app")
     return {"app": name, "files": {"main.py": src}}
+
+
+@app.get("/dashboard", response_class=HTMLResponse)
+def dashboard() -> str:
+    """One page, no build step, no dependencies — the same argument the
+    rest of this service makes. It asks for the admin token itself and
+    falls back to the public view without one, so the page is never
+    just an error."""
+    try:
+        return (HERE / "dashboard.html").read_text(encoding="utf-8")
+    except OSError:
+        raise HTTPException(status_code=404, detail="No dashboard here")
+
+
+@app.get("/api/friend/search")
+def search(q: str = "", limit: int = 30) -> dict:
+    """What has anybody made? — the app store's query, available now.
+
+    PUBLIC and IP-free by construction (store._public never includes
+    one), successful apps only, newest first. `/api/friend/gen/{id}`
+    hands back the files, which is what a machine that wants to RUN one
+    needs.
+    """
+    return {"apps": store.search(q, limit)}
+
+
+@app.get("/api/friend/gen/{rid}")
+def one(rid: int, request: Request) -> dict:
+    d = store.get(rid, admin=_admin(request))
+    if d is None:
+        raise HTTPException(status_code=404, detail="No such generation")
+    return d
+
+
+@app.get("/api/friend/stats")
+def stats() -> dict:
+    return store.stats()
+
+
+@app.get("/api/friend/log")
+def log(request: Request, limit: int = 100) -> dict:
+    """The operator's view: IPs, failures, timings, token counts."""
+    _need_admin(request)
+    store.prune()
+    return {"log": store.recent(limit, admin=True), "stats": store.stats()}
 
 
 @app.get("/api/friend/art")
@@ -640,6 +717,14 @@ def do_generate(body: GenerateRequest, request: Request) -> dict:
                             detail="That is %d apps today. Try tomorrow."
                                    % PER_IP_PER_DAY)
     _calls.append((time.time(), ip))
+    started = time.time()
+    # WHAT KIND OF ASK THIS IS, which the app store cares about more than
+    # the dashboard: a new app, a change to one, or the machine repairing
+    # its own traceback. Chaining an update to its parent is what lets a
+    # folder's history be one lineage rather than eight near-identical
+    # drafts.
+    kind = "repair" if body.error else ("change" if files else "new")
+    parent = store.latest_for(name, ip) if files else None
 
     try:
         result = generate(text, name, files)
@@ -654,15 +739,29 @@ def do_generate(body: GenerateRequest, request: Request) -> dict:
         except Exception:
             pass
         print("[friend] %s: %s" % (type(exc).__name__, exc), flush=True)
+        store.add(ip=ip, app=name, request=text, parent=parent, kind=kind,
+                  ok=False, why="%s: %s" % (type(exc).__name__, exc),
+                  model=MODEL, secs=round(time.time() - started, 1))
         raise HTTPException(status_code=status,
                             detail="Could not write that one. Try again.") \
             from exc
+
+    # EVERY generation is a row, the failures included: what people ask
+    # for and do not get is the more interesting half of "what is this
+    # for".
+    rid = store.add(ip=ip, app=name, request=text, parent=parent, kind=kind,
+                    ok=result["ok"], why=result["why"],
+                    code=result["files"].get("main.py", ""),
+                    files=result["files"], assets=result["assets"],
+                    note=result["note"], model=MODEL,
+                    secs=round(time.time() - started, 1),
+                    tokens=result["tokens"])
 
     if not result["ok"]:
         raise HTTPException(status_code=422,
                             detail="Could not write that one: %s"
                                    % result["why"])
-    return {"ok": True, "app": name, "files": result["files"],
+    return {"ok": True, "id": rid, "app": name, "files": result["files"],
             "note": result["note"], "assets": result["assets"],
             "problems": result["problems"], "model": MODEL,
             "remaining_today": max(0, PER_IP_PER_DAY - (mine + 1))}

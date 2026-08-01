@@ -1,0 +1,121 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Tulip Friend</title>
+<!-- The operator's view. It is ONE page with no build step and no
+     dependencies, which is the same argument the rest of this service
+     makes: a dashboard that needs npm is a dashboard that stops working
+     in a year. The admin token is typed in and kept in localStorage —
+     it is not in the URL, because a URL ends up in a screenshot. -->
+<style>
+  body { margin: 0; background: #12141a; color: #c8d0df;
+         font: 14px/1.5 ui-monospace, Menlo, monospace; }
+  header { padding: 14px 18px; border-bottom: 1px solid #262b36;
+           display: flex; gap: 18px; align-items: baseline; flex-wrap: wrap; }
+  h1 { font: 600 15px/1 ui-monospace, monospace; margin: 0; color: #e8eefc; }
+  .s { color: #78808f; }
+  .s b { color: #b8c0cf; font-weight: 600; }
+  input { background: #1b1e26; color: #dbe4f5; border: 1px solid #333844;
+          border-radius: 5px; padding: 5px 8px; font: inherit; }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { padding: 7px 10px; border-bottom: 1px solid #1e232d;
+           text-align: left; vertical-align: top; }
+  th { color: #78808f; font-weight: 500; position: sticky; top: 0;
+       background: #12141a; }
+  tr:hover { background: #171b23; }
+  .ask { color: #e8eefc; }
+  .bad { color: #ff8a7a; }
+  .kind { color: #7aa2ff; }
+  .repair { color: #ffb454; }
+  .ip { color: #5a6272; }
+  pre { background: #0d0f14; border: 1px solid #262b36; border-radius: 6px;
+        padding: 12px; overflow-x: auto; white-space: pre; margin: 6px 0 0; }
+  .warn { background: #3a2a12; color: #ffb454; padding: 8px 18px; }
+</style>
+<header>
+  <h1>tulip friend</h1>
+  <span class="s" id="stats">…</span>
+  <span style="flex:1"></span>
+  <input id="tok" type="password" placeholder="admin token" size="24">
+  <input id="q" placeholder="search apps" size="18">
+</header>
+<div id="warn"></div>
+<table><thead><tr>
+  <th>when</th><th>app</th><th>kind</th><th>asked for</th>
+  <th>result</th><th>s</th><th>ip</th>
+</tr></thead><tbody id="rows"></tbody></table>
+<script>
+const $ = (id) => document.getElementById(id);
+$("tok").value = localStorage.getItem("friend-admin") || "";
+const head = () => ({ "X-Admin-Token": $("tok").value });
+const when = (ms) => new Date(ms).toLocaleString(undefined,
+  { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+async function load() {
+  localStorage.setItem("friend-admin", $("tok").value);
+  const q = $("q").value.trim();
+  let rows = [], stats = null;
+  try {
+    if (q) {
+      rows = (await (await fetch("/api/friend/search?limit=100&q="
+        + encodeURIComponent(q))).json()).apps;
+      stats = await (await fetch("/api/friend/stats")).json();
+    } else {
+      const r = await fetch("/api/friend/log?limit=200", { headers: head() });
+      if (r.status === 403 || r.status === 503) {
+        // ...and fall back to the PUBLIC view rather than an empty page:
+        // without a token there is still something worth looking at.
+        rows = (await (await fetch("/api/friend/search?limit=100")).json()).apps;
+        stats = await (await fetch("/api/friend/stats")).json();
+        $("warn").className = "warn";
+        $("warn").textContent = "no admin token — showing the public view "
+          + "(no IPs, successes only)";
+      } else {
+        const d = await r.json();
+        rows = d.log; stats = d.stats;
+        $("warn").className = ""; $("warn").textContent = "";
+      }
+    }
+  } catch (e) { $("warn").className = "warn"; $("warn").textContent = e; }
+
+  if (stats) {
+    $("stats").innerHTML = "<b>" + stats.total + "</b> generations · <b>"
+      + stats.ok + "</b> ok · <b>" + stats.today + "</b> today · <b>"
+      + stats.people + "</b> people · mean <b>" + stats.mean_secs + "s</b>"
+      + (stats.durable ? "" : " · <span class=bad>EPHEMERAL STORE</span>");
+  }
+  $("rows").innerHTML = "";
+  for (const r of rows) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td class=s>${when(r.ts)}</td>
+      <td>${r.app}</td>
+      <td class="kind ${r.kind === "repair" ? "repair" : ""}">${r.kind}</td>
+      <td class=ask>${(r.request || "").replace(/</g, "&lt;")}</td>
+      <td>${r.ok ? (r.lines + " lines" + (r.assets && r.assets.length
+            ? " · " + r.assets.length + " art" : ""))
+          : '<span class=bad>' + ((r.why || "failed")).replace(/</g, "&lt;")
+            + "</span>"}</td>
+      <td class=s>${r.secs ?? ""}</td>
+      <td class=ip>${r.ip || ""}</td>`;
+    tr.onclick = async () => {
+      if (tr.nextSibling && tr.nextSibling.dataset
+          && tr.nextSibling.dataset.code) { tr.nextSibling.remove(); return; }
+      const d = await (await fetch("/api/friend/gen/" + r.id,
+                                   { headers: head() })).json();
+      const pre = document.createElement("tr");
+      pre.dataset.code = "1";
+      const files = Object.entries(d.files || {})
+        .map(([n, t]) => "# " + n + "\n" + (n.endsWith("assets.py")
+          ? "(" + t.length + " bytes of baked art)" : t)).join("\n\n");
+      pre.innerHTML = '<td colspan=7><pre>'
+        + (files || "(nothing)").replace(/</g, "&lt;") + "</pre></td>";
+      tr.after(pre);
+    };
+    $("rows").append(tr);
+  }
+}
+$("tok").onchange = load;
+$("q").oninput = () => { clearTimeout(window._t);
+                         window._t = setTimeout(load, 250); };
+load();
+setInterval(() => { if (!$("q").value) load(); }, 20000);
+</script>
