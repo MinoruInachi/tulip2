@@ -26,7 +26,8 @@ Everything here runs at BUILD time. The frame path never sees it.
 import struct
 import zlib
 
-__all__ = ["read_png", "downscale", "fit", "write_png"]
+__all__ = ["read_png", "decode_png", "downscale", "trim", "fit",
+           "write_png"]
 
 _CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
 
@@ -101,13 +102,21 @@ def _samples(px, w, h, ch, bd):
 
 
 def read_png(path):
+    """-> (w, h, RGBA bytes) from a file. See decode_png for the details."""
+    with open(path, "rb") as f:
+        return decode_png(f.read(), path)
+
+
+def decode_png(d, path="<bytes>"):
     """-> (w, h, RGBA bytes). Every colour type, depths 1/2/4/8/16.
+
+    Takes the BYTES rather than a name, because the server bakes art it
+    fetched over HTTP and never has a file to point at.
 
     Interlaced files are refused rather than guessed at: Adam7 is a
     different unfilter entirely, and nothing in these asset packs uses
     it. A clear error beats a scrambled icon nobody can explain.
     """
-    d = open(path, "rb").read()
     if d[:8] != b"\x89PNG\r\n\x1a\n":
         raise ValueError("%s: not a PNG" % path)
     pos, idat, plte, trns = 8, b"", b"", b""

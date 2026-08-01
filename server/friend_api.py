@@ -1,0 +1,438 @@
+"""Tulip Friend: the API that writes Tulip apps.
+
+    POST /api/friend/generate   {request, app, files?}  -> {files, note}
+    GET  /api/friend/apps                               -> the shipped list
+    GET  /api/friend/apps/{name}                        -> one app's source
+    GET  /health
+
+ONE SHOT, NO CONVERSATION. The client sends a sentence and gets an app;
+if it is wrong the next sentence fixes it, with the code that came back
+sent along as context. There is no session, nothing to expire, and
+nothing to resume — which is also why the client can be a MicroPython
+app on a device with 6 MiB of filesystem.
+
+The shape of the generation loop is lifted from tulipcc's AMYboard sketch
+generator, because it is proven and the problem is the same: an agentic
+tool loop over REAL project source (see reference.py) beats one blind
+completion by a mile, and a rolling prompt-cache breakpoint keeps the
+loop's re-sent history at ~0.1x on later turns instead of full price.
+
+WHY THIS LIVES IN THE TULIP5 REPO rather than as another endpoint on
+tulipcc's server: the corpus is this repo. The generator's idea of the
+API and the machine's actual API are then the same commit, with no sync
+step to go stale — and nothing private has to be published to a public
+repo to make it work.
+"""
+
+from __future__ import annotations
+
+import ast
+import os
+import re
+import time
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request
+from pydantic import BaseModel
+
+import assets
+import prompt as prompt_mod
+import reference
+
+API_KEY = os.getenv("FRIEND_API_KEY", "") or os.getenv("ANTHROPIC_API_KEY", "")
+MODEL = os.getenv("FRIEND_MODEL", "claude-sonnet-4-6")
+MAX_TOKENS = int(os.getenv("FRIEND_MAX_TOKENS", "8000"))
+MAX_TOOL_TURNS = int(os.getenv("FRIEND_MAX_TOOL_TURNS", "6"))
+MAX_REQUEST_CHARS = int(os.getenv("FRIEND_MAX_REQUEST_CHARS", "600"))
+MAX_FILE_CHARS = 24000
+
+# Rate limits, per IP and overall, in a 24h window. This is somebody's
+# API bill: the global cap is the one that matters, because a per-IP cap
+# alone stops one person and not a hundred.
+PER_IP_PER_DAY = int(os.getenv("FRIEND_PER_IP_PER_DAY", "40"))
+GLOBAL_PER_DAY = int(os.getenv("FRIEND_GLOBAL_PER_DAY", "600"))
+
+app = FastAPI(title="Tulip Friend")
+
+# In-memory rather than a database: one process, and a restart forgiving
+# everyone their quota is a smaller problem than a dependency. If this
+# ever runs on more than one worker it needs a real store, and the
+# global cap is what will silently stop being global.
+_calls: list[tuple[float, str]] = []
+
+
+def _client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for", "")
+    if fwd:
+        return fwd.split(",")[0].strip()
+    return request.client.host if request.client else "?"
+
+
+def _count(ip: str) -> tuple[int, int]:
+    cut = time.time() - 24 * 3600
+    while _calls and _calls[0][0] < cut:
+        _calls.pop(0)
+    return sum(1 for _, a in _calls if a == ip), len(_calls)
+
+
+# ------------------------------------------------------------ extraction
+
+_FENCE = re.compile(r"```(\w*)[ \t]*\n(.*?)```", re.S)
+
+
+def split_answer(raw: str) -> tuple[str, str, str]:
+    """-> (code, assets_manifest, note).
+
+    Fenced blocks by LANGUAGE tag, and the largest python block wins:
+    a model that shows a two-line snippet before the real file would
+    otherwise have the snippet taken as the app.
+    """
+    code, manifest = "", ""
+    best = 0
+    for lang, body in _FENCE.findall(raw or ""):
+        tag = (lang or "").lower()
+        if tag in ("assets", "asset"):
+            manifest = body
+        elif tag in ("python", "py", ""):
+            if len(body) > best:
+                best, code = len(body), body
+    if not code:
+        # no fences at all: if it parses as Python, take the whole thing
+        stripped = (raw or "").strip()
+        if stripped and not stripped.startswith("#!"):
+            try:
+                compile(stripped, "<app>", "exec")
+                code = stripped
+            except SyntaxError:
+                code = ""
+    note = ""
+    m = re.search(r"^NOTE:\s*(.+)$", raw or "", re.M)
+    if m:
+        note = m.group(1).strip()[:120]
+    return code.strip("\n"), manifest, note
+
+
+# ------------------------------------------------------------ validation
+
+# What an app may import. Not a security boundary — the code runs on the
+# user's own machine and they can edit it — but a way to catch a model
+# reaching for a module this MicroPython does not have, which is a
+# traceback at launch and a confusing one.
+KNOWN = {
+    "surfer", "ui", "synth", "midi", "amy", "appdata", "appicon", "task",
+    "net", "clock", "fs", "prefs", "pysh", "wifi", "time", "math",
+    "random", "sys", "os", "gc", "json", "struct", "array", "micropython",
+    "assets",
+}
+
+_FROM = re.compile(r"^\s*from\s+([A-Za-z_][A-Za-z0-9_.]*)", re.M)
+_IMPORT = re.compile(r"^\s*import\s+([^\n#]+)", re.M)
+
+
+def imported(code: str) -> set[str]:
+    """Every top-level module name the code imports.
+
+    `import ui, numpy` is one statement and two modules, which the
+    obvious regex misses — it captures the first name and reports the
+    file as clean. Found by a test that expected the opposite.
+    """
+    names = set(_FROM.findall(code))
+    for line in _IMPORT.findall(code):
+        for part in line.split(","):
+            part = part.strip().split(" as ")[0].strip()
+            if part:
+                names.add(part)
+    return {n.split(".")[0] for n in names if n}
+
+
+def unguarded_init(code: str) -> bool:
+    """Does the code call `surfer.init()` where tulip would run it?
+
+    Not a grep, because EVERY app here calls it — under the standalone
+    guard, which is the documented way to run one with `micropython
+    myapp.py`:
+
+        if __name__ == "__main__":      # under tulip the screen is up
+            surfer.init(W, H)
+
+    A grep flags all 21 shipped apps, which is how this was caught: the
+    test asserts they pass their own validator. So the question is where
+    the call SITS, and that is a tree question — a line number inside an
+    `if __name__ == "__main__"` block, at any depth.
+    """
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return False                      # the parse check reports that
+    guarded: list[tuple[int, int]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.If):
+            continue
+        t = node.test
+        if (isinstance(t, ast.Compare) and isinstance(t.left, ast.Name)
+                and t.left.id == "__name__"
+                and len(t.comparators) == 1
+                and isinstance(t.comparators[0], ast.Constant)
+                and t.comparators[0].value == "__main__"):
+            last = max((getattr(n, "lineno", node.lineno)
+                        for n in ast.walk(node)), default=node.lineno)
+            guarded.append((node.lineno, last))
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "init"
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "surfer"):
+            continue
+        if not any(a <= node.lineno <= b for a, b in guarded):
+            return True
+    return False
+
+
+def validate(code: str) -> tuple[bool, str]:
+    if not code.strip():
+        return False, "no code in the answer"
+    try:
+        compile(code, "<app>", "exec")
+    except SyntaxError as exc:
+        return False, "the code does not parse: line %s, %s" % (
+            exc.lineno, exc.msg)
+    if "ui.UIScreen(" not in code:
+        return False, ("it never builds a ui.UIScreen, so it is not a Tulip "
+                       "app and the launcher will not list it")
+    if re.search(r"while\s+surfer\s*\.\s*tick\s*\(", code):
+        return False, ("it sits in `while surfer.tick()`. The host owns the "
+                       "loop: build, set frame_cb, and return")
+    if unguarded_init(code):
+        return False, ("it calls surfer.init() outside `if __name__ == "
+                       "\"__main__\":`. Under tulip the screen is already "
+                       "up, and re-initialising it takes the machine down")
+    unknown = sorted(imported(code) - KNOWN)
+    if unknown:
+        return False, ("it imports %s, which this MicroPython does not have"
+                       % ", ".join(unknown))
+    return True, ""
+
+
+# ------------------------------------------------------------- the model
+
+TOOLS = reference.TOOLS + [assets.TOOL]
+
+
+def _roll_cache(messages: list[dict]) -> None:
+    """One rolling cache breakpoint on the newest message.
+
+    The static system+tools prefix has its own; this one keeps the
+    loop's growing history (big re-sent tool results — a whole app can
+    be 40 KB) read from cache instead of re-sent at full price. Two
+    breakpoints total, well under the limit of four.
+    """
+    for m in messages:
+        c = m.get("content")
+        if isinstance(c, list):
+            for b in c:
+                if isinstance(b, dict):
+                    b.pop("cache_control", None)
+    if messages:
+        c = messages[-1].get("content")
+        if isinstance(c, list) and c and isinstance(c[-1], dict):
+            c[-1]["cache_control"] = {"type": "ephemeral"}
+
+
+def generate(request_text: str, app_name: str,
+             files: dict[str, str] | None) -> dict[str, Any]:
+    import anthropic       # lazy: the module imports without the dep
+
+    client = anthropic.Anthropic(api_key=API_KEY)
+    system_text = (prompt_mod.SYSTEM + reference.TOOL_GUIDANCE
+                   + assets.GUIDANCE)
+    system = [{"type": "text", "text": system_text,
+               "cache_control": {"type": "ephemeral"}}]
+    messages: list[dict[str, Any]] = [
+        {"role": "user",
+         "content": prompt_mod.frame_request(request_text, app_name, files)}]
+
+    totals = {"in": 0, "out": 0, "cache": 0}
+
+    def call(use_tools: bool):
+        _roll_cache(messages)
+        kw: dict[str, Any] = dict(model=MODEL, max_tokens=MAX_TOKENS,
+                                  system=system, messages=messages)
+        if use_tools:
+            kw["tools"] = TOOLS
+        r = client.messages.create(**kw)
+        u = getattr(r, "usage", None)
+        totals["in"] += getattr(u, "input_tokens", 0) or 0
+        totals["out"] += getattr(u, "output_tokens", 0) or 0
+        totals["cache"] += getattr(u, "cache_read_input_tokens", 0) or 0
+        return r
+
+    resp = call(True)
+    turns = tool_calls = 0
+    while getattr(resp, "stop_reason", "") == "tool_use":
+        messages.append({"role": "assistant", "content": resp.content})
+        results: list[dict[str, Any]] = []
+        for block in resp.content:
+            if getattr(block, "type", "") != "tool_use":
+                continue
+            tool_calls += 1
+            if block.name == "search_assets":
+                out = assets.run_tool(block.input)
+            else:
+                out = reference.run_tool(block.name, block.input)
+            tr: dict[str, Any] = {"type": "tool_result",
+                                  "tool_use_id": block.id,
+                                  "content": out.get("content", "")}
+            if out.get("is_error"):
+                tr["is_error"] = True
+            results.append(tr)
+        turns += 1
+        capped = turns >= MAX_TOOL_TURNS
+        if capped:
+            results.append({"type": "text",
+                            "text": "That is enough looking things up. "
+                                    "Write the app now."})
+        messages.append({"role": "user", "content": results})
+        resp = call(not capped)
+        if capped:
+            break
+
+    raw = "".join(b.text for b in resp.content
+                  if getattr(b, "type", "") == "text")
+    code, manifest, note = split_answer(raw)
+    ok, why = validate(code)
+
+    # ONE corrective retry, and it names the fault. A model that is told
+    # "invalid" writes the same thing again; one told "it sits in `while
+    # surfer.tick()`, the host owns the loop" fixes it. Cheaper than
+    # failing a person who is standing at a machine.
+    if not ok:
+        messages.append({"role": "assistant", "content": resp.content})
+        messages.append({"role": "user", "content":
+                         "That will not run: %s. Output the corrected file "
+                         "and nothing else." % why})
+        resp = call(False)
+        raw = "".join(b.text for b in resp.content
+                      if getattr(b, "type", "") == "text")
+        code2, manifest2, note2 = split_answer(raw)
+        if code2:
+            code, note = code2, (note2 or note)
+            manifest = manifest2 or manifest
+        ok, why = validate(code)
+
+    out_files: dict[str, str] = {}
+    used: list[dict] = []
+    problems: list[str] = []
+    if manifest.strip():
+        wants, bad = assets.parse_manifest(manifest)
+        problems += bad
+        if wants:
+            try:
+                text, used = assets.bake(wants)
+                if text:
+                    out_files["assets.py"] = text
+            except Exception as exc:       # noqa: BLE001
+                problems.append("art could not be baked: %s" % exc)
+    if code:
+        out_files["main.py"] = code + "\n"
+
+    return {"ok": ok, "why": why, "files": out_files, "note": note,
+            "assets": used, "problems": problems, "tool_calls": tool_calls,
+            "tokens": totals}
+
+
+# ------------------------------------------------------------- endpoints
+
+class GenerateRequest(BaseModel):
+    request: str
+    app: str = "myapp"
+    files: dict[str, str] | None = None
+
+
+_APP_NAME = re.compile(r"[a-z][a-z0-9_]{0,23}$")
+
+
+@app.get("/health")
+def health() -> dict:
+    return {"ok": True, "model": MODEL, "configured": bool(API_KEY),
+            "assets": assets.have_index(), "apps": len(reference.app_names())}
+
+
+@app.get("/api/friend/apps")
+def list_apps() -> dict:
+    """The apps that ship, for the client's "what do you want to work on".
+
+    The client copies one into a folder of the user's own and edits THAT,
+    which is what makes "yeah but I want the ship to be black" a thing
+    somebody can say about parallax without breaking parallax.
+    """
+    return {"apps": reference.app_names()}
+
+
+@app.get("/api/friend/apps/{name}")
+def get_app(name: str) -> dict:
+    src = reference.app_source(name)
+    if src is None:
+        raise HTTPException(status_code=404, detail="No such app")
+    return {"app": name, "files": {"main.py": src}}
+
+
+@app.post("/api/friend/generate")
+def do_generate(body: GenerateRequest, request: Request) -> dict:
+    if not API_KEY:
+        raise HTTPException(status_code=503,
+                            detail="Tulip Friend is not configured here")
+    text = " ".join((body.request or "").split()).strip()
+    if len(text) < 3:
+        raise HTTPException(status_code=400,
+                            detail="Say what you want the app to do")
+    if len(text) > MAX_REQUEST_CHARS:
+        raise HTTPException(status_code=400,
+                            detail="That is too long — one or two sentences")
+    name = (body.app or "myapp").strip().lower()
+    if not _APP_NAME.match(name):
+        raise HTTPException(status_code=400,
+                            detail="App names are lower case letters, "
+                                   "digits and _")
+    files = body.files or None
+    if files:
+        if len(files) > 8:
+            raise HTTPException(status_code=400, detail="Too many files")
+        files = {k: (v or "")[:MAX_FILE_CHARS] for k, v in files.items()}
+
+    ip = _client_ip(request)
+    mine, everyone = _count(ip)
+    if everyone >= GLOBAL_PER_DAY:
+        raise HTTPException(status_code=429,
+                            detail="Tulip Friend is busy — try later")
+    if mine >= PER_IP_PER_DAY:
+        raise HTTPException(status_code=429,
+                            detail="That is %d apps today. Try tomorrow."
+                                   % PER_IP_PER_DAY)
+    _calls.append((time.time(), ip))
+
+    try:
+        result = generate(text, name, files)
+    except Exception as exc:      # noqa: BLE001
+        status = 502
+        try:
+            import anthropic
+            if isinstance(exc, anthropic.RateLimitError):
+                status = 429
+            elif isinstance(exc, anthropic.AuthenticationError):
+                status = 503
+        except Exception:
+            pass
+        print("[friend] %s: %s" % (type(exc).__name__, exc), flush=True)
+        raise HTTPException(status_code=status,
+                            detail="Could not write that one. Try again.") \
+            from exc
+
+    if not result["ok"]:
+        raise HTTPException(status_code=422,
+                            detail="Could not write that one: %s"
+                                   % result["why"])
+    return {"ok": True, "app": name, "files": result["files"],
+            "note": result["note"], "assets": result["assets"],
+            "problems": result["problems"], "model": MODEL,
+            "remaining_today": max(0, PER_IP_PER_DAY - (mine + 1))}

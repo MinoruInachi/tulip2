@@ -694,5 +694,45 @@ esp32-p4-idf:
 		echo "clone esp-idf v5.5.3 to $(dir $(IDF_V3X)) first"; exit 1; }
 	cd $(dir $(IDF_V3X)) && ./install.sh esp32p4
 
+# ---- Tulip Friend: the app-writing API (server/, its own Railway app) --
+#
+# It lives in THIS repo because the corpus is this repo — the generator
+# reads apps/, docs/ and python/ with tools rather than being told about
+# them, so what it knows and what the machine does are one commit. See
+# server/README.md.
+FRIEND_VENV ?= .venv-friend
+ASK ?= a ball that bounces off the walls
+APP ?= ball
+FRIEND_PY := $(FRIEND_VENV)/bin/python
+
+$(FRIEND_VENV)/bin/uvicorn: server/requirements.txt
+	python3 -m venv $(FRIEND_VENV)
+	$(FRIEND_VENV)/bin/pip install -q -r server/requirements.txt
+
+# The two things that come from elsewhere. Railway clones without
+# submodules, so they are vendored rather than read from surfer/ and
+# amy/ — re-run this when either moves.
+friend-refresh:
+	@mkdir -p server/refdocs/amy
+	cut -f1,3 "$(SURFER)/assets/kenney/lib/index.tsv" > server/kenney_index.tsv
+	cp amy/docs/*.md server/refdocs/amy/
+	@echo "→ server/kenney_index.tsv ($$(wc -l < server/kenney_index.tsv) sprites)"
+
+friend-server: $(FRIEND_VENV)/bin/uvicorn
+	$(FRIEND_VENV)/bin/uvicorn friend_api:app --host 127.0.0.1 --port 8077 		--app-dir server --reload
+
+# Everything in the server that does not need the model: what counts as
+# a valid app, what an answer is parsed out of, and the promise that art
+# has to already exist. It also asserts every SHIPPED app would pass the
+# validator, which is what caught the first version flagging all 21.
+test-friend-api: $(FRIEND_VENV)/bin/uvicorn
+	$(FRIEND_PY) tools/test_friend_api.py
+
+# ...and the half that does: one real generation against a running
+# server. Needs FRIEND_API_KEY set where the server runs.
+friend-try:
+	curl -s localhost:8077/api/friend/generate 		-H 'content-type: application/json' 		-d '{"request":"$(ASK)","app":"$(APP)"}' | python3 -m json.tool
+.PHONY: friend-refresh friend-server test-friend-api friend-try
+
 clean:
 	rm -rf build

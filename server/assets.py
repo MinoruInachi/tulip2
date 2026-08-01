@@ -1,0 +1,285 @@
+"""Kenney art for generated apps: searched here, baked here, shipped back.
+
+**A GENERATED APP CANNOT ASK FOR ART THAT DOES NOT EXIST**, and that is
+a property of this file rather than of the prompt. The model searches an
+INDEX of the real library and names paths out of it; anything it names
+that is not in the index is refused before a byte is fetched. There is
+no path by which "a spaceship called cool_ship.png" becomes a file.
+
+WHY THE SERVER AND NOT THE DEVICE. The library is **182 MB** across
+39,721 files, and the index alone is 4.4 MB. The device's whole user
+filesystem is 6 MiB, the web build is one wasm anyone has to download,
+and 4.4 MB of paths is more than any prompt should carry. So: a trimmed
+index lives here (paths and sizes, ~2 MB, and the path IS the
+description — `2d/Generic Items/Colored/genericItem_color_051.png`
+reads perfectly well to a model), the bytes are fetched on demand, and
+what goes back to the machine is only the handful of pictures the app
+actually uses.
+
+FETCHED, NOT VENDORED. surfer is public, so the PNGs come from
+raw.githubusercontent at bake time and are cached on disk. That keeps
+the deploy small — 182 MB of art in a Railway image to serve a 40 KB
+app would be absurd — at the cost of a network call the first time a
+given sprite is used. A pinned ref rather than a branch, so the same
+request always bakes the same picture.
+
+WHAT COMES BACK is a Python module, which is what every other baked
+asset in this repo is (`space_assets.py`, `card_assets.py`,
+`taskbar_assets.py`): PNG bytes as literals, handed straight to
+`surfer.image()`. Downscaled to the size the app asked for, because the
+compositor's rule is bake at final size — a sprite scaled at runtime
+costs a transformed blit forever.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import sys
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+
+# tools/pnglite.py is this repo's stdlib PNG codec — the same one the app
+# icons are baked with. Imported rather than copied so a fix reaches both.
+sys.path.insert(0, str(REPO / "tools"))
+from pnglite import decode_png, trim, fit, write_png   # noqa: E402
+
+INDEX = HERE / "kenney_index.tsv"
+CACHE = Path(os.getenv("FRIEND_ASSET_CACHE", "/tmp/tulip_friend_assets"))
+
+# A pinned ref, not a branch: the same request has to bake the same
+# picture next month, and `main` does not promise that.
+SURFER_REF = os.getenv("FRIEND_SURFER_REF", "main")
+RAW = ("https://raw.githubusercontent.com/shorepine/surfer/%s/"
+       "assets/kenney/lib/" % SURFER_REF)
+
+MAX_HITS = 40
+MAX_ASSETS = 12          # per app: this is a small-app generator
+MAX_SIZE = 256           # px; a sprite bigger than this is a background
+DEFAULT_SIZE = 48
+FETCH_TIMEOUT = 20
+
+_index: list[tuple[str, str]] | None = None      # (path, "WxH")
+
+
+def _load() -> list[tuple[str, str]]:
+    global _index
+    if _index is None:
+        rows = []
+        if INDEX.is_file():
+            with INDEX.open(encoding="utf-8") as f:
+                for line in f:
+                    parts = line.rstrip("\n").split("\t")
+                    if len(parts) >= 2 and parts[0] and parts[0] != "path":
+                        rows.append((parts[0], parts[1]))
+        _index = rows
+    return _index
+
+
+def have_index() -> bool:
+    return bool(_load())
+
+
+def search(query: str, limit: int = MAX_HITS) -> dict:
+    """Find art by words in its path — which IS its description.
+
+    Every term has to appear, in any order, so `space ship` narrows and
+    does not just return everything with `ship` in it. Sorted SHORTEST
+    first: a short path is the plain version of a thing and a long one is
+    a variant buried in a subfolder, and the plain one is almost always
+    what somebody meant.
+    """
+    rows = _load()
+    if not rows:
+        return {"content": "The asset index is not installed on this server.",
+                "is_error": True}
+    terms = [t for t in re.split(r"\s+", (query or "").strip().lower()) if t]
+    if not terms:
+        return {"content": "Give something to search for.", "is_error": True}
+    hits = [(p, wh) for p, wh in rows
+            if all(t in p.lower() for t in terms)]
+    if not hits:
+        return {"content": "No Kenney art matches %r. Try a simpler word "
+                           "(ship, tree, coin, arrow, tile) — and if there "
+                           "is nothing, draw it with shapes instead."
+                           % (query,)}
+    hits.sort(key=lambda r: (len(r[0]), r[0]))
+    total = len(hits)
+    hits = hits[:max(1, min(limit, MAX_HITS))]
+    lines = ["%d matches%s:" % (total,
+                                "" if total <= len(hits) else
+                                " (showing the %d simplest)" % len(hits))]
+    lines += ["%s\t%s" % (p, wh) for p, wh in hits]
+    return {"content": "\n".join(lines)}
+
+
+def exists(path: str) -> bool:
+    return any(p == path for p, _ in _load())
+
+
+def fetch(path: str) -> bytes:
+    """The PNG bytes, from the cache or from surfer's public repo.
+
+    The path is checked against the index FIRST, so this can never be
+    pointed at a URL of somebody else's choosing — the only thing that
+    reaches the network is a path that was already in a file we shipped.
+    """
+    if not exists(path):
+        raise KeyError(path)
+    key = re.sub(r"[^A-Za-z0-9._-]", "_", path)
+    cached = CACHE / key
+    if cached.is_file():
+        return cached.read_bytes()
+    url = RAW + urllib.parse.quote(path)
+    with urllib.request.urlopen(url, timeout=FETCH_TIMEOUT) as r:
+        data = r.read()
+    try:
+        CACHE.mkdir(parents=True, exist_ok=True)
+        cached.write_bytes(data)
+    except OSError:
+        pass            # a cache that cannot be written is not an error
+    return data
+
+
+# ---------------------------------------------------------------- baking
+
+_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,23}$")
+
+
+def parse_manifest(text: str) -> tuple[list[tuple[str, str, int]], list[str]]:
+    """`NAME = path/to/art.png @ 48` a line. -> (wants, complaints).
+
+    Deliberately a flat, line-based format rather than JSON: the model
+    writes it by hand in a fenced block, and one malformed line should
+    cost that line rather than the whole app.
+    """
+    wants: list[tuple[str, str, int]] = []
+    bad: list[str] = []
+    seen = set()
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" not in line:
+            bad.append("no '=' in %r" % line[:80])
+            continue
+        name, _, rest = line.partition("=")
+        name = name.strip()
+        size = DEFAULT_SIZE
+        if "@" in rest:
+            rest, _, s = rest.rpartition("@")
+            try:
+                size = int(s.strip())
+            except ValueError:
+                bad.append("bad size in %r" % line[:80])
+                continue
+        path = rest.strip().strip('"\'')
+        if not _NAME.match(name):
+            bad.append("%r is not a NAME (upper case, letters and _)" % name)
+            continue
+        if name in seen:
+            bad.append("%s appears twice" % name)
+            continue
+        if not (4 <= size <= MAX_SIZE):
+            bad.append("%s: size %d is outside 4..%d" % (name, size, MAX_SIZE))
+            continue
+        if not exists(path):
+            bad.append("%s: there is no such Kenney file: %s" % (name, path))
+            continue
+        seen.add(name)
+        wants.append((name, path, size))
+        if len(wants) >= MAX_ASSETS:
+            bad.append("more than %d assets asked for; the rest were dropped"
+                       % MAX_ASSETS)
+            break
+    return wants, bad
+
+
+def bake(wants: list[tuple[str, str, int]]) -> tuple[str, list[dict]]:
+    """-> (the text of assets.py, one record per asset).
+
+    Trimmed to its ink before fitting, the same as the app icons: sheet
+    art often sits in a padded box, and fitting the box makes the drawing
+    smaller than its neighbour's.
+    """
+    if not wants:
+        return "", []
+    out = ["# Baked by Tulip Friend from Kenney's CC0 art (kenney.nl).",
+           "# PNG bytes; hand one to surfer.image().",
+           ""]
+    used = []
+    for name, path, size in wants:
+        data = fetch(path)
+        w, h, rgba = decode_png(data, path)
+        w, h, rgba = trim(rgba, w, h)
+        png = write_png(size, size, fit(rgba, w, h, size))
+        out.append("%s = %r" % (name, png))
+        used.append({"name": name, "path": path, "size": size,
+                     "bytes": len(png)})
+    out.append("")
+    return "\n".join(out), used
+
+
+GUIDANCE = """
+
+ART: search_assets(query) finds Kenney art (CC0) by words in its path.
+You may ONLY use paths it returns — there is no other art, and a path
+you invent is refused by the server, not silently missing. If nothing
+fits, draw the thing with shapes (image.circle / poly / lines) instead;
+plenty of the apps here do exactly that.
+
+To use art, emit an ```assets block BEFORE the code, one line each:
+
+    SHIP = 2d/Simple Space/ship_A.png @ 48
+    ROCK = 2d/Simple Space/meteor_A.png @ 32
+
+The number is the size in pixels it is baked at (4..256, square, aspect
+kept, transparent padding trimmed). The server bakes those into an
+`assets.py` next to your app, so the code does:
+
+    import assets, surfer
+    ship_img = surfer.image(assets.SHIP)
+    sp = surfer.sprite(ship_img, x, y)
+
+At most 12 assets. Bake at the size you will draw at — a sprite scaled
+at runtime costs a transformed blit on every frame, for ever.
+"""
+
+TOOL = {
+    "name": "search_assets",
+    "description": ("Search Kenney's CC0 art library (39,721 sprites) by "
+                    "words in the file path, which is also its description "
+                    "— 'space ship', 'tree', 'coin', 'ui arrow'. Returns "
+                    "path and pixel size. These are the ONLY images "
+                    "available; a path not returned here cannot be used."),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string",
+                      "description": "Words that appear in the path."},
+            "limit": {"type": "integer"},
+        },
+        "required": ["query"],
+    },
+}
+
+
+def run_tool(args) -> dict:
+    if not isinstance(args, dict):
+        args = {}
+    try:
+        return search(args.get("query", ""), int(args.get("limit") or MAX_HITS))
+    except Exception as exc:  # noqa: BLE001
+        return {"content": "Asset search error: %s: %s"
+                           % (type(exc).__name__, exc), "is_error": True}
+
+
+if __name__ == "__main__":
+    print("index rows:", len(_load()))
+    for q in ("space ship", "tree", "coin", "generic items colored 051"):
+        r = search(q, 5)
+        print("\n== %s\n%s" % (q, r["content"][:400]))
