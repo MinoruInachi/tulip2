@@ -358,8 +358,14 @@ BEEP_VEL = 0.11         # with somebody thinking about what to type next
 STAB_VEL = 0.13
 
 # The flourish when it lands: up, fast, and over before you look up.
-DONE = (76, 81, 85, 88)
-DONE_EVERY = 5
+# LOUDER THAN THE MUSIC, and by a lot. The first version played it at
+# roughly the same velocity and it was inaudible — measured 0.059 peak
+# against the music's 0.19, because it was arriving into the reverb tail
+# of the very wash it was supposed to end. So the pad and the beeps are
+# released the instant it starts, and it rings out alone.
+DONE = (76, 81, 85, 88, 93)
+DONE_EVERY = 7          # ~120 ms apart: quick, but each note gets heard
+DONE_VEL = 0.80
 
 
 def music_start():
@@ -383,6 +389,13 @@ def music_stop(flourish=False):
     if not m["on"] or m["snd"] is None:
         return
     if flourish:
+        # THE WASH STOPS FIRST. Releasing the pad and the beeps here
+        # rather than at the end is what makes the flourish audible —
+        # and it is the right shape musically too: the thinking stops,
+        # then the answer arrives.
+        for sy in (m["pad"], m["beep"]):
+            if sy is not None and sy.configured:
+                sy.all_off()
         m["done"] = 0        # the frame loop plays it, then calls back here
         return
     m["on"] = False
@@ -409,7 +422,11 @@ def music_frame():
         if m["done"] % DONE_EVERY == 0:
             i = m["done"] // DONE_EVERY
             if i < len(DONE):
-                m["stab"].send(note=DONE[i], vel=0.22 + 0.04 * i, pan=0.5)
+                # rising in pitch AND in loudness, which is what makes
+                # four notes read as "here you go" rather than as a
+                # sequence that happens to go up
+                m["stab"].send(note=DONE[i], vel=min(1.0, DONE_VEL + 0.05 * i),
+                               pan=0.5)
             else:
                 music_stop()
                 return

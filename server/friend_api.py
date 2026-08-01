@@ -344,6 +344,19 @@ def validate(code: str, also: set[str] | None = None) -> tuple[bool, str]:
 
 TOOLS = reference.TOOLS + [assets.TOOL]
 
+# Words that mean "I want pictures". If one of these is in the request
+# and the answer comes back with no art at all, that is a miss worth one
+# more round — somebody who writes "use the art for this" and gets
+# rectangles has been ignored, not interpreted.
+ART_WORDS = ("art", "sprite", "sprites", "asset", "assets", "picture",
+             "pictures", "image", "images", "graphic", "graphics",
+             "artwork", "kenney", "tileset", "icon", "icons")
+
+
+def wants_art(text: str) -> bool:
+    words = re.split(r"[^a-z]+", (text or "").lower())
+    return any(w in ART_WORDS for w in words)
+
 
 def echoable(content):
     """An assistant turn, minus the blocks the API will not take back.
@@ -455,10 +468,12 @@ def generate(request_text: str, app_name: str,
 
     resp = call(True)
     turns = tool_calls = 0
+    used_reference = False
     while getattr(resp, "stop_reason", "") == "tool_use":
         messages.append({"role": "assistant",
                          "content": echoable(resp.content)})
         results: list[dict[str, Any]] = []
+        used_reference = False
         for block in resp.content:
             if getattr(block, "type", "") != "tool_use":
                 continue
@@ -466,6 +481,7 @@ def generate(request_text: str, app_name: str,
             if block.name == "search_assets":
                 out = assets.run_tool(block.input)
             else:
+                used_reference = True
                 out = reference.run_tool(block.name, block.input)
             tr: dict[str, Any] = {"type": "tool_result",
                                   "tool_use_id": block.id,
@@ -473,7 +489,14 @@ def generate(request_text: str, app_name: str,
             if out.get("is_error"):
                 tr["is_error"] = True
             results.append(tr)
-        turns += 1
+        # ONLY READING COSTS A TURN. The cap exists to stop a model
+        # spending a minute in the corpus, and searching art is neither
+        # slow nor the thing being rationed — it is the thing we want
+        # more of. A complex app that reads two files and then has no
+        # budget left to look for a sprite is exactly how "use the art"
+        # ends up as rectangles.
+        if used_reference:
+            turns += 1
         capped = turns >= MAX_TOOL_TURNS
         if capped:
             results.append({"type": "text",
@@ -550,6 +573,49 @@ def generate(request_text: str, app_name: str,
             print("[friend] retry not ok either: %s (stop=%s, raw=%d)"
                   % (why, getattr(resp, "stop_reason", ""), len(raw)),
                   flush=True)
+
+    # ART WAS ASKED FOR AND NONE CAME BACK. One more round, with the
+    # tools still on, saying so plainly — the same shape as the
+    # corrective retry above and for the same reason: a model told
+    # "wrong" repeats itself, and a model told WHAT was wrong fixes it.
+    if ok and not manifest.strip() and wants_art(request_text):
+        print("[friend] art was asked for and none came back - asking again",
+              flush=True)
+        messages.append({"role": "assistant",
+                         "content": echoable(resp.content)})
+        messages.append({"role": "user", "content":
+                         "The request asked for ART and you drew shapes "
+                         "instead. Call search_assets, pick real paths, "
+                         "and output the file again with an ```assets "
+                         "block. If a search genuinely returns nothing "
+                         "for something, use art for the parts it does "
+                         "find."})
+        resp = call(True)
+        while getattr(resp, "stop_reason", "") == "tool_use":
+            messages.append({"role": "assistant",
+                             "content": echoable(resp.content)})
+            more: list[dict[str, Any]] = []
+            for block in resp.content:
+                if getattr(block, "type", "") != "tool_use":
+                    continue
+                tool_calls += 1
+                o = (assets.run_tool(block.input)
+                     if block.name == "search_assets"
+                     else reference.run_tool(block.name, block.input))
+                tr2: dict[str, Any] = {"type": "tool_result",
+                                       "tool_use_id": block.id,
+                                       "content": o.get("content", "")}
+                if o.get("is_error"):
+                    tr2["is_error"] = True
+                more.append(tr2)
+            messages.append({"role": "user", "content": more})
+            resp = call(True)
+        raw2 = "".join(b.text for b in resp.content
+                       if getattr(b, "type", "") == "text")
+        code2, manifest2, note2 = split_answer(raw2)
+        ok2, _why2 = validate(code2, had)
+        if ok2 and manifest2.strip():
+            code, manifest, note = code2, manifest2, (note2 or note)
 
     out_files: dict[str, str] = {}
     used: list[dict] = []
