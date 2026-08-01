@@ -1,4 +1,4 @@
-fastapi
-uvicorn[standard]
-anthropic
-pydantic
+# The real list is the repo root's -- see the comment there for why it
+# cannot be the other way round. pip resolves a nested -r relative to
+# the file it is in, so this works from anywhere.
+-r ../requirements.txt

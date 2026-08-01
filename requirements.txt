@@ -1,1 +1,10 @@
--r server/requirements.txt
+# The deploy's dependency list, and it has to be SELF-CONTAINED here at
+# the root. Railpack copies requirements.txt alone into the build stage
+# and runs pip against it before the rest of the repo exists, so a
+# `-r server/requirements.txt` chain fails with "No such file or
+# directory: /app/server/requirements.txt" — which is exactly how the
+# first deploy failed. server/requirements.txt points back at this one.
+fastapi
+uvicorn[standard]
+anthropic
+pydantic
