@@ -33,6 +33,7 @@ import time
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 import assets
@@ -71,6 +72,22 @@ PER_IP_PER_DAY = int(os.getenv("FRIEND_PER_IP_PER_DAY", "40"))
 GLOBAL_PER_DAY = int(os.getenv("FRIEND_GLOBAL_PER_DAY", "600"))
 
 app = FastAPI(title="Tulip Friend")
+
+# THE WEB BUILD IS A BROWSER, and a browser will not call another origin
+# unless the server says it may. Tulip on the device and on the desktop
+# uses sockets and never sees this; the same app running in a tab is
+# blocked before the request is sent, with the failure appearing in the
+# JS console rather than anywhere Tulip can print it. So: allow any
+# origin, which is right for this API — it holds no session, sets no
+# cookie and has nothing to steal with one, so the thing CORS protects
+# against does not exist here. The rate limit is what protects the bill.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,     # ...and with "*" it could not be True anyway
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type"],
+)
 
 # In-memory rather than a database: one process, and a restart forgiving
 # everyone their quota is a smaller problem than a dependency. If this
@@ -163,6 +180,34 @@ def imported(code: str) -> set[str]:
     return {n.split(".")[0] for n in names if n}
 
 
+def host_loop(code: str) -> bool:
+    """Does the code LOOP on surfer.tick()?
+
+    A tree walk rather than a grep for the same reason the init check is
+    one: a grep sees the string wherever it appears, and the sentence
+    "it sits in `while surfer.tick()`" is a perfectly good thing to have
+    in a comment — this server's own client says it, and the test that
+    validates every shipped app is what noticed. `ui.run_standalone()`
+    is the sanctioned version of this loop and is not a call to tick at
+    all, so it is unaffected.
+    """
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return False
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.While):
+            continue
+        for sub in ast.walk(node.test):
+            if (isinstance(sub, ast.Call)
+                    and isinstance(sub.func, ast.Attribute)
+                    and sub.func.attr == "tick"
+                    and isinstance(sub.func.value, ast.Name)
+                    and sub.func.value.id == "surfer"):
+                return True
+    return False
+
+
 def unguarded_init(code: str) -> bool:
     """Does the code call `surfer.init()` where tulip would run it?
 
@@ -218,7 +263,7 @@ def validate(code: str) -> tuple[bool, str]:
     if "ui.UIScreen(" not in code:
         return False, ("it never builds a ui.UIScreen, so it is not a Tulip "
                        "app and the launcher will not list it")
-    if re.search(r"while\s+surfer\s*\.\s*tick\s*\(", code):
+    if host_loop(code):
         return False, ("it sits in `while surfer.tick()`. The host owns the "
                        "loop: build, set frame_cb, and return")
     if unguarded_init(code):

@@ -49,6 +49,12 @@ for name, code, want, hint in [
     ("a host loop is refused",
      "import ui, surfer\nscr = ui.UIScreen('a')\nwhile surfer.tick():\n"
      "    pass\n", False, "loop"),
+    # ...but TALKING about one is not doing one. friend.py quotes this
+    # very message in a comment, which is how the grep version was
+    # caught.
+    ("a comment mentioning it is fine",
+     "import ui\n# never write `while surfer.tick()` here\n"
+     "scr = ui.UIScreen('a')\n", True, ""),
     ("surfer.init is refused",
      "import ui, surfer\nsurfer.init(1, 2)\nscr = ui.UIScreen('a')\n",
      False, "init"),

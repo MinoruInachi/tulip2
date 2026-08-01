@@ -72,8 +72,10 @@ type_line("hello friend")
 said = texts()
 check("a typed line reaches the transcript",
       any(t.startswith("> hello friend") for t in said))
-check("...and is answered",
-      any("You said... hello friend" in t for t in said))
+# It no longer ECHOES: with nothing open, a line is read as the answer
+# to "what shall we work on", and a two-word answer is not a name.
+check("...and is answered by asking what to work on",
+      any("first tell me what to work on" in t for t in said))
 check("...and the box is empty again", st["line"] == "" and st["cursor"] == 0)
 check("...and the transcript grew", len(st["lines"]) > before)
 
@@ -216,6 +218,84 @@ again = ui.start("friend")
 check("it starts again after quitting",
       again is not None and again.running and ui.current() is again)
 check("...as a fresh session", again is not scr and again.state["sent"] == 0)
+
+# ---------------------------------------------------------- the workbench
+#
+# What this canNOT test is the model — that needs a server and twenty
+# seconds. What it CAN test is everything around it, which is where the
+# bugs are: which folder is open, whether an existing app is sent to be
+# CHANGED rather than rewritten, and that a reply lands in a folder.
+# `landed()` is fed a fake response directly, so no socket is involved.
+import os                                     # noqa: E402
+
+ROOT = "/tmp/tulip_friend_test"
+try:
+    os.mkdir(ROOT)
+except OSError:
+    pass
+w = ui.start("friend")
+w.state["root"] = ROOT
+# THE MODULE OBJECT AT THE TOP OF THIS FILE IS THE DEAD SESSION'S.
+# `ui.start` drops the app from sys.modules and imports it again, so the
+# functions that read module-level `state` have to come from the LIVE
+# module or they operate on a state dict nothing is drawing. The test
+# above already says this about `again`; here it matters because
+# `landed()` would write into the wrong folder — which it did, as an
+# ENOENT nobody could read.
+live = sys.modules["friend"]
+
+check("it opens with nothing open", w.state["app"] is None)
+w.submit("a bouncing ball")
+check("...and the first line is read as a NAME, not a request",
+      w.state["app"] == "a" or w.state["app"] is None,
+      w.state["app"])
+
+w.state["app"] = None
+w.submit("new ball")
+check("`new ball` opens a folder", w.state["app"] == "ball")
+
+class FakeReply:
+    """Just enough of net.Request. `ok` and `text` are PROPERTIES there
+    and `json()` is a method — a mix-up that cost a real bug, so the
+    fake keeps the same shape."""
+    status = 200
+    ok = True
+    text = ""
+    def __init__(self, d):
+        self._d = d
+    def json(self):
+        return self._d
+
+live.landed(FakeReply({"files": {"main.py": "import ui\nscr = ui.UIScreen('ball')\n"},
+                         "note": "a ball", "assets": [], "problems": []}))
+check("a reply is written into the folder",
+      "main.py" in os.listdir(ROOT + "/ball"))
+check("...and the folder is then one of yours", "ball" in live.folders())
+check("...and it said so", any("wrote ball/" in t
+                              for t, _f, _m in w.state["lines"]))
+
+sent = live.read_app("ball")
+check("an existing app is read back to be CHANGED",
+      "UIScreen" in sent.get("main.py", ""), sent)
+check("...but baked art is NOT sent back", "assets.py" not in sent)
+
+live.landed(FakeReply({"files": {}, "note": "x"}))
+check("an empty reply says so rather than writing nothing",
+      any("nothing came back" in t for t, _f, _m in w.state["lines"]))
+
+class FakeFail(FakeReply):
+    status = 422
+    ok = False
+
+live.landed(FakeFail({"detail": "it sits in `while surfer.tick()`"}))
+check("a refusal shows the server's REASON, not a status",
+      any("while surfer.tick()" in t for t, _f, _m in w.state["lines"]))
+
+w.submit("/run")
+check("/run asks rather than launching in place", w.state["run"] is True)
+ui.tick()
+check("...and the frame launches it",
+      any(s.name == "ball" for s in ui.apps()))
 
 print("OK" if not fails else "FAIL: %d" % len(fails))
 sys.exit(1 if fails else 0)

@@ -50,9 +50,14 @@ KEYS
     /help /clear /quit /pwd  — typed into the box, the way it will want
                                slash commands later
 """
+import json
 import os
+import sys
 
 import surfer
+
+import fs
+import net
 
 import ui
 
@@ -110,23 +115,36 @@ LOGO_W = len(ART[0])
 
 TITLE = "T U L I P   F R I E N D"
 BLURB = "a code-writing helper, on the machine it writes for"
-STUB = "stub: it echoes you back - no model is wired up yet"
+STUB = "ask for an app; I write it and put it in a folder"
 
 PROMPT = "> "
 YOU = "> "          # how your own lines are marked in the transcript
 THEM = "* "         # ...and its
 
-BANNER = ("Hello. I am Friend, and I am pretending very hard.",
-          "Type something and I will say it back to you. /help for the "
-          "rest, which is not much yet.")
+# IT ASKS BEFORE IT LISTENS, and that is the one bit of ceremony here.
+# Everything you type is a change to an app, so which app has to be
+# settled first — otherwise the very first sentence somebody types is a
+# rewrite of whatever happened to be open.
+BANNER = ("Hello. I write Tulip apps. What shall we work on?",
+          "`new <name>` for a fresh one, `<name>` to carry on with one "
+          "of yours, or `copy parallax` to take a shipped app and make "
+          "it yours. /apps lists them.")
 
-HELP = ("/help    this",
-        "/clear   empty the transcript  (^L does it too)",
-        "/pwd     the drawer I am working in",
-        "/quit    close me down  (^Q does it too)",
+HELP = ("make me an app that ...   what this is for",
+        "change the ... to ...     once something is open",
         "",
-        "Nothing else is real yet. When it is, this is where the model "
-        "answers - the screen will not have to change for it.")
+        "/new <name>      a fresh app in a folder of its own",
+        "/open <name>     carry on with one of yours",
+        "/copy <app> [as] a modifiable copy of an app that ships",
+        "/apps            what there is, yours and shipped",
+        "/run             run what we just made  (it opens beside me)",
+        "/edit            open its code in the editor",
+        "/clear           empty the transcript  (^L does it too)",
+        "/pwd             the drawer I am working in",
+        "/quit            close me down  (^Q does it too)",
+        "",
+        "I am not a chat. Ask for an app, or for a change to one; I "
+        "will not ask you questions back.")
 
 # how many lines of transcript are kept. A chat is the one thing here
 # that grows without bound, and a Tulip's heap is not large; 400 wrapped
@@ -185,6 +203,16 @@ state = {
     "drag": None,       # (y at touch-down, scroll at touch-down)
     "sent": 0,
     "quit": False,      # /quit, answered by the next frame
+    # THE WORKBENCH. `app` is the folder being worked on, and until one
+    # is chosen every line you type is read as the ANSWER to "what do
+    # you want to work on" rather than as a request. That is the whole
+    # of the mode: a machine that starts by asking what you are opening
+    # is a machine you cannot accidentally ask to rewrite the wrong app.
+    "app": None,        # the folder name, once chosen
+    "busy": None,       # the in-flight net.Request, or None
+    "sinceq": 0,        # frames since the request went out, for the dots
+    "run": False,       # "run it" asked for; the next frame does it
+    "scr": None,
 }
 
 grid = None
@@ -270,20 +298,186 @@ def note(text):
     blank()
 
 
+# ------------------------------------------------------- the workbench
+#
+# An app is a FOLDER — `ball/main.py`, and `ball/assets.py` when the
+# server baked art into it. Nothing ships that shape yet (an app here is
+# one .py), and it is the shape anyway because it is where this is
+# going: tulipcc had app folders, and an app somebody else wrote will
+# have several modules, its data and its picture in one place.
+#
+# Running one puts its folder on sys.path and imports `main`, dropping
+# the module first so a second run picks up the new code — `ui.start()`
+# does exactly this for the same reason. Two generated apps both define
+# a module called `main`, which is fine because only one is live at a
+# time, and the folder name is what the screen and the task bar are
+# called.
+SERVER = "https://tulip-friend-production.up.railway.app"
+FILES = ("main.py", "assets.py")
+
+
+def folders():
+    """Every app folder in the drawer: one with a main.py in it."""
+    out = []
+    try:
+        for name in sorted(os.listdir(state["root"])):
+            try:
+                os.stat("%s/%s/main.py" % (state["root"], name))
+            except OSError:
+                continue
+            out.append(name)
+    except OSError:
+        pass
+    return out
+
+
+def read_app(name):
+    """What is in the folder now, to send as the thing to CHANGE."""
+    out = {}
+    for fn in FILES:
+        # assets.py is BAKED ART and can be a hundred kilobytes of PNG
+        # bytes. Sending it back would be most of the request and the
+        # model has no reason to read it — it names art by path and the
+        # server bakes it again.
+        if fn == "assets.py":
+            continue
+        try:
+            with open("%s/%s/%s" % (state["root"], name, fn)) as f:
+                out[fn] = f.read()
+        except OSError:
+            pass
+    return out
+
+
+def write_app(name, files):
+    """-> the names written. Makes the folder if it is not there."""
+    try:
+        os.mkdir("%s/%s" % (state["root"], name))
+    except OSError:
+        pass                      # already there, which is the usual case
+    wrote = []
+    for fn, text in files.items():
+        if fn not in FILES:
+            continue              # the server sends these two; ignore any other
+        with open("%s/%s/%s" % (state["root"], name, fn), "w") as f:
+            f.write(text)
+        wrote.append(fn)
+    fs.sync()                     # web's filesystem is not durable until this
+    return wrote
+
+
+def run_app(name):
+    """Import the folder's main.py as a running app."""
+    path = "%s/%s" % (state["root"], name)
+    if path not in sys.path:
+        sys.path.insert(0, path)
+    for mod in ("main", "assets"):
+        sys.modules.pop(mod, None)
+    __import__("main")
+
+
+# ------------------------------------------------------------- asking
 def reply(text):
-    """WHERE THE MODEL GOES.
+    """Send the request. The ANSWER arrives frames later, or never.
 
-    Today it is one line of echo, which is the whole of the stub. When
-    there is a model it answers here — and it will have to answer LATER
-    than here, because an app may not sit and wait for a socket (the host
-    owns the loop). net.py's non-blocking fetch is the shape: send from
-    this function, print a "thinking" line, and let a callback add the
-    answer whenever it arrives. Nothing else on this screen has to
-    change for that."""
-    say_friend("You said... " + text)
+    An app may not sit and wait for a socket — the host owns the loop —
+    so this posts and returns, and `landed()` runs from net.poll() when
+    the reply comes in. That is not politeness: a blocking fetch of this
+    size is twenty-three frames of a picture that does not move on the
+    P4X, and a generation takes twenty SECONDS.
+    """
+    if state["busy"] is not None:
+        note("still writing the last one — one at a time")
+        return
+    if state["app"] is None:
+        note("pick something to work on first: `new <name>`")
+        return
+    body = {"request": text, "app": state["app"]}
+    have = read_app(state["app"])
+    if have.get("main.py", "").strip():
+        body["files"] = have            # ...so it MODIFIES rather than rewrites
+    say_friend("writing it..." if "files" not in body
+               else "changing it...")
+    state["sinceq"] = 0
+    state["busy"] = net.post(SERVER + "/api/friend/generate",
+                             body=json.dumps(body),
+                             headers={"Content-Type": "application/json"},
+                             done=landed)
 
 
-COMMANDS = ("/help", "/clear", "/pwd", "/quit")
+def landed(r):
+    """The reply, whatever it turned out to be."""
+    state["busy"] = None
+    if not r.ok:
+        # The server says why in words a person can act on ("it sits in
+        # `while surfer.tick()`"), so show THAT rather than a status.
+        why = ""
+        try:
+            why = (r.json() or {}).get("detail", "")
+        except Exception:
+            why = r.text[:120] if r.text else ""
+        note("no luck: %s" % (why or "status %s" % r.status))
+        return
+    try:
+        d = r.json()
+    except Exception:
+        note("the server said something I could not read")
+        return
+    files = d.get("files") or {}
+    if not files:
+        note("nothing came back")
+        return
+    wrote = write_app(state["app"], files)
+    say_friend(d.get("note") or "done")
+    for got in d.get("assets") or ():
+        note("art: %s (%d px)" % (got.get("path", "?"), got.get("size", 0)))
+    for problem in d.get("problems") or ():
+        note("...but: %s" % problem)
+    note("wrote %s/%s — say `/run` to try it, or tell me what to change"
+         % (state["app"], ", ".join(wrote)))
+
+
+# -------------------------------------------------------- what to open
+def open_app(name, copy_from=None):
+    """Choose the folder to work on, making it if it is new."""
+    if not name or not all(c.isalpha() or c.isdigit() or c == "_"
+                           for c in name) or not name[0].isalpha():
+        note("a name is letters, digits and _, starting with a letter")
+        return
+    if copy_from is not None:
+        src = shipped_source(copy_from)
+        if src is None:
+            note("there is no app called %s" % copy_from)
+            return
+        write_app(name, {"main.py": src})
+        note("copied %s into %s/ — it is yours to change" % (copy_from, name))
+    state["app"] = name
+    if state["scr"] is not None:
+        state["scr"].retitle(name)
+    note("working on %s/" % name)
+    if state["app"] not in folders():
+        note("nothing in it yet. Tell me what to make.")
+
+
+def shipped_source(name):
+    """A shipped app's source, so it can be copied and changed.
+
+    From the running machine rather than over the wire: `apps/` is on
+    the import path and the file is right there. On device the apps are
+    FROZEN and have no file, so the server's copy is the fallback — it
+    is reading the same commit.
+    """
+    for base in ("apps", ""):
+        try:
+            with open("%s/%s.py" % (base, name) if base else "%s.py" % name) as f:
+                return f.read()
+        except OSError:
+            continue
+    return None
+
+
+COMMANDS = ("/help", "/clear", "/pwd", "/quit", "/run", "/apps", "/open",
+            "/new", "/copy", "/edit")
 
 
 def command(src):
@@ -297,6 +491,7 @@ def command(src):
     if not src.startswith("/"):
         return False
     cmd = src.split(" ")[0].lower()
+    arg = src.split(" ", 1)[1].strip() if " " in src else ""
     if cmd == "/help":
         for line in HELP:
             add("  ", line, C_DIM)
@@ -305,6 +500,37 @@ def command(src):
         clear()
     elif cmd == "/pwd":
         note(state["root"])
+    elif cmd in ("/new", "/open"):
+        open_app(arg)
+    elif cmd == "/copy":
+        # `/copy parallax myship` — the second word is optional and the
+        # app's own name is the obvious default, except that overwriting
+        # the shipped one is the thing to prevent, so it is `<name>2`.
+        parts = arg.split()
+        if not parts:
+            note("/copy <shipped app> [<your name for it>]")
+        else:
+            src = parts[0]
+            dst = parts[1] if len(parts) > 1 else src + "2"
+            open_app(dst, copy_from=src)
+    elif cmd == "/apps":
+        mine = folders()
+        note("yours: %s" % (", ".join(mine) if mine else "(none yet)"))
+        shipped = [n for n in ui.modules() if ui.is_app(n)]
+        note("to copy: %s" % ", ".join(shipped))
+    elif cmd == "/run":
+        if state["app"] is None:
+            note("nothing open — `/new <name>` or `/open <name>`")
+        else:
+            # NOT from here: this runs inside the app's own frame, and a
+            # new app presents itself over the top of the group this
+            # function is drawing into. The next frame does it.
+            state["run"] = True
+    elif cmd == "/edit":
+        if state["app"] is None:
+            note("nothing open")
+        else:
+            sys.modules["tulip"].edit("%s/main.py" % state["app"])
     elif cmd == "/quit":
         # NOT quit() from here. This runs inside the app's own frame, and
         # quit() destroys the group the frame is drawing into — the same
@@ -326,8 +552,29 @@ def submit(text):
     state["hist_i"] = len(state["hist"])
     state["sent"] += 1
     say_you(text)
-    if not command(text):
-        reply(text)
+    if command(text):
+        return
+    # NOTHING OPEN YET: the first line is the answer to the question the
+    # banner asked, not a request. `new ball`, `copy parallax`, or the
+    # name of something already in the drawer — a bare word that is not
+    # one of those is far more likely to be a name typed hopefully than
+    # a request to write an app called "a bouncing ball".
+    if state["app"] is None:
+        word = text.split()
+        if word[0].lower() in ("new", "open") and len(word) > 1:
+            open_app(word[1])
+        elif word[0].lower() == "copy" and len(word) > 1:
+            open_app(word[2] if len(word) > 2 else word[1] + "2",
+                     copy_from=word[1])
+        elif len(word) == 1 and word[0] in folders():
+            open_app(word[0])
+        elif len(word) == 1:
+            open_app(word[0])          # a name nobody has used yet: make it
+        else:
+            note("first tell me what to work on: `new <name>`, "
+                 "`copy <app>`, or the name of one of yours")
+        return
+    reply(text)
 
 
 def clear():
@@ -368,7 +615,10 @@ def draw_bar():
     directory you started in is the only thing on screen that says what
     the assistant would be looking at."""
     left = " Friend 1.0  "
-    right = "  [stub] "
+    # The app being worked on, which is what the title of a workbench
+    # should say. Until one is chosen it shows the drawer, because that
+    # is then the only true thing about where you are.
+    right = ("  %s/ " % state["app"]) if state["app"] else "  (nothing open) "
     room = COLS - len(left) - len(right)
     # MicroPython's str has no ljust, so pad by hand — the same reason
     # the rest of this file formats with %
@@ -452,6 +702,14 @@ def draw_status():
     # ...and, on the right, whether you are looking at the live end of
     # the transcript. A scrolled-back chat that then says nothing when a
     # reply arrives is a bug report waiting to happen.
+    # WORKING, and it has to be visible: a generation takes twenty
+    # seconds, and twenty seconds of a screen that looks idle is a
+    # screen somebody types into again. The dots move so it reads as
+    # waiting rather than as hung.
+    if state["busy"] is not None:
+        dots = "." * (1 + (state["sinceq"] // 20) % 3)
+        grid.set_cells(MARGIN, R_STATUS, ("writing" + dots + "   ")[:12],
+                       C_YELLOW, C_BG)
     tail = "[live]" if not state["scroll"] else "[-%d]" % state["scroll"]
     grid.set_cells(COLS - MARGIN - len(tail), R_STATUS, tail,
                    C_ORANGE if state["scroll"] else C_DIM, C_BG)
@@ -564,6 +822,7 @@ def main(root=None):
     scr.add(grid)
     grid.on_touch = touch
 
+    state["scr"] = scr
     state["root"] = root or os.getcwd()
     # The drawer goes on the second line of the task-bar slot, the way an
     # editor puts its filename there — which tree it is looking at is the
@@ -578,9 +837,25 @@ def main(root=None):
     def frame(_s=None):
         for kind, text, shift in surfer.keys():
             key(kind, text, shift)
+        if state["run"]:
+            state["run"] = False
+            try:
+                run_app(state["app"])
+            except Exception as e:
+                # An app that will not import is the commonest thing to
+                # come back from a generator, and it must not take the
+                # workbench down with it — the whole point of being here
+                # is to say what went wrong and fix it in the next
+                # sentence.
+                note("it did not start: %s: %s" % (type(e).__name__, e))
         if state["quit"]:
             state["quit"] = False        # so a restart does not inherit it
             return False                 # the host tears the app down
+        if state["busy"] is not None:
+            # a moving thing is the only proof the machine is still ours
+            state["sinceq"] += 1
+            if state["sinceq"] % 20 == 0:
+                draw_status()
         if state["dirty"]:
             state["dirty"] = False
             draw_all()
