@@ -410,7 +410,7 @@ ly = surfer.layer(img, x, y, view_w)   # a window onto a wide image
 Every node:
 
 ```python
-n.x_pos, n.y_pos          # position, settable
+n.x_pos, n.y_pos          # position, settable — INTEGERS, see below
 n.w, n.h                  # size — READ ONLY (a rect cannot be resized)
 n.hidden = True           # WRITE ONLY: you cannot read back what is up
 n.add(child)
@@ -454,6 +454,11 @@ img.w, img.h
 img.destroy()
 
 img.fill(color)
+# A COLOUR is `surfer.rgb(r, g, b)` — three arguments, no alpha. Where a
+# call takes a "paint" you may pass `(colour, alpha)` instead, 0..255:
+#     img.circle(32, 32, 30, (surfer.rgb(255, 70, 10), 60))
+# `surfer.rgb(r, g, b, a)` is a TypeError, and it is the first thing
+# anybody tries.
 # COLOUR FIRST, then an OPTIONAL width. Leaving the width off gives a
 # filled shape (a 1px line for the two line calls) — which is what most
 # drawing wants, and why it is the default rather than something to
@@ -472,6 +477,20 @@ sp.rot = 90                            # quarter turns only
 sp.tint = surfer.rgb(255, 0, 0)        # A8 images only
 sp.mirror_x = True
 ```
+
+**A NODE'S POSITION IS AN INTEGER.** `n.x_pos = 3.7` raises `TypeError:
+can't convert float to int` — and animation code naturally carries a
+float speed, so this is the commonest way a working-looking app dies on
+its first frame. Keep the float in your own state and round on the way
+out:
+
+```python
+st["x"] += st["vx"]              # float, yours
+node.x_pos = int(st["x"])        # int, the node's
+```
+
+Reading `n.x_pos` back gives you the integer, so `n.x_pos += 0.5` is the
+same bug written shorter — it never moves, and then it raises.
 
 **A8 is the trick worth knowing.** An A8 image is a silhouette whose
 `tint` colours it, so one asset is every colour on the panel and a

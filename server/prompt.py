@@ -86,6 +86,15 @@ A Tulip app is one Python file. It builds a screen and RETURNS.
   `snd.Oscs(4)`, `snd.Seq(64)`. Mute on `deactivate_cb`, release on
   `quit_cb`, unmute on `activate_cb`.
 - **Fonts are `ui.FONT_SMALL / FONT_MID / FONT_BIG / FONT_MONO`.**
+- **A NODE'S POSITION IS AN INTEGER.** `n.x_pos = 3.7` raises
+  `TypeError: can't convert float to int`. Animation carries a float
+  speed, so keep the float in your own state and `int()` on the way out:
+  `st["x"] += st["vx"]` then `node.x_pos = int(st["x"])`. This is the
+  commonest way a working-looking app dies on its first frame.
+- **`surfer.rgb(r, g, b)` takes THREE arguments.** There is no alpha
+  channel on a colour. Where a call takes a paint you may pass
+  `(colour, alpha)` — `img.circle(32, 32, 30, (surfer.rgb(255,70,10), 60))`
+  — and `surfer.rgb(r, g, b, a)` is a TypeError.
 
 # Keep it small
 
