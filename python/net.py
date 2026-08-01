@@ -312,7 +312,7 @@ def _start_web(r):
         except Exception:
             detail = str(err)
         r._fail("could not reach the server (down, restarting, network "
-                "off, or the origin refused — the browser will not say "
+                "off, or the origin refused - the browser will not say "
                 "which): %s" % detail)
 
     def got_body(buf):

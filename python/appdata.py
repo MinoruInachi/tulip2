@@ -91,7 +91,7 @@ def save(app, obj):
         print("appdata: cannot write %s (%s)" % (path(app), e))
         return False
     try:
-        f.write("# %s — saved by the app. Plain Python: one name, one\n"
+        f.write("# %s - saved by the app. Plain Python: one name, one\n"
                 "# value. Edit it or delete it; a broken one is ignored\n"
                 "# and the app comes up with its defaults.\n" % (app,))
         f.write("DATA = ")

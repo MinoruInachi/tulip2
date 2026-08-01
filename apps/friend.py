@@ -446,7 +446,7 @@ def reply(text):
     P4X, and a generation takes twenty SECONDS.
     """
     if state["busy"] is not None:
-        note("still writing the last one — one at a time")
+        note("still writing the last one - one at a time")
         return
     if state["app"] is None:
         note("pick something to work on first: `new <name>`")
@@ -498,7 +498,7 @@ def landed(r):
         except Exception:
             why = r.text[:120] if r.text else ""
         if why == "timed out":
-            why = ("gave up waiting after %d seconds — the server may be "
+            why = ("gave up waiting after %d seconds - the server may be "
                    "having a hard time with that one; try asking for "
                    "something simpler" % (240000 // 1000))
         if not why:
@@ -524,7 +524,7 @@ def landed(r):
         note("art: %s (%d px)" % (got.get("path", "?"), got.get("size", 0)))
     for problem in d.get("problems") or ():
         note("...but: %s" % problem)
-    note("wrote %s/%s — say `/run` to try it, or tell me what to change"
+    note("wrote %s/%s - say `/run` to try it, or tell me what to change"
          % (state["app"], ", ".join(wrote)))
 
 
@@ -532,7 +532,7 @@ def copied(r, name, src_name):
     """The shipped app arrived from the server; finish opening it."""
     if not r.ok:
         if r.status == 404:
-            note("there is no app called %s — /apps lists them" % src_name)
+            note("there is no app called %s - /apps lists them" % src_name)
         else:
             note("could not fetch %s: %s"
                  % (src_name, r.error or "status %s" % r.status))
@@ -549,7 +549,7 @@ def copied(r, name, src_name):
     state["app"] = name
     if state["scr"] is not None:
         state["scr"].retitle(name)
-    note("copied %s into %s/ — it is yours to change" % (src_name, name))
+    note("copied %s into %s/ - it is yours to change" % (src_name, name))
     note("working on %s/" % name)
 
 
@@ -574,7 +574,7 @@ def arted(r):
         return
     for line in found.splitlines()[:14]:
         note(line)
-    note("say: use <that path> — naming it is the only way to be sure "
+    note("say: use <that path> - naming it is the only way to be sure "
          "which picture you get")
 
 
@@ -605,7 +605,7 @@ def open_app(name, copy_from=None):
                     done=lambda r: copied(r, name, copy_from))
             return
         write_app(name, {"main.py": src})
-        note("copied %s into %s/ — it is yours to change" % (copy_from, name))
+        note("copied %s into %s/ - it is yours to change" % (copy_from, name))
     state["app"] = name
     if state["scr"] is not None:
         state["scr"].retitle(name)
@@ -683,7 +683,7 @@ def command(src):
         # this is the search, on the glass, and what it prints can be
         # pasted straight into the next sentence.
         if not arg:
-            note("/art <words> — e.g. /art space ship, /art tree, /art coin")
+            note("/art <words> - e.g. /art space ship, /art tree, /art coin")
         else:
             note("looking for %r ..." % arg)
             net.get("%s/api/friend/art?q=%s&limit=12"
@@ -712,7 +712,7 @@ def command(src):
         note("to copy: %s" % ", ".join(shipped))
     elif cmd == "/run":
         if state["app"] is None:
-            note("nothing open — `/new <name>` or `/open <name>`")
+            note("nothing open - `/new <name>` or `/open <name>`")
         else:
             # NOT from here: this runs inside the app's own frame, and a
             # new app presents itself over the top of the group this
@@ -1090,7 +1090,7 @@ def main(root=None):
                     # ONCE. A second failure means the fix did not work,
                     # and a machine that keeps trying is one that burns
                     # somebody's quota on a loop nobody is watching.
-                    note("still broken — tell me what it should do "
+                    note("still broken - tell me what it should do "
                          "differently, or /edit it yourself")
                     state["fixing"] = False
                 else:

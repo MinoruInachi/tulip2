@@ -193,7 +193,7 @@ def run(frames=FRAMES, warmup=WARMUP, area=True):
     # patch getenv — say so up front, and the completeness check below
     # catches it either way.
     if _getenv("SURF_SHOT"):
-        print("bench: WARNING SURF_SHOT is set — parallax will stop itself")
+        print("bench: WARNING SURF_SHOT is set - parallax will stop itself")
         print("bench:         at frame 75. Unset it for a valid run.")
     # Under the app model an app BUILDS AND RETURNS -- it does not run a
     # loop of its own -- so importing parallax no longer produces frames
