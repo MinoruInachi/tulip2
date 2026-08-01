@@ -121,3 +121,39 @@ cp amy/docs/*.md server/refdocs/amy/
 ```
 
 `make friend-refresh` does both. Re-run it when either moves.
+
+### Two routes, and the first is better
+
+**From GitHub** (recommended): point a Railway service at the tulip5
+repo. Railway clones **without submodules**, which is exactly what this
+service wants — everything it needs from `surfer/` and `amy/` is
+vendored above — and it redeploys on every push, so the corpus the
+generator reads is always the shipped one.
+
+**From a laptop** (`railway up`): uploads the working directory. That
+means `.railwayignore`, which exists for one reason — the submodules
+here are **2.4 GB** of firmware sources and sprite art the server never
+opens. With it the upload is 4.4 MB; without it, it is not worth
+attempting.
+
+```bash
+railway init                       # or: railway link, for an existing project
+railway variables --set "CLAUDE_KEY=$(grep '^CLAUDE_KEY=' .env | cut -d= -f2-)"
+railway up
+railway domain                     # the public URL
+```
+
+The key never appears literally in that command — the shell substitutes
+it — so it does not land in shell history. Setting it in the Railway
+dashboard instead is equally fine.
+
+Check it came up:
+
+```bash
+curl -s https://<your-domain>/health
+```
+
+`{"configured": true}` means the key arrived; `"assets": true` means the
+Kenney index is in the image; `"apps": 21` means the corpus is there.
+All three are things a deploy can silently get wrong, which is why
+`/health` reports them rather than just saying ok.
