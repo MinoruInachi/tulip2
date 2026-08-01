@@ -623,6 +623,22 @@ def generate(request_text: str, app_name: str,
     if manifest.strip():
         wants, bad = assets.parse_manifest(manifest)
         problems += bad
+        # A NAME THE CODE USES AND THE MANIFEST LOST is a crash, not a
+        # cosmetic problem: `assets.PLAYER` on a module that never got a
+        # PLAYER is an AttributeError on the first frame. If any asked-for
+        # name did not survive, say so where it will be seen rather than
+        # shipping an app that cannot start.
+        asked = set()
+        for line in manifest.splitlines():
+            head = line.split("=")[0].strip()
+            if head and head.isupper():
+                asked.add(head)
+        got = {n for n, _p, _s in wants}
+        for missing in sorted(asked - got):
+            if missing in code:
+                problems.append("the code uses assets.%s and that one "
+                                "could not be baked - it will not start"
+                                % missing)
         if wants:
             try:
                 text, used = assets.bake(wants)

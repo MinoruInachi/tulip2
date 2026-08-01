@@ -121,6 +121,28 @@ def exists(path: str) -> bool:
     return any(p == path for p, _ in _load())
 
 
+_by_base: dict[str, list[str]] | None = None
+
+
+def by_basename(path: str) -> list[str]:
+    """Every real path with this path's FILENAME.
+
+    A model remembers Kenney's filenames — they are all over its
+    training — and guesses the folder. Reported from a real session:
+    `2d/Simple Space/playerShip1_blue.png`, `.../enemyRed1.png`,
+    `.../laserBlue01.png`. All three files exist, all three under
+    exactly those names, all three in `2d/Space Shooter Remastered/`.
+    Refusing them is correct and useless: the index knows where they
+    live, so look it up instead of making somebody guess again.
+    """
+    global _by_base
+    if _by_base is None:
+        _by_base = {}
+        for p, _wh in _load():
+            _by_base.setdefault(p.rsplit("/", 1)[-1], []).append(p)
+    return _by_base.get(path.rsplit("/", 1)[-1], [])
+
+
 def fetch(path: str) -> bytes:
     """The PNG bytes, from the cache or from surfer's public repo.
 
@@ -188,8 +210,23 @@ def parse_manifest(text: str) -> tuple[list[tuple[str, str, int]], list[str]]:
             bad.append("%s: size %d is outside 4..%d" % (name, size, MAX_SIZE))
             continue
         if not exists(path):
-            bad.append("%s: there is no such Kenney file: %s" % (name, path))
-            continue
+            # The folder is wrong but the filename may be right — see
+            # by_basename. One match is an answer; several is a guess,
+            # and a guess about which picture somebody meant is worse
+            # than asking.
+            same = by_basename(path)
+            if len(same) == 1:
+                bad.append("%s: %s is really at %s - used that"
+                           % (name, path.rsplit("/", 1)[-1], same[0]))
+                path = same[0]
+            elif same:
+                bad.append("%s: no %s, and %d files share that name: %s"
+                           % (name, path, len(same), ", ".join(same[:3])))
+                continue
+            else:
+                bad.append("%s: there is no such Kenney file: %s"
+                           % (name, path))
+                continue
         seen.add(name)
         wants.append((name, path, size))
         if len(wants) >= MAX_ASSETS:
@@ -240,6 +277,11 @@ who asks for a sprite and gets a stick figure made of shapes did not get
 what they asked for.
 
 If the request names an exact path, use that path and do not search.
+
+COPY THE PATH EXACTLY as search_assets prints it, folder and all. You
+may remember a Kenney FILENAME from somewhere else — `enemyRed1.png`,
+`playerShip1_blue.png` — and the folder you remember with it is very
+often wrong. Search, then copy.
 
 To use art, emit an ```assets block BEFORE the code, one line each:
 
