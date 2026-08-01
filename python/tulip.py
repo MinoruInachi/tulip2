@@ -593,6 +593,12 @@ class Repl:
                 self.key(surfer.KEY_TEXT, ch, False)
 
 
+# Armed by framebench.py; see _tick(). None costs one `is None` test a
+# frame, which is why it can live in the real loop rather than in a
+# bench's copy of it.
+profile = None
+
+
 def main():
     surfer.init(W, H)
     print("Welcome to Tulip 5")
@@ -768,8 +774,22 @@ def main():
     def _tick():
         """The frame's real work; False when the host wants to quit."""
         global app_frame
+        # FRAME PROFILING, off unless something arms it. `tulip.profile`
+        # is a callable given four microsecond stamps a frame — entry,
+        # after surfer.tick(), after the polls, after the app's frame —
+        # and framebench.py is what reads them.
+        #
+        # It has to be HERE rather than in a bench's own loop, because
+        # the question it exists to answer is about the real one: a
+        # `surfer.tick()` that measures 16.5 ms with nothing to do is
+        # mostly a WAIT (wait_frame, one vsync at the host's 60 fps
+        # pacing), and a wait and a cost are indistinguishable in a
+        # total. Splitting them is the whole point.
+        prof = profile
+        t0 = time.ticks_us() if prof else 0
         if not surfer.tick():
             return False
+        t1 = time.ticks_us() if prof else 0
         console.sync_bar()
         # Incoming MIDI, drained from the driver's ring and handed to
         # whoever subscribed (python/midi.py). Before ui.tick(), so an
@@ -796,7 +816,10 @@ def main():
         # block and returns: a whole HTTPS GET measured 384 ms on the
         # P4X, which is 23 frames of a picture that does not move.
         net.poll()
+        t2 = time.ticks_us() if prof else 0
         ui.tick()                    # the active app's frame, if any
+        if prof:
+            prof(t0, t1, t2, time.ticks_us())
         if fs_sync_every and state["frames"] % fs_sync_every == 0:
             import fs
             fs.sync()

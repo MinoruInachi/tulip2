@@ -263,7 +263,7 @@ def chrome_font():
 # step with its manifest.
 FROZEN_MODULES = ("amy", "amyboard", "amybench", "appdata", "appicon",
                   "audioview",
-                  "bench",  # device
+                  "bench", "framebench",  # device
                   "editor", "fontshow", "friend", "midi", "midicontrol",
                   "midimon", "clock", "net", "task", "wifi",
                   "forest", "gamma9001", "padtest", "parallax", "pulse", "space",

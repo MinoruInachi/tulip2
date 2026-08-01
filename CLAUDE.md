@@ -2047,6 +2047,21 @@ Where the four views land on the panel, after all of it: **wave 17.2 ms
 a frame and spectrogram 17.2 (both vsync-bound, the panel is 16.5),
 scope 30.8, spectrum 31.2.**
 
+**Those are the app's OWN meter, and the loop they run in was measured
+later** — see BENCH.md, 2026-07-31. `framebench.py` splits the real host
+frame into tick / poll / app, which matters because `surfer.tick()` is
+compose PLUS the vsync wait and the two are indistinguishable in a
+total. The wave view turns out to run at the panel's full **60.4 fps**
+(app 8.2 ms, and the wait absorbing the rest), not the 30 that "17.2 ms
+against a 16.5 ms period" reads as: `h_wait_frame` re-anchors and
+returns immediately once its vsync has gone by, so the wait collapses
+under load instead of adding to it. The scope is the one that is
+genuinely slow — **35.8 fps, and 19.5 of its 27.9 ms is COMPOSE**,
+because clearing and redrawing both panes damages very nearly the whole
+screen. A full-screen redraw is 51.6 fps on this board and that is
+bandwidth, so the scope is not slow in Python and is not slow in the
+rasteriser: it is slow in the same place a video player would be.
+
 **A WARNING ABOUT MEASURING ANY OF THIS.** Micro-benchmarks typed at the
 serial prompt are unusable on this board: an EMPTY list comprehension
 costs 477 us an iteration there, which swamps anything smaller than a

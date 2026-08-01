@@ -33,6 +33,8 @@ module("taskbar.py", base_path="$(BOARD_DIR)/../../python")
 # lookup (a user PNG first, then the baked atlas); app_icons.py is
 # the atlas, baked by tools/gen_app_icons.py.
 module("appicon.py", base_path="$(BOARD_DIR)/../../python")
+# where a frame's milliseconds go, in the real host loop (framebench.py)
+module("framebench.py", base_path="$(BOARD_DIR)/../../python")
 # ...and its two square buttons' art: the tulip mark + a Kenney CRT,
 # baked by tools/gen_taskbar_icons.py
 module("taskbar_assets.py", base_path="$(BOARD_DIR)/../../build/gen")

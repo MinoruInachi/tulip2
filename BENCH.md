@@ -211,6 +211,64 @@ Why it is built the way it is:
   environment makes parallax stop itself at frame 75 — that is what the
   check is for.)
 
+## 2026-07-31: where a frame's milliseconds actually go
+
+The question was "can this board not do 30 fps, and is MicroPython the
+reason". Both halves are answered, and neither answer is the one the
+existing numbers suggested.
+
+`framebench.py` measures the REAL host loop — four stamps a frame from
+`tulip.profile`, so `surfer.tick()`, the polls and the app's own frame
+are separated instead of being one total. That separation is the whole
+point, because **`tick` is compose PLUS the vsync wait**, and a wait and
+a cost are indistinguishable once they are added together. On the P4X,
+300 frames each, driven frame by frame from the serial REPL:
+
+```
+                     wall     tick     poll      app     fps    verdict
+  blit (control)    19.39    18.73     0.31     0.19    51.6    work-bound
+  audioview wave    16.56     7.68     0.52     8.22    60.4    PACED
+  audioview scope   27.91    19.53     0.81     7.36    35.8    work-bound
+```
+
+`blit` is the control: ONE full-screen opaque sprite, damaged every
+frame, nothing drawn. It is the floor for anything that redraws the
+whole screen.
+
+Four things fall out, and the last one is the answer:
+
+1. **The 16.5 ms of a "bare tick" is a SLEEP, not a cost.** The host
+   paces itself to `ui.HOST_FPS`, so `wait_frame` waits one vsync; and
+   `h_wait_frame` re-anchors and returns immediately once that vsync has
+   already gone by, so the wait COLLAPSES the moment there is work. It
+   does not add to an app's frame. The wave view proves it: 8.2 ms of
+   app plus 7.7 ms of tick lands on 16.56 ms — the panel period exactly.
+2. **The wave view is at 60 fps, not 30.** CLAUDE.md recorded it as
+   "17.4 ms a frame, vsync-bound", which read as *just missing* 60. Its
+   own meter is an EWMA over frames that mostly do no band shift at all;
+   the loop it lives in runs at 60.4.
+3. **MicroPython is not the bottleneck.** In the scope — the slow one —
+   19.5 of its 27.9 ms is `tick`, i.e. the compositor moving two full
+   panes, while everything Python does including its C calls is 7.4.
+   Rewriting the app in C would attack the 7.4 and leave the 19.5.
+4. **The ceiling for full-screen redraw is 51.6 fps**, and it is
+   bandwidth. So 30 fps full-screen video is comfortable ON THE COMPOSE
+   PATH — 19.4 ms of a 33.3 ms budget — with ~14 ms left for producing
+   the pixels, which is a hardware JPEG decode and not a software one.
+   Writing straight into the presented buffer instead would skip the
+   19.4 entirely.
+
+The scope's `tick` (19.53) and the control's (18.73) agreeing to within
+4% is the tell: the scope clears and redraws both panes, so it damages
+very nearly the whole screen, and it is paying the same bandwidth the
+control does. That is where its missing frames are — not in the
+rasteriser, which the earlier pass already fixed, and not in Python.
+
+Caveat on method: the frames were driven by `for _ in range(n):
+tulip.frame()` at the serial REPL rather than by the host's own `while`
+loop, which adds ~0.16 ms to `wall` (visible as the control's
+19.39 against 19.23 of measured phases) and nothing to the other three.
+
 ## Baseline: ESP32-P4-Function-EV-Board v1.4 (chip rev v1.x)
 
 IDF v5.5.1, 360 MHz, 32MB hex PSRAM @200MHz, EK79007 1024x600 @ 69.7 Hz.
