@@ -254,6 +254,22 @@ would mean tapping app N+1 quits app N.
   importing it twice. A running app gets a dot; the one on screen gets a
   filled row. The panel is drawn from the BAR's palette (it used to be a
   purple panel on a grey bar), so recolouring the bar recolours it.
+- **The panel is PART OF THE BAR, and that is two pixels either way.** It
+  used to float 2px clear of the strip and 2px in from the screen edge,
+  which reads as a menu hovering over a task bar rather than one that
+  came out of it — and the tell is that thin line of the running app
+  showing through the joint. Its foot is now the strip's first pixel and
+  its left edge is the tulip button's PLATE (`taskbar.apps_x()` — the hit
+  group around that button is fatter than the square it draws, and what
+  the eye lines up with is the square). The bottom bevel goes with it:
+  `panel_skin(..., foot=False)` leaves that edge unbevelled, so the two
+  faces — the same colour already — meet with no dark line between them.
+  The bar is fronted ABOVE the panel, so the strip's own light top edge
+  still runs under it and is what the menu now stands on.
+  `ui.launcher_layout()` reports where the panel landed, for the same
+  reason `taskbar.layout()` exists: surfer nodes cannot be walked from
+  Python, so a test that recomputed the arithmetic would only ever agree
+  with itself.
 - **A tapped row ASKS; `launcher_tick()` acts.** The row is inside the
   group that closing the launcher destroys, and it runs from inside
   surfer's touch dispatch — acting there frees the tree the dispatch is

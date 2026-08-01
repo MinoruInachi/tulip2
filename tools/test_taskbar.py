@@ -308,6 +308,17 @@ listed = [n for n in ui.modules() if ui.is_app(n)]
 check("a library is not offered as an app", "synth" not in listed,
       "synth.py matches ui.UIScreen( in its own docstring")
 
+# IT IS PART OF THE BAR, and both halves of that are geometry a
+# screenshot would show and no other check can: its foot is the strip's
+# first pixel (no app showing through the joint) and its left edge is the
+# tulip button's plate, so the menu comes out of the button that opened
+# it rather than landing near it.
+px, py, _pw, ph = ui.launcher_layout()
+check("the launcher stands ON the bar", py + ph == ui.APP_H,
+      "foot at %d, bar top is %d" % (py + ph, ui.APP_H))
+check("...and lines up with the tulip button", px == taskbar.apps_x(),
+      "panel at %d, button at %d" % (px, taskbar.apps_x()))
+
 # tapping anywhere outside puts it away: the app area, the bar, and the
 # tulip button itself (which toggles)
 tap(700, 200)
@@ -326,10 +337,9 @@ target_name = target.name
 reopen()
 row = [n for n in ui.modules() if ui.is_app(n)]
 if target_name in row:
-    h = min(ui.APP_H - 20, len(row) * ui.ROW_H + 12)
-    y0 = ui.APP_H - h - 2
+    x0, y0, _w, _h = ui.launcher_layout()
     before = len(ui.apps())
-    tap(60, y0 + 6 + row.index(target_name) * ui.ROW_H + ui.ROW_H // 2)
+    tap(x0 + 50, y0 + 6 + row.index(target_name) * ui.ROW_H + ui.ROW_H // 2)
     check("tapping a running app switches to that same screen",
           ui.current() is target and len(ui.apps()) == before)
 else:

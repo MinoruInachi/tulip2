@@ -192,6 +192,7 @@ _popup = [None]         # the launcher, when open
 _hl = [None]            # the launcher row lit under a finger
 _scrim = [None]         # the tap-anywhere-else catcher, while it is open
 _panel_img = [None]     # the launcher's backing image — freed by hand, see below
+_panel_at = [None]      # (x, y, w, h) of the panel, for launcher_layout()
 _bar_sync = [None, -1]  # (bar, scrollview, content_h, view_h), last offset
 _pending = [None]       # what a tapped row asked for, for the next tick
 
@@ -898,6 +899,15 @@ def launcher_open():
     return _popup[0] is not None
 
 
+def launcher_layout():
+    """(x, y, w, h) of the panel as DRAWN, or None when it is shut —
+    taskbar.layout()'s answer to taskbar.layout()'s problem: surfer nodes
+    cannot be walked from Python, so a test that wants to know where the
+    list landed has to be told rather than recompute the arithmetic and
+    then agree with itself."""
+    return _panel_at[0] if _popup[0] is not None else None
+
+
 def open_launcher():
     """Every app, over the tulip button. Tap one to go to it; tap
     anywhere else to put the list away."""
@@ -908,7 +918,14 @@ def open_launcher():
         return
     content = len(names) * ROW_H
     h = min(APP_H - 20, content + 12)
-    x0, y0 = 2, APP_H - h - 2
+    # IT STANDS ON THE BAR, and lines up with the button it came out of:
+    # its left edge is the tulip plate's and its foot is the strip's top
+    # pixel, with no bevel between them (panel_skin's `foot`). It used to
+    # float 2px clear on both, which is a menu hovering over a task bar
+    # rather than a menu that is part of one — and 2px of app showing
+    # through the joint is the whole difference.
+    x0, y0 = _bar().apps_x(), APP_H - h
+    _panel_at[0] = (x0, y0, PANEL_W, h)
 
     # The SCRIM is why a tap anywhere else closes this: a full-screen
     # group with a handler, under the panel and under the bar. It has to
@@ -925,7 +942,7 @@ def open_launcher():
     # held, because a surfer Image is NOT freed when Python drops it —
     # only destroy() releases the pixels, so the panel is torn down by
     # hand in close_launcher rather than leaking one per open
-    _panel_img[0] = _bar().panel_skin(PANEL_W, h)
+    _panel_img[0] = _bar().panel_skin(PANEL_W, h, foot=False)
     g.add(surfer.sprite(_panel_img[0], x0, y0))
     # A BAR, because this is the case the scrollbar rules describe: a
     # bounded list you cannot eyeball. It also says the list scrolls at

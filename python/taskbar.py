@@ -110,6 +110,7 @@ _ctrl_w = [0]
 SQ = 40                    # drawn (was 32: 4.8 mm, too small to aim at)
 SQ_PAD = 8                 # dead space around it, still tappable -> 56 wide
 SQ_ICON = 24               # matches ICON in tools/gen_taskbar_icons.py
+EDGE = 1                   # left edge of the first button's hit group
 
 # Win95's own face colour, which is where "default light grey" comes from.
 DEFAULT_BG = (192, 192, 192)
@@ -265,10 +266,26 @@ def _skin(w, sunken, plate=False, h=BTN_H):
     return img
 
 
-def panel_skin(w, h):
+def apps_x():
+    """Where the tulip button's PLATE starts — the group around it is
+    fatter than the square it draws, and what the eye lines up with is the
+    square. The launcher stands its panel on this, so the menu and the
+    button it came out of share an edge."""
+    return EDGE + SQ_PAD
+
+
+def panel_skin(w, h, foot=True):
     """The launcher's backing plate, in the bar's own colours — a RAISED
     Win95 panel, the same bevel as a button because that is what a popped
     menu looked like on that machine.
+
+    `foot=False` leaves the BOTTOM edge unbevelled, for a panel standing
+    ON the bar: the two faces are the same colour, so with no dark line
+    between them the menu and the strip read as one plate rather than as
+    a window hovering over one. What is left at the joint is the bar's
+    own light top edge, which runs the full width and is above the panel
+    in z-order (ui._front_bar) — so the menu stands on the strip's raised
+    lip rather than covering it, which is what makes it look attached.
 
     Not cached with the buttons: its size follows how many apps are
     installed, so caching it would hold an image per distinct list length
@@ -277,7 +294,8 @@ def panel_skin(w, h):
     img = surfer.image_new(w, h)
     p = palette()
     img.fill(p.bar)
-    img.poly([(0, h - 2), (w, h - 2), (w, h), (0, h)], p.dark)
+    if foot:
+        img.poly([(0, h - 2), (w, h - 2), (w, h), (0, h)], p.dark)
     img.poly([(w - 2, 0), (w, 0), (w, h), (w - 2, h)], p.dark)
     img.poly([(0, 0), (w, 0), (w, 2), (0, 2)], p.light)
     img.poly([(0, 0), (2, 0), (2, h), (0, h)], p.light)
@@ -639,7 +657,7 @@ def _build():
     g.add(_plate[1])
 
     y = (ui.BAR_H - BTN_H) // 2
-    x = 1
+    x = EDGE
     tulip_img, term_img = app_icons()
 
     # Apps does not dismiss on the way in: it TOGGLES, and closing first
