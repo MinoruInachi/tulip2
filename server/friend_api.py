@@ -39,8 +39,26 @@ import assets
 import prompt as prompt_mod
 import reference
 
-API_KEY = os.getenv("FRIEND_API_KEY", "") or os.getenv("ANTHROPIC_API_KEY", "")
-MODEL = os.getenv("FRIEND_MODEL", "claude-sonnet-4-6")
+def _key() -> str:
+    """The Anthropic key, under whatever name it was set.
+
+    Four names because there are four places it comes from: this
+    service's own (`FRIEND_API_KEY`), the SDK's default
+    (`ANTHROPIC_API_KEY`), tulipcc's server (`CLAUDE_API_KEY`), and what
+    was actually in the .env on the bench (`CLAUDE_KEY`). Accepting all
+    of them costs one line; failing with "not configured" because the
+    key is spelled differently costs an afternoon.
+    """
+    for name in ("FRIEND_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY",
+                 "CLAUDE_KEY"):
+        v = os.getenv(name, "").strip()
+        if v:
+            return v
+    return ""
+
+
+API_KEY = _key()
+MODEL = os.getenv("FRIEND_MODEL", "claude-sonnet-5")
 MAX_TOKENS = int(os.getenv("FRIEND_MAX_TOKENS", "8000"))
 MAX_TOOL_TURNS = int(os.getenv("FRIEND_MAX_TOOL_TURNS", "6"))
 MAX_REQUEST_CHARS = int(os.getenv("FRIEND_MAX_REQUEST_CHARS", "600"))

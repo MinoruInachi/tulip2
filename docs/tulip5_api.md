@@ -454,11 +454,15 @@ img.w, img.h
 img.destroy()
 
 img.fill(color)
-img.line(x0, y0, x1, y1, width, color)
-img.lines([(x, y), ...], width, color)
-img.circle(cx, cy, r, width, color)    # width 0 = filled
-img.ellipse(cx, cy, rx, ry, width, color)
-img.bezier([(x0,y0), (x1,y1), (x2,y2), (x3,y3)], width, color)  # 3 or 4 points
+# COLOUR FIRST, then an OPTIONAL width. Leaving the width off gives a
+# filled shape (a 1px line for the two line calls) — which is what most
+# drawing wants, and why it is the default rather than something to
+# spell out.
+img.line(x0, y0, x1, y1, color, width=1)
+img.lines([(x, y), ...], color, width=1)
+img.circle(cx, cy, r, color, width=0)      # width 0 / omitted = filled
+img.ellipse(cx, cy, rx, ry, color, width=0)
+img.bezier([(x0,y0), (x1,y1), (x2,y2), (x3,y3)], color, width=1)  # 3 or 4 points
 img.blit(src, x, y)
 
 sp = surfer.sprite(img, x, y)

@@ -97,7 +97,7 @@ only "invalid" writes the same thing again.
 | | default | |
 |---|---|---|
 | `FRIEND_API_KEY` | — | Anthropic key; `ANTHROPIC_API_KEY` also works. Without it every generate is a 503 |
-| `FRIEND_MODEL` | `claude-sonnet-4-6` | |
+| `FRIEND_MODEL` | `claude-sonnet-5` | |
 | `FRIEND_MAX_TOKENS` | 8000 | one small app |
 | `FRIEND_MAX_TOOL_TURNS` | 6 | then it must write |
 | `FRIEND_PER_IP_PER_DAY` | 40 | |

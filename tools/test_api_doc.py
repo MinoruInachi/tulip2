@@ -81,11 +81,18 @@ sv = surfer.scrollview(0, 0, 40, 40); scr.add(sv)
 img = surfer.image_new(32, 32, True)
 ok("image .w/.h", lambda: (img.w, img.h))
 ok("image.fill", lambda: img.fill(surfer.rgb(0, 0, 0)))
-ok("image.line", lambda: img.line(0, 0, 10, 10, 2, surfer.rgb(255, 0, 0)))
-ok("image.lines", lambda: img.lines([(0, 0), (5, 5), (9, 2)], 1, surfer.rgb(0, 255, 0)))
-ok("image.circle", lambda: img.circle(16, 16, 6, 0, surfer.rgb(0, 0, 255)))
-ok("image.ellipse", lambda: img.ellipse(16, 16, 8, 4, 1, surfer.rgb(9, 9, 9)))
-ok("image.bezier", lambda: img.bezier([(0,0),(4,8),(12,8),(16,0)], 1, surfer.rgb(1,1,1)))
+# COLOUR then an optional WIDTH, and these read the wrong way round
+# until 2026-08-01: the doc had `(…, width, color)` and this test copied
+# it. Both arguments are ints and the arity was legal, so every call
+# RAN — `circle(cx, cy, r, 0, colour)` paints with paint 0 (black) and
+# takes the colour as a stroke width. Executing a documented call proves
+# it exists; it does not prove it means what the line above it says.
+# Found because Tulip Friend followed the doc and drew a black square.
+ok("image.line", lambda: img.line(0, 0, 10, 10, surfer.rgb(255, 0, 0), 2))
+ok("image.lines", lambda: img.lines([(0, 0), (5, 5), (9, 2)], surfer.rgb(0, 255, 0), 1))
+ok("image.circle", lambda: img.circle(16, 16, 6, surfer.rgb(0, 0, 255)))
+ok("image.ellipse", lambda: img.ellipse(16, 16, 8, 4, surfer.rgb(9, 9, 9), 1))
+ok("image.bezier", lambda: img.bezier([(0,0),(4,8),(12,8),(16,0)], surfer.rgb(1,1,1), 1))
 img2 = surfer.image_new(8, 8)
 ok("image.blit", lambda: img.blit(img2, 0, 0))
 ok("image_new A8", lambda: surfer.image_new(8, 8, surfer.A8))

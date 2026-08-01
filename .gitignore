@@ -5,3 +5,7 @@ __pycache__/
 
 .venv-friend/
 server/__pycache__/
+
+# secrets: never. Tulip Friend reads this for local runs.
+.env
+.env.*

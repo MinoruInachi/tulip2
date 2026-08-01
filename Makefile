@@ -718,8 +718,13 @@ friend-refresh:
 	cp amy/docs/*.md server/refdocs/amy/
 	@echo "→ server/kenney_index.tsv ($$(wc -l < server/kenney_index.tsv) sprites)"
 
+# `.env` is sourced if it is there, which is how the key reaches a local
+# run without being on anybody's command line (or in their shell
+# history). It is gitignored; see server/README.md.
 friend-server: $(FRIEND_VENV)/bin/uvicorn
-	$(FRIEND_VENV)/bin/uvicorn friend_api:app --host 127.0.0.1 --port 8077 		--app-dir server --reload
+	@set -a; [ -f .env ] && . ./.env; set +a; \
+	$(FRIEND_VENV)/bin/uvicorn friend_api:app --host 127.0.0.1 --port 8077 \
+		--app-dir server --reload
 
 # Everything in the server that does not need the model: what counts as
 # a valid app, what an answer is parsed out of, and the promise that art
