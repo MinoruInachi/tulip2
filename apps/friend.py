@@ -402,6 +402,16 @@ def reply(text):
     state["busy"] = net.post(SERVER + "/api/friend/generate",
                              body=json.dumps(body),
                              headers={"Content-Type": "application/json"},
+                             # WRITING AN APP IS NOT FETCHING A PAGE.
+                             # Measured 18 s against the deployed server
+                             # and 33 s locally, against net.py's 15 s
+                             # default — so the very first real request
+                             # was aborted by this side before the
+                             # server had finished thinking. The server
+                             # has its own tool-turn cap, so this is a
+                             # backstop for a dead link rather than a
+                             # budget for the model.
+                             timeout_ms=120000,
                              done=landed)
 
 
@@ -416,7 +426,13 @@ def landed(r):
             why = (r.json() or {}).get("detail", "")
         except Exception:
             why = r.text[:120] if r.text else ""
-        note("no luck: %s" % (why or "status %s" % r.status))
+        if not why:
+            # NO STATUS AT ALL means it never got an answer — a dead
+            # link, or a timeout. "status None" is a true thing to print
+            # and a useless one; this is the same failure in words.
+            why = r.error or ("no answer from the server"
+                              if r.status is None else "status %s" % r.status)
+        note("no luck: %s" % why)
         return
     try:
         d = r.json()

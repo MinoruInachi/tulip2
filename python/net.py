@@ -62,6 +62,18 @@ else:
 # How long a whole request may take before it is called failed. Long
 # enough for a slow server on a slow link, short enough that a dead
 # address does not sit in "running" for ever.
+#
+# **IT IS A DEFAULT, NOT A LIMIT**, and it has to be, because "slow
+# server" has two very different meanings. Fetching a page is a second
+# and this number is generous; asking a model to WRITE something is
+# twenty to thirty (measured: 18.1 s deployed, 33.5 s local, for one
+# small app), and 15 s aborts every one of them client-side before the
+# answer arrives. That is what Tulip Friend's first run hit — the
+# request never failed at the server at all.
+#
+# So a caller that knows its own request is slow says so. Nothing else
+# has to change: the caps below are about a dead address, and a caller
+# passing a bigger number is a caller who knows the difference.
 TIMEOUT_MS = 15000
 CHUNK = 512                  # bytes to try per poll; a frame's worth
 
@@ -72,7 +84,8 @@ class Request:
     """One transfer in flight. `done()` and `value()` make it yieldable;
     `then()` makes it a callback. Both faces, one object."""
 
-    def __init__(self, method, url, headers=None, body=None, done=None):
+    def __init__(self, method, url, headers=None, body=None, done=None,
+                 timeout_ms=None):
         self.method = method
         self.url = url
         self.status = None
@@ -87,7 +100,8 @@ class Request:
         self._out = b""
         self._buf = b""
         self._hdr_done = False
-        self._deadline = time.ticks_add(time.ticks_ms(), TIMEOUT_MS)
+        self._deadline = time.ticks_add(time.ticks_ms(),
+                                        timeout_ms or TIMEOUT_MS)
         self._req_headers = headers or {}
         self._body = body
         (_start_web if WEB else _start)(self)
@@ -421,14 +435,20 @@ def _parse(r):
 
 
 # ------------------------------------------------------------------ api
-def get(url, headers=None, done=None):
+def get(url, headers=None, done=None, timeout_ms=None):
     """Start a GET. Returns AT ONCE — yield it inside a task, or pass
-    `done`, or poll `.done()` yourself."""
-    return Request("GET", url, headers=headers, done=done)
+    `done`, or poll `.done()` yourself.
+
+    `timeout_ms` overrides TIMEOUT_MS for this one request; see the note
+    there for when that is not optional.
+    """
+    return Request("GET", url, headers=headers, done=done,
+                   timeout_ms=timeout_ms)
 
 
-def post(url, body=None, headers=None, done=None):
-    return Request("POST", url, headers=headers, body=body, done=done)
+def post(url, body=None, headers=None, done=None, timeout_ms=None):
+    return Request("POST", url, headers=headers, body=body, done=done,
+                   timeout_ms=timeout_ms)
 
 
 def poll():
