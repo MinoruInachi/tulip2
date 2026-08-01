@@ -288,12 +288,22 @@ def _start_web(r):
         opts["body"] = r._body
 
     def failed(err):
-        # A CORS refusal arrives here as an opaque TypeError with no
-        # detail — the browser will not say which server said no, and the
-        # real message is only ever in the devtools console. Say so in
-        # the error rather than leaving a bare "failed".
-        r._fail("fetch failed (a cross-origin server must allow this "
-                "page's origin; check the browser console): %s" % (err,))
+        # EVERY fetch rejection arrives here as the same opaque
+        # TypeError: CORS, DNS, connection refused, a server that is
+        # restarting, a laptop that is offline. The browser deliberately
+        # will not say which — telling a page why a cross-origin request
+        # failed is itself an information leak — and the real message is
+        # only ever in the devtools console.
+        #
+        # So this must NOT name one of them. It used to blame the
+        # origin, and the first time it fired it was a server mid-deploy;
+        # the message sent two people hunting a CORS bug that was not
+        # there. List what it can be, shortest-odds first, and point at
+        # the one place that knows.
+        r._fail("could not reach the server (it may be down or "
+                "restarting, the network may be off, or it may not "
+                "allow this page's origin — only the browser console "
+                "knows which): %s" % (err,))
 
     def got_body(buf):
         try:
