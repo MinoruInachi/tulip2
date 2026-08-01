@@ -50,6 +50,30 @@
   /* a phone in landscape has no room for the strip at all: the machine
      is what you came for, so the chrome goes rather than the screen */
   @media (max-height: 480px) { #hw { display: none; } }
+  /* The soft-keyboard toggle. FIXED to the viewport's bottom right,
+     which is empty in both orientations: the canvas is letterboxed
+     vertically in portrait (1024x600 is much wider than a phone) and
+     horizontally in landscape, so this never sits on the machine — and
+     in particular never on the clock tray, which is a button. */
+  #kbd { position: fixed; right: 10px; bottom: 10px; z-index: 10;
+         width: 48px; height: 48px; border-radius: 12px; display: none;
+         align-items: center; justify-content: center; cursor: pointer;
+         background: #1b1e26; color: #b8c0cf; border: 1px solid #333844;
+         font: 20px system-ui; line-height: 1; -webkit-user-select: none;
+         user-select: none; touch-action: manipulation; }
+  #kbd.on { background: #2f3a55; color: #dbe4f5; border-color: #4a5878; }
+  /* Shown only where there is no keyboard to begin with. */
+  body.touch #kbd { display: flex; }
+  /* While the keyboard is up it covers the bottom half of the screen,
+     so stop centring and pin the machine to the top — otherwise the
+     thing you are typing into is behind the thing you are typing on. */
+  body.kbd { justify-content: flex-start; }
+  /* The field that MAKES iOS open the keyboard. It has to be focusable,
+     so it cannot be display:none or visibility:hidden — invisible and
+     un-tappable is as far as it can go. */
+  #kbdin { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px;
+           opacity: 0; pointer-events: none; border: 0; padding: 0;
+           font-size: 16px; }   /* 16px or iOS zooms the page on focus */
   #hw select, #hw label { font: 13px system-ui; color: #b8c0cf; }
   #hw select { background: #1b1e26; color: #b8c0cf; border: 1px solid #333844;
                border-radius: 4px; padding: 3px 6px; max-width: 320px; }
@@ -60,6 +84,29 @@
 <div id="status">loading…</div>
 <canvas id="canvas" width="1024" height="600" tabindex="0"
         oncontextmenu="event.preventDefault()"></canvas>
+<!-- Drawn rather than U+2328 KEYBOARD: that glyph is present on iOS and
+     missing or unrecognisable on plenty of other platforms, and a button
+     whose picture is a fallback box says nothing at all. -->
+<button id="kbd" aria-label="keyboard" title="keyboard">
+  <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+    <rect x="1.5" y="5" width="21" height="14" rx="2.5" fill="none"
+          stroke="currentColor" stroke-width="1.6"/>
+    <g fill="currentColor">
+      <rect x="4.5" y="8" width="2" height="2" rx=".5"/>
+      <rect x="8" y="8" width="2" height="2" rx=".5"/>
+      <rect x="11.5" y="8" width="2" height="2" rx=".5"/>
+      <rect x="15" y="8" width="2" height="2" rx=".5"/>
+      <rect x="18" y="8" width="1.5" height="2" rx=".5"/>
+      <rect x="4.5" y="11.5" width="2" height="2" rx=".5"/>
+      <rect x="8" y="11.5" width="2" height="2" rx=".5"/>
+      <rect x="11.5" y="11.5" width="2" height="2" rx=".5"/>
+      <rect x="15" y="11.5" width="4.5" height="2" rx=".5"/>
+      <rect x="7" y="15" width="10" height="2" rx=".8"/>
+    </g>
+  </svg>
+</button>
+<textarea id="kbdin" autocapitalize="off" autocorrect="off"
+          autocomplete="off" spellcheck="false" aria-hidden="true"></textarea>
 <div id="hw">
   <select id="midi-in"><option>MIDI in: asking…</option></select>
   <select id="midi-out"><option>MIDI out: asking…</option></select>
@@ -203,6 +250,105 @@
     };
   };
 
+  // ---- the soft keyboard ------------------------------------------
+  //
+  // A phone has no keyboard until something focusable is focused, and a
+  // <canvas> is not that something however many tabindexes you give it.
+  // So there is an invisible <textarea> off the bottom of the page, and
+  // the button focuses it — inside the click handler, because iOS only
+  // opens the keyboard from within a user gesture.
+  //
+  // KEYSTROKES DO NOT GO THROUGH SDL. They are handled on the textarea
+  // and `stopPropagation`d there, so SDL's own document-level listeners
+  // never see them: taking both paths would type every character twice.
+  // A physical keyboard is untouched — it is not focused on the field,
+  // so it still reaches SDL exactly as before.
+  //
+  // Two events, because one is not enough on a phone. `keydown` carries
+  // the named keys (Backspace, Enter, the arrows) and ordinary
+  // characters; but an iOS keyboard predicting, autocorrecting or
+  // dictating delivers text with no useful keydown at all — the famous
+  // keyCode 229. So anything keydown cannot name is left alone and
+  // picked up by `beforeinput` instead. Calling preventDefault in
+  // keydown cancels the matching beforeinput, which is what keeps the
+  // two from doubling up.
+  const softkeys = () => {
+    const btn = document.getElementById("kbd");
+    const field = document.getElementById("kbdin");
+    // A machine with a real keyboard needs none of this and gets no
+    // button. `?kbd=1` forces it on anyway, which is the only way to
+    // exercise this path anywhere but on a phone — and it is how it was
+    // tested, since the whole thing is unreachable on a desktop.
+    if (!navigator.maxTouchPoints &&
+        !new URLSearchParams(location.search).has("kbd")) return;
+    document.body.classList.add("touch");
+
+    // Constants by NAME, so JS never has to know surfer's numbers, and
+    // chr() rather than a quoted literal, so nothing has to be escaped.
+    const py = (call) => { try { run("import surfer\n" + call); } catch (e) {} };
+    const key = (name, cp, shift) =>
+      py("surfer._key(surfer." + name + ", " +
+         (cp ? "chr(" + cp + ")" : "''") + ", " +
+         (shift ? "True" : "False") + ")");
+    const text = (str, shift) => {
+      for (const ch of str) key("KEY_TEXT", ch.codePointAt(0), shift);
+    };
+
+    const NAMED = {
+      Backspace: "KEY_BACKSPACE", Enter: "KEY_ENTER", Delete: "KEY_DELETE",
+      ArrowLeft: "KEY_LEFT", ArrowRight: "KEY_RIGHT",
+      ArrowUp: "KEY_UP", ArrowDown: "KEY_DOWN",
+      Home: "KEY_HOME", End: "KEY_END",
+      PageUp: "KEY_PGUP", PageDown: "KEY_PGDN",
+    };
+
+    field.addEventListener("keydown", (e) => {
+      e.stopPropagation();                  // SDL must not also see it
+      const named = NAMED[e.key];
+      if (named) {
+        e.preventDefault();
+        key(named, 0, e.shiftKey);
+      } else if (e.key === "Tab") {
+        e.preventDefault();
+        key("KEY_TEXT", 9, e.shiftKey);     // tulip expands it at the prompt
+      } else if ([...e.key].length === 1) {
+        e.preventDefault();
+        text(e.key, e.shiftKey);
+      }
+      // anything else (Unidentified, Process, dead keys): let it fall
+      // through to beforeinput, which is where a phone's real text is
+    });
+
+    field.addEventListener("beforeinput", (e) => {
+      e.stopPropagation();
+      if (e.inputType === "deleteContentBackward") {
+        e.preventDefault();
+        key("KEY_BACKSPACE", 0, false);
+      } else if (e.data) {
+        e.preventDefault();
+        text(e.data, false);
+      }
+    });
+    // ...and never let anything actually accumulate in there: an empty
+    // field is what makes "delete" always mean one backspace rather
+    // than the browser deciding there is nothing left to delete.
+    field.addEventListener("input", () => { field.value = ""; });
+
+    const show = (on) => {
+      btn.classList.toggle("on", on);
+      document.body.classList.toggle("kbd", on);
+      if (on) field.focus(); else field.blur();
+    };
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      show(document.activeElement !== field);
+    });
+    // The keyboard can also go away without us — a swipe down, or
+    // another field taking focus — and a button still lit then is a
+    // button lying about what it does.
+    field.addEventListener("blur", () => show(false));
+  };
+
   if (new URLSearchParams(location.search).has("probe")) {
     status.textContent = "probe mode";
   } else {
@@ -259,6 +405,7 @@
       window.addEventListener("keydown", wake);
 
       hardware();
+      softkeys();
 
       let rafId = 0, toId = 0;
       const step = () => {
