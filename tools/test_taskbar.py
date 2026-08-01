@@ -267,14 +267,21 @@ repl.present()
 taskbar.set_color(surfer.rgb(200, 200, 200))
 gc.collect()
 base = gc.mem_alloc()
+skins_before = len(taskbar._skins)
 for i in range(200):
     taskbar.set_color(surfer.rgb(180 + i % 60, 190, 200 - i % 40))
 gc.collect()
 grew = gc.mem_alloc() - base
 check("200 colour-drag events allocate ~nothing", grew < 32 * 1024,
       "grew %d bytes" % grew)
-check("...and did not re-bake the skins", len(taskbar._skins) <= 8,
-      "%d skins" % len(taskbar._skins))
+# THE INVARIANT IS "DID NOT GROW", not a count. It was `<= 8` — four
+# widths times two states — and a slot's width is derived from the
+# number of running apps now, so there are legitimately more widths and
+# the constant went stale without the rule it protects changing at all.
+# The bug this catches is a skin baked PER EVENT: 200 events, 200 skins.
+check("...and did not re-bake the skins",
+      len(taskbar._skins) == skins_before,
+      "%d skins, was %d" % (len(taskbar._skins), skins_before))
 
 
 # ---- the launcher: one flat list, and it goes away when you look away ----

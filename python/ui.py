@@ -29,6 +29,7 @@ floating switch/quit/apps buttons sitting on top of the running app,
 which is a rectangle an animating app damages every frame and the chrome
 then has to be repaired over — see taskbar.py for why that had to go.
 """
+import os
 import sys
 import time
 
@@ -321,7 +322,17 @@ def modules():
                     os.stat(p + "/" + e + "/__init__.py")   # a package
                     n = e
                 except OSError:
-                    continue
+                    try:
+                        # ...or a FOLDER APP, which is what Friend
+                        # writes: `myapp/main.py`. It belongs in this
+                        # list for the same reason a .py does — it is a
+                        # name the user can run — and it is what puts a
+                        # generated app in the launcher beside the ones
+                        # that ship.
+                        os.stat(p + "/" + e + "/main.py")
+                        n = e
+                    except OSError:
+                        continue
             if n.startswith("_") or n in _NOT_MODULES:
                 continue
             data = False
@@ -378,7 +389,10 @@ def is_app(name):
         try:
             f = open(p + "/" + name + ".py")
         except OSError:
-            continue
+            try:
+                f = open(p + "/" + name + "/main.py")   # a folder app
+            except OSError:
+                continue
         try:
             found = "ui.UIScreen(" in _code_only(f.read())
         except (OSError, MemoryError):
@@ -413,8 +427,52 @@ def available():
     return [n for n in modules() if n not in running and is_app(n)]
 
 
+def app_folder(name):
+    """`<name>/main.py` under the user's drawer, or None.
+
+    AN APP CAN BE A FOLDER NOW — that is what Tulip Friend writes, and
+    where an app with its own art and data was always going to end up.
+    Checked BEFORE the module import rather than after, because
+    `__import__("myapp")` on a directory with no __init__.py SUCCEEDS
+    QUIETLY in MicroPython: it imports nothing, runs nothing, raises
+    nothing, and `run("myapp")` then hands back whatever was already on
+    screen. Which is exactly what it looked like — a UIScreen, and no
+    app.
+    """
+    if not name or "/" in name or name.startswith("."):
+        return None
+    try:
+        folder = "%s/%s" % (os.getcwd(), name)
+        os.stat("%s/main.py" % folder)
+        return folder
+    except OSError:
+        return None
+
+
+def _launch(name):
+    """Run an app's code: a folder's main.py, or a plain module.
+
+    A folder goes on sys.path and its `main` is imported, dropped first
+    so a second run picks up an edit. Two folder apps both define a
+    module called `main`, which is fine because only one is being
+    imported at a time — the SCREEN each builds is what persists, and
+    that is named after the app rather than after the module.
+    """
+    folder = app_folder(name)
+    if folder is None:
+        sys.modules.pop(name, None)
+        __import__(name)
+        return
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    for mod in ("main", "assets"):
+        sys.modules.pop(mod, None)
+    __import__("main")
+
+
 def start(name):
-    """Launch an app by module name, or focus it if already running.
+    """Launch an app by module name or by folder, or focus it if
+    already running.
 
     A module only executes on FIRST import, so an app that has quit has
     to be dropped from sys.modules before it will run again."""
@@ -428,8 +486,7 @@ def start(name):
     if full():
         alert("You can only boot %d Tulip apps." % MAX_APPS)
         return None
-    sys.modules.pop(name, None)
-    __import__(name)
+    _launch(name)
     return _current[0]
 
 
@@ -457,8 +514,7 @@ def run(name):
     scr = running.get(name)
     if scr is not None:
         scr.quit()
-    sys.modules.pop(name, None)
-    __import__(name)
+    _launch(name)
     return _current[0]
 
 

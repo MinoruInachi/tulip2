@@ -74,8 +74,12 @@ check("a typed line reaches the transcript",
       any(t.startswith("> hello friend") for t in said))
 # It no longer ECHOES: with nothing open, a line is read as the answer
 # to "what shall we work on", and a two-word answer is not a name.
+# A SLASH IS A COMMAND AND ANYTHING ELSE IS A REQUEST, always — `new X`
+# used to switch apps when nothing was open and be a change request when
+# something was, which rewrote somebody's app when they meant to start a
+# fresh one.
 check("...and is answered by asking what to work on",
-      any("first tell me what to work on" in t for t in said))
+      any("nothing open yet" in t for t in said))
 check("...and the box is empty again", st["line"] == "" and st["cursor"] == 0)
 check("...and the transcript grew", len(st["lines"]) > before)
 
@@ -246,13 +250,15 @@ live = sys.modules["friend"]
 
 check("it opens with nothing open", w.state["app"] is None)
 w.submit("a bouncing ball")
-check("...and the first line is read as a NAME, not a request",
-      w.state["app"] == "a" or w.state["app"] is None,
-      w.state["app"])
-
-w.state["app"] = None
+check("...and a bare line opens nothing", w.state["app"] is None)
 w.submit("new ball")
-check("`new ball` opens a folder", w.state["app"] == "ball")
+check("...nor does the bare command", w.state["app"] is None)
+w.submit("/new ball")
+check("`/new ball` opens a folder", w.state["app"] == "ball")
+w.submit("new pong")
+check("...and `new pong` with one open is caught, not sent",
+      w.state["app"] == "ball" and w.state["busy"] is None
+      and any("with a slash" in t for t, _f, _m in w.state["lines"]))
 
 class FakeReply:
     """Just enough of net.Request. `ok` and `text` are PROPERTIES there

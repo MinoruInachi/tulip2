@@ -131,9 +131,9 @@ THEM = "* "         # ...and its
 # settled first — otherwise the very first sentence somebody types is a
 # rewrite of whatever happened to be open.
 BANNER = ("Hello! I can help you write Tulip apps. What shall we work on?",
-          "`new <name>` for a fresh one, `<name>` to carry on with one "
-          "of yours, or `copy parallax` to take a shipped app and make "
-          "it yours. /apps lists them.")
+          "`/new <name>` for a fresh one, `/open <name>` to carry on "
+          "with one of yours, or `/copy parallax` to take a shipped app "
+          "and make it yours. /apps lists them.")
 
 HELP = ("make me an app that ...   what this is for",
         "change the ... to ...     once something is open",
@@ -417,14 +417,12 @@ def run_app(name):
     is then `broken 2`, because the bar de-duplicates. Measured exactly
     that on the first repair.
     """
-    path = "%s/%s" % (state["root"], name)
-    if path not in sys.path:
-        sys.path.insert(0, path)
-    for mod in ("main", "assets"):
-        sys.modules.pop(mod, None)
     before = list(ui.apps())
     try:
-        __import__("main")
+        # ui knows how to launch a folder now — `run("myapp")` at the
+        # prompt has to do the same thing this does, so it is one
+        # implementation rather than two that drift.
+        ui._launch(name)
     except Exception:
         for scr in ui.apps():
             if scr not in before and scr is not ui.current():
@@ -586,10 +584,14 @@ def pinged(r):
 
 
 # -------------------------------------------------------- what to open
+def _name_ok(name):
+    return bool(name) and name[0].isalpha() and all(
+        c.isalpha() or c.isdigit() or c == "_" for c in name)
+
+
 def open_app(name, copy_from=None):
     """Choose the folder to work on, making it if it is new."""
-    if not name or not all(c.isalpha() or c.isdigit() or c == "_"
-                           for c in name) or not name[0].isalpha():
+    if not _name_ok(name):
         note("a name is letters, digits and _, starting with a letter")
         return
     if copy_from is not None:
@@ -606,9 +608,17 @@ def open_app(name, copy_from=None):
             return
         write_app(name, {"main.py": src})
         note("copied %s into %s/ - it is yours to change" % (copy_from, name))
+    was = state["app"]
     state["app"] = name
+    # A NEW FOLDER IS A CLEAN SLATE, including the repair latch: a
+    # traceback from the app you just left is not a fact about this one.
+    state["fixing"] = False
+    state["broke"] = None
     if state["scr"] is not None:
         state["scr"].retitle(name)
+    if was and was != name:
+        note("left %s/ - it is still there, `/open %s` to go back"
+             % (was, was))
     note("working on %s/" % name)
     if state["app"] not in folders():
         note("nothing in it yet. Tell me what to make.")
@@ -747,25 +757,45 @@ def submit(text):
     if command(text):
         return
     state["fixing"] = False          # a sentence of your own is a fresh start
-    # NOTHING OPEN YET: the first line is the answer to the question the
-    # banner asked, not a request. `new ball`, `copy parallax`, or the
-    # name of something already in the drawer — a bare word that is not
-    # one of those is far more likely to be a name typed hopefully than
-    # a request to write an app called "a bouncing ball".
+    # ONE RULE: A SLASH IS A COMMAND, ANYTHING ELSE IS A REQUEST.
+    #
+    # `new X` used to work as a command when nothing was open and go to
+    # the generator as a CHANGE when something was — the same words
+    # meaning two different things depending on state, which is a trap
+    # you fall into exactly once and then distrust the app for ever.
+    # Somebody typed `new X` meaning "start a fresh one" and got their
+    # old app rewritten.
+    #
+    # So the bare forms are gone. What is left is one rule with no state
+    # in it, and the only cost is a beginner who types a bare name at
+    # the opening question — which is answered below rather than
+    # silently sent somewhere.
     if state["app"] is None:
         word = text.split()
-        if word[0].lower() in ("new", "open") and len(word) > 1:
-            open_app(word[1])
-        elif word[0].lower() == "copy" and len(word) > 1:
-            open_app(word[2] if len(word) > 2 else word[1] + "2",
-                     copy_from=word[1])
-        elif len(word) == 1 and word[0] in folders():
-            open_app(word[0])
-        elif len(word) == 1:
-            open_app(word[0])          # a name nobody has used yet: make it
-        else:
-            note("first tell me what to work on: `new <name>`, "
-                 "`copy <app>`, or the name of one of yours")
+        maybe = word[0] if len(word) == 1 and _name_ok(word[0]) else None
+        note("nothing open yet - say `/new <name>` to start one, "
+             "`/open <name>` for one of yours, or `/copy <app>`")
+        if maybe:
+            note("...did you mean `/new %s`?" % maybe)
+        return
+    # ...and the near-miss that started all this: `new pong` typed at an
+    # open app. Under the rule above that is a REQUEST, which is
+    # consistent and is still not what anybody means by it. So a line
+    # that is exactly a command word and a name is not sent anywhere —
+    # it asks. Narrow on purpose: two or three words, all of them valid
+    # names, so "new colours please" is a request and passes straight
+    # through.
+    word = text.split()
+    # EXACTLY the shape of the command it is imitating and no wider:
+    # `new pong`, `open pong`, `copy parallax mine`. Three words caught
+    # "new colours please", which is a perfectly ordinary request — the
+    # guard is for a mistyped command, not for policing English.
+    shaped = ((len(word) == 2 and word[0].lower() in ("new", "open"))
+              or (2 <= len(word) <= 3 and word[0].lower() == "copy"))
+    if shaped and all(_name_ok(w) for w in word[1:]):
+        note("did you mean `/%s` with a slash? That switches apps. "
+             "Say it another way if you really meant it as a change to "
+             "%s/." % (text, state["app"]))
         return
     reply(text)
 
