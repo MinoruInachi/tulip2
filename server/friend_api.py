@@ -138,6 +138,20 @@ def split_answer(raw: str) -> tuple[str, str, str]:
             if len(body) > best:
                 best, code = len(body), body
     if not code:
+        # AN UNCLOSED FENCE IS THE COMMON FAILURE, not a missing one.
+        # A model that runs out of tokens mid-file stops with the
+        # opening ```python and no closing one, and the regex above
+        # needs both — so a perfectly good (if truncated) answer reads
+        # as "no code in the answer", which is what a person sees when
+        # they ask for something big. Take everything after the last
+        # opening fence and let validation judge it: a truncated file
+        # usually fails to parse and gets the corrective retry, which is
+        # the right outcome, but one that merely lost its trailing
+        # newline is fine and would have been thrown away.
+        m = re.search(r"```(?:python|py)?[ \t]*\n(.*)$", raw or "", re.S)
+        if m and "```" not in m.group(1):
+            code = m.group(1)
+    if not code:
         # no fences at all: if it parses as Python, take the whole thing
         stripped = (raw or "").strip()
         if stripped and not stripped.startswith("#!"):
@@ -393,8 +407,14 @@ def generate(request_text: str, app_name: str,
 
     raw = "".join(b.text for b in resp.content
                   if getattr(b, "type", "") == "text")
+    stop = getattr(resp, "stop_reason", "")
     code, manifest, note = split_answer(raw)
     ok, why = validate(code)
+    if not ok:
+        # The two facts that tell a truncation from a model that wandered
+        # off, and neither is visible from the 422 the caller gets.
+        print("[friend] first pass not ok: %s (stop=%s, raw=%d chars, "
+              "tail=%r)" % (why, stop, len(raw), raw[-120:]), flush=True)
 
     # ONE corrective retry, and it names the fault. A model that is told
     # "invalid" writes the same thing again; one told "it sits in `while
@@ -414,6 +434,10 @@ def generate(request_text: str, app_name: str,
             code, note = code2, (note2 or note)
             manifest = manifest2 or manifest
         ok, why = validate(code)
+        if not ok:
+            print("[friend] retry not ok either: %s (stop=%s, raw=%d)"
+                  % (why, getattr(resp, "stop_reason", ""), len(raw)),
+                  flush=True)
 
     out_files: dict[str, str] = {}
     used: list[dict] = []

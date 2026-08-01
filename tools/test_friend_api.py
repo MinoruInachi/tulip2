@@ -96,6 +96,12 @@ code, _, _ = friend_api.split_answer("import ui\nscr = ui.UIScreen('a')\n")
 check("bare code with no fence at all", "UIScreen" in code)
 code, _, _ = friend_api.split_answer("I think you want a ball that bounces.")
 check("prose is not code", code == "", code)
+# A model that runs out of tokens mid-file leaves the opening fence and
+# no closing one — which read as "no code in the answer" to the person
+# who asked for something big.
+cut = "Here.\n\n```python\nimport ui\nscr = ui.UIScreen('a')\nscr.pre"
+code, _, _ = friend_api.split_answer(cut)
+check("an UNCLOSED fence is still code", "UIScreen" in code, code)
 
 print("\n== art must already exist")
 check("the index is installed", assets.have_index(),
