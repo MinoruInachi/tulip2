@@ -1,0 +1,92 @@
+# Build the web machine on every push to main and put it on Vercel.
+#
+# THE POINT IS THAT THE LINK IS ALWAYS THE REPO. `make web-deploy` from a
+# laptop works and will keep working, but it means the public build is
+# whatever was last on somebody's machine — and this project's web build
+# has already shipped a stale wasm once. A push is now the deploy.
+#
+# The build is content-stamped (tools/web_stamp.py), so a deploy that
+# changes nothing re-uploads nothing: micropython-<hash>.{mjs,wasm} keeps
+# its URL and every visitor keeps its 8 MB cached.
+name: web
+
+on:
+  push:
+    branches: [main]
+    # Only when something that reaches the browser moved. The device
+    # drivers, the boards and the server are most of this repo's churn
+    # and none of them are in the wasm.
+    paths:
+      - "python/**"
+      - "apps/**"
+      - "bindings/**"
+      - "drivers/**"
+      - "tools/**"
+      - "Makefile"
+      - "surfer"
+      - "amy"
+      - "micropython"
+      - ".github/workflows/web.yml"
+  workflow_dispatch: {}       # ...and a button, for when a submodule moved
+
+concurrency:
+  # A second push while the first is still building should win rather
+  # than queue: the newer commit is the one anybody wants deployed.
+  group: web-deploy
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # At JOB level so the deploy step's `if` can see it: the `secrets`
+    # context is not reliably available in a step-level condition, and a
+    # step that silently never runs is worse than one that fails.
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # surfer, amy and micropython are all public, so no extra
+          # credentials — but they ARE the build, so a shallow checkout
+          # without them produces nothing.
+          submodules: recursive
+
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 4.0.0
+          actions-cache-folder: emsdk-cache
+
+      - name: micropython's own submodules
+        # `make submodules` also builds the unix port's, which the web
+        # build does not need; this is the half that matters.
+        run: make -C micropython/ports/webassembly submodules || true
+
+      - name: build
+        run: make web
+
+      - name: what got built
+        run: |
+          ls -la build/web/
+          # The stamp is the whole cache story, so it goes in the log:
+          # if this name did not change, neither did the bytes.
+          grep -o 'micropython-[0-9a-f]*\.wasm' build/web/index.html | head -1
+
+      - name: deploy to vercel
+        # Only from main, and only with a token: a fork's PR cannot get
+        # one, so this step simply does not run there.
+        if: ${{ env.VERCEL_TOKEN != '' }}
+        run: |
+          npm i -g vercel@latest
+          cd build/web
+          vercel deploy --prod --yes --token "$VERCEL_TOKEN"
+
+      - name: keep the build
+        # Even when there is no token — a downloadable build is the
+        # fallback, and it is how you check what CI actually produced.
+        uses: actions/upload-artifact@v4
+        with:
+          name: tulip5-web
+          path: build/web/
+          retention-days: 14

@@ -22,7 +22,8 @@ Python: drawing, widgets, the app model, sound, MIDI, saved data, and a
 walkthrough of [a first app](docs/hello.py). Every call in it is executed
 by `make test-api`, so the examples cannot rot.
 
-**[Tulip Friend](server/README.md)** — the API that writes Tulip apps.
+**[Tulip Friend](server/README.md)** — the API that writes Tulip apps
+([live](https://tulip-friend-production.up.railway.app/health)).
 Say "make me an app that bounces a ball" on the machine and get a folder
 you can run. It reads this repo's own apps and docs with tools rather
 than being told about the API, and it can only use art that really

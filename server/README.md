@@ -109,7 +109,19 @@ only "invalid" writes the same thing again.
 two: a second worker gets its own idea of "global". If this ever scales
 out, that is the thing to fix first.
 
-## Deploying
+## Deployed
+
+**https://tulip-friend-production.up.railway.app** — Railway project
+`tulip-friend` in the `curiousdb` workspace, service connected to
+`shorepine/tulip5` **on main**, so every push redeploys it. Nothing has
+to be uploaded from a laptop and the corpus the generator reads is
+always the shipped one.
+
+```bash
+curl -s https://tulip-friend-production.up.railway.app/health
+```
+
+## Deploying it yourself
 
 `railway.json` at the repo root starts it. Railway clones without
 submodules, which is why the two things that come from elsewhere are
