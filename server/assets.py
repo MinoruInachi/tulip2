@@ -228,9 +228,18 @@ GUIDANCE = """
 
 ART: search_assets(query) finds Kenney art (CC0) by words in its path.
 You may ONLY use paths it returns — there is no other art, and a path
-you invent is refused by the server, not silently missing. If nothing
-fits, draw the thing with shapes (image.circle / poly / lines) instead;
-plenty of the apps here do exactly that.
+you invent is refused by the server, not silently missing.
+
+**SEARCH BEFORE YOU DRAW.** If the request names a THING — a guy, a
+ship, a tree, a coin, a car, a monster — or says sprite, art, picture,
+image or "from assets", call search_assets FIRST and use what it
+returns. There are 39,721 sprites and it is very unlikely there is
+nothing. Drawing it out of circles and rectangles is the FALLBACK for
+when the search genuinely comes back empty, not the default: somebody
+who asks for a sprite and gets a stick figure made of shapes did not get
+what they asked for.
+
+If the request names an exact path, use that path and do not search.
 
 To use art, emit an ```assets block BEFORE the code, one line each:
 

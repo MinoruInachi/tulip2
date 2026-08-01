@@ -569,6 +569,21 @@ def get_app(name: str) -> dict:
     return {"app": name, "files": {"main.py": src}}
 
 
+@app.get("/api/friend/art")
+def art(q: str = "", limit: int = 20) -> dict:
+    """Search the Kenney index from a client.
+
+    The generator has this as a tool; a PERSON needs it too, because
+    "use art" is a wish and "use 2d/Simple Space/ship_A.png" is an
+    instruction. Naming the path is the only way to be certain which
+    picture you get — the manifest validates against this same index, so
+    a path from here always bakes.
+    """
+    r = assets.search(q, max(1, min(int(limit or 20), 40)))
+    return {"query": q, "found": r.get("content", ""),
+            "error": bool(r.get("is_error"))}
+
+
 @app.get("/api/friend/lessons")
 def lessons() -> dict:
     """What real machines have reported breaking, newest last.

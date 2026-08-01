@@ -146,6 +146,7 @@ HELP = ("make me an app that ...   what this is for",
         "/edit            open its code in the editor",
         "/clear           empty the transcript  (^L does it too)",
         "/pwd             the drawer I am working in",
+        "/art <words>     find Kenney art, then name the path you want",
         "/ping            can I reach the server at all?",
         "/server [url]    which server I ask (or point me at another)",
         "/quit            close me down  (^Q does it too)",
@@ -527,6 +528,31 @@ def landed(r):
          % (state["app"], ", ".join(wrote)))
 
 
+def _q(s):
+    """Percent-encode a query. MicroPython has no urllib."""
+    safe = ("abcdefghijklmnopqrstuvwxyz"
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.~")
+    out = []
+    for ch in s:
+        out.append(ch if ch in safe else "%%%02X" % ord(ch))
+    return "".join(out)
+
+
+def arted(r):
+    if not r.ok:
+        note("could not search: %s" % (r.error or "status %s" % r.status))
+        return
+    try:
+        found = (r.json() or {}).get("found", "")
+    except Exception:
+        note("could not read the answer")
+        return
+    for line in found.splitlines()[:14]:
+        note(line)
+    note("say: use <that path> — naming it is the only way to be sure "
+         "which picture you get")
+
+
 def pinged(r):
     if r.ok:
         note("the server is up: %s" % (r.text or "")[:160])
@@ -574,7 +600,7 @@ def shipped_source(name):
 
 
 COMMANDS = ("/help", "/clear", "/pwd", "/quit", "/run", "/apps", "/open",
-            "/new", "/copy", "/edit", "/ping", "/server")
+            "/new", "/copy", "/edit", "/ping", "/server", "/art")
 
 
 def command(src):
@@ -610,6 +636,18 @@ def command(src):
             src = parts[0]
             dst = parts[1] if len(parts) > 1 else src + "2"
             open_app(dst, copy_from=src)
+    elif cmd == "/art":
+        # "USE ART" IS A WISH; A PATH IS AN INSTRUCTION. The generator
+        # searches the same index, but it chooses — and when you want a
+        # particular picture the only way to be sure is to name it. So
+        # this is the search, on the glass, and what it prints can be
+        # pasted straight into the next sentence.
+        if not arg:
+            note("/art <words> — e.g. /art space ship, /art tree, /art coin")
+        else:
+            note("looking for %r ..." % arg)
+            net.get("%s/api/friend/art?q=%s&limit=12"
+                    % (SERVER, _q(arg)), timeout_ms=30000, done=arted)
     elif cmd == "/ping":
         # THE SMALLEST POSSIBLE REQUEST, so a failure means the link and
         # not the model. /health is a GET with no body and no
