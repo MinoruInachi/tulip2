@@ -306,7 +306,16 @@ def unguarded_init(code: str) -> bool:
     return False
 
 
-def validate(code: str) -> tuple[bool, str]:
+def validate(code: str, also: set[str] | None = None) -> tuple[bool, str]:
+    """`also` is what the app being CHANGED already imported.
+
+    A copy of parallax imports `parallax_assets` — 87 KB of baked
+    scenery that ships beside it — and the validator knew only the
+    library, so every change to a copied app was refused for an import
+    the user already had working. What was already there is by
+    definition available; the check is for a model reaching for
+    something that does not exist, not for auditing what it was given.
+    """
     if not code.strip():
         return False, "no code in the answer"
     try:
@@ -324,7 +333,7 @@ def validate(code: str) -> tuple[bool, str]:
         return False, ("it calls surfer.init() outside `if __name__ == "
                        "\"__main__\":`. Under tulip the screen is already "
                        "up, and re-initialising it takes the machine down")
-    unknown = sorted(imported(code) - KNOWN)
+    unknown = sorted(imported(code) - KNOWN - (also or set()))
     if unknown:
         return False, ("it imports %s, which this MicroPython does not have"
                        % ", ".join(unknown))
@@ -475,6 +484,11 @@ def generate(request_text: str, app_name: str,
         if capped:
             break
 
+    # What the app already imported is allowed to stay imported.
+    had = set()
+    for text in (files or {}).values():
+        had |= imported(text or "")
+
     raw = "".join(b.text for b in resp.content
                   if getattr(b, "type", "") == "text")
     stop = getattr(resp, "stop_reason", "")
@@ -507,7 +521,7 @@ def generate(request_text: str, app_name: str,
         stop = getattr(resp, "stop_reason", "")
 
     code, manifest, note = split_answer(raw)
-    ok, why = validate(code)
+    ok, why = validate(code, had)
     if not ok:
         # The two facts that tell a truncation from a model that wandered
         # off, and neither is visible from the 422 the caller gets.
@@ -531,7 +545,7 @@ def generate(request_text: str, app_name: str,
         if code2:
             code, note = code2, (note2 or note)
             manifest = manifest2 or manifest
-        ok, why = validate(code)
+        ok, why = validate(code, had)
         if not ok:
             print("[friend] retry not ok either: %s (stop=%s, raw=%d)"
                   % (why, getattr(resp, "stop_reason", ""), len(raw)),

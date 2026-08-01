@@ -212,16 +212,35 @@ def _start(r):
         r._fail("dns: %r" % (e,))
         return
 
+    # CONTENT-LENGTH IS BYTES, NOT CHARACTERS, and the difference is a
+    # truncated request that nobody can debug from either end.
+    #
+    # `len()` on a str counts characters. Any non-ASCII in the body — one
+    # em dash, one accent, one emoji — makes the UTF-8 encoding longer
+    # than that, so the header under-declares, the server reads only as
+    # many bytes as it was promised, and the last few characters are
+    # simply cut off. What the server then sees is JSON with an
+    # unterminated string, and what it answers is a 422 about a request
+    # that was sent perfectly well.
+    #
+    # Found by asking Friend to change a copy of parallax.py: 35,581
+    # characters, 35,635 bytes, 54 bytes of em dashes in its comments
+    # that the server was never told about. Encode ONCE, up front, and
+    # measure the thing that actually goes on the wire.
+    payload = None
+    if r._body is not None:
+        payload = (r._body if isinstance(r._body, bytes)
+                   else r._body.encode())
     lines = ["%s %s HTTP/1.0" % (r.method, path),
              "Host: %s" % host,
              "Connection: close"]
     for k, v in r._req_headers.items():
         lines.append("%s: %s" % (k, v))
-    if r._body is not None:
-        lines.append("Content-Length: %d" % len(r._body))
+    if payload is not None:
+        lines.append("Content-Length: %d" % len(payload))
     r._out = ("\r\n".join(lines) + "\r\n\r\n").encode()
-    if r._body is not None:
-        r._out += (r._body if isinstance(r._body, bytes) else r._body.encode())
+    if payload is not None:
+        r._out += payload
 
     try:
         s = socket.socket()
