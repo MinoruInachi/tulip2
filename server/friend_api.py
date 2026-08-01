@@ -61,7 +61,13 @@ def _key() -> str:
 API_KEY = _key()
 MODEL = os.getenv("FRIEND_MODEL", "claude-sonnet-5")
 MAX_TOKENS = int(os.getenv("FRIEND_MAX_TOKENS", "8000"))
-MAX_TOOL_TURNS = int(os.getenv("FRIEND_MAX_TOOL_TURNS", "6"))
+# HOW LONG SOMEBODY WAITS IS A FEATURE, and on a phone it is nearly the
+# only one. Six turns of search/read measured 40 s end to end from iOS
+# Safari — and a forty-second fetch on a phone is a fetch that has to
+# survive the tab staying in front for forty seconds, which is not a
+# thing anybody does. Four still lets it read one app and check two
+# calls, which is the lookup budget the prompt actually asks for.
+MAX_TOOL_TURNS = int(os.getenv("FRIEND_MAX_TOOL_TURNS", "4"))
 MAX_REQUEST_CHARS = int(os.getenv("FRIEND_MAX_REQUEST_CHARS", "600"))
 MAX_FILE_CHARS = 24000
 

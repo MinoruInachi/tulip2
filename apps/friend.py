@@ -141,6 +141,8 @@ HELP = ("make me an app that ...   what this is for",
         "/edit            open its code in the editor",
         "/clear           empty the transcript  (^L does it too)",
         "/pwd             the drawer I am working in",
+        "/ping            can I reach the server at all?",
+        "/server [url]    which server I ask (or point me at another)",
         "/quit            close me down  (^Q does it too)",
         "",
         "I am not a chat. Ask for an app, or for a change to one; I "
@@ -497,6 +499,13 @@ def landed(r):
          % (state["app"], ", ".join(wrote)))
 
 
+def pinged(r):
+    if r.ok:
+        note("the server is up: %s" % (r.text or "")[:160])
+    else:
+        note("ping failed: %s" % (r.error or "status %s" % r.status))
+
+
 # -------------------------------------------------------- what to open
 def open_app(name, copy_from=None):
     """Choose the folder to work on, making it if it is new."""
@@ -537,7 +546,7 @@ def shipped_source(name):
 
 
 COMMANDS = ("/help", "/clear", "/pwd", "/quit", "/run", "/apps", "/open",
-            "/new", "/copy", "/edit")
+            "/new", "/copy", "/edit", "/ping", "/server")
 
 
 def command(src):
@@ -573,6 +582,23 @@ def command(src):
             src = parts[0]
             dst = parts[1] if len(parts) > 1 else src + "2"
             open_app(dst, copy_from=src)
+    elif cmd == "/ping":
+        # THE SMALLEST POSSIBLE REQUEST, so a failure means the link and
+        # not the model. /health is a GET with no body and no
+        # Content-Type, which is also the one shape that needs no CORS
+        # preflight — so a /ping that works while a generate does not
+        # says the preflight is what is being refused, and a /ping that
+        # fails says the server cannot be reached at all. Two very
+        # different problems, told apart from the glass, with no
+        # devtools.
+        note("pinging %s ..." % SERVER)
+        net.get(SERVER + "/health", timeout_ms=20000, done=pinged)
+    elif cmd == "/server":
+        if arg:
+            globals()["SERVER"] = arg.rstrip("/")
+            note("server is now %s" % SERVER)
+        else:
+            note(SERVER)
     elif cmd == "/apps":
         mine = folders()
         note("yours: %s" % (", ".join(mine) if mine else "(none yet)"))

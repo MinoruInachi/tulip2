@@ -300,10 +300,20 @@ def _start_web(r):
         # the message sent two people hunting a CORS bug that was not
         # there. List what it can be, shortest-odds first, and point at
         # the one place that knows.
-        r._fail("could not reach the server (it may be down or "
-                "restarting, the network may be off, or it may not "
-                "allow this page's origin — only the browser console "
-                "knows which): %s" % (err,))
+        # Pull the name and message off the JS error rather than
+        # letting a JsProxy stringify itself into "<JsProxy>". They are
+        # not much — Chrome says "TypeError: Failed to fetch", Safari
+        # "TypeError: Load failed" — but they do separate a refusal from
+        # an abort, and a person reading a screen with no devtools has
+        # nothing else at all.
+        detail = ""
+        try:
+            detail = "%s: %s" % (err.name, err.message)
+        except Exception:
+            detail = str(err)
+        r._fail("could not reach the server (down, restarting, network "
+                "off, or the origin refused — the browser will not say "
+                "which): %s" % detail)
 
     def got_body(buf):
         try:
