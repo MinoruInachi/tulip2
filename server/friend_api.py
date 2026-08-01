@@ -427,13 +427,20 @@ def generate(request_text: str, app_name: str,
     if not raw.strip():
         print("[friend] empty answer (stop=%s) — asking again, plainly"
               % stop, flush=True)
+        # NO PREFILL. Seeding the assistant turn with "```python" is the
+        # cheapest way to make "say nothing" unavailable as a next
+        # token, and this model refuses it outright: "does not support
+        # assistant message prefill. The conversation must end with a
+        # user message." So the same pressure goes in the user turn
+        # instead, where it is a request rather than a suffix.
         messages = [{"role": "user",
                      "content": prompt_mod.frame_request(request_text,
-                                                         app_name, files)},
-                    {"role": "assistant", "content": "```python"}]
+                                                         app_name, files)
+                     + "\n\nWrite the file now, in one ```python block. "
+                       "Do not use any tools and do not explain."}]
         resp = call(False)
-        raw = "```python" + "".join(
-            b.text for b in resp.content if getattr(b, "type", "") == "text")
+        raw = "".join(b.text for b in resp.content
+                      if getattr(b, "type", "") == "text")
         stop = getattr(resp, "stop_reason", "")
 
     code, manifest, note = split_answer(raw)
