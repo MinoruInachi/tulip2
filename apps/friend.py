@@ -58,6 +58,7 @@ import surfer
 
 import fs
 import net
+import synth
 
 import ui
 
@@ -229,6 +230,9 @@ state = {
     "fixing": False,    # a repair is in flight; only ever one in a row
     "broke": None,      # the traceback to report with the next request
     "scr": None,
+    # the wait music: three voices, a step counter, and the flourish
+    "music": {"on": False, "step": 0, "i": 0, "done": -1,
+              "snd": None, "pad": None, "beep": None, "stab": None},
 }
 
 grid = None
@@ -312,6 +316,134 @@ def note(text):
     """The machine talking about itself, not the assistant talking."""
     add("  ", text, C_DIM)
     blank()
+
+
+# ------------------------------------------------------------- waiting
+#
+# A generation is twenty to seventy seconds and the screen can only say
+# so much. So it plays while it thinks: quiet arpeggios, beeps panned
+# across the stereo field, the occasional small stab, no drums, and
+# enough reverb to smear the lot into one wash. When the answer lands, a
+# quick rising figure and silence.
+#
+# **IT IS DRIVEN FROM frame(), NOT THE SEQUENCER**, and that is the
+# right way round for this. AMY's sequencer is machine-wide and shared
+# with whatever else is running; a music app belongs in it because its
+# pattern must keep playing when you switch away. This is the opposite:
+# the moment you leave Friend, the thing you were waiting for is not on
+# your screen and its music has no business following you around. A
+# backgrounded app's frame() never runs, so leaving stops it for free.
+#
+# The notes are chosen rather than random. An arpeggio that wanders is
+# an arpeggio you notice, and this is meant to be noticed once and then
+# forgotten about.
+PATCH_PAD = 72          # Juno B21 Space Chimes
+PATCH_BEEP = 118        # Juno B77 Ping Bell
+PATCH_STAB = 52         # Juno A75 Pluck Bell
+
+# Amaj9 over two octaves, which is four notes that cannot be played in a
+# wrong order — every rotation of it is consonant, so the arpeggio can
+# start anywhere and stop anywhere.
+ARP = (57, 61, 64, 68, 71, 76, 68, 64)
+# ...and the beeps sit ABOVE it, on the same chord, so a beep landing on
+# top of an arpeggio note is a chord and not a clash.
+BEEPS = (85, 88, 90, 92, 97)
+STABS = ((76, 81), (71, 76), (81, 85))
+
+ARP_EVERY = 34          # frames between arpeggio notes: ~1.8 a second
+BEEP_EVERY = 97         # a prime, so beeps drift against the arpeggio
+STAB_EVERY = 271        #    rather than landing on it every time
+ARP_VEL = 0.16          # quiet. This is background, and it is competing
+BEEP_VEL = 0.11         # with somebody thinking about what to type next
+STAB_VEL = 0.13
+
+# The flourish when it lands: up, fast, and over before you look up.
+DONE = (76, 81, 85, 88)
+DONE_EVERY = 5
+
+
+def music_start():
+    """Begin the wait music. Cheap to call twice."""
+    m = state["music"]
+    if m["on"] or m["snd"] is None:
+        return
+    m["on"] = True
+    m["step"] = 0
+    m["i"] = 0
+    m["done"] = -1
+    m["snd"].unmute()
+    # REVERB IS MACHINE-WIDE — there is one — so what was there before is
+    # remembered and put back when the music stops. An app that changes
+    # a global owns putting it back; this one borrows it for a minute.
+    synth.send(reverb=[1.8, 0.9, 0.5, 3000])
+
+
+def music_stop(flourish=False):
+    m = state["music"]
+    if not m["on"] or m["snd"] is None:
+        return
+    if flourish:
+        m["done"] = 0        # the frame loop plays it, then calls back here
+        return
+    m["on"] = False
+    m["done"] = -1
+    # MUTE, NOT all_off(). `all_off` is note 0 velocity 0, which is a
+    # note-OFF — it starts a RELEASE, and a chime patch's release plus a
+    # reverb tank at 0.9 liveness rings on for ever at about 2% of full
+    # scale. Measured: it decayed to 0.019 and then simply stayed there.
+    # `mute()` does the all-off AND drops synth_level to 0, which is the
+    # difference between asking the notes to stop and being quiet.
+    m["snd"].mute()
+    synth.send(reverb=[0.0, 0.85, 0.5, 3000])
+
+
+def music_frame():
+    """One frame of it. Called from frame() while a request is out."""
+    m = state["music"]
+    if not m["on"]:
+        return
+    # THE FLOURISH, and it is what actually ends the music: four notes
+    # up, then silence. Played from here rather than from landed()
+    # because landed() runs inside net's callback and this needs frames.
+    if m["done"] >= 0:
+        if m["done"] % DONE_EVERY == 0:
+            i = m["done"] // DONE_EVERY
+            if i < len(DONE):
+                m["stab"].send(note=DONE[i], vel=0.22 + 0.04 * i, pan=0.5)
+            else:
+                music_stop()
+                return
+        m["done"] += 1
+        return
+    step = m["step"]
+    m["step"] = step + 1
+    if step % ARP_EVERY == 0:
+        n = ARP[m["i"] % len(ARP)]
+        m["i"] += 1
+        # a slow drift across the middle of the field, never hard over:
+        # the arpeggio is the floor and the beeps are what move
+        m["pad"].send(note=n, vel=ARP_VEL,
+                      pan=0.5 + 0.18 * _sine(m["i"] * 0.35))
+    if step % BEEP_EVERY == 0:
+        k = (step // BEEP_EVERY)
+        # HARD across, alternating, which is the whole character of the
+        # thing being imitated: a beep that is only ever centred is a
+        # notification, and one that crosses the room is weather.
+        m["beep"].send(note=BEEPS[k % len(BEEPS)], vel=BEEP_VEL,
+                       pan=0.02 if k % 2 else 0.98)
+    if step % STAB_EVERY == 0:
+        pair = STABS[(step // STAB_EVERY) % len(STABS)]
+        for j, n in enumerate(pair):
+            m["stab"].send(note=n, vel=STAB_VEL, pan=0.35 + 0.3 * j)
+
+
+def _sine(x):
+    """A cheap sine for panning: within a couple of percent over the
+    range that matters, and no import of math for one call."""
+    x = x % 6.2832
+    if x > 3.1416:
+        return -_sine(x - 3.1416)
+    return 4 * x * (3.1416 - x) / (9.8696 - x * (3.1416 - x))
 
 
 # ------------------------------------------------------- the workbench
@@ -464,6 +596,7 @@ def reply(text):
         body["files"] = have            # ...so it MODIFIES rather than rewrites
     say_friend("writing it..." if "files" not in body
                else "changing it...")
+    music_start()
     state["sinceq"] = 0
     state["busy"] = net.post(SERVER + "/api/friend/generate",
                              body=json.dumps(body),
@@ -487,6 +620,9 @@ def reply(text):
 def landed(r):
     """The reply, whatever it turned out to be."""
     state["busy"] = None
+    # UP AND OUT: the flourish plays whether it worked or not. What
+    # ended is the waiting, and that is the thing the music was about.
+    music_stop(flourish=True)
     if not r.ok:
         # The server says why in words a person can act on ("it sits in
         # `while surfer.tick()`"), so show THAT rather than a status.
@@ -1087,6 +1223,21 @@ def main(root=None):
     grid.on_touch = touch
 
     state["scr"] = scr
+    # THE VOICES, through synth so the numbers are allocated rather than
+    # guessed — several apps are alive at once and AMY's are global.
+    # Built here and not on first use: a Synth with no patch reserves the
+    # number and sends nothing, and doing it mid-wait would put the
+    # allocation inside the frame that is supposed to be playing.
+    snd = synth.Group("friend")
+    m = state["music"]
+    m["snd"] = snd
+    m["pad"] = snd.Synth(polyphony=3, patch=PATCH_PAD)
+    m["beep"] = snd.Synth(polyphony=2, patch=PATCH_BEEP)
+    m["stab"] = snd.Synth(polyphony=4, patch=PATCH_STAB)
+    scr.quit_cb = lambda _s: (music_stop(), snd.release())[0]
+    # ...and going to another window stops it, which is the whole reason
+    # this is frame-driven: what you are waiting for is not on screen.
+    scr.deactivate_cb = lambda _s: music_stop()
     state["root"] = root or os.getcwd()
     # The drawer goes on the second line of the task-bar slot, the way an
     # editor puts its filename there — which tree it is looking at is the
@@ -1132,6 +1283,7 @@ def main(root=None):
         if state["quit"]:
             state["quit"] = False        # so a restart does not inherit it
             return False                 # the host tears the app down
+        music_frame()
         if state["busy"] is not None:
             # a moving thing is the only proof the machine is still ours
             state["sinceq"] += 1
