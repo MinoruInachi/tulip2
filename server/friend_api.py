@@ -323,6 +323,13 @@ def echoable(content):
                 getattr(b, "text", "") or "").strip():
             continue
         out.append(b)
+    if not out:
+        # ...and it must never come back EMPTY, which is the other way
+        # the same rule bites: an assistant turn with no content at all
+        # is rejected exactly like one with an empty block in it. A
+        # model whose whole turn was a zero-length thought is rare and
+        # real, and a placeholder is cheaper than the 400.
+        return [{"type": "text", "text": "(thinking)"}]
     return out
 
 
@@ -408,6 +415,27 @@ def generate(request_text: str, app_name: str,
     raw = "".join(b.text for b in resp.content
                   if getattr(b, "type", "") == "text")
     stop = getattr(resp, "stop_reason", "")
+
+    # NO TEXT AT ALL is a different failure from bad text, and it needs a
+    # different answer. The tool loop can end with a turn that says
+    # nothing — measured: `stop=end_turn, raw=0 chars` — and asking that
+    # conversation to "correct" itself is asking about an answer that
+    # was never given. Start again from a CLEAN pair of messages with no
+    # tools: the reading is already done and in the history we are
+    # throwing away, but the request is small and the model has the
+    # whole system prompt.
+    if not raw.strip():
+        print("[friend] empty answer (stop=%s) — asking again, plainly"
+              % stop, flush=True)
+        messages = [{"role": "user",
+                     "content": prompt_mod.frame_request(request_text,
+                                                         app_name, files)},
+                    {"role": "assistant", "content": "```python"}]
+        resp = call(False)
+        raw = "```python" + "".join(
+            b.text for b in resp.content if getattr(b, "type", "") == "text")
+        stop = getattr(resp, "stop_reason", "")
+
     code, manifest, note = split_answer(raw)
     ok, why = validate(code)
     if not ok:
