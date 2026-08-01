@@ -212,6 +212,7 @@ state = {
     "busy": None,       # the in-flight net.Request, or None
     "sinceq": 0,        # frames since the request went out, for the dots
     "run": False,       # "run it" asked for; the next frame does it
+    "fixing": False,    # a repair is in flight; only ever one in a row
     "scr": None,
 }
 
@@ -366,14 +367,57 @@ def write_app(name, files):
     return wrote
 
 
+def traceback_of(e):
+    """The whole traceback as text, not just the message.
+
+    `str(e)` is "function takes 4 positional arguments but 5 were given"
+    — true, and it does not say WHICH call. The traceback has the line,
+    and a line number is the difference between a fix and a guess.
+    MicroPython has no `traceback` module; `sys.print_exception` writes
+    to a file-like, so a tiny sink collects it.
+    """
+    class Sink:
+        def __init__(self):
+            self.parts = []
+
+        def write(self, s):
+            self.parts.append(s)
+
+    sink = Sink()
+    try:
+        sys.print_exception(e, sink)
+        return "".join(sink.parts)[:2000]
+    except Exception:
+        return "%s: %s" % (type(e).__name__, e)
+
+
 def run_app(name):
-    """Import the folder's main.py as a running app."""
+    """Import the folder's main.py as a running app.
+
+    A FAILED RUN MUST LEAVE NOTHING BEHIND. A UIScreen registers itself
+    when it is CONSTRUCTED, and an app that throws halfway through
+    building — which is the normal way a generated app fails — has
+    already made one. It never presents, so nothing quits it, and it
+    sits in the task bar as a slot that does nothing; the next attempt
+    is then `broken 2`, because the bar de-duplicates. Measured exactly
+    that on the first repair.
+    """
     path = "%s/%s" % (state["root"], name)
     if path not in sys.path:
         sys.path.insert(0, path)
     for mod in ("main", "assets"):
         sys.modules.pop(mod, None)
-    __import__("main")
+    before = list(ui.apps())
+    try:
+        __import__("main")
+    except Exception:
+        for scr in ui.apps():
+            if scr not in before and scr is not ui.current():
+                try:
+                    scr.quit()
+                except Exception:
+                    pass          # tearing down a half-built app may throw
+        raise
 
 
 # ------------------------------------------------------------- asking
@@ -570,6 +614,7 @@ def submit(text):
     say_you(text)
     if command(text):
         return
+    state["fixing"] = False          # a sentence of your own is a fresh start
     # NOTHING OPEN YET: the first line is the answer to the question the
     # banner asked, not a request. `new ball`, `copy parallax`, or the
     # name of something already in the drawer — a bare word that is not
@@ -857,13 +902,28 @@ def main(root=None):
             state["run"] = False
             try:
                 run_app(state["app"])
+                state["fixing"] = False      # it ran: a later break is new
             except Exception as e:
-                # An app that will not import is the commonest thing to
-                # come back from a generator, and it must not take the
-                # workbench down with it — the whole point of being here
-                # is to say what went wrong and fix it in the next
-                # sentence.
+                # An app that will not run is the one thing the server
+                # CANNOT check — it validates that the code parses, is a
+                # UIScreen and imports nothing missing, and a TypeError
+                # from a call with the wrong arguments sails past all of
+                # that. So the machine reads its own traceback and asks
+                # for a fix, with no question to the person watching:
+                # they asked for a working app, and "it broke, shall I
+                # fix it?" is a worse answer than fixing it.
                 note("it did not start: %s: %s" % (type(e).__name__, e))
+                if state["fixing"]:
+                    # ONCE. A second failure means the fix did not work,
+                    # and a machine that keeps trying is one that burns
+                    # somebody's quota on a loop nobody is watching.
+                    note("still broken — tell me what it should do "
+                         "differently, or /edit it yourself")
+                    state["fixing"] = False
+                else:
+                    state["fixing"] = True
+                    reply("It does not run. Fix this and change nothing "
+                          "else:\n" + traceback_of(e))
         if state["quit"]:
             state["quit"] = False        # so a restart does not inherit it
             return False                 # the host tears the app down
