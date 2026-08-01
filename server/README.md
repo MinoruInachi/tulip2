@@ -92,6 +92,37 @@ A failure gets ONE corrective retry that names the fault — "it sits in
 `while surfer.tick()`; the host owns the loop" — because a model told
 only "invalid" writes the same thing again.
 
+## Does it learn?
+
+Not by itself, and deliberately — but the loop is closed and it is one
+command each way.
+
+**It collects.** When an app Friend wrote fails to run, the client sends
+the traceback back for a repair AND names it as an error, so the server
+sees that something it wrote broke. Every one is printed
+(`railway logs | grep 'friend] broke'`) and the last sixty are readable:
+
+```bash
+make friend-lessons
+```
+
+**A person decides what the lesson is**, because "this error happened"
+and "here is the rule that prevents it" are different sentences, and a
+prompt that grew itself from tracebacks would fill with noise and
+contradictions. What you write goes in `server/pitfalls.md`, one line
+each, naming the ERROR TEXT — a model that meets
+`AttributeError: 'Image' object has no attribute 'rect'` in its own
+traceback has to recognise it, and a rule phrased as advice ("prefer
+fill") matches nothing.
+
+**Publishing is a push.** `pitfalls.md` is appended to the system prompt
+and read fresh on every request, so adding a fact is a one-line edit and
+a redeploy, not a code change.
+
+Everything in there was found the same way: `make friend-eval` generates
+a spread of apps, runs each under a real tulip, and prints what broke.
+Generating is not the hard part.
+
 ## Environment
 
 | | default | |

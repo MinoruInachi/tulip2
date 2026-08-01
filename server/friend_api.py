@@ -39,6 +39,9 @@ from pydantic import BaseModel
 import assets
 import prompt as prompt_mod
 import reference
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
 
 def _key() -> str:
     """The Anthropic key, under whatever name it was set.
@@ -353,13 +356,42 @@ def _roll_cache(messages: list[dict]) -> None:
             c[-1]["cache_control"] = {"type": "ephemeral"}
 
 
+def pitfalls() -> str:
+    """The curated list of what generated apps actually get wrong.
+
+    A FILE rather than more lines in prompt.py, because writing a fact
+    down should be a one-line edit and a push. Read fresh each time so a
+    redeploy is the whole publish step; it is a couple of KB and the
+    request costs seconds.
+    """
+    try:
+        text = (HERE / "pitfalls.md").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    body = text.split("---", 1)[-1].strip()
+    if not body:
+        return ""
+    return ("\n\nWHAT GENERATED APPS ACTUALLY GET WRONG — every one of "
+            "these has happened, with the error text it produces. Do not "
+            "reproduce them:\n\n" + body + "\n")
+
+
+# The last few failures reported by real machines, newest last. In
+# MEMORY on purpose: this is evidence to read while deciding what to
+# write into pitfalls.md, not a record to keep. Railway's own log has
+# the durable copy (every one is printed), and a database for a list
+# somebody reads once a week would be a dependency bought with nothing.
+LESSONS: list[dict] = []
+LESSONS_MAX = 60
+
+
 def generate(request_text: str, app_name: str,
              files: dict[str, str] | None) -> dict[str, Any]:
     import anthropic       # lazy: the module imports without the dep
 
     client = anthropic.Anthropic(api_key=API_KEY)
-    system_text = (prompt_mod.SYSTEM + reference.TOOL_GUIDANCE
-                   + assets.GUIDANCE)
+    system_text = (prompt_mod.SYSTEM + pitfalls()
+                   + reference.TOOL_GUIDANCE + assets.GUIDANCE)
     system = [{"type": "text", "text": system_text,
                "cache_control": {"type": "ephemeral"}}]
     messages: list[dict[str, Any]] = [
@@ -501,6 +533,12 @@ class GenerateRequest(BaseModel):
     request: str
     app: str = "myapp"
     files: dict[str, str] | None = None
+    # The traceback, when this request is a REPAIR. The client already
+    # sends the text inside `request`; naming it separately is what lets
+    # the server see that an app it wrote did not run — otherwise every
+    # failure this thing causes dies in somebody's session and the
+    # corpus never learns anything.
+    error: str | None = None
 
 
 _APP_NAME = re.compile(r"[a-z][a-z0-9_]{0,23}$")
@@ -531,6 +569,20 @@ def get_app(name: str) -> dict:
     return {"app": name, "files": {"main.py": src}}
 
 
+@app.get("/api/friend/lessons")
+def lessons() -> dict:
+    """What real machines have reported breaking, newest last.
+
+    The point of the loop: read this, decide which are worth a line, and
+    write that line into server/pitfalls.md — where the NEXT generation
+    will see it. The machine collects; a person still decides what the
+    lesson is, because "this error happened" and "here is the rule that
+    prevents it" are not the same sentence.
+    """
+    return {"lessons": LESSONS, "curated": len(
+        [l for l in pitfalls().splitlines() if l.strip().startswith("- ")])}
+
+
 @app.post("/api/friend/generate")
 def do_generate(body: GenerateRequest, request: Request) -> dict:
     if not API_KEY:
@@ -553,6 +605,15 @@ def do_generate(body: GenerateRequest, request: Request) -> dict:
         if len(files) > 8:
             raise HTTPException(status_code=400, detail="Too many files")
         files = {k: (v or "")[:MAX_FILE_CHARS] for k, v in files.items()}
+
+    if body.error:
+        # ONE LINE, greppable, and printed as well as kept: Railway's log
+        # is the durable copy and `railway logs | grep 'friend] broke'`
+        # is the read path that needs no endpoint at all.
+        first = " ".join((body.error or "").split())[:200]
+        LESSONS.append({"app": name, "asked": text[:120], "error": first})
+        del LESSONS[:-LESSONS_MAX]
+        print("[friend] broke: %s" % first, flush=True)
 
     ip = _client_ip(request)
     mine, everyone = _count(ip)

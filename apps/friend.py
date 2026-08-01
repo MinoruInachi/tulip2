@@ -215,6 +215,7 @@ state = {
     "sinceq": 0,        # frames since the request went out, for the dots
     "run": False,       # "run it" asked for; the next frame does it
     "fixing": False,    # a repair is in flight; only ever one in a row
+    "broke": None,      # the traceback to report with the next request
     "scr": None,
 }
 
@@ -439,6 +440,15 @@ def reply(text):
         note("pick something to work on first: `new <name>`")
         return
     body = {"request": text, "app": state["app"]}
+    if state.get("broke"):
+        # TELL THE SERVER IT BROKE, separately from the sentence. The
+        # traceback is already in `request`; naming it as well is what
+        # lets the server see that an app it wrote did not run. Without
+        # it every failure dies in one session and nothing downstream
+        # ever learns — which is the difference between a machine that
+        # fixes your app and one that stops writing the bug.
+        body["error"] = state["broke"]
+        state["broke"] = None
     have = read_app(state["app"])
     if have.get("main.py", "").strip():
         body["files"] = have            # ...so it MODIFIES rather than rewrites
@@ -948,8 +958,10 @@ def main(root=None):
                     state["fixing"] = False
                 else:
                     state["fixing"] = True
+                    tb = traceback_of(e)
+                    state["broke"] = tb
                     reply("It does not run. Fix this and change nothing "
-                          "else:\n" + traceback_of(e))
+                          "else:\n" + tb)
         if state["quit"]:
             state["quit"] = False        # so a restart does not inherit it
             return False                 # the host tears the app down

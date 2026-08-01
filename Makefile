@@ -701,6 +701,7 @@ esp32-p4-idf:
 # them, so what it knows and what the machine does are one commit. See
 # server/README.md.
 FRIEND_VENV ?= .venv-friend
+FRIEND_URL ?= https://tulip-friend-production.up.railway.app
 ASK ?= a ball that bounces off the walls
 APP ?= ball
 FRIEND_PY := $(FRIEND_VENV)/bin/python
@@ -739,12 +740,22 @@ test-friend-api: $(FRIEND_VENV)/bin/uvicorn
 # API calls and the model is not deterministic, so the number is a
 # temperature reading. It is how every runtime failure so far was found:
 # generating is not the hard part, running is.
+# What real machines have reported breaking. Read it, decide which are
+# worth a rule, and write that rule into server/pitfalls.md — which is
+# appended to the prompt, so a push is the whole publish step.
+friend-lessons:
+	@curl -s $(FRIEND_URL)/api/friend/lessons | python3 -c "import json,sys; \
+	  d=json.load(sys.stdin); \
+	  print('%d curated rules in pitfalls.md' % d['curated']); \
+	  [print('  %-10s %s' % (l['app'], l['error'][:90])) for l in d['lessons']] \
+	  or print('  (nothing reported yet)')"
+
 friend-eval:
 	python3 tools/friend_eval.py
 
 friend-try:
 	curl -s localhost:8077/api/friend/generate 		-H 'content-type: application/json' 		-d '{"request":"$(ASK)","app":"$(APP)"}' | python3 -m json.tool
-.PHONY: friend-refresh friend-server test-friend-api friend-try friend-eval
+.PHONY: friend-refresh friend-server test-friend-api friend-try friend-eval friend-lessons
 
 clean:
 	rm -rf build
