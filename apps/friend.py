@@ -528,6 +528,31 @@ def landed(r):
          % (state["app"], ", ".join(wrote)))
 
 
+def copied(r, name, src_name):
+    """The shipped app arrived from the server; finish opening it."""
+    if not r.ok:
+        if r.status == 404:
+            note("there is no app called %s — /apps lists them" % src_name)
+        else:
+            note("could not fetch %s: %s"
+                 % (src_name, r.error or "status %s" % r.status))
+        return
+    try:
+        files = (r.json() or {}).get("files") or {}
+    except Exception:
+        note("could not read %s" % src_name)
+        return
+    if not files.get("main.py"):
+        note("%s came back empty" % src_name)
+        return
+    write_app(name, {"main.py": files["main.py"]})
+    state["app"] = name
+    if state["scr"] is not None:
+        state["scr"].retitle(name)
+    note("copied %s into %s/ — it is yours to change" % (src_name, name))
+    note("working on %s/" % name)
+
+
 def _q(s):
     """Percent-encode a query. MicroPython has no urllib."""
     safe = ("abcdefghijklmnopqrstuvwxyz"
@@ -570,7 +595,14 @@ def open_app(name, copy_from=None):
     if copy_from is not None:
         src = shipped_source(copy_from)
         if src is None:
-            note("there is no app called %s" % copy_from)
+            # Not on this machine's filesystem — which on the device is
+            # every app, since they are frozen into the firmware. The
+            # server has the same commit, so ask it and finish in the
+            # callback.
+            note("fetching %s ..." % copy_from)
+            net.get("%s/api/friend/apps/%s" % (SERVER, copy_from),
+                    timeout_ms=30000,
+                    done=lambda r: copied(r, name, copy_from))
             return
         write_app(name, {"main.py": src})
         note("copied %s into %s/ — it is yours to change" % (copy_from, name))
@@ -583,16 +615,24 @@ def open_app(name, copy_from=None):
 
 
 def shipped_source(name):
-    """A shipped app's source, so it can be copied and changed.
+    """A shipped app's source from THIS machine, or None.
 
-    From the running machine rather than over the wire: `apps/` is on
-    the import path and the file is right there. On device the apps are
-    FROZEN and have no file, so the server's copy is the fallback — it
-    is reading the same commit.
+    Walks `sys.path`, which is where the apps directory actually is —
+    the first version opened `apps/<name>.py` relative to the working
+    directory, and the working directory is the USER's drawer (fs.setup
+    chdirs there at boot). So it never found anything on any target, and
+    `copy paint` answered "there is no app called paint" about an app
+    sitting right there in the launcher.
+
+    None is not "no such app": on the device every app is FROZEN and has
+    no file at all, so the caller asks the server, which is reading the
+    same commit.
     """
-    for base in ("apps", ""):
+    for base in sys.path:
+        if not base or base.startswith("."):
+            continue                      # "" is the cwd, ".frozen" has no files
         try:
-            with open("%s/%s.py" % (base, name) if base else "%s.py" % name) as f:
+            with open("%s/%s.py" % (base, name)) as f:
                 return f.read()
         except OSError:
             continue
