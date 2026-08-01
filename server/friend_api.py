@@ -282,6 +282,30 @@ def validate(code: str) -> tuple[bool, str]:
 TOOLS = reference.TOOLS + [assets.TOOL]
 
 
+def echoable(content):
+    """An assistant turn, minus the blocks the API will not take back.
+
+    A model may emit an EMPTY text block before a tool_use — a
+    zero-length thought — and the API accepts that going out and rejects
+    it coming back in: `messages: text content blocks must be
+    non-empty`, HTTP 400, which surfaces as "could not write that one"
+    and looks exactly like a model failure. It is not: it is this loop
+    handing back what it was given.
+
+    Two of three generations died on it, and INTERMITTENTLY, because
+    whether the block appears at all is up to the model. Filtering here
+    rather than at each of the three append sites, so a fourth cannot
+    forget.
+    """
+    out = []
+    for b in content:
+        if getattr(b, "type", "") == "text" and not (
+                getattr(b, "text", "") or "").strip():
+            continue
+        out.append(b)
+    return out
+
+
 def _roll_cache(messages: list[dict]) -> None:
     """One rolling cache breakpoint on the newest message.
 
@@ -333,7 +357,8 @@ def generate(request_text: str, app_name: str,
     resp = call(True)
     turns = tool_calls = 0
     while getattr(resp, "stop_reason", "") == "tool_use":
-        messages.append({"role": "assistant", "content": resp.content})
+        messages.append({"role": "assistant",
+                         "content": echoable(resp.content)})
         results: list[dict[str, Any]] = []
         for block in resp.content:
             if getattr(block, "type", "") != "tool_use":
@@ -370,7 +395,8 @@ def generate(request_text: str, app_name: str,
     # surfer.tick()`, the host owns the loop" fixes it. Cheaper than
     # failing a person who is standing at a machine.
     if not ok:
-        messages.append({"role": "assistant", "content": resp.content})
+        messages.append({"role": "assistant",
+                         "content": echoable(resp.content)})
         messages.append({"role": "user", "content":
                          "That will not run: %s. Output the corrected file "
                          "and nothing else." % why})
