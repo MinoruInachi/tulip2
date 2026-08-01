@@ -46,7 +46,12 @@ ROOTS: dict[str, tuple[tuple[Path, ...], tuple[str, ...]]] = {
 CATEGORIES = list(ROOTS)
 
 MAX_HITS = 60
-MAX_READ_CHARS = 60000
+# 24k is a whole app (the biggest here is rally at 39k, and the model
+# does not need all of it) or most of a doc. It was 60k, which is a
+# quarter of a megabyte across four tool turns — and the time that costs
+# is the difference between a 13-second answer and a 100-second one.
+# Somebody watching a screen feels every second of that.
+MAX_READ_CHARS = 24000
 MAX_QUERY = 200
 
 # Files that are in a root but are not reference material. `tulip.py` is

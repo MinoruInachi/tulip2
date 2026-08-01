@@ -470,15 +470,18 @@ def reply(text):
                              body=json.dumps(body),
                              headers={"Content-Type": "application/json"},
                              # WRITING AN APP IS NOT FETCHING A PAGE.
-                             # Measured 18 s against the deployed server
-                             # and 33 s locally, against net.py's 15 s
-                             # default — so the very first real request
-                             # was aborted by this side before the
-                             # server had finished thinking. The server
-                             # has its own tool-turn cap, so this is a
-                             # backstop for a dead link rather than a
-                             # budget for the model.
-                             timeout_ms=120000,
+                             # Measured across a batch: 13 s at best, 41
+                             # s mean, 100 s worst — against net.py's
+                             # 15 s default, which aborted the very
+                             # first real request before the server had
+                             # finished thinking, and then against 120
+                             # s, which the worst case still reached.
+                             # The server's work is BOUNDED (tool turns
+                             # and max_tokens), so this is a backstop
+                             # for a dead link and not a budget for the
+                             # model: set it past anything the server
+                             # can legitimately take.
+                             timeout_ms=240000,
                              done=landed)
 
 
@@ -493,6 +496,10 @@ def landed(r):
             why = (r.json() or {}).get("detail", "")
         except Exception:
             why = r.text[:120] if r.text else ""
+        if why == "timed out":
+            why = ("gave up waiting after %d seconds — the server may be "
+                   "having a hard time with that one; try asking for "
+                   "something simpler" % (240000 // 1000))
         if not why:
             # NO STATUS AT ALL means it never got an answer — a dead
             # link, or a timeout. "status None" is a true thing to print
