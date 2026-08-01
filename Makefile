@@ -735,9 +735,16 @@ test-friend-api: $(FRIEND_VENV)/bin/uvicorn
 
 # ...and the half that does: one real generation against a running
 # server. Needs FRIEND_API_KEY set where the server runs.
+# Ask for a batch of apps and RUN each one. Not a test — it costs real
+# API calls and the model is not deterministic, so the number is a
+# temperature reading. It is how every runtime failure so far was found:
+# generating is not the hard part, running is.
+friend-eval:
+	python3 tools/friend_eval.py
+
 friend-try:
 	curl -s localhost:8077/api/friend/generate 		-H 'content-type: application/json' 		-d '{"request":"$(ASK)","app":"$(APP)"}' | python3 -m json.tool
-.PHONY: friend-refresh friend-server test-friend-api friend-try
+.PHONY: friend-refresh friend-server test-friend-api friend-try friend-eval
 
 clean:
 	rm -rf build

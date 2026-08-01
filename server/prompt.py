@@ -86,6 +86,20 @@ A Tulip app is one Python file. It builds a screen and RETURNS.
   `snd.Oscs(4)`, `snd.Seq(64)`. Mute on `deactivate_cb`, release on
   `quit_cb`, unmute on `activate_cb`.
 - **Fonts are `ui.FONT_SMALL / FONT_MID / FONT_BIG / FONT_MONO`.**
+- **EVERY HOOK TAKES THE SCREEN**, including the ones you ignore it in:
+  `def frame(scr)`, `def activate(scr)`, `def deactivate(scr)`,
+  `def quit(scr)`. `scr.activate_cb = activate` with `def activate():`
+  is `TypeError: activate() takes 1 positional arguments but 2 were
+  given`, and it happens the moment the app is switched away from
+  rather than at startup, so it looks like a switching bug.
+- **`surfer.image(png_bytes)` DECODES; `surfer.image_new(w, h)` makes a
+  blank one.** They are easy to confuse and the failure is
+  `TypeError: object with buffer protocol required`. Drawing needs
+  `image_new(w, h, True)` for one with alpha.
+- **Only `import assets` if you asked for art.** It is a module the
+  server writes from your assets block; with no block there is no
+  module, and the app dies with `ImportError: no module named
+  'assets'`. Draw with shapes instead and import nothing.
 - **A NODE'S POSITION IS AN INTEGER.** `n.x_pos = 3.7` raises
   `TypeError: can't convert float to int`. Animation carries a float
   speed, so keep the float in your own state and `int()` on the way out:

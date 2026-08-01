@@ -263,6 +263,22 @@ scr.name                   # "myapp", or "myapp 2" for a second instance
 scr.app                    # "myapp" always — what saved data is keyed by
 ```
 
+**EVERY HOOK TAKES THE SCREEN**, including the ones that ignore it —
+`def frame(scr)`, `def activate(scr)`, and so on. The `lambda s: ...`
+above is not decoration. Assigning after the fact is the same:
+
+```python
+scr.frame_cb = frame          # def frame(scr): ...
+scr.activate_cb = activate    # def activate(scr): ...
+scr.deactivate_cb = deactivate
+scr.quit_cb = bye
+```
+
+A hook written `def activate():` raises `TypeError: activate() takes 1
+positional arguments but 2 were given` — and it raises the moment the
+app is switched away from rather than at startup, so it presents as a
+switching bug rather than as a typo in the app.
+
 ```python
 ui.current()               # the UIScreen on screen, or None
 ui.apps()                  # every running UIScreen
@@ -447,6 +463,10 @@ into an image in the frame path.**
 ```python
 img = surfer.image(png_bytes)          # decode a PNG (at load time!)
 img = surfer.image(bytes, True)        # ...as an A8 tintable mask
+# `image()` DECODES png bytes; `image_new()` makes a blank one to draw
+# into. Confusing them gives "TypeError: object with buffer protocol
+# required", which does not name either.
+img = surfer.image(png_bytes)          # decode a PNG you already have
 img = surfer.image_new(w, h)           # 0/False = opaque 565
 img = surfer.image_new(w, h, True)     # ARGB, with alpha
 img = surfer.image_new(w, h, surfer.A8)   # a tintable mask
