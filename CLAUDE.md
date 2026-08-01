@@ -2047,6 +2047,18 @@ Where the four views land on the panel, after all of it: **wave 17.2 ms
 a frame and spectrogram 17.2 (both vsync-bound, the panel is 16.5),
 scope 30.8, spectrum 31.2.**
 
+**And the app's self-measurement was the wrong control variable**, which
+cost the spectrogram most of its resolution on the panel: it budgeted
+its own frame against a hand-picked 12 ms, cut above that and climbed
+only below 4 — a band nothing here is ever inside — so one expensive
+frame at startup left it at **27 of its 128 bins for the rest of the
+session**. Full detail turned out to fit all along (10.3 ms, loop still
+paced at 60 fps). The budget is the WALL CLOCK against the panel period
+now, which is the only number that sees the compositor: the scope's own
+frame is 7.4 ms inside a 27.9 ms loop. See BENCH.md — including the
+runaway that came with the fix, where sampling the wall AFTER the
+frame-skip made the measurement proportional to the knob it drove.
+
 **Those are the app's OWN meter, and the loop they run in was measured
 later** — see BENCH.md, 2026-07-31. `framebench.py` splits the real host
 frame into tick / poll / app, which matters because `surfer.tick()` is

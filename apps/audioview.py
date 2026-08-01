@@ -149,7 +149,33 @@ SECONDS = 10.0                 # what the timeline views hold
 # fits: points and bins first, and if the floor is still too slow it
 # draws on every Nth frame instead — so the picture slows down and the
 # MACHINE does not.
-BUDGET_MS = 12.0
+# WHAT THE BUDGET IS MEASURED AGAINST, and the first version had it
+# wrong in two ways that between them cost the spectrogram most of its
+# resolution on the panel. Both were found by measuring the real host
+# loop (framebench.py; BENCH.md, 2026-07-31).
+#
+# 1. IT WATCHED THE APP'S OWN FRAME, WHICH IS BLIND TO THE COMPOSITOR.
+#    An app's frame only DAMAGES; the compositor does the work at the
+#    top of the next one. The scope damages both panes, so 19.5 ms of
+#    its 27.9 ms a frame is compose it cannot see — while the
+#    spectrogram at FULL detail is 10.3 ms inside a loop still paced at
+#    60 fps with room to spare. One number was much too strict and the
+#    other much too lax, from the same constant.
+# 2. IT COULD NOT RECOVER. It cut above 12 ms and climbed only below 4,
+#    and nothing this app draws on the panel is ever below 4 — so one
+#    expensive frame at startup dropped the spectrogram to detail 0.216
+#    (27 bins of 128) and it sat in that dead band for the rest of the
+#    session. Hysteresis has to be a band you can cross BOTH ways.
+#
+# So the budget is the WALL CLOCK against the panel's own period, which
+# asks the only question that matters — is the machine keeping up — and
+# asks it about the whole frame. A paced loop climbs back to full
+# detail; a loop that is genuinely late gives detail up, whatever the
+# lateness is spent on.
+OVER = 1.15            # ...late enough, for long enough, to cost detail
+UNDER = 1.02           # ...and comfortably inside the period to earn it
+HOLD = 5               # consecutive late frames before cutting: a tab
+                       # switch damages the screen and is not an overload
 MIN_DETAIL = 0.12
 
 # ...and how far the timeline must have moved before it is worth moving.
@@ -226,6 +252,10 @@ def main():
              "blocks": 0, "t0": time.ticks_ms(), "rate": 0.0, "dsum": 0,
              "detail": 1.0, "every": 1, "skip": 0,
              "erase_redraw": False, "last": [None, None],
+             # the wall clock, and the panel's own period to hold it
+             # against — a machine fact, asked for rather than guessed
+             "wall_t0": None, "wall": 0.0, "late": 0,
+             "period": 1000.0 / max(1.0, surfer.frame_rate(ui.HOST_FPS)),
              # AUTO GAIN, and a scope wants one: AMY's output at a
              # comfortable listening level is a few thousand of 32768,
              # which at 1:1 is a flat line with a wobble. This is the
@@ -398,6 +428,23 @@ def main():
     # ------------------------------------------------------------- frame
     def frame(_s):
         t0 = time.ticks_us()
+        # THE WALL SAMPLE COMES FIRST, before every early return below,
+        # and that is not tidiness — it is the difference between a
+        # control loop and a runaway. Taken after the `every` skip it
+        # measured the period across the frames it had just decided to
+        # skip, so the number it fed back was proportional to the knob
+        # it was turning: late -> skip more -> "later" -> skip more, and
+        # it pinned itself at every=8 with a reported 132 ms frame on a
+        # machine that was keeping up perfectly well.
+        prev = state["wall_t0"]
+        state["wall_t0"] = t0
+        if prev is not None:
+            w = time.ticks_diff(t0, prev) / 1000.0
+            # A GAP IS NOT A SLOW FRAME. A backgrounded app's frame() is
+            # never called, so coming back shows seconds; folding that in
+            # would cost the detail it took a minute to earn.
+            if w < state["period"] * 4:
+                state["wall"] = state["wall"] * 0.8 + w * 0.2
         if c_amy is None:
             stat.set_text("no AMY in this build")
             return True
@@ -449,18 +496,26 @@ def main():
 
         ms = time.ticks_diff(time.ticks_us(), t0) / 1000.0
         state["ms"] = state["ms"] * 0.9 + ms * 0.1
+        # ...against the panel's own period. The sample itself was taken
+        # at the top of this function; see there for why.
+        period = state["period"]
         # GIVE UP DETAIL BEFORE FRAMES: a coarser trace is still a trace,
         # while a frame nobody gets is a machine that feels broken.
-        if ms > BUDGET_MS:
-            if state["detail"] > MIN_DETAIL:
-                state["detail"] = max(MIN_DETAIL, state["detail"] * 0.6)
-            elif state["every"] < 8:
-                state["every"] += 1
-        elif ms < BUDGET_MS / 3:
-            if state["every"] > 1:
-                state["every"] -= 1
-            elif state["detail"] < 1.0:
-                state["detail"] = min(1.0, state["detail"] * 1.15)
+        if state["wall"] > period * OVER:
+            state["late"] += 1
+            if state["late"] >= HOLD:
+                state["late"] = 0
+                if state["detail"] > MIN_DETAIL:
+                    state["detail"] = max(MIN_DETAIL, state["detail"] * 0.7)
+                elif state["every"] < 8:
+                    state["every"] += 1
+        else:
+            state["late"] = 0
+            if state["wall"] < period * UNDER:
+                if state["every"] > 1:
+                    state["every"] -= 1
+                elif state["detail"] < 1.0:
+                    state["detail"] = min(1.0, state["detail"] * 1.05)
         # blocks per second, smoothed: 172 is the number to expect at
         # 44.1 kHz with a 256-sample block, and anything less means the
         # render is not keeping up — which is worth seeing on a screen
@@ -475,8 +530,8 @@ def main():
             state["dsum"] = 0
             state["t0"] = time.ticks_ms()
         # the tab already says which view this is, and the row has 250px
-        stat.set_text("%.1f ms  %.0f blk/s  x%.0f  d%.2f%s"
-                      % (state["ms"], state["rate"],
+        stat.set_text("%.1f/%.1f ms  %.0f blk/s  x%.0f  d%.2f%s"
+                      % (state["ms"], state["wall"], state["rate"],
                          1.0 / max(0.001, state["gain"]), state["detail"],
                          "" if state["every"] == 1 else "/%d" % state["every"]))
         return True

@@ -269,6 +269,50 @@ tulip.frame()` at the serial REPL rather than by the host's own `while`
 loop, which adds ~0.16 ms to `wall` (visible as the control's
 19.39 against 19.23 of measured phases) and nothing to the other three.
 
+### ...and the spectrogram was throwing away 5/6 of its resolution
+
+The follow-up question was "why is the spectrogram lower fidelity on the
+device than on the desktop". It was not the device.
+
+`audioview` gives up detail when it cannot keep up, and the budget it
+used was **its own frame time against a hand-picked 12 ms**. Two things
+were wrong with that, and the numbers above are what exposed both:
+
+- **The app's own frame is blind to the compositor.** The scope's frame
+  measures 7.4 ms while the loop it lives in takes 27.9 — the other 19.5
+  is compose, which the app never sees. The same constant is far too
+  lax for that view and far too strict for the spectrogram, whose 10.3 ms
+  frame sits inside a loop still paced at 60 fps.
+- **It could not RECOVER.** It cut above 12 ms and climbed only below 4,
+  and nothing this app draws on the panel is ever below 4 ms. So one
+  expensive frame at startup dropped it into the dead band for good.
+  Measured on the board: `detail 0.216`, i.e. **27 of 128 bins**, held
+  for the rest of the session.
+
+Forcing full detail showed the machine had been able to afford it all
+along — 128 bins, `app` 10.3 ms, loop still **PACED at 60.1 fps**.
+
+The budget is the WALL CLOCK against the panel's own period now. Cut
+after 5 consecutive frames more than 15% over it, climb whenever inside
+2% of it. After the fix, on the P4X:
+
+```
+  spectrogram   detail 1.000  every 1   app 10.3   wall 16.6   60.2 fps
+  wave          detail 1.000  every 1   app  7.7   wall 16.5   paced
+  scope         detail 0.120  every 2   app  5.1   wall 21.5   degraded
+```
+
+The scope still degrades and should: its cost is compose, and detail can
+only partly reach that.
+
+**One trap on the way, worth its own line.** The wall sample was taken
+at the BOTTOM of the frame, after the `every` skip returns early — so it
+measured the period across the frames it had just decided to skip, and
+fed back a number proportional to the knob it was turning. Late -> skip
+more -> "later" -> skip more: it pinned at `every=8` reporting a 132 ms
+frame on a machine that was keeping up perfectly. A control loop must
+not measure a quantity its own output multiplies.
+
 ## Baseline: ESP32-P4-Function-EV-Board v1.4 (chip rev v1.x)
 
 IDF v5.5.1, 360 MHz, 32MB hex PSRAM @200MHz, EK79007 1024x600 @ 69.7 Hz.
