@@ -1,17 +1,23 @@
-# surfer tulip P4: 16MiB flash. 7MiB app (the binary carries baked fonts
-# and widget art), the rest is the user filesystem.
+# surfer tulip P4: 16MiB flash. 7.5MiB app (the binary carries baked
+# fonts and widget art), the rest is the user filesystem.
 #
-# The app grew past 6MiB once every app was frozen: the image is ~6.7MiB,
-# of which 2.25MiB is surfer's widget filmstrips (the knob's alone is
-# 1MiB — 64 frames of 64x64 RGBA), 1.3MiB baked font atlases and 0.5MiB
-# amy PCM. 16MiB is fully allocated, so the megabyte came from `vfs`.
+# The app grew past 6MiB once every app was frozen, and past 7MiB when
+# the fonts gained Latin-1 (every face) and the rest of CP437 (the
+# monospace ones) — that is +928KB of atlas, measured, and it took the
+# image from 6.24MiB to 7.143MiB (0x7248C0). Of the rest, 2.25MiB is
+# surfer's widget filmstrips (the knob's alone is 1MiB — 64 frames of
+# 64x64 RGBA) and 0.5MiB amy PCM.
+#
+# 16MiB is FULLY ALLOCATED, so every megabyte here comes out of `vfs`;
+# `drums` deliberately does not move, since its offset is what
+# esp32-p4x-drums flashes to. At 7.5MiB the image has ~366KB spare.
 # CHANGING THIS REFORMATS THE BOARD: vfs moved and resized, and
 # MicroPython's frozen _boot.py formats a FAT partition it cannot mount.
 # Name,   Type, SubType, Offset,   Size, Flags
 nvs,      data, nvs,     0x9000,   0x6000,
 phy_init, data, phy,     0xf000,   0x1000,
-factory,  app,  factory, 0x10000,  0x700000,
-vfs,      data, fat,     0x710000, 0x500000,
+factory,  app,  factory, 0x10000,  0x780000,
+vfs,      data, fat,     0x790000, 0x480000,
 # Gamma9001 drum banks: raw drums.bin (amy: python -m amy.headers
 # gamma9001), mmapped at AMY start. make esp32-p4x-drums flashes it.
 drums,    data, undefined, 0xC10000, 0x3F0000,

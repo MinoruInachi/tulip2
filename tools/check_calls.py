@@ -23,6 +23,7 @@ third-party imports — same rule as the other tools here.
 Prints one line per problem and exits non-zero if there were any.
 """
 import ast
+import re
 import os
 import sys
 
@@ -71,14 +72,50 @@ def check(path, out):
                        % (path, n.lineno, n.func.id, want, given))
 
 
-# Characters a string may contain and still be drawable. Every font in
-# surfer's registry is a bitmap or an AA bake of PRINTABLE ASCII, so
-# anything above 126 comes out as a hole — friend printed "copied
+# Characters a string may contain and still be drawable. A codepoint the
+# atlas lacks renders as '?', which is the nastiest kind of wrong because
+# it looks like a font that HAS '?' there: friend printed "copied
 # parallax into myship/ ? it is yours to change", because the em dash it
-# was written with is not in the atlas.
+# was written with was not baked.
+#
+# The set is READ FROM surfer's own bake range rather than written down
+# here — gen_amy_kwmap.py's rule, for its reason. This used to hardcode
+# "> 126" and went stale the day the fonts gained Latin-1, flagging an em
+# dash that is now in every atlas.
+#
+# BASE, not MONO: a string can be drawn in ANY face and only the
+# monospace ones carry CP437, so a box-drawing character in a shared
+# string is still a hole waiting to happen. An app that knows it is
+# drawing into a mono face is the exception, and there is not one yet.
 #
 # DEL is the exception and is deliberate: pye and vt.py carry \x7f as a
 # key code, never as something to draw.
+def drawable():
+    """The codepoints every surfer face carries, from SURF_RANGE_BASE."""
+    fb = os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "surfer", "tools", "fontbake.c")
+    try:
+        src = open(fb, encoding="utf-8").read()
+    except OSError:
+        return None                      # no surfer checkout: skip the check
+    m = re.search(r'#define\s+SURF_RANGE_BASE\s+((?:"[^"]*"\s*)+)', src)
+    if not m:
+        return None
+    spec = "".join(re.findall(r'"([^"]*)"', m.group(1)))
+    ok = set()
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            a, b = part.split("-", 1)
+            ok.update(range(int(a), int(b) + 1))
+        else:
+            ok.add(int(part))
+    return ok
+
+
+DRAWABLE = drawable()
 def check_ascii(path, out):
     src = open(os.path.join(os.path.dirname(os.path.dirname(
         os.path.abspath(__file__))), path), encoding="utf-8").read()
@@ -101,7 +138,14 @@ def check_ascii(path, out):
         if not (isinstance(node, ast.Constant)
                 and isinstance(node.value, str)) or id(node) in docs:
             continue
-        bad = sorted({c for c in node.value if ord(c) > 126 and c != "\x7f"})
+        if DRAWABLE is None:
+            return
+        # Still only ABOVE 126: a control character is a key code or an
+        # escape (vt.py is full of them), never something drawn, and that
+        # was true before the range widened and is true now.
+        bad = sorted({c for c in node.value
+                      if ord(c) > 126 and ord(c) not in DRAWABLE
+                      and c != "\x7f"})
         if bad:
             out.append("%s:%d: %s in a string the fonts cannot draw: %r"
                        % (path, node.lineno, "".join(bad),
