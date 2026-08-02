@@ -144,7 +144,7 @@ HELP = ("make me an app that ...   what this is for",
         "/copy <app> [as] a modifiable copy of an app that ships",
         "/apps            what there is, yours and shipped",
         "/run             run what we just made  (it opens beside me)",
-        "/edit            open its code in the editor",
+        "/edit            open the app's code in the editor",
         "/clear           empty the transcript  (^L does it too)",
         "/pwd             the drawer I am working in",
         "/art <words>     find Kenney art, then name the path you want",
@@ -738,7 +738,8 @@ def landed(r):
         note("art: %s (%d px)" % (got.get("path", "?"), got.get("size", 0)))
     for problem in d.get("problems") or ():
         note("...but: %s" % problem)
-    note("wrote %s/%s - say `/run` to try it, or tell me what to change"
+    note("wrote %s/%s - say `/run` to try it, `/edit` to read it, or "
+         "just tell me what to change"
          % (state["app"], ", ".join(wrote)))
 
 
@@ -945,10 +946,22 @@ def command(src):
             # function is drawing into. The next frame does it.
             state["run"] = True
     elif cmd == "/edit":
+        # `edit` is bound in the REPL's NAMESPACE, not on the tulip
+        # module — `sys.modules["tulip"].edit` is an AttributeError, and
+        # was, silently turning /edit into a crash report. The module
+        # that defines it is the thing to import.
         if state["app"] is None:
-            note("nothing open")
+            note("nothing open - `/new <name>` or `/open <name>`")
         else:
-            sys.modules["tulip"].edit("%s/main.py" % state["app"])
+            path = "%s/%s/main.py" % (state["root"], state["app"])
+            try:
+                import edit as _edit
+                _edit.edit(path)
+                note("opened %s/main.py in the editor - ^S saves, ^Q "
+                     "closes it, and I am still here" % state["app"])
+            except Exception as e:
+                note("could not open the editor: %s: %s"
+                     % (type(e).__name__, e))
     elif cmd == "/quit":
         # NOT quit() from here. This runs inside the app's own frame, and
         # quit() destroys the group the frame is drawing into — the same
