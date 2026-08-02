@@ -1,0 +1,424 @@
+"""atlas — 39,713 pieces of Kenney art, searched from the machine.
+
+    import atlas
+
+Type what you want, see it, save it into one of your app folders. The
+art lives in surfer's repo and the searching lives on the asset_search
+service (server/asset_api.py); this end does the typing, the drawing and
+the saving.
+
+SIZE FILTERS ARE PART OF THE QUERY, not four more fields to tab through:
+`grass maxw=32`, `ship min=16 max=64`. One box does the whole job, which
+is what a machine with a touchscreen and maybe a keyboard wants — and it
+is the shape "green grass max w=32" will want when the index grows
+colours.
+
+WHY THE PICTURES ARRIVE IN ONE REQUEST. A search shows a screenful, and
+a screenful of round trips over a hotspot is a UI that fills in over ten
+seconds. `/api/assets/pngs` takes the paths and returns the lot base64'd
+in one body — a third more bytes for one wait instead of twenty, and
+`net.py` has no multipart parser and does not want one. They also come
+back ALREADY DOWNSCALED to the tile size, because the compositor's rule
+is bake at final size: a sprite scaled at runtime costs a transformed
+blit for ever.
+
+**AN IMAGE IS NOT FREED WHEN PYTHON DROPS IT.** Only `destroy()` frees
+the pixels, so a second search would leak the first one's twenty-four
+sprites — appicon.py's rule, and the reason `clear_results()` destroys
+before it forgets. Measured cheaply: 24 tiles at 48px is ~220 KB of
+ARGB, which is nothing once and everything on the fortieth search.
+
+SAVING WRITES `assets.py`, not a loose PNG, because that is what a Tulip
+app already reads: `import assets; surfer.image(assets.SHIP_A)`. It
+MERGES — reads what is there, adds the new name, writes it back — and
+keeps the `# ASSETS` manifest comments that friend's server leaves
+behind, so a later friend round can still see what the folder has and
+will not delete it. Replacing the file instead is exactly the bug that
+cost friend an app's art.
+"""
+import binascii
+import json
+import os
+import sys
+
+import surfer
+
+import fs
+import net
+import ui
+
+W, H = ui.W, ui.APP_H
+SERVER = "https://tulip-assets-production.up.railway.app"
+
+TOP = 44
+PAD = 12
+TILE = 48                # px of art, and the size the server bakes to
+CELL_W, CELL_H = 132, 96      # one result: art, name, size
+COLS = 7
+ROWS = 4
+PER_PAGE = COLS * ROWS
+
+C_BG = surfer.rgb(18, 22, 30)
+C_TOP = surfer.rgb(38, 48, 66)
+C_PANEL = surfer.rgb(28, 35, 48)
+C_SEL = surfer.rgb(64, 92, 132)
+C_TEXT = surfer.rgb(226, 232, 240)
+C_DIM = surfer.rgb(148, 163, 184)
+C_OK = surfer.rgb(134, 239, 172)
+C_WARN = surfer.rgb(252, 211, 77)
+
+UI = ui.FONT_SMALL
+
+state = {
+    "hits": [],          # [{path,w,h,name}] from the last search
+    "imgs": {},          # path -> surfer.Image, destroyed on the next search
+    "sel": None,         # index into hits
+    "app": None,         # the folder saves go to
+    "msg": "",
+    "msg_fg": C_DIM,
+    "busy": None,        # in-flight net.Request
+    "dirty": True,
+}
+
+
+# ------------------------------------------------------------- the drawer
+def folders():
+    """Every app folder here: one with a main.py in it. friend's rule,
+    so the two agree about what an app is."""
+    out = []
+    try:
+        for name in sorted(os.listdir(".")):
+            try:
+                os.stat("%s/main.py" % name)
+            except OSError:
+                continue
+            out.append(name)
+    except OSError:
+        pass
+    return out
+
+
+def read_assets(app):
+    """-> (text, set of names already in it). Missing file is empty."""
+    try:
+        with open("%s/assets.py" % app) as f:
+            text = f.read()
+    except OSError:
+        return "", set()
+    names = set()
+    for line in text.split("\n"):
+        head = line.split("=")[0].strip()
+        # NOT isalnum(): MicroPython's str has isalpha and isdigit and
+        # NOT that one, which is in tulip5's CLAUDE.md because it took
+        # the editor down once. It raises here rather than at a redraw,
+        # but it raises just the same.
+        if (head and head.isupper()
+                and all(c.isalpha() or c.isdigit() or c == "_"
+                        for c in head)):
+            names.add(head)
+    return text, names
+
+
+def save_to(app, hit, png):
+    """Add one sprite to the folder's assets.py. -> a message.
+
+    MERGES rather than rewrites, and keeps the `# ASSETS` manifest lines
+    the friend server writes: that block is how a later friend round
+    knows what art the app already has, and dropping it is how the art
+    gets deleted from under code that still draws it.
+    """
+    text, have = read_assets(app)
+    name = hit["name"]
+    if name in have:
+        return "%s is already in %s" % (name, app), C_WARN
+    body = text.rstrip("\n")
+    if not body:
+        body = ("# Art from atlas (Kenney, CC0 — kenney.nl).\n"
+                "# PNG bytes; hand one to surfer.image().")
+    # the manifest block has to stay LAST, so a new name goes above it
+    head, sep, man = body.partition("\n# ASSETS")
+    head = head.rstrip("\n") + "\n%s = %r\n" % (name, png)
+    man = (sep + man) if sep else (
+        "\n# ASSETS (the block that baked this; keep the lines you still use)")
+    man = man.rstrip("\n") + "\n#   %s = %s @ %d\n" % (name, hit["path"], TILE)
+    try:
+        with open("%s/assets.py" % app, "w") as f:
+            f.write(head + man)
+        fs.sync()              # web's filesystem is not durable until this
+    except OSError as e:
+        return "could not write %s: %s" % (app, e), C_WARN
+    return "saved %s to %s/assets.py" % (name, app), C_OK
+
+
+# ------------------------------------------------------------- searching
+_SAFE = ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+         "0123456789-_.~")
+
+
+def quote(s):
+    """Percent-encode for a query string. MicroPython has no
+    urllib.parse, and a search is exactly the string that needs it — the
+    common query has a SPACE in it."""
+    out = []
+    for ch in s:
+        if ch in _SAFE:
+            out.append(ch)
+        else:
+            for b in ch.encode("utf-8"):
+                out.append("%%%02X" % b)
+    return "".join(out)
+
+
+def clear_results():
+    """Drop the last search, and FREE ITS PIXELS. A surfer Image is not
+    released when Python drops it — only destroy() frees it — so without
+    this every search leaks a screenful."""
+    for img in state["imgs"].values():
+        try:
+            img.destroy()
+        except Exception:      # noqa: BLE001 — a torn-down image is fine
+            pass
+    state["imgs"] = {}
+    state["hits"] = []
+    state["sel"] = None
+
+
+def search(q):
+    if state["busy"] is not None:
+        return
+    q = (q or "").strip()
+    if not q:
+        say("type something to look for", C_WARN)
+        return
+    clear_results()
+    say("searching...", C_DIM)
+    state["busy"] = net.get(
+        "%s/api/assets/search?q=%s&limit=%d" % (SERVER, quote(q), PER_PAGE),
+        done=found, timeout_ms=20000)
+
+
+def found(r):
+    state["busy"] = None
+    if not r.ok:
+        say("search failed: %s" % (r.error or "status %s" % r.status), C_WARN)
+        return
+    try:
+        d = r.json() or {}
+    except Exception:          # noqa: BLE001
+        say("the server said something I could not read", C_WARN)
+        return
+    hits = d.get("hits") or []
+    if not hits:
+        say("nothing matched", C_WARN)
+        return
+    state["hits"] = hits
+    say("%d of %d — fetching pictures..." % (len(hits), d.get("total", 0)),
+        C_DIM)
+    # ONE request for the lot; see the module docstring.
+    state["busy"] = net.post(
+        SERVER + "/api/assets/pngs",
+        body=json.dumps({"paths": [h["path"] for h in hits], "size": TILE}),
+        headers={"Content-Type": "application/json"},
+        done=drew, timeout_ms=45000)
+
+
+def drew(r):
+    state["busy"] = None
+    if not r.ok:
+        say("could not fetch the art: %s"
+            % (r.error or "status %s" % r.status), C_WARN)
+        return
+    try:
+        d = r.json() or {}
+    except Exception:          # noqa: BLE001
+        say("the pictures came back unreadable", C_WARN)
+        return
+    got = 0
+    for path, b64 in (d.get("pngs") or {}).items():
+        try:
+            state["imgs"][path] = surfer.image(binascii.a2b_base64(b64))
+            got += 1
+        except Exception:      # noqa: BLE001 — one bad sprite, not a bad page
+            pass
+    miss = len(d.get("missing") or [])
+    say("%d picture%s%s — tap one, then Save"
+        % (got, "" if got == 1 else "s",
+           ", %d unavailable" % miss if miss else ""), C_OK)
+
+
+def say(msg, fg=C_DIM):
+    state["msg"], state["msg_fg"] = msg, fg
+    state["dirty"] = True
+
+
+# ------------------------------------------------------------------- app
+class Atlas(ui.App):
+    def build(self):
+        root = self.ui
+        root.add(surfer.rect(0, 0, W, H, C_BG))
+        root.add(surfer.rect(0, 0, W, TOP, C_TOP))
+        root.add(surfer.label("Atlas", 16, 10, C_TEXT, ui.FONT_BIG))
+
+        self.box = surfer.rect(150, 8, 420, 28, C_PANEL)
+        root.add(self.box)
+        self.q = surfer.textinput(158, 13, 404, C_TEXT, UI)
+        root.add(self.q)
+        self.q.text = "space ship"
+
+        go = surfer.button(580, 8, 70, 28, "Search")
+        go.callback = lambda _v: search(self.q.text)
+        root.add(go)
+
+        self.save = surfer.button(W - 210, 8, 90, 28, "Save")
+        self.save.callback = lambda _v: self.do_save()
+        root.add(self.save)
+        # A BUTTON'S LABEL IS BAKED AT CREATION -- set_label is the tabs
+        # widget's alone -- so the folder name is a LABEL beside the
+        # button rather than on it. A label's text can change; its colour
+        # cannot, which is fine here because this one is always dim.
+        self.folder_b = surfer.button(W - 112, 8, 46, 28, "app")
+        self.folder_b.callback = lambda _v: self.next_folder()
+        root.add(self.folder_b)
+        self.folder_l = surfer.label("-", W - 62, 14, C_TEXT, UI)
+        root.add(self.folder_l)
+
+        self.dot = surfer.rect(PAD, TOP + 10, 6, 6, C_DIM)
+        root.add(self.dot)
+        self.msg = surfer.label("", PAD + 12, TOP + 6, C_DIM, UI)
+        root.add(self.msg)
+
+        # the results grid: one group per cell, built once and re-pointed
+        self.cells = []
+        gy = TOP + 28
+        for i in range(PER_PAGE):
+            g = surfer.group(PAD + (i % COLS) * CELL_W,
+                             gy + (i // COLS) * CELL_H)
+            g.set_clip(CELL_W - 6, CELL_H - 6)      # hittable, and bounded
+            bg = surfer.rect(0, 0, CELL_W - 6, CELL_H - 6, C_PANEL)
+            g.add(bg)
+            nm = surfer.label("", 4, CELL_H - 34, C_TEXT, UI)
+            g.add(nm)
+            sz = surfer.label("", 4, CELL_H - 20, C_DIM, UI)
+            g.add(sz)
+            g.on_touch = self.picker(i)
+            g.hidden = True
+            root.add(g)
+            self.cells.append({"g": g, "bg": bg, "nm": nm, "sz": sz,
+                               "sprite": None})
+        self.pick_folder(0)
+        self.redraw()
+
+    # -- the folder saves go to
+    def pick_folder(self, i):
+        fs_ = folders()
+        state["app"] = fs_[i % len(fs_)] if fs_ else None
+        self.folder_l.set_text((state["app"] or "-")[:8])
+
+    def next_folder(self):
+        fs_ = folders()
+        if not fs_:
+            say("no app folders here — friend makes one with /new", C_WARN)
+            return
+        i = fs_.index(state["app"]) + 1 if state["app"] in fs_ else 0
+        self.pick_folder(i)
+        state["dirty"] = True
+
+    def picker(self, i):
+        """A tap SELECTS. Under surfer's 8px steal, so a flick across the
+        grid does not pick whatever it passed."""
+        def hit(phase, x, y):
+            if phase == surfer.TOUCH_DOWN:
+                self._down = (x, y)
+            elif phase == surfer.TOUCH_UP and getattr(self, "_down", None):
+                if abs(x - self._down[0]) < 6 and abs(y - self._down[1]) < 6:
+                    if i < len(state["hits"]):
+                        state["sel"] = i
+                        h = state["hits"][i]
+                        say("%s  %dx%d" % (h["path"], h["w"], h["h"]))
+                self._down = None
+        return hit
+
+    def do_save(self):
+        i = state["sel"]
+        if i is None or i >= len(state["hits"]):
+            say("tap a picture first", C_WARN)
+            return
+        if not state["app"]:
+            say("no app folder to save into", C_WARN)
+            return
+        h = state["hits"][i]
+        img = state["imgs"].get(h["path"])
+        if img is None:
+            say("that one did not arrive", C_WARN)
+            return
+        # RE-FETCH THE BYTES rather than reading them back off the Image:
+        # surfer hands out no pixel reader, and the app wants the PNG the
+        # server made, not a re-encode of a decoded one.
+        state["busy"] = net.post(
+            SERVER + "/api/assets/pngs",
+            body=json.dumps({"paths": [h["path"]], "size": TILE}),
+            headers={"Content-Type": "application/json"},
+            done=lambda r: self.saved(r, h), timeout_ms=20000)
+        say("saving %s..." % h["name"])
+
+    def saved(self, r, h):
+        state["busy"] = None
+        if not r.ok:
+            say("could not fetch it to save: %s"
+                % (r.error or "status %s" % r.status), C_WARN)
+            return
+        try:
+            b64 = ((r.json() or {}).get("pngs") or {}).get(h["path"])
+        except Exception:      # noqa: BLE001
+            b64 = None
+        if not b64:
+            say("the server did not send that one back", C_WARN)
+            return
+        msg, fg = save_to(state["app"], h, binascii.a2b_base64(b64))
+        say(msg, fg)
+
+    def redraw(self):
+        self.msg.set_text(state["msg"][:110])
+        # THE COLOUR LIVES IN A RECT, never in type: set_color guards on
+        # the node type and is a silent no-op on a label, so the message
+        # text is built once in one colour and a dot beside it carries
+        # ok/warning. rally's rule, and midicontrol's.
+        self.dot.set_color(state["msg_fg"])
+        for i, c in enumerate(self.cells):
+            if i >= len(state["hits"]):
+                c["g"].hidden = True
+                continue
+            h = state["hits"][i]
+            c["g"].hidden = False
+            c["bg"].set_color(C_SEL if state["sel"] == i else C_PANEL)
+            c["nm"].set_text(h["name"][:16])
+            c["sz"].set_text("%dx%d" % (h["w"], h["h"]))
+            img = state["imgs"].get(h["path"])
+            if img is not None and c["sprite"] is None:
+                sp = surfer.sprite(img, (CELL_W - 6 - TILE) // 2, 6)
+                c["g"].add(sp)
+                c["sprite"] = sp
+            elif img is None and c["sprite"] is not None:
+                c["sprite"].destroy()
+                c["sprite"] = None
+
+    def frame(self):
+        for kind, text, _shift in surfer.keys():
+            if kind == surfer.KEY_ENTER:
+                search(self.q.text)
+            elif not self.q.key((kind, text, _shift)):
+                pass
+        if state["dirty"] or state["imgs"]:
+            state["dirty"] = False
+            self.redraw()
+        return True
+
+    def closing(self):
+        clear_results()
+
+
+if __name__ == "__main__":
+    surfer.init(ui.W, ui.H)
+Atlas().present()
+if __name__ == "__main__":
+    ui.run_standalone()

@@ -620,6 +620,51 @@ editor's Quit button. `make test-friend` covers all of it — the keyboard
 through surfer's own queue, the wrap, the scroll clamps, a tap in the box,
 and that a quitted session starts again.
 
+`atlas` is 39,713 pieces of Kenney art, searched from the machine: type
+what you want, see it, save it into one of your app folders. The art is
+in surfer's repo and the searching is `asset_search`, the SECOND Railway
+service (server/asset_api.py, railway-assets.json).
+
+**A second service rather than more routes on friend**, and the reason is
+what each one costs. friend needs an Anthropic key, takes a minute, is
+rate-limited per IP and is logged as a corpus; this is a static index and
+a cache in front of raw.githubusercontent — no key, milliseconds, safe to
+hammer. One process would put a browsing UI behind friend's budget and
+make friend's restarts drop somebody's search. They share SOURCE though:
+`server/assets.py` is the index, the matcher and the downscaler for both,
+so a filter added for atlas is a filter the model gets in the same commit
+(`search_assets` takes them today).
+
+**Size filters are part of the QUERY**, not four more fields to tab
+through: `grass maxw=32`, `ship min=16 max=64`; `min`/`max` alone bound
+both axes. One box does the whole job, which is what a touchscreen wants
+— and it is the shape `green grass max w=32` will want when the index
+grows dominant colours.
+
+Four things it had to get right:
+
+- **The pictures arrive in ONE request.** A screenful of round trips over
+  a hotspot fills in over ten seconds; `/api/assets/pngs` takes the paths
+  and returns the lot base64'd in one body. A third more bytes for one
+  wait instead of twenty, and net.py has no multipart parser.
+- **Already downscaled, server-side**, to the tile size — the
+  compositor's rule is bake at final size, and a sprite scaled at runtime
+  costs a transformed blit for ever.
+- **An Image is not freed when Python drops it.** Only `destroy()` frees
+  the pixels, so `clear_results()` destroys before it forgets or every
+  search leaks a screenful (24 tiles at 48px is ~220 KB).
+- **Saving MERGES into `assets.py`**, and keeps the `# ASSETS` manifest
+  comments. That file is what a Tulip app already reads (`import assets;
+  surfer.image(assets.SHIP_A)`), and replacing it instead is exactly the
+  bug that deleted art out from under friend's generated apps.
+
+**The index is the allowlist**, server-side: a path not in it is a 404
+before a byte is fetched. Without that, `path` is a URL fragment somebody
+else chooses. `make test-atlas` starts the service on a port and drives
+the app against it — a real search, a real fetch, a real save — because
+the thing worth proving is that the bytes the server bakes are bytes
+`surfer.image()` accepts.
+
 `tracker` is a four-channel pattern tracker and it is **all textgrid** —
 one grid node and a backing rect, no widget anywhere. A tracker's screen
 IS a grid of text, which is why the format won, and the taps it takes

@@ -6,10 +6,30 @@ gets back a folder of files to run.
 
 ```
 POST /api/friend/generate   {request, app, files?}  -> {files, note, assets}
+POST /api/friend/stop       {id}                    -> stop that generation
 GET  /api/friend/apps                               -> the shipped app list
 GET  /api/friend/apps/{name}                        -> one app's source
 GET  /health
 ```
+
+## ...and asset_search, the second service
+
+`asset_api.py` is a SEPARATE Railway service from the same repo
+(`railway-assets.json`), because the two cost wildly different things:
+friend needs an API key, takes a minute and is rate-limited; this is a
+static index in front of a CDN — no key, milliseconds, safe to hammer.
+They share `assets.py`, so a filter added to one is in the other.
+
+```
+GET  /api/assets/search?q=ship+maxw=64   -> {hits:[{path,w,h,name}], total}
+POST /api/assets/pngs   {paths, size}    -> {pngs:{path: b64}, missing}
+GET  /api/assets/png?path=...&size=48    -> image/png
+GET  /health
+```
+
+Size filters live in the query — `maxw`/`minw`/`maxh`/`minh`, and
+`min`/`max` for both axes. `make asset-server` runs it on :8078;
+`make test-asset-api` and `make test-atlas` cover it.
 
 ## Run it
 

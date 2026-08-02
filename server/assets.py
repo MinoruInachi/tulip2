@@ -84,32 +84,94 @@ def have_index() -> bool:
     return bool(_load())
 
 
+# Size filters, written inline in the query the way somebody would say
+# them: `grass maxw=32`, `ship min=16 max=64`. Parsed OUT of the terms so
+# one text box does the whole job — which is what the device wants, and
+# what "green grass max w=32" will want when colours land.
+_FILTER = re.compile(r"^(min|max)(w|h)?=(\d+)$")
+
+
+def parse_filters(query: str) -> tuple[list[str], dict]:
+    """-> (search terms, {minw, maxw, minh, maxh}). Unknown words stay
+    terms, so a typo searches rather than silently filtering."""
+    terms, f = [], {}
+    for t in re.split(r"\s+", (query or "").strip().lower()):
+        if not t:
+            continue
+        m = _FILTER.match(t)
+        if not m:
+            terms.append(t)
+            continue
+        bound, axis, n = m.group(1), m.group(2), int(m.group(3))
+        for ax in (axis,) if axis else ("w", "h"):
+            f[bound + ax] = n
+    return terms, f
+
+
+def find(query: str, limit: int = MAX_HITS) -> tuple[list[dict], int, dict]:
+    """The search itself: -> (hits, total, filters).
+
+    Split out from search() because there are two callers wanting two
+    shapes — the model wants a text blob, a client wants JSON — and the
+    matching rule should not be written twice.
+    """
+    rows = _load()
+    terms, f = parse_filters(query)
+    hits = []
+    for p, wh in rows:
+        if not all(t in p.lower() for t in terms):
+            continue
+        try:
+            w, h = (int(x) for x in wh.lower().split("x"))
+        except Exception:       # noqa: BLE001 — a malformed index row
+            w = h = 0
+        if f.get("minw") and w < f["minw"]:
+            continue
+        if f.get("maxw") and w > f["maxw"]:
+            continue
+        if f.get("minh") and h < f["minh"]:
+            continue
+        if f.get("maxh") and h > f["maxh"]:
+            continue
+        hits.append({"path": p, "w": w, "h": h, "name": name_of(p)})
+    # SHORTEST FIRST: a short path is the plain version of a thing and a
+    # long one is a variant buried in a subfolder, and the plain one is
+    # almost always what somebody meant.
+    hits.sort(key=lambda r: (len(r["path"]), r["path"]))
+    total = len(hits)
+    return hits[:max(1, min(limit, MAX_HITS))], total, f
+
+
+def name_of(path: str) -> str:
+    """A Python-literal name for a sprite: `ship_A.png` -> `SHIP_A`."""
+    stem = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    out = "".join(c if (c.isalnum() or c == "_") else "_" for c in stem).upper()
+    if not out or out[0].isdigit():
+        out = "A" + out
+    return out
+
+
 def search(query: str, limit: int = MAX_HITS) -> dict:
     """Find art by words in its path — which IS its description.
 
     Every term has to appear, in any order, so `space ship` narrows and
-    does not just return everything with `ship` in it. Sorted SHORTEST
-    first: a short path is the plain version of a thing and a long one is
-    a variant buried in a subfolder, and the plain one is almost always
-    what somebody meant.
+    does not just return everything with `ship` in it.
     """
     rows = _load()
     if not rows:
         return {"content": "The asset index is not installed on this server.",
                 "is_error": True}
-    terms = [t for t in re.split(r"\s+", (query or "").strip().lower()) if t]
+    terms, _f = parse_filters(query)
     if not terms:
         return {"content": "Give something to search for.", "is_error": True}
-    hits = [(p, wh) for p, wh in rows
-            if all(t in p.lower() for t in terms)]
+    hits3, total, f = find(query, limit)
+    hits = [(h["path"], "%dx%d" % (h["w"], h["h"])) for h in hits3]
     if not hits:
-        return {"content": "No Kenney art matches %r. Try a simpler word "
+        why = (" with those size limits" if f else "")
+        return {"content": "No Kenney art matches %r%s. Try a simpler word "
                            "(ship, tree, coin, arrow, tile) — and if there "
                            "is nothing, draw it with shapes instead."
-                           % (query,)}
-    hits.sort(key=lambda r: (len(r[0]), r[0]))
-    total = len(hits)
-    hits = hits[:max(1, min(limit, MAX_HITS))]
+                           % (query, why)}
     lines = ["%d matches%s:" % (total,
                                 "" if total <= len(hits) else
                                 " (showing the %d simplest)" % len(hits))]
@@ -309,7 +371,9 @@ def bake(wants: list[tuple[str, str, int]]) -> tuple[str, list[dict]]:
 
 GUIDANCE = """
 
-ART: search_assets(query) finds Kenney art (CC0) by words in its path.
+ART: search_assets(query) finds Kenney art (CC0) by words in its path,
+with optional size filters written into the query — `grass maxw=32`,
+`ship min=16 max=64`. Use them when the art has to FIT something.
 You may ONLY use paths it returns — there is no other art, and a path
 you invent is refused by the server, not silently missing.
 
@@ -352,12 +416,21 @@ TOOL = {
                     "words in the file path, which is also its description "
                     "— 'space ship', 'tree', 'coin', 'ui arrow'. Returns "
                     "path and pixel size. These are the ONLY images "
-                    "available; a path not returned here cannot be used."),
+                    "available; a path not returned here cannot be used.\n"
+                    "SIZE FILTERS GO IN THE QUERY, not in another field: "
+                    "'grass maxw=32', 'icon max=24', 'ship min=16 max=64'. "
+                    "min/max alone bound BOTH axes, minw/maxw/minh/maxh "
+                    "bound one. Reach for them when the art has to fit "
+                    "something — a 16x16 tile grid, a row of small icons — "
+                    "rather than downscaling a 512px sprite to 16 and "
+                    "getting mush."),
     "input_schema": {
         "type": "object",
         "properties": {
             "query": {"type": "string",
-                      "description": "Words that appear in the path."},
+                      "description": ("Words that appear in the path, plus "
+                                      "optional size filters: maxw=32, "
+                                      "min=16, maxh=64.")},
             "limit": {"type": "integer"},
         },
         "required": ["query"],

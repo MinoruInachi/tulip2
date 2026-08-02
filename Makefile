@@ -735,6 +735,25 @@ friend-refresh:
 # `.env` is sourced if it is there, which is how the key reaches a local
 # run without being on anybody's command line (or in their shell
 # history). It is gitignored; see server/README.md.
+# The asset service. Same venv and same repo as friend -- they share
+# server/assets.py, which is the index, the matcher and the downscaler --
+# but its OWN process, because the two cost wildly different things: this
+# one needs no API key, answers in milliseconds and is safe to hammer.
+# On Railway it is a second service pointing at railway-assets.json.
+asset-server: $(FRIEND_VENV)/bin/uvicorn
+	$(FRIEND_VENV)/bin/uvicorn asset_api:app --host 127.0.0.1 --port 8078 \
+		--app-dir server --reload
+
+test-asset-api: $(FRIEND_VENV)/bin/uvicorn
+	$(FRIEND_VENV)/bin/python tools/test_asset_api.py
+
+# atlas end to end: the service on a port, the app driven against it, and
+# a real sprite saved into a real folder. Needs the network -- the art is
+# in surfer's repo -- and skips itself where fastapi is not installed.
+test-atlas: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(FRIEND_VENV)/bin/uvicorn
+	ATLAS_TEST_PY=$(abspath $(FRIEND_VENV))/bin/python \
+		$(FRIEND_VENV)/bin/python tools/test_atlas.py
+
 friend-server: $(FRIEND_VENV)/bin/uvicorn
 	@set -a; [ -f .env ] && . ./.env; set +a; \
 	$(FRIEND_VENV)/bin/uvicorn friend_api:app --host 127.0.0.1 --port 8077 \
@@ -768,7 +787,7 @@ friend-eval:
 
 friend-try:
 	curl -s localhost:8077/api/friend/generate 		-H 'content-type: application/json' 		-d '{"request":"$(ASK)","app":"$(APP)"}' | python3 -m json.tool
-.PHONY: friend-refresh friend-server test-friend-api friend-try friend-eval friend-lessons
+.PHONY: friend-refresh friend-server test-friend-api test-asset-api test-atlas asset-server friend-try friend-eval friend-lessons
 
 clean:
 	rm -rf build
