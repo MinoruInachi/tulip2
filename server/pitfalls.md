@@ -47,3 +47,10 @@ traceback needs to recognise it here; a lesson phrased as advice
   not removed from its parent. `n.destroy()` frees it, `n.hidden = True`
   hides it, and inside a touch handler you must do NEITHER — set a flag
   and destroy on the next frame.
+- A request naming the **joypad, gamepad, controller, d-pad or arrow
+  keys** means `surfer.pad(0)`, polled in `frame()` — never four
+  tappable rectangles drawn on screen. The keyboard feeds slot 0
+  (arrows and WASD), so it works with no controller attached. Measured
+  twice in one session: a cat asked to be steered by the joypad got an
+  on-screen d-pad, and the follow-up "it doesn't move when I move the
+  dpad" changed nothing about the input at all.

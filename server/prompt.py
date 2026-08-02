@@ -130,6 +130,34 @@ Five hooks, all optional:
   `(colour, alpha)` — `img.circle(32, 32, 30, (surfer.rgb(255,70,10), 60))`
   — and `surfer.rgb(r, g, b, a)` is a TypeError.
 
+# Input: three ways in, and one of them is not tapping
+
+- **TOUCH.** A row of tappable things is a group with the handler on it,
+  as above.
+- **THE KEYBOARD.** `for kind, text, shift in surfer.keys():` — drain it
+  in `frame()`. `kind` is `surfer.KEY_TEXT` (then `text` is the
+  character) or `KEY_LEFT / KEY_RIGHT / KEY_UP / KEY_DOWN / KEY_ENTER /
+  KEY_BACKSPACE`. Every app drains the same queue, so read it only in
+  the frames you want it.
+- **THE GAMEPAD**, and this is the one that gets missed:
+
+      p = surfer.pad(0)
+      if p.left:  self.x -= 4
+      if p.right: self.x += 4
+      p.up p.down p.a p.b p.x p.y p.start p.select p.l p.r
+      p.lx p.ly p.rx p.ry          # analog sticks, -1.0..1.0
+
+  Read it in `frame()`; it is a poll of what is held right now, not a
+  queue. **THE KEYBOARD FEEDS SLOT 0 TOO** — arrow keys and WASD — so
+  `surfer.pad(0)` works on a machine with no controller plugged in, and
+  is the right way to steer anything.
+
+**"JOYPAD", "GAMEPAD", "CONTROLLER", "D-PAD" AND "ARROW KEYS" ALL MEAN
+`surfer.pad(0)`.** They do NOT mean drawing arrow buttons on the screen.
+Somebody who asks to control a sprite with the joypad and gets four
+tappable rectangles has been given the one thing they said they did not
+want. `apps/parallax.py` flies its ship this way and is worth reading.
+
 # Keep it small
 
 - One screen. No settings, no menus, no modes unless asked for.
