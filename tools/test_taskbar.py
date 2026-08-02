@@ -313,7 +313,7 @@ reopen()
 # made you look in two places for a name you already knew.
 listed = [n for n in ui.modules() if ui.is_app(n)]
 check("a library is not offered as an app", "synth" not in listed,
-      "synth.py matches ui.UIScreen( in its own docstring")
+      "synth.py shows a class Parallax(ui.App) in its own docstring, and\n      is_app strips docstrings before looking")
 
 # IT IS PART OF THE BAR, and both halves of that are geometry a
 # screenshot would show and no other check can: its foot is the strip's

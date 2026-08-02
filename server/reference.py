@@ -163,8 +163,9 @@ def app_names() -> list[str]:
         for p in sorted(d.glob("*.py")):
             src = p.read_text(encoding="utf-8", errors="replace")
             # the same test ui.is_app() makes, minus the docstring strip:
-            # an app is one that builds a UIScreen
-            if "ui.UIScreen(" in src:
+            # an app is a class(ui.App), or -- older, still supported --
+            # anything that builds a UIScreen
+            if "(ui.App)" in src or "ui.UIScreen(" in src:
                 out.append(p.stem)
     return out
 

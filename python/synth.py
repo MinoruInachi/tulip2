@@ -28,9 +28,10 @@ should do it:
     bass = snd.Synth(polyphony=2, patch=1)
     song = snd.Seq(120)
 
-    scr = ui.UIScreen("parallax", activate=lambda _s: snd.unmute(),
-                      deactivate=lambda _s: snd.mute(),
-                      quit=lambda _s: snd.release())
+    class Parallax(ui.App):
+        def activate(self):     snd.unmute()
+        def deactivate(self):   snd.mute()
+        def closing(self):      snd.release()
 
 Those three hooks are the point. unmute really is the mirror of mute:
 Seq remembers the events it wrote and puts them back, Oscs re-drives
@@ -785,9 +786,10 @@ class Group:
         oscs = snd.Oscs(9)
         song = snd.Seq(120)
 
-        scr = ui.UIScreen("parallax", activate=lambda _s: snd.unmute(),
-                          deactivate=lambda _s: snd.mute(),
-                          quit=lambda _s: snd.release())
+        class Parallax(ui.App):
+            def activate(self):     snd.unmute()
+            def deactivate(self):   snd.mute()
+            def closing(self):      snd.release()
 
     Those three hooks are the whole reason this exists. An app's audio
     lives in C and does not care that its Python went off screen, and

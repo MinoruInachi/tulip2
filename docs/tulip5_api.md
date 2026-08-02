@@ -149,10 +149,12 @@ repo — put it in your user directory and `import hello`.
 ![hello](img/hello.png)
 
 ```python
-# hello.py — the smallest Tulip 5 app that is still a real one.
+# hello.py - the smallest Tulip 5 app that is still a real one.
 import surfer
 import ui
 
+# The screen an app gets. NOT the panel: the task bar owns the bottom
+# ui.BAR_H permanently, so anything drawn below ui.APP_H is behind it.
 W, H = ui.W, ui.APP_H
 
 BG = surfer.rgb(16, 18, 24)
@@ -161,67 +163,87 @@ DIM = surfer.rgb(130, 138, 156)
 VAL = surfer.rgb(120, 200, 255)
 
 
-def main():
-    # Anything the frame hook and the callbacks share lives here. A dict
-    # rather than globals, so a second copy of the app cannot tread on
-    # the first — several apps run at once and one of them may be you.
-    state = {"beats": 0, "level": 0.5}
+# An app is a class. Its name on the task bar comes from the class name,
+# lower-cased, and everything it wants to remember is an attribute on it
+# -- several apps run at once and one of them may be a second copy of
+# you, so nothing here is a module-level global.
+class Hello(ui.App):
 
-    # An app IS a UIScreen: a group to build into, a name for the task
-    # bar, and hooks. Every hook is optional.
-    scr = ui.UIScreen("hello", frame=lambda s: tick(),
-                      quit=lambda s: scr.save_data(state))
+    # build() runs once, while the screen is being made.
+    def build(self):
+        self.beats = 0
+        self.level = 0.5
+        # ...and it remembers what it had. load_data returns the default
+        # when there is nothing saved yet, and never raises.
+        d = self.ui.load_data({})
+        self.level = d.get("level", self.level)
+        self.beats = d.get("beats", self.beats)
 
-    # ...and it remembers what it had.
-    state.update(scr.load_data({}) or {})
+        # THE MACHINE IS ON self.ui: the group to build into, the name,
+        # save_data, quit. Six names are reserved -- `ui` and the five
+        # hooks -- and every other attribute is yours.
+        self.ui.add(surfer.rect(0, 0, W, H, BG))
+        self.ui.add(surfer.label("hello, tulip", 40, 36, INK, ui.FONT_BIG))
+        self.ui.add(surfer.label("a slider, a button and a beating dot",
+                                 40, 76, DIM, ui.FONT_SMALL))
 
-    scr.add(surfer.rect(0, 0, W, H, BG))
-    scr.add(surfer.label("hello, tulip", 40, 36, INK, ui.FONT_BIG))
+        self.readout = surfer.label("", 40, 300, VAL, ui.FONT_MID)
+        self.ui.add(self.readout)
 
-    readout = surfer.label("", 40, 300, VAL, ui.FONT_MID)
-    scr.add(readout)
+        # A slider is VERTICAL when it is taller than it is wide,
+        # horizontal when it is wider. The shape is the orientation;
+        # there is no flag.
+        self.slider = surfer.slider(40, 130, 320, 40)
+        self.ui.add(self.slider)
+        self.slider.callback = self.moved
+        self.slider.value = self.level
 
-    # A slider is VERTICAL when it is taller than it is wide, horizontal
-    # when it is wider. The shape is the orientation; there is no flag.
-    level = surfer.slider(40, 130, 320, 40)
-    scr.add(level)
+        b = surfer.button(40, 200, 160, 48, "reset")
+        b.callback = self.reset
+        self.ui.add(b)
 
-    def moved(v):
-        state["level"] = v
-        readout.set_text("level %.2f   beats %d" % (v, state["beats"]))
-    level.callback = moved
-    level.value = state["level"]
+        # A rect is a node like any other, and moving one is just a
+        # position: the compositor repaints what it uncovers.
+        self.dot = surfer.rect(420, 140, 24, 24, VAL)
+        self.ui.add(self.dot)
 
-    def reset(_pressed):
-        state["beats"] = 0
-        moved(level.value)
-    b = surfer.button(40, 200, 160, 48, "reset")
-    b.callback = reset
-    scr.add(b)
+        self.moved(self.level)
 
-    dot = surfer.rect(420, 140, 24, 24, VAL)
-    scr.add(dot)
+    def moved(self, v):
+        self.level = v
+        self.readout.set_text("level %.2f   beats %d" % (v, self.beats))
 
-    def tick():
-        """The frame hook. The HOST owns the loop — an app builds its UI
-        and RETURNS, and this is called once a frame while the app is on
-        screen. Return False to quit."""
-        state["beats"] += 1
-        dot.y_pos = 140 + (state["beats"] // 20 % 8) * 12
-        if state["beats"] % 20 == 0:
-            moved(level.value)
+    def reset(self, _pressed):
+        self.beats = 0
+        self.moved(self.slider.value)
 
-    moved(state["level"])
-    scr.present()          # ...and put it on screen
-    return scr
+    def frame(self):
+        """Called once a frame while the app is on screen. THE HOST OWNS
+        THE LOOP -- an app builds its UI and returns, it never sits in
+        `while surfer.tick()`. Return False to quit."""
+        self.beats += 1
+        n = self.beats // 20 % 8
+        self.dot.y_pos = 140 + n * 12
+        if self.beats % 20 == 0:
+            self.moved(self.slider.value)
+        return True
+
+    def closing(self):
+        """Going away for good. The other two hooks are activate() (came
+        to the front) and deactivate() (went to the back, still alive)."""
+        self.ui.save_data({"level": self.level, "beats": self.beats})
 
 
+# Imported by the launcher (or by `import hello`) -> build and present.
+# Run as a script (`micropython hello.py`) -> bring up our own window and
+# host the loop ourselves. An app must NOT call surfer.init() when tulip
+# is already running: that is the soft-reset path and it invalidates
+# every node the host still holds, console included.
 if __name__ == "__main__":
-    surfer.init(W, ui.H)   # standalone: bring up our own window
-    main()
-    ui.run_standalone()    # ...and host the loop ourselves
-else:
-    main()                 # imported by the launcher: just build and present
+    surfer.init(W, ui.H)
+Hello().present()
+if __name__ == "__main__":
+    ui.run_standalone()
 ```
 
 Four things in there are the whole model, and getting any of them wrong
@@ -236,8 +258,8 @@ is the usual way a first app misbehaves:
 3. **`surfer.init()` is guarded by `__name__`.** Calling it while a host
    is running is the *soft-reset* path: it tears the scene down and
    invalidates every node the host still holds, console included.
-4. **State lives in a dict, not in globals**, because a second instance
-   of your app is one launcher tap away.
+4. **State lives on `self`, not in globals**, because a second instance
+   of your app is one launcher tap away and would tread on the first.
 
 ---
 
@@ -807,10 +829,10 @@ bass = snd.Synth(polyphony=2, patch=1) # an AMY instrument
 oscs = snd.Oscs(7)                     # raw oscillators
 song = snd.Seq(64)                     # sequencer slots
 
-scr = ui.UIScreen("myapp",
-                  activate=lambda s: snd.unmute(),
-                  deactivate=lambda s: snd.mute(),
-                  quit=lambda s: snd.release())
+class Myapp(ui.App):
+    def activate(self):     snd.unmute()
+    def deactivate(self):   snd.mute()
+    def closing(self):      snd.release()
 ```
 
 Those three hooks are the point, and `unmute` really is the mirror of

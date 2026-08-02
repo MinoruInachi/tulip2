@@ -1,8 +1,11 @@
 """appdata — where an app keeps what it wants to find again.
 
-    scr = ui.UIScreen("midicontrol")
-    scr.save_data({"cc": [1, 2, 3]})
-    d = scr.load_data({})            # ...next boot
+    class Midicontrol(ui.App):
+        def closing(self):
+            self.ui.save_data({"cc": [1, 2, 3]})
+
+        def build(self):
+            d = self.ui.load_data({})    # ...next boot
 
 One file per app, in `data/` under the user's own directory, named after
 the app: `data/midicontrol.py`. `appdata.save(name, obj)` and
