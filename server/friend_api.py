@@ -323,9 +323,14 @@ def validate(code: str, also: set[str] | None = None) -> tuple[bool, str]:
     except SyntaxError as exc:
         return False, "the code does not parse: line %s, %s" % (
             exc.lineno, exc.msg)
-    if "ui.UIScreen(" not in code:
-        return False, ("it never builds a ui.UIScreen, so it is not a Tulip "
-                       "app and the launcher will not list it")
+    # AN APP IS EITHER SHAPE. `ui.App` is the one to write and subclasses
+    # rather than calling UIScreen, so testing for the constructor alone
+    # would refuse every app in the style the prompt now teaches.
+    if "ui.UIScreen(" not in code and not re.search(
+            r"class\s+\w+\s*\(\s*ui\.App\s*\)", code):
+        return False, ("it is neither a `class X(ui.App)` nor a "
+                       "ui.UIScreen, so it is not a Tulip app and the "
+                       "launcher will not list it")
     if host_loop(code):
         return False, ("it sits in `while surfer.tick()`. The host owns the "
                        "loop: build, set frame_cb, and return")

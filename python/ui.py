@@ -376,6 +376,10 @@ def is_app(name):
     scratch file this test exists to exclude. So docstrings and comments
     come out first — see _code_only.
 
+    Either shape counts: a `ui.UIScreen(` call, or a class that
+    subclasses `ui.App` — which is what an app written today looks like,
+    and which never mentions UIScreen at all.
+
     Frozen modules have no source to read, hence FROZEN_APPS."""
     if name in FROZEN_APPS:
         return True
@@ -394,7 +398,8 @@ def is_app(name):
             except OSError:
                 continue
         try:
-            found = "ui.UIScreen(" in _code_only(f.read())
+            src = _code_only(f.read())
+            found = "ui.UIScreen(" in src or "(ui.App)" in src
         except (OSError, MemoryError):
             found = False
         finally:
@@ -487,6 +492,102 @@ def _launch(name):
     for mod in ("main", "assets"):
         sys.modules.pop(mod, None)
     __import__("main")
+
+
+class App:
+    """Subclass this to write an app. Your attributes are your own.
+
+        class Bounce(ui.App):
+            def build(self):
+                self.x, self.vx = 40, 3
+                self.dot = surfer.rect(self.x, 60, 20, 20, INK)
+                self.ui.add(self.dot)
+
+            def frame(self):
+                self.x += self.vx
+                if not 0 < self.x < ui.W - 20:
+                    self.vx = -self.vx
+                self.dot.x_pos = int(self.x)
+                return True
+
+        Bounce().present()
+
+    **THE MACHINE LIVES ON `self.ui`, AND THAT IS THE WHOLE POINT.** A
+    UIScreen owns nineteen ordinary names — `name`, `app`, `group`,
+    `game`, `running`, `active`, `add`, `present`, `quit`, `switch`,
+    `retitle`… — and an app that subclassed it would be sharing one
+    namespace with all of them. `self.name = "player one"` breaks the
+    task bar; `self.app = "wizard"` silently corrupts which file your
+    saved data goes in; `self.game` is both a flag the host reads and
+    the first word anybody writing a game reaches for. Composition
+    reserves SIX names instead of nineteen — `ui`, and the five hooks —
+    and everything else is yours.
+
+    The hooks are METHODS, which is the other half. `scr.frame_cb =
+    frame` needs `def frame(scr)`, and forgetting that argument is one
+    of the commonest ways a generated app fails — with a TypeError that
+    fires when you switch AWAY from the app rather than at startup, so
+    it presents as a switching bug. `def frame(self)` is what anybody
+    writes without being told.
+
+    Every hook is optional and does nothing by default:
+
+        build()        once, while the screen is being made
+        frame()        every frame while on screen; False quits the app
+        activate()     came to the front
+        deactivate()   went to the back, still alive
+        closing()      going away for good; False REFUSES to quit
+
+    `closing` rather than `quit` because quitting is a thing you DO
+    (`self.ui.quit()`) as well as a thing you are told about, and one
+    name cannot be both.
+    """
+
+    def __init__(self, name=None, game=False):
+        # The class name, lower-cased, unless told otherwise: `class
+        # Bounce(ui.App)` is the `bounce` app, which is the name in the
+        # task bar and the name its saved data is keyed by. Explicit
+        # beats clever, so `App("my name")` still wins.
+        if name is None:
+            name = type(self).__name__.lower()
+        self.ui = UIScreen(name, game=game,
+                           frame=lambda _s: self.frame(),
+                           activate=lambda _s: self.activate(),
+                           deactivate=lambda _s: self.deactivate(),
+                           quit=lambda _s: self.closing())
+        # The screen points back, so anything holding one — the task
+        # bar, a test, ui.current() — can reach the app that owns it.
+        self.ui.owner = self
+        self.build()
+
+    # ---- hooks. Override what you need; the rest cost nothing. ----
+    def build(self):
+        """Make the screen. Called once, from __init__."""
+
+    def frame(self):
+        """One frame. Return False to quit; None and True carry on."""
+        return True
+
+    def activate(self):
+        """Came to the front."""
+
+    def deactivate(self):
+        """Went to the back, still alive and still yours."""
+
+    def closing(self):
+        """Going away for good. Return False to refuse."""
+
+    # ---- the two things an app does often enough to be worth it ----
+    def present(self):
+        """Put this app on screen. Returns self, so `App().present()`
+        is one line and still hands you the object."""
+        self.ui.present()
+        return self
+
+    def quit(self):
+        """Ask to go away. The same call the task bar's red x makes."""
+        self.ui.quit()
+        return self
 
 
 def start(name):

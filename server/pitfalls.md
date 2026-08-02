@@ -18,10 +18,17 @@ traceback needs to recognise it here; a lesson phrased as advice
 - A node's `x_pos`/`y_pos` are INTEGERS. `n.x_pos += 0.5` gives
   `TypeError: can't convert float to int`. Keep the float in your own
   state and `int()` it on the way out.
-- Every screen hook takes the screen: `def frame(scr)`, `def
-  activate(scr)`. `def activate():` gives `TypeError: activate() takes 1
-  positional arguments but 2 were given`, and it fires when the app is
-  switched AWAY from, not at startup.
+- With `ui.App` the hooks are METHODS — `def frame(self)` — and there is
+  no `frame_cb` to assign. With a bare `ui.UIScreen`, every callback
+  takes the SCREEN: `def frame(scr)`. `def activate():` gives
+  `TypeError: activate() takes 1 positional arguments but 2 were
+  given`, and it fires when the app is switched AWAY from, not at
+  startup, so it reads as a switching bug.
+- On a `ui.App` only SIX names are reserved: `ui`, `build`, `frame`,
+  `activate`, `deactivate`, `closing`. Everything else is yours —
+  `self.name`, `self.game`, `self.group` are your variables, not the
+  machine's. The machine is on `self.ui` (`self.ui.name`,
+  `self.ui.add`, `self.ui.quit`).
 - `surfer.image(png_bytes)` decodes; `surfer.image_new(w, h)` makes a
   blank one. Confusing them gives `TypeError: object with buffer
   protocol required`.

@@ -243,6 +243,69 @@ is the usual way a first app misbehaves:
 
 ## The app model
 
+**Subclass `ui.App`.** Your attributes are your own; the machine lives
+on `self.ui`.
+
+```python
+import surfer
+import ui
+
+
+class Bounce(ui.App):
+    def build(self):                    # once, while the screen is made
+        self.x, self.vx = 40.0, 3.0
+        self.dot = surfer.rect(40, 60, 20, 20, surfer.rgb(255, 80, 80))
+        self.ui.add(self.dot)
+
+    def frame(self):                    # every frame; False quits
+        self.x += self.vx
+        if not 0 < self.x < ui.W - 20:
+            self.vx = -self.vx
+        self.dot.x_pos = int(self.x)    # a node's position is an int
+        return True
+
+
+Bounce().present()
+```
+
+The name comes from the class, lower-cased — `Bounce` is the `bounce`
+app in the task bar and `bounce` is what its saved data is keyed by.
+`ui.App("another name")` if you want a different one.
+
+Five hooks, all optional, all doing nothing by default:
+
+| | |
+|---|---|
+| `build(self)` | once, while the screen is being made |
+| `frame(self)` | every frame while on screen; `False` quits the app |
+| `activate(self)` | came to the front |
+| `deactivate(self)` | went to the back, still alive |
+| `closing(self)` | going away for good; `False` REFUSES to quit |
+
+`closing` rather than `quit`, because quitting is a thing you *do*
+(`self.ui.quit()`) as well as a thing you are told about, and one name
+cannot be both.
+
+**Why `self.ui` and not a subclass of UIScreen.** A UIScreen owns
+nineteen ordinary names — `name`, `app`, `group`, `game`, `running`,
+`active`, `add`, `present`, `quit`, `switch`, `retitle`… — and an app
+subclassing it would share one namespace with all of them.
+`self.name = "player one"` breaks the task bar; `self.app = "wizard"`
+silently corrupts which file your saved data goes in; `self.game` is
+both a flag the host reads and the first word anybody writing a game
+reaches for. This way six names are reserved — `ui` and the five hooks
+— and the rest are yours.
+
+Everything a screen can do is on `self.ui`: `self.ui.add(node)`,
+`self.ui.save_data({...})`, `self.ui.retitle("file.py")`,
+`self.ui.name`, `self.ui.quit()`.
+
+### The screen underneath
+
+`ui.App` is a thin wrapper over `ui.UIScreen`, which is still there and
+still works. Use it directly when you want a screen without a class —
+the hooks are then callbacks that take the screen:
+
 ```python
 import ui
 

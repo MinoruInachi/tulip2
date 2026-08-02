@@ -58,91 +58,87 @@ def hsv(h, s, v):
     return surfer.rgb(int(r * 255), int(g * 255), int(b * 255))
 
 
-def main():
-    scr = ui.UIScreen("pulse", frame=lambda _s: _step())
-    root = scr
-    scene = surfer.group(0, 0)
-    root.add(scene)
-    scene.add(surfer.rect(0, 0, W, H, surfer.rgb(8, 8, 16)))
+class Pulse(ui.App):
+    def build(self):
+        scene = surfer.group(0, 0)
+        self.ui.add(scene)
+        scene.add(surfer.rect(0, 0, W, H, surfer.rgb(8, 8, 16)))
 
-    # each cycler: (Image, sprite, hue speed, phase, sat, breathe depth)
-    cyclers = []
+        # each cycler: (Image, sprite, hue speed, phase, sat, breathe depth)
+        self.cyclers = []
+        self.scene = scene
 
-    def add(img, x, y, speed, phase, sat=1.0, breathe=0.0):
-        s = surfer.sprite(img, x - img.w // 2, y - img.h // 2)
-        scene.add(s)
-        cyclers.append((img, s, speed, phase, sat, breathe))
-        return s
+        # treeline: a slow sunset sweep, each tree a step behind the last
+        for i in range(6):
+            self.add(mask("FOLIAGETREE_GREEN"), 90 + i * 170, H - 90,
+                     0.05, i * 0.07, sat=0.85)
 
-    # treeline: a slow sunset sweep, each tree a step behind the last
-    for i in range(6):
-        add(mask("FOLIAGETREE_GREEN"), 90 + i * 170, H - 90,
-            0.05, i * 0.07, sat=0.85)
+        # rocks as dim embers between the trees
+        for i in range(5):
+            self.add(mask("ROCK"), 175 + i * 170, H - 52, 0.05,
+                     0.5 + i * 0.07, sat=0.9, breathe=0.35)
 
-    # rocks as dim embers between the trees
-    for i in range(5):
-        add(mask("ROCK"), 175 + i * 170, H - 52, 0.05, 0.5 + i * 0.07,
-            sat=0.9, breathe=0.35)
+        # the marquee: 10 slimes chasing one hue around a ring
+        slime = ("SLIME_NORMAL_WALK_A", "SLIME_FIRE_WALK_A",
+                 "SLIME_SPIKE_WALK_A")
+        for i in range(10):
+            a = i * 2 * math.pi / 10
+            self.add(mask(slime[i % 3]),
+                     int(W // 2 + 300 * math.cos(a)),
+                     int(230 + 130 * math.sin(a)),
+                     0.25, i / 10.0, breathe=0.25)
 
-    # the marquee: 10 slimes chasing one hue around a ring
-    slime = ("SLIME_NORMAL_WALK_A", "SLIME_FIRE_WALK_A", "SLIME_SPIKE_WALK_A")
-    for i in range(10):
-        a = i * 2 * math.pi / 10
-        add(mask(slime[i % 3]),
-            int(W // 2 + 300 * math.cos(a)), int(230 + 130 * math.sin(a)),
-            0.25, i / 10.0, breathe=0.25)
+        # centerpiece: the ship, breathing hard through the full spectrum
+        self.add(mask("SHIP"), W // 2, 230, 0.12, 0.0, breathe=0.55)
 
-    # centerpiece: the ship, breathing hard through the full spectrum
-    add(mask("SHIP"), W // 2, 230, 0.12, 0.0, breathe=0.55)
+        self.frames = 0
+        self.t0 = time.ticks_ms()
+        self.n = 0
+        self.last = None
+        try:
+            import os
+            self.shot = os.getenv("SURF_SHOT")
+        except (ImportError, AttributeError):
+            self.shot = None
 
-    state = {"frames": 0, "t0": time.ticks_ms(), "n": 0}
+    def add(self, img, x, y, speed, phase, sat=1.0, breathe=0.0):
+        spr = surfer.sprite(img, x - img.w // 2, y - img.h // 2)
+        self.scene.add(spr)
+        self.cyclers.append((img, spr, speed, phase, sat, breathe))
+        return spr
 
-    def _step():
-        state["frames"] += 1
-        t = state["frames"] / 60.0
-        for img, spr, speed, phase, sat, breathe in cyclers:
-            v = 1.0 - breathe * (0.5 + 0.5 * math.sin((t * 1.7 + phase) * 2 * math.pi))
+    def frame(self):
+        self.frames += 1
+        t = self.frames / 60.0
+        for img, spr, speed, phase, sat, breathe in self.cyclers:
+            v = 1.0 - breathe * (0.5 + 0.5 * math.sin(
+                (t * 1.7 + phase) * 2 * math.pi))
             img.tint = hsv((t * speed + phase) % 1.0, sat, v)
             spr.damage()
 
         now = time.ticks_ms()
-        spent = time.ticks_diff(now, state.get("last", now))
+        spent = time.ticks_diff(now, self.last if self.last else now)
         if 0 <= spent < 16:
             time.sleep_ms(16 - spent)
             now = time.ticks_ms()
-        state["last"] = now
+        self.last = now
 
-        state["n"] += 1
-        dt = time.ticks_diff(now, state["t0"])
+        self.n += 1
+        dt = time.ticks_diff(now, self.t0)
         if dt >= 2000:
-            print("pulse: %.1f fps (%.2f ms/frame)" %
-                  (state["n"] * 1000.0 / dt, dt / state["n"]))
-            state["t0"] = now
-            state["n"] = 0
-        return True
+            print("pulse: %.1f fps (%.2f ms/frame)"
+                  % (self.n * 1000.0 / dt, dt / self.n))
+            self.t0 = now
+            self.n = 0
 
-
-    try:
-        import os
-        shot = os.getenv("SURF_SHOT")
-    except (ImportError, AttributeError):
-        shot = None
-
-    def _frame(_s):
-        if _step() is False:
-            return False
-        if shot and state["frames"] == 30:
-            surfer.screenshot(shot.replace(".", "%d." % 30, 1))
-        if shot and state["frames"] == 75:
-            surfer.screenshot(shot.replace(".", "%d." % 75, 1))
-        if shot and state["frames"] >= 75:
+        if self.shot and self.frames in (30, 75):
+            surfer.screenshot(self.shot.replace(
+                ".", "%d." % self.frames, 1))
+        if self.shot and self.frames >= 75:
             return False        # headless: done
         return True
 
-    scr.frame_cb = _frame
-    scr.present()
-    if __name__ == "__main__":
-        ui.run_standalone()
 
-
-main()
+Pulse().present()
+if __name__ == "__main__":
+    ui.run_standalone()

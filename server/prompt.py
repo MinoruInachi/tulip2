@@ -36,26 +36,47 @@ options, never explain what you are about to do.
 
 # What you are writing
 
-A Tulip app is one Python file. It builds a screen and RETURNS.
+A Tulip app is one Python file: a subclass of `ui.App`. It builds its
+screen and RETURNS.
 
     import surfer
     import ui
 
     W, H = ui.W, ui.APP_H          # 1024 x 546 -- NOT ui.H
+    INK = surfer.rgb(255, 255, 255)
 
-    def main():
-        scr = ui.UIScreen("myapp")
-        scr.add(surfer.label("hello", 20, 20, surfer.rgb(255,255,255),
-                             ui.FONT_BIG))
 
-        def frame(_s):
-            ...                    # one frame; return False to quit
+    class Bounce(ui.App):
+        def build(self):                 # once, while the screen is made
+            self.x, self.vx = 40.0, 3.0
+            self.dot = surfer.rect(40, 60, 20, 20, INK)
+            self.ui.add(self.dot)
+            self.ui.add(surfer.label("hello", 20, 20, INK, ui.FONT_BIG))
+
+        def frame(self):                 # every frame; False quits
+            self.x += self.vx
+            if not 0 < self.x < W - 20:
+                self.vx = -self.vx
+            self.dot.x_pos = int(self.x)
             return True
 
-        scr.frame_cb = frame
-        scr.present()
 
-    main()
+    Bounce().present()
+
+YOUR STATE GOES ON `self`, in plain attributes — `self.x`, not a dict
+of strings. The name comes from the class, lower-cased.
+
+THE MACHINE LIVES ON `self.ui`: `self.ui.add(node)`, `self.ui.quit()`,
+`self.ui.save_data({...})`, `self.ui.retitle("file.py")`. Six names are
+reserved — `ui` and the five hooks — and everything else is yours.
+
+Five hooks, all optional:
+
+    build(self)        once, while the screen is being made
+    frame(self)        every frame while on screen; False quits
+    activate(self)     came to the front
+    deactivate(self)   went to the back, still alive
+    closing(self)      going away for good; False REFUSES to quit
 
 # The rules that actually break things
 
@@ -83,15 +104,14 @@ A Tulip app is one Python file. It builds a screen and RETURNS.
 - **Sound goes through `synth`, never a hard-coded AMY number.** Several
   apps are alive at once and AMY's numbers are global:
   `snd = synth.Group("myapp")`, then `snd.Synth(polyphony=4, patch=0)`,
-  `snd.Oscs(4)`, `snd.Seq(64)`. Mute on `deactivate_cb`, release on
-  `quit_cb`, unmute on `activate_cb`.
+  `snd.Oscs(4)`, `snd.Seq(64)`. Mute in `deactivate()`, release in
+  `closing()`, unmute in `activate()`.
 - **Fonts are `ui.FONT_SMALL / FONT_MID / FONT_BIG / FONT_MONO`.**
-- **EVERY HOOK TAKES THE SCREEN**, including the ones you ignore it in:
-  `def frame(scr)`, `def activate(scr)`, `def deactivate(scr)`,
-  `def quit(scr)`. `scr.activate_cb = activate` with `def activate():`
-  is `TypeError: activate() takes 1 positional arguments but 2 were
-  given`, and it happens the moment the app is switched away from
-  rather than at startup, so it looks like a switching bug.
+- **The hooks are METHODS on your class** — `def frame(self)` — and
+  there is no `frame_cb` to assign. If you use `ui.UIScreen` directly
+  instead, every callback takes the SCREEN: `def frame(scr)`, and
+  forgetting that argument raises the moment the app is switched away
+  from rather than at startup, so it looks like a switching bug.
 - **`surfer.image(png_bytes)` DECODES; `surfer.image_new(w, h)` makes a
   blank one.** They are easy to confuse and the failure is
   `TypeError: object with buffer protocol required`. Drawing needs
