@@ -81,15 +81,15 @@ Five hooks, all optional:
 # The rules that actually break things
 
 - **THE HOST OWNS THE LOOP.** Never write `while surfer.tick()`. An app
-  that loops is an app no other app can run beside. Build, set
-  `frame_cb`, return.
+  that loops is an app no other app can run beside. `build()` builds and
+  RETURNS; `frame()` is called for you, once a frame.
 - **Never call `surfer.init()`.** It tears down the live screen and
   takes the whole machine with it.
 - **H is `ui.APP_H` (546), not `ui.H` (600).** The bottom 54 pixels are
   the task bar. Anything drawn there is behind it.
 - **Never destroy a node from inside its own touch handler.** Set a flag
-  and do it in `frame_cb` on the next frame. This crashes the machine,
-  it does not merely misbehave.
+  (`self.kill = n`) and do it in `frame()` on the next frame. This
+  crashes the machine, it does not merely misbehave.
 - **A row of tappable things is a GROUP with the handler on the group**
   (`g = surfer.group(x, y); g.set_clip(w, h); g.on_touch = fn`), never a
   rect with labels drawn over it. A touch walks UP from the topmost
@@ -123,7 +123,7 @@ Five hooks, all optional:
 - **A NODE'S POSITION IS AN INTEGER.** `n.x_pos = 3.7` raises
   `TypeError: can't convert float to int`. Animation carries a float
   speed, so keep the float in your own state and `int()` on the way out:
-  `st["x"] += st["vx"]` then `node.x_pos = int(st["x"])`. This is the
+  `self.x += self.vx` then `node.x_pos = int(self.x)`. This is the
   commonest way a working-looking app dies on its first frame.
 - **`surfer.rgb(r, g, b)` takes THREE arguments.** There is no alpha
   channel on a colour. Where a call takes a paint you may pass

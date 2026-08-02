@@ -1,11 +1,33 @@
-"""UIScreen — Tulip 5's app model: several apps alive at once, one on screen.
+"""Tulip 5's app model: several apps alive at once, one on screen.
 
-Ported from tulipcc's ui.py, with LVGL replaced by surfer nodes. An app is
-a UIScreen: a group to put widgets in, a name, and four optional hooks.
+Ported from tulipcc's ui.py, with LVGL replaced by surfer nodes. A
+UIScreen is a group to put widgets in, a name, and four optional hooks.
 
-    scr = ui.UIScreen("myapp", frame=step, quit=cleanup)
-    scr.add(surfer.label("hello", 10, 10))
-    scr.present()
+AN APP IS A `ui.App`, which is a thin wrapper over one:
+
+    class Myapp(ui.App):
+        def build(self):                 # once, while the screen is made
+            self.beats = 0
+            self.ui.add(surfer.label("hello", 10, 10))
+
+        def frame(self):                 # every frame; False quits
+            self.beats += 1
+            return True
+
+
+    Myapp().present()
+
+Its state is ATTRIBUTES. The machine is on `self.ui` and six names are
+reserved — `ui` and the five hooks — so `self.name`, `self.group` and
+everything else are the app's own. The name on the task bar comes from
+the class, lower-cased. See App's own docstring for why it wraps a
+UIScreen rather than subclassing one.
+
+    build(self)        once, while the screen is being made
+    activate(self)     became the visible app
+    deactivate(self)   another app took over; still running, no frames
+    closing(self)      going away for good; False REFUSES the quit
+    frame(self)        once per frame while active; False quits
 
 THE ONE RULE that differs from how tulip5 apps used to be written: the
 HOST owns the frame loop. An app must build its UI and return — it may
@@ -13,10 +35,9 @@ not sit in `while surfer.tick()`, because a loop that never returns is a
 loop no other app can run beside. Per-frame work goes in `frame`, which
 is called only while the app is on screen.
 
-    activate(scr)    became the visible app
-    deactivate(scr)  another app took over; still running, no frames
-    quit(scr)        going away for good — release audio, files, sprites
-    frame(scr)       once per frame while active; return False to quit
+`ui.UIScreen` is still there and still works, for a screen with no class
+behind it — the REPL is one. Its hooks are then callbacks taking the
+screen (`frame(scr)`, `quit(scr)`), and `quit` is what `closing` renames.
 
 Backgrounded apps are FULLY SUSPENDED: hidden, and frame() stops being
 called, so a game's loop sleeps with no code of its own. Anything running

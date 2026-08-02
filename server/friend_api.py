@@ -333,7 +333,8 @@ def validate(code: str, also: set[str] | None = None) -> tuple[bool, str]:
                        "launcher will not list it")
     if host_loop(code):
         return False, ("it sits in `while surfer.tick()`. The host owns the "
-                       "loop: build, set frame_cb, and return")
+                       "loop: build() builds and returns, and frame() is "
+                       "called for you once a frame")
     if unguarded_init(code):
         return False, ("it calls surfer.init() outside `if __name__ == "
                        "\"__main__\":`. Under tulip the screen is already "
