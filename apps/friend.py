@@ -577,6 +577,12 @@ def write_app(name, files):
         os.mkdir("%s/%s" % (state["root"], name))
     except OSError:
         pass                      # already there, which is the usual case
+    # ...and the drawer goes on the path, so `run("myapp")` at the PROMPT
+    # finds what Friend just wrote. Normally the drawer is already the
+    # working directory and this changes nothing; it matters the moment
+    # somebody cds, and it costs one list entry.
+    if state["root"] not in sys.path:
+        sys.path.insert(0, state["root"])
     wrote = []
     for fn, text in files.items():
         if fn not in FILES:

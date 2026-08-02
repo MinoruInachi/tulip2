@@ -441,12 +441,31 @@ def app_folder(name):
     """
     if not name or "/" in name or name.startswith("."):
         return None
+    # SEARCHED ON sys.path, not just in the working directory, which is
+    # what `modules()` and `is_app()` already do — and what makes
+    # `run("myapp")` work from wherever you happen to be standing. The
+    # first version looked only in os.getcwd(), so a `cd` at the prompt
+    # (or an app that changed it) made a folder app vanish: the module
+    # import then failed and the app that had been running a minute ago
+    # simply did not.
+    #
+    # The working directory goes first regardless, because that is where
+    # a folder somebody just made is, and it may not be on the path yet.
+    here = []
     try:
-        folder = "%s/%s" % (os.getcwd(), name)
-        os.stat("%s/main.py" % folder)
-        return folder
+        here = [os.getcwd()]
     except OSError:
-        return None
+        pass
+    for base in here + sys.path:
+        if not base or base.startswith("."):
+            continue
+        folder = "%s/%s" % (base, name)
+        try:
+            os.stat("%s/main.py" % folder)
+            return folder
+        except OSError:
+            continue
+    return None
 
 
 def _launch(name):
