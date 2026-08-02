@@ -18,7 +18,7 @@ named, the names are counted, and the winner is the name most of the
 sprite actually is. Transparent pixels are skipped entirely — sheet art
 is mostly transparent, and including it would make everything "black".
 
-The vocabulary is deliberately SMALL — eleven words somebody would
+The vocabulary is deliberately SMALL — twelve words somebody would
 actually type. A hundred shades of blue-grey is a worse search than one
 `blue`, because the person searching does not know which shade the
 designer picked.
@@ -38,7 +38,7 @@ SAMPLE_MAX = 4096        # pixels looked at per sprite; big art is subsampled
 
 
 def rgb_name(r, g, b):
-    """One of eleven words. HSV, because hue is what people name."""
+    """One of twelve words. HSV, because hue is what people name."""
     mx, mn = max(r, g, b), min(r, g, b)
     v = mx / 255.0
     s = 0.0 if mx == 0 else (mx - mn) / float(mx)

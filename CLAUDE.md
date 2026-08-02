@@ -664,10 +664,10 @@ in 3m37s, cached in the index so a rebuild after new art costs only the
 new art. The MODE of named pixels, not the mean: averaging a red-and-
 green sprite gives brown, a colour that is not in it. Transparent pixels
 are skipped (sheet art is mostly transparent, and counting it makes
-everything "black"), and eleven words is the whole vocabulary, because a
+everything "black"), and twelve words is the whole vocabulary, because a
 hundred shades of blue-grey is a worse search than one `blue` — the
 person searching does not know which shade the designer picked. It cost
-229 KB on the index. Two of the eleven earned their place empirically:
+229 KB on the index. Two of the twelve earned their place empirically:
 `brown` is dark orange and half of Kenney's terrain lands there, and the
 `grass1.png` that reads brown really is 100% RGB(165,112,66) — the namer
 was right and the expectation was wrong.

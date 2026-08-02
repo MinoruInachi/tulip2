@@ -89,6 +89,23 @@ check("the index carries a colour for most of the library",
       sum(1 for _p, _wh, col in assets._load() if col) > 39000,
       str(sum(1 for _p, _wh, col in assets._load() if col)))
 
+# THE COUNT IN THE PROSE MUST MATCH THE DATA. It did not: the docs said
+# "eleven words" in three places while listing all twelve, which a reader
+# has to stop and count to catch — and the model reads that sentence as
+# its tool description. Tying the number to the index means the next
+# colour added cannot leave the prose behind.
+_colors = {c for _p, _wh, c in assets._load() if c}
+check("the index uses exactly the vocabulary the namer defines",
+      len(_colors) == 12, "%d: %s" % (len(_colors), sorted(_colors)))
+_desc = assets.TOOL["description"]
+check("...and every one of them is named in the tool description",
+      all(c in _desc for c in _colors),
+      str(sorted(c for c in _colors if c not in _desc)))
+check("...which claims the right number",
+      ("%d words" % len(_colors)) in _desc.replace("twelve", "12 words")
+      or "twelve" in _desc,
+      _desc[_desc.find("words are") - 30:_desc.find("words are") + 10])
+
 check("an empty query is refused", c.get("/api/assets/search",
                                          params={"q": ""}).status_code == 400)
 

@@ -445,7 +445,7 @@ TOOL = {
                     "available; a path not returned here cannot be used.\n"
                     "COLOUR IS A SEARCH TERM: every sprite carries its "
                     "dominant colour, so 'green grass', 'red button', "
-                    "'blue tile' all work. The eleven words are black, "
+                    "'blue tile' all work. The twelve words are black, "
                     "white, grey, red, orange, yellow, green, cyan, blue, "
                     "purple, pink, brown. A term matches the path OR the "
                     "colour.\n"
