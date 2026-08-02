@@ -491,537 +491,536 @@ class _Presets:
         self.up = False
 
 
-def amyboard():
-    scr = ui.UIScreen("amyboard")
+class Amyboard(ui.App):
+    def build(self):
 
-    # `chan` is 0-based for the dropdown; the WIRE gets chan + 1, because
-    # "Channel 1" is MIDI channel 1 is AMY synth 1. See the note at the
-    # top: a control surface addresses a synth it does not own.
-    state = {"chan": 0, "page": 0, "active": True, "bus": 0}
-    # knob 0..1 per (channel, section, name); the effects are global and
-    # share channel -1, which is what makes switching channels leave them
-    # alone.
-    vals = {}
+        # `chan` is 0-based for the dropdown; the WIRE gets chan + 1, because
+        # "Channel 1" is MIDI channel 1 is AMY synth 1. See the note at the
+        # top: a control surface addresses a synth it does not own.
+        self.chan, self.page = 0, 0
+        self.active, self.bus = True, 0
+        # knob 0..1 per (channel, section, name); the effects are global and
+        # share channel -1, which is what makes switching channels leave them
+        # alone.
+        vals = {}
 
-    def chan_num(ch=None):
-        """The AMY synth this channel is: 1-based, like MIDI."""
-        return (state["chan"] if ch is None else ch) + 1
+        def chan_num(ch=None):
+            """The AMY synth this channel is: 1-based, like MIDI."""
+            return (self.chan if ch is None else ch) + 1
 
-    def key(ch, section, name):
-        # an effect belongs to the BUS, so two channels sharing a bus
-        # share its reverb — which is what AMY does with it
-        if section in BUS_SECTIONS:
-            return ("bus", state["bus"], section, name)
-        return (ch, section, name)
+        def key(ch, section, name):
+            # an effect belongs to the BUS, so two channels sharing a bus
+            # share its reverb — which is what AMY does with it
+            if section in BUS_SECTIONS:
+                return ("bus", self.bus, section, name)
+            return (ch, section, name)
 
-    def _is_global(section):
-        return section in BUS_SECTIONS
+        def _is_global(section):
+            return section in BUS_SECTIONS
 
-    # ---- sending
-    def send_knob(section, name, wire, log, lo, hi, v, off):
-        """One knob's value, as the wire the web editor would have sent."""
-        value = curve(log, lo, hi, v, off)
-        msg = wire.replace("%v", fmt_wire(value))
-        if "%i" in msg:
-            if not state["active"]:
-                return value
-            msg = msg.replace("%i", str(chan_num()))
-        # A wire message is self-terminating; the LFO's pair already
-        # carries its own Z between the two halves.
-        synth.wire(msg if msg.endswith("Z") else msg + "Z")
-        return value
-
-    def fmt_wire(v):
-        return "%d" % int(v) if v == int(v) else "%.4f" % v
-
-    # ---- the screen
-    scr.add(surfer.rect(0, 0, W, H, C_BG))
-    scr.add(surfer.rect(0, 0, W, BAR_H, C_BAR))
-
-    pages = []          # [(name, group node)]
-    readouts = {}       # (ch, section, name) -> label
-    knobs = {}          # (section, name) -> widget
-
-    def build_page(pidx):
-        name, groups = PAGES[pidx]
-        g = surfer.group(0, 0)
-        g.set_clip(W, H)
-        scr.add(g)
-        for section, col, row in groups:
-            gx = GRID_X + col * (GRP_W + GRP_GAP)
-            gy = GRID_Y + row * (GRP_H + GRP_GAP)
-            g.add(surfer.rect(gx, gy, GRP_W, GRP_H, _panel(section, 0)))
-            g.add(surfer.rect(gx + 4, gy + 4, GRP_W - 8, TITLE_H, C_TITLE))
-            t = surfer.label(section, 0, gy + 7, C_INK, ui.FONT_SMALL)
-            # centred by MEASURING: a label knows its own width once
-            # built, and estimating px-per-glyph drifts the moment the
-            # house font changes (CLAUDE.md, Fonts).
-            t.x_pos = gx + (GRP_W - t.w) // 2
-            g.add(t)
-            build_cells(g, section, gx, gy)
-        g.hidden = pidx != 0
-        pages.append((name, g))
-
-    def build_cells(g, section, gx, gy):
-        items = KNOBS[section]
-        span = len(items) * CELL_W
-        x0 = gx + (GRP_W - span) // 2
-        hue = surfer.rgb(*HUE[section])
-        for i, (nm, wire, log, lo, hi, dflt, off) in enumerate(items):
-            cx = x0 + i * CELL_W
-            # THE NAME IS A BUTTON TOO — for the knob's settings, the
-            # same thing the top third of the knob opens. A label cannot
-            # carry a handler (a hit walks UP from the topmost node, and
-            # a bare label has nobody above it that cares), so it goes in
-            # a clipped GROUP and the group carries it: the rule the
-            # settings font list and midicontrol's readout both learned.
-            #
-            # The whole cell width, and taller than the type, because
-            # what you can hit should be bigger than what you can see —
-            # the name is 8px of glyph in a 62px cell and aiming at it is
-            # not the point of it being tappable.
-            lg = surfer.group(cx, gy + TITLE_H + 4)
-            lg.set_clip(CELL_W, LABEL_HIT_H)
-            g.add(lg)
-            lab = surfer.label(nm, 0, 4, C_DIM, ui.FONT_SMALL)
-            lab.x_pos = (CELL_W - lab.w) // 2
-            lg.add(lab)
-            ky = gy + TITLE_H + 24
-            if log is None:
-                build_wave(g, section, nm, wire, cx, ky, dflt)
-                continue
-            k = surfer.knob(cx + (CELL_W - KNOB_PX) // 2, ky, KNOB_PX)
-            k.color = hue
-            g.add(k)
-            knobs[(section, nm)] = k
-
-            # A TAP on the top third opens the knob's settings; anywhere
-            # else, and any drag, is the knob doing its normal job.
-            def tapped(frac, s2=section, n2=nm, l2=log, a=lo, b=hi, o=off):
-                if frac <= TAP_TOP:
-                    open_cc(s2, n2, l2, a, b, o)
-            k.on_tap = tapped
-
-            # ...and the name under the title opens the same window. A
-            # tap, not a drag: the bound is the one every tappable group
-            # here uses, so a finger that wanders is not a tap.
-            def name_tap(node, s2=section, n2=nm, l2=log, a=lo, b=hi, o=off):
-                down = [0, 0]
-
-                def touch(phase, tx, ty):
-                    if phase == surfer.TOUCH_DOWN:
-                        down[0], down[1] = tx, ty
-                    elif phase == surfer.TOUCH_UP:
-                        dx, dy = tx - down[0], ty - down[1]
-                        if dx * dx + dy * dy <= 100:
-                            open_cc(s2, n2, l2, a, b, o)
-                node.on_touch = touch
-            name_tap(lg)
-            v0 = uncurve(log, lo, hi, dflt, off)
-            k.value = v0
-            vals[key(state["chan"], section, nm)] = v0
-            # the readout, in a well the way the web editor's number
-            # boxes are — read-only until the type-a-number popups land
-            ry = ky + KNOB_PX + 4
-            g.add(surfer.rect(cx + 12, ry, CELL_W - 24, 18, C_WELL))
-            out = surfer.label(fmt(dflt), 0, ry + 3, C_INK, ui.FONT_SMALL)
-            out.x_pos = cx + CELL_W // 2 - out.w // 2
-            g.add(out)
-            readouts[(section, nm)] = (out, cx)
-
-            def moved(v, s=section, n=nm, w=wire, lg=log, a=lo, b=hi, o=off):
-                val = send_knob(s, n, w, lg, a, b, v, o)
-                vals[key(state["chan"], s, n)] = v
-                show(s, n, val)
-            k.callback = moved
-
-    def build_wave(g, section, nm, wire, cx, ky, dflt):
-        """The wave chooser. A dropdown rather than the web editor's
-        up/down spinner: nine waves is a long way to walk one press at a
-        time, and the name has to be READABLE — a selector knob reports
-        an index and draws no text at all."""
-        d = surfer.dropdown(cx + 6, ky + 14, CELL_W - 12, list(WAVES))
-        g.add(d)
-        try:
-            idx = list(WAVE_VALUES).index(dflt)
-        except ValueError:
-            idx = 0
-        d.value = idx
-        vals[key(state["chan"], section, nm)] = idx
-        knobs[(section, nm)] = d
-
-        def chose(i, s=section, n=nm, w=wire):
-            vals[key(state["chan"], s, n)] = int(i)
-            wv = WAVE_VALUES[int(i)] if 0 <= int(i) < len(WAVE_VALUES) else 0
-            msg = w.replace("%v", str(wv))
+        # ---- sending
+        def send_knob(section, name, wire, log, lo, hi, v, off):
+            """One knob's value, as the wire the web editor would have sent."""
+            value = curve(log, lo, hi, v, off)
+            msg = wire.replace("%v", fmt_wire(value))
             if "%i" in msg:
-                if not state["active"]:
-                    return
+                if not self.active:
+                    return value
                 msg = msg.replace("%i", str(chan_num()))
-            synth.wire(msg + "Z")
-        d.callback = chose
+            # A wire message is self-terminating; the LFO's pair already
+            # carries its own Z between the two halves.
+            synth.wire(msg if msg.endswith("Z") else msg + "Z")
+            return value
 
-    def show(section, name, value):
-        ent = readouts.get((section, name))
-        if ent is None:
-            return
-        out, cx = ent
-        out.set_text(fmt(value))
-        out.x_pos = cx + CELL_W // 2 - out.w // 2
+        def fmt_wire(v):
+            return "%d" % int(v) if v == int(v) else "%.4f" % v
 
-    for i in range(len(PAGES)):
-        build_page(i)
+        # ---- the screen
+        self.ui.add(surfer.rect(0, 0, W, H, C_BG))
+        self.ui.add(surfer.rect(0, 0, W, BAR_H, C_BAR))
 
-    # ---- the bar
-    x = 8
-    chan_dd = surfer.dropdown(x, 12, 110,
-                              ["Channel %d" % (i + 1) for i in range(CHANNELS)])
-    scr.add(chan_dd)
-    x += 118
-    act = surfer.checkbox(x, 13)
-    scr.add(act)
-    act.value = True
-    scr.add(surfer.label("Active", x + 32, 19, C_INK, ui.FONT_SMALL))
-    x += 92
-    preset_b = surfer.button(x, 12, 104, 28, "Load Preset")
-    scr.add(preset_b)
-    x += 112
-    clear_b = surfer.button(x, 12, 60, 28, "Clear")
-    scr.add(clear_b)
-    x += 68
-    scr.add(surfer.label("Level", x, 19, C_DIM, ui.FONT_SMALL))
-    # 40, not 32: the track art is 36 tall and the fader cap lying down
-    # is 30, so anything shorter squeezes the 9-patch and clips the cap.
-    # The bar grew to 52 to hold it.
-    lvl = surfer.slider(x + 40, 6, 150, 40)
-    scr.add(lvl)
-    lvl.color = surfer.rgb(210, 214, 226)
-    x += 200
-    scr.add(surfer.label("Bus", x, 19, C_DIM, ui.FONT_SMALL))
-    bus_dd = surfer.dropdown(x + 30, 12, 62, [str(i) for i in range(BUSES)])
-    scr.add(bus_dd)
+        pages = []          # [(name, group node)]
+        readouts = {}       # (ch, section, name) -> label
+        knobs = {}          # (section, name) -> widget
 
-    # The bus's master level, on the FX page where the web editor puts
-    # it — the FX column's header. It is the bus's mixdown gain, not the
-    # channel's, which is why it does not live in the channel strip.
-    fx_page = pages[1][1]
-    fxy = GRID_Y + 2 * (GRP_H + GRP_GAP) + 10
-    fx_page.add(surfer.label("FX", GRID_X + 8, fxy + 8, C_INK, ui.FONT_MID))
-    fx_page.add(surfer.label("Level", GRID_X + 44, fxy + 10, C_DIM,
-                             ui.FONT_SMALL))
-    fxl = surfer.slider(GRID_X + 92, fxy, 220, 40)
-    fx_page.add(fxl)
-    fxl.color = surfer.rgb(210, 214, 226)
-    fx_out = surfer.label("", GRID_X + 324, fxy + 10, C_INK, ui.FONT_SMALL)
-    fx_page.add(fx_out)
+        def build_page(pidx):
+            name, groups = PAGES[pidx]
+            g = surfer.group(0, 0)
+            g.set_clip(W, H)
+            self.ui.add(g)
+            for section, col, row in groups:
+                gx = GRID_X + col * (GRP_W + GRP_GAP)
+                gy = GRID_Y + row * (GRP_H + GRP_GAP)
+                g.add(surfer.rect(gx, gy, GRP_W, GRP_H, _panel(section, 0)))
+                g.add(surfer.rect(gx + 4, gy + 4, GRP_W - 8, TITLE_H, C_TITLE))
+                t = surfer.label(section, 0, gy + 7, C_INK, ui.FONT_SMALL)
+                # centred by MEASURING: a label knows its own width once
+                # built, and estimating px-per-glyph drifts the moment the
+                # house font changes (CLAUDE.md, Fonts).
+                t.x_pos = gx + (GRP_W - t.w) // 2
+                g.add(t)
+                build_cells(g, section, gx, gy)
+            g.hidden = pidx != 0
+            pages.append((name, g))
 
-    def set_bus_level(v):
-        val = curve(True, LEVEL_MIN, LEVEL_MAX, v, LEVEL_OFFSET)
-        bus_level[state["bus"]] = v
-        fx_out.set_text(fmt(val))
-        if state["active"]:
-            synth.wire(BUS_WIRE.replace("%i", str(chan_num()))
-                       .replace("%v", fmt_wire(val)) + "Z")
-    bus_level = {}
-    fxl.value = uncurve(True, LEVEL_MIN, LEVEL_MAX, LEVEL_DEF, LEVEL_OFFSET)
-    fx_out.set_text(fmt(LEVEL_DEF))
-    fxl.callback = set_bus_level
-
-    # page buttons, right-aligned
-    page_bs = []
-    px = W - 8 - len(PAGES) * 76
-    for i, (nm, _g) in enumerate(pages):
-        b = surfer.button(px + i * 76, 12, 70, 28, nm)
-        scr.add(b)
-        page_bs.append(b)
-
-        def go(_v, idx=i):
-            set_page(idx)
-        b.callback = go
-
-    def set_page(idx):
-        state["page"] = idx
-        for i, (_nm, g) in enumerate(pages):
-            g.hidden = i != idx
-
-    # ---- the channel strip's own controls
-    def set_level(v):
-        val = curve(True, LEVEL_MIN, LEVEL_MAX, v, LEVEL_OFFSET)
-        if state["active"]:
-            synth.wire(LEVEL_WIRE.replace("%i", str(chan_num()))
-                       .replace("%v", fmt_wire(val)) + "Z")
-    lvl.value = uncurve(True, LEVEL_MIN, LEVEL_MAX, LEVEL_DEF, LEVEL_OFFSET)
-    lvl.callback = set_level
-
-    def set_active(v):
-        state["active"] = bool(v)
-        if state["active"]:
-            resend()
-        else:
-            synth.wire("i%dn0l0Z" % chan_num())   # all notes off
-    act.callback = set_active
-
-    def choose_chan(i):
-        state["chan"] = int(i)
-        restore()
-    chan_dd.callback = choose_chan
-
-    def choose_bus(i):
-        """Move this channel to another bus. The effects follow, because
-        they belong to the bus — so the panel has to show that bus's."""
-        state["bus"] = int(i)
-        synth.wire("i%dz%dZ" % (chan_num(), state["bus"]))
-        restore_bus()
-        globals_send()
-    bus_dd.callback = choose_bus
-
-    def restore_bus():
-        """The effect knobs, for whichever bus this channel is on."""
-        for section in BUS_SECTIONS:
-            for nm, wire, log, lo, hi, dflt, off in KNOBS[section]:
-                w = knobs.get((section, nm))
-                if w is None or log is None:
-                    continue
-                v = vals.get(key(state["chan"], section, nm),
-                             uncurve(log, lo, hi, dflt, off))
-                vals[key(state["chan"], section, nm)] = v
-                w.value = v
-                show(section, nm, curve(log, lo, hi, v, off))
-        v = bus_level.get(state["bus"],
-                          uncurve(True, LEVEL_MIN, LEVEL_MAX, LEVEL_DEF,
-                                  LEVEL_OFFSET))
-        fxl.value = v
-        fx_out.set_text(fmt(curve(True, LEVEL_MIN, LEVEL_MAX, v, LEVEL_OFFSET)))
-
-    def restore():
-        """Put every knob where THIS channel left it, without sending:
-        the channel already holds those values, and a resend on every
-        switch would be a burst of wire for nothing."""
-        for section, items in KNOBS.items():
-            if _is_global(section):
-                continue
-            for nm, wire, log, lo, hi, dflt, off in items:
-                w = knobs.get((section, nm))
-                if w is None:
-                    continue
+        def build_cells(g, section, gx, gy):
+            items = KNOBS[section]
+            span = len(items) * CELL_W
+            x0 = gx + (GRP_W - span) // 2
+            hue = surfer.rgb(*HUE[section])
+            for i, (nm, wire, log, lo, hi, dflt, off) in enumerate(items):
+                cx = x0 + i * CELL_W
+                # THE NAME IS A BUTTON TOO — for the knob's settings, the
+                # same thing the top third of the knob opens. A label cannot
+                # carry a handler (a hit walks UP from the topmost node, and
+                # a bare label has nobody above it that cares), so it goes in
+                # a clipped GROUP and the group carries it: the rule the
+                # settings font list and midicontrol's readout both learned.
+                #
+                # The whole cell width, and taller than the type, because
+                # what you can hit should be bigger than what you can see —
+                # the name is 8px of glyph in a 62px cell and aiming at it is
+                # not the point of it being tappable.
+                lg = surfer.group(cx, gy + TITLE_H + 4)
+                lg.set_clip(CELL_W, LABEL_HIT_H)
+                g.add(lg)
+                lab = surfer.label(nm, 0, 4, C_DIM, ui.FONT_SMALL)
+                lab.x_pos = (CELL_W - lab.w) // 2
+                lg.add(lab)
+                ky = gy + TITLE_H + 24
                 if log is None:
-                    try:
-                        i = list(WAVE_VALUES).index(dflt)
-                    except ValueError:
-                        i = 0
-                    w.value = vals.get(key(state["chan"], section, nm), i)
+                    build_wave(g, section, nm, wire, cx, ky, dflt)
                     continue
-                v = vals.get(key(state["chan"], section, nm),
-                             uncurve(log, lo, hi, dflt, off))
-                vals[key(state["chan"], section, nm)] = v
-                w.value = v
-                show(section, nm, curve(log, lo, hi, v, off))
+                k = surfer.knob(cx + (CELL_W - KNOB_PX) // 2, ky, KNOB_PX)
+                k.color = hue
+                g.add(k)
+                knobs[(section, nm)] = k
 
-    def resend():
-        """Every per-channel knob, in one batch. The wire is built here
-        and handed to synth.wire together, because the cost is per CALL
-        and not per message."""
-        if not state["active"]:
-            return
-        n = str(chan_num())
-        out = []
-        for section, items in KNOBS.items():
-            if _is_global(section):
-                continue
-            for nm, wire, log, lo, hi, dflt, off in items:
-                if log is None:
-                    # a wave: the stored value is the CHOICE, not a 0..1
-                    i = vals.get(key(state["chan"], section, nm), 0)
-                    wv = WAVE_VALUES[i] if 0 <= i < len(WAVE_VALUES) else 0
-                    msg = wire.replace("%v", str(wv))
-                else:
-                    v = vals.get(key(state["chan"], section, nm),
+                # A TAP on the top third opens the knob's settings; anywhere
+                # else, and any drag, is the knob doing its normal job.
+                def tapped(frac, s2=section, n2=nm, l2=log, a=lo, b=hi, o=off):
+                    if frac <= TAP_TOP:
+                        open_cc(s2, n2, l2, a, b, o)
+                k.on_tap = tapped
+
+                # ...and the name under the title opens the same window. A
+                # tap, not a drag: the bound is the one every tappable group
+                # here uses, so a finger that wanders is not a tap.
+                def name_tap(node, s2=section, n2=nm, l2=log, a=lo, b=hi, o=off):
+                    down = [0, 0]
+
+                    def touch(phase, tx, ty):
+                        if phase == surfer.TOUCH_DOWN:
+                            down[0], down[1] = tx, ty
+                        elif phase == surfer.TOUCH_UP:
+                            dx, dy = tx - down[0], ty - down[1]
+                            if dx * dx + dy * dy <= 100:
+                                open_cc(s2, n2, l2, a, b, o)
+                    node.on_touch = touch
+                name_tap(lg)
+                v0 = uncurve(log, lo, hi, dflt, off)
+                k.value = v0
+                vals[key(self.chan, section, nm)] = v0
+                # the readout, in a well the way the web editor's number
+                # boxes are — read-only until the type-a-number popups land
+                ry = ky + KNOB_PX + 4
+                g.add(surfer.rect(cx + 12, ry, CELL_W - 24, 18, C_WELL))
+                out = surfer.label(fmt(dflt), 0, ry + 3, C_INK, ui.FONT_SMALL)
+                out.x_pos = cx + CELL_W // 2 - out.w // 2
+                g.add(out)
+                readouts[(section, nm)] = (out, cx)
+
+                def moved(v, s=section, n=nm, w=wire, lg=log, a=lo, b=hi, o=off):
+                    val = send_knob(s, n, w, lg, a, b, v, o)
+                    vals[key(self.chan, s, n)] = v
+                    show(s, n, val)
+                k.callback = moved
+
+        def build_wave(g, section, nm, wire, cx, ky, dflt):
+            """The wave chooser. A dropdown rather than the web editor's
+            up/down spinner: nine waves is a long way to walk one press at a
+            time, and the name has to be READABLE — a selector knob reports
+            an index and draws no text at all."""
+            d = surfer.dropdown(cx + 6, ky + 14, CELL_W - 12, list(WAVES))
+            g.add(d)
+            try:
+                idx = list(WAVE_VALUES).index(dflt)
+            except ValueError:
+                idx = 0
+            d.value = idx
+            vals[key(self.chan, section, nm)] = idx
+            knobs[(section, nm)] = d
+
+            def chose(i, s=section, n=nm, w=wire):
+                vals[key(self.chan, s, n)] = int(i)
+                wv = WAVE_VALUES[int(i)] if 0 <= int(i) < len(WAVE_VALUES) else 0
+                msg = w.replace("%v", str(wv))
+                if "%i" in msg:
+                    if not self.active:
+                        return
+                    msg = msg.replace("%i", str(chan_num()))
+                synth.wire(msg + "Z")
+            d.callback = chose
+
+        def show(section, name, value):
+            ent = readouts.get((section, name))
+            if ent is None:
+                return
+            out, cx = ent
+            out.set_text(fmt(value))
+            out.x_pos = cx + CELL_W // 2 - out.w // 2
+
+        for i in range(len(PAGES)):
+            build_page(i)
+
+        # ---- the bar
+        x = 8
+        chan_dd = surfer.dropdown(x, 12, 110,
+                                  ["Channel %d" % (i + 1) for i in range(CHANNELS)])
+        self.ui.add(chan_dd)
+        x += 118
+        act = surfer.checkbox(x, 13)
+        self.ui.add(act)
+        act.value = True
+        self.ui.add(surfer.label("Active", x + 32, 19, C_INK, ui.FONT_SMALL))
+        x += 92
+        preset_b = surfer.button(x, 12, 104, 28, "Load Preset")
+        self.ui.add(preset_b)
+        x += 112
+        clear_b = surfer.button(x, 12, 60, 28, "Clear")
+        self.ui.add(clear_b)
+        x += 68
+        self.ui.add(surfer.label("Level", x, 19, C_DIM, ui.FONT_SMALL))
+        # 40, not 32: the track art is 36 tall and the fader cap lying down
+        # is 30, so anything shorter squeezes the 9-patch and clips the cap.
+        # The bar grew to 52 to hold it.
+        lvl = surfer.slider(x + 40, 6, 150, 40)
+        self.ui.add(lvl)
+        lvl.color = surfer.rgb(210, 214, 226)
+        x += 200
+        self.ui.add(surfer.label("Bus", x, 19, C_DIM, ui.FONT_SMALL))
+        bus_dd = surfer.dropdown(x + 30, 12, 62, [str(i) for i in range(BUSES)])
+        self.ui.add(bus_dd)
+
+        # The bus's master level, on the FX page where the web editor puts
+        # it — the FX column's header. It is the bus's mixdown gain, not the
+        # channel's, which is why it does not live in the channel strip.
+        fx_page = pages[1][1]
+        fxy = GRID_Y + 2 * (GRP_H + GRP_GAP) + 10
+        fx_page.add(surfer.label("FX", GRID_X + 8, fxy + 8, C_INK, ui.FONT_MID))
+        fx_page.add(surfer.label("Level", GRID_X + 44, fxy + 10, C_DIM,
+                                 ui.FONT_SMALL))
+        fxl = surfer.slider(GRID_X + 92, fxy, 220, 40)
+        fx_page.add(fxl)
+        fxl.color = surfer.rgb(210, 214, 226)
+        fx_out = surfer.label("", GRID_X + 324, fxy + 10, C_INK, ui.FONT_SMALL)
+        fx_page.add(fx_out)
+
+        def set_bus_level(v):
+            val = curve(True, LEVEL_MIN, LEVEL_MAX, v, LEVEL_OFFSET)
+            bus_level[self.bus] = v
+            fx_out.set_text(fmt(val))
+            if self.active:
+                synth.wire(BUS_WIRE.replace("%i", str(chan_num()))
+                           .replace("%v", fmt_wire(val)) + "Z")
+        bus_level = {}
+        fxl.value = uncurve(True, LEVEL_MIN, LEVEL_MAX, LEVEL_DEF, LEVEL_OFFSET)
+        fx_out.set_text(fmt(LEVEL_DEF))
+        fxl.callback = set_bus_level
+
+        # page buttons, right-aligned
+        page_bs = []
+        px = W - 8 - len(PAGES) * 76
+        for i, (nm, _g) in enumerate(pages):
+            b = surfer.button(px + i * 76, 12, 70, 28, nm)
+            self.ui.add(b)
+            page_bs.append(b)
+
+            def go(_v, idx=i):
+                set_page(idx)
+            b.callback = go
+
+        def set_page(idx):
+            self.page = idx
+            for i, (_nm, g) in enumerate(pages):
+                g.hidden = i != idx
+
+        # ---- the channel strip's own controls
+        def set_level(v):
+            val = curve(True, LEVEL_MIN, LEVEL_MAX, v, LEVEL_OFFSET)
+            if self.active:
+                synth.wire(LEVEL_WIRE.replace("%i", str(chan_num()))
+                           .replace("%v", fmt_wire(val)) + "Z")
+        lvl.value = uncurve(True, LEVEL_MIN, LEVEL_MAX, LEVEL_DEF, LEVEL_OFFSET)
+        lvl.callback = set_level
+
+        def set_active(v):
+            self.active = bool(v)
+            if self.active:
+                resend()
+            else:
+                synth.wire("i%dn0l0Z" % chan_num())   # all notes off
+        act.callback = set_active
+
+        def choose_chan(i):
+            self.chan = int(i)
+            restore()
+        chan_dd.callback = choose_chan
+
+        def choose_bus(i):
+            """Move this channel to another bus. The effects follow, because
+            they belong to the bus — so the panel has to show that bus's."""
+            self.bus = int(i)
+            synth.wire("i%dz%dZ" % (chan_num(), self.bus))
+            restore_bus()
+            globals_send()
+        bus_dd.callback = choose_bus
+
+        def restore_bus():
+            """The effect knobs, for whichever bus this channel is on."""
+            for section in BUS_SECTIONS:
+                for nm, wire, log, lo, hi, dflt, off in KNOBS[section]:
+                    w = knobs.get((section, nm))
+                    if w is None or log is None:
+                        continue
+                    v = vals.get(key(self.chan, section, nm),
                                  uncurve(log, lo, hi, dflt, off))
-                    msg = wire.replace("%v", fmt_wire(curve(log, lo, hi, v, off)))
-                msg = msg.replace("%i", n)
-                out.append(msg if msg.endswith("Z") else msg + "Z")
-        synth.wire(*out)
+                    vals[key(self.chan, section, nm)] = v
+                    w.value = v
+                    show(section, nm, curve(log, lo, hi, v, off))
+            v = bus_level.get(self.bus,
+                              uncurve(True, LEVEL_MIN, LEVEL_MAX, LEVEL_DEF,
+                                      LEVEL_OFFSET))
+            fxl.value = v
+            fx_out.set_text(fmt(curve(True, LEVEL_MIN, LEVEL_MAX, v, LEVEL_OFFSET)))
 
-    def clear(_v=None):
-        """Back to the patch's own defaults, and say so on the wire."""
-        for section, items in KNOBS.items():
-            for nm, wire, log, lo, hi, dflt, off in items:
-                if log is None:
-                    try:
-                        i = list(WAVE_VALUES).index(dflt)
-                    except ValueError:
-                        i = 0
-                    vals[key(state["chan"], section, nm)] = i
+        def restore():
+            """Put every knob where THIS channel left it, without sending:
+            the channel already holds those values, and a resend on every
+            switch would be a burst of wire for nothing."""
+            for section, items in KNOBS.items():
+                if _is_global(section):
+                    continue
+                for nm, wire, log, lo, hi, dflt, off in items:
+                    w = knobs.get((section, nm))
+                    if w is None:
+                        continue
+                    if log is None:
+                        try:
+                            i = list(WAVE_VALUES).index(dflt)
+                        except ValueError:
+                            i = 0
+                        w.value = vals.get(key(self.chan, section, nm), i)
+                        continue
+                    v = vals.get(key(self.chan, section, nm),
+                                 uncurve(log, lo, hi, dflt, off))
+                    vals[key(self.chan, section, nm)] = v
+                    w.value = v
+                    show(section, nm, curve(log, lo, hi, v, off))
+
+        def resend():
+            """Every per-channel knob, in one batch. The wire is built here
+            and handed to synth.wire together, because the cost is per CALL
+            and not per message."""
+            if not self.active:
+                return
+            n = str(chan_num())
+            out = []
+            for section, items in KNOBS.items():
+                if _is_global(section):
+                    continue
+                for nm, wire, log, lo, hi, dflt, off in items:
+                    if log is None:
+                        # a wave: the stored value is the CHOICE, not a 0..1
+                        i = vals.get(key(self.chan, section, nm), 0)
+                        wv = WAVE_VALUES[i] if 0 <= i < len(WAVE_VALUES) else 0
+                        msg = wire.replace("%v", str(wv))
+                    else:
+                        v = vals.get(key(self.chan, section, nm),
+                                     uncurve(log, lo, hi, dflt, off))
+                        msg = wire.replace("%v", fmt_wire(curve(log, lo, hi, v, off)))
+                    msg = msg.replace("%i", n)
+                    out.append(msg if msg.endswith("Z") else msg + "Z")
+            synth.wire(*out)
+
+        def clear(_v=None):
+            """Back to the patch's own defaults, and say so on the wire."""
+            for section, items in KNOBS.items():
+                for nm, wire, log, lo, hi, dflt, off in items:
+                    if log is None:
+                        try:
+                            i = list(WAVE_VALUES).index(dflt)
+                        except ValueError:
+                            i = 0
+                        vals[key(self.chan, section, nm)] = i
+                        w = knobs.get((section, nm))
+                        if w is not None:
+                            w.value = i
+                        continue
+                    v = uncurve(log, lo, hi, dflt, off)
+                    vals[key(self.chan, section, nm)] = v
                     w = knobs.get((section, nm))
                     if w is not None:
-                        w.value = i
+                        w.value = v
+                    show(section, nm, dflt)
+            resend()
+            globals_send()
+        clear_b.callback = clear
+
+        def globals_send():
+            """The bus's effects. Addressed to the CHANNEL — that is how AMY
+            finds which bus — so this is a channel send like any other."""
+            n = str(chan_num())
+            out = []
+            for section, items in KNOBS.items():
+                if not _is_global(section):
                     continue
-                v = uncurve(log, lo, hi, dflt, off)
-                vals[key(state["chan"], section, nm)] = v
-                w = knobs.get((section, nm))
-                if w is not None:
-                    w.value = v
-                show(section, nm, dflt)
+                for nm, wire, log, lo, hi, dflt, off in items:
+                    v = vals.get(key(self.chan, section, nm),
+                                 uncurve(log, lo, hi, dflt, off))
+                    msg = wire.replace("%v", fmt_wire(curve(log, lo, hi, v, off)))
+                    out.append(msg.replace("%i", n) + "Z")
+            synth.wire(*out)
+
+        # (section, name) -> CC number, per CHANNEL: a controller mapping
+        # belongs to the synth it drives, not to the panel.
+        ccs = {}
+
+        def cc_key(section, name):
+            return (self.chan, section, name)
+
+        def knob_spec(section, name):
+            for nm, wire, log, lo, hi, dflt, off in KNOBS[section]:
+                if nm == name:
+                    return wire, log, lo, hi, off
+            return None
+
+        def send_cc_map(which, cc, chan=None):
+            """Tell AMY that this CC drives this knob.
+
+            The change_code goes on the wire with %i and %v STILL IN IT — AMY
+            keeps the template and substitutes the channel and the scaled
+            value when the controller moves. That is what makes the mapping
+            survive a channel being moved to another bus, and it is why the
+            min/max/log/offset have to travel with it: AMY does the scaling,
+            so it needs the same curve this panel would have used."""
+            spec = knob_spec(*which)
+            if spec is None:
+                return
+            wire, log, lo, hi, off = spec
+            if chan is None:
+                chan = chan_num()
+            ccs[cc_key(*which)] = (chan, cc)
+            # The mapping is registered on the CONTROLLER's channel, because
+            # that is where amy looks for it (midi_cc_mapping_root_by_chan).
+            # The template names the PANEL's channel outright rather than
+            # leaving %i for amy to fill: %i would resolve to the channel the
+            # CC arrived on, which is the controller's, and a knob on channel
+            # 1 driven from a controller on channel 3 would edit channel 3.
+            synth.wire(CC_WIRE % (chan, cc, 1 if log else 0,
+                                  fmt_wire(lo), fmt_wire(hi), fmt_wire(off),
+                                  wire.replace("%i", str(chan_num()))) + "Z")
+
+        def clear_cc_map(which):
+            """Forget the mapping. AMY has no 'unmap' on this opcode, so the
+            honest thing is to stop claiming one here and leave AMY's alone —
+            assigning the CC elsewhere replaces it."""
+            ccs.pop(cc_key(*which), None)
+
+        knobcc = _KnobCC(self.ui.group, send_cc_map, clear_cc_map)
+
+        def open_cc(section, name, log, lo, hi, off):
+            got = ccs.get(cc_key(section, name))
+            knobcc.open(section, name, got[1] if got else None, log, lo, hi, off,
+                        got[0] if got else None)
+
+        def on_midi(m):
+            """A controller moved. AMY has ALREADY applied it — the mapping
+            lives there — so this only moves the knob to match. Re-sending
+            would fight the controller."""
+            pair = m.cc
+            if pair is None:
+                return
+            cc, val = pair
+            if m.chan != chan_num():
+                # Another channel's controller. Not ours to learn and not
+                # ours to follow — in amy a mapping and the parameter it
+                # drives share a channel, so a cross-channel mapping could
+                # never fire. Tell Learn, which would otherwise just sit
+                # there looking armed.
+                knobcc.wrong_channel(cc, m.chan, chan_num())
+                return
+            if knobcc.heard(cc, m.chan):   # Learn was armed: claim it
+                return
+            # Matched on (channel, cc) — the pair the mapping was made with,
+            # so a mapping keeps belonging to the channel it was made on even
+            # after the panel is switched to another.
+            for section, items in KNOBS.items():
+                for nm, wire, log, lo, hi, dflt, off in items:
+                    if log is None or ccs.get(cc_key(section, nm)) != (m.chan, cc):
+                        continue
+                    v = val / 127.0
+                    vals[cc_key(section, nm)] = v
+                    w = knobs.get((section, nm))
+                    if w is not None:
+                        w.value = v
+                    show(section, nm, curve(log, lo, hi, v, off))
+
+        midi.add(on_midi)
+
+        def load_patch(num):
+            """Put a patch on this channel. `K` picks the patch and the same
+            message carries the voice count, which is what the web editor
+            sends when you make a channel active."""
+            synth.wire("K%di%div%dZ" % (num, chan_num(), POLYPHONY))
+
+        preset = _Presets(self.ui.group, lambda num: choose_preset(num))
+
+        def choose_preset(num):
+            """Load a Juno preset onto this channel.
+
+            NO resend() afterwards, and that was the bug: resend replays the
+            panel's own knob values — which are K257's defaults — straight
+            over the preset that was just loaded, so the sound never changed.
+            The web editor does the opposite and reads the knob values BACK
+            out of AMY's live synth state once the patch has settled.
+
+            Until that readback exists the knobs keep showing K257's numbers
+            while the sound is the preset's. They are not lying about what
+            they will DO — turning one still sends that value — but they are
+            not describing what you are hearing."""
+            load_patch(num)
+
+        preset_b.callback = lambda _v: preset.open()
+
+        # ---- come up on channel 1, patch 257, exactly as asked
+        load_patch(PATCH)
         resend()
         globals_send()
-    clear_b.callback = clear
 
-    def globals_send():
-        """The bus's effects. Addressed to the CHANNEL — that is how AMY
-        finds which bus — so this is a channel send like any other."""
-        n = str(chan_num())
-        out = []
-        for section, items in KNOBS.items():
-            if not _is_global(section):
-                continue
-            for nm, wire, log, lo, hi, dflt, off in items:
-                v = vals.get(key(state["chan"], section, nm),
-                             uncurve(log, lo, hi, dflt, off))
-                msg = wire.replace("%v", fmt_wire(curve(log, lo, hi, v, off)))
-                out.append(msg.replace("%i", n) + "Z")
-        synth.wire(*out)
-
-    # (section, name) -> CC number, per CHANNEL: a controller mapping
-    # belongs to the synth it drives, not to the panel.
-    ccs = {}
-
-    def cc_key(section, name):
-        return (state["chan"], section, name)
-
-    def knob_spec(section, name):
-        for nm, wire, log, lo, hi, dflt, off in KNOBS[section]:
-            if nm == name:
-                return wire, log, lo, hi, off
-        return None
-
-    def send_cc_map(which, cc, chan=None):
-        """Tell AMY that this CC drives this knob.
-
-        The change_code goes on the wire with %i and %v STILL IN IT — AMY
-        keeps the template and substitutes the channel and the scaled
-        value when the controller moves. That is what makes the mapping
-        survive a channel being moved to another bus, and it is why the
-        min/max/log/offset have to travel with it: AMY does the scaling,
-        so it needs the same curve this panel would have used."""
-        spec = knob_spec(*which)
-        if spec is None:
-            return
-        wire, log, lo, hi, off = spec
-        if chan is None:
-            chan = chan_num()
-        ccs[cc_key(*which)] = (chan, cc)
-        # The mapping is registered on the CONTROLLER's channel, because
-        # that is where amy looks for it (midi_cc_mapping_root_by_chan).
-        # The template names the PANEL's channel outright rather than
-        # leaving %i for amy to fill: %i would resolve to the channel the
-        # CC arrived on, which is the controller's, and a knob on channel
-        # 1 driven from a controller on channel 3 would edit channel 3.
-        synth.wire(CC_WIRE % (chan, cc, 1 if log else 0,
-                              fmt_wire(lo), fmt_wire(hi), fmt_wire(off),
-                              wire.replace("%i", str(chan_num()))) + "Z")
-
-    def clear_cc_map(which):
-        """Forget the mapping. AMY has no 'unmap' on this opcode, so the
-        honest thing is to stop claiming one here and leave AMY's alone —
-        assigning the CC elsewhere replaces it."""
-        ccs.pop(cc_key(*which), None)
-
-    knobcc = _KnobCC(scr.group, send_cc_map, clear_cc_map)
-
-    def open_cc(section, name, log, lo, hi, off):
-        got = ccs.get(cc_key(section, name))
-        knobcc.open(section, name, got[1] if got else None, log, lo, hi, off,
-                    got[0] if got else None)
-
-    def on_midi(m):
-        """A controller moved. AMY has ALREADY applied it — the mapping
-        lives there — so this only moves the knob to match. Re-sending
-        would fight the controller."""
-        pair = m.cc
-        if pair is None:
-            return
-        cc, val = pair
-        if m.chan != chan_num():
-            # Another channel's controller. Not ours to learn and not
-            # ours to follow — in amy a mapping and the parameter it
-            # drives share a channel, so a cross-channel mapping could
-            # never fire. Tell Learn, which would otherwise just sit
-            # there looking armed.
-            knobcc.wrong_channel(cc, m.chan, chan_num())
-            return
-        if knobcc.heard(cc, m.chan):   # Learn was armed: claim it
-            return
-        # Matched on (channel, cc) — the pair the mapping was made with,
-        # so a mapping keeps belonging to the channel it was made on even
-        # after the panel is switched to another.
-        for section, items in KNOBS.items():
-            for nm, wire, log, lo, hi, dflt, off in items:
-                if log is None or ccs.get(cc_key(section, nm)) != (m.chan, cc):
-                    continue
-                v = val / 127.0
-                vals[cc_key(section, nm)] = v
-                w = knobs.get((section, nm))
-                if w is not None:
-                    w.value = v
-                show(section, nm, curve(log, lo, hi, v, off))
-
-    midi.add(on_midi)
-
-    def load_patch(num):
-        """Put a patch on this channel. `K` picks the patch and the same
-        message carries the voice count, which is what the web editor
-        sends when you make a channel active."""
-        synth.wire("K%di%div%dZ" % (num, chan_num(), POLYPHONY))
-
-    preset = _Presets(scr.group, lambda num: choose_preset(num))
-
-    def choose_preset(num):
-        """Load a Juno preset onto this channel.
-
-        NO resend() afterwards, and that was the bug: resend replays the
-        panel's own knob values — which are K257's defaults — straight
-        over the preset that was just loaded, so the sound never changed.
-        The web editor does the opposite and reads the knob values BACK
-        out of AMY's live synth state once the patch has settled.
-
-        Until that readback exists the knobs keep showing K257's numbers
-        while the sound is the preset's. They are not lying about what
-        they will DO — turning one still sends that value — but they are
-        not describing what you are hearing."""
-        load_patch(num)
-
-    preset_b.callback = lambda _v: preset.open()
-
-    # ---- come up on channel 1, patch 257, exactly as asked
-    load_patch(PATCH)
-    resend()
-    globals_send()
-
-    # what the panel drew, for anything that has to drive it: surfer's
-    # nodes cannot be walked from Python, so a screen that wants to be
-    # tested says what it built — the same answer taskbar.layout() and
-    # the editor's scr.tools give.
-    scr.knobs = knobs
-    scr.knobcc = knobcc
-    scr.ccs = ccs
-    scr.on_midi = on_midi
-    scr.preset = preset
-    scr.vals = vals
-    scr.pages = pages
-    scr.state = state
+        # what the panel drew, for anything that has to drive it: surfer's
+        # nodes cannot be walked from Python, so a screen that wants to be
+        # tested says what it built — the same answer taskbar.layout() and
+        # the editor's scr.tools give.
+        self.knobs = knobs
+        self.knobcc = knobcc
+        self.ccs = ccs
+        self.on_midi = on_midi
+        self.preset = preset
+        self.vals = vals
+        self.pages = pages
 
     # No audio teardown, deliberately: this panel does not OWN a synth,
     # it adjusts one that was already there. Quitting a control surface
     # should leave the sound exactly as you set it. The MIDI subscription
-    # DOES go, though — it closes over this screen's widgets, and a dead
+    # DOES go, though - it closes over this screen's widgets, and a dead
     # screen taking controller messages is a traceback per knob move.
-    scr.quit_cb = lambda _s: midi.remove(on_midi)
-    scr.present()
-    return scr
+    def closing(self):
+        midi.remove(self.on_midi)
 
-
-scr = amyboard()
 
 if __name__ == "__main__":
     surfer.init(ui.W, ui.H)
+Amyboard().present()
+if __name__ == "__main__":
     ui.run_standalone()
