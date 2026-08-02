@@ -57,15 +57,58 @@ that our copies of those apps import.
 
 ## The app model
 
-`ui.py` is tulipcc's UIScreen without LVGL. An app is a `UIScreen`: a
-group to build into, a name, and hooks — `activate`, `deactivate`,
-`quit`, `frame`. Several are alive at once; one is on screen.
+`ui.py` is tulipcc's UIScreen without LVGL. A `UIScreen` is a group to
+build into, a name, and hooks — `activate`, `deactivate`, `quit`,
+`frame`. Several are alive at once; one is on screen.
+
+**An app is a `ui.App`**, which is a thin wrapper over one of those:
 
 ```python
-scr = ui.UIScreen("myapp", frame=step, quit=cleanup)
-scr.add(surfer.label("hello", 10, 10))
-scr.present()
+class Myapp(ui.App):
+    def build(self):                 # once, while the screen is made
+        self.beats = 0
+        self.ui.add(surfer.label("hello", 10, 10))
+
+    def frame(self):                 # every frame; False quits
+        self.beats += 1
+        return True
+
+
+Myapp().present()
 ```
+
+**Composition, not inheritance, and the reason is the NAMESPACE.** A
+UIScreen has nineteen names on it — `name`, `group`, `add`, `present`,
+`quit`, `running`, `subtitle`, `view`, `game`... — and an app subclassing
+it inherits all nineteen as things it may not use. `self.name` and
+`self.group` are exactly what a game wants to call its own variables,
+and shadowing one of them breaks the task bar rather than raising. So
+the machine goes on `self.ui` and **six names are reserved**: `ui`, and
+the five hooks `build` / `frame` / `activate` / `deactivate` /
+`closing`. Everything else on `self` is the app's.
+
+The name comes from the class, lower-cased (`class Bounce` is `bounce`),
+which is also what the launcher lists — so the file, the class and the
+task-bar slot cannot drift apart. `ui.App(name=...)` overrides it and
+`game=True` asks for the frame-rate lock, both for the cases that need
+them (the editor opens several at once; parallax is a game).
+
+`closing` is `quit` renamed, because `self.quit()` on an app that also
+has a `quit` HOOK reads as calling itself. Returning False from it
+refuses the quit — the editor's unsaved-changes window is the one caller.
+
+State is attributes, not a dict of strings. That is not only taste:
+measured on this MicroPython, an attribute read+write is **0.77x** the
+cost of the same through a dict, so `self.x_pos` is cheaper than
+`state["x_pos"]` as well as being readable. Where an app keeps a
+DOCUMENT rather than UI state — gamma9001's `patterns[p][ch][step]`,
+tracker's song, solitaire's `piles` — that stays a module-level
+structure, because it is data with indices and because the REPL pokes at
+it directly.
+
+`ui.UIScreen` itself is still there and still works; use it directly for
+a screen with no class behind it. Its hooks are then callbacks that take
+the screen (`def frame(scr)`).
 
 **The host owns the loop.** An app builds its UI and RETURNS; it may not
 sit in `while surfer.tick()`, because a loop that never returns is a loop
@@ -114,8 +157,8 @@ reaches the application; on macOS the system switcher is cmd+Tab, so
 alt+Tab does arrive. ctrl+Tab is free everywhere and is the one to
 document; alt+Tab is taken where it survives.
 
-**An app may REFUSE to quit**, by returning False from its `quit` hook:
-nothing is torn down and it stays on screen. One app uses it — the
+**An app may REFUSE to quit**, by returning False from its `closing` hook
+(`quit=` on a bare UIScreen): nothing is torn down and it stays on screen. One app uses it — the
 editor, which has to put an unsaved-changes question up and act on the
 answer — and it costs the rest nothing, since a hook that returns None
 goes straight through. It does mean the quit hook runs BEFORE
@@ -390,11 +433,11 @@ Python, so `taskbar.layout()` reports what the bar drew.
 
 `ui.modules()` is the scan (it also feeds the boot banner). **An app is
 one that follows the protocol**, decided by `is_app()` reading the source
-for `ui.UIScreen(` — NOT by importing it, since importing to find out
-would run it, and a half-finished scratch file in the user's directory is
-exactly what should not run. The marker has to be in CODE: `is_app`
-strips docstrings and comments first, because `synth.py` shows
-`ui.UIScreen(...)` in an example in its own docstring and a LIBRARY
+for `(ui.App)` or `ui.UIScreen(` — NOT by importing it, since importing
+to find out would run it, and a half-finished scratch file in the user's
+directory is exactly what should not run. The marker has to be in CODE:
+`is_app` strips docstrings and comments first, because `synth.py` shows
+`class Parallax(ui.App)` in an example in its own docstring and a LIBRARY
 offered in the launcher as something to run is worse than the scratch
 file the test exists to exclude. That keeps `dog.py`, the benchmarks (`bench`,
 `amybench`, which print rather than present) and the `amy` library out of
@@ -805,7 +848,7 @@ Two things follow for anything on the clock, and both were bugs first:
 
 What the hooks are FOR, from the two hard cases:
 
-- **voices** silences on `deactivate` as well as `quit`. AMY keeps
+- **voices** silences on `deactivate` as well as `closing`. AMY keeps
   sounding whatever it was last told, so a note held as you switch away
   would sustain for as long as you were gone.
 parallax is also the only app with a fail state: fly into a saucer and
@@ -869,9 +912,10 @@ bass = snd.Synth(polyphony=2, patch=1)   # an AMY instrument
 oscs = snd.Oscs(7)                       # raw oscillators
 song = snd.Seq(114)                      # sequencer slots ("tags")
 
-scr = ui.UIScreen("parallax", activate=lambda _s: snd.unmute(),
-                  deactivate=lambda _s: snd.mute(),
-                  quit=lambda _s: snd.release())
+class Parallax(ui.App):
+    def activate(self):     snd.unmute()
+    def deactivate(self):   snd.mute()
+    def closing(self):      snd.release()
 ```
 
 Those three hooks are the point, and `unmute` really is the mirror of
@@ -1484,8 +1528,8 @@ running" and opens another instead.
 `apps/editor.py` is the launcher entry point and is two lines; it exists
 because `ui.start()` runs an app by IMPORTING it, and `python/edit.py`
 cannot build a screen at import time — tulip.py imports it at boot to bind
-the `edit` name. It is in `FROZEN_APPS` because its source has no
-`ui.UIScreen(` for `is_app()` to find.
+the `edit` name. It is in `FROZEN_APPS` because its source has
+neither marker for `is_app()` to find.
 
 surfer's nodes cannot be walked from Python, so an editor screen says
 what it drew: `scr.tools` is the toolbar's rects and `scr.files` the
@@ -1639,13 +1683,12 @@ one file per app under `data/` in the user's directory, named after the
 app, holding a Python literal:
 
 ```python
-scr = ui.UIScreen("midicontrol")
-scr.save_data({"cc": [1, 2, 3]})
-d = scr.load_data({})                    # ...next boot
+self.ui.save_data({"cc": [1, 2, 3]})     # from inside a ui.App
+d = self.ui.load_data({})                # ...next boot
 appdata.save("name", obj) / appdata.load("name", default)   # without a screen
 ```
 
-**Keyed by `scr.app`, NOT `scr.name`.** The bar de-duplicates a second
+**Keyed by `scr.app`, NOT `scr.name`** (`self.ui.app`). The bar de-duplicates a second
 instance to `edit 2`; its settings are still the editor's. Getting this
 wrong gives every instance after the first its own private, empty
 configuration, which is why `UIScreen` now records both names.
