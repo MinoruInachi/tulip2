@@ -497,5 +497,78 @@ panned saucer warbles):
   bogus — the song was silent: amy's wire encoder str()s a TUPLE
   sequence= arg into "H(0, 192, 100)" garbage. Pass a LIST.)
 
-Rule: sequence music in AMY (sequence=[tick, period, tag] — list, not
-tuple); keep Python for event sounds only.
+Rule: sequence music in AMY (`ticks=[tick, period, tag]` — list, not
+tuple, and all THREE values); keep Python for event sounds only.
+
+(The kwarg was `sequence=` when this was measured; amy 1.2.111 renamed it
+to `ticks=` and made the last two values optional. Dropping `tag` is not a
+shorthand — it stores the event where nothing can cancel it. The numbers
+above are unaffected: it is the same `H` command on the wire.)
+
+## 2026-08-02: what a `send_raw()` actually costs, and the 18x that wasn't
+
+synth.py had carried this since 2026-07-27: *"the COST IS PER CALL, not
+per message: 114 sequencer writes cost 55.7 ms as 114 send_raw() calls
+and 2.7 ms as one — 18x, all of it Python/FFI plumbing rather than AMY."*
+It was the whole justification for `_send_raw_batch`, and it came up
+again because a scheduling message now owns the rest of its string
+(amy 1.2.111 — the payload behind one `H` may be several messages, which
+is a new ability, not a lost one), so `Seq` sends them one at a time.
+
+**It was wrong by an order of magnitude.** P4X, three runs inside 0.5%,
+using `Seq`'s own cached clear strings, the entire loop inside ONE timed
+statement, and an identical loop calling a no-op subtracted as control:
+
+| | us | per call |
+|---|---|---|
+| 114 no-op calls (control) | 566 | 5.0 |
+| 114 individual `send_raw()` | **1911** | |
+| 1 batched `send_raw()`, same 114 messages | **947** | |
+| `send_raw` itself, control subtracted | | **11.8** |
+| batching is worth | | **2.0x** |
+
+1.9 ms not 55.7, 12 us a call not 489, 2x not 18x.
+
+Where the old number came from: `babb36f` predates `c_amy.message()` and
+predates `Seq` caching its wire strings, and its loop built every message
+with the PYTHON `amy.message()` **inside the timed section** — ~550 us
+each, so 62.7 ms for 114 on its own, more than the 55.7 ms the slow arm
+was supposed to have cost in total. The two arms were not doing the same
+work; it was timing message construction, not calls.
+
+**2.0x is the ceiling, not the typical case.** A clear (`H0,0,7Z`) is the
+shortest message there is, so amy's parse is near nothing and the fixed
+per-call cost is the entire gap. Repeating it with real note events —
+2854 chars for the same 114 — measured **1.0x**: batching bought nothing
+at all, because parse dominates. For reference, amy's own ingest of 114
+sequencer writes is 16.5 us on a laptop (0.14 us a message, timed from C
+with no MicroPython in the path), so "not AMY" was always right.
+
+Consequence: unbatching `Seq` costs **~1 ms** per 114-slot wipe on the
+P4X, inside a 16.5 ms frame. Batching stays for everything else because
+it cannot hurt — but nothing depends on it.
+
+**This file already disagreed with itself and nobody noticed.** The
+2026-07-28 entry above records a batched `mute()` of 120 events at
+**2.8 ms** after the `c_amy.message()` and Seq-caching fixes. If a single
+batched call is 2.8 ms and unbatching really cost 18x, the unbatched form
+would be 50 ms — but the same entry attributes the whole 117 ms worst
+frame to `restart()` doing far more than sending. The 18x was measured
+before those fixes and never re-taken after them; the later numbers were
+the refutation sitting in the same document. **When an optimisation's
+justification predates two other optimisations on the same path, re-take
+it before quoting it.**
+
+### Two ways this measurement lies, both found the hard way
+
+- **Anything amy `printf`s during a timed region is milliseconds of
+  serial charged to the measurement.** A 60-char line at 115200 is
+  ~5 ms. Two shapes had to be thrown out before the numbers made sense:
+  periodic `vel=0` events make amy print `note off ... does not match
+  note on` at the tick rate, and far-future note-ons make it print
+  `forgotten pool overflow`. The first attempt read 230 ms for BOTH arms
+  and a 1.0x ratio — entirely printf. Assert the board printed nothing.
+- **A benchmark typed at the prompt measures the prompt** (the standing
+  warning in CLAUDE.md). Put the whole loop inside one statement and
+  carry a no-op control of the identical shape, so the loop's own 5 us an
+  iteration is subtracted rather than attributed to the thing under test.

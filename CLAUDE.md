@@ -580,13 +580,69 @@ the REPL. `frame()` only moves the playhead. Two consequences:
   note. A note sounds until the next one in that channel replaces it,
   which is what a tracker does anyway; `1` writes an explicit `===`.
 
-**Rebuilding the pattern is three messages, not eighty.** `Seq.set()`
-writes straight through while the block is live, so 79 events would be
-79 `send_raw` calls (~55 ms on the P4X — synth.py has the measurement).
+**Rebuilding the pattern coalesces.** `Seq.set()` writes straight through
+while the block is live, so every keystroke of an edit would send.
 Muting first puts the block in record-only mode, every `set()` then only
-builds its wire string, and `unmute()` sends the lot in one batch. An
-edit while playing is a wipe and a write. `frame()` coalesces, so a held
-key costs one rebuild and not one per character.
+builds its wire string, and `unmute()` writes the lot back. An edit while
+playing is a wipe and a write. `frame()` coalesces, so a held key costs
+one rebuild and not one per character.
+
+**That rebuild used to be ONE message and cannot be any more** — and the
+reason is amy 1.2.111 gaining an ability rather than losing one, which is
+the easy thing to get backwards. The wire is now
+`H<tick,period,tag><payload>`, where the payload is everything after the
+schedule command and **may itself be several `Z`-terminated messages**:
+one tag can fire a whole chord, or a note plus the sweep that shapes it.
+Verified — `H4,0,0i1n60l0.8Zi1n64l0.8Zi1n67l0.8Z` stores as one entry and
+plays all three.
+
+What follows is that N separate ENTRIES cannot share a call, because a
+second `H` in the same string is payload text rather than a command. So
+`_send_raw_batch` sends a scheduling message on its own call; everything
+else still batches. It fails silently otherwise — a batched wipe cancels
+its first tag and leaves the rest playing — which is why the rule is code
+and not a comment; see synth.py's `_schedules`.
+
+**Nothing exploits the payload yet.** `Seq` still puts one message in one
+slot, so a tracker row hitting four channels on one tick spends four tags
+on what could be one — against a budget that is a real constraint here
+(tracker asks for `CHANNELS * ROWS`). A `set_many()` is the obvious next
+move and is a design change, not part of the rename.
+
+What that costs is **one millisecond**, and the number this repo used to
+carry for it was wrong by an order of magnitude. Re-measured on the P4X
+(three runs inside 0.5%, `Seq`'s own cached clears, the whole loop in one
+timed statement, an identical no-op loop subtracted):
+
+| | |
+|---|---|
+| 114 no-op calls — the control | 566 us (5.0 us/call) |
+| 114 individual `send_raw()` | **1911 us** |
+| 1 batched `send_raw()`, same 114 | **947 us** |
+| `send_raw` itself | **11.8 us/call** |
+| what batching is worth | **2.0x** |
+
+So 1.9 ms, not the 55.7 ms this file claimed; 12 us a call, not 489; 2x,
+not 18x. The old figure (`babb36f`) predates `c_amy.message()` and predates
+`Seq` caching its strings, and was taken with a loop that built every
+message via the PYTHON `amy.message()` inside the timed section — ~550 us
+each, so 62.7 ms for 114 on its own, MORE than the 55.7 ms the slow arm
+was supposed to have cost in total. It was timing message building.
+
+**And 2.0x is the ceiling.** A clear is the shortest message there is, so
+parse is near nothing and the fixed per-call cost is the whole gap. With
+real note events (2854 chars for the same 114) parse dominates and the
+ratio measured **1.0x** — batching bought nothing. It is kept because it
+cannot hurt, not because anything depends on it.
+
+Two things that poisoned earlier attempts at this, both invisible until
+the numbers looked absurd: **anything amy printf's during a timed region
+is milliseconds of serial charged to the measurement** (a 60-char line at
+115200 is ~5 ms — periodic `vel=0` events made it print "note off does
+not match note on" at the tick rate, and far-future note-ons made it
+print "forgotten pool overflow"), and a benchmark typed at the prompt
+measures the prompt. Put the whole loop inside one statement, carry a
+no-op control, and assert the board printed nothing.
 
 Its keyboard is Impulse Tracker's, and **a character means different
 things in different columns**: `z s x d c v...` and `q 2 w 3 e...` are
@@ -1017,29 +1073,39 @@ default of 256 is just that — a default. `drivers/amy_p4.c` and
 for the same reason the osc and voice pools do: an app that allocates
 through synth.py must get the same answer on a laptop as on the board.
 
-The TABLE is cheap — `sequence_info_t` is 12 bytes, so 3 KB becomes
-12 KB, in PSRAM on the P4. **What is not free is the per-tick scan**:
-amy's `sequencer_process_tick` sweeps `0..highest_tag`, and `highest_tag`
-is a high-water mark that never comes down when a sequence is cleared. So
-the ceiling costs nothing by itself; *using* a high tag costs for the
-rest of the session.
+The TABLE is cheap — `sequence_info_t` is 16 bytes on the P4, so 4 KB
+becomes 16 KB, in PSRAM. **And as of 1.2.115 the per-tick scan is cheap
+too**, which is what makes the number free rather than merely affordable.
 
-Two things make 1024 safe regardless. synth.py packs `Seq` blocks from
-the BOTTOM, so `highest_tag` tracks what is actually allocated rather
-than the ceiling. And the number that bounds the worst case is the
-CATCH-UP BURST: `sequencer_check_and_fill` drains every elapsed tick in
-one call inside the render path, skipping ahead only past a full second
-of backlog — so at 240 BPM that is 192 ticks x 1024 entries ~= 2 ms,
-inside a 5.8 ms audio block. At 4096 the same burst is ~8 ms, longer than
-a block, which is where this stops being free and starts clicking.
+That is worth keeping the history of, because the shape of the old cost
+is the shape of a mistake that is easy to make again. `sequencer_process_tick`
+used to sweep `0..highest_tag`, a HIGH-WATER MARK that never came down
+once raised — so the ceiling cost nothing by itself, but *using* a high
+tag cost for the rest of the session. Two things kept 1024 safe:
+synth.py packs `Seq` blocks from the BOTTOM, so the mark tracked what was
+actually allocated; and the worst case was bounded by the CATCH-UP BURST
+(`sequencer_check_and_fill` drains every elapsed tick in one call inside
+the render path, so at 240 BPM that is 192 ticks x 1024 entries ~= 2 ms,
+inside a 5.8 ms audio block — at 4096 it is ~8 ms, longer than a block,
+which is where it would have started clicking).
 
-**shorepine/amy#1017** replaces that sweep with a list of the tags
-actually scheduled (measured 15.2x -> 0.9x for a lone sequence at tag
-4095); once it lands the ceiling is free at any size and the caveat
-above goes away. **#1016** is a heap overflow in the same function — a
-tag exactly equal to the ceiling wrote one entry past the end of the
-table. synth.py never emits one, since it allocates below `limits()`,
-but `amy.send(sequence="0,16,1024")` at the prompt would.
+**The anonymous pool is what made that urgent.** 1.2.111's `ticks=` made
+`tag` optional, and an untagged entry goes into a pool of 256 PAST the
+addressable range — indices 1024..1279 for us. That is what stops a user
+tag ever colliding with one, and it also meant a single untagged event
+landed at the very top of the table and pinned the sweep there
+permanently. **shorepine/amy#1017** (`57db108`, in 1.2.115) replaced the
+sweep with the occupied slots threaded through the table as an ascending
+list, so the cost is proportional to what is scheduled NOW and a cleared
+sequence really goes away. Ascending deliberately: two sequences hitting
+the same tick play in slot order, and an insertion-ordered list would
+make a pattern sound different after an edit.
+
+**#1016** — a heap overflow in the same function, where a tag exactly
+equal to the ceiling wrote one entry past the end of the table — is
+**fixed** in 1.2.111: the bound went from `tag > max_sequences` to `>=`.
+synth.py never emitted one anyway, since it allocates below `limits()`,
+but `amy.send(ticks="0,16,1024")` at the prompt did.
 
 ## `import tulip` is a name amy also wants
 

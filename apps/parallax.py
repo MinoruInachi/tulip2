@@ -335,7 +335,7 @@ class Parallax(ui.App):
             auto = None
 
         # ---- sound: AMY, through synth.py ------------------------------
-        # A Juno-6 groove sequenced with AMY timestamps (jitter-free no
+        # A Juno-6 groove sequenced in AMY's C sequencer (jitter-free no
         # matter what the frame loop does), DX7 zaps for the laser, and one
         # raw panned osc per saucer for its warble. This doubles as the
         # audio+graphics stress test: the sequencer, the game, and the

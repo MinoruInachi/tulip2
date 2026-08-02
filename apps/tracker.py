@@ -59,14 +59,26 @@ That has one hard consequence, and it is the design's real constraint:
   explicit `===` cut when you want the silence. A cut is one event and
   costs one slot like anything else.
 
-REBUILDING THE PATTERN IS THREE MESSAGES, not eighty. `Seq.set()` writes
-straight through when the block is live, so writing 79 events one at a
-time would be 79 `send_raw` calls (~55 ms on the P4X, measured in
-synth.py). Muting the block first puts it in record-only mode; every
-`set()` then just builds its wire string, and `unmute()` sends the lot in
-one batch. So an edit while playing costs a wipe, a write, and nothing
+REBUILDING THE PATTERN IS ONE REBUILD, not one per keystroke. `Seq.set()`
+writes straight through when the block is live, so an edit would send on
+every character. Muting the block first puts it in record-only mode;
+every `set()` then just builds its wire string, and `unmute()` writes
+them back. So an edit while playing costs a wipe and a write and nothing
 else — which is what makes typing notes into a running pattern feel like
 typing rather than like waiting.
+
+The wipe and the write used to be ONE `send_raw` each and are now one per
+event, because a scheduling message owns the rest of its string (see
+synth.py's `_schedules`). That is N extra binding calls at 11.8 us each
+on the P4X — about a millisecond for a full block, measured — and nothing
+more, since the wire strings are still cached. The caching and the
+coalescing above are what actually keep a held key from costing a rebuild
+a character.
+
+Worth revisiting here specifically: amy 1.2.111 lets ONE tag carry
+several messages, and a row is up to four channels firing on one tick.
+That is a 4x saving on the slot budget above — four tags per row today,
+one if `synth.Seq` grows a way to write a whole row at once.
 
 A CHANNEL IS A `synth.Synth` — EXCEPT A DRUM CHANNEL, WHICH IS AMY'S.
 Patches 0..127 are the Juno-6, 128..255 the DX7 and 384.. the Gamma9001
@@ -464,8 +476,8 @@ def rebuild():
     """Write the current pattern into AMY's sequencer.
 
     Muted first and unmuted after, which is the whole performance story:
-    a muted Seq records what it is told without sending, so the wipe and
-    the write are one batched message each instead of one per event."""
+    a muted Seq records what it is told without sending, so an edit costs
+    one wipe and one write however many cells it touched."""
     state["seq_dirty"] = False
     was_playing = state["playing"]
     seq.mute()

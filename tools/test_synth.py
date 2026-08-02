@@ -39,16 +39,19 @@ def check(what, ok, detail=""):
 # this is the real message string every time -- including the ones the
 # apps send directly for machine-wide things like tempo.
 sent = []
+calls = []                          # the RAW send_raw strings, unsplit
 _amy = synth._wire
 if _amy is not None:
     _real = _amy.send_raw
 
     def _spy(m):
-        # synth.py batches the sequencer block into one send_raw (18x
+        # synth.py batches non-scheduling messages into one send_raw (18x
         # cheaper -- see _send_batch), so one call can carry many
         # messages. Split them back out: every check below counts
         # MESSAGES, and a batch would otherwise read as a single one that
-        # matches every pattern at once.
+        # matches every pattern at once. `calls` keeps the unsplit string
+        # for the one check that is ABOUT the batching (below).
+        calls.append(m)
         for part in m.split("Z"):
             if part:
                 sent.append(part + "Z")
@@ -56,10 +59,13 @@ if _amy is not None:
     _amy.send_raw = _spy
 
 
-# 'H' is amy's wire code for `sequence`, and it is not necessarily first
-# in the message -- amy sorts the fields by its own priority, so a
-# sequenced note comes out as "v1016w9...H36,192,3Z". Search, don't
-# startswith.
+# 'H' is amy's wire code for `ticks`. It IS first in the message as of
+# amy 1.2.111 -- the parser only honours it as a scheduling command when
+# it leads, so the keyword map sorts it ahead of everything else -- but
+# this searches rather than startswith()ing, because what the check is
+# about is "did a sequencer write happen", not where amy chose to put the
+# command. It read "v1016w9...H36,192,3Z" before the rename and reads
+# "H36,192,3v1016w9...Z" now, and both should count.
 def seq_writes():
     return [m for m in sent if "H" in m and "H0,0," not in m]
 
@@ -128,6 +134,7 @@ before = len(song._events)
 check("parallax's song is in the sequencer", before > 0, str(before))
 
 del sent[:]
+del calls[:]                        # kept across BOTH halves of the cycle
 host.present()                      # parallax deactivates
 deleted = seq_deletes()
 check("deactivate deletes every song slot", len(deleted) >= before,
@@ -140,6 +147,25 @@ check("activate writes every song slot back", len(rewritten) == before,
       "%d rewrites for %d slots" % (len(rewritten), before))
 check("the song is still %d slots" % before, len(song._events) == before,
       str(len(song._events)))
+
+# ...and each of those went out ALONE. A scheduling message owns the rest
+# of its string: everything after the 'H' is that entry's PAYLOAD, and the
+# payload is allowed to be several Z-terminated messages (that is the
+# point of it -- one tag can fire a chord). So two separate ENTRIES
+# sharing one send_raw() is one entry holding the other as payload text,
+# and the same batched CLEAR cancels its first tag and leaves the rest
+# playing. Nothing raises and nothing prints; the only evidence is a
+# backgrounded app that never went quiet. This is the check that synth.py
+# is still splitting them (see _schedules).
+def _msgs(call):
+    return [p for p in call.split("Z") if p]
+
+fat = [c for c in calls if c[:1] == "H" and len(_msgs(c)) > 1]
+check("a scheduling message is sent alone", not fat,
+      "%d batched: %s" % (len(fat), fat[:1]))
+buried = [c for c in calls if c[:1] != "H" and "H" in c]
+check("...and never buried mid-batch", not buried,
+      "%d: %s" % (len(buried), buried[:1]))
 
 # and the engine drone, which is a raw osc: mute silences it, unmute has
 # to send back the whole accumulated state (wave AND filter AND vel), not
@@ -178,6 +204,42 @@ again = synth.Synth(polyphony=2, tag="after")
 check("a freed synth number is handed out again",
       again.number in nums, "%d of %s" % (again.number, nums))
 again.release()
+
+
+# ---- 4. one slot, several messages --------------------------------------
+# amy's schedule command owns the rest of its string, and the payload may
+# be several Z-terminated messages -- so a chord is ONE tag, not three.
+# That is the property that stops separate entries sharing a call, so the
+# two are worth testing together.
+del sent[:]
+del calls[:]
+chord = synth.Seq(4, tag="chordy")
+chord.set_many(0, [dict(synth=1, note=60, vel=1),
+                   dict(synth=1, note=64, vel=1),
+                   dict(synth=1, note=67, vel=1)], tick=0, period=192)
+w = chord._wires[0]
+check("set_many writes ONE slot", len(chord._events) == 1,
+      str(len(chord._events)))
+check("...as ONE send_raw call", len(calls) == 1, str(calls))
+check("...carrying three messages", w.count("Z") == 3, repr(w))
+check("...with the schedule leading, once",
+      w[:1] == "H" and "H" not in w[1:], repr(w))
+
+# a plain set() is the same path with one message, so it must not have
+# grown a second H or lost its own
+chord.set(1, tick=48, period=192, synth=1, note=72, vel=1)
+w1 = chord._wires[1]
+check("set() is still one message, one schedule",
+      w1[:1] == "H" and "H" not in w1[1:] and w1.count("Z") == 1, repr(w1))
+
+# and the whole chord goes away with its one tag
+del calls[:]
+chord.clear(0)
+check("clearing the tag is one message", len(chord._events) == 1,
+      str(len(chord._events)))
+check("...and it is a clear of that slot",
+      any("H0,0,%d" % chord.base in c for c in calls), str(calls))
+chord.release()
 
 print()
 if fails:

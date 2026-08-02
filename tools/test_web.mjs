@@ -236,20 +236,44 @@ async function main() {
 
     // Every app in the manifest imports. `ui.modules()` is the launcher's
     // own scan, so this is exactly the list a user can tap.
+    //
+    // QUIT EACH ONE BEFORE THE NEXT. Importing an app RUNS it, and an app
+    // ends by present()ing itself, so a bare loop leaves every app it has
+    // touched alive at once -- and the machine's ceiling is ui.MAX_APPS
+    // (12, the task bar's number). Past the twelfth every remaining app
+    // failed with TooManyApps, which reads exactly like nine broken apps
+    // and is really the harness holding them all open. What this check is
+    // about is "does the module import without a traceback", one at a
+    // time; keeping them running is no part of that.
+    //
+    // sys.modules.pop first, for ui.start()'s reason: a module only
+    // EXECUTES on its first import, so without it a re-run of this loop
+    // would silently pass by doing nothing at all.
     page.console.length = 0;
     await page.py(
-      "import ui\n" +
+      "import sys, ui\n" +
       "for _n in ui.modules():\n" +
       "    try:\n" +
+      "        sys.modules.pop(_n, None)\n" +
       "        __import__(_n)\n" +
       "        print('APP-OK', _n)\n" +
       "    except Exception as _e:\n" +
-      "        print('APP-BAD', _n, repr(_e))\n");
+      "        print('APP-BAD', _n, repr(_e))\n" +
+      "    for _s in ui.apps()[1:]:\n" +   // [0] is the REPL: nothing to quit to
+      "        try:\n" +
+      "            _s.quit()\n" +
+      "        except Exception as _e:\n" +
+      "            print('APP-BAD', _n, 'quit', repr(_e))\n" +
+      "print('APP-LEFT', len(ui.apps()) - 1)\n");
     await sleep(2500);
     const ok = page.console.filter((l) => l.startsWith("APP-OK"));
     const bad = page.console.filter((l) => l.startsWith("APP-BAD"));
+    const left = page.console.find((l) => l.startsWith("APP-LEFT")) || "";
     check(ok.length > 0, "the launcher's apps import", ok.length + " of them");
     check(bad.length === 0, "no app failed to import", bad.join(" | "));
+    // If this is not 0 the loop above stopped tidying up, and the next
+    // thing to fail would be an unrelated app blamed for the ceiling.
+    check(left.trim() === "APP-LEFT 0", "...and each was quit again", left);
 
     // The music apps specifically — they are the ones that need amy, and
     // they are new to this build.

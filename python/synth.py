@@ -218,8 +218,11 @@ def tempo(new=None):
 
 
 def ticks_ms():
-    """AMY's clock, for scheduling a message a few ms out (`time=`).
-    0 with no AMY, which no one will be scheduling against."""
+    """AMY's millisecond clock — a time base that advances as audio is
+    rendered rather than as frames go by. NOT a way to schedule anything:
+    amy dropped `time=` in 1.2.111 and the sequencer's `ticks=` is the
+    only scheduling primitive there is now (see Seq). 0 with no AMY, so
+    a caller reading it as a clock needs a fallback."""
     return c_amy.ticks_ms() if _live else 0
 
 
@@ -261,9 +264,10 @@ def wire(*msgs):
     own `i%iv2f%v` to fill in. Rebuilding those as keywords would mean
     writing a second copy of AMY's grammar and keeping it in step.
 
-    Batched, so N of them cost one call and not N (the note on
-    _send_raw_batch has the 18x measurement), and dropped when there is
-    no AMY, like every other send here — so an app has one code path."""
+    Batched, so N of them cost one call and not N (worth about 2x on the
+    P4X — the note on _send_raw_batch has the measurement), and dropped
+    when there is no AMY, like every other send here, so an app has one
+    code path."""
     _send_raw_batch(msgs)
 
 
@@ -277,19 +281,91 @@ def _send(**kw):
 
 # A wire message is self-terminating (amy.message() returns "...Z"), so N
 # of them concatenate into one string that the parser walks in one go.
-# That matters because the COST IS PER CALL, not per message: measured on
-# the P4X, 114 sequencer writes cost 55.7 ms as 114 send_raw() calls and
-# 2.7 ms as one — 18x, all of it Python/FFI plumbing rather than AMY.
+# This used to claim the COST IS PER CALL, not per message, at 18x: 114
+# sequencer writes as 55.7 ms unbatched against 2.7 ms batched.
+#
+# **THAT 18x WAS WRONG BY AN ORDER OF MAGNITUDE.** Re-measured on the
+# P4X, three runs inside 0.5%, using Seq's own cached clear strings, the
+# whole loop inside ONE timed statement, and an identical loop calling a
+# no-op subtracted as the control:
+#
+#     114 no-op calls (the control)      566 us     5.0 us/call
+#     114 individual send_raw()         1911 us
+#     1 batched send_raw(), same 114     947 us
+#     -> send_raw itself                          11.8 us/call
+#     -> batching is worth                         2.0x
+#
+# So 1.9 ms, not 55.7; 12 us a call, not 489; 2x, not 18x. The old
+# number was taken (babb36f) before c_amy.message() existed and before
+# Seq cached its strings, with a loop that built every message via the
+# PYTHON amy.message() inside the timed section — ~550 us each, which is
+# 62.7 ms for 114 on its own, MORE than the 55.7 ms the slow arm was
+# supposed to have cost in total. It was timing message building, and the
+# two arms were not doing the same work.
+#
+# And 2.0x is the CEILING, not the typical case. A clear is the shortest
+# message there is, so amy's parse is near nothing and the fixed per-call
+# cost is the whole difference. With real note events (2854 chars for the
+# same 114) parse dominates and the ratio measured **1.0x** — batching
+# bought nothing at all. Batching is kept because it cannot hurt and
+# still helps the short-message case; it is not load-bearing.
 #
 # 114 is not a hypothetical: it is parallax's song, and it deletes and
-# rewrites the whole block every time you die and restart. That was two
-# ~54 ms stalls INSIDE a frame (measured: a 91 ms death frame and a 174 ms
-# restart frame, dragging parallax's minimum to 5 fps).
+# rewrites the whole block every time you die and restart.
 #
 # Chunked by characters rather than sent as one unbounded string: 2626
 # chars is the longest run actually measured working here, so stay near
 # it instead of assuming the parser has no ceiling.
 _BATCH_CHARS = 2048
+
+# ...EXCEPT that a scheduling message OWNS THE REST OF THE STRING, so it
+# is the last thing in its call. This is not amy losing an ability, it is
+# amy 1.2.111 GAINING one, and reading it as a regression is the mistake
+# to avoid: the wire is now
+#
+#     H<tick,period,tag><payload>
+#
+# where the payload is everything after the schedule command and MAY BE
+# SEVERAL Z-TERMINATED MESSAGES. One tag can therefore fire a whole
+# chord, or a note plus the filter sweep that shapes it, as one entry.
+# Verified against 1.2.112 — stored whole, and all three play:
+#
+#     send:  H4,0,0i1n60l0.8Zi1n64l0.8Zi1n67l0.8Z
+#     stored tag 0 tick 4 period 0 wire "i1n60l0.8Zi1n64l0.8Zi1n67l0.8Z"
+#     fires: all three notes (note-offs for all three drew no complaint;
+#            the same check on notes that never sounded prints two)
+#
+# The consequence for US is that N SEPARATE ENTRIES cannot share a call,
+# because a second 'H' in the same string is payload TEXT rather than a
+# command. Same 1.2.112, the shape this module used to send:
+#
+#     send:  H0,192,0i1n36l1ZH48,192,1i1n38l1ZH96,192,2i1n40l1Z
+#     stored tag 0 wire "i1n36l1ZH48,192,1i1n38l1ZH96,192,2i1n40l1Z"
+#            (tags 1 and 2 never written)
+#
+# and the wipe is the worse half, since it is what deactivate and quit
+# run: `H0,0,0ZH0,0,1ZH0,0,2Z` clears tag 0 and LEAVES 1 and 2 playing.
+# Nothing raises and nothing prints, which is why this is a rule in code
+# rather than a note somebody has to remember.
+#
+# WHAT IS NOT EXPLOITED YET: `Seq` still puts one message in one slot, so
+# a tracker row that hits four channels on one tick spends four tags on
+# what could now be one. The slot budget is a real constraint here
+# (tracker asks for CHANNELS * ROWS), so a set_many() is worth having —
+# it is a design change rather than part of the rename, so it is not in
+# this commit.
+#
+# WHAT IT COSTS is N-1 extra send_raw() calls and nothing else — Seq
+# caches its wire strings (see _build), so mute/unmute build nothing and
+# c_amy.message() is not on this path at all. At the 11.8 us a call
+# measured above, a 114-slot wipe goes from 0.95 ms to 1.91 ms: **one
+# millisecond**, inside a 16.5 ms frame. Every OTHER kind of message
+# still batches — `amy_play_message` loops as it always did — so this
+# costs the sequencer about a millisecond and nothing else anything.
+def _schedules(m):
+    """Is this a sequencer write? Then it is the last thing in its call —
+    everything after its 'H' is that entry's payload."""
+    return m[:1] == "H"
 
 
 # c_amy.message() is amy.message() rewritten in C: ~590 us a message in
@@ -330,12 +406,23 @@ if _live:
 def _send_raw_batch(wires):
     """Send an iterable of ALREADY-BUILT wire strings in as few calls as
     possible. The half of _send_batch that does not build anything, split
-    out because Seq caches its strings — see Seq._build."""
+    out because Seq caches its strings — see Seq._build.
+
+    A scheduling message goes out on its OWN call (see _schedules), and
+    the check lives here rather than at the four call sites because
+    getting it wrong is silent. Callers that never schedule — wire(),
+    _send_batch — pay one string compare a message for that."""
     if not _live:
         return
     buf, n = [], 0
     for m in wires:
         if m is None:
+            continue
+        if _schedules(m):
+            if buf:
+                _wire.send_raw("".join(buf))
+                buf, n = [], 0
+            _wire.send_raw(m)
             continue
         if n + len(m) > _BATCH_CHARS and buf:
             _wire.send_raw("".join(buf))
@@ -564,7 +651,7 @@ class Oscs(_Alloc):
 
         o = synth.Oscs(8, tag="gamma9001")
         o.send(3, wave=amy.PCM, preset=19, note=60, vel=0.8)
-        o.osc(3)            # the AMY number, for a sequence= message
+        o.osc(3)            # the AMY number, for a ticks= message
         o.off(3)
         o.release()
 
@@ -661,6 +748,9 @@ class Seq(_Alloc):
 
         s = synth.Seq(128, tag="gamma9001")
         s.set(17, tick=36, period=192, synth=drums.number, note=36, vel=1)
+        s.set_many(18, [dict(synth=1, note=60, vel=1),      # ONE slot,
+                        dict(synth=1, note=64, vel=1)],     # a whole chord
+                   tick=0, period=192)
         s.clear(17)
         s.release()
 
@@ -692,7 +782,7 @@ class Seq(_Alloc):
         # put the one-off cost in the first mute() -- which for a game is
         # the first death frame, i.e. exactly the frame this cache exists
         # to protect. Construction is not in anyone's frame.
-        self._clears = ([_message(sequence=[0, 0, t])
+        self._clears = ([_message(ticks=[0, 0, t])
                          for t in range(base, base + count)] if _live else [])
         _Alloc.__init__(self, tag)
 
@@ -705,9 +795,34 @@ class Seq(_Alloc):
     def set(self, i, tick=0, period=0, **kw):
         """Write one slot. kw is a normal amy.send() — synth= or osc=,
         note, vel, whatever the event should do when it fires."""
+        self.set_many(i, [kw], tick=tick, period=period)
+
+    def set_many(self, i, msgs, tick=0, period=0):
+        """Write ONE slot that fires SEVERAL messages — a chord, or a note
+        plus the filter move that shapes it, on one tag.
+
+            s.set_many(4, [dict(synth=1, note=60, vel=1),
+                           dict(synth=1, note=64, vel=1),
+                           dict(synth=1, note=67, vel=1)], tick=0, period=192)
+
+        `msgs` is a list of amy.send() kwargs; they fire in order, at the
+        same tick, and clear together because they are one tag.
+
+        This exists because amy's scheduling command owns the rest of its
+        string: `H<tick,period,tag><payload>` and the payload may be any
+        number of Z-terminated messages (see _schedules). It is the same
+        property that stops separate ENTRIES sharing a call, so the thing
+        that costs a call per slot is also what buys this.
+
+        Worth reaching for when SLOTS are the constraint rather than
+        messages, which for a pattern app is usual: a four-channel
+        tracker row is four tags as four set() calls and one as a
+        set_many(), against a block whose size is `CHANNELS * ROWS`."""
         self._check()
-        self._events[i] = (tick, period, kw)
-        self._wires[i] = self._build(i, tick, period, kw)
+        if not msgs:
+            raise ValueError("set_many needs at least one message")
+        self._events[i] = (tick, period, msgs)
+        self._wires[i] = self._build(i, tick, period, msgs)
         if not self.muted:
             self._write(i)
 
@@ -716,8 +831,9 @@ class Seq(_Alloc):
         self._events.pop(i, None)
         self._wires.pop(i, None)
         # MUST be a list: amy's wire encoder str()s a tuple whole and the
-        # parser then reads garbage.
-        _send(sequence=[0, 0, self.slot(i)])
+        # parser then reads garbage. And it must be THREE values -- see
+        # _build.
+        _send(ticks=[0, 0, self.slot(i)])
 
     def clear_all(self):
         self._check()
@@ -725,7 +841,7 @@ class Seq(_Alloc):
         self._wires = {}
         self._wipe()
 
-    def _build(self, i, tick, period, kw):
+    def _build(self, i, tick, period, msgs):
         """The wire string for one slot, built ONCE and kept.
 
         `amy.message()` costs ~550 us on the P4X — it slices the keyword
@@ -736,37 +852,58 @@ class Seq(_Alloc):
         events cost ~75 ms of pure string construction, inside the frame
         you die in.
 
-        A wire string is a pure function of (tick, period, slot, kw) and
+        A wire string is a pure function of (tick, period, slot, msgs) and
         set() is the ONLY thing that changes any of those, so it can be
         built there and joined later. Measured on the P4X: 550 us a
         message to build, 3.0 us to reuse one — 180x, and it is the same
         bytes either way.
+
+        The SCHEDULE GOES ON THE FIRST MESSAGE ONLY and the rest follow it
+        raw: `H<tick,period,tag><msg0>Z<msg1>Z...`. amy takes everything
+        after the schedule command as that entry's payload and plays all
+        of it when the tag fires, which is what set_many() is.
+
+        ALWAYS three values in that command. amy 1.2.111 made `tag`
+        optional, and a 1- or 2-value `ticks=` is not a shorthand: it
+        stores the event in an anonymous pool PAST the addressable tag
+        range, where nothing can cancel or replace it. Every slot this
+        class hands out is one an app expects to be able to rewrite and to
+        delete on mute(), so the tag is never left off.
         """
         if not _live:
             return None
-        m = dict(kw)
-        m["sequence"] = [tick % period if period else tick, period,
+        head = dict(msgs[0])
+        head["ticks"] = [tick % period if period else tick, period,
                          self.slot(i)]
-        return _message(**m)
+        wire = _message(**head)
+        for m in msgs[1:]:
+            wire += _message(**m)
+        return wire
 
     def _write(self, i):
         _send_raw_batch((self._wires.get(i),))
 
     def _wipe(self):
-        # Batched, and built once: this is `count` messages and it runs
-        # inside the frame that an app dies in (see _send_batch). The
-        # clears depend only on base and count, which never change for
-        # the life of the block, so rebuilding them per mute() was the
-        # same waste as rebuilding the events — and once the events were
-        # cached it was the LARGER half: measured 36.5 ms against
-        # unmute's 4.8. Built lazily so a Seq nobody mutes never pays.
+        # Built once: this is `count` messages and it runs inside the
+        # frame that an app dies in (see _send_batch). The clears depend
+        # only on base and count, which never change for the life of the
+        # block, so rebuilding them per mute() was the same waste as
+        # rebuilding the events — and once the events were cached it was
+        # the LARGER half: measured 36.5 ms against unmute's 4.8.
+        #
+        # These used to share one call and cannot now — a clear is a
+        # scheduling message, so it owns the rest of its string and a
+        # batch of them cancels only the first tag. See _schedules. It
+        # costs about a millisecond for a whole block; the caching is
+        # what was doing the real work anyway.
         _send_raw_batch(self._clears)
 
     def _mute(self):
         self._wipe()
 
     def _unmute(self):
-        # Nothing is built here: set() did it. This is a join and a write.
+        # Nothing is built here: set() did it. This is `count` writes,
+        # one call each — see _schedules for why they cannot share one.
         _send_raw_batch(self._wires.values())
 
     def _release(self):

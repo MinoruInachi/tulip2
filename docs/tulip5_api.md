@@ -849,6 +849,9 @@ oscs.off(0)
 oscs.all_off()
 
 song.set(0, tick=0, period=16, note=36, vel=1)   # one event in slot 0
+song.set_many(1, [dict(note=60, vel=1),          # ONE slot, several
+                  dict(note=64, vel=1)],         # messages — a chord
+              tick=0, period=16)
 song.clear(0)
 song.clear_all()
 
@@ -869,6 +872,10 @@ Rules that are easy to break and hard to notice:
   not music anyone asked to keep hearing.
 - **Never `sequencer_run=0`.** That stops the whole machine, including
   every other app's pattern. Mute your own `Seq` instead.
+- **Slots are the scarce thing, not messages.** One tag can fire several
+  messages — that is what `set_many()` is — so a chord, or a note plus
+  the filter move that shapes it, costs one slot rather than three. Reach
+  for it whenever events share a tick.
 - **There is one tempo.** Read it with `synth.tempo()` and adopt it;
   do not re-assert your own on activate, or switching windows drags the
   tempo around.

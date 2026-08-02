@@ -248,7 +248,17 @@ def snd_play(note):
 
 
 def snd_release():
-    voice.send(0, vel=0)
+    # Guarded because QUIT RUNS closing AND THEN deactivate: closing has
+    # already handed the oscillator back by the time deactivate asks for
+    # a note-off, and sending to a released Alloc raises rather than
+    # being ignored (synth.py's _check, which is what catches a real
+    # use-after-release). That ordering is deliberate in ui.quit() -- a
+    # refused quit must not leave the app hidden -- so the contract is
+    # that deactivate stays safe to run after closing. Without this,
+    # quitting tb303 raised `ValueError: oscs was released` and the task
+    # bar's red x printed a traceback.
+    if voice.live:
+        voice.send(0, vel=0)
 
 
 def snd_silence():

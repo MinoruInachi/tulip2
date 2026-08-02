@@ -332,7 +332,7 @@ static bool tulip_amy_start(void)
     c.max_oscs = 1024;
     c.max_voices = 192;
 
-    /* 1024 sequencer slots, four times amy's default of 256.
+    /* 1024 addressable sequencer tags, four times amy's default of 256.
      *
      * The TABLE is cheap: sequence_info_t is 12 bytes, so this is 3 KB
      * -> 12 KB, and on the P4 it lands in PSRAM with everything else
@@ -352,9 +352,18 @@ static bool tulip_amy_start(void)
      * 4096 the same burst is ~8 ms, longer than a block, which is where
      * this stops being free and starts clicking.
      *
-     * shorepine/amy#1017 replaces the sweep with a list of the tags that
-     * are actually scheduled; once that lands the ceiling is free at any
-     * size and this comment's caveat goes away. */
+     * AMY 1.2.111 adds 256 ANONYMOUS slots PAST this number, for the 1-
+     * and 2-value ticks= forms that carry no tag, so the table is really
+     * 1280 entries.
+     *
+     * THE SCAN CAVEAT ABOVE IS HISTORY as of 1.2.115: shorepine/amy#1017
+     * threads the occupied slots through the table as an ascending list,
+     * so a tick costs what is scheduled NOW rather than the high-water
+     * mark, and a cleared sequence really goes away. The anonymous pool
+     * is what made that urgent -- an untagged event lands at index 1024+
+     * and used to pin the sweep at the top of the table for the rest of
+     * the session. Kept here because the old shape is a mistake that is
+     * easy to reintroduce, not because it still bites. */
     c.max_sequencer_tags = 1024;
 
     /* big structures to PSRAM (32 MB), block/fbl stay internal for the
@@ -967,11 +976,12 @@ static mp_obj_t c_amy_message(size_t n_args, const mp_obj_t *pos,
         if (found < 0)
             return mp_const_none;                /* unknown: let Python raise */
         if (v == mp_const_none) {
-            /* time=None and sequence=None are ignored; any other None is
-             * an error, and Python is where that error should come from. */
+            /* ticks=None is ignored; any other None is an error, and
+             * Python is where that error should come from. (This was
+             * time= and sequence= before amy 1.2.111 folded both into
+             * ticks=; amy.message() has the matching single case.) */
             if (q == amy_kw_qstr(found) &&
-                (strcmp(AMY_KW[found].name, "time") == 0 ||
-                 strcmp(AMY_KW[found].name, "sequence") == 0))
+                strcmp(AMY_KW[found].name, "ticks") == 0)
                 continue;
             return mp_const_none;
         }
