@@ -79,6 +79,7 @@ TAB_W = 520
 SRC_X = TAB_W + 24
 PANE_Y = (TAB_H + 6, TAB_H + 6 + (H - TAB_H - 12) // 2 + 2)
 PANE_H = (H - TAB_H - 12) // 2
+MID = PANE_H // 2              # the zero line, in every view that has one
 
 POINTS = 256                   # scope points per channel: one per block sample
 BINS = 64                      # spectrum bars
@@ -211,90 +212,100 @@ def _hot(n=32):
 HOT = _hot()
 
 
-def main():
-    scr = ui.UIScreen("audioview")
-    scr.add(surfer.rect(0, 0, W, H, BG))
 
-    tabs = surfer.tabs(0, 0, TAB_W, TAB_H + 1, VIEWS, TAB_H, PANE_BG,
-                       surfer.rgb(20, 22, 30))
-    scr.add(tabs)
-    # THE SOURCE: what amy rendered, or what came in the ADC. A radio
-    # rather than two checkboxes, because it is one choice with two
-    # answers — which is the whole distinction the widget exists for.
-    src = surfer.radio(SRC_X, 4, ("AMY out", "Audio in"), False)
-    scr.add(src)
-    stat = surfer.label("", SRC_X + src.node.w + 20, 9, DIM, ui.FONT_SMALL)
-    scr.add(stat)
+class Audioview(ui.App):
+    def build(self):
+        root = self.ui
+        root.add(surfer.rect(0, 0, W, H, BG))
 
-    def source(i):
+        self.tabs = surfer.tabs(0, 0, TAB_W, TAB_H + 1, VIEWS, TAB_H, PANE_BG,
+                                surfer.rgb(20, 22, 30))
+        root.add(self.tabs)
+        self.tabs.callback = self.switched
+        # THE SOURCE: what amy rendered, or what came in the ADC. A radio
+        # rather than two checkboxes, because it is one choice with two
+        # answers -- which is the whole distinction the widget exists for.
+        self.src = surfer.radio(SRC_X, 4, ("AMY out", "Audio in"), False)
+        root.add(self.src)
+        self.src.callback = self.source
+        self.stat = surfer.label("", SRC_X + self.src.node.w + 20, 9, DIM,
+                                 ui.FONT_SMALL)
+        root.add(self.stat)
+
+        # ONE image per channel, shared by every view: 1024 x 250 is half a
+        # megabyte, and four views' worth would be four megabytes of PSRAM
+        # for pictures only one of which is on screen.
+        self.imgs, self.layers = [], []
+        for ch in range(2):
+            img = surfer.image_new(W, PANE_H, 0)      # 0 = opaque 565
+            img.fill(PANE_BG)
+            lay = surfer.layer(img, 0, PANE_Y[ch], W)
+            lay.fast_scroll(True)
+            root.add(lay)
+            self.imgs.append(img)
+            self.layers.append(lay)
+        root.add(surfer.label("L", 8, PANE_Y[0] + 4, DIM, ui.FONT_SMALL))
+        root.add(surfer.label("R", 8, PANE_Y[1] + 4, DIM, ui.FONT_SMALL))
+
+        self.view, self.cursor, self.acc = 0, 0, 0.0
+        self.ms, self.blocks, self.dsum, self.rate = 0.0, 0, 0, 0.0
+        self.t0 = time.ticks_ms()
+        self.detail, self.every, self.skip = 1.0, 1, 0
+        self.erase_redraw, self.last = False, [None, None]
+        # the wall clock, and the panel's own period to hold it against --
+        # a machine fact, asked for rather than guessed
+        self.wall_t0, self.wall, self.late = None, 0.0, 0
+        self.period = 1000.0 / max(1.0, surfer.frame_rate(ui.HOST_FPS))
+        # AUTO GAIN, and a scope wants one: AMY's output at a comfortable
+        # listening level is a few thousand of 32768, which at 1:1 is a
+        # flat line with a wobble. This is the decaying peak the last few
+        # seconds reached; the trace is scaled to it, so a quiet patch
+        # still fills the pane and a loud one still fits inside it.
+        self.gain = 0.05
+
+        self.clear()
+        self.erase_redraw = self.pick_erase()
+        self.clear()
+        # surfer nodes cannot be walked from Python, so the app says what
+        # it drew. The tuning state is on the app itself now.
+        self.ui.view = {"tabs": self.tabs, "images": self.imgs,
+                        "layers": self.layers, "source": self.src}
+
+    def source(self, i):
         if c_amy is not None:
             c_amy.tap_source(i)
-        clear()                       # the old signal is not this one
-    src.callback = source
+        self.clear()                       # the old signal is not this one
 
-    # ONE image per channel, shared by every view: 1024 x 250 is half a
-    # megabyte, and four views' worth would be four megabytes of PSRAM
-    # for pictures only one of which is on screen.
-    imgs, layers = [], []
-    for ch in range(2):
-        img = surfer.image_new(W, PANE_H, 0)      # 0 = opaque 565
-        img.fill(PANE_BG)
-        lay = surfer.layer(img, 0, PANE_Y[ch], W)
-        lay.fast_scroll(True)
-        scr.add(lay)
-        imgs.append(img)
-        layers.append(lay)
-    scr.add(surfer.label("L", 8, PANE_Y[0] + 4, DIM, ui.FONT_SMALL))
-    scr.add(surfer.label("R", 8, PANE_Y[1] + 4, DIM, ui.FONT_SMALL))
-
-    mid = PANE_H // 2
-    state = {"view": 0, "cursor": 0, "acc": 0.0, "ms": 0.0,
-             "blocks": 0, "t0": time.ticks_ms(), "rate": 0.0, "dsum": 0,
-             "detail": 1.0, "every": 1, "skip": 0,
-             "erase_redraw": False, "last": [None, None],
-             # the wall clock, and the panel's own period to hold it
-             # against — a machine fact, asked for rather than guessed
-             "wall_t0": None, "wall": 0.0, "late": 0,
-             "period": 1000.0 / max(1.0, surfer.frame_rate(ui.HOST_FPS)),
-             # AUTO GAIN, and a scope wants one: AMY's output at a
-             # comfortable listening level is a few thousand of 32768,
-             # which at 1:1 is a flat line with a wobble. This is the
-             # decaying peak the last few seconds reached; the trace is
-             # scaled to it, so a quiet patch still fills the pane and a
-             # loud one still fits inside it.
-             "gain": 0.05}
-
-    def clear():
+    def clear(self):
         """Wipe both panes and put the offsets back. Every view owns the
         whole image, so switching has to hand it over clean."""
         for ch in range(2):
-            imgs[ch].fill(PANE_BG)
-            imgs[ch].fill(GRID, 0, mid, W, 1)
-            layers[ch].set_offset(0)
-            state["last"][ch] = None
-        state["cursor"] = 0
-        state["acc"] = 0.0
+            self.imgs[ch].fill(PANE_BG)
+            self.imgs[ch].fill(GRID, 0, MID, W, 1)
+            self.layers[ch].set_offset(0)
+            self.last[ch] = None
+        self.cursor = 0
+        self.acc = 0.0
 
-    def switched(i):
-        state["view"] = i
-        clear()
-    tabs.callback = switched
+    def switched(self, i):
+        self.view = i
+        self.clear()
 
     # ------------------------------------------------------------ views
-    def scale_to(peak):
+    def scale_to(self, peak):
         """px per unit sample, from the decaying peak. Floored so silence
         does not divide by nothing and turn dither into a skyline."""
-        if peak > state["gain"]:
-            state["gain"] = peak
+        if peak > self.gain:
+            self.gain = peak
         else:
-            state["gain"] = state["gain"] * 0.985 + peak * 0.015
-        return (mid - 2) / max(0.05, state["gain"])
+            self.gain = self.gain * 0.985 + peak * 0.015
+        return (MID - 2) / max(0.05, self.gain)
 
-    def detail(n, floor):
-        v = int(n * state["detail"])
+    def pts_for(self, n, floor):
+        v = int(n * self.detail)
         return floor if v < floor else v
 
-    def pick_erase():
+    def pick_erase(self):
         """Clear the pane, or redraw the last trace in the background?
         MEASURE IT, because the answer is opposite on the two machines.
         A desktop clear is 0.004 ms against a 0.18 ms polyline, so
@@ -303,7 +314,7 @@ def main():
         would be right on one machine and three times too slow on the
         other."""
         t = time.ticks_us()
-        imgs[0].fill(PANE_BG)
+        self.imgs[0].fill(PANE_BG)
         clear_us = time.ticks_diff(time.ticks_us(), t)
         # The question is only whether a clear is EXPENSIVE HERE. It is 4
         # us on a laptop and 8,500 on the panel, so the threshold does
@@ -313,10 +324,10 @@ def main():
         # where a clear is the one thing to avoid.
         return clear_us > 2000
 
-    def draw_scope():
+    def draw_scope(self):
         """The last block, one point per sample — erased by whichever of
-        the two ways pick_erase() measured as cheaper here."""
-        pts_n = detail(POINTS, 32)
+        the two ways self.pick_erase() measured as cheaper here."""
+        pts_n = self.pts_for(POINTS, 32)
         chans = c_amy.scope(pts_n)
         step = W // pts_n
         peak = 0
@@ -326,26 +337,26 @@ def main():
                     peak = v
                 elif -v > peak:
                     peak = -v
-        k = scale_to(peak / 32768.0)
-        redraw = state["erase_redraw"]
+        k = self.scale_to(peak / 32768.0)
+        redraw = self.erase_redraw
         for ch in range(2):
             if redraw:
-                old = state["last"][ch]
+                old = self.last[ch]
                 if old:
-                    imgs[ch].lines(old, PANE_BG, 1)
+                    self.imgs[ch].lines(old, PANE_BG, 1)
             else:
-                imgs[ch].fill(PANE_BG)
-            imgs[ch].fill(GRID, 0, mid, W, 1)
+                self.imgs[ch].fill(PANE_BG)
+            self.imgs[ch].fill(GRID, 0, MID, W, 1)
             pts = []
             samples = chans[ch]
             for i in range(pts_n):
-                y = mid - int(samples[i] / 32768.0 * k)
+                y = MID - int(samples[i] / 32768.0 * k)
                 pts.append((i * step, y))
-            imgs[ch].lines(pts, TRACE_L if ch == 0 else TRACE_R, 1)
-            state["last"][ch] = pts
-            layers[ch].damage()
+            self.imgs[ch].lines(pts, TRACE_L if ch == 0 else TRACE_R, 1)
+            self.last[ch] = pts
+            self.layers[ch].damage()
 
-    def draw_wave(adv):
+    def draw_wave(self, adv):
         """A wave-editor scroll: one column of peak per step, written
         into the image as a RING, and the scroll itself is the layer's
         offset.
@@ -359,19 +370,19 @@ def main():
         full-screen compose is ~20 ms on the P4. It is the difference
         between 31 ms a frame and 3."""
         lv = c_amy.levels()
-        cur = state["cursor"]
-        k = scale_to(max(lv))
+        cur = self.cursor
+        k = self.scale_to(max(lv))
         for ch in range(2):
             h = int(lv[ch] * k)
-            if h > mid - 2:
-                h = mid - 2
-            imgs[ch].fill(PANE_BG, cur, 0, adv, PANE_H)
-            imgs[ch].fill(GRID, cur, mid, adv, 1)
+            if h > MID - 2:
+                h = MID - 2
+            self.imgs[ch].fill(PANE_BG, cur, 0, adv, PANE_H)
+            self.imgs[ch].fill(GRID, cur, MID, adv, 1)
             if h > 0:
-                imgs[ch].fill(TRACE_L if ch == 0 else TRACE_R,
-                              cur, mid - h, adv, h * 2 + 1)
+                self.imgs[ch].fill(TRACE_L if ch == 0 else TRACE_R,
+                                   cur, MID - h, adv, h * 2 + 1)
 
-    def draw_spectrum():
+    def draw_spectrum(self):
         """Bars, in dB — as ONE filled polygon, not one rectangle per
         bar.
 
@@ -382,10 +393,10 @@ def main():
         cutting the bars to eight — which is exactly the blockiness you
         do not want. One poly is one call, and the rasterizer under it
         walks an active edge window now."""
-        bins = detail(BINS, 16)
+        bins = self.pts_for(BINS, 16)
         chans = c_amy.spectrum(bins)
         bw = W // bins
-        redraw = state["erase_redraw"]
+        redraw = self.erase_redraw
         for ch in range(2):
             vals = chans[ch]
             pts = [(0, PANE_H)]
@@ -401,32 +412,33 @@ def main():
             # is what forced the bars down to eight. The outline touches
             # only the pixels the shape actually has, so 64 bars cost
             # less than 8 filled ones did.
-            old = state["last"][ch]
+            old = self.last[ch]
             if redraw and old:
-                imgs[ch].lines(old, PANE_BG, 1)
+                self.imgs[ch].lines(old, PANE_BG, 1)
             elif not redraw:
-                imgs[ch].fill(PANE_BG)
-            imgs[ch].lines(pts, TRACE_L if ch == 0 else TRACE_R, 1)
-            state["last"][ch] = pts
-            layers[ch].damage()
+                self.imgs[ch].fill(PANE_BG)
+            self.imgs[ch].lines(pts, TRACE_L if ch == 0 else TRACE_R, 1)
+            self.last[ch] = pts
+            self.layers[ch].damage()
 
-    def draw_spectrogram(adv):
+    def draw_spectrogram(self, adv):
         """One column of the same spectrum per step, coloured hot, in the
         same ring the wave view uses — and, like it, damaging nothing:
         the layer's band shift moves what is already composed and asks
         for only the sliver back. Low frequencies at the bottom."""
-        bins = detail(GRAM_BINS, 8)
+        bins = self.pts_for(GRAM_BINS, 8)
         chans = c_amy.spectrum(bins)
-        cur = state["cursor"]
+        cur = self.cursor
         bh = PANE_H // bins + 1
         for ch in range(2):
             vals = chans[ch]
             for b in range(bins):
-                imgs[ch].fill(HOT[vals[b] >> 3], cur,
-                              PANE_H - (b + 1) * PANE_H // bins, adv, bh)
+                self.imgs[ch].fill(HOT[vals[b] >> 3], cur,
+                                   PANE_H - (b + 1) * PANE_H // bins,
+                                   adv, bh)
 
     # ------------------------------------------------------------- frame
-    def frame(_s):
+    def frame(self):
         t0 = time.ticks_us()
         # THE WALL SAMPLE COMES FIRST, before every early return below,
         # and that is not tidiness — it is the difference between a
@@ -436,25 +448,25 @@ def main():
         # it was turning: late -> skip more -> "later" -> skip more, and
         # it pinned itself at every=8 with a reported 132 ms frame on a
         # machine that was keeping up perfectly well.
-        prev = state["wall_t0"]
-        state["wall_t0"] = t0
+        prev = self.wall_t0
+        self.wall_t0 = t0
         if prev is not None:
             w = time.ticks_diff(t0, prev) / 1000.0
             # A GAP IS NOT A SLOW FRAME. A backgrounded app's frame() is
             # never called, so coming back shows seconds; folding that in
             # would cost the detail it took a minute to earn.
-            if w < state["period"] * 4:
-                state["wall"] = state["wall"] * 0.8 + w * 0.2
+            if w < self.period * 4:
+                self.wall = self.wall * 0.8 + w * 0.2
         if c_amy is None:
-            stat.set_text("no AMY in this build")
+            self.stat.set_text("no AMY in this build")
             return True
-        view = state["view"]
+        view = self.view
         # ...and on every Nth frame when even the least detail was too
         # slow. The tab strip, the task bar and ^Q all live on the frames
         # this skips, which is the whole point of skipping them.
-        if state["every"] > 1:
-            state["skip"] += 1
-            if state["skip"] % state["every"]:
+        if self.every > 1:
+            self.skip += 1
+            if self.skip % self.every:
                 return True
         # HOW FAR THE TIMELINE MOVES is counted in BLOCKS, not frames: a
         # frame loop that drops to 40 fps must not make ten seconds of
@@ -462,14 +474,14 @@ def main():
         # W pixels for SECONDS of them gives pixels-per-block; the
         # accumulator carries the fraction.
         blocks = c_amy.blocks()
-        d = blocks - state["blocks"]
-        state["blocks"] = blocks
+        d = blocks - self.blocks
+        self.blocks = blocks
         per_block = W / (SECONDS * 44100.0 / 256.0)
-        state["acc"] += d * per_block
-        adv = int(state["acc"])
+        self.acc += d * per_block
+        adv = int(self.acc)
         if adv > W // 4:                 # came back from another app
             adv = W // 4
-            state["acc"] = 0
+            self.acc = 0
         elif adv < MIN_ADV and view in (1, 3):
             # not far enough to be worth a band shift: keep the change
             # in the accumulator, and let the PEAK keep accumulating in
@@ -477,76 +489,68 @@ def main():
             # so the column covers everything that happened under it.
             return True
         else:
-            state["acc"] -= adv
+            self.acc -= adv
 
         if view == 0:
-            draw_scope()
+            self.draw_scope()
         elif view == 2:
-            draw_spectrum()
+            self.draw_spectrum()
         elif adv > 0:
             if view == 1:
-                draw_wave(adv)
+                self.draw_wave(adv)
             else:
-                draw_spectrogram(adv)
-            state["cursor"] = (state["cursor"] + adv) % W
+                self.draw_spectrogram(adv)
+            self.cursor = (self.cursor + adv) % W
             for ch in range(2):
                 # the newest column is at the RIGHT edge, which is which
                 # way a wave editor and a spectrogram both run
-                layers[ch].set_offset(state["cursor"])
+                self.layers[ch].set_offset(self.cursor)
 
         ms = time.ticks_diff(time.ticks_us(), t0) / 1000.0
-        state["ms"] = state["ms"] * 0.9 + ms * 0.1
+        self.ms = self.ms * 0.9 + ms * 0.1
         # ...against the panel's own period. The sample itself was taken
         # at the top of this function; see there for why.
-        period = state["period"]
+        period = self.period
         # GIVE UP DETAIL BEFORE FRAMES: a coarser trace is still a trace,
         # while a frame nobody gets is a machine that feels broken.
-        if state["wall"] > period * OVER:
-            state["late"] += 1
-            if state["late"] >= HOLD:
-                state["late"] = 0
-                if state["detail"] > MIN_DETAIL:
-                    state["detail"] = max(MIN_DETAIL, state["detail"] * 0.7)
-                elif state["every"] < 8:
-                    state["every"] += 1
+        if self.wall > period * OVER:
+            self.late += 1
+            if self.late >= HOLD:
+                self.late = 0
+                if self.detail > MIN_DETAIL:
+                    self.detail = max(MIN_DETAIL, self.detail * 0.7)
+                elif self.every < 8:
+                    self.every += 1
         else:
-            state["late"] = 0
-            if state["wall"] < period * UNDER:
-                if state["every"] > 1:
-                    state["every"] -= 1
-                elif state["detail"] < 1.0:
-                    state["detail"] = min(1.0, state["detail"] * 1.05)
+            self.late = 0
+            if self.wall < period * UNDER:
+                if self.every > 1:
+                    self.every -= 1
+                elif self.detail < 1.0:
+                    self.detail = min(1.0, self.detail * 1.05)
         # blocks per second, smoothed: 172 is the number to expect at
         # 44.1 kHz with a 256-sample block, and anything less means the
         # render is not keeping up — which is worth seeing on a screen
         # that exists to show what the audio is doing.
         # ...summed over the window, not sampled from the last frame:
         # `d` is what THIS frame saw and the window is several frames.
-        state["dsum"] += d
-        el = time.ticks_diff(time.ticks_ms(), state["t0"])
+        self.dsum += d
+        el = time.ticks_diff(time.ticks_ms(), self.t0)
         if el >= 250:
-            state["rate"] = (state["rate"] * 0.5
-                             + (state["dsum"] * 1000.0 / el) * 0.5)
-            state["dsum"] = 0
-            state["t0"] = time.ticks_ms()
+            self.rate = (self.rate * 0.5
+                         + (self.dsum * 1000.0 / el) * 0.5)
+            self.dsum = 0
+            self.t0 = time.ticks_ms()
         # the tab already says which view this is, and the row has 250px
-        stat.set_text("%.1f/%.1f ms  %.0f blk/s  x%.0f  d%.2f%s"
-                      % (state["ms"], state["wall"], state["rate"],
-                         1.0 / max(0.001, state["gain"]), state["detail"],
-                         "" if state["every"] == 1 else "/%d" % state["every"]))
+        self.stat.set_text("%.1f/%.1f ms  %.0f blk/s  x%.0f  d%.2f%s"
+                           % (self.ms, self.wall, self.rate,
+                         1.0 / max(0.001, self.gain), self.detail,
+                         "" if self.every == 1 else "/%d" % self.every))
         return True
-
-    clear()
-    state["erase_redraw"] = pick_erase()
-    clear()
-    scr.frame_cb = frame
-    scr.view = {"tabs": tabs, "images": imgs, "layers": layers,
-                "state": state, "source": src}
-    scr.present()
-    if __name__ == "__main__":
-        ui.run_standalone()
 
 
 if __name__ == "__main__":
     surfer.init(ui.W, ui.H)
-main()
+Audioview().present()
+if __name__ == "__main__":
+    ui.run_standalone()

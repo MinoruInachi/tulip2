@@ -187,308 +187,322 @@ def _merge(saved):
     return d
 
 
-def main():
-    state = _merge(appdata.load("midicontrol"))
-    # surfer nodes cannot be walked from Python, so anything a test wants
-    # to know has to be reported. `view` is this app's answer, the same
-    # one taskbar.layout() and rally's _view give.
-    view = {"sent": [], "controls": [], "edit": None}
+class Midicontrol(ui.App):
+    def build(self):
+        # `state` STAYS A DICT and that is not an oversight: it is the
+        # document appdata writes out as a Python literal, so its shape is
+        # the file format. `edit` is different — it is this window's live
+        # state and nothing else reads it, so it goes on self.
+        # surfer nodes cannot be walked from Python, so anything a test wants
+        # to know has to be reported. `view` is this app's answer, the same
+        # one taskbar.layout() and rally's _view give.
+        state = self.state = _merge(appdata.load("midicontrol"))
+        view = self.view = {"sent": [], "controls": [], "edit": None}
+        scr = self.ui
+        scr.add(surfer.rect(0, 0, W, H, BG))
 
-    scr = ui.UIScreen("midicontrol",
-                      deactivate=lambda _s: save(),
-                      quit=lambda _s: save())
-    scr.add(surfer.rect(0, 0, W, H, BG))
+        font = LCD_FONT if LCD_FONT in surfer.fonts(True) else ui.FONT_MONO
+        cell = surfer.font(font).cell_w
 
-    font = LCD_FONT if LCD_FONT in surfer.fonts(True) else ui.FONT_MONO
-    cell = surfer.font(font).cell_w
+        # ------------------------------------------------------------ header
+        scr.add(surfer.label("midi control", 20, 8, INK, ui.FONT_BIG))
 
-    # ------------------------------------------------------------ header
-    scr.add(surfer.label("midi control", 20, 8, INK, ui.FONT_BIG))
+        # A checkbox EACH, because they are two independent destinations and
+        # not two settings of one. The wire is on by default and the machine
+        # itself is off, which is the asymmetry the app is for: a control
+        # surface exists to reach something else, and playing the Tulip you
+        # are holding is the special case you ask for.
+        wire_box = surfer.checkbox(470, 14)
+        wire_box.value = state["to_midi"]
+        scr.add(wire_box)
+        scr.add(surfer.label("to MIDI out", 506, 18, INK, ui.FONT_MID))
 
-    # A checkbox EACH, because they are two independent destinations and
-    # not two settings of one. The wire is on by default and the machine
-    # itself is off, which is the asymmetry the app is for: a control
-    # surface exists to reach something else, and playing the Tulip you
-    # are holding is the special case you ask for.
-    wire_box = surfer.checkbox(470, 14)
-    wire_box.value = state["to_midi"]
-    scr.add(wire_box)
-    scr.add(surfer.label("to MIDI out", 506, 18, INK, ui.FONT_MID))
+        apps_box = surfer.checkbox(660, 14)
+        apps_box.value = state["to_apps"]
+        scr.add(apps_box)
+        scr.add(surfer.label("to Tulip apps", 696, 18, INK, ui.FONT_MID))
 
-    apps_box = surfer.checkbox(660, 14)
-    apps_box.value = state["to_apps"]
-    scr.add(apps_box)
-    scr.add(surfer.label("to Tulip apps", 696, 18, INK, ui.FONT_MID))
+        status = surfer.label("", 850, 18, ACC, ui.FONT_MID)
+        scr.add(status)
 
-    status = surfer.label("", 850, 18, ACC, ui.FONT_MID)
-    scr.add(status)
+        def toggled(key):
+            def fn(on):
+                state[key] = bool(on)
+                self.save()
+            return fn
+        wire_box.callback = toggled("to_midi")
+        apps_box.callback = toggled("to_apps")
 
-    def toggled(key):
-        def fn(on):
-            state[key] = bool(on)
-            save()
-        return fn
-    wire_box.callback = toggled("to_midi")
-    apps_box.callback = toggled("to_apps")
+        # ------------------------------------------------------------ strips
+        controls = []
 
-    # ------------------------------------------------------------ strips
-    controls = []
+        def lcd(x, y, cfg, target):
+            """The little readout: a bezel, a screen, two lines of terminal
+            type and a stripe of the control's own colour.
 
-    def lcd(x, y, cfg, target):
-        """The little readout: a bezel, a screen, two lines of terminal
-        type and a stripe of the control's own colour.
+            The COLOUR IS A RECT, never the type. `set_color` guards on the
+            node type and is a silent no-op on a label, so lettering built
+            once can never change colour — the same trap rally documents. So
+            the text stays LCD green forever and the stripe along the foot is
+            what says which control this is.
 
-        The COLOUR IS A RECT, never the type. `set_color` guards on the
-        node type and is a silent no-op on a label, so lettering built
-        once can never change colour — the same trap rally documents. So
-        the text stays LCD green forever and the stripe along the foot is
-        what says which control this is.
+            A group with a clip and the handler ON THE GROUP, not on the
+            background rect: a hit walks up from the topmost node, so a
+            handler under the labels would leave the two lines of text dead
+            and only the gaps between them tappable."""
+            g = surfer.group(x, y)
+            g.set_clip(LCD_W, LCD_H)
+            g.add(surfer.rect(0, 0, LCD_W, LCD_H, CARD))
+            g.add(surfer.rect(3, 3, LCD_W - 6, LCD_H - 6, LCD_BG))
+            l1 = surfer.label("", (LCD_W - 10 * cell) // 2, 8, LCD_INK, font)
+            l2 = surfer.label("", 4, 24, LCD_INK, font)
+            g.add(l1)
+            g.add(l2)
+            stripe = surfer.rect(6, LCD_H - 10, LCD_W - 12, 4, cfg["color"])
+            g.add(stripe)
 
-        A group with a clip and the handler ON THE GROUP, not on the
-        background rect: a hit walks up from the topmost node, so a
-        handler under the labels would leave the two lines of text dead
-        and only the gaps between them tappable."""
-        g = surfer.group(x, y)
-        g.set_clip(LCD_W, LCD_H)
-        g.add(surfer.rect(0, 0, LCD_W, LCD_H, CARD))
-        g.add(surfer.rect(3, 3, LCD_W - 6, LCD_H - 6, LCD_BG))
-        l1 = surfer.label("", (LCD_W - 10 * cell) // 2, 8, LCD_INK, font)
-        l2 = surfer.label("", 4, 24, LCD_INK, font)
-        g.add(l1)
-        g.add(l2)
-        stripe = surfer.rect(6, LCD_H - 10, LCD_W - 12, 4, cfg["color"])
-        g.add(stripe)
+            down = [0, 0]
 
-        down = [0, 0]
+            def touch(phase, tx_, ty_):
+                if phase == 0:
+                    down[0], down[1] = tx_, ty_
+                elif phase == 2:
+                    dx, dy = tx_ - down[0], ty_ - down[1]
+                    if dx * dx + dy * dy <= 100:   # a tap, not a stray drag
+                        open_edit(target)
+            g.on_touch = touch
+            scr.add(g)
+            return {"l1": l1, "l2": l2, "stripe": stripe}
 
-        def touch(phase, tx_, ty_):
-            if phase == 0:
-                down[0], down[1] = tx_, ty_
-            elif phase == 2:
-                dx, dy = tx_ - down[0], ty_ - down[1]
-                if dx * dx + dy * dy <= 100:   # a tap, not a stray drag
-                    open_edit(target)
-        g.on_touch = touch
-        scr.add(g)
-        return {"l1": l1, "l2": l2, "stripe": stripe}
+        def refresh(c):
+            """Put the config on the glass: the numbers, the name under them,
+            the colour stripe, and the widget's own tint."""
+            cfg = c["cfg"]
+            c["lcd"]["l1"].set_text("CC%3d CH%2d" % (cfg["cc"], cfg["chan"]))
+            name = c["lcd"]["l2"]
+            name.set_text(cfg["label"][:NAME_MAX])
+            # Centred by MEASURING, not by counting characters: a label node
+            # carries the width of its own text once built, and this one's
+            # text changes under it. An estimate would drift the moment the
+            # name font changed.
+            name.x_pos = max(2, (LCD_W - name.w) // 2)
+            c["lcd"]["stripe"].set_color(cfg["color"])
+            c["w"].color = cfg["color"]
 
-    def refresh(c):
-        """Put the config on the glass: the numbers, the name under them,
-        the colour stripe, and the widget's own tint."""
-        cfg = c["cfg"]
-        c["lcd"]["l1"].set_text("CC%3d CH%2d" % (cfg["cc"], cfg["chan"]))
-        name = c["lcd"]["l2"]
-        name.set_text(cfg["label"][:NAME_MAX])
-        # Centred by MEASURING, not by counting characters: a label node
-        # carries the width of its own text once built, and this one's
-        # text changes under it. An estimate would drift the moment the
-        # name font changed.
-        name.x_pos = max(2, (LCD_W - name.w) // 2)
-        c["lcd"]["stripe"].set_color(cfg["color"])
-        c["w"].color = cfg["color"]
+        def emit(c, v01):
+            """One CC, if it moved. A widget reports a float and MIDI carries
+            seven bits, so most of what a drag reports is the same number
+            twice — dedupe or a slow fader floods the port with a value it
+            already sent."""
+            val = int(v01 * 127 + 0.5)
+            if val == c["last"]:
+                return
+            c["last"] = val
+            data = midi.cc_bytes(c["cfg"]["cc"], val, c["cfg"]["chan"])
+            if state["to_midi"]:
+                midi.send(data)
+            if state["to_apps"]:
+                midi.inject(data)
+            state[c["store"]][c["i"]] = v01
+            status.set_text("cc%d ch%d = %d" % (c["cfg"]["cc"], c["cfg"]["chan"],
+                                                val))
+            view["sent"].append((c["cfg"]["cc"], c["cfg"]["chan"], val))
+            if len(view["sent"]) > 32:
+                del view["sent"][0]
 
-    def emit(c, v01):
-        """One CC, if it moved. A widget reports a float and MIDI carries
-        seven bits, so most of what a drag reports is the same number
-        twice — dedupe or a slow fader floods the port with a value it
-        already sent."""
-        val = int(v01 * 127 + 0.5)
-        if val == c["last"]:
-            return
-        c["last"] = val
-        data = midi.cc_bytes(c["cfg"]["cc"], val, c["cfg"]["chan"])
-        if state["to_midi"]:
-            midi.send(data)
-        if state["to_apps"]:
-            midi.inject(data)
-        state[c["store"]][c["i"]] = v01
-        status.set_text("cc%d ch%d = %d" % (c["cfg"]["cc"], c["cfg"]["chan"],
-                                            val))
-        view["sent"].append((c["cfg"]["cc"], c["cfg"]["chan"], val))
-        if len(view["sent"]) > 32:
-            del view["sent"][0]
+        def strip(i):
+            x = MARGIN + i * PITCH
+            for kind, bank, store in (("slider", "sliders", "slider_v"),
+                                      ("knob", "knobs", "knob_v")):
+                cfg = state[bank][i]
+                if kind == "slider":
+                    w = surfer.slider(x + (PITCH - SLIDER_W) // 2, Y_SLIDER,
+                                      SLIDER_W, SLIDER_H)
+                    ly = Y_SLIDER_LCD
+                else:
+                    w = surfer.knob(x + (PITCH - KNOB) // 2, Y_KNOB, KNOB)
+                    ly = Y_KNOB_LCD
+                scr.add(w)
+                c = {"kind": kind, "i": i, "cfg": cfg, "w": w, "store": store,
+                     "last": -1}
+                c["lcd"] = lcd(x + (PITCH - LCD_W) // 2, ly, cfg, c)
+                w.value = state[store][i]
+                w.callback = lambda v, c=c: emit(c, v)
+                refresh(c)
+                # Redrawing this control's readout is the app's own function,
+                # and a caller outside it (the screenshot tool, a test) has no
+                # other way to make a config change show: refresh() is a
+                # closure over the build. So each control carries its own.
+                c["refresh"] = lambda c=c: refresh(c)
+                controls.append(c)
+                view["controls"].append(c)
+            scr.add(surfer.label("%d" % (i + 1), x + PITCH // 2 - cell // 2,
+                                 Y_COLNUM, DIM, font))
 
-    def strip(i):
-        x = MARGIN + i * PITCH
-        for kind, bank, store in (("slider", "sliders", "slider_v"),
-                                  ("knob", "knobs", "knob_v")):
-            cfg = state[bank][i]
-            if kind == "slider":
-                w = surfer.slider(x + (PITCH - SLIDER_W) // 2, Y_SLIDER,
-                                  SLIDER_W, SLIDER_H)
-                ly = Y_SLIDER_LCD
-            else:
-                w = surfer.knob(x + (PITCH - KNOB) // 2, Y_KNOB, KNOB)
-                ly = Y_KNOB_LCD
-            scr.add(w)
-            c = {"kind": kind, "i": i, "cfg": cfg, "w": w, "store": store,
-                 "last": -1}
-            c["lcd"] = lcd(x + (PITCH - LCD_W) // 2, ly, cfg, c)
-            w.value = state[store][i]
-            w.callback = lambda v, c=c: emit(c, v)
-            refresh(c)
-            # Redrawing this control's readout is the app's own function,
-            # and a caller outside it (the screenshot tool, a test) has no
-            # other way to make a config change show: refresh() is a
-            # closure over the build. So each control carries its own.
-            c["refresh"] = lambda c=c: refresh(c)
-            controls.append(c)
-            view["controls"].append(c)
-        scr.add(surfer.label("%d" % (i + 1), x + PITCH // 2 - cell // 2,
-                             Y_COLNUM, DIM, font))
+        for i in range(N):
+            strip(i)
 
-    for i in range(N):
-        strip(i)
+        # ------------------------------------------------------- edit window
+        # Built ONCE, hidden, and shown by a tap — never built from inside the
+        # tap's own handler. Building would be legal here (the panel is not
+        # the node being touched), but rebuilding a fixed dialog per tap is
+        # node-pool churn for nothing, and `hidden` is write-only on a node,
+        # so what is up has to be remembered anyway.
+        edit = self.edit = {"open": False, "c": None, "cc": 0, "chan": 1, "color": 0,
+                "label": ""}
+        view["edit"] = edit
 
-    # ------------------------------------------------------- edit window
-    # Built ONCE, hidden, and shown by a tap — never built from inside the
-    # tap's own handler. Building would be legal here (the panel is not
-    # the node being touched), but rebuilding a fixed dialog per tap is
-    # node-pool churn for nothing, and `hidden` is write-only on a node,
-    # so what is up has to be remembered anyway.
-    edit = {"open": False, "c": None, "cc": 0, "chan": 1, "color": 0,
-            "label": ""}
-    view["edit"] = edit
-
-    scrim = surfer.group(0, 0)
-    scrim.set_clip(W, H)
-    scrim.on_touch = lambda _p, _x, _y: close_edit(False)
-    scrim.hidden = True
-    scr.add(scrim)
-
-    panel = surfer.group(PX, PY)
-    panel.hidden = True
-    panel.add(surfer.rect(0, 0, PW, PH, PANEL_EDGE))
-    panel.add(surfer.rect(2, 2, PW - 4, PH - 4, PANEL_BG))
-    e_title = surfer.label("", 24, 18, INK, ui.FONT_BIG)
-    panel.add(e_title)
-    panel.add(surfer.label("what this control sends, and what colour it is",
-                           24, 56, DIM, ui.FONT_SMALL))
-
-    panel.add(surfer.label("controller", 24, 96, INK, ui.FONT_MID))
-    cc_slider = surfer.slider(24, 124, 250, 24)
-    panel.add(cc_slider)
-    cc_minus = surfer.button(24, 160, 56, 40, "-")
-    cc_plus = surfer.button(88, 160, 56, 40, "+")
-    panel.add(cc_minus)
-    panel.add(cc_plus)
-    cc_read = surfer.label("", 160, 168, LCD_INK, font)
-    panel.add(cc_read)
-
-    panel.add(surfer.label("channel", 24, 220, INK, ui.FONT_MID))
-    ch_minus = surfer.button(24, 248, 56, 40, "-")
-    ch_plus = surfer.button(88, 248, 56, 40, "+")
-    panel.add(ch_minus)
-    panel.add(ch_plus)
-    ch_read = surfer.label("", 160, 256, LCD_INK, font)
-    panel.add(ch_read)
-
-    panel.add(surfer.label("colour", 330, 96, INK, ui.FONT_MID))
-    picker = surfer.colorpicker(330, 124, 150)
-    panel.add(picker)
-    swatch = surfer.rect(330, 292, 190, 26, INK)
-    panel.add(swatch)
-
-    # The NAME. surfer.textinput draws the text and nothing else — no
-    # box, no border, no keyboard — so a field is a rect with one on top,
-    # and the keys come from the app's own frame() while the window is
-    # up (see frame() below). It is focused on open, because a dialog you
-    # have to tap a second time before you can type is a dialog that has
-    # asked you the same question twice.
-    panel.add(surfer.label("name", 24, 316, INK, ui.FONT_MID))
-    panel.add(surfer.label("shows under the numbers; up to %d characters"
-                           % NAME_MAX, 90, 322, DIM, ui.FONT_SMALL))
-    panel.add(surfer.rect(24, 346, PW - 48, 34, LCD_BG))
-    name_in = surfer.textinput(32, 352, PW - 64, LCD_INK, ui.FONT_MID)
-    panel.add(name_in)
-
-    b_cancel = surfer.button(300, 392, 110, 44, "cancel")
-    b_save = surfer.button(430, 392, 110, 44, "save")
-    panel.add(b_cancel)
-    panel.add(b_save)
-    scr.add(panel)
-
-    def show_edit():
-        edit["cc"] = max(0, min(127, edit["cc"]))
-        edit["chan"] = max(1, min(16, edit["chan"]))
-        cc_read.set_text("CC%3d" % edit["cc"])
-        ch_read.set_text("CH%3d" % edit["chan"])
-        cc_slider.value = edit["cc"] / 127.0
-        swatch.set_color(edit["color"])
-
-    def open_edit(c):
-        edit["open"] = True
-        edit["c"] = c
-        edit["cc"] = c["cfg"]["cc"]
-        edit["chan"] = c["cfg"]["chan"]
-        edit["color"] = c["cfg"]["color"]
-        edit["label"] = c["cfg"]["label"]
-        name_in.text = edit["label"]
-        name_in.focus(True)
-        picker.value = edit["color"]
-        e_title.set_text("%s %d" % (c["kind"], c["i"] + 1))
-        show_edit()
-        scrim.hidden = False
-        panel.hidden = False
-
-    def close_edit(keep):
-        if not edit["open"]:
-            return
-        if keep and edit["c"] is not None:
-            c = edit["c"]
-            c["cfg"]["cc"] = edit["cc"]
-            c["cfg"]["chan"] = edit["chan"]
-            c["cfg"]["color"] = edit["color"]
-            c["cfg"]["label"] = _name()
-            c["last"] = -1          # a new CC number: say it again
-            refresh(c)
-            save()
-        edit["open"] = False
-        edit["c"] = None
-        name_in.focus(False)
+        scrim = surfer.group(0, 0)
+        scrim.set_clip(W, H)
+        scrim.on_touch = lambda _p, _x, _y: close_edit(False)
         scrim.hidden = True
+        scr.add(scrim)
+
+        panel = surfer.group(PX, PY)
         panel.hidden = True
+        panel.add(surfer.rect(0, 0, PW, PH, PANEL_EDGE))
+        panel.add(surfer.rect(2, 2, PW - 4, PH - 4, PANEL_BG))
+        e_title = surfer.label("", 24, 18, INK, ui.FONT_BIG)
+        panel.add(e_title)
+        panel.add(surfer.label("what this control sends, and what colour it is",
+                               24, 56, DIM, ui.FONT_SMALL))
 
-    def _name():
-        """What is in the field, clamped to what a readout can show.
+        panel.add(surfer.label("controller", 24, 96, INK, ui.FONT_MID))
+        cc_slider = surfer.slider(24, 124, 250, 24)
+        panel.add(cc_slider)
+        cc_minus = surfer.button(24, 160, 56, 40, "-")
+        cc_plus = surfer.button(88, 160, 56, 40, "+")
+        panel.add(cc_minus)
+        panel.add(cc_plus)
+        cc_read = surfer.label("", 160, 168, LCD_INK, font)
+        panel.add(cc_read)
 
-        The cap is enforced HERE and after every keystroke rather than by
-        refusing the key: surfer's textinput has no maximum length, and a
-        field that silently stops accepting characters reads as a broken
-        keyboard. Typing past the end and seeing the tail vanish is at
-        least an answer."""
-        return name_in.text[:NAME_MAX]
+        panel.add(surfer.label("channel", 24, 220, INK, ui.FONT_MID))
+        ch_minus = surfer.button(24, 248, 56, 40, "-")
+        ch_plus = surfer.button(88, 248, 56, 40, "+")
+        panel.add(ch_minus)
+        panel.add(ch_plus)
+        ch_read = surfer.label("", 160, 256, LCD_INK, font)
+        panel.add(ch_read)
 
-    def bump(field, by, lo, hi):
-        edit[field] = max(lo, min(hi, edit[field] + by))
-        show_edit()
+        panel.add(surfer.label("colour", 330, 96, INK, ui.FONT_MID))
+        picker = surfer.colorpicker(330, 124, 150)
+        panel.add(picker)
+        swatch = surfer.rect(330, 292, 190, 26, INK)
+        panel.add(swatch)
 
-    cc_minus.callback = lambda _v: bump("cc", -1, 0, 127)
-    cc_plus.callback = lambda _v: bump("cc", 1, 0, 127)
-    ch_minus.callback = lambda _v: bump("chan", -1, 1, 16)
-    ch_plus.callback = lambda _v: bump("chan", 1, 1, 16)
-    b_cancel.callback = lambda _v: close_edit(False)
-    b_save.callback = lambda _v: close_edit(True)
+        # The NAME. surfer.textinput draws the text and nothing else — no
+        # box, no border, no keyboard — so a field is a rect with one on top,
+        # and the keys come from the app's own frame() while the window is
+        # up (see frame() below). It is focused on open, because a dialog you
+        # have to tap a second time before you can type is a dialog that has
+        # asked you the same question twice.
+        panel.add(surfer.label("name", 24, 316, INK, ui.FONT_MID))
+        panel.add(surfer.label("shows under the numbers; up to %d characters"
+                               % NAME_MAX, 90, 322, DIM, ui.FONT_SMALL))
+        panel.add(surfer.rect(24, 346, PW - 48, 34, LCD_BG))
+        name_in = surfer.textinput(32, 352, PW - 64, LCD_INK, ui.FONT_MID)
+        panel.add(name_in)
 
-    def cc_dragged(v):
-        edit["cc"] = int(v * 127 + 0.5)
-        cc_read.set_text("CC%3d" % edit["cc"])
-    cc_slider.callback = cc_dragged
+        b_cancel = surfer.button(300, 392, 110, 44, "cancel")
+        b_save = surfer.button(430, 392, 110, 44, "save")
+        panel.add(b_cancel)
+        panel.add(b_save)
+        scr.add(panel)
 
-    def picked(color):
-        edit["color"] = color
-        swatch.set_color(color)
-    picker.callback = picked
+        def show_edit():
+            edit["cc"] = max(0, min(127, edit["cc"]))
+            edit["chan"] = max(1, min(16, edit["chan"]))
+            cc_read.set_text("CC%3d" % edit["cc"])
+            ch_read.set_text("CH%3d" % edit["chan"])
+            cc_slider.value = edit["cc"] / 127.0
+            swatch.set_color(edit["color"])
 
-    # ---------------------------------------------------------- plumbing
-    def save():
-        return appdata.save("midicontrol", state)
+        def open_edit(c):
+            edit["open"] = True
+            edit["c"] = c
+            edit["cc"] = c["cfg"]["cc"]
+            edit["chan"] = c["cfg"]["chan"]
+            edit["color"] = c["cfg"]["color"]
+            edit["label"] = c["cfg"]["label"]
+            name_in.text = edit["label"]
+            name_in.focus(True)
+            picker.value = edit["color"]
+            e_title.set_text("%s %d" % (c["kind"], c["i"] + 1))
+            show_edit()
+            scrim.hidden = False
+            panel.hidden = False
 
-    def frame(_scr):
+        def close_edit(keep):
+            if not edit["open"]:
+                return
+            if keep and edit["c"] is not None:
+                c = edit["c"]
+                c["cfg"]["cc"] = edit["cc"]
+                c["cfg"]["chan"] = edit["chan"]
+                c["cfg"]["color"] = edit["color"]
+                c["cfg"]["label"] = _name()
+                c["last"] = -1          # a new CC number: say it again
+                refresh(c)
+                self.save()
+            edit["open"] = False
+            edit["c"] = None
+            name_in.focus(False)
+            scrim.hidden = True
+            panel.hidden = True
+
+        def _name():
+            """What is in the field, clamped to what a readout can show.
+
+            The cap is enforced HERE and after every keystroke rather than by
+            refusing the key: surfer's textinput has no maximum length, and a
+            field that silently stops accepting characters reads as a broken
+            keyboard. Typing past the end and seeing the tail vanish is at
+            least an answer."""
+            return name_in.text[:NAME_MAX]
+
+        def bump(field, by, lo, hi):
+            edit[field] = max(lo, min(hi, edit[field] + by))
+            show_edit()
+
+        cc_minus.callback = lambda _v: bump("cc", -1, 0, 127)
+        cc_plus.callback = lambda _v: bump("cc", 1, 0, 127)
+        ch_minus.callback = lambda _v: bump("chan", -1, 1, 16)
+        ch_plus.callback = lambda _v: bump("chan", 1, 1, 16)
+        b_cancel.callback = lambda _v: close_edit(False)
+        b_save.callback = lambda _v: close_edit(True)
+
+        def cc_dragged(v):
+            edit["cc"] = int(v * 127 + 0.5)
+            cc_read.set_text("CC%3d" % edit["cc"])
+        cc_slider.callback = cc_dragged
+
+        def picked(color):
+            edit["color"] = color
+            swatch.set_color(color)
+        picker.callback = picked
+
+        self.name_in = name_in
+        self._name = _name
+        self.close_edit = close_edit
+        self.ui.holds_quit_key = lambda: self.edit["open"]
+        self.ui.view = view
+
+    def save(self):
+        return appdata.save("midicontrol", self.state)
+
+    def deactivate(self):
+        self.save()
+
+    def closing(self):
+        self.save()
+
+    def frame(self):
         """^Q closes the window rather than quitting the app, which is
-        why holds_quit_key is set below — the same bargain the editor
-        makes for pye's prompts. The key comes back through the queue
-        when the host declines to take it, so this is where it lands.
+        why holds_quit_key is set in build() — the same bargain the
+        editor makes for pye's prompts. The key comes back through the
+        queue when the host declines to take it, so this is where it
+        lands.
 
         Everything else goes to the NAME FIELD while the window is up,
         and only while it is up: a textinput has no keyboard of its own,
@@ -496,26 +510,20 @@ def main():
         they cannot type in. ^Q is tested FIRST, or quitting the window
         would type a control character into the name."""
         for k in surfer.keys():
-            if not edit["open"]:
+            if not self.edit["open"]:
                 continue
             if k[0] == surfer.KEY_TEXT and k[1] == ui.QUIT_KEY:
-                close_edit(False)
+                self.close_edit(False)
             elif k[0] == surfer.KEY_ENTER:
-                close_edit(True)
-            elif name_in.key(k):
-                if len(name_in.text) > NAME_MAX:
-                    name_in.text = _name()
-    scr.frame_cb = frame
-    scr.holds_quit_key = lambda: edit["open"]
-
-    scr.view = view
-    scr.present()
-    return scr
+                self.close_edit(True)
+            elif self.name_in.key(k):
+                if len(self.name_in.text) > NAME_MAX:
+                    self.name_in.text = self._name()
+        return True
 
 
 if __name__ == "__main__":
     surfer.init(W, ui.H)
-    main()
+Midicontrol().present()
+if __name__ == "__main__":
     ui.run_standalone()
-else:
-    main()
