@@ -121,6 +121,31 @@ def exists(path: str) -> bool:
     return any(p == path for p, _ in _load())
 
 
+_by_lower: dict[str, str] | None = None
+
+
+def same_but_case(path: str) -> str | None:
+    """The real path this one differs from only in CASE.
+
+    Kenney's folders are Title Case with a lower-case `2d` in front --
+    `2d/Background Elements/cloud1.png` -- and a model writing that from
+    memory drops a capital about as often as it keeps one. Reported from
+    a real session: `2d/Background elements/cloud1.png`, one letter out,
+    which by_basename then reported as SIX ambiguous candidates and
+    refused. The file was right there.
+
+    This is not a guess the way a basename match is: there is at most one
+    path per lower-cased spelling in a case-sensitive index, so a hit is
+    the file, not a candidate for it.
+    """
+    global _by_lower
+    if _by_lower is None:
+        _by_lower = {}
+        for p, _wh in _load():
+            _by_lower.setdefault(p.lower(), p)
+    return _by_lower.get((path or "").lower())
+
+
 _by_base: dict[str, list[str]] | None = None
 
 
@@ -210,6 +235,15 @@ def parse_manifest(text: str) -> tuple[list[tuple[str, str, int]], list[str]]:
             bad.append("%s: size %d is outside 4..%d" % (name, size, MAX_SIZE))
             continue
         if not exists(path):
+            # CASE FIRST, because it is not a guess: the same path in a
+            # different capitalisation is that path. Silent, too -- there
+            # is nothing for anybody to decide.
+            cased = same_but_case(path)
+            if cased:
+                path = cased
+                seen.add(name)
+                wants.append((name, path, size))
+                continue
             # The folder is wrong but the filename may be right — see
             # by_basename. One match is an answer; several is a guess,
             # and a guess about which picture somebody meant is worse

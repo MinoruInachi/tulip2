@@ -623,41 +623,114 @@ def generate(request_text: str, app_name: str,
         if ok2 and manifest2.strip():
             code, manifest, note = code2, manifest2, (note2 or note)
 
+    # A NAME THE CODE USES AND THE MANIFEST LOST IS A CRASH, not a
+    # cosmetic problem: `assets.PLAYER` on a module that never got a
+    # PLAYER is an AttributeError on the first frame. This used to be
+    # reported as a "...but:" underneath "wrote main.py - say /run to
+    # try it", which is the machine telling somebody to run something it
+    # has just worked out cannot start. So it gets the same treatment
+    # every other fault here gets: name it, ask again, and refuse if the
+    # second answer is no better.
+    art = _art(code, manifest)
+    if art["missing"]:
+        print("[friend] art missing for %s - asking again"
+              % ", ".join(sorted(art["missing"])), flush=True)
+        messages.append({"role": "assistant",
+                         "content": echoable(resp.content)})
+        messages.append({"role": "user", "content":
+                         "These do not exist, so the app cannot start: %s\n"
+                         "Call search_assets to find what IS there, then "
+                         "output the whole file again with a corrected "
+                         "```assets block. If nothing suitable exists for "
+                         "one of them, draw THAT one with shapes and take "
+                         "its name out of the assets block."
+                         % "; ".join(art["why_missing"])})
+        resp = call(True)
+        while getattr(resp, "stop_reason", "") == "tool_use":
+            messages.append({"role": "assistant",
+                             "content": echoable(resp.content)})
+            more2: list[dict[str, Any]] = []
+            for block in resp.content:
+                if getattr(block, "type", "") != "tool_use":
+                    continue
+                tool_calls += 1
+                o = (assets.run_tool(block.input)
+                     if block.name == "search_assets"
+                     else reference.run_tool(block.name, block.input))
+                tr3: dict[str, Any] = {"type": "tool_result",
+                                       "tool_use_id": block.id,
+                                       "content": o.get("content", "")}
+                if o.get("is_error"):
+                    tr3["is_error"] = True
+                more2.append(tr3)
+            messages.append({"role": "user", "content": more2})
+            resp = call(True)
+        raw3 = "".join(b.text for b in resp.content
+                       if getattr(b, "type", "") == "text")
+        code3, manifest3, note3 = split_answer(raw3)
+        ok3, _why3 = validate(code3, had)
+        if ok3 and code3:
+            art3 = _art(code3, manifest3)
+            if not art3["missing"]:
+                code, manifest, note = code3, manifest3, (note3 or note)
+                art = art3
+
+    if ok and art["missing"]:
+        # Nothing is written. An app that cannot start is not a smaller
+        # win than no app; it is a crash with a filename on it.
+        ok = False
+        why = ("the art it asked for is not in the Kenney library, and the "
+               "code needs it: %s. Ask again and say what to draw with "
+               "shapes instead" % "; ".join(art["why_missing"]))
+
     out_files: dict[str, str] = {}
     used: list[dict] = []
-    problems: list[str] = []
-    if manifest.strip():
-        wants, bad = assets.parse_manifest(manifest)
-        problems += bad
-        # A NAME THE CODE USES AND THE MANIFEST LOST is a crash, not a
-        # cosmetic problem: `assets.PLAYER` on a module that never got a
-        # PLAYER is an AttributeError on the first frame. If any asked-for
-        # name did not survive, say so where it will be seen rather than
-        # shipping an app that cannot start.
-        asked = set()
-        for line in manifest.splitlines():
-            head = line.split("=")[0].strip()
-            if head and head.isupper():
-                asked.add(head)
-        got = {n for n, _p, _s in wants}
-        for missing in sorted(asked - got):
-            if missing in code:
-                problems.append("the code uses assets.%s and that one "
-                                "could not be baked - it will not start"
-                                % missing)
-        if wants:
-            try:
-                text, used = assets.bake(wants)
-                if text:
-                    out_files["assets.py"] = text
-            except Exception as exc:       # noqa: BLE001
-                problems.append("art could not be baked: %s" % exc)
-    if code:
-        out_files["main.py"] = code + "\n"
+    problems: list[str] = art["problems"]
+    if ok:
+        if art["assets_py"]:
+            out_files["assets.py"] = art["assets_py"]
+        used = art["used"]
+        if code:
+            out_files["main.py"] = code + "\n"
 
     return {"ok": ok, "why": why, "files": out_files, "note": note,
             "assets": used, "problems": problems, "tool_calls": tool_calls,
             "tokens": totals}
+
+
+def _art(code: str, manifest: str) -> dict:
+    """Bake a manifest, and say which names the CODE will miss.
+
+    Split out because it now runs twice -- once on the first answer and
+    once on the corrected one -- and because "which names did not
+    survive" is the question the caller acts on, not a string it prints.
+    """
+    out: dict[str, Any] = {"assets_py": "", "used": [], "problems": [],
+                           "missing": set(), "why_missing": []}
+    if not manifest.strip():
+        return out
+    wants, bad = assets.parse_manifest(manifest)
+    out["problems"] += bad
+    asked = set()
+    for line in manifest.splitlines():
+        head = line.split("=")[0].strip()
+        if head and head.isupper():
+            asked.add(head)
+    got = {n for n, _p, _s in wants}
+    for name in sorted(asked - got):
+        # ONLY IF THE CODE USES IT. A manifest line for a picture the app
+        # never draws is litter, not a crash.
+        if name in code:
+            out["missing"].add(name)
+            out["why_missing"].append(
+                next((b for b in bad if b.startswith(name + ":")), name))
+    if wants:
+        try:
+            text, out["used"] = assets.bake(wants)
+            out["assets_py"] = text
+        except Exception as exc:       # noqa: BLE001
+            out["problems"].append("art could not be baked: %s" % exc)
+    return out
 
 
 # ------------------------------------------------------------- endpoints

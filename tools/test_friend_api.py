@@ -145,6 +145,27 @@ for escape in ("../../etc/passwd", "server/friend_api.py", "/etc/passwd",
     want_err = escape != "server/../apps/pulse.py"
     check("  %s" % escape, bool(r.get("is_error")) is want_err)
 
+print("\n== a path that is only mis-CAPITALISED is the path")
+wants, bad = assets.parse_manifest(
+    "CLOUD1 = 2d/Background elements/cloud1.png @ 64\n")
+check("case is fixed silently", wants and wants[0][1] ==
+      "2d/Background Elements/cloud1.png", str(wants))
+check("...and says nothing about it", not bad, str(bad))
+
+print("\n== art the code needs and cannot have stops the app being written")
+CODE = ("import ui, assets\n\n\nclass A(ui.App):\n"
+        "    def build(self):\n        self.ui.add(assets.BIRD)\n")
+a = friend_api._art(CODE, "BIRD = 2d/Enemies/flyingCritter.png @ 32\n")
+check("a name the code uses and the bake lost is MISSING",
+      a["missing"] == {"BIRD"}, str(a["missing"]))
+check("...and the reason names the path",
+      any("flyingCritter" in w for w in a["why_missing"]), str(a["why_missing"]))
+b = friend_api._art("import ui\nscr = ui.UIScreen('a')\n",
+                    "BIRD = 2d/Enemies/flyingCritter.png @ 32\n")
+check("...but a name the code never uses is only litter", not b["missing"])
+c = friend_api._art(CODE, "BIRD = 2d/Simple Space/ship_A.png @ 32\n")
+check("real art is not missing", not c["missing"] and c["assets_py"])
+
 print()
 if bad:
     sys.exit("FAILED: %d\n  %s" % (len(bad), "\n  ".join(bad)))
