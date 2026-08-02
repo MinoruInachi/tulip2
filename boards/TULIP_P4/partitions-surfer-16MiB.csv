@@ -16,8 +16,8 @@
 # Name,   Type, SubType, Offset,   Size, Flags
 nvs,      data, nvs,     0x9000,   0x6000,
 phy_init, data, phy,     0xf000,   0x1000,
-factory,  app,  factory, 0x10000,  0x780000,
-vfs,      data, fat,     0x790000, 0x480000,
+factory,  app,  factory, 0x10000,  0x700000,
+vfs,      data, fat,     0x710000, 0x500000,
 # Gamma9001 drum banks: raw drums.bin (amy: python -m amy.headers
 # gamma9001), mmapped at AMY start. make esp32-p4x-drums flashes it.
 drums,    data, undefined, 0xC10000, 0x3F0000,

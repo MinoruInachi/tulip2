@@ -30,7 +30,7 @@ horizontal scroll and the history are ours rather than the widget's.
 
 THE LAYOUT IS COMPUTED FROM THE CELL, never written down, because the
 house mono face is a user preference (settings can move it from mono16 to
-mono24) — mono16 gives 102x24 and mono24 gives 73x16, and the chat area
+bigblue12) — mono16 gives 102x24 and bigblue12 gives 128x45, and the chat
 is simply whatever is left between the header and the box.
 
 IT IS A TOUCHSCREEN. A machine with no keyboard plugged in still has to

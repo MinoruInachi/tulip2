@@ -25,10 +25,11 @@ be.
 
 THE LAYOUT IS COMPUTED, NOT WRITTEN DOWN. Everything derives from
 `surfer.font(ui.FONT_MONO).cell_w/cell_h`, because the house mono face is
-a user PREFERENCE (settings can move it from mono16 to mono24) and the
+a user PREFERENCE (settings can move it from mono16 to any of the twelve
+fixed-width faces) and the
 panel wants a bigger face than the desktop does. mono16 gives 102x24 —
-19 pattern rows visible — and mono24 gives 73x16, or 11 rows, with the
-channel columns narrowing to suit. A hardcoded column table would have
+19 pattern rows visible — while cordata16x26 gives 64x21, or 8 rows, and
+portfolio6x8 gives 170x68, with the channel columns narrowing to suit. A hardcoded column table would have
 been wrong on the glass the first time somebody changed the font.
 
 PLAYBACK LIVES IN AMY'S C SEQUENCER, which is not an optimisation but
