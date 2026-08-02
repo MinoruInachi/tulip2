@@ -272,6 +272,26 @@ def reboot():
     except ImportError:
         reset = None
     if reset is None:
+        # WEB: THE PAGE IS THE MACHINE, so restarting it is a reload —
+        # which is a real reboot here, not an approximation of one: the
+        # wasm is re-instantiated, every C static goes with it and the
+        # filesystem comes back from IndexedDB exactly as a device comes
+        # back from flash.
+        #
+        # c_fs.reload rather than `import js; js.location.reload()`,
+        # because syncfs is ASYNCHRONOUS: a reload issued from here races
+        # the flush above and loses whatever was just saved. The driver
+        # reloads from inside the sync callback instead. Guarded on the
+        # attribute, the same way machine.reset is — an older web build
+        # has c_fs without it.
+        try:
+            import c_fs
+            web_reload = getattr(c_fs, "reload", None)
+        except ImportError:
+            web_reload = None
+        if web_reload is not None:
+            web_reload()             # does not return; the page goes away
+            return None
         return "not on this build - close the window instead"
     reset()                          # does not return
     return None                      # unreachable; keeps the shape honest

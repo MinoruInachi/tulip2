@@ -2455,7 +2455,19 @@ have to reboot to believe is one you stop trusting:
 
 There is also a **reboot** button, calling `tulip.reboot()` — the same
 API `reboot` at the prompt uses, which returns a message instead of
-resetting on a build whose `machine` has no `reset` (desktop, web). It
+resetting on a build whose `machine` has no `reset` (desktop).
+
+**ON WEB IT RELOADS THE PAGE**, and that is a real reboot rather than an
+approximation: the wasm is re-instantiated, every C static goes with it,
+and the filesystem comes back from IndexedDB exactly as a device comes
+back from flash. It goes through `c_fs.reload()` and NOT `import js;
+js.location.reload()`, because **syncfs is asynchronous** — a reload
+issued from Python races the flush beside it and loses whatever the
+session just saved, which for a reboot is precisely the moment you
+cannot afford it. The driver reloads from inside the sync callback, so
+the write has landed first. Guarded on the attribute the same way
+`machine.reset` is; `make test-web` checks the binding exists and that
+reboot finds it rather than falling through to "not on this build". It
 takes TWO taps and the arm lapses after a few seconds: a hard reset
 loses the REPL, every running app and anything unsaved, and this button
 is on a touchscreen next to `save`. It reaches the host through

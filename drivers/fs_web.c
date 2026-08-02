@@ -58,6 +58,26 @@ EM_JS(void, tulip_fs_sync, (void), {
     });
 });
 
+/* Flush, and reload the page ONLY ONCE THE WRITE HAS LANDED.
+ *
+ * This is what `reboot` means on web: the page is the machine, so
+ * restarting it is a reload. But syncfs is ASYNCHRONOUS — tulip_fs_sync
+ * above returns the moment it is issued — so a reload placed beside a
+ * sync races it and loses whatever the session just saved. A reboot is
+ * exactly the moment that is unaffordable, so the reload goes INSIDE the
+ * callback, which is what the callback is for.
+ *
+ * An error is logged and the reload happens anyway: a store that will
+ * not write is a reason to say so, not a reason to strand somebody on a
+ * page they asked to restart. */
+EM_JS(void, tulip_fs_reload, (void), {
+    FS.syncfs(false, function(err) {
+        if (err)
+            console.error("tulip: IDBFS store failed before reload", err);
+        location.reload();
+    });
+});
+
 static mp_obj_t c_fs_mount(mp_obj_t path_in)
 {
     tulip_fs_mount(mp_obj_str_get_str(path_in));
@@ -83,11 +103,20 @@ static mp_obj_t c_fs_sync(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_fs_sync_obj, c_fs_sync);
 
+/* Web's reboot: flush, then reload the page. Does not return. */
+static mp_obj_t c_fs_reload(void)
+{
+    tulip_fs_reload();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_fs_reload_obj, c_fs_reload);
+
 static const mp_rom_map_elem_t c_fs_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_c_fs)},
     {MP_ROM_QSTR(MP_QSTR_mount), MP_ROM_PTR(&c_fs_mount_obj)},
     {MP_ROM_QSTR(MP_QSTR_ready), MP_ROM_PTR(&c_fs_ready_obj)},
     {MP_ROM_QSTR(MP_QSTR_sync), MP_ROM_PTR(&c_fs_sync_obj)},
+    {MP_ROM_QSTR(MP_QSTR_reload), MP_ROM_PTR(&c_fs_reload_obj)},
 };
 static MP_DEFINE_CONST_DICT(c_fs_module_globals, c_fs_globals_table);
 

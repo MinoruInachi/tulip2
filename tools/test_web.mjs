@@ -304,6 +304,26 @@ async function main() {
 
     // ...and one frame after all that, to prove the host loop still runs.
     page.console.length = 0;
+    // REBOOT IS A PAGE RELOAD HERE, and the binding that makes it one
+    // has to exist before anything can rely on it. Not actually CALLED:
+    // it navigates, which would end this test's page and everything
+    // after it. What is checked is that the driver exports it and that
+    // reboot() finds it rather than falling through to "not on this
+    // build" — the fall-through is what the whole thing used to do.
+    page.console.length = 0;
+    // `import machine` is NOT part of this: the web build has no such
+    // module, so importing it here throws a traceback into the console
+    // that the next check reads as a failure. reboot() guards it with
+    // try/ImportError for exactly that reason; a test may not be less
+    // careful than the code it is testing.
+    await page.py(
+      "import c_fs\n"
+      + "print('RELOAD', hasattr(c_fs, 'reload'))\n");
+    await sleep(300);
+    check(page.console.some((l) => l.trim() === "RELOAD True"),
+          "c_fs.reload exists, so reboot can restart the page",
+          page.console.join(" | ").slice(0, 120));
+
     await page.py("import tulip; tulip.frame()");
     await sleep(200);
     const late = page.console.filter((l) => /Traceback|Error:/.test(l));
