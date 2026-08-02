@@ -1154,766 +1154,776 @@ HAND_X, HAND_GAP = 20, 10
 PILOT_PACE = 24                        # frames between the Pilot's moves
 
 
-def main():
-    scr = ui.UIScreen("rally")
-    root = scr
-    root.add(surfer.rect(0, 0, W, H, PAPER))
+class Rally(ui.App):
+    def build(self):
+        root = self.ui
+        root.add(surfer.rect(0, 0, W, H, PAPER))
 
-    atlas_big = build_atlas(ICON_BIG)
-    atlas_small = build_atlas(ICON_SMALL)
-    # accents=None: the inverse sheet is a WHITE SILHOUETTE on black,
-    # which is what a Coup Fourre chip is. Four spot colours at 28px
-    # on a dark ground would be mud.
-    atlas_small_inv = build_atlas(ICON_SMALL, PAPER, INK, None)
-    # the same sheet at card size, for a Coup Fourre offered in your hand.
-    # The atlas is OPAQUE, so an inverted card cannot just reuse the
-    # normal icon: it would paste a cream square onto a black face.
-    atlas_big_inv = build_atlas(ICON_BIG, PAPER, INK, None)
-    slash = build_slash(ICON_BIG)
+        atlas_big = build_atlas(ICON_BIG)
+        atlas_small = build_atlas(ICON_SMALL)
+        # accents=None: the inverse sheet is a WHITE SILHOUETTE on black,
+        # which is what a Coup Fourre chip is. Four spot colours at 28px
+        # on a dark ground would be mud.
+        atlas_small_inv = build_atlas(ICON_SMALL, PAPER, INK, None)
+        # the same sheet at card size, for a Coup Fourre offered in your hand.
+        # The atlas is OPAQUE, so an inverted card cannot just reuse the
+        # normal icon: it would paste a cream square onto a black face.
+        atlas_big_inv = build_atlas(ICON_BIG, PAPER, INK, None)
+        slash = build_slash(ICON_BIG)
 
-    # ---- sound: noises, not music, so they stop when you switch away and
-    # the oscillators go back to the pool on quit (CLAUDE.md's divide).
-    amy = synth.amy
-    snd = synth.Group("rally")
-    oscs = snd.Oscs(2)
-    fanfare = []                       # [(frames_from_now, note, vel), ...]
+        # ---- sound: noises, not music, so they stop when you switch away and
+        # the oscillators go back to the pool on quit (CLAUDE.md's divide).
+        amy = synth.amy
+        snd = synth.Group("rally")
+        oscs = snd.Oscs(2)
+        fanfare = []                       # [(frames_from_now, note, vel), ...]
 
-    def click(pitch=70, vol=0.22):
-        oscs.send(0, wave=amy.NOISE, freq=pitch * 40, vel=vol,
-                  filter_type=amy.FILTER_LPF, filter_freq=pitch * 90,
-                  resonance=1.3, bp0="0,1,45,0,10,0")
+        def click(pitch=70, vol=0.22):
+            oscs.send(0, wave=amy.NOISE, freq=pitch * 40, vel=vol,
+                      filter_type=amy.FILTER_LPF, filter_freq=pitch * 90,
+                      resonance=1.3, bp0="0,1,45,0,10,0")
 
-    def tone(note, vel=0.35, ms=180):
-        oscs.send(1, wave=amy.SINE, note=note, vel=vel,
-                  bp0="0,1,%d,0,10,0" % ms)
+        def tone(note, vel=0.35, ms=180):
+            oscs.send(1, wave=amy.SINE, note=note, vel=vel,
+                      bp0="0,1,%d,0,10,0" % ms)
 
-    def play_notes(notes, step=7, vel=0.4):
-        del fanfare[:]
-        for i, n in enumerate(notes):
-            fanfare.append([i * step + 1, n, vel])   # 1: the NEXT frame
+        def play_notes(notes, step=7, vel=0.4):
+            del fanfare[:]
+            for i, n in enumerate(notes):
+                fanfare.append([i * step + 1, n, vel])   # 1: the NEXT frame
 
-    # ---- chrome
-    root.add(surfer.label("Rally 1000", 20, 6, INK, FONT_BIG))
-    hand_lbl = surfer.label("", 210, 16, INK, FONT_SMALL)
-    root.add(hand_lbl)
+        # ---- chrome
+        root.add(surfer.label("Rally 1000", 20, 6, INK, FONT_BIG))
+        hand_lbl = surfer.label("", 210, 16, INK, FONT_SMALL)
+        root.add(hand_lbl)
 
-    # ---- one player strip: name, kilometres, the road so far, the two
-    # piles that decide whether the car moves, and the safeties.
-    def strip(y, title, tint):
-        """One racer. `tint` is theirs for the whole strip — the name, the
-        kilometres and the road they have covered — so the two cars are
-        told apart by colour and not by which half of the screen they are
-        on. A label bakes its colour when it is BUILT (surf_rect_set_color
-        refuses anything that is not a rect), which is fine here: a
-        racer's colour never changes, unlike a card's."""
-        s = {}
-        root.add(surfer.label(title, 20, y + 2, tint, FONT_MID))
-        s["km"] = surfer.label("0", 20, y + 22, tint, FONT_BIG)
-        root.add(s["km"])
-        s["goal"] = surfer.label("of 700 km", 108, y + 32, INK, FONT_SMALL)
-        root.add(s["goal"])
-        # the road: 21 blocks, shown or hidden. A rect cannot be resized
-        # (n.w is read-only), and a row of blocks is closer to the
-        # milestone markers the game is named after anyway.
-        blocks = []
-        for i in range(BAR_BLOCKS):
-            b = surfer.rect(20 + i * 10, y + 62, 8, 14, tint)
-            b.hidden = True
+        # ---- one player strip: name, kilometres, the road so far, the two
+        # piles that decide whether the car moves, and the safeties.
+        def strip(y, title, tint):
+            """One racer. `tint` is theirs for the whole strip — the name, the
+            kilometres and the road they have covered — so the two cars are
+            told apart by colour and not by which half of the screen they are
+            on. A label bakes its colour when it is BUILT (surf_rect_set_color
+            refuses anything that is not a rect), which is fine here: a
+            racer's colour never changes, unlike a card's."""
+            s = {}
+            root.add(surfer.label(title, 20, y + 2, tint, FONT_MID))
+            s["km"] = surfer.label("0", 20, y + 22, tint, FONT_BIG)
+            root.add(s["km"])
+            s["goal"] = surfer.label("of 700 km", 108, y + 32, INK, FONT_SMALL)
+            root.add(s["goal"])
+            # the road: 21 blocks, shown or hidden. A rect cannot be resized
+            # (n.w is read-only), and a row of blocks is closer to the
+            # milestone markers the game is named after anyway.
+            blocks = []
+            for i in range(BAR_BLOCKS):
+                b = surfer.rect(20 + i * 10, y + 62, 8, 14, tint)
+                b.hidden = True
+                root.add(b)
+                blocks.append(b)
+            root.add(surfer.rect(20, y + 78, BAR_W - 2, 2, INK))
+            s["blocks"] = blocks
+            s["tally"] = surfer.label("", 20, y + 84, INK, FONT_SMALL)
+            root.add(s["tally"])
+            s["battle"] = Slot(root.group, STRIP_BATTLE_X, y, CW, CH,
+                               atlas_big, ICON_BIG, slash=slash)
+            s["speed"] = Slot(root.group, STRIP_SPEED_X, y, CW, CH,
+                              atlas_big, ICON_BIG, slash=slash)
+            root.add(surfer.label("safeties", STRIP_SAFE_X, y + 2, INK,
+                                  FONT_SMALL))
+            s["safe"] = [Slot(root.group, STRIP_SAFE_X + i * 52, y + 20,
+                              SCW, SCH, atlas_small, ICON_SMALL, True,
+                              atlas_small_inv) for i in range(4)]
+            s["total"] = surfer.label("0", 700, y + 22, INK, FONT_BIG)
+            root.add(s["total"])
+            root.add(surfer.label("game total", 700, y + 4, INK, FONT_SMALL))
+            return s
+
+        pilot = strip(PILOT_Y, "PILOT", RED)
+        root.add(surfer.rect(20, YOU_Y - 12, W - 40, 2, GREY))
+        you = strip(YOU_Y, "YOU", BLUE)
+        strips = (you, pilot)
+
+        # ---- the middle: the pile you draw from
+        root.add(surfer.label("draw", DRAW_X, MID_Y - 18, INK, FONT_SMALL))
+        deck_slot = Slot(root.group, DRAW_X, MID_Y, CW, CH, atlas_big, ICON_BIG)
+
+        # whose turn it is, in the one piece of table nothing else wanted.
+        # It is the question the screen is asked most often and the message
+        # line answers it only in passing.
+        turn_lbl = surfer.label("", 20, MID_Y + 16, INK, FONT_BIG)
+        root.add(turn_lbl)
+        # The narration line only. The advice that used to sit under it
+        # ("3 of your 6 cards can be played") and beside it ("Drive, or stop
+        # the Pilot") is gone: the cards say both already. An unplayable card
+        # is drawn grey and a playable one is not, which is the same fact in
+        # the place you are already looking, and a line of prose that repeats
+        # what the table shows is a line you stop reading.
+        say1 = surfer.label("", 250, MID_Y + 8, INK, FONT_MID)
+        say1.set_wrap(340)
+        root.add(say1)
+
+        new_b = surfer.button(610, MID_Y + 4, 116, 30, "new game")
+        rules_b = surfer.button(610, MID_Y + 42, 116, 30, "rules")
+        level_b = surfer.button(736, MID_Y + 4, 82, 30, "pilot")
+        score_b = surfer.button(736, MID_Y + 42, 82, 30, "score")
+        for b in (new_b, rules_b, level_b, score_b):
             root.add(b)
-            blocks.append(b)
-        root.add(surfer.rect(20, y + 78, BAR_W - 2, 2, INK))
-        s["blocks"] = blocks
-        s["tally"] = surfer.label("", 20, y + 84, INK, FONT_SMALL)
-        root.add(s["tally"])
-        s["battle"] = Slot(root.group, STRIP_BATTLE_X, y, CW, CH,
-                           atlas_big, ICON_BIG, slash=slash)
-        s["speed"] = Slot(root.group, STRIP_SPEED_X, y, CW, CH,
-                          atlas_big, ICON_BIG, slash=slash)
-        root.add(surfer.label("safeties", STRIP_SAFE_X, y + 2, INK,
-                              FONT_SMALL))
-        s["safe"] = [Slot(root.group, STRIP_SAFE_X + i * 52, y + 20,
-                          SCW, SCH, atlas_small, ICON_SMALL, True,
-                          atlas_small_inv) for i in range(4)]
-        s["total"] = surfer.label("0", 700, y + 22, INK, FONT_BIG)
-        root.add(s["total"])
-        root.add(surfer.label("game total", 700, y + 4, INK, FONT_SMALL))
-        return s
 
-    pilot = strip(PILOT_Y, "PILOT", RED)
-    root.add(surfer.rect(20, YOU_Y - 12, W - 40, 2, GREY))
-    you = strip(YOU_Y, "YOU", BLUE)
-    strips = (you, pilot)
+        # ---- your hand, and the bar that shows which card you have picked up
+        hand_slots = []
+        picks = []
+        for i in range(HAND_SIZE + 1):
+            x = HAND_X + i * (CW + HAND_GAP)
+            hand_slots.append(Slot(root.group, x, HAND_Y, CW, CH, atlas_big,
+                                   ICON_BIG, inv_atlas=atlas_big_inv,
+                                   slash=slash))
+            m = surfer.rect(x, HAND_Y + CH + 6, CW, 5, INK)
+            m.hidden = True
+            root.add(m)
+            picks.append(m)
 
-    # ---- the middle: the pile you draw from
-    root.add(surfer.label("draw", DRAW_X, MID_Y - 18, INK, FONT_SMALL))
-    deck_slot = Slot(root.group, DRAW_X, MID_Y, CW, CH, atlas_big, ICON_BIG)
+        sel = {"i": -1}
 
-    # whose turn it is, in the one piece of table nothing else wanted.
-    # It is the question the screen is asked most often and the message
-    # line answers it only in passing.
-    turn_lbl = surfer.label("", 20, MID_Y + 16, INK, FONT_BIG)
-    root.add(turn_lbl)
-    # The narration line only. The advice that used to sit under it
-    # ("3 of your 6 cards can be played") and beside it ("Drive, or stop
-    # the Pilot") is gone: the cards say both already. An unplayable card
-    # is drawn grey and a playable one is not, which is the same fact in
-    # the place you are already looking, and a line of prose that repeats
-    # what the table shows is a line you stop reading.
-    say1 = surfer.label("", 250, MID_Y + 8, INK, FONT_MID)
-    say1.set_wrap(340)
-    root.add(say1)
+        # ---- the two answers, drawn on the card you have picked up
+        #
+        # ONE set of badges, moved to whichever card is up, rather than a set
+        # per slot: only one card is ever picked up, and seven idle copies is
+        # 21 nodes of a pool the whole machine shares.
+        #
+        # They are children of ROOT, not of the card — which is exactly what
+        # makes the discard badge work. A hit walks UP from the topmost node,
+        # so a badge parented to the card would find the card's handler on
+        # the way and a badge beside it would not be found at all; parented
+        # to root and added after the hand, a badge is on top, and its own
+        # handler answers before anything else sees the tap.
+        badge_ok_img = build_badge(BADGE, True, GREEN)
+        badge_no_img = build_badge(BADGE, False, RED)
 
-    new_b = surfer.button(610, MID_Y + 4, 116, 30, "new game")
-    rules_b = surfer.button(610, MID_Y + 42, 116, 30, "rules")
-    level_b = surfer.button(736, MID_Y + 4, 82, 30, "pilot")
-    score_b = surfer.button(736, MID_Y + 42, 82, 30, "score")
-    for b in (new_b, rules_b, level_b, score_b):
-        root.add(b)
+        def badge(img, cb):
+            g = surfer.group(0, 0)
+            g.set_clip(HIT, HIT)          # a group is not hittable without it
+            g.add(surfer.sprite(img, (HIT - BADGE) // 2, (HIT - BADGE) // 2))
+            g.hidden = True
+            g.on_touch = (lambda phase, x, y:
+                          phase == surfer.TOUCH_UP and cb())
+            root.add(g)
+            return g
 
-    # ---- your hand, and the bar that shows which card you have picked up
-    hand_slots = []
-    picks = []
-    for i in range(HAND_SIZE + 1):
-        x = HAND_X + i * (CW + HAND_GAP)
-        hand_slots.append(Slot(root.group, x, HAND_Y, CW, CH, atlas_big,
-                               ICON_BIG, inv_atlas=atlas_big_inv,
-                               slash=slash))
-        m = surfer.rect(x, HAND_Y + CH + 6, CW, 5, INK)
-        m.hidden = True
-        root.add(m)
-        picks.append(m)
+        # the top RIGHT is what a second tap does, so tapping it IS a second
+        # tap — a badge that showed the default and then swallowed the tap
+        # would be a dead patch on the card it is advertising.
+        ok_badge = badge(badge_ok_img, lambda: do_default())
+        no_badge = badge(badge_no_img, lambda: do_default())
+        # ...and the top LEFT is the other choice, which only a playable card
+        # has. On an unplayable one the right-hand X already IS discard.
+        bin_badge = badge(badge_no_img, lambda: do_discard())
 
-    sel = {"i": -1}
+        # ---- overlays: the score sheet, the rules, and the one question the
+        # game ever asks you.
+        def panel(x, y, w, h):
+            g = surfer.group(0, 0)
+            g.hidden = True
+            g.add(surfer.rect(x, y, w, h, INK))
+            g.add(surfer.rect(x + 3, y + 3, w - 6, h - 6, PAPER))
+            root.add(g)
+            return g
 
-    # ---- the two answers, drawn on the card you have picked up
-    #
-    # ONE set of badges, moved to whichever card is up, rather than a set
-    # per slot: only one card is ever picked up, and seven idle copies is
-    # 21 nodes of a pool the whole machine shares.
-    #
-    # They are children of ROOT, not of the card — which is exactly what
-    # makes the discard badge work. A hit walks UP from the topmost node,
-    # so a badge parented to the card would find the card's handler on
-    # the way and a badge beside it would not be found at all; parented
-    # to root and added after the hand, a badge is on top, and its own
-    # handler answers before anything else sees the tap.
-    badge_ok_img = build_badge(BADGE, True, GREEN)
-    badge_no_img = build_badge(BADGE, False, RED)
+        score_g = panel(212, 40, 600, 500)
+        score_title = surfer.label("", 236, 56, INK, FONT_BIG)
+        score_g.add(score_title)
+        score_g.add(surfer.label("You", 545, 90, INK, FONT_SMALL))
+        score_g.add(surfer.label("Pilot", 665, 90, INK, FONT_SMALL))
+        score_rows = []
+        for i in range(11):
+            yy = 110 + i * 31
+            a = surfer.label("", 236, yy, INK, FONT_MID)
+            b = surfer.label("", 540, yy, INK, FONT_MID)
+            c = surfer.label("", 660, yy, INK, FONT_MID)
+            for n in (a, b, c):
+                score_g.add(n)
+            score_rows.append((a, b, c))
+        score_g.add(surfer.rect(236, 110 + 9 * 31 - 7, 540, 2, INK))
+        next_b = surfer.button(236, 470, 140, 30, "next hand")
+        close_score_b = surfer.button(640, 470, 140, 30, "close")
+        score_g.add(next_b)
+        score_g.add(close_score_b)
 
-    def badge(img, cb):
-        g = surfer.group(0, 0)
-        g.set_clip(HIT, HIT)          # a group is not hittable without it
-        g.add(surfer.sprite(img, (HIT - BADGE) // 2, (HIT - BADGE) // 2))
-        g.hidden = True
-        g.on_touch = (lambda phase, x, y:
-                      phase == surfer.TOUCH_UP and cb())
-        root.add(g)
-        return g
+        rules_g = panel(112, 40, 800, 500)
+        rules_g.add(surfer.label("How to play", 140, 56, INK, FONT_BIG))
+        rules_sv = surfer.scrollview(140, 100, 720, 356)
+        rules_g.add(rules_sv)
+        RULES = (
+            "Race the Pilot to 700 kilometres. Each turn you draw a card and "
+            "then play one, or discard one if you cannot play.",
+            "Before you can move you must play a Go (the green light) or hold "
+            "a Right of Way. Then play distance cards until you reach exactly "
+            "700 - you may not go over. Only two 200s per hand.",
+            "The Pilot stops you with hazards: Out of Gas, Flat Tire, "
+            "Accident, Stop, and Speed Limit (which leaves you only 25s and "
+            "50s). You answer each with its remedy - Gas, Spare Tire, "
+            "Repairs, Go, End of Limit - and then a Go, unless you hold Right "
+            "of Way.",
+            "The four safeties (Extra Tank, Puncture Proof, Driving Ace, "
+            "Right of Way) make their hazard impossible for the rest of the "
+            "hand, and playing one does not use up your turn. Right of Way "
+            "answers both Stop and Speed Limit, and means you never need a Go "
+            "again.",
+            "If a hazard is played on you and you hold its safety, the "
+            "game asks whether you want to slap it straight back down: a "
+            "Coup Fourre, worth 300 and the turn. It is never played for "
+            "you. Decline and the hazard stands, but you keep the safety "
+            "and can still play it on your own turn for 100. So a safety "
+            "is often worth holding rather than playing.",
+            "Reach 700 and you may extend the hand to 1000 for another 200 "
+            "points. You score a point a kilometre, 400 for completing the "
+            "trip, 300 each for a Coup Fourre, all four safeties, a trip with "
+            "no 200s, or one finished after the deck ran out, and 500 for "
+            "shutting the Pilot out at zero. First past 5000 wins.",
+            "Tap a card to pick it up and it shows you what it can do. A "
+            "green check in the top right means tapping again plays it; a "
+            "red X there means it cannot be played and tapping again throws "
+            "it away. A playable card also gets a red X in the top LEFT - "
+            "tap that to throw away a card you could have played. Cards you "
+            "cannot play are outlined in grey.")
+        ry = 0
+        for para in RULES:
+            n = surfer.label(para, 0, ry, INK, FONT_MID)
+            n.set_wrap(700)
+            rules_sv.add(n)
+            ry += n.h + 16
+        rules_bar = surfer.scrollbar(872, 100, 356)
+        rules_g.add(rules_bar)
+        rules_bar.callback = lambda pos: rules_sv.scroll_to(0, int(pos))
+        rules_bar.set_range(ry, 356, 0)
+        close_rules_b = surfer.button(140, 476, 140, 30, "close")
+        rules_g.add(close_rules_b)
 
-    # the top RIGHT is what a second tap does, so tapping it IS a second
-    # tap — a badge that showed the default and then swallowed the tap
-    # would be a dead patch on the card it is advertising.
-    ok_badge = badge(badge_ok_img, lambda: do_default())
-    no_badge = badge(badge_no_img, lambda: do_default())
-    # ...and the top LEFT is the other choice, which only a playable card
-    # has. On an unplayable one the right-hand X already IS discard.
-    bin_badge = badge(badge_no_img, lambda: do_discard())
+        ask_g = panel(332, 210, 360, 180)
+        ask_g.add(surfer.label("You reached 700 km.", 360, 236, INK, FONT_MID))
+        ask_g.add(surfer.label("Extend the hand to 1000?", 360, 268, INK,
+                               FONT_MID))
+        yes_b = surfer.button(360, 320, 120, 32, "extend")
+        no_b = surfer.button(500, 320, 120, 32, "no, finish")
+        ask_g.add(yes_b)
+        ask_g.add(no_b)
 
-    # ---- overlays: the score sheet, the rules, and the one question the
-    # game ever asks you.
-    def panel(x, y, w, h):
-        g = surfer.group(0, 0)
-        g.hidden = True
-        g.add(surfer.rect(x, y, w, h, INK))
-        g.add(surfer.rect(x + 3, y + 3, w - 6, h - 6, PAPER))
-        root.add(g)
-        return g
+        # The Coup Fourre is not ASKED any more. It used to stop the game
+        # with a panel and two buttons, which is a modal interruption for a
+        # move the player can simply make: while the offer stands, the safety
+        # sits in your hand drawn in INVERSE VIDEO — the mark this game
+        # already uses for a safety WON by Coup Fourre — and tapping it plays
+        # it. Tapping anything else lets the hazard land.
+        #
+        # The engine is unchanged and still refuses to move the turn past an
+        # unanswered offer (advance() raises); what changed is only who does
+        # the answering and how they are asked. Nothing is asked.
 
-    score_g = panel(212, 40, 600, 500)
-    score_title = surfer.label("", 236, 56, INK, FONT_BIG)
-    score_g.add(score_title)
-    score_g.add(surfer.label("You", 545, 90, INK, FONT_SMALL))
-    score_g.add(surfer.label("Pilot", 665, 90, INK, FONT_SMALL))
-    score_rows = []
-    for i in range(11):
-        yy = 110 + i * 31
-        a = surfer.label("", 236, yy, INK, FONT_MID)
-        b = surfer.label("", 540, yy, INK, FONT_MID)
-        c = surfer.label("", 660, yy, INK, FONT_MID)
-        for n in (a, b, c):
-            score_g.add(n)
-        score_rows.append((a, b, c))
-    score_g.add(surfer.rect(236, 110 + 9 * 31 - 7, 540, 2, INK))
-    next_b = surfer.button(236, 470, 140, 30, "next hand")
-    close_score_b = surfer.button(640, 470, 140, 30, "close")
-    score_g.add(next_b)
-    score_g.add(close_score_b)
+        banner = surfer.label("", 700, MID_Y + 108, INK, FONT_BIG)
+        banner.hidden = True
+        root.add(banner)
+        # `hidden` is write-only on a surfer node, so which panel is up has to
+        # be REMEMBERED rather than read back off the tree — and one name is
+        # the right model anyway: only one of these is ever open.
+        self.pace = PILOT_PACE
+        self.banner = 0
+        self.panel = None      # `hidden` is write-only, so remember it
 
-    rules_g = panel(112, 40, 800, 500)
-    rules_g.add(surfer.label("How to play", 140, 56, INK, FONT_BIG))
-    rules_sv = surfer.scrollview(140, 100, 720, 356)
-    rules_g.add(rules_sv)
-    RULES = (
-        "Race the Pilot to 700 kilometres. Each turn you draw a card and "
-        "then play one, or discard one if you cannot play.",
-        "Before you can move you must play a Go (the green light) or hold "
-        "a Right of Way. Then play distance cards until you reach exactly "
-        "700 - you may not go over. Only two 200s per hand.",
-        "The Pilot stops you with hazards: Out of Gas, Flat Tire, "
-        "Accident, Stop, and Speed Limit (which leaves you only 25s and "
-        "50s). You answer each with its remedy - Gas, Spare Tire, "
-        "Repairs, Go, End of Limit - and then a Go, unless you hold Right "
-        "of Way.",
-        "The four safeties (Extra Tank, Puncture Proof, Driving Ace, "
-        "Right of Way) make their hazard impossible for the rest of the "
-        "hand, and playing one does not use up your turn. Right of Way "
-        "answers both Stop and Speed Limit, and means you never need a Go "
-        "again.",
-        "If a hazard is played on you and you hold its safety, the "
-        "game asks whether you want to slap it straight back down: a "
-        "Coup Fourre, worth 300 and the turn. It is never played for "
-        "you. Decline and the hazard stands, but you keep the safety "
-        "and can still play it on your own turn for 100. So a safety "
-        "is often worth holding rather than playing.",
-        "Reach 700 and you may extend the hand to 1000 for another 200 "
-        "points. You score a point a kilometre, 400 for completing the "
-        "trip, 300 each for a Coup Fourre, all four safeties, a trip with "
-        "no 200s, or one finished after the deck ran out, and 500 for "
-        "shutting the Pilot out at zero. First past 5000 wins.",
-        "Tap a card to pick it up and it shows you what it can do. A "
-        "green check in the top right means tapping again plays it; a "
-        "red X there means it cannot be played and tapping again throws "
-        "it away. A playable card also gets a red X in the top LEFT - "
-        "tap that to throw away a card you could have played. Cards you "
-        "cannot play are outlined in grey.")
-    ry = 0
-    for para in RULES:
-        n = surfer.label(para, 0, ry, INK, FONT_MID)
-        n.set_wrap(700)
-        rules_sv.add(n)
-        ry += n.h + 16
-    rules_bar = surfer.scrollbar(872, 100, 356)
-    rules_g.add(rules_bar)
-    rules_bar.callback = lambda pos: rules_sv.scroll_to(0, int(pos))
-    rules_bar.set_range(ry, 356, 0)
-    close_rules_b = surfer.button(140, 476, 140, 30, "close")
-    rules_g.add(close_rules_b)
+        def open_panel(which):
+            self.panel = which
+            score_g.hidden = which != "score"
+            rules_g.hidden = which != "rules"
+            ask_g.hidden = which != "ask"
 
-    ask_g = panel(332, 210, 360, 180)
-    ask_g.add(surfer.label("You reached 700 km.", 360, 236, INK, FONT_MID))
-    ask_g.add(surfer.label("Extend the hand to 1000?", 360, 268, INK,
-                           FONT_MID))
-    yes_b = surfer.button(360, 320, 120, 32, "extend")
-    no_b = surfer.button(500, 320, 120, 32, "no, finish")
-    ask_g.add(yes_b)
-    ask_g.add(no_b)
+        def close_panel(_v=None):
+            open_panel(None)
 
-    # The Coup Fourre is not ASKED any more. It used to stop the game
-    # with a panel and two buttons, which is a modal interruption for a
-    # move the player can simply make: while the offer stands, the safety
-    # sits in your hand drawn in INVERSE VIDEO — the mark this game
-    # already uses for a safety WON by Coup Fourre — and tapping it plays
-    # it. Tapping anything else lets the hazard land.
-    #
-    # The engine is unchanged and still refuses to move the turn past an
-    # unanswered offer (advance() raises); what changed is only who does
-    # the answering and how they are asked. Nothing is asked.
+        def say(a):
+            say1.set_text(a)
 
-    banner = surfer.label("", 700, MID_Y + 108, INK, FONT_BIG)
-    banner.hidden = True
-    root.add(banner)
-    # `hidden` is write-only on a surfer node, so which panel is up has to
-    # be REMEMBERED rather than read back off the tree — and one name is
-    # the right model anyway: only one of these is ever open.
-    ui_state = {"pace": PILOT_PACE, "banner": 0, "panel": None}
+        def flash(text, frames=110):
+            banner.set_text(text)
+            banner.hidden = False
+            self.banner = frames
 
-    def open_panel(which):
-        ui_state["panel"] = which
-        score_g.hidden = which != "score"
-        rules_g.hidden = which != "rules"
-        ask_g.hidden = which != "ask"
+        # ------------------------------------------------------------- refresh
+        def refresh():
+            g = game
+            hand_lbl.set_text("hand %d   %d cards left   target %d km"
+                              % (g["hands"] + 1, len(g["deck"]), g["goal"]))
+            for w in (0, 1):
+                p = g["p"][w]
+                s = strips[w]
+                s["km"].set_text("%d" % p["km"])
+                s["goal"].set_text("of %d km" % g["goal"])
+                filled = 0
+                if g["goal"]:
+                    filled = (p["km"] * BAR_BLOCKS + g["goal"] - 1) // g["goal"]
+                for i, b in enumerate(s["blocks"]):
+                    b.hidden = i >= filled
+                s["tally"].set_text("25x%d  50x%d  75x%d  100x%d  200x%d"
+                                    % tuple(p["dist"]))
+                s["total"].set_text("%d" % g["totals"][w])
+                t, implied = road_face(p)
+                if t is None:
+                    s["battle"].clear("road")
+                elif implied:
+                    # dimmed, because no such card was played: it is Right of
+                    # Way standing in for one, and "RW" is what the safety
+                    # chip beside it is labelled
+                    s["battle"].set(t, dim=True, caption="Go (RW)")
+                else:
+                    s["battle"].set(t)
+                t = top(p["speed"])
+                if t is None:
+                    s["speed"].clear("limit")
+                else:
+                    s["speed"].set(t)
+                # a safety won by Coup Fourre is shown in inverse video, which
+                # is how the Palm marked it and how you count the 300s later
+                for i, slot in enumerate(s["safe"]):
+                    if i < len(p["safe"]):
+                        slot.set(p["safe"][i],
+                                 inverted=p["safe"][i] in p["coupset"])
+                    else:
+                        slot.clear()
 
-    def close_panel(_v=None):
-        open_panel(None)
-
-    def say(a):
-        say1.set_text(a)
-
-    def flash(text, frames=110):
-        banner.set_text(text)
-        banner.hidden = False
-        ui_state["banner"] = frames
-
-    # ------------------------------------------------------------- refresh
-    def refresh():
-        g = game
-        hand_lbl.set_text("hand %d   %d cards left   target %d km"
-                          % (g["hands"] + 1, len(g["deck"]), g["goal"]))
-        for w in (0, 1):
-            p = g["p"][w]
-            s = strips[w]
-            s["km"].set_text("%d" % p["km"])
-            s["goal"].set_text("of %d km" % g["goal"])
-            filled = 0
-            if g["goal"]:
-                filled = (p["km"] * BAR_BLOCKS + g["goal"] - 1) // g["goal"]
-            for i, b in enumerate(s["blocks"]):
-                b.hidden = i >= filled
-            s["tally"].set_text("25x%d  50x%d  75x%d  100x%d  200x%d"
-                                % tuple(p["dist"]))
-            s["total"].set_text("%d" % g["totals"][w])
-            t, implied = road_face(p)
-            if t is None:
-                s["battle"].clear("road")
-            elif implied:
-                # dimmed, because no such card was played: it is Right of
-                # Way standing in for one, and "RW" is what the safety
-                # chip beside it is labelled
-                s["battle"].set(t, dim=True, caption="Go (RW)")
+            if g["deck"]:
+                deck_slot.back(len(g["deck"]))
             else:
-                s["battle"].set(t)
-            t = top(p["speed"])
-            if t is None:
-                s["speed"].clear("limit")
+                deck_slot.clear()
+
+            hand = game["p"][0]["hand"]
+            my_turn = g["turn"] == 0 and not g["over"] and not g["ask_extension"]
+            pend = pending_coup()
+            if pend is not None:
+                turn_lbl.set_text("your move")
+            elif g["over"]:
+                turn_lbl.set_text("hand over")
+            elif my_turn:
+                turn_lbl.set_text("your turn")
             else:
-                s["speed"].set(t)
-            # a safety won by Coup Fourre is shown in inverse video, which
-            # is how the Palm marked it and how you count the 300s later
-            for i, slot in enumerate(s["safe"]):
-                if i < len(p["safe"]):
-                    slot.set(p["safe"][i],
-                             inverted=p["safe"][i] in p["coupset"])
+                turn_lbl.set_text("Pilot's turn")
+            for i, slot in enumerate(hand_slots):
+                if i < len(hand):
+                    c = hand[i]
+                    if pend is not None and c == pend["coup_offer"]:
+                        # inverse video: the same mark this game puts on a
+                        # safety already WON by Coup Fourre, so the card
+                        # says what it would become
+                        slot.set(c, inverted=True)
+                    else:
+                        playable = my_turn and legal(g, 0, c)
+                        slot.set(c, dim=not playable)
+                    slot.g.y_pos = HAND_Y - (14 if sel["i"] == i else 0)
+                    picks[i].hidden = sel["i"] != i
                 else:
                     slot.clear()
+                    slot.g.hidden = True
+                    picks[i].hidden = True
+            place_badges(hand, my_turn, pend)
 
-        if g["deck"]:
-            deck_slot.back(len(g["deck"]))
-        else:
-            deck_slot.clear()
+        def place_badges(hand, my_turn, pend):
+            """The marks follow the card that is up, and only while there is
+            a choice to make: not on the Pilot's turn, and not while a Coup
+            Fourre is on the table — that question is answered by which CARD
+            you touch, and a check mark offering to play one would be a
+            second, contradicting way to answer it."""
+            i = sel["i"]
+            up = pend is None and my_turn and 0 <= i < len(hand)
+            if not up:
+                ok_badge.hidden = no_badge.hidden = bin_badge.hidden = True
+                _view["badges"] = {"card": None, "right": None, "left": False}
+                return
+            playable = legal(game, 0, hand[i])
+            x = HAND_X + i * (CW + HAND_GAP)
+            y = HAND_Y - 14                 # the raise refresh() just applied
+            # They STRADDLE the card's top edge rather than sitting inside
+            # it. Two 30px marks in the corners of an 88px card cover both
+            # sides of a 56px icon, and a picked-up card you can no longer
+            # read is a poor trade for a mark saying what it does — while
+            # the room above is free, and free precisely BECAUSE the card
+            # you have picked up is the one that lifted out of the row.
+            by = y - (BADGE // 2) - (HIT - BADGE) // 2
+            right = ok_badge if playable else no_badge
+            other = no_badge if playable else ok_badge
+            right.x_pos, right.y_pos = x + CW - BADGE + 2 - (HIT - BADGE) // 2, by
+            right.hidden = False
+            other.hidden = True
+            bin_badge.x_pos, bin_badge.y_pos = x - 2 - (HIT - BADGE) // 2, by
+            bin_badge.hidden = not playable
+            # `hidden` is write-only on a surfer node, so what the badges are
+            # showing cannot be read back off the tree — the bar has the same
+            # problem and answers it the same way, by saying what it drew.
+            _view["badges"] = {"card": i, "right": "ok" if playable else "no",
+                               "left": playable}
 
-        hand = game["p"][0]["hand"]
-        my_turn = g["turn"] == 0 and not g["over"] and not g["ask_extension"]
-        pend = pending_coup()
-        if pend is not None:
-            turn_lbl.set_text("your move")
-        elif g["over"]:
-            turn_lbl.set_text("hand over")
-        elif my_turn:
-            turn_lbl.set_text("your turn")
-        else:
-            turn_lbl.set_text("Pilot's turn")
-        for i, slot in enumerate(hand_slots):
-            if i < len(hand):
-                c = hand[i]
-                if pend is not None and c == pend["coup_offer"]:
-                    # inverse video: the same mark this game puts on a
-                    # safety already WON by Coup Fourre, so the card
-                    # says what it would become
-                    slot.set(c, inverted=True)
+        _view["refresh"] = refresh
+
+        # --------------------------------------------------------- narration
+        def describe(ev):
+            who = "You" if ev["who"] == 0 else "Pilot"
+            c = ev["card"]
+            if ev.get("discarded"):
+                return "%s discarded %s." % (who, NAME[c])
+            if ev["coup"] is not None:
+                # the actor changes: the event is the hazard, but what just
+                # happened on screen is the VICTIM answering it
+                lead = ("Coup Fourre!" if ev["victim"] == 0
+                        else "The Pilot slaps back:")
+                return "%s %s answers %s." % (lead, NAME[ev["coup"]], NAME[c])
+            if is_dist(c):
+                return "%s drove %s km." % (who, NAME[c])
+            if is_hazard(c):
+                return "%s played %s." % (who, NAME[c])
+            if is_safety(c):
+                return "%s played %s." % (who, NAME[c])
+            return "%s played %s." % (who, NAME[c])
+
+        def coup_noise():
+            play_notes((60, 64, 67, 72), 6, 0.5)
+            flash("Coup Fourre!  +300")
+
+        def after(ev):
+            """Everything that follows one card being played, by either side:
+            the noise, the narration, the trip check, and the turn.
+
+            It stops dead at an unanswered Coup Fourre offer. The Pilot
+            answers its own instantly; yours puts a panel up and the rest of
+            this waits in `resume`, because the turn must not move while the
+            question is on screen."""
+            if ev is None:
+                return
+            # the hint is deliberately NOT set here: it describes whose turn it
+            # is and what they can do, and the turn has not moved yet — set it
+            # once at the bottom, or every line of advice is one move stale
+            say(describe(ev))
+            if is_hazard(ev["card"]) and not ev.get("discarded"):
+                tone(38, 0.45, 260)
+            elif is_safety(ev["card"]):
+                tone(72, 0.3, 200)
+            else:
+                click(70 if is_dist(ev["card"]) else 58)
+
+            if ev["coup_offer"] is not None:
+                if ev["victim"] == 1:
+                    take_coup(game, ev)        # the Pilot needs no asking
+                    coup_noise()
+                    say(describe(ev))
                 else:
-                    playable = my_turn and legal(g, 0, c)
-                    slot.set(c, dim=not playable)
-                slot.g.y_pos = HAND_Y - (14 if sel["i"] == i else 0)
-                picks[i].hidden = sel["i"] != i
-            else:
-                slot.clear()
-                slot.g.hidden = True
-                picks[i].hidden = True
-        place_badges(hand, my_turn, pend)
+                    # Wait for the player, with no question on screen: the
+                    # card is in their hand and it is lit.
+                    refresh()
+                    return
+            resume(ev)
 
-    def place_badges(hand, my_turn, pend):
-        """The marks follow the card that is up, and only while there is
-        a choice to make: not on the Pilot's turn, and not while a Coup
-        Fourre is on the table — that question is answered by which CARD
-        you touch, and a check mark offering to play one would be a
-        second, contradicting way to answer it."""
-        i = sel["i"]
-        up = pend is None and my_turn and 0 <= i < len(hand)
-        if not up:
-            ok_badge.hidden = no_badge.hidden = bin_badge.hidden = True
-            _view["badges"] = {"card": None, "right": None, "left": False}
-            return
-        playable = legal(game, 0, hand[i])
-        x = HAND_X + i * (CW + HAND_GAP)
-        y = HAND_Y - 14                 # the raise refresh() just applied
-        # They STRADDLE the card's top edge rather than sitting inside
-        # it. Two 30px marks in the corners of an 88px card cover both
-        # sides of a 56px icon, and a picked-up card you can no longer
-        # read is a poor trade for a mark saying what it does — while
-        # the room above is free, and free precisely BECAUSE the card
-        # you have picked up is the one that lifted out of the row.
-        by = y - (BADGE // 2) - (HIT - BADGE) // 2
-        right = ok_badge if playable else no_badge
-        other = no_badge if playable else ok_badge
-        right.x_pos, right.y_pos = x + CW - BADGE + 2 - (HIT - BADGE) // 2, by
-        right.hidden = False
-        other.hidden = True
-        bin_badge.x_pos, bin_badge.y_pos = x - 2 - (HIT - BADGE) // 2, by
-        bin_badge.hidden = not playable
-        # `hidden` is write-only on a surfer node, so what the badges are
-        # showing cannot be read back off the tree — the bar has the same
-        # problem and answers it the same way, by saying what it drew.
-        _view["badges"] = {"card": i, "right": "ok" if playable else "no",
-                           "left": playable}
-
-    _view["refresh"] = refresh
-
-    # --------------------------------------------------------- narration
-    def describe(ev):
-        who = "You" if ev["who"] == 0 else "Pilot"
-        c = ev["card"]
-        if ev.get("discarded"):
-            return "%s discarded %s." % (who, NAME[c])
-        if ev["coup"] is not None:
-            # the actor changes: the event is the hazard, but what just
-            # happened on screen is the VICTIM answering it
-            lead = ("Coup Fourre!" if ev["victim"] == 0
-                    else "The Pilot slaps back:")
-            return "%s %s answers %s." % (lead, NAME[ev["coup"]], NAME[c])
-        if is_dist(c):
-            return "%s drove %s km." % (who, NAME[c])
-        if is_hazard(c):
-            return "%s played %s." % (who, NAME[c])
-        if is_safety(c):
-            return "%s played %s." % (who, NAME[c])
-        return "%s played %s." % (who, NAME[c])
-
-    def coup_noise():
-        play_notes((60, 64, 67, 72), 6, 0.5)
-        flash("Coup Fourre!  +300")
-
-    def after(ev):
-        """Everything that follows one card being played, by either side:
-        the noise, the narration, the trip check, and the turn.
-
-        It stops dead at an unanswered Coup Fourre offer. The Pilot
-        answers its own instantly; yours puts a panel up and the rest of
-        this waits in `resume`, because the turn must not move while the
-        question is on screen."""
-        if ev is None:
-            return
-        # the hint is deliberately NOT set here: it describes whose turn it
-        # is and what they can do, and the turn has not moved yet — set it
-        # once at the bottom, or every line of advice is one move stale
-        say(describe(ev))
-        if is_hazard(ev["card"]) and not ev.get("discarded"):
-            tone(38, 0.45, 260)
-        elif is_safety(ev["card"]):
-            tone(72, 0.3, 200)
-        else:
-            click(70 if is_dist(ev["card"]) else 58)
-
-        if ev["coup_offer"] is not None:
-            if ev["victim"] == 1:
-                take_coup(game, ev)        # the Pilot needs no asking
-                coup_noise()
-                say(describe(ev))
-            else:
-                # Wait for the player, with no question on screen: the
-                # card is in their hand and it is lit.
-                refresh()
-                return
-        resume(ev)
-
-    def resume(ev):
-        if ev["trip"] and check_trip(game, ev["who"]):
-            if game["ask_extension"] == 0:
-                open_panel("ask")
-                refresh()
-                return
-            if game["ask_extension"] == 1:
-                # the Pilot decides for itself, out loud
-                w = game["ask_extension"]
-                yes = ai_extends(game, w)
-                extend(game, w, yes)
-                if yes:
-                    flash("Pilot extends to 1000")
-                    say("Pilot reached 700 and extended to 1000 km.")
+        def resume(ev):
+            if ev["trip"] and check_trip(game, ev["who"]):
+                if game["ask_extension"] == 0:
+                    open_panel("ask")
+                    refresh()
+                    return
+                if game["ask_extension"] == 1:
+                    # the Pilot decides for itself, out loud
+                    w = game["ask_extension"]
+                    yes = ai_extends(game, w)
+                    extend(game, w, yes)
+                    if yes:
+                        flash("Pilot extends to 1000")
+                        say("Pilot reached 700 and extended to 1000 km.")
+                if game["over"]:
+                    hand_over()
+                    return
             if game["over"]:
                 hand_over()
                 return
-        if game["over"]:
-            hand_over()
-            return
-        advance(game, ev)
-        if game["over"]:
-            hand_over()
-            return
-        ui_state["pace"] = PILOT_PACE
-        refresh()
-
-    # ---- the offer, and the two answers to it
-    def pending_coup():
-        """The unanswered offer, if it is YOURS. The Pilot answers its own
-        the instant it is made, so this only ever describes the player."""
-        ev = game["last"]
-        if ev is not None and ev["coup_offer"] is not None and ev["victim"] == 0:
-            return ev
-        return None
-
-    _view["pending_coup"] = pending_coup
-
-    def resolve_coup(ev, take):
-        if take:
-            take_coup(game, ev)
-            coup_noise()
-            say(describe(ev))
-        else:
-            decline_coup(ev)
-            say("%s stands." % NAME[ev["card"]])
-        sel["i"] = -1
-        resume(ev)
-
-    # ------------------------------------------------------------ hand end
-    def fill_score(rows, title):
-        score_title.set_text(title)
-        for i, (a, b, c) in enumerate(score_rows):
-            if i < len(rows):
-                label, ya, pa = rows[i]
-                a.set_text(label)
-                b.set_text("%d" % ya)
-                c.set_text("%d" % pa)
-            else:
-                a.set_text("")
-                b.set_text("")
-                c.set_text("")
-
-    def show_score(_v=None):
-        """The sheet mid-hand, which is the only way to see what your
-        safeties and Coup Fourres are actually worth before the hand ends.
-        Scored as if it stopped here — nobody has completed the trip, so
-        the 400 and its friends are simply absent."""
-        if game["over"] and game["rows"] is not None:
-            # fill it again rather than trusting what hand_over left on the
-            # labels: this is also the path a REPL poke arrives by
-            fill_score(game["rows"], score_title_for(game))
-            next_b.node.hidden = False
-            open_panel("score")
-            return
-        fill_score(score_hand(game, None), "Standing, hand %d"
-                   % (game["hands"] + 1))
-        next_b.node.hidden = True   # a widget has no .hidden of its own
-        open_panel("score")
-
-    def score_title_for(g):
-        if g["winner"] is None:
-            return "Deck exhausted"
-        return ("You completed the trip" if g["winner"] == 0
-                else "The Pilot completed the trip")
-
-    def hand_over():
-        g = game
-        next_b.node.hidden = False
-        fill_score(g["rows"], score_title_for(g))
-        if g["game_over"] is not None:
-            if g["game_over"] == 0:
-                score_title.set_text("You win the game!")
-                play_notes((60, 64, 67, 72, 76), 8, 0.5)
-            elif g["game_over"] == 1:
-                score_title.set_text("Pilot wins the game!")
-                play_notes((67, 63, 60, 55), 9, 0.45)
-            else:
-                score_title.set_text("Tie game!")
-            next_b.label = "new game"
-        else:
-            next_b.label = "next hand"
-            if g["winner"] == 0:
-                play_notes((60, 67, 72), 8, 0.45)
-        open_panel("score")
-        say("Hand %d over." % (g["hands"]))
-        refresh()
-
-    # --------------------------------------------------------------- input
-    def tap_card(i):
-        g = game
-        hand = g["p"][0]["hand"]
-        if i >= len(hand):
-            return
-        # An unanswered Coup Fourre comes FIRST, and it is answered by
-        # which card you touch: the offered safety takes it, anything
-        # else lets the hazard land. The turn is still the Pilot's at
-        # this point, so this has to run before the turn guard below.
-        ev = pending_coup()
-        if ev is not None:
-            resolve_coup(ev, hand[i] == ev["coup_offer"])
-            return
-        if g["over"] or g["ask_extension"] is not None or g["turn"] != 0:
-            return
-        if sel["i"] != i:
-            sel["i"] = i
-            c = hand[i]
-            if legal(g, 0, c):
-                say("%s - tap again to play it, or tap the red X to throw "
-                    "it away." % NAME[c])
-            else:
-                say("%s cannot be played. Tap again to throw it away."
-                    % NAME[c])
-            click(96, 0.12)
+            advance(game, ev)
+            if game["over"]:
+                hand_over()
+                return
+            self.pace = PILOT_PACE
             refresh()
-            return
-        do_default()
 
-    def picked():
-        """The card that is up, or None. Every action below starts here,
-        because the badge you tapped and the card it belongs to can only
-        disagree if something has gone wrong."""
-        g = game
-        if g["over"] or g["ask_extension"] is not None or g["turn"] != 0:
+        # ---- the offer, and the two answers to it
+        def pending_coup():
+            """The unanswered offer, if it is YOURS. The Pilot answers its own
+            the instant it is made, so this only ever describes the player."""
+            ev = game["last"]
+            if ev is not None and ev["coup_offer"] is not None and ev["victim"] == 0:
+                return ev
             return None
-        hand = g["p"][0]["hand"]
-        i = sel["i"]
-        return hand[i] if 0 <= i < len(hand) else None
 
-    def do_default():
-        """The second tap, which is whatever the top-right badge shows:
-        the play if there is one, and otherwise the bin. An unplayable
-        card used to answer a second tap by repeating that it could not
-        be played, which is a machine telling you what it will not do
-        while the only thing you can do sits somewhere else."""
-        c = picked()
-        if c is None:
-            return
-        if not legal(game, 0, c):
-            do_discard()
-            return
-        sel["i"] = -1
-        ev = play(game, 0, c)
-        if ev is None:
-            # legal() said yes, so this is a bug rather than a move —
-            # say so on the glass instead of dropping the tap.
-            say("%s could not be played after all." % NAME[c])
+        _view["pending_coup"] = pending_coup
+
+        def resolve_coup(ev, take):
+            if take:
+                take_coup(game, ev)
+                coup_noise()
+                say(describe(ev))
+            else:
+                decline_coup(ev)
+                say("%s stands." % NAME[ev["card"]])
+            sel["i"] = -1
+            resume(ev)
+
+        # ------------------------------------------------------------ hand end
+        def fill_score(rows, title):
+            score_title.set_text(title)
+            for i, (a, b, c) in enumerate(score_rows):
+                if i < len(rows):
+                    label, ya, pa = rows[i]
+                    a.set_text(label)
+                    b.set_text("%d" % ya)
+                    c.set_text("%d" % pa)
+                else:
+                    a.set_text("")
+                    b.set_text("")
+                    c.set_text("")
+
+        def show_score(_v=None):
+            """The sheet mid-hand, which is the only way to see what your
+            safeties and Coup Fourres are actually worth before the hand ends.
+            Scored as if it stopped here — nobody has completed the trip, so
+            the 400 and its friends are simply absent."""
+            if game["over"] and game["rows"] is not None:
+                # fill it again rather than trusting what hand_over left on the
+                # labels: this is also the path a REPL poke arrives by
+                fill_score(game["rows"], score_title_for(game))
+                next_b.node.hidden = False
+                open_panel("score")
+                return
+            fill_score(score_hand(game, None), "Standing, hand %d"
+                       % (game["hands"] + 1))
+            next_b.node.hidden = True   # a widget has no .hidden of its own
+            open_panel("score")
+
+        def score_title_for(g):
+            if g["winner"] is None:
+                return "Deck exhausted"
+            return ("You completed the trip" if g["winner"] == 0
+                    else "The Pilot completed the trip")
+
+        def hand_over():
+            g = game
+            next_b.node.hidden = False
+            fill_score(g["rows"], score_title_for(g))
+            if g["game_over"] is not None:
+                if g["game_over"] == 0:
+                    score_title.set_text("You win the game!")
+                    play_notes((60, 64, 67, 72, 76), 8, 0.5)
+                elif g["game_over"] == 1:
+                    score_title.set_text("Pilot wins the game!")
+                    play_notes((67, 63, 60, 55), 9, 0.45)
+                else:
+                    score_title.set_text("Tie game!")
+                next_b.label = "new game"
+            else:
+                next_b.label = "next hand"
+                if g["winner"] == 0:
+                    play_notes((60, 67, 72), 8, 0.45)
+            open_panel("score")
+            say("Hand %d over." % (g["hands"]))
             refresh()
-            return
-        after(ev)
 
-    def do_discard():
-        c = picked()
-        if c is None:
-            return
-        sel["i"] = -1
-        ev = discard(game, 0, c)
-        click(50, 0.18)
-        after(ev)
+        # --------------------------------------------------------------- input
+        def tap_card(i):
+            g = game
+            hand = g["p"][0]["hand"]
+            if i >= len(hand):
+                return
+            # An unanswered Coup Fourre comes FIRST, and it is answered by
+            # which card you touch: the offered safety takes it, anything
+            # else lets the hazard land. The turn is still the Pilot's at
+            # this point, so this has to run before the turn guard below.
+            ev = pending_coup()
+            if ev is not None:
+                resolve_coup(ev, hand[i] == ev["coup_offer"])
+                return
+            if g["over"] or g["ask_extension"] is not None or g["turn"] != 0:
+                return
+            if sel["i"] != i:
+                sel["i"] = i
+                c = hand[i]
+                if legal(g, 0, c):
+                    say("%s - tap again to play it, or tap the red X to throw "
+                        "it away." % NAME[c])
+                else:
+                    say("%s cannot be played. Tap again to throw it away."
+                        % NAME[c])
+                click(96, 0.12)
+                refresh()
+                return
+            do_default()
 
-    for i, slot in enumerate(hand_slots):
-        # the group is the ancestor of the card's rects, sprite and
-        # labels, so one handler on it catches a tap anywhere on the card
-        slot.g.on_touch = (lambda phase, x, y, n=i:
-                           phase == surfer.TOUCH_UP and tap_card(n))
+        def picked():
+            """The card that is up, or None. Every action below starts here,
+            because the badge you tapped and the card it belongs to can only
+            disagree if something has gone wrong."""
+            g = game
+            if g["over"] or g["ask_extension"] is not None or g["turn"] != 0:
+                return None
+            hand = g["p"][0]["hand"]
+            i = sel["i"]
+            return hand[i] if 0 <= i < len(hand) else None
 
-    def do_new_game(_v=None):
-        new_game(game.get("level", 1))
-        sel["i"] = -1
-        close_panel()
-        say("New game. Race the Pilot to 700 km.")
-        ui_state["pace"] = PILOT_PACE
+        def do_default():
+            """The second tap, which is whatever the top-right badge shows:
+            the play if there is one, and otherwise the bin. An unplayable
+            card used to answer a second tap by repeating that it could not
+            be played, which is a machine telling you what it will not do
+            while the only thing you can do sits somewhere else."""
+            c = picked()
+            if c is None:
+                return
+            if not legal(game, 0, c):
+                do_discard()
+                return
+            sel["i"] = -1
+            ev = play(game, 0, c)
+            if ev is None:
+                # legal() said yes, so this is a bug rather than a move —
+                # say so on the glass instead of dropping the tap.
+                say("%s could not be played after all." % NAME[c])
+                refresh()
+                return
+            after(ev)
+
+        def do_discard():
+            c = picked()
+            if c is None:
+                return
+            sel["i"] = -1
+            ev = discard(game, 0, c)
+            click(50, 0.18)
+            after(ev)
+
+        for i, slot in enumerate(hand_slots):
+            # the group is the ancestor of the card's rects, sprite and
+            # labels, so one handler on it catches a tap anywhere on the card
+            slot.g.on_touch = (lambda phase, x, y, n=i:
+                               phase == surfer.TOUCH_UP and tap_card(n))
+
+        def do_new_game(_v=None):
+            new_game(game.get("level", 1))
+            sel["i"] = -1
+            close_panel()
+            say("New game. Race the Pilot to 700 km.")
+            self.pace = PILOT_PACE
+            refresh()
+
+        def do_next(_v=None):
+            if game["game_over"] is not None:
+                do_new_game()
+                return
+            new_hand()
+            sel["i"] = -1
+            close_panel()
+            say("Hand %d." % (game["hands"] + 1))
+            self.pace = PILOT_PACE
+            refresh()
+
+        LEVELS = ("easy", "medium", "brutal")
+
+        def do_level(_v=None):
+            game["level"] = (game["level"] + 1) % 3
+            level_b.label = "pilot: %s" % LEVELS[game["level"]]
+
+        new_b.callback = do_new_game
+        next_b.callback = do_next
+        close_score_b.callback = close_panel
+        rules_b.callback = lambda _v: open_panel("rules")
+        close_rules_b.callback = close_panel
+        score_b.callback = show_score
+        level_b.callback = do_level
+
+        def do_extend(yes):
+            close_panel()
+            over = extend(game, 0, yes)
+            if over or game["over"]:
+                hand_over()
+                return
+            flash("Extended to 1000 km")
+            advance(game, game["last"])
+            self.pace = PILOT_PACE
+            refresh()
+
+        yes_b.callback = lambda _v: do_extend(True)
+        no_b.callback = lambda _v: do_extend(False)
+
+        # ---------------------------------------------------------- the frame
+        def step():
+            # the fanfare is a queue of notes counted down in frames, the same
+            # trick parallax's death sigh uses — nothing here blocks
+            for n in fanfare:
+                n[0] -= 1
+                if n[0] == 0:
+                    tone(n[1], n[2], 220)
+            while fanfare and fanfare[0][0] <= 0:
+                fanfare.pop(0)
+
+            if self.banner:
+                self.banner -= 1
+                if self.banner == 0:
+                    banner.hidden = True
+
+            if self.panel == "rules":
+                # the bar and the flickable text are two views of one offset,
+                # and either can move it, so it is polled rather than pushed
+                rules_bar.set_range(ry, 356, rules_sv.scroll_offset()[1])
+
+            g = game
+            # An unanswered Coup Fourre STOPS THE PILOT'S CLOCK. Its turn has
+            # not ended — `after` returns without advancing while the offer
+            # stands — so without this the timer runs on and it plays again
+            # 24 frames later, replacing `game["last"]` and taking the offer
+            # with it: the safety lights up for four tenths of a second, and
+            # then playing it is worth 100 as an ordinary safety instead of
+            # 300 as the slap. This used to be covered by the panel guard
+            # below, because the question used to BE a panel; the question is
+            # now the lit card in your hand, and it needed to bring its half
+            # of that guard with it.
+            if (g["over"] or g["ask_extension"] is not None or g["turn"] != 1
+                    or self.panel is not None
+                    or pending_coup() is not None):
+                return
+            # the Pilot moves on a timer so you can see it happen
+            self.pace -= 1
+            if self.pace > 0:
+                return
+            self.pace = PILOT_PACE
+            mv = ai_move(g, 1)
+            if mv is None:
+                finish(g, None)
+                hand_over()
+                return
+            kind, c = mv
+            ev = play(g, 1, c) if kind == "play" else discard(g, 1, c)
+            if ev is None:                    # the AI proposed an illegal card
+                ev = discard(g, 1, c)
+            after(ev)
+
+        self.step = step
+        self.snd = snd
+        new_game(1)
+        say("Tap a card to pick it up, tap it again to play it.")
         refresh()
-
-    def do_next(_v=None):
-        if game["game_over"] is not None:
-            do_new_game()
-            return
-        new_hand()
-        sel["i"] = -1
-        close_panel()
-        say("Hand %d." % (game["hands"] + 1))
-        ui_state["pace"] = PILOT_PACE
-        refresh()
-
-    LEVELS = ("easy", "medium", "brutal")
-
-    def do_level(_v=None):
-        game["level"] = (game["level"] + 1) % 3
-        level_b.label = "pilot: %s" % LEVELS[game["level"]]
-
-    new_b.callback = do_new_game
-    next_b.callback = do_next
-    close_score_b.callback = close_panel
-    rules_b.callback = lambda _v: open_panel("rules")
-    close_rules_b.callback = close_panel
-    score_b.callback = show_score
-    level_b.callback = do_level
-
-    def do_extend(yes):
-        close_panel()
-        over = extend(game, 0, yes)
-        if over or game["over"]:
-            hand_over()
-            return
-        flash("Extended to 1000 km")
-        advance(game, game["last"])
-        ui_state["pace"] = PILOT_PACE
-        refresh()
-
-    yes_b.callback = lambda _v: do_extend(True)
-    no_b.callback = lambda _v: do_extend(False)
-
-    # ---------------------------------------------------------- the frame
-    def step(_s):
-        # the fanfare is a queue of notes counted down in frames, the same
-        # trick parallax's death sigh uses — nothing here blocks
-        for n in fanfare:
-            n[0] -= 1
-            if n[0] == 0:
-                tone(n[1], n[2], 220)
-        while fanfare and fanfare[0][0] <= 0:
-            fanfare.pop(0)
-
-        if ui_state["banner"]:
-            ui_state["banner"] -= 1
-            if ui_state["banner"] == 0:
-                banner.hidden = True
-
-        if ui_state["panel"] == "rules":
-            # the bar and the flickable text are two views of one offset,
-            # and either can move it, so it is polled rather than pushed
-            rules_bar.set_range(ry, 356, rules_sv.scroll_offset()[1])
-
-        g = game
-        # An unanswered Coup Fourre STOPS THE PILOT'S CLOCK. Its turn has
-        # not ended — `after` returns without advancing while the offer
-        # stands — so without this the timer runs on and it plays again
-        # 24 frames later, replacing `game["last"]` and taking the offer
-        # with it: the safety lights up for four tenths of a second, and
-        # then playing it is worth 100 as an ordinary safety instead of
-        # 300 as the slap. This used to be covered by the panel guard
-        # below, because the question used to BE a panel; the question is
-        # now the lit card in your hand, and it needed to bring its half
-        # of that guard with it.
-        if (g["over"] or g["ask_extension"] is not None or g["turn"] != 1
-                or ui_state["panel"] is not None
-                or pending_coup() is not None):
-            return
-        # the Pilot moves on a timer so you can see it happen
-        ui_state["pace"] -= 1
-        if ui_state["pace"] > 0:
-            return
-        ui_state["pace"] = PILOT_PACE
-        mv = ai_move(g, 1)
-        if mv is None:
-            finish(g, None)
-            hand_over()
-            return
-        kind, c = mv
-        ev = play(g, 1, c) if kind == "play" else discard(g, 1, c)
-        if ev is None:                    # the AI proposed an illegal card
-            ev = discard(g, 1, c)
-        after(ev)
 
     # ------------------------------------------------------------- hooks
-    scr.activate_cb = lambda _s: snd.unmute()
-    scr.deactivate_cb = lambda _s: snd.mute()
-    scr.quit_cb = lambda _s: snd.release()
-    scr.frame_cb = step
+    def frame(self):
+        return self.step()
 
-    new_game(1)
-    say("Tap a card to pick it up, tap it again to play it.")
-    refresh()
-    scr.present()
-    if __name__ == "__main__":
-        ui.run_standalone()
+    def activate(self):
+        self.snd.unmute()
+
+    def deactivate(self):
+        self.snd.mute()
+
+    def closing(self):
+        self.snd.release()
 
 
 if __name__ == "__main__":
     surfer.init(ui.W, ui.H)
-main()
+Rally().present()
+if __name__ == "__main__":
+    ui.run_standalone()
