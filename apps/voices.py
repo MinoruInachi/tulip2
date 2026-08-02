@@ -227,109 +227,108 @@ def patch_list(root, x, w, title, base, count, on_pick):
     return mark
 
 
-def main():
-    # Only bring the screen up when we ARE the program. Imported by a
-    # host (tulip mode: `import gamma9001` at the REPL) the screen is
-    # already live, and surfer.init() on a live scene is the SOFT-RESET
-    # path — surf_deinit() then rebuild — which invalidates every node
-    # the host still holds. Tulip's console is one of them, so ^C out of
-    # the app used to land on a REPL that could no longer draw.
-    if __name__ == "__main__":
-        surfer.init(ui.W, ui.H)
-    # deactivate as well as quit: a held note would sustain for as long
-    # as you were away, since AMY keeps sounding whatever it was told to.
-    scr = ui.UIScreen("voices", frame=lambda _s: _step(),
-                      deactivate=lambda _s: _silence(),
-                      quit=lambda _s: _silence(release=True))
-    root = scr
-    root.add(surfer.rect(0, 0, W, H, C_BG))
-    root.add(surfer.rect(0, 0, W, 48, C_TOP))
-    root.add(surfer.label("Voices", 16, 8, C_TEXT, FONT_BIG))
-    patch_lbl = surfer.label(PATCHES[0][:32], 140, 14, C_TITLE, FONT_SMALL)
-    root.add(patch_lbl)
+class Voices(ui.App):
+    def build(self):
+        root = self.ui
+        root.add(surfer.rect(0, 0, W, H, C_BG))
+        root.add(surfer.rect(0, 0, W, 48, C_TOP))
+        root.add(surfer.label("Voices", 16, 8, C_TEXT, FONT_BIG))
+        self.patch_lbl = surfer.label(PATCHES[0][:32], 140, 14, C_TITLE,
+                                      FONT_SMALL)
+        root.add(self.patch_lbl)
 
-    kb = Keyboard(root)
+        self.kb = Keyboard(root)
+        self.marks = []
+        self.marks.append(patch_list(root, 8, 330, "Juno-6", 0, 128,
+                                     self.pick))
+        self.marks.append(patch_list(root, 346, 330, "DX7", 128, 128,
+                                     self.pick))
 
-    marks = []
+        # ---- right panel: MIDI channel + octave
+        px = self.px = 684
+        root.add(surfer.rect(px, 52, W - px - 8, KB_Y - 60, C_PANEL))
+        root.add(surfer.label("MIDI channel", px + 12, 60, C_TITLE,
+                              FONT_SMALL))
+        self.ch_mark = surfer.rect(px + 10, 86, 74, 32, C_MARK)
+        root.add(self.ch_mark)
 
-    def pick(p):
-        state["patch"] = p
-        patch_lbl.set_text(PATCHES[p][:32])
-        kb.silence()
+        for i in range(16):
+            b = surfer.button(px + 12 + (i % 4) * 78, 88 + (i // 4) * 40,
+                              70, 28, str(i + 1) + (" dr" if i + 1 == 10
+                                                    else ""))
+            root.add(b)
+            b.callback = lambda _v, c=i + 1: self.set_channel(c)
+
+        root.add(surfer.label("octave", px + 12, 262, C_DIM, FONT_SMALL))
+        self.oct_lbl = surfer.label("C3", px + 150, 288, C_TEXT, FONT_BIG)
+        root.add(self.oct_lbl)
+
+        down_b = surfer.button(px + 12, 284, 60, 30, "oct -")
+        up_b = surfer.button(px + 210, 284, 60, 30, "oct +")
+        root.add(down_b)
+        root.add(up_b)
+        down_b.callback = lambda _v: self.shift_oct(-1)
+        up_b.callback = lambda _v: self.shift_oct(1)
+
         apply_patch()
-        for m in marks:
+
+        try:
+            import os
+            self.shot = os.getenv("SURF_SHOT")
+        except (ImportError, AttributeError):
+            self.shot = None
+        self.frames = 0
+
+    def pick(self, p):
+        state["patch"] = p
+        self.patch_lbl.set_text(PATCHES[p][:32])
+        self.kb.silence()
+        apply_patch()
+        for m in self.marks:
             m(p)
 
-    marks.append(patch_list(root, 8, 330, "Juno-6", 0, 128, pick))
-    marks.append(patch_list(root, 346, 330, "DX7", 128, 128, pick))
-
-    # ---- right panel: MIDI channel + octave
-    px = 684
-    root.add(surfer.rect(px, 52, W - px - 8, KB_Y - 60, C_PANEL))
-    root.add(surfer.label("MIDI channel", px + 12, 60, C_TITLE, FONT_SMALL))
-    ch_mark = surfer.rect(px + 10, 86, 74, 32, C_MARK)
-    root.add(ch_mark)
-
-    def set_channel(ch):
-        kb.silence()
+    def set_channel(self, ch):
+        self.kb.silence()
         state["channel"] = ch
-        ch_mark.x_pos = px + 10 + ((ch - 1) % 4) * 78
-        ch_mark.y_pos = 86 + ((ch - 1) // 4) * 40
+        self.ch_mark.x_pos = self.px + 10 + ((ch - 1) % 4) * 78
+        self.ch_mark.y_pos = 86 + ((ch - 1) // 4) * 40
         apply_patch()
 
-    for i in range(16):
-        b = surfer.button(px + 12 + (i % 4) * 78, 88 + (i // 4) * 40, 70, 28,
-                          str(i + 1) + (" dr" if i + 1 == 10 else ""))
-        root.add(b)
-        b.callback = lambda _v, c=i + 1: set_channel(c)
-
-    root.add(surfer.label("octave", px + 12, 262, C_DIM, FONT_SMALL))
-    oct_lbl = surfer.label("C3", px + 150, 288, C_TEXT, FONT_BIG)
-    root.add(oct_lbl)
-
-    def shift_oct(d):
+    def shift_oct(self, d):
         o = max(0, min(6, state["octave"] + d))
         if o != state["octave"]:
-            kb.silence()
+            self.kb.silence()
             state["octave"] = o
-            oct_lbl.set_text("C%d" % o)
+            self.oct_lbl.set_text("C%d" % o)
 
-    down_b = surfer.button(px + 12, 284, 60, 30, "oct -")
-    up_b = surfer.button(px + 210, 284, 60, 30, "oct +")
-    root.add(down_b)
-    root.add(up_b)
-    down_b.callback = lambda _v: shift_oct(-1)
-    up_b.callback = lambda _v: shift_oct(1)
-
-    apply_patch()
-
-    def _silence(release=False):
+    def silence(self, release=False):
         """deactivate: stop the notes. quit: hand the voices back too —
         every MIDI channel you touched has 8 of AMY's oscillators
         allocated to it, and they are not freed by falling silent."""
-        kb.silence()
+        self.kb.silence()
         all_off()
         if release and SND:
             for ch in range(1, 17):
                 amy.send(synth=ch, num_voices=0)
 
-    # ---------------- main loop
-    try:
-        import os
-        shot = os.getenv("SURF_SHOT")
-    except (ImportError, AttributeError):
-        shot = None
-    frames = 0
+    # deactivate as well as closing: a held note would sustain for as
+    # long as you were away, since AMY keeps sounding whatever it was
+    # last told.
+    def deactivate(self):
+        self.silence()
 
-    def _step():
-        nonlocal frames
-        for k in surfer.keys():
+    def closing(self):
+        self.silence(release=True)
+
+    def frame(self):
+        for _k in surfer.keys():
             pass
-        kb.frame(surfer.touches())
+        self.kb.frame(surfer.touches())
 
-        if shot:
-            frames += 1
-            if frames == 4:
+        if self.shot:
+            self.frames += 1
+            kb = self.kb
+            if self.frames == 4:
                 # keyboard engine self-test with synthetic contacts:
                 # press C, glide to D, drag off the bottom edge is
                 # impossible (edge of screen) so drift above the keys
@@ -339,20 +338,25 @@ def main():
                 ok2 = len(kb.count) == 1        # glid, old note released
                 kb.frame([(7, white_x(1) + 10, KB_Y - 40)])
                 ok3 = len(kb.count) == 0        # dragged off -> note off
-                kb.frame([(1, white_x(2) + 5, H - 9), (2, white_x(4) + 5, H - 9)])
+                kb.frame([(1, white_x(2) + 5, H - 9),
+                          (2, white_x(4) + 5, H - 9)])
                 ok4 = len(kb.count) == 2        # two fingers, two notes
                 kb.frame([])
                 ok5 = len(kb.count) == 0        # both lifted
                 print("kb engine:", "OK" if all((ok1, ok2, ok3, ok4, ok5))
                       else "FAIL %s" % [ok1, ok2, ok3, ok4, ok5])
-            elif frames == 10:
-                surfer.screenshot(shot + "_voices.ppm")
+            elif self.frames == 10:
+                surfer.screenshot(self.shot + "_voices.ppm")
                 return False
         return True
 
-    scr.present()
-    if __name__ == "__main__":
-        ui.run_standalone()
 
-
-main()
+# Only bring the screen up when we ARE the program. Imported by a host
+# (tulip mode: `import voices` at the REPL) the screen is already live,
+# and surfer.init() on a live scene is the SOFT-RESET path — it
+# invalidates every node the host still holds, tulip's console included.
+if __name__ == "__main__":
+    surfer.init(ui.W, ui.H)
+Voices().present()
+if __name__ == "__main__":
+    ui.run_standalone()
