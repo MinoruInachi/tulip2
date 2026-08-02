@@ -645,11 +645,32 @@ next push. They share SOURCE though:
 so a filter added for atlas is a filter the model gets in the same commit
 (`search_assets` takes them today).
 
-**Size filters are part of the QUERY**, not four more fields to tab
-through: `grass maxw=32`, `ship min=16 max=64`; `min`/`max` alone bound
-both axes. One box does the whole job, which is what a touchscreen wants
-— and it is the shape `green grass max w=32` will want when the index
-grows dominant colours.
+**Size filters are part of the QUERY** — `grass maxw=32`, `ship min=16
+max=64`; `min`/`max` alone bound both axes — AND on four sliders, which
+append their terms to whatever was typed. Later wins in `parse_filters`,
+so a slider that is set overrides the same name in the box, and zero is
+`any` rather than a filter you cannot switch off. (24 px is the floor for
+a horizontal slider, not a taste: `surf_slider_new` refuses one shorter
+than its own cap and raises `slider create failed` at build time.)
+
+**COLOUR IS A SEARCH TERM.** Every sprite carries its dominant colour as
+a third index column, so `green grass maxw=32` is a query somebody can
+type. A term matches the path OR the colour, which is what makes it work
+at all: Kenney names files `genericItem_color_051.png`, so the path
+describes the THING and the colour describes how it looks.
+
+`tools/gen_kenney_index.py` bakes it — 39,713 PNGs decoded with pnglite
+in 3m37s, cached in the index so a rebuild after new art costs only the
+new art. The MODE of named pixels, not the mean: averaging a red-and-
+green sprite gives brown, a colour that is not in it. Transparent pixels
+are skipped (sheet art is mostly transparent, and counting it makes
+everything "black"), and eleven words is the whole vocabulary, because a
+hundred shades of blue-grey is a worse search than one `blue` — the
+person searching does not know which shade the designer picked. It cost
+229 KB on the index. Two of the eleven earned their place empirically:
+`brown` is dark orange and half of Kenney's terrain lands there, and the
+`grass1.png` that reads brown really is 100% RGB(165,112,66) — the namer
+was right and the expectation was wrong.
 
 Four things it had to get right:
 
@@ -1728,6 +1749,17 @@ surfer's nodes cannot be walked from Python, so an editor screen says
 what it drew: `scr.tools` is the toolbar's rects and `scr.files` the
 dialog. `make test-edit` taps through both — the same answer
 `taskbar.layout()` gives to the same problem.
+
+**`edit.reload(path)` re-reads a file something else rewrote**, which is
+what friend calls after writing an app: open a file, ask friend to change
+it, and without this the editor still shows the old version — with a save
+button that would put it back over the new one. A DIRTY buffer is never
+clobbered; it is reported and left alone, and friend says so, because
+unsaved typing beats staying in step. The match is file IDENTITY (stat's
+inode/device where the filesystem gives them, string compare on FAT where
+it does not), not string equality: on macOS `/tmp` is a symlink to
+`/private/tmp` and comparing absolute paths made reload silently find
+nothing. `make test-reload`.
 
 Two Tulip-specific deviations from stock pye: Ctrl-C stays the global
 interrupt rather than pye's copy, and Esc is not bound — quit with

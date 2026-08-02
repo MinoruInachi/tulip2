@@ -63,10 +63,13 @@ MAX_SIZE = 256           # px; a sprite bigger than this is a background
 DEFAULT_SIZE = 48
 FETCH_TIMEOUT = 20
 
-_index: list[tuple[str, str]] | None = None      # (path, "WxH")
+# (path, "WxH", colour). The colour is "" for a fully transparent tile
+# and for the handful this decoder cannot read — both are still findable
+# by path, they just do not answer a colour word.
+_index: list[tuple[str, str, str]] | None = None
 
 
-def _load() -> list[tuple[str, str]]:
+def _load() -> list[tuple[str, str, str]]:
     global _index
     if _index is None:
         rows = []
@@ -75,7 +78,8 @@ def _load() -> list[tuple[str, str]]:
                 for line in f:
                     parts = line.rstrip("\n").split("\t")
                     if len(parts) >= 2 and parts[0] and parts[0] != "path":
-                        rows.append((parts[0], parts[1]))
+                        rows.append((parts[0], parts[1],
+                                     parts[2] if len(parts) > 2 else ""))
         _index = rows
     return _index
 
@@ -118,8 +122,14 @@ def find(query: str, limit: int = MAX_HITS) -> tuple[list[dict], int, dict]:
     rows = _load()
     terms, f = parse_filters(query)
     hits = []
-    for p, wh in rows:
-        if not all(t in p.lower() for t in terms):
+    for p, wh, col in rows:
+        # A TERM MATCHES THE PATH **OR** THE COLOUR, which is what makes
+        # `green grass` work: Kenney names files `genericItem_color_051`,
+        # so the path is a description of the THING and the colour column
+        # is a description of how it looks. Both have to be searchable in
+        # one box or the query has to know which is which.
+        low = p.lower()
+        if not all(t in low or t == col for t in terms):
             continue
         try:
             w, h = (int(x) for x in wh.lower().split("x"))
@@ -133,7 +143,8 @@ def find(query: str, limit: int = MAX_HITS) -> tuple[list[dict], int, dict]:
             continue
         if f.get("maxh") and h > f["maxh"]:
             continue
-        hits.append({"path": p, "w": w, "h": h, "name": name_of(p)})
+        hits.append({"path": p, "w": w, "h": h, "name": name_of(p),
+                     "color": col})
     # SHORTEST FIRST: a short path is the plain version of a thing and a
     # long one is a variant buried in a subfolder, and the plain one is
     # almost always what somebody meant.
@@ -165,7 +176,9 @@ def search(query: str, limit: int = MAX_HITS) -> dict:
     if not terms:
         return {"content": "Give something to search for.", "is_error": True}
     hits3, total, f = find(query, limit)
-    hits = [(h["path"], "%dx%d" % (h["w"], h["h"])) for h in hits3]
+    hits = [(h["path"], "%dx%d%s" % (h["w"], h["h"],
+                                     " " + h["color"] if h["color"] else ""))
+            for h in hits3]
     if not hits:
         why = (" with those size limits" if f else "")
         return {"content": "No Kenney art matches %r%s. Try a simpler word "
@@ -180,7 +193,7 @@ def search(query: str, limit: int = MAX_HITS) -> dict:
 
 
 def exists(path: str) -> bool:
-    return any(p == path for p, _ in _load())
+    return any(p == path for p, _wh, _c in _load())
 
 
 _by_lower: dict[str, str] | None = None
@@ -203,7 +216,7 @@ def same_but_case(path: str) -> str | None:
     global _by_lower
     if _by_lower is None:
         _by_lower = {}
-        for p, _wh in _load():
+        for p, _wh, _c in _load():
             _by_lower.setdefault(p.lower(), p)
     return _by_lower.get((path or "").lower())
 
@@ -225,7 +238,7 @@ def by_basename(path: str) -> list[str]:
     global _by_base
     if _by_base is None:
         _by_base = {}
-        for p, _wh in _load():
+        for p, _wh, _c in _load():
             _by_base.setdefault(p.rsplit("/", 1)[-1], []).append(p)
     return _by_base.get(path.rsplit("/", 1)[-1], [])
 
@@ -372,8 +385,10 @@ def bake(wants: list[tuple[str, str, int]]) -> tuple[str, list[dict]]:
 GUIDANCE = """
 
 ART: search_assets(query) finds Kenney art (CC0) by words in its path,
-with optional size filters written into the query — `grass maxw=32`,
-`ship min=16 max=64`. Use them when the art has to FIT something.
+by its DOMINANT COLOUR, and with size filters — all in one query string:
+`green grass maxw=32`, `red button`, `ship min=16 max=64`. Colours are
+black white grey red orange yellow green cyan blue purple pink brown.
+Use size filters when the art has to FIT something.
 You may ONLY use paths it returns — there is no other art, and a path
 you invent is refused by the server, not silently missing.
 
@@ -417,6 +432,12 @@ TOOL = {
                     "— 'space ship', 'tree', 'coin', 'ui arrow'. Returns "
                     "path and pixel size. These are the ONLY images "
                     "available; a path not returned here cannot be used.\n"
+                    "COLOUR IS A SEARCH TERM: every sprite carries its "
+                    "dominant colour, so 'green grass', 'red button', "
+                    "'blue tile' all work. The eleven words are black, "
+                    "white, grey, red, orange, yellow, green, cyan, blue, "
+                    "purple, pink, brown. A term matches the path OR the "
+                    "colour.\n"
                     "SIZE FILTERS GO IN THE QUERY, not in another field: "
                     "'grass maxw=32', 'icon max=24', 'ship min=16 max=64'. "
                     "min/max alone bound BOTH axes, minw/maxw/minh/maxh "

@@ -72,6 +72,23 @@ check("...even when the file starts with a digit",
       assets.name_of("x/01_thing.png")[0].isalpha(),
       assets.name_of("x/01_thing.png"))
 
+# ---- colour is a search term -------------------------------------------
+# The third index column exists because Kenney names files
+# `genericItem_color_051.png`: the path describes the THING, the colour
+# column describes how it looks, and both have to work in one box.
+d = c.get("/api/assets/search", params={"q": "green grass maxw=32"}).json()
+check("`green grass maxw=32` finds green grass",
+      d["hits"] and all(x["color"] == "green" and x["w"] <= 32
+                        for x in d["hits"]),
+      str([(x["color"], x["w"]) for x in d["hits"]][:4]))
+check("...and a hit reports its colour", "color" in d["hits"][0])
+plain = c.get("/api/assets/search", params={"q": "grass maxw=32"}).json()
+check("...and the colour word narrowed it",
+      d["total"] < plain["total"], "%d vs %d" % (d["total"], plain["total"]))
+check("the index carries a colour for most of the library",
+      sum(1 for _p, _wh, col in assets._load() if col) > 39000,
+      str(sum(1 for _p, _wh, col in assets._load() if col)))
+
 check("an empty query is refused", c.get("/api/assets/search",
                                          params={"q": ""}).status_code == 400)
 
@@ -87,7 +104,19 @@ try:
     assets.fetch(SHIP)
     online = True
 except Exception as exc:                            # noqa: BLE001
+    # SKIP ONLY FOR A NETWORK FAILURE. This once swallowed a real bug —
+    # `exists()` was still unpacking the index as 2-tuples after the
+    # colour column landed, and the whole PNG half quietly "skipped"
+    # with `too many values to unpack`. A test that treats every
+    # exception as "no internet" reports green on a broken server.
     online = False
+    net_ish = any(w in type(exc).__name__.lower() or w in str(exc).lower()
+                  for w in ("url", "http", "socket", "dns", "timeout",
+                            "connection", "resolve", "unreachable"))
+    if not net_ish:
+        print("\nFAIL: the PNG half did not fail for a network reason: "
+              "%s: %s" % (type(exc).__name__, exc))
+        sys.exit(1)
     print("\n(no network: skipping the PNG half — %s)" % exc)
 
 if online:

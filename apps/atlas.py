@@ -51,6 +51,7 @@ W, H = ui.W, ui.APP_H
 SERVER = "https://asset-search-production-a7df.up.railway.app"
 
 TOP = 44
+FILTERS_H = 38           # the size-slider row, under the title bar
 PAD = 12
 TILE = 48                # px of art, and the size the server bakes to
 CELL_W, CELL_H = 132, 96      # one result: art, name, size
@@ -74,6 +75,7 @@ state = {
     "imgs": {},          # path -> surfer.Image, destroyed on the next search
     "sel": None,         # index into hits
     "app": None,         # the folder saves go to
+    "size": {"minw": 0, "maxw": 0, "minh": 0, "maxh": 0},
     "msg": "",
     "msg_fg": C_DIM,
     "busy": None,        # in-flight net.Request
@@ -167,6 +169,24 @@ def quote(s):
             for b in ch.encode("utf-8"):
                 out.append("%%%02X" % b)
     return "".join(out)
+
+
+# A slider is 0..1; sizes people care about are not linear in it. This
+# steps 0, 8, 16, 24 ... 256 so the small end — where tiles and icons
+# live, and where a filter actually narrows anything — gets most of the
+# travel it deserves, and every stop is a round number somebody would
+# type.
+SIZE_STOPS = (0, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256)
+
+
+def px_of(v):
+    """Slider value (0..1) -> one of SIZE_STOPS. 0 means no filter."""
+    try:
+        f = float(v)
+    except Exception:          # noqa: BLE001 — a widget reporting oddly
+        return 0
+    i = int(f * (len(SIZE_STOPS) - 1) + 0.5)
+    return SIZE_STOPS[max(0, min(i, len(SIZE_STOPS) - 1))]
 
 
 def clear_results():
@@ -264,9 +284,15 @@ class Atlas(ui.App):
         self.q = surfer.textinput(158, 13, 404, C_TEXT, UI)
         root.add(self.q)
         self.q.text = "space ship"
+        # FOCUSED, or there is no caret. A textinput draws text and a
+        # caret and nothing else, and the caret is gated on the focus
+        # flag — so an unfocused field looks like a label and types like
+        # one too. There is only one field here, so it holds focus for
+        # the life of the app rather than being handed it by a tap.
+        self.q.focus(True)
 
         go = surfer.button(580, 8, 70, 28, "Search")
-        go.callback = lambda _v: search(self.q.text)
+        go.callback = lambda _v: search(self.query())
         root.add(go)
 
         self.save = surfer.button(W - 210, 8, 90, 28, "Save")
@@ -282,14 +308,43 @@ class Atlas(ui.App):
         self.folder_l = surfer.label("-", W - 62, 14, C_TEXT, UI)
         root.add(self.folder_l)
 
-        self.dot = surfer.rect(PAD, TOP + 10, 6, 6, C_DIM)
+        # ---- the size filters, as sliders --------------------------
+        # The same four numbers the query understands (`maxw=32`), on the
+        # screen, because a slider is how you say "about this big" and
+        # typing is how you say "exactly 32" — both are wanted, so both
+        # are here and the query is the one that gets SENT: the sliders
+        # append their terms to it. Later wins in parse_filters, so a
+        # slider that is set overrides the same name typed in the box.
+        #
+        # ZERO IS OFF, and the label says `any` there rather than `0` —
+        # a filter you cannot turn off is worse than no filter, and a
+        # min of 0 or a max of 0 both mean "do not bound this".
+        self.sliders = {}
+        self.slabels = {}
+        sx = PAD
+        for key, cap in (("minw", "min w"), ("maxw", "max w"),
+                         ("minh", "min h"), ("maxh", "max h")):
+            root.add(surfer.label(cap, sx, TOP + 8, C_DIM, UI))
+            # 24 IS THE FLOOR, not a taste: surf_slider_new refuses a
+            # horizontal slider shorter than its own cap, and the cap is
+            # 24 tall. 22 raises `slider create failed` at build time.
+            sl = surfer.slider(sx + 44, TOP + 6, 128, 24)
+            sl.callback = self.slid(key)
+            root.add(sl)
+            self.sliders[key] = sl
+            self.slabels[key] = surfer.label("any", sx + 178, TOP + 8,
+                                             C_TEXT, UI)
+            root.add(self.slabels[key])
+            sx += 232
+
+        self.dot = surfer.rect(PAD, TOP + FILTERS_H + 8, 6, 6, C_DIM)
         root.add(self.dot)
-        self.msg = surfer.label("", PAD + 12, TOP + 6, C_DIM, UI)
+        self.msg = surfer.label("", PAD + 12, TOP + FILTERS_H + 4, C_DIM, UI)
         root.add(self.msg)
 
         # the results grid: one group per cell, built once and re-pointed
         self.cells = []
-        gy = TOP + 28
+        gy = TOP + FILTERS_H + 26
         for i in range(PER_PAGE):
             g = surfer.group(PAD + (i % COLS) * CELL_W,
                              gy + (i // COLS) * CELL_H)
@@ -307,6 +362,19 @@ class Atlas(ui.App):
                                "sprite": None})
         self.pick_folder(0)
         self.redraw()
+
+    def slid(self, key):
+        """A slider moved: remember the px and relabel it."""
+        def fn(v):
+            n = px_of(v)
+            state["size"][key] = n
+            self.slabels[key].set_text("any" if not n else str(n))
+        return fn
+
+    def size_terms(self):
+        """The slider row as query terms, appended to whatever was typed."""
+        return " ".join("%s=%d" % (k, n)
+                        for k, n in sorted(state["size"].items()) if n)
 
     # -- the folder saves go to
     def pick_folder(self, i):
@@ -337,6 +405,10 @@ class Atlas(ui.App):
                         say("%s  %dx%d" % (h["path"], h["w"], h["h"]))
                 self._down = None
         return hit
+
+    def query(self):
+        """What is typed, plus what the sliders say."""
+        return (self.q.text + " " + self.size_terms()).strip()
 
     def do_save(self):
         i = state["sel"]
@@ -405,7 +477,7 @@ class Atlas(ui.App):
     def frame(self):
         for kind, text, _shift in surfer.keys():
             if kind == surfer.KEY_ENTER:
-                search(self.q.text)
+                search(self.query())
             elif not self.q.key((kind, text, _shift)):
                 pass
         if state["dirty"] or state["imgs"]:

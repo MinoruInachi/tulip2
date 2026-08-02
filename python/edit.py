@@ -734,6 +734,83 @@ class Edit(ui.App):
         self.term.close()
 
 
+def reload(path):
+    """Tell any editor showing `path` to re-read it from disk.
+
+    -> [(app name, "reloaded" | "unsaved" )], so a caller can SAY what
+    happened. friend calls this after writing an app: without it you edit
+    a file, ask friend to change it, and the editor is still showing the
+    version from before — with a save button that would put it back.
+
+    **A DIRTY BUFFER IS NEVER CLOBBERED.** Somebody's unsaved typing is
+    worth more than staying in step with the file, so a buffer with
+    changes is reported and left exactly as it was; the caller tells them
+    to save or discard. That is the same judgement the quit dialog makes.
+
+    Nothing here reaches into pye's drawing. `get_file` is pye's own
+    loader, `hash_buffer` is its own idea of clean, and clearing
+    `scrbuf`/`shown_top` is how this fork already forces a full repaint
+    (see display_window) — NOT `redraw()`, which resets the cursor
+    somewhere else entirely.
+    """
+    import ui
+    out = []
+    for scr in ui.apps():
+        if getattr(scr, "app", None) != "edit":
+            continue
+        app = getattr(scr, "owner", None)
+        ed = getattr(getattr(app, "io", None), "editor", None)
+        fname = getattr(ed, "fname", "") if ed is not None else ""
+        if not fname or not _same_file(fname, path):
+            continue
+        if ed.hash != ed.hash_buffer():
+            out.append((scr.name, "unsaved"))
+            continue
+        try:
+            ed.get_file(fname)
+        except OSError:
+            continue                 # gone from under us; leave the buffer
+        ed.hash = ed.hash_buffer()
+        ed.total_lines = len(ed.content)
+        ed.scrbuf = [(False, "\x00")] * len(ed.scrbuf)
+        ed.shown_top = None          # a full repaint, not a scroll
+        out.append((scr.name, "reloaded"))
+    return out
+
+
+def _same_file(a, b):
+    """Do these two names mean the same file?
+
+    Comparing absolute strings is not enough and the failure is not
+    exotic: on macOS `/tmp` is a symlink to `/private/tmp`, so a caller
+    saying /tmp/x/main.py and an editor whose cwd resolved to
+    /private/tmp/x never match and the reload silently does nothing.
+
+    So ask the FILESYSTEM when it can answer. os.stat's inode and device
+    identify a file through any number of symlinks; FAT — which is what
+    the device's user partition is — reports 0 for both, so they are only
+    trusted when nonzero, and the string compare stays the fallback.
+    """
+    if _abspath(a) == _abspath(b):
+        return True
+    try:
+        sa, sb = os.stat(a), os.stat(b)
+    except OSError:
+        return False
+    return len(sa) > 2 and bool(sa[1]) and (sa[1], sa[2]) == (sb[1], sb[2])
+
+
+def _abspath(p):
+    """os.path.abspath, which MicroPython does not have."""
+    if p.startswith("/"):
+        return p
+    try:
+        cwd = os.getcwd()
+    except OSError:
+        return p
+    return (cwd.rstrip("/") + "/" + p) if cwd != "/" else "/" + p
+
+
 def edit(*names, tab_size=4, undo=50):
     """edit('file.py') to open a file (created on save if new), edit() for
     an empty buffer that asks for a name when you save.

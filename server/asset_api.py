@@ -83,13 +83,28 @@ def search(q: str = "", limit: int = 30) -> dict:
             "shown": len(hits)}
 
 
+_path_set: set[str] | None = None
+
+
+def _paths() -> set[str]:
+    """The allowlist, built once. Rebuilt never — the index is a file
+    read at import and this process does not outlive a deploy."""
+    global _path_set
+    if _path_set is None:
+        _path_set = {p for p, _wh, _c in assets._load()}
+    return _path_set
+
+
 def _png(path: str, size: int) -> bytes:
     """One sprite, trimmed and fitted to `size`. Raises on a bad path."""
     # THE INDEX IS THE ALLOWLIST. A path that is not in it is refused
     # before a byte is fetched — the same rule the generator lives under,
     # and the reason this can serve arbitrary strings safely: without it
     # `path` is a URL fragment somebody else chooses.
-    if not any(p == path for p, _wh in assets._load()):
+    # A set, not a scan: this runs per sprite in a batch of forty-eight,
+    # and `any()` over 39,713 rows for each of them is 1.9 million string
+    # compares a request.
+    if path not in _paths():
         raise HTTPException(status_code=404, detail="not in the index")
     data = assets.fetch(path)
     w, h, rgba = assets.decode_png(data, path)

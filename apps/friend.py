@@ -666,6 +666,21 @@ def write_app(name, files):
     return wrote
 
 
+def reloaded(app, wrote):
+    """Ask any open editor to re-read the files we just wrote."""
+    try:
+        import edit
+    except ImportError:
+        return ()               # a build without the editor
+    out = []
+    for fn in wrote:
+        try:
+            out += edit.reload("%s/%s/%s" % (state["root"], app, fn))
+        except Exception as e:  # noqa: BLE001 — never fail a write over this
+            print("friend: reload %s: %r" % (fn, e))
+    return out
+
+
 def traceback_of(e):
     """The whole traceback as text, not just the message.
 
@@ -859,6 +874,15 @@ def landed(r):
         note("nothing came back")
         return
     wrote = write_app(state["app"], files)
+    # ...AND TELL THE EDITOR. Open a file in the editor, ask friend to
+    # change it, and without this the editor is still showing what it
+    # read before — with a save button that would put the old version
+    # back over the new one. A dirty buffer is never clobbered; it is
+    # named instead, because unsaved typing beats staying in step.
+    for name, what in reloaded(state["app"], wrote):
+        note("%s: %s" % (name, "reloaded" if what == "reloaded"
+                         else "has unsaved changes — save or reopen it "
+                              "to see the new version"))
     say_friend(d.get("note") or "done")
     for got in d.get("assets") or ():
         note("art: %s (%d px)" % (got.get("path", "?"), got.get("size", 0)))
