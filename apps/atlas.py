@@ -48,7 +48,7 @@ import net
 import ui
 
 W, H = ui.W, ui.APP_H
-SERVER = "https://tulip-assets-production.up.railway.app"
+SERVER = "https://asset-search-production-a7df.up.railway.app"
 
 TOP = 44
 PAD = 12

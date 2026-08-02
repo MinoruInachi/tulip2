@@ -630,7 +630,17 @@ what each one costs. friend needs an Anthropic key, takes a minute, is
 rate-limited per IP and is logged as a corpus; this is a static index and
 a cache in front of raw.githubusercontent — no key, milliseconds, safe to
 hammer. One process would put a browsing UI behind friend's budget and
-make friend's restarts drop somebody's search. They share SOURCE though:
+make friend's restarts drop somebody's search.
+
+**One `railway.json` serves both**, picked by a variable —
+`uvicorn ${RAILWAY_APP_MODULE:-friend_api}:app`, with `asset-search`
+setting `RAILWAY_APP_MODULE=asset_api` and friend setting nothing. The
+config-file PATH is a per-service setting the CLI cannot reach and
+Railway's config-as-code wants an npm SDK this repo has no other use
+for; a variable needs neither. Verified before it was pushed, by
+deploying the new service from local files and asking `/health` which
+app answered — getting that wrong would have taken friend down on its
+next push. They share SOURCE though:
 `server/assets.py` is the index, the matcher and the downscaler for both,
 so a filter added for atlas is a filter the model gets in the same commit
 (`search_assets` takes them today).
