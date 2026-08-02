@@ -48,10 +48,11 @@ repl.present()
 
 import friend                        # noqa: E402  (after surfer.init)
 
-scr = friend.screen
-scr.present()
-st = scr.state
-lay = scr.layout()
+app = friend.screen
+app.present()
+scr = app.ui
+st = app.state
+lay = app.layout()
 
 
 def texts():
@@ -221,7 +222,8 @@ check("...leaving the REPL on screen", ui.current() is repl)
 again = ui.start("friend")
 check("it starts again after quitting",
       again is not None and again.running and ui.current() is again)
-check("...as a fresh session", again is not scr and again.state["sent"] == 0)
+check("...as a fresh session",
+      again is not scr and again.owner.state["sent"] == 0)
 
 # ---------------------------------------------------------- the workbench
 #
@@ -237,7 +239,7 @@ try:
     os.mkdir(ROOT)
 except OSError:
     pass
-w = ui.start("friend")
+w = ui.start("friend").owner      # the App behind the screen
 w.state["root"] = ROOT
 # THE MODULE OBJECT AT THE TOP OF THIS FILE IS THE DEAD SESSION'S.
 # `ui.start` drops the app from sys.modules and imports it again, so the

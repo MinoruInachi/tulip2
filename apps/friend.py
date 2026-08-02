@@ -201,7 +201,7 @@ BLANK = " " * COLS
 
 # ---------------------------------------------------------- the state
 #
-# One dict rather than globals, so `scr.state` can hand the whole thing
+# One dict rather than globals, so `app.state` can hand the whole thing
 # to a test — surfer nodes cannot be walked from Python, so what an app
 # drew is only knowable if it says so.
 state = {
@@ -1306,110 +1306,123 @@ def touch(phase, x, y):
 
 
 # ----------------------------------------------------------------- app
-def main(root=None):
-    global grid
-    scr = ui.UIScreen("friend")
-    scr.add(surfer.rect(0, 0, W, H, C_BG))
-    grid = surfer.textgrid(COLS, GROWS, C_INK, C_BG, ui.FONT_MONO)
-    grid.x_pos, grid.y_pos = GX, GY
-    scr.add(grid)
-    grid.on_touch = touch
+class Friend(ui.App):
+    def __init__(self, root=None):
+        # The drawer has to be known before build() draws the header, and
+        # build() runs inside App.__init__ -- so it is set first.
+        state["root"] = root or os.getcwd()
+        ui.App.__init__(self)
 
-    state["scr"] = scr
-    # THE VOICES, through synth so the numbers are allocated rather than
-    # guessed — several apps are alive at once and AMY's are global.
-    # Built here and not on first use: a Synth with no patch reserves the
-    # number and sends nothing, and doing it mid-wait would put the
-    # allocation inside the frame that is supposed to be playing.
-    snd = synth.Group("friend")
-    m = state["music"]
-    m["snd"] = snd
-    m["pad"] = snd.Synth(polyphony=3, patch=PATCH_PAD)
-    m["beep"] = snd.Synth(polyphony=2, patch=PATCH_BEEP)
-    m["stab"] = snd.Synth(polyphony=4, patch=PATCH_STAB)
-    scr.quit_cb = lambda _s: (music_stop(), snd.release())[0]
-    # ...and going to another window stops it, which is the whole reason
-    # this is frame-driven: what you are waiting for is not on screen.
-    scr.deactivate_cb = lambda _s: music_stop()
-    state["root"] = root or os.getcwd()
-    # The drawer goes on the second line of the task-bar slot, the way an
-    # editor puts its filename there — which tree it is looking at is the
-    # only thing about this app that is not on the tin.
-    scr.subtitle = state["root"].split("/")[-1] or "/"
+    def build(self):
+        global grid
+        scr = self.ui
+        scr.add(surfer.rect(0, 0, W, H, C_BG))
+        grid = surfer.textgrid(COLS, GROWS, C_INK, C_BG, ui.FONT_MONO)
+        grid.x_pos, grid.y_pos = GX, GY
+        scr.add(grid)
+        grid.on_touch = touch
 
-    clear()
-    say_friend(BANNER[0])
-    for line in BANNER[1:]:
-        note(line)
+        state["scr"] = scr
+        # THE VOICES, through synth so the numbers are allocated rather than
+        # guessed — several apps are alive at once and AMY's are global.
+        # Built here and not on first use: a Synth with no patch reserves the
+        # number and sends nothing, and doing it mid-wait would put the
+        # allocation inside the frame that is supposed to be playing.
+        snd = synth.Group("friend")
+        m = state["music"]
+        m["snd"] = snd
+        m["pad"] = snd.Synth(polyphony=3, patch=PATCH_PAD)
+        m["beep"] = snd.Synth(polyphony=2, patch=PATCH_BEEP)
+        m["stab"] = snd.Synth(polyphony=4, patch=PATCH_STAB)
+        self.snd = snd
+        # The drawer goes on the second line of the task-bar slot, the way an
+        # editor puts its filename there — which tree it is looking at is the
+        # only thing about this app that is not on the tin.
+        scr.subtitle = state["root"].split("/")[-1] or "/"
 
-    def frame(_s=None):
-        for kind, text, shift in surfer.keys():
-            key(kind, text, shift)
-        if state["run"]:
-            state["run"] = False
-            try:
-                run_app(state["app"])
-                state["fixing"] = False      # it ran: a later break is new
-            except Exception as e:
-                # An app that will not run is the one thing the server
-                # CANNOT check — it validates that the code parses, is a
-                # UIScreen and imports nothing missing, and a TypeError
-                # from a call with the wrong arguments sails past all of
-                # that. So the machine reads its own traceback and asks
-                # for a fix, with no question to the person watching:
-                # they asked for a working app, and "it broke, shall I
-                # fix it?" is a worse answer than fixing it.
-                note("it did not start: %s: %s" % (type(e).__name__, e))
-                if state["fixing"]:
-                    # ONCE. A second failure means the fix did not work,
-                    # and a machine that keeps trying is one that burns
-                    # somebody's quota on a loop nobody is watching.
-                    note("still broken - tell me what it should do "
-                         "differently, or /edit it yourself")
-                    state["fixing"] = False
-                else:
-                    state["fixing"] = True
-                    tb = traceback_of(e)
-                    state["broke"] = tb
-                    reply("It does not run. Fix this and change nothing "
-                          "else:\n" + tb)
-        if state["quit"]:
-            state["quit"] = False        # so a restart does not inherit it
-            return False                 # the host tears the app down
-        music_frame()
-        if state["busy"] is not None:
-            # a moving thing is the only proof the machine is still ours
-            state["sinceq"] += 1
-            if state["sinceq"] % 20 == 0:
-                draw_status()
-        if state["dirty"]:
-            state["dirty"] = False
-            draw_all()
-        else:
-            # the caret is the only thing that moves on its own
-            state["blink"] += 1
-            draw_caret()
-        return True
+        clear()
+        say_friend(BANNER[0])
+        for line in BANNER[1:]:
+            note(line)
 
-    scr.frame_cb = frame
-    # surfer nodes cannot be walked from Python, so say what was drawn.
-    scr.grid = grid
-    scr.state = state
-    scr.submit = submit
-    scr.layout = lambda: {"cols": COLS, "rows": GROWS, "bar": R_BAR,
-                          "chat": (R_CHAT, CHAT_H), "input": R_INPUT,
-                          "status": R_STATUS, "width": CHAT_W}
+        def frame():
+            for kind, text, shift in surfer.keys():
+                key(kind, text, shift)
+            if state["run"]:
+                state["run"] = False
+                try:
+                    run_app(state["app"])
+                    state["fixing"] = False      # it ran: a later break is new
+                except Exception as e:
+                    # An app that will not run is the one thing the server
+                    # CANNOT check — it validates that the code parses, is a
+                    # UIScreen and imports nothing missing, and a TypeError
+                    # from a call with the wrong arguments sails past all of
+                    # that. So the machine reads its own traceback and asks
+                    # for a fix, with no question to the person watching:
+                    # they asked for a working app, and "it broke, shall I
+                    # fix it?" is a worse answer than fixing it.
+                    note("it did not start: %s: %s" % (type(e).__name__, e))
+                    if state["fixing"]:
+                        # ONCE. A second failure means the fix did not work,
+                        # and a machine that keeps trying is one that burns
+                        # somebody's quota on a loop nobody is watching.
+                        note("still broken - tell me what it should do "
+                             "differently, or /edit it yourself")
+                        state["fixing"] = False
+                    else:
+                        state["fixing"] = True
+                        tb = traceback_of(e)
+                        state["broke"] = tb
+                        reply("It does not run. Fix this and change nothing "
+                              "else:\n" + tb)
+            if state["quit"]:
+                state["quit"] = False        # so a restart does not inherit it
+                return False                 # the host tears the app down
+            music_frame()
+            if state["busy"] is not None:
+                # a moving thing is the only proof the machine is still ours
+                state["sinceq"] += 1
+                if state["sinceq"] % 20 == 0:
+                    draw_status()
+            if state["dirty"]:
+                state["dirty"] = False
+                draw_all()
+            else:
+                # the caret is the only thing that moves on its own
+                state["blink"] += 1
+                draw_caret()
+            return True
 
-    draw_all()
-    scr.present()
-    if __name__ == "__main__":
-        ui.run_standalone()
-    return scr
+        self.run_frame = frame
+        # surfer nodes cannot be walked from Python, so say what was drawn.
+        self.grid = grid
+        self.state = state
+        self.submit = submit
+        self.layout = lambda: {"cols": COLS, "rows": GROWS, "bar": R_BAR,
+                               "chat": (R_CHAT, CHAT_H), "input": R_INPUT,
+                               "status": R_STATUS, "width": CHAT_W}
+        draw_all()
+
+    def frame(self):
+        return self.run_frame()
+
+    # Going to another window stops the wait music, which is the whole
+    # reason it is frame-driven: what you are waiting for is not on screen.
+    def deactivate(self):
+        music_stop()
+
+    def closing(self):
+        music_stop()
+        self.snd.release()
 
 
 if __name__ == "__main__":
     surfer.init(ui.W, ui.H)
 
-# Kept, so the REPL and a test have something to drive: the screen is
-# where `scr.state` and `scr.submit` hang.
-screen = main()
+# Kept, so the REPL and a test have something to drive: the app is where
+# `state` and `submit` hang.
+screen = Friend()
+screen.present()
+if __name__ == "__main__":
+    ui.run_standalone()
