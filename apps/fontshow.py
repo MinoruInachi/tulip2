@@ -53,7 +53,6 @@ SAMPLES = (
     "Abc 123",
 )
 
-state = {"page": 0}
 
 
 def collect():
@@ -105,98 +104,91 @@ def paginate(rows, body_h):
     return pages
 
 
-def main():
-    # Only bring the screen up when we ARE the program. Imported by a
-    # host (tulip mode: `import fontshow` at the REPL) the screen is
-    # already live, and surfer.init() on a live scene is the SOFT-RESET
-    # path — surf_deinit() then rebuild — which invalidates every node
-    # the host still holds.
-    if __name__ == "__main__":
-        surfer.init(ui.W, ui.H)
-    # An app is a UIScreen: build into it, present it, return. The host
-    # calls _step once a frame while we are the app on screen.
-    scr = ui.UIScreen("fontshow", frame=lambda _s: _step())
-    root = scr
-    root.add(surfer.rect(0, 0, W, H, C_BG))
-    root.add(surfer.rect(0, 0, W, TOP, C_TOP))
-    root.add(surfer.label("Fontshow", 16, 6, C_TEXT, ui.FONT_BIG))
+class Fontshow(ui.App):
+    def build(self):
+        root = self.ui
+        root.add(surfer.rect(0, 0, W, H, C_BG))
+        root.add(surfer.rect(0, 0, W, TOP, C_TOP))
+        root.add(surfer.label("Fontshow", 16, 6, C_TEXT, ui.FONT_BIG))
 
-    body_y = TOP + PAD
-    body_h = H - body_y - PAD
-    root.add(surfer.rect(PAD - 6, body_y - 6, W - 2 * (PAD - 6), body_h + 12,
-                         C_PANEL))
+        body_y = TOP + PAD
+        body_h = H - body_y - PAD
+        root.add(surfer.rect(PAD - 6, body_y - 6, W - 2 * (PAD - 6),
+                             body_h + 12, C_PANEL))
 
-    fonts = collect()
-    pages = paginate([row(n, m) for n, m in fonts], body_h)
+        fonts = collect()
+        pages = paginate([row(n, m) for n, m in fonts], body_h)
 
-    groups = []
-    for rows in pages:
-        pg = surfer.group(PAD, body_y)
-        for g in rows:
-            pg.add(g)
-        pg.hidden = True
-        root.add(pg)
-        groups.append(pg)
+        self.page = 0
+        self.groups = []
+        for rows in pages:
+            pg = surfer.group(PAD, body_y)
+            for g in rows:
+                pg.add(g)
+            pg.hidden = True
+            root.add(pg)
+            self.groups.append(pg)
 
-    page_lbl = surfer.label("", 200, 14, C_DIM, UI)
-    root.add(page_lbl)
-    root.add(surfer.label("%d fonts, %d mono"
-                          % (len(fonts), sum(1 for f in fonts if f[1])),
-                          330, 14, C_DIM, UI))
+        self.page_lbl = surfer.label("", 200, 14, C_DIM, UI)
+        root.add(self.page_lbl)
+        root.add(surfer.label("%d fonts, %d mono"
+                              % (len(fonts), sum(1 for f in fonts if f[1])),
+                              330, 14, C_DIM, UI))
 
-    def show(i):
-        i %= len(groups)                    # wrap both ways
-        groups[state["page"]].hidden = True
-        groups[i].hidden = False
-        state["page"] = i
-        page_lbl.set_text("page %d of %d" % (i + 1, len(groups)))
+        prev_b = surfer.button(W - 350, 8, 80, 30, "< prev")
+        next_b = surfer.button(W - 260, 8, 80, 30, "next >")
+        root.add(prev_b)
+        root.add(next_b)
+        prev_b.callback = lambda _v: self.show(self.page - 1)
+        next_b.callback = lambda _v: self.show(self.page + 1)
 
-    prev_b = surfer.button(W - 350, 8, 80, 30, "< prev")
-    next_b = surfer.button(W - 260, 8, 80, 30, "next >")
-    root.add(prev_b)
-    root.add(next_b)
-    prev_b.callback = lambda _v: show(state["page"] - 1)
-    next_b.callback = lambda _v: show(state["page"] + 1)
+        self.groups[0].hidden = False
+        self.show(0)
 
-    groups[0].hidden = False
-    show(0)
+        try:
+            import os
+            shot = os.getenv("SURF_SHOT")
+        except (ImportError, AttributeError):
+            shot = None
+        self.base = shot[:-4] if shot and shot.endswith(".ppm") else shot
+        self.frames = 0
 
-    # ---------------- main loop
-    try:
-        import os
-        shot = os.getenv("SURF_SHOT")
-    except (ImportError, AttributeError):
-        shot = None
-    base = shot[:-4] if shot and shot.endswith(".ppm") else shot
-    frames = 0
+    def show(self, i):
+        i %= len(self.groups)                    # wrap both ways
+        self.groups[self.page].hidden = True
+        self.groups[i].hidden = False
+        self.page = i
+        self.page_lbl.set_text("page %d of %d" % (i + 1, len(self.groups)))
 
-    def _step():
-        nonlocal frames
+    def frame(self):
         for kind, text, _shift in surfer.keys():
             if kind in (surfer.KEY_LEFT, surfer.KEY_PGUP, surfer.KEY_UP):
-                show(state["page"] - 1)
+                self.show(self.page - 1)
             elif kind in (surfer.KEY_RIGHT, surfer.KEY_PGDN, surfer.KEY_DOWN,
                           surfer.KEY_ENTER):
-                show(state["page"] + 1)
+                self.show(self.page + 1)
             elif kind == surfer.KEY_TEXT and text == " ":
-                show(state["page"] + 1)
+                self.show(self.page + 1)
 
-        if base:
+        if self.base:
             # headless: hold each page a few frames, screenshot it, advance
-            frames += 1
-            step = frames - 4
+            self.frames += 1
+            step = self.frames - 4
             if step >= 0 and step % 4 == 0:
                 i = step // 4
                 if i > 0:
-                    surfer.screenshot("%s_fontshow%d.ppm" % (base, i))
-                if i >= len(groups):
+                    surfer.screenshot("%s_fontshow%d.ppm" % (self.base, i))
+                if i >= len(self.groups):
                     return False
-                show(i)
+                self.show(i)
         return True
 
-    scr.present()
-    if __name__ == "__main__":
-        ui.run_standalone()      # no host to drive us: be one
 
-
-main()
+# Only bring the screen up when we ARE the program. Imported by a host
+# (tulip mode: `import fontshow` at the REPL) the screen is already live,
+# and surfer.init() on a live scene is the SOFT-RESET path.
+if __name__ == "__main__":
+    surfer.init(ui.W, ui.H)
+Fontshow().present()
+if __name__ == "__main__":
+    ui.run_standalone()          # no host to drive us: be one

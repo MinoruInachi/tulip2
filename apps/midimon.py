@@ -149,56 +149,63 @@ class Log:
         self.row = 0
 
 
-def midimon():
-    scr = ui.UIScreen("midimon")
-    scr.add(surfer.rect(0, 0, W, H, C_BG))
-    scr.add(surfer.rect(0, 0, W, BAR_H, C_BAR))
+class Midimon(ui.App):
+    def build(self):
+        scr = self.ui
+        scr.add(surfer.rect(0, 0, W, H, C_BG))
+        scr.add(surfer.rect(0, 0, W, BAR_H, C_BAR))
 
-    cell = surfer.font(ui.FONT_MONO)
-    cols = W // cell.cell_w
-    rows = (H - BAR_H - cell.cell_h) // cell.cell_h   # one row for titles
-    grid = surfer.textgrid(cols, rows, C_INK, C_GRID_BG, ui.FONT_MONO)
-    grid.y_pos = BAR_H + cell.cell_h
-    scr.add(grid)
-    # Ten screens of history, then less if the heap says no — the same
-    # ladder and the same reason as tulip's console.
-    for mult in (10, 4, 2):
-        if grid.scrollback(mult):
-            break
+        cell = surfer.font(ui.FONT_MONO)
+        cols = W // cell.cell_w
+        rows = (H - BAR_H - cell.cell_h) // cell.cell_h  # one row for titles
+        grid = surfer.textgrid(cols, rows, C_INK, C_GRID_BG, ui.FONT_MONO)
+        grid.y_pos = BAR_H + cell.cell_h
+        scr.add(grid)
+        # Ten screens of history, then less if the heap says no — the same
+        # ladder and the same reason as tulip's console.
+        for mult in (10, 4, 2):
+            if grid.scrollback(mult):
+                break
 
-    titles = surfer.textgrid(cols, 1, C_DIM, C_BG, ui.FONT_MONO)
-    titles.y_pos = BAR_H
-    scr.add(titles)
-    head = [" "] * cols
-    for (x, _w), t in zip(Log.COLS, ("time", "bytes", "kind", "ch", "what")):
-        for i, ch in enumerate(t):
-            if x + i < cols:
-                head[x + i] = ch
-    titles.set_row(0, "".join(head))
+        titles = surfer.textgrid(cols, 1, C_DIM, C_BG, ui.FONT_MONO)
+        titles.y_pos = BAR_H
+        scr.add(titles)
+        head = [" "] * cols
+        for (x, _w), t in zip(Log.COLS,
+                              ("time", "bytes", "kind", "ch", "what")):
+            for i, ch in enumerate(t):
+                if x + i < cols:
+                    head[x + i] = ch
+        titles.set_row(0, "".join(head))
 
-    log = Log(grid, cols, rows)
-    state = {"n": 0, "t0": None}
+        self.log = Log(grid, cols, rows)
+        self.grid = grid
+        self.rows = rows
+        self.n = 0
+        self.t0 = None
 
-    count = surfer.label("0 messages", 12, 12, C_INK, ui.FONT_SMALL)
-    scr.add(count)
+        self.count = surfer.label("0 messages", 12, 12, C_INK, ui.FONT_SMALL)
+        scr.add(self.count)
 
-    pause_b = surfer.button(W - 210, 5, 96, 30, "Pause")
-    clear_b = surfer.button(W - 106, 5, 96, 30, "Clear")
-    scr.add(pause_b)
-    scr.add(clear_b)
+        self.pause_b = surfer.button(W - 210, 5, 96, 30, "Pause")
+        clear_b = surfer.button(W - 106, 5, 96, 30, "Clear")
+        scr.add(self.pause_b)
+        scr.add(clear_b)
+        self.pause_b.callback = self.on_pause
+        clear_b.callback = self.on_clear
 
-    def on_pause(_v=None):
-        log.paused = not log.paused
-        pause_b.label = "Resume" if log.paused else "Pause"
-    pause_b.callback = on_pause
+        midi.add(self.heard)
 
-    def on_clear(_v=None):
-        log.clear()
-        state["n"] = 0
-        count.set_text("0 messages")
-    clear_b.callback = on_clear
+    def on_pause(self, _v=None):
+        self.log.paused = not self.log.paused
+        self.pause_b.label = "Resume" if self.log.paused else "Pause"
 
-    def stamp():
+    def on_clear(self, _v=None):
+        self.log.clear()
+        self.n = 0
+        self.count.set_text("0 messages")
+
+    def stamp(self):
         """Seconds since the first message, which is the number you
         actually want — wall-clock time tells you nothing about whether
         two messages arrived together.
@@ -207,42 +214,39 @@ def midimon():
         preference: an `import` of a BUILT-IN C module inside a hot
         function costs 54 ms on the P4X, because a builtin with a const
         globals dict is never stored in sys.modules and every import
-        re-resolves and rebuilds it. This function runs once per MIDI
-        message; with the import inside, a pitch-bend sweep needed five
-        seconds of CPU per second of input and starved I2S."""
+        re-resolves and rebuilds it. This runs once per MIDI message;
+        with the import inside, a pitch-bend sweep needed five seconds
+        of CPU per second of input and starved I2S."""
         now = time.ticks_ms()
-        if state["t0"] is None:
-            state["t0"] = now
-        return "%8.3f" % (time.ticks_diff(now, state["t0"]) / 1000.0)
+        if self.t0 is None:
+            self.t0 = now
+        return "%8.3f" % (time.ticks_diff(now, self.t0) / 1000.0)
 
-    def heard(m):
-        state["n"] += 1
-        count.set_text("%d message%s" % (state["n"],
-                                         "" if state["n"] == 1 else "s"))
-        if log.paused:
+    def heard(self, m):
+        self.n += 1
+        self.count.set_text("%d message%s"
+                            % (self.n, "" if self.n == 1 else "s"))
+        if self.log.paused:
             return
-        log.line((stamp(), hexes(m.data),
-                  KIND_NAME.get(m.kind, "0x%02X" % m.kind),
-                  "%d" % m.chan, describe(m)),
-                 KIND_COLOR.get(m.kind, C_INK))
+        self.log.line((self.stamp(), hexes(m.data),
+                       KIND_NAME.get(m.kind, "0x%02X" % m.kind),
+                       "%d" % m.chan, describe(m)),
+                      KIND_COLOR.get(m.kind, C_INK))
 
-    midi.add(heard)
-    # ...and give it back. The callback closes over this screen's grid.
-    scr.quit_cb = lambda _s: midi.remove(heard)
-
-    # what it drew, for anything driving it (surfer nodes cannot be walked
-    # from Python — the same answer taskbar.layout() gives)
-    scr.log = log
-    scr.grid = grid
-    scr.heard = heard
-    scr.rows = rows
-    scr.state = state
-
-    scr.present()
-    return scr
+    def closing(self):
+        # give the subscription back: it closes over this screen's grid
+        midi.remove(self.heard)
 
 
-scr = midimon()
+app = Midimon().present()
+# what it drew, for anything driving it (surfer nodes cannot be walked
+# from Python — the same answer taskbar.layout() gives)
+scr = app.ui
+scr.log = app.log
+scr.grid = app.grid
+scr.heard = app.heard
+scr.rows = app.rows
+scr.app_obj = app
 
 if __name__ == "__main__":
     surfer.init(ui.W, ui.H)

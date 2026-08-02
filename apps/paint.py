@@ -64,148 +64,161 @@ SW = 48                           # swatch side
 MIN_W, MAX_W = 1, 34              # brush width ends of the slider
 
 
-def main():
-    scr = ui.UIScreen("paint", frame=lambda _s: _step(),
-                      deactivate=lambda _s: _forget(),
-                      quit=lambda _s: _teardown())
-    root = scr
-    scene = surfer.group(0, 0)
-    root.add(scene)
+class Paint(ui.App):
+    def build(self):
+        scene = surfer.group(0, 0)
+        self.ui.add(scene)
+        self.scene = scene
 
-    # ---------------------------------------------------------- canvas
-    canvas = surfer.image_new(CW, CH, 0)      # 0 = opaque 565
-    canvas.fill(PAPER)
-    tiles = []
-    for ty in range(TY):
-        for tx in range(TX):
-            sp = surfer.sprite(canvas, CX + tx * TILE, ty * TILE)
-            sp.set_src(tx * TILE, ty * TILE, TILE, TILE)
-            scene.add(sp)
-            tiles.append(sp)
+        # ---------------------------------------------------------- canvas
+        self.canvas = surfer.image_new(CW, CH, 0)      # 0 = opaque 565
+        self.canvas.fill(PAPER)
+        self.tiles = []
+        for ty in range(TY):
+            for tx in range(TX):
+                sp = surfer.sprite(self.canvas, CX + tx * TILE, ty * TILE)
+                sp.set_src(tx * TILE, ty * TILE, TILE, TILE)
+                scene.add(sp)
+                self.tiles.append(sp)
 
-    # ------------------------------------------------------ tool strip
-    scene.add(surfer.rect(0, 0, STRIP_W, H, FACE))
-    scene.add(surfer.rect(STRIP_W - 2, 0, 2, H, EDGE))
+        # ------------------------------------------------------ tool strip
+        scene.add(surfer.rect(0, 0, STRIP_W, H, FACE))
+        scene.add(surfer.rect(STRIP_W - 2, 0, 2, H, EDGE))
 
-    state = {"color": surfer.rgb(*PALETTE[0]), "slot": 0, "width": 6,
-             "picker": False}
-    live = {}          # track id -> last (x, y) IN CANVAS COORDS
-    ignore = set()     # ids that began on the strip: never ours
+        # the working copy: the picker edits THIS, not the PALETTE
+        # constant, so a restart comes back to the shipped eight.
+        self.palette = [surfer.rgb(*c) for c in PALETTE]
+        self.color = self.palette[0]
+        self.slot = 0
+        self.width = 6
+        self.picker = False
+        self.contacts = None
+        self.live = {}      # track id -> last (x, y) IN CANVAS COORDS
+        self.ignore = set()  # ids that began on the strip: never ours
 
-    # --- swatches: 2 cols x 4 rows.
-    # A thing you can tap is a GROUP with the handler on it, sized by
-    # set_clip — not a rect with something drawn over it, which leaves
-    # only the gaps clickable.
-    rings, chips = [], []
-    for i in range(8):
-        sx = 12 + (i % 2) * (SW + 8)
-        sy = 12 + (i // 2) * (SW + 8)
-        g = surfer.group(sx, sy)
-        g.set_clip(SW, SW)
-        ring = surfer.rect(0, 0, SW, SW, SEL if i == 0 else FACE)
-        chip = surfer.rect(4, 4, SW - 8, SW - 8, surfer.rgb(*PALETTE[i]))
-        g.add(ring)
-        g.add(chip)
+        # --- swatches: 2 cols x 4 rows.
+        # A thing you can tap is a GROUP with the handler on it, sized by
+        # set_clip — not a rect with something drawn over it, which leaves
+        # only the gaps clickable.
+        self.rings, self.chips = [], []
+        for i in range(8):
+            sx = 12 + (i % 2) * (SW + 8)
+            sy = 12 + (i // 2) * (SW + 8)
+            g = surfer.group(sx, sy)
+            g.set_clip(SW, SW)
+            ring = surfer.rect(0, 0, SW, SW, SEL if i == 0 else FACE)
+            chip = surfer.rect(4, 4, SW - 8, SW - 8, surfer.rgb(*PALETTE[i]))
+            g.add(ring)
+            g.add(chip)
 
-        def picked(phase, _x, _y, i=i):      # i=i: bind now, not at call
-            if phase == 0:
-                _select(i)
-        g.on_touch = picked
-        scene.add(g)
-        rings.append(ring)
-        chips.append(chip)
+            def picked(phase, _x, _y, i=i):   # i=i: bind now, not at call
+                if phase == 0:
+                    self.select(i)
+            g.on_touch = picked
+            scene.add(g)
+            self.rings.append(ring)
+            self.chips.append(chip)
 
-    def _select(i):
-        rings[state["slot"]].set_color(FACE)
-        rings[i].set_color(SEL)
-        state["slot"] = i
-        state["color"] = PALETTE_LIVE[i]
-        _draw_preview()
+        # --- colour-picker icon. Drawn, not baked: three overlapping discs
+        # read as "colour" at 48px and cost no asset.
+        self.icon = surfer.image_new(SW, SW, 0)
+        self.icon.fill(FACE)
+        self.icon.circle(18, 19, 12, surfer.rgb(220, 60, 60))
+        self.icon.circle(30, 19, 12, surfer.rgb(60, 190, 90))
+        self.icon.circle(24, 31, 12, surfer.rgb(70, 130, 235))
+        ig = surfer.group(12, 240)
+        ig.set_clip(SW, SW)
+        ig.add(surfer.sprite(self.icon, 0, 0))
+        ig.on_touch = (lambda phase, _x, _y:
+                       self.toggle_picker() if phase == 0 else None)
+        scene.add(ig)
 
-    # the working copy: the picker edits THIS, not the PALETTE constant,
-    # so a restart comes back to the shipped eight.
-    PALETTE_LIVE = [surfer.rgb(*c) for c in PALETTE]
+        clear_b = surfer.button(68, 240, SW, SW, "clr")
+        scene.add(clear_b)
+        clear_b.callback = self.clear
 
-    # --- colour-picker icon. Drawn, not baked: three overlapping discs
-    # read as "colour" at 48px and cost no asset.
-    icon = surfer.image_new(SW, SW, 0)
-    icon.fill(FACE)
-    icon.circle(18, 19, 12, surfer.rgb(220, 60, 60))
-    icon.circle(30, 19, 12, surfer.rgb(60, 190, 90))
-    icon.circle(24, 31, 12, surfer.rgb(70, 130, 235))
-    ig = surfer.group(12, 240)
-    ig.set_clip(SW, SW)
-    ig.add(surfer.sprite(icon, 0, 0))
-    ig.on_touch = lambda phase, _x, _y: _toggle_picker() if phase == 0 else None
-    scene.add(ig)
+        # --- width slider. w > h, so the SHAPE makes it horizontal; value
+        # is a float 0..1. The height is not free to choose: a horizontal
+        # slider is refused outright unless h >= the transposed cap's
+        # height (40 here), and `slider create failed` is all it says.
+        wid = surfer.slider(12, 302, 104, 44)
+        scene.add(wid)
 
-    clear_b = surfer.button(68, 240, SW, SW, "clr")
-    scene.add(clear_b)
+        # --- brush preview: a dot at the live colour and width. An image
+        # again, because a rect cannot be resized (n.w is read-only) and a
+        # widget has no size setter either.
+        self.prev = surfer.image_new(104, 72, 0)
+        self.prev_sp = surfer.sprite(self.prev, 12, 356)
+        scene.add(self.prev_sp)
 
-    # --- width slider. w > h, so the SHAPE makes it horizontal; value
-    # is a float 0..1. The height is not free to choose: a horizontal
-    # slider is refused outright unless h >= the transposed cap's height
-    # (40 here), and `slider create failed` is all it says about why.
-    wid = surfer.slider(12, 302, 104, 44)
-    scene.add(wid)
+        wid.callback = self.width_moved
+        wid.value = float(self.width - MIN_W) / (MAX_W - MIN_W)
 
-    # --- brush preview: a dot at the live colour and width. An image
-    # again, because a rect cannot be resized (n.w is read-only) and a
-    # widget has no size setter either.
-    prev = surfer.image_new(104, 72, 0)
-    prev_sp = surfer.sprite(prev, 12, 356)
-    scene.add(prev_sp)
+        # --- readout. The number that matters for calibration is where
+        # the panel THINKS your finger is, so show it live.
+        self.read = surfer.label("0 contacts", 10, 442, DIM, ui.FONT_SMALL)
+        scene.add(self.read)
+        scene.add(surfer.label("id x,y", 10, 462, DIM, ui.FONT_SMALL))
+        self.coords = surfer.label("-", 10, 482, INK, ui.FONT_SMALL)
+        scene.add(self.coords)
 
-    def _draw_preview():
-        prev.fill(FACE)
-        r = state["width"] // 2
-        prev.circle(52, 36, r if r > 0 else 1, state["color"])
-        prev_sp.damage()
+        # ------------------------------------------------- picker overlay
+        # Built once and hidden, not built per open: `hidden` is
+        # write-only on a node, so which one is up lives in self.picker
+        # instead of being read back off the tree.
+        self.pg = surfer.group(0, 0)
+        self.pg.add(surfer.rect(CX + 40, 60, 240, 250, EDGE))
+        self.pg.add(surfer.label("set this swatch", CX + 56, 74, INK,
+                                 ui.FONT_SMALL))
+        cp = surfer.colorpicker(CX + 56, 100, 180)
+        self.pg.add(cp)
+        self.pg.hidden = True
+        scene.add(self.pg)
+        cp.callback = self.chose
 
-    def width_moved(v):
-        state["width"] = int(MIN_W + v * (MAX_W - MIN_W) + 0.5)
-        _draw_preview()
-    wid.callback = width_moved
-    wid.value = float(state["width"] - MIN_W) / (MAX_W - MIN_W)
+        self.draw_preview()
 
-    # --- readout. The number that matters for calibration is where the
-    # panel THINKS your finger is, so show it live.
-    read = surfer.label("0 contacts", 10, 442, DIM, ui.FONT_SMALL)
-    scene.add(read)
-    scene.add(surfer.label("id x,y", 10, 462, DIM, ui.FONT_SMALL))
-    coords = surfer.label("-", 10, 482, INK, ui.FONT_SMALL)
-    scene.add(coords)
+    # ------------------------------------------------------------ tools
+    def select(self, i):
+        self.rings[self.slot].set_color(FACE)
+        self.rings[i].set_color(SEL)
+        self.slot = i
+        self.color = self.palette[i]
+        self.draw_preview()
 
-    # ------------------------------------------------- picker overlay
-    # Built once and hidden, not built per open: `hidden` is write-only
-    # on a node, so which one is up lives in state["picker"] instead of
-    # being read back off the tree.
-    pg = surfer.group(0, 0)
-    pg.add(surfer.rect(CX + 40, 60, 240, 250, EDGE))
-    pg.add(surfer.label("set this swatch", CX + 56, 74, INK, ui.FONT_SMALL))
-    cp = surfer.colorpicker(CX + 56, 100, 180)
-    pg.add(cp)
-    pg.hidden = True
-    scene.add(pg)
+    def chose(self, col):
+        self.palette[self.slot] = col
+        self.chips[self.slot].set_color(col)
+        self.color = col
+        self.draw_preview()
 
-    def chose(col):
-        PALETTE_LIVE[state["slot"]] = col
-        chips[state["slot"]].set_color(col)
-        state["color"] = col
-        _draw_preview()
-    cp.callback = chose
+    def toggle_picker(self):
+        self.picker = not self.picker
+        self.pg.hidden = not self.picker
+        self.forget()      # a finger mid-stroke must not resume through it
 
-    def _toggle_picker():
-        state["picker"] = not state["picker"]
-        pg.hidden = not state["picker"]
-        _forget()          # a finger mid-stroke must not resume through it
+    def draw_preview(self):
+        self.prev.fill(FACE)
+        r = self.width // 2
+        self.prev.circle(52, 36, r if r > 0 else 1, self.color)
+        self.prev_sp.damage()
 
-    # ------------------------------------------------------- painting
-    def _forget():
-        live.clear()
-        ignore.clear()
+    def width_moved(self, v):
+        self.width = int(MIN_W + v * (MAX_W - MIN_W) + 0.5)
+        self.draw_preview()
 
-    def _mark(dirty, x0, y0, x1, y1, pad):
+    def clear(self, _v=None):
+        self.canvas.fill(PAPER)
+        for sp in self.tiles:
+            sp.damage()
+        self.forget()
+
+    # ---------------------------------------------------------- painting
+    def forget(self):
+        self.live.clear()
+        self.ignore.clear()
+
+    def mark(self, dirty, x0, y0, x1, y1, pad):
         lo_x = int(min(x0, x1)) - pad
         hi_x = int(max(x0, x1)) + pad
         lo_y = int(min(y0, y1)) - pad
@@ -218,79 +231,71 @@ def main():
             for tx in range(tx0, tx1 + 1):
                 dirty.add(ty * TX + tx)
 
-    def _step():
-        if state["picker"]:
+    def deactivate(self):
+        self.forget()
+
+    def frame(self):
+        if self.picker:
             return True
         pts = surfer.touches()
         seen = set()
         dirty = set()
-        col, wd = state["color"], state["width"]
+        col, wd = self.color, self.width
         pad = wd // 2 + 2
         for t in pts:
             tid, sx, sy = t[0], t[1], t[2]
             seen.add(tid)
-            if tid in ignore:
+            if tid in self.ignore:
                 continue
             x, y = sx - CX, sy
-            if tid not in live:
+            if tid not in self.live:
                 # First sample decides ownership for the whole contact:
                 # a drag that STARTS on the strip belongs to the widget
                 # under it, and must not start painting when it crosses.
                 if sx < CX:
-                    ignore.add(tid)
+                    self.ignore.add(tid)
                     continue
-                canvas.circle(x, y, wd / 2.0 if wd > 1 else 1, col)
-                _mark(dirty, x, y, x, y, pad)
+                self.canvas.circle(x, y, wd / 2.0 if wd > 1 else 1, col)
+                self.mark(dirty, x, y, x, y, pad)
             else:
-                lx, ly = live[tid]
+                lx, ly = self.live[tid]
                 # round caps and joins, so a fast flick is still a line
-                canvas.line(lx, ly, x, y, col, wd)
-                _mark(dirty, lx, ly, x, y, pad)
-            live[tid] = (x, y)
+                self.canvas.line(lx, ly, x, y, col, wd)
+                self.mark(dirty, lx, ly, x, y, pad)
+            self.live[tid] = (x, y)
 
-        for tid in [k for k in live if k not in seen]:
-            del live[tid]
-        for tid in [k for k in ignore if k not in seen]:
-            ignore.discard(tid)
+        for tid in [k for k in self.live if k not in seen]:
+            del self.live[tid]
+        for tid in [k for k in self.ignore if k not in seen]:
+            self.ignore.discard(tid)
 
         for i in dirty:
-            tiles[i].damage()
+            self.tiles[i].damage()
 
         n = len(pts)
-        if n != state.get("n"):
-            state["n"] = n
-            read.set_text("%d contact%s" % (n, "" if n == 1 else "s"))
-        coords.set_text(" ".join("%d:%d,%d" % (t[0], t[1], t[2])
-                                 for t in pts[:3]) if pts else "-")
+        if n != self.contacts:
+            self.contacts = n
+            self.read.set_text("%d contact%s" % (n, "" if n == 1 else "s"))
+        self.coords.set_text(" ".join("%d:%d,%d" % (t[0], t[1], t[2])
+                                      for t in pts[:3]) if pts else "-")
         return True
 
-    def _clear(_v):
-        canvas.fill(PAPER)
-        for sp in tiles:
-            sp.damage()
-        _forget()
-    clear_b.callback = _clear
-
-    def _teardown():
+    def closing(self):
         # A surfer Image is NOT freed when Python drops it — only
         # destroy() releases the pixels, and this canvas is ~1 MB. Nodes
-        # first, then the image they were drawn from: UIScreen.quit()
-        # runs this hook BEFORE it destroys the group, so the sprites
-        # over the canvas have to go by hand here.
-        for sp in tiles:
+        # first, then the image they were drawn from: quit() runs this
+        # hook BEFORE it destroys the group, so the sprites over the
+        # canvas have to go by hand here.
+        for sp in self.tiles:
             sp.destroy()
-        prev_sp.destroy()
-        canvas.destroy()
-        prev.destroy()
-        icon.destroy()
-
-    _draw_preview()
-    scr.present()
-    if __name__ == "__main__":
-        ui.run_standalone()
-    return scr
+        self.prev_sp.destroy()
+        self.canvas.destroy()
+        self.prev.destroy()
+        self.icon.destroy()
 
 
 if __name__ == "__main__":      # imported by tulip mode -> screen is up
     surfer.init(ui.W, ui.H)
-main()
+Paint().present()
+if __name__ == "__main__":
+    ui.run_standalone()
