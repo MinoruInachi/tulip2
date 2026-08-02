@@ -74,6 +74,10 @@ static bool usage_to_key(uint8_t u, uint8_t mods, surfer_key *out)
     out->shift = shift;
     switch (u) {
     case 0x28: out->kind = SURFER_KEY_ENTER; return true;
+    /* HID Escape. The SDL hal delivers this too and the two must agree:
+     * a chord that works on one platform and not the other is the exact
+     * shape of the old ctrl+letter bug. */
+    case 0x29: out->kind = SURFER_KEY_ESC; return true;
     case 0x2a: out->kind = SURFER_KEY_BACKSPACE; return true;
     case 0x2b: out->kind = SURFER_KEY_TEXT;  /* tab, as a terminal sends it */
                out->shift = false;

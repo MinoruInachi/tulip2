@@ -250,17 +250,29 @@ w.state["root"] = ROOT
 # ENOENT nobody could read.
 live = sys.modules["friend"]
 
-check("it opens with nothing open", w.state["app"] is None)
+check("it opens with nothing open", live.state["app"] is None)
 w.submit("a bouncing ball")
-check("...and a bare line opens nothing", w.state["app"] is None)
+check("...and a bare line opens nothing", live.state["app"] is None)
 w.submit("new ball")
-check("...nor does the bare command", w.state["app"] is None)
+check("...nor does the bare command", live.state["app"] is None)
 w.submit("/new ball")
-check("`/new ball` opens a folder", w.state["app"] == "ball")
+check("`/new ball` opens a folder", live.state["app"] == "ball")
 w.submit("new pong")
 check("...and `new pong` with one open is caught, not sent",
-      w.state["app"] == "ball" and w.state["busy"] is None
-      and any("with a slash" in t for t, _f, _m in w.state["lines"]))
+      live.state["app"] == "ball" and live.state["busy"] is None
+      and any("with a slash" in t for t, _f, _m in live.state["lines"]))
+
+def deliver(r):
+    """Hand friend a reply as the network would.
+
+    landed() drops a reply for a request nobody is waiting on any more —
+    that is how Esc works, and it is the guard that stops a cancelled
+    request printing "no luck: cancelled" under the line that already
+    says `stopped.`. So a test calling it directly has to arm it first:
+    net hands the SAME object to done() that post() returned."""
+    live.state["busy"] = r
+    live.landed(r)
+
 
 class FakeReply:
     """Just enough of net.Request. `ok` and `text` are PROPERTIES there
@@ -274,36 +286,99 @@ class FakeReply:
     def json(self):
         return self._d
 
-live.landed(FakeReply({"files": {"main.py": "import ui\nscr = ui.UIScreen('ball')\n"},
+deliver(FakeReply({"files": {"main.py": "import ui\nscr = ui.UIScreen('ball')\n"},
                          "note": "a ball", "assets": [], "problems": []}))
 check("a reply is written into the folder",
       "main.py" in os.listdir(ROOT + "/ball"))
 check("...and the folder is then one of yours", "ball" in live.folders())
 check("...and it said so", any("wrote ball/" in t
-                              for t, _f, _m in w.state["lines"]))
+                              for t, _f, _m in live.state["lines"]))
 
 sent = live.read_app("ball")
 check("an existing app is read back to be CHANGED",
       "UIScreen" in sent.get("main.py", ""), sent)
 check("...but baked art is NOT sent back", "assets.py" not in sent)
 
-live.landed(FakeReply({"files": {}, "note": "x"}))
+deliver(FakeReply({"files": {}, "note": "x"}))
 check("an empty reply says so rather than writing nothing",
-      any("nothing came back" in t for t, _f, _m in w.state["lines"]))
+      any("nothing came back" in t for t, _f, _m in live.state["lines"]))
 
 class FakeFail(FakeReply):
     status = 422
     ok = False
 
-live.landed(FakeFail({"detail": "it sits in `while surfer.tick()`"}))
+deliver(FakeFail({"detail": "it sits in `while surfer.tick()`"}))
 check("a refusal shows the server's REASON, not a status",
-      any("while surfer.tick()" in t for t, _f, _m in w.state["lines"]))
+      any("while surfer.tick()" in t for t, _f, _m in live.state["lines"]))
 
 w.submit("/run")
-check("/run asks rather than launching in place", w.state["run"] is True)
+check("/run asks rather than launching in place", live.state["run"] is True)
 ui.tick()
 check("...and the frame launches it",
       any(s.name == "ball" for s in ui.apps()))
+
+
+# ---- thinking, and calling it off ---------------------------------
+# `live.`, not `friend.`, for the same reason the comment above gives:
+# the module at the top of this file is the DEAD session's, and these
+# functions read module-level `state`.
+# The wait used to be a static "writing it..." in the transcript and a
+# "writing..." in the status bar, with no way out of either. Now the
+# transcript line dances and the status bar says how to stop.
+a, b = live.dance(0), live.dance(1)
+check("the dance animates", a != b)
+check("...at a fixed width, so the line does not jitter",
+      len(a) == len(b) == live.DANCE_W + 2)
+check("...in music notes the mono font can draw",
+      (live.NOTE_A in a or live.NOTE_B in a) and
+      all(ord(c) in surfer.font(ui.FONT_MONO).codepoints()
+          for c in (live.NOTE_A, live.NOTE_B)))
+
+live.state["lines"] = []
+live.say_friend(live.THINKING)
+live.state["think"] = live.last_said()
+live.state["beat"] = 3
+live.redance()
+check("the thinking line carries the dance",
+      any(live.THINKING in t and (live.NOTE_A in t or live.NOTE_B in t)
+          for t, _f, _m in live.state["lines"]))
+
+class FakeReq:
+    def __init__(self):
+        self.cancelled = False
+    def cancel(self):
+        self.cancelled = True
+
+posted = []
+_realpost = live.net.post
+live.net.post = lambda url, **kw: (posted.append(url), FakeReq())[1]
+req = FakeReq()
+live.state["busy"] = req
+live.state["reqid"] = "ball-1-0"
+live.cancel()
+check("Esc cancels the in-flight request", req.cancelled)
+check("...and asks the SERVER to stop too -- an answer nobody reads is "
+      "still somebody's money",
+      any(u.endswith("/api/friend/stop") for u in posted))
+check("...and the line stops dancing and says so",
+      any("stopped." in t for t, _f, _m in live.state["lines"]) and
+      not any(live.NOTE_A in t or live.NOTE_B in t for t, _f, _m in live.state["lines"]))
+
+# cancel() clears busy and THEN cancels, which calls landed() straight
+# back with error="cancelled". Without the guard there, that prints
+# "no luck: cancelled" under the line that already says `stopped.`
+before = len(live.state["lines"])
+class FakeCancelled(FakeReply):
+    status = None
+    ok = False
+    error = "cancelled"
+# NOT deliver(): the point is that nothing is in flight, which is the
+# state cancel() leaves behind. Arming it would test the opposite.
+live.landed(FakeCancelled({}))
+check("a reply for a cancelled request is dropped, not printed",
+      len(live.state["lines"]) == before)
+live.net.post = _realpost
+
 
 print("OK" if not fails else "FAIL: %d" % len(fails))
 sys.exit(1 if fails else 0)

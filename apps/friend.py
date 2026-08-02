@@ -225,6 +225,12 @@ state = {
     # is a machine you cannot accidentally ask to rewrite the wrong app.
     "app": None,        # the folder name, once chosen
     "busy": None,       # the in-flight net.Request, or None
+    "reqid": None,      # ...and its name, so Esc can call it off
+    "asked": 0,         # a counter, so two requests a millisecond apart
+                        # cannot share an id (synth.ticks_ms() advances
+                        # as AMY renders, and stands still with no sound)
+    "think": None,      # transcript line the dance is being drawn on
+    "beat": 0,          # which frame of the dance
     "sinceq": 0,        # frames since the request went out, for the dots
     "run": False,       # "run it" asked for; the next frame does it
     "fixing": False,    # a repair is in flight; only ever one in a row
@@ -302,6 +308,22 @@ def blank():
     state["lines"].append(("", C_DIM, None))
 
 
+def last_said():
+    """Index of the line `add()` just wrote — what dance() rewrites."""
+    return len(state["lines"]) - 2 if len(state["lines"]) >= 2 else None
+
+
+def redance():
+    """Put the next frame of the dance on the thinking line."""
+    i = state["think"]
+    if i is None or i >= len(state["lines"]):
+        return
+    text, fg, mark = state["lines"][i]
+    head = text.split(THINKING)[0] + THINKING if THINKING in text else text
+    state["lines"][i] = (head + " " + dance(state["beat"]), fg, mark)
+    state["dirty"] = True
+
+
 # ------------------------------------------------------------- talking
 def say_you(text):
     add(YOU, text, C_ORANGE)
@@ -338,6 +360,30 @@ def note(text):
 # The notes are chosen rather than random. An arpeggio that wanders is
 # an arpeggio you notice, and this is meant to be noticed once and then
 # forgotten about.
+# ♪ and ♫, written as chr() rather than as literals ON PURPOSE: `make
+# lint` refuses a character outside Latin-1 in a string, because a string
+# can be drawn in any face and only the fixed-width ones carry CP437.
+# That rule is right and this is its one real exception — the transcript
+# is a TEXTGRID, and surfer refuses to build one from a proportional
+# face, so the mono set is guaranteed here. The escape says so out loud
+# instead of quietly widening the lint for everybody.
+NOTE_A, NOTE_B = chr(0x266A), chr(0x266B)
+THINKING = "thinking..."
+DANCE_W = 12            # how far the notes travel before they wrap
+DANCE_EVERY = 6         # frames a step: ~10 a second, a walk not a blur
+
+
+def dance(beat):
+    """One frame of two notes moving right, one bobbing against the
+    other so it reads as dancing rather than as a progress bar."""
+    i = beat % DANCE_W
+    row = [" "] * (DANCE_W + 2)
+    row[i] = NOTE_A if beat % 2 else NOTE_B
+    j = (i + DANCE_W // 2) % DANCE_W
+    row[j] = NOTE_B if beat % 2 else NOTE_A
+    return "".join(row)
+
+
 PATCH_PAD = 72          # Juno B21 Space Chimes
 PATCH_BEEP = 118        # Juno B77 Ping Bell
 PATCH_STAB = 52         # Juno A75 Pluck Bell
@@ -687,7 +733,10 @@ def reply(text):
     if state["app"] is None:
         note("pick something to work on first: `new <name>`")
         return
-    body = {"request": text, "app": state["app"]}
+    state["reqid"] = "%s-%d-%d" % (state["app"], synth.ticks_ms(),
+                                   state["asked"])
+    state["asked"] += 1
+    body = {"request": text, "app": state["app"], "id": state["reqid"]}
     if state.get("broke"):
         # TELL THE SERVER IT BROKE, separately from the sentence. The
         # traceback is already in `request`; naming it as well is what
@@ -700,8 +749,14 @@ def reply(text):
     have = read_app(state["app"])
     if have.get("main.py", "").strip():
         body["files"] = have            # ...so it MODIFIES rather than rewrites
-    say_friend("writing it..." if "files" not in body
-               else "changing it...")
+    # THINKING, and it dances. What was here said "writing it..." /
+    # "changing it..." once and then sat still for the forty seconds that
+    # follow, which reads as a machine that has stopped rather than one
+    # that is working. The line stays in the transcript where the eye
+    # already is, and the notes move.
+    say_friend(THINKING)
+    state["think"] = last_said()
+    state["beat"] = 0
     music_start()
     state["sinceq"] = 0
     state["busy"] = net.post(SERVER + "/api/friend/generate",
@@ -723,9 +778,54 @@ def reply(text):
                              done=landed)
 
 
+def cancel():
+    """Esc while waiting: stop the server, and forget the answer.
+
+    Both halves matter. Dropping it here alone leaves the server working
+    on something nobody will read, which is somebody's money and a rate
+    limit; stopping the server alone leaves the in-flight request to land
+    and print an error about a thing you meant to cancel."""
+    r, state["busy"] = state["busy"], None
+    if r is not None:
+        r.cancel()               # landed() drops it: see the guard there
+    rid = state.get("reqid")
+    if rid:
+        # Fire and forget, with a short timeout: this is a courtesy to
+        # the server, and if it does not arrive the generation simply
+        # finishes into a client that is not listening.
+        net.post(SERVER + "/api/friend/stop",
+                 body=json.dumps({"id": rid}),
+                 headers={"Content-Type": "application/json"},
+                 timeout_ms=5000, done=lambda _r: None)
+    state["reqid"] = None
+    music_stop(flourish=False)
+    i = state["think"]
+    if i is not None and i < len(state["lines"]):
+        # the dancing line becomes what happened to it
+        _t, fg, mark = state["lines"][i]
+        state["lines"][i] = (THEM + "stopped.", fg, mark)
+    state["think"] = None
+    state["dirty"] = True
+
+
 def landed(r):
     """The reply, whatever it turned out to be."""
+    # A REPLY WE NO LONGER WANT IS DROPPED, and this is the only place
+    # that can tell: cancel() clears state["busy"] and then cancels the
+    # request, which calls straight back in here with error="cancelled".
+    # Without the guard that arrives as "no luck: cancelled" printed
+    # under the line that already says `stopped.`
+    if r is not state["busy"]:
+        return
     state["busy"] = None
+    state["reqid"] = None
+    # the dance stops wherever it got to; the answer replaces it
+    if state["think"] is not None:
+        i = state["think"]
+        if i < len(state["lines"]):
+            _t, fg, mark = state["lines"][i]
+            state["lines"][i] = (THEM + THINKING, fg, mark)
+        state["think"] = None
     # UP AND OUT: the flourish plays whether it worked or not. What
     # ended is the waiting, and that is the thing the music was about.
     music_stop(flourish=True)
@@ -1219,9 +1319,10 @@ def draw_status():
     # screen somebody types into again. The dots move so it reads as
     # waiting rather than as hung.
     if state["busy"] is not None:
-        dots = "." * (1 + (state["sinceq"] // 20) % 3)
-        grid.set_cells(MARGIN, R_STATUS, ("writing" + dots + "   ")[:12],
-                       C_YELLOW, C_BG)
+        # The dance in the transcript says it is working; this says how to
+        # make it stop. A wait with no way out is the thing that makes
+        # somebody pull the power.
+        grid.set_cells(MARGIN, R_STATUS, "Stop <Esc>  ", C_YELLOW, C_BG)
     tail = "[live]" if not state["scroll"] else "[-%d]" % state["scroll"]
     grid.set_cells(COLS - MARGIN - len(tail), R_STATUS, tail,
                    C_ORANGE if state["scroll"] else C_DIM, C_BG)
@@ -1280,6 +1381,15 @@ def key(kind, text, shift):
         i = state["hist_i"]
         line = state["hist"][i] if i < len(state["hist"]) else ""
         cursor = len(line)
+    elif kind == surfer.KEY_ESC:
+        # Esc means CANCEL, and only while there is something to cancel.
+        # With nothing in flight it does nothing at all -- deliberately:
+        # it used to close the whole desktop window from inside surfer's
+        # SDL pump, taking the REPL and every other app with it, which is
+        # a lot to hang on a key people press to mean "never mind".
+        if state["busy"] is not None:
+            cancel()
+        return
     elif kind == surfer.KEY_PGUP:
         scroll_by(CHAT_H - 1)
         return
@@ -1409,6 +1519,9 @@ class Friend(ui.App):
             if state["busy"] is not None:
                 # a moving thing is the only proof the machine is still ours
                 state["sinceq"] += 1
+                if state["sinceq"] % DANCE_EVERY == 0:
+                    state["beat"] += 1
+                    redance()
                 if state["sinceq"] % 20 == 0:
                     draw_status()
             if state["dirty"]:

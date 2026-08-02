@@ -553,6 +553,42 @@ into the same `missing` set the retry loop already drives, so the model
 is asked again with the reason and refused if the second answer is no
 better.
 
+**A generation is twenty to seventy seconds, so the wait has to say two
+things**: that it is working, and how to stop. The transcript line reads
+`thinking...` with two CP437 music notes dancing to the right of it —
+inline, where the eye already is — and the yellow status bar says
+`Stop <Esc>`. It used to be a one-off `writing it...` in the transcript
+and a `writing...` in the status bar, which after ten seconds reads as a
+machine that has stopped rather than one that is working, with no way
+out of either.
+
+The notes are `chr(0x266A)`/`chr(0x266B)` rather than literals, and the
+escape is deliberate: `make lint` refuses a character outside Latin-1 in
+a string, because a string can be drawn in ANY face and only the
+fixed-width ones carry CP437. That rule is right, and this is its one
+real exception — a transcript is a TEXTGRID, which surfer refuses to
+build from a proportional face, so the mono set is guaranteed here. The
+`chr()` says so out loud instead of quietly widening the lint for
+everybody.
+
+**Esc CANCELS, at both ends.** It stops the in-flight request here AND
+posts the request's id to `/api/friend/stop`, because an answer nobody
+will read is still somebody's money and a rate limit. The server checks
+that id in `call()` — the one place every model turn goes through, so
+the first answer, each tool turn and the missing-art retry are all
+covered — and stops where it stands. Between turns is the whole
+granularity and it is enough: the expensive thing is the NEXT call.
+
+Two things that make it work rather than nearly work. `cancel()` clears
+`state["busy"]` and THEN cancels the request, which calls `landed()`
+straight back with `error="cancelled"` — so `landed` drops any reply
+that is not the one being waited on, or the transcript reads `no luck:
+cancelled` under the line that already says `stopped.` And the request
+carries an id built from a counter as well as `synth.ticks_ms()`,
+because that clock only advances as AMY renders and stands still on a
+silent machine — two requests would otherwise share a name and one Esc
+would kill both.
+
 It is **all textgrid**, the tracker's shape and for the tracker's reason:
 a chat is a column of text. One grid node and one backing rect however
 long the transcript gets, and the input box is three rows of `+---+` and
@@ -1639,8 +1675,11 @@ dialog. `make test-edit` taps through both — the same answer
 `taskbar.layout()` gives to the same problem.
 
 Two Tulip-specific deviations from stock pye: Ctrl-C stays the global
-interrupt rather than pye's copy, and Esc closes the surfer window rather
-than reaching the editor — so quit with Ctrl-Q. Ctrl+letter reaches
+interrupt rather than pye's copy, and Esc is not bound — quit with
+Ctrl-Q. (Esc used to CLOSE THE DESKTOP WINDOW from inside surfer's SDL
+pump, taking the REPL, every running app and anything unsaved with it.
+It is `surfer.KEY_ESC` now and means whatever the app on screen decides;
+the editor decides nothing.) Ctrl+letter reaches
 programs as its control character (surfer's SDL hal), which is what makes
 pye's command set work at all.
 

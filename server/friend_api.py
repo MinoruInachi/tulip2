@@ -445,7 +445,8 @@ LESSONS_MAX = 60
 
 
 def generate(request_text: str, app_name: str,
-             files: dict[str, str] | None) -> dict[str, Any]:
+             files: dict[str, str] | None,
+             rid: str = "") -> dict[str, Any]:
     import anthropic       # lazy: the module imports without the dep
 
     client = anthropic.Anthropic(api_key=API_KEY)
@@ -460,6 +461,11 @@ def generate(request_text: str, app_name: str,
     totals = {"in": 0, "out": 0, "cache": 0}
 
     def call(use_tools: bool):
+        # CHECKED HERE because this is the one place every model call goes
+        # through -- the first answer, each tool turn, and the missing-art
+        # retry. Anywhere else and one of those loops would keep spending.
+        if _stopped(rid):
+            raise _Stopped()
         _roll_cache(messages)
         kw: dict[str, Any] = dict(model=MODEL, max_tokens=MAX_TOKENS,
                                   system=system, messages=messages)
@@ -759,6 +765,9 @@ def _art(code: str, manifest: str) -> dict:
 class GenerateRequest(BaseModel):
     request: str
     app: str = "myapp"
+    # The client's name for this request, so it can call it off. Empty
+    # from an older client, which then simply cannot -- see STOPPED.
+    id: str = ""
     files: dict[str, str] | None = None
     # The traceback, when this request is a REPAIR. The client already
     # sends the text inside `request`; naming it separately is what lets
@@ -871,6 +880,47 @@ def lessons() -> dict:
         [l for l in pitfalls().splitlines() if l.strip().startswith("- ")])}
 
 
+# ---- calling it off ------------------------------------------------
+#
+# A generation is twenty to seventy seconds of somebody else's money, and
+# the client's only way out used to be to sit there. Esc in friend posts
+# the request's id here; generate() checks between model turns and stops
+# where it stands.
+#
+# BETWEEN TURNS is the whole granularity, and it is enough: the expensive
+# thing is the NEXT call, not the one in flight. Killing that one would
+# mean threads and cancellation tokens for a saving of one turn.
+#
+# A plain set with a cap, not a store: this is in-memory, per-process and
+# forgettable. A stop that arrives after the answer has gone out is a
+# no-op, and one that arrives for an id this process never saw is also a
+# no-op -- with more than one worker that is what a stop for somebody
+# else's request looks like, and doing nothing is the right answer.
+STOPPED: set[str] = set()
+STOPPED_MAX = 512
+
+
+class _Stopped(Exception):
+    """The client pressed Esc. Not an error — an answer nobody wants."""
+
+
+def _stopped(rid: str) -> bool:
+    return bool(rid) and rid in STOPPED
+
+
+@app.post("/api/friend/stop")
+def do_stop(body: dict) -> dict:
+    rid = str((body or {}).get("id") or "")[:64]
+    if not rid:
+        raise HTTPException(status_code=400, detail="no id")
+    STOPPED.add(rid)
+    if len(STOPPED) > STOPPED_MAX:          # oldest-ish; a set has no order
+        for old in list(STOPPED)[:len(STOPPED) - STOPPED_MAX]:
+            STOPPED.discard(old)
+    print("[friend] stop %s" % rid, flush=True)
+    return {"ok": True}
+
+
 @app.post("/api/friend/generate")
 def do_generate(body: GenerateRequest, request: Request) -> dict:
     if not API_KEY:
@@ -922,8 +972,17 @@ def do_generate(body: GenerateRequest, request: Request) -> dict:
     kind = "repair" if body.error else ("change" if files else "new")
     parent = store.latest_for(name, ip) if files else None
 
+    rid = (body.id or "")[:64]
     try:
-        result = generate(text, name, files)
+        result = generate(text, name, files, rid)
+    except _Stopped:
+        # The client called it off and is not listening. Say so plainly,
+        # log nothing as a failure -- the app is not broken, somebody
+        # changed their mind -- and drop the id so a re-used one does not
+        # kill the next request.
+        STOPPED.discard(rid)
+        print("[friend] stopped %s" % rid, flush=True)
+        return {"stopped": True, "files": {}, "note": ""}
     except Exception as exc:      # noqa: BLE001
         status = 502
         try:
