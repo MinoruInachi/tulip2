@@ -9,9 +9,20 @@ the saving.
 
 SIZE FILTERS ARE PART OF THE QUERY, not four more fields to tab through:
 `grass maxw=32`, `ship min=16 max=64`. One box does the whole job, which
-is what a machine with a touchscreen and maybe a keyboard wants — and it
-is the shape "green grass max w=32" will want when the index grows
-colours.
+is what a machine with a touchscreen and maybe a keyboard wants.
+
+COLOUR IS TWELVE CHIPS BESIDE THE BOX, because `green` is a word you can
+type but not one you would think to. They append their word to the query
+exactly as the sliders append theirs, so the box stays the whole truth
+about what was searched.
+
+**PICK AS MANY AS YOU LIKE: colours are an OR.** That is a change to the
+SERVER, not a convention here, and it had to be: every term in a query
+must match and a sprite has ONE dominant colour, so ANDing two of them is
+always the empty set. Measured on the real index — `green grass` 212,
+`blue grass` 4, `green blue grass` **0** before, **216** after, exactly
+the union. A row of chips is a filter you expect to widen as you tap, and
+it now does.
 
 WHY THE PICTURES ARRIVE IN ONE REQUEST. A search shows a screenful, and
 a screenful of round trips over a hotspot is a UI that fills in over ten
@@ -35,6 +46,20 @@ keeps the `# ASSETS` manifest comments that friend's server leaves
 behind, so a later friend round can still see what the folder has and
 will not delete it. Replacing the file instead is exactly the bug that
 cost friend an app's art.
+
+WHERE IT SAVES IS ASKED, not cycled. There used to be an `app` button
+that stepped through the folders with a `main.py` in them, which is two
+wrong answers at once: it could not reach a folder that had no app in it
+yet, and a button whose label is the ANSWER gives you no way to see the
+choices. Save opens a folder browser instead — the editor's Files dialog
+idiom, at half the size, folders only.
+
+**THE FOLDER YOU ARE IN IS THE TARGET**, so Save is live the moment the
+dialog opens and the home folder needs no special case to be pickable.
+A tap descends (a directory is a door, and the editor's dialog opens one
+on the tap for the same reason); the title bar always says what Save
+means, because "selected" is otherwise invisible when the selection is
+the room you are standing in.
 """
 import binascii
 import json
@@ -57,7 +82,6 @@ TILE = 48                # the CEILING the server scales down to, not a
                          # target: anything smaller arrives at its own size
 CELL_W, CELL_H = 132, 96      # one result: art, name, size
 ART_H = 54               # the art band inside a cell
-LB_MAX = 400             # the light box caps at what the screen can show
 COLS = 7
 ROWS = 4
 PER_PAGE = COLS * ROWS
@@ -68,17 +92,79 @@ C_PANEL = surfer.rgb(28, 35, 48)
 C_SEL = surfer.rgb(64, 92, 132)
 C_TEXT = surfer.rgb(226, 232, 240)
 C_DIM = surfer.rgb(148, 163, 184)
+C_OFF = surfer.rgb(84, 94, 112)        # a control that cannot do anything
+C_DEAD = surfer.rgb(24, 30, 42)        # ...and its plate
 C_OK = surfer.rgb(134, 239, 172)
 C_WARN = surfer.rgb(252, 211, 77)
 C_ZOOM = surfer.rgb(200, 210, 226)
+C_INK = surfer.rgb(10, 10, 12)
+C_PAPER = surfer.rgb(250, 250, 252)
 
 UI = ui.FONT_SMALL
+
+# ------------------------------------------------------- the colour chips
+# The twelve words the index labels sprites with — `server/assets.py`'s
+# vocabulary, in the order of a colour wheel with the neutrals leading,
+# because that is the order an eye scans a palette in. Each is stored as
+# a TRIPLE and packed below: the ring wants the components, and surfer
+# hands out no way to take a packed colour apart again.
+SWATCHES = (
+    ("black",  (20, 20, 24)),
+    ("grey",   (140, 142, 148)),
+    ("white",  (242, 244, 248)),
+    ("red",    (214, 48, 49)),
+    ("orange", (240, 142, 30)),
+    ("brown",  (138, 90, 48)),
+    ("yellow", (246, 214, 62)),
+    ("green",  (86, 190, 80)),
+    ("cyan",   (64, 200, 214)),
+    ("blue",   (56, 110, 224)),
+    ("purple", (150, 88, 210)),
+    ("pink",   (240, 118, 178)),
+)
+
+SW_BOX = 28              # the whole chip: plate, ring, colour
+SW_PITCH = 30
+SW_X = 416               # ...to the right of the search box
+
+PG_W, PG_H = 38, 34      # a paging button
+ZOOM_SRC = 128           # the inspector's source sprite, capped to fit
+
+# The save dialog. ROW HEIGHT FIRST, panel second — the editor's Files
+# dialog learned this: at fifteen rows they were 20px, which is 3.0 mm on
+# the 169 dpi panel and under half of Apple's floor. 40 is 6.0 mm.
+FD_ROW_H = 40
+FD_ROWS = 7
+FD_W = 520
+FD_H = 58 + FD_ROWS * FD_ROW_H + 58
+
+# The transforms the inspector lays out. Scales are surfer's own
+# `sprite.scale`; ROTATIONS ARE QUARTER TURNS AND NOTHING ELSE, which is
+# not a simplification — `sprite.rot` raises on anything that is not a
+# multiple of 90, because the P4's PPA rotates in quarter turns and an
+# arbitrary angle would have to be rasterised in software on the one
+# target that can least afford it. Mirroring is the same transform's
+# other half and free, so it is shown too.
+SCALES = (0.125, 0.25, 0.5, 1.5, 2.0, 4.0)
+SCALE_CAPS = ("1/8", "1/4", "1/2", "1.5x", "2x", "4x")
+TURNS = ((90, 0, 0), (180, 0, 0), (270, 0, 0), (0, 1, 0), (0, 0, 1))
+TURN_CAPS = ("rot 90", "rot 180", "rot 270", "mirror x", "mirror y")
+
+
+def ring_for(rgb):
+    """The outline colour for a chip: whichever of black and white the
+    chip is NOT. A white ring on the white chip is a selection you cannot
+    see, which is the one thing an outline exists to avoid — the task
+    bar's rule, where the label colour flips on the bar's luminance."""
+    r, g, b = rgb
+    return C_INK if (r * 299 + g * 587 + b * 114) // 1000 > 140 else C_PAPER
 
 state = {
     "hits": [],          # [{path,w,h,name}] from the last search
     "imgs": {},          # path -> surfer.Image, destroyed on the next search
     "sel": None,         # index into hits
-    "app": None,         # the folder saves go to
+    "dest": None,        # the folder saves go to, chosen in the dialog
+    "colors": [],        # chosen SWATCHES names — an OR, see the docstring
     "size": {"minw": 0, "maxw": 0, "minh": 0, "maxh": 0},
     "dims": {},          # path -> [w, h] AS DELIVERED, which is not the
                          # sprite's own size when it had to be scaled
@@ -93,19 +179,31 @@ state = {
 
 
 # ------------------------------------------------------------- the drawer
-def folders():
-    """Every app folder here: one with a main.py in it. friend's rule,
-    so the two agree about what an app is."""
+def home():
+    """The user directory, without its trailing slash. Everything the
+    dialog can reach is at or below this: it is what this machine means
+    by home, and `..` out of it lands somewhere a Tulip app has no
+    business writing to."""
+    return fs.root().rstrip("/") or "/"
+
+
+def subdirs(path):
+    """The folders in `path`, alphabetical. Folders ONLY — the dialog is
+    choosing a place, and a hundred .py files between them is noise you
+    have to read past."""
     out = []
     try:
-        for name in sorted(os.listdir(".")):
-            try:
-                os.stat("%s/main.py" % name)
-            except OSError:
-                continue
-            out.append(name)
+        names = sorted(os.listdir(path))
     except OSError:
-        pass
+        return out
+    for name in names:
+        try:
+            # os.stat's mode, S_ISDIR by hand — MicroPython has no stat
+            # module on every build. edit.py's `_is_dir`, same reason.
+            if os.stat("%s/%s" % (path, name))[0] & 0x4000:
+                out.append(name)
+        except OSError:
+            continue
     return out
 
 
@@ -316,9 +414,11 @@ class Atlas(ui.App):
         root.add(surfer.rect(0, 0, W, TOP, C_TOP))
         root.add(surfer.label("Atlas", 16, 10, C_TEXT, ui.FONT_BIG))
 
-        self.box = surfer.rect(150, 8, 420, 28, C_PANEL)
+        # NARROWER than it was, because the twelve colour chips have to
+        # sit beside it and a search is usually two words.
+        self.box = surfer.rect(100, 8, 220, 28, C_PANEL)
         root.add(self.box)
-        self.q = surfer.textinput(158, 13, 404, C_TEXT, UI)
+        self.q = surfer.textinput(108, 13, 204, C_TEXT, UI)
         root.add(self.q)
         self.q.text = "space ship"
         # FOCUSED, or there is no caret. A textinput draws text and a
@@ -328,33 +428,42 @@ class Atlas(ui.App):
         # the life of the app rather than being handed it by a tap.
         self.q.focus(True)
 
-        go = surfer.button(580, 8, 70, 28, "Search")
+        go = surfer.button(328, 8, 64, 28, "Search")
         go.callback = lambda _v: search(self.query())
-        # PAGES, not scrolling: a grid of pictures is something you look
-        # at a screenful at a time, and the server already answers with a
-        # `total` and takes an `offset`. Both buttons are always here —
-        # one that appears and disappears moves the other one under your
-        # finger — and they simply do nothing at the ends.
-        prev_b = surfer.button(658, 8, 34, 28, "<")
-        next_b = surfer.button(696, 8, 34, 28, ">")
-        prev_b.callback = lambda _v: self.page(-1)
-        next_b.callback = lambda _v: self.page(1)
-        root.add(prev_b)
-        root.add(next_b)
         root.add(go)
 
-        self.save = surfer.button(W - 210, 8, 90, 28, "Save")
-        self.save.callback = lambda _v: self.do_save()
-        root.add(self.save)
-        # A BUTTON'S LABEL IS BAKED AT CREATION -- set_label is the tabs
-        # widget's alone -- so the folder name is a LABEL beside the
-        # button rather than on it. A label's text can change; its colour
-        # cannot, which is fine here because this one is always dim.
-        self.folder_b = surfer.button(W - 112, 8, 46, 28, "app")
-        self.folder_b.callback = lambda _v: self.next_folder()
-        root.add(self.folder_b)
-        self.folder_l = surfer.label("-", W - 62, 14, C_TEXT, UI)
-        root.add(self.folder_l)
+        self.chips = []
+        for i, (name, rgb) in enumerate(SWATCHES):
+            x = SW_X + i * SW_PITCH
+            g = surfer.group(x, 8)
+            g.set_clip(SW_BOX, SW_BOX)     # a group is hittable only with one
+            # THREE RECTS, and the middle one is the reason. The ring
+            # contrasts with the CHIP, so selecting white shows a black
+            # ring — but a black ring on this dark bar has nothing to
+            # read against at its outer edge. The plate under it is a
+            # fixed light grey, so the selection reads against the bar
+            # and the ring reads against the colour, whichever colour it
+            # is. Every rect is set_color'd rather than made and
+            # destroyed: a tap must never free the node it is running in.
+            plate = surfer.rect(0, 0, SW_BOX, SW_BOX, C_TOP)
+            ring = surfer.rect(2, 2, SW_BOX - 4, SW_BOX - 4, C_TOP)
+            chip = surfer.rect(5, 5, SW_BOX - 10, SW_BOX - 10,
+                               surfer.rgb(*rgb))
+            g.add(plate)
+            g.add(ring)
+            g.add(chip)
+            g.on_touch = self.chipper(name)
+            root.add(g)
+            self.chips.append({"name": name, "plate": plate, "ring": ring,
+                               "on": ring_for(rgb)})
+
+        # Edit and Save, where the folder-cycling button used to be. Both
+        # act on the SELECTED sprite, so both are dead until there is
+        # one — `flat`, not `surfer.button`, for exactly that reason.
+        self.edit_b = self.flat(root, 838, 8, 80, 28, "Edit",
+                                lambda: self.want("edit"), UI)
+        self.save_b = self.flat(root, 928, 8, 80, 28, "Save",
+                                lambda: self.want("save"), UI)
 
         # ---- the size filters, as sliders --------------------------
         # The same four numbers the query understands (`maxw=32`), on the
@@ -418,11 +527,81 @@ class Atlas(ui.App):
             root.add(g)
             self.cells.append({"g": g, "bg": bg, "nm": nm, "sz": sz,
                                "zoom": zg, "sprite": None, "zoomed": False})
-        self.lb_sprite = None
+        # ---- the pager, UNDER THE LAST IMAGE ------------------------
+        # It used to live in the title bar next to Search, which put "go
+        # to the next screenful of pictures" as far from the pictures as
+        # the screen allows. Here it is at the bottom right corner of the
+        # grid, where the last thing you read is.
+        py = gy + ROWS * CELL_H + 4
+        grid_r = PAD + COLS * CELL_W - 6            # the last cell's edge
+        self.pglabel = surfer.label("", PAD, py + 9, C_DIM, UI)
+        root.add(self.pglabel)
+        self.next_p = self.flat(root, grid_r - PG_W, py, PG_W, PG_H, ">",
+                                lambda: self.page(1))
+        self.prev_p = self.flat(root, grid_r - PG_W * 2 - 6, py, PG_W, PG_H,
+                                "<", lambda: self.page(-1))
+
+        # the two "a handler asked, the tick does it" slots
+        self.pending = None
+        self.fgoto = None
+        self.bsp = None
         self.build_lightbox(root)
+        self.build_folders(root)
         _view[0] = self
-        self.pick_folder(0)
         self.redraw()
+
+    # -------------------------------------------------- a drawn button
+    def flat(self, root, x, y, w, h, text, fn, font=None):
+        """A button that can be DISABLED, drawn rather than a
+        `surfer.button`.
+
+        surfer's button has no disabled state, and its legend's colour is
+        baked when the widget is made — so there is no way to grey one
+        out. A rect CAN be recoloured (`set_color` guards on the node
+        type, and is a silent no-op on a label — rally's rule), so the
+        plate carries the state and the legend is TWO labels, a bright
+        one and a dim one, with one hidden. That is exactly the trick
+        rally uses for its inverse-video safety card, and for the same
+        reason: a label's colour cannot change, so a second label IS what
+        a colour change looks like here.
+
+        Disabled, not absent. A control that vanishes when it cannot act
+        moves its neighbour under your finger, and it also destroys the
+        only clue about why nothing happened — `Save` greyed out next to
+        a grid you have not tapped says "pick one" without a sentence.
+        """
+        font = font or ui.FONT_MID
+        g = surfer.group(x, y)
+        g.set_clip(w, h)               # a group is hittable only with one
+        bg = surfer.rect(0, 0, w, h, C_PANEL)
+        g.add(bg)
+        on = surfer.label(text, 0, (h - 20) // 2, C_TEXT, font)
+        off = surfer.label(text, 0, (h - 20) // 2, C_OFF, font)
+        # Centred by MEASURING — a label carries the width of its own text
+        # once built, so this stays right when the house face changes.
+        on.x_pos = (w - on.w) // 2
+        off.x_pos = (w - off.w) // 2
+        g.add(on)
+        g.add(off)
+        b = {"g": g, "bg": bg, "on": on, "off": off, "live": None, "fn": fn}
+        g.on_touch = self.tapper(b)
+        root.add(g)
+        self.set_live(b, False)
+        return b
+
+    def tapper(self, b):
+        def hit(phase, x, y):
+            if phase == surfer.TOUCH_UP and b["live"]:
+                b["fn"]()
+        return hit
+
+    def set_live(self, b, live):
+        if b["live"] == live:
+            return                      # nothing moved; do not repaint
+        b["live"] = live
+        b["bg"].set_color(C_PANEL if live else C_DEAD)
+        b["on"].hidden = not live
+        b["off"].hidden = live
 
     def slid(self, key):
         """A slider moved: remember the px and relabel it."""
@@ -437,20 +616,37 @@ class Atlas(ui.App):
         return " ".join("%s=%d" % (k, n)
                         for k, n in sorted(state["size"].items()) if n)
 
-    # -- the folder saves go to
-    def pick_folder(self, i):
-        fs_ = folders()
-        state["app"] = fs_[i % len(fs_)] if fs_ else None
-        self.folder_l.set_text((state["app"] or "-")[:8])
+    # -- the colour chips
+    def chipper(self, name):
+        """Tap a chip: add its word, or take it away again. Several are
+        an OR (the server's rule), so this is a plain toggle and not a
+        radio group — and the search runs at once, because a filter you
+        have to press Search after is a filter you tap twice."""
+        def hit(phase, x, y):
+            if phase != surfer.TOUCH_UP:
+                return
+            picked = state["colors"]
+            if name in picked:
+                picked.remove(name)
+            else:
+                picked.append(name)
+            state["dirty"] = True
+            if state["q"] or self.q.text.strip():
+                search(self.query())
+        return hit
 
-    def next_folder(self):
-        fs_ = folders()
-        if not fs_:
-            say("no app folders here — friend makes one with /new", C_WARN)
+    def want(self, what):
+        """A toolbar button asks; `frame()` acts.
+
+        Edit PRESENTS ANOTHER APP and Save opens a dialog, and both of
+        these run inside surfer's touch dispatch — from a node inside the
+        very tree the change would disturb. The launcher's rule, and the
+        editor's Quit button's: a tapped row asks, the tick does it.
+        """
+        if state["sel"] is None:
+            say("tap a picture first", C_WARN)
             return
-        i = fs_.index(state["app"]) + 1 if state["app"] in fs_ else 0
-        self.pick_folder(i)
-        state["dirty"] = True
+        self.pending = what
 
     def picker(self, i):
         """A tap SELECTS. Under surfer's 8px steal, so a flick across the
@@ -489,16 +685,30 @@ class Atlas(ui.App):
         search(state["q"], off)
 
     def query(self):
-        """What is typed, plus what the sliders say."""
-        return (self.q.text + " " + self.size_terms()).strip()
+        """What is typed, plus the chips, plus what the sliders say.
 
-    # ---------------------------------------------------- the light box
+        The chips APPEND their word rather than filtering the answer here,
+        so the query stays the single description of what was searched —
+        the same bargain the sliders already made, and what keeps `>`
+        able to re-run a page without knowing about any of this.
+        """
+        return " ".join(p for p in (self.q.text, " ".join(state["colors"]),
+                                    self.size_terms()) if p.strip()).strip()
+
+    # ---------------------------------------------------- the inspector
     def build_lightbox(self, root):
-        """Built ONCE and shown, never built from inside a tap.
+        """The `+` view: one sprite, every transform surfer can do to it.
 
-        `hidden` is write-only on a node so what is up has to be
-        remembered anyway (`self.lb_open`), and rebuilding a fixed panel
-        per tap is node-pool churn for nothing — midicontrol's rule.
+        Built ONCE and shown, never built from inside a tap — `hidden` is
+        write-only on a node so what is up has to be remembered anyway
+        (`self.lb_open`), and rebuilding a fixed panel per tap is node
+        pool churn for nothing. midicontrol's rule.
+
+        THE SPRITES ARE MADE ONCE AND RE-POINTED. Every pane holds a
+        sprite whose transform is set at build time and never changes;
+        opening a different picture calls `set_src`-by-rebuild only for
+        the image, because a sprite is an image plus a rectangle and the
+        image is the only part that differs between two sprites here.
         """
         self.lb = surfer.group(0, 0)
         self.lb.set_clip(W, H)          # a group is hittable only with one
@@ -508,17 +718,63 @@ class Atlas(ui.App):
         self.lb.add(surfer.rect(0, 0, W, H, C_BG))
         self.lb.on_touch = lambda ph, x, y: None
         self.lb_img = None
-        self.lb_cap = surfer.label("", PAD, H - 30, C_DIM, UI)
+        self.lb_cap = surfer.label("", PAD, 14, C_TEXT, ui.FONT_MID)
         self.lb.add(self.lb_cap)
-        x_btn = surfer.button(W - 60, 12, 44, 30, "X")
+        x_btn = surfer.button(W - 60, 10, 44, 30, "X")
         x_btn.callback = lambda _v: self.close_zoom()
         self.lb.add(x_btn)
+
+        # Each pane is a clipped group so an oversized transform shows its
+        # middle rather than spilling over its neighbour. 4x of anything
+        # bigger than a quarter of the pane MUST overflow — that is what
+        # 4x means — and clipping is the honest way to show it.
+        self.panes = []
+        for i in range(len(SCALES)):
+            self.panes.append(self.pane(16 + i * 168, 54, 160, 190,
+                                        SCALE_CAPS[i]))
+        # the original, in a WHITE box that says so: the reference every
+        # other pane on this screen is a transform of.
+        self.orig = self.pane(16, 256, 232, 274, "original", frame=C_PAPER)
+        for i in range(len(TURNS)):
+            self.panes.append(self.pane(264 + (i % 3) * 152,
+                                        256 + (i // 3) * 140, 144, 130,
+                                        TURN_CAPS[i]))
+        self.bounce = self.pane(736, 256, 272, 274, "bounce")
+        # ...in the HEADER, because the panes fill the rest. They sat at
+        # (264, 400) first, which is exactly where the second row of
+        # transform panes starts — two lines of grey text printed across
+        # the mirrored sprites.
+        self.lb_detail = surfer.label("", 300, 18, C_DIM, UI)
+        self.lb.add(self.lb_detail)
+        self.lb_detail2 = surfer.label("", 660, 18, C_DIM, UI)
+        self.lb.add(self.lb_detail2)
+        self.bx = self.by = 8
+        self.bvx, self.bvy = 3, 2
         self.lb.hidden = True
         self.lb_open = False
         root.add(self.lb)
 
+    def pane(self, x, y, w, h, cap, frame=None):
+        """One labelled box. `frame` draws a border in that colour — the
+        original's white surround — as two rects rather than a stroke,
+        since a rect is the only thing here whose colour can change."""
+        g = surfer.group(x, y)
+        g.set_clip(w, h)
+        if frame is not None:
+            g.add(surfer.rect(0, 0, w, h, frame))
+            g.add(surfer.rect(3, 3, w - 6, h - 6, C_BG))
+        else:
+            g.add(surfer.rect(0, 0, w, h, C_PANEL))
+            g.add(surfer.rect(1, 1, w - 2, h - 2, C_BG))
+        lab = surfer.label(cap, 6, h - 20, C_DIM if frame is None else C_PAPER,
+                           UI)
+        g.add(lab)
+        self.lb.add(g)
+        return {"g": g, "w": w, "h": h, "art": h - 26, "sprite": None,
+                "lab": lab}
+
     def zoomer(self, i):
-        """The badge on cell i: open the sprite at its real size."""
+        """The badge on cell i: open the inspector on that sprite."""
         def hit(phase, x, y):
             if phase == surfer.TOUCH_UP and i < len(state["hits"]):
                 self.open_zoom(state["hits"][i])
@@ -527,17 +783,57 @@ class Atlas(ui.App):
     def open_zoom(self, h):
         if state["busy"] is not None:
             return
-        # AS BIG AS FITS, and the caption tells the truth about the rest.
-        # A sprite can be 2048 px and the screen is not, so "real size" is
-        # capped at the window — saying so is better than silently showing
-        # a scaled picture in a box whose whole point is that it is not.
-        want = min(max(h["w"], h["h"]), LB_MAX)
+        # ONE FETCH FEEDS EVERY PANE, capped so the biggest scale is still
+        # a picture rather than a wall of pixels. A sprite can be 2048 px
+        # and the screen is not; the caption says when we capped, which is
+        # better than silently showing a scaled picture in a box whose
+        # whole point is that it is not scaled.
+        want = min(max(h["w"], h["h"]), ZOOM_SRC)
         say("loading %s at %dx%d..." % (h["name"], h["w"], h["h"]))
         state["busy"] = net.post(
             SERVER + "/api/assets/pngs",
             body=json.dumps({"paths": [h["path"]], "size": want}),
             headers={"Content-Type": "application/json"},
             done=lambda r: self.zoomed(r, h), timeout_ms=25000)
+
+    def put(self, pane, img, dw, dh, scale=1.0, rot=0, mx=0, my=0):
+        """Point one pane at the image under one transform, centred.
+
+        The FOOTPRINT is computed rather than read back, because a
+        sprite's w/h only become the transformed size once the transform
+        is applied and we want to place it in the same breath.
+        """
+        if pane["sprite"] is not None:
+            pane["sprite"].destroy()
+            pane["sprite"] = None
+        if img is None:
+            return
+        fw, fh = dw, dh
+        if rot in (90, 270):
+            fw, fh = dh, dw
+        fw = int(fw * scale)
+        fh = int(fh * scale)
+        sp = surfer.sprite(img, (pane["w"] - fw) // 2,
+                           (pane["art"] - fh) // 2)
+        if scale != 1.0:
+            sp.scale = scale
+        if rot:
+            sp.rot = rot
+        if mx:
+            sp.mirror_x = True
+        if my:
+            sp.mirror_y = True
+        pane["g"].add(sp)
+        pane["sprite"] = sp
+        # THE CAPTION HAS TO STAY ON TOP OF THE ART. Nodes draw in the
+        # order they were added, so a sprite added after the label covers
+        # it — and at 4x it covers the whole pane, which left the one
+        # picture that most needs naming as the only unnamed one. Detach
+        # and re-add rather than reordering: this is the only lever surfer
+        # gives, and it costs nothing at the rate this runs.
+        pane["lab"].detach()
+        pane["g"].add(pane["lab"])
+        return sp
 
     def zoomed(self, r, h):
         state["busy"] = None
@@ -555,40 +851,185 @@ class Atlas(ui.App):
         if not b64:
             say("that one did not come back", C_WARN)
             return
-        if self.lb_img is not None:
-            self.lb_img.destroy()          # the pixels, not just the node
-            self.lb_img = None
-        if self.lb_sprite is not None:
-            self.lb_sprite.destroy()
-            self.lb_sprite = None
+        self.drop_zoom()
         self.lb_img = surfer.image(binascii.a2b_base64(b64))
-        self.lb_sprite = surfer.sprite(self.lb_img, (W - dw) // 2,
-                                       (H - dh) // 2 - 10)
-        self.lb.add(self.lb_sprite)
-        self.lb_cap.set_text(
-            "%s  %s  %dx%d%s"
-            % (h["name"], h["path"], h["w"], h["h"],
-               "  (shown at %dx%d — bigger than the screen)" % (dw, dh)
-               if (len(d3) > 2 and d3[2]) else
-               ("  (trimmed to %dx%d of ink)" % (dw, dh)
-                if (dw, dh) != (h["w"], h["h"]) else "")))
+        self.put(self.orig, self.lb_img, dw, dh)
+        for i, s in enumerate(SCALES):
+            self.put(self.panes[i], self.lb_img, dw, dh, scale=s)
+        for i, (rot, mx, my) in enumerate(TURNS):
+            self.put(self.panes[len(SCALES) + i], self.lb_img, dw, dh,
+                     rot=rot, mx=mx, my=my)
+        self.bsp = self.put(self.bounce, self.lb_img, dw, dh)
+        self.bw, self.bh = dw, dh
+        self.bx = self.by = 6
+        self.bvx, self.bvy = 3, 2
+        self.lb_cap.set_text("%s   %dx%d" % (h["name"], h["w"], h["h"]))
+        self.lb_detail.set_text(h["path"][:52])
+        self.lb_detail2.set_text(
+            "source %dx%d%s" % (dw, dh,
+                                "  (capped from %dx%d)" % (h["w"], h["h"])
+                                if (len(d3) > 2 and d3[2]) else
+                                ("  (trimmed of transparent padding)"
+                                 if (dw, dh) != (h["w"], h["h"]) else "")))
         self.lb.hidden = False
         self.lb_open = True
         self.lb.detach()
         surfer.screen().add(self.lb)       # above the grid
         say("")
 
+    def step_bounce(self):
+        """One frame of the bouncing sprite. Position only — nothing is
+        made or freed here, because this runs sixty times a second."""
+        sp = getattr(self, "bsp", None)
+        if sp is None:
+            return
+        w, h = self.bounce["w"] - self.bw, self.bounce["art"] - self.bh
+        if w <= 0 or h <= 0:
+            return                     # too big to bounce; sit still
+        self.bx += self.bvx
+        self.by += self.bvy
+        if self.bx <= 0 or self.bx >= w:
+            self.bvx = -self.bvx
+            self.bx = max(0, min(self.bx, w))
+        if self.by <= 0 or self.by >= h:
+            self.bvy = -self.bvy
+            self.by = max(0, min(self.by, h))
+        sp.x_pos = self.bx
+        sp.y_pos = self.by
+
+    def drop_zoom(self):
+        """Every sprite out of the tree, THEN the pixels. clear_results()'
+        rule: a sprite outliving its image draws from freed memory, and
+        MicroPython dies with status 0 and no traceback."""
+        for p in [self.orig, self.bounce] + self.panes:
+            if p["sprite"] is not None:
+                p["sprite"].destroy()
+                p["sprite"] = None
+        self.bsp = None
+        if self.lb_img is not None:
+            self.lb_img.destroy()
+            self.lb_img = None
+
     def close_zoom(self):
         self.lb.hidden = True
         self.lb_open = False
+
+    # ------------------------------------------------- the save dialog
+    def build_folders(self, root):
+        """Choose a folder. The editor's Files dialog, at half the size
+        and folders only — same scrim, same row height, same reasons.
+
+        MODAL FOR REAL: the scrim is a clipped GROUP with a handler, not
+        a rect. A group draws nothing, so the grid stays visible behind
+        the dialog where a rect would be a sheet of colour over the very
+        thing you opened it to find — and without a handler a tap that
+        misses the panel would reach a result cell and change what you
+        are saving while you are choosing where to put it.
+        """
+        self.fdlg = surfer.group(0, 0)
+        self.fdlg.set_clip(W, H)
+        self.fdlg.on_touch = lambda ph, x, y: None
+        x0, y0 = (W - FD_W) // 2, (H - FD_H) // 2
+        self.fdlg.add(surfer.rect(x0, y0, FD_W, FD_H, C_TOP))
+        self.fdlg.add(surfer.rect(x0 + 2, y0 + 2, FD_W - 4, FD_H - 4, C_BG))
+        self.fdlg.add(surfer.label("Save into which folder?", x0 + 14, y0 + 10,
+                                   C_TEXT, ui.FONT_MID))
+        # THE TITLE IS THE ANSWER. What Save will do is otherwise
+        # invisible, because the thing selected is the room you are
+        # standing in rather than a highlighted row.
+        self.fpath = surfer.label("", x0 + 14, y0 + 34, C_OK, ui.FONT_MID)
+        self.fdlg.add(self.fpath)
+        self.frows = surfer.scrollview(x0 + 10, y0 + 58, FD_W - 20,
+                                       FD_ROWS * FD_ROW_H)
+        self.fdlg.add(self.frows)
+        self.fbuilt = []
+        fy = y0 + FD_H - 46
+        ok = surfer.button(x0 + FD_W - 210, fy, 90, 34, "Save here")
+        ok.callback = lambda _v: self.save_here()
+        self.fdlg.add(ok)
+        no = surfer.button(x0 + FD_W - 110, fy, 90, 34, "Cancel")
+        no.callback = lambda _v: self.close_folders()
+        self.fdlg.add(no)
+        self.fdlg.hidden = True
+        self.fd_open = False
+        self.fcwd = home()
+        root.add(self.fdlg)
+
+    def open_folders(self):
+        self.fcwd = state["dest"] or home()
+        self.fill_folders()
+        self.fdlg.hidden = False
+        self.fd_open = True
+        self.fdlg.detach()
+        surfer.screen().add(self.fdlg)
+
+    def close_folders(self):
+        self.fdlg.hidden = True
+        self.fd_open = False
+
+    def fill_folders(self):
+        h = home()
+        self.fpath.set_text(("~" + self.fcwd[len(h):]) if
+                            self.fcwd.startswith(h) else self.fcwd)
+        for n in self.fbuilt:
+            n.detach()
+        del self.fbuilt[:]
+        names = subdirs(self.fcwd)
+        # `..` leads, and STOPS AT HOME: above it is the host's
+        # filesystem, which is not somewhere a Tulip app should be
+        # writing an assets.py into.
+        listing = ([".."] if self.fcwd != h else []) + names
+        y = 0
+        for name in listing:
+            row = surfer.group(0, y)
+            row.set_clip(FD_W - 24, FD_ROW_H)
+            self.frows.add(row)
+            self.fbuilt.append(row)
+            # the plate is SHORTER than the row, so the gap between two
+            # of them is the dialog's own background: seven abutting
+            # rects of one colour read as a single block of text, not as
+            # seven things you can tap
+            row.add(surfer.rect(0, 0, FD_W - 24, FD_ROW_H - 3, C_PANEL))
+            row.add(surfer.label(name, 12, (FD_ROW_H - 19) // 2, C_TEXT,
+                                 ui.FONT_MID))
+            row.on_touch = self.folder_tap(name)
+            y += FD_ROW_H
+        if not listing:
+            lab = surfer.label("(no folders in here)", 12, 10, C_DIM, UI)
+            self.frows.add(lab)
+            self.fbuilt.append(lab)
+        # Back to the TOP, or stepping from a long folder into a short one
+        # leaves every row above the window and the panel looks empty —
+        # the editor's dialog learned this one the same way.
+        self.frows.scroll_to(0, 0)
+
+    def folder_tap(self, name):
+        """A tap DESCENDS. A directory is a door — the editor's dialog
+        opens one on the tap for the same reason — and here there is no
+        second meaning to compete with it, because the folder you are in
+        is already the selection.
+
+        It ASKS rather than refilling where it stands: this handler runs
+        inside surfer's touch dispatch, from a row inside the very
+        scrollview a refill detaches. The task bar's rule.
+        """
+        def hit(phase, x, y):
+            if phase == surfer.TOUCH_UP:
+                self.fgoto = name
+        return hit
+
+    def save_here(self):
+        state["dest"] = self.fcwd
+        self.close_folders()
+        self.do_save()
 
     def do_save(self):
         i = state["sel"]
         if i is None or i >= len(state["hits"]):
             say("tap a picture first", C_WARN)
             return
-        if not state["app"]:
-            say("no app folder to save into", C_WARN)
+        if not state["dest"]:
+            say("no folder chosen", C_WARN)
             return
         h = state["hits"][i]
         img = state["imgs"].get(h["path"])
@@ -618,11 +1059,31 @@ class Atlas(ui.App):
         if not b64:
             say("the server did not send that one back", C_WARN)
             return
-        msg, fg = save_to(state["app"], h, binascii.a2b_base64(b64))
+        msg, fg = save_to(state["dest"], h, binascii.a2b_base64(b64))
         say(msg, fg)
 
     def redraw(self):
         self.msg.set_text(state["msg"][:110])
+        for c in self.chips:
+            on = c["name"] in state["colors"]
+            c["plate"].set_color(C_ZOOM if on else C_TOP)
+            c["ring"].set_color(c["on"] if on else C_TOP)
+        # Edit and Save act on the selection, so they are dead without
+        # one. Paging is dead at the ends. Both through the same helper.
+        live = (state["sel"] is not None
+                and state["sel"] < len(state["hits"]))
+        self.set_live(self.edit_b, live)
+        self.set_live(self.save_b, live)
+        self.set_live(self.prev_p, state["off"] > 0)
+        self.set_live(self.next_p,
+                      state["off"] + PER_PAGE < state["total"])
+        if state["total"]:
+            self.pglabel.set_text(
+                "%d-%d of %d" % (state["off"] + 1,
+                                 min(state["off"] + PER_PAGE,
+                                     state["total"]), state["total"]))
+        else:
+            self.pglabel.set_text("")
         # THE COLOUR LIVES IN A RECT, never in type: set_color guards on
         # the node type and is a silent no-op on a label, so the message
         # text is built once in one colour and a dot beside it carries
@@ -659,39 +1120,86 @@ class Atlas(ui.App):
                                    6 + (ART_H - dh) // 2)
                 c["g"].add(sp)
                 c["sprite"] = sp
-                # ...and say so when it did NOT fit. The badge is the
-                # only honest signal that what you are looking at is not
-                # the sprite's real size.
-                # THE SERVER SAYS whether it scaled. Comparing dw/dh to
-                # the index size is wrong: trim() drops transparent
-                # padding first, so an untouched sprite looks scaled.
+                # THE BADGE IS ON EVERY PICTURE NOW. It used to appear
+                # only on the ones the server had scaled, which made it a
+                # warning ("this is not its real size") rather than a
+                # control — and left most of the grid with no way into
+                # the inspector at all. Every sprite is worth looking at
+                # closely, so every cell offers it.
+                c["zoom"].hidden = False
+                # ...and RECORDED, because `hidden` is write-only on a
+                # node: nothing can read back which badges are up, so the
+                # app says what it drew the way taskbar.layout() does.
+                c["zoomed"] = True
+                # THE SERVER SAYS whether it scaled — comparing dw/dh to
+                # the index size is wrong, because trim() drops
+                # transparent padding first and an untouched sprite then
+                # looks scaled. The `.` is the only remaining hint that
+                # what is on screen is not the sprite's own pixels.
                 if len(d3) > 2 and d3[2]:
-                    c["zoom"].hidden = False
-                    # ...and RECORDED, because `hidden` is write-only on a
-                    # node: nothing can read back which badges are up, so
-                    # the app says what it drew the way taskbar.layout()
-                    # and fontshow's view do.
-                    c["zoomed"] = True
+                    c["sz"].set_text("%dx%d ." % (h["w"], h["h"]))
             elif img is None and c["sprite"] is not None:
                 c["sprite"].destroy()
                 c["sprite"] = None
 
     def frame(self):
-        for kind, text, _shift in surfer.keys():
-            if kind == surfer.KEY_ENTER:
-                search(self.query())
-            elif not self.q.key((kind, text, _shift)):
-                pass
+        # KEYS ONLY WHEN NOTHING IS OVER THE APP. A modal that lets Enter
+        # start a search behind it is not modal, and the query box has no
+        # business collecting the keystrokes aimed at a dialog.
+        keys = surfer.keys()
+        if not (self.fd_open or self.lb_open):
+            for kind, text, _shift in keys:
+                if kind == surfer.KEY_ENTER:
+                    search(self.query())
+                else:
+                    self.q.key((kind, text, _shift))
+        # the deferred half of every handler that would disturb the tree
+        # it is running in — see want() and folder_tap()
+        if self.fgoto is not None:
+            name, self.fgoto = self.fgoto, None
+            if name == "..":
+                self.fcwd = self.fcwd.rsplit("/", 1)[0] or "/"
+            else:
+                self.fcwd = "%s/%s" % (self.fcwd.rstrip("/"), name)
+            self.fill_folders()
+        if self.pending is not None:
+            what, self.pending = self.pending, None
+            if what == "save":
+                self.open_folders()
+            elif what == "edit":
+                self.to_pixie()
+        if self.lb_open:
+            self.step_bounce()
         if state["dirty"] or state["imgs"]:
             state["dirty"] = False
             self.redraw()
         return True
 
+    def to_pixie(self):
+        """Hand the selected sprite to the pixel editor.
+
+        Through `appdata`, not through an import: the two apps are
+        separate screens with separate lifetimes, and a module-level
+        handshake would tie pixie's startup to atlas still being alive.
+        A file is the thing both can read whichever order they run in.
+        """
+        h = state["hits"][state["sel"]]
+        try:
+            import appdata
+            appdata.save("pixie", {"path": h["path"], "name": h["name"],
+                                   "w": h["w"], "h": h["h"],
+                                   "server": SERVER})
+        except Exception as e:             # noqa: BLE001
+            say("could not hand it over: %s" % e, C_WARN)
+            return
+        try:
+            ui.start("pixie")
+        except Exception as e:             # noqa: BLE001
+            say("pixie would not start: %s" % e, C_WARN)
+
     def closing(self):
         clear_results()
-        if self.lb_img is not None:
-            self.lb_img.destroy()
-            self.lb_img = None
+        self.drop_zoom()
         _view[0] = None
 
 

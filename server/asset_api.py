@@ -66,7 +66,16 @@ def _size(n: int | None) -> int:
 
 @app.get("/health")
 def health() -> dict:
-    return {"ok": True, "index": len(assets._load()), "ref": assets.SURFER_REF}
+    """WHAT IS ACTUALLY RUNNING, not just that something is.
+
+    `colors` is here because a deploy that reports SUCCESS and serves the
+    previous build is indistinguishable from one that landed — the colour
+    OR change went out, came back SUCCESS, and answered exactly as it had
+    before, with nothing anywhere to say which build was talking. A field
+    that moves when the code moves is the cheapest possible answer.
+    """
+    return {"ok": True, "index": len(assets._load()), "ref": assets.SURFER_REF,
+            "colors": sorted(assets.color_words())}
 
 
 @app.get("/api/assets/search")

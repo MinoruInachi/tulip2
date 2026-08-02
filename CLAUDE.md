@@ -659,6 +659,27 @@ type. A term matches the path OR the colour, which is what makes it work
 at all: Kenney names files `genericItem_color_051.png`, so the path
 describes the THING and the colour describes how it looks.
 
+**SEVERAL COLOURS ARE AN OR; everything else stays an AND.** That is
+forced by the data rather than chosen: a sprite has ONE dominant colour,
+so ANDing two of them is always the empty set. Measured — `green grass`
+212, `blue grass` 4, `green blue grass` **0** before and **216** after,
+exactly the union. Nothing that worked before answers differently unless
+it named two colours, in which case it answered nothing. The vocabulary
+the matcher checks against is READ OFF THE INDEX (`color_words()`), not
+typed out, so a thirteenth colour needs no edit in the matcher — the
+same rule that now ties the count in the docs to the file. It was
+"eleven words" in three places, including the model's own tool
+description, while listing all twelve; `make test-asset-api` counts them
+now.
+
+**The twelve colours are also twelve CHIPS in atlas**, beside the search
+box, each appending its word to the query the way the size sliders
+already append theirs. A selected chip gets a ring in whichever of black
+and white it is NOT — a white ring on the white chip is a selection you
+cannot see — on a light plate, because the ring contrasts with the CHIP
+and a black ring would otherwise have nothing to read against on the
+dark bar.
+
 `tools/gen_kenney_index.py` bakes it — 39,713 PNGs decoded with pnglite
 in 3m37s, cached in the index so a rebuild after new art costs only the
 new art. The MODE of named pixels, not the mean: averaging a red-and-
@@ -675,9 +696,65 @@ was right and the expectation was wrong.
 **PAGES, not scrolling.** The server answers with a `total` and takes an
 `offset`; `<` and `>` move a screenful and are always both present,
 because a button that appears and disappears moves the other one under
-your finger. The query that produced the page is reused rather than
-whatever is in the box now — retyping and then pressing `>` should not
-page through a search you can no longer see.
+your finger. They live at the bottom right corner of the grid, under the
+last picture — they were in the title bar, which put "show me the next
+screenful" as far from the pictures as the screen allows. The query that
+produced the page is reused rather than whatever is in the box now —
+retyping and then pressing `>` should not page through a search you can
+no longer see.
+
+**DISABLED HAS TO SHOW, and surfer's button cannot.** It has no disabled
+state and its legend's colour is baked when the widget is made, so `<`
+at page 1, and Edit and Save with nothing selected, are DRAWN buttons: a
+rect whose colour changes (`set_color` guards on the node type) plus TWO
+labels, a bright one and a dim one, with one hidden. That is rally's
+inverse-video trick and it is here for rally's reason — a label's colour
+cannot change, so a second label IS what a colour change looks like.
+Disabled rather than hidden: a control that vanishes moves its
+neighbour under your finger, and `Save` greyed out beside a grid you
+have not tapped says "pick one" without a sentence.
+
+**EVERY picture has a `[+]`**, and it opens an INSPECTOR rather than a
+plain light box: the sprite at its own size in a white box saying
+`original`, then the same image at 1/8, 1/4, 1/2, 1.5x, 2x and 4x, then
+every rotation and mirror surfer has, then a copy bouncing round a box —
+all on one screen, with an X. Three things it settled:
+
+- The badge used to appear only on sprites the server had scaled, which
+  made it a WARNING ("this is not its real size") rather than a control,
+  and left most of the grid with no way in at all.
+- **Rotation is quarter turns and nothing else.** `sprite.rot` raises on
+  anything that is not a multiple of 90, because the P4's PPA rotates in
+  quarter turns; an arbitrary angle would have to be rasterised in
+  software on the one target that can least afford it. Mirroring is the
+  same transform's other half and free, so it is shown too. Every pane
+  reads its transform back off the sprite in `make test-atlas`, which is
+  what proves surfer accepted it rather than quietly ignoring it.
+- **A pane's caption has to be re-added after its art.** Nodes draw in
+  the order they were added, so the sprite covers the label — and at 4x
+  it covers the whole pane, which left the one picture that most needs
+  naming as the only unnamed one.
+
+**Where it saves is ASKED, not cycled.** There used to be an `app`
+button stepping through the folders with a `main.py` in them, which is
+two wrong answers at once: it could not reach a folder with no app in it
+yet, and a button whose label is the ANSWER gives you no way to see the
+choices. Save opens a folder browser — the editor's Files dialog idiom
+at half the size, folders only, `..` floored at home. **The folder you
+are IN is the target**, so Save is live the moment it opens and the home
+folder needs no special case to be pickable; a tap descends, and the
+title bar always says what Save means, because "selected" is otherwise
+invisible when the selection is the room you are standing in.
+
+**Edit hands the sprite to `pixie`**, the pixel editor, which is a
+"coming soon" screen today. The handover is already real though, and
+that is the part worth having early: atlas writes the path, name and
+size through `appdata` and pixie reads them, because the two are
+separate screens with separate lifetimes and pixie has to come up the
+same whether atlas is still running, has quit, or was never open. Both
+Edit and Save DEFER to the next `frame()` — they run inside surfer's
+touch dispatch, and presenting another app or opening a dialog from
+there disturbs the tree the dispatch is walking. The launcher's rule.
 
 **SIZE IS A CEILING, NOT A TARGET.** A 16x16 icon asked for at 48 used to
 come back as a 48x48 upscale, because `fit` scales to the square it is

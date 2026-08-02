@@ -113,6 +113,24 @@ def parse_filters(query: str) -> tuple[list[str], dict]:
     return terms, f
 
 
+_color_words: set | None = None
+
+
+def color_words() -> set:
+    """The colour vocabulary, READ OFF THE INDEX rather than written out.
+
+    The namer's twelve words and this set have to agree or a chip sends a
+    term the matcher does not recognise as a colour and silently ANDs it.
+    Deriving it from the data means a thirteenth colour needs no edit
+    here — the same reason the count in the docs is asserted against the
+    file rather than typed into a sentence.
+    """
+    global _color_words
+    if _color_words is None:
+        _color_words = {c for _p, _wh, c in _load() if c}
+    return _color_words
+
+
 def find(query: str, limit: int = MAX_HITS,
          offset: int = 0) -> tuple[list[dict], int, dict]:
     """The search itself: -> (hits, total, filters).
@@ -123,15 +141,31 @@ def find(query: str, limit: int = MAX_HITS,
     """
     rows = _load()
     terms, f = parse_filters(query)
+    # COLOUR WORDS ARE AN **OR** GROUP; everything else is ANDed.
+    #
+    # A term matching the path OR the colour is what makes `green grass`
+    # work at all: Kenney names files `genericItem_color_051`, so the
+    # path describes the THING and the colour column describes how it
+    # looks. But ANDing two colours cannot ever mean anything, because a
+    # sprite has ONE dominant colour — measured on this index, `green
+    # grass` is 212 hits, `blue grass` is 4 and `green blue grass` is 0.
+    # So a caller who wants "green or blue grass" — which is exactly what
+    # a row of colour chips is for — had no way to ask, and the honest
+    # reading of several colours is a UNION.
+    #
+    # Non-colour terms keep their old meaning entirely: they are still
+    # ANDed and still match the path or the colour, so nothing that
+    # worked before answers differently now unless it named two colours,
+    # in which case it used to answer nothing.
+    vocab = color_words()
+    colors = [t for t in terms if t in vocab]
+    words = [t for t in terms if t not in vocab]
     hits = []
     for p, wh, col in rows:
-        # A TERM MATCHES THE PATH **OR** THE COLOUR, which is what makes
-        # `green grass` work: Kenney names files `genericItem_color_051`,
-        # so the path is a description of the THING and the colour column
-        # is a description of how it looks. Both have to be searchable in
-        # one box or the query has to know which is which.
         low = p.lower()
-        if not all(t in low or t == col for t in terms):
+        if not all(t in low or t == col for t in words):
+            continue
+        if colors and not any(c == col or c in low for c in colors):
             continue
         try:
             w, h = (int(x) for x in wh.lower().split("x"))
@@ -448,7 +482,11 @@ TOOL = {
                     "'blue tile' all work. The twelve words are black, "
                     "white, grey, red, orange, yellow, green, cyan, blue, "
                     "purple, pink, brown. A term matches the path OR the "
-                    "colour.\n"
+                    "colour, and SEVERAL COLOURS MEAN 'ANY OF THESE': "
+                    "'green blue grass' is green grass plus blue grass, "
+                    "not the empty set a sprite with one dominant colour "
+                    "would otherwise give you. Every other word is still "
+                    "ANDed.\n"
                     "SIZE FILTERS GO IN THE QUERY, not in another field: "
                     "'grass maxw=32', 'icon max=24', 'ship min=16 max=64'. "
                     "min/max alone bound BOTH axes, minw/maxw/minh/maxh "
