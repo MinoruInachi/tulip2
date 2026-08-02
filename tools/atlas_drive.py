@@ -98,6 +98,78 @@ exec(open("ball/assets.py").read(), ns)
 img = surfer.image(ns[name])
 check("the saved bytes are a real PNG surfer can load", img is not None)
 
+
+
+# ---- pages, native sizes, and the light box ------------------------
+a.q.text = "tile"
+atlas.search(a.query())
+for _ in range(900):
+    net.poll(); surfer.tick()
+    if atlas.state["busy"] is None and atlas.state["imgs"]: break
+    time.sleep(0.02)
+a.frame()
+p1 = [h["path"] for h in atlas.state["hits"]]
+check("a page reports where it is in the whole result set",
+      atlas.state["total"] > len(p1), str(atlas.state["total"]))
+check("sprites arrive at DIFFERENT sizes, not all padded to one",
+      len({(v[0], v[1]) for v in atlas.state["dims"].values() if v}) > 1,
+      str(sorted({(v[0], v[1]) for v in atlas.state["dims"].values() if v})[:4]))
+# the badge follows the SERVER's flag, not a comparison against the index
+# size -- trim() drops transparent padding, so an untouched sprite would
+# otherwise look scaled and be marked as such.
+flagged = sum(1 for v in atlas.state["dims"].values() if v and len(v) > 2 and v[2])
+check("the zoom badge is shown exactly for the scaled ones",
+      sum(1 for c in a.cells if c["zoomed"]) == flagged,
+      "%d badges, %d flagged" % (sum(1 for c in a.cells if c["zoomed"]), flagged))
+
+a.page(1)
+for _ in range(900):
+    net.poll(); surfer.tick()
+    if atlas.state["busy"] is None and atlas.state["imgs"]: break
+    time.sleep(0.02)
+check("`>` is a different screenful",
+      [h["path"] for h in atlas.state["hits"]] != p1)
+check("...and the offset moved", atlas.state["off"] == atlas.PER_PAGE,
+      str(atlas.state["off"]))
+a.page(-1)
+for _ in range(900):
+    net.poll(); surfer.tick()
+    if atlas.state["busy"] is None and atlas.state["imgs"]: break
+    time.sleep(0.02)
+check("`<` comes back to the same page",
+      [h["path"] for h in atlas.state["hits"]] == p1)
+at_start = atlas.state["off"]
+a.page(-1)
+check("...and does nothing at the start", atlas.state["off"] == at_start)
+
+# A SECOND SEARCH AFTER A FRAME HAS DRAWN. This is the one that found a
+# use-after-free: clear_results() freed the Images while the cells still
+# held sprites pointing at those pixels, and MicroPython exited with
+# status 0 and no traceback. Anything after this line only runs if the
+# ordering is right.
+a.frame()
+atlas.search("ship")
+for _ in range(900):
+    net.poll(); surfer.tick()
+    if atlas.state["busy"] is None and atlas.state["imgs"]: break
+    time.sleep(0.02)
+a.frame()
+check("a second search after a drawn frame does not crash",
+      len(atlas.state["hits"]) > 0, str(len(atlas.state["hits"])))
+
+scaled = [h for h in atlas.state["hits"]
+          if (atlas.state["dims"].get(h["path"]) or [0, 0, 0])[2]]
+if scaled:
+    a.open_zoom(scaled[0])
+    for _ in range(700):
+        net.poll(); surfer.tick()
+        if atlas.state["busy"] is None: break
+        time.sleep(0.02)
+    check("the zoom badge opens a light box", a.lb_open)
+    check("...with the sprite in it", a.lb_sprite is not None)
+    a.close_zoom()
+    check("...and X closes it", not a.lb_open)
+
 before = len(atlas.state["imgs"])
 atlas.clear_results()
 check("a new search frees the old pixels",

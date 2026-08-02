@@ -53,8 +53,11 @@ SERVER = "https://asset-search-production-a7df.up.railway.app"
 TOP = 44
 FILTERS_H = 38           # the size-slider row, under the title bar
 PAD = 12
-TILE = 48                # px of art, and the size the server bakes to
+TILE = 48                # the CEILING the server scales down to, not a
+                         # target: anything smaller arrives at its own size
 CELL_W, CELL_H = 132, 96      # one result: art, name, size
+ART_H = 54               # the art band inside a cell
+LB_MAX = 400             # the light box caps at what the screen can show
 COLS = 7
 ROWS = 4
 PER_PAGE = COLS * ROWS
@@ -67,6 +70,7 @@ C_TEXT = surfer.rgb(226, 232, 240)
 C_DIM = surfer.rgb(148, 163, 184)
 C_OK = surfer.rgb(134, 239, 172)
 C_WARN = surfer.rgb(252, 211, 77)
+C_ZOOM = surfer.rgb(200, 210, 226)
 
 UI = ui.FONT_SMALL
 
@@ -76,6 +80,11 @@ state = {
     "sel": None,         # index into hits
     "app": None,         # the folder saves go to
     "size": {"minw": 0, "maxw": 0, "minh": 0, "maxh": 0},
+    "dims": {},          # path -> [w, h] AS DELIVERED, which is not the
+                         # sprite's own size when it had to be scaled
+    "q": "",             # the query the current page belongs to
+    "off": 0,            # first result on screen
+    "total": 0,
     "msg": "",
     "msg_fg": C_DIM,
     "busy": None,        # in-flight net.Request
@@ -189,21 +198,44 @@ def px_of(v):
     return SIZE_STOPS[max(0, min(i, len(SIZE_STOPS) - 1))]
 
 
+# The live Atlas, so clear_results() can take its sprites down before it
+# frees the pixels they draw from. A module-level function that has to
+# reach into the app is a smell, but the alternative — freeing images and
+# trusting the next redraw to catch up — is the crash below.
+_view = [None]
+
+
 def clear_results():
-    """Drop the last search, and FREE ITS PIXELS. A surfer Image is not
-    released when Python drops it — only destroy() frees it — so without
-    this every search leaks a screenful."""
+    """Drop the last search, and FREE ITS PIXELS.
+
+    **SPRITES FIRST, THEN IMAGES.** A surfer Image is not released when
+    Python drops it — only destroy() frees the pixels — and a sprite is
+    an image plus a rectangle, so a sprite still in the tree after its
+    image is destroyed draws from freed memory. That is a use-after-free
+    and it ends the process, which is exactly how it was found: search,
+    let a frame draw the grid, search again, and MicroPython exits with
+    status 0 and no traceback anywhere.
+
+    It was latent before the grid drew at native size, because nothing
+    called frame() between two searches in a test. The ordering was
+    always wrong; only the test was new.
+    """
+    v = _view[0]
+    if v is not None:
+        v.drop_sprites()
     for img in state["imgs"].values():
         try:
             img.destroy()
         except Exception:      # noqa: BLE001 — a torn-down image is fine
             pass
     state["imgs"] = {}
+    state["dims"] = {}
+    state["fresh"] = True     # redraw(): rebuild the sprites and badges
     state["hits"] = []
     state["sel"] = None
 
 
-def search(q):
+def search(q, off=0):
     if state["busy"] is not None:
         return
     q = (q or "").strip()
@@ -211,9 +243,11 @@ def search(q):
         say("type something to look for", C_WARN)
         return
     clear_results()
+    state["q"], state["off"] = q, max(0, off)
     say("searching...", C_DIM)
     state["busy"] = net.get(
-        "%s/api/assets/search?q=%s&limit=%d" % (SERVER, quote(q), PER_PAGE),
+        "%s/api/assets/search?q=%s&limit=%d&offset=%d"
+        % (SERVER, quote(q), PER_PAGE, state["off"]),
         done=found, timeout_ms=20000)
 
 
@@ -232,8 +266,9 @@ def found(r):
         say("nothing matched", C_WARN)
         return
     state["hits"] = hits
-    say("%d of %d — fetching pictures..." % (len(hits), d.get("total", 0)),
-        C_DIM)
+    state["total"] = d.get("total", len(hits))
+    say("%d-%d of %d — fetching pictures..."
+        % (state["off"] + 1, state["off"] + len(hits), state["total"]), C_DIM)
     # ONE request for the lot; see the module docstring.
     state["busy"] = net.post(
         SERVER + "/api/assets/pngs",
@@ -254,15 +289,17 @@ def drew(r):
         say("the pictures came back unreadable", C_WARN)
         return
     got = 0
+    dims = d.get("dims") or {}
     for path, b64 in (d.get("pngs") or {}).items():
         try:
             state["imgs"][path] = surfer.image(binascii.a2b_base64(b64))
+            state["dims"][path] = dims.get(path)
             got += 1
         except Exception:      # noqa: BLE001 — one bad sprite, not a bad page
             pass
     miss = len(d.get("missing") or [])
-    say("%d picture%s%s — tap one, then Save"
-        % (got, "" if got == 1 else "s",
+    say("%d-%d of %d%s — tap one, then Save"
+        % (state["off"] + 1, state["off"] + got, state["total"],
            ", %d unavailable" % miss if miss else ""), C_OK)
 
 
@@ -293,6 +330,17 @@ class Atlas(ui.App):
 
         go = surfer.button(580, 8, 70, 28, "Search")
         go.callback = lambda _v: search(self.query())
+        # PAGES, not scrolling: a grid of pictures is something you look
+        # at a screenful at a time, and the server already answers with a
+        # `total` and takes an `offset`. Both buttons are always here —
+        # one that appears and disappears moves the other one under your
+        # finger — and they simply do nothing at the ends.
+        prev_b = surfer.button(658, 8, 34, 28, "<")
+        next_b = surfer.button(696, 8, 34, 28, ">")
+        prev_b.callback = lambda _v: self.page(-1)
+        next_b.callback = lambda _v: self.page(1)
+        root.add(prev_b)
+        root.add(next_b)
         root.add(go)
 
         self.save = surfer.button(W - 210, 8, 90, 28, "Save")
@@ -351,15 +399,28 @@ class Atlas(ui.App):
             g.set_clip(CELL_W - 6, CELL_H - 6)      # hittable, and bounded
             bg = surfer.rect(0, 0, CELL_W - 6, CELL_H - 6, C_PANEL)
             g.add(bg)
+            # The badge is a CHILD OF THE CELL and drawn last, so a tap
+            # finds it before the cell's own handler on the way up —
+            # rally's rule for its play/discard marks.
+            zg = surfer.group(CELL_W - 6 - 20, ART_H - 8)
+            zg.set_clip(18, 18)
+            zg.add(surfer.rect(0, 0, 18, 18, C_ZOOM))
+            zg.add(surfer.label("+", 6, 1, C_BG, UI))
+            zg.on_touch = self.zoomer(i)
+            zg.hidden = True
             nm = surfer.label("", 4, CELL_H - 34, C_TEXT, UI)
             g.add(nm)
             sz = surfer.label("", 4, CELL_H - 20, C_DIM, UI)
             g.add(sz)
+            g.add(zg)
             g.on_touch = self.picker(i)
             g.hidden = True
             root.add(g)
             self.cells.append({"g": g, "bg": bg, "nm": nm, "sz": sz,
-                               "sprite": None})
+                               "zoom": zg, "sprite": None, "zoomed": False})
+        self.lb_sprite = None
+        self.build_lightbox(root)
+        _view[0] = self
         self.pick_folder(0)
         self.redraw()
 
@@ -406,9 +467,120 @@ class Atlas(ui.App):
                 self._down = None
         return hit
 
+    def drop_sprites(self):
+        """Take every sprite out of the tree. Called before the images
+        they draw from are freed — see clear_results()."""
+        for c in self.cells:
+            if c["sprite"] is not None:
+                c["sprite"].destroy()
+                c["sprite"] = None
+            c["zoom"].hidden = True
+            c["zoomed"] = False
+
+    def page(self, d):
+        """Move a screenful. The QUERY that produced this page is reused,
+        not whatever is in the box now — retyping and then pressing `>`
+        should not page through a search you can no longer see."""
+        if state["busy"] is not None or not state["q"]:
+            return
+        off = state["off"] + d * PER_PAGE
+        if off < 0 or off >= state["total"]:
+            return
+        search(state["q"], off)
+
     def query(self):
         """What is typed, plus what the sliders say."""
         return (self.q.text + " " + self.size_terms()).strip()
+
+    # ---------------------------------------------------- the light box
+    def build_lightbox(self, root):
+        """Built ONCE and shown, never built from inside a tap.
+
+        `hidden` is write-only on a node so what is up has to be
+        remembered anyway (`self.lb_open`), and rebuilding a fixed panel
+        per tap is node-pool churn for nothing — midicontrol's rule.
+        """
+        self.lb = surfer.group(0, 0)
+        self.lb.set_clip(W, H)          # a group is hittable only with one
+        # A SCRIM THAT SWALLOWS THE TAP, or the grid underneath takes it
+        # and you select a different sprite through the picture you are
+        # looking at.
+        self.lb.add(surfer.rect(0, 0, W, H, C_BG))
+        self.lb.on_touch = lambda ph, x, y: None
+        self.lb_img = None
+        self.lb_cap = surfer.label("", PAD, H - 30, C_DIM, UI)
+        self.lb.add(self.lb_cap)
+        x_btn = surfer.button(W - 60, 12, 44, 30, "X")
+        x_btn.callback = lambda _v: self.close_zoom()
+        self.lb.add(x_btn)
+        self.lb.hidden = True
+        self.lb_open = False
+        root.add(self.lb)
+
+    def zoomer(self, i):
+        """The badge on cell i: open the sprite at its real size."""
+        def hit(phase, x, y):
+            if phase == surfer.TOUCH_UP and i < len(state["hits"]):
+                self.open_zoom(state["hits"][i])
+        return hit
+
+    def open_zoom(self, h):
+        if state["busy"] is not None:
+            return
+        # AS BIG AS FITS, and the caption tells the truth about the rest.
+        # A sprite can be 2048 px and the screen is not, so "real size" is
+        # capped at the window — saying so is better than silently showing
+        # a scaled picture in a box whose whole point is that it is not.
+        want = min(max(h["w"], h["h"]), LB_MAX)
+        say("loading %s at %dx%d..." % (h["name"], h["w"], h["h"]))
+        state["busy"] = net.post(
+            SERVER + "/api/assets/pngs",
+            body=json.dumps({"paths": [h["path"]], "size": want}),
+            headers={"Content-Type": "application/json"},
+            done=lambda r: self.zoomed(r, h), timeout_ms=25000)
+
+    def zoomed(self, r, h):
+        state["busy"] = None
+        if not r.ok:
+            say("could not load it: %s"
+                % (r.error or "status %s" % r.status), C_WARN)
+            return
+        try:
+            d = r.json() or {}
+            b64 = (d.get("pngs") or {}).get(h["path"])
+            d3 = (d.get("dims") or {}).get(h["path"]) or (0, 0, 0)
+            dw, dh = d3[0], d3[1]
+        except Exception:      # noqa: BLE001
+            b64 = None
+        if not b64:
+            say("that one did not come back", C_WARN)
+            return
+        if self.lb_img is not None:
+            self.lb_img.destroy()          # the pixels, not just the node
+            self.lb_img = None
+        if self.lb_sprite is not None:
+            self.lb_sprite.destroy()
+            self.lb_sprite = None
+        self.lb_img = surfer.image(binascii.a2b_base64(b64))
+        self.lb_sprite = surfer.sprite(self.lb_img, (W - dw) // 2,
+                                       (H - dh) // 2 - 10)
+        self.lb.add(self.lb_sprite)
+        self.lb_cap.set_text(
+            "%s  %s  %dx%d%s"
+            % (h["name"], h["path"], h["w"], h["h"],
+               "  (shown at %dx%d — bigger than the screen)" % (dw, dh)
+               if (len(d3) > 2 and d3[2]) else
+               ("  (trimmed to %dx%d of ink)" % (dw, dh)
+                if (dw, dh) != (h["w"], h["h"]) else "")))
+        self.lb.hidden = False
+        self.lb_open = True
+        self.lb.detach()
+        surfer.screen().add(self.lb)       # above the grid
+        say("")
+
+    def close_zoom(self):
+        self.lb.hidden = True
+        self.lb_open = False
 
     def do_save(self):
         i = state["sel"]
@@ -456,9 +628,19 @@ class Atlas(ui.App):
         # text is built once in one colour and a dot beside it carries
         # ok/warning. rally's rule, and midicontrol's.
         self.dot.set_color(state["msg_fg"])
+        if state.get("fresh"):
+            state["fresh"] = False
+            for c in self.cells:
+                if c["sprite"] is not None:
+                    c["sprite"].destroy()
+                    c["sprite"] = None
+                c["zoom"].hidden = True
+                c["zoomed"] = False
         for i, c in enumerate(self.cells):
             if i >= len(state["hits"]):
                 c["g"].hidden = True
+                c["zoom"].hidden = True
+                c["zoomed"] = False
                 continue
             h = state["hits"][i]
             c["g"].hidden = False
@@ -467,9 +649,29 @@ class Atlas(ui.App):
             c["sz"].set_text("%dx%d" % (h["w"], h["h"]))
             img = state["imgs"].get(h["path"])
             if img is not None and c["sprite"] is None:
-                sp = surfer.sprite(img, (CELL_W - 6 - TILE) // 2, 6)
+                # AT ITS OWN SIZE, centred in the cell. The server sends
+                # a sprite that already fits at its native pixels and only
+                # scales the ones that do not, so this is a plain blit and
+                # a 16x16 tile looks like a 16x16 tile beside a 48px one.
+                d3 = state["dims"].get(h["path"]) or (TILE, TILE, 0)
+                dw, dh = d3[0], d3[1]
+                sp = surfer.sprite(img, (CELL_W - 6 - dw) // 2,
+                                   6 + (ART_H - dh) // 2)
                 c["g"].add(sp)
                 c["sprite"] = sp
+                # ...and say so when it did NOT fit. The badge is the
+                # only honest signal that what you are looking at is not
+                # the sprite's real size.
+                # THE SERVER SAYS whether it scaled. Comparing dw/dh to
+                # the index size is wrong: trim() drops transparent
+                # padding first, so an untouched sprite looks scaled.
+                if len(d3) > 2 and d3[2]:
+                    c["zoom"].hidden = False
+                    # ...and RECORDED, because `hidden` is write-only on a
+                    # node: nothing can read back which badges are up, so
+                    # the app says what it drew the way taskbar.layout()
+                    # and fontshow's view do.
+                    c["zoomed"] = True
             elif img is None and c["sprite"] is not None:
                 c["sprite"].destroy()
                 c["sprite"] = None
@@ -487,6 +689,10 @@ class Atlas(ui.App):
 
     def closing(self):
         clear_results()
+        if self.lb_img is not None:
+            self.lb_img.destroy()
+            self.lb_img = None
+        _view[0] = None
 
 
 if __name__ == "__main__":

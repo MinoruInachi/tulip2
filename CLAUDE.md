@@ -672,6 +672,36 @@ person searching does not know which shade the designer picked. It cost
 `grass1.png` that reads brown really is 100% RGB(165,112,66) — the namer
 was right and the expectation was wrong.
 
+**PAGES, not scrolling.** The server answers with a `total` and takes an
+`offset`; `<` and `>` move a screenful and are always both present,
+because a button that appears and disappears moves the other one under
+your finger. The query that produced the page is reused rather than
+whatever is in the box now — retyping and then pressing `>` should not
+page through a search you can no longer see.
+
+**SIZE IS A CEILING, NOT A TARGET.** A 16x16 icon asked for at 48 used to
+come back as a 48x48 upscale, because `fit` scales to the square it is
+given — so every sprite in the grid looked the same size and pixel art
+arrived blurred. Anything that already fits now arrives at its own size
+and only the oversized are scaled, and **the server SAYS which it did**.
+That flag is reported rather than inferred for a reason: `trim` drops
+transparent padding first, so tileGoo is 64x100 in the index and 64x74 of
+ink, and a client comparing those numbers marks an untouched sprite as
+scaled and tells you it did not fit. A scaled one gets a `+` badge that
+opens a light box at full size; the caption says `trimmed to 64x74 of
+ink` or `bigger than the screen`, whichever is true.
+
+**LOADING WAS 95% WAITING, and it is measured.** 28 sprites on a cold
+cache took 5.12 s, of which 4.89 s was sequential fetches from
+raw.githubusercontent at 174 ms each; decode and downscale were 0.24 s
+and base64 was unmeasurable. So the answer was never a faster decoder or
+a smaller payload — it was not waiting one at a time. A 12-way thread
+pool takes it to **0.32 s cold, 16x**, and the warm cache is 36x on top.
+Threads rather than async because the work is urllib blocking on a
+socket, which releases the GIL. Answers come back in the order ASKED,
+not the order the CDN finished: `as_completed` shuffles, and a screenful
+arriving shuffled looks like it loaded wrong.
+
 Four things it had to get right:
 
 - **The pictures arrive in ONE request.** A screenful of round trips over
@@ -683,7 +713,12 @@ Four things it had to get right:
   costs a transformed blit for ever.
 - **An Image is not freed when Python drops it.** Only `destroy()` frees
   the pixels, so `clear_results()` destroys before it forgets or every
-  search leaks a screenful (24 tiles at 48px is ~220 KB).
+  search leaks a screenful (24 tiles at 48px is ~220 KB). **SPRITES
+  FIRST, THEN IMAGES**: a sprite is an image plus a rectangle, so one
+  left in the tree after its image is destroyed draws from freed memory
+  — and MicroPython exits with status 0 and no traceback anywhere. The
+  ordering was always wrong; it only showed once a test drew a frame
+  between two searches.
 - **Saving MERGES into `assets.py`**, and keeps the `# ASSETS` manifest
   comments. That file is what a Tulip app already reads (`import assets;
   surfer.image(assets.SHIP_A)`), and replacing it instead is exactly the

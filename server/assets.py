@@ -46,7 +46,8 @@ REPO = HERE.parent
 # tools/pnglite.py is this repo's stdlib PNG codec — the same one the app
 # icons are baked with. Imported rather than copied so a fix reaches both.
 sys.path.insert(0, str(REPO / "tools"))
-from pnglite import decode_png, trim, fit, write_png   # noqa: E402
+from pnglite import (decode_png, downscale, trim, fit,   # noqa: E402
+                     write_png)
 
 INDEX = HERE / "kenney_index.tsv"
 CACHE = Path(os.getenv("FRIEND_ASSET_CACHE", "/tmp/tulip_friend_assets"))
@@ -112,7 +113,8 @@ def parse_filters(query: str) -> tuple[list[str], dict]:
     return terms, f
 
 
-def find(query: str, limit: int = MAX_HITS) -> tuple[list[dict], int, dict]:
+def find(query: str, limit: int = MAX_HITS,
+         offset: int = 0) -> tuple[list[dict], int, dict]:
     """The search itself: -> (hits, total, filters).
 
     Split out from search() because there are two callers wanting two
@@ -150,7 +152,9 @@ def find(query: str, limit: int = MAX_HITS) -> tuple[list[dict], int, dict]:
     # almost always what somebody meant.
     hits.sort(key=lambda r: (len(r["path"]), r["path"]))
     total = len(hits)
-    return hits[:max(1, min(limit, MAX_HITS))], total, f
+    n = max(1, min(limit, MAX_HITS))
+    off = max(0, min(int(offset or 0), total))
+    return hits[off:off + n], total, f
 
 
 def name_of(path: str) -> str:
@@ -260,8 +264,15 @@ def fetch(path: str) -> bytes:
     with urllib.request.urlopen(url, timeout=FETCH_TIMEOUT) as r:
         data = r.read()
     try:
+        # WRITE THEN RENAME. The batch endpoint fetches in parallel, so
+        # two requests can want the same sprite at the same moment; a
+        # plain write_bytes lets one of them read a half-written file and
+        # hand back a truncated PNG. os.replace is atomic on POSIX, so a
+        # reader sees either the old file or the whole new one.
         CACHE.mkdir(parents=True, exist_ok=True)
-        cached.write_bytes(data)
+        tmp = CACHE / (key + ".%d.tmp" % os.getpid())
+        tmp.write_bytes(data)
+        os.replace(tmp, cached)
     except OSError:
         pass            # a cache that cannot be written is not an error
     return data
