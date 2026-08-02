@@ -586,142 +586,165 @@ def icons():
     return _icons[0]
 
 
-def edit(*names, tab_size=4, undo=50):
-    """edit('file.py') to open a file (created on save if new), edit() for
-    an empty buffer that asks for a name when you save.
+class Edit(ui.App):
+    """The editor as an app: the host drives pye's generator one frame at
+    a time, and it quits when that generator finishes or when the task
+    bar's x takes it away.
 
-    Returns the UIScreen. The editor runs as an app from here on: the
-    host drives its generator one frame at a time, and it quits when that
-    generator finishes or when the task bar's x takes it away."""
-    if pye_edit is None:
-        raise ImportError("tulip-pye is not in this build")
-    scr = ui.UIScreen("edit")
-    term = vt.Terminal(GRID_W, GRID_H, parent=scr.group)
-    term.grid.x_pos = GRID_X
-    term.grid.y_pos = GRID_Y
-    io = _TulipIO(term, scr.group)
+    `edit()` below is what you call; this is what it builds. Several are
+    alive at once -- the bar names them edit, edit 2, edit 3 -- so
+    nothing here may be a module-level singleton."""
 
-    # ---- the toolbar. Files and New are ours; the rest are keystrokes.
-    files = _Files(scr.group, io,
-                   lambda name: edit(name, tab_size=tab_size, undo=undo))
-    row = [("Files", lambda: files.open()),
-           ("New", lambda: edit(tab_size=tab_size, undo=undo))]
-    row += [(label, (lambda k=keys: _press(io, k)))
-            for label, keys in KEY_BUTTONS]
-    x = TOOL_X0
-    ty = (TOOL_H - TOOL_BTN_H) // 2
-    tools = []
-    for label, act in row:
-        b = surfer.button(x, ty, TOOL_BTN_W, TOOL_BTN_H, label)
-        scr.group.add(b)
-        b.callback = lambda _v, f=act: f()
-        tools.append((label, x, ty, TOOL_BTN_W, TOOL_BTN_H))
-        x += TOOL_BTN_W + TOOL_GAP
+    def __init__(self, names, tab_size=4, undo=50):
+        # build() runs inside App.__init__, so what it needs is set first
+        self.names, self.tab_size, self.undo = names, tab_size, undo
+        ui.App.__init__(self)
 
-    # ---- quitting a dirty buffer, and the quit that can say no.
-    #
-    # `armed` is a save that has been asked for and not yet come back.
-    # The signal it waits on is io.views: pye redraws from its MAIN loop
-    # and not from inside line_edit, so the counter moving means the save
-    # prompt has been answered — and then the buffer is either clean (it
-    # wrote: take the app) or still dirty (the prompt was CANCELLED). The
-    # cancel case is the whole reason this watches a heartbeat rather
-    # than just waiting for the buffer to go clean: a cancelled Save and
-    # Quit must not lie in wait and quit the next time you save by hand.
-    state = {"force": False, "armed": False, "views": 0, "go": False}
+    def build(self):
+        names, tab_size, undo = self.names, self.tab_size, self.undo
+        scr = self.ui
+        term = vt.Terminal(GRID_W, GRID_H, parent=scr.group)
+        term.grid.x_pos = GRID_X
+        term.grid.y_pos = GRID_Y
+        io = _TulipIO(term, scr.group)
 
-    def dirty():
-        ed = io.editor
-        return ed is not None and ed.hash != ed.hash_buffer()
+        # ---- the toolbar. Files and New are ours; the rest are keystrokes.
+        files = _Files(scr.group, io,
+                       lambda name: edit(name, tab_size=tab_size, undo=undo))
+        row = [("Files", lambda: files.open()),
+               ("New", lambda: edit(tab_size=tab_size, undo=undo))]
+        row += [(label, (lambda k=keys: _press(io, k)))
+                for label, keys in KEY_BUTTONS]
+        x = TOOL_X0
+        ty = (TOOL_H - TOOL_BTN_H) // 2
+        tools = []
+        for label, act in row:
+            b = surfer.button(x, ty, TOOL_BTN_W, TOOL_BTN_H, label)
+            scr.group.add(b)
+            b.callback = lambda _v, f=act: f()
+            tools.append((label, x, ty, TOOL_BTN_W, TOOL_BTN_H))
+            x += TOOL_BTN_W + TOOL_GAP
 
-    def do_quit():
-        # NOT scr.quit() from here. This runs inside surfer's touch
-        # dispatch, from a button that lives in the very group quit()
-        # destroys — the same "do not destroy the node whose handler is
-        # running" rule the task bar's Apps toggle is built around. Ask
-        # the next frame to do it instead; that call comes from ui.tick,
-        # with no live handler underneath it.
-        state["force"] = True
-        state["go"] = True
+        # ---- quitting a dirty buffer, and the quit that can say no.
+        #
+        # `armed` is a save that has been asked for and not yet come back.
+        # The signal it waits on is io.views: pye redraws from its MAIN loop
+        # and not from inside line_edit, so the counter moving means the save
+        # prompt has been answered — and then the buffer is either clean (it
+        # wrote: take the app) or still dirty (the prompt was CANCELLED). The
+        # cancel case is the whole reason this watches a heartbeat rather
+        # than just waiting for the buffer to go clean: a cancelled Save and
+        # Quit must not lie in wait and quit the next time you save by hand.
+        state = {"force": False, "armed": False, "views": 0, "go": False}
 
-    def save_then_quit():
-        # a button is a keystroke, the same bargain the toolbar makes:
-        # pye's own write path, so the Save As prompt for an unnamed
-        # buffer and the overwrite check for a named one are its rather
-        # than a second copy here that has to be kept in step. ^S ALONE:
-        # it writes a named buffer outright now, and the Enter this used
-        # to send to accept the pre-filled name lands in the document as
-        # a newline instead — saving the file and re-dirtying it in the
-        # same breath, so the quit never came.
-        _press(io, "\x13")
-        state["armed"] = True
-        state["views"] = io.views
+        def dirty():
+            ed = io.editor
+            return ed is not None and ed.hash != ed.hash_buffer()
 
-    confirm = _Confirm(scr.group, do_quit, save_then_quit)
+        def do_quit():
+            # NOT scr.quit() from here. This runs inside surfer's touch
+            # dispatch, from a button that lives in the very group quit()
+            # destroys — the same "do not destroy the node whose handler is
+            # running" rule the task bar's Apps toggle is built around. Ask
+            # the next frame to do it instead; that call comes from ui.tick,
+            # with no live handler underneath it.
+            state["force"] = True
+            state["go"] = True
 
-    # ...and the dialogs go ABOVE the toolbar they were opened from, or a
-    # scrim is under the buttons and a tap on Files while it is open runs
-    # straight through the modal.
-    for dlg in (files.g, confirm.g):
-        dlg.detach()
-        scr.group.add(dlg)
+        def save_then_quit():
+            # a button is a keystroke, the same bargain the toolbar makes:
+            # pye's own write path, so the Save As prompt for an unnamed
+            # buffer and the overwrite check for a named one are its rather
+            # than a second copy here that has to be kept in step. ^S ALONE:
+            # it writes a named buffer outright now, and the Enter this used
+            # to send to accept the pre-filled name lands in the document as
+            # a newline instead — saving the file and re-dirtying it in the
+            # same breath, so the quit never came.
+            _press(io, "\x13")
+            state["armed"] = True
+            state["views"] = io.views
 
-    # What this editor put on screen, for anything that has to find it
-    # again: `make test-edit` taps these, and they are reachable from the
-    # REPL too. surfer's nodes cannot be walked from Python, so a screen
-    # that wants to be driven has to say what it drew — the same answer
-    # taskbar.layout() gives.
-    scr.files = files
-    scr.tools = tools
-    scr.confirm = confirm
-    scr.term = term              # the grid a drag test has to aim at
-    scr.io = io
+        confirm = _Confirm(scr.group, do_quit, save_then_quit)
 
-    # pye takes a tuple of "slots": a str is a filename, anything else
-    # iterable is buffer content — so [""] is one empty line.
-    gen = pye_edit(names or ([""],), tab_size=tab_size, undo=undo,
-                   io_device=io)
+        # ...and the dialogs go ABOVE the toolbar they were opened from, or a
+        # scrim is under the buttons and a tap on Files while it is open runs
+        # straight through the modal.
+        for dlg in (files.g, confirm.g):
+            dlg.detach()
+            scr.group.add(dlg)
 
-    def frame(_s):
+        # What this editor put on screen, for anything that has to find it
+        # again: `make test-edit` taps these, and they are reachable from the
+        # REPL too. surfer's nodes cannot be walked from Python, so a screen
+        # that wants to be driven has to say what it drew — the same answer
+        # taskbar.layout() gives.
+        scr.files = files
+        scr.tools = tools
+        scr.confirm = confirm
+        scr.term = term              # the grid a drag test has to aim at
+        scr.io = io
+
+        # pye takes a tuple of "slots": a str is a filename, anything else
+        # iterable is buffer content — so [""] is one empty line.
+        gen = pye_edit(names or ([""],), tab_size=tab_size, undo=undo,
+                       io_device=io)
+
+        self.gen = gen
+        self.io = io
+        self.term = term
+        self.files = files
+        self.confirm = confirm
+        self.state = state
+        self.dirty = dirty
+        # ^Q quits the app (ui._take_quit_key) -- but not while one of
+        # pye's own prompts is open, where ^Q is the only Cancel there is.
+        scr.holds_quit_key = lambda: getattr(io.editor, "prompting", False)
+
+    def frame(self):
+        io, state = self.io, self.state
         if state["go"]:
             return False             # the dialog said Quit
         io.frame()
         try:
-            next(gen)
+            next(self.gen)
         except StopIteration:
             return False             # pye quit: take the app with it
-        if files.up:
-            files.follow()
+        if self.files.up:
+            self.files.follow()
         if state["armed"] and io.views > state["views"]:
             state["armed"] = False
-            if not dirty():
+            if not self.dirty():
                 state["force"] = True
                 return False         # saved: the host quits us
         # the name on the task bar's second line. Compared here and only
         # written when it moves: retitle() REBUILDS the strip.
         ed = io.editor
-        scr.retitle(_basename(getattr(ed, "fname", "")) if ed else "")
+        self.ui.retitle(_basename(getattr(ed, "fname", "")) if ed else "")
         return True
 
-    def quit(_s):
-        if not state["force"] and dirty():
-            # Refuse, and ask. ui.UIScreen.quit honours a False here by
-            # leaving the app alone entirely — nothing is torn down, so
+    def closing(self):
+        if not self.state["force"] and self.dirty():
+            # Refuse, and ask. UIScreen.quit honours a False here by
+            # leaving the app alone entirely -- nothing is torn down, so
             # the dialog has a live editor behind it to go back to.
-            confirm.open(_basename(getattr(io.editor, "fname", "")))
+            self.confirm.open(_basename(getattr(self.io.editor, "fname", "")))
             return False
         # close() throws GeneratorExit in, so pye's own finally blocks run
-        gen.close()
-        term.close()
+        self.gen.close()
+        self.term.close()
 
-    # ^Q quits the app (ui._take_quit_key) — but not while one of pye's
-    # own prompts is open, where ^Q is the only Cancel there is.
-    scr.holds_quit_key = lambda: getattr(io.editor, "prompting", False)
 
-    scr.frame_cb = frame
-    scr.quit_cb = quit
-    scr.present()
-    return scr
+def edit(*names, tab_size=4, undo=50):
+    """edit('file.py') to open a file (created on save if new), edit() for
+    an empty buffer that asks for a name when you save.
+
+    Returns the UIScreen, which is what every caller here has always been
+    handed; the app itself is `scr.owner`."""
+    if pye_edit is None:
+        raise ImportError("tulip-pye is not in this build")
+    app = Edit(names, tab_size=tab_size, undo=undo)
+    app.present()
+    return app.ui
 
 
 def _basename(path):
