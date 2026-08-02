@@ -232,6 +232,7 @@ state = {
     "scr": None,
     # the wait music: three voices, a step counter, and the flourish
     "music": {"on": False, "step": 0, "i": 0, "done": -1,
+              "fade": 0.0, "fade_to": 1.0,
               "snd": None, "pad": None, "beep": None, "stab": None},
 }
 
@@ -367,6 +368,18 @@ DONE = (76, 81, 85, 88, 93)
 DONE_EVERY = 7          # ~120 ms apart: quick, but each note gets heard
 DONE_VEL = 0.80
 
+# FADES, in frames. Coming in, because the music starting the instant
+# you press Enter reads as a fault rather than as an answer — you are
+# still looking at the key you just hit. Going out, because a flourish
+# whose last note is cut off mid-ring sounds like the machine was
+# interrupted, which is the opposite of what it is there to say.
+FADE_IN = 34            # ~0.6 s
+FADE_OUT = 150          # ~2.5 s, and it starts AFTER the last note
+FADE_EVERY = 3          # frames between level messages: 3 synths a step,
+                        # so this is 60 messages a second at worst and 20
+                        # in practice. A ramp nobody can hear the steps in
+                        # does not need to be sample-accurate.
+
 
 def music_start():
     """Begin the wait music. Cheap to call twice."""
@@ -377,7 +390,10 @@ def music_start():
     m["step"] = 0
     m["i"] = 0
     m["done"] = -1
+    m["fade"] = 0.0         # ...and up from silence, not straight in
+    m["fade_to"] = 1.0
     m["snd"].unmute()
+    _level(m, 0.0)
     # REVERB IS MACHINE-WIDE — there is one — so what was there before is
     # remembered and put back when the music stops. An app that changes
     # a global owns putting it back; this one borrows it for a minute.
@@ -396,6 +412,8 @@ def music_stop(flourish=False):
         for sy in (m["pad"], m["beep"]):
             if sy is not None and sy.configured:
                 sy.all_off()
+        m["fade"] = m["fade_to"] = 1.0     # the answer is not a fade-in
+        _level(m, 1.0)
         m["done"] = 0        # the frame loop plays it, then calls back here
         return
     m["on"] = False
@@ -410,10 +428,48 @@ def music_stop(flourish=False):
     synth.send(reverb=[0.0, 0.85, 0.5, 3000])
 
 
+def _level(m, v):
+    """Set all three voices' level at once, cheaply."""
+    for sy in (m["pad"], m["beep"], m["stab"]):
+        if sy is not None and sy.configured:
+            sy.set_level(v)
+
+
+def _fade(m):
+    """Move toward the target level. True while still moving."""
+    now, want = m["fade"], m["fade_to"]
+    if now == want:
+        return False
+    if m["step"] % FADE_EVERY:
+        return True
+    span = FADE_IN if want > now else FADE_OUT
+    stepped = FADE_EVERY / float(span)
+    if want > now:
+        now = min(want, now + stepped)
+    else:
+        now = max(want, now - stepped)
+    m["fade"] = now
+    # SQUARED, because loudness is not linear: a straight ramp on the
+    # level spends most of its time sounding like it has already arrived,
+    # and the fade-out disappears in the first half second.
+    _level(m, now * now)
+    return True
+
+
 def music_frame():
     """One frame of it. Called from frame() while a request is out."""
     m = state["music"]
     if not m["on"]:
+        return
+    fading = _fade(m)
+    # THE TAIL IS PART OF THE FLOURISH. Muting on the last note cut it
+    # off mid-ring, which sounds like the machine was interrupted —
+    # the opposite of what the sound is there to say. So the fade-out
+    # runs to zero first and the mute happens when it gets there.
+    if m["done"] == -2:
+        m["step"] += 1
+        if not fading:
+            music_stop()
         return
     # THE FLOURISH, and it is what actually ends the music: four notes
     # up, then silence. Played from here rather than from landed()
@@ -428,7 +484,8 @@ def music_frame():
                 m["stab"].send(note=DONE[i], vel=min(1.0, DONE_VEL + 0.05 * i),
                                pan=0.5)
             else:
-                music_stop()
+                m["done"] = -2          # ring out, then stop
+                m["fade_to"] = 0.0
                 return
         m["done"] += 1
         return
