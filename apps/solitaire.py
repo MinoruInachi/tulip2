@@ -199,584 +199,583 @@ def movable_run(p, i):
     return True
 
 
-def main():
-    scr = ui.UIScreen("solitaire")
-    root = scr
-    table = surfer.rect(0, 0, W, H, FELT)
-    root.add(table)
+class Solitaire(ui.App):
+    def build(self):
+        root = self.ui
+        table = surfer.rect(0, 0, W, H, FELT)
+        root.add(table)
 
-    deck_img = surfer.image(ATLAS)
+        deck_img = surfer.image(ATLAS)
 
 
-    # ---- one sprite per card, made once and never destroyed. Moving a
-    # card is set_pos + a reparent for the z-order.
-    sprites = []
-    for c in range(N_CARDS):
-        s = surfer.sprite(deck_img, 0, 0)
-        s.set_src(rank_of(c) * CARD_W, suit_of(c) * CARD_H, CARD_W, CARD_H)
-        s.hidden = True
-        sprites.append(s)
+        # ---- one sprite per card, made once and never destroyed. Moving a
+        # card is set_pos + a reparent for the z-order.
+        sprites = []
+        for c in range(N_CARDS):
+            s = surfer.sprite(deck_img, 0, 0)
+            s.set_src(rank_of(c) * CARD_W, suit_of(c) * CARD_H, CARD_W, CARD_H)
+            s.hidden = True
+            sprites.append(s)
 
-    def face(c, up):
-        if up:
-            sprites[c].set_src(rank_of(c) * CARD_W, suit_of(c) * CARD_H,
-                               CARD_W, CARD_H)
-        else:
-            sprites[c].set_src(0, 4 * CARD_H, CARD_W, CARD_H)
+        def face(c, up):
+            if up:
+                sprites[c].set_src(rank_of(c) * CARD_W, suit_of(c) * CARD_H,
+                                   CARD_W, CARD_H)
+            else:
+                sprites[c].set_src(0, 4 * CARD_H, CARD_W, CARD_H)
 
-    # empty-pile markers, and the hot rects that make an empty pile
-    # tappable at all (a pile with no cards has nothing to hit)
-    slots = []
-    slot_edges = []
-    for p in range(P_TAB + 7):
-        x, y = pile_x(p), pile_y(p)
-        edge = surfer.rect(x, y, CARD_W, CARD_H, SLOT_E)      # outline...
-        root.add(edge)
-        r = surfer.rect(x + 2, y + 2, CARD_W - 4, CARD_H - 4, SLOT)
-        root.add(r)                                           # ...and well
-        # BOTH, because a slot is two rects and hiding only the well
-        # leaves its outline sitting there — which is what golf's four
-        # unused foundations looked like
-        slots.append(r)
-        slot_edges.append(edge)
-    for c in range(N_CARDS):
-        root.add(sprites[c])
-
-    # ---- chrome
-    root.add(surfer.label("Solitaire", LEFT, 12, INK, FONT_BIG))
-    status = surfer.label("", LEFT + 170, 20, DIM, FONT_MID)
-    root.add(status)
-    # the row has to end clear of x=874, where tulip's switch/quit live
-    new_b = surfer.button(450, 8, 96, 26, "new game")
-    undo_b = surfer.button(554, 8, 70, 26, "undo")
-    game_b = surfer.button(632, 8, 132, 26, "game: klondike")
-    draw_b = surfer.button(772, 8, 84, 26, "draw 3")
-    for b in (new_b, undo_b, game_b, draw_b):
-        root.add(b)
-    found_lbl = surfer.label("foundation", LEFT + STEP, TOP + CARD_H + 4,
-                             DIM, FONT_SMALL)
-    found_lbl.hidden = True
-    root.add(found_lbl)
-    banner_bg = surfer.rect(W // 2 - 180, H // 2 - 54, 360, 76, FELT_D)
-    banner_bg.hidden = True
-    root.add(banner_bg)
-    banner = surfer.label("", 0, 0, GOLD, FONT_BIG)
-    banner.hidden = True
-    root.add(banner)
-
-    # ---- a click when a card lands. Not a music app: it makes noises,
-    # so it stops when you switch away and hands the osc back on quit.
-    amy = synth.amy
-    snd = synth.Group("solitaire")
-    click_osc = snd.Oscs(1)
-
-    def click(pitch=70, vol=0.25):
-        click_osc.send(0, wave=amy.NOISE, freq=pitch * 40, vel=vol,
-                       filter_type=amy.FILTER_LPF, filter_freq=pitch * 90,
-                       resonance=1.4, bp0="0,1,%d,0,10,0" % 45)
-
-    # ----------------------------------------------------------- layout
-    def relayout():
-        """Position every card and put the piles in paint order. Cheap
-        enough to do whole rather than track deltas: 52 sprites, and only
-        when something actually moved."""
-        for p in range(P_TAB + 7):
-            gone = golf() and P_FOUND <= p < P_TAB   # golf uses one pile
-            slots[p].hidden = gone or (bool(piles[p]) and p != P_STOCK)
-            slot_edges[p].hidden = gone or (bool(piles[p]) and p != P_STOCK)
-        found_lbl.hidden = not golf()
-        order = []
+        # empty-pile markers, and the hot rects that make an empty pile
+        # tappable at all (a pile with no cards has nothing to hit)
+        slots = []
+        slot_edges = []
         for p in range(P_TAB + 7):
             x, y = pile_x(p), pile_y(p)
-            col = piles[p]
-            if p == P_STOCK:
-                for i, c in enumerate(col):
-                    sprites[c].x_pos, sprites[c].y_pos = x, y
-                    face(c, False)
-                    order.append(c)
-            elif p == P_WASTE:
-                # the last three sit fanned, the way a real deal of three
-                # leaves them, so you can see what you turned over. In
-                # golf this pile IS the foundation: only its top matters.
-                vis = col[-1:] if golf() else col[-3:]
-                for i, c in enumerate(col):
-                    sprites[c].hidden = c not in vis
-                    if c in vis:
-                        sprites[c].x_pos = x + vis.index(c) * 20
-                        sprites[c].y_pos = y
+            edge = surfer.rect(x, y, CARD_W, CARD_H, SLOT_E)      # outline...
+            root.add(edge)
+            r = surfer.rect(x + 2, y + 2, CARD_W - 4, CARD_H - 4, SLOT)
+            root.add(r)                                           # ...and well
+            # BOTH, because a slot is two rects and hiding only the well
+            # leaves its outline sitting there — which is what golf's four
+            # unused foundations looked like
+            slots.append(r)
+            slot_edges.append(edge)
+        for c in range(N_CARDS):
+            root.add(sprites[c])
+
+        # ---- chrome
+        root.add(surfer.label("Solitaire", LEFT, 12, INK, FONT_BIG))
+        status = surfer.label("", LEFT + 170, 20, DIM, FONT_MID)
+        root.add(status)
+        # the row has to end clear of x=874, where tulip's switch/quit live
+        new_b = surfer.button(450, 8, 96, 26, "new game")
+        undo_b = surfer.button(554, 8, 70, 26, "undo")
+        game_b = surfer.button(632, 8, 132, 26, "game: klondike")
+        draw_b = surfer.button(772, 8, 84, 26, "draw 3")
+        for b in (new_b, undo_b, game_b, draw_b):
+            root.add(b)
+        found_lbl = surfer.label("foundation", LEFT + STEP, TOP + CARD_H + 4,
+                                 DIM, FONT_SMALL)
+        found_lbl.hidden = True
+        root.add(found_lbl)
+        banner_bg = surfer.rect(W // 2 - 180, H // 2 - 54, 360, 76, FELT_D)
+        banner_bg.hidden = True
+        root.add(banner_bg)
+        banner = surfer.label("", 0, 0, GOLD, FONT_BIG)
+        banner.hidden = True
+        root.add(banner)
+
+        # ---- a click when a card lands. Not a music app: it makes noises,
+        # so it stops when you switch away and hands the osc back on quit.
+        amy = synth.amy
+        snd = synth.Group("solitaire")
+        click_osc = snd.Oscs(1)
+
+        def click(pitch=70, vol=0.25):
+            click_osc.send(0, wave=amy.NOISE, freq=pitch * 40, vel=vol,
+                           filter_type=amy.FILTER_LPF, filter_freq=pitch * 90,
+                           resonance=1.4, bp0="0,1,%d,0,10,0" % 45)
+
+        # ----------------------------------------------------------- layout
+        def relayout():
+            """Position every card and put the piles in paint order. Cheap
+            enough to do whole rather than track deltas: 52 sprites, and only
+            when something actually moved."""
+            for p in range(P_TAB + 7):
+                gone = golf() and P_FOUND <= p < P_TAB   # golf uses one pile
+                slots[p].hidden = gone or (bool(piles[p]) and p != P_STOCK)
+                slot_edges[p].hidden = gone or (bool(piles[p]) and p != P_STOCK)
+            found_lbl.hidden = not golf()
+            order = []
+            for p in range(P_TAB + 7):
+                x, y = pile_x(p), pile_y(p)
+                col = piles[p]
+                if p == P_STOCK:
+                    for i, c in enumerate(col):
+                        sprites[c].x_pos, sprites[c].y_pos = x, y
+                        face(c, False)
+                        order.append(c)
+                elif p == P_WASTE:
+                    # the last three sit fanned, the way a real deal of three
+                    # leaves them, so you can see what you turned over. In
+                    # golf this pile IS the foundation: only its top matters.
+                    vis = col[-1:] if golf() else col[-3:]
+                    for i, c in enumerate(col):
+                        sprites[c].hidden = c not in vis
+                        if c in vis:
+                            sprites[c].x_pos = x + vis.index(c) * 20
+                            sprites[c].y_pos = y
+                            face(c, True)
+                            order.append(c)
+                    continue
+                elif p < P_TAB:
+                    for c in col:
+                        sprites[c].x_pos, sprites[c].y_pos = x, y
                         face(c, True)
                         order.append(c)
-                continue
-            elif p < P_TAB:
-                for c in col:
-                    sprites[c].x_pos, sprites[c].y_pos = x, y
-                    face(c, True)
-                    order.append(c)
+                else:
+                    offs = fan(p)
+                    d = down[p - P_TAB]
+                    for i, c in enumerate(col):
+                        sprites[c].x_pos = x
+                        sprites[c].y_pos = y + offs[i]
+                        face(c, i >= d)
+                        order.append(c)
+            for c in range(N_CARDS):
+                sprites[c].hidden = True
+            for c in order:
+                sprites[c].hidden = False
+                sprites[c].detach()
+                root.add(sprites[c])       # re-add == to the front
+            # the draw mode is on its own button; repeating it here only
+            # made this line long enough to run under that button. Golf has no
+            # passes — it has a stock that runs out, which is the thing you
+            # actually watch.
+            if golf():
+                status.set_text("%d moves   %d in stock   %d left"
+                                % (stats["moves"], len(piles[P_STOCK]),
+                                   sum(len(piles[P_TAB + i]) for i in range(7))))
             else:
-                offs = fan(p)
-                d = down[p - P_TAB]
-                for i, c in enumerate(col):
-                    sprites[c].x_pos = x
-                    sprites[c].y_pos = y + offs[i]
-                    face(c, i >= d)
-                    order.append(c)
-        for c in range(N_CARDS):
-            sprites[c].hidden = True
-        for c in order:
-            sprites[c].hidden = False
-            sprites[c].detach()
-            root.add(sprites[c])       # re-add == to the front
-        # the draw mode is on its own button; repeating it here only
-        # made this line long enough to run under that button. Golf has no
-        # passes — it has a stock that runs out, which is the thing you
-        # actually watch.
-        if golf():
-            status.set_text("%d moves   %d in stock   %d left"
-                            % (stats["moves"], len(piles[P_STOCK]),
-                               sum(len(piles[P_TAB + i]) for i in range(7))))
-        else:
-            status.set_text("%d moves   %d passes"
-                            % (stats["moves"], stats["deals"]))
+                status.set_text("%d moves   %d passes"
+                                % (stats["moves"], stats["deals"]))
 
-    def any_golf_move():
-        return any(piles[p] and accepts(P_WASTE, piles[p][-1])
-                   for p in range(P_TAB, P_TAB + 7))
+        def any_golf_move():
+            return any(piles[p] and accepts(P_WASTE, piles[p][-1])
+                       for p in range(P_TAB, P_TAB + 7))
 
-    def check_win():
-        if golf():
-            cleared = not any(piles[P_TAB + i] for i in range(7))
-            if not cleared:
-                # golf is the one that can be LOST: no stock left and
-                # nothing that will go on the foundation
-                if not piles[P_STOCK] and not any_golf_move():
-                    stats["won"] = True     # over, either way: freeze it
-                    banner.set_text("Stuck  -  %d left"
-                                    % sum(len(piles[P_TAB + i])
-                                          for i in range(7)))
-                    banner.x_pos, banner.y_pos = W // 2 - 110, H // 2 - 34
-                    banner_bg.hidden = False
-                    banner.hidden = False
-                    click(30, 0.3)
+        def check_win():
+            if golf():
+                cleared = not any(piles[P_TAB + i] for i in range(7))
+                if not cleared:
+                    # golf is the one that can be LOST: no stock left and
+                    # nothing that will go on the foundation
+                    if not piles[P_STOCK] and not any_golf_move():
+                        stats["won"] = True     # over, either way: freeze it
+                        banner.set_text("Stuck  -  %d left"
+                                        % sum(len(piles[P_TAB + i])
+                                              for i in range(7)))
+                        banner.x_pos, banner.y_pos = W // 2 - 110, H // 2 - 34
+                        banner_bg.hidden = False
+                        banner.hidden = False
+                        click(30, 0.3)
+                    return
+                stats["won"] = True
+                banner.set_text("Round complete!  %d moves" % stats["moves"])
+                banner.x_pos, banner.y_pos = W // 2 - 160, H // 2 - 34
+                banner_bg.hidden = False
+                banner.hidden = False
+                for i in range(4):
+                    click(40 + i * 20, 0.4)
                 return
-            stats["won"] = True
-            banner.set_text("Round complete!  %d moves" % stats["moves"])
-            banner.x_pos, banner.y_pos = W // 2 - 160, H // 2 - 34
+            if all(len(piles[P_FOUND + i]) == 13 for i in range(4)):
+                stats["won"] = True
+                # ...and the cards come down off the foundations, which is
+                # the only part of Windows Solitaire anybody remembers. The
+                # banner waits until they have all gone (or until you tap).
+                start_cascade()
+
+        # --------------------------------------------------------- cascade
+        #
+        # Windows Solitaire's win: the foundations empty themselves down the
+        # screen, a card at a time, each bouncing off the bottom and drifting
+        # off one side. The original left a trail because it drew straight to
+        # the screen and never repaired what it covered; a compositor repairs
+        # by definition, so here the cards fly clean. That is the one thing
+        # that cannot be reproduced without asking surfer to stop doing its
+        # job, and it is not worth asking.
+        #
+        # A card is a SPRITE THAT ALREADY EXISTS: it comes off the pile and
+        # gets moved, so there is nothing to build and nothing to free — the
+        # deck is one atlas and these are the same 52 nodes as always.
+        FLY_G = 1.15                   # gravity, px per frame per frame
+        FLY_BOUNCE = 0.80              # what is left of the speed after a hit
+        FLY_EVERY = 3                  # frames between launches
+        FLY_VX = (-7, -5, -4, 4, 5, 7)
+
+        def start_cascade():
+            self.flying = True
+            self.flyers = []
+            self.fly_tick = 0
+            self.fly_which = 0
+            click(40, 0.4)
+
+        def stop_cascade():
+            """The banner, and everything still in the air put away. A tap
+            does this, which is what the original does too."""
+            self.flying = False
+            for f in self.flyers:
+                sprites[f[0]].hidden = True
+            self.flyers = []
+            banner.set_text("You win!  %d moves" % stats["moves"])
+            banner.x_pos, banner.y_pos = W // 2 - 120, H // 2 - 34
             banner_bg.hidden = False
             banner.hidden = False
+
+        def launch():
+            """Take the top card off the fullest foundation and throw it."""
+            best, n = -1, 0
             for i in range(4):
-                click(40 + i * 20, 0.4)
-            return
-        if all(len(piles[P_FOUND + i]) == 13 for i in range(4)):
-            stats["won"] = True
-            # ...and the cards come down off the foundations, which is
-            # the only part of Windows Solitaire anybody remembers. The
-            # banner waits until they have all gone (or until you tap).
-            start_cascade()
+                if len(piles[P_FOUND + i]) > n:
+                    best, n = i, len(piles[P_FOUND + i])
+            if best < 0:
+                return False
+            c = piles[P_FOUND + best].pop()
+            x = pile_x(P_FOUND + best)
+            # the deal's own seed stirs the clocks; this only needs variety,
+            # and cycling the table is variety enough to look unplanned
+            self.fly_which += 1
+            vx = FLY_VX[self.fly_which % len(FLY_VX)]
+            sp = sprites[c]
+            sp.hidden = False
+            sp.detach()
+            root.add(sp)               # last added draws in front
+            self.flyers.append([c, float(x), float(TOP), float(vx), -2.0])
+            return True
 
-    # --------------------------------------------------------- cascade
-    #
-    # Windows Solitaire's win: the foundations empty themselves down the
-    # screen, a card at a time, each bouncing off the bottom and drifting
-    # off one side. The original left a trail because it drew straight to
-    # the screen and never repaired what it covered; a compositor repairs
-    # by definition, so here the cards fly clean. That is the one thing
-    # that cannot be reproduced without asking surfer to stop doing its
-    # job, and it is not worth asking.
-    #
-    # A card is a SPRITE THAT ALREADY EXISTS: it comes off the pile and
-    # gets moved, so there is nothing to build and nothing to free — the
-    # deck is one atlas and these are the same 52 nodes as always.
-    FLY_G = 1.15                   # gravity, px per frame per frame
-    FLY_BOUNCE = 0.80              # what is left of the speed after a hit
-    FLY_EVERY = 3                  # frames between launches
-    FLY_VX = (-7, -5, -4, 4, 5, 7)
-
-    def start_cascade():
-        fly["on"] = True
-        fly["cards"] = []
-        fly["tick"] = 0
-        fly["which"] = 0
-        click(40, 0.4)
-
-    def stop_cascade():
-        """The banner, and everything still in the air put away. A tap
-        does this, which is what the original does too."""
-        fly["on"] = False
-        for f in fly["cards"]:
-            sprites[f[0]].hidden = True
-        fly["cards"] = []
-        banner.set_text("You win!  %d moves" % stats["moves"])
-        banner.x_pos, banner.y_pos = W // 2 - 120, H // 2 - 34
-        banner_bg.hidden = False
-        banner.hidden = False
-
-    def launch():
-        """Take the top card off the fullest foundation and throw it."""
-        best, n = -1, 0
-        for i in range(4):
-            if len(piles[P_FOUND + i]) > n:
-                best, n = i, len(piles[P_FOUND + i])
-        if best < 0:
-            return False
-        c = piles[P_FOUND + best].pop()
-        x = pile_x(P_FOUND + best)
-        # the deal's own seed stirs the clocks; this only needs variety,
-        # and cycling the table is variety enough to look unplanned
-        fly["which"] += 1
-        vx = FLY_VX[fly["which"] % len(FLY_VX)]
-        sp = sprites[c]
-        sp.hidden = False
-        sp.detach()
-        root.add(sp)               # last added draws in front
-        fly["cards"].append([c, float(x), float(TOP), float(vx), -2.0])
-        return True
-
-    def cascade_frame():
-        fly["tick"] += 1
-        if fly["tick"] % FLY_EVERY == 0:
-            launch()
-        alive = []
-        for f in fly["cards"]:
-            c, x, y, vx, vy = f
-            vy += FLY_G
-            x += vx
-            y += vy
-            if y + CARD_H >= BOTTOM:
-                y = BOTTOM - CARD_H
-                vy = -vy * FLY_BOUNCE
-                if -vy < 2.0:
-                    # a card that has bounced its energy away would sit
-                    # on the floor for ever; one push keeps it hopping
-                    # until its own sideways speed carries it off, which
-                    # is how the cascade ENDS rather than piling up
-                    vy = -6.0
-            if x < -CARD_W or x > W:
-                sprites[c].hidden = True
-                continue
-            sprites[c].x_pos = int(x)
-            sprites[c].y_pos = int(y)
-            f[1], f[2], f[3], f[4] = x, y, vx, vy
-            alive.append(f)
-        fly["cards"] = alive
-        # done when the foundations are empty and the air is clear
-        if not fly["cards"] and not any(piles[P_FOUND + i] for i in range(4)):
-            stop_cascade()
-
-    def frame(_s):
-        if fly["on"]:
-            cascade_frame()
-        return True
-
-    # ------------------------------------------------------------ moves
-    def do_move(src, dst, n=1, record=True):
-        cards = piles[src][-n:]
-        del piles[src][-n:]
-        piles[dst].extend(cards)
-        flipped = False
-        if src >= P_TAB:
-            d = down[src - P_TAB]
-            if d and d == len(piles[src]):      # uncovered a face-down card
-                down[src - P_TAB] = d - 1
-                flipped = True
-        if record:
-            undo.append((n, src, dst, flipped))
-            stats["moves"] += 1
-        relayout()
-        click(64 if dst >= P_TAB else 90)
-        check_win()
-
-    def undo_move(_v=None):
-        if not undo:
-            return
-        n, src, dst, flipped = undo.pop()
-        if flipped:
-            down[src - P_TAB] += 1
-        cards = piles[dst][-n:]
-        del piles[dst][-n:]
-        piles[src].extend(cards)
-        stats["moves"] += 1
-        banner.hidden = banner_bg.hidden = True
-        stats["won"] = False
-        relayout()
-        click(50)
-
-    def deal(_v=None):
-        if piles[P_STOCK]:
-            # golf turns ONE, always: there is no draw-3 and no second
-            # pass, so the stock is a countdown rather than a loop
-            n = 1 if golf() else min(stats["draw"], len(piles[P_STOCK]))
-            n = min(n, len(piles[P_STOCK]))
-            cards = piles[P_STOCK][-n:]
-            del piles[P_STOCK][-n:]
-            cards.reverse()            # turned over as a packet
-            piles[P_WASTE].extend(cards)
-            undo.append((n, P_STOCK, P_WASTE, False))
-            stats["moves"] += 1
-            if golf():
-                relayout()
-                click(96, 0.2)
-                check_win()          # that may have been the last card
-                return
-        elif piles[P_WASTE] and not golf():
-            piles[P_STOCK].extend(reversed(piles[P_WASTE]))
-            del piles[P_WASTE][:]
-            undo.append((0, P_STOCK, P_WASTE, False))   # marker: a recycle
-            stats["deals"] += 1
-        relayout()
-        click(96, 0.2)
-
-    def to_foundation(p):
-        """The tap shortcut: send this pile's top card home if it can go."""
-        if not piles[p]:
-            return False
-        card = piles[p][-1]
-        if golf():
-            if p >= P_TAB and accepts(P_WASTE, card):
-                do_move(p, P_WASTE)
-                return True
-            return False
-        for f in range(P_FOUND, P_FOUND + 4):
-            if accepts(f, card):
-                do_move(p, f)
-                return True
-        return False
-
-    # ---------------------------------------------------------- dealing
-    def new_game(_v=None):
-        # a deal during the win cascade: the flyers are cards this deck
-        # is about to hand out again, so they stop being in the air
-        # before anything is dealt into them
-        fly["on"] = False
-        del fly["cards"][:]
-        deck = list(range(N_CARDS))
-        # MicroPython's random has no shuffle, so Fisher-Yates by hand.
-        # The seed matters: a device with no clock boots at the same
-        # moment every time, and dealing the same game twice would be a
-        # memorable bug — so stir in AMY's running tick as well.
-        #
-        # Both clocks advance only as audio blocks render, so a deal
-        # before the device makes sound reads 0 from each and is the
-        # memorable bug. The deal counter is the term that always moves.
-        _deals[0] += 1
-        random.seed((synth.ticks_ms() ^ (synth.seq_tick() << 7) ^
-                     (_deals[0] * 0x9E3779B1) ^ 0x5EED) & 0x7FFFFFFF)
-        for i in range(N_CARDS - 1, 0, -1):
-            j = random.randrange(i + 1)
-            deck[i], deck[j] = deck[j], deck[i]
-        for p in range(P_TAB + 7):
-            del piles[p][:]
-        if golf():
-            # seven columns of five, ALL face up: nothing is hidden in
-            # golf, which is why it plays in a couple of minutes
-            for i in range(GOLF_COLS):
-                down[i] = 0
-                for _ in range(GOLF_ROWS):
-                    piles[P_TAB + i].append(deck.pop())
-            piles[P_STOCK].extend(deck)      # the other 17
-            piles[P_WASTE].append(piles[P_STOCK].pop())   # start it off
-        else:
-            for i in range(7):
-                down[i] = i
-                for _ in range(i + 1):
-                    piles[P_TAB + i].append(deck.pop())
-            piles[P_STOCK].extend(deck)
-        del undo[:]
-        stats["moves"] = stats["deals"] = 0
-        stats["won"] = False
-        banner.hidden = banner_bg.hidden = True
-        relayout()
-        click(80, 0.3)
-
-    def toggle_draw(_v=None):
-        stats["draw"] = 1 if stats["draw"] == 3 else 3
-        draw_b.label = "draw %d" % stats["draw"]
-        relayout()
-
-    def toggle_game(_v=None):
-        stats["game"] = "golf" if stats["game"] == "klondike" else "klondike"
-        game_b.label = "game: %s" % stats["game"]
-        # golf turns one card at a time and has no second pass, so the
-        # draw control is not "set to 1" — it does not exist
-        draw_b.node.hidden = golf()
-        new_game()
-    game_b.callback = toggle_game
-
-    new_b.callback = new_game
-    undo_b.callback = undo_move
-    draw_b.callback = toggle_draw
-
-    # ------------------------------------------------------------ input
-    # ONE handler, on the app's own GROUP, doing its own hit test.
-    #
-    # Two things forced this. A handler per card sprite — letting surfer's
-    # dispatch be the hit test — cannot work, because picking a card up
-    # has to raise it above the others, raising means detach + re-add, and
-    # DETACHING THE CAPTURED NODE RELEASES THE CAPTURE: the drag died on
-    # its first move. And the handler cannot go on the felt rect either,
-    # because surfer hit-tests the TOPMOST node and then walks up its
-    # ANCESTORS for a handler — a rect sitting behind the cards is a
-    # sibling, not an ancestor, so it never hears a thing. The group is
-    # the ancestor of every card, and the buttons keep their own handlers,
-    # which are found first on the way up.
-    drag = {"cards": [], "src": None, "dx": 0, "dy": 0, "ox": 0, "oy": 0,
-            "moved": False}
-
-    def pile_at(x, y):
-        """Which pile is under this point? Tableau columns are generous —
-        a long fan is taller than one card, and dropping onto the run you
-        can see should work."""
-        for p in range(P_TAB, P_TAB + 7):
-            px = pile_x(p)
-            if px <= x < px + CARD_W:
-                py = pile_y(p)
-                offs = fan(p)
-                bottom = py + (offs[-1] if piles[p] else 0) + CARD_H
-                if py <= y < max(bottom, py + CARD_H):
-                    return p
-        for p in (P_STOCK, P_WASTE, P_FOUND, P_FOUND + 1, P_FOUND + 2,
-                  P_FOUND + 3):
-            px, py = pile_x(p), pile_y(p)
-            if px <= x < px + CARD_W and py <= y < py + CARD_H:
-                return p
-        return None
-
-    def card_at(x, y):
-        """Topmost card under the point, as (pile, index).
-
-        Split on the BAND first, not on x. The top row sits directly above
-        the columns and shares their x: the waste is over column 1 and the
-        four foundations are over columns 3..6. Testing columns first and
-        giving up when their y missed meant the waste could only be
-        grabbed by the sliver of the top card that overhangs into the gap,
-        and a card could never be taken back off a foundation at all."""
-        if y >= TABLEAU_Y:
-            for p in range(P_TAB, P_TAB + 7):
-                px = pile_x(p)
-                if not (px <= x < px + CARD_W):
+        def cascade_frame():
+            self.fly_tick += 1
+            if self.fly_tick % FLY_EVERY == 0:
+                launch()
+            alive = []
+            for f in self.flyers:
+                c, x, y, vx, vy = f
+                vy += FLY_G
+                x += vx
+                y += vy
+                if y + CARD_H >= BOTTOM:
+                    y = BOTTOM - CARD_H
+                    vy = -vy * FLY_BOUNCE
+                    if -vy < 2.0:
+                        # a card that has bounced its energy away would sit
+                        # on the floor for ever; one push keeps it hopping
+                        # until its own sideways speed carries it off, which
+                        # is how the cascade ENDS rather than piling up
+                        vy = -6.0
+                if x < -CARD_W or x > W:
+                    sprites[c].hidden = True
                     continue
-                offs, col = fan(p), piles[p]
-                for i in range(len(col) - 1, -1, -1):
-                    cy = pile_y(p) + offs[i]
-                    if cy <= y < cy + CARD_H:
-                        return p, i
-            return None, -1
+                sprites[c].x_pos = int(x)
+                sprites[c].y_pos = int(y)
+                f[1], f[2], f[3], f[4] = x, y, vx, vy
+                alive.append(f)
+            self.flyers = alive
+            # done when the foundations are empty and the air is clear
+            if not self.flyers and not any(piles[P_FOUND + i] for i in range(4)):
+                stop_cascade()
 
-        py = pile_y(P_WASTE)
-        if not (py <= y < py + CARD_H):
-            return None, -1
-        waste = piles[P_WASTE]
-        if waste:
-            # anywhere on the fan takes the TOP card — the older two are
-            # showing only to tell you what went by, and every solitaire
-            # ever written lets you grab the pile rather than aim at it
-            wx = pile_x(P_WASTE)
-            span = (min(3, len(waste)) - 1) * 20 + CARD_W
-            if wx <= x < wx + span:
-                return P_WASTE, len(waste) - 1
-        for p in (P_STOCK, P_FOUND, P_FOUND + 1, P_FOUND + 2, P_FOUND + 3):
-            px = pile_x(p)
-            if px <= x < px + CARD_W and piles[p]:
-                return p, len(piles[p]) - 1
-        return None, -1
+        self.cascade_frame = cascade_frame
 
-    def table_touch(phase, x, y):
-        # a tap during the cascade ends it, which is what the original
-        # does — you have seen it, and the banner is the point
-        if fly["on"] and phase == surfer.TOUCH_DOWN:
-            stop_cascade()
-            return
-        if stats["won"] and phase == surfer.TOUCH_DOWN:
+        # ------------------------------------------------------------ moves
+        def do_move(src, dst, n=1, record=True):
+            cards = piles[src][-n:]
+            del piles[src][-n:]
+            piles[dst].extend(cards)
+            flipped = False
+            if src >= P_TAB:
+                d = down[src - P_TAB]
+                if d and d == len(piles[src]):      # uncovered a face-down card
+                    down[src - P_TAB] = d - 1
+                    flipped = True
+            if record:
+                undo.append((n, src, dst, flipped))
+                stats["moves"] += 1
+            relayout()
+            click(64 if dst >= P_TAB else 90)
+            check_win()
+
+        def undo_move(_v=None):
+            if not undo:
+                return
+            n, src, dst, flipped = undo.pop()
+            if flipped:
+                down[src - P_TAB] += 1
+            cards = piles[dst][-n:]
+            del piles[dst][-n:]
+            piles[src].extend(cards)
+            stats["moves"] += 1
             banner.hidden = banner_bg.hidden = True
             stats["won"] = False
-            return
-        if phase == surfer.TOUCH_DOWN:
-            p, i = card_at(x, y)
-            drag["cards"] = []
-            drag["moved"] = False
-            drag["src"] = p
-            if p is None:
-                # an empty pile is still a place to drop, and the empty
-                # stock is the recycle button
-                # ...including the EMPTY stock, which is the recycle
-                # button. Resolved on UP like the full stock, or a tap
-                # would deal twice: once here and once there.
-                drag["src"] = pile_at(x, y)
-                return
-            if p == P_STOCK:
-                return                     # resolved on UP, so a tap deals
-            if not face_up_at(p, i) or not movable_run(p, i):
-                drag["src"] = None
-                return
-            c = piles[p][i]
-            drag["cards"] = piles[p][i:]
-            drag["dx"] = x - sprites[c].x_pos
-            drag["dy"] = y - sprites[c].y_pos
-            drag["ox"], drag["oy"] = x, y
-            for n in drag["cards"]:        # lift the run above the table
-                sprites[n].detach()
-                root.add(sprites[n])
-        elif phase == surfer.TOUCH_MOVE:
-            if not drag["cards"]:
-                return
-            if not drag["moved"]:
-                # a finger is never still: without a slop a tap wobbles by
-                # a pixel, counts as a drag, and lands back where it
-                # started instead of flying to a foundation
-                dx, dy = x - drag["ox"], y - drag["oy"]
-                if dx * dx + dy * dy < TAP_SLOP * TAP_SLOP:
-                    return
-                drag["moved"] = True
-            for k, n in enumerate(drag["cards"]):
-                sprites[n].x_pos = x - drag["dx"]
-                sprites[n].y_pos = y - drag["dy"] + k * FAN_UP
-        else:                              # UP
-            if drag["src"] == P_STOCK and not drag["moved"]:
-                deal()
-            elif drag["cards"]:
-                if not drag["moved"]:
-                    # a tap: try to send it home, else just put it back
-                    if not (len(drag["cards"]) == 1
-                            and to_foundation(drag["src"])):
-                        relayout()
-                else:
-                    dst = pile_at(x - drag["dx"] + CARD_W // 2,
-                                  y - drag["dy"] + CARD_H // 2)
-                    if (dst is not None and dst != drag["src"]
-                            and accepts(dst, drag["cards"][0],
-                                        len(drag["cards"]))):
-                        do_move(drag["src"], dst, len(drag["cards"]))
-                    else:
-                        relayout()         # illegal: snap back
-            drag["cards"] = []
-            drag["src"] = None
+            relayout()
+            click(50)
 
-    scr.group.on_touch = table_touch
+        def deal(_v=None):
+            if piles[P_STOCK]:
+                # golf turns ONE, always: there is no draw-3 and no second
+                # pass, so the stock is a countdown rather than a loop
+                n = 1 if golf() else min(stats["draw"], len(piles[P_STOCK]))
+                n = min(n, len(piles[P_STOCK]))
+                cards = piles[P_STOCK][-n:]
+                del piles[P_STOCK][-n:]
+                cards.reverse()            # turned over as a packet
+                piles[P_WASTE].extend(cards)
+                undo.append((n, P_STOCK, P_WASTE, False))
+                stats["moves"] += 1
+                if golf():
+                    relayout()
+                    click(96, 0.2)
+                    check_win()          # that may have been the last card
+                    return
+            elif piles[P_WASTE] and not golf():
+                piles[P_STOCK].extend(reversed(piles[P_WASTE]))
+                del piles[P_WASTE][:]
+                undo.append((0, P_STOCK, P_WASTE, False))   # marker: a recycle
+                stats["deals"] += 1
+            relayout()
+            click(96, 0.2)
+
+        def to_foundation(p):
+            """The tap shortcut: send this pile's top card home if it can go."""
+            if not piles[p]:
+                return False
+            card = piles[p][-1]
+            if golf():
+                if p >= P_TAB and accepts(P_WASTE, card):
+                    do_move(p, P_WASTE)
+                    return True
+                return False
+            for f in range(P_FOUND, P_FOUND + 4):
+                if accepts(f, card):
+                    do_move(p, f)
+                    return True
+            return False
+
+        # ---------------------------------------------------------- dealing
+        def new_game(_v=None):
+            # a deal during the win cascade: the flyers are cards this deck
+            # is about to hand out again, so they stop being in the air
+            # before anything is dealt into them
+            self.flying = False
+            del self.flyers[:]
+            deck = list(range(N_CARDS))
+            # MicroPython's random has no shuffle, so Fisher-Yates by hand.
+            # The seed matters: a device with no clock boots at the same
+            # moment every time, and dealing the same game twice would be a
+            # memorable bug — so stir in AMY's running tick as well.
+            #
+            # Both clocks advance only as audio blocks render, so a deal
+            # before the device makes sound reads 0 from each and is the
+            # memorable bug. The deal counter is the term that always moves.
+            _deals[0] += 1
+            random.seed((synth.ticks_ms() ^ (synth.seq_tick() << 7) ^
+                         (_deals[0] * 0x9E3779B1) ^ 0x5EED) & 0x7FFFFFFF)
+            for i in range(N_CARDS - 1, 0, -1):
+                j = random.randrange(i + 1)
+                deck[i], deck[j] = deck[j], deck[i]
+            for p in range(P_TAB + 7):
+                del piles[p][:]
+            if golf():
+                # seven columns of five, ALL face up: nothing is hidden in
+                # golf, which is why it plays in a couple of minutes
+                for i in range(GOLF_COLS):
+                    down[i] = 0
+                    for _ in range(GOLF_ROWS):
+                        piles[P_TAB + i].append(deck.pop())
+                piles[P_STOCK].extend(deck)      # the other 17
+                piles[P_WASTE].append(piles[P_STOCK].pop())   # start it off
+            else:
+                for i in range(7):
+                    down[i] = i
+                    for _ in range(i + 1):
+                        piles[P_TAB + i].append(deck.pop())
+                piles[P_STOCK].extend(deck)
+            del undo[:]
+            stats["moves"] = stats["deals"] = 0
+            stats["won"] = False
+            banner.hidden = banner_bg.hidden = True
+            relayout()
+            click(80, 0.3)
+
+        def toggle_draw(_v=None):
+            stats["draw"] = 1 if stats["draw"] == 3 else 3
+            draw_b.label = "draw %d" % stats["draw"]
+            relayout()
+
+        def toggle_game(_v=None):
+            stats["game"] = "golf" if stats["game"] == "klondike" else "klondike"
+            game_b.label = "game: %s" % stats["game"]
+            # golf turns one card at a time and has no second pass, so the
+            # draw control is not "set to 1" — it does not exist
+            draw_b.node.hidden = golf()
+            new_game()
+        game_b.callback = toggle_game
+
+        new_b.callback = new_game
+        undo_b.callback = undo_move
+        draw_b.callback = toggle_draw
+
+        # ------------------------------------------------------------ input
+        # ONE handler, on the app's own GROUP, doing its own hit test.
+        #
+        # Two things forced this. A handler per card sprite — letting surfer's
+        # dispatch be the hit test — cannot work, because picking a card up
+        # has to raise it above the others, raising means detach + re-add, and
+        # DETACHING THE CAPTURED NODE RELEASES THE CAPTURE: the drag died on
+        # its first move. And the handler cannot go on the felt rect either,
+        # because surfer hit-tests the TOPMOST node and then walks up its
+        # ANCESTORS for a handler — a rect sitting behind the cards is a
+        # sibling, not an ancestor, so it never hears a thing. The group is
+        # the ancestor of every card, and the buttons keep their own handlers,
+        # which are found first on the way up.
+        drag = {"cards": [], "src": None, "dx": 0, "dy": 0, "ox": 0, "oy": 0,
+                "moved": False}
+
+        def pile_at(x, y):
+            """Which pile is under this point? Tableau columns are generous —
+            a long fan is taller than one card, and dropping onto the run you
+            can see should work."""
+            for p in range(P_TAB, P_TAB + 7):
+                px = pile_x(p)
+                if px <= x < px + CARD_W:
+                    py = pile_y(p)
+                    offs = fan(p)
+                    bottom = py + (offs[-1] if piles[p] else 0) + CARD_H
+                    if py <= y < max(bottom, py + CARD_H):
+                        return p
+            for p in (P_STOCK, P_WASTE, P_FOUND, P_FOUND + 1, P_FOUND + 2,
+                      P_FOUND + 3):
+                px, py = pile_x(p), pile_y(p)
+                if px <= x < px + CARD_W and py <= y < py + CARD_H:
+                    return p
+            return None
+
+        def card_at(x, y):
+            """Topmost card under the point, as (pile, index).
+
+            Split on the BAND first, not on x. The top row sits directly above
+            the columns and shares their x: the waste is over column 1 and the
+            four foundations are over columns 3..6. Testing columns first and
+            giving up when their y missed meant the waste could only be
+            grabbed by the sliver of the top card that overhangs into the gap,
+            and a card could never be taken back off a foundation at all."""
+            if y >= TABLEAU_Y:
+                for p in range(P_TAB, P_TAB + 7):
+                    px = pile_x(p)
+                    if not (px <= x < px + CARD_W):
+                        continue
+                    offs, col = fan(p), piles[p]
+                    for i in range(len(col) - 1, -1, -1):
+                        cy = pile_y(p) + offs[i]
+                        if cy <= y < cy + CARD_H:
+                            return p, i
+                return None, -1
+
+            py = pile_y(P_WASTE)
+            if not (py <= y < py + CARD_H):
+                return None, -1
+            waste = piles[P_WASTE]
+            if waste:
+                # anywhere on the fan takes the TOP card — the older two are
+                # showing only to tell you what went by, and every solitaire
+                # ever written lets you grab the pile rather than aim at it
+                wx = pile_x(P_WASTE)
+                span = (min(3, len(waste)) - 1) * 20 + CARD_W
+                if wx <= x < wx + span:
+                    return P_WASTE, len(waste) - 1
+            for p in (P_STOCK, P_FOUND, P_FOUND + 1, P_FOUND + 2, P_FOUND + 3):
+                px = pile_x(p)
+                if px <= x < px + CARD_W and piles[p]:
+                    return p, len(piles[p]) - 1
+            return None, -1
+
+        def table_touch(phase, x, y):
+            # a tap during the cascade ends it, which is what the original
+            # does — you have seen it, and the banner is the point
+            if self.flying and phase == surfer.TOUCH_DOWN:
+                stop_cascade()
+                return
+            if stats["won"] and phase == surfer.TOUCH_DOWN:
+                banner.hidden = banner_bg.hidden = True
+                stats["won"] = False
+                return
+            if phase == surfer.TOUCH_DOWN:
+                p, i = card_at(x, y)
+                drag["cards"] = []
+                drag["moved"] = False
+                drag["src"] = p
+                if p is None:
+                    # an empty pile is still a place to drop, and the empty
+                    # stock is the recycle button
+                    # ...including the EMPTY stock, which is the recycle
+                    # button. Resolved on UP like the full stock, or a tap
+                    # would deal twice: once here and once there.
+                    drag["src"] = pile_at(x, y)
+                    return
+                if p == P_STOCK:
+                    return                     # resolved on UP, so a tap deals
+                if not face_up_at(p, i) or not movable_run(p, i):
+                    drag["src"] = None
+                    return
+                c = piles[p][i]
+                drag["cards"] = piles[p][i:]
+                drag["dx"] = x - sprites[c].x_pos
+                drag["dy"] = y - sprites[c].y_pos
+                drag["ox"], drag["oy"] = x, y
+                for n in drag["cards"]:        # lift the run above the table
+                    sprites[n].detach()
+                    root.add(sprites[n])
+            elif phase == surfer.TOUCH_MOVE:
+                if not drag["cards"]:
+                    return
+                if not drag["moved"]:
+                    # a finger is never still: without a slop a tap wobbles by
+                    # a pixel, counts as a drag, and lands back where it
+                    # started instead of flying to a foundation
+                    dx, dy = x - drag["ox"], y - drag["oy"]
+                    if dx * dx + dy * dy < TAP_SLOP * TAP_SLOP:
+                        return
+                    drag["moved"] = True
+                for k, n in enumerate(drag["cards"]):
+                    sprites[n].x_pos = x - drag["dx"]
+                    sprites[n].y_pos = y - drag["dy"] + k * FAN_UP
+            else:                              # UP
+                if drag["src"] == P_STOCK and not drag["moved"]:
+                    deal()
+                elif drag["cards"]:
+                    if not drag["moved"]:
+                        # a tap: try to send it home, else just put it back
+                        if not (len(drag["cards"]) == 1
+                                and to_foundation(drag["src"])):
+                            relayout()
+                    else:
+                        dst = pile_at(x - drag["dx"] + CARD_W // 2,
+                                      y - drag["dy"] + CARD_H // 2)
+                        if (dst is not None and dst != drag["src"]
+                                and accepts(dst, drag["cards"][0],
+                                            len(drag["cards"]))):
+                            do_move(drag["src"], dst, len(drag["cards"]))
+                        else:
+                            relayout()         # illegal: snap back
+                drag["cards"] = []
+                drag["src"] = None
+
+        root.group.on_touch = table_touch
+
+        self.snd = snd
+        self.flying, self.flyers = False, []
+        self.fly_tick, self.fly_which = 0, 0
+        _view["relayout"] = relayout
+        _view["piles"] = piles
+        _view["win"] = start_cascade
+        _view["app"] = self
+        new_game()
+
+    def frame(self):
+        if self.flying:
+            self.cascade_frame()
+        return True
 
     # ------------------------------------------------------------ hooks
-    def sleep(_s=None):
-        snd.mute()                     # noises, not music: they stop
+    def deactivate(self):
+        self.snd.mute()                    # noises, not music: they stop
 
-    def wake(_s=None):
-        snd.unmute()
+    def activate(self):
+        self.snd.unmute()
 
-    def bye(_s=None):
-        snd.release()
-
-    fly = {"on": False, "cards": [], "tick": 0, "which": 0}
-    _view["relayout"] = relayout
-    _view["fly"] = fly
-    _view["piles"] = piles
-    _view["win"] = start_cascade
-    scr.frame_cb = frame
-    scr.activate_cb = wake
-    scr.deactivate_cb = sleep
-    scr.quit_cb = bye
-    new_game()
-    scr.present()
-    if __name__ == "__main__":
-        ui.run_standalone()
+    def closing(self):
+        self.snd.release()
 
 
 if __name__ == "__main__":
     surfer.init(ui.W, ui.H)
-main()
+Solitaire().present()
+if __name__ == "__main__":
+    ui.run_standalone()
