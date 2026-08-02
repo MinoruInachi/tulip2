@@ -149,6 +149,10 @@ def due():
 running = {}
 _order = []
 _current = [None]
+# Focus order, most-recently-left first, and never containing the app on
+# screen. What quit() hands back to. Distinct from _order, which is START
+# order and is what the task bar and ^Tab walk.
+_recent = []
 
 
 # The most apps that can be alive at once, not counting the REPL. This
@@ -949,6 +953,13 @@ class UIScreen:
             return self
         if was is not None:
             was.deactivate()
+            # ...and it becomes the app quitting this one goes BACK to.
+            # See _recent: focus order, which is not start order.
+            if was in _recent:
+                _recent.remove(was)
+            _recent.insert(0, was)
+        if self in _recent:
+            _recent.remove(self)
         _current[0] = self
         self.active = True
         self.group.hidden = False
@@ -996,11 +1007,34 @@ class UIScreen:
         running.pop(self.name, None)
         if self in _order:
             _order.remove(self)
+        if self in _recent:
+            _recent.remove(self)     # never hold a destroyed screen
         self.group.destroy()
         if _current[0] is self:
             _current[0] = None
-            if _order:
-                _order[0].present()   # the oldest survivor: the REPL
+            # BACK TO WHERE YOU CAME FROM, not to the REPL. Quitting is
+            # how you finish with an app, and what you were doing before
+            # it is almost always what you want next: /run an app from
+            # friend, quit it, and you are in friend again. This used to
+            # present _order[0] — the oldest survivor, i.e. always the
+            # REPL — so every quit dropped you at the prompt however deep
+            # you were.
+            #
+            # _recent is focus order, which is NOT start order: ^Tab, the
+            # launcher and an app presenting itself all go through
+            # present(), so all of them count. Entries are dropped as
+            # they quit, so the loop cannot resurrect a destroyed screen;
+            # _order[0] is the floor, and with nothing else running that
+            # is the REPL, which is right.
+            nxt = None
+            for scr in _recent:
+                if scr in _order:
+                    nxt = scr
+                    break
+            if nxt is None and _order:
+                nxt = _order[0]
+            if nxt is not None:
+                nxt.present()
         _build_bar()
 
     def switch(self):

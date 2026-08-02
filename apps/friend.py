@@ -561,7 +561,17 @@ def read_app(name):
         # bytes. Sending it back would be most of the request and the
         # model has no reason to read it — it names art by path and the
         # server bakes it again.
+        #
+        # But it must know WHAT ART IS THERE, because the server replaces
+        # assets.py with whatever the new answer's block says: a name the
+        # model forgets to re-list is a picture deleted from an app whose
+        # code still draws it. bake() leaves the manifest in the file as
+        # comments for exactly this, so send those lines and none of the
+        # bytes — a few dozen characters instead of a hundred kilobytes.
         if fn == "assets.py":
+            man = assets_manifest(name)
+            if man:
+                out["assets"] = man
             continue
         try:
             with open("%s/%s/%s" % (state["root"], name, fn)) as f:
@@ -569,6 +579,22 @@ def read_app(name):
         except OSError:
             pass
     return out
+
+
+def assets_manifest(name):
+    """The `NAME = path @ size` lines baked into the app's assets.py."""
+    lines = []
+    try:
+        with open("%s/%s/assets.py" % (state["root"], name)) as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith("#") and "=" in line and "@" in line:
+                    body = line.lstrip("#").strip()
+                    if body[:1].isupper():
+                        lines.append(body)
+    except OSError:
+        pass
+    return "\n".join(lines)
 
 
 def write_app(name, files):

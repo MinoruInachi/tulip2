@@ -181,7 +181,9 @@ The user asked for one difference; give them exactly that difference.
 Output the complete file and NOTHING else — no explanation, no preamble.
 
 Optionally, an assets block FIRST if the app needs pictures (see the
-art tool), then the code:
+art tool), then the code. THE BLOCK IS THE WHOLE ASSET LIST, not the
+new part of it: assets.py is rewritten from it, so anything you leave
+out is deleted even if the code still draws it.
 
 ```assets
 SHIP = 2d/Simple Space/ship_A.png @ 48
@@ -205,9 +207,24 @@ def frame_request(request: str, app: str, files: dict[str, str] | None) -> str:
         out.append("The user is working on an app called `%s`. Modify it to "
                    "satisfy the request — keep everything else as it is."
                    % app)
+        # The art it already has, as the block that baked it. NOT the
+        # bytes: those are most of a request and there is nothing in them
+        # to read. This is here because assets.py is REPLACED by the new
+        # answer's block, so a name left out is a picture deleted from
+        # under code that still draws it.
+        art = files.get("assets")
         for name, text in sorted(files.items()):
+            if name == "assets":
+                continue
             body = (text or "")[:24000]
             out.append("<file name=\"%s\">\n%s\n</file>" % (name, body))
+        if art:
+            out.append("This app already has art, baked from this block:\n"
+                       "```assets\n%s\n```\n"
+                       "assets.py is REPLACED by whatever block you output, "
+                       "so repeat every line above that the code still uses, "
+                       "verbatim, and add any new ones. Dropping a line "
+                       "deletes that picture." % art)
     else:
         out.append("The user is making a NEW app called `%s`." % app)
     out.append("<request>\n%s\n</request>" % request.strip())

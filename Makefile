@@ -171,7 +171,7 @@ app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(AP
 app-run: app
 	open "$(APP_DIR)"
 
-.PHONY: submodules mac run test test-edit bench-edit shots test-rally fontshow test-fontshow test-fontshow-glyphs \
+.PHONY: submodules mac run test test-edit bench-edit shots test-rally fontshow test-fontshow test-fontshow-glyphs test-back \
         web web-run \
         esp32-p4 esp32-p4-flash \
         esp32-p4x esp32-p4x-flash esp32-p4-drums esp32-p4x-drums clean
@@ -455,6 +455,11 @@ fontshow: mac
 
 # headless: one screenshot per page, so a font rebake can be eyeballed
 # without a window. Page count follows the fonts, hence the glob.
+# Quitting an app returns to the one you came from, not to the REPL.
+test-back: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		$(MPY_UNIX) $(abspath tools)/test_back.py
+
 # The glyph tab, driven: picking a face rebuilds the table, the table
 # matches Font.codepoints(), and a mono face really does carry CP437. A
 # screenshot cannot show this -- a missing glyph draws as '?', which is

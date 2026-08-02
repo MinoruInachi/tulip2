@@ -724,6 +724,27 @@ def _art(code: str, manifest: str) -> dict:
             out["missing"].add(name)
             out["why_missing"].append(
                 next((b for b in bad if b.startswith(name + ":")), name))
+
+    # ...AND THE SAME QUESTION THE OTHER WAY ROUND, which is the half that
+    # was missing and the half that bites on an UPDATE.
+    #
+    # assets.py is REPLACED, not merged -- the server bakes exactly this
+    # manifest and the app folder gets that file. On a second round the
+    # model is shown main.py and the art it already has, and if it drops a
+    # name from the block while the code still draws it, that picture is
+    # gone from the folder. Checking only "did the manifest bake" cannot
+    # see it: the manifest is fine, it is just SHORT.
+    #
+    # Symptom before this: round one works, round two writes both files
+    # and the app dies on its first frame with AttributeError: 'assets'
+    # has no attribute 'SHIP' -- the failure the comment above is about,
+    # arriving from the one direction it did not cover.
+    for name in sorted(set(re.findall(r"\bassets\.([A-Z][A-Z0-9_]*)\b", code))):
+        if name not in got:
+            out["missing"].add(name)
+            out["why_missing"].append(
+                "%s: the code draws assets.%s but the assets block does not "
+                "list it, and assets.py is replaced by that block" % (name, name))
     if wants:
         try:
             text, out["used"] = assets.bake(wants)

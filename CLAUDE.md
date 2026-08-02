@@ -132,6 +132,17 @@ rest back IN ORDER. Two things follow:
 
 - **^Q never takes app #0.** The REPL is the thing there is nothing to
   quit to, which is why the bar gives it no close box either.
+- **Quitting goes BACK TO WHERE YOU CAME FROM**, not to the REPL.
+  `ui._recent` is FOCUS order — most recently left first — as against
+  `_order`, which is START order and is what the bar and ^Tab walk.
+  Quit used to present `_order[0]`, the oldest survivor, i.e. always the
+  REPL: `/run` an app from friend, quit it, and you were at the prompt
+  instead of back in friend, however deep you had gone. Everything that
+  changes the app on screen goes through `present()`, so ^Tab and the
+  launcher count as focus too. A screen is dropped from `_recent` as it
+  quits, because handing back to a destroyed one is a use-after-free of
+  its node tree; `_order[0]` is the floor, and with nothing else running
+  that is the REPL, which is right. `make test-back`.
 - **An app can hold ^Q for as long as it needs**, via a `holds_quit_key`
   predicate. The editor holds it while one of pye's prompts is open,
   because there ^Q is the only Cancel there is (^C, its other one, is
@@ -508,14 +519,39 @@ bare at the prompt starts it, the way you would type `claude` — the
 first because that is what typing `claude` in a terminal means and this
 machine has ONE working directory.
 
-**What it does today is echo**, and the screen says so in the header and
-again in `/help`. That is the point of the stub: the thing worth getting
-right first is the SHAPE, and a canned reply fills a transcript perfectly
-well while you look at it. The model goes behind `reply()`, and it will
-have to answer LATER than there — an app may not sit and wait for a
-socket, so `net.py`'s non-blocking fetch is the shape: send, print a
-"thinking" line, let a callback add the answer. Nothing else on the
-screen changes for it.
+**It writes apps.** `server/` is the other half — a FastAPI service that
+prompts a model with surfer's and tulip5's own reference docs, and hands
+back a folder: `myapp/main.py`, plus `myapp/assets.py` when the app uses
+art. The answer arrives LATER than the call, because an app may not sit
+and wait for a socket: `net.py`'s non-blocking fetch is the shape — send,
+print a "thinking" line, let a callback add the reply.
+
+**AN APP CANNOT ASK FOR ART THAT DOES NOT EXIST.** The model searches an
+INDEX of the real Kenney library and names paths out of it; a path it
+invents is refused before a byte is fetched, and art the CODE needs and
+cannot have is an error that stops the write rather than a note under
+"wrote main.py". An app that cannot start is not a smaller win than no
+app; it is a crash with a filename on it.
+
+**`assets.py` is REPLACED by each answer's block, not merged**, and that
+is the rule an update breaks if nothing guards it. The model is never
+shown the file — it is a hundred kilobytes of PNG literals with nothing
+in them to read — so on a second round it declares only the art it is
+adding, the server bakes exactly that, and the picture round one used is
+deleted from under code that still draws it. `AttributeError: 'assets'
+has no attribute 'SHIP'` on the first frame.
+
+Two halves to that, and it needs both. `bake()` leaves the manifest in
+`assets.py` AS COMMENTS (`#   SHIP = 2d/.../ship_A.png @ 48`), which
+costs nothing at import; `read_app` sends those lines and none of the
+bytes — 79 characters instead of 100 KB — and the prompt says the block
+is the WHOLE list. And `_art()` asks the question the other way round:
+which `assets.NAME` does the CODE use that the block does not list?
+Checking only "did the manifest bake" cannot see this, because the
+manifest is not wrong, it is SHORT. A name that fails either way goes
+into the same `missing` set the retry loop already drives, so the model
+is asked again with the reason and refused if the second answer is no
+better.
 
 It is **all textgrid**, the tracker's shape and for the tracker's reason:
 a chat is a column of text. One grid node and one backing rect however

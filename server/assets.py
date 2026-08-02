@@ -291,6 +291,18 @@ def bake(wants: list[tuple[str, str, int]]) -> tuple[str, list[dict]]:
         out.append("%s = %r" % (name, png))
         used.append({"name": name, "path": path, "size": size,
                      "bytes": len(png)})
+    # THE MANIFEST THAT MADE THIS FILE, so the next round can re-declare
+    # it. This file is REPLACED on every update, and the model is never
+    # shown its bytes (they are most of a request and it has no reason to
+    # read them), so without these lines it cannot know that SHIP exists
+    # and drops it from the block -- which deletes the picture the code
+    # still draws. A comment, not data: it costs nothing at import, and
+    # `friend` reads it back out of the file.
+    out.append("")
+    out.append("# ASSETS (the block that baked this; keep the lines you"
+               " still use)")
+    for name, path, size in wants:
+        out.append("#   %s = %s @ %d" % (name, path, size))
     out.append("")
     return "\n".join(out), used
 
