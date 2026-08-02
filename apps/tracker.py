@@ -1329,108 +1329,117 @@ def load_demo():
 
 
 # ---------------------------------------------------------------- app
-def main():
-    global grid
-    scr = ui.UIScreen("tracker")
-    scr.add(surfer.rect(0, 0, W, H, C_BG))
-    grid = surfer.textgrid(COLS, GROWS, C_INK, C_BG, ui.FONT_MONO)
-    grid.x_pos, grid.y_pos = GX, GY
-    scr.add(grid)
-    grid.on_touch = touch
+class Tracker(ui.App):
+    def build(self):
+        global grid
+        scr = self.ui
+        scr.add(surfer.rect(0, 0, W, H, C_BG))
+        grid = surfer.textgrid(COLS, GROWS, C_INK, C_BG, ui.FONT_MONO)
+        grid.x_pos, grid.y_pos = GX, GY
+        scr.add(grid)
+        grid.on_touch = touch
 
-    load_demo()
-    synth.tempo(120.0)
-    rebuild()
-    if seq.count < SLOT_LADDER[0]:
-        say("only %d sequencer slots were free" % seq.count, True)
+        load_demo()
+        synth.tempo(120.0)
+        rebuild()
+        if seq.count < SLOT_LADDER[0]:
+            say("only %d sequencer slots were free" % seq.count, True)
 
-    def frame(_s):
-        keys()
-        if state["seq_dirty"]:
-            rebuild()
-        if state["playing"]:
-            r = play_row()
-            if r != state["lit"]:
-                old = state["lit"]
-                state["lit"] = r
-                # The playhead is tracked whatever is on screen, so
-                # closing the picker does not leave the highlight a row
-                # behind — but it is only DRAWN over the pattern.
-                if state["mode"] == "pattern":
-                    if state["follow"]:
-                        state["row"] = r
-                        clamp_cursor()
-                        dirty()
-                    elif not state["dirty"]:
-                        # Only the two rows whose background changed, not
-                        # the screen: a full repaint eight times a second
-                        # is a cost a playhead has no business having.
-                        for rr in (old, r):
-                            if 0 <= rr - state["top"] < VIS:
-                                draw_row(rr - state["top"])
-                        draw_title()
-        if state["dirty"]:
-            state["dirty"] = False
-            draw_all()
-        elif state["msg"] and time.ticks_diff(time.ticks_ms(),
-                                              state["msg_at"]) >= 4000:
-            draw_status()
-        if state["mode"] == "prompt":
-            draw_prompt()
-        return True
+        def frame():
+            keys()
+            if state["seq_dirty"]:
+                rebuild()
+            if state["playing"]:
+                r = play_row()
+                if r != state["lit"]:
+                    old = state["lit"]
+                    state["lit"] = r
+                    # The playhead is tracked whatever is on screen, so
+                    # closing the picker does not leave the highlight a row
+                    # behind — but it is only DRAWN over the pattern.
+                    if state["mode"] == "pattern":
+                        if state["follow"]:
+                            state["row"] = r
+                            clamp_cursor()
+                            dirty()
+                        elif not state["dirty"]:
+                            # Only the two rows whose background changed, not
+                            # the screen: a full repaint eight times a second
+                            # is a cost a playhead has no business having.
+                            for rr in (old, r):
+                                if 0 <= rr - state["top"] < VIS:
+                                    draw_row(rr - state["top"])
+                            draw_title()
+            if state["dirty"]:
+                state["dirty"] = False
+                draw_all()
+            elif state["msg"] and time.ticks_diff(time.ticks_ms(),
+                                                  state["msg_at"]) >= 4000:
+                draw_status()
+            if state["mode"] == "prompt":
+                draw_prompt()
+            return True
 
-    def wake(_s=None):
-        # The pattern is in C and never stopped, so there is nothing to
-        # restart. Tempo goes the other way round: ADOPT what the machine
-        # is on, or switching windows would drag every other app's clock.
-        dirty()
+        def wake():
+            # The pattern is in C and never stopped, so there is nothing to
+            # restart. Tempo goes the other way round: ADOPT what the machine
+            # is on, or switching windows would drag every other app's clock.
+            dirty()
 
-    def sleep(_s=None):
-        # A music box keeps playing while you are elsewhere — that is the
-        # whole point of several apps at once. Only a note played by HAND
-        # is stopped, because no sequencer is coming along to retrigger
-        # it and it would drone until you came back.
-        #
-        # The `live` test is not defensive padding: UIScreen runs the
-        # QUIT hook BEFORE deactivate (it has to — a refused quit must
-        # not leave the app hidden), so on the way out this runs after
-        # `bye` has already handed the synths back, and `all_off` on a
-        # released Synth raises. Found by make test-tracker, on the very
-        # last line of it.
-        if state["playing"]:
-            return
-        for ch in chans:
-            if ch.melodic.live:
-                ch.all_off()
+        def sleep():
+            # A music box keeps playing while you are elsewhere — that is the
+            # whole point of several apps at once. Only a note played by HAND
+            # is stopped, because no sequencer is coming along to retrigger
+            # it and it would drone until you came back.
+            #
+            # The `live` test is not defensive padding: UIScreen runs the
+            # QUIT hook BEFORE deactivate (it has to — a refused quit must
+            # not leave the app hidden), so on the way out this runs after
+            # `bye` has already handed the synths back, and `all_off` on a
+            # released Synth raises. Found by make test-tracker, on the very
+            # last line of it.
+            if state["playing"]:
+                return
+            for ch in chans:
+                if ch.melodic.live:
+                    ch.all_off()
 
-    def bye(_s=None):
-        # Quit means silence AND the numbers back: release() sends all
-        # notes off, num_voices=0 and wipes the sequencer block.
-        snd.release()
-        synth.send(sequencer_run=1)      # the machine's clock stays running
+        def bye():
+            # Quit means silence AND the numbers back: release() sends all
+            # notes off, num_voices=0 and wipes the sequencer block.
+            snd.release()
+            synth.send(sequencer_run=1)      # the machine's clock stays running
 
-    scr.frame_cb = frame
-    scr.activate_cb = wake
-    scr.deactivate_cb = sleep
-    scr.quit_cb = bye
-    # ^Q is the only Cancel a modal here has (Esc closes the surfer
-    # window, and ^C is tulip's interrupt), so hold it while one is up —
-    # the same bargain the editor strikes with its prompts.
-    scr.holds_quit_key = lambda: state["mode"] != "pattern"
+        self.run_frame = frame
+        self.wake = wake
+        self.sleep = sleep
+        self.bye = bye
+        # ^Q is the only Cancel a modal here has (Esc closes the surfer
+        # window, and ^C is tulip's interrupt), so hold it while one is
+        # up -- the same bargain the editor strikes with its prompts.
+        scr.holds_quit_key = lambda: state["mode"] != "pattern"
 
-    # surfer nodes cannot be walked from Python, so say what was drawn —
-    # the answer taskbar.layout() gives to the same problem.
-    scr.grid = grid
-    scr.state = state
-    scr.chans = chans
-    scr.seq = seq
-    scr.buttons = _btn_hits
+        # surfer nodes cannot be walked from Python, so say what was
+        # drawn -- the answer taskbar.layout() gives to the same problem.
+        self.grid = grid
+        self.state = state
+        self.chans = chans
+        self.seq = seq
+        self.buttons = _btn_hits
 
-    draw_all()
-    scr.present()
-    if __name__ == "__main__":
-        ui.run_standalone()
-    return scr
+        draw_all()
+
+    def frame(self):
+        return self.run_frame()
+
+    def activate(self):
+        self.wake()
+
+    def deactivate(self):
+        self.sleep()
+
+    def closing(self):
+        self.bye()
 
 
 grid = None
@@ -1438,6 +1447,9 @@ grid = None
 if __name__ == "__main__":
     surfer.init(ui.W, ui.H)
 # Kept, so the REPL and `make test-tracker` have something to drive: the
-# screen is where `scr.state`, `scr.buttons` and the channel list hang,
-# and surfer nodes cannot be walked from Python.
-screen = main()
+# app is where `state`, `buttons` and the channel list hang, and surfer
+# nodes cannot be walked from Python.
+screen = Tracker()
+screen.present()
+if __name__ == "__main__":
+    ui.run_standalone()

@@ -71,12 +71,13 @@ host.present()
 import tracker                      # noqa: E402  -- builds on import
 
 t = tracker
-scr = t.screen
+app = t.screen
+scr = app.ui
 
 
 def frame(n=1):
     for _ in range(n):
-        scr.frame_cb(scr)
+        app.frame()
 
 
 def key(text, shift=False):
@@ -135,8 +136,8 @@ check("the pattern block fits the grid", t.X0 + t.BLOCK <= t.COLS,
       "%d + %d vs %d" % (t.X0, t.BLOCK, t.COLS))
 check("enough rows to be worth looking at", t.VIS >= 8, str(t.VIS))
 check("the buttons fit inside the block",
-      all(x1 <= t.X0 + t.BLOCK for _x0, x1, _a in scr.buttons),
-      str(scr.buttons))
+      all(x1 <= t.X0 + t.BLOCK for _x0, x1, _a in app.buttons),
+      str(app.buttons))
 check("the cell fits its column", t.CIN + t.CELLW <= t.CHW,
       "%d + %d vs %d" % (t.CIN, t.CELLW, t.CHW))
 
@@ -189,11 +190,11 @@ check("...and events went out",
       "%d messages" % (len(sent) - before))
 
 # ---- 7. THE RULE: backgrounded, it keeps playing ------------------------
-scr.deactivate_cb(scr)
+app.deactivate()
 check("deactivate does NOT mute the pattern", not t.seq.muted,
       "a music app that stops when you look away is the bug this "
       "whole design exists to prevent")
-scr.activate_cb(scr)
+app.activate()
 frame()
 
 # ---- 8. stopping is OURS, not the machine's -----------------------------
@@ -273,10 +274,10 @@ eq("a tap lands on that row", t.state["row"], want_row)
 eq("...that channel", t.state["chan"], 2)
 eq("...and that field", t.state["field"], 1)
 
-x0, _x1, _a = scr.buttons[0]
+x0, _x1, _a = app.buttons[0]
 tap(t.GX + (x0 + 1) * t.CW, t.GY + t.R_BTN * t.CH + t.CH // 2)
 check("the play button plays", t.state["playing"], "")
-x0, _x1, _a = scr.buttons[1]
+x0, _x1, _a = app.buttons[1]
 tap(t.GX + (x0 + 1) * t.CW, t.GY + t.R_BTN * t.CH + t.CH // 2)
 check("the stop button stops", not t.state["playing"], "")
 
