@@ -102,6 +102,19 @@ module("pixie.py", base_path=APPS)
 module("gamma9001.py", base_path=APPS)
 module("gamma_sounds.py", base_path=GEN)
 module("amyboard.py", base_path=APPS)
+# ...and its World page: the AMYboard's 128x128 OLED emulated on a
+# surfer image, and the AMYboard World browser that downloads a sketch
+# and runs its loop() off AMY's sequencer tick. Library modules, so they
+# live in python/ and are not in FROZEN_MODULES — nobody types them.
+module("amyoled.py", base_path=PY)
+module("amyworld.py", base_path=PY)
+# The two tulipcc libraries World sketches actually import, under
+# tulipcc's names. `patches` names a patch or a drum and is a VIEW over
+# voices_patches rather than a second copy of the same 257 strings;
+# `music` is chords and scales and is a straight copy, since it is pure
+# Python with nothing here for it to drift against.
+module("patches.py", base_path=PY)
+module("music.py", base_path=PY)
 module("midimon.py", base_path=APPS)
 # Voices: multitouch piano + patch browser. tracker needs
 # voices_patches too, for its instrument picker's names.

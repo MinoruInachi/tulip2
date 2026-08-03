@@ -2499,6 +2499,201 @@ never runs and its widgets get no touches, so a control surface nobody is
 touching is already quiet. Nothing is sustaining that would have to be
 stopped.
 
+## amyboard's World page — running somebody else's sketch
+
+`apps/amyboard.py` is the AMYboard panel; its THIRD page is the board.
+AMYboard World is where people put their sketches — a `sketch.py` whose
+`loop()` the sequencer calls every 32nd note, drawing on the board's
+128x128 OLED and reading its rotary encoder — and amyboard.com's editor
+is where they browse them. The World page is that browser plus that
+board: `python/amyworld.py` and `python/amyoled.py`.
+
+**A sketch runs off AMY's SEQUENCER TICK, not off the frame.** tulipcc
+schedules `loop()` with `tulip.seq_add_callback`, a C-side Python
+callback tulip5 has not got, so `Runner.tick()` reads `synth.seq_tick()`
+(48 PPQ) and calls `loop()` once per six ticks elapsed. Three things
+follow and all three are the reason it is done this way rather than off
+a frame counter:
+
+- **Stop really stops it.** `sequencer_tick_count` only advances while
+  the transport runs (amy's `sequencer_check_and_fill` returns early
+  otherwise), so the page's Stop button needs no second mechanism — the
+  clock the sketch is on is the clock that stopped.
+- **A sketch stays in time with everything else on the machine**, which
+  is the whole argument for one transport.
+- **Falling behind SKIPS.** More than four 32nds elapsed in one frame
+  (a download landing, a page of text drawn) re-anchors and fires once
+  rather than replaying the burst. A sequencer that catches up is a
+  sequencer that stutters.
+
+**`loop()` takes the tick number, and older ones take nothing, and
+there is no way to ASK which.** MicroPython carries no `co_argcount`
+and `__code__` is behind a config option that is off in these builds,
+so `_call` OFFERS the tick — which serves `def loop(tick)` and
+`def loop(tick=0)` alike — and retries with no arguments if the first
+call raises TypeError, latching the answer per function so the probe
+happens once. If BOTH forms throw then exactly one of the two is the
+arity complaint and the other is the sketch's real bug: `_arity_error`
+sniffs for "positional" to pick which to headline, and both are printed
+either way, so a wrong guess costs a confusing first line and no
+information. That double fault is the only path where a sketch's `loop`
+body can run twice, and only on its first tick.
+
+**A `loop()` that throws is stopped, not called again.** It is on the
+host's frame path, so a traceback sixty times a second buries the
+console and takes the frame with it — the crash handler's rule, one
+layer down. One traceback to the console, one line in the status bar,
+and the sketch is done.
+
+**Two tulipcc LIBRARIES come over under tulipcc's names**, `patches` and
+`music`, and those two are the whole list rather than a guess:
+counted across the published sketch corpus, what a sketch imports is
+`amy`, `amyboard`, `music`, `patches`, and the standard `time`, `random`,
+`math`, `sys`, `os`, `json`, `re`. `amyboard` and `sequencer` are the
+shims above, `tulip` and `midi` the additive patch, and these two are
+files.
+
+They are copied on OPPOSITE terms, which is the part worth keeping:
+
+- `python/patches.py` is a **VIEW** over `build/gen/voices_patches.py`
+  rather than a second copy of the same 257 strings. That table is
+  generated from amy's own `patches.h`, and the two were compared entry
+  for entry — 256 of them, **zero differences** once the bank prefix is
+  stripped — so the only work is taking `Juno `/`DX7 ` off, since
+  `voices` and the amyboard panel show one bank at a time and a sketch
+  indexes a flat 0..256. Two deliberate divergences: index 256 is
+  `dpwe Piano`, past the end of amy's baked DX7 bank and so the one name
+  this module owns, and the DX7 half is not space-padded to ten columns
+  the way tulipcc's is. `drumkit` IS a copy, because nothing generated
+  carries its General MIDI column.
+- `python/music.py` is a **straight copy**, because it is pure Python
+  with no tulip, amy or hardware in it and there is no tulip5 table for
+  it to drift against. One change, a plain bug rather than a port:
+  `Key.note_in_key` was declared without `self`, so it bound the note to
+  `self` and then raised NameError on the `self` in its body — it could
+  not work either way round.
+
+The one import in that corpus with no home here is `umidiparser`, in a
+single sketch. It is a MIDI-FILE parser and wants a file to parse, so it
+is left out until something asks for it — and a sketch that needs it
+says so on the status line rather than failing silently.
+
+**`import amyboard` means the BOARD, and tulip5 already owns that name.**
+Importing `apps/amyboard.py` presents a screen, so a sketch's import
+cannot be allowed to find it: the runner puts a shim in
+`sys.modules["amyboard"]` for as long as a sketch is loaded and puts the
+app back when it stops. MicroPython's import returns whatever is under
+the name in `sys.modules` before it looks at anything else
+(`py/builtinimport.c` returns `elem->value`), so the shim is an ordinary
+instance rather than a module object. `sequencer` is shimmed the same
+way — with one deliberate deviation: its `clear()` clears the SKETCH's
+scheduled callbacks and its own tags, not `RESET_SEQUENCER`, because
+tulipcc's machine-wide wipe would take the tracker's song and
+gamma9001's pattern with it, and a downloaded sketch is not something to
+hand that to.
+
+**`sequencer.AMYSequence` gets its tags from `synth.Seq`, and that is
+the point rather than an implementation detail.** tulipcc hands them out
+from a global counter starting at 0 (`AMYSequenceEvent.SEQUENCE_TAG`),
+which is fine on a machine running one sketch and is exactly what
+synth.py exists to prevent here — tag 0 is gamma9001's kick drum. So
+`_Slots` allocates a block from the machine's pool, lazily and down a
+ladder (128, 96, 64, 32) because most sketches schedule nothing and one
+that does should still get something when another app holds most of the
+pool, and a full pool is a printed complaint rather than an exception
+(tracker's rule). Releasing the block on stop is what stops a sketch's
+pattern; `Seq._wipe` clears by TAG, so it works even for slots written
+behind the block's back.
+
+**And the wire moved under tulipcc's spelling.** There the schedule
+rides on `amy.send(..., sequence="tick,period,tag")`; amy dropped that
+keyword in 1.2.111 and `ticks=` is the only scheduling primitive left,
+so a sketch's `sequence=` would raise `Unknown keyword` on the amy this
+repo pins. When the `func` a sketch passed IS amy's `send` — tested by
+IDENTITY against `sys.modules["amy"].send`, not by name — the event goes
+through `Seq.set()`, which builds today's wire. Anything else is called
+the way tulipcc calls it. All of tulipcc's arithmetic is unchanged:
+`divider` is the step's note value, `event_length_ticks` is
+`4/divider * PPQ`, and `period` is `length` of them (verified: 16ths at
+48 PPQ are 12 ticks, four of them a 48-tick bar).
+
+**The host modules are PATCHED ADDITIVELY and never replaced.** Sketches
+reach for `tulip.amy_ticks_ms()` and `midi.add_callback()`, tulipcc's
+spellings of things tulip5 has under other names. `patch_host()` sets
+each only if the module has not got one, once — `sys.modules["tulip"]`
+is the running machine, and a stand-in put there would be a machine with
+no console. `add_callback` is the one that is not a rename: tulipcc
+hands a subscriber the raw three bytes, tulip5 hands it a `Message`, so
+the wrapper unpacks `m.data` and is remembered by the pair so
+`remove_callback` works.
+
+**Stopping a sketch puts back everything it was given**: the two
+`sys.modules` entries, every MIDI subscriber it added (snapshot before,
+diff after — which also catches a sketch that used `midi.add` directly),
+and silence, by RANGE — `reset=RESET_ALL_NOTES`, because which channel a
+sketch played on is not a question that can be answered afterwards. A
+sketch whose TOP LEVEL threw gets the same treatment and is the one that
+most needs it: it has played notes and subscribed without ever reaching
+its `loop`.
+
+**The OLED is drawn with RECTANGLES, because that is what surfer has.**
+`framebuf` is not in these builds and a surfer Image cannot be written
+per pixel from Python, so `amyoled.Display` is framebuf's API over
+`img.fill(colour, x, y, w, h)` on one 128x128 image, shown by a sprite
+at whole-pixel scale 2. WHOLE, and that is why it is 2 and not the 1.5
+that "half of 3x" would be: the face is an 8px bitmap and a fractional
+scale resamples it into grey edges, which is the one thing a pixel
+display must not look like. Text is petme128 — the same 8x8 face
+`framebuf.text()` draws with, so a sketch's layout lands on the same
+pixels as on the glass — rasterised as RUNS: a glyph column is at most
+four fills instead of eight pixel writes. `surf_image_fill` is a plain C
+loop with no DMA setup, so the cost is the MicroPython call count and
+nothing else. Lines are Bresenham with the same run-coalescing rather
+than `img.line()`, which is anti-aliased: a soft diagonal on a 128px
+panel blown up 3x reads as a smear.
+
+**`show()` PUBLISHES before it damages, and that half is invisible until
+it is on hardware.** Every drawing call above is a CPU write, and on the
+P4 those sit in cache while the PPA — the thing that will composite the
+image — reads physical memory. `img.flush()` is the writeback, a no-op
+where the blitter is the CPU (SDL, web); surfer deliberately does not
+call it from `fill`/`blit`, because those come in runs and one flush
+after the last beats one per call. A `text()` is a hundred fills, so
+this is exactly the caller that shape was designed for. Get it wrong and
+the desktop is perfect and the panel tears, which is why it lives in
+`show()` rather than with whoever notices.
+
+Nothing can be read BACK — `pixel(x, y)` with no colour returns None and
+`scroll()` goes via a scratch image — because an Image is write-only
+from Python. The alternative is a 16 KB shadow buffer and a Python write
+on every fill, which is a real cost for a case no sketch in the library
+has.
+
+**The frame runs on every page, the keys only on World's.** A sketch is
+running on this board, so going back to SYNTH to turn a knob must not
+stop it — but the search box has no business collecting what was typed
+at a panel of knobs. The key queue is drained either way, or flipping to
+the World page would deliver a burst of stale keystrokes into it. It
+does still stop when the APP is backgrounded, which is the app model's
+rule and not this page's: notes already in AMY's sequencer keep
+sounding, the sketch's `loop()` waits.
+
+**Start/Stop is `sequencer_run`, and that is machine-wide** — the same
+thing the web editor's Start/Stop is. synth.py's own note says nothing
+should ever send 0, and that rule is about a MUSIC BOX among peers,
+which mutes its own `Seq` instead; this is the board's transport, the
+button an AMYboard has, and the only one that can stop a sketch fed
+from the tick counter behind it. The page says so when you press it.
+The tempo knob ADOPTS `synth.tempo()` rather than asserting one, like
+every other app on the clock, and follows it if something else moves it.
+
+Only `.py` sketches are listed: the legacy `.tar` environments are a
+package this has no way to unpack, and a row that cannot be tapped is
+worse than a row that is not there. A downloaded sketch is also written
+to `sketches/<name>.py`, so `edit("sketches/foo.py")` opens the thing
+that is running — best effort, since the source is already in hand and
+a filesystem that refuses it should cost the copy and not the run.
+
 ## What time it is
 
 `python/clock.py`, and the whole of it is one distinction: **a laptop and

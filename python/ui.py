@@ -371,10 +371,10 @@ def check_fonts():
 FROZEN_MODULES = ("amy", "amyboard", "appdata", "appicon", "atlas",
                   "audioview", "clock", "editor", "fontshow", "forest",
                   "friend", "gamma9001", "midi", "midicontrol", "midimon",
-                  "nes", "net", "padtest", "paint", "parallax", "pixie", "prefs",
-                  "pulse", "rally", "settings", "solitaire", "space",
-                  "synth", "task", "tb303", "tracker", "voices", "widgets",
-                  "wifi")
+                  "music", "nes", "net", "padtest", "paint", "parallax",
+                  "pixie", "prefs", "pulse", "rally", "settings", "solitaire",
+                  "space", "synth", "task", "tb303", "tracker", "voices",
+                  "widgets", "wifi")
 # ...plus these on the DEVICE only, and they are the only three that
 # differ: two benchmarks and a frame profiler, all of which measure a
 # board and none of which is an app (they print rather than present, so
@@ -385,7 +385,8 @@ DEVICE_MODULES = ("amybench", "bench", "framebench")
 # its tests, and the generated data/asset tables that apps import
 _NOT_MODULES = ("tulip", "repl", "main", "boot", "setup", "test_surfer",
                 "fs", "pysh", "vt", "edit", "tulip_pye", "ui", "wifi",
-                "task", "net", "clock",
+                "task", "net", "clock", "amyoled", "amyworld",
+                "patches",            # a data table, like voices_patches
                 "prefs", "taskbar")   # plumbing
 _DATA_TAILS = ("_assets", "_sounds", "_patches", "_font")
 

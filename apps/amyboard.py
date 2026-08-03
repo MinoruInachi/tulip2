@@ -26,11 +26,23 @@ EQ/chorus/reverb/echo, and their wire carries `i%i` so AMY routes the
 command to the bus the sending channel is on. So they are stored per
 bus here, and the Bus dropdown is what moves a channel between them.
 
-TWO PAGES, because 1024x546 is not 2000x1300. The web editor puts the
+THREE PAGES, because 1024x546 is not 2000x1300. The web editor puts the
 six synth sections down the left and middle and the four global effects
 in a column on the right; here SYNTH and FX are pages, which is the same
 split — one is per-channel, the other is the machine's. Nothing scrolls:
 a knob you have to scroll to is a knob you cannot find.
+
+WORLD is the third, and it is the BOARD rather than the panel:
+AMYboard World's library, the AMYboard's 128x128 OLED emulated on
+screen, three buttons standing in for the encoder, and a downloaded
+sketch running with its `loop()` fed off AMY's sequencer tick. It lives
+in `amyworld.py` (and `amyoled.py`); everything about how a sketch is
+run — and the two shims that make `import amyboard` mean the BOARD and
+not this file — is documented there.
+
+`world.frame()` is called on whichever page is up, so a sketch keeps
+playing while you turn a knob on SYNTH. `Clear` stops it, because Clear
+means "put this board back the way it came up".
 
 DARK, where the web editor is light, and that is not a preference. The
 knob art is A8 now — a silhouette the widget's `tint` colours, so one
@@ -60,6 +72,7 @@ controller.
 import surfer
 
 import math
+import sys
 
 import midi
 import synth
@@ -673,6 +686,34 @@ class Amyboard(ui.App):
         for i in range(len(PAGES)):
             build_page(i)
 
+        # ---- ...and the third page, World: AMYboard World's library,
+        # the board's OLED emulated, and a downloaded sketch running on
+        # it. A PAGE rather than a modal because that is what it is —
+        # the panel's other two are the channel and the bus, and this is
+        # the board — and because the bar above it (channel, level,
+        # Clear) still means something while a sketch plays.
+        #
+        # It CATCHES, the task bar's rule: the World page needs the
+        # network and a screenful of widgets, and a panel that will not
+        # open because its third tab could not is a worse trade than a
+        # third tab that says so.
+        world_g = surfer.group(0, 0)
+        world_g.set_clip(W, H)
+        world_g.hidden = True
+        self.ui.add(world_g)
+        self.world = None
+        try:
+            import amyworld
+            self.world = amyworld.World(world_g, BAR_H)
+        except Exception as e:                 # noqa: BLE001
+            world_g.add(surfer.label("World is not available here: %s: %s"
+                                     % (type(e).__name__, e),
+                                     GRID_X, GRID_Y, C_DIM, ui.FONT_MID))
+            print("amyboard: the World page did not build")
+            sys.print_exception(e)
+        self.world_page = len(pages)
+        pages.append(("World", world_g))
+
         # ---- the bar
         x = 8
         chan_dd = surfer.dropdown(x, 12, 110,
@@ -728,9 +769,11 @@ class Amyboard(ui.App):
         fx_out.set_text(fmt(LEVEL_DEF))
         fxl.callback = set_bus_level
 
-        # page buttons, right-aligned
+        # page buttons, right-aligned. Sized off `pages` and not off
+        # PAGES: World is built beside them rather than out of the knob
+        # table, so the count that matters is how many there ARE.
         page_bs = []
-        px = W - 8 - len(PAGES) * 76
+        px = W - 8 - len(pages) * 76
         for i, (nm, _g) in enumerate(pages):
             b = surfer.button(px + i * 76, 12, 70, 28, nm)
             self.ui.add(b)
@@ -844,7 +887,14 @@ class Amyboard(ui.App):
             synth.wire(*out)
 
         def clear(_v=None):
-            """Back to the patch's own defaults, and say so on the wire."""
+            """Back to the patch's own defaults, and say so on the wire.
+
+            It also STOPS whatever the World page is running. Clear means
+            "put this board back the way it came up", and a sketch left
+            playing over freshly defaulted knobs is neither of the two
+            states the button offers."""
+            if self.world is not None:
+                self.world.stop()
             for section, items in KNOBS.items():
                 for nm, wire, log, lo, hi, dflt, off in items:
                     if log is None:
@@ -1010,13 +1060,35 @@ class Amyboard(ui.App):
         self.vals = vals
         self.pages = pages
 
-    # No audio teardown, deliberately: this panel does not OWN a synth,
-    # it adjusts one that was already there. Quitting a control surface
-    # should leave the sound exactly as you set it. The MIDI subscription
-    # DOES go, though - it closes over this screen's widgets, and a dead
-    # screen taking controller messages is a traceback per knob move.
+    def frame(self):
+        """The knob pages have nothing to do per frame; the World page
+        has a sketch to run.
+
+        `world.frame()` is called whichever page is up, and that is the
+        point: a sketch is running on this board, so going back to the
+        SYNTH page to turn a knob must not stop it. Only the KEYS are
+        page-gated — the search box has no business collecting what was
+        typed at a panel of knobs. The queue is drained either way, or
+        a page flip would deliver a burst of stale keystrokes into it."""
+        keys = surfer.keys()
+        if self.world is not None:
+            if self.page == self.world_page:
+                self.world.keys(keys)
+            self.world.frame()
+        return True
+
+    # No audio teardown for the PANEL, deliberately: it does not OWN a
+    # synth, it adjusts one that was already there, and quitting a
+    # control surface should leave the sound exactly as you set it. A
+    # SKETCH is the other way round — it is code we started, so quitting
+    # stops it and silences what it was holding. The MIDI subscription
+    # goes too: it closes over this screen's widgets, and a dead screen
+    # taking controller messages is a traceback per knob move.
     def closing(self):
         midi.remove(self.on_midi)
+        if self.world is not None:
+            self.world.close()
+            self.world = None
 
 
 if __name__ == "__main__":
