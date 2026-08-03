@@ -275,6 +275,15 @@ async function main() {
     // thing to fail would be an unrelated app blamed for the ceiling.
     check(left.trim() === "APP-LEFT 0", "...and each was quit again", left);
 
+    // THE NETWORK APPS, named explicitly. atlas and pixie were in neither
+    // manifest for a while: they worked on the desktop, where apps/ is a
+    // real directory on sys.path and nothing is frozen, and simply did
+    // not exist here. A count alone would not have caught that — the
+    // count was "fine", it was just smaller than anyone had checked.
+    for (const app of ["atlas", "pixie", "friend"]) {
+      check(ok.some((l) => l.endsWith(" " + app)), "network app present: " + app);
+    }
+
     // The music apps specifically — they are the ones that need amy, and
     // they are new to this build.
     for (const app of ["gamma9001", "tb303", "tracker", "voices", "midicontrol"]) {

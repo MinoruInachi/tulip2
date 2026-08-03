@@ -332,6 +332,7 @@ test-rally-ui: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 .PHONY: lint
 lint:
 	@python3 tools/check_calls.py
+	@python3 tools/check_manifests.py
 
 # the editor chain, headless: keys -> pye -> VT parser -> textgrid -> disk.
 # Scripted keystrokes go in through the same io_device the keyboard uses,

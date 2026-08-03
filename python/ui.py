@@ -288,29 +288,34 @@ def chrome_font():
 # scan. So those are named, and only used where the scan can't see them.
 # Two lists because the two builds freeze different sets — keep each in
 # step with its manifest.
-FROZEN_MODULES = ("amy", "amyboard", "amybench", "appdata", "appicon",
-                  "audioview",
-                  "bench", "framebench",  # device
-                  "editor", "fontshow", "friend", "midi", "midicontrol",
-                  "midimon", "clock", "net", "task", "wifi",
-                  "forest", "gamma9001", "padtest", "parallax", "pulse", "space",
-                  "paint", "prefs", "rally", "settings", "solitaire", "synth",
-                  "tb303", "tracker", "voices", "widgets")  # everything
-                              # importable; FROZEN_APPS is the subset
-                              # that is an app
-# web (bindings/tulip5/web/manifest.py) is smaller: no c_amy is built for
-# the browser, so every app that makes a sound is left out rather than
-# listed here and then failing to import. `synth` is the exception and
-# ships anyway: with no AMY it allocates and drops every send, which is
-# exactly what makes it importable and useful (synth.report()) here.
-WEB_MODULES = ("amyboard", "appdata", "appicon", "audioview", "clock",
-               "editor",
-               "fontshow", "forest",
-               "friend", "gamma9001", "midicontrol", "midimon", "net",
-               "padtest", "paint", "parallax", "prefs", "pulse", "rally",
-               "settings", "solitaire",
-               "space", "synth", "task", "tb303", "tracker", "voices",
-               "widgets", "wifi")
+# What a frozen target can `import` — the boot banner's list, and what
+# the launcher scans. MicroPython cannot enumerate frozen modules, so on
+# device and on web this tuple IS the answer; on the desktop nothing is
+# frozen and the same names are found by scanning sys.path.
+#
+# ONE LIST FOR BOTH FROZEN TARGETS, because they freeze one manifest
+# (bindings/tulip_manifest.py). There used to be a second, WEB_MODULES,
+# kept by hand — and it had drifted: it was missing `amy` and `midi`,
+# which the web build has frozen all along, as well as atlas and pixie,
+# which nothing froze anywhere. `tools/check_manifests.py` compares this
+# against what the manifests actually freeze, in `make lint`.
+#
+# It is a CURATED subset rather than everything frozen: ui, fs, vt,
+# taskbar and the baked `_assets` tables are all frozen too and are not
+# things to type at a prompt. FROZEN_APPS below is the narrower subset
+# that is an app — the launcher's list.
+FROZEN_MODULES = ("amy", "amyboard", "appdata", "appicon", "atlas",
+                  "audioview", "clock", "editor", "fontshow", "forest",
+                  "friend", "gamma9001", "midi", "midicontrol", "midimon",
+                  "net", "padtest", "paint", "parallax", "pixie", "prefs",
+                  "pulse", "rally", "settings", "solitaire", "space",
+                  "synth", "task", "tb303", "tracker", "voices", "widgets",
+                  "wifi")
+# ...plus these on the DEVICE only, and they are the only three that
+# differ: two benchmarks and a frame profiler, all of which measure a
+# board and none of which is an app (they print rather than present, so
+# FROZEN_APPS is right not to carry them).
+DEVICE_MODULES = ("amybench", "bench", "framebench")
 
 # on the path but not things to type at a prompt: the environment itself,
 # its tests, and the generated data/asset tables that apps import
@@ -326,11 +331,14 @@ def modules():
     import os
     names = {}
     if sys.platform == "webassembly":
-        for n in WEB_MODULES:
+        for n in FROZEN_MODULES:
             names[n] = True
     elif sys.platform not in ("linux", "darwin"):
-        # device: the apps are frozen, so a scan would show nothing
+        # device: the apps are frozen, so a scan would show nothing.
+        # Same list as web, plus the three the board alone carries.
         for n in FROZEN_MODULES:
+            names[n] = True
+        for n in DEVICE_MODULES:
             names[n] = True
     for p in sys.path:
         if not p or p == ".frozen":
@@ -377,11 +385,11 @@ def modules():
 # no `ui.UIScreen(` to find, because edit() builds the screen in
 # python/edit.py. This list is the escape hatch for a module the scan
 # cannot judge, which is exactly that case.
-FROZEN_APPS = ("amyboard", "audioview", "editor", "fontshow", "forest",
-               "friend", "gamma9001",
+FROZEN_APPS = ("amyboard", "atlas", "audioview", "editor", "fontshow",
+               "forest", "friend", "gamma9001",
                "midicontrol", "midimon", "padtest", "paint",
-               "parallax", "pulse", "rally", "settings", "solitaire", "space",
-               "tb303", "tracker", "voices", "widgets")
+               "parallax", "pixie", "pulse", "rally", "settings", "solitaire",
+               "space", "tb303", "tracker", "voices", "widgets")
 
 _is_app_cache = {}
 

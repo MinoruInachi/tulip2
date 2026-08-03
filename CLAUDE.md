@@ -453,8 +453,47 @@ offered in the launcher as something to run is worse than the scratch
 file the test exists to exclude. That keeps `dog.py`, the benchmarks (`bench`,
 `amybench`, which print rather than present) and the `amy` library out of
 the launcher while leaving them importable. Frozen modules have no source
-to read, so `FROZEN_APPS` names them — keep it in step with the
-manifests. `ui.start(name)` focuses a running app or imports it — and
+to read, so `FROZEN_APPS` names them.
+
+### One manifest, and a lint that checks it
+
+**All three builds freeze one list**, `bindings/tulip_manifest.py` — the
+environment, every app, the baked art. The device manifest and the web
+variant each `include()` it and add only what genuinely differs, which
+turns out to be three files, all device-only: `main.py` (the web build
+is booted by its host page) and the two benchmarks, which measure a
+board. Paths in it are relative to ITSELF, which is what lets one list
+serve two callers with different roots: MicroPython's manifest reader
+chdirs into each included manifest's directory, so `../apps` means the
+same thing from `boards/TULIP_P4/` and from `bindings/tulip5/web/`.
+
+It is one file because the two lists had silently diverged, and **the
+desktop is structurally unable to notice**: `make mac` freezes nothing —
+`apps/` is a real directory on `sys.path` — so an app can be written,
+tested and shipped while being in NEITHER manifest, work perfectly on a
+laptop, and simply not exist in the browser or on the board. That is
+what happened to atlas and pixie, with no error anywhere.
+
+**And there were FOUR lists, not two.** `modules()` cannot enumerate
+frozen modules, so a frozen target's boot banner and launcher read a
+tuple in `ui.py` — and there were two of those as well, `FROZEN_MODULES`
+and a hand-kept `WEB_MODULES` which had drifted further still: it was
+missing `amy` and `midi`, both of which the web build has frozen all
+along. They are now ONE list plus `DEVICE_MODULES`, the same three
+extras, mirroring the manifests exactly.
+
+`tools/check_manifests.py` runs in `make lint` — no build, nothing
+executed, it reads the manifests and `ui.py` as text — and fails on all
+four drifts: an app frozen but absent from `FROZEN_APPS` (invisible in
+the launcher), an app frozen but absent from `FROZEN_MODULES` (not
+importable by name), a name listed that nothing freezes (an import that
+fails on device and web only), and an app in `apps/` that no manifest
+freezes at all. Each was verified to fail by breaking it on purpose.
+`make test-web` additionally asserts atlas and pixie BY NAME in a real
+browser, because the count alone would not have caught this — the count
+was fine, it was just smaller than anyone had checked.
+
+`ui.start(name)` focuses a running app or imports it — and
 drops it from `sys.modules` first, because a module only executes on
 first import and an app that has quit would otherwise refuse to restart.
 

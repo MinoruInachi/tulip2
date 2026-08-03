@@ -1,0 +1,143 @@
+# THE TULIP PAYLOAD, ONCE. What the device build and the web build both
+# freeze: the environment, every app, and the art the apps import.
+#
+# It is one file because the two lists diverged, silently, and the
+# desktop is structurally unable to notice. `make mac` freezes NOTHING —
+# apps/ is a real directory on sys.path — so an app can be written,
+# tested and shipped while being in neither manifest, work perfectly on
+# a laptop, and simply not exist in the browser and on the board. That
+# is exactly what happened to atlas and pixie. `tools/check_manifests.py`
+# is the other half of the answer (it runs in `make lint`); this file is
+# the half that means there is nothing to keep in step.
+#
+# PATHS ARE RELATIVE TO THIS FILE, and that is what makes one list serve
+# two callers with different roots. MicroPython's manifest reader chdirs
+# into the directory of each manifest it includes
+# (tools/manifestfile.py: `os.chdir(os.path.dirname(manifest_path))`),
+# so `../apps` here means tulip5/apps whether the including manifest
+# lives in boards/TULIP_P4/ or in bindings/tulip5/web/ — no $(BOARD_DIR),
+# no options, nothing for a third target to get wrong.
+#
+# WHAT IS *NOT* HERE is what genuinely differs, and it is only three
+# things, all on the device: `main.py` (the frozen boot entry — web is
+# booted by its host page instead) and the two benchmarks, which measure
+# a board. Anything else belongs in this file.
+#
+# Adding an app here also means adding it to `ui.FROZEN_APPS`: a frozen
+# module has no source, so `is_app()` cannot read it for the `(ui.App)`
+# marker and the launcher will not list it. check_manifests.py fails the
+# build if you forget.
+
+PY = "../python"
+APPS = "../apps"
+GEN = "../build/gen"
+# The demos were converted to the app model and are OURS now — surfer
+# keeps its own copies for its own repl — but their baked art still
+# lives in surfer's examples dir.
+EX = "../surfer/bindings/surfer/examples"
+
+# ---------------------------------------------------------------- the environment
+# Tulip 5 itself: `import tulip` boots it. On device that is main.py's
+# job; on web the host page drives tulip.frame() per animation frame.
+module("tulip.py", base_path=PY)
+# the app model: UIScreen, the task bar and the app launcher
+module("ui.py", base_path=PY)
+module("fs.py", base_path=PY)
+module("pysh.py", base_path=PY)
+# the strip along the bottom: Apps, REPL, a slot per running app, clock
+module("taskbar.py", base_path=PY)
+# an app's picture, in the bar and the launcher. appicon.py is the
+# lookup (a user PNG first, then the baked atlas); app_icons.py is the
+# atlas, baked by tools/gen_app_icons.py.
+module("appicon.py", base_path=PY)
+module("taskbar_assets.py", base_path=GEN)
+module("app_icons.py", base_path=GEN)
+# THESE FIVE MUST BE FROZEN OR THE BOOT DIES ON THE IMPORT: tulip.py
+# imports each at module scope and polls them on the tick. midi.py was
+# missing from web for several commits and took the whole build down at
+# boot with "no module named 'midi'", which nothing tested.
+module("midi.py", base_path=PY)
+module("wifi.py", base_path=PY)
+module("task.py", base_path=PY)
+module("net.py", base_path=PY)
+module("clock.py", base_path=PY)
+# an app's own saved settings, one file per app under data/
+module("appdata.py", base_path=PY)
+# who owns which AMY synth/osc/sequencer slot, so two apps can make a
+# noise at once without landing on the same numbers
+module("synth.py", base_path=PY)
+# AMY's own Python package from the pinned submodule, so synth.py's
+# `import amy` finds the real thing rather than its no-AMY stand-in.
+# It binds the c_amy C module — drivers/amy_p4.c and drivers/amy_web.c.
+package("amy", base_path="../amy")
+# the editor: edit("file.py") — pye on a VT terminal (vt.py) on the glass
+module("vt.py", base_path=PY)
+module("edit.py", base_path=PY)
+module("tulip_pye.py", base_path=PY)
+module("editor_assets.py", base_path=GEN)
+# settings, and prefs — the file of plain Python behind them that boot
+# reads before there is a console to complain to
+module("prefs.py", base_path=PY)
+
+# ------------------------------------------------------------------------ the apps
+# the launcher entry point for the editor: `editor` in the Apps list.
+# It exists because ui.start() runs an app by IMPORTING it, and edit.py
+# cannot build a screen at import time.
+module("editor.py", base_path=APPS)
+# `friend` at the prompt: the code-writing helper, all textgrid
+module("friend.py", base_path=APPS)
+# `atlas`: 39,713 pieces of Kenney art, searched over the network. It
+# needs `net`, which both of these targets have — a browser's `fetch`
+# and the board's sockets are the same API behind it. pixie is its Edit
+# target (a "coming soon" screen today) and ships WITH it, because a
+# button that goes nowhere is worse than a screen that says so.
+module("atlas.py", base_path=APPS)
+module("pixie.py", base_path=APPS)
+# the Gamma 9001 drum machine — TULIP5's real one (AMY sequencer +
+# gamma drum banks); surfer keeps the silent UI demo.
+module("gamma9001.py", base_path=APPS)
+module("gamma_sounds.py", base_path=GEN)
+module("amyboard.py", base_path=APPS)
+module("midimon.py", base_path=APPS)
+# Voices: multitouch piano + patch browser. tracker needs
+# voices_patches too, for its instrument picker's names.
+module("voices.py", base_path=APPS)
+module("voices_patches.py", base_path=GEN)
+# a four-channel pattern tracker, all of it on one textgrid
+module("tracker.py", base_path=APPS)
+# the TB-303: one AMY osc through a resonant lowpass, on the real panel
+module("tb303.py", base_path=APPS)
+# ten faders and ten knobs sending MIDI CC, each one assignable
+module("midicontrol.py", base_path=APPS)
+# the render tap made visible: scope, waveform, spectrum, spectrogram
+module("audioview.py", base_path=APPS)
+# every baked font on screen, paged
+module("fontshow.py", base_path=APPS)
+# fonts, console colour, volume, wifi, the clock
+module("settings.py", base_path=APPS)
+# Mille Bornes, card faces drawn at load time from surfer shapes — no
+# art to freeze
+module("rally.py", base_path=APPS)
+# Klondike and Golf, with Kenney's deck baked into one atlas
+module("solitaire.py", base_path=APPS)
+module("card_assets.py", base_path=GEN)
+# the sprite demo (Kenney CC0 art)
+module("space.py", base_path=APPS)
+module("space_assets.py", base_path=EX)
+# the parallax game — TULIP5's copy, which plays music and sfx through
+# AMY; surfer keeps a silent compositor-demo version
+module("parallax.py", base_path=APPS)
+module("parallax_assets.py", base_path=EX)
+# the forest game (arrow keys / touch-drag the elf)
+module("forest.py", base_path=APPS)
+module("forest_assets.py", base_path=EX)
+# A8 tint colour cycling, on the hardware's one-entry palette
+module("pulse.py", base_path=APPS)
+module("padtest.py", base_path=APPS)
+# multitouch scribble pad, for looking at the touchscreen
+module("paint.py", base_path=APPS)
+# every surfer widget on one screen, with live readouts
+module("widgets.py", base_path=APPS)
+
+# No font modules anywhere: every face is a surfer built-in compiled
+# into the binary and reached by name (surfer.fonts() lists them).
