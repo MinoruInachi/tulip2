@@ -78,6 +78,10 @@ module("editor_assets.py", base_path=GEN)
 # settings, and prefs — the file of plain Python behind them that boot
 # reads before there is a console to complain to
 module("prefs.py", base_path=PY)
+# the screen's own knobs (brightness). Device-only in effect, but frozen
+# everywhere: tulip.py imports it at boot and an import it cannot
+# resolve is a dead boot — the same reason wifi.py ships to the browser.
+module("panel.py", base_path=PY)
 
 # ------------------------------------------------------------------------ the apps
 # the launcher entry point for the editor: `editor` in the Apps list.

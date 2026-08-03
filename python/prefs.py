@@ -47,6 +47,12 @@ DEFAULTS = {
     # (desktop, web), which is why it can default to 0 without making
     # anybody's clock wrong.
     "tz_offset": 0,
+    # The panel backlight, 0..1. Device only — a laptop's screen belongs
+    # to the host OS and a browser has no such notion, so panel.py makes
+    # it a no-op there rather than making settings.py branch. The DRIVER
+    # floors it well above 0: a screen you cannot read is a screen you
+    # cannot find this control on.
+    "brightness": 1.0,
 }
 
 _v = dict(DEFAULTS)

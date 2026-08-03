@@ -9,7 +9,10 @@
 #include "freertos/task.h"
 #include "freertos/idf_additions.h"
 
+#include <math.h>
+
 #include "driver/gpio.h"
+#include "driver/ledc.h"
 #include "driver/i2c_master.h"
 #include "esp_cache.h"
 #include "esp_check.h"
@@ -20,6 +23,9 @@
 #include "esp_ldo_regulator.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+
+#include "py/obj.h"
+#include "py/runtime.h"
 
 #include "surfer_port.h"
 #include "hal_p4.h"
@@ -63,6 +69,107 @@ static struct {
 
 /* ---- EK79007 init: PAD_CONTROL for 2-lane, vendor registers, sleep-out
  * (sequence from espressif/esp_lcd_ek79007, Apache-2.0) ---- */
+/* ---- backlight ------------------------------------------------------
+ *
+ * ONE ENABLE PIN, dimmed with LEDC rather than switched with gpio_set_level.
+ *
+ * PWM FREQUENCY IS THE THING TO GET RIGHT and it is not a free choice:
+ * too low and a panel you stare at flickers, and the backlight inductor
+ * can sing — which on a machine whose whole point is making music would
+ * be its own bug. 20 kHz is above hearing and far above flicker.
+ *
+ * THE DUTY IS GAMMA'D, NOT LINEAR. Perceived brightness goes roughly as
+ * duty^(1/2.2), so a linear slider spends most of its travel doing
+ * nothing and then falls off a cliff at the bottom. Squaring it back
+ * (level^2.2) makes the control feel proportional to what the eye sees.
+ *
+ * AND IT NEVER REACHES ZERO. A screen you cannot read is a screen you
+ * cannot find the brightness control on — the floor is what makes this
+ * safe to expose to a slider at all.
+ *
+ * If ledc refuses (a clock that cannot make this frequency at this
+ * resolution), fall back to the plain on/off GPIO: a lit screen with no
+ * dimming beats a dark one. */
+#define BL_TIMER      LEDC_TIMER_0
+#define BL_CHANNEL    LEDC_CHANNEL_0
+#define BL_MODE       LEDC_LOW_SPEED_MODE
+#define BL_RES        LEDC_TIMER_10_BIT
+#define BL_MAX        ((1 << 10) - 1)
+#define BL_HZ         20000
+/* NEVER DARKER THAN THIS, and the number is MEASURED, not chosen.
+ * 0.06 was a guess and it was wrong: on this panel 0.1 is already fully
+ * dark — the backlight driver stops sustaining the LED somewhere under
+ * ~1-2% duty, and 0.1 gamma'd is 0.63%. 0.20 gamma's to 2.9%, which
+ * lights reliably with margin.
+ *
+ * Reported off the bench ("0.1 makes it go off"), which is the only
+ * place this could have come from: nothing about the pin, the timer or
+ * the duty says where an LED driver gives up. */
+#define BL_FLOOR      0.20f
+
+static bool bl_pwm;                  /* false = we fell back to on/off */
+static float bl_level = 1.0f;
+
+static void backlight_apply(void)
+{
+    if (!bl_pwm) {
+        gpio_set_level(PIN_BACKLIGHT, bl_level > 0.0f ? 1 : 0);
+        return;
+    }
+    float v = bl_level;
+    if (v > 0.0f && v < BL_FLOOR)
+        v = BL_FLOOR;
+    uint32_t duty = (uint32_t)(powf(v, 2.2f) * (float)BL_MAX + 0.5f);
+    if (duty > BL_MAX)
+        duty = BL_MAX;
+    ledc_set_duty(BL_MODE, BL_CHANNEL, duty);
+    ledc_update_duty(BL_MODE, BL_CHANNEL);
+}
+
+static void backlight_init(void)
+{
+    ledc_timer_config_t t = {
+        .speed_mode = BL_MODE,
+        .duty_resolution = BL_RES,
+        .timer_num = BL_TIMER,
+        .freq_hz = BL_HZ,
+        .clk_cfg = LEDC_AUTO_CLK,
+    };
+    ledc_channel_config_t c = {
+        .gpio_num = PIN_BACKLIGHT,
+        .speed_mode = BL_MODE,
+        .channel = BL_CHANNEL,
+        .timer_sel = BL_TIMER,
+        .duty = BL_MAX,
+        .hpoint = 0,
+    };
+    if (ledc_timer_config(&t) == ESP_OK && ledc_channel_config(&c) == ESP_OK) {
+        bl_pwm = true;
+    } else {
+        gpio_config_t bl = {
+            .mode = GPIO_MODE_OUTPUT,
+            .pin_bit_mask = 1ULL << PIN_BACKLIGHT,
+        };
+        gpio_config(&bl);
+        ESP_LOGW(TAG, "backlight: no ledc, on/off only");
+    }
+    backlight_apply();
+}
+
+/* 0.0 .. 1.0. Returns what was actually set (the floor may raise it). */
+float surfer_p4_backlight(float level)
+{
+    if (level < 0.0f)
+        level = 0.0f;
+    if (level > 1.0f)
+        level = 1.0f;
+    bl_level = level;
+    backlight_apply();
+    return bl_level;
+}
+
+float surfer_p4_backlight_get(void) { return bl_level; }
+
 static esp_err_t ek79007_init_cmds(esp_lcd_panel_io_handle_t io)
 {
     static const struct { uint8_t cmd, val; } regs[] = {
@@ -155,12 +262,7 @@ static esp_err_t display_init(void)
     ESP_RETURN_ON_ERROR(ek79007_init_cmds(io), TAG, "panel cmds");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_init(P.panel), TAG, "panel init");
 
-    gpio_config_t bl = {
-        .mode = GPIO_MODE_OUTPUT,
-        .pin_bit_mask = 1ULL << PIN_BACKLIGHT,
-    };
-    ESP_RETURN_ON_ERROR(gpio_config(&bl), TAG, "backlight gpio");
-    gpio_set_level(PIN_BACKLIGHT, 1);
+    backlight_init();
     return ESP_OK;
 }
 
@@ -406,3 +508,51 @@ void surfer_port_prepare_image(surf_image *img)
     esp_cache_msync(px, sz, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
     img->pixels = px;
 }
+
+
+/* ---- c_panel: the display's own knobs, from Python ------------------
+ *
+ * A MODULE OF OUR OWN rather than a hook in surfer, and the boundary
+ * rule is what decides it: surfer is a UI library and has no notion of a
+ * backlight, while the pin this drives is a fact about THIS board — and
+ * a jumpered one at that (GPIO 4, not the stock 26, because 26/27 are
+ * the FS-USB PHY the keyboard needs). Hardware is tulip5's side of the
+ * line.
+ *
+ *   c_panel.brightness()      -> 0.0 .. 1.0
+ *   c_panel.brightness(0.4)   -> sets it, returns what was actually set
+ *   c_panel.pwm()             -> False if ledc refused and it is on/off
+ */
+static mp_obj_t c_panel_brightness(size_t n_args, const mp_obj_t *args)
+{
+    if (n_args == 0)
+        return mp_obj_new_float(surfer_p4_backlight_get());
+    return mp_obj_new_float(
+        surfer_p4_backlight((float)mp_obj_get_float(args[0])));
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_panel_brightness_obj, 0, 1,
+                                           c_panel_brightness);
+
+static mp_obj_t c_panel_pwm(void) { return mp_obj_new_bool(bl_pwm); }
+static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_pwm_obj, c_panel_pwm);
+
+/* The dimmest level that still LIGHTS. Published rather than duplicated
+ * in Python, because a slider that runs 0..1 against a floor of 0.2
+ * spends its bottom fifth doing nothing — a dead zone reads as a broken
+ * control. The caller maps its travel onto [floor, 1] instead. */
+static mp_obj_t c_panel_floor(void) { return mp_obj_new_float(BL_FLOOR); }
+static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_floor_obj, c_panel_floor);
+
+static const mp_rom_map_elem_t c_panel_globals_table[] = {
+    {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_c_panel)},
+    {MP_ROM_QSTR(MP_QSTR_brightness), MP_ROM_PTR(&c_panel_brightness_obj)},
+    {MP_ROM_QSTR(MP_QSTR_pwm), MP_ROM_PTR(&c_panel_pwm_obj)},
+    {MP_ROM_QSTR(MP_QSTR_floor), MP_ROM_PTR(&c_panel_floor_obj)},
+};
+static MP_DEFINE_CONST_DICT(c_panel_module_globals, c_panel_globals_table);
+
+const mp_obj_module_t c_panel_module = {
+    .base = {&mp_type_module},
+    .globals = (mp_obj_dict_t *)&c_panel_module_globals,
+};
+MP_REGISTER_MODULE(MP_QSTR_c_panel, c_panel_module);

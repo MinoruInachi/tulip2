@@ -648,6 +648,14 @@ def main():
     # stayed black. Measured on the bench: a P4X remembering `mono16g`
     # from before the font cull.
     boot_notes.extend(ui.check_fonts())
+    # the saved backlight, now that surfer.init() has brought the panel
+    # up. A brightness you have to set again every power cycle is not a
+    # setting, which is the whole reason panel.py exists.
+    try:
+        import panel
+        panel.restore()
+    except Exception as e:      # noqa: BLE001 — never fail a boot for this
+        boot_notes.append("brightness: unavailable (%s)" % e)
     ui.chrome_font()        # after init(), and after prefs picked the face
     bg = prefs.get("console_bg")
     if bg is not None:

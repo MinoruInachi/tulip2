@@ -38,6 +38,7 @@ import sys
 
 import surfer
 
+import panel
 import prefs
 import clock
 import wifi
@@ -327,6 +328,51 @@ class Settings(ui.App):
             vol_lbl.set_text("%.2f   (1.00 is unity)" % value)
             synth.send(volume=value)
         vol.callback = set_vol
+
+        # ------------------------------------------------- the backlight
+        #
+        # ON THE SCREEN'S OWN PAGE would be nicer, but a fifth tab for one
+        # slider is worse than a row on Colours — which is where you
+        # already come to change how the machine LOOKS.
+        #
+        # DEVICE ONLY, and it says so rather than offering a dead control:
+        # a laptop's screen belongs to the host OS and a browser has no
+        # such notion. Same shape the wifi and timezone rows use.
+        colour_p.add(surfer.label("screen brightness", 20, 308, ACC, FONT_MID))
+        if not panel.supported():
+            colour_p.add(surfer.label(
+                "this screen is the host's to dim, not Tulip's",
+                20, 342, DIM, FONT_SMALL))
+        else:
+            bri_lbl = surfer.label("", 250, 312, DIM, FONT_SMALL)
+            colour_p.add(bri_lbl)
+            bri = surfer.slider(20, 340, 420, 44)
+            colour_p.add(bri)
+            colour_p.add(surfer.label(
+                "the slider runs from the dimmest this panel can light to "
+                "full — it never goes dark, because a screen you cannot "
+                "read is one you cannot find this control on",
+                20, 396, DIM, FONT_SMALL))
+
+            def set_bri(v):
+                # THE SLIDER'S TRAVEL IS THE USABLE RANGE, not 0..1. The
+                # panel goes dark below ~0.2 (measured), so a raw 0..1
+                # slider would spend its bottom fifth doing nothing —
+                # and a dead zone reads as a broken control. from_slider
+                # maps onto [floor, 1], with the floor coming from the
+                # driver rather than a number copied into the app.
+                #
+                # THE SCREEN FOLLOWS THE FINGER, the file does not: this
+                # runs on every frame of a drag, and prefs.set is memory
+                # only — `save` at the top writes it.
+                got = panel.brightness(round(panel.from_slider(v), 3))
+                prefs.set("brightness", got)
+                bri_lbl.set_text("%d%%%s" % (int(got * 100 + 0.5),
+                                             "" if panel.pwm()
+                                             else "   (on/off only)"))
+            bri.callback = set_bri
+            bri.value = panel.to_slider(prefs.get("brightness"))
+            set_bri(bri.value)
 
         # ------------------------------------------------------------- time
         #
