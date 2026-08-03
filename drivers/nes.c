@@ -25,6 +25,7 @@
 #include <string.h>
 
 #include "py/obj.h"
+#include "py/mphal.h"
 #include "py/runtime.h"
 
 #include "surfer.h"
@@ -32,6 +33,10 @@
 /* the APU into AMY as an AUDIO_EXT oscillator; the two-clocks problem and
  * the ring that solves it are all in here */
 #include "nes_audio.h"
+
+/* A microsecond clock for the no-audio path. mp_hal_ticks_us() is
+ * MicroPython's own and exists on every port we build. */
+static uint32_t nes_now_us(void) { return (uint32_t)mp_hal_ticks_us(); }
 
 /* ---- where the picture goes ----
  *
@@ -152,14 +157,25 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_nes_running_obj, c_nes_running);
 static mp_obj_t c_nes_frame(mp_obj_t img_in)
 {
     nes_target t = image_arg(img_in);
-    bool alive = nes_host_frame(t.px, t.stride);
 
-    /* One frame of audio, right after the frame that produced it -- the APU
-     * is clocked by the frame and this reads out what it left behind. The
-     * amount is steered by the ring's depth, not fixed, because the panel's
-     * rate and AMY's are not the same number (see nes_audio.h). */
-    if (alive)
-        nes_aud_produce();
+    /* HOW MANY NES FRAMES, not one. The console's speed must not be a
+     * property of the display: one frame per call is right only when the host
+     * happens to run at exactly 60 Hz, and is half speed at 30 and double at
+     * 120. The count comes from AMY's clock when there is sound (which also
+     * keeps the pitch exactly right -- see nes_audio.h) and from the wall
+     * otherwise.
+     *
+     * Only the LAST frame draws. The others pass NULL, which runs the console
+     * without the PPU's pixel work, so catching up is cheap and nobody sees a
+     * frame that was going to be overwritten anyway. */
+    int n = nes_host_audio_frame_samples() ? nes_aud_frames_due()
+                                           : nes_aud_frames_due_wall(nes_now_us());
+    bool alive = true;
+    for (int i = 0; i < n && alive; i++)
+        alive = nes_host_frame(i == n - 1 ? t.px : NULL, t.stride);
+
+    if (alive && n > 0)
+        nes_aud_produce(n);
 
     mp_obj_t m[2];
     mp_load_method(img_in, MP_QSTR_flush, m);
@@ -197,7 +213,16 @@ static mp_obj_t c_nes_audio_level(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_nes_audio_level_obj, c_nes_audio_level);
 
+/* Emulated frames since start. frames/elapsed must be ~60 whatever the host
+ * runs at -- that is the whole contract, and the only way to check it. */
+static mp_obj_t c_nes_frames(void)
+{
+    return mp_obj_new_int_from_uint(nes_host_frames());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_nes_frames_obj, c_nes_frames);
+
 static const mp_rom_map_elem_t c_nes_globals_table[] = {
+    {MP_ROM_QSTR(MP_QSTR_frames), MP_ROM_PTR(&c_nes_frames_obj)},
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_c_nes)},
     {MP_ROM_QSTR(MP_QSTR_start),    MP_ROM_PTR(&c_nes_start_obj)},
     {MP_ROM_QSTR(MP_QSTR_stop),     MP_ROM_PTR(&c_nes_stop_obj)},

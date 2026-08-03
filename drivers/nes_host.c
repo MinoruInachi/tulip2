@@ -60,6 +60,10 @@ static uint16_t pal565[256];
 static bitmap_t *screen_bmp;
 
 static int snd_rate;               /* APU render rate; 0 = never render */
+/* Emulated frames since the cart started. The console's speed is the whole
+ * question this app exists to get right, and this is the only way to measure
+ * it: divide by wall seconds and it must be ~60 whatever the host is doing. */
+static uint32_t frames_done;
 static const uint8_t *rom_bytes;   /* borrowed, not owned -- see nes_host.h */
 static nes_t         *machine;
 static bool           running;
@@ -301,6 +305,7 @@ void main_quit(void)  { running = false; }
 const char *nes_host_start(const uint8_t *rom, size_t len, int sample_rate)
 {
     snd_rate = sample_rate > 0 ? sample_rate : 0;
+    frames_done = 0;
     if (running)
         nes_host_stop();
 
@@ -358,6 +363,7 @@ void nes_host_stop(void)
 }
 
 int nes_host_running(void) { return running ? 1 : 0; }
+uint32_t nes_host_frames(void) { return frames_done; }
 
 int nes_host_frame(uint16_t *dst, int stride_bytes)
 {
@@ -367,7 +373,14 @@ int nes_host_frame(uint16_t *dst, int stride_bytes)
     out_pixels    = dst;
     out_stride_px = stride_bytes / 2;   /* RGB565: two bytes a pixel */
 
-    bool alive = nes_emulate_frame();
+    /* dst == NULL is a CATCH-UP frame: advance the console but do not draw.
+     * nofrendo's own draw_flag skips the PPU's pixel work as well as the
+     * blit, so a caught-up frame costs a fraction of a shown one -- which is
+     * what makes running two in a video frame affordable when the host is
+     * slower than the NES. */
+    bool alive = dst ? nes_emulate_frame() : nes_emulate_frame_nodraw();
+    if (alive)
+        frames_done++;
 
     out_pixels = NULL;                  /* nothing may blit outside a frame */
 

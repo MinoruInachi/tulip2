@@ -51,6 +51,10 @@ const char *nes_host_start(const uint8_t *rom, size_t len, int sample_rate);
 void nes_host_stop(void);
 int nes_host_running(void);
 
+/* Emulated frames since the cart started. frames/wall-seconds must come out
+ * at ~60 on every host, which is the property the app is built around. */
+uint32_t nes_host_frames(void);
+
 /* Run exactly one NES frame and write the picture to `dst` as RGB565.
  * `stride_bytes` is dst's row pitch, so the caller can hand us a window into a
  * bigger image. Returns false once the cart has powered itself off.

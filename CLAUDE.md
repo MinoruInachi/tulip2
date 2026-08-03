@@ -1316,6 +1316,28 @@ the MicroPython module, which then failed on `<py/obj.h>` inside an emcc
 line that has no MicroPython include path at all. `drivers` is off that
 vpath and `nes_host.c` has a rule of its own.
 
+**On "SMB runs fast", and what is actually known.** Measured with `make
+nes-harness`, which has no host loop in it at all: SMB's TIME went
+385 → 295 over exactly 1800 emulated frames — **20.0 frames per tick**,
+dead on, so whatever the console is doing it is doing it consistently.
+
+The timing that FEEDS that is verifiably NTSC and correct: 262 scanlines
+at 1364/12 cycles is 29,780.5 a frame, one NMI at scanline 241, master
+clock 236250000/11 ÷ 12 → 60.0988 Hz, `PAL` undefined, and the cart's own
+header says NTSC. So it is not a PAL mix-up, which would make it slow
+rather than fast.
+
+What is NOT settled is the true figure to compare 20.0 against. A
+stopwatch against "0.4 s a tick" (24 frames) reads ~20% fast and that
+reference is wrong. 21 frames is the number usually quoted for SMB, but
+21 is also the FRAME RULE, which is a different timer, so it may not be
+the game clock's. If the clock really is 21 frames then this build is 5%
+fast and the missing frame is in nofrendo's 6502 flags or PPU timing —
+the core's to fix, not this layer's. If it is 20, this is exact. Settling
+it needs a known-good emulator to diff against, and nobody has done that
+yet. Do not chase it in the app: the app's own clock is proven separately
+by `make test-nes`.
+
 **A ROM is never frozen and never committed** — it is somebody's
 copyrighted game. The app finds `*.nes` in the user directory (which is
 the cwd, since `fs.setup()` chdirs there at boot), and **no cart is not a

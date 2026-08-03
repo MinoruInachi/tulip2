@@ -22,6 +22,7 @@ Run: make test-nes
 
 import os
 import sys
+import time
 
 import surfer
 import ui
@@ -191,6 +192,34 @@ def main():
     if lvl == 0 or lvl > 4000:
         _fail("audio ring at %d -- under/overrunning" % lvl)
     say("   ok -- ring %d samples" % lvl)
+
+    say("== the console's speed is NOT the display's ==")
+    # The bug this guards: the emulator used to advance one NES frame per
+    # HOST frame, which made the console's speed a property of the display --
+    # right at 60 Hz, double on a 120 Hz screen, half at 30. Reported from a
+    # desktop as "SMB is running fast".
+    #
+    # So drive the host at three different rates and check the console does
+    # ~60 regardless. Nothing else in the suite can see this: every picture is
+    # correct at every speed.
+    for cap, label in ((60, "60"), (0, "uncapped"), (30, "30")):
+        if cap:
+            ui.frame_rate(cap)
+        else:
+            surfer.frame_rate(0)
+        for _ in range(30):
+            surfer.tick(); ui.tick()          # settle
+        f0 = c_nes.frames()
+        t0 = time.ticks_ms()
+        while time.ticks_diff(time.ticks_ms(), t0) < 1500:
+            surfer.tick(); ui.tick()
+        dt = time.ticks_diff(time.ticks_ms(), t0)
+        nes_fps = (c_nes.frames() - f0) * 1000.0 / dt
+        if not (54.0 < nes_fps < 66.0):
+            _fail("host at %s gave %.1f NES fps -- the console is following "
+                  "the display" % (label, nes_fps))
+        say("   ok -- host %-8s -> NES %.1f fps" % (label, nes_fps))
+    ui.release_frame_rate()
 
     say("== zoom ==")
     at2 = (app.spr.x_pos, app.spr.y_pos)

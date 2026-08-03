@@ -413,6 +413,21 @@ bool nes_emulate_frame(void)
    return true;
 }
 
+/* TULIP: the same frame with no picture out of it. draw_flag is nofrendo's
+** own and reaches down into ppu_scanline, so this skips the PPU's per-pixel
+** work as well as the blit -- the console advances exactly as far, it just
+** produces nothing to look at. It is what makes CATCHING UP cheap: a host
+** running slower than 60 Hz has to emulate two frames in one of its own, and
+** only the second one is ever seen. */
+bool nes_emulate_frame_nodraw(void)
+{
+   if (nes.poweroff)
+      return false;
+
+   nes_renderframe(false);
+   return true;
+}
+
 static void mem_trash(uint8 *buffer, int length)
 {
    int i;

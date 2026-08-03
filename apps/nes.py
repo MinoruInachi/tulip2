@@ -5,11 +5,11 @@ The emulator is nofrendo, vendored under drivers/nofrendo and driven through
 short on purpose: the app model already answers most of what an emulator
 window needs.
 
-**One nes_frame per surfer frame, and nothing else paces it.** The NES runs at
-60.0988 Hz and the P4 panel at 60.4, so there is no clock to reconcile and
-nothing here counts time -- `ui.App(game=True)` takes surfer's frame-rate lock
-and `frame()` runs exactly one NES frame per call. Being a frame behind on a
-video game is invisible; being half a frame early forever is a tear.
+**The console runs at ITS rate, not the display's.** c_nes advances as many
+NES frames as are owed against AMY's clock (or the wall, with sound off), so
+a 30 Hz host does not halve the game and a 120 Hz one does not double it --
+which it did, and which is what "SMB is running fast" turned out to be. Only
+the last frame of a catch-up draws.
 
 **The picture is an Image, not a pile of nodes.** c_nes writes 256x224 of
 RGB565 straight into the pixels of one surfer Image and the app damages the one

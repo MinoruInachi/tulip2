@@ -111,6 +111,7 @@ extern void nes_irq(void);
 ** called it, because nofrendo.c (its only caller) is not in our build. */
 extern void nes_emulate_start(void);
 extern bool nes_emulate_frame(void);
+extern bool nes_emulate_frame_nodraw(void);
 
 extern void nes_reset(int reset_type);
 

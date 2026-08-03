@@ -67,6 +67,8 @@ static volatile bool     nes_aud_on;     /* producing? */
 static uint32_t          nes_aud_last_r; /* producer's view of `r`, for the
                                           * rate measurement in produce() */
 static void (*nes_aud_prev_hook)(void);
+/* fractional NES frames the console still owes; see nes_aud_frames_due */
+static float             nes_aud_owed;
 
 static inline uint32_t nes_aud_level(void)
 {
@@ -135,6 +137,7 @@ static void nes_aud_install(void)
 static void nes_aud_start(void)
 {
     nes_aud_r = nes_aud_w = nes_aud_last_r = 0;
+    nes_aud_owed = 0.0f;
     nes_aud_on = false;          /* stays quiet until the ring has a cushion */
     nes_aud_install();
 }
@@ -143,46 +146,92 @@ static void nes_aud_stop(void)
 {
     nes_aud_on = false;
     nes_aud_r = nes_aud_w = nes_aud_last_r = 0;
+    nes_aud_owed = 0.0f;
 }
 
-/* Render one video frame's audio, steered to hold the ring near target.
+/* HOW MANY NES FRAMES THIS CALL OWES, and the samples to match.
  *
- * PRODUCE WHAT WAS CONSUMED, then nudge. The consumer advances `r` by exactly
- * AMY_BLOCK_SIZE per block, so the samples it took since the last call is a
- * direct MEASUREMENT of AMY's rate as seen from here -- and matching it needs
- * no assumption about how fast frames are arriving, which is the point: the
- * panel is 60.4 Hz on the P4X and 60.0 on a desktop, and neither is AMY's
- * 44100/256. A fixed 735 a frame drifts into a click, periodically, forever.
+ * This is the fix for a bug worth naming, because the shape of it is easy to
+ * write again: the emulator used to advance exactly one frame per call, which
+ * silently made THE CONSOLE'S SPEED A PROPERTY OF THE DISPLAY. Right at 60 Hz,
+ * 0.6% fast on the P4X's 60.4, half speed on a 30 fps host and DOUBLE on a
+ * 120 Hz one -- and the music with it, because a frame's worth of APU state
+ * was being stretched or squeezed into whatever a frame's worth of samples
+ * happened to be.
  *
- * The error term is small and does the other job: it centres the LEVEL after
- * a hiccup. Measured at decision time it sits between about -250 and +50 --
- * one AMY block either side of target, which is the tightest this can be,
- * because the consumer moves in 256-sample steps and a frame is 2.9 of them.
+ * So the console is slaved to AMY'S CLOCK instead, and that choice is the
+ * point. Wall time would do for the picture, but audio is the fussier master:
+ * tie the frame count to samples CONSUMED and every emulated frame yields
+ * exactly one frame's worth of samples by construction, so the pitch is right
+ * and the ring cannot drift. It costs 0.16% of speed (44100/735 = 60.0 Hz
+ * against the NES's 60.0988) which is a fifth of a frame a second -- nobody
+ * can see or hear that, and everybody can hear a chipmunk soundtrack.
  *
- * A NOTE ON READING nes_aud_level() FROM PYTHON, because it misled me for an
- * hour: production is BURSTY (a whole frame's worth in one go) and c_nes only
- * ever runs this from inside frame(), so any level a Python caller observes
- * is the level immediately AFTER a top-up -- about one frame's worth above
- * what the controller saw. It sawtooths between roughly 750 and 1500 with a
- * target of 768, and that is healthy. Do not "fix" the apparent offset.
- */
-static void nes_aud_produce(void)
+ * With no audio there is no such clock, so the caller falls back to wall time
+ * (see nes_aud_frames_due_wall).
+ *
+ * The fractional accumulator is what makes it smooth: a video frame is 2.87
+ * AMY blocks, so the answer alternates 0/1/1/2 rather than being a clean 1,
+ * and rounding each call instead of carrying the remainder would jitter the
+ * console by a frame either way for ever. */
+static int nes_aud_frames_due(void)
 {
     int base = nes_host_audio_frame_samples();
     if (base <= 0)
-        return;
+        return 1;
 
     uint32_t r        = nes_aud_r;
     uint32_t consumed = r - nes_aud_last_r;
     nes_aud_last_r = r;
 
-    int32_t err  = (int32_t)NES_AUD_TARGET - (int32_t)nes_aud_level();
-    int32_t want = nes_aud_on ? (int32_t)consumed + err / 8 : base;
-    if (want < 0) want = 0;
-    if (want > base * 4) want = base * 4;   /* a long stall is not a licence
-                                             * to render a second in one go */
+    /* Priming: nothing has been consumed yet, so the measurement is
+     * meaningless and one frame a call is the right guess until the ring has
+     * a cushion. */
+    float want;
+    if (!nes_aud_on) {
+        want = (float)base;
+    } else {
+        int32_t err = (int32_t)NES_AUD_TARGET - (int32_t)nes_aud_level();
+        want = (float)consumed + (float)err / 8.0f;
+        if (want < 0.0f) want = 0.0f;
+    }
 
-    /* never overrun the ring; dropping is better than corrupting */
+    nes_aud_owed += want / (float)base;
+
+    int n = (int)nes_aud_owed;
+    /* A stall is not a licence to emulate a second in one go: drop the debt
+     * rather than freeze the machine catching up with it. */
+    if (n > 4) n = 4, nes_aud_owed = 0.0f;
+    else nes_aud_owed -= (float)n;
+    return n;
+}
+
+/* Wall-clock version, for a cart started with audio off. Same contract. */
+static int nes_aud_frames_due_wall(uint32_t now_us)
+{
+    static uint32_t last_us;
+    if (!last_us) { last_us = now_us; return 1; }
+    uint32_t dt = now_us - last_us;
+    last_us = now_us;
+    if (dt > 200000) dt = 200000;          /* a long pause is not a debt */
+    nes_aud_owed += (float)dt * 60.0988f / 1000000.0f;
+    int n = (int)nes_aud_owed;
+    if (n > 4) n = 4, nes_aud_owed = 0.0f;
+    else nes_aud_owed -= (float)n;
+    return n;
+}
+
+/* Exactly one frame's worth of samples per emulated frame -- which is what
+ * keeps the pitch honest. The count comes from how many frames actually ran,
+ * never from a clock, so a dropped or doubled frame carries its own audio. */
+static void nes_aud_produce(int frames)
+{
+    int base = nes_host_audio_frame_samples();
+    if (base <= 0 || frames <= 0)
+        return;
+
+    int32_t want = frames * base;
+
     uint32_t room = NES_AUD_RING - nes_aud_level() - 1;
     if ((uint32_t)want > room) want = (int32_t)room;
     if (want <= 0)
@@ -201,8 +250,6 @@ static void nes_aud_produce(void)
         nes_aud_ring[(w + i) & NES_AUD_MASK] = tmp[i];
     nes_aud_w = w + (uint32_t)got;
 
-    /* Only start handing blocks out once there is a cushion, or the first
-     * second is a stutter while the ring fills. */
     if (!nes_aud_on && nes_aud_level() >= (uint32_t)NES_AUD_TARGET)
         nes_aud_on = true;
 }
