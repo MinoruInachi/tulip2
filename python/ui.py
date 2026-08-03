@@ -280,6 +280,70 @@ def chrome_font():
         surfer.widget_font(FONT_SMALL)
         _chrome_font = True
 
+
+def check_fonts():
+    """Any house face this build has not got falls back to the default.
+
+    **A SETTINGS FILE THAT PARSES CAN STILL LOCK YOU OUT**, and that is
+    what this exists to stop. prefs.py's own header promises "a broken
+    file is reported and ignored, so you cannot lock yourself out" — but
+    that was only ever true of a file that fails to PARSE. A file that
+    reads perfectly and names a face that no longer exists took the boot
+    down at `surfer.font(ui.FONT_MONO)`, which is BEFORE there is a
+    console to print the traceback to: a black screen and a drop to the
+    serial REPL, with nothing on the glass to say why.
+
+    Found on the bench, on a P4X whose saved `FONT_MONO = 'mono16g'`
+    predated the font cull that removed it. Nothing was wrong with the
+    firmware; the machine had simply remembered a name.
+
+    THE MONO SLOT FALLS BACK TO A MONO FACE. A textgrid sizes its cell
+    from 'M' and surfer refuses to build one from a proportional face, so
+    handing the console `ui12` here would trade this crash for the next
+    one.
+
+    MUST run AFTER `surfer.init()` — `surfer.fonts()` reads the registry,
+    and the session boundary rule says nothing may reach surfer before
+    that call.
+    """
+    global FONT_SMALL, FONT_MID, FONT_BIG, FONT_MONO
+    have = surfer.fonts()
+    mono = surfer.fonts(True)
+
+    def pick(name, key, fixed):
+        pool = mono if fixed else have
+        if name in pool:
+            return name, None
+        # the default from prefs.py, then ANY face of the right kind —
+        # a fallback that can itself be missing is not a fallback
+        for cand in (prefs.DEFAULTS.get(key), (pool[0] if pool else None)):
+            if cand and cand in pool:
+                return cand, "%s: no font %r, using %r" % (key, name, cand)
+        return name, "%s: no font %r and no replacement" % (key, name)
+
+    notes = []
+    for name, key, fixed, slot in (
+            (FONT_SMALL, "font_small", False, 0),
+            (FONT_MID, "font_mid", False, 1),
+            (FONT_BIG, "font_big", False, 2),
+            (FONT_MONO, "font_mono", True, 3)):
+        got, note = pick(name, key, fixed)
+        if note:
+            notes.append(note)
+        if slot == 0:
+            FONT_SMALL = got
+        elif slot == 1:
+            FONT_MID = got
+        elif slot == 2:
+            FONT_BIG = got
+        else:
+            FONT_MONO = got
+    # printed rather than raised: this runs before the console exists, so
+    # stdout (the serial port) is the only place it can be said at all
+    for n in notes:
+        print("settings: " + n)
+    return notes
+
 # ---- what can be run ----
 #
 # Scanned off sys.path, so a .py dropped next to tulip.py shows up with no

@@ -131,7 +131,7 @@ $(ICNS): tools/gen_icon.py
 	python3 tools/gen_icon.py "$(ICONSET)"
 	iconutil -c icns "$(ICONSET)" -o $@
 
-.PHONY: app app-run
+.PHONY: app app-run test-fonts-missing
 app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(APP_ICONS) $(EDITOR_ASSETS) $(ICNS)
 	rm -rf "$(APP_DIR)"
 	mkdir -p "$(APP_DIR)/Contents/MacOS" \
@@ -333,6 +333,16 @@ test-rally-ui: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 lint:
 	@python3 tools/check_calls.py
 	@python3 tools/check_manifests.py
+
+# A saved font that no longer exists must not brick the boot. Found on
+# the bench: a P4X remembering `mono16g` from before the font cull came
+# up black, because the settings file PARSED and prefs.py only guards
+# against one that does not.
+test-fonts-missing: mac
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		$(abspath $(MPY))/ports/unix/build-standard/micropython \
+		$(abspath tools/test_fonts_missing.py)
+
 
 # the editor chain, headless: keys -> pye -> VT parser -> textgrid -> disk.
 # Scripted keystrokes go in through the same io_device the keyboard uses,

@@ -640,6 +640,14 @@ def main():
     ui.FONT_MID = prefs.get("font_mid")
     ui.FONT_BIG = prefs.get("font_big")
     ui.FONT_MONO = prefs.get("font_mono")
+    # ...and a saved face this build has not got falls back to the
+    # default. A settings file that PARSES but names a font that no
+    # longer exists used to die three lines further down, at
+    # surfer.font(ui.FONT_MONO) — before the console it is configuring
+    # exists, so the traceback went to the serial port and the panel
+    # stayed black. Measured on the bench: a P4X remembering `mono16g`
+    # from before the font cull.
+    boot_notes.extend(ui.check_fonts())
     ui.chrome_font()        # after init(), and after prefs picked the face
     bg = prefs.get("console_bg")
     if bg is not None:
