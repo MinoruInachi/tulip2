@@ -1162,6 +1162,140 @@ open, whatever the question is drawn as.** `make test-rally-ui` waits
 two of the Pilot's turns with an offer standing, which is what a player
 reading the table does and what no test did.
 
+`nes` is a Nintendo Entertainment System in a window, and it exists as a
+**test of what surfer's compositor will hold at 60 fps** when something
+behind it is producing a genuinely new picture 60 times a second. The
+emulator is **nofrendo** (LGPLv2, vendored under `drivers/nofrendo` from
+giltal/RetroESP32-P4 — see its `README.tulip.md`, and the licence note
+there, which is not the wrapper repo's MIT).
+
+Measured on the desktop, running SMB with the screen scrolling:
+**60.0 fps sustained**, with the emulator and its palette conversion
+costing **0.09 ms of the 16.67 ms frame** — half a percent. Whatever the
+budget is spent on, it is not this.
+
+The shape is three files and the split is the point:
+
+| | |
+|---|---|
+| `drivers/nofrendo/` | the emulator, with no platform in it |
+| `drivers/nes_host.c` | nofrendo's "osd" hooks, answered for tulip5. Knows nothing about MicroPython or surfer |
+| `drivers/nes.c` | `c_nes` — the only file that knows about either |
+
+That middle layer is why `tools/nes_harness.c` can exist: the emulator
+builds and runs with **no VM and no window**, writing a PPM. It is the
+thing to reach for when the window is black, because it answers "is the
+6502 running, is the palette right, is the stride right" in a build that
+takes a second and leaves only the binding as a suspect. `make
+nes-harness`. It is how this was brought up — SMB was on screen as a PPM
+before a line of binding existed.
+
+- **The host owns the loop, so nofrendo's was split.** `nes_emulate()`
+  was a `while (!poweroff)` with the frame pacing and an fps `printf`
+  inside it. It is now `nes_emulate_start()` + `nes_emulate_frame()`, and
+  the app calls the latter once per surfer frame. Nothing counts time:
+  the NES runs at 60.0988 Hz and the panel at 60.4, so there is no clock
+  to reconcile and being a frame behind on a video game is invisible.
+- **One image, one sprite, one `damage()`.** c_nes writes 57k RGB565
+  pixels straight into a surfer Image's own pixels and the app damages
+  the sprite. Writing an image is INVISIBLE to the compositor — it tracks
+  nodes — so a missing `damage()` is a black window, and it is a black
+  window that no screenshot test distinguishes from a dead emulator.
+  `make test-nes` is built around exactly that.
+- **The picture is baked at 1x and SCALED by the sprite**, not rendered
+  at 2x. On the P4 that scale is the PPA's hardware SRM block, so it
+  costs the compositor rather than the CPU — and the CPU is the side that
+  already has an emulator on it. Zoom is then one attribute, and `+`/`-`
+  change it live.
+- **The per-pixel loop is in tulip5, not surfer, and that is the
+  boundary.** The PPU renders palette INDICES and a compositor blits
+  COLOURS, so somebody must walk 57k pixels; surfer's rule is no
+  per-pixel loops in ITS frame path, and this is the emulator's output
+  stage — the same shape as a video decoder writing into a surface.
+- **The pixels go in through surfer's Image BUFFER**, which this app is
+  what prompted: an Image could be drawn into with poly/line/fill and read
+  back not at all, so anything wanting to put its OWN pixels on screen had
+  to reach through the binding's private struct. surfer's Image supports
+  the buffer protocol now, with `.stride` / `.format` beside it and
+  `.flush()` to publish writes — a general facility any video decoder,
+  camera or software renderer needs, which is why it went there rather
+  than being worked around here.
+- **`c_nes.frame()` flushes; the app damages.** Writing an image's pixels
+  is invisible twice over. It is invisible to the COMPOSITOR, which tracks
+  nodes — hence `spr.damage()`, and a missing one is a black window that no
+  screenshot test tells from a dead emulator. And on the P4 it is invisible
+  to the PPA, which reads physical memory while the CPU's writes sit in
+  cache — hence `flush()`, and a missing one tears on the panel and looks
+  perfect on every desktop. The flush belongs to whoever wrote the pixels,
+  so c_nes does it and a caller cannot forget; the damage belongs to
+  whoever owns the sprite, so the app does.
+- **`c_nes` takes any object with those five names**, not specifically a
+  surfer Image — `mp_get_buffer` plus `.w/.h/.stride/.format`. It reads
+  STRIDE rather than assuming `w * 2`, because on the P4 an image is
+  64-byte aligned in both directions and an assumption that holds on a
+  laptop shears on the glass.
+- **Backgrounding pauses it for free**, which is the games half of the
+  divide above: a suspended app's `frame()` is never called, so switching
+  to the REPL stops the emulator mid-instruction. gamma9001 and tb303
+  want the opposite and have their own machinery for it; this needs none.
+- **START and SELECT ride the spare face buttons.** surfer merges the
+  keyboard into pad slot 0 (arrows and WASD are the d-pad, space/Z is A,
+  X is B) so ONE read serves a gamepad and a laptop and neither has a
+  code path of its own — but that mapping has no chord for START or
+  SELECT, so they are `pad.x` / `pad.y`, which is C and V on a keyboard
+  and the real buttons on a pad.
+- **There is no sound**, deliberately, and the APU is still compiled and
+  clocked: some carts take their IRQ from it, so removing it would change
+  emulation and not just silence. Wiring it means an AMY sink and a rate
+  conversion.
+
+**On WEB the core is a pre-built archive**, `build/libnes_web.a`, for
+exactly amy's reason and not a new one: the webassembly port honours no
+late CFLAGS hook, so a `-Wno-` put in the usermod fragment never reaches
+the compiler, and this is code from 2000 under a build that runs `-Werror`
+over unused locals and float/double promotion. `drivers/nes.c` stays a
+usermod SOURCE on every target and must — it carries `MP_REGISTER_MODULE`
+and the c_nes QSTRs, and the QSTR scan only walks sources.
+
+That archive has a trap in it worth the line: **`drivers/nes.c` and
+`drivers/nofrendo/nes/nes.c` share a basename**, so a `vpath` covering
+both directories resolves `nes.o` to whichever it sees first — it picked
+the MicroPython module, which then failed on `<py/obj.h>` inside an emcc
+line that has no MicroPython include path at all. `drivers` is off that
+vpath and `nes_host.c` has a rule of its own.
+
+**A ROM is never frozen and never committed** — it is somebody's
+copyrighted game. The app finds `*.nes` in the user directory (which is
+the cwd, since `fs.setup()` chdirs there at boot), and **no cart is not a
+crash**: it comes up saying what is wrong and quits like anything else,
+which is the commonest first-run state there is. `make test-nes` skips
+itself with a message where there is no ROM, the way `make test-web`
+does where there is no browser.
+
+Two bugs found bringing it up, and the first is worth the paragraph:
+
+- **nofrendo's `rom_free()` freed a pointer it did not own**, and it took
+  the whole machine down with no traceback anywhere. The ESP32 port this
+  tree comes from rewrote `rom_loadrom()` to point `rominfo->rom` and
+  `->vrom` straight INTO the image `osd_getromdata()` returns instead of
+  `malloc`+`fread` — but left the matching `free()`s in `rom_free()`, so
+  quitting freed an interior pointer at ROM+16. It never bit upstream
+  because nothing there ever unloaded a cart: the emulator ran until the
+  board rebooted. tulip5 has a red x on every app. The symptom is the one
+  CLAUDE.md already warns about for sprites outliving their images —
+  **MicroPython exits with status 0 and no traceback** — and the only way
+  to find it was to bisect the calls by hand, because there is no Python
+  frame to blame.
+- **A test that drives `app.frame()` by hand composes nothing.**
+  `surfer.tick()` composes and `ui.tick()` runs the current app's frame;
+  calling the app's frame directly writes the image and leaves the
+  framebuffer alone, so the test reads a flat rectangle — which is the
+  same thing a missing `damage()` gives, i.e. exactly what the test
+  exists to catch. `make test-nes` drives the pair, and it also has to
+  `present()` rather than only construct: `App.__init__` BUILDS the
+  screen but does not put it on, which is why every app file ends in
+  `X().present()`.
+
 `_order` is an explicit list because **MicroPython dicts are not
 insertion-ordered** (CPython's are), which made "switch" cycle by hash.
 Its sibling trap, found by `make test-edit`: **MicroPython's `sorted()`
@@ -2941,6 +3075,19 @@ make test-midicontrol # headless: appdata's round trip and its three
                   # readout picked, save vs cancel, the CC reaching the
                   # wire without repeating itself, and "send to apps"
                   # coming back round to a midi.add subscriber
+make test-nes     # headless: a NES frame reaching the FRAMEBUFFER (not
+                  # just the image -- a missing damage() is a black
+                  # window and a green test), a button reaching the
+                  # cart, no-cart coming up as a message rather than a
+                  # traceback, and quitting freeing the Image twice
+                  # over. Needs a ROM: NES_ROM=path, or a .nes in the
+                  # user directory; SKIPS with a message where there is
+                  # neither, the way test-web does with no browser
+make nes-harness  # the NES core with NO MicroPython and no window:
+                  # runs N frames of a .nes and writes a PPM. What to
+                  # reach for when the window is black -- it clears the
+                  # 6502, the palette and the stride in one second and
+                  # leaves only the binding a suspect
 make test-crash   # headless: an app that throws from frame() and one
                   # that throws from a touch handler, each checked to
                   # take itself down and nothing else
@@ -2966,7 +3113,8 @@ make test-web     # ... in a REAL headless Chrome, driven over the
 `make test`, `make test-synth`, `make test-edit`, `make test-rally`,
 `make test-rally-ui`, `make test-taskbar`, `make test-tracker`,
 `make test-friend`, `make test-midicontrol`, `make test-clock`,
-`make test-api`, `make test-crash` and `make lint` must stay green.
+`make test-api`, `make test-crash`, `make test-nes` and `make lint` must
+stay green (`test-nes` skips itself where there is no ROM).
 `make test-web` too, on a machine with a browser and emscripten — it
 skips itself with a message where there is no Chrome rather than failing
 a build box that has none.

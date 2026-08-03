@@ -222,10 +222,21 @@ endef
 # warning flags the last one on the command line is the one that counts.
 # -Wno-gnu-folding-constant is the older, unrelated one: newer clang vs
 # MP v1.28's moductypes.c.
+#
+# The nofrendo half of this list is SHORT on purpose. That code is from 2000
+# and the tree we vendored it from relaxed twenty-odd warnings to build it;
+# every one that pointed at a real defect was fixed at the source instead (two
+# files called malloc and free without declaring them, which is an ERROR under
+# C99 and not merely a warning). What is left below is the genuinely stylistic
+# residue -- unused locals, pointer/int casts, an unknown pragma -- and the
+# whole point of keeping the list small is that these flags apply to the entire
+# build, MicroPython's own sources included.
 MAC_CFLAGS_EXTRA := -Wno-gnu-folding-constant \
 	-Wno-double-promotion -Wno-float-conversion -Wno-strict-aliasing \
 	-Wno-sign-compare -Wno-unused-but-set-variable -Wno-unused-function \
-	-Wno-missing-declarations
+	-Wno-missing-declarations \
+	-Wno-unused-variable -Wno-unused-parameter -Wno-unknown-pragmas \
+	-Wno-pointer-to-int-cast -Wno-int-to-pointer-cast
 
 # amy's CoreMIDI backend, the one Objective-C file in the build. MP's
 # make rules compile .c only, so it becomes a one-object archive that
@@ -325,6 +336,50 @@ test-rally-ui: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	@if grep -q Traceback build/rally_ui.log; then \
 		echo "FAIL: it raised —"; cat build/rally_ui.log; exit 1; fi
 	@echo "OK → the badges, and the three ways out"
+
+# The NES, in the machine: that a frame reaches the FRAMEBUFFER (a missing
+# spr.damage() is a black window and a green test), that the picture moves,
+# that START reaches the cart, that no cart is a message rather than a
+# traceback, and that quitting frees the Image and can be done twice.
+#
+# A cart is somebody's copyrighted game, so none is committed: point NES_ROM
+# at one, or drop a .nes in the user directory. With neither, this SKIPS —
+# `make test-web` does the same where there is no browser.
+.PHONY: test-nes
+test-nes: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+	@mkdir -p build
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		$(if $(NES_ROM),NES_ROM="$(abspath $(NES_ROM))",) \
+		SURF_REPL_FEED=$$'exec(open("$(abspath tools/test_nes.py)").read())\n' \
+		SURF_SHOT=$(abspath build)/nes_ui.ppm \
+		$(MPY_UNIX) -c 'import tulip' 2>&1 | tee $(abspath build)/nes_ui.log
+	@grep -q "NES OK" build/nes_ui.log || { \
+		echo "FAIL: —"; cat build/nes_ui.log; exit 1; }
+	@if grep -q Traceback build/nes_ui.log; then \
+		echo "FAIL: it raised —"; cat build/nes_ui.log; exit 1; fi
+	@echo "OK → a NES frame on the glass, and a button that reaches it"
+
+# The emulator with NO MicroPython and no window: loads a .nes, runs N
+# frames, writes the last as a PPM. This is the thing to reach for when the
+# window is black — it answers "is the 6502 running, is the palette right,
+# is the stride right" in a build that takes a second, and leaves only the
+# binding as a suspect. See tools/nes_harness.c.
+NES_SRCS := $(wildcard drivers/nofrendo/*.c) \
+	drivers/nofrendo/cpu/nes6502.c \
+	$(wildcard drivers/nofrendo/nes/*.c) \
+	$(wildcard drivers/nofrendo/mappers/*.c) \
+	$(wildcard drivers/nofrendo/sndhrdw/*.c)
+
+.PHONY: nes-harness
+nes-harness: build/nes_harness
+build/nes_harness: tools/nes_harness.c drivers/nes_host.c $(NES_SRCS)
+	@mkdir -p build
+	$(CC) -O2 -std=gnu11 -Idrivers/nofrendo/include -Idrivers \
+		-Wno-unused-variable -Wno-unused-parameter -Wno-unknown-pragmas \
+		-Wno-pointer-to-int-cast -Wno-int-to-pointer-cast \
+		-Wno-unused-function -Wno-unused-but-set-variable \
+		$^ -o $@
+	@echo "→ $@   (build/nes_harness <rom.nes> [frames] [out.ppm])"
 
 # Calls checked against the defs in the same file, without running any
 # of it. Cheap, and it is the check that would have caught rally's say()
@@ -586,7 +641,55 @@ build/amyweb/%.o: %.c
 $(AMY_WEB_LIB): $(AMY_WEB_OBJ)
 	emar rcs $@ $(AMY_WEB_OBJ)
 
-web: $(AMY_DRUMS_C) $(AMY_WEB_LIB) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(APP_ICONS) $(EDITOR_ASSETS)
+# nofrendo for the browser, PRE-BUILT INTO AN ARCHIVE for exactly amy's
+# reason above and not for a new one: the webassembly port honours no late
+# CFLAGS hook, so the -Wno- list in WEB_CFLAGS_EXTRA never reaches a usermod
+# source, and this is code from 2000 compiled by a build that runs -Werror
+# over unused locals, unknown pragmas and float/double promotion. Everything
+# that pointed at a real defect was fixed at the source (see
+# drivers/nofrendo/README.tulip.md); what is left is style, and an archive is
+# where style that is not ours belongs.
+#
+# drivers/nes.c is NOT in here and must not be: it carries MP_REGISTER_MODULE
+# and the c_nes QSTRs, and the QSTR scan only walks usermod SOURCES. It is
+# modern C and compiles clean under the port's own flags.
+NES_WEB_LIB := build/libnes_web.a
+NES_WEB_SRC := $(NES_SRCS) drivers/nes_host.c
+NES_WEB_CFLAGS := -std=gnu11 -Os -DNDEBUG \
+	-Idrivers/nofrendo/include -Idrivers \
+	-Wno-unused-variable -Wno-unused-parameter -Wno-unknown-pragmas \
+	-Wno-unused-function -Wno-unused-but-set-variable \
+	-Wno-double-promotion -Wno-float-conversion -Wno-sign-compare \
+	-Wno-pointer-to-int-cast -Wno-int-to-pointer-cast \
+	-Wno-strict-aliasing -Wno-missing-declarations
+
+# One RULE per object rather than a shell loop, so -j applies -- amy's note
+# above, and this is 58 translation units. vpath is what lets one pattern rule
+# serve five source directories; every basename across them is unique, which
+# is what makes notdir safe here.
+NES_WEB_OBJ := $(addprefix build/nesweb/,$(notdir $(NES_WEB_SRC:.c=.o)))
+# `drivers` is deliberately NOT on this vpath. drivers/nes.c and
+# drivers/nofrendo/nes/nes.c share a basename, so a vpath that saw both would
+# resolve nes.o to whichever came first -- and it picked the MicroPython
+# module, which then failed on <py/obj.h> inside an emcc line that has no
+# MicroPython include path. nes_host.c gets a rule of its own instead.
+vpath %.c drivers/nofrendo drivers/nofrendo/cpu drivers/nofrendo/nes \
+	drivers/nofrendo/mappers drivers/nofrendo/sndhrdw
+
+build/nesweb/nes_host.o: drivers/nes_host.c
+	@mkdir -p build/nesweb
+	@echo "  EMCC nes_host.c"
+	@emcc $(NES_WEB_CFLAGS) -c $< -o $@
+
+build/nesweb/%.o: %.c
+	@mkdir -p build/nesweb
+	@echo "  EMCC $(<F)"
+	@emcc $(NES_WEB_CFLAGS) -c $< -o $@
+
+$(NES_WEB_LIB): $(NES_WEB_OBJ)
+	emar rcs $@ $(NES_WEB_OBJ)
+
+web: $(AMY_DRUMS_C) $(AMY_WEB_LIB) $(NES_WEB_LIB) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TASKBAR_ASSETS) $(APP_ICONS) $(EDITOR_ASSETS)
 	$(call drop_stale_qstrs,$(MPY)/ports/webassembly/build-web)
 	$(MAKE) -C $(SURFER) build/libsurfer-web.a
 	$(MAKE) -C $(MPY)/ports/webassembly \

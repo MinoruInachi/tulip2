@@ -24,6 +24,54 @@ USERMOD_DIR := $(SURFER_DIR)/bindings/surfer
 include $(SURFER_DIR)/bindings/surfer/micropython.mk
 USERMOD_DIR := $(TULIP5_USERMOD_DIR)
 
+# ---- the NES: nofrendo, vendored, plus tulip5's own host layer ----
+#
+# Built for EVERY target, web included -- it is plain C with no platform in it
+# once drivers/nes_host.c has answered nofrendo's "osd" hooks. Five files of
+# the vendored tree are deliberately not here (nofrendo.c, gui.c, event.c,
+# nesstate.c, libsnss.c); the head of nes_host.c says which and why, and the
+# symbols they used to supply are defined there.
+#
+# The mappers and the sound hardware are wildcards on purpose: there are 47 of
+# the former, and a hand-kept list is a list that rots the first time somebody
+# adds one -- the same reasoning that put every build's frozen modules in one
+# manifest (CLAUDE.md, "One manifest, and a lint that checks it").
+NOFRENDO_DIR := $(TULIP5_DIR)/drivers/nofrendo
+
+# drivers/nes.c is a usermod source on EVERY target and has to be: it carries
+# MP_REGISTER_MODULE and the c_nes QSTRs, and the QSTR scan only walks usermod
+# sources. It is modern C and compiles clean under each port's own flags.
+SRC_USERMOD_C += $(TULIP5_DIR)/drivers/nes.c
+CFLAGS_USERMOD += -I$(NOFRENDO_DIR)/include -I$(TULIP5_DIR)/drivers
+
+ifneq ($(SURFER_WEB),1)
+# Desktop: the vendored core rides along as usermod sources. The unix port
+# DOES honour CFLAGS_EXTRA (appended last), so the handful of relaxations
+# nofrendo still needs live in tulip5's Makefile with amy's.
+SRC_USERMOD_C += \
+	$(NOFRENDO_DIR)/bitmap.c \
+	$(NOFRENDO_DIR)/log.c \
+	$(NOFRENDO_DIR)/memguard.c \
+	$(NOFRENDO_DIR)/vid_drv.c \
+	$(NOFRENDO_DIR)/cpu/nes6502.c \
+	$(NOFRENDO_DIR)/nes/nes.c \
+	$(NOFRENDO_DIR)/nes/nes_mmc.c \
+	$(NOFRENDO_DIR)/nes/nes_pal.c \
+	$(NOFRENDO_DIR)/nes/nes_ppu.c \
+	$(NOFRENDO_DIR)/nes/nes_rom.c \
+	$(NOFRENDO_DIR)/nes/nesinput.c \
+	$(NOFRENDO_DIR)/nes/mmclist.c \
+	$(wildcard $(NOFRENDO_DIR)/mappers/*.c) \
+	$(wildcard $(NOFRENDO_DIR)/sndhrdw/*.c) \
+	$(TULIP5_DIR)/drivers/nes_host.c
+else
+# Web: the core is a PRE-BUILT ARCHIVE, for the same reason amy is one — the
+# webassembly port honours no late CFLAGS hook, so a -Wno- put anywhere here
+# never reaches the compiler and this build runs -Werror over code from 2000.
+# tulip5's Makefile compiles it with emcc on our terms; see libnes_web.a there.
+LDFLAGS_USERMOD += $(TULIP5_DIR)/build/libnes_web.a
+endif
+
 # ---- AMY: the pinned submodule, compiled as-is ----
 # Same source list the device build uses (micropython.cmake), plus
 # libminiaudio-audio.c — amy's desktop backend, which owns the output

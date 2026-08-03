@@ -10,6 +10,36 @@ set(AMY_DIR ${TULIP_DIR}/amy)
 
 add_library(usermod_surfer INTERFACE)
 
+# ---- the NES (nofrendo), vendored under drivers/nofrendo ----
+# The make-side twin of this block is in bindings/tulip5/micropython.mk and the
+# two lists have to agree, for the reason the frozen manifests do: an app that
+# builds on a laptop and not on the board is the failure nobody notices.
+#
+# GLOB for the mappers and the sound hardware because there are 47 of the
+# former; a hand-kept list rots the first time one is added. The same NOTE as
+# AMY's applies here and is why nofrendo compiles with the build's own warning
+# flags and no relaxation: per-file properties reach only one of MP's two
+# targets. Every warning that pointed at a real defect was fixed in the
+# vendored source instead (see drivers/nofrendo/README.tulip.md).
+file(GLOB NOFRENDO_MAPPERS ${DRIVERS_DIR}/nofrendo/mappers/*.c)
+file(GLOB NOFRENDO_SNDHRDW ${DRIVERS_DIR}/nofrendo/sndhrdw/*.c)
+set(NOFRENDO_SOURCES
+    ${DRIVERS_DIR}/nofrendo/bitmap.c
+    ${DRIVERS_DIR}/nofrendo/log.c
+    ${DRIVERS_DIR}/nofrendo/memguard.c
+    ${DRIVERS_DIR}/nofrendo/vid_drv.c
+    ${DRIVERS_DIR}/nofrendo/cpu/nes6502.c
+    ${DRIVERS_DIR}/nofrendo/nes/nes.c
+    ${DRIVERS_DIR}/nofrendo/nes/nes_mmc.c
+    ${DRIVERS_DIR}/nofrendo/nes/nes_pal.c
+    ${DRIVERS_DIR}/nofrendo/nes/nes_ppu.c
+    ${DRIVERS_DIR}/nofrendo/nes/nes_rom.c
+    ${DRIVERS_DIR}/nofrendo/nes/nesinput.c
+    ${DRIVERS_DIR}/nofrendo/nes/mmclist.c
+    ${NOFRENDO_MAPPERS}
+    ${NOFRENDO_SNDHRDW}
+)
+
 # ---- AMY (the synth): the pinned submodule, compiled as-is ----
 # NOTE no set_source_files_properties here, ever: the MP esp32 build
 # compiles usermod sources into TWO targets in different cmake directory
@@ -106,6 +136,10 @@ target_sources(usermod_surfer INTERFACE
     ${DRIVERS_DIR}/amy_p4.c
     ${DRIVERS_DIR}/amy_i2s.c
     ${AMY_SOURCES}
+    # ---- the NES: nofrendo + tulip5's host layer + the c_nes module ----
+    ${DRIVERS_DIR}/nes_host.c
+    ${DRIVERS_DIR}/nes.c
+    ${NOFRENDO_SOURCES}
 )
 
 target_include_directories(usermod_surfer INTERFACE
@@ -116,6 +150,7 @@ target_include_directories(usermod_surfer INTERFACE
     ${SURFER_DIR}/build/gen
     ${SURFER_DIR}/tools
     ${DRIVERS_DIR}
+    ${DRIVERS_DIR}/nofrendo/include
     ${AMY_DIR}/src
     # esp_async_fbcpy (DMA2D rect copy) ships in esp_lcd's priv_include
     $ENV{IDF_PATH}/components/esp_lcd/priv_include

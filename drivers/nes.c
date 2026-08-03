@@ -1,0 +1,193 @@
+/* nes.c -- `c_nes`, the MicroPython surface over nofrendo.
+ *
+ * The split is deliberate and matches how c_amy sits over AMY: drivers/nes_host.c
+ * is the emulator with no VM in it (and is brought up by a plain C harness,
+ * tools/nes_harness.c), and this file is the only place that knows about
+ * MicroPython or about surfer.
+ *
+ * The API is six calls, and the shape of it is the app model's:
+ *
+ *     c_nes.start(rom_bytes)      load a cart
+ *     c_nes.frame(image)          run ONE frame into a surfer Image
+ *     c_nes.pad(bits)             latch controller 1
+ *     c_nes.reset()  .stop()  .running()
+ *
+ * `frame` runs one NES frame per call and RETURNS, because tulip5's host owns
+ * the loop -- an app that sat in its own while() is an app nothing else can
+ * run beside (CLAUDE.md, "The host owns the loop"). One call per surfer frame
+ * is also what makes the 60 fps lock the app's business: the NES's own frame
+ * rate is 60.0988 Hz and the panel's is 60.4, so nothing here tries to be
+ * clever about time. Sixty calls, sixty frames.
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "py/obj.h"
+#include "py/runtime.h"
+
+#include "surfer.h"
+#include "nes_host.h"
+
+/* ---- where the picture goes ----
+ *
+ * A surfer Image, reached through its PUBLIC surface: the buffer protocol for
+ * the pixels, .stride/.w/.h/.format to describe them, .flush() to publish
+ * them. Nothing here knows how surfer lays its Image object out.
+ *
+ * That is duck-typed on purpose rather than checked against
+ * surfer_image_type. Anything exposing those five names is a valid target --
+ * a test harness handing us a bytearray-backed stand-in, say -- and the
+ * checks below are about the only things that would actually corrupt memory.
+ *
+ * STRIDE, NOT w*2. On the P4 an image allocation is 64-byte aligned in both
+ * directions, so 256 pixels of RGB565 are 512 bytes of picture inside a
+ * 512-byte stride today and would sit inside a wider one the moment the
+ * width changed. Assuming w*2 works on a desktop and shears on the panel. */
+typedef struct {
+    uint16_t *px;
+    int       stride;   /* BYTES per row */
+} nes_target;
+
+static int attr_int(mp_obj_t o, qstr name)
+{
+    return mp_obj_get_int(mp_load_attr(o, name));
+}
+
+static nes_target image_arg(mp_obj_t o)
+{
+    mp_buffer_info_t buf;
+    mp_get_buffer_raise(o, &buf, MP_BUFFER_WRITE);
+
+    if (attr_int(o, MP_QSTR_format) != SURF_FMT_RGB565)
+        mp_raise_ValueError(MP_ERROR_TEXT("nes needs an RGB565 image"));
+    if (attr_int(o, MP_QSTR_w) < NES_HOST_W ||
+        attr_int(o, MP_QSTR_h) < NES_HOST_H)
+        mp_raise_ValueError(MP_ERROR_TEXT("image smaller than 256x224"));
+
+    nes_target t = { (uint16_t *)buf.buf, attr_int(o, MP_QSTR_stride) };
+
+    /* The emulator writes NES_HOST_H rows at this stride; anything less
+     * behind the pointer is a buffer overrun, so check rather than trust the
+     * attributes to agree with the buffer. */
+    if (t.stride < NES_HOST_W * 2 ||
+        buf.len < (size_t)t.stride * NES_HOST_H)
+        mp_raise_ValueError(MP_ERROR_TEXT("image buffer too small"));
+    return t;
+}
+
+/* ---- the cart ----
+ *
+ * Our own copy, not the caller's bytes. nofrendo does not copy a ROM: it points
+ * its PRG and CHR banks straight into the buffer osd_getromdata() returns and
+ * reads them for the life of the cart. A MicroPython bytes object is on the GC
+ * heap, and the app that read the file is entitled to drop its reference the
+ * moment start() comes back. */
+static uint8_t *rom_copy;
+
+static mp_obj_t c_nes_start(mp_obj_t rom_in)
+{
+    mp_buffer_info_t buf;
+    mp_get_buffer_raise(rom_in, &buf, MP_BUFFER_READ);
+
+    nes_host_stop();
+    if (rom_copy) { free(rom_copy); rom_copy = NULL; }
+
+    rom_copy = malloc(buf.len);
+    if (!rom_copy)
+        mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("no room for ROM"));
+    memcpy(rom_copy, buf.buf, buf.len);
+
+    const char *err = nes_host_start(rom_copy, buf.len);
+    if (err) {
+        free(rom_copy);
+        rom_copy = NULL;
+        mp_raise_msg_varg(&mp_type_ValueError, MP_ERROR_TEXT("%s"), err);
+    }
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_nes_start_obj, c_nes_start);
+
+static mp_obj_t c_nes_stop(void)
+{
+    nes_host_stop();
+    if (rom_copy) { free(rom_copy); rom_copy = NULL; }
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_nes_stop_obj, c_nes_stop);
+
+static mp_obj_t c_nes_running(void)
+{
+    return mp_obj_new_bool(nes_host_running());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_nes_running_obj, c_nes_running);
+
+/* Run one frame straight into the image's pixels. False once the cart has
+ * powered itself off -- the app quits on that rather than showing a frozen
+ * picture forever.
+ *
+ * FLUSHING IS OURS, damaging is the caller's, and the split is not arbitrary.
+ * We are the thing that wrote the pixels, so publishing them is our job and a
+ * caller cannot forget it -- which matters because forgetting is invisible
+ * everywhere except on the panel, where the PPA reads physical memory and the
+ * CPU's writes are still in cache. The sprite, on the other hand, belongs to
+ * the app: damage() takes a NODE, and holding a node reference here just to
+ * call it would be this module knowing about the scene graph for no reason. */
+static mp_obj_t c_nes_frame(mp_obj_t img_in)
+{
+    nes_target t = image_arg(img_in);
+    bool alive = nes_host_frame(t.px, t.stride);
+
+    mp_obj_t m[2];
+    mp_load_method(img_in, MP_QSTR_flush, m);
+    mp_call_method_n_kw(0, 0, m);
+
+    return mp_obj_new_bool(alive);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_nes_frame_obj, c_nes_frame);
+
+static mp_obj_t c_nes_pad(mp_obj_t bits_in)
+{
+    nes_host_pad((uint32_t)mp_obj_get_int(bits_in));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_nes_pad_obj, c_nes_pad);
+
+static mp_obj_t c_nes_reset(void)
+{
+    nes_host_reset();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_nes_reset_obj, c_nes_reset);
+
+static const mp_rom_map_elem_t c_nes_globals_table[] = {
+    {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_c_nes)},
+    {MP_ROM_QSTR(MP_QSTR_start),    MP_ROM_PTR(&c_nes_start_obj)},
+    {MP_ROM_QSTR(MP_QSTR_stop),     MP_ROM_PTR(&c_nes_stop_obj)},
+    {MP_ROM_QSTR(MP_QSTR_running),  MP_ROM_PTR(&c_nes_running_obj)},
+    {MP_ROM_QSTR(MP_QSTR_frame),    MP_ROM_PTR(&c_nes_frame_obj)},
+    {MP_ROM_QSTR(MP_QSTR_pad),      MP_ROM_PTR(&c_nes_pad_obj)},
+    {MP_ROM_QSTR(MP_QSTR_reset),    MP_ROM_PTR(&c_nes_reset_obj)},
+
+    /* The picture's size, so the app never writes 256 or 224 down. */
+    {MP_ROM_QSTR(MP_QSTR_W), MP_ROM_INT(NES_HOST_W)},
+    {MP_ROM_QSTR(MP_QSTR_H), MP_ROM_INT(NES_HOST_H)},
+
+    /* Controller bits, named rather than numbered at the call site. */
+    {MP_ROM_QSTR(MP_QSTR_A),      MP_ROM_INT(NES_PAD_A)},
+    {MP_ROM_QSTR(MP_QSTR_B),      MP_ROM_INT(NES_PAD_B)},
+    {MP_ROM_QSTR(MP_QSTR_SELECT), MP_ROM_INT(NES_PAD_SELECT)},
+    {MP_ROM_QSTR(MP_QSTR_START),  MP_ROM_INT(NES_PAD_START)},
+    {MP_ROM_QSTR(MP_QSTR_UP),     MP_ROM_INT(NES_PAD_UP)},
+    {MP_ROM_QSTR(MP_QSTR_DOWN),   MP_ROM_INT(NES_PAD_DOWN)},
+    {MP_ROM_QSTR(MP_QSTR_LEFT),   MP_ROM_INT(NES_PAD_LEFT)},
+    {MP_ROM_QSTR(MP_QSTR_RIGHT),  MP_ROM_INT(NES_PAD_RIGHT)},
+};
+static MP_DEFINE_CONST_DICT(c_nes_module_globals, c_nes_globals_table);
+
+const mp_obj_module_t c_nes_module = {
+    .base = {&mp_type_module},
+    .globals = (mp_obj_dict_t *)&c_nes_module_globals,
+};
+MP_REGISTER_MODULE(MP_QSTR_c_nes, c_nes_module);

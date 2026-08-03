@@ -122,6 +122,12 @@ module("settings.py", base_path=APPS)
 # Mille Bornes, card faces drawn at load time from surfer shapes — no
 # art to freeze
 module("rally.py", base_path=APPS)
+# a NES in a window. The emulator itself is C (drivers/nofrendo behind
+# `c_nes`), so this is the whole Python side and there is no art: the
+# picture is 57k pixels the emulator writes into one surfer Image every
+# frame. The CART is not frozen and never will be — a ROM is the user's
+# file, read from the user directory at run time.
+module("nes.py", base_path=APPS)
 # Klondike and Golf, with Kenney's deck baked into one atlas
 module("solitaire.py", base_path=APPS)
 module("card_assets.py", base_path=GEN)

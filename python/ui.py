@@ -371,7 +371,7 @@ def check_fonts():
 FROZEN_MODULES = ("amy", "amyboard", "appdata", "appicon", "atlas",
                   "audioview", "clock", "editor", "fontshow", "forest",
                   "friend", "gamma9001", "midi", "midicontrol", "midimon",
-                  "net", "padtest", "paint", "parallax", "pixie", "prefs",
+                  "nes", "net", "padtest", "paint", "parallax", "pixie", "prefs",
                   "pulse", "rally", "settings", "solitaire", "space",
                   "synth", "task", "tb303", "tracker", "voices", "widgets",
                   "wifi")
@@ -451,7 +451,7 @@ def modules():
 # cannot judge, which is exactly that case.
 FROZEN_APPS = ("amyboard", "atlas", "audioview", "editor", "fontshow",
                "forest", "friend", "gamma9001",
-               "midicontrol", "midimon", "padtest", "paint",
+               "midicontrol", "midimon", "nes", "padtest", "paint",
                "parallax", "pixie", "pulse", "rally", "settings", "solitaire",
                "space", "tb303", "tracker", "voices", "widgets")
 
