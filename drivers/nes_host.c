@@ -59,6 +59,7 @@ static uint16_t pal565[256];
  * until somebody adds a clear(). */
 static bitmap_t *screen_bmp;
 
+static int snd_rate;               /* APU render rate; 0 = never render */
 static const uint8_t *rom_bytes;   /* borrowed, not owned -- see nes_host.h */
 static nes_t         *machine;
 static bool           running;
@@ -143,15 +144,36 @@ void osd_getvideoinfo(vidinfo_t *info)
 
 void osd_getsoundinfo(sndinfo_t *info)
 {
-    /* Answered even though nothing plays: nes_create() sizes the APU from it,
-     * and a zero rate divides by zero in apu_create. */
-    info->sample_rate = 22050;
-    info->bps         = 16;
+    /* AMY's own rate when there is one, so nothing resamples. Still answered
+     * when the caller asked for silence: nes_create() sizes the APU from this
+     * and a zero rate divides by zero inside apu_create. */
+    info->sample_rate = snd_rate ? snd_rate : 22050;
+    info->bps         = 16;   /* signed 16-bit mono, per apu_process */
 }
+
+/* nofrendo hands us the APU's render function here, once per cart. Keeping it
+ * is the whole of "sound": apu_process(buf, n) renders n samples of whatever
+ * the last emulated frame left the APU in. */
+static void (*apu_render)(void *buffer, int size);
 
 void osd_setsound(void (*playfunc)(void *buffer, int size))
 {
-    (void)playfunc;   /* see the NO SOUND note at the head of this file */
+    apu_render = playfunc;
+}
+
+int nes_host_audio(int16_t *dst, int n)
+{
+    if (!running || !apu_render || !snd_rate || n <= 0)
+        return 0;
+    apu_render(dst, n);   /* signed 16-bit mono; sample_bits below says so */
+    return n;
+}
+
+int nes_host_audio_frame_samples(void)
+{
+    /* NES_REFRESH_RATE, not 60: the console is 60.0988 Hz and nofrendo's own
+     * constant is what the APU was created with. */
+    return snd_rate ? snd_rate / NES_REFRESH_RATE : 0;
 }
 
 /* nofrendo's ROM source. The ESP32 port rewrote nes_rom.c to point its PRG and
@@ -276,8 +298,9 @@ void main_quit(void)  { running = false; }
 
 /* --------------------------------------------------------------- the API -- */
 
-const char *nes_host_start(const uint8_t *rom, size_t len)
+const char *nes_host_start(const uint8_t *rom, size_t len, int sample_rate)
 {
+    snd_rate = sample_rate > 0 ? sample_rate : 0;
     if (running)
         nes_host_stop();
 
@@ -331,6 +354,7 @@ void nes_host_stop(void)
     running    = false;
     rom_bytes  = NULL;
     out_pixels = NULL;
+    apu_render = NULL;   /* it points into the context nes_destroy just freed */
 }
 
 int nes_host_running(void) { return running ? 1 : 0; }

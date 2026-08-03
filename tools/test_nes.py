@@ -26,6 +26,7 @@ import sys
 import surfer
 import ui
 
+import c_amy
 import c_nes
 import nes
 
@@ -169,6 +170,28 @@ def main():
         _fail("40 frames of holding RIGHT and the picture never scrolled")
     say("   ok -- held right, the screen scrolled")
 
+    say("== the APU reaches AMY ==")
+    # The NES is ONE AMY oscillator (wave=AUDIO_EXT0) fed from a ring, so
+    # "is there sound" is answerable without ears: the render tap's peak is
+    # non-zero only if samples actually crossed from the emulator into the
+    # mixer. Checked DURING PLAY and not on the title screen -- SMB's title
+    # is genuinely silent, so a zero there would prove nothing either way.
+    app._read_pad = lambda: c_nes.RIGHT
+    c_amy.levels()                      # clear the peak-since-last-read
+    _step(app, 45)
+    peak = max(c_amy.levels())
+    app._read_pad = held
+    if peak <= 0.0:
+        _fail("AMY heard nothing -- the APU is not reaching the mixer")
+    say("   ok -- amy peak %.4f during play" % peak)
+
+    # The ring is the clock reconciliation: pinned at 0 is underrun, pinned
+    # near the ring size is overrun. Read as a sawtooth -- see nes_audio.h.
+    lvl = c_nes.audio_level()
+    if lvl == 0 or lvl > 4000:
+        _fail("audio ring at %d -- under/overrunning" % lvl)
+    say("   ok -- ring %d samples" % lvl)
+
     say("== zoom ==")
     at2 = (app.spr.x_pos, app.spr.y_pos)
     app.zoom = 1
@@ -185,6 +208,23 @@ def main():
     app.ui.quit()
     if c_nes.running():
         _fail("the cart is still running after quit")
+    # A quit that leaves the last AMY block looping is a BUZZ, not a pause --
+    # AUDIO_EXT re-reads amy_external_in_block every block, so a producer that
+    # stops without the consumer being told would repeat 256 samples forever.
+    #
+    # Settle FIRST, then measure. Oscs.release() sends vel=0, which starts a
+    # release envelope, so the window straight after a quit legitimately still
+    # has sound in it -- measuring there fails on a correct machine, which is
+    # how this check first went red.
+    for _ in range(40):
+        surfer.tick(); ui.tick()
+    c_amy.levels()                       # clear the peak, THEN listen
+    for _ in range(40):
+        surfer.tick(); ui.tick()
+    tail = max(c_amy.levels())
+    if tail > 0.01:
+        _fail("still making noise %.4f after quit -- a looping last block?" % tail)
+    say("   ok -- silent after quit (%.4f)" % tail)
     if app.img is not None:
         _fail("the Image was not destroyed -- 112 KB a time")
 

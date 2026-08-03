@@ -33,6 +33,7 @@ import os
 import time
 
 import surfer
+import synth
 import ui
 
 import c_nes
@@ -78,6 +79,7 @@ class Nes(ui.App):
         self.zoom = 2
         self.img = None
         self.spr = None
+        self.snd = None
         self.pad_bits = 0
 
         # fps is measured rather than asserted: this app exists to answer
@@ -113,6 +115,22 @@ class Nes(ui.App):
         except (ValueError, MemoryError) as e:
             self._fail("%s: %s" % (self.rom_path, e))
             return
+
+        # SOUND: the APU is ONE AMY OSCILLATOR.
+        #
+        # c_nes renders the APU into a ring and hands AMY a block at a time
+        # through amy_set_external_input_buffer(); an osc with
+        # wave=AUDIO_EXT0 plays whatever is in that buffer. So the NES sits
+        # in the same mixer as everything else -- gamma9001 can be running
+        # beside it -- and its level is an ordinary AMY amplitude.
+        #
+        # The osc NUMBER comes from synth.py and not from this file. AMY's
+        # numbers are machine-wide and several apps are alive at once, which
+        # is the whole reason that allocator exists (CLAUDE.md, "who owns
+        # which AMY number").
+        self.snd = synth.Group("nes")
+        self.oscs = self.snd.Oscs(1)
+        self.oscs.send(0, wave=synth.amy.AUDIO_EXT0, vel=1.0)
 
         # One image, made once, written every frame. RGB565 because that is
         # what the framebuffer is and what c_nes writes; anything else would
@@ -210,11 +228,33 @@ class Nes(ui.App):
                 "+/- zoom, r reset, ^Q quit" % (self.fps, self.zoom))
         return True
 
+    def activate(self):
+        """A game, so it stops when you switch away -- the divide CLAUDE.md
+        draws between a music box (gamma9001, tb303: keeps playing) and a
+        game or instrument (parallax, voices: goes quiet).
+
+        Backgrounding already silences it on its own, because frame() stops
+        being called and c_nes feeds AMY silence once the ring drains. Muting
+        is the explicit half: it says so, and it does not depend on the ring
+        running dry to be true."""
+        if self.snd:
+            self.snd.unmute()
+
+    def deactivate(self):
+        if self.snd:
+            self.snd.mute()
+
     def closing(self):
         """Give the cart and its ROM copy back. An Image is not freed when
         Python drops it -- only destroy() frees the pixels -- so opening and
         quitting the app repeatedly would otherwise leak 112 KB a time."""
         c_nes.stop()
+        # Hand the oscillator back. Falling silent is not the same as
+        # releasing it -- an app started and quit repeatedly would otherwise
+        # leak AMY's pool one osc at a time.
+        if self.snd:
+            self.snd.release()
+            self.snd = None
         if self.spr:
             self.spr.detach()
             self.spr = None

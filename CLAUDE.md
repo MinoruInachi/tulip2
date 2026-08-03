@@ -1244,10 +1244,62 @@ before a line of binding existed.
   code path of its own — but that mapping has no chord for START or
   SELECT, so they are `pad.x` / `pad.y`, which is C and V on a keyboard
   and the real buttons on a pad.
-- **There is no sound**, deliberately, and the APU is still compiled and
-  clocked: some carts take their IRQ from it, so removing it would change
-  emulation and not just silence. Wiring it means an AMY sink and a rate
-  conversion.
+**The APU is ONE AMY OSCILLATOR**, and that is the whole shape of the
+sound. AMY can be handed a block of samples from outside
+(`amy_set_external_input_buffer`) and an osc with `wave=AUDIO_EXT0` plays
+it, so the NES goes through the same mixer as everything else — its level
+is an ordinary AMY amplitude, and gamma9001 can be running beside it. The
+osc number comes from `synth.py` like every other app's; nothing here
+writes an AMY number down. It costs **308 µs a frame on the P4X**
+(7451 → 7759), under 2% of the panel's period.
+
+**Two clocks that do not agree, and a ring between them.** The emulator
+produces a frame's worth of audio when `frame()` runs — the PANEL's rate,
+60.4 Hz on the P4X, and zero while the app is backgrounded — and AMY
+consumes exactly `AMY_BLOCK_SIZE` every block at 44100. Neither number is
+the other, so a fixed 735 samples a frame drifts into a click,
+periodically, for ever. `drivers/nes_audio.h` is a lock-free SPSC ring
+plus a control loop, and three things in it are load-bearing:
+
+- **Produce what was CONSUMED, then nudge.** The consumer advances `r` by
+  a block at a time, so the samples it took since the last call is a
+  direct measurement of AMY's rate as seen from the app — no assumption
+  about frame rate at all. The error term is small and only centres the
+  level. Measured at decision time it stays within one AMY block of
+  target, which is as tight as it can be when a frame is 2.9 blocks.
+- **An empty ring writes SILENCE, not the last block again.** AUDIO_EXT
+  re-reads that buffer every block, so a producer that stops without the
+  consumer being told repeats 256 samples for ever — a buzz, not a pause.
+  Backgrounding is exactly that case: `frame()` stops being called.
+- **The block-done hook is CHAINED**, because `audio_tap.h` is already in
+  that slot and dropping it would silently kill every level meter in the
+  machine. It is claimed on first use rather than at boot, which is
+  midi.py's rule and for midi.py's reason.
+
+**Reading `c_nes.audio_level()` from Python misleads, and it cost an
+hour.** Production is bursty — a whole frame at once — and it can only be
+read between frames, so what you see is always the level just AFTER a
+top-up, about a frame above what the controller saw. It sawtooths roughly
+750..1500 against a target of 768 and that is healthy. I diagnosed that
+offset as controller droop and "fixed" it; the fix was worth keeping for
+other reasons (it tracks the real rate instead of assuming 60 Hz) but the
+droop was never there — the measurement was taken at the wrong moment.
+
+**No sound in a browser yet, and it fails to silence rather than to
+noise.** `amy_external_block_done_hook` never fires under emscripten
+(amy calls a JS hook instead — `audio_tap.h` documents the same thing),
+so the fill never runs and the buffer stays the zeros amy left in it. The
+picture is unaffected. The way in is `amy_external_render_hook`, which
+IS called from `amy_render()` on every target — but it is per-oscillator
+and deals in amy's fixed-point `SAMPLE`, so it is a second code path
+rather than a wire-up.
+
+`make test-nes` covers it: a non-zero render-tap peak DURING PLAY (the
+title screen is genuinely silent, so a zero there would prove nothing),
+the ring neither pinned at 0 nor near full, and silence after quit —
+measured after letting the release envelope finish, because measuring
+straight after the quit fails on a correct machine, which is how that
+check first went red.
 
 **On WEB the core is a pre-built archive**, `build/libnes_web.a`, for
 exactly amy's reason and not a new one: the webassembly port honours no

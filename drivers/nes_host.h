@@ -42,7 +42,11 @@
  * banks straight into these bytes (nes_rom.c's rom_loadrom, which the ESP32
  * port rewrote from fread into pointer arithmetic). Returns NULL on success,
  * else a static string saying what was wrong. */
-const char *nes_host_start(const uint8_t *rom, size_t len);
+/* sample_rate is the APU's, and the caller passes AMY's own so nothing has to
+ * resample: nofrendo's APU renders at whatever rate it is created with. 0 asks
+ * for a silent machine (the harness), which still CLOCKS the APU -- some carts
+ * take their IRQ from it -- and simply never renders any of it. */
+const char *nes_host_start(const uint8_t *rom, size_t len, int sample_rate);
 
 void nes_host_stop(void);
 int nes_host_running(void);
@@ -61,5 +65,20 @@ void nes_host_pad(uint32_t bits);
 
 /* Soft reset, the console's own reset button. */
 void nes_host_reset(void);
+
+/* Render `n` mono signed-16 samples of APU output into dst. Returns how many
+ * were written (0 with no cart, or when started at rate 0).
+ *
+ * Call it once per emulated frame, AFTER nes_host_frame(): nofrendo's APU is
+ * clocked by the frame and this reads out whatever that frame produced, which
+ * is what its own ports do. It stays here, AMY-free, so tools/nes_harness.c
+ * still links with no synth anywhere near it -- the AMY side is
+ * drivers/nes_audio.h. */
+int nes_host_audio(int16_t *dst, int n);
+
+/* Samples the APU makes in one NES frame at the rate it was started with --
+ * 735 at 44100. The nominal figure; the caller is expected to pull slightly
+ * more or less to keep its own buffer level (see drivers/nes_audio.h). */
+int nes_host_audio_frame_samples(void);
 
 #endif /* TULIP_NES_HOST_H */

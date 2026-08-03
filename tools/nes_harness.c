@@ -38,7 +38,9 @@ int main(int argc, char **argv)
     fclose(f);
     printf("rom: %s, %ld bytes\n", rom_path, len);
 
-    const char *err = nes_host_start(rom, (size_t)len);
+    /* rate 0: no audio in the harness -- it has no synth and wants none.
+     * The APU is still clocked, so emulation is identical. */
+    const char *err = nes_host_start(rom, (size_t)len, 0);
     if (err) { fprintf(stderr, "nes_host_start: %s\n", err); return 1; }
 
     /* The image the app would own, at the size surfer would make it. */

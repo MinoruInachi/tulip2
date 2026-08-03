@@ -29,6 +29,9 @@
 
 #include "surfer.h"
 #include "nes_host.h"
+/* the APU into AMY as an AUDIO_EXT oscillator; the two-clocks problem and
+ * the ring that solves it are all in here */
+#include "nes_audio.h"
 
 /* ---- where the picture goes ----
  *
@@ -86,12 +89,20 @@ static nes_target image_arg(mp_obj_t o)
  * moment start() comes back. */
 static uint8_t *rom_copy;
 
-static mp_obj_t c_nes_start(mp_obj_t rom_in)
+/* c_nes.start(rom_bytes, audio=True)
+ *
+ * The APU is created at AMY's OWN sample rate so nothing resamples: nofrendo
+ * renders at whatever rate it is told. audio=False still clocks the APU --
+ * some carts take their IRQ from it, so switching it off would change
+ * emulation and not merely silence it -- and simply never reads it out. */
+static mp_obj_t c_nes_start(size_t n_args, const mp_obj_t *args)
 {
     mp_buffer_info_t buf;
-    mp_get_buffer_raise(rom_in, &buf, MP_BUFFER_READ);
+    mp_get_buffer_raise(args[0], &buf, MP_BUFFER_READ);
+    bool audio = n_args < 2 || mp_obj_is_true(args[1]);
 
     nes_host_stop();
+    nes_aud_stop();
     if (rom_copy) { free(rom_copy); rom_copy = NULL; }
 
     rom_copy = malloc(buf.len);
@@ -99,18 +110,22 @@ static mp_obj_t c_nes_start(mp_obj_t rom_in)
         mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("no room for ROM"));
     memcpy(rom_copy, buf.buf, buf.len);
 
-    const char *err = nes_host_start(rom_copy, buf.len);
+    const char *err = nes_host_start(rom_copy, buf.len,
+                                     audio ? AMY_SAMPLE_RATE : 0);
     if (err) {
         free(rom_copy);
         rom_copy = NULL;
         mp_raise_msg_varg(&mp_type_ValueError, MP_ERROR_TEXT("%s"), err);
     }
+    if (audio)
+        nes_aud_start();
     return mp_const_none;
 }
-static MP_DEFINE_CONST_FUN_OBJ_1(c_nes_start_obj, c_nes_start);
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_nes_start_obj, 1, 2, c_nes_start);
 
 static mp_obj_t c_nes_stop(void)
 {
+    nes_aud_stop();
     nes_host_stop();
     if (rom_copy) { free(rom_copy); rom_copy = NULL; }
     return mp_const_none;
@@ -139,6 +154,13 @@ static mp_obj_t c_nes_frame(mp_obj_t img_in)
     nes_target t = image_arg(img_in);
     bool alive = nes_host_frame(t.px, t.stride);
 
+    /* One frame of audio, right after the frame that produced it -- the APU
+     * is clocked by the frame and this reads out what it left behind. The
+     * amount is steered by the ring's depth, not fixed, because the panel's
+     * rate and AMY's are not the same number (see nes_audio.h). */
+    if (alive)
+        nes_aud_produce();
+
     mp_obj_t m[2];
     mp_load_method(img_in, MP_QSTR_flush, m);
     mp_call_method_n_kw(0, 0, m);
@@ -161,6 +183,20 @@ static mp_obj_t c_nes_reset(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_nes_reset_obj, c_nes_reset);
 
+/* Samples waiting to be played -- the only way to see the clock reconciliation
+ * without an oscilloscope. Pinned at 0 is underrun (frames are not arriving);
+ * near the ring size is overrun.
+ *
+ * READ IT AS A SAWTOOTH, not a setpoint. A frame's worth goes in at once and
+ * this can only be called from Python between frames, so what you see is
+ * always just after a top-up -- roughly 750..1500 against a target of 768 is
+ * the healthy picture. nes_audio.h has the long version. */
+static mp_obj_t c_nes_audio_level(void)
+{
+    return MP_OBJ_NEW_SMALL_INT(nes_aud_level());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_nes_audio_level_obj, c_nes_audio_level);
+
 static const mp_rom_map_elem_t c_nes_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_c_nes)},
     {MP_ROM_QSTR(MP_QSTR_start),    MP_ROM_PTR(&c_nes_start_obj)},
@@ -169,6 +205,7 @@ static const mp_rom_map_elem_t c_nes_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_frame),    MP_ROM_PTR(&c_nes_frame_obj)},
     {MP_ROM_QSTR(MP_QSTR_pad),      MP_ROM_PTR(&c_nes_pad_obj)},
     {MP_ROM_QSTR(MP_QSTR_reset),    MP_ROM_PTR(&c_nes_reset_obj)},
+    {MP_ROM_QSTR(MP_QSTR_audio_level), MP_ROM_PTR(&c_nes_audio_level_obj)},
 
     /* The picture's size, so the app never writes 256 or 224 down. */
     {MP_ROM_QSTR(MP_QSTR_W), MP_ROM_INT(NES_HOST_W)},
