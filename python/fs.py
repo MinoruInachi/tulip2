@@ -22,6 +22,12 @@ import sys
 
 DIR_NAME = "tulipcc2"
 
+# Where the browser stages a dragged-in file before Tulip has looked at
+# it. MEMFS, not the IDBFS mount, and see drivers/fs_web.c for why: a
+# syncfs landing mid-drop must not be able to write a half-handled file
+# into IndexedDB and leave it there for the next boot.
+DROP_DIR = "/tmp/tulip5-drop"
+
 
 def exists(path):
     try:
@@ -55,6 +61,12 @@ def mount():
     initial load is async; ready() says when it has landed."""
     import c_fs
     c_fs.mount(root().rstrip("/"))
+    # ...and arm the page's drag-and-drop hook while we are here, since
+    # it writes into the filesystem this call just made real.
+    try:
+        c_fs.drop_setup(DROP_DIR)
+    except AttributeError:
+        pass                        # an older driver: no drops, no error
 
 
 def ready():
@@ -74,6 +86,86 @@ def sync():
         c_fs.sync()
     except ImportError:
         pass
+
+
+def _isdir(path):
+    try:
+        return (os.stat(path)[0] & 0x4000) != 0     # S_IFDIR
+    except OSError:
+        return False
+
+
+def _join(a, b):
+    return a.rstrip("/") + "/" + b
+
+
+def _copy(src, dst):
+    """Copy in chunks and return the byte count. Chunks because a dropped
+    file can be a megabyte of ROM and read() would hold two of it."""
+    n = 0
+    with open(src, "rb") as f:
+        with open(dst, "wb") as g:
+            while True:
+                b = f.read(4096)
+                if not b:
+                    break
+                g.write(b)
+                n += len(b)
+    return n
+
+
+def _drain(stage, dest, rel, took):
+    for name in os.listdir(stage):
+        s = _join(stage, name)
+        d = _join(dest, name)
+        if _isdir(s):
+            mkdir(d)
+            _drain(s, d, rel + name + "/", took)
+            try:
+                os.rmdir(s)
+            except OSError:
+                pass
+        else:
+            # An existing file is REPLACED, and the report says so. The
+            # alternative — landing beside it as name-1.py — leaves the
+            # stale copy as the one `import name` still finds, which is
+            # the opposite of what dropping an edited file means.
+            note = "replaced" if exists(d) else ""
+            try:
+                took.append((rel + name, _copy(s, d), note))
+            except OSError as e:      # out of space, a bad name, a
+                took.append((rel + name, -1, str(e)))   # read-only dir
+            try:
+                os.remove(s)
+            except OSError:
+                pass
+
+
+def take_drops(dest=None):
+    """Web only: move everything the page staged from a drag-and-drop
+    into `dest` (default: the working directory).
+
+    Returns one `(name, size, note)` per file, where a size of -1 means
+    the copy failed and `note` says why; otherwise `note` is "replaced"
+    or "". Nested names are relative, so a dropped FOLDER arrives as a
+    folder.
+
+    Called by the page's drop handler through tulip.drops(), which is
+    what puts the result on the console — the page hands over bytes and
+    Tulip decides where they go. Nothing polls: a drop is an event, and
+    calling into the VM from a DOM handler is what the MIDI menus
+    already do."""
+    if sys.platform != "webassembly" or not exists(DROP_DIR):
+        return []                   # nothing stages here off the web
+    took = []
+    _drain(DROP_DIR, os.getcwd() if dest is None else dest, "", took)
+    try:
+        os.rmdir(DROP_DIR)
+    except OSError:
+        pass                        # something is left in it; next time
+    if took:
+        sync()                      # a drop deserves to survive the tab
+    return took
 
 
 def setup():

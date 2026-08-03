@@ -51,6 +51,56 @@ EM_JS(int, tulip_fs_ready, (void), {
     return globalThis.__tulip_fs_ready ? 1 : 0;
 });
 
+/* Files dragged onto the page, on their way in.
+ *
+ * A dropped file is two separate facts and they belong to two different
+ * languages. That one ARRIVED, and what is IN it, are the browser's — a
+ * DataTransfer is not reachable from wasm, so only the page can read the
+ * bytes. But WHERE it lands is Tulip's, so the page never names a path:
+ * it calls globalThis.__tulip_drop(relative_path, bytes) and this stages
+ * it under the directory PYTHON asked for, which python/fs.py then
+ * empties into the working directory. Exactly the split the MIDI menus
+ * make — read the browser in JS, change Tulip through Python.
+ *
+ * The staging directory is deliberately OUTSIDE the IDBFS mount (/tmp is
+ * MEMFS): a syncfs landing mid-drop would otherwise write a half-handled
+ * file into IndexedDB and leave it there for the next boot to find, and
+ * an orphan in the user's own directory is worse than no drop at all.
+ *
+ * Every path component is filtered here rather than in the page, because
+ * this is the boundary: `..` out of the staging directory is the one
+ * thing a filename must never be able to say, and a dropped FOLDER's
+ * entries carry whatever the dropper's filesystem had in them.
+ */
+EM_JS(void, tulip_fs_drop_setup, (const char *dir), {
+    var root = UTF8ToString(dir);
+    globalThis.__tulip_drop = function (rel, bytes) {
+        try {
+            var parts = String(rel).split("/").filter(function (p) {
+                return p && p !== "." && p !== "..";
+            });
+            if (!parts.length)
+                return false;
+            var name = parts.pop();
+            var dirs = root.split("/").filter(Boolean).concat(parts);
+            var grown = "";
+            for (var i = 0; i < dirs.length; i++) {
+                grown += "/" + dirs[i];
+                try {
+                    FS.mkdir(grown);
+                } catch (e) {
+                    // already there
+                }
+            }
+            FS.writeFile(grown + "/" + name, bytes);
+            return true;
+        } catch (e) {
+            console.error("tulip: drop failed", rel, e);
+            return false;
+        }
+    };
+});
+
 EM_JS(void, tulip_fs_sync, (void), {
     FS.syncfs(false, function(err) {
         if (err)
@@ -93,6 +143,16 @@ static mp_obj_t c_fs_ready(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_fs_ready_obj, c_fs_ready);
 
+/* Install the page's drop hook, staging under `dir`. Naming the
+ * directory from Python keeps one source of truth for it: fs.py is what
+ * empties it again. */
+static mp_obj_t c_fs_drop_setup(mp_obj_t dir_in)
+{
+    tulip_fs_drop_setup(mp_obj_str_get_str(dir_in));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_fs_drop_setup_obj, c_fs_drop_setup);
+
 /* Push memory -> IndexedDB. Cheap when nothing changed, so a frame
  * divider calling this is fine; the alternative is losing the last edits
  * when the tab closes. */
@@ -115,6 +175,7 @@ static const mp_rom_map_elem_t c_fs_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_c_fs)},
     {MP_ROM_QSTR(MP_QSTR_mount), MP_ROM_PTR(&c_fs_mount_obj)},
     {MP_ROM_QSTR(MP_QSTR_ready), MP_ROM_PTR(&c_fs_ready_obj)},
+    {MP_ROM_QSTR(MP_QSTR_drop_setup), MP_ROM_PTR(&c_fs_drop_setup_obj)},
     {MP_ROM_QSTR(MP_QSTR_sync), MP_ROM_PTR(&c_fs_sync_obj)},
     {MP_ROM_QSTR(MP_QSTR_reload), MP_ROM_PTR(&c_fs_reload_obj)},
 };

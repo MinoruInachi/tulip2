@@ -74,6 +74,14 @@
   #kbdin { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px;
            opacity: 0; pointer-events: none; border: 0; padding: 0;
            font-size: 16px; }   /* 16px or iOS zooms the page on focus */
+  /* The drag-and-drop target is the WHOLE PAGE, so this is only the
+     thing that says so. `pointer-events: none` matters: a sheet over the
+     canvas that could be hit would change what the drop event lands on,
+     and it must never eat a click once a drag has been abandoned. */
+  #drop { position: fixed; inset: 0; z-index: 20; display: none;
+          align-items: center; justify-content: center; pointer-events: none;
+          background: rgba(18, 20, 26, .82); color: #dbe4f5;
+          font: 20px system-ui; text-align: center; padding: 20px; }
   #hw select, #hw label { font: 13px system-ui; color: #b8c0cf; }
   #hw select { background: #1b1e26; color: #b8c0cf; border: 1px solid #333844;
                border-radius: 4px; padding: 3px 6px; max-width: 320px; }
@@ -107,6 +115,7 @@
 </button>
 <textarea id="kbdin" autocapitalize="off" autocorrect="off"
           autocomplete="off" spellcheck="false" aria-hidden="true"></textarea>
+<div id="drop">drop files here to save them into Tulip</div>
 <div id="hw">
   <select id="midi-in"><option>MIDI in: asking…</option></select>
   <select id="midi-out"><option>MIDI out: asking…</option></select>
@@ -170,6 +179,14 @@
 
   const run = (src) =>
     Module.ccall("surfer_web_run", "null", ["string"], [src]);
+
+  // A dropped file has nowhere to go until the machine is up — but the
+  // browser's own default is to NAVIGATE TO IT, so a drop during the
+  // eight megabytes of wasm would replace the page that is loading.
+  // Swallowed here, at page scope, so it is never the default however
+  // dropzone() below fares.
+  for (const ev of ["dragover", "drop"])
+    addEventListener(ev, (e) => e.preventDefault());
 
   // ---- the hardware strip: MIDI ports and the microphone ----------
   //
@@ -248,6 +265,106 @@
     audio.onchange = () => {
       run("import c_amy; c_amy.audio_in(" + (audio.checked ? "1" : "0") + ")");
     };
+  };
+
+  // ---- drag and drop ----------------------------------------------
+  //
+  // Drop a file on the window and it is saved into Tulip's filesystem —
+  // which here is IndexedDB, so it is still there next time. A .py
+  // dropped this way is importable by name at the prompt, because the
+  // working directory is on sys.path.
+  //
+  // THE PAGE NEVER NAMES A PATH. It reads the bytes, which only a page
+  // can — a DataTransfer is not reachable from wasm — and hands each
+  // file to globalThis.__tulip_drop, the hook drivers/fs_web.c installs;
+  // tulip.drops() then moves the lot into the working directory and says
+  // so on the console. Same split as the MIDI menus above: read the
+  // browser in JS, change Tulip through Python.
+  //
+  // preventDefault on BOTH dragover and drop, or the browser does what
+  // it does with any dropped file — navigate away to it, taking the
+  // machine and everything running in it with it.
+  const dropzone = () => {
+    const zone = document.getElementById("drop");
+    const show = (on) => { zone.style.display = on ? "flex" : "none"; };
+
+    const read = (file) => new Promise((res) => {
+      const r = new FileReader();
+      r.onload = () => res(new Uint8Array(r.result));
+      r.onerror = () => res(null);
+      r.readAsArrayBuffer(file);
+    });
+
+    // A dropped FOLDER exists only through the entries API — a
+    // DataTransfer's file list simply does not contain it — so this
+    // walks one when the browser offers it, and the flat list is the
+    // fallback rather than a nicety: webkitGetAsEntry is absent on some
+    // browsers and answers null for a synthesised event, which is what
+    // the test in tools/test_web.mjs dispatches.
+    const walk = async (entry, prefix, out) => {
+      if (entry.isFile) {
+        const f = await new Promise((res) => entry.file(res, () => res(null)));
+        if (f) out.push([prefix + f.name, f]);
+        return;
+      }
+      const reader = entry.createReader();
+      for (;;) {
+        // readEntries answers a BATCH at a time and an empty one means
+        // done — a single call is not the whole directory.
+        const batch = await new Promise((res) =>
+          reader.readEntries(res, () => res([])));
+        if (!batch.length) break;
+        for (const e of batch) await walk(e, prefix + entry.name + "/", out);
+      }
+    };
+
+    // dragover repeats while the pointer is over the page, so a timer
+    // that each one resets is the whole hover state — dragenter and
+    // dragleave fire per element and would need a depth count to say
+    // anything true.
+    let hide = 0;
+    addEventListener("dragover", (e) => {
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+      show(true);
+      clearTimeout(hide);
+      hide = setTimeout(() => show(false), 200);
+    });
+
+    addEventListener("drop", async (e) => {
+      e.preventDefault();
+      clearTimeout(hide);
+      show(false);
+      const dt = e.dataTransfer;
+      if (!dt) return;
+      // EVERYTHING TAKEN OFF THE DataTransfer HAPPENS HERE, before the
+      // first await: it goes inert the moment this handler yields, so a
+      // File read out afterwards is gone and webkitGetAsEntry answers
+      // null. The File objects themselves stay good.
+      const items = Array.from(dt.items || []);
+      const entries = items
+        .map((it) => (it.webkitGetAsEntry ? it.webkitGetAsEntry() : null))
+        .filter(Boolean);
+      const files = Array.from(dt.files || []);
+
+      const out = [];
+      if (entries.length) {
+        for (const en of entries) await walk(en, "", out);
+      } else {
+        for (const f of files) out.push([f.name, f]);
+      }
+      let n = 0;
+      for (const [rel, file] of out) {
+        const bytes = await read(file);
+        if (bytes && globalThis.__tulip_drop &&
+            globalThis.__tulip_drop(rel, bytes)) n++;
+      }
+      // One call for the whole drop rather than one per file: the
+      // console line and the modal are about what ARRIVED, and three
+      // alerts for three files is the machine arguing with itself.
+      if (n) run("import tulip; tulip.drops()");
+      else if (out.length) console.warn("tulip: nothing could be saved");
+    });
   };
 
   // ---- the soft keyboard ------------------------------------------
@@ -406,6 +523,7 @@
 
       hardware();
       softkeys();
+      dropzone();
 
       let rafId = 0, toId = 0;
       const step = () => {

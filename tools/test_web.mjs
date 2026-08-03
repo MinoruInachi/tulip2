@@ -333,6 +333,49 @@ async function main() {
           "c_fs.reload exists, so reboot can restart the page",
           page.console.join(" | ").slice(0, 120));
 
+    // DRAG AND DROP. Dispatched as a REAL drop event on the document
+    // with a real File in a real DataTransfer, because everything this
+    // can get wrong is in the wiring rather than in the write: a
+    // handler that never preventDefaults (the browser navigates away to
+    // the file and the machine is gone), a DataTransfer read after the
+    // first await (inert, so nothing arrives), a hook the driver did not
+    // install. The bytes landing in a file is the easy half.
+    //
+    // A synthesised item answers null to webkitGetAsEntry, so this
+    // exercises the flat-file fallback specifically — the entries walk
+    // that a dropped FOLDER needs cannot be driven from here at all.
+    check(await page.eval(`typeof globalThis.__tulip_drop === "function"`),
+      "the driver installed the page's drop hook");
+    page.console.length = 0;
+    await page.eval(`(() => {
+      const dt = new DataTransfer();
+      dt.items.add(new File(["DROPPED\\n"], "dropped_test.txt",
+                            { type: "text/plain" }));
+      document.dispatchEvent(new DragEvent("drop",
+        { dataTransfer: dt, bubbles: true, cancelable: true }));
+      return true;
+    })()`);
+    await sleep(800);
+    await page.py(
+      "import fs, os\n"
+      + "try:\n"
+      + "    print('DROP', open('dropped_test.txt').read().strip(),\n"
+      + "          os.getcwd(), fs.exists(fs.DROP_DIR))\n"
+      + "    os.remove('dropped_test.txt')\n"
+      + "except Exception as _e:\n"
+      + "    print('DROP-BAD', repr(_e))\n");
+    await sleep(300);
+    const drop = page.console.find((l) => l.startsWith("DROP")) || "";
+    check(/^DROP DROPPED /.test(drop), "a dropped file lands in the filesystem", drop);
+    // ...emptied again, or the next drop of the same name reports a file
+    // that was never taken in.
+    check(/False$/.test(drop.trim()), "...and the staging directory is drained", drop);
+    // The page is still the page: a drop that reached the browser's own
+    // default would have navigated away and everything after this would
+    // fail in a way that reads as unrelated.
+    check(await page.eval(`document.getElementById("drop") !== null`),
+      "...and the browser did not navigate away to it");
+
     await page.py("import tulip; tulip.frame()");
     await sleep(200);
     const late = page.console.filter((l) => /Traceback|Error:/.test(l));

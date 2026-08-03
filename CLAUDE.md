@@ -3079,6 +3079,56 @@ trying to press, and the hardware strip hides itself under 480px of
 height — in landscape a phone has no room for chrome, and the machine is
 what you came for.
 
+**A FILE DRAGGED ONTO THE WINDOW IS SAVED**, into the same IndexedDB
+filesystem everything else here lives in — which is how you get a `.py`,
+a `.nes` or a song onto a machine that is a browser tab and has no
+`scp`. It lands in the working directory, so a module dropped there is
+importable by name at the prompt and shows up in the launcher.
+
+The split is the MIDI menus' exactly: **the page reads the browser, and
+Python decides where it goes.** Only the page can read a DataTransfer —
+it is not reachable from wasm — so it hands each file's bytes to
+`globalThis.__tulip_drop(relpath, bytes)`, the hook `drivers/fs_web.c`
+installs at mount, and the page never names a path. `tulip.drops()` then
+empties the staging directory into the cwd and reports. Four things it
+has to get right:
+
+- **Both `dragover` AND `drop` must `preventDefault`**, or the browser
+  does what it does with any dropped file — NAVIGATES TO IT — and the
+  machine, every running app and anything unsaved go with the page. The
+  swallow is installed at page scope before the wasm has even loaded,
+  because the eight megabytes are exactly when a drop is most likely and
+  `dropzone()` does not exist yet.
+- **Staging is OUTSIDE the mount** (`/tmp/tulip5-drop`, MEMFS). Inside
+  it, a `syncfs` landing mid-drop would write a half-handled file into
+  IndexedDB and leave it there for the next boot to find, and an orphan
+  in the user's own directory is worse than no drop at all. The cost is
+  a copy rather than a rename, which is nothing against the FileReader
+  that just ran; `fs._copy` chunks it, because a dropped ROM is a
+  megabyte and `read()` would hold two of it.
+- **A DataTransfer GOES INERT the moment the handler yields.** Every
+  item, entry and File comes off it before the first `await`, or the
+  files read afterwards are empty and `webkitGetAsEntry` answers null.
+- **A dropped FOLDER only exists through the entries API** — a
+  DataTransfer's file list simply does not contain one — so the handler
+  walks `webkitGetAsEntry` when the browser offers it and falls back to
+  the flat list when it does not. `readEntries` answers a BATCH at a
+  time and an empty one means done; one call is not the directory.
+
+An existing file is **replaced**, and the console says so. Landing
+beside it as `name-1.py` would leave the stale copy as the one `import
+name` still finds, which is the opposite of what dropping an edited file
+means. And the report goes two ways, because the console is only on
+screen sometimes: always written there, so it is in the scrollback when
+you get back to the prompt, and `ui.alert` over the top when an app is
+covering it — a file arriving with no word anywhere is indistinguishable
+from a drop the browser ignored, which is what dragging onto a canvas
+normally does.
+
+`make test-web` dispatches a real `drop` with a real `File` in a real
+`DataTransfer`: everything above is wiring, and the bytes reaching a
+file are the easy half.
+
 **MIDI ports and the microphone are the page's business, not Tulip's**,
 so `bindings/tulip5/web/index.html` draws a strip under the canvas: two
 port menus and an `audio input?` checkbox, the same three controls

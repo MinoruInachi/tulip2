@@ -613,6 +613,52 @@ class Repl:
                 self.key(surfer.KEY_TEXT, ch, False)
 
 
+def drops():
+    """Take in whatever was dragged onto the window, and SAY SO.
+
+    Web only in practice: the page's drop handler calls this once it has
+    staged the bytes (bindings/tulip5/web/index.html, and the hook they
+    go through is in drivers/fs_web.c). fs.take_drops() decides where
+    they land — the working directory — and this is the half that belongs
+    to the machine rather than to the filesystem: a file that arrives
+    with no word anywhere is indistinguishable from a drop the browser
+    ignored, which is what dragging onto a canvas normally does.
+
+    Reported TWO ways, because the console is only on screen sometimes.
+    It is always written there, so it is in the scrollback when you get
+    back to the prompt; and when an app is covering it, `ui.alert` is the
+    machine's own voice over the top — the one thing here that is not an
+    app talking. Returns how many files landed."""
+    import fs
+    try:
+        took = fs.take_drops()
+    except Exception as e:           # noqa: BLE001 — never crash on a drop
+        console.write("drop failed: %r\n" % (e,))
+        took = []
+    if not took:
+        return 0
+    saved = []
+    for name, size, note in took:
+        if size < 0:
+            console.write("drop failed: %s: %s\n" % (name, note))
+        else:
+            saved.append(name)
+            console.write("saved %s (%d bytes)%s\n"
+                          % (name, size, " - replaced" if note else ""))
+    if ui.current() is repl_screen:
+        repl._prompt()               # the lines went in above the prompt
+    elif not saved:
+        ui.alert("could not save the dropped file")
+    elif len(saved) == 1:
+        # the panel is a fixed width and a label is not clipped to it, so
+        # a long name is cut here rather than drawn off the end of it
+        ui.alert("saved " + (saved[0][:26] + "..."
+                             if len(saved[0]) > 29 else saved[0]))
+    else:
+        ui.alert("saved %d files" % len(saved))
+    return len(saved)
+
+
 # Armed by framebench.py; see _tick(). None costs one `is None` test a
 # frame, which is why it can live in the real loop rather than in a
 # bench's copy of it.

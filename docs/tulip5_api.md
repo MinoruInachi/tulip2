@@ -108,7 +108,16 @@ fs.setup()              # make it, chdir into it, put it on sys.path (boot does 
 fs.sync()               # web only: flush writes to IndexedDB. A no-op elsewhere.
 fs.exists("f.py")
 fs.mkdir("d")           # mkdir -p for one component; already-there is success
+fs.take_drops()         # web only: take in what was dragged onto the window
 ```
+
+**On web, dragging a file onto the page saves it** into the working
+directory — which is how you get a `.py` or a `.nes` onto a machine that
+is a browser tab. A whole folder works too. An existing file is
+replaced, and what landed is printed on the console (and put up as a
+modal when an app is covering it). Nothing to call: the page does it.
+`fs.take_drops()` is the half that moves the files, and returns one
+`(name, size, note)` per file.
 
 ---
 
