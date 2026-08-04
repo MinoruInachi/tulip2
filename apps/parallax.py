@@ -440,23 +440,49 @@ class Parallax(ui.App):
             # it needs no note-off of its own
             oscs.send(PEW, note=60, vel=1.0)
 
+        # A saucer's warble is ONE note that wobbles, not thirty a second:
+        # this is called every other frame while the saucer lives, so the
+        # note-on has to happen on the first of those calls and never
+        # again -- same rule as the engine above. `warbling` is which
+        # slots are already sounding; warb_off is the only way out of it,
+        # and it is already called for a saucer that dies or leaves.
+        warbling = set()
+
         def warb(i, x01, f):
             import math
             freq = (300 + i * 60) * (1.0 + 0.10 *
                                      math.sin((f + i * 7) * 0.35))
-            oscs.send(WARB + i, wave=amy.SINE, freq=freq, vel=0.36,
-                      pan=max(0.0, min(1.0, x01)))
+            kw = {"freq": freq, "pan": max(0.0, min(1.0, x01))}
+            if i not in warbling:
+                warbling.add(i)
+                kw["wave"] = amy.SINE
+                kw["vel"] = 1.0        # the note-on, once per saucer
+                kw["amp"] = 0.36       # ...and its level, as a level
+            oscs.send(WARB + i, **kw)
 
         def warb_off(i):
+            warbling.discard(i)
             oscs.off(WARB + i)
 
         # engine: a lowpassed noise bed whose cutoff (and a little level)
         # rides the ship's throttle — x position maps to boost 0.5..2
+        #
+        # THE LEVEL IS `amp`, NOT `vel`, because this runs every frame and
+        # vel is a NOTE-ON: AMY restarts the amplitude envelope on any
+        # velocity above zero ("new note on even if something is already
+        # playing on this osc"), so riding the throttle with vel retriggered
+        # the bed sixty times a second and its envelope never developed.
+        # The note-on is the setup send below and happens once.
+        #
+        # Swapping which of the two carries the number is exactly level-
+        # preserving: amp's const and vel go through the same log-domain
+        # map in amp_combine_controls, so vel=1 with amp=x sounds like
+        # vel=x with amp=1, which is what this was.
         def engine(boost):
             oscs.send(ENG, filter_freq=int(200 + 1400 * (boost - 0.5)),
-                      vel=0.10 + 0.10 * (boost - 0.5))
+                      amp=0.10 + 0.10 * (boost - 0.5))
 
-        oscs.send(ENG, wave=amy.NOISE, freq=800, vel=0.15,
+        oscs.send(ENG, wave=amy.NOISE, freq=800, vel=1.0, amp=0.15,
                   filter_type=amy.FILTER_LPF, resonance=2.0, filter_freq=600)
         pew_setup()      # remembered by Oscs, so unmute puts it back
 
