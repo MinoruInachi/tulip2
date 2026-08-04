@@ -105,6 +105,12 @@ extern int nes_insertcart(const char *filename, nes_t *machine);
 extern void nes_setfiq(uint8 state);
 extern void nes_nmi(void);
 extern void nes_irq(void);
+
+/* TULIP: per-cart TV system. Set before nes_create() -- the APU's clock is
+** chosen inside it. See the long note over the definitions in nes.c. */
+extern void nes_set_pal(bool pal);
+extern bool nes_is_pal(void);
+extern double nes_frame_rate(void);
 /* TULIP: nes_emulate() was a loop that only returned when the console powered
 ** off. It is split so the HOST can own the loop -- see the long note over the
 ** definitions in nes.c. nes_emulate() itself is gone; nothing tulip5 builds

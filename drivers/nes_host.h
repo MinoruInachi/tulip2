@@ -37,6 +37,16 @@
 #define NES_PAD_LEFT   0x40
 #define NES_PAD_RIGHT  0x80
 
+/* Which console the cart was made for. AUTO reads the header -- NES 2.0's
+ * timing byte, or iNES byte 9 -- and falls back to NTSC, because that is
+ * what the header usually says regardless of the truth: the byte is optional
+ * and the bulk of circulating dumps zero it. (The SMB (Europe) that prompted
+ * all this is a zeroed header on a PAL game.) Hence the explicit overrides,
+ * which the app puts on a key. */
+#define NES_TV_AUTO 0
+#define NES_TV_NTSC 1
+#define NES_TV_PAL  2
+
 /* Start a cart. `rom` is the whole .nes file and MUST stay alive and unmoved
  * until nes_host_stop(): nofrendo does not copy it, it points its PRG and CHR
  * banks straight into these bytes (nes_rom.c's rom_loadrom, which the ESP32
@@ -46,13 +56,21 @@
  * resample: nofrendo's APU renders at whatever rate it is created with. 0 asks
  * for a silent machine (the harness), which still CLOCKS the APU -- some carts
  * take their IRQ from it -- and simply never renders any of it. */
-const char *nes_host_start(const uint8_t *rom, size_t len, int sample_rate);
+const char *nes_host_start(const uint8_t *rom, size_t len, int sample_rate,
+                           int tv);
 
 void nes_host_stop(void);
 int nes_host_running(void);
 
+/* The console's own frame rate: 60.0988 for an NTSC cart, 50.0070 for PAL.
+ * The number the host paces against and the app displays -- never write 60
+ * down. */
+double nes_host_fps(void);
+int nes_host_is_pal(void);
+
 /* Emulated frames since the cart started. frames/wall-seconds must come out
- * at ~60 on every host, which is the property the app is built around. */
+ * at nes_host_fps() on every host, which is the property the app is built
+ * around. */
 uint32_t nes_host_frames(void);
 
 /* Run exactly one NES frame and write the picture to `dst` as RGB565.
@@ -69,6 +87,33 @@ void nes_host_pad(uint32_t bits);
 
 /* Soft reset, the console's own reset button. */
 void nes_host_reset(void);
+
+/* What the APU's four tone channels are DOING right now, resolved -- after
+ * the envelope, the sweep, the length and linear counters, every silencing
+ * condition the render path applies. The emulator remains the sequencer; a
+ * caller (drivers/nes_apu_amy.h via c_nes) can voice this on a real synth
+ * instead of playing the rendered samples.
+ *
+ * Volumes are the DAC's own 0..15 and a silenced channel reports vol 0 (the
+ * triangle, which has no volume, reports 15 or 0). Frequencies are Hz,
+ * already on the cart's own CPU clock -- NTSC or PAL, per the TV system
+ * above. noise_hz is the LFSR's clock rate, which is what pitches the hiss;
+ * noise_short is the 93-step mode, which reads as a buzzy TONE at
+ * noise_hz/93 rather than as hiss. The DMC is reported but not described:
+ * it plays samples, not tones, and the direct path is how those sound. */
+typedef struct {
+    float pulse_hz[2];
+    int   pulse_vol[2];      /* 0..15, 0 = silenced */
+    int   pulse_duty16[2];   /* high 16ths of the cycle: 2, 4, 8 or 12 */
+    float tri_hz;
+    int   tri_vol;           /* 15 sounding, 0 silent */
+    float noise_hz;
+    int   noise_vol;
+    int   noise_short;
+    int   dmc_on;
+} nes_apu_view;
+
+void nes_host_apu_view(nes_apu_view *out);
 
 /* Render `n` mono signed-16 samples of APU output into dst. Returns how many
  * were written (0 with no cart, or when started at rate 0).

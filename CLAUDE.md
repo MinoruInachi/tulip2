@@ -1253,6 +1253,35 @@ osc number comes from `synth.py` like every other app's; nothing here
 writes an AMY number down. It costs **308 µs a frame on the P4X**
 (7451 → 7759), under 2% of the panel's period.
 
+**...or the APU is FOUR AMY OSCILLATORS, and the switch is on the side of
+the window.** "AMY simulation" keeps the emulator as the SEQUENCER and
+replaces only the DAC: `nes_host_apu_view` (nes_host.c) reads nofrendo's
+four tone channels RESOLVED — after the envelope, the sweep, the length
+and linear counters, every silencing test the render path applies, in
+step with `APU_MAKE_RECTANGLE` and friends — and the app voices them per
+frame on two PULSEs (following the game's own duty bits), a TRIANGLE, and
+a NOISE whose low-pass tracks the LFSR clock (the 93-step short mode is
+voiced as the buzzy tone at clock/93 that it actually is; the DMC plays
+samples, not tones, and is absent from this mode). Three things
+load-bearing:
+
+- **The direct-audio ring keeps running in BOTH modes**, because
+  envelopes, sweeps and length counters are clocked inside `apu_process`
+  — stop rendering and the simulation reads a freeze-frame. The switch
+  only decides which voice is audible (the EXT osc's vel vs the four
+  channels').
+- **Channel levels are the DIRECT path's own mix numbers** (a pulse is
+  ±vol<<8 of int16, the triangle ±8192), so flipping the switch compares
+  timbre, not loudness.
+- **Deduped per field per frame** — a game rewrites its registers every
+  NMI whether or not anything changed, and the translator sends AMY only
+  the differences.
+
+Frequencies come out on the cart's own CPU clock, so a PAL cart's pitches
+are PAL both ways. Default is direct (it IS the emulated DAC); the choice
+persists through appdata, and `make test-nes` drives the switch both
+directions and listens through the render tap.
+
 **Two clocks that do not agree, and a ring between them.** The emulator
 produces a frame's worth of audio when `frame()` runs — the PANEL's rate,
 60.4 Hz on the P4X, and zero while the app is backgrounded — and AMY
@@ -1316,35 +1345,54 @@ the MicroPython module, which then failed on `<py/obj.h>` inside an emcc
 line that has no MicroPython include path at all. `drivers` is off that
 vpath and `nes_host.c` has a rule of its own.
 
-**nofrendo runs SMB 5% fast, and it is the CORE's, not this layer's.**
-Worth the paragraph because three plausible suspects were cleared before
-the real one was found, and the next person will suspect the same three.
+**"SMB runs 20% fast" was a PAL CART AT NTSC PACING, and the core was
+never wrong.** Worth the full story because a wrong theory lived in this
+file for a release — "the true tick is 0.349 s, the 0.4 s reference is
+simply wrong" — and the way it fell is the lesson: a stopwatch on real
+hardware said 0.4 s, and the stopwatch was right.
 
-Measured with `make nes-harness`, which has no host loop in it at all:
-SMB's TIME goes 385 → 295 over exactly 1800 emulated frames — **20.0
-frames per tick**, dead consistent. The real figure is **21**: the game
-sets `IntervalTimerControl` to 20 and tests it with BMI rather than BEQ,
-so it expires on the frame it goes to −1, and the game clock is one of
-the interval timers it then ticks. (This is also what speedrunners call
-the frame rule. A stopwatch against "0.4 s a tick" — 24 frames — reads
-20% fast and that reference is simply wrong; the true tick is 0.349 s.)
+The ground truth, from SMBDIS.ASM's `RunGameTimer` and the ROMs
+themselves: the game clock is `GameTimerCtrlTimer`, a FRAME timer
+(offset $07 in `Timers`, decremented once per NMI — the interval-timer
+mechanism beside it in the NMI has nothing to do with the game clock,
+and neither does the speedrunners' 21-frame "frame rule"). `ResGTCtrl`
+resets it to `#$18` — **24 frames** — on the US cart, and to `#$14` —
+**20** — on the European one, because **both are tuned to tick at
+0.4 s on their own console**: 24/60.0988 = 20/50.007 = 0.4. Nintendo
+retuned the constant per region, and the music tempos and physics with
+it.
 
-Cleared, with the measurement each time:
+The bench ROM (`smb.nes`, zeroed header, anonymous name) turned out to
+be **SMB (Europe) (Rev 0A)** — found by the reset literal (`A9 14 8D 87
+07` where the disassembly says `A9 18`), confirmed by content CRC32
+`9a2db086`. So the harness's "20.0 frames per tick, dead consistent"
+had been a PAL cart emulating perfectly all along; run at NTSC pacing it
+was 20% fast in the clock, the physics and the music AT ONCE — the
+one-cause-three-symptoms shape that should have been the tell. The US
+cart through the same harness: 24 frames a tick, steady.
 
-| suspect | verdict |
-|---|---|
-| the host's frame rate | not it — `make test-nes` drives the host at 60, 120 and 30 and the console does 60.0 in all three |
-| PAL/NTSC | not it — `PAL` undefined, master 236250000/11 ÷ 12, 262 scanlines × 1364/12 = 29,780.5/frame → 60.0988 Hz, and the cart's header says NTSC. PAL would be SLOW, not fast |
-| frame delivery | not it — **1795 NMIs over 1800 frames**, i.e. exactly one per frame (the five missing are early frames with NMI disabled) |
-| the 6502's flags | `DEC` does `data--` then `SET_NZ_FLAGS`, `BMI` tests N — both right |
+What changed (`nes_set_pal` in the vendored core, threaded through
+`nes_host_start`): the TV system is a property of the CART now — frame
+rate 50.007, the PAL 6502's larger per-frame cycle budget spread over
+the same 262 emulated scanlines, and the PAL APU clock (1662607 Hz), so
+PAL music lands at pitch as well as tempo. Detection is layered and
+honest about the header being a liar: NES 2.0 timing byte, iNES byte 9,
+a deliberately tiny known-PAL content-CRC list (the SMB above is its
+one entry), a filename sniff in the app ("(e)", "europe", "pal"), and
+`p` in the app toggles and REMEMBERS per ROM through appdata. `make
+test-nes` asserts pacing against `c_nes.fps()` — the cart's own rate,
+never 60 — and its game-time waits count CONSOLE frames
+(`_step_console`), because a wait tuned in host frames quietly shrinks
+under a 50 Hz cart.
 
-So one NMI a frame arrives, the cycle budget per frame is right, and the
-instructions the game's own check is built from behave — yet its 21-frame
-counter completes in 20. That points at the game's engine running an
-extra pass on about one frame in twenty, which is what `$2002`
-vblank-flag timing does when a game both TAKES the NMI and polls for
-vblank, as SMB does. Chasing it is a PPU-accuracy project inside
-nofrendo, not a fix in this app.
+Two false leads worth keeping, both measurement artifacts: counting
+NMIs off SMB's own `FrameCounter` ($09) with `(uint8)(fc - fc_last)`
+reads a level-init RAM clear as ~255 phantom NMIs (a probe in
+`nes6502_nmi` itself said one per frame, exactly); and this file's old
+"1795 NMIs over 1800 frames" was true but proved delivery, not the
+clock. When a timing number looks wrong here, suspect the CART's region
+before the core — and check the reset literal in the ROM bytes, which
+is a one-line python probe against a 16-line theory.
 
 **A ROM is never frozen and never committed** — it is somebody's
 copyrighted game. The app finds `*.nes` in the user directory (which is

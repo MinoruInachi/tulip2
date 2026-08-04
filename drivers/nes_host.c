@@ -173,12 +173,75 @@ int nes_host_audio(int16_t *dst, int n)
     return n;
 }
 
+/* The APU's channels, resolved the way the render path resolves them --
+ * the same silencing tests, the same envelope-vs-fixed volume choice, in
+ * the same order (nes_apu.c's APU_MAKE_RECTANGLE and friends are the
+ * reference and this must stay in step with them).
+ *
+ * Reading LIVE state only works because the APU keeps being RENDERED:
+ * envelopes, sweeps and length counters are clocked inside apu_process,
+ * so the direct-audio ring must keep running even when nobody plays its
+ * samples. drivers/nes.c keeps producing in both modes for exactly this
+ * reason. apu_getcontext copies the whole struct, which at a few hundred
+ * bytes once a frame is cheaper than being wrong about aliasing the
+ * emulator's own. */
+void nes_host_apu_view(nes_apu_view *out)
+{
+    static apu_t a;   /* static: ~1 KB, and one caller on one thread */
+
+    memset(out, 0, sizeof *out);
+    if (!running)
+        return;
+    apu_getcontext(&a);
+
+    for (int ch = 0; ch < 2; ch++) {
+        const rectangle_t *r = &a.rectangle[ch];
+        out->pulse_duty16[ch] = r->duty_flip;
+        if (!r->enabled || 0 == r->vbl_length || r->freq < 8 ||
+            (!r->sweep_inc && r->freq > r->freq_limit))
+            continue;
+        out->pulse_vol[ch] = r->fixed_envelope ? r->volume
+                                               : (r->env_vol ^ 0x0f);
+        /* freq is the raw 11-bit timer; the divider is 16 */
+        out->pulse_hz[ch] = (float)(a.base_freq / (16.0 * (r->freq + 1)));
+    }
+
+    {
+        const triangle_t *t = &a.triangle;
+        /* freq already holds timer+1 (APU_WRC2/3); divider 32. The linear
+         * counter test matches the render path's "inaudible" line. */
+        if (t->enabled && t->vbl_length && t->linear_length && t->freq >= 4) {
+            out->tri_vol = 15;
+            out->tri_hz  = (float)(a.base_freq / (32.0 * t->freq));
+        }
+    }
+
+    {
+        const noise_t *n = &a.noise;
+        out->noise_short = (n->regs[1] & 0x80) ? 1 : 0;
+        if (n->enabled && n->vbl_length) {
+            out->noise_vol = n->fixed_envelope ? n->volume
+                                               : (n->env_vol ^ 0x0f);
+            /* freq is the LFSR period in CPU cycles (noise_freq[]) */
+            if (n->freq > 0)
+                out->noise_hz = (float)(a.base_freq / n->freq);
+        }
+    }
+
+    out->dmc_on = (a.dmc.enabled && a.dmc.dma_length) ? 1 : 0;
+}
+
 int nes_host_audio_frame_samples(void)
 {
-    /* NES_REFRESH_RATE, not 60: the console is 60.0988 Hz and nofrendo's own
-     * constant is what the APU was created with. */
-    return snd_rate ? snd_rate / NES_REFRESH_RATE : 0;
+    /* The cart's own rate, not 60: 735 samples a frame for NTSC at 44100,
+     * 882 for PAL. This number is what slaves the console's speed to AMY's
+     * clock (nes_audio.h), so getting it from the TV system is the fix for
+     * a PAL cart running 20% fast. */
+    return snd_rate ? (int)((double)snd_rate / nes_frame_rate()) : 0;
 }
+
+double nes_host_fps(void)  { return nes_frame_rate(); }
+int nes_host_is_pal(void)  { return nes_is_pal() ? 1 : 0; }
 
 /* nofrendo's ROM source. The ESP32 port rewrote nes_rom.c to point its PRG and
  * CHR banks into whatever this returns instead of fread()ing them, which is
@@ -302,7 +365,56 @@ void main_quit(void)  { running = false; }
 
 /* --------------------------------------------------------------- the API -- */
 
-const char *nes_host_start(const uint8_t *rom, size_t len, int sample_rate)
+/* What the header says about the cart's console. Honest about its limits:
+ * NES 2.0 carries a real timing field, iNES 1.0's byte 9 bit 0 is optional
+ * and usually zeroed whatever the truth -- so AUTO can only ever catch the
+ * well-mannered dumps, and the app keeps an override key for the rest. */
+static int tv_from_header(const uint8_t *rom)
+{
+    if ((rom[7] & 0x0c) == 0x08) {
+        /* NES 2.0: byte 12 low bits -- 0 NTSC, 1 PAL, 2 multi, 3 Dendy.
+         * Dendy is a 50 Hz machine, so it paces as PAL here. */
+        int t = rom[12] & 3;
+        return (t == 1 || t == 3) ? NES_TV_PAL : NES_TV_NTSC;
+    }
+    return (rom[9] & 1) ? NES_TV_PAL : NES_TV_NTSC;
+}
+
+/* Known-PAL dumps whose headers say nothing, by content CRC32 (over the ROM
+ * proper, not the 16-byte header -- the header is exactly the part dumpers
+ * disagree on). A one-entry database is a slippery slope and this one is
+ * kept deliberately short: famous carts that BOOT WRONG otherwise, found the
+ * hard way. The general answer stays the app's override key.
+ *
+ *   9a2db086  Super Mario Bros. (Europe) (Rev 0A) -- the game clock resets
+ *             its frame timer to 20 where the US cart uses 24 (RunGameTimer,
+ *             lda #$14 vs #$18): both are 0.4 s a tick on their own console,
+ *             so this cart at NTSC pacing is 20% fast in clock, physics and
+ *             music at once, with nothing anywhere saying why. */
+static const uint32_t known_pal_crc[] = { 0x9a2db086 };
+
+static uint32_t crc32_of(const uint8_t *p, size_t n)
+{
+    uint32_t c = 0xffffffff;
+    while (n--) {
+        c ^= *p++;
+        for (int k = 0; k < 8; k++)
+            c = (c >> 1) ^ (0xedb88320 & (0 - (c & 1)));
+    }
+    return c ^ 0xffffffff;
+}
+
+static int tv_from_content(const uint8_t *rom, size_t len)
+{
+    uint32_t crc = crc32_of(rom + 16, len - 16);
+    for (size_t i = 0; i < sizeof known_pal_crc / sizeof *known_pal_crc; i++)
+        if (crc == known_pal_crc[i])
+            return NES_TV_PAL;
+    return NES_TV_NTSC;
+}
+
+const char *nes_host_start(const uint8_t *rom, size_t len, int sample_rate,
+                           int tv)
 {
     snd_rate = sample_rate > 0 ? sample_rate : 0;
     frames_done = 0;
@@ -313,6 +425,16 @@ const char *nes_host_start(const uint8_t *rom, size_t len, int sample_rate)
         return "not a ROM (too short)";
     if (memcmp(rom, "NES\x1a", 4) != 0)
         return "not an iNES ROM (bad magic)";
+
+    /* Before nes_create(): the APU's clock is chosen inside it. The header
+     * first; a header that says NTSC gets one more chance to be corrected by
+     * the known-PAL list, since "NTSC" is also what a zeroed header says. */
+    if (tv == NES_TV_AUTO) {
+        tv = tv_from_header(rom);
+        if (tv == NES_TV_NTSC)
+            tv = tv_from_content(rom, len);
+    }
+    nes_set_pal(tv == NES_TV_PAL);
 
     rom_bytes = rom;
 

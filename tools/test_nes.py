@@ -70,6 +70,24 @@ def _step(app, n):
     return True
 
 
+def _step_console(app, n):
+    """Step the host until the CONSOLE has advanced n frames. The two rates
+    differ by design -- a PAL cart runs 50.007 against whatever the host
+    does -- so a wait meant for the GAME ('past the title's black lead-in',
+    'long enough for Mario to get moving') counted in host frames quietly
+    shrinks on a PAL cart. Counting the console's own frames says what was
+    meant. Bounded, so a wedged console fails rather than hangs."""
+    want = c_nes.frames() + n
+    for _ in range(n * 3 + 60):
+        surfer.tick()
+        ui.tick()
+        if not c_nes.running():
+            return False
+        if c_nes.frames() >= want:
+            return True
+    return False
+
+
 # A WINDOW out of the middle of the picture, not the whole of it. The whole
 # 512x448 is 688 KB of RGB888 through fb_read, and this VM's heap will not
 # take it twice (a 1024x546 read raises MemoryError outright). 160x160 out of
@@ -124,7 +142,7 @@ def main():
     # Past nofrendo's four warm-up frames AND past the second or so of black
     # that SMB shows before its title screen -- read at 30 and the picture is
     # legitimately almost flat, which is indistinguishable from broken.
-    if not _step(app, 150):
+    if not _step_console(app, 150):
         _fail("quit during warm-up")
 
     title = _screen(app)
@@ -148,9 +166,9 @@ def main():
     # from the app into the cart, not surfer's key-to-pad mapping.
     held = app._read_pad
     app._read_pad = lambda: c_nes.START
-    _step(app, 8)
+    _step_console(app, 8)
     app._read_pad = lambda: 0
-    _step(app, 90)
+    _step_console(app, 90)
     app._read_pad = held
     started = _screen(app)
     if started == title:
@@ -160,15 +178,29 @@ def main():
     say("== a direction moves the picture ==")
     # RIGHT, not "wait and see": a NES left alone is entitled to be still.
     # Mario standing on world 1-1 animates nothing in the middle of the screen
-    # -- only the HUD timer ticks, once every 24-odd frames -- so waiting is a
-    # coin flip. Holding right runs him and SCROLLS, which nothing but a
-    # running emulator plus a damaged sprite can produce.
+    # -- only the HUD timer ticks, once every 24-odd frames, and the HUD is
+    # above the sampled window -- so waiting is a coin flip. Holding right
+    # runs him and SCROLLS, which nothing but a running emulator plus a
+    # damaged sprite can produce.
+    #
+    # First get INTO gameplay: how long the "WORLD 1-1" splash lasts after
+    # START is the game's business and differs by region (the NTSC cart's is
+    # longer than PAL's in its own frames), so wait it out by watching for
+    # the screen to settle into play rather than counting a magic number.
+    # 300 console frames covers the longest splash with room; the RIGHT hold
+    # then retries in slices so a slow start is not a failure.
+    _step_console(app, 300)
+    started = _screen(app)
     app._read_pad = lambda: c_nes.RIGHT
-    _step(app, 40)
+    moved = False
+    for _ in range(8):                    # up to 160 console frames of running
+        _step_console(app, 20)
+        if _screen(app) != started:
+            moved = True
+            break
     app._read_pad = held
-    later = _screen(app)
-    if later == started:
-        _fail("40 frames of holding RIGHT and the picture never scrolled")
+    if not moved:
+        _fail("160 frames of holding RIGHT and the picture never scrolled")
     say("   ok -- held right, the screen scrolled")
 
     say("== the APU reaches AMY ==")
@@ -179,7 +211,7 @@ def main():
     # is genuinely silent, so a zero there would prove nothing either way.
     app._read_pad = lambda: c_nes.RIGHT
     c_amy.levels()                      # clear the peak-since-last-read
-    _step(app, 45)
+    _step_console(app, 45)
     peak = max(c_amy.levels())
     app._read_pad = held
     if peak <= 0.0:
@@ -193,6 +225,68 @@ def main():
         _fail("audio ring at %d -- under/overrunning" % lvl)
     say("   ok -- ring %d samples" % lvl)
 
+    say("== the AMY simulation ==")
+    # The switch's other side: the emulator keeps sequencing, AMY replaces
+    # the DAC. save=False, because this test runs against the user's real
+    # appdata and must not change what they hear tomorrow.
+    if app.audio_mode != "direct":
+        _fail("direct audio should be the default, found %r" % app.audio_mode)
+    app._set_audio("amy", save=False)
+    app._read_pad = lambda: c_nes.RIGHT
+    st = c_nes.apu_state()
+    if len(st) != 12:
+        _fail("apu_state is %d-tuple, wanted 12" % len(st))
+    # Accumulated over a stretch of play, not one instant: envelopes decay
+    # to zero between notes, so a single read can catch all four channels
+    # legitimately silent on a rest.
+    heard = [0, 0, 0, 0]
+    c_amy.levels()                          # clear the peak-since-last-read
+    for _ in range(60):
+        _step_console(app, 1)
+        st = c_nes.apu_state()
+        for j, i in enumerate((1, 4, 7, 9)):
+            if st[i]:
+                heard[j] = 1
+    peak = max(c_amy.levels())
+    app._read_pad = held
+    if not any(heard):
+        _fail("a second of play and every APU channel silent -- "
+              "the view is broken")
+    if peak <= 0.0:
+        _fail("AMY simulation made no sound -- the EXT osc is muted and "
+              "nothing replaced it")
+    say("   ok -- channels heard %s, amy peak %.4f" % (heard, peak))
+    app._set_audio("direct", save=False)
+    c_amy.levels()
+    _step_console(app, 45)
+    if max(c_amy.levels()) <= 0.0:
+        _fail("switching back to direct went silent")
+    say("   ok -- and back to direct")
+
+    # The switch itself, by a REAL TAP through surfer's queue -- a handler
+    # on the wrong node leaves the label dead and only a gap tappable, and
+    # only a tap can see that. The app reports where its rows landed
+    # (audio_rows), taskbar.layout()'s answer to unwalkable nodes. appdata
+    # is snapshotted and put back: the tap path saves, and this test runs
+    # against the user's real saved data.
+    keep = app.ui.load_data({})
+    rx, ry, rw, rh = app.audio_rows["amy"]
+    surfer._touch(rx + rw // 2, ry + rh // 2, 0)
+    surfer.tick()
+    surfer._touch(rx + rw // 2, ry + rh // 2, 2)
+    surfer.tick()
+    if app.audio_mode != "amy":
+        _fail("a tap on the AMY row did not switch")
+    rx, ry, rw, rh = app.audio_rows["direct"]
+    surfer._touch(rx + rw // 2, ry + rh // 2, 0)
+    surfer.tick()
+    surfer._touch(rx + rw // 2, ry + rh // 2, 2)
+    surfer.tick()
+    if app.audio_mode != "direct":
+        _fail("a tap on the direct row did not switch back")
+    app.ui.save_data(keep)
+    say("   ok -- the rows take a tap")
+
     say("== the console's speed is NOT the display's ==")
     # The bug this guards: the emulator used to advance one NES frame per
     # HOST frame, which made the console's speed a property of the display --
@@ -202,6 +296,11 @@ def main():
     # So drive the host at three different rates and check the console does
     # ~60 regardless. Nothing else in the suite can see this: every picture is
     # correct at every speed.
+    # Against the CART's OWN rate, not 60: c_nes.fps() is 60.0988 for an NTSC
+    # cart and 50.007 for PAL, and the test runs whatever ROM it was given.
+    # (A PAL SMB paced to "~60" is exactly the 20%-fast bug this exists to
+    # catch.)
+    want = c_nes.fps()
     for cap, label in ((60, "60"), (0, "uncapped"), (30, "30")):
         if cap:
             ui.frame_rate(cap)
@@ -215,10 +314,12 @@ def main():
             surfer.tick(); ui.tick()
         dt = time.ticks_diff(time.ticks_ms(), t0)
         nes_fps = (c_nes.frames() - f0) * 1000.0 / dt
-        if not (54.0 < nes_fps < 66.0):
-            _fail("host at %s gave %.1f NES fps -- the console is following "
-                  "the display" % (label, nes_fps))
-        say("   ok -- host %-8s -> NES %.1f fps" % (label, nes_fps))
+        if not (want * 0.9 < nes_fps < want * 1.1):
+            _fail("host at %s gave %.1f NES fps against the cart's %.1f -- "
+                  "the console is following the display"
+                  % (label, nes_fps, want))
+        say("   ok -- host %-8s -> NES %.1f fps (cart wants %.1f)"
+            % (label, nes_fps, want))
     ui.release_frame_rate()
 
     say("== zoom ==")

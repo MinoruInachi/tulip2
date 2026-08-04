@@ -50,6 +50,21 @@ WARN = surfer.rgb(240, 180, 90)
 # which on a scrolling platformer is the one artefact you cannot stop seeing.
 ZOOMS = (1, 2)
 
+# ---- the AMY simulation's mix ----
+#
+# Channel levels matched to what the DIRECT path actually mixes, so flipping
+# the switch compares timbre and not loudness: nofrendo renders a pulse at
+# +/-(vol<<8) of int16 (0.117 full-scale at vol 15), the triangle at +/-8192
+# (0.25), noise like a pulse. An AMY osc at vel v is v of full scale, so
+# these are those numbers.
+PULSE_LVL = 0.117
+TRI_LVL = 0.25
+NOISE_LVL = 0.15          # a touch over 0.117: the tracking LPF sheds energy
+
+# The noise channel's low-pass tracks the LFSR clock -- hiss clocked slowly
+# is dark, clocked fast is white -- and 16 kHz is "open".
+NOISE_LPF_MAX = 16000.0
+
 
 def roms(where="."):
     """Every .nes in a directory, sorted. The launcher entry needs SOME cart
@@ -103,34 +118,41 @@ class Nes(ui.App):
             self._fail("no .nes found -- put a ROM in %s" % os.getcwd())
             return
 
-        try:
-            with open(self.rom_path, "rb") as f:
-                data = f.read()
-        except OSError as e:
-            self._fail("cannot read %s: %s" % (self.rom_path, e))
+        if not self._start_cart():
             return
 
-        try:
-            c_nes.start(data)
-        except (ValueError, MemoryError) as e:
-            self._fail("%s: %s" % (self.rom_path, e))
-            return
-
-        # SOUND: the APU is ONE AMY OSCILLATOR.
+        # SOUND, two ways, and a switch on the side of the window.
         #
-        # c_nes renders the APU into a ring and hands AMY a block at a time
-        # through amy_set_external_input_buffer(); an osc with
-        # wave=AUDIO_EXT0 plays whatever is in that buffer. So the NES sits
-        # in the same mixer as everything else -- gamma9001 can be running
-        # beside it -- and its level is an ordinary AMY amplitude.
+        # DIRECT AUDIO: the APU is ONE AMY OSCILLATOR. c_nes renders the APU
+        # into a ring and hands AMY a block at a time through
+        # amy_set_external_input_buffer(); an osc with wave=AUDIO_EXT0 plays
+        # whatever is in that buffer. Sample-accurate -- it IS the emulated
+        # DAC -- so it is the default.
         #
-        # The osc NUMBER comes from synth.py and not from this file. AMY's
+        # AMY SIMULATION: the emulator stays the SEQUENCER and AMY replaces
+        # the DAC. c_nes.apu_state() reports the four tone channels resolved
+        # -- envelopes, sweeps, length counters all applied by the real APU
+        # emulation, which keeps running either way -- and this file voices
+        # them on four AMY oscillators: two PULSEs that follow the game's
+        # duty settings, a TRIANGLE, and a NOISE whose low-pass tracks the
+        # LFSR clock. The DMC (sample channel) has no tone to voice and is
+        # simply absent from this mode.
+        #
+        # The osc NUMBERS come from synth.py and not from this file. AMY's
         # numbers are machine-wide and several apps are alive at once, which
         # is the whole reason that allocator exists (CLAUDE.md, "who owns
         # which AMY number").
         self.snd = synth.Group("nes")
-        self.oscs = self.snd.Oscs(1)
+        self.oscs = self.snd.Oscs(5)   # 0 = EXT direct; 1..4 = the channels
         self.oscs.send(0, wave=synth.amy.AUDIO_EXT0, vel=1.0)
+        self._apu_last = None
+        self.audio_mode = "direct"
+        self._audio_leds = {}
+        self.audio_rows = {}
+        self._audio_panel()
+        saved = self.ui.load_data({}).get("audio")
+        if saved == "amy":
+            self._set_audio("amy", save=False)
 
         # One image, made once, written every frame. RGB565 because that is
         # what the framebuffer is and what c_nes writes; anything else would
@@ -142,6 +164,188 @@ class Nes(ui.App):
 
         self.title.set_text("nes  -  %s" % self.rom_path)
         self.ui.retitle(self.rom_path)
+
+    def _tv_choice(self):
+        """Which console this cart was made for -- a fact about the CART that
+        the file mostly fails to record, so it is answered in layers:
+
+          1. what the player said last time (`p` toggles, and it sticks,
+             per ROM, through appdata)
+          2. the filename -- "(e)", "europe", "pal" are how dumps have named
+             the region for thirty years
+          3. the header, via c_nes's TV_AUTO -- NES 2.0 has a real timing
+             field; iNES 1.0's is optional and usually zeroed whatever the
+             truth, which is exactly the SMB (Europe) that prompted all this
+
+        A PAL cart run at NTSC pacing is 20% fast in everything you can
+        perceive -- game clock, physics, music tempo -- so the answer
+        matters, and so does being able to correct it with one key."""
+        saved = self.ui.load_data({}).get("tv", {}).get(self.rom_path)
+        if saved == "pal":
+            return c_nes.TV_PAL
+        if saved == "ntsc":
+            return c_nes.TV_NTSC
+        n = self.rom_path.lower()
+        if "(e)" in n or "europe" in n or "pal" in n:
+            return c_nes.TV_PAL
+        return c_nes.TV_AUTO
+
+    def _start_cart(self, tv=None):
+        """Start (or restart) the cart. Reading the file again on a TV toggle
+        beats keeping a second copy of the ROM alive for the life of the app
+        -- c_nes already holds its own."""
+        try:
+            with open(self.rom_path, "rb") as f:
+                data = f.read()
+        except OSError as e:
+            self._fail("cannot read %s: %s" % (self.rom_path, e))
+            return False
+        try:
+            c_nes.start(data, True, self._tv_choice() if tv is None else tv)
+        except (ValueError, MemoryError) as e:
+            self._fail("%s: %s" % (self.rom_path, e))
+            return False
+        return True
+
+    def _tv_toggle(self):
+        """`p`: this cart was made for the other console. Restarts the cart
+        (the APU's clock is chosen at start) and REMEMBERS, because a region
+        is a property of the ROM and not of the session."""
+        tv = c_nes.TV_NTSC if c_nes.is_pal() else c_nes.TV_PAL
+        if not self._start_cart(tv):
+            return
+        d = self.ui.load_data({})
+        d.setdefault("tv", {})[self.rom_path] = \
+            "pal" if tv == c_nes.TV_PAL else "ntsc"
+        self.ui.save_data(d)
+
+    def _audio_panel(self):
+        """The switch, on the side: two rows in the margin the centred
+        picture leaves free. Each row is a GROUP with the handler on the
+        group -- a handler on a background rect leaves the label dead and
+        only the gap tappable, the settings-font-list bug -- and 44px tall,
+        which is 6.6 mm on the panel: what you can hit is bigger than the
+        led you look at."""
+        x, w, row = 20, 216, 44
+        y = 150
+        self.ui.add(surfer.label("audio", x + 4, y - 24, DIM, ui.FONT_SMALL))
+        for i, (mode, name) in enumerate((("direct", "direct audio"),
+                                          ("amy", "AMY simulation"))):
+            g = surfer.group(x, y + i * row)
+            g.set_clip(w, row)
+            led = surfer.led(10, row // 2 - 8, surfer.rgb(120, 220, 120))
+            g.add(led)
+            g.add(surfer.label(name, 44, row // 2 - 9, INK, ui.FONT_SMALL))
+
+            def pick(phase, _x, _y, m=mode):
+                # Selecting only ever touches osc parameters and led
+                # brightness -- no node is made or destroyed, so acting
+                # inside the touch dispatch is safe here.
+                if phase == surfer.TOUCH_DOWN and m != self.audio_mode:
+                    self._set_audio(m)
+            g.on_touch = pick
+            self.ui.add(g)
+            self._audio_leds[mode] = led
+            # surfer nodes cannot be walked from Python, so the panel says
+            # where its rows landed -- taskbar.layout()'s answer to the same
+            # problem, and what lets make test-nes tap them for real.
+            self.audio_rows[mode] = (x, y + i * row, w, row)
+        self._audio_leds["direct"].value = 1.0
+        self._audio_leds["amy"].value = 0.12
+
+    def _set_audio(self, mode, save=True):
+        """Route the sound: mute one path, arm the other. The APU keeps
+        being rendered into the ring EITHER WAY -- its envelopes, sweeps
+        and length counters are clocked inside that render, and the
+        simulation reads their resolved state -- so the switch only decides
+        which voice is audible, never what the emulation does."""
+        self.audio_mode = mode
+        for m, led in self._audio_leds.items():
+            led.value = 1.0 if m == mode else 0.12
+        if mode == "amy":
+            self.oscs.send(0, vel=0)
+            # The four voices, armed whole, so a flip mid-tune starts clean.
+            self.oscs.send(1, wave=synth.amy.PULSE, freq=440.0, duty=0.5,
+                           vel=0)
+            self.oscs.send(2, wave=synth.amy.PULSE, freq=440.0, duty=0.5,
+                           vel=0)
+            self.oscs.send(3, wave=synth.amy.TRIANGLE, freq=440.0, vel=0)
+            self.oscs.send(4, wave=synth.amy.NOISE, freq=440.0, vel=0,
+                           filter_type=synth.amy.FILTER_LPF,
+                           filter_freq=NOISE_LPF_MAX)
+            self._apu_last = None          # force a full resend next frame
+        else:
+            for i in range(1, 5):
+                self.oscs.send(i, vel=0)
+            self.oscs.send(0, vel=1.0)
+        if save:
+            d = self.ui.load_data({})
+            d["audio"] = mode
+            self.ui.save_data(d)
+
+    def _apu_to_amy(self):
+        """One frame of the simulation: read the resolved channel state and
+        tell AMY only what CHANGED. A game rewrites its registers every NMI
+        whether or not anything moved, so the dedupe is what keeps this to
+        a handful of messages a frame instead of a dozen."""
+        st = c_nes.apu_state()
+        last = self._apu_last
+        if st == last:
+            return
+        send = self.oscs.send
+
+        # the two pulses: freq, envelope-resolved volume, and the duty the
+        # game chose (2/4/8/12 sixteenths -- SMB's lead vs harmony timbres)
+        for ch in (0, 1):
+            i = ch * 3
+            hz, vol, duty16 = st[i], st[i + 1], st[i + 2]
+            kw = {}
+            if last is None or vol != last[i + 1]:
+                kw["vel"] = PULSE_LVL * vol / 15.0
+            if vol and hz > 0 and (last is None or hz != last[i]):
+                kw["freq"] = hz
+            if last is None or duty16 != last[i + 2]:
+                kw["duty"] = duty16 / 16.0
+            if kw:
+                send(1 + ch, **kw)
+
+        # the triangle: an octave-down voice with no volume control of its
+        # own -- it is on or it is off
+        tri_hz, tri_vol = st[6], st[7]
+        kw = {}
+        if last is None or tri_vol != last[7]:
+            kw["vel"] = TRI_LVL if tri_vol else 0.0
+        if tri_vol and tri_hz > 0 and (last is None or tri_hz != last[6]):
+            kw["freq"] = tri_hz
+        if kw:
+            send(3, **kw)
+
+        # the noise: white noise through a low-pass that tracks the LFSR
+        # clock. The 93-step short mode is not hiss at all -- it repeats
+        # fast enough to read as a buzzy TONE at clock/93, so it is voiced
+        # as one.
+        n_hz, n_vol, n_short = st[8], st[9], st[10]
+        kw = {}
+        if last is None or n_short != last[10]:
+            if n_short:
+                kw["wave"] = synth.amy.PULSE
+                kw["duty"] = 0.5
+                kw["filter_freq"] = NOISE_LPF_MAX
+            else:
+                kw["wave"] = synth.amy.NOISE
+        if last is None or n_vol != last[9]:
+            kw["vel"] = NOISE_LVL * n_vol / 15.0
+        if n_vol and n_hz > 0 and (last is None or n_hz != last[8]
+                                   or n_short != last[10]):
+            if n_short:
+                kw["freq"] = n_hz / 93.0
+            else:
+                f = n_hz * 0.5
+                kw["filter_freq"] = f if f < NOISE_LPF_MAX else NOISE_LPF_MAX
+        if kw:
+            send(4, **kw)
+
+        self._apu_last = st
 
     def _fail(self, msg):
         """No cart is not a crash. The app comes up, says what is wrong and
@@ -185,9 +389,10 @@ class Nes(ui.App):
         return bits
 
     def _hotkeys(self):
-        """`+`/`-` zoom, `r` resets the console. Read as EVENTS rather than off
-        the pad, because these are things you do once and the pad reports a
-        level -- holding `r` should not reset sixty times a second."""
+        """`+`/`-` zoom, `r` resets the console, `p` toggles NTSC/PAL. Read as
+        EVENTS rather than off the pad, because these are things you do once
+        and the pad reports a level -- holding `r` should not reset sixty
+        times a second."""
         for k in surfer.keys():
             kind, text, _shift = k
             if kind != surfer.KEY_TEXT or not text:
@@ -201,6 +406,8 @@ class Nes(ui.App):
                 self._place()
             elif c == "r":
                 c_nes.reset()
+            elif c == "p":
+                self._tv_toggle()
 
     def frame(self):
         if self.rom_path is None:
@@ -211,6 +418,9 @@ class Nes(ui.App):
 
         if not c_nes.frame(self.img):
             return False                     # the cart powered itself off
+
+        if self.audio_mode == "amy":
+            self._apu_to_amy()
 
         # Writing an image's pixels is invisible to the compositor -- it
         # tracks NODES -- so the sprite has to say it changed.
@@ -224,8 +434,10 @@ class Nes(ui.App):
             self.frames = 0
             self.last_ms = now
             self.status.set_text(
-                "%.1f fps   %dx   pad/arrows+ZX, C start, V select, "
-                "+/- zoom, r reset, ^Q quit" % (self.fps, self.zoom))
+                "%.1f fps (%s %.1f)   %dx   pad/arrows+ZX, C start, "
+                "V select, +/- zoom, r reset, p pal, ^Q quit"
+                % (self.fps, "PAL" if c_nes.is_pal() else "NTSC",
+                   c_nes.fps(), self.zoom))
         return True
 
     def activate(self):

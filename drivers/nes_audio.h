@@ -206,7 +206,8 @@ static int nes_aud_frames_due(void)
     return n;
 }
 
-/* Wall-clock version, for a cart started with audio off. Same contract. */
+/* Wall-clock version, for a cart started with audio off. Same contract.
+ * nes_host_fps(), not 60.0988: a PAL cart owes 50.007 frames a second. */
 static int nes_aud_frames_due_wall(uint32_t now_us)
 {
     static uint32_t last_us;
@@ -214,7 +215,7 @@ static int nes_aud_frames_due_wall(uint32_t now_us)
     uint32_t dt = now_us - last_us;
     last_us = now_us;
     if (dt > 200000) dt = 200000;          /* a long pause is not a debt */
-    nes_aud_owed += (float)dt * 60.0988f / 1000000.0f;
+    nes_aud_owed += (float)dt * (float)nes_host_fps() / 1000000.0f;
     int n = (int)nes_aud_owed;
     if (n > 4) n = 4, nes_aud_owed = 0.0f;
     else nes_aud_owed -= (float)n;

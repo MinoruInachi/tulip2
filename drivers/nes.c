@@ -94,17 +94,22 @@ static nes_target image_arg(mp_obj_t o)
  * moment start() comes back. */
 static uint8_t *rom_copy;
 
-/* c_nes.start(rom_bytes, audio=True)
+/* c_nes.start(rom_bytes, audio=True, tv=TV_AUTO)
  *
  * The APU is created at AMY's OWN sample rate so nothing resamples: nofrendo
  * renders at whatever rate it is told. audio=False still clocks the APU --
  * some carts take their IRQ from it, so switching it off would change
- * emulation and not merely silence it -- and simply never reads it out. */
+ * emulation and not merely silence it -- and simply never reads it out.
+ *
+ * tv is TV_AUTO / TV_NTSC / TV_PAL: which console the cart was made for,
+ * which is a fact about the CART the header mostly fails to record -- see
+ * nes_host.h. The app owns remembering the answer per ROM. */
 static mp_obj_t c_nes_start(size_t n_args, const mp_obj_t *args)
 {
     mp_buffer_info_t buf;
     mp_get_buffer_raise(args[0], &buf, MP_BUFFER_READ);
     bool audio = n_args < 2 || mp_obj_is_true(args[1]);
+    int  tv    = n_args < 3 ? NES_TV_AUTO : mp_obj_get_int(args[2]);
 
     nes_host_stop();
     nes_aud_stop();
@@ -116,7 +121,7 @@ static mp_obj_t c_nes_start(size_t n_args, const mp_obj_t *args)
     memcpy(rom_copy, buf.buf, buf.len);
 
     const char *err = nes_host_start(rom_copy, buf.len,
-                                     audio ? AMY_SAMPLE_RATE : 0);
+                                     audio ? AMY_SAMPLE_RATE : 0, tv);
     if (err) {
         free(rom_copy);
         rom_copy = NULL;
@@ -126,7 +131,55 @@ static mp_obj_t c_nes_start(size_t n_args, const mp_obj_t *args)
         nes_aud_start();
     return mp_const_none;
 }
-static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_nes_start_obj, 1, 2, c_nes_start);
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_nes_start_obj, 1, 3, c_nes_start);
+
+/* c_nes.apu_state() -- the four tone channels, resolved, as a 12-tuple:
+ *
+ *   (p0_hz, p0_vol, p0_duty16,  p1_hz, p1_vol, p1_duty16,
+ *    tri_hz, tri_vol,  noise_hz, noise_vol, noise_short,  dmc_on)
+ *
+ * Everything the render path would apply -- envelope, sweep, length and
+ * linear counters -- is already applied: a silent channel is vol 0, no
+ * further interpretation needed. Hz are on the cart's own CPU clock (so a
+ * PAL cart's pitches are PAL). duty16 is the high part of the 16-step cycle
+ * (2, 4, 8, 12). This is what the app's "AMY simulation" voices; the
+ * emulator stays the sequencer and AMY replaces only the DAC. */
+static mp_obj_t c_nes_apu_state(void)
+{
+    nes_apu_view v;
+    nes_host_apu_view(&v);
+
+    mp_obj_t t[12] = {
+        mp_obj_new_float((mp_float_t)v.pulse_hz[0]),
+        MP_OBJ_NEW_SMALL_INT(v.pulse_vol[0]),
+        MP_OBJ_NEW_SMALL_INT(v.pulse_duty16[0]),
+        mp_obj_new_float((mp_float_t)v.pulse_hz[1]),
+        MP_OBJ_NEW_SMALL_INT(v.pulse_vol[1]),
+        MP_OBJ_NEW_SMALL_INT(v.pulse_duty16[1]),
+        mp_obj_new_float((mp_float_t)v.tri_hz),
+        MP_OBJ_NEW_SMALL_INT(v.tri_vol),
+        mp_obj_new_float((mp_float_t)v.noise_hz),
+        MP_OBJ_NEW_SMALL_INT(v.noise_vol),
+        MP_OBJ_NEW_SMALL_INT(v.noise_short),
+        MP_OBJ_NEW_SMALL_INT(v.dmc_on),
+    };
+    return mp_obj_new_tuple(12, t);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_nes_apu_state_obj, c_nes_apu_state);
+
+/* The console's frame rate (60.0988 or 50.0070) and which it is. What the
+ * status line shows and what a speed test asserts against -- never 60. */
+static mp_obj_t c_nes_fps(void)
+{
+    return mp_obj_new_float(nes_host_fps());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_nes_fps_obj, c_nes_fps);
+
+static mp_obj_t c_nes_is_pal(void)
+{
+    return mp_obj_new_bool(nes_host_is_pal());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_nes_is_pal_obj, c_nes_is_pal);
 
 static mp_obj_t c_nes_stop(void)
 {
@@ -231,6 +284,15 @@ static const mp_rom_map_elem_t c_nes_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_pad),      MP_ROM_PTR(&c_nes_pad_obj)},
     {MP_ROM_QSTR(MP_QSTR_reset),    MP_ROM_PTR(&c_nes_reset_obj)},
     {MP_ROM_QSTR(MP_QSTR_audio_level), MP_ROM_PTR(&c_nes_audio_level_obj)},
+
+    {MP_ROM_QSTR(MP_QSTR_fps),    MP_ROM_PTR(&c_nes_fps_obj)},
+    {MP_ROM_QSTR(MP_QSTR_is_pal), MP_ROM_PTR(&c_nes_is_pal_obj)},
+    {MP_ROM_QSTR(MP_QSTR_apu_state), MP_ROM_PTR(&c_nes_apu_state_obj)},
+
+    /* Which console the cart was made for -- start()'s tv argument. */
+    {MP_ROM_QSTR(MP_QSTR_TV_AUTO), MP_ROM_INT(NES_TV_AUTO)},
+    {MP_ROM_QSTR(MP_QSTR_TV_NTSC), MP_ROM_INT(NES_TV_NTSC)},
+    {MP_ROM_QSTR(MP_QSTR_TV_PAL),  MP_ROM_INT(NES_TV_PAL)},
 
     /* The picture's size, so the app never writes 256 or 224 down. */
     {MP_ROM_QSTR(MP_QSTR_W), MP_ROM_INT(NES_HOST_W)},

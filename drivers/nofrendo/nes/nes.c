@@ -57,6 +57,67 @@
 
 #define  NES_SKIP_LIMIT       (NES_REFRESH_RATE / 5)   /* 12 or 10, depending on PAL/NTSC */
 
+/* TULIP: the TV SYSTEM is a property of the CART, not of the build.
+**
+** Upstream's PAL support is `#define PAL`, which bakes one region into the
+** binary; tulip5 plays whatever ROM is dropped into the filesystem, and a
+** PAL cart run on NTSC timing is 20% fast in everything a player can
+** perceive -- clock, physics, music tempo. (Found the hard way: SMB (Europe)
+** resets its game-clock timer to 20 frames where the US cart uses 24,
+** because BOTH are tuned to tick at 0.4 s on their own console. Run the
+** European cart at 60.0988 Hz and the tick is 0.33 s, and the whole game is
+** the same fraction fast.)
+**
+** What changes per region, and what deliberately does not:
+**
+**   frame rate      60.0988 -> 50.0070 Hz. Read by the HOST for pacing --
+**                   nothing in here counts wall time.
+**   CPU per frame   the PAL 6502 runs 1662607 Hz, and a frame lasts longer:
+**                   33247 cycles against NTSC's 29780. Spread over the same
+**                   262 emulated scanlines rather than PAL's 312 -- the
+**                   scanline COUNT stays, the per-line cycle budget grows.
+**                   Games time against the NMI and the sprite-0 flag, and
+**                   both keep their place in the frame this way; 312 lines
+**                   would touch every `262` and `241` assumption in the PPU
+**                   for no observable gain.
+**   APU clock       1789773 -> 1662607 Hz. PAL games retune their period
+**                   tables for the slower APU, so rendering them against the
+**                   NTSC clock plays every note ~7% sharp -- right tempo,
+**                   wrong pitch. apu_create takes the base frequency as an
+**                   argument, so this is plumbing rather than surgery.
+**   frame IRQ       the same clock over the same 1/60 -- scaled by the CPU
+**                   clock ratio through NES_TV_CPU_CLOCK below.
+**
+** Set BEFORE nes_create() (the APU is built inside it) and never during
+** emulation. */
+#define  NES_PAL_CPU_CLOCK    1662607.03   /* 26601712.5 / 16 */
+#define  NES_PAL_REFRESH      50.0070
+#define  NES_NTSC_REFRESH     60.0988
+#define  NES_TV_CPU_CLOCK     (nes_pal_mode ? NES_PAL_CPU_CLOCK \
+                                            : (NES_MASTER_CLOCK / (double)NES_CLOCK_DIVIDER))
+
+static bool nes_pal_mode = false;
+
+void nes_set_pal(bool pal)  { nes_pal_mode = pal; }
+bool nes_is_pal(void)       { return nes_pal_mode; }
+
+double nes_frame_rate(void)
+{
+   return nes_pal_mode ? NES_PAL_REFRESH : NES_NTSC_REFRESH;
+}
+
+static double nes_tv_scanline_cycles(void)
+{
+   return NES_TV_CPU_CLOCK / nes_frame_rate() / 262.0;
+}
+
+static double nes_tv_fiq_period(void)
+{
+   /* The APU frame IRQ fires once per frame-sequencer pass: 60 Hz on NTSC,
+   ** 50 on PAL. */
+   return NES_TV_CPU_CLOCK / (nes_pal_mode ? 50.0 : 60.0);
+}
+
 static nes_t nes;
 
 /* find out if a file is ours */
@@ -278,7 +339,7 @@ static uint8 nes_clearfiq(void)
 void nes_setfiq(uint8 value)
 {
    nes.fiq_state = value;
-   nes.fiq_cycles = (int) NES_FIQ_PERIOD;
+   nes.fiq_cycles = (int) nes_tv_fiq_period();
 }
 
 static void nes_checkfiq(int cycles)
@@ -286,7 +347,7 @@ static void nes_checkfiq(int cycles)
    nes.fiq_cycles -= cycles;
    if (nes.fiq_cycles <= 0)
    {
-      nes.fiq_cycles += (int) NES_FIQ_PERIOD;
+      nes.fiq_cycles += (int) nes_tv_fiq_period();
       if (0 == (nes.fiq_state & 0xC0))
       {
          nes.fiq_occurred = true;
@@ -327,7 +388,7 @@ static void nes_renderframe(bool draw_flag)
       if (mapintf->hblank)
          mapintf->hblank(in_vblank);
 
-      nes.scanline_cycles += (float) NES_SCANLINE_CYCLES;
+      nes.scanline_cycles += (float) nes_tv_scanline_cycles();
       elapsed_cycles = nes6502_execute((int) nes.scanline_cycles);
       nes.scanline_cycles -= (float) elapsed_cycles;
       nes_checkfiq(elapsed_cycles);
@@ -385,7 +446,7 @@ void nes_emulate_start(void)
    osd_setsound(nes.apu->process);
 
    nes.scanline_cycles = 0;
-   nes.fiq_cycles = (int) NES_FIQ_PERIOD;
+   nes.fiq_cycles = (int) nes_tv_fiq_period();
 
    /* nofrendo's own warm-up: four frames run before the first one is shown.
    ** Kept because a cart that reads the PPU before it is warm shows a torn
@@ -574,7 +635,9 @@ nes_t *nes_create(void)
 
    /* apu */
    osd_getsoundinfo(&osd_sound);
-   machine->apu = apu_create(0, osd_sound.sample_rate, NES_REFRESH_RATE, osd_sound.bps);
+   machine->apu = apu_create(nes_pal_mode ? NES_PAL_CPU_CLOCK : 0,
+                             osd_sound.sample_rate,
+                             (int) nes_frame_rate(), osd_sound.bps);
 
    if (NULL == machine->apu)
       goto _fail;

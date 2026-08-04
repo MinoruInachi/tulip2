@@ -17,7 +17,44 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <nes.h>
+#include <nes6502.h>
+
 #include "nes_host.h"
+
+/* --- SMB clock instrumentation ("--smb-timing" after the three args) -----
+ *
+ * The question "is the console running at the right SPEED" is a question
+ * about FRAMES, and the game keeps the counter that answers it in RAM the
+ * harness can simply read: $07F8-$07FA is the on-screen TIME, and counting
+ * emulated frames between its decrements measures the game clock with no
+ * wall time anywhere.
+ *
+ * What the number MEANS is region-dependent, and this is where a whole
+ * false theory once lived (a "frame rule", 21 frames, "0.4 s per tick is
+ * wrong") -- so, from the disassembly (SMBDIS.ASM, RunGameTimer) and the
+ * ROMs themselves:
+ *
+ *   NTSC SMB   ResGTCtrl does lda #$18 -- 24 frames a tick, 0.399 s at
+ *              60.0988 Hz
+ *   PAL SMB    the same instruction is lda #$14 -- 20 frames a tick,
+ *              0.400 s at 50.007 Hz
+ *
+ * Both carts tick at 0.4 s ON THEIR OWN CONSOLE; Nintendo retuned the
+ * constant per region. A stopwatch on real hardware says 0.4 s and is
+ * right. So: 24 or 20 frames a tick here, depending on which SMB this is,
+ * and anything else is a core bug. (GameTimerCtrlTimer is a FRAME timer,
+ * decremented once per NMI -- the interval-timer mechanism next to it in
+ * the NMI has nothing to do with the game clock.)
+ *
+ * The harness cannot see PACING -- it runs frames as fast as they compute
+ * -- so a PAL cart shows the same 20 frames a tick whatever the app would
+ * do with the wall clock. Frames-per-tick proves the core; frames-per-
+ * second on a real host is `make test-nes`'s half. */
+static uint8_t smb_peek(uint16_t addr)
+{
+    return nes_getcontextptr()->cpu->mem_page[0][addr & 0x7ff];
+}
 
 int main(int argc, char **argv)
 {
@@ -40,11 +77,21 @@ int main(int argc, char **argv)
 
     /* rate 0: no audio in the harness -- it has no synth and wants none.
      * The APU is still clocked, so emulation is identical. */
-    const char *err = nes_host_start(rom, (size_t)len, 0);
+    const char *err = nes_host_start(rom, (size_t)len, 0, NES_TV_AUTO);
     if (err) { fprintf(stderr, "nes_host_start: %s\n", err); return 1; }
+    printf("tv: %s (auto-detected; the app can override)\n",
+           nes_host_is_pal() ? "PAL 50.007 Hz" : "NTSC 60.0988 Hz");
 
     /* The image the app would own, at the size surfer would make it. */
     static uint16_t fb[NES_HOST_W * NES_HOST_H];
+
+    int timing = argc > 4 && 0 == strcmp(argv[4], "--smb-timing");
+
+    /* TIME display watched for decrements; -1 means "not seen yet".
+     * Only a decrement BY ONE is a clock tick -- the jump to 400 as a level
+     * loads is not, and neither is the wrap of a death reset. */
+    int  last_time = -1, last_tick_frame = -1;
+    long tick_frames_sum = 0, ticks = 0;
 
     for (int i = 0; i < frames; i++) {
         /* Press START on a couple of frames near the beginning: a title screen
@@ -56,7 +103,37 @@ int main(int argc, char **argv)
             fprintf(stderr, "cart powered off at frame %d\n", i);
             break;
         }
+
+        if (timing && i % 300 == 299) {
+            nes_apu_view v;
+            nes_host_apu_view(&v);
+            printf("apu@%d: p0 %.0fHz v%d d%d | p1 %.0fHz v%d d%d | "
+                   "tri %.0fHz v%d | n %.0fHz v%d s%d\n",
+                   i, v.pulse_hz[0], v.pulse_vol[0], v.pulse_duty16[0],
+                   v.pulse_hz[1], v.pulse_vol[1], v.pulse_duty16[1],
+                   v.tri_hz, v.tri_vol, v.noise_hz, v.noise_vol,
+                   v.noise_short);
+        }
+        if (timing) {
+            int t = smb_peek(0x7f8) * 100 + smb_peek(0x7f9) * 10
+                  + smb_peek(0x7fa);
+            if (t != last_time) {
+                if (last_time == t + 1 && last_tick_frame >= 0) {
+                    printf("tick: TIME %3d at frame %5d  (+%d frames)\n",
+                           t, i, i - last_tick_frame);
+                    tick_frames_sum += i - last_tick_frame;
+                    ticks++;
+                }
+                last_time = t;
+                last_tick_frame = i;
+            }
+        }
     }
+
+    if (timing && ticks > 0)
+        printf("SMB clock: %ld ticks, mean %.2f frames/tick "
+               "(NTSC cart: 24, PAL cart: 20)\n",
+               ticks, (double)tick_frames_sum / ticks);
 
     /* PPM so this needs no image library and `open` shows it. */
     FILE *o = fopen(out_path, "wb");
