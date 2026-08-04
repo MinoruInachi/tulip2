@@ -65,6 +65,31 @@ NOISE_LVL = 0.15          # a touch over 0.117: the tracking LPF sheds energy
 # is dark, clocked fast is white -- and 16 kHz is "open".
 NOISE_LPF_MAX = 16000.0
 
+# ---- the touch pad ----
+#
+# A NES you cannot press START on is a title screen, and two targets have
+# no key to press it with: the web build on a phone (iOS only raises its
+# keyboard for an editable element, and the machine is a canvas -- there
+# is nothing to focus, so no keyboard ever opens) and a P4 with nothing
+# plugged in. So the margins the centred picture leaves free are a
+# controller: a d-pad on the left, B/A and select/start on the right,
+# read from surfer.touches() -- the multitouch poll, voices' keyboard's
+# API -- because run-and-jump is two fingers down at once and widgets
+# follow one.
+#
+# The ZONES are this data; the art is drawn inset within them, the task
+# bar's rule -- what you can hit is bigger than what you see. The d-pad
+# is one 3x3 grid and the corners fall out as diagonals for free.
+PAD_GRID = (15, 292, 216, 216)          # x, y, w, h -- 3x3 of PAD_CELL
+PAD_CELL = 72
+TOUCH_BTNS = (                          # x, y, w, h, pad bit, legend
+    (782, 350, 106, 106, c_nes.B, "B"),
+    (902, 350, 106, 106, c_nes.A, "A"),
+    (782, 476, 106, 48, c_nes.SELECT, "select"),
+    (902, 476, 106, 48, c_nes.START, "start"),
+)
+BTN_BG = surfer.rgb(38, 42, 52)
+
 
 def roms(where="."):
     """Every .nes in a directory, sorted. The launcher entry needs SOME cart
@@ -161,6 +186,7 @@ class Nes(ui.App):
         self._audio_leds = {}
         self.audio_rows = {}
         self._audio_panel()
+        self._touchpad()
         saved = self.ui.load_data({}).get("audio")
         if saved == "amy":
             self._set_audio("amy", save=False)
@@ -234,6 +260,51 @@ class Nes(ui.App):
         d.setdefault("tv", {})[self.rom_path] = \
             "pal" if tv == c_nes.TV_PAL else "ntsc"
         self.ui.save_data(d)
+
+    def _touchpad(self):
+        """Draw the controller. The hit zones are the module-level data;
+        this only puts pictures inside them, slightly inset."""
+        gx, gy, gw, gh = PAD_GRID
+        c = PAD_CELL
+        # the d-pad's plus: two bars, meeting on the centre cell
+        self.ui.add(surfer.rect(gx + c, gy + 8, c, gh - 16, BTN_BG))
+        self.ui.add(surfer.rect(gx + 8, gy + c, gw - 16, c, BTN_BG))
+        for x, y, w, h, _bit, name in TOUCH_BTNS:
+            self.ui.add(surfer.rect(x + 4, y + 4, w - 8, h - 8, BTN_BG))
+            l = surfer.label(name, x, y, DIM, ui.FONT_SMALL)
+            self.ui.add(l)
+            # centred by MEASURING (n.w exists once built) -- the house rule,
+            # because an estimate drifts the day the font changes
+            l.x_pos = x + (w - l.w) // 2
+            l.y_pos = y + (h - 19) // 2
+
+    def _touch_bits(self, pts):
+        """Contacts -> controller bits, polled per frame. A NES pad is a
+        LEVEL, so this just ORs whatever is under every finger right now:
+        run-and-jump is a thumb on the d-pad and one on A, which is why
+        this reads the multitouch poll and not a widget. Takes the points
+        as an argument, voices' keyboard's shape, and for its reason: a
+        test hands it synthetic contacts (surfer._touch feeds DISPATCH,
+        not the HAL's contact table that surfer.touches() reports)."""
+        bits = 0
+        gx, gy, gw, gh = PAD_GRID
+        for _cid, x, y in pts:
+            if gx <= x < gx + gw and gy <= y < gy + gh:
+                col = (x - gx) // PAD_CELL
+                row = (y - gy) // PAD_CELL
+                if col == 0:
+                    bits |= c_nes.LEFT
+                elif col == 2:
+                    bits |= c_nes.RIGHT
+                if row == 0:
+                    bits |= c_nes.UP
+                elif row == 2:
+                    bits |= c_nes.DOWN
+            else:
+                for bx, by, bw, bh, bit, _n in TOUCH_BTNS:
+                    if bx <= x < bx + bw and by <= y < by + bh:
+                        bits |= bit
+        return bits
 
     def _audio_panel(self):
         """The switch, on the side: two rows in the margin the centred
@@ -402,7 +473,9 @@ class Nes(ui.App):
         if p.b:      bits |= c_nes.B
         if p.start or p.x:   bits |= c_nes.START
         if p.select or p.y:  bits |= c_nes.SELECT
-        return bits
+        # ...and the on-screen controller, for the two targets with no
+        # keys at all: a phone's browser and a bare P4.
+        return bits | self._touch_bits(surfer.touches())
 
     def _hotkeys(self):
         """`+`/`-` zoom, `r` resets the console, `p` toggles NTSC/PAL. Read as

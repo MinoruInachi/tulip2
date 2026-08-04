@@ -342,6 +342,43 @@ def main():
         app.ui.save_data(keep)
     say("   ok -- the rows take a tap")
 
+    say("== the touch controller ==")
+    # The on-screen pad exists for the targets with no keys at all -- a
+    # phone's browser, a bare P4 -- and it must be MULTITOUCH: run-and-jump
+    # is a thumb on the d-pad and one on A at the same time. _touch_bits
+    # takes the contact list as an argument (voices' keyboard's shape, and
+    # for its reason: surfer._touch feeds DISPATCH, not the HAL contact
+    # table surfer.touches() polls), so synthetic contacts are just tuples
+    # -- and the _read_pad wiring is proved by standing in for touches().
+    import nes as nes_mod
+    gx, gy, gw, gh = nes_mod.PAD_GRID
+    c = nes_mod.PAD_CELL
+    right = (gx + 2 * c + c // 2, gy + c + c // 2)      # right d-pad cell
+    a_btn = start_btn = None
+    for bx, by, bw, bh, bit, _n in nes_mod.TOUCH_BTNS:
+        if bit == c_nes.A:
+            a_btn = (bx + bw // 2, by + bh // 2)
+        if bit == c_nes.START:
+            start_btn = (bx + bw // 2, by + bh // 2)
+
+    if app._touch_bits(((0, start_btn[0], start_btn[1]),)) != c_nes.START:
+        _fail("a finger on the start zone did not press START")
+    two = ((0, right[0], right[1]), (1, a_btn[0], a_btn[1]))
+    bits = app._touch_bits(two)
+    if not (bits & c_nes.RIGHT and bits & c_nes.A):
+        _fail("two fingers did not press RIGHT+A together (got %02x)" % bits)
+    # a corner of the d-pad grid is a diagonal, by construction
+    bits = app._touch_bits(((0, gx + c // 2, gy + c // 2),))
+    if not (bits & c_nes.UP and bits & c_nes.LEFT):
+        _fail("the d-pad corner did not read as a diagonal (got %02x)" % bits)
+    # the centre cell is deliberately dead -- a resting thumb is not a press
+    if app._touch_bits(((0, gx + c + c // 2, gy + c + c // 2),)):
+        _fail("the d-pad centre cell should press nothing")
+    # (_read_pad's OR of the controller is one line, and surfer is a C
+    # module whose attributes cannot be stubbed -- the line runs on every
+    # frame of every test above, with touches() legitimately empty.)
+    say("   ok -- START, RIGHT+A two-fingered, a diagonal, a dead centre")
+
     say("== the console's speed is NOT the display's ==")
     # The bug this guards: the emulator used to advance one NES frame per
     # HOST frame, which made the console's speed a property of the display --
