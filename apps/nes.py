@@ -29,6 +29,7 @@ gamma9001 and tb303 want (CLAUDE.md, "A music app does NOT stop when you
 switch away from it").
 """
 
+import math
 import os
 import time
 
@@ -96,18 +97,17 @@ NOISE_LPF_MAX = 16000.0
 # neutral -- so a machine nobody has touched sounds exactly as it did
 # before the panel existed.
 MIX_CH = ("pulse1", "pulse2", "tri", "noise")
-MIX_COLS = ("level", "cutoff", "res", "pitch")
+MIX_COLS = ("level", "cutoff", "res", "pitch", "env", "decay")
 
-# PITCH IS LAST, and the noise row simply has none. A gap in the middle of
-# a row reads as a widget that failed to build; a short row reads as "not
-# applicable", which is the truth -- the noise channel plays an LFSR clock
-# rather than a note, and its cutoff knob already rides that clock.
+# The noise row has no PITCH -- it plays an LFSR clock rather than a note,
+# and its cutoff knob already rides that clock. Its column is left EMPTY
+# rather than closed up, so every row's knobs still line up under their
+# headings; a hole under "pitch" reads as "not applicable" and a shuffled
+# row reads as a bug.
 MIX_NO_PITCH = 3
 
-# The whole panel has to stay LEFT OF x=256, which is where the picture's
-# left edge lands at 2x. That is what sizes these: four columns and a name
-# inside 240px. 44 is 6.6 mm on the 169 dpi panel -- the task bar's own
-# hit-box size, and the floor this repo is willing to go to.
+# 44 is 6.6 mm on the 169 dpi panel -- the task bar's own hit-box size,
+# and the floor this repo is willing to go to.
 KNOB_D = 44
 MIX_X, MIX_Y = 16, 56     # under the top bar, in the margin left of the game
 MIX_NAME_W = 44           # the channel name, left of its row
@@ -135,6 +135,32 @@ RES_MIN, RES_MAX = 0.7, 5.0
 # difference between an acid line and a fuzz box. Without it, turning res
 # up mostly just gets louder and eats the headroom the squelch needs.
 RES_GAIN_K = 1.3
+
+# ---- the filter envelope: what actually makes it squelch ----
+#
+# A static cutoff is a tone control however resonant it is. The 303's
+# sound IS the sweep, so env mod adds octaves to the cutoff through eg1
+# and decay is how long they take to fall away.
+#
+# AMY CLAMPS A FILTER'S FLOOR AND NOT ITS CEILING, and filter_freq
+# combines in the LOG domain -- so env mod ADDS octaves on top of the
+# cutoff knob. tb303 measured where that ends: cutoff and env mod both up
+# reached ~6 MHz, the LPF24 coefficients went unstable and the output
+# saturated at full scale. So the octaves are shared out from whatever is
+# left under the ceiling, which is also what the hardware does -- with
+# the filter already open there is nothing for the envelope to open.
+FILTER_CEIL_HZ = 11000.0
+ENVMOD_OCT = 6.5
+DECAY_MIN_MS, DECAY_SPAN_MS = 60, 1800
+LN2 = 0.6931471805599453
+
+# A NEW PITCH IS A NEW NOTE, and the filter envelope has to be retriggered
+# or the squelch happens once and never again: NES music very often holds
+# a channel's volume flat and moves only its frequency, so waiting for a
+# silence->sound edge would leave env mod doing nothing at all on exactly
+# the melodic lines you want it on. A SEMITONE is the threshold, so that
+# vibrato and the sweep unit's fine steps do not machine-gun it.
+REATTACK_RATIO = 1.0595
 
 # Pitch is a MULTIPLIER on whatever the APU asked for, so the game still
 # plays its own tune and the knob transposes it. Centre-detented at 0.5
@@ -201,6 +227,7 @@ class Nes(ui.App):
         self.img = None
         self.spr = None
         self.snd = None
+        self.mix_group = None     # _place() asks it whether it has room
         self.pad_bits = 0
 
         # fps is measured rather than asserted: this app exists to answer
@@ -621,6 +648,48 @@ class Nes(ui.App):
     def _res_q(self, ch):
         return RES_MIN + (RES_MAX - RES_MIN) * self.mix_res[ch]
 
+    def _env_oct(self, ch, cut_hz):
+        """Octaves the filter envelope adds, SHARED OUT under the ceiling
+        -- see FILTER_CEIL_HZ. Zero when the knob is down, which is what
+        makes the default byte-identical to having no envelope."""
+        if not self.mix_env[ch] or cut_hz <= 0:
+            return 0.0
+        head = math.log(FILTER_CEIL_HZ / cut_hz) / LN2
+        want = ENVMOD_OCT * self.mix_env[ch]
+        if head <= 0.0:
+            return 0.0
+        return want if want < head else head
+
+    def _decay_ms(self, ch):
+        """Squared, so the knob's low end has the resolution: the
+        difference between 60 and 200 ms is the whole character of a
+        pluck, and the difference between 1.5 and 1.8 s is nothing."""
+        return int(DECAY_MIN_MS + DECAY_SPAN_MS * self.mix_decay[ch] ** 2)
+
+    def _reattack(self, ch, hz, was_hz):
+        """Is this a new NOTE rather than the same one drifting? Only asked
+        when env mod is up, so with the knob down nothing about the
+        message stream changes at all -- see _apu_to_amy's note."""
+        if not self.mix_env[ch] or hz <= 0 or was_hz <= 0:
+            return False
+        r = hz / was_hz
+        return r >= REATTACK_RATIO or r <= 1.0 / REATTACK_RATIO
+
+    def _filter_kw(self, ch, cut_hz):
+        """The filter, as AMY wants it: a cutoff that is the knob PLUS
+        however many octaves eg1 is worth, and eg1's own shape.
+
+        bp1 rides along only while env mod is UP. The noise channel
+        re-sends its cutoff on every LFSR clock change -- a drum hit is
+        several a second -- and a breakpoint string on each of those is
+        wire nobody is listening to when the coefficient is zero. Moving
+        the knob goes through _ch_apply, which installs it."""
+        kw = {"filter_freq": {"const": cut_hz,
+                              "eg1": self._env_oct(ch, cut_hz)}}
+        if self.mix_env[ch]:
+            kw["bp1"] = "0,1,%d,0,10,0" % self._decay_ms(ch)
+        return kw
+
     def _pitch_mul(self, ch):
         """Knob 0..1 -> a frequency multiplier, 0.5 being unity. The APU's
         own note is multiplied rather than replaced, so the game keeps
@@ -664,20 +733,22 @@ class Nes(ui.App):
         """Push one channel's mixer settings, touching nothing that could
         retrigger it: amp, cutoff and resonance are all continuous
         parameters, and `vel` is deliberately absent."""
-        kw = {"filter_freq": self._cut_hz(ch), "resonance": self._res_q(ch)}
+        cut = self._cut_hz(ch)
         if ch == 3:
             # The noise's cutoff TRACKS the LFSR clock -- that tracking IS
             # the channel's character -- so the knob is its CEILING rather
             # than an absolute, which is the role NOISE_LPF_MAX played on
             # its own before there was a knob. Turning it down darkens the
             # hiss; wide open leaves the tracking exactly as it was.
-            top = min(NOISE_LPF_MAX, kw["filter_freq"])
+            top = min(NOISE_LPF_MAX, cut)
             st = self._apu_last
             if st and not st[10] and st[8] > 0:
                 tracked = st[8] * 0.5
-                kw["filter_freq"] = tracked if tracked < top else top
+                cut = tracked if tracked < top else top
             else:
-                kw["filter_freq"] = top     # short mode is a tone, not hiss
+                cut = top                   # short mode is a tone, not hiss
+        kw = self._filter_kw(ch, cut)
+        kw["resonance"] = self._res_q(ch)
         amp = self._ch_amp(ch)
         if amp is not None:
             kw["amp"] = amp
@@ -718,10 +789,10 @@ class Nes(ui.App):
             top = 22 + ch * MIX_ROW_H
             g.add(surfer.label(ch_name, 0, top + KNOB_D // 2 - 9, INK,
                                ui.FONT_SMALL))
-            row = []
+            row = {}
             for c, col in enumerate(MIX_COLS):
                 if col == "pitch" and ch == MIX_NO_PITCH:
-                    break          # the noise row is simply short
+                    continue       # a HOLE, not a shuffle: see MIX_NO_PITCH
                 k = surfer.knob(MIX_NAME_W + c * MIX_COL_W, top, KNOB_D)
                 # parent, THEN set the value, THEN take the callback --
                 # tb303's order, and the callback last so setting the
@@ -733,8 +804,8 @@ class Nes(ui.App):
                     self._mix_lists()[c][ch] = k.value
                     self._ch_apply(ch)
                 k.callback = moved
-                row.append(k)
-            self.mix_knobs.append(row)
+                row[c] = k         # keyed by COLUMN, so the noise row's
+            self.mix_knobs.append(row)     # missing pitch cannot shift it
 
         # `defaults` -- twelve knobs is enough that finding your way back to
         # transparent by hand is a chore, and this panel is for experimenting.
@@ -754,7 +825,7 @@ class Nes(ui.App):
             self._mix_defaults()
             lists = self._mix_lists()
             for ch, knobs in enumerate(self.mix_knobs):
-                for c, k in enumerate(knobs):
+                for c, k in knobs.items():
                     k.value = lists[c][ch]
                 self._ch_apply(ch)
         b.on_touch = reset
@@ -781,12 +852,29 @@ class Nes(ui.App):
         self.mix_cut = [1.0] * 4
         self.mix_res = [0.0] * 4
         self.mix_pitch = [0.5] * 4      # 0.5 is unity; the noise row is unused
+        self.mix_env = [0.0] * 4        # no envelope: a plain static cutoff
+        self.mix_decay = [0.4] * 4      # ~350 ms, and inaudible while env is 0
+
+    def _mix_show(self):
+        """The one place that decides whether the mixer is up, because
+        `hidden` is write-only and two conditions now drive it.
+
+        It needs AMY to be the voice -- there is nothing for it to do when
+        the APU's own DAC is -- and it needs the room. Six columns is 332px
+        and the picture's left edge lands at 256 at 2x, so at that zoom the
+        panel would sit UNDER the game with its right half unreadable and
+        unhittable. Half-covered knobs are worse than none, so it stands
+        down and `-` brings it back. That is the trade 2x already is: a
+        bigger, softer picture instead of the machine's other affordances."""
+        fits = MIX_X + MIX_W <= (W - c_nes.W * self.zoom) // 2
+        self.mix_group.hidden = self.audio_mode != "amy" or not fits
 
     def _mix_lists(self):
-        """The four knob columns, in MIX_COLS order -- one place that
-        mapping lives, so a column added to the panel cannot get its
-        callback wired to the wrong list."""
-        return (self.mix_level, self.mix_cut, self.mix_res, self.mix_pitch)
+        """The knob columns, in MIX_COLS order -- one place that mapping
+        lives, so a column added to the panel cannot get its callback
+        wired to the wrong list."""
+        return (self.mix_level, self.mix_cut, self.mix_res, self.mix_pitch,
+                self.mix_env, self.mix_decay)
 
     def _set_audio(self, mode, save=True):
         """Route the sound: mute one path, arm the other. The APU keeps
@@ -825,8 +913,7 @@ class Nes(ui.App):
             for i in range(1, 5):
                 self.oscs.send(i, vel=0)
             self.oscs.send(0, vel=1.0)
-        # the mixer is only meaningful while AMY is the voice
-        self.mix_group.hidden = mode != "amy"
+        self._mix_show()
         if save:
             d = self.ui.load_data({})
             d["audio"] = mode
@@ -864,7 +951,23 @@ class Nes(ui.App):
         `amp=0` is not silence, which is the trap on the other side:
         amp_combine_controls skips a zero coefficient entirely (`if (coef
         == 0) continue`), so it removes the term rather than muting the
-        osc. Going quiet is a `vel=0` note-off, as it should be."""
+        osc. Going quiet is a `vel=0` note-off, as it should be.
+
+        THE ONE EXCEPTION IS THE FILTER ENVELOPE, and it only exists when
+        the env-mod knob is up. A note-on is also what retriggers eg1, and
+        NES music very often holds a channel's volume flat and moves only
+        its frequency -- so on exactly the melodic lines you want squelch
+        on, waiting for a silence->sound edge would sweep the filter once
+        at the start of the tune and never again. A pitch move of a
+        SEMITONE or more therefore counts as a new note (REATTACK_RATIO),
+        which is what it is musically, while vibrato and the sweep unit's
+        fine steps stay under the bar and do not machine-gun it.
+
+        Re-sending `vel` mid-note is safe in a way it would not be in
+        other synths: AMY does not reset phase on note-on (it resets it
+        when an osc falls silent), and the amp envelope here is a plain
+        gate already at full, so what actually restarts is eg1 -- which
+        is the entire point."""
         st = c_nes.apu_state()
         last = self._apu_last
         if st == last:
@@ -889,6 +992,9 @@ class Nes(ui.App):
             if vol and not was:
                 kw["vel"] = PULSE_LVL          # note ON
                 kw["amp"] = self._amp_of(ch, vol)
+            elif vol and was and self._reattack(ch, hz, last[i]):
+                kw["vel"] = PULSE_LVL          # a new PITCH is a new note
+                kw["amp"] = self._amp_of(ch, vol)
             elif vol and vol != was:           # louder or softer, same note
                 kw["amp"] = self._amp_of(ch, vol)
             elif was and not vol:
@@ -908,6 +1014,9 @@ class Nes(ui.App):
                 kw["amp"] = self._amp_of(2, 15)
             else:
                 kw["vel"] = 0.0
+        elif tri_vol and self._reattack(2, tri_hz, last[6]):
+            kw["vel"] = TRI_LVL                # a new PITCH is a new note
+            kw["amp"] = self._amp_of(2, 15)
         if tri_vol and tri_hz > 0 and (not tri_was or last is None
                                        or tri_hz != last[6]):
             kw["freq"] = tri_hz * self._pitch_mul(2)
@@ -930,7 +1039,7 @@ class Nes(ui.App):
             if n_short:
                 kw["wave"] = synth.amy.PULSE
                 kw["duty"] = 0.5
-                kw["filter_freq"] = n_top
+                kw.update(self._filter_kw(3, n_top))
             else:
                 kw["wave"] = synth.amy.NOISE
         if n_vol and not n_was:
@@ -946,7 +1055,7 @@ class Nes(ui.App):
                 kw["freq"] = n_hz / 93.0
             else:
                 f = n_hz * 0.5
-                kw["filter_freq"] = f if f < n_top else n_top
+                kw.update(self._filter_kw(3, f if f < n_top else n_top))
         if kw:
             send(4, **kw)
 
@@ -971,6 +1080,9 @@ class Nes(ui.App):
         # own geometry read-outs (.w/.h) and spells the writable position out.
         self.spr.x_pos = (W - w) // 2
         self.spr.y_pos = top + (H - top - 30 - h) // 2
+        # zoom decides whether the mixer has room to exist
+        if self.mix_group is not None:
+            self._mix_show()
 
     def _read_pad(self):
         """surfer merges the keyboard into pad slot 0 (arrows and WASD are the
