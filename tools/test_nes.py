@@ -272,7 +272,7 @@ def main():
     # appdata and must not change what they hear tomorrow -- which also
     # means the DEFAULT here is whatever they saved: direct from the
     # factory, their choice thereafter.
-    want_mode = app.ui.load_data({}).get("audio", "direct")
+    want_mode = _keep_appdata.get("audio", "direct")
     if app.audio_mode != want_mode:
         _fail("mode should be the saved preference %r, found %r"
               % (want_mode, app.audio_mode))
@@ -379,6 +379,72 @@ def main():
     # frame of every test above, with touches() legitimately empty.)
     say("   ok -- START, RIGHT+A two-fingered, a diagonal, a dead centre")
 
+    say("== the cart picker ==")
+    # The button and the rows are on_touch handlers, so surfer._touch
+    # drives them for real; every act is deferred to frame(), so each tap
+    # is followed by a host step. appdata is snapshotted and restored --
+    # loading a cart SAVES the choice, by design.
+    keep = app.ui.load_data({})
+    try:
+        # DOWN and UP in one batch, then a tick -- the launcher test's
+        # shape, and NOT tick-between: a scrollview that has seen a DOWN
+        # and a tick is mid-gesture, and a later UP is a capture release,
+        # not a tap.
+        def pick_tap(x, y):
+            surfer._touch(x, y, 0)
+            surfer._touch(x, y, 2)
+            surfer.tick()
+            ui.tick()
+
+        bx, by, bw, bh = app.carts_btn
+        pick_tap(bx + bw // 2, by + bh // 2)
+        if not app.pick_up:
+            _fail("the carts button did not open the picker")
+        if not app.pick_rows:
+            _fail("the picker opened empty on a directory with a ROM in it")
+        names = [r[0] for r in app.pick_rows]
+        if not any(b for _n, b, *_ in app.pick_rows):
+            _fail("the built-in cart is missing from the list: %r" % names)
+
+        # the game must PAUSE under the dialog -- a list over a game that
+        # keeps playing is a pause screen that forgot to pause
+        f0 = c_nes.frames()
+        _step(app, 10)
+        if c_nes.frames() != f0:
+            _fail("the console ran on under the open picker")
+
+        # tap the built-in row: the cart switches, and the choice sticks
+        row = [r for r in app.pick_rows if r[1]][0]
+        _n, _b, rx, ry, rw, rh = row
+        pick_tap(rx + rw // 2, ry + rh // 2)
+        if app.pick_up:
+            _fail("loading a cart should close the picker")
+        if not app.builtin:
+            _fail("tapping the built-in row did not switch to it")
+        if not c_nes.running():
+            _fail("the picked cart is not running")
+        if app.ui.load_data({}).get("cart") != app.rom_path:
+            _fail("the picked cart was not remembered")
+
+        # a tap OUTSIDE the panel closes without loading
+        pick_tap(app.carts_btn[0] + 20, app.carts_btn[1] + 20)
+        if not app.pick_up:
+            _fail("could not reopen the picker")
+        pick_tap(20, 520)     # app area, outside the panel: the scrim
+        ui.tick()
+        if app.pick_up:
+            _fail("a tap outside the panel did not close the picker")
+        say("   ok -- picker opens, pauses, loads %s, remembers, closes"
+            % app.rom_path)
+
+        # put the original cart back for the sections below
+        app._load_cart(ROM, False)
+        if app.rom_path != ROM:
+            _fail("could not switch back to %s" % ROM)
+    finally:
+        app.ui.save_data(keep)
+    say("   ok -- and back to %s" % app.rom_path)
+
     say("== the console's speed is NOT the display's ==")
     # The bug this guards: the emulator used to advance one NES frame per
     # HOST frame, which made the console's speed a property of the display --
@@ -465,8 +531,17 @@ def main():
 # Fed to the REPL, so an exception in here is printed by the REPL -- to the
 # console ON THE GLASS, which a log-reading test cannot see. Without this the
 # failure mode is a run that stops with no reason recorded anywhere.
+#
+# The WHOLE run is bracketed by an appdata snapshot: several sections tap
+# things that SAVE (that is the feature), and a failure between a save and
+# that section's own restore once left "amy" behind as the user's standing
+# default. finally runs on sys.exit too, so even _fail cannot leak state.
+import appdata
+_keep_appdata = appdata.load("nes", {})
 try:
     main()
 except Exception as e:
     say("FAIL: raised %s: %s" % (type(e).__name__, e))
     sys.print_exception(e, sys.stdout)
+finally:
+    appdata.save("nes", _keep_appdata)

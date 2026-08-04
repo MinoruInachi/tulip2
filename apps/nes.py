@@ -134,25 +134,28 @@ class Nes(ui.App):
         self.status = surfer.label("", 12, H - 26, DIM, ui.FONT_SMALL)
         self.ui.add(self.status)
 
-        if self.rom_path is None:
-            found = roms()
-            if found:
-                self.rom_path = found[0]
-
         # No .nes anywhere is the commonest first-run state there is, so
         # the app ships a cart of its own: Chase, Shiru's public-domain
         # homebrew, frozen as nes_fallback (assets/chase/README.md is the
         # provenance -- it is the ONLY ROM this repo may carry). A ROM
-        # dropped into the user directory always wins over it.
+        # dropped into the user directory wins over it by default, and the
+        # picker's last choice wins over BOTH -- a cart you chose is a cart
+        # you meant, next boot included.
         self.builtin = False
         if self.rom_path is None:
-            try:
-                import nes_fallback
-                self.builtin = True
-                self.rom_path = nes_fallback.NAME
-            except ImportError:
+            found = roms()
+            saved = self.ui.load_data({}).get("cart")
+            if saved and saved in found:
+                self.rom_path = saved
+            elif found and saved != self._fallback_name():
+                self.rom_path = found[0]
+
+        if self.rom_path is None:
+            if self._fallback_name() is None:
                 self._fail("no .nes found -- put a ROM in %s" % os.getcwd())
                 return
+            self.builtin = True
+            self.rom_path = self._fallback_name()
 
         if not self._start_cart():
             return
@@ -187,6 +190,25 @@ class Nes(ui.App):
         self.audio_rows = {}
         self._audio_panel()
         self._touchpad()
+
+        # `carts` at the top right opens the picker. Drawn inset in a hit
+        # group taller than itself, the task bar's rule. The tap only asks
+        # (pick_choice); frame() does the showing.
+        bw, bh = 120, 36
+        bx, by = W - bw - 16, 2
+        g = surfer.group(bx, by)
+        g.set_clip(bw, 44)
+        g.add(surfer.rect(0, 4, bw, bh, BTN_BG))
+        l = surfer.label("carts", 0, 4 + (bh - 19) // 2, INK, ui.FONT_SMALL)
+        g.add(l)
+        l.x_pos = (bw - l.w) // 2
+
+        def carts_tap(phase, _x, _y):
+            if phase == surfer.TOUCH_DOWN and not self.pick_up:
+                self.pick_choice = ("open",)
+        g.on_touch = carts_tap
+        self.ui.add(g)
+        self.carts_btn = (bx, by, bw, 44)
         saved = self.ui.load_data({}).get("audio")
         if saved == "amy":
             self._set_audio("amy", save=False)
@@ -201,6 +223,145 @@ class Nes(ui.App):
 
         self.title.set_text("nes  -  %s" % self.rom_path)
         self.ui.retitle(self.rom_path)
+
+        # LAST, after the picture's sprite: nodes draw in the order they
+        # were added, so a dialog built any earlier sits UNDER the game --
+        # found as a picker whose rows the sprite painted over, and whose
+        # taps landed on a picture with no handler.
+        self._picker_build()
+
+    def _fallback_name(self):
+        """The built-in cart's name, or None on a build without one."""
+        try:
+            import nes_fallback
+            return nes_fallback.NAME
+        except ImportError:
+            return None
+
+    # ---- the cart picker -------------------------------------------------
+
+    def _picker_build(self):
+        """Built ONCE and hidden, midicontrol's rule -- rebuilding a fixed
+        dialog per open is node-pool churn. Only the ROWS are refilled per
+        open (settings' font list does the same), because the filesystem
+        can change under a running app: the web build takes carts by
+        drag-and-drop.
+
+        The scrim is a clipped GROUP, the editor's Files idiom: it draws
+        nothing, so the game stays visible behind the dialog, and it
+        swallows every tap that misses the panel -- which is also how the
+        dialog closes."""
+        self.pick_up = False        # `hidden` is write-only; remember it
+        self.pick_choice = None     # a tap ASKS; frame() acts
+        self.pick_rows = []         # (name, builtin, x, y, w, h) as drawn
+        self._pick_row_nodes = []
+
+        scrim = surfer.group(0, 0)
+        scrim.set_clip(W, H)
+        scrim.on_touch = self._pick_scrim_touch
+        scrim.hidden = True
+        self.ui.add(scrim)
+        self.pick_scrim = scrim
+
+        # Wide and tall enough to COVER the picture at 2x (512x448 from
+        # y=36), or the game shows above and below the dialog and reads as
+        # something still playing behind a menu. The scrim draws nothing by
+        # design -- it is a hit-catcher, not a sheet of colour -- so the
+        # covering is the panel's job.
+        pw, ph = 560, 474
+        px, py = (W - pw) // 2, 30
+        panel = surfer.group(px, py)
+        panel.add(surfer.rect(0, 0, pw, ph, surfer.rgb(60, 64, 78)))
+        panel.add(surfer.rect(2, 2, pw - 4, ph - 4, surfer.rgb(24, 26, 34)))
+        panel.add(surfer.label("pick a cart", 20, 14, INK, ui.FONT_MID))
+        panel.add(surfer.label("tap to load -- anywhere else closes",
+                               20, 40, DIM, ui.FONT_SMALL))
+        sv = surfer.scrollview(12, 68, pw - 24, ph - 80)
+        panel.add(sv)
+        panel.hidden = True
+        self.ui.add(panel)
+        self.pick_panel = panel
+        self.pick_sv = sv
+        self.pick_geom = (px, py, pw, ph)
+
+    def _pick_scrim_touch(self, phase, x, y):
+        """A tap outside the panel closes; the panel's own rectangle falls
+        through to the rows. Deferred to frame(), the launcher's rule --
+        this runs inside surfer's dispatch."""
+        if phase != surfer.TOUCH_DOWN or not self.pick_up:
+            return
+        px, py, pw, ph = self.pick_geom
+        if not (px <= x < px + pw and py <= y < py + ph):
+            self.pick_choice = ("close",)
+
+    def _picker_fill(self):
+        """The rows: every .nes in the user directory, then the built-in.
+        The cart on screen gets the filled row, the launcher's mark."""
+        for n in self._pick_row_nodes:
+            n.detach()
+        del self._pick_row_nodes[:]
+        del self.pick_rows[:]
+
+        entries = [(f, False) for f in roms()]
+        if self._fallback_name():
+            entries.append((self._fallback_name(), True))
+
+        px, py, pw, _ph = self.pick_geom
+        ROW_H, ROW_W = 44, pw - 24
+        for i, (name, builtin) in enumerate(entries):
+            g = surfer.group(0, i * ROW_H)
+            g.set_clip(ROW_W, ROW_H)
+            current = (name == self.rom_path and builtin == self.builtin)
+            bg = (surfer.rgb(58, 76, 104) if current else
+                  surfer.rgb(40, 42, 52) if i % 2 else surfer.rgb(32, 34, 44))
+            g.add(surfer.rect(0, 1, ROW_W, ROW_H - 2, bg))
+            label = name + ("   (built-in)" if builtin else "")
+            g.add(surfer.label(label, 16, (ROW_H - 19) // 2, INK,
+                               ui.FONT_SMALL))
+
+            def tap(phase, x, y, choice=(name, builtin), down=[0, 0]):
+                # A tap is a press and release without much travel; the
+                # bound must stay under the scrollview's 8px steal, or a
+                # scroll-past becomes a load (the launcher's Safari bug).
+                if phase == surfer.TOUCH_DOWN:
+                    down[0], down[1] = x, y
+                elif phase == surfer.TOUCH_UP:
+                    dx, dy = x - down[0], y - down[1]
+                    if dx * dx + dy * dy < 36:
+                        self.pick_choice = ("load",) + choice
+            g.on_touch = tap
+            self.pick_sv.add(g)
+            self._pick_row_nodes.append(g)
+            # where the row landed, for a test's finger -- taskbar.layout()'s
+            # answer; true while the list is unscrolled, which a fresh open is
+            self.pick_rows.append((name, builtin,
+                                   px + 12, py + 68 + i * ROW_H,
+                                   ROW_W, ROW_H))
+
+    def _picker_show(self, up):
+        self._picker_fill() if up else None
+        self.pick_scrim.hidden = not up
+        self.pick_panel.hidden = not up
+        self.pick_up = up
+
+    def _load_cart(self, name, builtin):
+        """Switch carts in place. The choice is REMEMBERED (appdata "cart"),
+        because a cart you chose is the cart the machine should come back
+        up in."""
+        old = (self.rom_path, self.builtin)
+        self.rom_path, self.builtin = name, builtin
+        if not self._start_cart():
+            # the failed start already stopped the old cart, so put it
+            # back ON, not just back in the name
+            self.rom_path, self.builtin = old
+            self._start_cart()
+            return
+        self._apu_last = None
+        self.title.set_text("nes  -  %s" % self.rom_path)
+        self.ui.retitle(self.rom_path)
+        d = self.ui.load_data({})
+        d["cart"] = name
+        self.ui.save_data(d)
 
     def _tv_choice(self):
         """Which console this cart was made for -- a fact about the CART that
@@ -501,6 +662,25 @@ class Nes(ui.App):
     def frame(self):
         if self.rom_path is None:
             return True                      # the no-cart screen; still quits
+
+        # The picker's deferred acts, the launcher's rule: a tap inside
+        # surfer's dispatch only ASKS, and this is where the answer runs.
+        if self.pick_choice is not None:
+            act, choice = self.pick_choice[0], self.pick_choice[1:]
+            self.pick_choice = None
+            if act == "open":
+                self._picker_show(True)
+            elif act == "close":
+                self._picker_show(False)
+            elif act == "load":
+                self._picker_show(False)
+                self._load_cart(*choice)
+
+        # While the dialog is up the game neither runs nor takes input --
+        # a cart list over a game that keeps playing is a pause screen
+        # that forgot to pause.
+        if self.pick_up:
+            return True
 
         self._hotkeys()
         c_nes.pad(self._read_pad())
