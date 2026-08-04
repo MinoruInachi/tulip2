@@ -88,6 +88,59 @@ NOISE_LVL = 0.15          # a touch over 0.117: the tracking LPF sheds energy
 # is dark, clocked fast is white -- and 16 kHz is "open".
 NOISE_LPF_MAX = 16000.0
 
+# ---- the simulation's mixer: four channels, three knobs each ----
+#
+# One row per APU channel, and every AMY osc gets a low-pass so that
+# `cutoff` and `res` have something to move. The DEFAULTS ARE
+# TRANSPARENT -- level 1.0, cutoff wide open, resonance at AMY's own
+# neutral -- so a machine nobody has touched sounds exactly as it did
+# before the panel existed.
+MIX_CH = ("pulse1", "pulse2", "tri", "noise")
+MIX_COLS = ("level", "cutoff", "res", "pitch")
+
+# PITCH IS LAST, and the noise row simply has none. A gap in the middle of
+# a row reads as a widget that failed to build; a short row reads as "not
+# applicable", which is the truth -- the noise channel plays an LFSR clock
+# rather than a note, and its cutoff knob already rides that clock.
+MIX_NO_PITCH = 3
+
+# The whole panel has to stay LEFT OF x=256, which is where the picture's
+# left edge lands at 2x. That is what sizes these: four columns and a name
+# inside 240px. 44 is 6.6 mm on the 169 dpi panel -- the task bar's own
+# hit-box size, and the floor this repo is willing to go to.
+KNOB_D = 44
+MIX_X, MIX_Y = 16, 56     # under the top bar, in the margin left of the game
+MIX_NAME_W = 44           # the channel name, left of its row
+MIX_COL_W = 48            # knob column pitch
+MIX_ROW_H = 54
+MIX_W = MIX_NAME_W + len(MIX_COLS) * MIX_COL_W
+# a `defaults` button under the noise row, full width so it is unmissable,
+# in a 44px hit band with its skin drawn inset -- the task bar's rule
+MIX_BTN_TOP = 22 + 4 * MIX_ROW_H
+MIX_BTN_H = 44
+MIX_H = MIX_BTN_TOP + MIX_BTN_H
+
+# Knob 0..1 -> filter. Cutoff is logarithmic because pitch is: a linear
+# sweep spends nine tenths of its travel above 2 kHz, where nothing much
+# happens. 20 kHz is past anything the sample rate can carry, which is
+# what makes a knob at the top mean "no filter at all".
+CUT_MIN, CUT_MAX = 60.0, 20000.0
+# tb303 MEASURED this: AMY's LPF24 at Q 8 self-oscillates and the patch
+# peaks at full-scale saturation, so 5.0 is as far as the knob goes. Past
+# that you are not hearing more resonance, you are hearing clipping.
+RES_MIN, RES_MAX = 0.7, 5.0
+
+# A resonant lowpass adds a LOT of linear gain around its corner, so the
+# level comes DOWN as resonance goes up -- tb303's rule, and it is the
+# difference between an acid line and a fuzz box. Without it, turning res
+# up mostly just gets louder and eats the headroom the squelch needs.
+RES_GAIN_K = 1.3
+
+# Pitch is a MULTIPLIER on whatever the APU asked for, so the game still
+# plays its own tune and the knob transposes it. Centre-detented at 0.5
+# for unity and an octave either way -- exponential, because pitch is.
+PITCH_OCT = 1.0
+
 # ---- the touch pad ----
 #
 # A NES you cannot press START on is a title screen, and two targets have
@@ -103,8 +156,13 @@ NOISE_LPF_MAX = 16000.0
 # The ZONES are this data; the art is drawn inset within them, the task
 # bar's rule -- what you can hit is bigger than what you see. The d-pad
 # is one 3x3 grid and the corners fall out as diagonals for free.
-PAD_GRID = (15, 292, 216, 216)          # x, y, w, h -- 3x3 of PAD_CELL
-PAD_CELL = 72
+#
+# 56 rather than the 72 it was: the mixer above it wants the room, and a
+# cell is still 8.4 mm on the 169 dpi panel -- comfortably past Google's
+# 9.0 mm guidance once the whole 3x3 is counted, and past Apple's 6.9 mm
+# per cell. Shrinking it further would start costing thumbs.
+PAD_GRID = (16, 346, 168, 168)          # x, y, w, h -- 3x3 of PAD_CELL
+PAD_CELL = 56
 TOUCH_BTNS = (                          # x, y, w, h, pad bit, legend
     (782, 350, 106, 106, c_nes.B, "B"),
     (902, 350, 106, 106, c_nes.A, "A"),
@@ -224,7 +282,9 @@ class Nes(ui.App):
         self.audio_mode = "direct"
         self._audio_leds = {}
         self.audio_rows = {}
+        self._mix_defaults()      # before the panel: the knobs read it
         self._audio_panel()
+        self._mix_panel()
         self._touchpad()
         # BOTH modes go through _set_audio, including the default one --
         # it is what tells c_nes the oscillator number, and a default
@@ -510,27 +570,36 @@ class Nes(ui.App):
         return bits
 
     def _audio_panel(self):
-        """The switch, on the side: two rows in the margin the centred
-        picture leaves free. Each row is a GROUP with the handler on the
-        group -- a handler on a background rect leaves the label dead and
-        only the gap tappable, the settings-font-list bug -- and 44px tall,
-        which is 6.6 mm on the panel: what you can hit is bigger than the
-        led you look at."""
-        x, w, row = 20, 216, 44
-        y = 150
-        self.ui.add(surfer.label("audio", x + 4, y - 24, DIM, ui.FONT_SMALL))
-        for i, (mode, name) in enumerate((("direct", "direct audio"),
-                                          ("amy", "AMY simulation"))):
-            g = surfer.group(x, y + i * row)
-            g.set_clip(w, row)
-            led = surfer.led(10, row // 2 - 8, surfer.rgb(120, 220, 120))
+        """The switch, as a HORIZONTAL RADIO on the top bar, sharing the
+        title's and `carts`' baseline. It used to be two stacked rows down
+        the left-hand margin, which is exactly where the mixer now lives --
+        and a mode switch belongs with the other chrome anyway, since it is
+        a thing you set once rather than a thing you play.
+
+        Anchored to the RIGHT, just inside `carts`, so the title can be as
+        long as the cart's filename without the two ever meeting.
+
+        Each cell is a GROUP with the handler on the group -- a handler on
+        a background rect leaves the label dead and only the gap tappable,
+        the settings-font-list bug -- and the full 44px of the bar, which
+        is 6.6 mm on the panel: what you can hit is bigger than the led you
+        look at."""
+        cell, rh = 112, 44
+        x = W - 136 - 16 - 2 * cell          # just left of the carts button
+        y = 2
+        self.ui.add(surfer.rect(x, y + 4, 2 * cell, rh - 8, BTN_BG))
+        for i, (mode, name) in enumerate((("direct", "direct"),
+                                          ("amy", "AMY sim"))):
+            g = surfer.group(x + i * cell, y)
+            g.set_clip(cell, rh)
+            led = surfer.led(12, rh // 2 - 8, surfer.rgb(120, 220, 120))
             g.add(led)
-            g.add(surfer.label(name, 44, row // 2 - 9, INK, ui.FONT_SMALL))
+            g.add(surfer.label(name, 36, rh // 2 - 9, INK, ui.FONT_SMALL))
 
             def pick(phase, _x, _y, m=mode):
-                # Selecting only ever touches osc parameters and led
-                # brightness -- no node is made or destroyed, so acting
-                # inside the touch dispatch is safe here.
+                # Selecting only ever touches osc parameters, led brightness
+                # and one group's `hidden` -- no node is made or destroyed,
+                # so acting inside the touch dispatch is safe here.
                 if phase == surfer.TOUCH_DOWN and m != self.audio_mode:
                     self._set_audio(m)
             g.on_touch = pick
@@ -539,9 +608,185 @@ class Nes(ui.App):
             # surfer nodes cannot be walked from Python, so the panel says
             # where its rows landed -- taskbar.layout()'s answer to the same
             # problem, and what lets make test-nes tap them for real.
-            self.audio_rows[mode] = (x, y + i * row, w, row)
+            self.audio_rows[mode] = (x + i * cell, y, cell, rh)
         self._audio_leds["direct"].value = 1.0
         self._audio_leds["amy"].value = 0.12
+
+    # ---- the simulation's mixer -----------------------------------------
+
+    def _cut_hz(self, ch):
+        """Knob 0..1 -> cutoff, logarithmically (see CUT_MIN/CUT_MAX)."""
+        return CUT_MIN * (CUT_MAX / CUT_MIN) ** self.mix_cut[ch]
+
+    def _res_q(self, ch):
+        return RES_MIN + (RES_MAX - RES_MIN) * self.mix_res[ch]
+
+    def _pitch_mul(self, ch):
+        """Knob 0..1 -> a frequency multiplier, 0.5 being unity. The APU's
+        own note is multiplied rather than replaced, so the game keeps
+        playing its tune and the knob transposes it."""
+        return 2.0 ** ((self.mix_pitch[ch] - 0.5) * 2.0 * PITCH_OCT)
+
+    def _ch_hz(self, ch):
+        """What this channel is sounding right now, pitch knob applied --
+        or None if it is silent or has no note to speak of. Read back off
+        the last APU state, so moving the knob can re-pitch a note that is
+        already playing without waiting for the game to change it."""
+        st = self._apu_last
+        if st is None or ch >= MIX_NO_PITCH:
+            return None
+        hz = (st[0], st[3], st[6])[ch]
+        return hz * self._pitch_mul(ch) if hz > 0 else None
+
+    def _amp_of(self, ch, vol):
+        """One place the amp is computed, so the resonance compensation
+        cannot apply on some paths and not others: the NES's own volume,
+        the level knob, and the gain that comes off as resonance goes on."""
+        lvl = self.mix_level[ch] / (1.0 + RES_GAIN_K * self.mix_res[ch])
+        return lvl if ch == 2 else vol / 15.0 * lvl
+
+    def _ch_amp(self, ch):
+        """This channel's amp right now. None when the channel is silent --
+        amp is not how you mute an osc (a zero coefficient is DROPPED, not
+        applied), so there is nothing useful to send and the note-off
+        already did the work."""
+        if ch == 2:                       # the triangle has no volume of its
+            return self._amp_of(ch, 15)   # own; the knob is the whole level
+        st = self._apu_last
+        if st is None:
+            return self._amp_of(ch, 15)
+        vol = st[1] if ch == 0 else st[4] if ch == 1 else st[9]
+        if not vol:
+            return None
+        return self._amp_of(ch, vol)
+
+    def _ch_apply(self, ch):
+        """Push one channel's mixer settings, touching nothing that could
+        retrigger it: amp, cutoff and resonance are all continuous
+        parameters, and `vel` is deliberately absent."""
+        kw = {"filter_freq": self._cut_hz(ch), "resonance": self._res_q(ch)}
+        if ch == 3:
+            # The noise's cutoff TRACKS the LFSR clock -- that tracking IS
+            # the channel's character -- so the knob is its CEILING rather
+            # than an absolute, which is the role NOISE_LPF_MAX played on
+            # its own before there was a knob. Turning it down darkens the
+            # hiss; wide open leaves the tracking exactly as it was.
+            top = min(NOISE_LPF_MAX, kw["filter_freq"])
+            st = self._apu_last
+            if st and not st[10] and st[8] > 0:
+                tracked = st[8] * 0.5
+                kw["filter_freq"] = tracked if tracked < top else top
+            else:
+                kw["filter_freq"] = top     # short mode is a tone, not hiss
+        amp = self._ch_amp(ch)
+        if amp is not None:
+            kw["amp"] = amp
+        # so the pitch knob moves a note that is already sounding, rather
+        # than waiting for the game to play the next one
+        hz = self._ch_hz(ch)
+        if hz is not None:
+            kw["freq"] = hz
+        self.oscs.send(ch + 1, **kw)
+
+    def _mix_panel(self):
+        """Four rows of three knobs -- one row per APU channel -- in the
+        margin the centred picture leaves free, and only up while the AMY
+        simulation is the thing making the sound. There is nothing for them
+        to do in direct mode, where the APU's own DAC is the voice.
+
+        The group is exactly the size of the panel rather than the screen:
+        a clipped full-screen group is hittable, and one sitting over the
+        top bar would take taps meant for `carts`.
+
+        `hidden` is write-only on a node, so which panel is up is
+        remembered in audio_mode rather than read back off the tree."""
+        g = surfer.group(MIX_X, MIX_Y)
+        g.set_clip(MIX_W, MIX_H)
+        g.hidden = True
+        self.ui.add(g)
+        self.mix_group = g
+        self.mix_knobs = []
+
+        for c, name in enumerate(MIX_COLS):
+            l = surfer.label(name, 0, 0, DIM, ui.FONT_SMALL)
+            g.add(l)
+            # centred by MEASURING, the house rule: an estimate in
+            # characters drifts the day the chrome font changes
+            l.x_pos = MIX_NAME_W + c * MIX_COL_W + (KNOB_D - l.w) // 2
+
+        for ch, ch_name in enumerate(MIX_CH):
+            top = 22 + ch * MIX_ROW_H
+            g.add(surfer.label(ch_name, 0, top + KNOB_D // 2 - 9, INK,
+                               ui.FONT_SMALL))
+            row = []
+            for c, col in enumerate(MIX_COLS):
+                if col == "pitch" and ch == MIX_NO_PITCH:
+                    break          # the noise row is simply short
+                k = surfer.knob(MIX_NAME_W + c * MIX_COL_W, top, KNOB_D)
+                # parent, THEN set the value, THEN take the callback --
+                # tb303's order, and the callback last so setting the
+                # starting position cannot report itself back as a move.
+                g.add(k)
+                k.value = self._mix_lists()[c][ch]
+
+                def moved(_v, ch=ch, c=c, k=k):
+                    self._mix_lists()[c][ch] = k.value
+                    self._ch_apply(ch)
+                k.callback = moved
+                row.append(k)
+            self.mix_knobs.append(row)
+
+        # `defaults` -- twelve knobs is enough that finding your way back to
+        # transparent by hand is a chore, and this panel is for experimenting.
+        b = surfer.group(0, MIX_BTN_TOP)
+        b.set_clip(MIX_W, MIX_BTN_H)
+        b.add(surfer.rect(0, 5, MIX_W, MIX_BTN_H - 10, BTN_BG))
+        bl = surfer.label("defaults", 0, MIX_BTN_H // 2 - 9, INK,
+                          ui.FONT_SMALL)
+        b.add(bl)
+        bl.x_pos = (MIX_W - bl.w) // 2
+
+        def reset(phase, _x, _y):
+            # Only widget values and osc parameters change -- no node is
+            # made or destroyed -- so this is safe inside touch dispatch.
+            if phase != surfer.TOUCH_DOWN:
+                return
+            self._mix_defaults()
+            lists = self._mix_lists()
+            for ch, knobs in enumerate(self.mix_knobs):
+                for c, k in enumerate(knobs):
+                    k.value = lists[c][ch]
+                self._ch_apply(ch)
+        b.on_touch = reset
+        g.add(b)
+        self.mix_btn = (MIX_X, MIX_Y + MIX_BTN_TOP, MIX_W, MIX_BTN_H)
+
+    def _mix_defaults(self):
+        """Plain attributes, and NOTHING is written to disk. The mixer is a
+        live tweak of how the simulation sounds, not a preference: it goes
+        back to transparent every time the app starts, the same way a
+        scope's knobs do.
+
+        The app's appdata is for choices you MADE and would be annoyed to
+        make again -- which cart, which TV system, which audio path. Those
+        are one write per decision. Twelve knobs are not: a drag reports
+        continuously, and appdata.save writes a file and fs.sync()s it, so
+        persisting them means a debounce, a dirty flag and a flush on quit
+        to avoid hammering the filesystem for a knob still moving.
+
+        Defaults are TRANSPARENT: full level, cutoff wide open, AMY's own
+        neutral resonance, pitch centred -- so an untouched machine sounds
+        exactly as it did before this panel existed."""
+        self.mix_level = [1.0] * 4
+        self.mix_cut = [1.0] * 4
+        self.mix_res = [0.0] * 4
+        self.mix_pitch = [0.5] * 4      # 0.5 is unity; the noise row is unused
+
+    def _mix_lists(self):
+        """The four knob columns, in MIX_COLS order -- one place that
+        mapping lives, so a column added to the panel cannot get its
+        callback wired to the wrong list."""
+        return (self.mix_level, self.mix_cut, self.mix_res, self.mix_pitch)
 
     def _set_audio(self, mode, save=True):
         """Route the sound: mute one path, arm the other. The APU keeps
@@ -561,19 +806,27 @@ class Nes(ui.App):
         if mode == "amy":
             self.oscs.send(0, vel=0)
             # The four voices, armed whole, so a flip mid-tune starts clean.
+            # EVERY one gets a low-pass, not just the noise: that is what
+            # gives the mixer's cutoff and res something to move, and with
+            # the knobs at their defaults it is wide open and inaudible.
             self.oscs.send(1, wave=synth.amy.PULSE, freq=440.0, duty=0.5,
-                           vel=0)
+                           vel=0, filter_type=synth.amy.FILTER_LPF24)
             self.oscs.send(2, wave=synth.amy.PULSE, freq=440.0, duty=0.5,
-                           vel=0)
-            self.oscs.send(3, wave=synth.amy.TRIANGLE, freq=440.0, vel=0)
+                           vel=0, filter_type=synth.amy.FILTER_LPF24)
+            self.oscs.send(3, wave=synth.amy.TRIANGLE, freq=440.0, vel=0,
+                           filter_type=synth.amy.FILTER_LPF24)
             self.oscs.send(4, wave=synth.amy.NOISE, freq=440.0, vel=0,
-                           filter_type=synth.amy.FILTER_LPF,
+                           filter_type=synth.amy.FILTER_LPF24,
                            filter_freq=NOISE_LPF_MAX)
             self._apu_last = None          # force a full resend next frame
+            for ch in range(4):
+                self._ch_apply(ch)
         else:
             for i in range(1, 5):
                 self.oscs.send(i, vel=0)
             self.oscs.send(0, vel=1.0)
+        # the mixer is only meaningful while AMY is the voice
+        self.mix_group.hidden = mode != "amy"
         if save:
             d = self.ui.load_data({})
             d["audio"] = mode
@@ -628,14 +881,16 @@ class Nes(ui.App):
             if last is None or duty16 != last[i + 2]:
                 kw["duty"] = duty16 / 16.0
             # the pitch goes with the note-on as well as with a change, so a
-            # note can never sound at the pitch of whatever played last
+            # note can never sound at the pitch of whatever played last.
+            # The dedupe compares the APU's RAW hz; the knob is applied on
+            # the way out, so transposing does not look like a note change.
             if vol and hz > 0 and (not was or last is None or hz != last[i]):
-                kw["freq"] = hz
+                kw["freq"] = hz * self._pitch_mul(ch)
             if vol and not was:
                 kw["vel"] = PULSE_LVL          # note ON
-                kw["amp"] = vol / 15.0
-            elif vol and vol != was:
-                kw["amp"] = vol / 15.0         # louder or softer, same note
+                kw["amp"] = self._amp_of(ch, vol)
+            elif vol and vol != was:           # louder or softer, same note
+                kw["amp"] = self._amp_of(ch, vol)
             elif was and not vol:
                 kw["vel"] = 0.0                # note OFF
             if kw:
@@ -648,10 +903,14 @@ class Nes(ui.App):
         tri_was = last[7] if last else 0
         kw = {}
         if last is None or tri_vol != tri_was:
-            kw["vel"] = TRI_LVL if tri_vol else 0.0
+            if tri_vol:
+                kw["vel"] = TRI_LVL
+                kw["amp"] = self._amp_of(2, 15)
+            else:
+                kw["vel"] = 0.0
         if tri_vol and tri_hz > 0 and (not tri_was or last is None
                                        or tri_hz != last[6]):
-            kw["freq"] = tri_hz
+            kw["freq"] = tri_hz * self._pitch_mul(2)
         if kw:
             send(3, **kw)
 
@@ -662,18 +921,23 @@ class Nes(ui.App):
         n_hz, n_vol, n_short = st[8], st[9], st[10]
         n_was = last[9] if last else 0
         kw = {}
+        # the cutoff knob is this channel's CEILING rather than an absolute:
+        # the tracking below is the noise's whole character, so the knob
+        # darkens it rather than replacing it. NOISE_LPF_MAX was doing this
+        # job alone before there was a knob.
+        n_top = min(NOISE_LPF_MAX, self._cut_hz(3))
         if last is None or n_short != last[10]:
             if n_short:
                 kw["wave"] = synth.amy.PULSE
                 kw["duty"] = 0.5
-                kw["filter_freq"] = NOISE_LPF_MAX
+                kw["filter_freq"] = n_top
             else:
                 kw["wave"] = synth.amy.NOISE
         if n_vol and not n_was:
             kw["vel"] = NOISE_LVL              # note ON
-            kw["amp"] = n_vol / 15.0
-        elif n_vol and n_vol != n_was:
-            kw["amp"] = n_vol / 15.0           # level only
+            kw["amp"] = self._amp_of(3, n_vol)
+        elif n_vol and n_vol != n_was:         # level only
+            kw["amp"] = self._amp_of(3, n_vol)
         elif n_was and not n_vol:
             kw["vel"] = 0.0                    # note OFF
         if n_vol and n_hz > 0 and (not n_was or last is None or n_hz != last[8]
@@ -682,7 +946,7 @@ class Nes(ui.App):
                 kw["freq"] = n_hz / 93.0
             else:
                 f = n_hz * 0.5
-                kw["filter_freq"] = f if f < NOISE_LPF_MAX else NOISE_LPF_MAX
+                kw["filter_freq"] = f if f < n_top else n_top
         if kw:
             send(4, **kw)
 
