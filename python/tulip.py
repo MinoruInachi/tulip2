@@ -665,9 +665,41 @@ def drops():
 profile = None
 
 
+def build_line():
+    """WHICH BUILD THIS IS, in one line, the same on every target.
+
+    build_info is generated on every build (tools/gen_build_info.py) and
+    frozen by the shared manifest, so a flashed board and a deployed page
+    can say what they are -- otherwise both look exactly like the version
+    before them, which is the whole problem this answers.
+
+    A build without the module says so rather than raising: this runs
+    before there is anywhere to report an exception to, and a machine
+    that will not boot because it cannot name itself is a bad trade.
+    """
+    try:
+        import build_info
+    except ImportError:
+        return "build: unknown"
+    bits = [build_info.BUILD]
+    if build_info.COMMIT:
+        # the `+` a dirty tree earns is part of COMMIT, so this reads
+        # `e193f6f+` -- a version nobody else can check out
+        bits.append(build_info.COMMIT)
+    if build_info.TARGET:
+        bits.append(build_info.TARGET)
+    return "build: " + "  ".join(bits)
+
+
 def main():
     surfer.init(W, H)
     print("Welcome to Tulip 5")
+    # BOTH ways out, and each has a reader the other has not: stdout is
+    # the serial console on the board (so a flash can be confirmed before
+    # the panel is even up) and the page's console.log in a browser,
+    # while the glass is what somebody sitting in front of the machine
+    # reads. This one goes out before anything that can fail.
+    print(build_line())
 
     # The user's filesystem, then their settings — both BEFORE the console
     # exists, because the console's font and its background are settings.
@@ -727,6 +759,7 @@ def main():
     repl_screen = ui.UIScreen("repl")
     console = Console(cols, rows, parent=repl_screen.group)
     console.write("Welcome to Tulip 5 (%dx%d)\n" % (W, H))
+    console.write(build_line() + "\n")
 
     # UI layer sits in front of the console text, tulip-style
     screen = UIScreen()

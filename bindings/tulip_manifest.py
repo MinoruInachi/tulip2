@@ -37,6 +37,12 @@ GEN = "../build/gen"
 EX = "../surfer/bindings/surfer/examples"
 
 # ---------------------------------------------------------------- the environment
+# WHICH BUILD THIS IS -- one banner line, generated fresh every build
+# (tools/gen_build_info.py). Frozen rather than left to the desktop's
+# sys.path because the targets that most need it are the two that freeze:
+# a flashed board and a deployed page both look identical to their
+# predecessors otherwise.
+module("build_info.py", base_path=GEN)
 # Tulip 5 itself: `import tulip` boots it. On device that is main.py's
 # job; on web the host page drives tulip.frame() per animation frame.
 module("tulip.py", base_path=PY)

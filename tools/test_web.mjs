@@ -190,6 +190,15 @@ async function main() {
     // Nothing may have thrown on the way in. This is the assertion the
     // whole test exists for — every web bug so far printed a traceback
     // here and let the page carry on looking fine.
+    // ...and WHICH build it is. A deployed page looks exactly like the
+    // one before it, so the stamp is the only way to tell a live update
+    // from a cache serving yesterday's wasm -- which is a bug this repo
+    // has already had once (the fixed wasm filename, before web_stamp).
+    const stamp = page.console.find((l) => /^build: /.test(l)) || "";
+    check(/^build: \d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(stamp),
+      "the banner says which build this is", stamp);
+    check(/\bweb\b/.test(stamp), "...and that it is the web build", stamp);
+
     const traceback = page.console.filter((l) => /Traceback|Error:/.test(l));
     check(traceback.length === 0, "no traceback during boot", traceback[0] || "");
     check(page.errors.length === 0, "no JS exception during boot", page.errors[0] || "");

@@ -3389,6 +3389,45 @@ twice — "redefinition of enumerator", the failure this note already
 records. A full rebuild is ~9s for web now that both targets use every
 core, and it only fires when a driver header actually moved.
 
+## Which build am I looking at
+
+The banner's second line, on every target:
+
+```
+Welcome to Tulip 5 (1024x600)
+build: 2026-08-03 19:53  e193f6f+  web
+```
+
+`tools/gen_build_info.py` writes `build/gen/build_info.py` (BUILD,
+COMMIT, BRANCH, TARGET) and the shared manifest freezes it, so the two
+targets that most need it are covered: **a flashed board and a deployed
+page look exactly like their predecessors**, and the stamp is the only
+thing that says otherwise. The desktop reads it off `sys.path` like any
+other generated module.
+
+- **Two fields, because one is misleading alone.** BUILD is when the
+  binary was made — what "did my flash take?" and "is the tab serving
+  the new wasm?" actually ask. COMMIT is what it was made FROM, with a
+  `+` for a dirty tree, which is the difference between a version
+  somebody else can check out and one only you have.
+- **It goes to stdout AND the glass**, and each has a reader the other
+  has not: stdout is the serial console on the board (so a flash is
+  confirmable before the panel is even up) and `console.log` in a
+  browser, while the glass is what somebody sitting at the machine
+  reads. The stdout one is printed before anything that can fail.
+- **A FORCE prerequisite**, because a stamp only as fresh as whatever
+  happened to change is not a stamp. The price is that device and web
+  re-freeze one small module and relink each build; if that ever costs
+  more than it is worth, the lever is to rewrite only when COMMIT moves.
+- **`make test-web` asserts it in a real browser** — the shape of the
+  line and that it says `web`. That is not ceremony: a fixed wasm
+  filename once let phones cache an old build for a year (see the web
+  build's content stamping), and this is the check that would have
+  caught it from the outside.
+
+`make mac` is `.PHONY` and always relinked anyway, so nothing got slower
+on the desktop.
+
 ## Builds use every core
 
 The top Makefile sets `MAKEFLAGS += -j$(JOBS)` with `JOBS` taken from
