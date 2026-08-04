@@ -1276,6 +1276,24 @@ load-bearing:
 - **Deduped per field per frame** — a game rewrites its registers every
   NMI whether or not anything changed, and the translator sends AMY only
   the differences.
+- **`vel` is a NOTE-ON; a level change is `amp`** — and getting that
+  backwards was a bug you could hear a channel away. AMY treats any
+  velocity above zero as "new note on (even if something is already
+  playing on this osc)" (amy.c's `play_delta`), so sending a channel's
+  VOLUME as `vel` made every step of an NES envelope a fresh note. The
+  second half is what made it strange rather than merely buzzy: the
+  pitch was sent only when it CHANGED, so a spurious note-on carried no
+  frequency and the oscillator sounded again at whatever it last held.
+  Any flicker in an IDLE channel's volume therefore replayed the last
+  sound effect that channel had voiced — reported from the bench as the
+  coin you just collected being struck again on every note of SMB 1-2's
+  bass line, which is on a different channel entirely. So `vel` goes on
+  the silence->sound edge and nowhere else, `amp` carries the level (it
+  lands on `COEF_CONST` and multiplies through in the log domain,
+  leaving the note alone), and the pitch rides WITH the note-on as well
+  as with a change. Note `amp=0` is NOT silence — `amp_combine_controls`
+  skips a zero coefficient outright, removing the term instead of muting
+  the osc — so going quiet stays a `vel=0` note-off.
 
 Frequencies come out on the cart's own CPU clock, so a PAL cart's pitches
 are PAL both ways. Default is direct (it IS the emulated DAC); the choice

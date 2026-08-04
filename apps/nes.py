@@ -48,7 +48,30 @@ WARN = surfer.rgb(240, 180, 90)
 # Integer zooms only. A NES pixel is already a lie (the hardware's are not
 # square); a fractional scale on top of that shimmers as the picture moves,
 # which on a scrolling platformer is the one artefact you cannot stop seeing.
+#
+# AND THE DEFAULT IS 1:1, because on the panel a scaled sprite is neither
+# sharp nor free. Measured on the P4X with PAL SMB, the same frame split
+# three ways (surfer.tick vs the app's own work):
+#
+#   zoom 1   tick 8.87 ms   app 7.64   ->  60.6 host fps, console 49.7
+#   zoom 2   tick 14.3 ms   app 8.8    ->  42.8 host fps, console 48.1
+#
+# The picture is composed by the PPA's SRM block, which RESAMPLES rather
+# than replicating -- so 2x is visibly soft on pixel art, exactly the
+# artefact the note above is about, arriving by the other door. It also
+# costs ~5.5 ms of compose, which is a third of the panel's 16.56 ms
+# period: enough to put the host frame at 23 ms and drop the machine from
+# 60 fps to 42. That in turn starves the audio ring (AMY took 42.4k of
+# the 44.1k samples/s it renders, and the console paced off that ran
+# 48.1 instead of 50), so ONE soft blit was costing sharpness, frame rate
+# and emulation speed at once.
+#
+# 2x is still on `+` for anyone who wants the bigger picture and knows
+# what it costs. A CRISP 2x is possible -- nearest-neighbour in the
+# palette-conversion loop, writing a 512x480 image that then blits 1:1 --
+# and is a bigger change than "make it 1:1 for now".
 ZOOMS = (1, 2)
+ZOOM_DEFAULT = 1
 
 # ---- the AMY simulation's mix ----
 #
@@ -116,7 +139,7 @@ class Nes(ui.App):
     def build(self):
         self.ui.add(surfer.rect(0, 0, W, H, BG))
 
-        self.zoom = 2
+        self.zoom = ZOOM_DEFAULT
         self.img = None
         self.spr = None
         self.snd = None
@@ -125,9 +148,22 @@ class Nes(ui.App):
         # fps is measured rather than asserted: this app exists to answer
         # "does surfer hold 60 with a real frame's work behind it", and a
         # number nobody printed is a number nobody checked.
+        #
+        # TWO RATES, AND CONFLATING THEM MISREADS AS A BUG. The status line
+        # used to print the HOST frame rate next to the cart's nominal one
+        # -- "41.5 fps (PAL 50.0)" -- which reads as a console running 17%
+        # slow when it is nothing of the kind: 41.5 was how often the
+        # PICTURE was reaching the panel, and the console underneath was at
+        # 48. They are genuinely different questions (is the emulation at
+        # the right speed / is the machine keeping up with the display) and
+        # they are answered by different counters, so both are shown and
+        # each is named. c_nes.frames() is the console's own; self.frames
+        # counts calls to this method.
         self.frames = 0
+        self.cframes = 0
         self.last_ms = time.ticks_ms()
         self.fps = 0.0
+        self.cfps = 0.0
 
         self.title = surfer.label("nes", 12, 8, INK, ui.FONT_MID)
         self.ui.add(self.title)
@@ -410,6 +446,10 @@ class Nes(ui.App):
         except (ValueError, MemoryError) as e:
             self._fail("%s: %s" % (self.rom_path, e))
             return False
+        # the console's frame counter restarts with the cart, so the baseline
+        # the status line differences against has to as well -- otherwise the
+        # first sample after a cart change or a `p` toggle is negative.
+        self.cframes = 0
         return True
 
     def _tv_toggle(self):
@@ -543,7 +583,35 @@ class Nes(ui.App):
         """One frame of the simulation: read the resolved channel state and
         tell AMY only what CHANGED. A game rewrites its registers every NMI
         whether or not anything moved, so the dedupe is what keeps this to
-        a handful of messages a frame instead of a dozen."""
+        a handful of messages a frame instead of a dozen.
+
+        **`vel` IS A NOTE-ON; A LEVEL CHANGE IS `amp`.** This is the whole
+        shape of the translation and it was wrong at first, expensively so.
+        AMY treats ANY velocity greater than zero as "new note on (even if
+        something is already playing on this osc)" (amy.c, play_delta) --
+        it restarts the envelope, re-reads the pitch and re-triggers the
+        mod source. So sending the channel's VOLUME as `vel`, which is
+        what this did, made every step of an NES envelope a fresh note.
+
+        On its own that is a buzz. What made it a reported bug is the
+        second half: the pitch was sent only when it CHANGED, so a
+        spurious note-on carried no frequency and the oscillator sounded
+        again at whatever it was last told. Any flicker in an idle
+        channel's volume therefore replayed the last SOUND EFFECT that
+        channel had voiced -- heard in SMB 1-2 as the coin you just
+        collected being struck again on every note of the bass line, a
+        channel away.
+
+        So: `vel` on the silence->sound EDGE and nowhere else, `amp` for
+        the level (a coef that lands on COEF_CONST and multiplies through
+        in the log domain, leaving the note alone), and the pitch goes
+        WITH the note-on as well as with a change, so no note can ever
+        sound at a stale frequency again.
+
+        `amp=0` is not silence, which is the trap on the other side:
+        amp_combine_controls skips a zero coefficient entirely (`if (coef
+        == 0) continue`), so it removes the term rather than muting the
+        osc. Going quiet is a `vel=0` note-off, as it should be."""
         st = c_nes.apu_state()
         last = self._apu_last
         if st == last:
@@ -555,23 +623,34 @@ class Nes(ui.App):
         for ch in (0, 1):
             i = ch * 3
             hz, vol, duty16 = st[i], st[i + 1], st[i + 2]
+            was = last[i + 1] if last else 0
             kw = {}
-            if last is None or vol != last[i + 1]:
-                kw["vel"] = PULSE_LVL * vol / 15.0
-            if vol and hz > 0 and (last is None or hz != last[i]):
-                kw["freq"] = hz
             if last is None or duty16 != last[i + 2]:
                 kw["duty"] = duty16 / 16.0
+            # the pitch goes with the note-on as well as with a change, so a
+            # note can never sound at the pitch of whatever played last
+            if vol and hz > 0 and (not was or last is None or hz != last[i]):
+                kw["freq"] = hz
+            if vol and not was:
+                kw["vel"] = PULSE_LVL          # note ON
+                kw["amp"] = vol / 15.0
+            elif vol and vol != was:
+                kw["amp"] = vol / 15.0         # louder or softer, same note
+            elif was and not vol:
+                kw["vel"] = 0.0                # note OFF
             if kw:
                 send(1 + ch, **kw)
 
         # the triangle: an octave-down voice with no volume control of its
-        # own -- it is on or it is off
+        # own -- it is on or it is off, so its level never moves and every
+        # change of tri_vol IS an edge
         tri_hz, tri_vol = st[6], st[7]
+        tri_was = last[7] if last else 0
         kw = {}
-        if last is None or tri_vol != last[7]:
+        if last is None or tri_vol != tri_was:
             kw["vel"] = TRI_LVL if tri_vol else 0.0
-        if tri_vol and tri_hz > 0 and (last is None or tri_hz != last[6]):
+        if tri_vol and tri_hz > 0 and (not tri_was or last is None
+                                       or tri_hz != last[6]):
             kw["freq"] = tri_hz
         if kw:
             send(3, **kw)
@@ -581,6 +660,7 @@ class Nes(ui.App):
         # fast enough to read as a buzzy TONE at clock/93, so it is voiced
         # as one.
         n_hz, n_vol, n_short = st[8], st[9], st[10]
+        n_was = last[9] if last else 0
         kw = {}
         if last is None or n_short != last[10]:
             if n_short:
@@ -589,9 +669,14 @@ class Nes(ui.App):
                 kw["filter_freq"] = NOISE_LPF_MAX
             else:
                 kw["wave"] = synth.amy.NOISE
-        if last is None or n_vol != last[9]:
-            kw["vel"] = NOISE_LVL * n_vol / 15.0
-        if n_vol and n_hz > 0 and (last is None or n_hz != last[8]
+        if n_vol and not n_was:
+            kw["vel"] = NOISE_LVL              # note ON
+            kw["amp"] = n_vol / 15.0
+        elif n_vol and n_vol != n_was:
+            kw["amp"] = n_vol / 15.0           # level only
+        elif n_was and not n_vol:
+            kw["vel"] = 0.0                    # note OFF
+        if n_vol and n_hz > 0 and (not n_was or last is None or n_hz != last[8]
                                    or n_short != last[10]):
             if n_short:
                 kw["freq"] = n_hz / 93.0
@@ -707,14 +792,19 @@ class Nes(ui.App):
         now = time.ticks_ms()
         dt = time.ticks_diff(now, self.last_ms)
         if dt >= 500:
+            cf = c_nes.frames()
             self.fps = self.frames * 1000.0 / dt
+            self.cfps = (cf - self.cframes) * 1000.0 / dt
             self.frames = 0
+            self.cframes = cf
             self.last_ms = now
+            # console first, against the rate the cart is entitled to, then
+            # how often that reached the glass. "PAL 49.7/50.0  video 60.6".
             self.status.set_text(
-                "%.1f fps (%s %.1f)   %dx   pad/arrows+ZX, C start, "
-                "V select, +/- zoom, r reset, p pal, ^Q quit"
-                % (self.fps, "PAL" if c_nes.is_pal() else "NTSC",
-                   c_nes.fps(), self.zoom))
+                "%s %.1f/%.1f fps   video %.1f   %dx   pad/arrows+ZX, "
+                "C start, V select, +/- zoom, r reset, p pal, ^Q quit"
+                % ("PAL" if c_nes.is_pal() else "NTSC", self.cfps,
+                   c_nes.fps(), self.fps, self.zoom))
         return True
 
     def activate(self):
