@@ -974,23 +974,48 @@ class Nes(ui.App):
 
     def _read_pad(self):
         """surfer merges the keyboard into pad slot 0 (arrows and WASD are the
-        d-pad, space/Z is A, X is B), so ONE read serves a gamepad and a
+        d-pad, space/Z is `a`, X is `b`), so ONE read serves a gamepad and a
         laptop both and neither has a code path of its own.
 
-        START and SELECT are the exception and it is surfer's mapping that
-        forces it: the keyboard half has no chord for either, so they ride the
-        two spare face buttons -- C and V on a keyboard, the real Start and
-        Select on a pad."""
+        **THE TWO FACE BUTTONS ARE CROSSED, and that is the point.** A NES
+        pad has exactly two, side by side, with B on the LEFT and A on the
+        right. A modern pad has a diamond, and on the XInput layout this
+        machine speaks its `a` is the BOTTOM button and its `b` is the
+        RIGHT one. Mapping like to like puts the NES's A where your thumb
+        expects B and every jump comes out as a fireball; mapping a->B and
+        b->A puts the pair on the diagonal that matches the hardware, which
+        is what an emulator on an Xbox-shaped pad has always done.
+
+        It fixes the keyboard in the same move, by accident and for the
+        same reason: Z is left of X exactly as B is left of A, so Z is now
+        the NES's B and X its A, where before they were reversed.
+
+        **X and Y do NOTHING.** They used to be START and SELECT, because
+        surfer's keyboard map has no chord for either -- but a real pad HAS
+        both, and doubling them onto the diamond put four live buttons on a
+        console with two, so a thumb that slipped paused the game. The
+        keyboard keeps them by reading C and V off the held set directly,
+        which is where they were coming from all along (surfer maps c to
+        BTN_X and v to BTN_Y); reading the KEYS rather than the pad is what
+        lets the pad's own X and Y go quiet without taking the keyboard's
+        start and select with them."""
         p = surfer.pad(0)
         bits = 0
         if p.up:     bits |= c_nes.UP
         if p.down:   bits |= c_nes.DOWN
         if p.left:   bits |= c_nes.LEFT
         if p.right:  bits |= c_nes.RIGHT
-        if p.a:      bits |= c_nes.A
-        if p.b:      bits |= c_nes.B
-        if p.start or p.x:   bits |= c_nes.START
-        if p.select or p.y:  bits |= c_nes.SELECT
+        if p.a:      bits |= c_nes.B
+        if p.b:      bits |= c_nes.A
+        if p.start:  bits |= c_nes.START
+        if p.select: bits |= c_nes.SELECT
+        for kind, text in surfer.keys_held():
+            if kind == surfer.KEY_TEXT and text:
+                k = text[0].lower()
+                if k == "c":
+                    bits |= c_nes.START
+                elif k == "v":
+                    bits |= c_nes.SELECT
         # ...and the on-screen controller, for the two targets with no
         # keys at all: a phone's browser and a bare P4.
         return bits | self._touch_bits(surfer.touches())
@@ -1065,7 +1090,7 @@ class Nes(ui.App):
             # console first, against the rate the cart is entitled to, then
             # how often that reached the glass. "PAL 49.7/50.0  video 60.6".
             self.status.set_text(
-                "%s %.1f/%.1f fps   video %.1f   %dx   pad/arrows+ZX, "
+                "%s %.1f/%.1f fps   video %.1f   %dx   pad/arrows, Z=B X=A, "
                 "C start, V select, +/- zoom, r reset, p pal, ^Q quit"
                 % ("PAL" if c_nes.is_pal() else "NTSC", self.cfps,
                    c_nes.fps(), self.fps, self.zoom))
