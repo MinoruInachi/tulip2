@@ -48,9 +48,9 @@ the AMYboard for CV. Pins are quoted from the drivers that use them.
 
 ```
 brew install sdl2
-git clone --recursive https://github.com/shorepine/tulip5
+git clone https://github.com/shorepine/tulip5
 cd tulip5
-make submodules   # one-time: micropython's unix-port sub-submodules
+make submodules   # one-time. NOT `clone --recursive` — see below
 make run          # build, then boot tulip mode
 ```
 
@@ -67,6 +67,20 @@ once, so it can neither restart something you quit nor pick up an edit.
 
 `make test` does exactly that headlessly (scripted REPL input + framebuffer
 screenshot) — it's the acceptance test for the whole stack.
+
+### Don't clone recursively
+
+`make submodules` (which is `tools/bootstrap.sh`) checks out the three
+submodules plus the **three** of micropython's twenty-six that a build here
+actually reads — `lib/micropython-lib`, which the frozen manifests resolve
+`require()` out of; `lib/berkeley-db-1.xx`, which the unix port names
+unconditionally; and `lib/mbedtls`, which the unix port's SSL support
+compiles. It clones bloblessly, so you pay for the revision you check out
+rather than every revision there has ever been.
+
+`--recursive` instead drags in **767 MB** of submodules for boards this repo
+does not build — renesas/fsp is 218 MB of it, btstack 107, tinyusb 52 — and
+nothing anywhere will ever compile a line of them.
 
 ## Current state
 

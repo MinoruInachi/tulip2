@@ -251,9 +251,9 @@ The two board revisions need **different IDF versions** and produce
 | `make esp32-p4` | rev v1.x | v5.5.1 | 360 MHz |
 
 ```bash
-git clone --recursive https://github.com/shorepine/tulip5
+git clone https://github.com/shorepine/tulip5
 cd tulip5
-make submodules
+make submodules   # not `clone --recursive` — see the README
 ```
 
 Clone ESP-IDF v5.5.3 to `~/esp/esp-idf-v5.5.3` (override with

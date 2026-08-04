@@ -176,10 +176,11 @@ app-run: app
         esp32-p4 esp32-p4-flash \
         esp32-p4x esp32-p4x-flash esp32-p4-drums esp32-p4x-drums clean
 
-# one-time setup: pull the sub-submodules the unix build needs
+# one-time setup. The list of what to check out lives in the script, not
+# here, because a recursive clone is 767 MB of boards we do not build and
+# the reasoning for each exception is worth more room than a recipe line.
 submodules:
-	git submodule update --init
-	$(MAKE) -C $(MPY)/ports/unix submodules
+	tools/bootstrap.sh
 
 
 # A QSTR ADDED IN A SHARED DRIVER HEADER IS INVISIBLE TO MICROPYTHON'S

@@ -3352,10 +3352,57 @@ Two things this needed:
 The DEVICE build is untouched: `idf.py` drives ninja, which has been
 using every core all along.
 
+## Never clone recursively
+
+`tools/bootstrap.sh` is `make submodules`, and it exists because the
+obvious command is **767 MB** wrong. amy and surfer have no submodules
+of their own, so every bit of that recursion is micropython's: it
+carries 26, one per family of board it supports, and the weight is
+renesas/fsp (218 MB), btstack (107), tinyusb (52), the alif security
+toolkit (51). tulip5 builds three ports and between them they read
+**three** entries off that list:
+
+| | why |
+|---|---|
+| `lib/micropython-lib` | the frozen manifests resolve `require()` out of it — `ports/unix/variants/manifest.py` wants mip-cmdline and ssl, and `ports/esp32/boards/manifest.py` wants bundle-networking, dht, upysh and the rest. Our own manifests `include()` both, so `make mac` and `make esp32-p4x` fail without it. `make web` does NOT need it: `bindings/tulip5/web/manifest.py` has no `require()` |
+| `lib/berkeley-db-1.xx` | `ports/unix` names it unconditionally, for btree |
+| `lib/mbedtls` | the unix STANDARD variant enables SSL and `extmod/extmod.mk` compiles micropython's own mbedtls — which is why grepping the port Makefile for `GIT_SUBMODULES` misses it. The first cut of the script did exactly that and `make mac` died in `modtls_mbedtls.c`; the list was two until a build said three |
+
+The list is checkable, not just readable: `make -C
+micropython/ports/unix submodules` prints exactly these three. Nothing
+else there is reachable from a build here — the esp32 port takes tinyusb
+and mbedtls from **IDF's** components rather than micropython's copies,
+and everything remaining belongs to a port we do not build. `lib/libffi`
+is the near miss: the unix port wants it only under
+`MICROPY_STANDALONE=1`, and we take the system one through pkg-config.
+
+Two things about HOW it fetches, both of which are micropython's own
+reasoning in `py/mkrules.mk` and kept deliberately in step with it:
+
+- **Blobless (`--filter=blob:none`), not shallow.** All the metadata,
+  none of the history's file CONTENTS, and git fetches a blob when
+  something asks for one — so you pay for the revision checked out
+  rather than every revision there has ever been. That is most of the
+  saving on amy, which is 180 MB of repository for 3.7 MB of drum
+  samples that have been rebaked more than once. Git before 2.36
+  refuses the option immediately, before fetching anything, so the
+  attempt is free and the fallback is the plain form.
+- **`--depth 1` would be wrong.** A submodule is pinned to an exact
+  commit and a shallow fetch only reaches a branch tip, so it works
+  right up until the pin is one commit behind — which is the normal
+  state of a pin.
+
+It verifies by looking for a file each build genuinely reads, rather
+than trusting an exit code: a checkout that only half happened leaves a
+directory that EXISTS and is empty, which every build then fails on much
+later and much less clearly. micropython carries a special-cased
+"micropython-lib not initialized" error for exactly that shape.
+
 ## Build & test
 
 ```
-make submodules   # one-time after clone
+make submodules   # one-time after clone -- tools/bootstrap.sh, and see
+                  # "Never clone recursively" above
 make mac          # mpy-cross + unix port + surfer (SDL2)
 make run          # boot tulip mode (on-screen REPL)
 make test         # headless: feeds `import gamma9001` to the REPL,
