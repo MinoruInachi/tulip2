@@ -83,6 +83,7 @@ static const uint8_t LED_BIT[QWSTPAD_MAX] = {6, 7, 9, 10};
 static struct {
     i2c_master_dev_handle_t dev;
     bool    present;
+    bool    drove;   /* have we ever pushed real state into this slot? */
     uint8_t miss;
 } P[QWSTPAD_MAX];
 
@@ -109,17 +110,43 @@ static esp_err_t reg_read16(i2c_master_dev_handle_t d, uint8_t reg, uint16_t *ou
 /* Set the expander up and light this slot's LED. Run on every ATTACH,
  * not once at boot: a pad that was unplugged comes back in power-on
  * reset — all pins inputs, no polarity inversion — and reads as every
- * button held down at once. */
+ * button held down at once.
+ *
+ * AN ACK IS NOT A PAD, so this READS THE CONFIG BACK and insists on the
+ * word it just wrote. That is not belt-and-braces; it is the whole
+ * defence against a bus that lies. A FLOATING SDA reads back its own
+ * last driven level and fake-ACKs EVERY address in a scan (the bench
+ * note this cost an evening to learn), so `i2c_master_probe` can answer
+ * yes for all four jumper addresses with nothing plugged in at all —
+ * and these writes then "succeed" too, because a write's only evidence
+ * is an ACK. A read is different: the expander has to reproduce a
+ * specific 16-bit word (0xF93F), which a stuck line cannot do, since
+ * whatever it echoes is 0x0000 or 0xFFFF or the last byte WE drove.
+ *
+ * What that phantom cost is in pad_release below: a slot claimed and
+ * then dropped again once a second, wiping the d-pad and buttons of the
+ * USB gamepad that genuinely owns pad 0 — reported as a controller
+ * whose d-pad and face buttons die about a second into being held while
+ * the analog sticks stay perfect, which is exactly the fingerprint of a
+ * writer that touches the digital fields and not the axes. */
 static esp_err_t pad_configure(int slot)
 {
     i2c_master_dev_handle_t d = P[slot].dev;
     esp_err_t err = reg_write16(d, TCA_CONFIG_PORT0, CFG_WORD);
     if (err == ESP_OK)
         err = reg_write16(d, TCA_POLARITY_PORT0, POL_WORD);
-    if (err == ESP_OK)
-        err = reg_write16(d, TCA_OUTPUT_PORT0,
-                          (uint16_t)(LEDS_OFF & ~(1u << LED_BIT[slot])));
-    return err;
+    if (err != ESP_OK)
+        return err;
+
+    uint16_t back = 0;
+    err = reg_read16(d, TCA_CONFIG_PORT0, &back);
+    if (err != ESP_OK)
+        return err;
+    if (back != CFG_WORD)
+        return ESP_ERR_NOT_FOUND;      /* something ACKed; it is not a pad */
+
+    return reg_write16(d, TCA_OUTPUT_PORT0,
+                       (uint16_t)(LEDS_OFF & ~(1u << LED_BIT[slot])));
 }
 
 static void push_state(int slot, uint16_t s)
@@ -144,9 +171,21 @@ static void push_state(int slot, uint16_t s)
 
 /* Let go of source 0 ONLY. surf_pad_reset() would clear the slot's
  * other source too — that is surfer's keyboard map, and a pad coming
- * unplugged is no reason to drop the keys out from under a game. */
+ * unplugged is no reason to drop the keys out from under a game.
+ *
+ * AND ONLY IF WE WERE EVER DRIVING IT. Source 0 is SHARED with the USB
+ * gamepad by design (a Qw/ST Pad at 0x21 and an XInput pad are both
+ * "player 1"), so zeroing it is a claim on somebody else's state — fine
+ * for a pad that really was there and has really gone, and destructive
+ * for one that never existed. A slot we attached to but never read a
+ * single state from is exactly that second case, and the fake-ACK note
+ * on pad_configure is how it arises. Leave the fields alone: whoever
+ * owns them keeps them. */
 static void pad_release(int slot)
 {
+    if (!P[slot].drove)
+        return;
+    P[slot].drove = false;
     surf_pad_set_dpad_src(slot, 0, 0);
     surf_pad_set_buttons_src(slot, 0, 0);
 }
@@ -184,6 +223,7 @@ static void qwstpad_task(void *arg)
                     continue;
                 P[i].present = true;
                 P[i].miss = 0;
+                P[i].drove = false;   /* nothing pushed into the slot yet */
                 n_present++;
                 printf("qwstpad: pad %d at 0x%02x\n", i, ADDRS[i]);
             }
@@ -195,6 +235,7 @@ static void qwstpad_task(void *arg)
             uint16_t s;
             if (reg_read16(P[i].dev, TCA_INPUT_PORT0, &s) == ESP_OK) {
                 P[i].miss = 0;
+                P[i].drove = true;    /* now the slot's digital state is ours */
                 push_state(i, s);
             } else if (++P[i].miss >= MISS_MAX) {
                 P[i].present = false;
