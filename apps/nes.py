@@ -190,6 +190,12 @@ class Nes(ui.App):
         self.audio_rows = {}
         self._audio_panel()
         self._touchpad()
+        # BOTH modes go through _set_audio, including the default one --
+        # it is what tells c_nes the oscillator number, and a default
+        # that skipped it was silent on web while every other route
+        # worked. One function, no path that only some builds take.
+        saved = self.ui.load_data({}).get("audio")
+        self._set_audio("amy" if saved == "amy" else "direct", save=False)
 
         # `carts` at the top right opens the picker. Drawn inset in a hit
         # group taller than itself, the task bar's rule. The tap only asks
@@ -209,10 +215,6 @@ class Nes(ui.App):
         g.on_touch = carts_tap
         self.ui.add(g)
         self.carts_btn = (bx, by, bw, 44)
-        saved = self.ui.load_data({}).get("audio")
-        if saved == "amy":
-            self._set_audio("amy", save=False)
-
         # One image, made once, written every frame. RGB565 because that is
         # what the framebuffer is and what c_nes writes; anything else would
         # mean a conversion nobody asked for.
@@ -510,6 +512,12 @@ class Nes(ui.App):
         self.audio_mode = mode
         for m, led in self._audio_leds.items():
             led.value = 1.0 if m == mode else 0.12
+        # Tell c_nes which oscillator direct audio rides on -- the web
+        # build's trigger is per-oscillator and cannot guess the number
+        # (nes_audio.h). -1 while the simulation is up, so only one of the
+        # two is ever feeding the mixer.
+        c_nes.audio_osc(self.oscs.osc(0) if mode == "direct" else -1)
+
         if mode == "amy":
             self.oscs.send(0, vel=0)
             # The four voices, armed whole, so a flip mid-tune starts clean.

@@ -266,6 +266,21 @@ def main():
             _fail("audio ring at %d -- under/overrunning" % lvl)
         say("   ok -- ring %d samples" % lvl)
 
+        # ...and the CONSUMER is really moving. The level alone cannot say
+        # so -- it sits near the target whether or not anything drains it,
+        # because the control loop stops producing when it looks full, so
+        # a healthy reading and a dead consumer are the same number. That
+        # is precisely how direct audio was silent on web for a release
+        # while every number looked fine. audio_taken() only the consumer
+        # moves.
+        t0 = c_nes.audio_taken()
+        _step_console(app, 20)
+        took = c_nes.audio_taken() - t0
+        if took <= 0:
+            _fail("nothing consumed the ring -- direct audio reaches "
+                  "no mixer")
+        say("   ok -- consumer took %d samples" % took)
+
     say("== the AMY simulation ==")
     # The switch's other side: the emulator keeps sequencing, AMY replaces
     # the DAC. save=False, because this test runs against the user's real

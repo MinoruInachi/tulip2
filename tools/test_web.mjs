@@ -320,6 +320,64 @@ async function main() {
     check(page.console.some((l) => l.startsWith("AUDIO")), "audio state readable",
       page.console.join(" | "));
 
+    // DIRECT AUDIO ON WEB. amy never calls the block-done hook in a
+    // browser, so the NES fed a ring nothing ever emptied and direct
+    // audio was silent here while working on every other target. The
+    // trigger is the per-oscillator render hook instead (nes_audio.h);
+    // what this asserts is that starting a cart ARMS it -- the sound
+    // itself needs a user gesture headless cannot make.
+    page.console.length = 0;
+    await page.py([
+      "import nes, c_nes, c_amy, ui, surfer",
+      "app = nes.Nes()",
+      "app.present()",
+      "print('ARMED', c_nes.audio_osc(app.oscs.osc(0)))",
+      "print('MODE', app.audio_mode)",
+      "_b0 = c_amy.blocks()",
+      "_t0 = c_nes.audio_taken()",
+    ].join("\n"));
+    // LET THE PAGE'S OWN LOOP RUN. A synchronous tick loop in Python is
+    // one JS task, and this build's audio is a ScriptProcessorNode on the
+    // MAIN THREAD -- so ticking by hand blocks the very callback that
+    // renders audio, and every measurement of it reads zero. Yielding to
+    // rAF is the only way to see the two clocks actually turning.
+    await sleep(1500);
+    await page.py([
+      "print('BLOCKS', c_amy.blocks() - _b0)",
+      "print('TAKEN', c_nes.audio_taken() - _t0)",
+      "print('RING', c_nes.audio_level())",
+    ].join("\n"));
+    await sleep(300);
+    const armed = page.console.find((l) => l.startsWith("ARMED")) || "";
+    check(/ARMED True/.test(armed), "direct audio arms the web render hook",
+      armed + " | " + page.console.join(" | "));
+    const mode = page.console.find((l) => l.startsWith("MODE")) || "";
+    check(/MODE direct/.test(mode), "...and direct is what a cart starts in",
+      mode);
+
+    // ...and the ring actually DRAINS, which is the difference between
+    // fixed and broken: the producer keeps filling either way, so with
+    // nothing consuming it pins at the ring size (8192) within half a
+    // second. Only meaningful when amy is really rendering -- headless
+    // has no gesture, so an idle AudioContext skips rather than fails,
+    // the way test-nes skips its peaks with no output device.
+    const blocks = +(page.console.find((l) => l.startsWith("BLOCKS")) || "")
+      .replace(/\D+/g, "");
+    const taken = +(page.console.find((l) => l.startsWith("TAKEN")) || "")
+      .replace(/\D+/g, "");
+    if (blocks > 0) {
+      // TAKEN, not the ring level: the level sits near the target whether
+      // or not anything drains it, because the control loop stops
+      // producing when it looks full -- a healthy reading and a dead
+      // consumer are the same number. This counter only the consumer
+      // moves, so it was frozen at 0 before the fix.
+      check(taken > 0,
+        "the NES ring is really consumed on web (direct audio plays)",
+        "took " + taken + " samples over " + blocks + " amy blocks");
+    } else {
+      console.log("  SKIP  consumption: amy is not rendering (no gesture)");
+    }
+
     // ...and one frame after all that, to prove the host loop still runs.
     page.console.length = 0;
     // REBOOT IS A PAGE RELOAD HERE, and the binding that makes it one

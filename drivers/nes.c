@@ -266,6 +266,40 @@ static mp_obj_t c_nes_audio_level(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_nes_audio_level_obj, c_nes_audio_level);
 
+/* c_nes.audio_osc(n) -- which AMY oscillator direct audio rides on, -1 for
+ * none. synth.py hands the number out and this file must never guess one.
+ *
+ * Only the WEB path reads it (the render hook is per-oscillator; see
+ * nes_audio.h), but the call exists on every target so the app has one
+ * thing to call and the platforms cannot drift. Returns whether that path
+ * is armed, which is the only way a test can see it from Python. */
+/* c_nes.audio_taken() -- samples the CONSUMER has taken, free-running.
+ *
+ * The only honest "is direct audio actually playing" from Python, and it
+ * exists because the obvious proxies do not work: the ring LEVEL sits
+ * around the target whether or not anything is draining it (the control
+ * loop stops producing when it looks full), so a healthy reading and a
+ * dead consumer are the same number. This one is monotonic and only the
+ * consumer moves it -- if it advances, blocks are reaching the mixer. */
+static mp_obj_t c_nes_audio_taken(void)
+{
+    return mp_obj_new_int_from_uint(nes_aud_r);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_nes_audio_taken_obj, c_nes_audio_taken);
+
+static mp_obj_t c_nes_audio_osc(mp_obj_t osc_in)
+{
+    nes_aud_set_osc(mp_obj_get_int(osc_in));
+#ifdef __EMSCRIPTEN__
+    return mp_obj_new_bool(
+        amy_global.config.amy_external_render_hook == nes_aud_render);
+#else
+    return mp_obj_new_bool(
+        amy_global.config.amy_external_block_done_hook == nes_aud_block_done);
+#endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_nes_audio_osc_obj, c_nes_audio_osc);
+
 /* Emulated frames since start. frames/elapsed must be ~60 whatever the host
  * runs at -- that is the whole contract, and the only way to check it. */
 static mp_obj_t c_nes_frames(void)
@@ -284,6 +318,8 @@ static const mp_rom_map_elem_t c_nes_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_pad),      MP_ROM_PTR(&c_nes_pad_obj)},
     {MP_ROM_QSTR(MP_QSTR_reset),    MP_ROM_PTR(&c_nes_reset_obj)},
     {MP_ROM_QSTR(MP_QSTR_audio_level), MP_ROM_PTR(&c_nes_audio_level_obj)},
+    {MP_ROM_QSTR(MP_QSTR_audio_osc), MP_ROM_PTR(&c_nes_audio_osc_obj)},
+    {MP_ROM_QSTR(MP_QSTR_audio_taken), MP_ROM_PTR(&c_nes_audio_taken_obj)},
 
     {MP_ROM_QSTR(MP_QSTR_fps),    MP_ROM_PTR(&c_nes_fps_obj)},
     {MP_ROM_QSTR(MP_QSTR_is_pal), MP_ROM_PTR(&c_nes_is_pal_obj)},

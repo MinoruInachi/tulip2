@@ -1314,14 +1314,42 @@ offset as controller droop and "fixed" it; the fix was worth keeping for
 other reasons (it tracks the real rate instead of assuming 60 Hz) but the
 droop was never there — the measurement was taken at the wrong moment.
 
-**No sound in a browser yet, and it fails to silence rather than to
-noise.** `amy_external_block_done_hook` never fires under emscripten
-(amy calls a JS hook instead — `audio_tap.h` documents the same thing),
-so the fill never runs and the buffer stays the zeros amy left in it. The
-picture is unaffected. The way in is `amy_external_render_hook`, which
-IS called from `amy_render()` on every target — but it is per-oscillator
-and deals in amy's fixed-point `SAMPLE`, so it is a second code path
-rather than a wire-up.
+**TWO TRIGGERS, ONE RING — and the asymmetry is amy's, not ours.**
+`amy_external_block_done_hook` never fires under emscripten: amy's
+`__EMSCRIPTEN__` branch does not call `amy_block_processed()` at all
+(the call is commented out in `amy_fill_buffer`). So the fill never ran
+in a browser and the buffer stayed the zeros amy left in it — **direct
+audio was silent on web and worked on every other target**, which is
+exactly how it was reported.
+
+On web the trigger is `amy_external_render_hook`, which IS called from
+`amy_render()` everywhere, once per audible oscillator per block. Three
+things it had to get right:
+
+- **Return 0, not 1.** `handled = 1` means amy does NOT mix the buffer —
+  the hook is expected to have dealt with the audio itself — so
+  returning 1 is silence. Returning 0 puts the NES through
+  `mix_with_pan` like any other oscillator, keeping pan and level.
+- **The app tells C which oscillator it is** (`c_nes.audio_osc`), because
+  synth.py hands the number out and nothing in C may guess one. The
+  simulation mode sets −1, so the two modes can never both feed the
+  mixer.
+- **Everything else is shared** — one ring, one producer, one control
+  loop. Only which callback empties the ring differs, because only that
+  differs in amy. `audio_tap.h` splits the same way for the same reason.
+
+**And the test for it could not be the ring LEVEL**, which is the trap
+worth keeping: the level sits near its target whether or not anything
+drains it, because the control loop stops producing when the ring looks
+full — so a healthy machine and a dead consumer read the same number.
+`c_nes.audio_taken()` is monotonic and only the consumer moves it; both
+`make test-nes` and `make test-web` assert it advances. The web test
+also had to stop ticking by hand: this build's audio is a
+ScriptProcessorNode on the MAIN THREAD, so a synchronous tick loop in
+Python blocks the very callback that renders audio and every
+measurement of it reads zero. Let the page's own rAF loop run, then
+measure — 282 blocks and 70,656 samples taken, which is 256 a block
+exactly.
 
 `make test-nes` covers it: a non-zero render-tap peak DURING PLAY (the
 title screen is genuinely silent, so a zero there would prove nothing),

@@ -29,15 +29,26 @@
  * consumer side may touch the VM or take a lock. Free-running counters with a
  * power-of-two mask, one writer to `w`, one to `r`.
  *
- * NO SOUND ON WEB, and it fails to SILENCE rather than to noise.
- * amy_external_block_done_hook never fires in a browser -- amy's
- * __EMSCRIPTEN__ branch calls a JS hook instead, which audio_tap.h documents
- * for the same reason -- so nes_aud_fill() never runs there and
- * amy_external_in_block stays the zeros amy init left in it. The picture is
- * unaffected. Fixing it means a different hook: amy_external_render_hook is
- * called from amy_render() and so does run on web, but it is per-oscillator
- * and hands out amy's fixed-point SAMPLE rather than int16, which is a
- * conversion and a second code path rather than a wire-up.
+ * TWO TRIGGERS, ONE RING, and the asymmetry is amy's rather than ours.
+ * `amy_external_block_done_hook` never fires in a browser: amy's
+ * __EMSCRIPTEN__ branch does not call amy_block_processed() at all
+ * (amy.c's amy_fill_buffer has the call commented out on that side), so
+ * nes_aud_fill() never ran there and amy_external_in_block stayed the zeros
+ * amy init left in it -- direct audio was silent on web and worked
+ * everywhere else, which is exactly what was reported.
+ *
+ * So on web the trigger is `amy_external_render_hook`, which IS called on
+ * every target, from amy_render(), once per audible oscillator per block.
+ * It hands out the osc's own mono buffer in amy's SAMPLE format; we fill it
+ * from the same ring and return 0, which is the part worth getting right --
+ * returning 1 means "handled" and amy then does NOT mix the buffer, i.e.
+ * silence. Returning 0 puts the NES through mix_with_pan like any other
+ * oscillator, so pan and instrument level still apply.
+ *
+ * Everything else is shared: one ring, one producer, one control loop. Only
+ * WHICH callback empties the ring differs, because only that differs in amy
+ * -- audio_tap.h makes the same split for the same reason ("refresh only
+ * where the hook is NOT feeding us").
  */
 #ifndef TULIP_NES_AUDIO_H
 #define TULIP_NES_AUDIO_H
@@ -66,7 +77,9 @@ static volatile uint32_t nes_aud_r;      /* consumer only */
 static volatile bool     nes_aud_on;     /* producing? */
 static uint32_t          nes_aud_last_r; /* producer's view of `r`, for the
                                           * rate measurement in produce() */
+#ifndef __EMSCRIPTEN__
 static void (*nes_aud_prev_hook)(void);
+#endif
 /* fractional NES frames the console still owes; see nes_aud_frames_due */
 static float             nes_aud_owed;
 /* consecutive calls that measured nothing consumed while the clock was
@@ -80,6 +93,7 @@ static inline uint32_t nes_aud_level(void)
 
 /* ---- consumer: the audio thread ------------------------------------- */
 
+#ifndef __EMSCRIPTEN__
 /* One AMY block, mono NES fanned out to both channels.
  *
  * Runs from amy's block-done hook, i.e. on the audio thread, so it does
@@ -118,6 +132,45 @@ static void nes_aud_block_done(void)
     if (nes_aud_prev_hook)
         nes_aud_prev_hook();
 }
+#endif /* !__EMSCRIPTEN__ */
+
+/* ---- consumer: the WEB trigger -------------------------------------- */
+
+/* Which oscillator carries direct audio, told to us by the app (it is
+ * synth.py that hands the number out, and nothing in C may guess it).
+ * 0xffff is "nobody" -- what the AMY-simulation mode sets, so the two
+ * modes cannot both be feeding the mixer. */
+static uint16_t nes_aud_osc = 0xffff;
+
+#ifdef __EMSCRIPTEN__
+static uint8_t (*nes_aud_prev_render)(uint16_t, SAMPLE *, uint16_t);
+
+/* One block of the NES straight into that oscillator's buffer.
+ *
+ * Runs on the audio thread like nes_aud_fill, under the same rules: no VM,
+ * no allocation, no lock. An empty ring writes SILENCE for the same reason
+ * -- the buffer is whatever render_osc_wave left in it otherwise, and a
+ * backgrounded app is meant to fall quiet rather than repeat a block.
+ *
+ * Returns 0 ALWAYS, including for oscillators that are not ours: 0 means
+ * "not handled", which is what makes amy mix the buffer normally. */
+static uint8_t nes_aud_render(uint16_t osc, SAMPLE *buf, uint16_t len)
+{
+    if (osc != nes_aud_osc)
+        return nes_aud_prev_render ? nes_aud_prev_render(osc, buf, len) : 0;
+
+    if (!nes_aud_on || nes_aud_level() < len) {
+        for (uint16_t i = 0; i < len; i++)
+            buf[i] = 0;
+        return 0;
+    }
+    uint32_t r = nes_aud_r;
+    for (uint16_t i = 0; i < len; i++)
+        buf[i] = F2S(nes_aud_ring[(r + i) & NES_AUD_MASK] / 32768.0f);
+    nes_aud_r = r + len;
+    return 0;
+}
+#endif /* __EMSCRIPTEN__ */
 
 /* Claimed on first use rather than at boot, which is midi.py's rule and for
  * midi.py's reason: amy_start() overwrites hook slots, so whoever wants one
@@ -129,10 +182,31 @@ static void nes_aud_block_done(void)
  * else may have extended since. */
 static void nes_aud_install(void)
 {
+#ifdef __EMSCRIPTEN__
+    /* The block-done hook is never called in a browser (see the head of
+     * this file), so the per-oscillator render hook is the trigger there. */
+    if (amy_global.config.amy_external_render_hook != nes_aud_render) {
+        nes_aud_prev_render = amy_global.config.amy_external_render_hook;
+        amy_global.config.amy_external_render_hook = nes_aud_render;
+    }
+#else
     if (amy_global.config.amy_external_block_done_hook == nes_aud_block_done)
         return;
     nes_aud_prev_hook = amy_global.config.amy_external_block_done_hook;
     amy_global.config.amy_external_block_done_hook = nes_aud_block_done;
+#endif
+}
+
+/* Which oscillator direct audio rides on, or -1 for none. The app calls
+ * this because synth.py owns the number; the C side must never guess one
+ * (CLAUDE.md, "who owns which AMY number"). Setting it to -1 is how the
+ * AMY-simulation mode makes sure only one of the two is feeding the mixer.
+ *
+ * Kept on every target even though only web reads it, so the app has ONE
+ * thing to call and cannot get the platforms out of step. */
+static void nes_aud_set_osc(int osc)
+{
+    nes_aud_osc = (osc < 0) ? 0xffff : (uint16_t)osc;
 }
 
 /* ---- producer: the app's frame ------------------------------------- */
