@@ -69,6 +69,9 @@ static uint32_t          nes_aud_last_r; /* producer's view of `r`, for the
 static void (*nes_aud_prev_hook)(void);
 /* fractional NES frames the console still owes; see nes_aud_frames_due */
 static float             nes_aud_owed;
+/* consecutive calls that measured nothing consumed while the clock was
+ * nominally running; see the stall note in nes_aud_frames_due */
+static int               nes_aud_stalled;
 
 static inline uint32_t nes_aud_level(void)
 {
@@ -138,6 +141,7 @@ static void nes_aud_start(void)
 {
     nes_aud_r = nes_aud_w = nes_aud_last_r = 0;
     nes_aud_owed = 0.0f;
+    nes_aud_stalled = 0;
     nes_aud_on = false;          /* stays quiet until the ring has a cushion */
     nes_aud_install();
 }
@@ -147,6 +151,7 @@ static void nes_aud_stop(void)
     nes_aud_on = false;
     nes_aud_r = nes_aud_w = nes_aud_last_r = 0;
     nes_aud_owed = 0.0f;
+    nes_aud_stalled = 0;
 }
 
 /* HOW MANY NES FRAMES THIS CALL OWES, and the samples to match.
@@ -174,15 +179,33 @@ static void nes_aud_stop(void)
  * AMY blocks, so the answer alternates 0/1/1/2 rather than being a clean 1,
  * and rounding each call instead of carrying the remainder would jitter the
  * console by a frame either way for ever. */
-static int nes_aud_frames_due(void)
+static int nes_aud_frames_due_wall(uint32_t now_us);
+
+#define NES_AUD_STALL_CALLS 15   /* ~250 ms at a 60 Hz host */
+
+static int nes_aud_frames_due(uint32_t now_us)
 {
     int base = nes_host_audio_frame_samples();
     if (base <= 0)
-        return 1;
+        return nes_aud_frames_due_wall(now_us);
 
     uint32_t r        = nes_aud_r;
     uint32_t consumed = r - nes_aud_last_r;
     nes_aud_last_r = r;
+
+    /* THE AUDIO CLOCK CAN DIE, and the console must not die with it. The
+     * consumer is AMY's render thread; on a desktop that is a CoreAudio
+     * device that can stall, vanish, or never start (found by exactly
+     * that: a Mac whose output device stopped rendering left the NES
+     * frozen at two frames, because consumed stayed 0 so nothing was ever
+     * owed). A quarter second of "on, and nothing taken" flips pacing to
+     * the wall clock; one real sample consumed flips it back, so a device
+     * that recovers hands the clock back to the fussier master. */
+    if (consumed > 0) {
+        nes_aud_stalled = 0;
+    } else if (nes_aud_on && ++nes_aud_stalled >= NES_AUD_STALL_CALLS) {
+        return nes_aud_frames_due_wall(now_us);
+    }
 
     /* Priming: nothing has been consumed yet, so the measurement is
      * meaningless and one frame a call is the right guess until the ring has
@@ -206,7 +229,8 @@ static int nes_aud_frames_due(void)
     return n;
 }
 
-/* Wall-clock version, for a cart started with audio off. Same contract.
+/* Wall-clock pacing: for a cart started with audio off, and the fallback
+ * whenever the audio clock is not answering (above). Same contract.
  * nes_host_fps(), not 60.0988: a PAL cart owes 50.007 frames a second. */
 static int nes_aud_frames_due_wall(uint32_t now_us)
 {

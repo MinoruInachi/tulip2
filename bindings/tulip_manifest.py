@@ -138,9 +138,13 @@ module("rally.py", base_path=APPS)
 # a NES in a window. The emulator itself is C (drivers/nofrendo behind
 # `c_nes`), so this is the whole Python side and there is no art: the
 # picture is 57k pixels the emulator writes into one surfer Image every
-# frame. The CART is not frozen and never will be — a ROM is the user's
-# file, read from the user directory at run time.
+# frame. A COMMERCIAL cart is never frozen and never will be — a ROM is
+# the user's file, read from the user directory at run time. The one
+# exception is deliberate and licensed for it: nes_fallback bakes Chase
+# (Shiru's public-domain homebrew, assets/chase/README.md), so a machine
+# with no .nes of its own still boots something on every target.
 module("nes.py", base_path=APPS)
+module("nes_fallback.py", base_path=GEN)
 # Klondike and Golf, with Kenney's deck baked into one atlas
 module("solitaire.py", base_path=APPS)
 module("card_assets.py", base_path=GEN)

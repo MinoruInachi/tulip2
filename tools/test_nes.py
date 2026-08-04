@@ -131,6 +131,31 @@ def main():
     blank.ui.quit()
     say("   ok -- came up, stayed up, quit")
 
+    say("== no cart at all boots the built-in ==")
+    # An EMPTY user directory -- the commonest first-run state -- gets the
+    # frozen fallback (Chase, public domain; assets/chase/README.md). The
+    # directory here is not empty, so roms() is stubbed to say it is; the
+    # explicit-missing-ROM case above stays a message, because a NAMED file
+    # that is not there is a mistake to report, not a shrug.
+    real_roms = nes.roms
+    nes.roms = lambda *a: []
+    try:
+        fb = nes.Nes()
+        fb.present()
+        if not fb.builtin:
+            _fail("empty directory should have used the built-in cart")
+        if not c_nes.running():
+            _fail("the built-in cart did not start")
+        if not _step_console(fb, 90):
+            _fail("the built-in cart quit during warm-up")
+        shot = _screen(fb)
+        if len(set(shot)) < 6:
+            _fail("the built-in cart drew a flat screen")
+        fb.ui.quit()
+    finally:
+        nes.roms = real_roms
+    say("   ok -- %s booted and drew" % fb.rom_path)
+
     say("== a real cart ==")
     app = nes.Nes(rom=ROM)
     app.present()
@@ -204,33 +229,53 @@ def main():
     say("   ok -- held right, the screen scrolled")
 
     say("== the APU reaches AMY ==")
-    # The NES is ONE AMY oscillator (wave=AUDIO_EXT0) fed from a ring, so
-    # "is there sound" is answerable without ears: the render tap's peak is
-    # non-zero only if samples actually crossed from the emulator into the
-    # mixer. Checked DURING PLAY and not on the title screen -- SMB's title
-    # is genuinely silent, so a zero there would prove nothing either way.
-    app._read_pad = lambda: c_nes.RIGHT
-    c_amy.levels()                      # clear the peak-since-last-read
-    _step_console(app, 45)
-    peak = max(c_amy.levels())
-    app._read_pad = held
-    if peak <= 0.0:
-        _fail("AMY heard nothing -- the APU is not reaching the mixer")
-    say("   ok -- amy peak %.4f during play" % peak)
+    # Sound checks need AMY actually RENDERING, and on a desktop that is a
+    # CoreAudio device that can be asleep, missing, or claimed -- a fact
+    # about the build box, not about this code. c_amy.blocks() advancing is
+    # the honest test; when it is not, the audio assertions SKIP with a
+    # message (the no-ROM / no-Chrome idiom) and everything that does not
+    # need a live device still runs. The console itself survives a dead
+    # device by design now: pacing falls back to the wall clock
+    # (nes_audio.h, the stall note), which the speed section below proves.
+    b0 = c_amy.blocks()
+    _step_console(app, 15)
+    audio_live = c_amy.blocks() != b0
+    if not audio_live:
+        say("   SKIP -- no audio device rendering; peaks unverifiable here")
+    else:
+        # The NES is ONE AMY oscillator (wave=AUDIO_EXT0) fed from a ring,
+        # so "is there sound" is answerable without ears: the render tap's
+        # peak is non-zero only if samples actually crossed from the
+        # emulator into the mixer. Checked DURING PLAY and not on the title
+        # screen -- SMB's title is genuinely silent, so a zero there would
+        # prove nothing either way.
+        app._read_pad = lambda: c_nes.RIGHT
+        c_amy.levels()                  # clear the peak-since-last-read
+        _step_console(app, 45)
+        peak = max(c_amy.levels())
+        app._read_pad = held
+        if peak <= 0.0:
+            _fail("AMY heard nothing -- the APU is not reaching the mixer")
+        say("   ok -- amy peak %.4f during play" % peak)
 
-    # The ring is the clock reconciliation: pinned at 0 is underrun, pinned
-    # near the ring size is overrun. Read as a sawtooth -- see nes_audio.h.
-    lvl = c_nes.audio_level()
-    if lvl == 0 or lvl > 4000:
-        _fail("audio ring at %d -- under/overrunning" % lvl)
-    say("   ok -- ring %d samples" % lvl)
+        # The ring is the clock reconciliation: pinned at 0 is underrun,
+        # pinned near the ring size is overrun. Read as a sawtooth -- see
+        # nes_audio.h.
+        lvl = c_nes.audio_level()
+        if lvl == 0 or lvl > 4000:
+            _fail("audio ring at %d -- under/overrunning" % lvl)
+        say("   ok -- ring %d samples" % lvl)
 
     say("== the AMY simulation ==")
     # The switch's other side: the emulator keeps sequencing, AMY replaces
     # the DAC. save=False, because this test runs against the user's real
-    # appdata and must not change what they hear tomorrow.
-    if app.audio_mode != "direct":
-        _fail("direct audio should be the default, found %r" % app.audio_mode)
+    # appdata and must not change what they hear tomorrow -- which also
+    # means the DEFAULT here is whatever they saved: direct from the
+    # factory, their choice thereafter.
+    want_mode = app.ui.load_data({}).get("audio", "direct")
+    if app.audio_mode != want_mode:
+        _fail("mode should be the saved preference %r, found %r"
+              % (want_mode, app.audio_mode))
     app._set_audio("amy", save=False)
     app._read_pad = lambda: c_nes.RIGHT
     st = c_nes.apu_state()
@@ -252,15 +297,20 @@ def main():
     if not any(heard):
         _fail("a second of play and every APU channel silent -- "
               "the view is broken")
-    if peak <= 0.0:
+    if not audio_live:
+        say("   ok -- channels heard %s (peak SKIPPED, no audio device)"
+            % heard)
+    elif peak <= 0.0:
         _fail("AMY simulation made no sound -- the EXT osc is muted and "
               "nothing replaced it")
-    say("   ok -- channels heard %s, amy peak %.4f" % (heard, peak))
+    else:
+        say("   ok -- channels heard %s, amy peak %.4f" % (heard, peak))
     app._set_audio("direct", save=False)
-    c_amy.levels()
-    _step_console(app, 45)
-    if max(c_amy.levels()) <= 0.0:
-        _fail("switching back to direct went silent")
+    if audio_live:
+        c_amy.levels()
+        _step_console(app, 45)
+        if max(c_amy.levels()) <= 0.0:
+            _fail("switching back to direct went silent")
     say("   ok -- and back to direct")
 
     # The switch itself, by a REAL TAP through surfer's queue -- a handler
@@ -269,22 +319,27 @@ def main():
     # (audio_rows), taskbar.layout()'s answer to unwalkable nodes. appdata
     # is snapshotted and put back: the tap path saves, and this test runs
     # against the user's real saved data.
+    # try/finally, because the tap path SAVES (that is its job) and a
+    # failure between the taps must still put the user's appdata back --
+    # a crashed test once left "amy" behind as their standing default.
     keep = app.ui.load_data({})
-    rx, ry, rw, rh = app.audio_rows["amy"]
-    surfer._touch(rx + rw // 2, ry + rh // 2, 0)
-    surfer.tick()
-    surfer._touch(rx + rw // 2, ry + rh // 2, 2)
-    surfer.tick()
-    if app.audio_mode != "amy":
-        _fail("a tap on the AMY row did not switch")
-    rx, ry, rw, rh = app.audio_rows["direct"]
-    surfer._touch(rx + rw // 2, ry + rh // 2, 0)
-    surfer.tick()
-    surfer._touch(rx + rw // 2, ry + rh // 2, 2)
-    surfer.tick()
-    if app.audio_mode != "direct":
-        _fail("a tap on the direct row did not switch back")
-    app.ui.save_data(keep)
+    try:
+        rx, ry, rw, rh = app.audio_rows["amy"]
+        surfer._touch(rx + rw // 2, ry + rh // 2, 0)
+        surfer.tick()
+        surfer._touch(rx + rw // 2, ry + rh // 2, 2)
+        surfer.tick()
+        if app.audio_mode != "amy":
+            _fail("a tap on the AMY row did not switch")
+        rx, ry, rw, rh = app.audio_rows["direct"]
+        surfer._touch(rx + rw // 2, ry + rh // 2, 0)
+        surfer.tick()
+        surfer._touch(rx + rw // 2, ry + rh // 2, 2)
+        surfer.tick()
+        if app.audio_mode != "direct":
+            _fail("a tap on the direct row did not switch back")
+    finally:
+        app.ui.save_data(keep)
     say("   ok -- the rows take a tap")
 
     say("== the console's speed is NOT the display's ==")

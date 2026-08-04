@@ -216,13 +216,13 @@ static mp_obj_t c_nes_frame(mp_obj_t img_in)
      * happens to run at exactly 60 Hz, and is half speed at 30 and double at
      * 120. The count comes from AMY's clock when there is sound (which also
      * keeps the pitch exactly right -- see nes_audio.h) and from the wall
-     * otherwise.
+     * otherwise -- including when the audio device stalls mid-session, which
+     * frames_due detects and hands to the wall itself.
      *
      * Only the LAST frame draws. The others pass NULL, which runs the console
      * without the PPU's pixel work, so catching up is cheap and nobody sees a
      * frame that was going to be overwritten anyway. */
-    int n = nes_host_audio_frame_samples() ? nes_aud_frames_due()
-                                           : nes_aud_frames_due_wall(nes_now_us());
+    int n = nes_aud_frames_due(nes_now_us());
     bool alive = true;
     for (int i = 0; i < n && alive; i++)
         alive = nes_host_frame(i == n - 1 ? t.px : NULL, t.stride);

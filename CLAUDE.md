@@ -1394,13 +1394,31 @@ clock. When a timing number looks wrong here, suspect the CART's region
 before the core — and check the reset literal in the ROM bytes, which
 is a one-line python probe against a 16-line theory.
 
-**A ROM is never frozen and never committed** — it is somebody's
-copyrighted game. The app finds `*.nes` in the user directory (which is
-the cwd, since `fs.setup()` chdirs there at boot), and **no cart is not a
-crash**: it comes up saying what is wrong and quits like anything else,
-which is the commonest first-run state there is. `make test-nes` skips
-itself with a message where there is no ROM, the way `make test-web`
-does where there is no browser.
+**A commercial ROM is never frozen and never committed** — it is
+somebody's copyrighted game. The app finds `*.nes` in the user directory
+(which is the cwd, since `fs.setup()` chdirs there at boot), and **no
+cart is not a crash** — it is the commonest first-run state there is,
+and it now boots the ONE ROM this repo may carry: **Chase**, Shiru's
+public-domain homebrew (the source's own header places it in the public
+domain — `assets/chase/README.md` is the provenance), baked by
+`tools/gen_nes_fallback.py` into `build/gen/nes_fallback.py` and frozen
+by the shared manifest, so every target has a cart. 24 KB, mapper 0,
+NTSC. A `.nes` dropped into the user directory always wins over it.
+`make test-nes` boots the fallback with `roms()` stubbed empty; its
+ROM-specific SMB sections still skip with a message where there is no
+real cart, the way `make test-web` does where there is no browser.
+
+**And the audio CLOCK can die without taking the console with it.**
+Found freezing the fallback tests: the pacing loop above slaves the
+console to samples CONSUMED, and on a desktop the consumer is a
+CoreAudio device that can stall, vanish or never start — consumed stays
+0, nothing is ever owed, and the NES froze at two frames with the ring
+pinned full. A quarter second of "on, and nothing taken" now flips
+pacing to the wall clock (`NES_AUD_STALL_CALLS`, nes_audio.h); one real
+sample consumed hands it back. `make test-nes` gates its PEAK
+assertions on `c_amy.blocks()` actually advancing — a dead output
+device on the build box is a fact about the box — and the speed section
+then doubles as proof the wall fallback holds the cart's rate.
 
 Two bugs found bringing it up, and the first is worth the paragraph:
 

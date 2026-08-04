@@ -114,9 +114,20 @@ class Nes(ui.App):
             if found:
                 self.rom_path = found[0]
 
+        # No .nes anywhere is the commonest first-run state there is, so
+        # the app ships a cart of its own: Chase, Shiru's public-domain
+        # homebrew, frozen as nes_fallback (assets/chase/README.md is the
+        # provenance -- it is the ONLY ROM this repo may carry). A ROM
+        # dropped into the user directory always wins over it.
+        self.builtin = False
         if self.rom_path is None:
-            self._fail("no .nes found -- put a ROM in %s" % os.getcwd())
-            return
+            try:
+                import nes_fallback
+                self.builtin = True
+                self.rom_path = nes_fallback.NAME
+            except ImportError:
+                self._fail("no .nes found -- put a ROM in %s" % os.getcwd())
+                return
 
         if not self._start_cart():
             return
@@ -193,13 +204,18 @@ class Nes(ui.App):
     def _start_cart(self, tv=None):
         """Start (or restart) the cart. Reading the file again on a TV toggle
         beats keeping a second copy of the ROM alive for the life of the app
-        -- c_nes already holds its own."""
-        try:
-            with open(self.rom_path, "rb") as f:
-                data = f.read()
-        except OSError as e:
-            self._fail("cannot read %s: %s" % (self.rom_path, e))
-            return False
+        -- c_nes already holds its own. The built-in fallback has no file:
+        its bytes are the frozen module's."""
+        if self.builtin:
+            import nes_fallback
+            data = nes_fallback.ROM
+        else:
+            try:
+                with open(self.rom_path, "rb") as f:
+                    data = f.read()
+            except OSError as e:
+                self._fail("cannot read %s: %s" % (self.rom_path, e))
+                return False
         try:
             c_nes.start(data, True, self._tv_choice() if tv is None else tv)
         except (ValueError, MemoryError) as e:
