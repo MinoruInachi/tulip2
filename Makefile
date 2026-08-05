@@ -545,6 +545,15 @@ test-emoji: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_emoji.py)
 
+# headless: the ONE file picker. Everything is driven through surfer's
+# real touch queue, because "is this reachable by a finger" is the whole
+# question and calling the handler assumes the answer — a handler on the
+# row's background rect leaves the name and icon dead and looks
+# identical in a screenshot, which is how two apps shipped it.
+test-pick: mac $(TASKBAR_ASSETS) $(EDITOR_ASSETS)
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		$(MPY_UNIX) $(abspath tools/test_pick.py)
+
 test-taskbar: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_taskbar.py)

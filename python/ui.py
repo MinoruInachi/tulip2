@@ -799,6 +799,7 @@ def tick():
     _bar().tick()
     launcher_tick()
     alert_tick()
+    pick_tick()
     scr = _current[0]
     quit_it, switch = _take_hotkeys()
     if switch and scr is not None:
@@ -1384,6 +1385,442 @@ def alert_tick():
     """Do what a tap asked for, one frame later."""
     if _alert[2]:
         dismiss_alert()
+
+
+# ------------------------------------------------------------- the picker
+#
+# ONE file picker for the whole machine, because there were four and they
+# had drifted into four different answers to the same questions.
+#
+# pixie's was a copy of the editor's down to the comment wording; world's
+# docstring says it is atlas's dialog widened. Between them they
+# disagreed on every decision worth making: tap-selects-then-OK (editor,
+# pixie) against tap-acts (atlas, world); `os.chdir` on the whole machine
+# (editor, pixie) against a private path (atlas, world); a non-matching
+# file shown dim (editor, pixie) against hidden (world); floored at home
+# (atlas, world) against able to walk to `/` (editor, pixie). Three of
+# the four had independently learned to reset the scroll on a refill and
+# the fourth had not; three had a flick guard and the fourth fired on
+# TOUCH_DOWN with none.
+#
+# What is settled here, and why:
+#
+#   - **A TAP SELECTS, THE BUTTON COMMITS.** The caller names that
+#     button ("Save", "Upload", "Open"), so it is the whole point of the
+#     dialog and a tap that committed for it would make it a decoration.
+#     A FOLDER is the exception and descends on the tap, because
+#     "select a folder and press OK to go into it" is a second meaning
+#     for OK and the wrong one.
+#   - **A PRIVATE PATH, never `os.chdir`.** A picker moving the whole
+#     machine's working directory is a side effect on every other app,
+#     and it made the result path depend on when you asked. What comes
+#     back is ABSOLUTE, so a caller needs nothing else.
+#   - **A file that does not match is SHOWN, and inert.** You should be
+#     able to see the .png is there — the editor's argument, and world's
+#     hiding had no counter-argument.
+#   - **`..` stops at home.** Above it is the host's filesystem on a
+#     desktop, which is not somewhere an app should be writing. The
+#     editor is the one real exception and passes `floor="/"`.
+#
+# It lives here beside `alert` because it is the same kind of thing: a
+# machine-level modal with a scrim, an ask-then-act tick, and one at a
+# time. Putting it in its own module would mean every app remembering to
+# drive its tick, which is a rule that gets forgotten once and then
+# silently does nothing.
+
+PICK_W, PICK_H = 560, 468
+PICK_ROW_H = 40                  # 6.0mm on the 169dpi panel; 20 was 3.0
+PICK_ROWS = 9
+PICK_TITLE_H = 52
+PICK_ICON = 16
+# A selection needs a colour the bar's palette has not got — face/dim/
+# text are the only shades it derives, and none of them says "this one".
+PICK_SEL = surfer.rgb(52, 92, 148)
+
+# [group, panel image, asked, state] — the shape `_alert` uses, plus the
+# browsing state a picker has and an alert does not.
+_pick = [None, None, None, None]
+# The two row icons, decoded ONCE for the session and deliberately never
+# freed: every picker the machine opens draws from them, and a surfer
+# Image is not released when Python drops it, so decoding per dialog
+# would leak 16x16 twice a time. Separate from _pick[1] — they had one
+# slot between them at first, and the panel skin overwrote the icons on
+# every open, which is why the first draft drew "[name]" instead.
+_pick_ico = [None, None, False]
+
+
+def _pick_icons():
+    """(folder, page) images, or (None, None) on a build without them.
+
+    Moved here from edit.py, which is where they were baked for and
+    which is now one of four callers. A build that never ran
+    tools/gen_editor_icons.py still gets a working picker with no icons
+    rather than an ImportError at the worst moment.
+    """
+    if _pick_ico[2]:
+        return _pick_ico[0], _pick_ico[1]
+    try:
+        import editor_assets
+        _pick_ico[0] = surfer.image(editor_assets.FOLDER)
+        _pick_ico[1] = surfer.image(editor_assets.PAGE)
+    except Exception:
+        _pick_ico[0] = _pick_ico[1] = None
+    _pick_ico[2] = True
+    return _pick_ico[0], _pick_ico[1]
+
+
+def _pick_home():
+    """The floor `..` stops at: the user's own drawer."""
+    try:
+        import fs
+        return fs.root().rstrip("/") or "/"
+    except Exception:
+        return "/"
+
+
+def _pick_isdir(path):
+    """os.stat's mode, S_ISDIR by hand — MicroPython has no `stat`
+    module on every build, and this is the one line all four pickers
+    had their own copy of."""
+    try:
+        return bool(os.stat(path)[0] & 0x4000)
+    except OSError:
+        return False
+
+
+def _pick_ok_ext(name, exts):
+    """Is this file one the caller will accept?
+
+    `exts is None` accepts every file. MicroPython's `str.endswith`
+    takes no tuple, which is why this is a loop rather than one call.
+    """
+    if exts is None:
+        return True
+    dot = name.rfind(".")
+    tail = name[dot:].lower() if dot >= 0 else ""
+    for e in exts:
+        if tail == e.lower():
+            return True
+    return False
+
+
+def pick(on_ok, title="Open a file", ok="Open", exts=None, dirs=False,
+         start=None, floor=None):
+    """Put up the file picker. -> the group, so a test can find it.
+
+        ui.pick(self.load, title="Open a picture", ok="Open",
+                exts=(".png",))
+        ui.pick(self.save_into, title="Save where?", ok="Save here",
+                exts=(), dirs=True)
+
+    `on_ok(path)` gets ONE argument, an absolute path, and is called
+    from `pick_tick()` — never from the touch handler that asked for it,
+    which is inside the very tree closing the dialog destroys.
+
+    exts   a tuple of acceptable extensions, `None` for any file, or
+           `()` for none at all — which also stops files being listed,
+           since a dialog whose answer is a folder has no use for them.
+    dirs   True if the folder you are STANDING IN is a valid answer; the
+           OK button then applies to it whenever no file is selected.
+           That is atlas's "Save here" and world's "send this folder".
+    start  where to open; defaults to the working directory.
+    floor  how far up `..` goes; defaults to the user's drawer.
+    """
+    dismiss_pick()
+    try:
+        here = start or os.getcwd()
+    except OSError:
+        here = "/"
+    st = {"cwd": here.rstrip("/") or "/", "sel": None, "rows": [],
+          "bgs": [],
+          "on_ok": on_ok, "exts": exts, "dirs": dirs,
+          "floor": (floor or _pick_home()).rstrip("/") or "/",
+          "want": None}
+    _pick[3] = st
+
+    g = surfer.group(0, 0)
+    g.set_clip(W, H)
+    # the scrim SWALLOWS rather than cancels. A picker has a Cancel
+    # button of its own, and a mis-aimed tap should not throw away the
+    # folder you had navigated to.
+    g.on_touch = lambda _p, _x, _y: None
+
+    x0, y0 = (W - PICK_W) // 2, (APP_H - PICK_H) // 2
+    p = _bar().palette()
+    img = _bar().panel_skin(PICK_W, PICK_H)
+    _pick[1] = img
+    g.add(surfer.sprite(img, x0, y0))
+
+    g.add(surfer.label(title, x0 + 14, y0 + 8, p.text, FONT_MID))
+    st["path_lb"] = surfer.label("", x0 + 14, y0 + 32, p.dim, FONT_SMALL)
+    g.add(st["path_lb"])
+
+    st["view"] = surfer.scrollview(x0 + 8, y0 + PICK_TITLE_H,
+                                   PICK_W - 16, PICK_ROWS * PICK_ROW_H)
+    g.add(st["view"])
+
+    fy = y0 + PICK_H - 50
+    cancel = surfer.button(x0 + 14, fy, 110, 38, "Cancel")
+    cancel.callback = lambda _v: _pick_ask(("close", None))
+    g.add(cancel)
+    st["ok_btn"] = surfer.button(x0 + PICK_W - 154, fy, 140, 38, ok)
+    st["ok_btn"].callback = lambda _v: _pick_ask(("ok", None))
+    g.add(st["ok_btn"])
+
+    surfer.screen().add(g)
+    _pick[0] = g
+    _pick[2] = None
+    _pick_fill()
+    return g
+
+
+def _pick_ask(what):
+    """A tap ASKS; pick_tick acts. Every row and both buttons live
+    inside the group that closing this destroys, and they run from
+    inside surfer's touch dispatch."""
+    _pick[2] = what
+
+
+def _pick_listing(st):
+    """`..` if we are above the floor, then folders, then files.
+
+    Both halves alphabetical and folders first, because where you are
+    GOING is a different question from what you are opening and a
+    directory buried among fifty .py files is a door you have to hunt
+    for. Asked directly rather than by re-sorting, since MicroPython's
+    `sorted` is not stable.
+    """
+    cwd = st["cwd"]
+    ds, fs_ = [], []
+    try:
+        for e in os.listdir(cwd):
+            if _pick_isdir("%s/%s" % (cwd.rstrip("/"), e)):
+                ds.append(e)
+            else:
+                fs_.append(e)
+    except OSError:
+        pass
+    ds.sort()
+    fs_.sort()
+    if st["exts"] == ():
+        fs_ = []                      # folders-only: files are not an answer
+    lead = [".."] if cwd != st["floor"] and cwd != "/" else []
+    return lead, ds, fs_
+
+
+def _pick_fill():
+    st = _pick[3]
+    if st is None:
+        return
+    for r in st["rows"]:
+        r.destroy()
+    st["rows"] = []
+    st["bgs"] = []
+    st["sel"] = None
+
+    home = _pick_home()
+    shown = st["cwd"]
+    if shown.startswith(home) and home != "/":
+        shown = "~" + shown[len(home):]
+    st["path_lb"].set_text(shown[-52:])
+
+    folder_img, page_img = _pick_icons()
+    p = _bar().palette()
+    lead, ds, files = _pick_listing(st)
+    i = 0
+    for name in lead + ds + files:
+        is_dir = name == ".." or name in ds
+        live = is_dir or _pick_ok_ext(name, st["exts"])
+        row = surfer.group(0, i * PICK_ROW_H)
+        # THE ROW IS A GROUP AND THE HANDLER IS ON IT. A handler on the
+        # background rect leaves the name itself dead and only the gap
+        # around it live — the settings font-list bug, which is the
+        # easiest mistake in this repo to make twice.
+        row.set_clip(PICK_W - 20, PICK_ROW_H - 2)
+        # zebra, because nine identical plates read as a wall and the eye
+        # has nothing to track along. The shade is derived from the bar's
+        # own face so it follows the colour pref like everything else.
+        bg = surfer.rect(0, 0, PICK_W - 20, PICK_ROW_H - 3,
+                         p.face if i % 2 else p.bar)
+        row.add(bg)
+        img = folder_img if is_dir else page_img
+        tx = 8
+        if img is not None:
+            row.add(surfer.sprite(img, 6, (PICK_ROW_H - PICK_ICON) // 2))
+            tx = PICK_ICON + 14
+        row.add(surfer.label(name if img is not None or not is_dir
+                             else "[%s]" % name,
+                             tx, (PICK_ROW_H - 22) // 2,
+                             p.text if live else p.dim, FONT_MID))
+        if live:
+            row.on_touch = _pick_row_touch(name, is_dir, bg, i)
+        st["view"].add(row)
+        st["rows"].append(row)
+        # kept because a surfer node cannot be walked from Python: there
+        # is no row.child(0) to recolour when the selection moves
+        st["bgs"].append(bg)
+        i += 1
+    # A REFILL SCROLLS BACK TO THE TOP. Scrolled down in a long folder
+    # and then into a short one, the offset survived: every row was
+    # above the window, so the panel looked EMPTY and the only clue was
+    # a scrollview that would not go down. Three of the four pickers
+    # learned this independently; the fourth never did.
+    st["view"].scroll_to(0, 0)
+    _pick_sync_ok()
+
+
+def _pick_sync_ok():
+    """The OK button is dead when there is nothing it would do.
+
+    surfer's button has no disabled state and a label's colour is baked
+    when the node is made, so this hides it rather than grey-ing it —
+    atlas's Save and Edit buttons are two labels for this reason, and a
+    picker only needs the one bit.
+    """
+    st = _pick[3]
+    if st is None:
+        return
+    live = st["sel"] is not None or st["dirs"]
+    st["ok_btn"].node.hidden = not live
+    # REMEMBERED, because `hidden` is write-only on a node — rally's
+    # rule. Nothing can read back what the dialog is showing, so it says.
+    st["ok_live"] = live
+
+
+def _pick_row_touch(name, is_dir, bg, idx):
+    def hit(phase, x, y):
+        st = _pick[3]
+        if st is None:
+            return
+        if phase == surfer.TOUCH_DOWN:
+            st["down"] = (x, y)
+            return
+        if phase != surfer.TOUCH_UP:
+            return
+        # A TAP IS SIX PIXELS, and it must be fewer than surfer's eight:
+        # the scrollview steals a gesture after STEAL_PX and hands the
+        # row a synthetic UP, so a looser bound opens whatever you were
+        # only scrolling past.
+        d = st.get("down")
+        if d is not None and (x - d[0]) ** 2 + (y - d[1]) ** 2 >= 36:
+            return
+        if is_dir:
+            _pick_ask(("go", name))
+        else:
+            _pick_ask(("sel", (name, idx)))
+    return hit
+
+
+def pick_open():
+    """Is the picker up? For the tests, and for an app that wants to
+    stop feeding keys to something behind a modal."""
+    return _pick[0] is not None
+
+
+def pick_path():
+    """Where the picker is looking. For the tests."""
+    st = _pick[3]
+    return None if st is None else st["cwd"]
+
+
+def pick_ok_live():
+    """Is the OK button showing? `hidden` is write-only on a node, so
+    this is remembered rather than read back — the answer rally's badges
+    and taskbar.layout() give to the same problem."""
+    st = _pick[3]
+    return bool(st and st.get("ok_live"))
+
+
+def pick_sel():
+    """The file selected, or None. For the tests."""
+    st = _pick[3]
+    return None if st is None else st["sel"]
+
+
+def pick_layout():
+    """Where the picker DREW itself: (x, y, w, h, view_x, view_y, row_h).
+
+    surfer nodes cannot be walked from Python, so a test that recomputed
+    this arithmetic would only ever agree with itself — taskbar.layout()
+    exists for the same reason. It is what lets a test put a finger on
+    row 3 rather than on a number it made up.
+    """
+    if _pick[0] is None:
+        return None
+    x0, y0 = (W - PICK_W) // 2, (APP_H - PICK_H) // 2
+    return (x0, y0, PICK_W, PICK_H,
+            x0 + 8, y0 + PICK_TITLE_H, PICK_ROW_H)
+
+
+def pick_rows():
+    """What the picker DREW, as (name, is_dir, live). surfer nodes
+    cannot be walked from Python, so it reports — taskbar.layout()'s
+    answer to the same problem."""
+    st = _pick[3]
+    if st is None:
+        return []
+    lead, ds, files = _pick_listing(st)
+    out = []
+    for n in lead + ds:
+        out.append((n, True, True))
+    for n in files:
+        out.append((n, False, _pick_ok_ext(n, st["exts"])))
+    return out
+
+
+def dismiss_pick():
+    """Take it down. Safe when there is nothing up."""
+    if _pick[0] is not None:
+        _pick[0].destroy()
+        _pick[0] = None
+    # nodes first, then the image they were drawn from — a surfer Image
+    # is not freed when Python drops it. The two ICONS are deliberately
+    # NOT freed: they are shared by every picker the session opens, and
+    # decoding them per dialog would be the same leak the other way up.
+    if _pick[1] is not None:
+        _pick[1].destroy()
+        _pick[1] = None
+    _pick[2] = None
+    _pick[3] = None
+
+
+def pick_tick():
+    """Do what a tap asked for, one frame later."""
+    want = _pick[2]
+    if want is None:
+        return
+    _pick[2] = None
+    st = _pick[3]
+    if st is None:
+        return
+    what, arg = want
+    if what == "go":
+        if arg == "..":
+            st["cwd"] = st["cwd"].rsplit("/", 1)[0] or "/"
+        else:
+            st["cwd"] = "%s/%s" % (st["cwd"].rstrip("/"), arg)
+        _pick_fill()
+    elif what == "sel":
+        st["sel"] = arg[0]
+        p = _bar().palette()
+        for i, bg in enumerate(st["bgs"]):
+            bg.set_color(PICK_SEL if i == arg[1]
+                         else (p.face if i % 2 else p.bar))
+        _pick_sync_ok()
+    elif what == "close":
+        dismiss_pick()
+    elif what == "ok":
+        # the FOLDER you are standing in is the answer when nothing is
+        # selected and the caller said a folder would do
+        name = st["sel"]
+        cb = st["on_ok"]
+        path = ("%s/%s" % (st["cwd"].rstrip("/"), name)) if name \
+            else st["cwd"]
+        if name is None and not st["dirs"]:
+            return
+        dismiss_pick()
+        if cb is not None:
+            cb(path)
 
 
 def launcher_tick():
