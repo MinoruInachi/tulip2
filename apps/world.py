@@ -51,6 +51,10 @@ C_DIM = surfer.rgb(150, 158, 180)
 C_OK = surfer.rgb(120, 220, 150)
 C_WARN = surfer.rgb(240, 150, 120)
 C_TAB = surfer.rgb(24, 27, 40)
+C_FIELD = surfer.rgb(30, 34, 48)
+C_FIELD_ON = surfer.rgb(52, 60, 84)      # a focused field, visibly so
+
+FIELD_H = 30
 
 TAB_H = 34
 PAGE_Y = TAB_H
@@ -82,6 +86,8 @@ class World(ui.App):
     # ------------------------------------------------------------ build
     def build(self):
         self.todo = None           # what the next frame should do
+        self.fields = []           # (textinput, its rect, submit)
+        self.focused = None
         self.items = []
         self.rows = []
         self.detail_id = None
@@ -129,9 +135,7 @@ class World(ui.App):
         page.add(rf)
 
         page.add(surfer.label("search", 224, 15, C_DIM, ui.FONT_SMALL))
-        page.add(surfer.rect(278, 8, 248, 30, C_PANEL))
-        self.q = surfer.textinput(282, 12, 240, C_INK, ui.FONT_SMALL)
-        page.add(self.q)
+        self.q = self._field(page, 278, 8, 248, submit="refresh")
         go = surfer.button(530, 8, 70, 32, "go")
         go.callback = lambda _v: self._ask("refresh")
         page.add(go)
@@ -222,6 +226,68 @@ class World(ui.App):
     def unote(self, s):
         self.u_note_text = s
         self.u_note.set_text(_fit(s, 60))
+
+
+    # ------------------------------------------------------------ fields
+    def _field(self, parent, x, y, w, submit=None, mask=None):
+        """A text field: a rect, a textinput on top, and a way to focus it.
+
+        **A `textinput` HAS NO KEYBOARD OF ITS OWN.** It draws the text and
+        a caret and nothing else — so an app that does not hand it keys has
+        given somebody a box they cannot type in, which is exactly the bug
+        this fixes. `frame()` drains `surfer.keys()` and feeds whichever
+        field is focused; midicontrol's name field is the same bargain.
+
+        It draws no BOX either, hence the rect. The rect is kept because a
+        focused field has to look different from an idle one — `set_color`
+        works on a rect and is a silent no-op on a label, so the colour
+        lives in the rectangle and never in the type (rally's rule).
+
+        The handler is on the GROUP, so the whole plate is the target and
+        not just the sliver either side of the caret.
+        """
+        g = surfer.group(x, y)
+        g.set_clip(w, FIELD_H)
+        bg = surfer.rect(0, 0, w, FIELD_H, C_FIELD)
+        g.add(bg)
+        ti = surfer.textinput(6, 5, w - 12, C_INK, ui.FONT_SMALL)
+        if mask:
+            ti.mask = mask
+        g.add(ti)
+
+        def hit(phase, _x, _y, ti=ti):
+            if phase == surfer.TOUCH_DOWN:
+                self._ask("focus", ti)
+        g.on_touch = hit
+        parent.add(g)
+        self.fields.append((ti, bg, submit))
+        return ti
+
+    def _focus(self, ti):
+        """One field at a time, and it SHOWS. Nothing else here can tell
+        you where your typing is going."""
+        self.focused = ti
+        for f, bg, _sub in self.fields:
+            f.focus(f is ti)
+            bg.set_color(C_FIELD_ON if f is ti else C_FIELD)
+
+    def _focus_next(self):
+        live = [f for f in self.fields if not self._field_hidden(f[0])]
+        if not live:
+            return
+        names = [f[0] for f in live]
+        i = names.index(self.focused) + 1 if self.focused in names else 0
+        self._focus(names[i % len(names)])
+
+    def _field_hidden(self, ti):
+        """Which fields are reachable depends on which panel is up. A
+        `hidden` node cannot be asked, so this reads the app's own record
+        of what is open — the same reason every status line is mirrored."""
+        if ti in (self.s_name, self.s_pw, self.s_email):
+            return not self.signin_open
+        if ti is self.u_desc:
+            return not self.upload_open
+        return self.signin_open or self.upload_open or self.picker_open
 
     # ----------------------------------------------------------- detail
     def _build_detail(self):
@@ -345,26 +411,20 @@ class World(ui.App):
         g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BG))
         g.add(surfer.label("tulip world", x0 + 16, y0 + 12, C_INK,
                            ui.FONT_BIG))
-        g.add(surfer.label("a name and a password. the e-mail is only for "
-                           "resetting it.", x0 + 16, y0 + 50, C_DIM,
+        g.add(surfer.label("a username and a password. the e-mail is only "
+                           "for resetting it.", x0 + 16, y0 + 50, C_DIM,
                            ui.FONT_SMALL))
 
-        def field(label, dy):
-            g.add(surfer.label(label, x0 + 16, y0 + dy + 4, C_DIM,
+        def field(label, dy, mask=None):
+            g.add(surfer.label(label, x0 + 16, y0 + dy + 6, C_DIM,
                                ui.FONT_SMALL))
-            g.add(surfer.rect(x0 + 106, y0 + dy - 4, dw - 132, 28,
-                              C_PANEL))
-            ti = surfer.textinput(x0 + 110, y0 + dy, dw - 140, C_INK,
-                                  ui.FONT_SMALL)
-            g.add(ti)
-            return ti
+            return self._field(g, x0 + 116, y0 + dy, dw - 146, mask=mask)
 
-        self.s_name = field("name", 84)
-        self.s_pw = field("password", 118)
-        self.s_email = field("e-mail", 152)
+        self.s_name = field("username", 84)
         # The buffer is untouched -- the mask is only what is DRAWN, so
         # the password still posts as typed.
-        self.s_pw.mask = "*"
+        self.s_pw = field("password", 122, mask="*")
+        self.s_email = field("e-mail", 160)
 
         self.s_mail = surfer.checkbox(x0 + 110, y0 + 190)
         g.add(self.s_mail)
@@ -402,8 +462,8 @@ class World(ui.App):
     def do_register(self):
         n, p = self.s_name.text or "", self.s_pw.text or ""
         if len(n) < 2 or len(p) < 8:
-            return self.snote("a name, and a password of at least "
-                                        "8 characters")
+            return self.snote("a username, and a password of at "
+                              "least 8 characters")
         self.snote("making the account ...")
 
         def landed(r):
@@ -550,10 +610,8 @@ class World(ui.App):
         g.add(self.u_what)
         g.add(surfer.label("what is it?", x0 + 16, y0 + 78, C_DIM,
                            ui.FONT_SMALL))
-        g.add(surfer.rect(x0 + 12, y0 + 96, dw - 24, 28, C_PANEL))
-        self.u_desc = surfer.textinput(x0 + 16, y0 + 100, dw - 32, C_INK,
-                                       ui.FONT_SMALL)
-        g.add(self.u_desc)
+        self.u_desc = self._field(g, x0 + 12, y0 + 96, dw - 24,
+                                  submit="send")
         img = surfer.button(x0 + 16, y0 + 140, 130, 34, "picture...")
         img.callback = lambda _v: self._ask("pick_image")
         g.add(img)
@@ -654,10 +712,8 @@ class World(ui.App):
                                     ui.FONT_MONO)
         self.grid.x_pos, self.grid.y_pos = 12, 10
         page.add(self.grid)
-        page.add(surfer.rect(8, PAGE_H - 56, W - 132, 30, C_PANEL))
-        self.say_in = surfer.textinput(12, PAGE_H - 52, W - 140, C_INK,
-                                       ui.FONT_SMALL)
-        page.add(self.say_in)
+        self.say_in = self._field(page, 8, PAGE_H - 56, W - 132,
+                                  submit="say")
         sb = surfer.button(W - 118, PAGE_H - 56, 100, 34, "say")
         sb.callback = lambda _v: self._ask("say")
         page.add(sb)
@@ -716,7 +772,44 @@ class World(ui.App):
         """A handler's whole vocabulary. See the module docstring."""
         self.todo = (what, arg)
 
+    def _keys(self):
+        """Hand the keyboard to whichever field is focused.
+
+        A textinput has no keyboard of its own — this is the loop that
+        makes every box in this app typable, and without it they draw a
+        caret and accept nothing. midicontrol's window is the same
+        bargain.
+
+        Tab and Down move on, Enter does the obvious thing where there IS one
+        (search, say, send) and moves on where there are two buttons and
+        no obvious default. ^Q is never seen here: the host takes it out
+        of the queue before the app runs.
+        """
+        for k in surfer.keys():
+            if self.focused is None:
+                continue
+            # There is no KEY_TAB: surfer's hal pushes Tab as TEXT 0x09,
+            # because SDL only sometimes emits it and the control-character
+            # filter eats it otherwise. ^Tab (0x1e) never arrives here at
+            # all — the host takes it to switch apps.
+            if (k[0] == surfer.KEY_TEXT and k[1] == "\t") or \
+                    k[0] == surfer.KEY_DOWN:
+                self._focus_next()
+                continue
+            if k[0] == surfer.KEY_ENTER:
+                sub = None
+                for f, _bg, s_ in self.fields:
+                    if f is self.focused:
+                        sub = s_
+                if sub:
+                    self._ask(sub)
+                else:
+                    self._focus_next()
+                continue
+            self.focused.key(k)
+
     def frame(self):
+        self._keys()
         job, arg = self.todo if self.todo else (None, None)
         self.todo = None
         if job == "refresh":
@@ -729,12 +822,18 @@ class World(ui.App):
             self.do_download()
         elif job == "delete":
             self.do_delete()
+        elif job == "focus":
+            self._focus(arg)
         elif job == "signin":
             self.signin.hidden = False
             self.signin_open = True
+            # A dialog you have to tap before you can type is a dialog
+            # that looks broken for the first second.
+            self._focus(self.s_name)
         elif job == "close_signin":
             self.signin.hidden = True
             self.signin_open = False
+            self._focus(self.q)
         elif job == "register":
             self.do_register()
         elif job == "login":

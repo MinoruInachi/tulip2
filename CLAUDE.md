@@ -3976,6 +3976,19 @@ knowing before writing the next app:
   slider, knob and colorpicker. It also draws TEXT AND NOTHING ELSE, so a
   field is a rect with one of these on top, and `.mask = "*"` is how a
   password field hides itself while the buffer stays as typed.
+- **AND IT HAS NO KEYBOARD OF ITS OWN.** An app that does not drain
+  `surfer.keys()` and hand them to the focused field has given somebody a
+  box that draws a caret and accepts nothing — reported from the mac as
+  "I cannot focus these boxes to type in them", and invisible to every
+  test that ASSIGNS `.text` instead of typing into it. `world` keeps a
+  `self.fields` list, focuses on a tap and on a dialog opening, shows
+  which one has the keys by recolouring its RECT (a label cannot change
+  colour), and routes in `frame()`. midicontrol's window is the same
+  bargain one field wide.
+- **There is no `KEY_TAB`.** Tab arrives as `KEY_TEXT` with `"\t"`,
+  because SDL only sometimes emits 0x09 and the control-character filter
+  eats it otherwise; surfer's hal pushes it explicitly. ^Tab (0x1e) never
+  reaches an app at all — the host takes it to switch.
 - **MicroPython's `str` has no `ljust`** — the same family of gap as the
   missing `isalnum` that once spun the editor until the OOM killer
   arrived. Pad by hand.

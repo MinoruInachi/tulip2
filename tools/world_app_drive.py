@@ -84,6 +84,55 @@ app.do_register()
 check("register lands and the app knows who I am",
       settle(lambda: worldnet.whoami() == "appdriver"), worldnet.whoami())
 
+# ---- TYPING, through surfer's own key queue -----------------------------
+# The checks above set `.text` directly, which is exactly why they did not
+# catch the bug this section exists for: a surfer textinput has NO
+# KEYBOARD OF ITS OWN, so an app that never drains surfer.keys() draws a
+# caret and accepts nothing. Reported from the mac as "I cannot focus
+# these boxes to type in them", and invisible to every test that assigns
+# the field instead of typing into it.
+app._ask("close_signin")
+spin(2)
+app._ask("signin")
+spin(3)
+check("opening sign-in focuses the first field",
+      app.focused is app.s_name, str(app.focused))
+
+app.s_name.text = ""
+for ch in "typed-in":
+    surfer._key(surfer.KEY_TEXT, ch, False)
+spin(4)
+check("KEYS REACH THE FOCUSED FIELD", app.s_name.text == "typed-in",
+      repr(app.s_name.text))
+
+surfer._key(surfer.KEY_TEXT, "\t", False)
+spin(3)
+check("tab moves to the next field", app.focused is app.s_pw,
+      str(app.focused))
+app.s_pw.text = ""              # it still holds the register password
+for ch in "secret":
+    surfer._key(surfer.KEY_TEXT, ch, False)
+spin(4)
+check("...and the password takes keys too", app.s_pw.text == "secret",
+      repr(app.s_pw.text))
+check("...while still being MASKED on screen", app.s_pw.mask == "*",
+      repr(app.s_pw.mask))
+
+# a tap on a field focuses it -- through the queue, on the group
+app._ask("focus", app.s_email)
+spin(2)
+check("focus follows a tap", app.focused is app.s_email)
+
+app._ask("close_signin")
+spin(3)
+check("closing hands focus back to the search box",
+      app.focused is app.q, str(app.focused))
+for ch in "query":
+    surfer._key(surfer.KEY_TEXT, ch, False)
+spin(3)
+check("...which is typable too", app.q.text == "query", repr(app.q.text))
+app.q.text = ""
+
 # ---- uploading, so there is something to look at ------------------------
 with open("app_probe.bin", "wb") as f:
     f.write(bytes(range(256)) * 8)
