@@ -24,9 +24,40 @@
       maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Tulip 5</title>
 <style>
+  /* THE VIEWPORT IS `dvh`, NOT `vh`, AND ON A PHONE THAT IS THE WHOLE
+     BUG. On iOS Safari `100vh` is the LARGE viewport -- the height the
+     page would have if the URL bar and tab bar were hidden -- so with
+     that chrome on screen, which in landscape is most of the time, the
+     canvas gets sized taller than what you can actually see. `overflow:
+     hidden` then clips it and nothing scrolls, so the top of the console
+     and the whole task bar are simply gone with no way to reach them.
+     Reported from an iPhone in landscape, and it looks like a Tulip
+     layout fault rather than a CSS one.
+
+     `dvh` is the viewport as it is RIGHT NOW, chrome included, which is
+     what "fit on the screen" has to mean. The plain `vh` line stays
+     first as the fallback: a browser that does not know dvh ignores the
+     second declaration and gets the old behaviour.
+
+     The page cannot scroll, so Safari never collapses its chrome, so dvh
+     stays put and the canvas does not resize under your finger. */
+  :root {
+    --sat: env(safe-area-inset-top, 0px);
+    --sab: env(safe-area-inset-bottom, 0px);
+    --sal: env(safe-area-inset-left, 0px);
+    --sar: env(safe-area-inset-right, 0px);
+    --hw: 44px;                      /* room kept for the hardware strip */
+  }
   html, body { margin: 0; background: #12141a; height: 100%; }
   body { display: flex; flex-direction: column; align-items: center;
-         justify-content: center; overflow: hidden; }
+         justify-content: center; overflow: hidden;
+         /* viewport-fit=cover puts the page UNDER the notch, so the
+            insets are what keeps the machine clear of it -- in landscape
+            the Dynamic Island is beside the canvas, not above it */
+         padding: var(--sat) var(--sar) var(--sab) var(--sal);
+         box-sizing: border-box;
+         height: 100vh;
+         height: 100dvh; }
   /* THE CANVAS IS ALWAYS 1024x600 OF PIXELS and is only ever SCALED to
      fit — surfer renders one framebuffer at one size, and stretching it
      in CSS keeps every layout number in the whole system true. The
@@ -35,7 +66,12 @@
      scales pointer coordinates by the canvas rect, so taps still land
      where they look. */
   canvas { outline: none; display: block;
-           width: min(100vw, calc((100vh - 44px) * 1024 / 600));
+           width: min(calc(100vw - var(--sal) - var(--sar)),
+                      calc((100vh - var(--hw) - var(--sat) - var(--sab))
+                           * 1024 / 600));
+           width: min(calc(100dvw - var(--sal) - var(--sar)),
+                      calc((100dvh - var(--hw) - var(--sat) - var(--sab))
+                           * 1024 / 600));
            height: auto; aspect-ratio: 1024 / 600;
            touch-action: none; }   /* no double-tap zoom over the machine */
   #status { position: fixed; top: 8px; left: 12px; color: #78808f;
@@ -48,8 +84,14 @@
         padding: 6px 8px; color: #78808f; font: 13px system-ui;
         box-sizing: border-box; }
   /* a phone in landscape has no room for the strip at all: the machine
-     is what you came for, so the chrome goes rather than the screen */
-  @media (max-height: 480px) { #hw { display: none; } }
+     is what you came for, so the chrome goes rather than the screen.
+     And when it goes, STOP RESERVING ITS 44px -- otherwise the canvas is
+     sized for a strip that is not there and comes out smaller than it
+     needs to be, on exactly the screen with the least room to give. */
+  @media (max-height: 480px) {
+    #hw { display: none; }
+    :root { --hw: 0px; }
+  }
   /* The soft-keyboard toggle. FIXED to the viewport's bottom right,
      which is empty in both orientations: the canvas is letterboxed
      vertically in portrait (1024x600 is much wider than a phone) and

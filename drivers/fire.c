@@ -328,8 +328,13 @@ static mp_obj_t c_fire_bench(size_t n_args, const mp_obj_t *args)
 {
     int n = n_args > 0 ? mp_obj_get_int(args[0]) : 200000;
     if (n < 1000) n = 1000;
-    static volatile float fsink;
-    static volatile int32_t isink;
+    /* WRITTEN AND NEVER READ, on purpose: they exist so the optimiser
+     * cannot delete the loops whose results land in them. The esp32
+     * build downgrades -Wunused-but-set-variable; emscripten's does not
+     * and -Werror stops the build, so say so rather than inventing a
+     * read that would itself be measured. */
+    static volatile float fsink __attribute__((unused));
+    static volatile int32_t isink __attribute__((unused));
     uint32_t t0;
     mp_obj_t out[7];
 
