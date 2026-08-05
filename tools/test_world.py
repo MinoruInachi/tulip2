@@ -80,7 +80,7 @@ try:
                  # The port rides in the ENVIRONMENT, not in argv:
                  # MicroPython's built-in `sys` is immutable, so
                  # `sys.argv = [...]` raises rather than being ignored.
-                 WORLD_PORT=str(PORT),
+                 WORLD_PORT=str(PORT), WORLD_WORK=work,
                  SURF_REPL_FEED="exec(open('%s').read())\n"
                                 % os.path.join(
                                     ROOT, "tools/world_app_drive.py"),

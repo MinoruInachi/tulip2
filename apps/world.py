@@ -93,6 +93,7 @@ class World(ui.App):
         self.detail_id = None
         self.pending = None        # an in-flight request we are showing
         self.chat_last = 0
+        self.chat_req = None
         self.chat_lines = []
         self.tick = 0
         self.pick_cb = None
@@ -728,7 +729,19 @@ class World(ui.App):
         self.say_in.text = ""
 
     def poll_chat(self):
-        worldnet.chat(since=self.chat_last, done=self._chat_landed)
+        """One poll in flight at a time.
+
+        Without this, sending a line starts a poll AND the periodic one
+        can fire in the same breath -- two requests carrying the same
+        `since`, both answered with the same new message. That is not
+        theoretical: it is what "chats appear twice when I send them"
+        was. The id filter below makes the duplicate harmless even so;
+        this stops the pointless second request.
+        """
+        if self.chat_req is not None and not self.chat_req.done():
+            return
+        self.chat_req = worldnet.chat(since=self.chat_last,
+                                      done=self._chat_landed)
 
     def _chat_landed(self, r):
         d = worldnet._json(r) or {}
@@ -737,6 +750,18 @@ class World(ui.App):
         got = d.get("messages") or []
         if got:
             for m in got:
+                # THE ID DECIDES, not the fact it arrived. `since` is
+                # applied by the server when the request is SENT, so two
+                # polls that overlap are both told about the same message
+                # and appending on arrival shows it twice.
+                if m["id"] <= self.chat_last:
+                    continue
+                # Advanced per message, and from the message -- NOT from
+                # the reply's `last`, which is the newest id in the whole
+                # room. With more new messages than fit one page, that
+                # would step past the ones this answer did not carry and
+                # they would never be shown.
+                self.chat_last = m["id"]
                 who = _fit(m["who"], 12)
                 # Wrapped to the grid, with the continuation indented under
                 # the name -- a chat line that runs off the right edge is
@@ -754,7 +779,10 @@ class World(ui.App):
                     body = body[len(cut):].lstrip()
                     first = False
             self.chat_lines = self.chat_lines[-200:]
-        self.chat_last = d.get("last", self.chat_last)
+        else:
+            # Nothing new: the room's own high-water mark is safe to adopt
+            # and keeps `since` honest if messages were pruned.
+            self.chat_last = max(self.chat_last, d.get("last", 0))
         self._draw_chat()
 
     def _draw_chat(self):

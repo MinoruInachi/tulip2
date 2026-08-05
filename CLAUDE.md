@@ -3998,6 +3998,31 @@ knowing before writing the next app:
   `print` in there is the ON-GLASS console, so a test that reports with
   it reports into a window nobody is capturing; `sys.stdout.write`.
 
+**CHAT DEDUPES BY ID, NOT BY ARRIVAL.** `since` is applied by the server
+when a request is SENT, so two polls that overlap are both told about the
+same message — and sending a line starts one poll while the periodic one
+may already be in the air. Appending on arrival showed everything you
+said twice. The id filter makes it idempotent; a single-flight guard
+stops the pointless second request. `chat_last` also advances FROM THE
+MESSAGE and never from the reply's `last`, which is the newest id in the
+whole room: with more new messages than fit one page, adopting it would
+step past the ones that answer did not carry and they would never appear.
+
+**`prefs.save()` WRITES `sorted(DEFAULTS)` AND NOTHING ELSE.** A key that
+only ever gets `prefs.set()` lives for the session and is gone at the
+next boot — silently, because setting it works and reading it back in the
+same session works. worldnet's token did exactly that and signing in
+looked like it had stuck. Anything meant to persist has to be in that
+dict; `world_token` and `world_name` are.
+
+**A TEST THAT WRITES FILES MUST CHDIR FIRST.** `fs.setup()` chdirs into
+the user's real Tulip directory at boot, so a driver running inside a
+booted machine writes among somebody's actual apps and songs. The world
+app driver did, for a while — `app_folder/` ended up nested nine deep in
+a real user directory, each run tarring the last run's leftovers. It
+takes a scratch directory from the environment now, and puts the real
+prefs back when it is done.
+
 `make test-world` is now two stages: the protocol with no screen, then
 the app booted for real. The app half checks what a screenshot cannot —
 a tap reaching a row THROUGH surfer's touch queue (a handler on the

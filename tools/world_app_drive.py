@@ -32,6 +32,14 @@ sys.path.insert(0, ".")
 import os                                           # noqa: E402
 PORT = int(os.getenv("WORLD_PORT") or "8079")
 
+# INTO A SCRATCH DIRECTORY FIRST. tulip's fs.setup() chdirs into the
+# user's real Tulip folder at boot, so a driver that writes files -- and
+# this one writes several, by design -- drops them among somebody's actual
+# apps and songs. It did, for a while: app_folder/ nested nine deep in a
+# real user directory before anyone noticed.
+_work = os.getenv("WORLD_WORK") or "."
+os.chdir(_work)
+
 import net                                          # noqa: E402
 import worldnet                                     # noqa: E402
 worldnet.SERVER = "http://127.0.0.1:%d" % PORT
@@ -57,6 +65,11 @@ def check(what, ok, detail=""):
 
 app = ui.current().owner
 check("the app came up", isinstance(app, world.World))
+
+# The token is a PREF, so registering below writes the real settings file.
+# Keep what was there and put it back at the end.
+import prefs                                        # noqa: E402
+_saved = (prefs.get("world_token", ""), prefs.get("world_name", ""))
 
 
 def spin(n=40):
@@ -226,6 +239,25 @@ check("...and it comes back into the grid's lines",
                          for l in app.chat_lines)),
       str(app.chat_lines[-2:]))
 
+# THE DUPLICATE. Sending starts a poll and the periodic one can fire in
+# the same breath: two requests carrying the same `since`, both answered
+# with the same new message. Reported as "chats appear twice when I send
+# them". Forced here by polling twice back to back before either lands --
+# the in-flight guard stops one, so this reaches past it and calls
+# worldnet directly, which is the shape the bug actually had.
+# The message has to EXIST before the two polls go out, or they both
+# answer with nothing and the race never happens -- which is exactly how
+# the first version of this test passed against the unfixed app.
+mark = "a line said exactly once"
+posted = worldnet.say(mark)
+settle(lambda: posted.done())
+worldnet.chat(since=app.chat_last, done=app._chat_landed)
+worldnet.chat(since=app.chat_last, done=app._chat_landed)
+spin(80)
+check("a sent line appears EXACTLY ONCE, not twice",
+      sum(1 for l in app.chat_lines if mark in l) == 1,
+      "%d copies" % sum(1 for l in app.chat_lines if mark in l))
+
 long_one = "word " * 60
 app.say_in.text = long_one
 app.do_say()
@@ -235,6 +267,10 @@ check("a long line WRAPS rather than running off the grid",
 check("...and every line fits the grid",
       all(len(l) <= world.CHAT_COLS for l in app.chat_lines),
       str(max(len(l) for l in app.chat_lines)))
+
+prefs.set("world_token", _saved[0])
+prefs.set("world_name", _saved[1])
+prefs.save()
 
 out("")
 if fails:

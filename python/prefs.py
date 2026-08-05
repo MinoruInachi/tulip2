@@ -53,6 +53,16 @@ DEFAULTS = {
     # floors it well above 0: a screen you cannot read is a screen you
     # cannot find this control on.
     "brightness": 1.0,
+    # TULIP WORLD's credential and the name it belongs to. They are here
+    # rather than in appdata because the PROMPT uses them as much as the
+    # app does — the machine's credential, the way the wifi password is.
+    #
+    # AND THEY HAVE TO BE IN THIS DICT AT ALL: save() writes
+    # `sorted(DEFAULTS)` and nothing else, so a key that only ever gets
+    # `prefs.set()` lives for the session and is gone at the next boot.
+    # worldnet did exactly that and signing in looked like it worked.
+    "world_token": "",
+    "world_name": "",
 }
 
 _v = dict(DEFAULTS)
