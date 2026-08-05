@@ -91,9 +91,16 @@ def check(path, out):
 # DEL is the exception and is deliberate: pye and vt.py carry \x7f as a
 # key code, never as something to draw.
 def drawable():
-    """The codepoints every surfer face carries, from SURF_RANGE_BASE."""
-    fb = os.path.join(os.path.dirname(os.path.dirname(
-        os.path.abspath(__file__))), "surfer", "tools", "fontbake.c")
+    """The codepoints every surfer face carries.
+
+    SURF_RANGE_BASE is what a FACE is baked with; the emoji set is what
+    every face FALLS BACK to, so a codepoint in either one draws. Both
+    are read from surfer rather than written down here, gen_amy_kwmap's
+    rule — this check went stale once already, when the fonts gained
+    Latin-1 and it was still hardcoding "> 126".
+    """
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    fb = os.path.join(root, "surfer", "tools", "fontbake.c")
     try:
         src = open(fb, encoding="utf-8").read()
     except OSError:
@@ -112,6 +119,19 @@ def drawable():
             ok.update(range(int(a), int(b) + 1))
         else:
             ok.add(int(part))
+
+    # ...plus every emoji surfer bakes. A literal 🔥 in a string is fine
+    # now and the lint must not call it a hole; one that is NOT in the
+    # set still is, which is the whole point of reading the file.
+    try:
+        with open(os.path.join(root, "surfer", "assets", "emoji", "set.txt"),
+                  encoding="utf-8") as f:
+            for line in f:
+                line = line.split("#")[0].split()
+                if len(line) == 2:
+                    ok.add(int(line[1], 16))
+    except OSError:
+        pass                                 # no set: base range only
     return ok
 
 

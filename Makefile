@@ -535,6 +535,16 @@ test-friend: mac
 		$(MPY_UNIX) $(abspath tools/test_friend.py)
 .PHONY: test-friend
 
+# headless: emoji. A screenshot cannot show any of this — the wrong
+# atlas draws a plausible piece of a letter, a wide glyph clipped to one
+# cell is a convincing narrow picture, and a name that is not in the set
+# drawing anything at all would be undetectable downstream. So it reads
+# the FRAMEBUFFER for the grid half and drives the sheet's taps through
+# surfer's own touch queue.
+test-emoji: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		$(MPY_UNIX) $(abspath tools/test_emoji.py)
+
 test-taskbar: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_taskbar.py)

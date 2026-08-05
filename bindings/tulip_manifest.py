@@ -137,6 +137,10 @@ module("midicontrol.py", base_path=APPS)
 module("audioview.py", base_path=APPS)
 # every baked font on screen, paged
 module("fontshow.py", base_path=APPS)
+# the emoji set, searchable — and the proof that a codepoint no text face
+# carries draws as a picture in BOTH text paths. No art to freeze: the
+# atlas is a surfer built-in face like any other
+module("emoji.py", base_path=APPS)
 # fonts, console colour, volume, wifi, the clock
 module("settings.py", base_path=APPS)
 # Mille Bornes, card faces drawn at load time from surfer shapes — no

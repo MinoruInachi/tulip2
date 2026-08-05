@@ -1,0 +1,216 @@
+"""emoji — the set, searchable, and proof it draws in both text paths.
+
+Emoji are a surfer FALLBACK FACE (see surfer's CLAUDE.md): a codepoint no
+text face carries is found in a colour set instead of becoming '?'. So
+there is no emoji API to learn — you put the character in a string and
+draw it the way you draw anything:
+
+    surfer.label("build " + surfer.emoji("check"), x, y, c)
+    grid.set_row(0, "shipped " + surfer.emoji("rocket"))
+
+`surfer.emoji(name)` returns the CHARACTER, so it concatenates. The
+escape works too and always has — MicroPython here has real unicode
+strings on all three targets, so "\\U0001F525" is one character with
+ord() 128293 — but a name is what you can read six months later.
+
+The app is two halves on purpose, because they are two separate pieces
+of C that fail separately: the SHEET is labels (per-glyph blends) and
+the CONSOLE strip is a textgrid (the cell composer, where an emoji owns
+two cells because it is square and a cell is not).
+"""
+import surfer
+
+import ui
+
+W, H = ui.W, ui.APP_H
+
+C_BG = surfer.rgb(24, 26, 32)
+C_TOP = surfer.rgb(40, 44, 54)
+C_PANEL = surfer.rgb(52, 57, 70)
+C_TEXT = surfer.rgb(232, 234, 240)
+C_DIM = surfer.rgb(140, 150, 170)
+C_OK = surfer.rgb(120, 220, 150)
+C_GRID_BG = surfer.rgb(16, 18, 24)
+
+TOP = 46            # the search bar
+# TEN columns, not twelve, and the number comes from the NAME rather than
+# from how many pictures fit. `sparkling_heart` is 15 characters and ui12
+# runs about 6px each, so a 78px cell clipped a third of the set to
+# `arrow_upper_` — two of which are the same string, which is worse than
+# a smaller sheet. 96px holds the longest name in the set.
+COLS = 10
+CELL_W = 96
+CELL_H = 62         # picture + its name under it
+SHEET_Y = TOP + 30
+ROWS = 5
+SHEET_H = ROWS * CELL_H
+
+# The console strip sits under the sheet. Its own height comes from the
+# face, not from a number here — mono16's cell is 10x19 and a hardcoded
+# box would be wrong the moment the house mono font changed.
+GRID_COLS = 58
+GRID_ROWS = 4
+
+
+class Emoji(ui.App):
+    def build(self):
+        root = self.ui
+        root.add(surfer.rect(0, 0, W, H, C_BG))
+        root.add(surfer.rect(0, 0, W, TOP, C_TOP))
+        root.add(surfer.label("emoji", 16, 10, C_TEXT, ui.FONT_BIG))
+
+        self.names = surfer.emoji()          # every name, already sorted
+        self.shown = list(self.names)
+        self.page = 0
+        self.picked = None
+        # what a tap or a button ASKED for; frame() acts on it. Declared
+        # here rather than sprung on frame() by a handler, so the hooks
+        # read the same whether or not anything has been touched yet.
+        self.want_page = None
+        self.want_pick = None
+
+        # search: one field, focused for the life of the app. A textinput
+        # draws text and a caret and nothing else, and the caret is gated
+        # on focus — atlas's note, and the reason this is not a tap away.
+        root.add(surfer.rect(120, 9, 240, 28, C_PANEL))
+        self.q = surfer.textinput(128, 14, 224, C_TEXT, ui.FONT_SMALL)
+        root.add(self.q)
+        self.q.focus(True)
+
+        self.count = surfer.label("", 372, 15, C_DIM, ui.FONT_SMALL)
+        root.add(self.count)
+
+        prev = surfer.button(W - 210, 8, 44, 30, "<")
+        prev.callback = lambda _v: self.turn(-1)
+        root.add(prev)
+        nxt = surfer.button(W - 160, 8, 44, 30, ">")
+        nxt.callback = lambda _v: self.turn(1)
+        root.add(nxt)
+
+        # what a tap reports. A label's text cannot be read back, so the
+        # app keeps its own copy — taskbar.layout()'s answer, and what
+        # make test-emoji asserts against.
+        self.pick_text = ""
+        self.pick = surfer.label("", 16, TOP + 6, C_OK, ui.FONT_MID)
+        root.add(self.pick)
+
+        # ---- the sheet: one group per cell, so the TAP has something to
+        # land on. A handler on the picture's label would leave the name
+        # under it dead and the gap between them live — the settings
+        # font-list bug, which is the easiest mistake here to make twice.
+        self.cells = []
+        for i in range(COLS * ROWS):
+            gx = 16 + (i % COLS) * CELL_W
+            gy = SHEET_Y + (i // COLS) * CELL_H
+            g = surfer.group(gx, gy)
+            g.set_clip(CELL_W - 6, CELL_H - 6)
+            pic = surfer.label("", 4, 2, C_TEXT, ui.FONT_BIG)
+            nm = surfer.label("", 2, 38, C_DIM, ui.FONT_SMALL)
+            g.add(pic)
+            g.add(nm)
+            g.on_touch = self.tapper(i)
+            root.add(g)
+            self.cells.append((g, pic, nm))
+
+        # ---- the console strip: the OTHER paint path ----
+        gy = SHEET_Y + SHEET_H + 10
+        root.add(surfer.label(
+            "a textgrid — an emoji owns two cells, so it can be square",
+            16, gy, C_DIM, ui.FONT_SMALL))
+        self.grid = surfer.textgrid(GRID_COLS, GRID_ROWS, C_TEXT, C_GRID_BG,
+                                    ui.FONT_MONO)
+        self.grid.x_pos, self.grid.y_pos = 16, gy + 22
+        root.add(self.grid)
+
+        self.fill()
+        self.console()
+        self.last_q = self.q.text
+
+    # A tap ASKS and frame() acts — every handler here would otherwise
+    # rebuild labels from inside surfer's own touch dispatch, which is
+    # walking the tree it would be changing. The launcher's rule.
+    def tapper(self, i):
+        def hit(phase, x, y):
+            if phase == surfer.TOUCH_UP:
+                self.want_pick = i
+        return hit
+
+    def turn(self, d):
+        self.want_page = self.page + d
+
+    def query(self):
+        return self.q.text.strip().lower()
+
+    def fill(self):
+        """Draw the current page of the current filter."""
+        per = COLS * ROWS
+        pages = max(1, (len(self.shown) + per - 1) // per)
+        if self.page >= pages:
+            self.page = pages - 1
+        if self.page < 0:
+            self.page = 0
+        start = self.page * per
+        for i, (g, pic, nm) in enumerate(self.cells):
+            k = start + i
+            if k < len(self.shown):
+                name = self.shown[k]
+                pic.set_text(surfer.emoji(name))
+                # the names are long and the cell is 78px; the label
+                # ellipsizes rather than running into its neighbour
+                nm.set_text(name)
+                g.hidden = False
+            else:
+                g.hidden = True
+        self.count.set_text("%d of %d   page %d/%d"
+                            % (len(self.shown), len(self.names),
+                               self.page + 1, pages))
+
+    def console(self):
+        """A few lines of ordinary console text with emoji in them."""
+        e = surfer.emoji
+        self.grid.set_row(0, " $ make test")
+        self.grid.set_row(1, " %s 479 checks, 0 failures  %s"
+                          % (e("check"), e("rocket")))
+        self.grid.set_row(2, " %s 2 warnings   %s cpu 41%%   %s 12:04"
+                          % (e("warning"), e("fire"), e("alarm_clock")))
+        self.grid.set_row(3, " %s%s%s ...and plain text still lines up."
+                          % (e("red_circle"), e("yellow_circle"),
+                             e("green_circle")))
+
+    def frame(self):
+        # the search box is polled rather than driving a callback: a
+        # textinput reports keystrokes, and refiltering per keystroke is
+        # what makes it feel like a filter instead of a form
+        q = self.q.text
+        if q != self.last_q:
+            self.last_q = q
+            n = self.query()
+            self.shown = [x for x in self.names if n in x] if n else list(self.names)
+            self.page = 0
+            self.fill()
+
+        p = self.want_page
+        if p is not None:
+            self.want_page = None
+            self.page = p
+            self.fill()
+
+        i = self.want_pick
+        if i is not None:
+            self.want_pick = None
+            per = COLS * ROWS
+            k = self.page * per + i
+            if k < len(self.shown):
+                name = self.shown[k]
+                self.picked = name
+                self.pick_text = ('%s  surfer.emoji("%s")   ord %d'
+                                  % (surfer.emoji(name), name,
+                                     ord(surfer.emoji(name))))
+                self.pick.set_text(self.pick_text)
+        return True
+
+
+if __name__ == "__main__":
+    surfer.init(W, ui.H)
+
+Emoji().present()

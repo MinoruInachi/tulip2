@@ -3435,6 +3435,64 @@ and a 44-item popup is taller than the screen. Each row draws its own
 name in its own face at its own line height — the only honest way to pick
 a font, and a fixed row height had ui48 writing over its neighbours.
 
+## Emoji
+
+`surfer.emoji("fire")` gives the CHARACTER, so it concatenates:
+
+```python
+surfer.label("build " + surfer.emoji("check"), 10, 10, C)
+grid.set_row(0, "shipped " + surfer.emoji("rocket"))
+```
+
+**There is no emoji API beyond that name lookup, and that is the point.**
+Emoji are a surfer FALLBACK FACE — a codepoint no text face carries is
+found in a colour set instead of becoming `'?'` — so they are drawn by
+`label` and `textgrid` exactly like letters, in both proportional and
+fixed-width text, at whatever size the face is. Nothing in tulip5 had to
+learn a second way to draw a picture. surfer's CLAUDE.md has the design.
+
+**`"\U0001F525"` works too and always has.** All three targets are built
+at MicroPython's EXTRA_FEATURES ROM level, so `MICROPY_PY_BUILTINS_STR_UNICODE`
+is on and an astral-plane escape is ONE character with `ord()` 128293 —
+the "unicode is annoying in MicroPython strings" worry does not apply
+here. The name is for reading it back in six months, not for reaching
+something the escape cannot.
+
+Three things that follow, all of which cost something to find:
+
+- **An emoji owns TWO CELLS in a textgrid**, because it is square and a
+  cell is not. `set_row` therefore advances by DISPLAY width, so the
+  character after an emoji is not written into a cell the emoji covers.
+  **`set_cells` does NOT** — its callers (`Console.write`, and vt.py's
+  per-cell shadow) do their own column arithmetic and a hidden extra
+  advance would desync them. So the console and the editor are not
+  emoji-aware yet; that is a wcwidth problem through vt.py rather than
+  a font one, and it is the obvious next step.
+- **`make lint` reads the emoji set.** The Latin-1 rule is still right —
+  a codepoint no face carries renders as `'?'`, which looks like a font
+  that HAS a `'?'` there — but the set is now part of what *is*
+  drawable, so a literal 🔥 passes and one outside the set still fails.
+  Read from `surfer/assets/emoji/set.txt`, never written down here, for
+  the reason `gen_amy_kwmap.py` gives.
+- **An emoji set is not a face.** `surfer.fonts()` does not list one and
+  `surfer.textgrid(..., "emoji16")` is refused — it would pass the mono
+  test (one box per picture) and then be offered as a console font.
+
+`apps/emoji.py` is the sheet: every name in the set, searchable, paged,
+with a textgrid strip under it because the grid and the label are
+**separate C and fail separately**. `make test-emoji` asserts what a
+screenshot cannot — it reads the FRAMEBUFFER to prove the picture
+reaches its second cell in its own colour, and drives the sheet's taps
+through surfer's touch queue, since a handler on the picture's label
+instead of the cell's group looks identical in an image and is dead
+everywhere the name is.
+
+**The cost is real and it is surfer's**: 403 emoji at 12/16/24px is
+1.6 MB of ARGB against 1.25 MiB for all 45 text faces. Emoji are
+pictures, not shapes, so the A1 packing that makes a font atlas cheap
+cannot apply. Both levers are one edit in surfer — a size out of
+`EMOJI_NAMES`, or lines out of `set.txt`.
+
 ## Fonts: none live here
 
 Every face tulip5 draws is a **surfer built-in, reached by name** —
@@ -4061,6 +4119,12 @@ make test-clock   # headless: the two zone behaviours (a host owns its
                   # own, a device keeps UTC and applies an offset) and
                   # the NTP exchange, through a fake socket -- a test
                   # that reaches the internet fails on a train
+make test-emoji   # headless: emoji in both text paths. A screenshot
+                  # shows none of it -- the wrong atlas draws a
+                  # plausible piece of a letter, a wide glyph clipped to
+                  # one cell is a convincing narrow picture, and a name
+                  # not in the set drawing anything would be undetectable
+                  # downstream. Reads the framebuffer for the grid half
 make test-taskbar # headless: the bar's slot layout at every app count,
                   # which button is sunken, the close boxes, and that
                   # the launcher dismisses on a tap anywhere else
@@ -4145,6 +4209,7 @@ make test-web     # ... in a REAL headless Chrome, driven over the
 `make test`, `make test-synth`, `make test-edit`, `make test-rally`,
 `make test-rally-ui`, `make test-taskbar`, `make test-tracker`,
 `make test-friend`, `make test-midicontrol`, `make test-clock`,
+`make test-emoji`,
 `make test-pixie`, `make test-anim`, `make test-api`, `make test-crash`,
 `make test-nes`
 and `make lint` must
