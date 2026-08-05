@@ -1308,12 +1308,63 @@ the other, so a fixed 735 samples a frame drifts into a click,
 periodically, for ever. `drivers/nes_audio.h` is a lock-free SPSC ring
 plus a control loop, and three things in it are load-bearing:
 
-- **Produce what was CONSUMED, then nudge.** The consumer advances `r` by
-  a block at a time, so the samples it took since the last call is a
-  direct measurement of AMY's rate as seen from the app — no assumption
-  about frame rate at all. The error term is small and only centres the
-  level. Measured at decision time it stays within one AMY block of
-  target, which is as tight as it can be when a frame is 2.9 blocks.
+- **Produce what was DEMANDED, not what was taken — and that distinction
+  is the whole of "the NES runs slow on the P4X".** The consumer advances
+  `r` only when it finds a whole block waiting; an empty ring writes
+  silence and leaves `r` alone. Pacing off `r` therefore means an
+  underrun TELLS THE CONSOLE TO RUN SLOWER, which empties the ring again,
+  which slows it further — a droop that holds itself down. Reported from
+  the bench as "almost 50 on a PAL game and almost 60 on an NTSC one, and
+  you feel the slowdowns", and the arithmetic is the proof: the console's
+  rate came out as the FRACTION OF BLOCKS THAT GOT REAL AUDIO, to a third
+  of a percent (NTSC took 95.2% and ran 57.3 of 60.10; PAL took 97.5% and
+  ran 48.7 of 50.01). Not a slow emulator — an emulator being told to be
+  slow. `nes_aud_demand` counts what AMY asked for on both consumer
+  paths, so a late frame costs a short silence and nothing else: **60.1
+  of 60.10 and 50.1 of 50.01, 100% of blocks fed.**
+- **Three numbers hold the cadence, and each was measured.** Getting the
+  average right is not enough — the picture only moves on a host frame
+  that ran a console frame, so an uneven spread is judder however good
+  the mean is. The TARGET depth must cover the app's WORST frame (it was
+  3 blocks / 17.4 ms against a p90 of 23.7 and a max of 31.2, so a tenth
+  of all frames emptied the ring; 8 blocks is 46 ms). The rate
+  measurement is SMOOTHED, because it is quantised to whole AMY blocks —
+  2.87 fall in a host frame, so raw `consumed` alternates 512 and 768.
+  And the depth gain is GENTLE (1/64, was 1/8), because `level` is
+  sampled at an arbitrary point in a bursty production cycle and a stiff
+  gain hunts. Measured, irregular host frames out of 600, NTSC / PAL:
+  smoothed+1/64 **4% / 16%** (runs of 1), raw+1/64 20% / 20% (runs of 3),
+  smoothed+1/8 23% / 16% (runs of **11**). PAL's 16% is not a fault —
+  50 Hz on a 60 Hz panel must repeat one frame in six, and spreading them
+  evenly is the best there is.
+- **Where the frame actually goes, and what is NOT the problem.**
+  `c_nes.profile()` breaks the phases apart in C, because "the emulator
+  costs 7.9 ms" is four things in a trench coat. Per CONSOLE frame on the
+  P4X: `nes_emulate_frame` **6.9 ms**, of which our palette blit is
+  **2.45** and nofrendo's 6502+PPU **4.5**; `apu_render` 0.19; and per
+  HOST frame the ring copy 0.24 and the image flush 0.48. Compose is
+  SEPARATE and small — 4.4 ms with the NES sprite damaged, of which 2.0
+  is a tick with nothing damaged at all. The task bar, the mixer and the
+  widgets cost nothing per frame; they are composed only when damaged (a
+  whole-screen recompose is 23 ms, and only happens on a change). Zoom is
+  not the cause either — 1x and 2x judder identically once the pacing is
+  right — and the AMY-simulation translator is 0.21 ms.
+- **Internal SRAM was tried and mostly could not be had**, so do not
+  re-run it. nofrendo's 64 KB frame buffer carried `EXT_RAM_BSS_ATTR`
+  from the S3 port it came from, forcing it into PSRAM; it is
+  `NOFRENDO_HOT_BSS` now and lands internal (verified at 0x4ff4c428),
+  and the ROM copy asks for internal first — together worth **4%**, a
+  smaller win than it looks like it should be. The IMAGE is the one that
+  would pay: writing into internal instead of PSRAM measured blit 2.44 ->
+  1.45 and 6502+PPU 4.45 -> 3.96, a 21% saving. It cannot be allocated —
+  ~49 KB of DMA-capable internal is free and a frame wants 114 KB, and
+  the 139 KB block that IS free is IRAM, not byte-addressable. surfer's
+  `image_new(..., fast=True)` exists and falls back silently, so it will
+  simply start working if that ever changes. Two things measured and
+  REFUTED on the way: widening the blit to 32-bit stores changed nothing
+  (2.45 vs 2.44), and "surf_image_fill is 5x quicker than the blit" was a
+  bad benchmark — best-of-20 on the same image measures a cache-hot
+  rewrite, not a cold 114 KB write.
 - **An empty ring writes SILENCE, not the last block again.** AUDIO_EXT
   re-reads that buffer every block, so a producer that stops without the
   consumer being told repeats 256 samples for ever — a buzz, not a pause.

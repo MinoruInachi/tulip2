@@ -66,17 +66,47 @@
 #define NES_AUD_RING 8192
 #define NES_AUD_MASK (NES_AUD_RING - 1)
 
-/* Where the loop steers to. Three AMY blocks is ~17 ms of slack at 44100 --
- * enough to ride out a long frame, short enough not to be heard as lag
- * between a jump and its sound. */
-#define NES_AUD_TARGET (3 * AMY_BLOCK_SIZE)
+/* Where the loop steers to, and it has to cover the app's WORST frame, not
+ * its typical one -- a frame longer than this empties the ring and AMY
+ * gets a hole.
+ *
+ * It was 3 blocks (17.4 ms), chosen against a typical frame. Measured on
+ * the P4X with SMB, the host frame is p50 15.8 ms, p90 23.7 and MAX 31.2:
+ * emulating one NES frame is 7.9 ms on its own and compose takes the rest
+ * of the vsync period, so a tenth of all frames were longer than the whole
+ * ring. Eight blocks is 46 ms, past that maximum, and still an eighth of
+ * the ring. The cost is latency between a jump and its sound, which on an
+ * emulator nobody can pick out; the cost of the old number was a hole in
+ * the audio every tenth frame. */
+#define NES_AUD_TARGET (8 * AMY_BLOCK_SIZE)
 
 static int16_t          nes_aud_ring[NES_AUD_RING];
 static volatile uint32_t nes_aud_w;      /* producer only */
 static volatile uint32_t nes_aud_r;      /* consumer only */
 static volatile bool     nes_aud_on;     /* producing? */
-static uint32_t          nes_aud_last_r; /* producer's view of `r`, for the
-                                          * rate measurement in produce() */
+
+/* SAMPLES AMY ASKED FOR, whether or not the ring had them. This is what
+ * paces the console, and using `r` instead was a bug you could hear.
+ *
+ * The consumer advances `r` ONLY when it finds a whole block waiting; an
+ * empty ring writes silence and leaves `r` alone (see nes_aud_fill). Pace
+ * off `r` and an underrun therefore tells the console to run SLOWER --
+ * which empties the ring again, which slows it further. A droop that
+ * holds itself down.
+ *
+ * It was measured exactly, and the arithmetic is the proof: the console's
+ * rate came out as the FRACTION OF BLOCKS THAT GOT REAL AUDIO, to a third
+ * of a percent. NTSC took 95.2% of the samples amy rendered and ran 57.3
+ * of 60.10 (97.2%); PAL took 97.5% and ran 48.7 of 50.01 (97.4%). Not a
+ * slow emulator -- an emulator being told to be slow.
+ *
+ * Demand is the honest measure because AMY consumes a block every 5.8 ms
+ * no matter what we do. A late frame should cost a short silence and
+ * nothing else; the console keeps its rate and catches up. */
+static volatile uint32_t nes_aud_demand;
+static uint32_t          nes_aud_last_demand;
+/* smoothed samples-consumed-per-call; see nes_aud_frames_due */
+static float             nes_aud_rate;
 #ifndef __EMSCRIPTEN__
 static void (*nes_aud_prev_hook)(void);
 #endif
@@ -109,6 +139,7 @@ static void nes_aud_fill(void)
     static output_sample_type blk[AMY_BLOCK_SIZE * AMY_NCHANS];
 
     uint32_t have = nes_aud_level();
+    nes_aud_demand += AMY_BLOCK_SIZE;   /* asked for, had it or not */
     if (!nes_aud_on || have < AMY_BLOCK_SIZE) {
         memset(blk, 0, sizeof blk);
     } else {
@@ -159,6 +190,7 @@ static uint8_t nes_aud_render(uint16_t osc, SAMPLE *buf, uint16_t len)
     if (osc != nes_aud_osc)
         return nes_aud_prev_render ? nes_aud_prev_render(osc, buf, len) : 0;
 
+    nes_aud_demand += len;              /* asked for, had it or not */
     if (!nes_aud_on || nes_aud_level() < len) {
         for (uint16_t i = 0; i < len; i++)
             buf[i] = 0;
@@ -213,7 +245,9 @@ static void nes_aud_set_osc(int osc)
 
 static void nes_aud_start(void)
 {
-    nes_aud_r = nes_aud_w = nes_aud_last_r = 0;
+    nes_aud_r = nes_aud_w = 0;
+    nes_aud_demand = nes_aud_last_demand = 0;
+    nes_aud_rate = 0.0f;
     nes_aud_owed = 0.0f;
     nes_aud_stalled = 0;
     nes_aud_on = false;          /* stays quiet until the ring has a cushion */
@@ -223,7 +257,9 @@ static void nes_aud_start(void)
 static void nes_aud_stop(void)
 {
     nes_aud_on = false;
-    nes_aud_r = nes_aud_w = nes_aud_last_r = 0;
+    nes_aud_r = nes_aud_w = 0;
+    nes_aud_demand = nes_aud_last_demand = 0;
+    nes_aud_rate = 0.0f;
     nes_aud_owed = 0.0f;
     nes_aud_stalled = 0;
 }
@@ -263,9 +299,9 @@ static int nes_aud_frames_due(uint32_t now_us)
     if (base <= 0)
         return nes_aud_frames_due_wall(now_us);
 
-    uint32_t r        = nes_aud_r;
-    uint32_t consumed = r - nes_aud_last_r;
-    nes_aud_last_r = r;
+    uint32_t d        = nes_aud_demand;
+    uint32_t consumed = d - nes_aud_last_demand;
+    nes_aud_last_demand = d;
 
     /* THE AUDIO CLOCK CAN DIE, and the console must not die with it. The
      * consumer is AMY's render thread; on a desktop that is a CoreAudio
@@ -287,9 +323,48 @@ static int nes_aud_frames_due(uint32_t now_us)
     float want;
     if (!nes_aud_on) {
         want = (float)base;
+        nes_aud_rate = (float)base;
     } else {
+        /* SMOOTH THE RATE, because the raw measurement is quantised to
+         * whole AMY blocks and the console can see the quantisation.
+         * 2.87 blocks fall inside a host frame, so `consumed` alternates
+         * 512 and 768 -- and an NTSC cart, which wants a steady one frame
+         * per host frame on this panel, instead ran two on 36 of 300 and
+         * none on 37. The average was right and the MOTION was not, which
+         * is judder by another name.
+         *
+         * Safe to lag, because the depth term below is what actually
+         * holds the console to AMY's clock: this only decides how the
+         * same number of frames is spread out.
+         *
+         * Both halves of this earn their place -- measured on the P4X,
+         * irregular host frames out of 600, NTSC / PAL:
+         *
+         *   smoothed + gain 1/64    4% / 16%   (runs of 1)
+         *   RAW      + gain 1/64   20% / 20%   (runs of 3)
+         *   smoothed + gain 1/8    23% / 16%   (runs of 11)
+         *
+         * PAL's 16% is not a fault: 50 Hz on a 60 Hz panel must repeat
+         * one frame in six, and doing it evenly is the best there is. */
+        if (nes_aud_rate <= 0.0f)
+            nes_aud_rate = (float)consumed;
+        else
+            nes_aud_rate += ((float)consumed - nes_aud_rate) * 0.125f;
+
+        /* GENTLY. The depth term only has to stop slow drift, and it is
+         * read at an arbitrary point in a BURSTY production cycle -- a
+         * whole frame's samples go in at once, so `level` swings by a
+         * frame's worth (735 at NTSC) depending on when it is sampled.
+         * At a gain of 1/8 that is +/-92 samples of "want", i.e. an extra
+         * console frame roughly every eight -- and measured on the P4X it
+         * was exactly that: 73 doubled frames and 66 dropped ones in 600,
+         * in runs up to 11. The average rate was right and the cadence
+         * was hunting, which is what judder is.
+         *
+         * 1/64 corrects a full frame of error in about a second, which is
+         * far quicker than anything that can drift a ring this deep. */
         int32_t err = (int32_t)NES_AUD_TARGET - (int32_t)nes_aud_level();
-        want = (float)consumed + (float)err / 8.0f;
+        want = nes_aud_rate + (float)err / 64.0f;
         if (want < 0.0f) want = 0.0f;
     }
 
