@@ -152,9 +152,11 @@ module("rally.py", base_path=APPS)
 # with no .nes of its own still boots something on every target.
 module("nes.py", base_path=APPS)
 module("nes_fallback.py", base_path=GEN)
-# a fragment shader per pixel, in C (drivers/fire.c behind `c_fire`),
-# rendered small and scaled up by the sprite. Python side only, no art
-module("fire.py", base_path=APPS)
+# the procedural drawing demos, in one window: generators (noise,
+# perlin, plasma, gradients, SDFs, the fire) and filters (blur,
+# bloom, crt, grade, sobel, feedback). C is drivers/shade.c and
+# drivers/fire.c; this is the whole Python side and there is no art
+module("shaders.py", base_path=APPS)
 # Klondike and Golf, with Kenney's deck baked into one atlas
 module("solitaire.py", base_path=APPS)
 module("card_assets.py", base_path=GEN)

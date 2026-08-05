@@ -141,6 +141,10 @@ target_sources(usermod_surfer INTERFACE
     ${DRIVERS_DIR}/nes.c
     # ---- c_fire: a fragment shader per pixel, in C ----
     ${DRIVERS_DIR}/fire.c
+    ${DRIVERS_DIR}/shade.c
+    # ...and the PIE spike beside it. Assembly, so DEVICE ONLY --
+    # the desktop/web fragment deliberately does not list it.
+    ${DRIVERS_DIR}/pie_spike.S
     ${NOFRENDO_SOURCES}
 )
 
