@@ -84,12 +84,34 @@ with open("wt_src/sub/two.bin", "wb") as f:
 blob = worldnet.tar_dir("wt_src")
 check("a tar is a whole number of 512-byte blocks",
       len(blob) % 512 == 0, str(len(blob)))
-n = worldnet.untar(blob, "wt_out")
+
+# EXPAND INTO A DESTINATION NAMED AFTER THE ARCHIVE, because that is the
+# only thing save() ever does — and it is the case this test used to
+# miss. It untarred `wt_src` into `wt_out` and asserted
+# `wt_out/wt_src/...`, where two different names make a doubled prefix
+# look like ordinary nesting. In the real one they are the SAME name, so
+# a download of `trippy` landed at `trippy/trippy/main.py`, ui.app_folder
+# found no `trippy/main.py`, and run("trippy") silently started nothing.
+# save() expands under a destination named after the ITEM, and the item
+# is the folder, so dest's last segment is the archive's own root. That
+# is the shape to reproduce — hence a parent directory rather than a
+# differently-named sibling.
+worldnet._mkdirs("wt_dl")
+n = worldnet.untar(blob, "wt_dl/wt_src")
 check("...and it expands to the same file count", n == 2, str(n))
-with open("wt_out/wt_src/sub/two.bin", "rb") as f:
+with open("wt_dl/wt_src/sub/two.bin", "rb") as f:
     back = f.read()
 check("...with the bytes intact through tar and back",
       back == bytes(range(256)), "%d bytes" % len(back))
+check("...NOT nested under its own name again",
+      not worldnet._exists("wt_dl/wt_src/wt_src"),
+      "wt_dl/wt_src/wt_src exists")
+
+# a foreign archive whose root is NOT the destination keeps its root:
+# stripping is about our own doubled prefix, not about flattening
+n2 = worldnet.untar(blob, "wt_other")
+check("a root that is not the destination is kept",
+      worldnet._exists("wt_other/wt_src/sub/two.bin"), str(n2))
 
 # a hostile archive: a member that climbs out
 evil = bytearray()

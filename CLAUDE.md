@@ -3928,6 +3928,34 @@ folding it into friend would mean friend's restarts dropping somebody's
 upload. `railway.json` already picks the app by variable, so the third
 service is `RAILWAY_APP_MODULE=world_api` and no new file.
 
+**AN ARCHIVE IS ROOTED AT ITS OWN FOLDER, SO EXPANDING IT UNDER A
+FOLDER OF THE SAME NAME NESTS IT TWICE.** `tar_dir` writes members as
+`trippy/main.py`, and `save()` expanded them under a destination named
+after the item — so a downloaded app landed at `trippy/trippy/main.py`.
+
+Nothing complained anywhere. `ui.app_folder` looks for `trippy/main.py`,
+found none, and fell through to `__import__("trippy")` on a directory
+with no `__init__.py`, which in MicroPython imports nothing, runs
+nothing and raises nothing — so `run("trippy")` handed back whatever was
+already on screen. Reported from the bench as a game downloaded from
+World that answers `<UIScreen object at ...>` and never starts, which is
+the exact failure `app_folder`'s own docstring already described. It
+guarded the import and not the unpack.
+
+`untar` drops a leading segment that IS the destination now. Stripping
+rather than expanding at `"."` keeps the containment: every member still
+lands under `dest`, so a hostile archive cannot write a directory of its
+own choosing beside the user's files.
+
+**And the test had the bug written into it.** It tarred `wt_src`,
+expanded into `wt_out`, and asserted `wt_out/wt_src/...` — two different
+names, where a doubled prefix is indistinguishable from ordinary
+nesting. The real call always has them the SAME, because the destination
+is named after the item and the item is the folder. It expands into
+`wt_dl/wt_src` now and asserts there is no `wt_src/wt_src` under it.
+**A round trip that renames the thing in the middle is not the round
+trip.**
+
 **UPLOADS ARE A RAW BODY, AND THAT IS A MEMORY DECISION.** Both obvious
 answers cost more than they look. multipart needs `python-multipart`
 here and a parser in `net.py` that does not exist and should not.

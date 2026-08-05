@@ -426,8 +426,28 @@ def untar(data, dest):
     Anything that fails `_member_ok` is SKIPPED rather than raising: one
     hostile name in somebody's upload should cost that entry, not the
     other two hundred, and the count coming back short is the signal.
+
+    **A LEADING SEGMENT THAT IS ALREADY `dest` IS DROPPED**, and without
+    that the whole file board hands back apps that cannot start.
+    `tar_dir` roots every archive at the folder's OWN name — `trippy/`
+    for `trippy` — and `save()` then expands it under a destination
+    named after the item, so the two prefixes stacked up and a download
+    landed at `trippy/trippy/main.py`.
+
+    Nothing complained. `ui.app_folder` looks for `trippy/main.py`,
+    found none, and fell through to `__import__("trippy")` on a
+    directory with no `__init__.py` — which in MicroPython imports
+    nothing, runs nothing and raises nothing, so `run("trippy")` handed
+    back whatever was already on screen. Reported as a downloaded game
+    that answers with `<UIScreen object at ...>` and never starts, which
+    is precisely the failure ui.app_folder's own docstring describes.
+
+    Stripping rather than expanding at "." keeps the containment: every
+    member still lands under `dest`, so a hostile archive cannot write a
+    directory of its own choosing beside the user's files.
     """
     _mkdirs(dest)
+    root = dest.rstrip("/").split("/")[-1]
     n = 0
     off = 0
     while off + BLOCK <= len(data):
@@ -449,6 +469,9 @@ def untar(data, dest):
             continue
         # Rebuild the path from cleaned segments; never from the string.
         parts = [p for p in name.split("/") if p not in ("", ".", "..")]
+        # the archive's own root, when it is the one we are expanding into
+        if len(parts) > 1 and parts[0] == root:
+            parts = parts[1:]
         if not parts:
             continue
         full = dest + "/" + "/".join(parts)
