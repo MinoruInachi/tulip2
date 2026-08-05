@@ -3480,7 +3480,22 @@ Three things that follow, all of which cost something to find:
 
 `apps/emoji.py` is the sheet: every name in the set, searchable, paged,
 with a textgrid strip under it because the grid and the label are
-**separate C and fail separately**. `make test-emoji` asserts what a
+**separate C and fail separately**. Tapping one opens a SPECIMEN — that
+emoji in every fixed-width face the build has (6x8 up to 16x32, each in
+a real cell beside two letters, because "does it fit" is a question
+about what it sits next to) and across the proportional ramp to ui48.
+It is also where the size-matching is visible: a face takes the largest
+emoji set that fits its line box, so ui36 and ui48 wear a 24 and the
+panel says so rather than leaving it looking like a bug.
+
+**A textinput has no keyboard of its own.** It draws text and a caret
+and nothing else, so an app must drain `surfer.keys()` and feed it —
+atlas and midicontrol both do, and this app shipped for an hour without
+it: the field held focus, showed a caret, and could not be typed into.
+The test is the more interesting half, and the reason it is written down
+here: it set `.text` directly, which drives the filter perfectly on an
+app that is completely dead to a human. **A test that assigns to a field
+is a test that passes on a broken one.** `make test-emoji` asserts what a
 screenshot cannot — it reads the FRAMEBUFFER to prove the picture
 reaches its second cell in its own colour, and drives the sheet's taps
 through surfer's touch queue, since a handler on the picture's label

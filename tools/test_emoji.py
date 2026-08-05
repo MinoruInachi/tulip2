@@ -23,6 +23,8 @@ import surfer
 
 import ui
 
+H_APP = ui.APP_H
+
 surfer.init(ui.W, ui.H)
 ui.UIScreen("host").present()
 
@@ -180,12 +182,53 @@ check("a tap on a sheet cell picks that emoji", app.picked == want,
 check("...and the readout says how to write it",
       'surfer.emoji("%s")' % want in app.pick_text, app.pick_text)
 
+# ---- the specimen popup -------------------------------------------------
+#
+# A tap also opens it, so everything below has to close it first — which
+# is itself the check that a tap anywhere off the panel dismisses it.
+check("a tap opens the specimen", app.pop_open)
+check("...titled with the codepoint",
+      ("U+%04X" % ord(surfer.emoji(want))) in app.spec_title_text,
+      app.spec_title_text)
+check("...showing every fixed-width face",
+      set(app.spec_mono) == set(surfer.fonts(True)),
+      "%d of %d" % (len(app.spec_mono), len(surfer.fonts(True))))
+check("...smallest cell first, and it is an 8px one",
+      surfer.font(app.spec_mono[0]).cell_h == 8,
+      "%s is %dpx" % (app.spec_mono[0], surfer.font(app.spec_mono[0]).cell_h))
+check("...up to the largest face the build has",
+      surfer.font(app.spec_prop[-1]).cell_h ==
+      max(surfer.font(f).cell_h for f in surfer.fonts()),
+      app.spec_prop[-1])
+check("...one specimen node per face",
+      len(app.spec_grids) == len(app.spec_mono) and
+      len(app.spec_labels) == len(app.spec_prop))
+
+# a key closes it rather than typing into the box behind it
+before = app.q.text
+surfer._key(surfer.KEY_TEXT, "z", False)
+surfer.tick()
+ui.tick()
+app.frame()
+check("a key closes the specimen", not app.pop_open)
+check("...without typing into the box behind it", app.q.text == before,
+      repr(app.q.text))
+
+# ...and a tap anywhere off the panel closes it too
+app.want_pick = 0
+app.frame()
+check("re-opened", app.pop_open)
+tap(4, H_APP - 4)
+check("a tap off the panel closes it", not app.pop_open)
+
 # the tap must land anywhere in the cell, including on the NAME under the
 # picture — a handler on the picture alone leaves that half dead
 app.picked = None
 tap(16 + 30, _emoji_app.SHEET_Y + 45)
-check("...including on the name under it", app.picked == want,
+check("a tap works on the name under the picture", app.picked == want,
       repr(app.picked))
+app.want_close = True
+app.frame()
 
 print("")
 if fails:
