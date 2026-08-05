@@ -125,16 +125,36 @@ import emoji as _emoji_app          # noqa: E402  (needs the screen up first)
 app = [s for s in ui.apps() if s.name == "emoji"][0].owner
 check("the app built", len(app.names) == len(names), str(len(app.names)))
 
-app.q.text = "square"
-app.frame()
-check("search filters by name", 0 < len(app.shown) < len(names),
+# TYPED, through surfer's own key queue — not by setting .text.
+#
+# This is the check that was missing and it cost a bug report. A
+# textinput has no keyboard of its own; the app must drain surfer.keys()
+# and feed it. Assigning .text drives the filter perfectly while the
+# field is completely dead to a human, so a test that assigns is a test
+# that passes on a broken app.
+def type_in(s):
+    for ch in s:
+        surfer._key(surfer.KEY_TEXT, ch, False)
+    surfer.tick()
+    ui.tick()
+    app.frame()
+
+
+type_in("square")
+check("the box takes TYPED keys", app.q.text == "square", repr(app.q.text))
+check("...and the filter follows them", 0 < len(app.shown) < len(names),
       str(len(app.shown)))
 check("...to names that contain it",
       all("square" in n for n in app.shown))
 
-app.q.text = ""
+for _ in range(len("square")):
+    surfer._key(surfer.KEY_BACKSPACE, "", False)
+surfer.tick()
+ui.tick()
 app.frame()
-check("clearing the box restores the set", len(app.shown) == len(names))
+check("clearing the box restores the set",
+      app.q.text == "" and len(app.shown) == len(names),
+      "%r %d" % (app.q.text, len(app.shown)))
 
 # paging is clamped at both ends rather than running off
 app.want_page = -5

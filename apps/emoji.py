@@ -178,9 +178,23 @@ class Emoji(ui.App):
                              e("green_circle")))
 
     def frame(self):
-        # the search box is polled rather than driving a callback: a
-        # textinput reports keystrokes, and refiltering per keystroke is
-        # what makes it feel like a filter instead of a form
+        # A TEXTINPUT HAS NO KEYBOARD OF ITS OWN. It draws text and a
+        # caret and nothing else, so the app has to hand it what
+        # surfer.keys() reports — atlas and midicontrol both do exactly
+        # this. Without it the field looks perfectly normal, holds focus,
+        # shows a caret, and cannot be typed into, which is how it
+        # shipped for about an hour.
+        #
+        # ^Q and ^Tab never arrive here: ui.tick() takes the hotkeys out
+        # of the queue before the app's frame runs.
+        for kind, text, shift in surfer.keys():
+            if kind == surfer.KEY_ENTER:
+                continue        # the filter is live; there is nothing to submit
+            self.q.key((kind, text, shift))
+
+        # the box is then POLLED rather than driving a callback:
+        # refiltering per keystroke is what makes it feel like a filter
+        # instead of a form
         q = self.q.text
         if q != self.last_q:
             self.last_q = q
