@@ -178,5 +178,11 @@ module("paint.py", base_path=APPS)
 # every surfer widget on one screen, with live readouts
 module("widgets.py", base_path=APPS)
 
+# TULIP WORLD: the app, and the client library it is a drawing of.
+# worldnet is in python/ rather than apps/ because the PROMPT uses
+# it too -- tulip.py binds `world` the way it binds `friend`.
+module("world.py", base_path=APPS)
+module("worldnet.py", base_path=PY)
+
 # No font modules anywhere: every face is a surfer built-in compiled
 # into the binary and reached by name (surfer.fonts() lists them).

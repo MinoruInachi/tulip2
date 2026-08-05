@@ -3948,10 +3948,50 @@ round trip, a deliberately hostile archive, a unicode description
 surviving the query string, the overwrite refusal, and a token that stops
 working the moment you sign out.
 
-**Still to build**: `apps/world.py` — two tabs (files as a grid with a
-detail view and download, chat as a textgrid), the sign-in screen, an
-upload button with a file picker, and the overwrite dialog the REPL
-answers with `replace=True`.
+`apps/world.py` is the screen: two tabs, files and chat. It is only the
+drawing — the protocol is worldnet's, which is why the prompt works with
+the app never opened.
+
+**A TAP ASKS; `frame()` ACTS.** Every handler sets `self.todo` and
+returns. Opening the detail view, closing a dialog, starting a download
+and presenting the picker all rebuild nodes, and a handler runs from
+inside surfer's touch dispatch — walking the very tree the rebuild frees.
+The launcher's rule; this app would break it in five places without it.
+
+**THE APP SAYS WHAT IT DREW.** A surfer label is write-only — `set_text`
+goes in and nothing comes back — so every status line is kept beside its
+node (`note_text`, `d_note_text`, ...). That is what lets a test check
+the sentence somebody actually READS rather than only that a request
+returned 200, and it is `taskbar.layout()`'s answer to the same problem.
+
+**The picker takes a file OR a folder**, which is atlas's Save dialog one
+step wider: atlas picks a DESTINATION so its list is folders only, this
+picks a THING TO SEND, so a folder is both somewhere to go and something
+to choose. Hence two ways out — tap a file, or `send this folder`.
+
+Four MicroPython and surfer facts this cost a run each, all worth
+knowing before writing the next app:
+
+- **`textinput` reads `.text`, not `.value`** — `.value` is the checkbox,
+  slider, knob and colorpicker. It also draws TEXT AND NOTHING ELSE, so a
+  field is a rect with one of these on top, and `.mask = "*"` is how a
+  password field hides itself while the buffer stays as typed.
+- **MicroPython's `str` has no `ljust`** — the same family of gap as the
+  missing `isalnum` that once spun the editor until the OOM killer
+  arrived. Pad by hand.
+- **A label's text cannot be read back**, hence the reporter above.
+- **`sys` is immutable**, so a driver running inside a booted tulip
+  cannot be handed `sys.argv` — the port rides in the environment. And
+  `print` in there is the ON-GLASS console, so a test that reports with
+  it reports into a window nobody is capturing; `sys.stdout.write`.
+
+`make test-world` is now two stages: the protocol with no screen, then
+the app booted for real. The app half checks what a screenshot cannot —
+a tap reaching a row THROUGH surfer's touch queue (a handler on the
+background rect would look identical in a picture and be dead), the
+overwrite confirm for a file AND for a folder, a folder arriving expanded
+rather than as a tar, and a long chat line wrapping instead of running
+off the grid.
 
 ## Build & test
 
@@ -4005,10 +4045,12 @@ make test-friend  # headless: everything a screenshot of a chat window
                   # word and does not eat /help's columns, the scroll
                   # clamped at both ends, and /quit going through the
                   # frame rather than tearing down the group it is in
-make test-world   # TULIP WORLD end to end: the service on a port and
-                  # python/worldnet.py driven against it from REAL
-                  # MicroPython -- the tar round trip, a hostile archive,
-                  # a unicode description, and the overwrite refusal
+make test-world   # TULIP WORLD end to end, in two stages: the protocol
+                  # against a real service from REAL MicroPython (the tar
+                  # round trip, a hostile archive, a unicode description),
+                  # then the APP booted for real -- a tap reaching a row
+                  # through surfer's touch queue, the overwrite confirm
+                  # for a file and a folder, and chat wrapping
 make test-world-api # TULIP WORLD's server against a temporary store:
                   # every route, plus what an attacker would try -- a
                   # traversing name checked from both ends, a non-PNG

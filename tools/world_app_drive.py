@@ -1,0 +1,196 @@
+"""Drives apps/world.py against a real world_api — the app half.
+
+tools/world_drive.py covers the protocol; this covers the SCREEN, and the
+split is the same one test_atlas makes. What is worth checking here is
+what a screenshot cannot show:
+
+  * a tap on a row really reaches the detail view — through surfer's own
+    touch queue, because the handler is on a GROUP and a handler on the
+    background rect would leave the labels dead and still look identical
+    in a picture;
+  * `frame()` is what acts, so a tap that only sets `todo` does nothing
+    until a frame runs — which is the rule this app would break silently;
+  * download writes the file, and REFUSES the second time rather than
+    clobbering, then replaces when the confirm is answered;
+  * a folder arrives expanded rather than as a tar nobody asked for;
+  * chat lines land in the grid's backing list, wrapped.
+
+Nodes cannot be walked from Python, so the app reports what it drew —
+`taskbar.layout()`'s answer to the same problem.
+"""
+import sys
+import time
+
+import surfer
+import ui
+
+sys.path.insert(0, ".")
+
+# From the environment, because this is exec'd inside a booted tulip and
+# MicroPython's built-in `sys` cannot be given an `argv`. `os.getenv` is
+# unix-only, which is fine: this test is a desktop one by construction.
+import os                                           # noqa: E402
+PORT = int(os.getenv("WORLD_PORT") or "8079")
+
+import net                                          # noqa: E402
+import worldnet                                     # noqa: E402
+worldnet.SERVER = "http://127.0.0.1:%d" % PORT
+
+import world                                        # noqa: E402
+
+fails = []
+
+
+def out(s):
+    """stdout, NOT print. tulip.py rebinds `print` to the on-glass console
+    at boot, so a driver running inside a booted machine that used it
+    would report into a window nobody is capturing."""
+    sys.stdout.write(s + "\n")
+
+
+def check(what, ok, detail=""):
+    if not ok:
+        fails.append("%s %s" % (what, detail))
+    out("%-54s %s%s" % (what, "ok" if ok else "FAIL",
+                        "" if ok else "  " + detail))
+
+
+app = ui.current().owner
+check("the app came up", isinstance(app, world.World))
+
+
+def spin(n=40):
+    """Frames, the way the host runs them: compose, pump, let it act."""
+    for _ in range(n):
+        surfer.tick()
+        net.poll()
+        ui.tick()
+        time.sleep(0.005)
+
+
+def settle(pred, n=400):
+    for _ in range(n):
+        spin(1)
+        if pred():
+            return True
+    return False
+
+
+# ---- signing in --------------------------------------------------------
+app.s_name.text = "appdriver"
+app.s_pw.text = "a-good-password"
+app.s_email.text = "a@example.com"
+app.do_register()
+check("register lands and the app knows who I am",
+      settle(lambda: worldnet.whoami() == "appdriver"), worldnet.whoami())
+
+# ---- uploading, so there is something to look at ------------------------
+with open("app_probe.bin", "wb") as f:
+    f.write(bytes(range(256)) * 8)
+app.upload_path = "app_probe.bin"
+app.image_path = None
+app.u_desc.text = "from the app driver"
+app.do_send()
+check("the app can upload", settle(lambda: app.todo == ("uploaded", None)
+                                   or app.items), "")
+spin(40)
+
+app.refresh()
+check("the listing arrives", settle(lambda: len(app.items) >= 1),
+      str(len(app.items)))
+check("...and the row carries what it needs to draw",
+      app.items and app.items[0]["name"] == "app_probe.bin"
+      and app.items[0]["descr"] == "from the app driver",
+      str(app.items[:1]))
+
+# ---- a REAL tap on a row, through surfer's queue ------------------------
+# The scrollview sits at y=50 INSIDE the tabs page, and the page begins
+# below the tab strip -- so the screen coordinate is the page offset plus
+# the widget offset plus half a row. Getting this wrong is why the first
+# run of this test tapped the toolbar and reported an empty `todo`.
+ROW_Y = world.TAB_H + 50 + world.ROW_H // 2
+app.close_detail()
+spin(2)
+surfer._touch(200, ROW_Y, surfer.TOUCH_DOWN, 0)
+surfer._touch(200, ROW_Y, surfer.TOUCH_UP, 0)
+spin(4)
+check("a tap on a row opens the detail view", app.detail_open,
+      "todo=%s" % str(app.todo))
+check("...and it is the row that was tapped",
+      app.detail_id == app.items[0]["id"])
+
+# ---- download, and the refusal to clobber -------------------------------
+# The file we UPLOADED is still sitting here, so without this the very
+# first download would (correctly) hit the overwrite confirm and there
+# would be no clean-save case left to check.
+os.remove("app_probe.bin")
+app.do_download()
+check("download writes the file",
+      settle(lambda: worldnet._exists("app_probe.bin")
+             and "saved" in (app.d_note_text or "")),
+      app.d_note_text)
+
+app.do_download()                       # the file is there now
+check("...and the SECOND time it asks instead of clobbering",
+      settle(lambda: app.confirm_open), "no confirm")
+app._ask("confirm_yes")
+spin(4)
+check("...and replaces once the confirm is answered",
+      settle(lambda: "saved" in (app.d_note_text or "")), app.d_note_text)
+
+# ---- a folder, arriving expanded ---------------------------------------
+try:
+    os.mkdir("app_folder")
+except OSError:
+    pass
+with open("app_folder/inside.txt", "wb") as f:
+    f.write(b"inside the folder")
+app.upload_path = "app_folder"
+app.u_desc.text = "a folder from the app"
+app.do_send()
+spin(60)
+app.refresh()
+settle(lambda: any(i["kind"] == "folder" for i in app.items))
+fid = [i for i in app.items if i["kind"] == "folder"]
+check("the folder went up as a folder", bool(fid), str(app.items))
+if fid:
+    # The folder we just sent is still on disk, so this also exercises the
+    # overwrite confirm for a FOLDER -- the case where getting it wrong
+    # means expanding a stranger's archive over somebody's work.
+    app.detail_id = fid[0]["id"]
+    app.close_detail()
+    app.do_download()
+    check("a folder that is already here asks before expanding",
+          settle(lambda: app.confirm_open), "no confirm")
+    app._ask("confirm_yes")
+    check("...and comes back EXPANDED, not as a tar",
+          settle(lambda: worldnet._exists("app_folder/app_folder/inside.txt")
+                 or "expanded" in (app.d_note_text or "")),
+          app.d_note_text)
+
+# ---- chat ---------------------------------------------------------------
+app.say_in.text = "hello from the app"
+app.do_say()
+check("saying a thing clears the box", app.say_in.text == "")
+check("...and it comes back into the grid's lines",
+      settle(lambda: any("hello from the app" in l
+                         for l in app.chat_lines)),
+      str(app.chat_lines[-2:]))
+
+long_one = "word " * 60
+app.say_in.text = long_one
+app.do_say()
+check("a long line WRAPS rather than running off the grid",
+      settle(lambda: sum(1 for l in app.chat_lines if "word" in l) > 1),
+      str(len(app.chat_lines)))
+check("...and every line fits the grid",
+      all(len(l) <= world.CHAT_COLS for l in app.chat_lines),
+      str(max(len(l) for l in app.chat_lines)))
+
+out("")
+if fails:
+    out("world app driver: %d FAILED" % len(fails))
+    for f in fails:
+        out("  " + f)
+    sys.exit(1)
+out("world app driver: all good")

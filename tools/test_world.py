@@ -57,12 +57,34 @@ try:
         print("test-world: the service never came up")
         sys.exit(1)
 
+    mp_path = ":".join([".frozen", ROOT + "/python", ROOT + "/apps",
+                        ROOT + "/build/gen",
+                        ROOT + "/surfer/bindings/surfer"])
+
+    # Stage one: the protocol, with no screen in the way.
     r = subprocess.run(
         [mpy, os.path.join(ROOT, "tools/world_drive.py"), str(PORT)],
-        cwd=work,
-        env=dict(os.environ, MICROPYPATH=":".join(
-            [".frozen", ROOT + "/python", ROOT + "/apps",
-             ROOT + "/build/gen", ROOT + "/surfer/bindings/surfer"])))
+        cwd=work, env=dict(os.environ, MICROPYPATH=mp_path))
+    if r.returncode:
+        sys.exit(r.returncode)
+
+    # Stage two: the app, booted for real. It runs from surfer/ because
+    # that is where the SDL host expects to find its assets, and it feeds
+    # the driver through the REPL so tulip.py owns the boot -- importing
+    # tulip as a script would build a second machine (see CLAUDE.md).
+    print()
+    r = subprocess.run(
+        [mpy, "-c", "import tulip"],
+        cwd=os.path.join(ROOT, "surfer"),
+        env=dict(os.environ, MICROPYPATH=mp_path + ":" + work,
+                 # The port rides in the ENVIRONMENT, not in argv:
+                 # MicroPython's built-in `sys` is immutable, so
+                 # `sys.argv = [...]` raises rather than being ignored.
+                 WORLD_PORT=str(PORT),
+                 SURF_REPL_FEED="exec(open('%s').read())\n"
+                                % os.path.join(
+                                    ROOT, "tools/world_app_drive.py"),
+                 SURF_SHOT=os.path.join(work, "world.ppm")))
     sys.exit(r.returncode)
 finally:
     srv.terminate()
