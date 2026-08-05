@@ -267,6 +267,45 @@ MAC_CFLAGS_EXTRA := -Wno-gnu-folding-constant \
 	-Wno-unused-variable -Wno-unused-parameter -Wno-unknown-pragmas \
 	-Wno-pointer-to-int-cast -Wno-int-to-pointer-cast
 
+# ---- libffi, and why `make mac` used to fail on a clean machine -------
+#
+# The unix port's `ffi` module finds its headers with
+#
+#     LIBFFI_CFLAGS := $(shell pkg-config --cflags libffi)
+#
+# and $(shell) FAILS SILENTLY: with no pkg-config, or no libffi.pc it can
+# see, that expands to nothing, make carries on, and modffi.c then
+# compiles with no include path at all. What a collaborator sees is
+#
+#     modffi.c:40:10: fatal error: 'ffi.h' file not found
+#
+# which points at a header rather than at the missing tool, so the
+# obvious move -- `brew install libffi` -- does not help. It is also why
+# this never showed up here: macOS ships a libffi.pc inside the Command
+# Line Tools SDK, so a machine with those installed resolves it with no
+# PKG_CONFIG_PATH set and the whole problem is invisible.
+#
+# Three steps, in the order that keeps the most working:
+#   1. use the system libffi if pkg-config can find it, as before;
+#   2. otherwise add Homebrew's, which is KEG-ONLY -- brew deliberately
+#      does not symlink libffi, because macOS ships its own, so its .pc
+#      is somewhere pkg-config will never look unaided;
+#   3. otherwise build with MICROPY_PY_FFI=0 and SAY SO. Nothing in
+#      tulip5 imports ffi (checked), so this costs the desktop REPL a
+#      module nobody here uses and buys a machine that builds with no
+#      setup at all. Better than a fatal error about the wrong file.
+MAC_HAS_FFI := $(shell pkg-config --exists libffi 2>/dev/null && echo yes)
+ifneq ($(MAC_HAS_FFI),yes)
+  BREW_FFI_PC := $(shell brew --prefix libffi 2>/dev/null)/lib/pkgconfig
+  MAC_HAS_FFI := $(shell PKG_CONFIG_PATH=$(BREW_FFI_PC) pkg-config --exists \
+                   libffi 2>/dev/null && echo yes)
+  ifeq ($(MAC_HAS_FFI),yes)
+    export PKG_CONFIG_PATH := $(BREW_FFI_PC):$(PKG_CONFIG_PATH)
+  else
+    MAC_FFI := MICROPY_PY_FFI=0
+  endif
+endif
+
 # amy's CoreMIDI backend, the one Objective-C file in the build. MP's
 # make rules compile .c only, so it becomes a one-object archive that
 # bindings/tulip5/micropython.mk passes to the linker. Not built (or
@@ -297,8 +336,13 @@ mac: $(AMY_MIDI_LIB) $(AMY_DRUMS_C) $(BUILD_INFO)
 	$(MAKE) -C $(MPY)/mpy-cross
 	$(MAKE) -C $(SURFER) gen build/libsurfer.a
 	rm -f $(MPY_UNIX)
+	@if [ -n "$(MAC_FFI)" ]; then \
+	  echo "note: no libffi through pkg-config, building without the"; \
+	  echo "      ffi module (nothing in tulip5 uses it). To get it:"; \
+	  echo "      brew install pkg-config libffi"; \
+	fi
 	$(MAKE) -C $(MPY)/ports/unix USER_C_MODULES=$(abspath bindings) \
-		SURFER_DIR=$(SURFER) \
+		SURFER_DIR=$(SURFER) $(MAC_FFI) \
 		CFLAGS_EXTRA="$(MAC_CFLAGS_EXTRA)"
 	@echo "→ $(MPY_UNIX)"
 
