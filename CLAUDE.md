@@ -3901,12 +3901,57 @@ person unable to touch another's item, and the size cap REFUSING rather
 than truncating (a silently truncated upload is a corrupt file somebody
 downloads later). `make world-server` runs it locally on :8079.
 
-**Still to build**: the app itself — two tabs (files as a grid with a
-detail view and download, chat as a textgrid), the sign-in flow that
-saves the token to prefs, an upload button with a file picker, folder
-tar/untar on the client, overwrite confirmation on download, and a
-`world` object bound in tulip.py so `world.download(file)` works at the
-prompt the way `friend` does.
+`python/worldnet.py` is the client and draws nothing — signing in, the
+board, the room, and the archive code. `apps/world.py` will draw it.
+
+**THE TOKEN LIVES IN PREFS, not appdata.** appdata is keyed per app and
+this is not one app's business: the prompt uses it, the app uses it, and
+whatever grows here next will too. It is the machine's credential the way
+the wifi password is, so it sits beside it in `tulip_settings.py` — which
+also means `edit("tulip_settings.py")` shows you a token you can delete,
+and deleting it is exactly what signing out means.
+
+**THE CLIENT CARRIES ITS OWN TAR.** micropython-lib has `tarfile`, but
+`make mac` freezes nothing — apps/ and python/ are real directories on
+sys.path — so a frozen `require()` would hand the device and the browser
+a module the desktop has not got, which is the "worked on the mac" split
+this repo keeps getting bitten by. ustar is 512-byte headers and octal
+fields; ~120 lines buys identical behaviour on all three targets.
+
+**UNTAR REFUSES TO WRITE OUTSIDE WHERE IT WAS POINTED**, and it decides
+on the SEGMENTS rather than the string — an absolute path, any `..`, a
+drive-letter colon, or a name that climbs further than it descended. A
+string prefix check is what people get wrong here: a destination of `out`
+and a member called `outside/x` passes `startswith` and is not under
+`out` at all. A hostile member is SKIPPED rather than raising, so one bad
+name in somebody's upload costs that entry and not the other two hundred.
+The server never opens an archive precisely so this decision is made once,
+by the machine that chose the destination.
+
+`world` at the prompt is bound in tulip.py like `friend` — `world.files()`,
+`world.download(3)`, `world.upload("song.trk", "a bassline")`,
+`world.say(...)`, `world.login/register/logout`. **The answer arrives
+LATER**, from `net.poll()` in the host tick, because a prompt that waits
+on a socket is a machine that has stopped. `download` refuses to
+overwrite and asks for `replace=True`: at a prompt there is nobody to
+ask, since a modal needs a frame loop and this is a REPL.
+
+**`net.py` has `.text` and `.ok` as PROPERTIES and `.json` as a METHOD**,
+which cost a debugging round here — the attribute form hands back a bound
+object and the failure lands wherever you first treat it as a dict, not
+at the call. Everything in the tree calls `r.json()`.
+
+`make test-world` is the pair end to end: the service on a port and the
+client driven against it from REAL MicroPython, because net.py is
+non-blocking and only a real poll loop exercises it. It covers the tar
+round trip, a deliberately hostile archive, a unicode description
+surviving the query string, the overwrite refusal, and a token that stops
+working the moment you sign out.
+
+**Still to build**: `apps/world.py` — two tabs (files as a grid with a
+detail view and download, chat as a textgrid), the sign-in screen, an
+upload button with a file picker, and the overwrite dialog the REPL
+answers with `replace=True`.
 
 ## Build & test
 
@@ -3960,6 +4005,10 @@ make test-friend  # headless: everything a screenshot of a chat window
                   # word and does not eat /help's columns, the scroll
                   # clamped at both ends, and /quit going through the
                   # frame rather than tearing down the group it is in
+make test-world   # TULIP WORLD end to end: the service on a port and
+                  # python/worldnet.py driven against it from REAL
+                  # MicroPython -- the tar round trip, a hostile archive,
+                  # a unicode description, and the overwrite refusal
 make test-world-api # TULIP WORLD's server against a temporary store:
                   # every route, plus what an attacker would try -- a
                   # traversing name checked from both ends, a non-PNG

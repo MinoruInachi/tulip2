@@ -974,6 +974,13 @@ world-server: $(FRIEND_VENV)/bin/uvicorn
 test-world-api: $(FRIEND_VENV)/bin/uvicorn
 	$(FRIEND_VENV)/bin/python tools/test_world_api.py
 
+# ...and the pair, end to end: the service on a port and python/worldnet.py
+# driven against it from REAL MicroPython, because net.py is non-blocking
+# and only a real poll loop exercises it.
+test-world: mac $(FRIEND_VENV)/bin/uvicorn
+	WORLD_TEST_PY=$(abspath $(FRIEND_VENV))/bin/python \
+		$(FRIEND_VENV)/bin/python tools/test_world.py
+
 # atlas end to end: the service on a port, the app driven against it, and
 # a real sprite saved into a real folder. Needs the network -- the art is
 # in surfer's repo -- and skips itself where fastapi is not installed.
@@ -1014,7 +1021,7 @@ friend-eval:
 
 friend-try:
 	curl -s localhost:8077/api/friend/generate 		-H 'content-type: application/json' 		-d '{"request":"$(ASK)","app":"$(APP)"}' | python3 -m json.tool
-.PHONY: friend-refresh friend-server test-friend-api test-asset-api world-server test-world-api test-atlas asset-server friend-try friend-eval friend-lessons
+.PHONY: friend-refresh friend-server test-friend-api test-asset-api world-server test-world-api test-world test-atlas asset-server friend-try friend-eval friend-lessons
 
 clean:
 	rm -rf build

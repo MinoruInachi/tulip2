@@ -1,0 +1,460 @@
+"""TULIP WORLD, from this side of the wire.
+
+The client half of `server/world_api.py`: signing in, the file board, and
+the room. `apps/world.py` draws it and tulip.py binds a `world` object so
+the prompt can use it directly — this module is the part that knows the
+protocol, and it draws nothing.
+
+**EVERY CALL RETURNS AT ONCE.** `net.py` is non-blocking because nothing
+here may sit in a socket — an app that waits is an app whose frame never
+returns, and on web it would stop the tab painting entirely. So each of
+these starts a request and hands you back the `net.Request`; pass
+`done=` to be called when it lands, exactly as friend does. The REPL
+face in tulip.py is the same thing with a `print` for a callback, which
+is why `world.download(3)` answers a second later rather than blocking
+the prompt.
+
+**THE TOKEN LIVES IN PREFS**, not in appdata. appdata is keyed per app
+and this is not one app's business: the prompt uses it, the app uses it,
+and anything else that grows here will too. It is the machine's
+credential the way the wifi password is, so it sits beside it in
+`tulip_settings.py` — which also means `edit("tulip_settings.py")` shows
+you a token you can delete, and deleting it is exactly what signing out
+means.
+
+**A FOLDER IS A TAR, AND THIS MODULE CARRIES ITS OWN.** micropython-lib
+has `tarfile`, but `make mac` freezes nothing (apps/ and python/ are real
+directories on sys.path), so a frozen require would give the device and
+the browser a module the desktop has not got — the "worked on the mac"
+split this repo has been bitten by before. ustar is 512-byte headers and
+octal fields; ~120 lines here buys the same behaviour on all three
+targets and puts the guard below where it can be read.
+
+**UNTAR REFUSES TO WRITE OUTSIDE WHERE IT WAS POINTED.** Every member
+name is resolved against the destination and dropped if it escapes —
+`../`, an absolute path, or a name that walks up further than it came
+down. The server never opens an archive precisely so that this decision
+is made once, here, by the machine that chose the destination. It is the
+same rule as `safe_name` on the server and it is the more important half:
+this is the end that actually writes files.
+"""
+
+import os
+
+import net
+import prefs
+
+SERVER = "https://tulip-world-production.up.railway.app"
+
+# A download is bytes over somebody's hotspot and an upload is worse, so
+# neither gets net.py's 15 s default. See net.py's note on why that
+# number is a default and not a limit.
+SLOW_MS = 60000
+
+BLOCK = 512                    # ustar's, and not negotiable
+
+
+# ------------------------------------------------------------ plumbing
+
+def _q(s):
+    """Percent-encode for a query string, UTF-8 and all.
+
+    Deliberately not friend.py's `_q`: that one does `"%%%02X" % ord(ch)`,
+    which is right for ASCII and produces `%1F600` — five hex digits and
+    not a byte — for anything outside it. A description is prose somebody
+    typed, so it WILL contain a curly quote sooner or later. Encoding the
+    UTF-8 bytes is the only form a server can decode.
+    """
+    safe = ("abcdefghijklmnopqrstuvwxyz"
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.~")
+    out = []
+    for b in str(s).encode():
+        c = chr(b)
+        out.append(c if c in safe else "%%%02X" % b)
+    return "".join(out)
+
+
+def token():
+    return prefs.get("world_token", "") or ""
+
+
+def whoami():
+    return prefs.get("world_name", "") or ""
+
+
+def signed_in():
+    return bool(token())
+
+
+def _auth(extra=None):
+    h = {"X-World-Token": token()}
+    if extra:
+        h.update(extra)
+    return h
+
+
+def _json(r):
+    """A landed request as a dict, or None. Never raises on a bad body.
+
+    A server that 500s behind a proxy answers with HTML, and a client
+    that assumes JSON turns that into a traceback in whoever's frame
+    loop was polling. The caller checks `r.ok` and reads `.error`.
+
+    NOTE `r.json()` — net.py has `.text` and `.ok` as PROPERTIES and
+    `.json` as a method, so the attribute form silently hands back a
+    bound object and the failure lands wherever you first used it as a
+    dict. Everything else in the tree calls it, and so does this.
+    """
+    try:
+        return r.json()
+    except Exception:
+        return None
+
+
+def why(r):
+    """A sentence for a failed request, from wherever the reason is."""
+    if r.error:
+        return str(r.error)
+    d = _json(r)
+    if isinstance(d, dict) and d.get("detail"):
+        return str(d["detail"])
+    return "status %s" % r.status
+
+
+# -------------------------------------------------------------- signing in
+
+def register(name, password, email="", mail_ok=False, done=None):
+    """Make an account. On success the token is saved before `done` runs,
+    so a callback can go straight on to use it."""
+    def landed(r):
+        d = _json(r)
+        if r.ok and d and d.get("token"):
+            _remember(d["token"], d.get("name", name))
+        if done:
+            done(r)
+    import json
+    return net.post(SERVER + "/api/world/register",
+                    body=json.dumps({"name": name, "password": password,
+                                     "email": email, "mail_ok": mail_ok}),
+                    headers={"Content-Type": "application/json"},
+                    done=landed, timeout_ms=SLOW_MS)
+
+
+def login(name, password, done=None):
+    def landed(r):
+        d = _json(r)
+        if r.ok and d and d.get("token"):
+            _remember(d["token"], d.get("name", name))
+        if done:
+            done(r)
+    import json
+    return net.post(SERVER + "/api/world/login",
+                    body=json.dumps({"name": name, "password": password}),
+                    headers={"Content-Type": "application/json"},
+                    done=landed, timeout_ms=SLOW_MS)
+
+
+def _remember(tok, name):
+    prefs.set("world_token", tok)
+    prefs.set("world_name", name)
+    prefs.save()
+
+
+def logout():
+    """Forget the token here AND at the server, in that order.
+
+    Here first: if the network is down, the machine still forgets, which
+    is what somebody handing their Tulip to a friend actually meant. The
+    server call is best-effort tidying of a token that is already gone.
+    """
+    tok = token()
+    prefs.set("world_token", "")
+    prefs.set("world_name", "")
+    prefs.save()
+    if tok:
+        net.post(SERVER + "/api/world/logout", body=b"",
+                 headers={"X-World-Token": tok})
+
+
+# ------------------------------------------------------------- the board
+
+def files(limit=60, offset=0, q="", done=None):
+    return net.get("%s/api/world/files?limit=%d&offset=%d&q=%s"
+                   % (SERVER, limit, offset, _q(q)), done=done)
+
+
+def item(item_id, done=None):
+    return net.get("%s/api/world/item/%d" % (SERVER, int(item_id)), done=done)
+
+
+def image_url(item_id):
+    return "%s/api/world/item/%d/image" % (SERVER, int(item_id))
+
+
+def fetch(item_id, done=None):
+    """The raw bytes. `download()` is what you usually want."""
+    return net.get("%s/api/world/item/%d/download" % (SERVER, int(item_id)),
+                   done=done, timeout_ms=SLOW_MS)
+
+
+def upload(path, descr="", name=None, done=None):
+    """Send a file or a whole folder. Returns the in-flight request.
+
+    A folder is tarred HERE and sent as one blob — see the header. The
+    whole thing is read into memory because `net.py` has no streaming
+    body, which is the real ceiling on what can be sent from a device
+    and the reason the server's cap is where it is.
+    """
+    kind = "folder" if _isdir(path) else "file"
+    data = tar_dir(path) if kind == "folder" else _read(path)
+    shown = name or path.rstrip("/").split("/")[-1]
+    return net.post("%s/api/world/upload?name=%s&kind=%s&descr=%s"
+                    % (SERVER, _q(shown), kind, _q(descr)),
+                    body=data, headers=_auth(), done=done,
+                    timeout_ms=SLOW_MS)
+
+
+def put_image(item_id, png_bytes, done=None):
+    return net.post("%s/api/world/item/%d/image" % (SERVER, int(item_id)),
+                    body=png_bytes, headers=_auth(), done=done,
+                    timeout_ms=SLOW_MS)
+
+
+def remove(item_id, done=None):
+    return net.Request("DELETE",
+                       "%s/api/world/item/%d" % (SERVER, int(item_id)),
+                       headers=_auth(), done=done)
+
+
+def save(r, name, kind="file", replace=False):
+    """Write a landed download to the current directory.
+
+    -> (ok, message). Refuses rather than clobbering unless `replace`,
+    because the one thing a file board must never do is quietly replace
+    something you made with something a stranger uploaded.
+    """
+    name = safe_name(name)
+    if kind == "folder":
+        if _exists(name) and not replace:
+            return False, "%s/ is already here" % name
+        n = untar(r.data, name)
+        return True, "expanded %s/ — %d file%s" % (name, n,
+                                                   "" if n == 1 else "s")
+    if _exists(name) and not replace:
+        return False, "%s is already here" % name
+    with open(name, "wb") as f:
+        f.write(r.data)
+    return True, "saved %s (%d bytes)" % (name, len(r.data))
+
+
+# --------------------------------------------------------------- chat
+
+def chat(since=0, limit=80, done=None):
+    return net.get("%s/api/world/chat?since=%d&limit=%d"
+                   % (SERVER, since, limit), done=done)
+
+
+def say(text, done=None):
+    import json
+    return net.post(SERVER + "/api/world/chat",
+                    body=json.dumps({"text": text}),
+                    headers=_auth({"Content-Type": "application/json"}),
+                    done=done)
+
+
+# -------------------------------------------------------- files on disk
+
+def safe_name(name, fallback="untitled"):
+    """The client-side twin of the server's. This is the end that WRITES,
+    so it is the one that matters — see the header."""
+    bad = '/\\:*?"<>|'
+    out = "".join(ch for ch in (name or "")
+                  if ch not in bad and ord(ch) >= 32 and ord(ch) != 127)
+    out = out.strip().strip(".").strip()
+    return out[:120] or fallback
+
+
+def _isdir(path):
+    try:
+        return bool(os.stat(path)[0] & 0x4000)
+    except OSError:
+        return False
+
+
+def _exists(path):
+    try:
+        os.stat(path)
+        return True
+    except OSError:
+        return False
+
+
+def _read(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def _walk(top):
+    """(relative path, full path) for every FILE under `top`.
+
+    os.walk is not in MicroPython, and ilistdir's type field is the
+    portable way to tell a directory from a file — `stat` on every entry
+    would be a syscall per name on a filesystem that is flash.
+    """
+    out = []
+    stack = [("", top)]
+    while stack:
+        rel, full = stack.pop()
+        try:
+            entries = list(os.ilistdir(full))
+        except OSError:
+            continue
+        for e in entries:
+            nm, typ = e[0], e[1]
+            r = nm if not rel else rel + "/" + nm
+            f = full + "/" + nm
+            if typ & 0x4000:
+                stack.append((r, f))
+            else:
+                out.append((r, f))
+    out.sort()
+    return out
+
+
+# ------------------------------------------------------------- ustar
+
+def _octal(n, width):
+    """`width-1` octal digits then a NUL — ustar's number format."""
+    s = "%0*o" % (width - 1, n)
+    return s[-(width - 1):].encode() + b"\0"
+
+
+def _header(name, size):
+    h = bytearray(BLOCK)
+
+    def put(off, data, n):
+        h[off:off + len(data[:n])] = data[:n]
+
+    nb = name.encode()
+    if len(nb) > 100:
+        # ustar's prefix field could carry it, but a path that long in a
+        # shared archive is a name nobody typed on purpose. Truncating
+        # silently would put the file somewhere unexpected, so it is the
+        # caller's error and not a guess made here.
+        raise ValueError("path too long for tar: " + name)
+    put(0, nb, 100)
+    put(100, _octal(0o644, 8), 8)          # mode
+    put(108, _octal(0, 8), 8)              # uid
+    put(116, _octal(0, 8), 8)              # gid
+    put(124, _octal(size, 12), 12)
+    put(136, _octal(0, 12), 12)            # mtime: 0, so an archive of
+    #                                        the same bytes is the same
+    #                                        bytes — the sha the board
+    #                                        shows then means something.
+    put(148, b"        ", 8)               # checksum field, spaces first
+    h[156] = ord("0")                      # typeflag: a regular file
+    put(257, b"ustar\0", 6)
+    put(263, b"00", 2)
+    put(148, _octal_chksum(h), 8)
+    return bytes(h)
+
+
+def _octal_chksum(h):
+    total = sum(h)
+    # Six octal digits, a NUL, then a space — the one field whose layout
+    # is not "digits then NUL", and getting it wrong makes an archive
+    # that every real tar refuses.
+    return ("%06o" % total).encode() + b"\0 "
+
+
+def tar_dir(path):
+    """A whole directory as one ustar archive, in memory."""
+    path = path.rstrip("/")
+    base = path.split("/")[-1]
+    out = bytearray()
+    for rel, full in _walk(path):
+        data = _read(full)
+        out += _header(base + "/" + rel, len(data))
+        out += data
+        pad = (-len(data)) % BLOCK
+        if pad:
+            out += bytes(pad)
+    out += bytes(BLOCK * 2)                # two empty blocks end it
+    return bytes(out)
+
+
+def _member_ok(name):
+    """Is `name` safe to expand under a destination? The zip-slip guard.
+
+    Works on the SEGMENTS rather than on the string: an absolute path,
+    any `..`, and any drive-letter colon are refused outright, and the
+    depth is tracked so a name that walks up more than it walked down is
+    refused even when no single segment looks wrong. String prefix checks
+    are what people get wrong here — `dest` of `out` and a member called
+    `outside/x` passes a `startswith` and is not under `out` at all.
+    """
+    if not name or name.startswith("/") or ":" in name:
+        return False
+    depth = 0
+    for part in name.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            depth -= 1
+            if depth < 0:
+                return False
+            continue
+        depth += 1
+    return True
+
+
+def _mkdirs(path):
+    made = ""
+    for part in path.split("/"):
+        if not part:
+            continue
+        made = made + "/" + part if made else part
+        try:
+            os.mkdir(made)
+        except OSError:
+            pass                            # already there is the goal
+
+
+def untar(data, dest):
+    """Expand an archive under `dest`. -> how many files landed.
+
+    Anything that fails `_member_ok` is SKIPPED rather than raising: one
+    hostile name in somebody's upload should cost that entry, not the
+    other two hundred, and the count coming back short is the signal.
+    """
+    _mkdirs(dest)
+    n = 0
+    off = 0
+    while off + BLOCK <= len(data):
+        head = data[off:off + BLOCK]
+        if head[0] == 0:                    # the end-of-archive blocks
+            break
+        name = bytes(head[0:100]).split(b"\0")[0].decode()
+        try:
+            size = int(bytes(head[124:136]).split(b"\0")[0].strip() or b"0", 8)
+        except ValueError:
+            break                           # not an archive we can read
+        typ = chr(head[156]) if head[156] else "0"
+        off += BLOCK
+        body = data[off:off + size]
+        off += size + ((-size) % BLOCK)
+        if typ not in ("0", "\0"):
+            continue                        # only regular files
+        if not _member_ok(name):
+            continue
+        # Rebuild the path from cleaned segments; never from the string.
+        parts = [p for p in name.split("/") if p not in ("", ".", "..")]
+        if not parts:
+            continue
+        full = dest + "/" + "/".join(parts)
+        if len(parts) > 1:
+            _mkdirs(dest + "/" + "/".join(parts[:-1]))
+        with open(full, "wb") as f:
+            f.write(body)
+        n += 1
+    return n

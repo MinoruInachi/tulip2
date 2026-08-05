@@ -1,0 +1,180 @@
+"""Drives python/worldnet.py against a real world_api — MicroPython side.
+
+Run by tools/test_world.py, which starts the service and hands us a port.
+This half is MicroPython on purpose: `worldnet` is built on `net.py`, and
+net.py's whole point is that it is non-blocking, so the only honest test
+of it is one that pumps `net.poll()` from a loop the way tulip.py's tick
+does. Running the client under CPython would test a different module.
+
+The tar half needs no server at all and is checked here anyway, because
+it is the same code the device runs and because `_member_ok` is the one
+function in this repo where being wrong means writing a stranger's file
+outside the folder somebody chose.
+"""
+import os
+import sys
+
+import net
+import prefs
+import worldnet
+
+PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8079
+worldnet.SERVER = "http://127.0.0.1:%d" % PORT
+
+fails = []
+
+
+def check(what, ok, detail=""):
+    if not ok:
+        fails.append("%s %s" % (what, detail))
+    print("%-52s %s%s" % (what, "ok" if ok else "FAIL",
+                          "" if ok else "  " + detail))
+
+
+def wait(r, secs=30):
+    """Pump net.poll() the way the host's tick does, until it lands."""
+    import time
+    end = time.time() + secs
+    while not r.done() and time.time() < end:
+        net.poll()
+        time.sleep(0.01)
+    net.poll()
+    return r
+
+
+# prefs writes to the user directory; this test must not touch a real
+# settings file, so it keeps its own and puts the original back.
+_saved = (prefs.get("world_token", ""), prefs.get("world_name", ""))
+
+
+def restore():
+    prefs.set("world_token", _saved[0])
+    prefs.set("world_name", _saved[1])
+
+
+# ---- the parts that need no server ------------------------------------
+
+check("safe_name strips a traversal",
+      worldnet.safe_name("../../etc/passwd") == "etcpasswd",
+      worldnet.safe_name("../../etc/passwd"))
+check("safe_name survives a name that is all dots",
+      worldnet.safe_name("...") == "untitled", worldnet.safe_name("..."))
+check("_q encodes UTF-8 as bytes, not codepoints",
+      worldnet._q("caf\u00e9") == "caf%C3%A9", worldnet._q("caf\u00e9"))
+check("_q leaves the safe set alone",
+      worldnet._q("a-b_c.d~e") == "a-b_c.d~e")
+
+# the zip-slip guard, from every angle somebody would try
+for bad in ("../x", "/etc/passwd", "a/../../x", "C:/x", "..", "a/../.."):
+    check("untar refuses %-14s" % bad, not worldnet._member_ok(bad))
+for good in ("a", "a/b", "a/./b", "a/b/../c"):
+    check("untar allows  %-14s" % good, worldnet._member_ok(good))
+
+# a real tar round trip on disk
+try:
+    os.mkdir("wt_src")
+    os.mkdir("wt_src/sub")
+except OSError:
+    pass
+with open("wt_src/one.txt", "wb") as f:
+    f.write(b"first file")
+with open("wt_src/sub/two.bin", "wb") as f:
+    f.write(bytes(range(256)))
+
+blob = worldnet.tar_dir("wt_src")
+check("a tar is a whole number of 512-byte blocks",
+      len(blob) % 512 == 0, str(len(blob)))
+n = worldnet.untar(blob, "wt_out")
+check("...and it expands to the same file count", n == 2, str(n))
+with open("wt_out/wt_src/sub/two.bin", "rb") as f:
+    back = f.read()
+check("...with the bytes intact through tar and back",
+      back == bytes(range(256)), "%d bytes" % len(back))
+
+# a hostile archive: a member that climbs out
+evil = bytearray()
+evil += worldnet._header("ok.txt", 4)
+evil += b"good" + bytes(508)
+hdr = bytearray(worldnet._header("x.txt", 4))
+hdr[0:100] = (b"../../escaped.txt" + bytes(83))
+hdr[148:156] = b"        "
+hdr[148:156] = worldnet._octal_chksum(hdr)
+evil += bytes(hdr) + b"evil" + bytes(508)
+evil += bytes(1024)
+n = worldnet.untar(bytes(evil), "wt_evil")
+check("a climbing member is SKIPPED, the rest still land", n == 1, str(n))
+check("...and nothing was written where it aimed",
+      not worldnet._exists("escaped.txt")
+      and not worldnet._exists("../escaped.txt"))
+
+# ---- against the live service -----------------------------------------
+
+r = wait(worldnet.register("driver", "a-good-password", "d@example.com"))
+check("register lands", r.ok, worldnet.why(r) if not r.ok else "")
+check("...and the token went into prefs", bool(worldnet.token()))
+check("...and the name came back", worldnet.whoami() == "driver",
+      worldnet.whoami())
+
+BLOB = bytes(range(256)) * 40
+with open("wt_upload.bin", "wb") as f:
+    f.write(BLOB)
+r = wait(worldnet.upload("wt_upload.bin", "a description with a caf\u00e9"))
+check("upload a file", r.ok, worldnet.why(r) if not r.ok else "")
+item_id = worldnet._json(r)["id"] if r.ok else 0
+
+r = wait(worldnet.item(item_id))
+check("the description survived unicode round trip",
+      r.ok and worldnet._json(r)["item"]["descr"] == "a description with a caf\u00e9",
+      worldnet._json(r)["item"]["descr"] if r.ok else "")
+
+r = wait(worldnet.fetch(item_id))
+check("download the bytes back", r.ok and r.data == BLOB,
+      "%d bytes" % len(r.data))
+ok, msg = worldnet.save(r, "wt_saved.bin")
+check("save writes it to disk", ok and worldnet._exists("wt_saved.bin"), msg)
+ok, msg = worldnet.save(r, "wt_saved.bin")
+check("...and REFUSES to clobber without replace=", not ok, msg)
+ok, msg = worldnet.save(r, "wt_saved.bin", replace=True)
+check("...and replaces when told to", ok, msg)
+
+# a folder, end to end through the server
+r = wait(worldnet.upload("wt_src", "a folder"))
+check("upload a folder as a tar", r.ok, worldnet.why(r) if not r.ok else "")
+folder_id = worldnet._json(r)["id"] if r.ok else 0
+r = wait(worldnet.item(folder_id))
+check("...and the server calls it a folder",
+      r.ok and worldnet._json(r)["item"]["kind"] == "folder")
+r = wait(worldnet.fetch(folder_id))
+ok, msg = worldnet.save(r, "wt_back", kind="folder")
+check("...and it expands on the way back", ok, msg)
+with open("wt_back/wt_src/one.txt", "rb") as f:
+    check("...with a file inside it intact", f.read() == b"first file")
+
+# chat
+r = wait(worldnet.say("hello from the driver"))
+check("say a thing", r.ok, worldnet.why(r) if not r.ok else "")
+r = wait(worldnet.chat())
+check("...and it comes back with a name on it",
+      r.ok and worldnet._json(r)["messages"][-1]["who"] == "driver"
+      and worldnet._json(r)["messages"][-1]["text"] == "hello from the driver")
+last = worldnet._json(r)["last"] if r.ok else 0
+r = wait(worldnet.chat(since=last))
+check("since= gives an empty list in a quiet room",
+      r.ok and worldnet._json(r)["messages"] == [])
+
+# signing out
+worldnet.logout()
+check("logout forgets the token here", not worldnet.signed_in())
+r = wait(worldnet.say("should not land"))
+check("...and the server stops taking my word for it",
+      not r.ok and r.status == 401, str(r.status))
+
+restore()
+
+print()
+if fails:
+    print("world driver: %d FAILED" % len(fails))
+    for f in fails:
+        print("  " + f)
+    sys.exit(1)
+print("world driver: all good")

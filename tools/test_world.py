@@ -1,0 +1,70 @@
+"""TULIP WORLD end to end — `make test-world`.
+
+Starts server/world_api.py on a port, points python/worldnet.py at it and
+drives the pair from real MicroPython. test_atlas.py's shape and for its
+reason: this harness is CPython because it starts uvicorn, and
+tools/world_drive.py is MicroPython because that is the interpreter the
+client actually runs on — `net.py` is non-blocking and only a real poll
+loop exercises it.
+
+The service gets a TEMPORARY store, so a run never touches a real board,
+and the driver works in a scratch directory, because it writes files by
+design and half of what it checks is where they land.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PORT = int(os.getenv("WORLD_TEST_PORT", "8231"))
+PY_ = os.getenv("WORLD_TEST_PY", sys.executable)
+
+try:
+    subprocess.run([PY_, "-c", "import fastapi"], check=True,
+                   capture_output=True)
+except Exception:                                  # noqa: BLE001
+    print("test-world: no fastapi here — "
+          "pip install -r server/requirements.txt")
+    sys.exit(0)
+
+mpy = os.path.join(ROOT, "micropython/ports/unix/build-standard/micropython")
+if not os.path.exists(mpy):
+    print("test-world: no micropython here — run `make mac` first")
+    sys.exit(0)
+
+store = tempfile.mkdtemp(prefix="tulip_world_e2e_", dir="/tmp")
+work = tempfile.mkdtemp(prefix="tulip_world_run_", dir="/tmp")
+
+srv = subprocess.Popen(
+    [PY_, "-m", "uvicorn", "world_api:app", "--host", "127.0.0.1",
+     "--port", str(PORT)],
+    cwd=os.path.join(ROOT, "server"),
+    env=dict(os.environ, WORLD_DIR=store, WORLD_PBKDF2_ROUNDS="1000"),
+    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+try:
+    for _ in range(80):
+        try:
+            urllib.request.urlopen("http://127.0.0.1:%d/health" % PORT,
+                                   timeout=1).read()
+            break
+        except Exception:                          # noqa: BLE001
+            time.sleep(0.25)
+    else:
+        print("test-world: the service never came up")
+        sys.exit(1)
+
+    r = subprocess.run(
+        [mpy, os.path.join(ROOT, "tools/world_drive.py"), str(PORT)],
+        cwd=work,
+        env=dict(os.environ, MICROPYPATH=":".join(
+            [".frozen", ROOT + "/python", ROOT + "/apps",
+             ROOT + "/build/gen", ROOT + "/surfer/bindings/surfer"])))
+    sys.exit(r.returncode)
+finally:
+    srv.terminate()
+    shutil.rmtree(store, ignore_errors=True)
+    shutil.rmtree(work, ignore_errors=True)

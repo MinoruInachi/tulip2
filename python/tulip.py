@@ -370,6 +370,163 @@ class _Friend:
             self.c.write("friend: not in this build\n")
 
 
+class _World:
+    """`world` bare at the prompt starts TULIP WORLD; the verbs on it are
+    the board without the app.
+
+        world                      the app
+        world.files()              what is up there
+        world.download(3)          ...fetch one, into the cwd
+        world.upload("song.trk", "a bassline")
+        world.say("hello")         one line into the room
+        world.login("me", "...")   / .register(...) / .logout()
+
+    **THE ANSWER ARRIVES LATER, AND THAT IS NOT OPTIONAL.** `net.py` is
+    non-blocking because a prompt that waits on a socket is a machine
+    that has stopped — so each of these prints a line now and the real
+    one when the request lands, from `net.poll()` in the host tick.
+    friend does the same thing for the same reason; it reads oddly for
+    about one command and then reads as a machine that stayed alive.
+
+    Download REFUSES to overwrite unless told twice. At a prompt there is
+    nobody to ask — a modal needs a frame loop and this is a REPL — so
+    the first call says what it found and `replace=True` is the second
+    word. The app puts a real dialog on it.
+    """
+
+    def __init__(self, console):
+        self.c = console
+
+    def _w(self, msg):
+        self.c.write(msg + "\n")
+
+    def __repr__(self):
+        self.__call__()
+        return ""
+
+    def __call__(self, path=None):
+        if path is not None:
+            import os
+            try:
+                os.chdir(path)
+            except OSError as e:
+                self._w("world: %s: %s" % (path, e))
+                return
+        try:
+            ui.start("world")
+        except ImportError:
+            self._w("world: not in this build")
+
+    # ---- who ---------------------------------------------------------
+    def register(self, name, password, email="", mail_ok=False):
+        import worldnet
+        self._w("registering %s ..." % name)
+
+        def landed(r):
+            self._w("welcome, %s" % worldnet.whoami() if r.ok
+                    else "world: %s" % worldnet.why(r))
+        worldnet.register(name, password, email, mail_ok, done=landed)
+
+    def login(self, name, password):
+        import worldnet
+        self._w("signing in ...")
+
+        def landed(r):
+            self._w("hello, %s" % worldnet.whoami() if r.ok
+                    else "world: %s" % worldnet.why(r))
+        worldnet.login(name, password, done=landed)
+
+    def logout(self):
+        import worldnet
+        was = worldnet.whoami()
+        worldnet.logout()
+        self._w("signed out%s" % (" (%s)" % was if was else ""))
+
+    def me(self):
+        import worldnet
+        return worldnet.whoami() or "(not signed in)"
+
+    # ---- the board ---------------------------------------------------
+    def files(self, q=""):
+        import worldnet
+        self._w("looking ...")
+
+        def landed(r):
+            d = worldnet._json(r) or {}
+            if not r.ok:
+                return self._w("world: %s" % worldnet.why(r))
+            items = d.get("items") or []
+            if not items:
+                return self._w("nothing here yet")
+            for it in items:
+                self._w("%4d  %-28s %8d  %-10s %s"
+                        % (it["id"], it["name"][:28], it["bytes"],
+                           it["owner"][:10], it["descr"][:30]))
+            self._w("%d of %d" % (len(items), d.get("total", 0)))
+        worldnet.files(q=q, done=landed)
+
+    def download(self, item_id, replace=False):
+        import worldnet
+        self._w("downloading %s ..." % item_id)
+
+        def got_item(r):
+            d = worldnet._json(r) or {}
+            if not r.ok:
+                return self._w("world: %s" % worldnet.why(r))
+            it = d.get("item") or {}
+
+            def landed(rr):
+                if not rr.ok:
+                    return self._w("world: %s" % worldnet.why(rr))
+                try:
+                    ok, msg = worldnet.save(rr, it.get("name", "download"),
+                                            it.get("kind", "file"), replace)
+                except OSError as e:
+                    return self._w("world: could not write it: %s" % e)
+                self._w(msg if ok
+                        else "%s — world.download(%s, replace=True) to "
+                             "overwrite" % (msg, item_id))
+            worldnet.fetch(item_id, done=landed)
+        worldnet.item(item_id, done=got_item)
+
+    def upload(self, path, descr=""):
+        import worldnet
+        if not worldnet.signed_in():
+            return self._w("world: sign in first — world.login(name, pw)")
+        self._w("uploading %s ..." % path)
+
+        def landed(r):
+            d = worldnet._json(r) or {}
+            self._w("uploaded %s as #%s" % (d.get("name"), d.get("id"))
+                    if r.ok else "world: %s" % worldnet.why(r))
+        try:
+            worldnet.upload(path, descr, done=landed)
+        except OSError as e:
+            self._w("world: %s: %s" % (path, e))
+
+    # ---- the room ----------------------------------------------------
+    def say(self, text):
+        import worldnet
+        if not worldnet.signed_in():
+            return self._w("world: sign in first — world.login(name, pw)")
+
+        def landed(r):
+            if not r.ok:
+                self._w("world: %s" % worldnet.why(r))
+        worldnet.say(text, done=landed)
+
+    def chat(self, n=20):
+        import worldnet
+
+        def landed(r):
+            d = worldnet._json(r) or {}
+            if not r.ok:
+                return self._w("world: %s" % worldnet.why(r))
+            for m in (d.get("messages") or [])[-n:]:
+                self._w("%-12s %s" % (m["who"][:12], m["text"]))
+        worldnet.chat(limit=n, done=landed)
+
+
 class Repl:
     def __init__(self, console, namespace):
         self.c = console
@@ -849,6 +1006,7 @@ def main():
     # `friend` bare at the prompt — the code-writing helper, at the
     # drawer you are standing in.
     ns["friend"] = _Friend(console)
+    ns["world"] = _World(console)
 
     import os
 
