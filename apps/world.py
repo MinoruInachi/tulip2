@@ -36,6 +36,7 @@ dialog.
 import os
 import time
 
+import appicon
 import surfer
 import ui
 import worldnet
@@ -56,11 +57,16 @@ C_FIELD_ON = surfer.rgb(52, 60, 84)      # a focused field, visibly so
 
 FIELD_H = 30
 
-TAB_H = 34
+# TALLER THAN A BUTTON, on purpose: these are the two halves of the app
+# and the strip is the only thing saying which one you are in. 56px is
+# 8.4 mm on the panel, past every thumb guideline there is.
+TAB_H = 56
+TAB_ICON = 28
 PAGE_Y = TAB_H
 PAGE_H = H - TAB_H - 4
 
 ROW_H = 46                     # 6.9 mm on the panel -- the touch floor
+ROW_ICON = 26                  # the folder mark, inside a row
 ROWS_SHOWN = 8
 
 POLL_FRAMES = 90               # ~1.5 s between chat polls at 60 fps
@@ -108,6 +114,7 @@ class World(ui.App):
         self.ui.add(tabs)
         self.tabs = tabs
         files_p, chat_p = tabs.page(0), tabs.page(1)
+        self._tab_icons()
 
         self._build_files(files_p)
         self._build_chat(chat_p)
@@ -118,6 +125,67 @@ class World(ui.App):
 
         self._who()
         self.refresh()
+
+
+    # ------------------------------------------------------------- icons
+    def _tab_icons(self):
+        """A picture beside each tab's name.
+
+        **NOT AN EMOJI, AND THAT IS NOT A CHOICE.** Every face surfer
+        carries is Latin-1 or CP437 — there is no emoji coverage anywhere
+        in the registry — and `make lint` refuses a character outside
+        Latin-1 in a string precisely because a string can be drawn in
+        ANY face. So an icon here is ART: a sprite out of the app-icon
+        atlas, or a few rects.
+
+        The tabs widget owns its own labels and centres them, so the
+        icons sit at a fixed offset from each tab's left edge rather than
+        being tucked against the text — measured off ONE label rather
+        than guessed, because the house font is a preference and an
+        estimate in pixels drifts the moment it changes.
+        """
+        tab_w = W // 2
+        probe = surfer.label("files", -900, -900, C_DIM, ui.FONT_MID)
+        self.ui.add(probe)
+        text_w = probe.w or 40
+        probe.detach()
+        # left of the centred label, with a comfortable gap
+        x = tab_w // 2 - text_w // 2 - TAB_ICON - 12
+        y = (TAB_H - TAB_ICON) // 2
+
+        folder = appicon.node("", x, y, default=True)
+        if folder is not None:
+            folder.scale = float(TAB_ICON) / appicon.SIZE
+            self.ui.add(folder)
+        self._bubble(tab_w + x, y, TAB_ICON)
+
+    def _bubble(self, x, y, n):
+        """A speech bubble, in rects, because nothing baked is one and
+        node-level drawing here is rectangles only — there is no poly or
+        circle NODE, just rect, label, sprite and the widgets.
+
+        **OUTLINE, NOT FILLED**, and that is the load-bearing part. A tab
+        is drawn in the PAGE's colour when it is current and a dimmer one
+        when it is not, so a filled icon carrying either colour is wrong
+        on one of the two states. An outline has no background of its
+        own and reads correctly on both — the same reason the folder
+        beside it is an alpha sprite.
+
+        The first cut was filled and read as a small monitor.
+        """
+        g = surfer.group(x, y)
+        g.set_clip(n, n)
+        body = n * 3 // 4
+        t = 2
+        g.add(surfer.rect(0, 0, n, t, C_INK))               # top
+        g.add(surfer.rect(0, body - t, n, t, C_INK))        # bottom
+        g.add(surfer.rect(0, 0, t, body, C_INK))            # left
+        g.add(surfer.rect(n - t, 0, t, body, C_INK))        # right
+        # the tail, stepped down-left: two rects suggest the diagonal a
+        # poly would draw, and nothing here can draw a poly.
+        g.add(surfer.rect(5, body, 7, t + 1))
+        g.add(surfer.rect(5, body + t + 1, 4, t + 2))
+        self.ui.add(g)
 
     # ------------------------------------------------------------ files
     def _build_files(self, page):
@@ -176,11 +244,25 @@ class World(ui.App):
             row.set_clip(W - 40, ROW_H - 4)
             row.add(surfer.rect(0, 0, W - 40, ROW_H - 4,
                                 C_ROW if i % 2 else C_ROW2))
-            mark = "[]" if it["kind"] == "folder" else "  "
-            row.add(surfer.label("%s %s" % (mark, _fit(it["name"], 30)),
-                                 10, 5, C_INK, ui.FONT_SMALL))
+            # A FOLDER GETS A PICTURE, not a pair of brackets. `[]` was
+            # meant to read as a folder and reads as the missing-glyph
+            # box instead, which is exactly what it looks like. An emoji
+            # is not available -- surfer's faces are Latin-1/CP437 and
+            # carry no emoji at all -- so this is the same generic folder
+            # sprite the launcher gives an app with no icon of its own:
+            # ONE atlas image, one sprite per row.
+            nx = 10
+            if it["kind"] == "folder":
+                ic = appicon.node("", 8, (ROW_H - 4 - ROW_ICON) // 2,
+                                  default=True)
+                if ic is not None:
+                    ic.scale = float(ROW_ICON) / appicon.SIZE
+                    row.add(ic)
+                    nx = 8 + ROW_ICON + 8
+            row.add(surfer.label(_fit(it["name"], 30),
+                                 nx, 5, C_INK, ui.FONT_SMALL))
             row.add(surfer.label(_fit(it["descr"] or "-", 46),
-                                 10, 25, C_DIM, ui.FONT_SMALL))
+                                 nx, 25, C_DIM, ui.FONT_SMALL))
             row.add(surfer.label(_size(it["bytes"]), W - 240, 5, C_DIM,
                                  ui.FONT_SMALL))
             row.add(surfer.label(_fit(it["owner"], 14), W - 160, 5, C_DIM,
