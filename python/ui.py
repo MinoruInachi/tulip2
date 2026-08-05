@@ -369,7 +369,8 @@ def check_fonts():
 # things to type at a prompt. FROZEN_APPS below is the narrower subset
 # that is an app — the launcher's list.
 FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon", "atlas",
-                  "audioview", "clock", "editor", "emoji", "fontshow", "forest",
+                  "audioview", "clock", "editor", "emoji", "files",
+                  "fontshow", "forest",
                   "friend", "gamma9001", "midi", "midicontrol", "midimon",
                   "music", "nes", "net", "padtest", "paint", "parallax",
                   "pixie", "prefs", "pulse", "rally", "settings", "shaders",
@@ -451,7 +452,7 @@ def modules():
 # no `ui.UIScreen(` to find, because edit() builds the screen in
 # python/edit.py. This list is the escape hatch for a module the scan
 # cannot judge, which is exactly that case.
-FROZEN_APPS = ("amyboard", "atlas", "audioview", "editor", "emoji",
+FROZEN_APPS = ("amyboard", "atlas", "audioview", "editor", "emoji", "files",
                "fontshow", "forest", "friend", "gamma9001",
                "midicontrol", "midimon", "nes", "padtest", "paint",
                "parallax", "pixie", "pulse", "rally", "settings", "shaders",

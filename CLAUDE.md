@@ -1253,6 +1253,77 @@ Songs save as a **Python literal** — `repr` out, `eval` back — the same
 choice prefs.py makes and for the same reason: this machine has an
 editor, so `edit("song.trk")` beats a format needing a parser.
 
+`files` is Midnight Commander: two panels of the filesystem side by
+side, a path over each, and the operations along the bottom — new
+folder, rename, copy, move, delete, reload. Tap a folder to go in, tap a
+file to open it in whatever app owns its extension. It is **all
+textgrid**, the tracker's shape and for the tracker's reason: a listing
+IS a column of text, and the only content there is is a NAME, so every
+pixel a widget spends on a border is a pixel taken off it. Two nodes (a
+grid and a backing rect) however many files are in the folder, which a
+row of widgets could not promise.
+
+**The emoji are the point, not the decoration.** A listing is a wall of
+near-identical strings with nothing for the eye to land on; a picture per
+KIND turns "which of these is the folder" into a question you answer
+without reading one. They are a surfer FALLBACK FACE, so they are
+characters in a cell — no image, no sprite, no node, nothing to free.
+
+Four things that shape it, and the first is the whole drawing premise:
+
+- **AN EMOJI OWNS TWO CELLS AND `set_cells` DOES NOT KNOW IT.** That
+  advance is `set_row`'s business, deliberately — a caller using
+  `set_cells` is keeping its own columns and a hidden extra step would
+  desync it (surfer's textgrid.c says so in as many words), which is
+  exactly what tulip's console and vt.py rely on. This app is such a
+  caller: an icon, a mark, a name and a size at four computed columns.
+  So `put()` counts the cells, and **it decides what is wide by reading
+  `surfer.emoji()`** rather than by guessing at codepoint ranges — the
+  question is which FACE answered for that codepoint, and only surfer
+  knows. It also blanks the cell under the picture's right half, for
+  set_row's reason: the paint loop skips a cell owned by the wide glyph
+  to its left, so anything left there is invisible right up until the
+  icon becomes something narrow and a stale character appears from
+  nowhere. `fit()` cuts a name by CELLS too, because people put emoji in
+  file names and the size column after it is at a fixed place.
+- **A tap CHOOSES; a second tap OPENS.** atlas's rule, and here it is
+  also the safety rail: every destructive button acts on what is
+  HIGHLIGHTED, so a listing you can arm with one careless tap is one you
+  can delete with two. Tapping a row in the other panel takes the focus
+  and moves the highlight and does nothing else.
+- **The word row's CONTENT depends on the mode.** A question puts `yes`
+  and `no` (or `ok` and `cancel`) where the buttons were, because a `y/N`
+  in the status line with no `y` on screen is a dialog a machine with no
+  keyboard cannot get out of. ^Q is held while one is open — the
+  editor's bargain with pye's prompts, and for its reason.
+- **Every mutation calls `fs.sync()`.** A no-op on a laptop and a real
+  flush to IndexedDB in a browser, where a folder written one frame and
+  a tab closed the next simply never existed. appdata already takes this
+  care with a few hundred bytes of settings.
+
+**What opens what is hardcoded**, and that is the one piece of policy in
+the file: `.py .txt .json .md` and friends go to `edit()`, `.png` goes to
+`pixie`. There is no MIME anywhere on this machine and sniffing the first
+bytes would open the wrong editor on a `.py` that starts with a BOM. An
+extension it does not know is listed and highlighted and inert, which is
+the call the editor's Files dialog already makes — pye reading a PNG as
+text leaves you looking at mojibake with an unsaved-changes prompt
+behind it. **pixie is handed its file through `appdata`**, not through an
+argument, because that is the handshake it already has with atlas: two
+screens with two lifetimes, and a file is the thing both can read in
+either order. A pixie that is ALREADY running keeps the picture it has
+(it reads that file once, in `build`), and the status line says so
+rather than pretending the tap did something.
+
+`make test-files` runs in a SCRATCH DIRECTORY, because the app deletes
+things and `fs.setup()` has chdir'd into the user's real Tulip directory
+— the world app's driver wrote among somebody's actual songs for a while
+before that was noticed. It covers the two halves a screenshot cannot:
+the column arithmetic, read back out of the FRAMEBUFFER (an off-by-one
+draws a perfectly convincing listing with the first letter of every name
+under a picture), and what is on the disk after a question was answered
+NO.
+
 `solitaire` plays **Klondike and Golf**, chosen by the `game:` button.
 Golf is 35 cards face up in seven columns of five, one foundation started
 from the stock, and any card at the FOOT of a column goes on it if it is
@@ -4323,6 +4394,14 @@ make test-pick    # headless: the ONE file picker, driven through
                   # background rect leaves the name and icon dead and
                   # looks identical in a screenshot, which is how two
                   # apps shipped it
+make test-files   # the file manager, in a SCRATCH DIRECTORY because it
+                  # deletes things. Two halves a screenshot cannot show:
+                  # the column arithmetic -- an emoji owns two cells and
+                  # set_cells advances by one, so an off-by-one draws a
+                  # perfectly convincing listing with the first letter of
+                  # every name under a picture -- read back out of the
+                  # framebuffer; and what is on the DISK after a question
+                  # was answered no
 make test-taskbar # headless: the bar's slot layout at every app count,
                   # which button is sunken, the close boxes, and that
                   # the launcher dismisses on a tap anywhere else
@@ -4407,7 +4486,7 @@ make test-web     # ... in a REAL headless Chrome, driven over the
 `make test`, `make test-synth`, `make test-edit`, `make test-rally`,
 `make test-rally-ui`, `make test-taskbar`, `make test-tracker`,
 `make test-friend`, `make test-midicontrol`, `make test-clock`,
-`make test-emoji`, `make test-pick`,
+`make test-emoji`, `make test-pick`, `make test-files`,
 `make test-pixie`, `make test-anim`, `make test-api`, `make test-crash`,
 `make test-nes`
 and `make lint` must

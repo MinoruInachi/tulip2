@@ -135,6 +135,9 @@ module("tb303.py", base_path=APPS)
 module("midicontrol.py", base_path=APPS)
 # the render tap made visible: scope, waveform, spectrum, spectrogram
 module("audioview.py", base_path=APPS)
+# Midnight Commander: two panels of files, an emoji per kind, and the
+# operations on the word row. All textgrid, so there is no art to freeze
+module("files.py", base_path=APPS)
 # every baked font on screen, paged
 module("fontshow.py", base_path=APPS)
 # the emoji set, searchable — and the proof that a codepoint no text face

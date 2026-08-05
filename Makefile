@@ -558,6 +558,20 @@ test-taskbar: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_taskbar.py)
 
+# the file manager, headless, and it runs in a SCRATCH DIRECTORY because
+# it deletes things: fs.setup() chdirs into the user's real Tulip
+# directory at boot, so a driver that writes where it stands writes among
+# somebody's actual apps and songs. Two halves a screenshot cannot show —
+# the column arithmetic (an emoji owns two cells and set_cells advances
+# by one, so an off-by-one draws a perfectly convincing listing with the
+# first letter of every name under a picture), read back out of the
+# FRAMEBUFFER; and what is on the disk after a question was answered no.
+test-files: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		FILES_TMP="$(abspath build/files_test)" \
+		$(MPY_UNIX) $(abspath tools/test_files.py)
+.PHONY: test-files
+
 # pixie's viewer: which SOURCE PIXEL landed in which cell, read back out
 # of the grid box's own canvas and out of the framebuffer -- the two draw
 # paths (a scaled sprite under BAKE_CELL, a fill per pixel at or above
