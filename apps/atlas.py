@@ -139,10 +139,6 @@ ZOOM_SRC = 128           # the inspector's source sprite, capped to fit
 # The save dialog. ROW HEIGHT FIRST, panel second — the editor's Files
 # dialog learned this: at fifteen rows they were 20px, which is 3.0 mm on
 # the 169 dpi panel and under half of Apple's floor. 40 is 6.0 mm.
-FD_ROW_H = 40
-FD_ROWS = 7
-FD_W = 520
-FD_H = 58 + FD_ROWS * FD_ROW_H + 58
 
 # The transforms the inspector lays out. Scales are surfer's own
 # `sprite.scale`; ROTATIONS ARE QUARTER TURNS AND NOTHING ELSE, which is
@@ -191,26 +187,6 @@ def home():
     by home, and `..` out of it lands somewhere a Tulip app has no
     business writing to."""
     return fs.root().rstrip("/") or "/"
-
-
-def subdirs(path):
-    """The folders in `path`, alphabetical. Folders ONLY — the dialog is
-    choosing a place, and a hundred .py files between them is noise you
-    have to read past."""
-    out = []
-    try:
-        names = sorted(os.listdir(path))
-    except OSError:
-        return out
-    for name in names:
-        try:
-            # os.stat's mode, S_ISDIR by hand — MicroPython has no stat
-            # module on every build. edit.py's `_is_dir`, same reason.
-            if os.stat("%s/%s" % (path, name))[0] & 0x4000:
-                out.append(name)
-        except OSError:
-            continue
-    return out
 
 
 def read_assets(app):
@@ -550,10 +526,8 @@ class Atlas(ui.App):
 
         # the two "a handler asked, the tick does it" slots
         self.pending = None
-        self.fgoto = None
         self.bsp = None
         self.build_lightbox(root)
-        self.build_folders(root)
         _view[0] = self
         self.redraw()
 
@@ -922,112 +896,25 @@ class Atlas(ui.App):
         self.lb_open = False
 
     # ------------------------------------------------- the save dialog
-    def build_folders(self, root):
-        """Choose a folder. The editor's Files dialog, at half the size
-        and folders only — same scrim, same row height, same reasons.
-
-        MODAL FOR REAL: the scrim is a clipped GROUP with a handler, not
-        a rect. A group draws nothing, so the grid stays visible behind
-        the dialog where a rect would be a sheet of colour over the very
-        thing you opened it to find — and without a handler a tap that
-        misses the panel would reach a result cell and change what you
-        are saving while you are choosing where to put it.
-        """
-        self.fdlg = surfer.group(0, 0)
-        self.fdlg.set_clip(W, H)
-        self.fdlg.on_touch = lambda ph, x, y: None
-        x0, y0 = (W - FD_W) // 2, (H - FD_H) // 2
-        self.fdlg.add(surfer.rect(x0, y0, FD_W, FD_H, C_TOP))
-        self.fdlg.add(surfer.rect(x0 + 2, y0 + 2, FD_W - 4, FD_H - 4, C_BG))
-        self.fdlg.add(surfer.label("Save into which folder?", x0 + 14, y0 + 10,
-                                   C_TEXT, ui.FONT_MID))
-        # THE TITLE IS THE ANSWER. What Save will do is otherwise
-        # invisible, because the thing selected is the room you are
-        # standing in rather than a highlighted row.
-        self.fpath = surfer.label("", x0 + 14, y0 + 34, C_OK, ui.FONT_MID)
-        self.fdlg.add(self.fpath)
-        self.frows = surfer.scrollview(x0 + 10, y0 + 58, FD_W - 20,
-                                       FD_ROWS * FD_ROW_H)
-        self.fdlg.add(self.frows)
-        self.fbuilt = []
-        fy = y0 + FD_H - 46
-        ok = surfer.button(x0 + FD_W - 210, fy, 90, 34, "Save here")
-        ok.callback = lambda _v: self.save_here()
-        self.fdlg.add(ok)
-        no = surfer.button(x0 + FD_W - 110, fy, 90, 34, "Cancel")
-        no.callback = lambda _v: self.close_folders()
-        self.fdlg.add(no)
-        self.fdlg.hidden = True
-        self.fd_open = False
-        self.fcwd = home()
-        root.add(self.fdlg)
-
     def open_folders(self):
-        self.fcwd = state["dest"] or home()
-        self.fill_folders()
-        self.fdlg.hidden = False
-        self.fd_open = True
-        self.fdlg.detach()
-        surfer.screen().add(self.fdlg)
+        """Where should this sprite go? — ui.pick, folders only.
 
-    def close_folders(self):
-        self.fdlg.hidden = True
-        self.fd_open = False
+        This was a dialog of its own, and its docstring said the title
+        IS the answer: the folder you are standing in is the selection,
+        so there is nothing to highlight and OK means "here". That is
+        exactly `dirs=True` with `exts=()` now, and the shared picker
+        says the same thing in its own path line.
 
-    def fill_folders(self):
-        h = home()
-        self.fpath.set_text(("~" + self.fcwd[len(h):]) if
-                            self.fcwd.startswith(h) else self.fcwd)
-        for n in self.fbuilt:
-            n.detach()
-        del self.fbuilt[:]
-        names = subdirs(self.fcwd)
-        # `..` leads, and STOPS AT HOME: above it is the host's
-        # filesystem, which is not somewhere a Tulip app should be
-        # writing an assets.py into.
-        listing = ([".."] if self.fcwd != h else []) + names
-        y = 0
-        for name in listing:
-            row = surfer.group(0, y)
-            row.set_clip(FD_W - 24, FD_ROW_H)
-            self.frows.add(row)
-            self.fbuilt.append(row)
-            # the plate is SHORTER than the row, so the gap between two
-            # of them is the dialog's own background: seven abutting
-            # rects of one colour read as a single block of text, not as
-            # seven things you can tap
-            row.add(surfer.rect(0, 0, FD_W - 24, FD_ROW_H - 3, C_PANEL))
-            row.add(surfer.label(name, 12, (FD_ROW_H - 19) // 2, C_TEXT,
-                                 ui.FONT_MID))
-            row.on_touch = self.folder_tap(name)
-            y += FD_ROW_H
-        if not listing:
-            lab = surfer.label("(no folders in here)", 12, 10, C_DIM, UI)
-            self.frows.add(lab)
-            self.fbuilt.append(lab)
-        # Back to the TOP, or stepping from a long folder into a short one
-        # leaves every row above the window and the panel looks empty —
-        # the editor's dialog learned this one the same way.
-        self.frows.scroll_to(0, 0)
-
-    def folder_tap(self, name):
-        """A tap DESCENDS. A directory is a door — the editor's dialog
-        opens one on the tap for the same reason — and here there is no
-        second meaning to compete with it, because the folder you are in
-        is already the selection.
-
-        It ASKS rather than refilling where it stands: this handler runs
-        inside surfer's touch dispatch, from a row inside the very
-        scrollview a refill detaches. The task bar's rule.
+        It starts where you last saved rather than at home — the one
+        thing this caller remembers, and worth keeping: saving a second
+        sprite into the same app folder is the common case.
         """
-        def hit(phase, x, y):
-            if phase == surfer.TOUCH_UP:
-                self.fgoto = name
-        return hit
+        ui.pick(self.save_into, title="Save into which folder?",
+                ok="Save here", exts=(), dirs=True,
+                start=state["dest"] or home())
 
-    def save_here(self):
-        state["dest"] = self.fcwd
-        self.close_folders()
+    def save_into(self, path):
+        state["dest"] = path
         self.do_save()
 
     def do_save(self):
@@ -1169,7 +1056,7 @@ class Atlas(ui.App):
         # start a search behind it is not modal, and the query box has no
         # business collecting the keystrokes aimed at a dialog.
         keys = surfer.keys()
-        if not (self.fd_open or self.lb_open):
+        if not (ui.pick_open() or self.lb_open):
             for kind, text, _shift in keys:
                 if kind == surfer.KEY_ENTER:
                     search(self.query())
@@ -1177,13 +1064,6 @@ class Atlas(ui.App):
                     self.q.key((kind, text, _shift))
         # the deferred half of every handler that would disturb the tree
         # it is running in — see want() and folder_tap()
-        if self.fgoto is not None:
-            name, self.fgoto = self.fgoto, None
-            if name == "..":
-                self.fcwd = self.fcwd.rsplit("/", 1)[0] or "/"
-            else:
-                self.fcwd = "%s/%s" % (self.fcwd.rstrip("/"), name)
-            self.fill_folders()
         if self.pending is not None:
             what, self.pending = self.pending, None
             if what == "save":

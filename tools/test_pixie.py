@@ -372,13 +372,14 @@ check("a wheel outside the box is not ours", app.cell == was_cell, app.cell)
 # surfer's half, and test_wheel_queue in tests/test_scroll.c is where it
 # is checked — this folder has four files in a ten-row list and so has
 # nothing to scroll, which is exactly why this check cannot prove it.)
-app.picker.show()
+app.ask_files()
 was_cell = app.cell
-surfer._wheel(pixie.DLG_X + 100, pixie.DLG_Y + 100, 0, -40)
+_px, _py, _pw, _ph, _vx, _vy, _rh = ui.pick_layout()
+surfer._wheel(_px + 100, _py + 100, 0, -40)
 app.frame()
 check("with Files up, a wheel never zooms the picture",
       app.cell == was_cell, app.cell)
-app.picker.close()
+ui.dismiss_pick()
 surfer._key(surfer.KEY_TEXT, "m", False)
 app.frame()
 check("m is the biggest cell", app.cell == pixie.MAX_CELL, app.cell)
@@ -386,21 +387,39 @@ surfer._key(surfer.KEY_TEXT, "0", False)
 app.frame()
 check("0 is native resolution", app.cell == pixie.MIN_CELL, app.cell)
 
+def tap(x, y):
+    """A tap through the REAL dispatch, then the frame that acts on it —
+    ui.pick's callbacks run from pick_tick(), not from the handler."""
+    surfer._touch(x, y, surfer.TOUCH_DOWN)
+    surfer._touch(x, y, surfer.TOUCH_UP)
+    surfer.tick()
+    ui.tick()
+    app.frame()
+
+
 # ---------------------------------------------------------------- Files
-app.picker.show()
+# The dialog is ui.pick now — its mechanics are covered once, in
+# make test-pick. What is pixie's is the FILTER and what OK does with
+# the answer.
+app.ask_files()
+_names = [r[0] for r in ui.pick_rows()]
 check("Files lists what is in the drawer",
-      "ship.png" in app.picker.listing and "notes.txt" in app.picker.listing,
-      app.picker.listing)
-check("...and knows a picture from a text file",
+      "ship.png" in _names and "notes.txt" in _names, _names)
+check("...and only the picture can be chosen",
+      [r[2] for r in ui.pick_rows() if r[0] == "ship.png"] == [True] and
+      [r[2] for r in ui.pick_rows() if r[0] == "notes.txt"] == [False],
+      _names)
+check("...which is is_image's rule",
       pixie.is_image("ship.png") and not pixie.is_image("notes.txt"))
-app.picker.sel = ("ship.png", None)
-app.picker.accept()
-check("OK ASKS rather than opening from inside the touch dispatch",
-      app.picker.pending == "ship.png" and not app.picker.up,
-      app.picker.pending)
-app.frame()
-check("...and the next frame opens it",
-      app.picker.pending is None and app.name == "ship.png", app.name)
+
+# OK ASKS; the callback runs from pick_tick a frame later, never from
+# inside the touch dispatch that would be walking the tree it frees.
+_i = _names.index("ship.png")
+_px, _py, _pw, _ph, _vx, _vy, _rh = ui.pick_layout()
+tap(_vx + 60, _vy + _i * _rh + _rh // 2)
+check("a tap chooses without opening", app.name != "ship.png", app.name)
+tap(_px + _pw - 84, _py + _ph - 31)
+check("...and OK opens it", app.name == "ship.png", app.name)
 check("a decoded PNG is 99x75 and both views have it",
       app.flat is not None and (app.flat.w, app.flat.h) == (99, 75),
       app.flat and (app.flat.w, app.flat.h))

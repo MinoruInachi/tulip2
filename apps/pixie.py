@@ -220,168 +220,11 @@ def flatten(img):
 
 # ---------------------------------------------------------------- Files
 
-ROW_H = 40                        # 6.0 mm on the panel — the editor's number
-ROWS = 10
-TITLE_H, FOOT_H = 30, 50
-DLG_W = 560
-DLG_H = TITLE_H + ROWS * ROW_H + FOOT_H
-DLG_X = (W - DLG_W) // 2
-DLG_Y = (H - DLG_H) // 2
+# The dialog is `ui.pick` now. Its geometry, rows, icons, scrim and the
+# whole tap-then-OK dance were a copy of edit.py's down to the comment
+# wording — and atlas and world had two more copies again. What is left
+# here is the one thing that is pixie's: which files it can open.
 
-C_PANEL = surfer.rgb(30, 30, 38)
-C_SEL = surfer.rgb(52, 92, 148)
-
-
-def _is_dir(name):
-    """os.stat's mode, S_ISDIR by hand — MicroPython has no stat module
-    on every build. edit.py's helper, and for its reason."""
-    if name == "..":
-        return True
-    try:
-        return (os.stat(name)[0] & 0x4000) != 0
-    except OSError:
-        return False
-
-
-class Picker:
-    """The Files dialog: the editor's idiom, listing pictures.
-
-    A tap CHOOSES and OK opens, which is the split that makes it a dialog
-    rather than an open-on-first-touch list. Directories are the
-    exception and open on the tap — "select a folder and press OK to go
-    into it" is a second meaning for OK, and the wrong one."""
-
-    def __init__(self, parent):
-        self.sel = None
-        # `hidden` is write-only on a surfer node, so whether the dialog
-        # is up has to be REMEMBERED rather than read back off the tree.
-        self.up = False
-        self.g = surfer.group(0, 0)
-        self.g.hidden = True
-        parent.add(self.g)
-
-        # A clipped GROUP with a handler, not a rect: a group draws
-        # nothing, so what you opened this over stays visible, and it
-        # still swallows every tap that misses the panel.
-        scrim = surfer.group(0, 0)
-        scrim.set_clip(W, H)
-        scrim.on_touch = lambda _p, _x, _y: None
-        self.g.add(scrim)
-
-        self.g.add(surfer.rect(DLG_X - 2, DLG_Y - 2, DLG_W + 4, DLG_H + 4,
-                               C_DIM))
-        self.g.add(surfer.rect(DLG_X, DLG_Y, DLG_W, DLG_H, C_PANEL))
-        self.title = surfer.label("", DLG_X + 10, DLG_Y + 7, C_DIM,
-                                  ui.FONT_MID)
-        self.g.add(self.title)
-        self.rows = surfer.scrollview(DLG_X + 8, DLG_Y + TITLE_H,
-                                      DLG_W - 16, ROWS * ROW_H)
-        self.g.add(self.rows)
-
-        by = DLG_Y + DLG_H - FOOT_H + 7
-        ok = surfer.button(DLG_X + DLG_W - 250, by, 110, 36, "OK")
-        cancel = surfer.button(DLG_X + DLG_W - 130, by, 110, 36, "Cancel")
-        self.g.add(ok)
-        self.g.add(cancel)
-        ok.callback = lambda _v: self.accept()
-        cancel.callback = lambda _v: self.close()
-
-        self.built = []
-        self.listing = []
-        self.pending = None       # what OK chose, for the next frame()
-
-    def show(self):
-        self.sel = None
-        self.fill()
-        self.g.hidden = False
-        self.up = True
-
-    def close(self, _v=None):
-        self.g.hidden = True
-        self.up = False
-        self.sel = None
-
-    def accept(self, _v=None):
-        # ASK, do not act: this runs inside surfer's touch dispatch, from
-        # a node inside the group the answer is about to rebuild. The
-        # launcher's rule.
-        name = self.sel[0] if self.sel is not None else None
-        self.close()
-        if name:
-            self.pending = name
-
-    def fill(self):
-        for n in self.built:
-            n.detach()
-        del self.built[:]
-        cwd = os.getcwd()
-        self.title.set_text(cwd[-46:])
-        try:
-            names = sorted(os.listdir(cwd))
-        except OSError:
-            names = []
-        # Folders first, then files, each alphabetical, `..` leading.
-        # Where you are GOING is a different question from what you are
-        # opening.
-        dirs, plain = [], []
-        for name in names:
-            (dirs if _is_dir(name) else plain).append(name)
-        up = [".."] if cwd not in ("/", "") else []
-        self.listing = up + dirs + plain
-
-        y = 0
-        for name in self.listing:
-            d = name == ".." or name in dirs
-            row = surfer.group(0, y)
-            row.set_clip(DLG_W - 20, ROW_H)
-            self.rows.add(row)
-            self.built.append(row)
-            # The selection bar is a rect INSIDE the row and behind the
-            # rest of it, so highlighting is set_color rather than a node
-            # made and destroyed on every tap.
-            back = surfer.rect(0, 0, DLG_W - 20, ROW_H, C_PANEL)
-            row.add(back)
-            live = d or is_image(name)
-            row.add(surfer.label(("[%s]" % name) if d else name, 12,
-                                 (ROW_H - 16) // 2,
-                                 C_TEXT if live else C_DIM, ui.FONT_MID))
-            if live:
-                self._tap(row, back, name, d)
-            y += ROW_H
-        # Back to the TOP. Without this the offset survives the refill, so
-        # stepping from a long folder into a short one shows an empty
-        # panel with no clue but a scrollview that will not go down.
-        self.rows.scroll_to(0, 0)
-
-    def _select(self, name, back):
-        if self.sel is not None:
-            self.sel[1].set_color(C_PANEL)
-        back.set_color(C_SEL)
-        self.sel = (name, back)
-
-    def _tap(self, node, back, name, is_dir):
-        down = [0, 0]
-
-        def touch(phase, x, y):
-            if phase == surfer.TOUCH_DOWN:
-                down[0], down[1] = x, y
-            elif phase == surfer.TOUCH_UP:
-                dx, dy = x - down[0], y - down[1]
-                if dx * dx + dy * dy >= 36:
-                    return          # a flick of the list, not a tap
-                if is_dir:
-                    try:
-                        os.chdir(name)
-                    except OSError:
-                        return
-                    self.sel = None
-                    self.fill()
-                else:
-                    self._select(name, back)
-        node.on_touch = touch
-
-
-# ---------------------------------------------------------------- the app
 
 class Pixie(ui.App):
     def build(self):
@@ -498,8 +341,6 @@ class Pixie(ui.App):
         self.note = surfer.label("", BOX_X + 16, BOX_Y + 16, C_DIM,
                                  ui.FONT_MID)
         root.add(self.note)
-
-        self.picker = Picker(root)
 
         self.start()
 
@@ -1083,8 +924,10 @@ class Pixie(ui.App):
     def ask_files(self):
         # Opening the dialog from inside its own button's handler is
         # fine; what may not happen here is the OPEN, which rebuilds the
-        # tree this dispatch is walking. Picker defers that itself.
-        self.picker.show()
+        # tree this dispatch is walking. ui.pick defers that itself — the
+        # callback runs from pick_tick(), a frame later.
+        ui.pick(self.open_file, title="Open a picture", ok="Open",
+                exts=IMG_EXT)
 
     def gestures(self, pts):
         """One finger pans, two pinch. Polled rather than dispatched:
@@ -1219,10 +1062,11 @@ class Pixie(ui.App):
                 self.save()
             elif what == "play":
                 self.toggle_play()
-        if self.picker.pending is not None:
-            name, self.picker.pending = self.picker.pending, None
-            self.open_file("%s/%s" % (os.getcwd().rstrip("/"), name))
-        if not self.picker.up:
+        # THE PICKER OWNS THE INPUT WHILE IT IS UP, and the keys and the
+        # wheel are DRAINED rather than ignored: a pinch or a scroll aimed
+        # at the dialog would otherwise pile up and all arrive at the
+        # canvas the moment it closes.
+        if not ui.pick_open():
             self.gestures(surfer.touches())
             self.scrolled(surfer.wheel())
             self.keys()

@@ -222,6 +222,75 @@ cheap half of the answer — it reads every call in apps/, python/ and
 tools/ against the defs in the same file and would have caught rally's
 `say()` without running anything.
 
+## One file picker
+
+`ui.pick()` is the machine's file dialog, and it is ONE because there
+were four. pixie's was a copy of the editor's down to the comment
+wording; world's docstring said it was atlas's dialog widened. Between
+them they disagreed on every decision worth making, and each had learned
+something the others had not — three had a flick guard and the fourth
+fired on TOUCH_DOWN; three reset the scroll on a refill and the fourth
+did not. **567 lines came out of the four apps.**
+
+```python
+ui.pick(self.load, title="Open a picture", ok="Open", exts=(".png",))
+ui.pick(self.save_into, title="Save into which folder?",
+        ok="Save here", exts=(), dirs=True, start=state["dest"])
+```
+
+`on_ok(path)` takes ONE argument, an absolute path. `exts=None` accepts
+any file, a tuple accepts those, and `exts=()` accepts none — which also
+stops files being listed, since a dialog whose answer is a folder has no
+use for them. `dirs=True` makes the folder you are STANDING IN a valid
+answer, which is atlas's "Save here" and world's "send this folder".
+`floor` is how far up `..` goes.
+
+What was settled, out of four disagreements:
+
+- **A TAP SELECTS, THE BUTTON COMMITS.** The caller names that button,
+  so it is the point of the dialog; a tap that committed for it would
+  make it a decoration. world used to send a file the instant you
+  touched it, with no confirm — for a board other people read, seeing
+  what you are about to hand over named on a button first is the better
+  trade. A FOLDER is the exception and descends on the tap, because
+  "select a folder and press OK to go into it" is a second meaning for
+  OK and the wrong one.
+- **A PRIVATE PATH, never `os.chdir`.** The editor and pixie moved the
+  WHOLE MACHINE's working directory to browse, which is a side effect on
+  every other app and made the answer depend on when you asked. What
+  comes back is absolute, so a caller needs nothing else — and pixie's
+  result path, which was built from `os.getcwd()` at the far end, stopped
+  needing to care.
+- **A file that does not match is SHOWN, and inert.** You should be able
+  to see the .png is there. world hid them and had no argument for it.
+- **`..` stops at home.** Above it is the host's filesystem on a
+  desktop, which is not somewhere an app should be writing. THE EDITOR
+  IS THE EXCEPTION and passes `floor="/"`: most of what you would open
+  on a laptop is outside the user's drawer.
+
+It lives in `ui.py` beside `alert` because it is the same kind of thing
+— a machine-level modal with a scrim, an ask-then-act tick, one at a
+time — and `ui.tick()` already drives `alert_tick()`. Its own module
+would mean every app remembering to call `pick_tick()`, which is a rule
+that gets forgotten once and then silently does nothing.
+
+Three things it reports, because surfer nodes cannot be walked from
+Python and `hidden` is write-only on a node: `pick_rows()` (what it
+drew, with which rows are live), `pick_layout()` (where, so a test can
+put a finger on row 3 rather than on a number it made up), and
+`pick_ok_live()`. `make test-pick` drives all of it through surfer's own
+touch queue — **"is this reachable by a finger" is the whole question
+and calling the handler assumes the answer** — with taps on the row's
+ICON, on its letters, and past the end of the name, since a handler on
+the row's background rect leaves the first two dead and looks identical
+in a screenshot. That is how two apps shipped it.
+
+The icons are `editor_assets.FOLDER` / `.PAGE`, decoded ONCE for the
+session and deliberately never freed: every picker the machine opens
+draws from them, and a surfer Image is not released when Python drops
+it. They shared a slot with the panel skin at first, and the skin
+overwrote them on every open — which drew `[name]` instead, silently.
+
 ## A system modal
 
 `ui.alert("...")` is the machine talking rather than an app: a message
@@ -4177,6 +4246,11 @@ make test-emoji   # headless: emoji in both text paths. A screenshot
                   # one cell is a convincing narrow picture, and a name
                   # not in the set drawing anything would be undetectable
                   # downstream. Reads the framebuffer for the grid half
+make test-pick    # headless: the ONE file picker, driven through
+                  # surfer's real touch queue -- a handler on the row's
+                  # background rect leaves the name and icon dead and
+                  # looks identical in a screenshot, which is how two
+                  # apps shipped it
 make test-taskbar # headless: the bar's slot layout at every app count,
                   # which button is sunken, the close boxes, and that
                   # the launcher dismisses on a tap anywhere else
@@ -4261,7 +4335,7 @@ make test-web     # ... in a REAL headless Chrome, driven over the
 `make test`, `make test-synth`, `make test-edit`, `make test-rally`,
 `make test-rally-ui`, `make test-taskbar`, `make test-tracker`,
 `make test-friend`, `make test-midicontrol`, `make test-clock`,
-`make test-emoji`,
+`make test-emoji`, `make test-pick`,
 `make test-pixie`, `make test-anim`, `make test-api`, `make test-crash`,
 `make test-nes`
 and `make lint` must

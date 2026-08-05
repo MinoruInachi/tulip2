@@ -168,15 +168,36 @@ a.frame()
 atlas.state["sel"] = 0
 a.want("save")
 a.frame()
-check("Save opens the folder dialog", a.fd_open)
-check("...starting at home", a.fcwd == DRAWER, a.fcwd)
-check("...listing the folders in it", len(a.fbuilt) >= 1, str(len(a.fbuilt)))
-a.fgoto = "ball"          # what a tap on the row sets
-a.frame()
-check("a tap descends", a.fcwd == DRAWER + "/ball", a.fcwd)
-a.save_here()
+# The dialog is ui.pick now, folders-only with the folder you are IN as
+# the answer — its mechanics are covered once in make test-pick. What is
+# atlas's is that Save asks for a FOLDER, and remembers the one you chose.
+check("Save opens the folder picker", ui.pick_open())
+check("...starting at home", ui.pick_path() == DRAWER, ui.pick_path())
+_rows = ui.pick_rows()
+check("...listing the folders in it",
+      len([r for r in _rows if r[1] and r[0] != ".."]) >= 1, str(_rows))
+check("...and NO files, since a file is not an answer here",
+      not [r for r in _rows if not r[1]], str(_rows))
+check("...with OK live from the start, the folder being the selection",
+      ui.pick_ok_live())
+
+
+def pick_tap(name):
+    _x, _y, _w, _h, vx, vy, rh = ui.pick_layout()
+    i = [r[0] for r in ui.pick_rows()].index(name)
+    surfer._touch(vx + 60, vy + i * rh + rh // 2, surfer.TOUCH_DOWN)
+    surfer._touch(vx + 60, vy + i * rh + rh // 2, surfer.TOUCH_UP)
+    surfer.tick(); ui.tick(); a.frame()
+
+
+pick_tap("ball")
+check("a tap descends", ui.pick_path() == DRAWER + "/ball", ui.pick_path())
+_x, _y, _w, _h, _vx, _vy, _rh = ui.pick_layout()
+surfer._touch(_x + _w - 84, _y + _h - 31, surfer.TOUCH_DOWN)
+surfer._touch(_x + _w - 84, _y + _h - 31, surfer.TOUCH_UP)
+surfer.tick(); ui.tick(); a.frame()
 check("...and Save here closes it and sets the target",
-      not a.fd_open and atlas.state["dest"] == DRAWER + "/ball",
+      not ui.pick_open() and atlas.state["dest"] == DRAWER + "/ball",
       str(atlas.state["dest"]))
 for _ in range(400):
     import net; net.poll(); surfer.tick()

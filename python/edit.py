@@ -85,36 +85,29 @@ GRID_X = 0
 GRID_W = ui.W - BAR_W
 GRID_Y = TOOL_H
 GRID_H = ui.APP_H - TOOL_H
-ICON = 16
-
-# The Files modal, centred, and sized from the ROW rather than the other
-# way round. TEN rows, because the number that matters is how big one of
-# them is under a finger, not how many fit: at 15 rows they were 20px —
-# 3.0 mm on the 169 dpi panel, under half of Apple's 6.9 mm floor, and
-# the desktop window is always coarser than the glass so a mouse is no
-# evidence either way (the task bar's note has the whole argument). At
-# 40px a row is 6.0 mm and carries the house MID face instead of SMALL.
-ROW_H = 40
-ROWS = 10
-ROW_FONT = ui.FONT_MID
-TITLE_H, FOOT_H = 30, 50
-DLG_W = 560
-DLG_H = TITLE_H + ROWS * ROW_H + FOOT_H
-DLG_X = (ui.W - DLG_W) // 2
-DLG_Y = (ui.APP_H - DLG_H) // 2
-
-C_PANEL = surfer.rgb(30, 30, 38)
-C_SEL = surfer.rgb(52, 92, 148)  # the row you have chosen, waiting for OK
-C_INK = surfer.rgb(228, 230, 236)
-C_DIM = surfer.rgb(130, 134, 146)
-
-# What a tap will OPEN. Everything else is listed — you should be able to
-# see that the .png is there — but does nothing, because pye would read it
-# as text and you would be looking at a screen of mojibake with an
-# "unsaved changes" prompt waiting behind it.
+# What the picker will let you OPEN. Everything else is listed — you
+# should be able to see that the .png is there — but does nothing,
+# because pye would read it as text and you would be looking at a screen
+# of mojibake with an "unsaved changes" prompt waiting behind it.
+#
+# The DIALOG is `ui.pick` now: its geometry, its rows, its icons and its
+# scrim were four copies of the same thing across this file, pixie,
+# atlas and world, and the four had drifted apart. What is left here is
+# the one thing that is genuinely the editor's — which files it can
+# open.
 TEXT_EXT = (".py", ".txt", ".json", ".md", ".csv", ".cfg", ".ini", ".toml",
             ".c", ".h", ".sh", ".html", ".css", ".js", ".xml", ".yaml",
             ".yml", ".log", ".tsv")
+
+# The unsaved-changes window is still the editor's own: it is not a file
+# picker and there is nothing to share it with. C_SEL went with the
+# picker — a selected row is ui.pick's business now.
+C_PANEL = surfer.rgb(30, 30, 38)
+C_INK = surfer.rgb(228, 230, 236)
+C_DIM = surfer.rgb(130, 134, 146)
+CONF_W, CONF_H = 520, 168
+CONF_X = (ui.W - CONF_W) // 2
+CONF_Y = (ui.APP_H - CONF_H) // 2
 
 
 def is_text(name):
@@ -301,198 +294,6 @@ class _TulipIO:
         pass
 
 
-class _Files:
-    """The Files dialog: the current directory in the middle of the screen,
-    with OK and Cancel.
-
-    It is MODAL rather than the column it used to be, and the modality is
-    real: a full-screen rect under the panel swallows every tap that
-    misses it. Without that, a tap beside the dialog reaches the terminal
-    grid behind and drags the document out from under the list you are
-    reading.
-
-    A row is a GROUP with the handler on it, never a rect with a label
-    stacked over — a hit walks UP from the topmost node, so a handler on
-    the background never sees a tap that landed on the text. That mistake
-    has now been made in three different files in this repo.
-
-    A tap SELECTS; OK opens. That split is the whole reason the dialog
-    exists rather than the old open-on-tap column: a list you can look
-    through without committing on the first touch. Directories are the
-    exception and open on the tap, because "select a directory and press
-    OK to go into it" is a second meaning for OK and the wrong one.
-
-    OK opens the file in a NEW EDITOR — its own app, its own task-bar
-    slot, beside the one you opened the dialog from. Going to find a
-    second file is not usually a wish to stop looking at the first, and
-    the machine can hold both: that is what the bar's second line, the
-    filename under each `edit`, was built for. (The toolbar's Open ^O is
-    still pye's own key and still swaps the buffer inside THIS editor —
-    it is pye's command, and its slot list is how pye works.)"""
-
-    def __init__(self, parent, io, on_open):
-        self.io = io
-        self.on_open = on_open
-        self.sel = None              # (name, row rect) awaiting OK
-        # `hidden` is write-only on a surfer node, so whether the dialog
-        # is up has to be REMEMBERED rather than read back off the tree —
-        # rally's ui_state["panel"] answers the same question the same
-        # way.
-        self.up = False
-        self.g = surfer.group(0, 0)
-        self.g.hidden = True
-        parent.add(self.g)
-
-        # The scrim: modal, and the reason a tap outside cannot reach the
-        # document. A clipped GROUP with a handler, not a rect — the task
-        # bar's launcher scrim is the same thing for the same reason. A
-        # group draws NOTHING, so the editor stays visible behind the
-        # dialog; a rect would be a sheet of colour over the text you
-        # opened this to go and look at.
-        scrim = surfer.group(0, 0)
-        scrim.set_clip(ui.W, ui.APP_H)
-        scrim.on_touch = lambda _p, _x, _y: None
-        self.g.add(scrim)
-
-        self.g.add(surfer.rect(DLG_X - 2, DLG_Y - 2, DLG_W + 4, DLG_H + 4,
-                               C_DIM))
-        self.g.add(surfer.rect(DLG_X, DLG_Y, DLG_W, DLG_H, C_PANEL))
-        self.title = surfer.label("", DLG_X + 10, DLG_Y + 7, C_DIM,
-                                  ROW_FONT)
-        self.g.add(self.title)
-        self.rows = surfer.scrollview(DLG_X + 8, DLG_Y + TITLE_H,
-                                      DLG_W - 16, ROWS * ROW_H)
-        self.g.add(self.rows)
-
-        by = DLG_Y + DLG_H - FOOT_H + 7
-        ok = surfer.button(DLG_X + DLG_W - 250, by, 110, 36, "OK")
-        cancel = surfer.button(DLG_X + DLG_W - 130, by, 110, 36, "Cancel")
-        self.g.add(ok)
-        self.g.add(cancel)
-        ok.callback = lambda _v: self.accept()
-        cancel.callback = lambda _v: self.close()
-
-        self.built = []
-        self.listing = []            # names in the order they were drawn
-        self.cwd = None
-
-    # ---- open / close
-    def open(self):
-        self.sel = None
-        self.fill()
-        self.g.hidden = False
-        self.up = True
-
-    def close(self, _v=None):
-        self.g.hidden = True
-        self.up = False
-        self.sel = None
-
-    def accept(self, _v=None):
-        # Close FIRST, then open: on_open builds a whole new screen and
-        # presents it, and the dialog it was called from should be gone
-        # rather than left standing over the editor you have just left.
-        name = self.sel[0] if self.sel is not None else None
-        self.close()
-        if name:
-            self.on_open(name)
-
-    # ---- the list
-    def fill(self):
-        for n in self.built:
-            n.detach()
-        del self.built[:]
-        cwd = os.getcwd()
-        self.cwd = cwd
-        self.title.set_text(cwd[-46:])
-        try:
-            names = sorted(os.listdir(cwd))
-        except OSError:
-            names = []
-        # FOLDERS FIRST, then files, each alphabetical. Where you are
-        # going is a different question from what you are opening, and a
-        # directory interleaved with fifty .py files is a door you have
-        # to hunt for. `..` leads, because it is the one every listing
-        # has and the one you want most often.
-        dirs, plain = [], []
-        for name in names:
-            try:
-                (dirs if _is_dir(name) else plain).append(name)
-            except OSError:
-                continue
-        up = [".."] if cwd not in ("/", "") else []
-        self.listing = up + dirs + plain
-
-        folder, page = icons()
-        y = 0
-        for name in self.listing:
-            d = name == ".." or name in dirs
-            row = surfer.group(0, y)
-            row.set_clip(DLG_W - 20, ROW_H)
-            self.rows.add(row)
-            self.built.append(row)
-            # the selection bar is a rect INSIDE the row and behind the
-            # rest of it, so highlighting is set_color rather than a node
-            # made and destroyed on every tap
-            back = surfer.rect(0, 0, DLG_W - 20, ROW_H, C_PANEL)
-            row.add(back)
-            img = folder if d else page
-            if img is not None:
-                row.add(surfer.sprite(img, 6, (ROW_H - ICON) // 2))
-            live = d or is_text(name)
-            row.add(surfer.label(name, ICON + 14, (ROW_H - 16) // 2,
-                                 C_INK if live else C_DIM, ROW_FONT))
-            if live:
-                self._tap(row, back, name, d)
-            y += ROW_H
-        # Back to the TOP. Without this the offset survives the refill,
-        # so stepping from a long directory into a short one shows an
-        # empty panel — the rows are all above the window, and the only
-        # clue is a scrollview that will not go down.
-        self.rows.scroll_to(0, 0)
-
-    def follow(self):
-        """Once a frame while it is open: pye chdirs when it opens a file
-        from another directory, so the list would otherwise be showing
-        somewhere you have left. A string compare a frame is cheaper than
-        any scheme for being told about it."""
-        if os.getcwd() != self.cwd:
-            self.fill()
-            self.sel = None
-
-    def _select(self, name, back):
-        if self.sel is not None:
-            self.sel[1].set_color(C_PANEL)
-        back.set_color(C_SEL)
-        self.sel = (name, back)
-
-    def _tap(self, node, back, name, is_dir):
-        down = [0, 0]
-
-        def touch(phase, x, y):
-            if phase == surfer.TOUCH_DOWN:
-                down[0], down[1] = x, y
-            elif phase == surfer.TOUCH_UP:
-                dx, dy = x - down[0], y - down[1]
-                if dx * dx + dy * dy >= 64:
-                    return           # a flick of the list, not a tap
-                if is_dir:
-                    try:
-                        os.chdir(name)
-                    except OSError:
-                        return
-                    self.sel = None
-                    self.fill()
-                else:
-                    self._select(name, back)
-        node.on_touch = touch
-
-
-CONF_W, CONF_H = 520, 168
-CONF_X = (ui.W - CONF_W) // 2
-CONF_Y = (ui.APP_H - CONF_H) // 2
-
-
 class _Confirm:
     """"You have unsaved changes" — a WINDOW, not a status-line question.
 
@@ -561,31 +362,6 @@ class _Confirm:
             f()
 
 
-def _is_dir(name):
-    """os.stat's mode, S_ISDIR by hand — MicroPython has no stat module
-    on every build."""
-    if name == "..":
-        return True
-    return (os.stat(name)[0] & 0x4000) != 0
-
-
-_icons = [None]
-
-
-def icons():
-    """(folder, page), decoded once. A build that has not run the
-    generator gets a list with no pictures rather than no list."""
-    if _icons[0] is None:
-        try:
-            import editor_assets
-            _icons[0] = (surfer.image(editor_assets.FOLDER),
-                         surfer.image(editor_assets.PAGE))
-        except Exception as e:
-            print("edit: no tree icons (%s)" % e)
-            _icons[0] = (None, None)
-    return _icons[0]
-
-
 class Edit(ui.App):
     """The editor as an app: the host drives pye's generator one frame at
     a time, and it quits when that generator finishes or when the task
@@ -609,9 +385,23 @@ class Edit(ui.App):
         io = _TulipIO(term, scr.group)
 
         # ---- the toolbar. Files and New are ours; the rest are keystrokes.
-        files = _Files(scr.group, io,
-                       lambda name: edit(name, tab_size=tab_size, undo=undo))
-        row = [("Files", lambda: files.open()),
+        def open_picked(path):
+            edit(path, tab_size=tab_size, undo=undo)
+
+        def show_files():
+            # FLOORED AT "/", not at the user's drawer: the editor is the
+            # one caller that legitimately browses the whole host
+            # filesystem, which on a desktop is where most of what you
+            # would open lives. Every other picker in the machine stops
+            # at home.
+            #
+            # `start` is read at OPEN time, so the dialog follows pye
+            # wherever it has chdir'd to. The old one was built once and
+            # kept, which is why it needed a follow() polled every frame.
+            ui.pick(open_picked, title="Open a file", ok="Open",
+                    exts=TEXT_EXT, start=_cwd(), floor="/")
+
+        row = [("Files", show_files),
                ("New", lambda: edit(tab_size=tab_size, undo=undo))]
         row += [(label, (lambda k=keys: _press(io, k)))
                 for label, keys in KEY_BUTTONS]
@@ -669,16 +459,19 @@ class Edit(ui.App):
         # ...and the dialogs go ABOVE the toolbar they were opened from, or a
         # scrim is under the buttons and a tap on Files while it is open runs
         # straight through the modal.
-        for dlg in (files.g, confirm.g):
-            dlg.detach()
-            scr.group.add(dlg)
+        # ...and the quit dialog goes ABOVE the toolbar it was opened
+        # from, or a scrim is under the buttons and a tap on Files while
+        # it is open runs straight through the modal. (ui.pick adds
+        # itself to the SCREEN, above every app, so it needs none of
+        # this.)
+        confirm.g.detach()
+        scr.group.add(confirm.g)
 
         # What this editor put on screen, for anything that has to find it
         # again: `make test-edit` taps these, and they are reachable from the
         # REPL too. surfer's nodes cannot be walked from Python, so a screen
         # that wants to be driven has to say what it drew — the same answer
         # taskbar.layout() gives.
-        scr.files = files
         scr.tools = tools
         scr.confirm = confirm
         scr.term = term              # the grid a drag test has to aim at
@@ -692,7 +485,6 @@ class Edit(ui.App):
         self.gen = gen
         self.io = io
         self.term = term
-        self.files = files
         self.confirm = confirm
         self.state = state
         self.dirty = dirty
@@ -709,8 +501,6 @@ class Edit(ui.App):
             next(self.gen)
         except StopIteration:
             return False             # pye quit: take the app with it
-        if self.files.up:
-            self.files.follow()
         if state["armed"] and io.views > state["views"]:
             state["armed"] = False
             if not self.dirty():
@@ -822,6 +612,17 @@ def edit(*names, tab_size=4, undo=50):
     app = Edit(names, tab_size=tab_size, undo=undo)
     app.present()
     return app.ui
+
+
+def _cwd():
+    """Where pye is standing. It chdirs when it opens a file from
+    elsewhere, and the picker reads this at OPEN time rather than being
+    built once and polled — which is what the old dialog's follow() was
+    for, every frame, forever."""
+    try:
+        return os.getcwd()
+    except OSError:
+        return "/"
 
 
 def _basename(path):

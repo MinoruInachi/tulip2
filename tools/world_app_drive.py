@@ -207,7 +207,27 @@ except OSError:
     pass
 with open("app_folder/inside.txt", "wb") as f:
     f.write(b"inside the folder")
-app.upload_path = "app_folder"
+# THROUGH THE PICKER, not by setting upload_path. Assigning the
+# attribute tests the upload and never the wiring that fills it — the
+# same gap that let an unusable search box pass its own test. This is
+# also the one caller whose picker answers with a FOLDER.
+app.open_picker("what would you like to send?", app._chose_upload)
+_rows = ui.pick_rows()
+check("the picker offers the folder", "app_folder" in [r[0] for r in _rows],
+      str([r[0] for r in _rows]))
+_x, _y, _w, _h, _vx, _vy, _rh = ui.pick_layout()
+_i = [r[0] for r in _rows].index("app_folder")
+surfer._touch(_vx + 60, _vy + _i * _rh + _rh // 2, surfer.TOUCH_DOWN)
+surfer._touch(_vx + 60, _vy + _i * _rh + _rh // 2, surfer.TOUCH_UP)
+surfer.tick(); ui.tick(); app.frame()
+check("...and a tap on it descends, since a folder is a place",
+      ui.pick_path().endswith("/app_folder"), ui.pick_path())
+# ...so the FOLDER is sent with the button, which is what dirs=True means
+surfer._touch(_x + _w - 84, _y + _h - 31, surfer.TOUCH_DOWN)
+surfer._touch(_x + _w - 84, _y + _h - 31, surfer.TOUCH_UP)
+surfer.tick(); ui.tick(); app.frame()
+check("...and the button hands the folder to the upload",
+      (app.upload_path or "").endswith("/app_folder"), str(app.upload_path))
 app.u_desc.text = "a folder from the app"
 app.do_send()
 spin(60)

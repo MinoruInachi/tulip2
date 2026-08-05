@@ -96,10 +96,7 @@ class World(ui.App):
         self.chat_req = None
         self.chat_lines = []
         self.tick = 0
-        self.pick_cb = None
         self.pick_dirs_ok = True
-        self.pick_cwd = self._home()
-        self.pick_rows = []
         self.upload_path = None
         self.image_path = None
         self.confirm_cb = None
@@ -116,7 +113,6 @@ class World(ui.App):
         self._build_chat(chat_p)
         self._build_detail()
         self._build_signin()
-        self._build_picker()
         self._build_confirm()
         self._build_upload()
 
@@ -288,7 +284,9 @@ class World(ui.App):
             return not self.signin_open
         if ti is self.u_desc:
             return not self.upload_open
-        return self.signin_open or self.upload_open or self.picker_open
+        # ui.pick answers for itself now — it is the machine's modal
+        # rather than one of this app's three.
+        return self.signin_open or self.upload_open or ui.pick_open()
 
     # ----------------------------------------------------------- detail
     def _build_detail(self):
@@ -499,103 +497,23 @@ class World(ui.App):
         self.snote("signed out")
 
     # ----------------------------------------------------------- picker
-    def _build_picker(self):
-        """Choose a file OR a folder. atlas's Save dialog, one step wider.
-
-        atlas picks a DESTINATION so its list is folders only; this picks
-        a THING TO SEND, so files are pickable too and a folder is both
-        somewhere to go and something to choose. Hence two ways out: tap
-        a file to take it, or `send this folder` to take where you are.
-        """
-        g = surfer.group(0, 0)
-        g.set_clip(W, H)
-        g.on_touch = lambda ph, x, y: None
-        x0, y0, dw, dh = 120, 60, W - 240, 420
-        g.add(surfer.rect(x0, y0, dw, dh, C_PANEL))
-        g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BG))
-        self.p_title = surfer.label("", x0 + 16, y0 + 12, C_INK, ui.FONT_MID)
-        g.add(self.p_title)
-        self.p_path = surfer.label("", x0 + 16, y0 + 40, C_OK, ui.FONT_SMALL)
-        g.add(self.p_path)
-        self.p_rows = surfer.scrollview(x0 + 10, y0 + 66, dw - 20, 260)
-        g.add(self.p_rows)
-        self.p_here = surfer.button(x0 + 16, y0 + dh - 54, 150, 38,
-                                    "send this folder")
-        self.p_here.callback = lambda _v: self._ask("pick_here")
-        g.add(self.p_here)
-        no = surfer.button(x0 + dw - 106, y0 + dh - 54, 90, 38, "cancel")
-        no.callback = lambda _v: self._ask("close_picker")
-        g.add(no)
-        g.hidden = True
-        self.picker = g
-        self.picker_open = False
-        self.ui.add(g)
-
     def open_picker(self, title, cb, dirs_ok=True, only=None):
-        self.p_title.set_text(title)
-        self.pick_cb = cb
-        self.pick_dirs_ok = dirs_ok
-        self.pick_only = only
-        self.p_here.node.hidden = not dirs_ok
-        self.pick_cwd = self._home()
-        self.fill_picker()
-        self.picker.hidden = False
-        self.picker_open = True
+        """Choose a file OR a folder to send.
 
-    def close_picker(self):
-        self.picker.hidden = True
-        self.picker_open = False
-        self.pick_cb = None
+        This was a dialog of its own — atlas's Save dialog widened, by
+        its own docstring — and it is `ui.pick` now. The one thing that
+        was genuinely different survives as an argument: this is the
+        caller that can answer with EITHER, so `dirs=dirs_ok`.
 
-    def fill_picker(self):
-        h = self._home()
-        shown = self.pick_cwd
-        self.p_path.set_text(("~" + shown[len(h):]) if shown.startswith(h)
-                             else shown)
-        for n in self.pick_rows:
-            n.detach()
-        del self.pick_rows[:]
-        dirs, files = [], []
-        try:
-            for e in os.ilistdir(self.pick_cwd):
-                (dirs if e[1] & 0x4000 else files).append(e[0])
-        except OSError:
-            pass
-        dirs.sort()
-        files.sort()
-        if self.pick_only:
-            files = [f for f in files if f.lower().endswith(self.pick_only)]
-        # `..` leads and STOPS AT HOME, atlas's rule: above it is the
-        # host's filesystem, which is not this app's business.
-        listing = ([("..", True)] if self.pick_cwd != h else [])
-        listing += [(d, True) for d in dirs] + [(f, False) for f in files]
-        for i, (name, is_dir) in enumerate(listing):
-            row = surfer.group(0, i * 34)
-            row.set_clip(W - 280, 32)
-            row.add(surfer.rect(0, 0, W - 280, 32,
-                                C_ROW if i % 2 else C_ROW2))
-            row.add(surfer.label(("[] " if is_dir else "   ") + _fit(name, 48),
-                                 10, 7, C_INK if not is_dir else C_OK,
-                                 ui.FONT_SMALL))
-
-            def hit(phase, _x, _y, name=name, is_dir=is_dir):
-                if phase == surfer.TOUCH_DOWN:
-                    self._ask("pick_row", (name, is_dir))
-            row.on_touch = hit
-            self.p_rows.add(row)
-            self.pick_rows.append(row)
-
-    def picked_row(self, name, is_dir):
-        if is_dir:
-            if name == "..":
-                self.pick_cwd = self.pick_cwd.rsplit("/", 1)[0] or "/"
-            else:
-                self.pick_cwd = self.pick_cwd.rstrip("/") + "/" + name
-            return self.fill_picker()
-        cb = self.pick_cb
-        self.close_picker()
-        if cb:
-            cb(self.pick_cwd.rstrip("/") + "/" + name)
+        A tap on a file used to send it there and then, with no confirm.
+        It selects now and the button commits, which is the machine's
+        answer everywhere — and here it is a real improvement, because
+        what you are about to hand to a file board other people read is
+        worth seeing named on the button first.
+        """
+        ui.pick(cb, title=title, ok="send this", dirs=dirs_ok,
+                exts=None if only is None else (only,),
+                start=self._home())
 
     # ----------------------------------------------------------- upload
     def _build_upload(self):
@@ -873,16 +791,6 @@ class World(ui.App):
         elif job == "close_upload":
             self.upload.hidden = True
             self.upload_open = False
-        elif job == "pick_row":
-            self.picked_row(arg[0], arg[1])
-        elif job == "pick_here":
-            cb = self.pick_cb
-            here = self.pick_cwd
-            self.close_picker()
-            if cb:
-                cb(here)
-        elif job == "close_picker":
-            self.close_picker()
         elif job == "pick_image":
             self.upload.hidden = True
             self.upload_open = False

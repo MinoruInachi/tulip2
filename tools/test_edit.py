@@ -536,20 +536,6 @@ def tool(name):
     raise KeyError(name)
 
 
-def _isdir(name):
-    return name == ".." or (os.stat(scr.files.cwd + "/" + name)[0]
-                            & 0x4000) != 0
-
-
-def row_at(i):
-    """The middle of listing row `i`, in SCREEN coordinates — so it has
-    to take the scroll offset off. Without that this helper silently taps
-    whatever row happens to be displayed at row i's unscrolled position,
-    which is a test that passes by hitting the wrong thing."""
-    return (edit.DLG_Y + edit.TITLE_H + i * edit.ROW_H + edit.ROW_H // 2
-            - scr.files.rows.scroll_offset()[1])
-
-
 check("the grid starts at the left edge", edit.GRID_X, 0)
 check("...under the toolbar", edit.GRID_Y, edit.TOOL_H)
 # full width bar the scrollbar's gutter, which may NOT move over the grid:
@@ -575,31 +561,44 @@ check("...ending above the grid",
       scr.tools[0][2] + scr.tools[0][4] <= edit.GRID_Y, True)
 check("Read In is on it", "Read In ^R" in [t[0] for t in scr.tools], True)
 
-check("Files starts closed", scr.files.up, False)
+# ---- the Files dialog is ui.pick now ------------------------------------
+#
+# Its mechanics — a tap on the row's icon/name/gap, the flick guard, the
+# scroll reset on refill, folders-before-files, `..` — all moved to the
+# shared picker and are covered once, in make test-pick, instead of four
+# times badly. What is left here is the part that is genuinely the
+# EDITOR's: which files it offers, and that OK opens a NEW editor beside
+# the one you were in.
+check("Files starts closed", ui.pick_open(), False)
 tap(*tool("Files"))
-check("Files opens the dialog", scr.files.up, True)
-check("...with nothing chosen yet", scr.files.sel, None)
+check("Files opens the picker", ui.pick_open(), True)
+check("...with nothing chosen yet", ui.pick_sel(), None)
 
-# Folders first, then files: where you are going is a different question
-# from what you are opening. The dialog reports the order it drew, so the
-# test taps a ROW rather than recomputing the sort and hoping it agrees.
-check("`..` leads the listing", scr.files.listing[0], "..")
-# Asked as "no file comes before a folder", NOT by re-sorting the names
-# and comparing: MicroPython's sorted() is not STABLE, so key-sorting the
-# listing reorders entries that tie and the compare fails on a correct
-# listing. It held only while this directory had one file in it.
-_kinds = [_isdir(n) for n in scr.files.listing[1:]]
-check("...folders before files",
-      _kinds == sorted(_kinds, reverse=True), True)
+rows = ui.pick_rows()
+live = [r[0] for r in rows if not r[1] and r[2]]
+dead = [r[0] for r in rows if not r[1] and not r[2]]
+check("...offering the text files", "test.txt" in live, True)
+check("...and listing the rest, inert", "shot.ppm" in dead or not dead, True)
 
-row_y = row_at(scr.files.listing.index("test.txt"))
-tap(edit.DLG_X + 100, row_y)
-check("a tap CHOOSES rather than opens",
-      (scr.files.sel or ("", ))[0], "test.txt")
-check("...and the dialog is still up", scr.files.up, True)
+# THE EDITOR IS THE ONE PICKER NOT FLOORED AT HOME: on a desktop most of
+# what you would open is outside the user's drawer.
+check("...able to climb out of the user's drawer",
+      ".." in [r[0] for r in rows], True)
 
-tap(edit.DLG_X + edit.DLG_W - 155, edit.DLG_Y + edit.DLG_H - 25)   # OK
-check("OK closes it", scr.files.up, False)
+
+def pick_row(name):
+    _x, _y, _w, _h, vx, vy, rh = ui.pick_layout()
+    i = [r[0] for r in ui.pick_rows()].index(name)
+    return vx + 60, vy + i * rh + rh // 2
+
+
+tap(*pick_row("test.txt"))
+check("a tap CHOOSES rather than opens", ui.pick_sel(), "test.txt")
+check("...and the picker is still up", ui.pick_open(), True)
+
+_x, _y, _w, _h, _vx, _vy, _rh = ui.pick_layout()
+tap(_x + _w - 84, _y + _h - 31)                                    # OK
+check("OK closes it", ui.pick_open(), False)
 frames(4)
 # ...into a NEW editor, beside the one it was opened from. Going to find
 # a second file is not a wish to stop looking at the first, and the bar's
@@ -616,59 +615,22 @@ scr.present()
 frames(2)
 
 tap(*tool("Files"))
-tap(edit.DLG_X + 100, row_y)
-tap(edit.DLG_X + edit.DLG_W - 75, edit.DLG_Y + edit.DLG_H - 25)    # Cancel
-check("Cancel closes it", scr.files.up, False)
-check("...and forgets the choice", scr.files.sel, None)
-
-# A refill goes back to the TOP. Scrolled down in a long directory and
-# then stepping into a short one, the offset used to survive: every row
-# was above the window and the panel looked EMPTY, with a scrollview that
-# would not go down as the only clue. Needs a directory longer than the
-# window to reproduce at all — a scrollview clamps, so in a two-file
-# folder there is nowhere to scroll from.
-#
-# All SUBDIRECTORIES, so that once the list is scrolled the row under the
-# finger is still a folder — which is the reported move: scrolled down in
-# a long folder, tap another one, land somewhere short.
-MANY = OUT + "/many"
-DEEP = edit.ROWS + 8
-for path in [MANY] + ["%s/d%02d" % (MANY, i) for i in range(DEEP)]:
-    try:
-        os.mkdir(path)
-    except OSError:
-        pass
-
-tap(*tool("Files"))
-tap(edit.DLG_X + 100, row_at(scr.files.listing.index("many")))
-check("a folder opens on the tap",
-      scr.files.cwd.endswith("/many"), True)
-check("...into a list longer than the window",
-      len(scr.files.listing) > edit.ROWS, True)
-scr.files.rows.scroll_to(0, 4 * edit.ROW_H)
-frames(1)
-check("the list can be scrolled",
-      scr.files.rows.scroll_offset()[1] > 0, True)
-# row 6 is on screen while row 0 is not: tap a folder you can SEE
-target = scr.files.listing[6]
-tap(edit.DLG_X + 100, row_at(6))
-check("...a folder tapped while scrolled is the one under the finger",
-      scr.files.cwd.endswith("/" + target), True)
-check("...and a shorter folder refills from the TOP",
-      scr.files.rows.scroll_offset()[1], 0)
-check("...clearing the choice with it", scr.files.sel, None)
+tap(*pick_row("test.txt"))
+_x, _y, _w, _h, _vx, _vy, _rh = ui.pick_layout()
+tap(_x + 69, _y + _h - 31)                                         # Cancel
+check("Cancel closes it", ui.pick_open(), False)
+frames(2)
+check("...and opened nothing", ui.current() is scr, True)
 os.chdir(OUT)
-scr.files.close()
 frames(1)
 
-# ten rows, not fifteen: what matters is how big ONE is under a finger.
-# 40px is 6.0 mm on the 169 dpi panel; 20 was 3.0, under half of Apple's
+# The row height is the shared picker's business now, and the reasoning
+# went with it: what matters is how big ONE row is under a finger. 40px
+# is 6.0 mm on the 169 dpi panel; 20 was 3.0, under half of Apple's
 # floor, and a mouse in the desktop window is no evidence either way.
-check("the list is ten rows", edit.ROWS, 10)
-check("...and a row is a finger wide", edit.ROW_H >= 40, True)
-check("...inside the dialog it sized",
-      edit.TITLE_H + edit.ROWS * edit.ROW_H + edit.FOOT_H, edit.DLG_H)
-check("...which still fits the screen", edit.DLG_Y >= 0, True)
+check("a picker row is a finger wide", ui.PICK_ROW_H >= 40, True)
+check("...and the dialog still fits the screen",
+      (ui.APP_H - ui.PICK_H) // 2 >= 0, True)
 
 # New: another editor, another slot. They are all called "edit", which is
 # exactly why each carries its filename on the bar's second line.
