@@ -68,6 +68,7 @@ module("task.py", base_path=PY)
 module("net.py", base_path=PY)
 module("clock.py", base_path=PY)
 # an app's own saved settings, one file per app under data/
+module("anim.py", base_path=PY)
 module("appdata.py", base_path=PY)
 # who owns which AMY synth/osc/sequencer slot, so two apps can make a
 # noise at once without landing on the same numbers

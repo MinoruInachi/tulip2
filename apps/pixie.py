@@ -68,6 +68,27 @@ over them into an opaque RGB565 image, and everything downstream reads
 2-byte pixels with no blending anywhere. The original is kept beside it
 because the true alpha is what an EDITOR will need.
 
+## An animation is N cels of one strip, and the strip IS the file
+
+A picture pixie opens may be an ANIMATED ASSET — see python/anim.py for
+the format, which is one PNG with the frames side by side and the counts
+in a tEXt chunk. Two things follow for the editor:
+
+- **`self.art` is the truth and `self.flat` is the view.** The art is
+  ARGB8888, holds the real alpha, and is what `save()` encodes; the flat
+  copy is that composited over a checkerboard in RGB565, which is what
+  both panes read so transparency looks the same at every zoom and the
+  bake can take a pixel as two bytes with no blending in Python.
+- **Everything downstream works in FRAME coordinates.** The grid pans
+  and clamps inside one cel, and only the read reaches into the strip,
+  at `frame * fw`. A viewer that let you pan off the end of a cel into
+  its neighbour would be showing you two drawings at once.
+
+A NEW FRAME IS A COPY of the one you are on, because that is how cel
+animation is actually drawn — you keep what is the same and change what
+moves. It is also the only way to make an animation here at all until
+there is a brush: duplicate, then edit.
+
 **The panes are IMAGES, not nodes.** The native view has a rectangle on
 it showing what the grid is looking at, and a rect cannot be resized
 (`n.w` is read-only — rally's note), so an outline made of nodes would
@@ -81,6 +102,8 @@ import os
 
 import surfer
 
+import anim
+import fs
 import net
 import ui
 
@@ -93,9 +116,20 @@ BAR_H = 44
 BOX_X, BOX_Y = W // 2, BAR_H
 BOX_W, BOX_H = W - BOX_X, H - BAR_H
 
-# The native pane fills the left half, less an inset and a caption line.
+# The native pane fills the left half, less an inset, the FRAME STRIP
+# and a caption line.
+#
+# The strip is 60 px because a thumbnail you pick a cel with is a button:
+# 9.0 mm on the 169 dpi panel, past Google's floor, and the same argument
+# the task bar and the Files dialog's rows both make. It costs the native
+# view height, which is the right trade — the native view is a reference
+# and the strip is a control.
+STRIP_H = 60
 NAT_X, NAT_Y = 12, BAR_H + 10
-NAT_W, NAT_H = BOX_X - 24, H - BAR_H - 10 - 30
+NAT_W, NAT_H = BOX_X - 24, H - BAR_H - 10 - 30 - STRIP_H
+STRIP_Y = NAT_Y + NAT_H + 4
+CAP_Y = STRIP_Y + STRIP_H + 2   # the caption sits UNDER the strip
+THUMB = 44               # the picture inside a strip button
 
 # A cell you can hit. The panel is 1024x600 over 7 inches — 169 dpi, so a
 # pixel is 0.15 mm — and 48 px is 7.2 mm, past Apple's 6.9 mm floor and
@@ -104,6 +138,12 @@ NAT_W, NAT_H = BOX_X - 24, H - BAR_H - 10 - 30
 # argument. The floor is 1: the image at its own resolution, in the box.
 MIN_CELL, MAX_CELL = 1, 48
 BAKE_CELL = 10                    # at or above this the grid is baked
+
+# The most cels one asset may hold. It is the same number the Kenney
+# baker refuses past, and for the same reason: an animation longer than
+# this is a sprite SHEET somebody has mislabelled, and a strip of 200
+# frames is an image no panel wants to hold.
+MAX_FRAMES = 24
 
 C_BG = surfer.rgb(18, 22, 30)
 C_TOP = surfer.rgb(38, 48, 66)
@@ -345,8 +385,24 @@ class Picker:
 
 class Pixie(ui.App):
     def build(self):
-        self.src = None           # the decoded PNG, alpha and all
+        self.art = None           # the DOCUMENT: ARGB, real alpha, saved
         self.flat = None          # ...over a checkerboard, opaque RGB565
+        self.frames = 1           # cels in the strip
+        self.fw = self.fh = 0     # one cel
+        self.cel = 0              # the cel being edited. NOT `frame`:
+        # that is one of ui.App's six reserved names (the hook this
+        # app's own frame() is), and shadowing it makes the host call
+        # an integer once a frame. Caught by the test suite doing
+        # exactly that — `TypeError: 'int' object isn't callable`.
+        self.meta = {}            # fps / loop / anchor, straight from the file
+        self.path = ""            # where save() writes
+        self.dirty_doc = False    # edited since the last save
+        self.thumbs = []          # the frame strip's nodes
+        self.strip_first = 0      # first cel the strip is showing
+        self.strip_shown = []     # ...and which, for a test to read back
+        self.play = None          # the filmstrip that previews it
+        self.playing = False
+        self.pending = None       # what a strip button asked for
         self.pmv = None           # a memoryview of flat, for the bake
         self.pstride = 0
         self.zsp = None           # the scaled-sprite grid (low zoom)
@@ -382,7 +438,14 @@ class Pixie(ui.App):
         root.add(zout)
         root.add(zin)
 
-        self.head = surfer.label("pixie", 236, 12, C_TEXT, ui.FONT_MID)
+        sv = surfer.button(232, 6, 80, 32, "Save")
+        sv.callback = lambda _v: self.ask("save")
+        root.add(sv)
+        pl = surfer.button(320, 6, 80, 32, "Play")
+        pl.callback = lambda _v: self.ask("play")
+        root.add(pl)
+
+        self.head = surfer.label("pixie", 412, 12, C_TEXT, ui.FONT_MID)
         root.add(self.head)
         self.zlab = surfer.label("", 0, 12, C_ACC, ui.FONT_MID)
         root.add(self.zlab)
@@ -397,7 +460,14 @@ class Pixie(ui.App):
         self.pane.fill(C_PANE)
         self.psp = surfer.sprite(self.pane, NAT_X, NAT_Y)
         root.add(self.psp)
-        self.cap = surfer.label("nothing open", NAT_X, NAT_Y + NAT_H + 8,
+        # The preview sits OVER the native pane and is hidden until you
+        # press Play: the same picture, the same place, one of the two
+        # showing. A clipped group, so a big cel cannot spill.
+        self.preview = surfer.group(NAT_X, NAT_Y)
+        self.preview.set_clip(NAT_W, NAT_H)
+        root.add(self.preview)
+
+        self.cap = surfer.label("nothing open", NAT_X, CAP_Y,
                                 C_DIM, ui.FONT_SMALL)
         root.add(self.cap)
         # WHAT MOVES IT, said out loud, and it earned its place the hard
@@ -409,7 +479,7 @@ class Pixie(ui.App):
         # answer on a laptop: surfer feeds `touches()` from DIRECT touch
         # devices only, so a mac trackpad is a mouse and a wheel and a
         # pinch there can never arrive.
-        self.hint = surfer.label("", NAT_X, NAT_Y + NAT_H + 8, C_DIM,
+        self.hint = surfer.label("", NAT_X, CAP_Y, C_DIM,
                                  ui.FONT_SMALL)
         root.add(self.hint)
 
@@ -499,7 +569,8 @@ class Pixie(ui.App):
         except Exception as e:                            # noqa: BLE001
             self.say("could not open %s: %s" % (path, e))
             return False
-        self.adopt(img, path.rsplit("/", 1)[-1])
+        self.path = path
+        self.adopt(img, path.rsplit("/", 1)[-1], anim.info(data))
         # Remembered, so quitting and coming back opens what you were
         # looking at — and REPLACING what atlas may have left there,
         # because the last thing opened is the answer to "what am I
@@ -507,42 +578,281 @@ class Pixie(ui.App):
         self.ui.save_data({"file": path})
         return True
 
-    def adopt(self, img, name):
-        """Take an image and point both views at it.
+    def adopt(self, img, name, info=None):
+        """Take a decoded picture and point everything at it.
+
+        `info` is anim.info() of the bytes it came from — None for an
+        ordinary sprite, and the frame count for an animated asset, which
+        is the ONE thing that cannot be recovered from the pixels: a
+        240x36 image is five 48x36 cels or one wide drawing, and only the
+        file says which.
 
         SPRITES FIRST, THEN IMAGES. A sprite is an image plus a
         rectangle, so one left in the tree after its image is destroyed
         draws from freed memory — and MicroPython exits with status 0 and
         no traceback anywhere."""
+        self.drop_art()
+        self.art = img
+        self.frames = int((info or {}).get("frames") or 1)
+        if self.frames < 1 or img.w // self.frames < 1:
+            self.frames = 1
+        self.fw = img.w // self.frames
+        self.fh = img.h
+        self.cel = 0
+        self.meta = {"fps": (info or {}).get("fps", 10),
+                     "loop": (info or {}).get("loop", 1),
+                     "anchor": (info or {}).get("anchor", "bottom")}
+        if info and info.get("action"):
+            self.meta["action"] = info["action"]
+        self.reflatten()
+        self.name = name
+        self.mode = None
+        self.note.hidden = True
+        self.dirty_doc = False
+        self.head.set_text("pixie — %s" % name)
+
+        # Open showing the WHOLE CEL where it fits, which is what you
+        # want to see first; a 4000 px sprite starts at native and you
+        # pinch in. Never past the touch ceiling.
+        fit = min(BOX_W // max(self.fw, 1), BOX_H // max(self.fh, 1))
+        self.zoom = float(max(MIN_CELL, min(MAX_CELL, fit)))
+        self.recell()
+        self.vx = (self.fw - BOX_W / self.cell) / 2.0
+        self.vy = (self.fh - BOX_H / self.cell) / 2.0
+        self.clamp()
+        self.build_strip()
+        self.dirty = True
+
+    def drop_art(self):
+        """Let go of every picture and everything pointing at one.
+
+        SPRITES FIRST, THEN IMAGES, everywhere — including the strip's
+        thumbnails, which are sprites of `flat` and would draw from freed
+        memory the moment it went."""
         if self.zsp is not None:
             self.zsp.destroy()
             self.zsp = None
+        self.drop_thumbs()
+        if self.play is not None:
+            self.play.destroy()
+            self.play = None
         self.pmv = None
-        for old in (self.flat, self.src):
+        for old in (self.flat, self.art):
             if old is not None:
                 old.destroy()
-        self.src, self.flat = img, flatten(img)
+        self.flat = self.art = None
+
+    def reflatten(self):
+        """Rebuild the view copy from the art, and re-point everything.
+
+        Called whenever the ART changes shape or content — a new frame, a
+        load — because `flat` is a derived thing and nothing may be left
+        pointing at the old one."""
+        if self.zsp is not None:
+            self.zsp.destroy()
+            self.zsp = None
+        if self.play is not None:
+            self.play.destroy()
+            self.play = None
+        self.pmv = None
+        if self.flat is not None:
+            self.flat.destroy()
+        self.flat = flatten(self.art)
         self.pmv = memoryview(self.flat)
         self.pstride = self.flat.stride
-        self.name = name
         self.zsp = surfer.sprite(self.flat, 0, 0)
         self.zsp.hidden = True
         self.box.add(self.zsp)
+        self.play = surfer.filmstrip(self.flat, self.fw, self.fh, 0, 0)
+        self.play.hidden = True
+        self.preview.add(self.play)
         self.mode = None
-        self.note.hidden = True
-        self.head.set_text("pixie — %s" % name)
-        self.cap.set_text("%s  %dx%d   native 1:1" % (name, img.w, img.h))
 
-        # Open showing the WHOLE picture where it fits, which is what you
-        # want to see first; a 4000 px sprite starts at native and you
-        # pinch in. Never past the touch ceiling.
-        fit = min(BOX_W // max(img.w, 1), BOX_H // max(img.h, 1))
-        self.zoom = float(max(MIN_CELL, min(MAX_CELL, fit)))
-        self.recell()
-        self.vx = (img.w - BOX_W / self.cell) / 2.0
-        self.vy = (img.h - BOX_H / self.cell) / 2.0
+    # ---- the frame strip
+    def drop_thumbs(self):
+        # A WIDGET IS NOT A NODE and has no destroy() of its own — the
+        # node it hangs off does, and `.node` is how you reach it. The
+        # strip mixes both (cel buttons are groups, `+`/`x` are widgets),
+        # so this has to ask.
+        for n in self.thumbs:
+            (n.node if hasattr(n, "node") else n).destroy()
+        del self.thumbs[:]
+
+    def build_strip(self):
+        """One button per cel, plus `+` to copy this one and `x` to drop
+        it. Rebuilt whole rather than patched: it changes only when the
+        DOCUMENT changes, which is a keystroke and not a frame."""
+        self.drop_thumbs()
+        n = self.frames
+        # A cel button is the whole strip height, with the picture drawn
+        # INSET — so what you can hit is bigger than what you can see,
+        # which is the task bar's rule and the reason 60 px buys a
+        # thumbnail of 44.
+        bw = STRIP_H
+        room = NAT_W - 2 * bw - 8
+        show = max(1, min(n, max(1, room // bw)))
+        self.strip_first = min(self.strip_first, max(0, n - show))
+        if self.cel < self.strip_first:
+            self.strip_first = self.cel
+        elif self.cel >= self.strip_first + show:
+            self.strip_first = self.cel - show + 1
+        self.strip_shown = []
+        x = NAT_X
+        for k in range(show):
+            i = self.strip_first + k
+            if i >= n:
+                break
+            g = surfer.group(x, STRIP_Y)
+            g.set_clip(bw - 4, STRIP_H - 4)
+            self.ui.add(g)
+            self.thumbs.append(g)
+            g.add(surfer.rect(0, 0, bw - 4, STRIP_H - 4,
+                              C_ACC if i == self.cel else C_PANE))
+            sc = min(1.0, float(THUMB) / max(self.fw, self.fh, 1))
+            if sc < 1.0 / 16:
+                sc = 1.0 / 16
+            sp = surfer.sprite(self.flat, 0, 0)
+            sp.set_src(i * self.fw, 0, self.fw, self.fh)
+            if sc != 1.0:
+                sp.scale = sc
+            sp.x_pos = (bw - 4 - int(self.fw * sc)) // 2
+            sp.y_pos = (STRIP_H - 4 - int(self.fh * sc)) // 2
+            g.add(sp)
+            self.strip_shown.append(i)
+            self._pick(g, i)
+            x += bw
+        # ASK, never act: these run inside surfer's touch dispatch and
+        # what they do rebuilds the very group being walked.
+        for label, want, bx in (("+", "dup", NAT_X + NAT_W - 2 * bw),
+                                ("x", "del", NAT_X + NAT_W - bw)):
+            b = surfer.button(bx, STRIP_Y, bw - 4, STRIP_H - 4, label)
+            b.callback = lambda _v, w=want: self.ask(w)
+            self.ui.add(b)
+            self.thumbs.append(b)
+
+    def _pick(self, node, i):
+        down = [0, 0]
+
+        def touch(phase, x, y):
+            if phase == surfer.TOUCH_DOWN:
+                down[0], down[1] = x, y
+            elif phase == surfer.TOUCH_UP:
+                dx, dy = x - down[0], y - down[1]
+                if dx * dx + dy * dy < 36:
+                    self.ask("pick", i)
+        node.on_touch = touch
+
+    def ask(self, what, arg=0):
+        self.pending = (what, arg)
+
+    def goto(self, i):
+        if not self.frames:
+            return
+        i = max(0, min(i, self.frames - 1))
+        if i == self.cel:
+            return
+        self.cel = i
         self.clamp()
+        self.build_strip()
         self.dirty = True
+
+    def dup_frame(self):
+        """A new cel is a COPY of the one you are on — which is how cel
+        animation is drawn, and the only way to make one here until there
+        is a brush."""
+        if self.art is None or self.frames >= MAX_FRAMES:
+            self.say("%d frames is the ceiling" % MAX_FRAMES)
+            return
+        n = self.frames + 1
+        wide = surfer.image_new(self.fw * n, self.fh, 1)
+        # Everything up to and including the current cel, then the copy,
+        # then the rest — so the new one lands NEXT to its original
+        # rather than at the end, which is where you want to draw it.
+        wide.blit(self.art, 0, 0)
+        src = self.art
+        for i in range(self.frames - 1, self.cel, -1):
+            self._copy_cel(src, wide, i, i + 1)
+        self._copy_cel(src, wide, self.cel, self.cel + 1)
+        self.art.destroy()
+        self.art = wide
+        self.frames = n
+        self.cel += 1
+        self.dirty_doc = True
+        self.reflatten()
+        self.build_strip()
+        self.dirty = True
+
+    def del_frame(self):
+        if self.art is None or self.frames < 2:
+            self.say("an animation needs a frame")
+            return
+        n = self.frames - 1
+        wide = surfer.image_new(self.fw * n, self.fh, 1)
+        d = 0
+        for i in range(self.frames):
+            if i == self.cel:
+                continue
+            self._copy_cel(self.art, wide, i, d)
+            d += 1
+        self.art.destroy()
+        self.art = wide
+        self.frames = n
+        self.cel = min(self.cel, n - 1)
+        self.dirty_doc = True
+        self.reflatten()
+        self.build_strip()
+        self.dirty = True
+
+    def _copy_cel(self, src, dst, i, j):
+        """Cel i of `src` into cel j of `dst`.
+
+        `blit` takes no source rect from Python, so the whole strip goes
+        in at an OFFSET that puts the wanted cel where it belongs and the
+        destination's own width clips the rest. Cheap, and it means this
+        needs no per-pixel loop."""
+        dst.blit(src, (j - i) * self.fw, 0)
+
+    def save(self):
+        """The document, back out as one file.
+
+        `surfer.write_png` encodes the ART — the ARGB copy with the real
+        alpha — and never the flattened view, or every save would bake
+        the checkerboard into the picture. anim.tag adds the counts only
+        when there is more than one cel, so a single sprite stays an
+        ordinary PNG that nothing has to know about."""
+        if self.art is None:
+            return
+        if not self.path:
+            self.say("no filename — open one from Files first")
+            return
+        try:
+            data = surfer.write_png(self.art)
+            if self.frames > 1:
+                meta = dict(self.meta)
+                meta["frames"] = self.frames
+                data = anim.tag(data, meta)
+            with open(self.path, "wb") as f:
+                f.write(data)
+            fs.sync()
+        except Exception as e:                            # noqa: BLE001
+            self.say("could not save: %s" % e)
+            return
+        self.dirty_doc = False
+        self.say("saved %s  %d frame%s  %d bytes"
+                 % (self.name, self.frames, "" if self.frames == 1 else "s",
+                    len(data)))
+
+    def toggle_play(self):
+        """The native pane PLAYS it, which is the only way to see whether
+        an animation reads — a row of stills cannot tell you that."""
+        if self.art is None or self.frames < 2:
+            return
+        self.playing = not self.playing
+        self.play.hidden = not self.playing
+        self.psp.hidden = self.playing
+        self.play.fps = float(self.meta.get("fps") or 10) if self.playing else 0
+        if not self.playing:
+            self.dirty = True
 
     # ---- zoom and pan
     def recell(self):
@@ -562,7 +872,9 @@ class Pixie(ui.App):
         if self.flat is None:
             return
         vw, vh = BOX_W / self.cell, BOX_H / self.cell
-        iw, ih = self.flat.w, self.flat.h
+        # THE CEL, not the strip. Panning off the end of one drawing into
+        # its neighbour would show you two at once.
+        iw, ih = self.fw, self.fh
         self.vx = ((iw - vw) / 2.0 if iw <= vw
                    else min(max(self.vx, 0.0), iw - vw))
         self.vy = ((ih - vh) / 2.0 if ih <= vh
@@ -598,6 +910,7 @@ class Pixie(ui.App):
     def render(self):
         if self.flat is None:
             return
+        self.psp.hidden = self.playing
         # Measured, not estimated: a label carries the width of its own
         # text once built, and counting characters drifts the moment the
         # house font changes underneath. ui.py's rule.
@@ -605,8 +918,13 @@ class Pixie(ui.App):
         self.zlab.x_pos = W - self.zlab.w - 16
         # A picture that FITS has nowhere to pan, so say which state the
         # box is in rather than letting a correct no-op read as a bug.
-        fits = (self.flat.w <= BOX_W / self.cell
-                and self.flat.h <= BOX_H / self.cell)
+        self.cap.set_text("%s  %dx%d%s" % (
+            self.name, self.fw, self.fh,
+            "   cel %d/%d%s" % (self.cel + 1, self.frames,
+                                "  *" if self.dirty_doc else "")
+            if self.frames > 1 else ("  *" if self.dirty_doc else "")))
+        fits = (self.fw <= BOX_W / self.cell
+                and self.fh <= BOX_H / self.cell)
         self.hint.set_text("all of it fits - pinch, scroll or + to zoom in"
                            if fits else
                            "drag to pan  ~  pinch, scroll or + - to zoom")
@@ -626,7 +944,7 @@ class Pixie(ui.App):
             self.zsp.hidden = False
             self.shown = ("scale",)
         cell = self.cell
-        iw, ih = self.flat.w, self.flat.h
+        iw, ih = self.fw, self.fh
         sx = int(self.vx // 1)
         sy = int(self.vy // 1)
         # One cell of margin each way, so the partly-visible edge columns
@@ -641,7 +959,8 @@ class Pixie(ui.App):
             sy = 0
         sw = max(1, min(sw, iw - sx))
         sh = max(1, min(sh, ih - sy))
-        self.zsp.set_src(sx, sy, sw, sh)
+        # ...offset into the STRIP only here, at the read.
+        self.zsp.set_src(self.cel * self.fw + sx, sy, sw, sh)
         self.zsp.scale = float(cell)
         self.zsp.x_pos = int((sx - self.vx) * cell)
         self.zsp.y_pos = int((sy - self.vy) * cell)
@@ -656,7 +975,8 @@ class Pixie(ui.App):
             self.shown = ("bake",)
         cell = self.cell
         cv, mv, stride = self.canvas, self.pmv, self.pstride
-        iw, ih = self.flat.w, self.flat.h
+        iw, ih = self.fw, self.fh
+        cel = self.cel * self.fw
         cv.fill(C_VOID)
         # The paper the lines are drawn on — only where the image is, so
         # the void around it stays void rather than growing a border.
@@ -681,7 +1001,7 @@ class Pixie(ui.App):
             y = oy + (sy0 + gy) * cell
             if y >= BOX_H:
                 break
-            base = (sy0 + gy) * stride + sx0 * 2
+            base = (sy0 + gy) * stride + (cel + sx0) * 2
             for gx in range(cols):
                 o = base + gx * 2
                 cv.fill(mv[o] | (mv[o + 1] << 8),
@@ -695,9 +1015,20 @@ class Pixie(ui.App):
         """The picture at 1:1, with the grid's window drawn on it."""
         pane, img = self.pane, self.flat
         pane.fill(C_PANE)
-        px = (NAT_W - img.w) // 2
-        py = (NAT_H - img.h) // 2
-        pane.blit(img, px, py)
+        px = (NAT_W - self.fw) // 2
+        py = (NAT_H - self.fh) // 2
+        # ONE CEL. blit takes no source rect from Python, so the whole
+        # strip goes in at an offset that lands the wanted cel where it
+        # belongs and the pane's own edges clip the rest — the same trick
+        # _copy_cel uses, and the reason neither needs a pixel loop.
+        pane.blit(img, px - self.cel * self.fw, py)
+        # ...and MASK its neighbours. The pane's own edges clip the rest
+        # of the strip only when the strip is wider than the pane, which
+        # for a small sprite it is not — so five cels of a walk cycle all
+        # showed at once in the view whose whole job is to show ONE.
+        if self.frames > 1:
+            pane.fill(C_PANE, 0, 0, px, NAT_H)
+            pane.fill(C_PANE, px + self.fw, 0, NAT_W - px - self.fw, NAT_H)
         # Four fills, not four rects: a rect cannot be resized, so an
         # outline of nodes would be destroyed and rebuilt every frame a
         # finger moves.
@@ -709,8 +1040,8 @@ class Pixie(ui.App):
         # stray rectangle rather than as "you are looking at all of it".
         vw, vh = BOX_W / self.cell, BOX_H / self.cell
         mx0, my0 = max(0, int(self.vx)), max(0, int(self.vy))
-        mx1 = min(img.w, int(self.vx + vw + 0.999))
-        my1 = min(img.h, int(self.vy + vh + 0.999))
+        mx1 = min(self.fw, int(self.vx + vw + 0.999))
+        my1 = min(self.fh, int(self.vy + vh + 0.999))
         rw, rh = max(1, mx1 - mx0), max(1, my1 - my0)
         x0, y0 = px + mx0, py + my0
         pane.fill(C_MARK, x0, y0, rw, 1)
@@ -822,6 +1153,16 @@ class Pixie(ui.App):
                 elif text == "m":
                     self.zoom_to(MAX_CELL, BOX_X + BOX_W // 2,
                                  BOX_Y + BOX_H // 2)
+                elif text == "[" or text == ",":
+                    self.goto(self.cel - 1)
+                elif text == "]" or text == ".":
+                    self.goto(self.cel + 1)
+                elif text == " ":
+                    self.toggle_play()
+                elif text == "n":
+                    self.dup_frame()
+                elif text == "s":
+                    self.save()
             elif kind == surfer.KEY_LEFT:
                 self.pan(BOX_W // 10, 0)
             elif kind == surfer.KEY_RIGHT:
@@ -832,6 +1173,23 @@ class Pixie(ui.App):
                 self.pan(0, -(BOX_H // 10))
 
     def frame(self):
+        # A strip button ASKS and this acts, one frame later: those
+        # handlers run inside surfer's touch dispatch and every one of
+        # them rebuilds the very group being walked. The launcher's rule,
+        # and the editor's Quit button's.
+        if self.pending is not None:
+            what, arg = self.pending
+            self.pending = None
+            if what == "pick":
+                self.goto(arg)
+            elif what == "dup":
+                self.dup_frame()
+            elif what == "del":
+                self.del_frame()
+            elif what == "save":
+                self.save()
+            elif what == "play":
+                self.toggle_play()
         if self.picker.pending is not None:
             name, self.picker.pending = self.picker.pending, None
             self.open_file("%s/%s" % (os.getcwd().rstrip("/"), name))
@@ -851,16 +1209,12 @@ class Pixie(ui.App):
         # Sprites first, then images: a sprite outliving its pixels draws
         # from freed memory and MicroPython exits with status 0 and no
         # traceback anywhere.
-        if self.zsp is not None:
-            self.zsp.destroy()
-            self.zsp = None
+        self.drop_art()
         self.bsp.destroy()
         self.psp.destroy()
-        self.pmv = None
-        for img in (self.flat, self.src, self.canvas, self.pane):
+        for img in (self.canvas, self.pane):
             if img is not None:
                 img.destroy()
-        self.flat = self.src = None
 
 
 if __name__ == "__main__":

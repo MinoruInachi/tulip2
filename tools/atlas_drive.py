@@ -67,6 +67,48 @@ a.frame()
 check("the grid drew sprites",
       sum(1 for c in a.cells if c["sprite"] is not None) > 0)
 
+# ---- ANIMATIONS ARE ONE RESULT, AND THEY PLAY ----------------------
+# A walk cycle is five files on disk and must be ONE thing to pick up
+# here, or a page of results is five stills of the same character.
+import anim
+atlas.search("walk")
+for _ in range(600):
+    import net; net.poll(); surfer.tick()
+    if atlas.state["busy"] is None and atlas.state["imgs"]: break
+    time.sleep(0.02)
+hits = atlas.state["hits"]
+anims = [h for h in hits if h.get("frames")]
+check("a search collapses a group into one hit", len(anims) > 0,
+      "%d of %d hits are animations" % (len(anims), len(hits)))
+check("...and no two hits are frames of the same thing",
+      len({h["path"] for h in hits}) == len(hits))
+lead = anims[0]
+check("...which says how many frames it has", lead["frames"] > 1,
+      lead["frames"])
+img = atlas.state["imgs"].get(lead["path"])
+d3 = atlas.state["dims"].get(lead["path"])
+check("the server sent ONE strip, not one frame",
+      img is not None and img.w == d3[0] * lead["frames"],
+      img and (img.w, d3 and d3[0], lead["frames"]))
+a.frame()
+cell = None
+for i, c in enumerate(a.cells):
+    if i < len(hits) and hits[i]["path"] == lead["path"]:
+        cell = c
+check("...and the grid drew it as a filmstrip",
+      cell is not None and cell["sprite"] is not None
+      and cell["sprite"].w == d3[0], cell and cell["sprite"])
+if cell is not None and cell["sprite"] is not None:
+    sp = cell["sprite"]
+    check("...that is playing", sp.fps > 0, sp.fps)
+    seen = set()
+    t0 = time.time()
+    while time.time() - t0 < 0.6:
+        surfer.tick()
+        seen.add(sp.frame)
+    check("...and really advances through its cels", len(seen) > 1,
+          sorted(seen))
+
 # ---- the disabled states -------------------------------------------
 a.redraw()
 check("...still dead with results but nothing picked",

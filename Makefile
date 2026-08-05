@@ -502,6 +502,16 @@ test-taskbar: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 # either draws a perfectly convincing grid of the wrong pixels. Plus the
 # pinch invariant, which does not look broken when it is wrong: it looks
 # slippery.
+# the animated-asset FORMAT: an ordinary PNG reads as not-an-animation, a
+# tagged one still decodes in a tool that ignores the chunk (the whole
+# argument for this container), the frame size is derived rather than
+# stored, re-tagging replaces, and the alignment arithmetic that exists
+# because frames are trimmed to their ink and come in different sizes.
+test-anim: mac
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		$(MPY_UNIX) $(abspath tools/test_anim.py)
+.PHONY: test-anim
+
 test-pixie: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_pixie.py)

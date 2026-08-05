@@ -48,8 +48,14 @@ REPO = HERE.parent
 sys.path.insert(0, str(REPO / "tools"))
 from pnglite import (decode_png, downscale, trim, fit,   # noqa: E402
                      write_png)
+# ...and the ANIMATION FORMAT, from python/, for the same reason: the
+# device reads and writes the same filmstrips this bakes, and two
+# implementations of one file format is how they stop being one format.
+sys.path.insert(0, str(REPO / "python"))
+import anim                                              # noqa: E402
 
 INDEX = HERE / "kenney_index.tsv"
+ANIM = HERE / "kenney_anim.tsv"
 CACHE = Path(os.getenv("FRIEND_ASSET_CACHE", "/tmp/tulip_friend_assets"))
 
 # A pinned ref, not a branch: the same request has to bake the same
@@ -70,7 +76,13 @@ FETCH_TIMEOUT = 20
 _index: list[tuple[str, str, str]] | None = None
 
 
-def _load() -> list[tuple[str, str, str]]:
+def _load() -> list[tuple[str, str, str, str]]:
+    """(path, size, colour, anim) per sprite.
+
+    `anim` is "" for an ordinary sprite, a FRAME COUNT on the first frame
+    of an animation, and "^" on every following frame — which find()
+    drops, so a five-frame walk cycle is one search result and not five.
+    """
     global _index
     if _index is None:
         rows = []
@@ -79,10 +91,35 @@ def _load() -> list[tuple[str, str, str]]:
                 for line in f:
                     parts = line.rstrip("\n").split("\t")
                     if len(parts) >= 2 and parts[0] and parts[0] != "path":
-                        rows.append((parts[0], parts[1],
-                                     parts[2] if len(parts) > 2 else ""))
+                        while len(parts) < 4:
+                            parts.append("")
+                        rows.append((parts[0], parts[1], parts[2], parts[3]))
         _index = rows
     return _index
+
+
+_anim: dict | None = None
+
+
+def anim_groups() -> dict:
+    """leader path -> (action, [frame paths in order]).
+
+    Its own file rather than re-derived from the paths at serve time:
+    two implementations of "which files are one animation" is exactly the
+    drift this repo has been bitten by before, and one generator writes
+    both this and the index column.
+    """
+    global _anim
+    if _anim is None:
+        out = {}
+        if ANIM.is_file():
+            with ANIM.open(encoding="utf-8") as f:
+                for line in f:
+                    p = line.rstrip("\n").split("\t")
+                    if len(p) >= 3 and p[0] != "leader":
+                        out[p[0]] = (p[1], p[2:])
+        _anim = out
+    return _anim
 
 
 def have_index() -> bool:
@@ -127,7 +164,7 @@ def color_words() -> set:
     """
     global _color_words
     if _color_words is None:
-        _color_words = {c for _p, _wh, c in _load() if c}
+        _color_words = {c for _p, _wh, c, _a in _load() if c}
     return _color_words
 
 
@@ -161,7 +198,12 @@ def find(query: str, limit: int = MAX_HITS,
     colors = [t for t in terms if t in vocab]
     words = [t for t in terms if t not in vocab]
     hits = []
-    for p, wh, col in rows:
+    for p, wh, col, an in rows:
+        # A CONTINUATION FRAME IS NOT A RESULT. The leader carries the
+        # whole animation, so `walk` returns one thing you can pick up
+        # rather than five that clutter the page.
+        if an == "^":
+            continue
         low = p.lower()
         if not all(t in low or t == col for t in words):
             continue
@@ -179,8 +221,13 @@ def find(query: str, limit: int = MAX_HITS,
             continue
         if f.get("maxh") and h > f["maxh"]:
             continue
-        hits.append({"path": p, "w": w, "h": h, "name": name_of(p),
-                     "color": col})
+        hit = {"path": p, "w": w, "h": h, "name": name_of(p), "color": col}
+        if an and an != "^":
+            try:
+                hit["frames"] = int(an)
+            except ValueError:
+                pass
+        hits.append(hit)
     # SHORTEST FIRST: a short path is the plain version of a thing and a
     # long one is a variant buried in a subfolder, and the plain one is
     # almost always what somebody meant.
@@ -231,7 +278,7 @@ def search(query: str, limit: int = MAX_HITS) -> dict:
 
 
 def exists(path: str) -> bool:
-    return any(p == path for p, _wh, _c in _load())
+    return any(p == path for p, _wh, _c, _a in _load())
 
 
 _by_lower: dict[str, str] | None = None
@@ -254,7 +301,7 @@ def same_but_case(path: str) -> str | None:
     global _by_lower
     if _by_lower is None:
         _by_lower = {}
-        for p, _wh, _c in _load():
+        for p, _wh, _c, _a in _load():
             _by_lower.setdefault(p.lower(), p)
     return _by_lower.get((path or "").lower())
 
@@ -276,7 +323,7 @@ def by_basename(path: str) -> list[str]:
     global _by_base
     if _by_base is None:
         _by_base = {}
-        for p, _wh, _c in _load():
+        for p, _wh, _c, _a in _load():
             _by_base.setdefault(p.rsplit("/", 1)[-1], []).append(p)
     return _by_base.get(path.rsplit("/", 1)[-1], [])
 
@@ -523,3 +570,49 @@ if __name__ == "__main__":
     for q in ("space ship", "tree", "coin", "generic items colored 051"):
         r = search(q, 5)
         print("\n== %s\n%s" % (q, r["content"][:400]))
+
+
+def bake_strip(leader: str, size: int = 0, fps: int = 10) -> tuple:
+    """An animation group -> ONE PNG filmstrip. -> (png, fw, fh, frames).
+
+    The frames are trimmed to their ink by whoever drew them, so they are
+    different sizes and nothing records how they line up (see python/anim
+    for the whole argument). Registration is decided HERE, once, by
+    placing each frame in the shared cell — after which the strip is
+    correct for anyone who opens it and no consumer needs offsets.
+
+    SCALED AS A WHOLE, never per frame. Fitting each frame to `size`
+    independently would scale them by different factors and destroy the
+    alignment that was just computed; downscaling the finished strip
+    keeps every frame boundary on an exact multiple of the cell, because
+    the strip is exactly `n * cell_w` wide.
+    """
+    got = anim_groups().get(leader)
+    if not got:
+        raise KeyError(leader)
+    action, paths = got
+    frames = []
+    for p in paths:
+        w, h, rgba = decode_png(fetch(p), p)
+        frames.append(trim(rgba, w, h))
+    anchor = anim.anchor_for(action)
+    cw, ch, at = anim.place([(w, h) for w, h, _px in frames], anchor)
+    n = len(frames)
+    strip = bytearray(cw * n * ch * 4)
+    for i, ((w, h, px), (dx, dy)) in enumerate(zip(frames, at)):
+        for y in range(h):
+            so = y * w * 4
+            do = ((dy + y) * cw * n + i * cw + dx) * 4
+            strip[do:do + w * 4] = px[so:so + w * 4]
+    sw, sh = cw * n, ch
+    if size and (cw > size or ch > size):
+        if cw >= ch:
+            dw, dh = size, max(1, ch * size // cw)
+        else:
+            dw, dh = max(1, cw * size // ch), size
+        strip = downscale(bytes(strip), sw, sh, dw * n, dh)
+        cw, ch, sw, sh = dw, dh, dw * n, dh
+    png = write_png(sw, sh, bytes(strip))
+    return (anim.tag(png, {"frames": n, "fps": fps, "loop": 1,
+                           "anchor": anchor, "action": action}),
+            cw, ch, n)

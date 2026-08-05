@@ -846,9 +846,107 @@ the app against it — a real search, a real fetch, a real save — because
 the thing worth proving is that the bytes the server bakes are bytes
 `surfer.image()` accepts.
 
-`pixie` is the pixel editor, and today it is the VIEWER half: a picture
-at its own size on the left and a zoomable grid — the right half of the
-screen — on the right. Two fingers pinch it, one finger pans it, and it
+## An animated sprite is ONE PNG
+
+`python/anim.py` is the format, and the whole of it is: **the frames laid
+out left to right on one common canvas, in an ordinary PNG, with the
+numbers in a standard `tEXt` chunk.**
+
+```
+playerRed_walk.png     240x36, five 48x36 frames
+  tEXt  Animation  action=walk anchor=bottom fps=10 frames=5 loop=1
+```
+
+**It is still a PNG, and that is the design rather than a detail.** Every
+tool opens it, an asset store serves it as an image, you SEE the frames
+in a row in any previewer, and `surfer.image()` decodes it with no new
+codec anywhere — stb_image ignores chunks it does not know.
+`surfer.filmstrip(img, fw, fh, x, y)` then takes that shape exactly, so
+playing one costs no conversion at either end. `tEXt` rather than a
+private chunk because it is standard and preserved by most tools, which
+is what matters when a stranger's asset comes back from a store.
+
+**The alignment is BAKED IN, and that is what makes the rest easy.**
+Frames are trimmed to their ink by whoever drew them, so they are
+different sizes — of Kenney's 177 animations only 116 have uniform
+frames, and `playerRed_walk` runs 39x48, 39x45, 39x45, 49x42, 64x38 —
+and *nothing anywhere records how they line up*: not the file names, and
+not Kenney's own spritesheet XML, which carries sheet rects and no trim
+offset. So registration is a DECISION, made once at bake time by placing
+each frame in the shared cell. After that the strip is correct for
+anyone who opens it and no consumer needs an offset table. It costs a
+median 1.00x and a mean 1.09x of the trimmed pixels; effects are the
+exception (2.67x on `sonicExplosion`).
+
+Which anchor is a real choice the data cannot make, so `anchor_for()`
+guesses from what the thing IS — a character walks, so its feet stay
+planted; an explosion expands from its origin, so it grows about the
+middle. An editor overrides it.
+
+**The frame size is DERIVED, never stored.** A declared frame width that
+disagreed with the image's own pixels would draw garbage with no way for
+a consumer to tell which of the two was right, so `info()` computes it
+from the width and the frame count and the file carries only the count.
+
+**anim.py is arithmetic and bytes, and composites nothing.** Its two
+callers have completely different pixel machinery — the device composes
+with `surfer.image_new`/`blit` and encodes with `surfer.write_png`, the
+server uses `tools/pnglite.py` — so the shared thing is the LAYOUT and
+each side blits for itself. It needs no compression either way, which is
+why it runs on the device at all: `tEXt` is uncompressed and MicroPython
+here has `binascii.crc32` and no zlib. `server/assets.py` imports it out
+of `python/` the same way it already imports `tools/pnglite.py`.
+
+### Which Kenney files are frames of one thing
+
+`tools/gen_kenney_index.py` decides, and writes both halves so they
+cannot drift: a fourth `anim` column in `server/kenney_index.tsv` (a
+frame COUNT on the first frame, `^` on every following one) and
+`server/kenney_anim.tsv`, the frame list per animation.
+
+**The number in the filename is not the signal.** 63.9% of the library
+sits in a numbered group and almost none are animations: the biggest is
+1,036 map tiles, and the commonest shape by far is an isometric prop in
+its FOUR ROTATIONS — 997 such groups. The signal is an ACTION WORD in
+the stem, matched as a whole token. That finds **177 animations over 628
+files**, and measured against contact sheets of random groups it is 13
+of 14 correct, with one real miss out of 137 non-matching groups inside
+packs that do contain animation.
+
+Two things that do NOT work, so nobody re-tries them:
+
+- **Substring matching.** The first pass found `walk` in sideWALK, `run`
+  in tRUNk and `die` in meDIEval, and all three arrived as animations.
+  Tokenise on separators and camelCase humps. `die` is out of the
+  vocabulary entirely for a second reason — it is a homonym, and
+  Boardgame Pack's `dieRed_border` is six faces of a DICE.
+- **Clustering by pixel similarity**, which is backwards from the
+  intuition: frames of a walk cycle are deliberately different pictures
+  (mean difference 16.2) while four rotations of a tile are nearly
+  identical (12.3). Similarity finds near-duplicates, which is the
+  opposite question.
+
+### ...and a search returns the animation, not the frames
+
+`find()` drops `^` rows outright, so a five-frame walk cycle is ONE hit
+carrying `frames: 5` rather than five hits of the same character
+cluttering a page. Measured: `walk` went from 207 files to 108 hits.
+
+`/api/assets/pngs` takes `anim: true` and bakes the group into a strip,
+which atlas sets and friend does not — the two callers want different
+things from the same path, and a leader is a perfectly good still for
+whoever wants one, so neither breaks. The strip is **scaled as a whole,
+never per frame**: fitting each frame to the size ceiling independently
+would scale them by different factors and destroy the alignment that was
+just computed, whereas downscaling the finished strip keeps every frame
+boundary on an exact multiple of the cell.
+
+atlas draws a result with `frames > 1` as a `surfer.filmstrip` at
+`ANIM_FPS`, so the grid shows a walk cycle walking.
+
+`pixie` is the pixel editor: a picture at its own size on the left, a
+zoomable grid — the right half of the screen — on the right, and a strip
+of CELS along the bottom when what you opened is an animation. Two fingers pinch it, one finger pans it, and it
 opens either from atlas's Edit button or from a `Files ...` of its own,
 the editor's dialog listing pictures instead of text.
 
@@ -938,6 +1036,38 @@ Four more things, each of which was wrong first:
   the picture whenever the picture fits, and an unclamped box slides off
   up and to the left and leaves two stray lines in the corner of the
   pane.
+
+**It edits an ANIMATED ASSET as N cels of one strip**, which is what the
+file is (see the format above). Four things that shape the app:
+
+- **`self.art` is the truth and `self.flat` is the view.** The art is
+  ARGB8888 with the real alpha and is what `save()` encodes; flat is
+  that composited over a checkerboard in RGB565, which both panes read.
+  Saving the VIEW would bake the transparency checks into the file, so
+  the split is not tidiness.
+- **Everything works in CEL coordinates and only the read reaches into
+  the strip**, at `cel * fw`. The grid pans and clamps inside one
+  drawing; a viewer that let you pan off the end of a cel into its
+  neighbour would be showing two drawings at once.
+- **The native pane has to MASK the neighbouring cels.** Its own edges
+  clip the strip only when the strip is wider than the pane, which for a
+  small sprite it is not — so five cels of a walk cycle all showed at
+  once in the view whose entire job is to show one. Two fills either
+  side; `blit` takes no source rect from Python, which is also why
+  `_copy_cel` moves a cel by blitting the whole strip at an offset.
+- **A NEW CEL IS A COPY of the one you are on**, landing next to it
+  rather than at the end — which is how cel animation is drawn, and the
+  only way to make an animation here at all until there is a brush.
+  `Play` runs the whole thing over the native pane through surfer's
+  filmstrip, because a row of stills cannot tell you whether a cycle
+  reads.
+
+**`self.cel`, and NEVER `self.frame`.** `frame` is one of ui.App's six
+reserved names — it is the per-frame hook — and shadowing it makes the
+host call an integer sixty times a second. It shipped that way for about
+a minute and the test suite caught it as `TypeError: 'int' object isn't
+callable`, which is precisely the failure the reserved-names rule exists
+to prevent.
 
 `make test-pixie` reads the box's own canvas AND the framebuffer back
 and asks which source pixel landed in which cell, because that is the
@@ -3733,6 +3863,12 @@ make test-clock   # headless: the two zone behaviours (a host owns its
 make test-taskbar # headless: the bar's slot layout at every app count,
                   # which button is sunken, the close boxes, and that
                   # the launcher dismisses on a tap anywhere else
+make test-anim    # headless: the animated-asset FORMAT -- an ordinary
+                  # PNG reads as not-an-animation, a tagged one still
+                  # decodes in a tool that ignores the chunk (the whole
+                  # argument for this container), the frame size is
+                  # derived rather than stored, re-tagging replaces
+                  # rather than appends, and the alignment arithmetic
 make test-pixie   # headless: which SOURCE PIXEL landed in which cell,
                   # read back out of pixie's own canvas and out of the
                   # framebuffer -- its two draw paths are two separate
@@ -3796,7 +3932,8 @@ make test-web     # ... in a REAL headless Chrome, driven over the
 `make test`, `make test-synth`, `make test-edit`, `make test-rally`,
 `make test-rally-ui`, `make test-taskbar`, `make test-tracker`,
 `make test-friend`, `make test-midicontrol`, `make test-clock`,
-`make test-pixie`, `make test-api`, `make test-crash`, `make test-nes`
+`make test-pixie`, `make test-anim`, `make test-api`, `make test-crash`,
+`make test-nes`
 and `make lint` must
 stay green (`test-nes` skips itself where there is no ROM).
 `make test-web` too, on a machine with a browser and emscripten — it

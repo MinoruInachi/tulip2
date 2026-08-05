@@ -82,6 +82,12 @@ TILE = 48                # the CEILING the server scales down to, not a
                          # target: anything smaller arrives at its own size
 CELL_W, CELL_H = 132, 96      # one result: art, name, size
 ART_H = 54               # the art band inside a cell
+
+# How fast a result plays. Kenney's cycles are mostly two to five frames
+# and were drawn for a platformer, so this is the rate they read at
+# rather than anything measured — a two-frame walk at 10 fps reads as
+# walking and at 30 reads as a flicker.
+ANIM_FPS = 10.0
 COLS = 7
 ROWS = 4
 PER_PAGE = COLS * ROWS
@@ -370,7 +376,8 @@ def found(r):
     # ONE request for the lot; see the module docstring.
     state["busy"] = net.post(
         SERVER + "/api/assets/pngs",
-        body=json.dumps({"paths": [h["path"] for h in hits], "size": TILE}),
+        body=json.dumps({"paths": [h["path"] for h in hits], "size": TILE,
+                         "anim": True}),
         headers={"Content-Type": "application/json"},
         done=drew, timeout_ms=45000)
 
@@ -1107,7 +1114,10 @@ class Atlas(ui.App):
             c["g"].hidden = False
             c["bg"].set_color(C_SEL if state["sel"] == i else C_PANEL)
             c["nm"].set_text(h["name"][:16])
-            c["sz"].set_text("%dx%d" % (h["w"], h["h"]))
+            if h.get("frames"):
+                c["sz"].set_text("%dx%d  %df" % (h["w"], h["h"], h["frames"]))
+            else:
+                c["sz"].set_text("%dx%d" % (h["w"], h["h"]))
             img = state["imgs"].get(h["path"])
             if img is not None and c["sprite"] is None:
                 # AT ITS OWN SIZE, centred in the cell. The server sends
@@ -1116,8 +1126,20 @@ class Atlas(ui.App):
                 # a 16x16 tile looks like a 16x16 tile beside a 48px one.
                 d3 = state["dims"].get(h["path"]) or (TILE, TILE, 0)
                 dw, dh = d3[0], d3[1]
-                sp = surfer.sprite(img, (CELL_W - 6 - dw) // 2,
-                                   6 + (ART_H - dh) // 2)
+                # AN ANIMATION IS ONE RESULT AND IT PLAYS. The server
+                # collapses a group into its leader and sends the whole
+                # thing as one filmstrip, so the grid shows a walk cycle
+                # walking rather than five stills of the same character
+                # taking up five cells of a page you were browsing.
+                nfr = h.get("frames") or 0
+                if nfr > 1:
+                    sp = surfer.filmstrip(img, dw, dh,
+                                          (CELL_W - 6 - dw) // 2,
+                                          6 + (ART_H - dh) // 2)
+                    sp.fps = ANIM_FPS
+                else:
+                    sp = surfer.sprite(img, (CELL_W - 6 - dw) // 2,
+                                       6 + (ART_H - dh) // 2)
                 c["g"].add(sp)
                 c["sprite"] = sp
                 # THE BADGE IS ON EVERY PICTURE NOW. It used to appear

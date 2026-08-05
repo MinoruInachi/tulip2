@@ -100,11 +100,11 @@ def _paths() -> set[str]:
     read at import and this process does not outlive a deploy."""
     global _path_set
     if _path_set is None:
-        _path_set = {p for p, _wh, _c in assets._load()}
+        _path_set = {p for p, _wh, _c, _a in assets._load()}
     return _path_set
 
 
-def _png(path: str, size: int):
+def _png(path: str, size: int, animate: bool = False):
     """One sprite -> (png bytes, w, h, was_scaled). Raises on a bad path.
 
     THE FLAG IS REPORTED, NOT INFERRED, and that is not tidiness. A
@@ -135,22 +135,32 @@ def _png(path: str, size: int):
     # compares a request.
     if path not in _paths():
         raise HTTPException(status_code=404, detail="not in the index")
+    # AN ANIMATION COMES BACK AS ONE FILMSTRIP, when the caller asked for
+    # animation at all. It is opt-in because the two callers want
+    # different things from the same path: atlas wants the thing that
+    # moves, and friend baking art into a generated app wants a sprite.
+    # A leader is a perfectly good still either way, so neither breaks.
+    if animate and path in assets.anim_groups():
+        png, fw, fh, n = assets.bake_strip(path, size)
+        return png, fw, fh, False, n
     data = assets.fetch(path)
     w, h, rgba = assets.decode_png(data, path)
     w, h, rgba = assets.trim(rgba, w, h)
     if w <= size and h <= size:
-        return assets.write_png(w, h, rgba), w, h, False
+        return assets.write_png(w, h, rgba), w, h, False, 0
     if w >= h:
         dw, dh = size, max(1, h * size // w)
     else:
         dw, dh = max(1, w * size // h), size
     return (assets.write_png(dw, dh, assets.downscale(rgba, w, h, dw, dh)),
-            dw, dh, True)
+            dw, dh, True, 0)
 
 
 @app.get("/api/assets/png")
-def png(path: str, size: int = DEFAULT_SIZE) -> Response:
-    return Response(content=_png(path, _size(size))[0], media_type="image/png",
+def png(path: str, size: int = DEFAULT_SIZE,
+        anim: bool = False) -> Response:
+    return Response(content=_png(path, _size(size), anim)[0],
+                    media_type="image/png",
                     headers={"Cache-Control": "public, max-age=31536000, "
                                               "immutable"})
 
@@ -158,6 +168,7 @@ def png(path: str, size: int = DEFAULT_SIZE) -> Response:
 class PngsRequest(BaseModel):
     paths: list[str]
     size: int = DEFAULT_SIZE
+    anim: bool = False       # animations come back as one filmstrip
 
 
 @app.post("/api/assets/pngs")
@@ -187,13 +198,16 @@ def pngs(body: PngsRequest) -> dict:
     # three waves.
     out, dims, missing = {}, {}, []
     with cf.ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
-        futures = {pool.submit(_png, p, size): p for p in want}
+        futures = {pool.submit(_png, p, size, body.anim): p
+                   for p in want}
         for fut in cf.as_completed(futures):
             p = futures[fut]
             try:
-                png_bytes, w, h, was_scaled = fut.result()
+                png_bytes, w, h, was_scaled, frames = fut.result()
                 out[p] = base64.b64encode(png_bytes).decode("ascii")
-                dims[p] = [w, h, 1 if was_scaled else 0]
+                # w/h are ONE FRAME for an animation, which is what a
+                # caller lays out with; the 4th number says how many.
+                dims[p] = [w, h, 1 if was_scaled else 0, frames]
             except Exception:   # noqa: BLE001 — one bad path, not a bad batch
                 missing.append(p)
     # ...but answered in the order asked, because the client draws a grid

@@ -414,6 +414,134 @@ corner = src_px(0, 0)
 check("transparency is flattened to checks, not to black",
       corner in (pixie.C_CHK_A, pixie.C_CHK_B), hex(corner))
 
+# ------------------------------------------------------- animated assets
+# An animated asset is one PNG with the cels side by side; pixie edits
+# ONE of them at a time and saves the strip back as one file.
+import anim                                                    # noqa: E402
+
+FW, FH, NF = 12, 9, 3
+art = surfer.image_new(FW * NF, FH, 1)
+CEL = []
+for i in range(NF):
+    c = surfer.rgb(30 + i * 70, 120, 210 - i * 60)
+    CEL.append(c)
+    art.fill(c, i * FW, 0, FW, FH)
+strip_png = anim.tag(surfer.write_png(art), {"frames": NF, "fps": 8,
+                                             "anchor": "bottom"})
+art.destroy()
+with open(DRAWER + "/walk.png", "wb") as f:
+    f.write(strip_png)
+
+app.open_file(DRAWER + "/walk.png")
+check("an animated asset opens as N cels, not one wide picture",
+      app.frames == NF and app.fw == FW and app.fh == FH,
+      (app.frames, app.fw, app.fh))
+check("...and it keeps the file's own numbers",
+      app.meta.get("fps") == 8 and app.meta.get("anchor") == "bottom",
+      app.meta)
+check("...starting on the first", app.cel == 0)
+check("the strip drew a button per cel",
+      len(app.strip_shown) == NF, app.strip_shown)
+
+# THE GRID SHOWS ONE CEL, and which one is the whole point.
+app.zoom_to(pixie.MAX_CELL, pixie.BOX_X, pixie.BOX_Y)
+bad = []
+for i in range(NF):
+    app.goto(i)
+    app.render()
+    cell = app.cell
+    ox, oy = int(-app.vx * cell), int(-app.vy * cell)
+    cx, cy = ox + cell // 2, oy + cell // 2
+    if 0 <= cx < pixie.BOX_W and 0 <= cy < pixie.BOX_H:
+        if canvas_px(cx, cy) != CEL[i]:
+            bad.append((i, hex(canvas_px(cx, cy)), hex(CEL[i])))
+check("stepping a cel shows THAT cel in the grid", not bad, bad)
+
+# ...and you cannot pan out of it into its neighbour
+app.goto(0)
+app.pan(-100000, 0)
+check("a cel cannot be panned out of into the next one",
+      app.vx + pixie.BOX_W / app.cell <= app.fw + 0.001, app.vx)
+
+# A NEW CEL IS A COPY, and it lands NEXT to the one it came from.
+app.goto(1)
+app.dup_frame()
+check("dup adds a cel", app.frames == NF + 1, app.frames)
+check("...and lands you on the copy, next to its original", app.cel == 2)
+check("...which is marked unsaved", app.dirty_doc)
+app.render()
+cell = app.cell
+ox, oy = int(-app.vx * cell), int(-app.vy * cell)
+check("...and the copy really is the same picture",
+      canvas_px(ox + cell // 2, oy + cell // 2) == CEL[1],
+      hex(canvas_px(ox + cell // 2, oy + cell // 2)))
+app.goto(3)
+app.render()
+check("...and the cels after it were not disturbed",
+      canvas_px(ox + cell // 2, oy + cell // 2) == CEL[2],
+      hex(canvas_px(ox + cell // 2, oy + cell // 2)))
+
+# SAVE writes ONE file, tagged, with the ART and not the checkerboard.
+app.save()
+check("save clears the unsaved mark", not app.dirty_doc)
+with open(DRAWER + "/walk.png", "rb") as f:
+    saved = f.read()
+si = anim.info(saved)
+check("what was written is still one animated PNG", si is not None)
+check("...with the new frame count", si and si["frames"] == NF + 1,
+      si and si["frames"])
+check("...and the cel size unchanged",
+      si and si["fw"] == FW and si["fh"] == FH, si and (si["fw"], si["fh"]))
+check("...keeping the fps it was opened with", si and si["fps"] == 8,
+      si and si["fps"])
+# The saved art must be the ARGB document, never the flattened view --
+# saving the view would bake the transparency checkerboard into the file.
+chk = surfer.image(saved)
+check("...and it is the art, not the checkerboard",
+      chk.w == FW * (NF + 1) and chk.format == 1, (chk.w, chk.format))
+chk.destroy()
+
+app.open_file(DRAWER + "/walk.png")
+check("re-opening it round-trips", app.frames == NF + 1 and app.fw == FW,
+      (app.frames, app.fw))
+
+# delete
+app.goto(1)
+n0 = app.frames
+app.del_frame()
+check("delete drops a cel", app.frames == n0 - 1, app.frames)
+while app.frames > 1:
+    app.del_frame()
+app.del_frame()
+check("...but never the last one", app.frames == 1, app.frames)
+
+# a still is saved as an ORDINARY png, with nothing to explain
+app.path = DRAWER + "/still.png"
+app.save()
+with open(DRAWER + "/still.png", "rb") as f:
+    st = f.read()
+check("a one-cel document saves as a plain PNG", anim.info(st) is None)
+check("...that still decodes", surfer.image(st).w == FW)
+
+# playing
+app.open_file(DRAWER + "/walk.png")
+check("play is off to begin with", not app.playing)
+app.toggle_play()
+check("...and Play starts it", app.playing and app.play.fps > 0, app.play.fps)
+# WAITED OUT ON THE WALL CLOCK, not counted in ticks: a cel lasts
+# 1/fps of a SECOND and a headless tick takes about a tenth of a
+# millisecond, so eighty of them span 8 ms against a 125 ms cel and the
+# animation correctly does nothing.
+import time                                                    # noqa: E402
+seen = set()
+t0 = time.ticks_ms()
+while time.ticks_diff(time.ticks_ms(), t0) < 500:
+    surfer.tick()
+    seen.add(app.play.frame)
+check("...and it really advances", len(seen) > 1, sorted(seen))
+app.toggle_play()
+check("...and stops", not app.playing and app.play.fps == 0)
+
 # ---------------------------------------------------------------- teardown
 # The failure this guards against has NO traceback: a sprite outliving
 # its image draws from freed memory and MicroPython exits with status 0.

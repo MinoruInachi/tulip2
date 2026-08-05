@@ -24,6 +24,7 @@ actually type. A hundred shades of blue-grey is a worse search than one
 designer picked.
 """
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -32,9 +33,93 @@ import pnglite                                          # noqa: E402
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(HERE, "surfer", "assets", "kenney", "lib")
 OUT = os.path.join(HERE, "server", "kenney_index.tsv")
+OUT_ANIM = os.path.join(HERE, "server", "kenney_anim.tsv")
 
 ALPHA_MIN = 128          # below this a pixel is not part of the picture
 SAMPLE_MAX = 4096        # pixels looked at per sprite; big art is subsampled
+
+# ---------------------------------------------------------------------
+# ANIMATIONS: which numbered files are frames of one thing
+#
+# 63.9% of the library sits in a group of files that share a stem and end
+# in a number, and almost none of those are animations: the biggest is
+# 1,036 map tiles, and the commonest shape by far is an isometric prop in
+# its FOUR ROTATIONS (997 such groups). So the number is not the signal.
+#
+# The signal is an ACTION WORD in the stem, matched as a whole token.
+# Measured against contact sheets of random groups: 13 of 14 correct, and
+# of 137 non-matching groups inside packs that do contain animation, one
+# was a real miss. It finds 177 animations over 628 files.
+#
+# TOKENISE, never substring. The first pass matched `walk` inside
+# sideWALK, `run` inside tRUNk and `die` inside meDIEval, and all three
+# arrived as animations. `die` is gone from the vocabulary altogether for
+# a second reason: it is a homonym, and Boardgame Pack's `dieRed_border`
+# is six faces of a DICE.
+#
+# The other thing that does NOT work, so nobody re-tries it: clustering
+# by pixel similarity. Frames of a walk cycle are deliberately different
+# pictures (measured mean difference 16.2) while four rotations of a tile
+# are nearly identical (12.3) — so similarity finds near-duplicates,
+# which is the opposite question.
+ACTIONS = {
+    "walk", "walking", "run", "running", "jump", "jumping", "climb",
+    "climbing", "swim", "swimming", "fly", "flying", "float", "floating",
+    "attack", "attacking", "hit", "hurt", "duck", "crouch", "fall",
+    "falling", "roll", "rolling", "slide", "sliding", "kick", "punch",
+    "shoot", "shooting", "talk", "talking", "cheer", "blink", "wave",
+    "spin", "spinning", "idle", "explosion", "explode", "swing", "throw",
+    "push", "pull", "crawl", "dash", "hang", "land", "skid", "swipe",
+    "bite", "shine", "burn", "flame", "smoke", "splash", "bubble",
+    "spark", "sparkle", "step", "stomp", "wag", "blast",
+}
+# An animation nobody would sit through, or one big enough to be a tile
+# sheet that happens to be named for an action, is not one.
+ANIM_MAX_FRAMES = 24
+
+_NUM = re.compile(r"^(.*?)[_\-]?(\d+)$")
+
+
+def tokens(stem):
+    """A stem's WORDS: split on separators and on camelCase humps."""
+    out = []
+    for part in re.split(r"[_\-\s.]+", stem):
+        out += [t.lower() for t in
+                re.findall(r"[A-Z]+(?![a-z])|[A-Z][a-z]*|[a-z]+|\d+", part)]
+    return [t for t in out if t]
+
+
+def action_of(stem):
+    for t in reversed(tokens(stem)):
+        if t in ACTIONS:
+            return t
+    return None
+
+
+def animations(paths):
+    """-> {leader path: (action, [frame paths in order])}
+
+    A group is one directory, one stem, and a trailing number; the frames
+    are ordered by that number, and the LEADER is the lowest — which is
+    the file a search will return and the name the strip takes.
+    """
+    groups = {}
+    for p in paths:
+        d, base = p.rsplit("/", 1) if "/" in p else ("", p)
+        m = _NUM.match(base[:-4] if base.endswith(".png") else base)
+        if not m:
+            continue
+        groups.setdefault((d, m.group(1)), []).append((int(m.group(2)), p))
+    out = {}
+    for (_d, stem), v in groups.items():
+        if not 2 <= len(v) <= ANIM_MAX_FRAMES:
+            continue
+        act = action_of(stem)
+        if not act:
+            continue
+        v.sort()
+        out[v[0][1]] = (act, [p for _n, p in v])
+    return out
 
 
 def rgb_name(r, g, b):
@@ -137,14 +222,40 @@ def main():
                           flush=True)
             else:
                 cached += 1
-            rows.append("%s\t%s\t%s" % (path, size, col))
+            rows.append([path, size, col])
+
+    # ANIMATIONS: a fourth column so a search can COLLAPSE a group into
+    # one result. The leader carries its frame count and every following
+    # frame carries "^", which find() drops -- a walk cycle is one thing
+    # you can pick up, not five things cluttering a page of results.
+    anims = animations([r[0] for r in rows])
+    follow = set()
+    for lead, (_act, frames) in anims.items():
+        follow.update(frames[1:])
+    for r in rows:
+        lead = anims.get(r[0])
+        r.append(str(len(lead[1])) if lead else ("^" if r[0] in follow else ""))
+
     with open(OUT, "w", encoding="utf-8") as f:
-        f.write("path\tsize\tcolor\n")
-        f.write("\n".join(rows))
+        f.write("path\tsize\tcolor\tanim\n")
+        f.write("\n".join("\t".join(r) for r in rows))
         f.write("\n")
+
+    # ...and the frame LIST, in its own file rather than re-derived from
+    # the paths at serve time. Two implementations of "which files are
+    # one animation" is exactly the drift this repo has been bitten by
+    # before; one generator writing both cannot disagree with itself.
+    with open(OUT_ANIM, "w", encoding="utf-8") as f:
+        f.write("leader\taction\tframes\n")
+        for lead in sorted(anims):
+            act, frames = anims[lead]
+            f.write("%s\t%s\t%s\n" % (lead, act, "\t".join(frames)))
+    print("%d animations over %d frames -> %s"
+          % (len(anims), sum(len(v[1]) for v in anims.values()), OUT_ANIM),
+          file=sys.stderr)
     tally = {}
     for r in rows:
-        c = r.split("\t")[2]
+        c = r[2]
         tally[c or "(none)"] = tally.get(c or "(none)", 0) + 1
     print("%d sprites: %d decoded, %d cached%s"
           % (len(rows), fresh, cached,

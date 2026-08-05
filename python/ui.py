@@ -368,7 +368,7 @@ def check_fonts():
 # taskbar and the baked `_assets` tables are all frozen too and are not
 # things to type at a prompt. FROZEN_APPS below is the narrower subset
 # that is an app — the launcher's list.
-FROZEN_MODULES = ("amy", "amyboard", "appdata", "appicon", "atlas",
+FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon", "atlas",
                   "audioview", "clock", "editor", "fontshow", "forest",
                   "fire", "friend", "gamma9001", "midi", "midicontrol", "midimon",
                   "music", "nes", "net", "padtest", "paint", "parallax",
