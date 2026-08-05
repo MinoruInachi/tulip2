@@ -3485,8 +3485,9 @@ emoji in every fixed-width face the build has (6x8 up to 16x32, each in
 a real cell beside two letters, because "does it fit" is a question
 about what it sits next to) and across the proportional ramp to ui48.
 It is also where the size-matching is visible: a face takes the largest
-emoji set that fits its line box, so ui36 and ui48 wear a 24 and the
-panel says so rather than leaving it looking like a bug.
+emoji set that fits its line box, and 16 is the largest there is, so
+everything above ui16 wears one — the panel says so rather than leaving
+it looking like a bug.
 
 **A textinput has no keyboard of its own.** It draws text and a caret
 and nothing else, so an app must drain `surfer.keys()` and feed it —
@@ -3502,11 +3503,19 @@ through surfer's touch queue, since a handler on the picture's label
 instead of the cell's group looks identical in an image and is dead
 everywhere the name is.
 
-**The cost is real and it is surfer's**: 403 emoji at 12/16/24px is
-1.6 MB of ARGB against 1.25 MiB for all 45 text faces. Emoji are
-pictures, not shapes, so the A1 packing that makes a font atlas cheap
-cannot apply. Both levers are one edit in surfer — a size out of
-`EMOJI_NAMES`, or lines out of `set.txt`.
+**The cost is real, it is surfer's, and on the P4X it is the binding
+constraint.** 403 emoji at 12 and 16px is 758 KB of ARGB against
+1.25 MiB for all 45 text faces; emoji are pictures, not shapes, so the
+A1 packing that makes a font atlas cheap cannot apply.
+
+**There was a 24 as well and it had to go.** With it the P4X image was
+7,262,944 bytes of a 7 MiB app partition — **77 KB spare**, which is one
+font away from a build that does not link. That board's 16 MiB is FULLY
+ALLOCATED (7 app / 5 vfs / 3.9 drums), so the partition cannot grow
+without shrinking the user filesystem, and changing it reformats the
+board. Dropping emoji24 bought 998 KB back. What it costs is visible in
+the specimen: every face above ui16 wears a 16px picture. The other
+lever is `set.txt`, which scales both sizes together.
 
 ## Fonts: none live here
 

@@ -208,13 +208,15 @@ class Emoji(ui.App):
             y += f.cell_h + 6
 
         # The ceiling is worth SAYING, because the panel shows it and
-        # nothing else explains it: emoji are baked at 12/16/24 and every
-        # face takes the largest that fits its line box, so ui36 and ui48
-        # wear a 24. A smaller picture beside big text reads fine; one
-        # that overflowed its box would be clipped and look broken.
+        # nothing else explains it: every face takes the largest emoji
+        # set that fits its line box, and 16 is the largest there is, so
+        # everything above ui16 wears one. A smaller picture beside big
+        # text reads fine; one that overflowed its box would be clipped
+        # and look broken. A 24 existed and came out on flash pressure —
+        # see EMOJI_NAMES in surfer's Makefile.
         self.pop.add(surfer.label(
-            "emoji are baked at 12/16/24px — a face takes the largest that "
-            "fits its line, so the biggest faces wear a 24",
+            "emoji are baked at 12 and 16px — a face takes the largest that "
+            "fits its line, so everything above ui16 wears a 16",
             px + 14, py + ph - 22, C_DIM, "helvR08"))
 
         self.pop.hidden = True
