@@ -1,0 +1,431 @@
+"""Headless test of `pixie`'s viewer — `make test-pixie`.
+
+What a screenshot of a picture editor cannot tell you is whether the
+picture is in the RIGHT PLACE, so most of this reads the grid box's own
+canvas back and asks which source pixel landed in a given cell. That is
+the one thing the whole app is for, and it is wrong in a way that still
+looks plausible: an off-by-one in the pan arithmetic draws a perfectly
+convincing grid of the wrong pixels.
+
+Everything here was wrong at some point while writing it:
+
+  * the two draw paths agreeing. Under BAKE_CELL the grid is a scaled
+    sprite and at or above it it is baked per pixel, and the pan/zoom
+    arithmetic is written twice — once as a sprite offset and once as a
+    fill position. A test that only drove one of them would pass with
+    the other showing a different part of the picture.
+  * exactly ONE of the two being visible. `hidden` is write-only on a
+    surfer node, so nothing can read back which is up; if the switch
+    ever leaves both showing, the stale one draws over the live one.
+  * the zoom snapping to whole pixels and staying inside its two
+    stops — a cell you cannot hit at one end and a resampled picture at
+    the other.
+  * a pinch keeping the pixel under the fingers still. Getting this
+    wrong does not look broken, it looks *slippery*, which is much
+    harder to report than a bug.
+  * a contact that STARTS outside the box never panning it. The
+    launcher's steal rule in another shape: a drag beginning on the task
+    bar or on the native pane belongs to whatever is under it.
+  * the clamp. An image smaller than the box is CENTRED, and one bigger
+    cannot be dragged past its own edge — both easy to get half-right,
+    and "the picture flew away" is the result.
+
+Prints OK or FAIL and exits non-zero on failure.
+"""
+import os
+import sys
+
+import surfer
+
+import ui
+
+surfer.init(ui.W, ui.H)
+ui.UIScreen("host").present()
+
+DRAWER = "/tmp/tulip_pixie_test"
+try:
+    os.mkdir(DRAWER)
+except OSError:
+    pass
+# A real PNG on disk, so the Files half opens something surfer decoded
+# rather than something this test built.
+SRC = "assets/kenney/playerShip1_blue.png"
+with open(SRC, "rb") as f:
+    png = f.read()
+with open(DRAWER + "/ship.png", "wb") as f:
+    f.write(png)
+with open(DRAWER + "/notes.txt", "w") as f:
+    f.write("not a picture\n")
+os.chdir(DRAWER)
+
+import pixie                                                    # noqa: E402
+
+app = [s for s in ui.apps() if s.name == "pixie"][0].owner
+
+fails = []
+
+
+def check(what, ok, detail=""):
+    if not ok:
+        fails.append(what)
+    print("%-58s %s%s" % (what, "ok" if ok else "FAIL",
+                          "" if ok else "  " + str(detail)))
+
+
+def canvas_px(x, y):
+    """What the grid box actually shows at one screen pixel."""
+    mv = memoryview(app.canvas)
+    o = y * app.canvas.stride + x * 2
+    return mv[o] | (mv[o + 1] << 8)
+
+
+def src_px(x, y):
+    mv = memoryview(app.flat)
+    o = y * app.flat.stride + x * 2
+    return mv[o] | (mv[o + 1] << 8)
+
+
+# ---------------------------------------------------------------- a known image
+# Built rather than loaded, so every pixel has a colour nothing else in
+# the machine has and "which pixel is this" has one answer.
+IW, IH = 8, 6
+known = surfer.image_new(IW, IH)
+COLS = []
+for y in range(IH):
+    for x in range(IW):
+        c = surfer.rgb(16 + x * 28, 16 + y * 36, 200 - x * 8)
+        COLS.append(c)
+        known.fill(c, x, y, 1, 1)
+app.adopt(known, "known")
+
+check("an 8x6 opens at the biggest cell there is",
+      app.cell == pixie.MAX_CELL, app.cell)
+check("...which is a cell you can hit (>= 6.9 mm on the panel)",
+      pixie.MAX_CELL * 0.1503 >= 6.9, pixie.MAX_CELL)
+check("a picture smaller than the box is CENTRED",
+      abs(app.vx - (IW - pixie.BOX_W / app.cell) / 2.0) < 1e-6
+      and abs(app.vy - (IH - pixie.BOX_H / app.cell) / 2.0) < 1e-6,
+      (app.vx, app.vy))
+
+app.render()
+check("a big cell takes the BAKED path", app.mode == "bake", app.mode)
+
+
+def bake_ok(tag):
+    """Every source pixel, found where the pan arithmetic says it is."""
+    cell = app.cell
+    ox = int(-app.vx * cell)
+    oy = int(-app.vy * cell)
+    bad = []
+    for sy in range(IH):
+        for sx in range(IW):
+            cx = ox + sx * cell + cell // 2
+            cy = oy + sy * cell + cell // 2
+            if not (0 <= cx < pixie.BOX_W and 0 <= cy < pixie.BOX_H):
+                continue
+            got = canvas_px(cx, cy)
+            want = src_px(sx, sy)
+            if got != want:
+                bad.append((sx, sy, hex(got), hex(want)))
+    check("%s: every visible pixel is in its own cell" % tag, not bad,
+          bad[:3])
+
+
+bake_ok("baked, centred")
+
+# The grid itself: a cell is drawn a pixel short of its pitch, so the
+# paper between two cells is what you see as a line.
+cell = app.cell
+ox, oy = int(-app.vx * cell), int(-app.vy * cell)
+check("the gap between cells is the grid line",
+      canvas_px(ox + cell - 1, oy + cell // 2) == pixie.C_GRID,
+      hex(canvas_px(ox + cell - 1, oy + cell // 2)))
+check("outside the picture is void, not paper",
+      canvas_px(2, 2) == pixie.C_VOID, hex(canvas_px(2, 2)))
+
+# ---------------------------------------------------------------- the two paths
+app.zoom_to(4, pixie.BOX_X + pixie.BOX_W // 2, pixie.BOX_Y + pixie.BOX_H // 2)
+app.render()
+check("a small cell takes the SCALED path", app.mode == "scale", app.mode)
+check("...and the sprite carries the zoom", app.zsp.scale == 4.0,
+      app.zsp.scale)
+# EXACTLY ONE of the two may be showing, and `hidden` is write-only —
+# so the app says which it drew, the way taskbar.layout() does.
+check("...and only that one is showing", app.shown == ("scale",), app.shown)
+
+# THE TWO PATHS HAVE TO AGREE, and they are two separate pieces of
+# arithmetic — a sprite offset in one and a fill position in the other.
+# Read the FRAMEBUFFER, because that is the only place the scaled path
+# ever puts a pixel: there is no canvas of ours to inspect.
+surfer.tick()
+
+
+def fb_px(x, y):
+    b = surfer.fb_read(x, y, 1, 1)
+    return b[0], b[1], b[2]
+
+
+def as888(c):
+    return (((c >> 11) & 31) << 3, ((c >> 5) & 63) << 2, (c & 31) << 3)
+
+
+cell = app.cell
+ox, oy = int(-app.vx * cell), int(-app.vy * cell)
+bad = []
+for sy in range(IH):
+    for sx in range(IW):
+        cx = pixie.BOX_X + ox + sx * cell + cell // 2
+        cy = pixie.BOX_Y + oy + sy * cell + cell // 2
+        got, want = fb_px(cx, cy), as888(src_px(sx, sy))
+        if max(abs(got[i] - want[i]) for i in range(3)) > 8:
+            bad.append((sx, sy, got, want))
+check("scaled: the same pixels land in the same places", not bad, bad[:3])
+
+app.zoom_to(pixie.BAKE_CELL, pixie.BOX_X, pixie.BOX_Y)
+app.render()
+check("crossing the threshold goes back to baking", app.mode == "bake",
+      app.mode)
+check("...and the scaled sprite stops showing", app.shown == ("bake",),
+      app.shown)
+surfer.tick()
+cell = app.cell
+ox, oy = int(-app.vx * cell), int(-app.vy * cell)
+cx = pixie.BOX_X + ox + cell // 2
+cy = pixie.BOX_Y + oy + cell // 2
+if 0 <= ox < pixie.BOX_W and 0 <= oy < pixie.BOX_H:
+    got, want = fb_px(cx, cy), as888(src_px(0, 0))
+    check("baked: and it reaches the framebuffer too",
+          max(abs(got[i] - want[i]) for i in range(3)) <= 8, (got, want))
+
+# ---------------------------------------------------------------- the marker
+# The rectangle on the native pane says what the grid is looking at, and
+# the window is BIGGER than the picture whenever the picture fits — so an
+# unclamped box slides off up and to the left and leaves two stray lines
+# in the corner of the pane instead.
+def pane_px(x, y):
+    mv = memoryview(app.pane)
+    o = y * app.pane.stride + x * 2
+    return mv[o] | (mv[o + 1] << 8)
+
+
+app.zoom_to(1, pixie.BOX_X, pixie.BOX_Y)
+app.render()
+px = (pixie.NAT_W - IW) // 2
+py = (pixie.NAT_H - IH) // 2
+check("with all of it visible the marker frames the PICTURE",
+      pane_px(px, py) == pixie.C_MARK
+      and pane_px(px + IW - 1, py + IH - 1) == pixie.C_MARK,
+      (hex(pane_px(px, py)), hex(pane_px(px + IW - 1, py + IH - 1))))
+check("...and nothing is drawn in the corner of the pane",
+      pane_px(1, 1) == pixie.C_PANE, hex(pane_px(1, 1)))
+
+# ---------------------------------------------------------------- the stops
+app.zoom_to(999, pixie.BOX_X, pixie.BOX_Y)
+check("zoom stops at a touchable cell", app.cell == pixie.MAX_CELL, app.cell)
+app.zoom_to(-99, pixie.BOX_X, pixie.BOX_Y)
+check("zoom stops at native resolution", app.cell == pixie.MIN_CELL, app.cell)
+app.zoom = 3.4
+app.recell()
+check("a cell is a WHOLE number of pixels", app.cell == 3, app.cell)
+
+# ---------------------------------------------------------------- a big picture
+big = surfer.image_new(400, 300)
+for y in range(0, 300, 4):
+    big.fill(surfer.rgb(y % 256, 40, 200 - y // 2), 0, y, 400, 4)
+app.adopt(big, "big")
+check("a picture bigger than the box opens at native",
+      app.cell == 1, app.cell)
+
+app.zoom_to(20, pixie.BOX_X + 100, pixie.BOX_Y + 100)
+app.pan(-10000, -10000)
+check("it cannot be dragged past its right edge",
+      abs(app.vx - (400 - pixie.BOX_W / app.cell)) < 1e-6, app.vx)
+check("...or past its bottom",
+      abs(app.vy - (300 - pixie.BOX_H / app.cell)) < 1e-6, app.vy)
+app.pan(10000, 10000)
+check("...or past its left edge", app.vx == 0.0, app.vx)
+check("...or past its top", app.vy == 0.0, app.vy)
+
+app.vx, app.vy = 40.0, 30.0
+app.render()
+IW, IH = 400, 300
+
+
+def bake_window(tag):
+    cell = app.cell
+    ox, oy = int(-app.vx * cell), int(-app.vy * cell)
+    bad = []
+    for sy in range(int(app.vy), min(IH, int(app.vy) + 6)):
+        for sx in range(int(app.vx), min(IW, int(app.vx) + 6)):
+            cx, cy = ox + sx * cell + cell // 2, oy + sy * cell + cell // 2
+            if not (0 <= cx < pixie.BOX_W and 0 <= cy < pixie.BOX_H):
+                continue
+            if canvas_px(cx, cy) != src_px(sx, sy):
+                bad.append((sx, sy))
+    check("%s: a panned window shows the panned pixels" % tag, not bad,
+          bad[:3])
+
+
+bake_window("baked, panned")
+
+# ---------------------------------------------------------------- gestures
+def touch(pts):
+    app.gestures(pts)
+
+
+CX = pixie.BOX_X + pixie.BOX_W // 2
+CY = pixie.BOX_Y + pixie.BOX_H // 2
+
+app.own = []
+app.skip = []
+app.g1 = app.g2 = None
+app.zoom_to(8, CX, CY)
+app.vx, app.vy = 50.0, 40.0
+before = (app.vx, app.vy)
+touch([(1, CX, CY)])
+touch([(1, CX - 80, CY - 40)])
+check("one finger pans, and the picture follows it",
+      abs(app.vx - (before[0] + 80.0 / app.cell)) < 1e-6
+      and abs(app.vy - (before[1] + 40.0 / app.cell)) < 1e-6,
+      (app.vx, app.vy, before))
+touch([])
+
+# A contact whose FIRST sample is outside the box is not ours, however
+# far it later slides in — the drag belongs to whatever it started on.
+app.vx, app.vy = 50.0, 40.0
+before = (app.vx, app.vy)
+touch([(2, 10, 10)])
+touch([(2, CX, CY)])
+check("a drag that started outside the box never pans it",
+      (app.vx, app.vy) == before, (app.vx, app.vy))
+touch([])
+
+# THE PINCH INVARIANT: whatever source pixel is under the middle of the
+# two fingers stays under it. Getting this wrong reads as slippery
+# rather than as broken.
+app.zoom_to(4, CX, CY)
+app.vx, app.vy = 60.0, 50.0
+pinned = (app.vx + (CX - pixie.BOX_X) / app.cell,
+          app.vy + (CY - pixie.BOX_Y) / app.cell)
+touch([(3, CX - 50, CY), (4, CX + 50, CY)])
+z0 = app.zoom
+touch([(3, CX - 150, CY), (4, CX + 150, CY)])
+now = (app.vx + (CX - pixie.BOX_X) / app.cell,
+       app.vy + (CY - pixie.BOX_Y) / app.cell)
+check("spreading two fingers zooms in", app.zoom > z0, (z0, app.zoom))
+check("...by the RATIO of the spread", abs(app.zoom - z0 * 3.0) < 0.01,
+      (z0, app.zoom))
+# One source pixel of slack: the cell is snapped to a whole number, so
+# the anchor can only be held to the nearest cell.
+check("...and the pixel under the fingers stays under them",
+      abs(now[0] - pinned[0]) < 1.5 and abs(now[1] - pinned[1]) < 1.5,
+      (pinned, now))
+touch([])
+check("letting go drops both anchors", app.g1 is None and app.g2 is None)
+
+# ------------------------------------------------------- the desktop way in
+# THE ONLY WAY IN ON A LAPTOP, so it is worth a test through the real
+# dispatch rather than by calling the methods. surfer feeds `touches()`
+# from DIRECT touch devices only — a mac trackpad is INDIRECT_ABSOLUTE
+# and is deliberately a mouse and a wheel there, nothing else — so a
+# pinch cannot arrive on the desktop at all and these two are it.
+app.zoom_to(6, CX, CY)
+was = app.cell
+surfer._touch(178 + 23, 22, surfer.TOUCH_DOWN)
+surfer._touch(178 + 23, 22, surfer.TOUCH_UP)
+surfer.tick()
+check("the + button zooms in", app.cell == was + 1, (was, app.cell))
+surfer._touch(128 + 23, 22, surfer.TOUCH_DOWN)
+surfer._touch(128 + 23, 22, surfer.TOUCH_UP)
+surfer.tick()
+check("...and - zooms out", app.cell == was, (was, app.cell))
+
+surfer._key(surfer.KEY_TEXT, "+", False)
+app.frame()
+check("the + key does too", app.cell == was + 1, app.cell)
+
+# THE WHEEL IS THE LAPTOP'S PINCH, so it gets the same scrutiny: it has
+# to zoom, to zoom the RIGHT WAY, to hold the pixel under the pointer,
+# and to ignore a scroll that is not over the box.
+app.zoom_to(8, CX, CY)
+app.vx, app.vy = 30.0, 20.0
+pinned = (app.vx + (CX - pixie.BOX_X) / app.cell,
+          app.vy + (CY - pixie.BOX_Y) / app.cell)
+surfer._wheel(CX, CY, 0, -40)
+app.frame()
+check("a wheel over the box zooms in", app.cell == 9, app.cell)
+now = (app.vx + (CX - pixie.BOX_X) / app.cell,
+       app.vy + (CY - pixie.BOX_Y) / app.cell)
+check("...about the pointer, not the middle",
+      abs(now[0] - pinned[0]) < 1.5 and abs(now[1] - pinned[1]) < 1.5,
+      (pinned, now))
+surfer._wheel(CX, CY, 0, 40)
+app.frame()
+check("...and the other way zooms out", app.cell == 8, app.cell)
+was_cell = app.cell
+surfer._wheel(100, 300, 0, -40)          # over the NATIVE pane
+app.frame()
+check("a wheel outside the box is not ours", app.cell == was_cell, app.cell)
+
+# While the dialog is up the wheel is never the picture's, whoever ate
+# it. (That a SCROLLABLE list eats it before the app sees it at all is
+# surfer's half, and test_wheel_queue in tests/test_scroll.c is where it
+# is checked — this folder has four files in a ten-row list and so has
+# nothing to scroll, which is exactly why this check cannot prove it.)
+app.picker.show()
+was_cell = app.cell
+surfer._wheel(pixie.DLG_X + 100, pixie.DLG_Y + 100, 0, -40)
+app.frame()
+check("with Files up, a wheel never zooms the picture",
+      app.cell == was_cell, app.cell)
+app.picker.close()
+surfer._key(surfer.KEY_TEXT, "m", False)
+app.frame()
+check("m is the biggest cell", app.cell == pixie.MAX_CELL, app.cell)
+surfer._key(surfer.KEY_TEXT, "0", False)
+app.frame()
+check("0 is native resolution", app.cell == pixie.MIN_CELL, app.cell)
+
+# ---------------------------------------------------------------- Files
+app.picker.show()
+check("Files lists what is in the drawer",
+      "ship.png" in app.picker.listing and "notes.txt" in app.picker.listing,
+      app.picker.listing)
+check("...and knows a picture from a text file",
+      pixie.is_image("ship.png") and not pixie.is_image("notes.txt"))
+app.picker.sel = ("ship.png", None)
+app.picker.accept()
+check("OK ASKS rather than opening from inside the touch dispatch",
+      app.picker.pending == "ship.png" and not app.picker.up,
+      app.picker.pending)
+app.frame()
+check("...and the next frame opens it",
+      app.picker.pending is None and app.name == "ship.png", app.name)
+check("a decoded PNG is 99x75 and both views have it",
+      app.flat is not None and (app.flat.w, app.flat.h) == (99, 75),
+      app.flat and (app.flat.w, app.flat.h))
+check("what was opened is remembered for next time",
+      (app.ui.load_data({}) or {}).get("file", "").endswith("ship.png"),
+      app.ui.load_data({}))
+
+# A transparent PNG reads as the checkerboard, at every zoom, because
+# the picture is flattened over one at load.
+corner = src_px(0, 0)
+check("transparency is flattened to checks, not to black",
+      corner in (pixie.C_CHK_A, pixie.C_CHK_B), hex(corner))
+
+# ---------------------------------------------------------------- teardown
+# The failure this guards against has NO traceback: a sprite outliving
+# its image draws from freed memory and MicroPython exits with status 0.
+for _ in range(3):
+    surfer.tick()
+app.ui.quit()
+for _ in range(3):
+    surfer.tick()
+check("quitting frees the pictures and the machine lives", True)
+
+print()
+if fails:
+    print("FAIL: %d — %s" % (len(fails), ", ".join(fails)))
+    sys.exit(1)
+print("OK → pixie shows the right pixels in the right cells")

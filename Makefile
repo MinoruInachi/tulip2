@@ -495,6 +495,18 @@ test-taskbar: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools/test_taskbar.py)
 
+# pixie's viewer: which SOURCE PIXEL landed in which cell, read back out
+# of the grid box's own canvas and out of the framebuffer -- the two draw
+# paths (a scaled sprite under BAKE_CELL, a fill per pixel at or above
+# it) are two separate pieces of pan arithmetic, and an off-by-one in
+# either draws a perfectly convincing grid of the wrong pixels. Plus the
+# pinch invariant, which does not look broken when it is wrong: it looks
+# slippery.
+test-pixie: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		$(MPY_UNIX) $(abspath tools/test_pixie.py)
+.PHONY: test-pixie
+
 # appdata (an app's own saved settings, the round trip and the three ways
 # it may fail) and midicontrol -- what a screenshot cannot show: which
 # control a tap on a readout picked, save vs cancel, the CC reaching the

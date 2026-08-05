@@ -1,72 +1,866 @@
-"""pixie — a pixel image editor. NOT WRITTEN YET.
+"""pixie — a pixel image editor. The VIEWER half; editing comes next.
 
-    import pixie
+    import pixie                     # or Files ..., or atlas's Edit button
 
-This is a placeholder with a real app's shape, so that atlas's Edit
-button has somewhere to go today and the thing that replaces it is a
-`build()` rather than a new file, a launcher entry, an icon and a task
-bar slot.
+Two views of one image, side by side, which is the arrangement every
+pixel editor has settled on: the picture at its own size on the LEFT, so
+you can see what you are making, and a zoomed GRID on the right — the
+right half of the screen — where a pixel is big enough to put a finger
+on. Two fingers pinch the grid, one finger pans it.
 
-**THE HANDOVER IS ALREADY REAL**, and that is the part worth having
-early. atlas writes what you selected through `appdata` — path, name,
-size and the service to fetch it from — and pixie reads it here. A file
-rather than a module-level handshake, because the two are separate
-screens with separate lifetimes: pixie must come up the same whether
-atlas is still running, has quit, or was never open in this session
-(`import pixie` at the prompt is a perfectly good way in). So this
-screen already tells you what it WOULD open, which is the half that
-proves the wire works.
+**THE HANDOVER FROM atlas IS THROUGH `appdata`**, not through an import:
+the two are separate screens with separate lifetimes, and a module-level
+handshake would tie pixie's startup to atlas still being alive. atlas
+writes the path, name and the service to fetch it from; pixie comes up
+the same whether atlas is still running, has quit, or was never open.
+
+## Why there are two ways to draw the grid
+
+The zoom runs from a cell of 1 px — the image at native resolution,
+which is the floor the spec asks for — to `MAX_CELL`, a cell you can put
+a finger on. That is a range of ~50x, and no single primitive covers it
+well:
+
+- **Under `BAKE_CELL` the grid is ONE SCALED SPRITE** of the image, with
+  `set_src` picking the visible window and `scale` doing the enlarging.
+  It costs the app nothing per frame — the compositor's own transform
+  path, the PPA's SRM block on the device — which is what makes a pinch
+  at low zoom real-time however big the image is. There are no grid
+  LINES down there and there is no room for any: a 1 px rule inside a
+  4 px cell is a quarter of the cell.
+- **At or above it the grid is BAKED, one `img.fill()` per pixel**, into
+  a viewport-sized image, each cell a pixel short of its pitch so the
+  background shows through as the grid. That gives exact rectangles —
+  not whatever the hal's scaler does with a fractional factor — the
+  lines for free, and it is the shape editing wants: setting one pixel
+  is one `fill` into the same canvas.
+
+The reason the split works is that **the work is inversely proportional
+to the square of the cell**: the baked path only runs where there are
+few cells to bake. Measured on the desktop, a 512x502 grid box:
+
+| cell | cells baked | bake |
+|---|---|---|
+| 1 | 257,024 | 24 ms |
+| 10 | 2,550 | 0.25 ms |
+| 24 | 441 | 0.05 ms |
+| 48 | 121 | 0.02 ms |
+
+The device is some tens of times slower than that, which is what puts
+the threshold at 10 rather than at 4: ~2,500 fills is a bake it can
+afford on the frame a finger moves, and 17,000 (cell 4) is not.
+
+**And the obvious speed-up for the bake is SLOWER.** An Image supports
+the buffer protocol, so the tempting trick is to build one zoomed row as
+bytes and slice-assign it into `cell` destination rows — many fewer
+Python operations. Measured over the same picture it took **2.43 ms
+against 0.70**: `img.fill()` is one C call that already knows how to
+write a rectangle, and building the row in Python costs more than the
+call it saves. Left here because it is a trap worth only falling into
+once.
+
+## Two more things that are not obvious
+
+**The image is FLATTENED once, at load.** A PNG with alpha decodes to
+ARGB8888, and both views want transparency to read as the usual
+checkerboard — so `flatten()` bakes checks and composites the picture
+over them into an opaque RGB565 image, and everything downstream reads
+2-byte pixels with no blending anywhere. The original is kept beside it
+because the true alpha is what an EDITOR will need.
+
+**The panes are IMAGES, not nodes.** The native view has a rectangle on
+it showing what the grid is looking at, and a rect cannot be resized
+(`n.w` is read-only — rally's note), so an outline made of nodes would
+have to be destroyed and rebuilt on every frame of a drag. It is four
+`fill`s into the pane's own canvas instead, over one `blit` of the
+picture, and the node count does not move.
 """
+import binascii
+import json
+import os
+
 import surfer
 
-import appdata
+import net
 import ui
 
 W, H = ui.W, ui.APP_H
 
+BAR_H = 44
+
+# The grid is THE RIGHT HALF OF THE SCREEN, which is the whole layout
+# decision: the picture is worth as much room as the pixels are.
+BOX_X, BOX_Y = W // 2, BAR_H
+BOX_W, BOX_H = W - BOX_X, H - BAR_H
+
+# The native pane fills the left half, less an inset and a caption line.
+NAT_X, NAT_Y = 12, BAR_H + 10
+NAT_W, NAT_H = BOX_X - 24, H - BAR_H - 10 - 30
+
+# A cell you can hit. The panel is 1024x600 over 7 inches — 169 dpi, so a
+# pixel is 0.15 mm — and 48 px is 7.2 mm, past Apple's 6.9 mm floor and
+# most of Google's 9. The desktop window is always coarser than the glass,
+# so a mouse is no evidence either way; the task bar's note has the whole
+# argument. The floor is 1: the image at its own resolution, in the box.
+MIN_CELL, MAX_CELL = 1, 48
+BAKE_CELL = 10                    # at or above this the grid is baked
+
 C_BG = surfer.rgb(18, 22, 30)
 C_TOP = surfer.rgb(38, 48, 66)
+C_VOID = surfer.rgb(12, 14, 20)   # the box, where the image is not
+# WHAT SHOWS BETWEEN BAKED CELLS, and it has to be MID. It was a dark
+# slate, which reads perfectly against Kenney's cyan and disappears
+# completely inside the ship's navy cockpit — a solid dark block with no
+# grid in it at all, on the very art the grid is there to separate. No
+# single colour contrasts with everything, but a middling one is the
+# only kind that contrasts with BOTH ends, so the line is legible over
+# dark pixels and light ones and merely quiet over grey.
+C_GRID = surfer.rgb(128, 132, 146)
+C_PANE = surfer.rgb(26, 30, 40)
 C_TEXT = surfer.rgb(226, 232, 240)
 C_DIM = surfer.rgb(148, 163, 184)
 C_ACC = surfer.rgb(252, 211, 77)
+C_MARK = surfer.rgb(252, 211, 77)  # the viewport outline on the native pane
+C_CHK_A = surfer.rgb(150, 150, 158)
+C_CHK_B = surfer.rgb(108, 108, 118)
 
+SERVER = "https://tulip5-assets.up.railway.app"
+
+# What surfer.image() can decode. Everything else is listed in the dialog
+# — you should be able to see the file is there — and is inert, the
+# editor's Files rule.
+IMG_EXT = (".png",)
+
+
+def is_image(name):
+    dot = name.rfind(".")
+    if dot < 0:
+        return False
+    ext = name[dot:].lower()
+    for e in IMG_EXT:            # MicroPython's endswith takes no tuple
+        if ext == e:
+            return True
+    return False
+
+
+def check_size(img):
+    """How big a transparency check is, IN SOURCE PIXELS.
+
+    The checks are baked into the picture rather than laid under it on
+    the screen, so they ZOOM WITH IT — and the usual 8 px check is then
+    384 px across at the biggest cell, which is wider than half the box.
+    A whole screenful lands inside ONE check, transparency stops reading
+    as transparency and looks like a grey area somebody painted.
+
+    Two source pixels is the size that still reads as a checkerboard
+    right up at the top of the zoom, and 2 px checks cost `w*h/4` fills
+    at load — 30k for a 400x300, which is milliseconds here and a tenth
+    of a second on the board. So a big picture takes the coarse check
+    instead: it is one you look at zoomed OUT, where a fine check is a
+    dither anyway."""
+    return 2 if img.w * img.h <= 65536 else 8
+
+
+def flatten(img):
+    """The picture over a transparency checkerboard, opaque RGB565.
+
+    Both views read this rather than the decoded PNG, so alpha reads the
+    same at every zoom and the bake below can take a pixel as two bytes
+    with no blending in Python. `blit` alpha-composites, so the checks
+    only have to be laid down first."""
+    out = surfer.image_new(img.w, img.h)
+    k = check_size(img)
+    for y in range(0, img.h, k):
+        row = (y // k) & 1
+        for x in range(0, img.w, k):
+            out.fill(C_CHK_B if ((x // k) & 1) ^ row else C_CHK_A, x, y, k, k)
+    out.blit(img, 0, 0)
+    return out
+
+
+# ---------------------------------------------------------------- Files
+
+ROW_H = 40                        # 6.0 mm on the panel — the editor's number
+ROWS = 10
+TITLE_H, FOOT_H = 30, 50
+DLG_W = 560
+DLG_H = TITLE_H + ROWS * ROW_H + FOOT_H
+DLG_X = (W - DLG_W) // 2
+DLG_Y = (H - DLG_H) // 2
+
+C_PANEL = surfer.rgb(30, 30, 38)
+C_SEL = surfer.rgb(52, 92, 148)
+
+
+def _is_dir(name):
+    """os.stat's mode, S_ISDIR by hand — MicroPython has no stat module
+    on every build. edit.py's helper, and for its reason."""
+    if name == "..":
+        return True
+    try:
+        return (os.stat(name)[0] & 0x4000) != 0
+    except OSError:
+        return False
+
+
+class Picker:
+    """The Files dialog: the editor's idiom, listing pictures.
+
+    A tap CHOOSES and OK opens, which is the split that makes it a dialog
+    rather than an open-on-first-touch list. Directories are the
+    exception and open on the tap — "select a folder and press OK to go
+    into it" is a second meaning for OK, and the wrong one."""
+
+    def __init__(self, parent):
+        self.sel = None
+        # `hidden` is write-only on a surfer node, so whether the dialog
+        # is up has to be REMEMBERED rather than read back off the tree.
+        self.up = False
+        self.g = surfer.group(0, 0)
+        self.g.hidden = True
+        parent.add(self.g)
+
+        # A clipped GROUP with a handler, not a rect: a group draws
+        # nothing, so what you opened this over stays visible, and it
+        # still swallows every tap that misses the panel.
+        scrim = surfer.group(0, 0)
+        scrim.set_clip(W, H)
+        scrim.on_touch = lambda _p, _x, _y: None
+        self.g.add(scrim)
+
+        self.g.add(surfer.rect(DLG_X - 2, DLG_Y - 2, DLG_W + 4, DLG_H + 4,
+                               C_DIM))
+        self.g.add(surfer.rect(DLG_X, DLG_Y, DLG_W, DLG_H, C_PANEL))
+        self.title = surfer.label("", DLG_X + 10, DLG_Y + 7, C_DIM,
+                                  ui.FONT_MID)
+        self.g.add(self.title)
+        self.rows = surfer.scrollview(DLG_X + 8, DLG_Y + TITLE_H,
+                                      DLG_W - 16, ROWS * ROW_H)
+        self.g.add(self.rows)
+
+        by = DLG_Y + DLG_H - FOOT_H + 7
+        ok = surfer.button(DLG_X + DLG_W - 250, by, 110, 36, "OK")
+        cancel = surfer.button(DLG_X + DLG_W - 130, by, 110, 36, "Cancel")
+        self.g.add(ok)
+        self.g.add(cancel)
+        ok.callback = lambda _v: self.accept()
+        cancel.callback = lambda _v: self.close()
+
+        self.built = []
+        self.listing = []
+        self.pending = None       # what OK chose, for the next frame()
+
+    def show(self):
+        self.sel = None
+        self.fill()
+        self.g.hidden = False
+        self.up = True
+
+    def close(self, _v=None):
+        self.g.hidden = True
+        self.up = False
+        self.sel = None
+
+    def accept(self, _v=None):
+        # ASK, do not act: this runs inside surfer's touch dispatch, from
+        # a node inside the group the answer is about to rebuild. The
+        # launcher's rule.
+        name = self.sel[0] if self.sel is not None else None
+        self.close()
+        if name:
+            self.pending = name
+
+    def fill(self):
+        for n in self.built:
+            n.detach()
+        del self.built[:]
+        cwd = os.getcwd()
+        self.title.set_text(cwd[-46:])
+        try:
+            names = sorted(os.listdir(cwd))
+        except OSError:
+            names = []
+        # Folders first, then files, each alphabetical, `..` leading.
+        # Where you are GOING is a different question from what you are
+        # opening.
+        dirs, plain = [], []
+        for name in names:
+            (dirs if _is_dir(name) else plain).append(name)
+        up = [".."] if cwd not in ("/", "") else []
+        self.listing = up + dirs + plain
+
+        y = 0
+        for name in self.listing:
+            d = name == ".." or name in dirs
+            row = surfer.group(0, y)
+            row.set_clip(DLG_W - 20, ROW_H)
+            self.rows.add(row)
+            self.built.append(row)
+            # The selection bar is a rect INSIDE the row and behind the
+            # rest of it, so highlighting is set_color rather than a node
+            # made and destroyed on every tap.
+            back = surfer.rect(0, 0, DLG_W - 20, ROW_H, C_PANEL)
+            row.add(back)
+            live = d or is_image(name)
+            row.add(surfer.label(("[%s]" % name) if d else name, 12,
+                                 (ROW_H - 16) // 2,
+                                 C_TEXT if live else C_DIM, ui.FONT_MID))
+            if live:
+                self._tap(row, back, name, d)
+            y += ROW_H
+        # Back to the TOP. Without this the offset survives the refill, so
+        # stepping from a long folder into a short one shows an empty
+        # panel with no clue but a scrollview that will not go down.
+        self.rows.scroll_to(0, 0)
+
+    def _select(self, name, back):
+        if self.sel is not None:
+            self.sel[1].set_color(C_PANEL)
+        back.set_color(C_SEL)
+        self.sel = (name, back)
+
+    def _tap(self, node, back, name, is_dir):
+        down = [0, 0]
+
+        def touch(phase, x, y):
+            if phase == surfer.TOUCH_DOWN:
+                down[0], down[1] = x, y
+            elif phase == surfer.TOUCH_UP:
+                dx, dy = x - down[0], y - down[1]
+                if dx * dx + dy * dy >= 36:
+                    return          # a flick of the list, not a tap
+                if is_dir:
+                    try:
+                        os.chdir(name)
+                    except OSError:
+                        return
+                    self.sel = None
+                    self.fill()
+                else:
+                    self._select(name, back)
+        node.on_touch = touch
+
+
+# ---------------------------------------------------------------- the app
 
 class Pixie(ui.App):
     def build(self):
+        self.src = None           # the decoded PNG, alpha and all
+        self.flat = None          # ...over a checkerboard, opaque RGB565
+        self.pmv = None           # a memoryview of flat, for the bake
+        self.pstride = 0
+        self.zsp = None           # the scaled-sprite grid (low zoom)
+        self.name = ""
+        self.zoom = 1.0           # continuous, so a pinch feels smooth
+        self.cell = 1             # ...snapped, so a pixel is a rectangle
+        self.vx = 0.0             # source coords at the box's top-left
+        self.vy = 0.0
+        self.mode = None          # "scale" | "bake"
+        # What the box last DREW. `hidden` is write-only on a surfer node
+        # and nodes cannot be walked from Python, so a switch that left
+        # both sprites showing would be invisible to any test — the same
+        # problem `taskbar.layout()` exists to answer.
+        self.shown = ()
+        self.dirty = True
+        self.busy = None          # an in-flight net.Request
+        self.own = []             # contacts that started inside the box
+        self.skip = []            # ...and contacts that did not
+        self.g1 = None            # one-finger anchor
+        self.g2 = None            # two-finger anchor
+
         root = self.ui
         root.add(surfer.rect(0, 0, W, H, C_BG))
-        root.add(surfer.rect(0, 0, W, 44, C_TOP))
-        root.add(surfer.label("Pixie", 16, 10, C_TEXT, ui.FONT_BIG))
+        root.add(surfer.rect(0, 0, W, BAR_H, C_TOP))
 
-        title = surfer.label("coming soon", 0, H // 2 - 60, C_ACC,
-                             ui.FONT_BIG)
-        # Centred by MEASURING it — a label carries the width of its own
-        # text once built, and an estimate in characters drifts the moment
-        # the house font changes underneath. ui.py's rule.
-        title.x_pos = (W - title.w) // 2
-        root.add(title)
+        files = surfer.button(10, 6, 110, 32, "Files")
+        files.callback = lambda _v: self.ask_files()
+        root.add(files)
+        zout = surfer.button(128, 6, 46, 32, "-")
+        zin = surfer.button(178, 6, 46, 32, "+")
+        zout.callback = lambda _v: self.nudge(-1)
+        zin.callback = lambda _v: self.nudge(1)
+        root.add(zout)
+        root.add(zin)
 
-        sub = surfer.label("a pixel editor for Tulip", 0, H // 2 - 10, C_DIM,
-                           ui.FONT_MID)
-        sub.x_pos = (W - sub.w) // 2
-        root.add(sub)
+        self.head = surfer.label("pixie", 236, 12, C_TEXT, ui.FONT_MID)
+        root.add(self.head)
+        self.zlab = surfer.label("", 0, 12, C_ACC, ui.FONT_MID)
+        root.add(self.zlab)
 
-        # What atlas handed over, if anything did. Reported rather than
-        # drawn, because there is nothing yet to draw it INTO.
-        d = appdata.load("pixie", {}) or {}
-        if d.get("path"):
-            line = "waiting for you: %s  %sx%s" % (d.get("name", "?"),
-                                                   d.get("w", "?"),
-                                                   d.get("h", "?"))
-            info = surfer.label(line, 0, H // 2 + 40, C_TEXT, ui.FONT_MID)
+        # The native pane is one IMAGE — the picture and the rectangle
+        # showing where the grid is looking, both baked into it, because
+        # a rect node cannot be resized and an outline of nodes would be
+        # rebuilt on every frame of a drag.
+        root.add(surfer.rect(NAT_X - 2, NAT_Y - 2, NAT_W + 4, NAT_H + 4,
+                             C_GRID))
+        self.pane = surfer.image_new(NAT_W, NAT_H)
+        self.pane.fill(C_PANE)
+        self.psp = surfer.sprite(self.pane, NAT_X, NAT_Y)
+        root.add(self.psp)
+        self.cap = surfer.label("nothing open", NAT_X, NAT_Y + NAT_H + 8,
+                                C_DIM, ui.FONT_SMALL)
+        root.add(self.cap)
+        # WHAT MOVES IT, said out loud, and it earned its place the hard
+        # way: the first thing anyone does is drag, the picture opens
+        # FITTING the box, and a picture that fits has nowhere to pan —
+        # so the first gesture correctly does nothing and reads exactly
+        # like an app that is broken. The line says which of the two
+        # states you are in, and it names the keys, which is the whole
+        # answer on a laptop: surfer feeds `touches()` from DIRECT touch
+        # devices only, so a mac trackpad is a mouse and a wheel and a
+        # pinch there can never arrive.
+        self.hint = surfer.label("", NAT_X, NAT_Y + NAT_H + 8, C_DIM,
+                                 ui.FONT_SMALL)
+        root.add(self.hint)
+
+        # The grid box. A CLIPPED GROUP, so the scaled sprite can hang off
+        # both edges by a sub-cell offset and still be drawn only inside
+        # the box — that offset is what makes panning smooth rather than
+        # stepping a whole source pixel at a time.
+        self.box = surfer.group(BOX_X, BOX_Y)
+        self.box.set_clip(BOX_W, BOX_H)
+        root.add(self.box)
+        self.canvas = surfer.image_new(BOX_W, BOX_H)
+        self.canvas.fill(C_VOID)
+        self.bsp = surfer.sprite(self.canvas, 0, 0)
+        self.box.add(self.bsp)
+
+        self.note = surfer.label("", BOX_X + 16, BOX_Y + 16, C_DIM,
+                                 ui.FONT_MID)
+        root.add(self.note)
+
+        self.picker = Picker(root)
+
+        self.start()
+
+    # ---- getting an image in
+    def start(self):
+        """What atlas handed over, or what we were looking at last time.
+
+        ONE file holds both, because they are the same question asked
+        twice: `path` is a sprite at a service (what atlas writes) and
+        `file` is one on this machine (what the Files dialog writes), and
+        whichever was written last is what you were last looking at."""
+        hand = self.ui.load_data({}) or {}
+        if hand.get("file") and self.open_file(hand["file"]):
+            return
+        if hand.get("path"):
+            self.fetch(hand)
+            return
+        self.say("Files... to open a picture, or pick one in atlas")
+
+    def say(self, s):
+        self.note.set_text(s)
+        self.note.hidden = False
+
+    def fetch(self, hand):
+        """Pull the sprite atlas handed us out of the asset service.
+
+        Later than the call, like everything on net.py: send, say so, let
+        the callback land it. `size` is a CEILING on that service, so
+        asking for the sprite's own size is asking for it untouched."""
+        server = hand.get("server") or SERVER
+        want = max(int(hand.get("w") or 0), int(hand.get("h") or 0)) or 64
+        self.name = hand.get("name") or hand.get("path")
+        self.say("fetching %s..." % self.name)
+        try:
+            self.busy = net.post(
+                server + "/api/assets/pngs",
+                body=json.dumps({"paths": [hand["path"]], "size": want}),
+                headers={"Content-Type": "application/json"},
+                done=lambda r: self.landed(r, hand["path"]),
+                timeout_ms=25000)
+        except Exception as e:                            # noqa: BLE001
+            self.say("could not ask for it: %s" % e)
+
+    def landed(self, r, path):
+        self.busy = None
+        if not r.ok:
+            self.say("could not fetch it: %s"
+                     % (r.error or "status %s" % r.status))
+            return
+        try:
+            b64 = ((r.json() or {}).get("pngs") or {}).get(path)
+        except Exception:                                 # noqa: BLE001
+            b64 = None
+        if not b64:
+            self.say("that one did not come back")
+            return
+        try:
+            self.adopt(surfer.image(binascii.a2b_base64(b64)), self.name)
+        except Exception as e:                            # noqa: BLE001
+            self.say("could not decode it: %s" % e)
+
+    def open_file(self, path):
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+            img = surfer.image(data)
+        except Exception as e:                            # noqa: BLE001
+            self.say("could not open %s: %s" % (path, e))
+            return False
+        self.adopt(img, path.rsplit("/", 1)[-1])
+        # Remembered, so quitting and coming back opens what you were
+        # looking at — and REPLACING what atlas may have left there,
+        # because the last thing opened is the answer to "what am I
+        # editing".
+        self.ui.save_data({"file": path})
+        return True
+
+    def adopt(self, img, name):
+        """Take an image and point both views at it.
+
+        SPRITES FIRST, THEN IMAGES. A sprite is an image plus a
+        rectangle, so one left in the tree after its image is destroyed
+        draws from freed memory — and MicroPython exits with status 0 and
+        no traceback anywhere."""
+        if self.zsp is not None:
+            self.zsp.destroy()
+            self.zsp = None
+        self.pmv = None
+        for old in (self.flat, self.src):
+            if old is not None:
+                old.destroy()
+        self.src, self.flat = img, flatten(img)
+        self.pmv = memoryview(self.flat)
+        self.pstride = self.flat.stride
+        self.name = name
+        self.zsp = surfer.sprite(self.flat, 0, 0)
+        self.zsp.hidden = True
+        self.box.add(self.zsp)
+        self.mode = None
+        self.note.hidden = True
+        self.head.set_text("pixie — %s" % name)
+        self.cap.set_text("%s  %dx%d   native 1:1" % (name, img.w, img.h))
+
+        # Open showing the WHOLE picture where it fits, which is what you
+        # want to see first; a 4000 px sprite starts at native and you
+        # pinch in. Never past the touch ceiling.
+        fit = min(BOX_W // max(img.w, 1), BOX_H // max(img.h, 1))
+        self.zoom = float(max(MIN_CELL, min(MAX_CELL, fit)))
+        self.recell()
+        self.vx = (img.w - BOX_W / self.cell) / 2.0
+        self.vy = (img.h - BOX_H / self.cell) / 2.0
+        self.clamp()
+        self.dirty = True
+
+    # ---- zoom and pan
+    def recell(self):
+        if self.zoom < MIN_CELL:
+            self.zoom = float(MIN_CELL)
+        elif self.zoom > MAX_CELL:
+            self.zoom = float(MAX_CELL)
+        # SNAPPED to a whole number of pixels. The gesture stays
+        # continuous — self.zoom is what the fingers move — but a cell
+        # 3.4 px wide draws some columns 3 and some 4, and pixel art with
+        # uneven pixels is the one thing this screen must not show.
+        self.cell = int(self.zoom + 0.5)
+
+    def clamp(self):
+        """Keep the picture in the box: centred while it fits, and
+        otherwise never dragged past its own edge."""
+        if self.flat is None:
+            return
+        vw, vh = BOX_W / self.cell, BOX_H / self.cell
+        iw, ih = self.flat.w, self.flat.h
+        self.vx = ((iw - vw) / 2.0 if iw <= vw
+                   else min(max(self.vx, 0.0), iw - vw))
+        self.vy = ((ih - vh) / 2.0 if ih <= vh
+                   else min(max(self.vy, 0.0), ih - vh))
+
+    def zoom_to(self, z, px, py):
+        """Zoom about a point on the screen, keeping the source pixel
+        under it where it is — which is what makes a pinch feel attached
+        to the picture rather than to the box."""
+        if self.flat is None:
+            return
+        sx = self.vx + (px - BOX_X) / self.cell
+        sy = self.vy + (py - BOX_Y) / self.cell
+        self.zoom = z
+        self.recell()
+        self.vx = sx - (px - BOX_X) / self.cell
+        self.vy = sy - (py - BOX_Y) / self.cell
+        self.clamp()
+        self.dirty = True
+
+    def nudge(self, d):
+        self.zoom_to(self.zoom + d, BOX_X + BOX_W // 2, BOX_Y + BOX_H // 2)
+
+    def pan(self, dx, dy):
+        if self.flat is None:
+            return
+        self.vx -= dx / self.cell
+        self.vy -= dy / self.cell
+        self.clamp()
+        self.dirty = True
+
+    # ---- drawing
+    def render(self):
+        if self.flat is None:
+            return
+        # Measured, not estimated: a label carries the width of its own
+        # text once built, and counting characters drifts the moment the
+        # house font changes underneath. ui.py's rule.
+        self.zlab.set_text("cell %d px   1:%d" % (self.cell, self.cell))
+        self.zlab.x_pos = W - self.zlab.w - 16
+        # A picture that FITS has nowhere to pan, so say which state the
+        # box is in rather than letting a correct no-op read as a bug.
+        fits = (self.flat.w <= BOX_W / self.cell
+                and self.flat.h <= BOX_H / self.cell)
+        self.hint.set_text("all of it fits - pinch, scroll or + to zoom in"
+                           if fits else
+                           "drag to pan  ~  pinch, scroll or + - to zoom")
+        self.hint.x_pos = NAT_X + NAT_W - self.hint.w
+        if self.cell >= BAKE_CELL:
+            self.bake()
         else:
-            info = surfer.label("pick a sprite in atlas and press Edit", 0,
-                                H // 2 + 40, C_DIM, ui.FONT_MID)
-        info.x_pos = (W - info.w) // 2
-        root.add(info)
+            self.scaled()
+        self.native()
+
+    def scaled(self):
+        """Low zoom: one sprite, `set_src` for the window and `scale` for
+        the enlargement. Nothing per pixel happens anywhere."""
+        if self.mode != "scale":
+            self.mode = "scale"
+            self.bsp.hidden = True
+            self.zsp.hidden = False
+            self.shown = ("scale",)
+        cell = self.cell
+        iw, ih = self.flat.w, self.flat.h
+        sx = int(self.vx // 1)
+        sy = int(self.vy // 1)
+        # One cell of margin each way, so the partly-visible edge columns
+        # are there to be clipped rather than missing.
+        sw = BOX_W // cell + 2
+        sh = BOX_H // cell + 2
+        if sx < 0:
+            sw += sx
+            sx = 0
+        if sy < 0:
+            sh += sy
+            sy = 0
+        sw = max(1, min(sw, iw - sx))
+        sh = max(1, min(sh, ih - sy))
+        self.zsp.set_src(sx, sy, sw, sh)
+        self.zsp.scale = float(cell)
+        self.zsp.x_pos = int((sx - self.vx) * cell)
+        self.zsp.y_pos = int((sy - self.vy) * cell)
+
+    def bake(self):
+        """High zoom: one `fill` per pixel into the box's own image, each
+        cell a pixel short of its pitch so the paper shows as the grid."""
+        if self.mode != "bake":
+            self.mode = "bake"
+            self.zsp.hidden = True
+            self.bsp.hidden = False
+            self.shown = ("bake",)
+        cell = self.cell
+        cv, mv, stride = self.canvas, self.pmv, self.pstride
+        iw, ih = self.flat.w, self.flat.h
+        cv.fill(C_VOID)
+        # The paper the lines are drawn on — only where the image is, so
+        # the void around it stays void rather than growing a border.
+        #
+        # CLIPPED IN PYTHON FIRST. surf_image_fill clips for itself, but
+        # the binding takes int16s: a 1024 px image at cell 48 is 49,152
+        # wide, which wraps NEGATIVE on the way in and fills nothing.
+        ox = int(-self.vx * cell)
+        oy = int(-self.vy * cell)
+        px0, py0 = max(0, ox), max(0, oy)
+        px1 = min(BOX_W, ox + iw * cell)
+        py1 = min(BOX_H, oy + ih * cell)
+        if px1 > px0 and py1 > py0:
+            cv.fill(C_GRID, px0, py0, px1 - px0, py1 - py0)
+
+        sx0 = max(0, int(self.vx // 1))
+        sy0 = max(0, int(self.vy // 1))
+        cols = min(iw - sx0, BOX_W // cell + 2)
+        rws = min(ih - sy0, BOX_H // cell + 2)
+        gap = cell - 1
+        for gy in range(rws):
+            y = oy + (sy0 + gy) * cell
+            if y >= BOX_H:
+                break
+            base = (sy0 + gy) * stride + sx0 * 2
+            for gx in range(cols):
+                o = base + gx * 2
+                cv.fill(mv[o] | (mv[o + 1] << 8),
+                        ox + (sx0 + gx) * cell, y, gap, gap)
+        # Writing an image is INVISIBLE to the compositor — it tracks
+        # nodes — so a missing damage() is a box that never changes and
+        # looks exactly like a viewer that stopped working.
+        self.bsp.damage()
+
+    def native(self):
+        """The picture at 1:1, with the grid's window drawn on it."""
+        pane, img = self.pane, self.flat
+        pane.fill(C_PANE)
+        px = (NAT_W - img.w) // 2
+        py = (NAT_H - img.h) // 2
+        pane.blit(img, px, py)
+        # Four fills, not four rects: a rect cannot be resized, so an
+        # outline of nodes would be destroyed and rebuilt every frame a
+        # finger moves.
+        #
+        # CLAMPED TO THE PICTURE, in the picture's own coordinates. The
+        # window is bigger than the image whenever the image fits, so an
+        # unclamped box slides off up and to the left and draws its two
+        # remaining sides in the corner of the pane — which reads as a
+        # stray rectangle rather than as "you are looking at all of it".
+        vw, vh = BOX_W / self.cell, BOX_H / self.cell
+        mx0, my0 = max(0, int(self.vx)), max(0, int(self.vy))
+        mx1 = min(img.w, int(self.vx + vw + 0.999))
+        my1 = min(img.h, int(self.vy + vh + 0.999))
+        rw, rh = max(1, mx1 - mx0), max(1, my1 - my0)
+        x0, y0 = px + mx0, py + my0
+        pane.fill(C_MARK, x0, y0, rw, 1)
+        pane.fill(C_MARK, x0, y0 + rh - 1, rw, 1)
+        pane.fill(C_MARK, x0, y0, 1, rh)
+        pane.fill(C_MARK, x0 + rw - 1, y0, 1, rh)
+        self.psp.damage()
+
+    # ---- input
+    def ask_files(self):
+        # Opening the dialog from inside its own button's handler is
+        # fine; what may not happen here is the OPEN, which rebuilds the
+        # tree this dispatch is walking. Picker defers that itself.
+        self.picker.show()
+
+    def gestures(self, pts):
+        """One finger pans, two pinch. Polled rather than dispatched:
+        `on_touch` hands an app ONE stream, and a pinch is two.
+
+        Ownership is decided by a contact's FIRST sample, paint.py's
+        rule: a drag that starts on the task bar or on the native pane
+        must not start panning the moment it crosses into the box.
+
+        **It takes the CONTACT LIST rather than calling `touches()`**,
+        and that is not tidiness — it is the only way this is testable.
+        `surfer.touches()` asks the HAL what is on the glass, and
+        `surfer._touch` injects into the DISPATCH; the one cannot fake
+        the other, so a test that pushed two synthetic fingers would find
+        `touches()` still reporting the mouse. A function of the list is
+        a function a test can hand a list. (`ui.dirs_from_held` is the
+        same shape for the same reason.)"""
+        seen = []
+        mine = []
+        for t in pts:
+            tid, x, y = t[0], t[1], t[2]
+            seen.append(tid)
+            if tid not in self.own and tid not in self.skip:
+                if BOX_X <= x < W and BOX_Y <= y < H:
+                    self.own.append(tid)
+                else:
+                    self.skip.append(tid)
+            if tid in self.own:
+                mine.append((x, y))
+        self.own = [i for i in self.own if i in seen]
+        self.skip = [i for i in self.skip if i in seen]
+
+        if len(mine) >= 2:
+            self.g1 = None
+            (ax, ay), (bx, by) = mine[0], mine[1]
+            dx, dy = bx - ax, by - ay
+            d = (dx * dx + dy * dy) ** 0.5
+            cx, cy = (ax + bx) / 2.0, (ay + by) / 2.0
+            if self.g2 is None or d < 1.0:
+                # Anchor on the SPREAD and the zoom it started from, so
+                # the pinch is a ratio against where it began rather than
+                # an accumulation of per-frame ratios that drifts.
+                self.g2 = (d, self.zoom, cx, cy)
+                return
+            d0, z0, pcx, pcy = self.g2
+            self.pan(cx - pcx, cy - pcy)
+            self.g2 = (d0, z0, cx, cy)
+            self.zoom_to(z0 * d / d0, cx, cy)
+        elif len(mine) == 1:
+            self.g2 = None
+            x, y = mine[0]
+            if self.g1 is not None:
+                self.pan(x - self.g1[0], y - self.g1[1])
+            self.g1 = (x, y)
+        else:
+            self.g1 = self.g2 = None
+
+    def scrolled(self, evs):
+        """A wheel over the box zooms it, about the pointer.
+
+        THIS IS THE LAPTOP'S PINCH. surfer feeds `touches()` from DIRECT
+        touch devices only — a mac trackpad is INDIRECT_ABSOLUTE, and
+        taking it would inject a contact every time a palm rested on it
+        — so two fingers there can never be a pinch, and a two-finger
+        scroll is a WHEEL. Same gesture, same hand, the one surfer can
+        actually deliver.
+
+        A list of events rather than a poll, for `gestures`' reason: a
+        function of what came in is a function a test can hand a list.
+        `surfer.wheel()` only ever reports what no scrollview took, so
+        the Files dialog scrolls under the same gesture without this
+        seeing any of it.
+
+        A cell a notch is the right rate because the zoom is INTEGER
+        anyway: WHEEL_PX-sized deltas divided down to a fraction of a
+        cell would spend three notches doing nothing visible."""
+        for x, y, _dx, dy in evs:
+            if not (BOX_X <= x < W and BOX_Y <= y < H) or not dy:
+                continue
+            self.zoom_to(self.zoom + (1 if dy < 0 else -1), x, y)
+
+    def keys(self):
+        """A desktop has no second finger. `+`/`-` zoom about the middle,
+        the arrows pan a tenth of the box, `0` is native and `m` is the
+        biggest cell there is."""
+        for kind, text, _shift in surfer.keys():
+            if kind == surfer.KEY_TEXT:
+                if text in ("+", "="):
+                    self.nudge(1)
+                elif text in ("-", "_"):
+                    self.nudge(-1)
+                elif text == "0":
+                    self.zoom_to(MIN_CELL, BOX_X + BOX_W // 2,
+                                 BOX_Y + BOX_H // 2)
+                elif text == "m":
+                    self.zoom_to(MAX_CELL, BOX_X + BOX_W // 2,
+                                 BOX_Y + BOX_H // 2)
+            elif kind == surfer.KEY_LEFT:
+                self.pan(BOX_W // 10, 0)
+            elif kind == surfer.KEY_RIGHT:
+                self.pan(-(BOX_W // 10), 0)
+            elif kind == surfer.KEY_UP:
+                self.pan(0, BOX_H // 10)
+            elif kind == surfer.KEY_DOWN:
+                self.pan(0, -(BOX_H // 10))
 
     def frame(self):
+        if self.picker.pending is not None:
+            name, self.picker.pending = self.picker.pending, None
+            self.open_file("%s/%s" % (os.getcwd().rstrip("/"), name))
+        if not self.picker.up:
+            self.gestures(surfer.touches())
+            self.scrolled(surfer.wheel())
+            self.keys()
+        else:
+            surfer.keys()         # drained, so it does not pile up
+            surfer.wheel()        # ...and so does the wheel the list left
+        if self.dirty:
+            self.dirty = False
+            self.render()
         return True
+
+    def closing(self):
+        # Sprites first, then images: a sprite outliving its pixels draws
+        # from freed memory and MicroPython exits with status 0 and no
+        # traceback anywhere.
+        if self.zsp is not None:
+            self.zsp.destroy()
+            self.zsp = None
+        self.bsp.destroy()
+        self.psp.destroy()
+        self.pmv = None
+        for img in (self.flat, self.src, self.canvas, self.pane):
+            if img is not None:
+                img.destroy()
+        self.flat = self.src = None
 
 
 if __name__ == "__main__":

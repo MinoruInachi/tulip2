@@ -785,9 +785,8 @@ folder needs no special case to be pickable; a tap descends, and the
 title bar always says what Save means, because "selected" is otherwise
 invisible when the selection is the room you are standing in.
 
-**Edit hands the sprite to `pixie`**, the pixel editor, which is a
-"coming soon" screen today. The handover is already real though, and
-that is the part worth having early: atlas writes the path, name and
+**Edit hands the sprite to `pixie`**, the pixel editor (its own section
+below). atlas writes the path, name and
 size through `appdata` and pixie reads them, because the two are
 separate screens with separate lifetimes and pixie has to come up the
 same whether atlas is still running, has quit, or was never open. Both
@@ -846,6 +845,107 @@ else chooses. `make test-atlas` starts the service on a port and drives
 the app against it — a real search, a real fetch, a real save — because
 the thing worth proving is that the bytes the server bakes are bytes
 `surfer.image()` accepts.
+
+`pixie` is the pixel editor, and today it is the VIEWER half: a picture
+at its own size on the left and a zoomable grid — the right half of the
+screen — on the right. Two fingers pinch it, one finger pans it, and it
+opens either from atlas's Edit button or from a `Files ...` of its own,
+the editor's dialog listing pictures instead of text.
+
+**The zoom runs 1 px a cell to 48**, which is native resolution at one
+end (the floor there is any point in having) and 7.2 mm on the panel at
+the other — a cell you can put a finger on, past Apple's 6.9 mm. That is
+a range of 50x, and the thing worth knowing is that **no single
+primitive covers it**, so there are two draw paths and a threshold:
+
+- **Under `BAKE_CELL` (10) it is ONE SCALED SPRITE** of the picture, with
+  `set_src` for the visible window and `scale` for the enlarging. It
+  costs the app nothing per frame — the compositor's own transform, the
+  PPA's SRM block on the device — so a pinch down there is real-time
+  however big the picture is. There are no grid LINES and there is no
+  room for any: a 1 px rule inside a 4 px cell is a quarter of it.
+- **At or above it the grid is BAKED, one `img.fill()` per pixel**, into
+  a box-sized image, each cell a pixel short of its pitch so the paper
+  shows through as the grid. Exact rectangles rather than whatever the
+  hal's scaler does with a fractional factor, the lines for free, and it
+  is the shape EDITING wants — setting one pixel is one `fill` into the
+  same canvas.
+
+**The split works because the work is inversely proportional to the
+SQUARE of the cell**, so the per-pixel path only ever runs where there
+are few pixels to run over. Measured on the desktop over the 512x502
+box: cell 1 is 257,024 cells and 24 ms, cell 10 is 2,550 and 0.25 ms,
+cell 48 is 121 and 0.02 ms. The device is tens of times slower, which is
+what puts the threshold at 10 rather than 4 — ~2,500 fills is a bake it
+can afford on the frame a finger moves and 17,000 is not.
+
+**And the obvious speed-up for the bake is SLOWER.** An Image carries
+the buffer protocol, so the tempting trick is to build one zoomed row as
+bytes and slice-assign it into `cell` destination rows — far fewer
+Python operations. Measured over the same picture: **2.43 ms against
+0.70**. `img.fill()` is one C call that already knows how to write a
+rectangle, and building the row in Python costs more than the call it
+saves.
+
+Four more things, each of which was wrong first:
+
+- **A gesture handler takes the CONTACT LIST, it does not call
+  `touches()`.** That is the only way any of it is testable:
+  `surfer.touches()` asks the HAL what is on the glass and
+  `surfer._touch` injects into the DISPATCH, so a test pushing two
+  synthetic fingers finds `touches()` still reporting the mouse. Same
+  shape as `ui.dirs_from_held()` and for the same reason.
+- **A PINCH CANNOT HAPPEN ON THE DESKTOP, and this is surfer's decision
+  rather than a gap.** Its SDL hal feeds `touches()` from
+  `SDL_TOUCH_DEVICE_DIRECT` devices only: a mac trackpad is
+  INDIRECT_ABSOLUTE, and taking it would inject a contact into whatever
+  is on screen every time a palm rested on it — so there a trackpad is a
+  mouse and a wheel, nothing else. Two fingers therefore report ONE
+  contact (the held mouse, as contact 0), which is a pan and never a
+  zoom. **The pinch itself can only ever be confirmed on the panel.**
+- **So the WHEEL is the laptop's pinch**, and it is the same gesture
+  with the same hand: what SDL sends for two fingers on a trackpad is a
+  wheel. `surfer.wheel()` drains the ones no scrollview took — a surfer
+  addition made for this, see its CLAUDE.md — so a notch over the box is
+  a cell of zoom about the pointer, and the Files dialog's own list still
+  scrolls under the identical gesture without pixie seeing any of it.
+  `+`/`-`, the two bar buttons and `0`/`m` are still there and
+  `make test-pixie` drives all of them through the real dispatch,
+  because on a desktop they are the whole input surface.
+- **A picture that FITS has nowhere to pan, and the first gesture anyone
+  makes is a drag.** It opens fitting the box, `clamp()` correctly pins
+  it centred, and the drag does exactly nothing — which is
+  indistinguishable from an app that is broken, and was reported as
+  one. The hint line under the native pane says which of the two states
+  the box is in, and names the keys.
+- **The grid line has to be MID.** It was a dark slate, which reads
+  perfectly against Kenney's cyan and vanishes completely inside a ship's
+  navy cockpit — a solid dark block with no grid in it, on exactly the
+  art the grid exists to separate. No colour contrasts with everything;
+  a middling one is the only kind that contrasts with BOTH ends.
+- **The transparency checks ZOOM WITH THE PICTURE**, because they are
+  baked into it rather than laid under it — so the usual 8 px check is
+  384 px across at the biggest cell, a whole screenful inside one check,
+  and transparency stops reading as transparency. Two source pixels is
+  what still reads at the top of the zoom; a picture over 65,536 pixels
+  takes the coarse check instead, since it costs `w*h/4` fills at load
+  and is one you look at zoomed out anyway.
+- **The panes are IMAGES, not nodes.** The native view carries a
+  rectangle saying what the grid is looking at, and a rect cannot be
+  resized (rally's note), so an outline of nodes would be destroyed and
+  rebuilt on every frame of a drag. Four `fill`s over one `blit`
+  instead. It is CLAMPED to the picture, too: the window is bigger than
+  the picture whenever the picture fits, and an unclamped box slides off
+  up and to the left and leaves two stray lines in the corner of the
+  pane.
+
+`make test-pixie` reads the box's own canvas AND the framebuffer back
+and asks which source pixel landed in which cell, because that is the
+one thing the app is for and it fails in a way that still looks
+plausible — an off-by-one in the pan arithmetic draws a perfectly
+convincing grid of the wrong pixels. It also holds the pinch invariant
+(the pixel under the fingers stays under them), which when it is wrong
+does not look broken, it looks *slippery*.
 
 `tracker` is a four-channel pattern tracker and it is **all textgrid** —
 one grid node and a backing rect, no widget anywhere. A tracker's screen
@@ -3633,6 +3733,13 @@ make test-clock   # headless: the two zone behaviours (a host owns its
 make test-taskbar # headless: the bar's slot layout at every app count,
                   # which button is sunken, the close boxes, and that
                   # the launcher dismisses on a tap anywhere else
+make test-pixie   # headless: which SOURCE PIXEL landed in which cell,
+                  # read back out of pixie's own canvas and out of the
+                  # framebuffer -- its two draw paths are two separate
+                  # pieces of pan arithmetic and an off-by-one in either
+                  # draws a convincing grid of the wrong pixels. Plus
+                  # the pinch invariant, which reads as slippery rather
+                  # than as broken when it is wrong
 make test-friend  # headless: everything a screenshot of a chat window
                   # cannot show -- a line typed through surfer's own key
                   # queue reaching the transcript, a wrap that drops no
@@ -3689,7 +3796,8 @@ make test-web     # ... in a REAL headless Chrome, driven over the
 `make test`, `make test-synth`, `make test-edit`, `make test-rally`,
 `make test-rally-ui`, `make test-taskbar`, `make test-tracker`,
 `make test-friend`, `make test-midicontrol`, `make test-clock`,
-`make test-api`, `make test-crash`, `make test-nes` and `make lint` must
+`make test-pixie`, `make test-api`, `make test-crash`, `make test-nes`
+and `make lint` must
 stay green (`test-nes` skips itself where there is no ROM).
 `make test-web` too, on a machine with a browser and emscripten — it
 skips itself with a message where there is no Chrome rather than failing
