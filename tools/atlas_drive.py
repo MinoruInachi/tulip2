@@ -334,6 +334,53 @@ _d = appdata.load("pixie", {})
 check("...having handed over what was selected",
       _d.get("name") == atlas.state["hits"][0]["name"], str(_d))
 
+# ...AND PIXIE OPENS THE WHOLE ANIMATION, not frame one.
+#
+# This is the half the handover test was missing and the bug it let
+# through: pixie fetches the sprite itself, over the network, and its
+# request has to ASK for animation or the service sends one frame --
+# which is exactly what "tap Edit on a walk cycle and pixie opens with
+# one frame" was.
+import anim                                                   # noqa: E402
+atlas.search("walk")
+for _ in range(600):
+    import net; net.poll(); surfer.tick()
+    if atlas.state["busy"] is None and atlas.state["imgs"]: break
+    time.sleep(0.02)
+lead = None
+for i, h in enumerate(atlas.state["hits"]):
+    if h.get("frames", 0) > 1:
+        lead = (i, h)
+        break
+check("there is an animation to hand over", lead is not None)
+if lead is not None:
+    atlas.state["sel"] = lead[0]
+    a.to_pixie()
+    px = [s for s in ui.apps() if s.name == "pixie"][0].owner
+    px.start()
+    for _ in range(900):
+        import net; net.poll(); surfer.tick()
+        if px.busy is None and px.art is not None: break
+        time.sleep(0.02)
+    check("pixie opened it over the network", px.art is not None)
+    # str() every detail: this harness's check() concatenates it, so a
+    # tuple turns a clean FAIL into a TypeError from the reporter.
+    check("...as the WHOLE animation, not one frame",
+          px.frames == lead[1]["frames"],
+          "got %s want %s" % (px.frames, lead[1]["frames"]))
+    check("...with a cel size, not a strip size",
+          px.art is not None and px.art.w == px.fw * px.frames,
+          "%s x %s, %s cels" % (px.art and px.art.w, px.fw, px.frames))
+    check("...and somewhere to save it", bool(px.path), str(px.path))
+    check("...named for the cycle, not for frame one",
+          not px.path[:-4].endswith("1"), str(px.path))
+    px.save()
+    with open(px.path, "rb") as f:
+        again = anim.info(f.read())
+    check("...and saving keeps it an animation",
+          again is not None and again["frames"] == px.frames,
+          str(again and again["frames"]))
+
 before = len(atlas.state["imgs"])
 atlas.clear_results()
 check("a new search frees the old pixels",

@@ -528,7 +528,14 @@ class Pixie(ui.App):
 
         Later than the call, like everything on net.py: send, say so, let
         the callback land it. `size` is a CEILING on that service, so
-        asking for the sprite's own size is asking for it untouched."""
+        asking for the sprite's own size is asking for it untouched.
+
+        **`anim` is what makes an animation arrive as an animation.** The
+        service serves a group as one filmstrip only when asked, because
+        friend baking art into a generated app wants a sprite from the
+        same path — and without it here, tapping Edit on a walk cycle in
+        atlas opened the editor on frame one and nothing else, which is
+        exactly how it was reported."""
         server = hand.get("server") or SERVER
         want = max(int(hand.get("w") or 0), int(hand.get("h") or 0)) or 64
         self.name = hand.get("name") or hand.get("path")
@@ -536,7 +543,8 @@ class Pixie(ui.App):
         try:
             self.busy = net.post(
                 server + "/api/assets/pngs",
-                body=json.dumps({"paths": [hand["path"]], "size": want}),
+                body=json.dumps({"paths": [hand["path"]], "size": want,
+                                 "anim": True}),
                 headers={"Content-Type": "application/json"},
                 done=lambda r: self.landed(r, hand["path"]),
                 timeout_ms=25000)
@@ -557,7 +565,28 @@ class Pixie(ui.App):
             self.say("that one did not come back")
             return
         try:
-            self.adopt(surfer.image(binascii.a2b_base64(b64)), self.name)
+            data = binascii.a2b_base64(b64)
+            # READ THE FILE, do not take the caller's word: the frame
+            # count is in the bytes and nothing else can supply it. A
+            # 240x36 picture is five 48x36 cels or one wide drawing, and
+            # only the tEXt chunk says which — so this is the same line
+            # open_file uses, and leaving it out was the whole bug.
+            info = anim.info(data)
+            # ...and give it somewhere to be SAVED. It arrived over a
+            # socket, so there is no file behind it; without a path Save
+            # can only refuse, and an asset you can edit and not keep is
+            # not much of a handover. The name loses the frame number
+            # when it is an animation, because the strip is the whole
+            # cycle and `walk1` would be a lie about what is in it.
+            base = path.rsplit("/", 1)[-1]
+            if info:
+                stem = base[:-4] if base.endswith(".png") else base
+                while stem and stem[-1].isdigit():
+                    stem = stem[:-1]
+                base = (stem.rstrip("_-") or "anim") + ".png"
+            self.path = base
+            self.adopt(surfer.image(data), base, info)
+            self.say("%s — Save writes it to %s" % (self.name, base))
         except Exception as e:                            # noqa: BLE001
             self.say("could not decode it: %s" % e)
 
