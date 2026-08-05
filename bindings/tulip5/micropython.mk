@@ -42,6 +42,9 @@ NOFRENDO_DIR := $(TULIP5_DIR)/drivers/nofrendo
 # MP_REGISTER_MODULE and the c_nes QSTRs, and the QSTR scan only walks usermod
 # sources. It is modern C and compiles clean under each port's own flags.
 SRC_USERMOD_C += $(TULIP5_DIR)/drivers/nes.c
+# c_fire is a plain usermod source everywhere: one file, no vendored
+# library behind it, and it carries its own MP_REGISTER_MODULE/QSTRs.
+SRC_USERMOD_C += $(TULIP5_DIR)/drivers/fire.c
 CFLAGS_USERMOD += -I$(NOFRENDO_DIR)/include -I$(TULIP5_DIR)/drivers
 
 ifneq ($(SURFER_WEB),1)

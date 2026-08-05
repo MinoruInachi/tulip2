@@ -139,6 +139,8 @@ target_sources(usermod_surfer INTERFACE
     # ---- the NES: nofrendo + tulip5's host layer + the c_nes module ----
     ${DRIVERS_DIR}/nes_host.c
     ${DRIVERS_DIR}/nes.c
+    # ---- c_fire: a fragment shader per pixel, in C ----
+    ${DRIVERS_DIR}/fire.c
     ${NOFRENDO_SOURCES}
 )
 
