@@ -9,7 +9,7 @@
  * TWO ENTRY POINTS, AND THE SPLIT IS THE API'S MAIN DECISION.
  *
  *   render(img, which, t, p0..p3, tint)   f(x, y, t) -> colour
- *   filter(dst, src, which, p0..p3)       f(src, x, y) -> colour
+ *   filter(dst, src, which, p0..p2)       f(src, x, y) -> colour
  *
  * A generator needs one buffer; a filter needs two, because it reads
  * neighbours of pixels it is also writing. That is not a detail to hide:
