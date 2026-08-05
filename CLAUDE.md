@@ -3981,6 +3981,78 @@ directory that EXISTS and is empty, which every build then fails on much
 later and much less clearly. micropython carries a special-cased
 "micropython-lib not initialized" error for exactly that shape.
 
+## shaders, and what a whole-screen effect costs
+
+`shaders` is one app for the procedural drawing demos — fire, value and
+Perlin fBm, plasma, gradients, SDF shapes, and the filters (blur, bloom,
+CRT, grade, Sobel, feedback) — over `drivers/shade.c`. Two entry points,
+because they cost differently and the caller has to know: `render()`
+writes an image, `filter(dst, src, which, p0..p2)` reads one and writes
+another. **A filter needs two buffers**: it reads neighbours of pixels it
+is also writing, so it cannot work in place.
+
+**RENDER SMALL AND SCALE UP.** Cost is per PIXEL and the scale is the
+PPA's, i.e. free. Measured on the P4X at 512x336: gradient 50 ms, sdf 67,
+plasma 125, value fBm 208, perlin 260 — only the static (5.5) is near the
+~5 ms write floor. A plasma pixel is ~290 cycles, not the ~24 the
+bandwidth budget allows, so the arithmetic dominates and `pack565`'s
+clamps and float-to-int conversions are a real part of it. At the app's
+default 192x126 rung everything down to plasma holds 60 fps and the
+noises hold 28-35; the ladder is `+`/`-`.
+
+**THE PPA BLUR IS 29x THE CPU ONE.** `surfer.image_scale` down and back
+up is a bilinear blur, and a wider one: 5.0 ms full-screen against the
+5-tap separable Gaussian's 146. Reach for that first; the CPU blur is
+the portable fallback and the small-radius case.
+
+### Can a shader cover the whole screen?
+
+Yes, and the price is the answer. The `wobble` demo is a different KIND
+of shader — **no pixel is touched at all**: the picture is shown through
+N horizontal STRIP SPRITES, each offset in x, so the compositor moves
+bands it was going to blit anyway. Measured at the full 1024x600:
+
+| | ms |
+|---|---|
+| bare tick, nothing damaged | 1.3 |
+| tick, WHOLE SCREEN damaged | **16.5** — the unavoidable tax |
+| full-screen PPA copy A->B | 12.2 |
+| 16 strip sprites, all moved | **29.6** (~32 fps) |
+| 32 strip sprites | 31.4 |
+| 64 strip sprites | 51.2 |
+| c_shade CRT over the full screen | **134.2** (~7 fps) |
+| c_shade CRT over NES 256x240 | 13.9 |
+
+Three things fall out. **A per-pixel CPU filter over the whole panel is
+not a candidate** — 134 ms is seven frames a second. **The strip warp
+works and costs about half the frame rate**, because an offset band
+damages both where it was and where it went: the bill is BANDWIDTH and it
+is proportional to the AREA warped, not to the effect. And **16 strips
+cost within 6% of 32**, which says the same thing from the other side —
+only at 64 does the PPA's ~85 us-per-op floor start to show.
+
+So: **a shader over a REGION is cheap; one over the whole panel is a
+deliberate trade.** Both of the obvious wants — a game's viewport, the
+NES's 256x240 — are regions, and the NES's CRT at 13.9 ms is affordable
+beside its 7.9 ms of emulation (though the pair misses 60 fps and would
+want a cheaper filter than the full CRT).
+
+**WHAT SURFER CANNOT DO TODAY is post-process ARBITRARY COMPOSED NODES.**
+A shader needs its source in an Image, and content that is buttons and
+labels and a task bar is not one — `surf_layer` takes an existing image,
+so it is a scrolling VIEW and not a render target. Anything that renders
+its own framebuffer (nes, a game drawing into an Image) can be warped or
+filtered right now with no surfer change at all. Wobbling a screenful of
+widgets would need an offscreen render target, which is a real surfer
+feature and not a small one.
+
+Two details the wobble needed. The bands **overlap by one source row**:
+the sprite scales by a fraction (512/192 = 2.67), so consecutive bands do
+not tile and the first cut drew a black hairline between every pair — the
+difference between a wobble and a venetian blind. And the strips point at
+the app's image, so they are torn down before it is: sprites before
+images, one level out.
+
 ## TULIP WORLD
 
 `world` is the BBS: a board of files and folders people share, and one
