@@ -86,15 +86,15 @@ plain = c.get("/api/assets/search", params={"q": "grass maxw=32"}).json()
 check("...and the colour word narrowed it",
       d["total"] < plain["total"], "%d vs %d" % (d["total"], plain["total"]))
 check("the index carries a colour for most of the library",
-      sum(1 for _p, _wh, col in assets._load() if col) > 39000,
-      str(sum(1 for _p, _wh, col in assets._load() if col)))
+      sum(1 for _p, _wh, col, _anim in assets._load() if col) > 39000,
+      str(sum(1 for _p, _wh, col, _anim in assets._load() if col)))
 
 # THE COUNT IN THE PROSE MUST MATCH THE DATA. It did not: the docs said
 # "eleven words" in three places while listing all twelve, which a reader
 # has to stop and count to catch — and the model reads that sentence as
 # its tool description. Tying the number to the index means the next
 # colour added cannot leave the prose behind.
-_colors = {c for _p, _wh, c in assets._load() if c}
+_colors = {c for _p, _wh, c, _anim in assets._load() if c}
 check("the index uses exactly the vocabulary the namer defines",
       len(_colors) == 12, "%d: %s" % (len(_colors), sorted(_colors)))
 _desc = assets.TOOL["description"]
