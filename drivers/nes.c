@@ -24,6 +24,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"     /* the ROM wants internal SRAM; see c_nes_start */
+#endif
+
 #include "py/obj.h"
 #include "py/mphal.h"
 #include "py/runtime.h"
@@ -37,6 +41,10 @@
 /* A microsecond clock for the no-audio path. mp_hal_ticks_us() is
  * MicroPython's own and exists on every port we build. */
 static uint32_t nes_now_us(void) { return (uint32_t)mp_hal_ticks_us(); }
+
+/* Profiling accumulators for the two phases that live on THIS side of the
+ * boundary; nes_host.c times the three on its own (see nes_host.h). */
+static uint32_t prof_produce, prof_flush;
 
 /* ---- where the picture goes ----
  *
@@ -111,11 +119,32 @@ static mp_obj_t c_nes_start(size_t n_args, const mp_obj_t *args)
     bool audio = n_args < 2 || mp_obj_is_true(args[1]);
     int  tv    = n_args < 3 ? NES_TV_AUTO : mp_obj_get_int(args[2]);
 
+    /* Lend the platform-free layer a clock, so its phases can time
+     * themselves (nes_host.h). Installed rather than called, because that
+     * file must keep building with no MicroPython in tools/nes_harness.c. */
+    nes_host_clock_us = nes_now_us;
+
     nes_host_stop();
     nes_aud_stop();
     if (rom_copy) { free(rom_copy); rom_copy = NULL; }
 
+    /* INTERNAL SRAM FIRST, and it is worth asking for: the ESP32 port
+     * points nofrendo's PRG and CHR banks straight INTO this copy rather
+     * than reading through them, so the 6502 fetches every instruction
+     * and the PPU every tile from here. malloc() would put anything over
+     * IDF's 16 KB threshold in PSRAM.
+     *
+     * FALLING BACK IS NOT OPTIONAL. SMB is 40 KB, but carts run past
+     * 512 KB and internal SRAM is 768 KB with a machine already living
+     * in it -- so a big cart takes the external heap and simply runs at
+     * the old speed, rather than failing to load. */
+#ifdef ESP_PLATFORM
+    rom_copy = heap_caps_malloc(buf.len, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!rom_copy)
+        rom_copy = malloc(buf.len);
+#else
     rom_copy = malloc(buf.len);
+#endif
     if (!rom_copy)
         mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("no room for ROM"));
     memcpy(rom_copy, buf.buf, buf.len);
@@ -227,12 +256,16 @@ static mp_obj_t c_nes_frame(mp_obj_t img_in)
     for (int i = 0; i < n && alive; i++)
         alive = nes_host_frame(i == n - 1 ? t.px : NULL, t.stride);
 
+    uint32_t t0 = nes_now_us();
     if (alive && n > 0)
         nes_aud_produce(n);
+    prof_produce += nes_now_us() - t0;
 
+    t0 = nes_now_us();
     mp_obj_t m[2];
     mp_load_method(img_in, MP_QSTR_flush, m);
     mp_call_method_n_kw(0, 0, m);
+    prof_flush += nes_now_us() - t0;
 
     return mp_obj_new_bool(alive);
 }
@@ -308,8 +341,33 @@ static mp_obj_t c_nes_frames(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_nes_frames_obj, c_nes_frames);
 
+/* c_nes.profile() -> (emu, blit, apu, produce, flush) microseconds since the
+ * last call, and ZEROED by it.
+ *
+ * "the emulator costs 7.9 ms" is four things at once, and which one it is
+ * decides what there is to do about it: `emu` is the whole of
+ * nes_emulate_frame, `blit` the palette->RGB565 walk inside it (so the
+ * PPU's own share is emu - blit), `apu` the audio render, `produce` the
+ * ring copy around it, `flush` publishing the image's pixels. */
+static mp_obj_t c_nes_profile(void)
+{
+    uint32_t emu = 0, blit = 0, apu = 0;
+    nes_host_profile(&emu, &blit, &apu);
+    mp_obj_t t[5] = {
+        mp_obj_new_int_from_uint(emu),
+        mp_obj_new_int_from_uint(blit),
+        mp_obj_new_int_from_uint(apu),
+        mp_obj_new_int_from_uint(prof_produce),
+        mp_obj_new_int_from_uint(prof_flush),
+    };
+    prof_produce = prof_flush = 0;
+    return mp_obj_new_tuple(5, t);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_nes_profile_obj, c_nes_profile);
+
 static const mp_rom_map_elem_t c_nes_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_frames), MP_ROM_PTR(&c_nes_frames_obj)},
+    {MP_ROM_QSTR(MP_QSTR_profile), MP_ROM_PTR(&c_nes_profile_obj)},
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_c_nes)},
     {MP_ROM_QSTR(MP_QSTR_start),    MP_ROM_PTR(&c_nes_start_obj)},
     {MP_ROM_QSTR(MP_QSTR_stop),     MP_ROM_PTR(&c_nes_stop_obj)},

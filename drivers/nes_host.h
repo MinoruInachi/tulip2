@@ -130,4 +130,22 @@ int nes_host_audio(int16_t *dst, int n);
  * more or less to keep its own buffer level (see drivers/nes_audio.h). */
 int nes_host_audio_frame_samples(void);
 
+/* ---- profiling ------------------------------------------------------
+ *
+ * "the emulator costs 7.9 ms a frame" is four things in a trench coat --
+ * the 6502, the PPU's pixel work, our palette blit and the APU's render
+ * -- and answering "which" by subtraction only ever gets you so far. So
+ * the phases are timed here, where they happen.
+ *
+ * The CLOCK IS THE HOST'S, installed rather than called: this file is
+ * the layer that knows nothing about MicroPython, which is what lets
+ * tools/nes_harness.c build it with no VM anywhere. Leave the hook NULL
+ * and every timer reads zero and costs a predictable branch. */
+extern uint32_t (*nes_host_clock_us)(void);
+
+/* Microseconds accumulated since the last call, and ZEROED by it.
+ * `emu` is the whole of nes_emulate_frame -- 6502, PPU and blit
+ * together -- so the PPU's own share is emu - blit. */
+void nes_host_profile(uint32_t *emu, uint32_t *blit, uint32_t *apu);
+
 #endif /* TULIP_NES_HOST_H */

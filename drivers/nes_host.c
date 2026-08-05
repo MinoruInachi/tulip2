@@ -39,6 +39,13 @@
 
 /* ---------------------------------------------------------------- state -- */
 
+/* Profiling: see nes_host.h. The clock is installed by whoever has one;
+ * with no hook every reading is zero and the cost is one branch. */
+uint32_t (*nes_host_clock_us)(void);
+static uint32_t prof_emu, prof_blit, prof_apu;
+#define PROF_NOW() (nes_host_clock_us ? nes_host_clock_us() : 0u)
+
+
 /* Where this frame's picture goes. Set by nes_host_frame() just before the
  * emulator runs, read by custom_blit() from inside it. A static rather than a
  * parameter because nofrendo's video driver is a fixed vtable with no user
@@ -115,6 +122,7 @@ static void vd_custom_blit(bitmap_t *bmp, int num_dirties, rect_t *dirty_rects)
 
     const int w = bmp->width  < NES_HOST_W ? bmp->width  : NES_HOST_W;
     const int h = bmp->height < NES_HOST_H ? bmp->height : NES_HOST_H;
+    const uint32_t t0 = PROF_NOW();
 
     for (int y = 0; y < h; y++) {
         const uint8_t *src = (const uint8_t *)bmp->line[y];
@@ -122,6 +130,7 @@ static void vd_custom_blit(bitmap_t *bmp, int num_dirties, rect_t *dirty_rects)
         for (int x = 0; x < w; x++)
             dst[x] = pal565[src[x]];
     }
+    prof_blit += PROF_NOW() - t0;
 }
 
 static viddriver_t tulip_driver = {
@@ -169,7 +178,9 @@ int nes_host_audio(int16_t *dst, int n)
 {
     if (!running || !apu_render || !snd_rate || n <= 0)
         return 0;
+    const uint32_t t0 = PROF_NOW();
     apu_render(dst, n);   /* signed 16-bit mono; sample_bits below says so */
+    prof_apu += PROF_NOW() - t0;
     return n;
 }
 
@@ -487,6 +498,14 @@ void nes_host_stop(void)
 int nes_host_running(void) { return running ? 1 : 0; }
 uint32_t nes_host_frames(void) { return frames_done; }
 
+void nes_host_profile(uint32_t *emu, uint32_t *blit, uint32_t *apu)
+{
+    if (emu)  *emu  = prof_emu;
+    if (blit) *blit = prof_blit;
+    if (apu)  *apu  = prof_apu;
+    prof_emu = prof_blit = prof_apu = 0;
+}
+
 int nes_host_frame(uint16_t *dst, int stride_bytes)
 {
     if (!running)
@@ -500,7 +519,9 @@ int nes_host_frame(uint16_t *dst, int stride_bytes)
      * blit, so a caught-up frame costs a fraction of a shown one -- which is
      * what makes running two in a video frame affordable when the host is
      * slower than the NES. */
+    const uint32_t t0 = PROF_NOW();
     bool alive = dst ? nes_emulate_frame() : nes_emulate_frame_nodraw();
+    prof_emu += PROF_NOW() - t0;
     if (alive)
         frames_done++;
 

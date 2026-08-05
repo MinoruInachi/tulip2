@@ -34,4 +34,21 @@
 #endif
 #endif /* ESP_PLATFORM */
 
+/* ...except for the FRAME BUFFER, which is the one array hot enough to be
+** worth internal SRAM on the P4 -- so it gets an attribute of its own
+** rather than the blanket EXT_RAM_BSS_ATTR the upstream port gave it.
+**
+** That upstream choice came from an S3, where internal SRAM is 512 KB
+** and 64 KB of it is a lot to spend. The P4 has 768 KB, and the 64 KB
+** buys back real time: this buffer is written per pixel by the PPU and
+** read per pixel by tulip5's palette blit, twice over every frame.
+** Measured on the P4X before the move, per console frame: 6502+PPU
+** 4.64 ms and the blit 2.52 ms, the latter moving 172 KB in and out at
+** an effective 68 MB/s -- about 17 cycles a pixel for a load, a table
+** lookup and a store, which is PSRAM latency and not arithmetic.
+**
+** Empty means "wherever the linker likes", which on ESP_PLATFORM is
+** internal .bss and off-device is the only option anyway. */
+#define NOFRENDO_HOT_BSS
+
 #endif /* NOFRENDO_COMPAT_H */

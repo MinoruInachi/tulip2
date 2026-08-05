@@ -341,7 +341,15 @@ class Nes(ui.App):
         # One image, made once, written every frame. RGB565 because that is
         # what the framebuffer is and what c_nes writes; anything else would
         # mean a conversion nobody asked for.
-        self.img = surfer.image_new(c_nes.W, c_nes.H)
+        #
+        # FAST, because this is the image that case exists for: c_nes fills
+        # all 57k pixels of it every frame. Measured on the P4X, the palette
+        # blit costs 2.44 ms writing into ordinary (PSRAM) image memory and
+        # 1.45 into internal SRAM -- and the 6502 gains another 0.5 ms with
+        # it, because 114 KB a frame through the cache was evicting the
+        # emulator's own working set. It is a hint that falls back silently,
+        # so a build with no fast memory left simply runs as it did.
+        self.img = surfer.image_new(c_nes.W, c_nes.H, 0, True)
         self.spr = surfer.sprite(self.img, 0, 0)
         self.ui.add(self.spr)
         self._place()
