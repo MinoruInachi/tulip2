@@ -1,0 +1,431 @@
+"""TULIP WORLD's disk: who people are, what they uploaded, what they said.
+
+The friend service's `store.py` is the model — sqlite, one file, no extra
+moving part — with one difference that shapes everything here: friend
+stores TEXT it generated, and this stores BYTES somebody else chose.
+
+**THE BLOB IS NEVER NAMED BY THE UPLOADER.** A row's payload lives at
+`WORLD_DIR/blob/<id>`, an integer this module assigned; the name the
+person typed is a column, shown in listings and handed back at download
+time. That is the whole answer to path traversal, and it is worth doing
+this way round rather than sanitising a name and hoping: `../../etc` and
+`C:\\x` and a name that is four thousand characters of NUL are all just
+strings in a TEXT column, because nothing ever opens them. `safe_name()`
+still exists, for what the CLIENT writes to its own disk — but a bug
+there costs one machine, not the server.
+
+WHERE IT LIVES has to survive a deploy, so on Railway that is a VOLUME:
+the container filesystem is thrown away every time. `WORLD_DIR` points at
+it and the sqlite file sits inside it, so the index and the bytes it
+indexes are always on the same disk and can never half-survive. Without
+a volume it still works and still forgets, which is right for a laptop
+and wrong for production — `/health` says which, so a deploy that
+quietly lost its disk is visible rather than mysterious.
+
+ON PASSWORDS. pbkdf2-hmac-sha256, per-user salt, from hashlib — chosen
+because it is in the standard library and this repo's deploy installs
+its dependency list into a build stage before the source exists (see
+requirements.txt), so every added package is a real cost. argon2id or
+bcrypt would be better and the day this grows past a hobby BBS it should
+change; the iteration count is a named constant so raising it is one
+edit, and `PBKDF2_ROUNDS` is stored PER ROW so old rows keep verifying
+against the count they were written with.
+
+ON TOKENS. Stored as a sha256 of themselves, never in the clear. A token
+is 32 bytes of `secrets` output, so it needs no slow hash — there is
+nothing to brute-force — but hashing it means a leaked database hands
+over no live sessions. The same argument as passwords, one line cheaper.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+import secrets
+import sqlite3
+import time
+from pathlib import Path
+
+DIR = Path(os.getenv("WORLD_DIR", "/tmp/tulip_world")).expanduser()
+DB = DIR / "world.db"
+BLOBS = DIR / "blob"
+IMAGES = DIR / "image"
+
+PBKDF2_ROUNDS = int(os.getenv("WORLD_PBKDF2_ROUNDS", "210000"))
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS person (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    name      TEXT NOT NULL,              -- as typed, for display
+    lname     TEXT NOT NULL UNIQUE,       -- lowercased: the uniqueness key
+    salt      BLOB NOT NULL,
+    pw        BLOB NOT NULL,
+    rounds    INTEGER NOT NULL,           -- per row, so the cost can rise
+    email     TEXT,                       -- optional, for resets
+    mail_ok   INTEGER NOT NULL DEFAULT 0, -- optional, opt-IN
+    ts        INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS token (
+    hash      TEXT PRIMARY KEY,           -- sha256 of the token, never the token
+    person    INTEGER NOT NULL,
+    ts        INTEGER NOT NULL,
+    seen      INTEGER NOT NULL,
+    FOREIGN KEY (person) REFERENCES person(id)
+);
+
+CREATE TABLE IF NOT EXISTS item (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner     INTEGER NOT NULL,
+    name      TEXT NOT NULL,              -- what they called it. Never a path.
+    kind      TEXT NOT NULL,              -- file | folder
+    descr     TEXT,
+    bytes     INTEGER NOT NULL,
+    sha       TEXT NOT NULL,              -- of the stored blob
+    has_image INTEGER NOT NULL DEFAULT 0,
+    ts        INTEGER NOT NULL,
+    gets      INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (owner) REFERENCES person(id)
+);
+
+CREATE TABLE IF NOT EXISTS msg (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    person    INTEGER NOT NULL,
+    ts        INTEGER NOT NULL,
+    text      TEXT NOT NULL,
+    FOREIGN KEY (person) REFERENCES person(id)
+);
+
+CREATE INDEX IF NOT EXISTS item_ts ON item(ts DESC);
+CREATE INDEX IF NOT EXISTS msg_id  ON msg(id DESC);
+"""
+
+
+def _conn() -> sqlite3.Connection:
+    DIR.mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(str(DB), timeout=10)
+    c.row_factory = sqlite3.Row
+    return c
+
+
+def setup() -> None:
+    BLOBS.mkdir(parents=True, exist_ok=True)
+    IMAGES.mkdir(parents=True, exist_ok=True)
+    c = _conn()
+    try:
+        c.executescript(SCHEMA)
+        c.commit()
+    finally:
+        c.close()
+
+
+def durable() -> bool:
+    """Is this on a volume, or will a redeploy eat it?"""
+    return not str(DIR).startswith("/tmp")
+
+
+def stats() -> dict:
+    c = _conn()
+    try:
+        q = lambda s: c.execute(s).fetchone()[0]        # noqa: E731
+        return {
+            "people": q("SELECT COUNT(*) FROM person"),
+            "items": q("SELECT COUNT(*) FROM item"),
+            "messages": q("SELECT COUNT(*) FROM msg"),
+            "bytes": q("SELECT COALESCE(SUM(bytes),0) FROM item"),
+            "durable": durable(),
+        }
+    finally:
+        c.close()
+
+
+# ---------------------------------------------------------------- names
+
+# What a NAME may contain — applied to the copy a client is told to write
+# to its own disk, never to anything this server opens. Everything that
+# could mean "somewhere else" is gone: both separators, the drive-letter
+# colon, and every C0 control character (a newline in a filename is a
+# display attack on whoever lists the directory).
+_BAD = set('/\\:*?"<>|') | {chr(i) for i in range(32)} | {chr(127)}
+
+
+def safe_name(name: str, fallback: str = "untitled") -> str:
+    """A name a client can write to its own root without being tricked.
+
+    Note the ORDER: strip the separators FIRST, then the dots. Doing it
+    the other way lets `..%2f..` survive as `....` and then collapse back
+    into something meaningful on a client that normalises differently
+    from us. And a name that is nothing but dots and separators is not a
+    name at all, so it becomes the fallback rather than the empty string
+    (which some filesystems accept and nobody can then delete).
+    """
+    out = "".join(ch for ch in (name or "") if ch not in _BAD)
+    out = out.strip().strip(".").strip()
+    return out[:120] or fallback
+
+
+# ------------------------------------------------------------- people
+
+def _hash_pw(password: str, salt: bytes, rounds: int) -> bytes:
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), salt, rounds)
+
+
+def _tok_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def name_taken(name: str) -> bool:
+    c = _conn()
+    try:
+        return c.execute("SELECT 1 FROM person WHERE lname=?",
+                         (name.strip().lower(),)).fetchone() is not None
+    finally:
+        c.close()
+
+
+def register(name: str, password: str, email: str = "",
+             mail_ok: bool = False) -> tuple[int, str]:
+    """-> (person id, a fresh token). Raises ValueError if the name is taken.
+
+    The UNIQUE index on `lname` is what actually enforces uniqueness, not
+    the check above it: two registrations of the same name in the same
+    instant both pass a SELECT and only one can pass the INSERT. The
+    caller's pre-check exists to give a friendly answer in the common
+    case; this is what makes it true.
+    """
+    name = name.strip()
+    salt = secrets.token_bytes(16)
+    c = _conn()
+    try:
+        try:
+            cur = c.execute(
+                "INSERT INTO person (name, lname, salt, pw, rounds, email,"
+                " mail_ok, ts) VALUES (?,?,?,?,?,?,?,?)",
+                (name, name.lower(), salt,
+                 _hash_pw(password, salt, PBKDF2_ROUNDS), PBKDF2_ROUNDS,
+                 email.strip() or None, 1 if mail_ok else 0,
+                 int(time.time() * 1000)))
+        except sqlite3.IntegrityError:
+            raise ValueError("that name is taken")
+        pid = cur.lastrowid
+        c.commit()
+    finally:
+        c.close()
+    return pid, issue_token(pid)
+
+
+def check_password(name: str, password: str) -> int | None:
+    """-> person id, or None. Constant-time on the hash compare."""
+    c = _conn()
+    try:
+        r = c.execute("SELECT id, salt, pw, rounds FROM person WHERE lname=?",
+                      (name.strip().lower(),)).fetchone()
+    finally:
+        c.close()
+    if not r:
+        # Spend the same work anyway, so "no such user" and "wrong
+        # password" cannot be told apart by how long the answer took.
+        _hash_pw(password, b"0" * 16, PBKDF2_ROUNDS)
+        return None
+    if hmac.compare_digest(_hash_pw(password, r["salt"], r["rounds"]),
+                           r["pw"]):
+        return int(r["id"])
+    return None
+
+
+def issue_token(person: int) -> str:
+    tok = secrets.token_urlsafe(32)
+    now = int(time.time() * 1000)
+    c = _conn()
+    try:
+        c.execute("INSERT INTO token (hash, person, ts, seen) VALUES (?,?,?,?)",
+                  (_tok_hash(tok), person, now, now))
+        c.commit()
+    finally:
+        c.close()
+    return tok
+
+
+def whoami(token: str) -> dict | None:
+    """-> the person a token belongs to, or None. Also stamps `seen`."""
+    if not token:
+        return None
+    c = _conn()
+    try:
+        r = c.execute(
+            "SELECT p.id, p.name, p.email, p.mail_ok, p.ts FROM token t"
+            " JOIN person p ON p.id = t.person WHERE t.hash=?",
+            (_tok_hash(token),)).fetchone()
+        if not r:
+            return None
+        c.execute("UPDATE token SET seen=? WHERE hash=?",
+                  (int(time.time() * 1000), _tok_hash(token)))
+        c.commit()
+        return {"id": int(r["id"]), "name": r["name"], "email": r["email"],
+                "mail_ok": bool(r["mail_ok"]), "since": int(r["ts"])}
+    finally:
+        c.close()
+
+
+def forget_token(token: str) -> None:
+    c = _conn()
+    try:
+        c.execute("DELETE FROM token WHERE hash=?", (_tok_hash(token),))
+        c.commit()
+    finally:
+        c.close()
+
+
+# -------------------------------------------------------------- items
+
+def blob_path(item_id: int) -> Path:
+    return BLOBS / str(int(item_id))
+
+
+def image_path(item_id: int) -> Path:
+    return IMAGES / str(int(item_id))
+
+
+def add_item(owner: int, name: str, kind: str, descr: str,
+             data: bytes) -> int:
+    """Write the bytes, then the row — in that order, deliberately.
+
+    A row whose blob is missing is a listing entry that 404s on download;
+    a blob with no row is a file nobody can see, which the next sweep can
+    collect. The second is the better failure, so the bytes land first.
+    """
+    row_id = _reserve(owner, name, kind, descr, len(data),
+                      hashlib.sha256(data).hexdigest())
+    blob_path(row_id).write_bytes(data)
+    return row_id
+
+
+def _reserve(owner: int, name: str, kind: str, descr: str,
+             size: int, sha: str) -> int:
+    c = _conn()
+    try:
+        cur = c.execute(
+            "INSERT INTO item (owner, name, kind, descr, bytes, sha, ts)"
+            " VALUES (?,?,?,?,?,?,?)",
+            (owner, name, kind, descr or "", size, sha,
+             int(time.time() * 1000)))
+        c.commit()
+        return int(cur.lastrowid)
+    finally:
+        c.close()
+
+
+def set_image(item_id: int, data: bytes) -> None:
+    image_path(item_id).write_bytes(data)
+    c = _conn()
+    try:
+        c.execute("UPDATE item SET has_image=1 WHERE id=?", (item_id,))
+        c.commit()
+    finally:
+        c.close()
+
+
+def _item_dict(r: sqlite3.Row) -> dict:
+    return {"id": int(r["id"]), "name": r["name"], "kind": r["kind"],
+            "descr": r["descr"] or "", "bytes": int(r["bytes"]),
+            "sha": r["sha"], "image": bool(r["has_image"]),
+            "ts": int(r["ts"]), "gets": int(r["gets"]),
+            "owner": r["owner_name"]}
+
+
+_ITEM_SQL = ("SELECT i.*, p.name AS owner_name FROM item i"
+             " JOIN person p ON p.id = i.owner")
+
+
+def items(limit: int = 60, offset: int = 0, q: str = "") -> dict:
+    c = _conn()
+    try:
+        args: list = []
+        where = ""
+        if q:
+            where = " WHERE i.name LIKE ? OR i.descr LIKE ?"
+            args = ["%" + q + "%", "%" + q + "%"]
+        total = c.execute("SELECT COUNT(*) FROM item i" + where,
+                          args).fetchone()[0]
+        rows = c.execute(
+            _ITEM_SQL + where + " ORDER BY i.ts DESC LIMIT ? OFFSET ?",
+            args + [max(1, min(limit, 200)), max(0, offset)]).fetchall()
+        return {"total": int(total),
+                "items": [_item_dict(r) for r in rows]}
+    finally:
+        c.close()
+
+
+def item(item_id: int) -> dict | None:
+    c = _conn()
+    try:
+        r = c.execute(_ITEM_SQL + " WHERE i.id=?", (item_id,)).fetchone()
+        return _item_dict(r) if r else None
+    finally:
+        c.close()
+
+
+def count_get(item_id: int) -> None:
+    c = _conn()
+    try:
+        c.execute("UPDATE item SET gets = gets + 1 WHERE id=?", (item_id,))
+        c.commit()
+    finally:
+        c.close()
+
+
+def delete_item(item_id: int, owner: int) -> bool:
+    """Owner-only. Returns False if it isn't theirs (or isn't there)."""
+    c = _conn()
+    try:
+        cur = c.execute("DELETE FROM item WHERE id=? AND owner=?",
+                        (item_id, owner))
+        c.commit()
+        gone = cur.rowcount > 0
+    finally:
+        c.close()
+    if gone:
+        for p in (blob_path(item_id), image_path(item_id)):
+            try:
+                p.unlink()
+            except OSError:
+                pass                      # already gone is the wanted state
+    return gone
+
+
+# --------------------------------------------------------------- chat
+
+def say(person: int, text: str) -> int:
+    c = _conn()
+    try:
+        cur = c.execute(
+            "INSERT INTO msg (person, ts, text) VALUES (?,?,?)",
+            (person, int(time.time() * 1000), text))
+        c.commit()
+        return int(cur.lastrowid)
+    finally:
+        c.close()
+
+
+def messages(since: int = 0, limit: int = 80) -> dict:
+    """Newest `limit` after `since`, returned OLDEST FIRST.
+
+    The query has to be DESC to get the newest ones when the room is
+    busier than one screenful, and a chat window has to render oldest at
+    the top — so it is reversed here rather than in every client that
+    ever talks to this.
+    """
+    c = _conn()
+    try:
+        rows = c.execute(
+            "SELECT m.id, m.ts, m.text, p.name FROM msg m"
+            " JOIN person p ON p.id = m.person"
+            " WHERE m.id > ? ORDER BY m.id DESC LIMIT ?",
+            (since, max(1, min(limit, 200)))).fetchall()
+        out = [{"id": int(r["id"]), "ts": int(r["ts"]),
+                "who": r["name"], "text": r["text"]} for r in reversed(rows)]
+        last = c.execute("SELECT COALESCE(MAX(id),0) FROM msg").fetchone()[0]
+        return {"messages": out, "last": int(last)}
+    finally:
+        c.close()

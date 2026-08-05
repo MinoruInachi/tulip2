@@ -1,0 +1,346 @@
+"""TULIP WORLD — the BBS half of Tulip: files people share, and one room.
+
+The THIRD Railway service, beside friend and asset-search, and it earns
+that the way asset-search did: what each one costs is different. friend
+needs an Anthropic key, takes a minute and is rate-limited against a
+bill; asset-search is a static index with nothing to lose. This one is
+the only one of the three that holds STATE somebody would miss — accounts,
+uploads, a chat log — so it is the only one that needs a volume, and
+putting it inside friend would mean friend's restarts drop somebody's
+upload. `railway.json` already picks the app by variable
+(`RAILWAY_APP_MODULE`), so a third service is a variable and no new file.
+
+**UPLOADS ARE A RAW BODY, NOT MULTIPART, AND THAT IS A MEMORY DECISION.**
+The obvious two answers both cost more than they look. multipart/form-data
+needs `python-multipart` on this side and a parser on the Tulip side that
+`net.py` does not have and should not grow. JSON with a base64 payload —
+which is what `/api/assets/pngs` does for a screenful of sprites — is
+fine for kilobytes and wrong here: base64 is 4 bytes out for every 3 in,
+so a 6 MB folder becomes an 8 MB string that has to exist AT THE SAME
+TIME as the bytes it was built from, on a machine whose whole heap is
+smaller than that. So the body IS the file and the metadata rides in the
+query string, where percent-encoding handles a unicode description
+without anyone writing a parser. `net.py` already takes a `bytes` body
+and arbitrary headers, so the client side of this is one call.
+
+The image is a SECOND request against the item rather than a second part
+of the first, for the same reason: one blob per request means neither
+end ever holds two.
+
+**THE TOKEN IS A HEADER** (`X-World-Token`), never a query parameter —
+query strings land in access logs and browser history, and this one is a
+password equivalent. The admin token in friend_api.py made the same
+choice for the same reason.
+
+WHAT THIS DELIBERATELY DOES NOT DO: scan uploads. It is a file-sharing
+board, so the bytes are arbitrary by definition, and every download is a
+deliberate act by somebody who read the description — but nothing here
+should ever be executed by the server, which is why a blob is stored
+under an integer, served with `application/octet-stream`, and never
+named by the uploader (see worldstore.py). Rate limits and a size cap
+are what stop it being free storage for a stranger.
+"""
+
+from __future__ import annotations
+
+import os
+import time
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import Response
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+import worldstore as ws
+
+# Caps. Each is an env var because the right number is a property of the
+# disk somebody is paying for, not of this code.
+MAX_UPLOAD = int(os.getenv("WORLD_MAX_UPLOAD", str(25 * 1024 * 1024)))
+MAX_IMAGE = int(os.getenv("WORLD_MAX_IMAGE", str(2 * 1024 * 1024)))
+MAX_DESCR = int(os.getenv("WORLD_MAX_DESCR", "2000"))
+MAX_MSG = int(os.getenv("WORLD_MAX_MSG", "400"))
+MAX_NAME = 120
+
+# Per-IP, per-hour. Uploads are the expensive one (disk somebody pays
+# for); chat is chatty by nature and cheap, so it gets a lot more room.
+LIMIT_UPLOAD = int(os.getenv("WORLD_LIMIT_UPLOAD", "40"))
+LIMIT_CHAT = int(os.getenv("WORLD_LIMIT_CHAT", "240"))
+LIMIT_REGISTER = int(os.getenv("WORLD_LIMIT_REGISTER", "10"))
+
+MIN_PASSWORD = 8
+
+app = FastAPI(title="Tulip World")
+
+
+@app.on_event("startup")
+def _startup() -> None:
+    ws.setup()
+    s = ws.stats()
+    print("[world] store %s (%s) — %d people, %d items, %d messages"
+          % (ws.DIR,
+             "durable" if s["durable"] else
+             "EPHEMERAL — no volume mounted, a redeploy will lose it",
+             s["people"], s["items"], s["messages"]), flush=True)
+
+
+# The web build is a browser and will not call another origin unless the
+# server says so — friend_api.py's note applies unchanged. One
+# difference: this API DOES hold a credential, so `allow_credentials`
+# stays False and the token travels in a header the client sets by hand
+# rather than in a cookie a browser would attach on its own. That is what
+# keeps "any origin" safe here: a hostile page can send a request, but it
+# has no way to make the browser add somebody else's token to it.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-World-Token"],
+)
+
+# In-memory, one process — friend_api.py's bargain and its caveat: if
+# this ever runs on more than one worker these stop being global.
+_hits: dict[str, list[float]] = {}
+
+
+def _rate(kind: str, ip: str, cap: int) -> None:
+    key = kind + "|" + ip
+    now = time.time()
+    seen = [t for t in _hits.get(key, []) if t > now - 3600]
+    if len(seen) >= cap:
+        raise HTTPException(status_code=429,
+                            detail="Slow down — %d %s an hour is the limit."
+                                   % (cap, kind))
+    seen.append(now)
+    _hits[key] = seen
+
+
+def _client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for", "")
+    if fwd:
+        return fwd.split(",")[0].strip()
+    return request.client.host if request.client else "?"
+
+
+def _me(request: Request) -> dict:
+    """The signed-in person, or 401. Every writing route goes through this."""
+    who = ws.whoami(request.headers.get("x-world-token", ""))
+    if not who:
+        raise HTTPException(status_code=401, detail="Sign in first.")
+    return who
+
+
+@app.get("/health")
+def health() -> dict:
+    return {"ok": True, "store": ws.stats(), "max_upload": MAX_UPLOAD}
+
+
+# ------------------------------------------------------------ sign in
+
+class Registration(BaseModel):
+    name: str
+    password: str
+    email: str = ""
+    mail_ok: bool = False
+
+
+class Login(BaseModel):
+    name: str
+    password: str
+
+
+def _check_name(name: str) -> str:
+    name = (name or "").strip()
+    if not 2 <= len(name) <= 24:
+        raise HTTPException(status_code=400,
+                            detail="A name is 2 to 24 characters.")
+    # Printable, no spaces at the ends, and nothing that would make one
+    # name able to impersonate another in a chat line.
+    if any(ch in name for ch in "\r\n\t") or name != name.strip():
+        raise HTTPException(status_code=400, detail="No line breaks in a name.")
+    return name
+
+
+@app.post("/api/world/register")
+def register(body: Registration, request: Request) -> dict:
+    _rate("register", _client_ip(request), LIMIT_REGISTER)
+    name = _check_name(body.name)
+    if len(body.password or "") < MIN_PASSWORD:
+        raise HTTPException(status_code=400,
+                            detail="A password is at least %d characters."
+                                   % MIN_PASSWORD)
+    # Asked first so the common case gets a clear answer; the UNIQUE index
+    # is what actually decides it (see worldstore.register).
+    if ws.name_taken(name):
+        raise HTTPException(status_code=409,
+                            detail="That name is taken. Pick another.")
+    try:
+        pid, token = ws.register(name, body.password, body.email,
+                                 body.mail_ok)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"ok": True, "name": name, "token": token, "id": pid}
+
+
+@app.post("/api/world/login")
+def login(body: Login, request: Request) -> dict:
+    _rate("login", _client_ip(request), LIMIT_REGISTER * 3)
+    pid = ws.check_password(body.name or "", body.password or "")
+    if pid is None:
+        # One message for both halves. Saying "no such user" tells a
+        # stranger which names exist, which is the first half of guessing
+        # a password.
+        raise HTTPException(status_code=401,
+                            detail="Wrong name or password.")
+    token = ws.issue_token(pid)
+    who = ws.whoami(token)
+    return {"ok": True, "name": who["name"], "token": token}
+
+
+@app.get("/api/world/me")
+def me(request: Request) -> dict:
+    who = _me(request)
+    return {"ok": True, **{k: who[k] for k in ("name", "email", "mail_ok",
+                                               "since")}}
+
+
+@app.post("/api/world/logout")
+def logout(request: Request) -> dict:
+    ws.forget_token(request.headers.get("x-world-token", ""))
+    return {"ok": True}
+
+
+# -------------------------------------------------------------- files
+
+@app.post("/api/world/upload")
+async def upload(request: Request, name: str = "", kind: str = "file",
+                 descr: str = "") -> dict:
+    """Body IS the file. Metadata is in the query string — see the header.
+
+    `folder` means the body is a tar of one; this service never unpacks
+    it, and deliberately: expanding somebody's archive server-side is how
+    you get a zip-slip write outside the directory you meant. It is bytes
+    in and the same bytes out, and the client that asked for it is the
+    one that expands it, into a place it chose.
+    """
+    who = _me(request)
+    _rate("upload", _client_ip(request), LIMIT_UPLOAD)
+
+    if kind not in ("file", "folder"):
+        raise HTTPException(status_code=400, detail="kind is file or folder.")
+    data = await request.body()
+    if not data:
+        raise HTTPException(status_code=400, detail="Nothing was uploaded.")
+    if len(data) > MAX_UPLOAD:
+        raise HTTPException(
+            status_code=413,
+            detail="Too big — %d MB is the limit." % (MAX_UPLOAD // 1048576))
+
+    safe = ws.safe_name(name)
+    item_id = ws.add_item(who["id"], safe, kind, (descr or "")[:MAX_DESCR],
+                          data)
+    return {"ok": True, "id": item_id, "name": safe, "bytes": len(data)}
+
+
+@app.post("/api/world/item/{item_id}/image")
+async def put_image(item_id: int, request: Request) -> dict:
+    """A PNG preview. Its own request so neither end holds two blobs."""
+    who = _me(request)
+    it = ws.item(item_id)
+    if not it:
+        raise HTTPException(status_code=404, detail="No such item.")
+    if it["owner"] != who["name"]:
+        raise HTTPException(status_code=403, detail="Not yours.")
+    data = await request.body()
+    if len(data) > MAX_IMAGE:
+        raise HTTPException(status_code=413, detail="Image too big.")
+    # Checked by MAGIC, not by the name — the name is decoration here and
+    # the byte prefix is the only honest answer to "is this a PNG".
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise HTTPException(status_code=400, detail="Images are PNG.")
+    ws.set_image(item_id, data)
+    return {"ok": True}
+
+
+@app.get("/api/world/files")
+def files(limit: int = 60, offset: int = 0, q: str = "") -> dict:
+    return {"ok": True, **ws.items(limit, offset, q)}
+
+
+@app.get("/api/world/item/{item_id}")
+def one_item(item_id: int) -> dict:
+    it = ws.item(item_id)
+    if not it:
+        raise HTTPException(status_code=404, detail="No such item.")
+    return {"ok": True, "item": it}
+
+
+@app.get("/api/world/item/{item_id}/download")
+def download(item_id: int) -> Response:
+    it = ws.item(item_id)
+    if not it:
+        raise HTTPException(status_code=404, detail="No such item.")
+    path = ws.blob_path(item_id)
+    if not path.exists():
+        raise HTTPException(status_code=410, detail="The bytes are gone.")
+    ws.count_get(item_id)
+    # octet-stream ALWAYS. Serving a guessed content type is how a shared
+    # file becomes a page that runs in whoever opened it — and this
+    # server has no business guessing what somebody else's bytes are.
+    return Response(
+        content=path.read_bytes(),
+        media_type="application/octet-stream",
+        headers={"Content-Disposition":
+                 'attachment; filename="%s"' % ws.safe_name(it["name"]),
+                 "X-World-Name": ws.safe_name(it["name"]),
+                 "X-World-Kind": it["kind"]})
+
+
+@app.get("/api/world/item/{item_id}/image")
+def get_image(item_id: int) -> Response:
+    path = ws.image_path(item_id)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="No image.")
+    return Response(content=path.read_bytes(), media_type="image/png")
+
+
+@app.delete("/api/world/item/{item_id}")
+def remove(item_id: int, request: Request) -> dict:
+    who = _me(request)
+    if not ws.delete_item(item_id, who["id"]):
+        raise HTTPException(status_code=404,
+                            detail="No such item of yours.")
+    return {"ok": True}
+
+
+# --------------------------------------------------------------- chat
+
+class Said(BaseModel):
+    text: str
+
+
+@app.get("/api/world/chat")
+def chat(since: int = 0, limit: int = 80) -> dict:
+    """Polled, not pushed, and that is the right shape here.
+
+    A websocket would save a request every few seconds and cost a
+    connection this machine has to hold open through sleep, a lost
+    network and a tab in the background — on a client whose `net.py` is
+    deliberately non-blocking with no persistent socket at all. `since`
+    makes the poll cheap: it answers with what is NEW, so a quiet room
+    costs an empty list.
+    """
+    return {"ok": True, **ws.messages(since, limit)}
+
+
+@app.post("/api/world/chat")
+def say(body: Said, request: Request) -> dict:
+    who = _me(request)
+    _rate("chat", _client_ip(request), LIMIT_CHAT)
+    text = (body.text or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Say something.")
+    # Newlines collapse: the client draws this into a textgrid row, and a
+    # message that can span lines can also draw itself over the room.
+    text = " ".join(text.split())[:MAX_MSG]
+    return {"ok": True, "id": ws.say(who["id"], text)}

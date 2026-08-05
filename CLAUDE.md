@@ -3830,6 +3830,84 @@ directory that EXISTS and is empty, which every build then fails on much
 later and much less clearly. micropython carries a special-cased
 "micropython-lib not initialized" error for exactly that shape.
 
+## TULIP WORLD
+
+`world` is the BBS: a board of files and folders people share, and one
+chat room. `server/world_api.py` + `server/worldstore.py` are the
+service; `apps/world.py` is the app (**not yet written** — the server is
+the part that exists today).
+
+**A THIRD Railway service, and it earns that on state.** friend needs an
+Anthropic key, takes a minute and is rate-limited against a bill;
+asset-search is a static index with nothing to lose. This one is the
+only one of the three holding something somebody would MISS — accounts,
+uploads, a chat log — so it is the only one that wants a VOLUME, and
+folding it into friend would mean friend's restarts dropping somebody's
+upload. `railway.json` already picks the app by variable, so the third
+service is `RAILWAY_APP_MODULE=world_api` and no new file.
+
+**UPLOADS ARE A RAW BODY, AND THAT IS A MEMORY DECISION.** Both obvious
+answers cost more than they look. multipart needs `python-multipart`
+here and a parser in `net.py` that does not exist and should not.
+JSON+base64 — which is what `/api/assets/pngs` does for a screenful of
+sprites — is right for kilobytes and wrong here: base64 is 4 bytes out
+for every 3 in, so a 6 MB folder becomes an 8 MB string that must exist
+AT THE SAME TIME as the bytes it was built from, on a machine whose heap
+is smaller than that. So the body IS the file and the metadata rides in
+the query string, where percent-encoding carries a unicode description
+with nobody writing a parser. `net.py` already takes a `bytes` body and
+arbitrary headers, so the client side is one call. The preview image is
+a SECOND request against the item for the same reason: one blob per
+request means neither end ever holds two.
+
+**THE BLOB IS NEVER NAMED BY THE UPLOADER.** A payload lives at
+`WORLD_DIR/blob/<id>`, an integer the store assigned; the typed name is
+a column. That is the whole answer to path traversal, and it is worth
+doing this way round rather than sanitising and hoping — `../../etc` and
+a name that is four thousand NULs are just strings in a TEXT column,
+because nothing ever opens them. `safe_name()` still exists for what the
+CLIENT writes to its own disk, where a bug costs one machine. Downloads
+are `application/octet-stream` always: guessing a content type is how a
+shared file becomes a page that runs in whoever opened it.
+
+**A FOLDER IS A TAR THE SERVER NEVER OPENS.** `kind=folder` means the
+body is an archive; expanding it server-side is how you get a zip-slip
+write outside the directory you meant. Bytes in, same bytes out, and the
+client that asked for it expands it into a place it chose.
+micropython-lib carries `tarfile` and `tarfile-write`, so the client can
+do both ends — they will need `require()` in the manifest for the frozen
+targets.
+
+Passwords are pbkdf2-hmac-sha256 with a per-user salt, from hashlib,
+because the deploy installs its dependency list into a build stage
+before the source exists and every added package is a real cost. argon2
+would be better and this should change the day it outgrows a hobby
+board; the round count is stored PER ROW, so raising it leaves old rows
+verifying. Tokens are `secrets` output stored as their own sha256 — no
+slow hash needed for 32 random bytes, but a leaked database hands over
+no live sessions. A wrong password and an unknown name give the SAME
+answer, or the error tells a stranger which names exist.
+
+Chat is POLLED, not pushed, and `since=` makes that cheap — a quiet room
+costs an empty list. A websocket would save a request every few seconds
+and cost a connection to hold open through sleep, a lost network and a
+backgrounded tab, on a client whose `net.py` is deliberately
+non-blocking with no persistent socket at all.
+
+`make test-world-api` drives every route against a TEMPORARY store —
+including the ones an attacker would try: the traversal name checked
+from both ends, a non-PNG refused by its magic rather than its name, one
+person unable to touch another's item, and the size cap REFUSING rather
+than truncating (a silently truncated upload is a corrupt file somebody
+downloads later). `make world-server` runs it locally on :8079.
+
+**Still to build**: the app itself — two tabs (files as a grid with a
+detail view and download, chat as a textgrid), the sign-in flow that
+saves the token to prefs, an upload button with a file picker, folder
+tar/untar on the client, overwrite confirmation on download, and a
+`world` object bound in tulip.py so `world.download(file)` works at the
+prompt the way `friend` does.
+
 ## Build & test
 
 ```
@@ -3882,6 +3960,12 @@ make test-friend  # headless: everything a screenshot of a chat window
                   # word and does not eat /help's columns, the scroll
                   # clamped at both ends, and /quit going through the
                   # frame rather than tearing down the group it is in
+make test-world-api # TULIP WORLD's server against a temporary store:
+                  # every route, plus what an attacker would try -- a
+                  # traversing name checked from both ends, a non-PNG
+                  # refused by its magic, one person unable to touch
+                  # another's item, and the size cap refusing rather
+                  # than truncating
 make test-api     # every call docs/tulip5_api.md documents, actually
                   # run -- plus every module name the markdown mentions,
                   # checked to exist. A doc whose examples do not run is

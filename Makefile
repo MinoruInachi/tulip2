@@ -962,6 +962,18 @@ asset-server: $(FRIEND_VENV)/bin/uvicorn
 test-asset-api: $(FRIEND_VENV)/bin/uvicorn
 	$(FRIEND_VENV)/bin/python tools/test_asset_api.py
 
+# TULIP WORLD: the BBS and file board. The THIRD service in this repo,
+# and the only one that holds state somebody would miss -- so on Railway
+# it wants a VOLUME, with WORLD_DIR pointing into it. Locally it defaults
+# to /tmp and says so on /health.
+world-server: $(FRIEND_VENV)/bin/uvicorn
+	$(FRIEND_VENV)/bin/uvicorn world_api:app --host 127.0.0.1 --port 8079 \
+		--app-dir server --reload
+
+# Runs against a temporary store, so it never touches a real one.
+test-world-api: $(FRIEND_VENV)/bin/uvicorn
+	$(FRIEND_VENV)/bin/python tools/test_world_api.py
+
 # atlas end to end: the service on a port, the app driven against it, and
 # a real sprite saved into a real folder. Needs the network -- the art is
 # in surfer's repo -- and skips itself where fastapi is not installed.
@@ -1002,7 +1014,7 @@ friend-eval:
 
 friend-try:
 	curl -s localhost:8077/api/friend/generate 		-H 'content-type: application/json' 		-d '{"request":"$(ASK)","app":"$(APP)"}' | python3 -m json.tool
-.PHONY: friend-refresh friend-server test-friend-api test-asset-api test-atlas asset-server friend-try friend-eval friend-lessons
+.PHONY: friend-refresh friend-server test-friend-api test-asset-api world-server test-world-api test-atlas asset-server friend-try friend-eval friend-lessons
 
 clean:
 	rm -rf build

@@ -1,0 +1,265 @@
+"""Headless test of the TULIP WORLD service — `make test-world-api`.
+
+Runs against a TEMPORARY store, so it never touches a real one: `WORLD_DIR`
+is pointed at a fresh directory before `worldstore` is imported, because
+that module reads the env var at import time and a test that had to
+remember to reset it would eventually forget.
+
+What is worth asserting here is what a client depends on and what an
+attacker would try, which are mostly the same list seen from two sides:
+
+  * a name is taken exactly once, whatever case it was typed in;
+  * a token is required by everything that writes, and one person cannot
+    touch another's item;
+  * THE BYTES COME BACK IDENTICAL — that is the entire promise of a file
+    board, and base64/encoding bugs are exactly what break it silently;
+  * a name like `../../etc/passwd` is stored and returned INERT, and the
+    blob it points at is an integer on disk. This is the one that would
+    matter most if it broke, so it is checked from both ends;
+  * the caps actually refuse rather than truncating, because a silently
+    truncated upload is a corrupt file somebody downloads later.
+"""
+import os
+import shutil
+import sys
+import tempfile
+
+# Before the import, for the reason in the docstring.
+# UNDER /tmp deliberately: `durable()` decides by that prefix (the same
+# heuristic friend's store.py uses), and macOS's default temp dir is
+# /var/folders, which would quietly report itself as a durable volume
+# and leave the ephemeral branch untested.
+TMP = tempfile.mkdtemp(prefix="tulip_world_test_", dir="/tmp")
+os.environ["WORLD_DIR"] = TMP
+# The real cost is right for a server and wrong for a test that makes a
+# dozen accounts; the schema stores rounds per row, so this is honest.
+os.environ["WORLD_PBKDF2_ROUNDS"] = "1000"
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "server"))
+
+try:
+    from fastapi.testclient import TestClient
+except ImportError:
+    print("test-world-api: no fastapi here — "
+          "pip install -r server/requirements.txt")
+    shutil.rmtree(TMP, ignore_errors=True)
+    sys.exit(0)
+
+import world_api                                    # noqa: E402
+import worldstore as ws                             # noqa: E402
+
+fails = []
+
+
+def check(what, ok, detail=""):
+    if not ok:
+        fails.append("%s %s" % (what, detail))
+    print("%-56s %s%s" % (what, "ok" if ok else "FAIL",
+                          "" if ok else "  " + detail))
+
+
+c = TestClient(world_api.app)
+with c:                                     # fires the startup hook
+    # ---- signing up ----------------------------------------------------
+    r = c.post("/api/world/register",
+               json={"name": "brian", "password": "hunter2hunter2",
+                     "email": "b@example.com", "mail_ok": True})
+    check("register returns a token", r.status_code == 200 and
+          len(r.json().get("token", "")) > 20, str(r.status_code))
+    TOK = r.json()["token"]
+
+    r = c.post("/api/world/register",
+               json={"name": "BRIAN", "password": "somethingelse1"})
+    check("a taken name is refused whatever the case", r.status_code == 409,
+          str(r.status_code))
+
+    r = c.post("/api/world/register",
+               json={"name": "shorty", "password": "abc"})
+    check("a short password is refused", r.status_code == 400,
+          str(r.status_code))
+
+    r = c.post("/api/world/login",
+               json={"name": "brian", "password": "wrong-password"})
+    check("a wrong password is refused", r.status_code == 401,
+          str(r.status_code))
+
+    r = c.post("/api/world/login",
+               json={"name": "nobody-at-all", "password": "wrong-password"})
+    check("an unknown name gives the SAME answer", r.status_code == 401 and
+          "Wrong name or password" in r.json().get("detail", ""),
+          "leaks which names exist")
+
+    r = c.post("/api/world/login",
+               json={"name": "brian", "password": "hunter2hunter2"})
+    check("login returns a working token", r.status_code == 200 and
+          len(r.json().get("token", "")) > 20, str(r.status_code))
+
+    r = c.get("/api/world/me", headers={"X-World-Token": TOK})
+    check("me() knows who I am", r.json().get("name") == "brian")
+
+    # a second person, for the ownership checks
+    r = c.post("/api/world/register",
+               json={"name": "someone_else", "password": "password-two"})
+    OTHER = r.json()["token"]
+
+    # ---- uploading -----------------------------------------------------
+    r = c.post("/api/world/upload?name=notes.txt&kind=file",
+               content=b"hello world")
+    check("upload without a token is refused", r.status_code == 401,
+          str(r.status_code))
+
+    BLOB = bytes(range(256)) * 64           # every byte value, twice over
+    r = c.post("/api/world/upload?name=demo.bin&kind=file&descr=every%20byte",
+               content=BLOB, headers={"X-World-Token": TOK})
+    check("upload accepted", r.status_code == 200, str(r.status_code))
+    ITEM = r.json()["id"]
+
+    r = c.get("/api/world/item/%d/download" % ITEM)
+    check("THE BYTES COME BACK IDENTICAL", r.content == BLOB,
+          "%d bytes in, %d out" % (len(BLOB), len(r.content)))
+    check("download is octet-stream, never a guess",
+          r.headers.get("content-type", "").startswith(
+              "application/octet-stream"),
+          r.headers.get("content-type", ""))
+
+    r = c.get("/api/world/item/%d" % ITEM)
+    it = r.json()["item"]
+    check("the description survived the query string",
+          it["descr"] == "every byte", it["descr"])
+    check("the item knows its owner", it["owner"] == "brian", it["owner"])
+
+    r = c.post("/api/world/upload?name=&kind=file", content=b"x",
+               headers={"X-World-Token": TOK})
+    check("a nameless upload gets a fallback name",
+          r.status_code == 200 and r.json()["name"] == "untitled",
+          r.json().get("name", ""))
+
+    r = c.post("/api/world/upload?name=x&kind=sideways", content=b"x",
+               headers={"X-World-Token": TOK})
+    check("an unknown kind is refused", r.status_code == 400,
+          str(r.status_code))
+
+    r = c.post("/api/world/upload?name=empty&kind=file", content=b"",
+               headers={"X-World-Token": TOK})
+    check("an empty upload is refused", r.status_code == 400,
+          str(r.status_code))
+
+    big = b"\0" * (world_api.MAX_UPLOAD + 1)
+    r = c.post("/api/world/upload?name=big&kind=file", content=big,
+               headers={"X-World-Token": TOK})
+    check("an oversized upload is REFUSED, not truncated",
+          r.status_code == 413, str(r.status_code))
+
+    # ---- the traversal case, from both ends -----------------------------
+    r = c.post("/api/world/upload?name=..%2F..%2Fetc%2Fpasswd&kind=file",
+               content=b"not really passwd", headers={"X-World-Token": TOK})
+    evil = r.json()
+    check("a traversing name is neutered on the way in",
+          "/" not in evil["name"] and ".." not in evil["name"],
+          evil["name"])
+    check("...and the blob on disk is an integer",
+          ws.blob_path(evil["id"]).exists() and
+          ws.blob_path(evil["id"]).name == str(evil["id"]))
+    r = c.get("/api/world/item/%d/download" % evil["id"])
+    disp = r.headers.get("content-disposition", "")
+    fname = disp.split('filename="', 1)[-1].rstrip('"') if '"' in disp else ""
+    check("...and the filename it hands back is inert",
+          fname and "/" not in fname and "\\" not in fname
+          and ".." not in fname, repr(disp))
+    # the belt-and-braces one: nothing was created outside the store
+    check("nothing was written outside WORLD_DIR",
+          not os.path.exists("/tmp/etc/passwd"))
+
+    # ---- images --------------------------------------------------------
+    PNG = (b"\x89PNG\r\n\x1a\n" + b"\x00" * 40)
+    r = c.post("/api/world/item/%d/image" % ITEM, content=PNG,
+               headers={"X-World-Token": TOK})
+    check("a PNG preview attaches", r.status_code == 200, str(r.status_code))
+    r = c.post("/api/world/item/%d/image" % ITEM, content=b"GIF89a not a png",
+               headers={"X-World-Token": TOK})
+    check("a non-PNG is refused by its MAGIC", r.status_code == 400,
+          str(r.status_code))
+    r = c.post("/api/world/item/%d/image" % ITEM, content=PNG,
+               headers={"X-World-Token": OTHER})
+    check("somebody else cannot attach an image to my item",
+          r.status_code == 403, str(r.status_code))
+    r = c.get("/api/world/item/%d/image" % ITEM)
+    check("the preview comes back as a png",
+          r.status_code == 200 and r.content == PNG)
+
+    # ---- listing -------------------------------------------------------
+    r = c.get("/api/world/files")
+    lst = r.json()
+    # THREE, not six: the nameless, the oversized and the empty were
+    # refused, so a listing of three is the assertion that they really
+    # were refused rather than stored under some fallback.
+    check("the listing has exactly the accepted uploads", lst["total"] == 3,
+          str(lst["total"]))
+    check("the listing is newest first",
+          lst["items"][0]["ts"] >= lst["items"][-1]["ts"])
+    r = c.get("/api/world/files?q=every")
+    check("search finds by description", r.json()["total"] == 1,
+          str(r.json()["total"]))
+
+    # ---- deleting ------------------------------------------------------
+    r = c.delete("/api/world/item/%d" % ITEM,
+                 headers={"X-World-Token": OTHER})
+    check("somebody else cannot delete my item", r.status_code == 404,
+          str(r.status_code))
+    r = c.delete("/api/world/item/%d" % evil["id"],
+                 headers={"X-World-Token": TOK})
+    check("I can delete my own", r.status_code == 200, str(r.status_code))
+    check("...and the blob really went",
+          not ws.blob_path(evil["id"]).exists())
+
+    # ---- chat ----------------------------------------------------------
+    r = c.post("/api/world/chat", json={"text": "hello world"})
+    check("chat without a token is refused", r.status_code == 401,
+          str(r.status_code))
+
+    c.post("/api/world/chat", json={"text": "first"},
+           headers={"X-World-Token": TOK})
+    c.post("/api/world/chat", json={"text": "second"},
+           headers={"X-World-Token": OTHER})
+    r = c.get("/api/world/chat")
+    m = r.json()
+    check("chat comes back OLDEST FIRST",
+          [x["text"] for x in m["messages"]] == ["first", "second"],
+          str([x["text"] for x in m["messages"]]))
+    check("a message knows who said it",
+          m["messages"][1]["who"] == "someone_else")
+
+    r = c.get("/api/world/chat?since=%d" % m["last"])
+    check("since= makes a quiet room cost an empty list",
+          r.json()["messages"] == [])
+
+    c.post("/api/world/chat", json={"text": "a\nb\nc"},
+           headers={"X-World-Token": TOK})
+    r = c.get("/api/world/chat?since=%d" % m["last"])
+    check("newlines collapse so a message cannot draw over the room",
+          r.json()["messages"][0]["text"] == "a b c",
+          repr(r.json()["messages"][0]["text"]))
+
+    r = c.post("/api/world/chat", json={"text": "   "},
+               headers={"X-World-Token": TOK})
+    check("an empty message is refused", r.status_code == 400,
+          str(r.status_code))
+
+    # ---- health --------------------------------------------------------
+    r = c.get("/health")
+    h = r.json()
+    check("health reports the store", h["ok"] and h["store"]["people"] == 2,
+          str(h.get("store")))
+    check("health admits an ephemeral store",
+          h["store"]["durable"] is False, "TMP should not be durable")
+
+shutil.rmtree(TMP, ignore_errors=True)
+
+print()
+if fails:
+    print("test-world-api: %d FAILED" % len(fails))
+    for f in fails:
+        print("  " + f)
+    sys.exit(1)
+print("test-world-api: all good")
