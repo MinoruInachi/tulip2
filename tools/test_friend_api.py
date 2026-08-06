@@ -132,6 +132,19 @@ cut = "Here.\n\n```python\nimport ui\nscr = ui.UIScreen('a')\nscr.pre"
 code, _, _ = friend_api.split_answer(cut)
 check("an UNCLOSED fence is still code", "UIScreen" in code, code)
 
+# ...AND A CLOSING FENCE IS NOT AN OPENING ONE. The fallback above had an
+# OPTIONAL language tag, so it matched the ``` that CLOSES a block just
+# as happily — and handed back whatever followed it. An answer that
+# closed its code block properly and then said a sentence about it
+# therefore compiled the SENTENCE, and failed at line 1 with the note.
+tail = ("```python\nimport ui\nscr = ui.UIScreen('a')\n```\n\n"
+        "Circles now bounce off both paddles without changing the score.\n")
+code, _, note = friend_api.split_answer(tail)
+check("a sentence AFTER a closed block is not the app",
+      "UIScreen" in code and "Circles" not in code, repr(code[:60]))
+ok, why = friend_api.validate(code)
+check("...so the answer validates instead of failing on prose", ok, why)
+
 print("\n== art must already exist")
 check("the index is installed", assets.have_index(),
       "run: cut -f1,3 surfer/assets/kenney/lib/index.tsv > "

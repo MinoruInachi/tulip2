@@ -183,7 +183,20 @@ def split_answer(raw: str) -> tuple[str, str, str]:
         # usually fails to parse and gets the corrective retry, which is
         # the right outcome, but one that merely lost its trailing
         # newline is fine and would have been thrown away.
-        m = re.search(r"```(?:python|py)?[ \t]*\n(.*)$", raw or "", re.S)
+        # THE TAG IS MANDATORY HERE, and that is the whole guard. It was
+        # optional — `(?:python|py)?` — which means this also matches a
+        # CLOSING fence, since a closing ``` is likewise three backticks
+        # and a newline. So an answer whose code block closed normally
+        # and was followed by a sentence handed that SENTENCE back as the
+        # app, and it failed to compile at line 1.
+        #
+        # Reported from the bench as
+        #   the code does not parse: line 1, invalid syntax --
+        #   'Circles now bounce off both paddles without changing the score.'
+        # which is the note, not the program. An opening fence carries a
+        # language and a closing one never does, so requiring it tells
+        # them apart exactly.
+        m = re.search(r"```(?:python|py)[ \t]*\n(.*)$", raw or "", re.S)
         if m and "```" not in m.group(1):
             code = m.group(1)
     if not code:
