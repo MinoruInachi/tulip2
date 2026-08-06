@@ -694,7 +694,30 @@ def generate(request_text: str, app_name: str,
     # has just worked out cannot start. So it gets the same treatment
     # every other fault here gets: name it, ask again, and refuse if the
     # second answer is no better.
-    have = tuple(n for n in (files or ()) if n.endswith(".png"))
+    # WHAT THE FOLDER ALREADY HOLDS, and this read the wrong half of the
+    # message for as long as it has existed. The client does not send a
+    # file per picture — it sends ONE entry, `assets`, whose VALUE is the
+    # names one per line (read_app in friend.py; the bytes are
+    # deliberately not sent). Iterating `files` yields its KEYS —
+    # `main.py`, `assets` — and neither ends in `.png`, so `have` was
+    # ALWAYS EMPTY and every picture an app already had looked invented.
+    #
+    # The cost was not a wrong note, it was three wasted turns: on every
+    # update `_art` called the existing art missing, and the retry told
+    # the model "these do not exist, the app cannot start" — so it went
+    # off to search and re-declare the art instead of doing the thing
+    # that was actually asked for. Reported as "I've tried 3 turns to get
+    # it to scale sprites", with `[friend] art missing for
+    # explosion1.png - asking again` in the log for each of them.
+    #
+    # prompt.py reads the same field CORRECTLY ("this app's folder
+    # already has these pictures"), so the two halves of one fact
+    # disagreed inside a single request.
+    have = tuple(n.strip() for n in
+                 (files or {}).get("assets", "").splitlines() if n.strip())
+    # ...and any key that IS a picture, so a client that sends them that
+    # way instead is not a silent regression.
+    have += tuple(n for n in (files or ()) if n.endswith(".png"))
     art = _art(code, manifest, have)
     if art["missing"]:
         print("[friend] art missing for %s - asking again"

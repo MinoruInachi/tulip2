@@ -608,6 +608,22 @@ images on a small machine to do what one attribute does, and on the
 device that scale is the PPA's hardware block. Pick the size here when
 there is ONE size you draw at; reach for `scale` the moment there are
 several. At most 12 assets.
+
+**BUT AN ANIMATION CANNOT BE SCALED, so ask for THOSE at each size you
+need.** `art.node` gives back a playing filmstrip when the file is an
+animated one, and a filmstrip takes no transform — setting `.scale` on
+it does nothing at all, silently, which is far worse than an error
+because the code looks right and the picture never changes. So a still
+picture at three sizes is ONE line here and three `scale`s; an
+ANIMATION at three sizes is three lines here, with three names:
+
+    boom_small.png  = <path> @ 24
+    boom_mid.png    = <path> @ 48
+    boom_big.png    = <path> @ 96
+
+If you are unsure whether the art you picked is animated, assume it is
+when its name or the request says it moves — an explosion, a walk, a
+flame — and give it a line per size.
 """
 
 TOOL = {

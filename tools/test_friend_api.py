@@ -274,6 +274,28 @@ _f = friend_api._art('art.node("ship.png", 0, 0)', "", have=("ship.png",))
 check("...while a picture the folder already has is fine",
       not _f["missing"], str(_f["missing"]))
 
+print("\n== art the folder ALREADY has is not missing art")
+# THE THREE-WASTED-TURNS BUG. The client sends one `assets` entry whose
+# VALUE is the picture names, one per line — not a file per picture. The
+# server iterated the KEYS, so `have` was always empty, every existing
+# picture looked invented, and every update spent its retry being told
+# "these do not exist" instead of doing what was asked. The log said
+# `art missing for explosion1.png - asking again` three times in a row.
+_CODE = 'import art\nself.ui.add(art.node("explosion1.png", 10, 20))\n'
+_files = {"main.py": _CODE, "assets": "explosion1.png\nship.png"}
+_have = tuple(n.strip() for n in _files.get("assets", "").splitlines()
+              if n.strip())
+check("the art names come out of the `assets` VALUE, not the keys",
+      "explosion1.png" in _have, str(_have))
+_g = friend_api._art(_CODE, "", have=_have)
+check("...so a picture the folder has is NOT reported missing",
+      not _g["missing"], str(_g["missing"]))
+# ...and the negative, or the check above would pass on a version that
+# simply never reports anything.
+_h = friend_api._art(_CODE, "", have=())
+check("...while one nothing has still is",
+      "explosion1.png" in _h["missing"], str(_h["missing"]))
+
 print("\n== the guidance describes the format the server ACCEPTS")
 # The system prompt and this block are concatenated into one system
 # text, and they disagreed: prompt.py says "THERE IS NO assets module"
