@@ -572,21 +572,42 @@ may remember a Kenney FILENAME from somewhere else — `enemyRed1.png`,
 `playerShip1_blue.png` — and the folder you remember with it is very
 often wrong. Search, then copy.
 
-To use art, emit an ```assets block BEFORE the code, one line each:
+To use art, emit an ```assets block BEFORE the code, one line each.
+**THE NAME ON THE LEFT IS A FILE NAME**: lower case letters, digits and
+underscores, ending `.png`. It is not a constant — it is the file the
+server writes into the app's folder and the name your code opens.
 
-    SHIP = 2d/Simple Space/ship_A.png @ 48
-    ROCK = 2d/Simple Space/meteor_A.png @ 32
+    ship.png = 2d/Simple Space/ship_A.png @ 48
+    rock.png = 2d/Simple Space/meteor_A.png @ 32
+
+A NAME LIKE `SHIP` OR `BG_TILE` IS REFUSED and the picture is not
+written, so the app then crashes on the first frame that draws it.
+Capitalised names belong in the SEARCH — `EXPLOSION1` is how atlas
+shows a sprite somebody picked — never on the left of these lines.
+
+There is no `assets` module and nothing to import. The code opens the
+file by name:
+
+    import art
+    self.ui.add(art.node("ship.png", x, y))
 
 The number is the size in pixels it is baked at (4..256, square, aspect
-kept, transparent padding trimmed). The server bakes those into an
-`assets.py` next to your app, so the code does:
+kept, transparent padding trimmed). It is a CEILING: art already
+smaller than it arrives at its own size rather than being blown up.
 
-    import assets, surfer
-    ship_img = surfer.image(assets.SHIP)
-    sp = surfer.sprite(ship_img, x, y)
+**ASK FOR A PICTURE ONCE, AT THE BIGGEST SIZE YOU DRAW IT, AND SCALE ON
+THE DEVICE FOR THE REST.** If the same art has to appear at several
+sizes — a row of explosions, near and far trees, a zoom — that is
+`sp.scale` (uniform, 1/16..16) on the sprite, not two lines here:
 
-At most 12 assets. Bake at the size you will draw at — a sprite scaled
-at runtime costs a transformed blit on every frame, for ever.
+    sp = art.node("boom.png", x, y)
+    sp.scale = 0.5                      # ...and 1.0, and 2.0, elsewhere
+
+Asking for the same path twice at two sizes is two downloads and two
+images on a small machine to do what one attribute does, and on the
+device that scale is the PPA's hardware block. Pick the size here when
+there is ONE size you draw at; reach for `scale` the moment there are
+several. At most 12 assets.
 """
 
 TOOL = {

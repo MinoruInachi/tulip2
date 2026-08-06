@@ -701,13 +701,24 @@ def generate(request_text: str, app_name: str,
               % ", ".join(sorted(art["missing"])), flush=True)
         messages.append({"role": "assistant",
                          "content": echoable(resp.content)})
+        # LED BY THE REASON, not by a guess at it. This said "These do
+        # not exist", which is one of the two things that can be wrong
+        # and was the wrong one for the failure that prompted this: the
+        # art existed perfectly well and the NAME was illegal, so the
+        # model was told to go and search for a picture it had already
+        # found. Both causes read correctly off why_missing.
         messages.append({"role": "user", "content":
-                         "These do not exist, so the app cannot start: %s\n"
-                         "Call search_assets to find what IS there, then "
-                         "output the whole file again with a corrected "
-                         "```assets block. If nothing suitable exists for "
-                         "one of them, draw THAT one with shapes and take "
-                         "its name out of the assets block."
+                         "The app cannot start, because the code draws "
+                         "pictures it will not have: %s\n"
+                         "If the NAME was refused, the left-hand side of an "
+                         "assets line is a file name — lower case letters, "
+                         "digits and _, ending .png — and the code must "
+                         "open that same name. If the PATH does not exist, "
+                         "call search_assets to find what does. Then output "
+                         "the whole file again with a corrected ```assets "
+                         "block. If nothing suitable exists for one of "
+                         "them, draw THAT one with shapes and take its name "
+                         "out of the assets block."
                          % "; ".join(art["why_missing"])})
         resp = call(True)
         while getattr(resp, "stop_reason", "") == "tool_use":
@@ -743,9 +754,15 @@ def generate(request_text: str, app_name: str,
         # Nothing is written. An app that cannot start is not a smaller
         # win than no app; it is a crash with a filename on it.
         ok = False
-        why = ("the art it asked for is not in the Kenney library, and the "
-               "code needs it: %s. Ask again and say what to draw with "
-               "shapes instead" % "; ".join(art["why_missing"]))
+        # AND THE SAME HERE, because this sentence is the one a PERSON
+        # reads. "the art it asked for is not in the Kenney library"
+        # asserts a cause the reason may flatly contradict — reported
+        # from a Tulip as that line under a complaint about a NAME, for
+        # a picture the person had picked out of atlas themselves and
+        # could see was there. Say what is wrong; do not diagnose it.
+        why = ("the code draws art it will not have: %s. Ask again and say "
+               "what to draw with shapes instead"
+               % "; ".join(art["why_missing"]))
 
     out_files: dict[str, str] = {}
     pngs: dict[str, bytes] = {}
@@ -804,10 +821,24 @@ def _art(code: str, manifest: str, have: tuple = ()) -> dict:
     # no-op, so there is nothing to guard against.
     wants, bad = assets.parse_manifest(manifest)
     out["problems"] += bad
+    # WHAT THE MANIFEST ASKED FOR, INCLUDING THE LINES THAT WERE WRONG —
+    # and the `.png` test that used to be here is exactly how a broken
+    # app shipped. A line reading `BG_TILE = <path> @ 64` has a head
+    # that does not end in `.png`, so it was not "asked" for by anything
+    # and the check below had nothing to compare the code against: the
+    # bad name became a NOTE under "wrote main.py" and the app crashed
+    # on its first frame with `no BG_TILE.png in this app's folder`.
+    #
+    # A head is whatever is left of the `=`. Whether it is a legal file
+    # name is `parse_manifest`'s question and it has already answered it;
+    # this one only has to know that the model meant to have a picture.
     asked = set()
     for line in manifest.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
         head = line.split("=")[0].strip()
-        if head.endswith(".png"):
+        if head:
             asked.add(head)
     got = {n for n, _p, _s in wants}
     for name in sorted(asked - got):
@@ -815,8 +846,14 @@ def _art(code: str, manifest: str, have: tuple = ()) -> dict:
         # never draws is litter, not a crash.
         if name in code:
             out["missing"].add(name)
+            # THE REASON, and it has to be found by SEARCHING rather than
+            # by prefix: parse_manifest writes a name-shaped complaint as
+            # `'BG_TILE' is not a file name ...`, quoted and not
+            # colon-terminated, so a startswith test fell through to the
+            # bare name and the model was told which picture was missing
+            # without being told what was wrong with it.
             out["why_missing"].append(
-                next((b for b in bad if b.startswith(name + ":")), name))
+                next((b for b in bad if name in b), name))
 
     # ...AND THE SAME QUESTION THE OTHER WAY ROUND: a picture the CODE
     # opens that no manifest line ever baked. On a first round that is a
@@ -829,7 +866,15 @@ def _art(code: str, manifest: str, have: tuple = ()) -> dict:
     # STRING rather than on the call, because a name built at runtime is
     # not something a regex can chase and a false alarm here refuses a
     # perfectly good app.
-    for name in sorted(set(re.findall(r"""["']([a-z][a-z0-9_]*\.png)["']""",
+    #
+    # **IT MATCHES ANY NAME, NOT A LEGAL ONE**, and that distinction is
+    # the whole point of the check. The pattern was
+    # `[a-z][a-z0-9_]*\.png`, i.e. exactly the names `_NAME` accepts —
+    # so a code line reading `art.node("BG_TILE.png", ...)` matched
+    # nothing at all and sailed through the one guard whose job is to
+    # catch a picture the app cannot open. The names worth catching here
+    # are precisely the ones that are NOT well formed.
+    for name in sorted(set(re.findall(r"""["']([A-Za-z0-9_.-]+\.png)["']""",
                                       code))):
         if name not in got and name not in have:
             out["missing"].add(name)

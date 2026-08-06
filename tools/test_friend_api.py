@@ -245,6 +245,67 @@ _meta = anim.info(_pngs["walk.png"])
 check("...and the PNG SAYS SO ITSELF, which is what makes art.node play it",
       bool(_meta) and _meta["frames"] == _used[0]["frames"], str(_meta))
 
+print("\n== a NAME the manifest refused must stop the write, not annotate it")
+# THE FAILURE THIS IS FROM, end to end: the guidance still described the
+# old assets.py, so the model wrote `BG_TILE = <path> @ 64` and code that
+# opened "BG_TILE.png". parse_manifest refused the name — correctly — and
+# then BOTH guards missed it, for two different reasons: `asked` only
+# collected heads ending in ".png", and the code scan only matched names
+# that were already well formed. So the refusal became a note under
+# "wrote main.py" and the app crashed on its first frame.
+_BAD = 'import art\nself.ui.add(art.node("BG_TILE.png", 10, 20))\n'
+_d = friend_api._art(_BAD, "BG_TILE = 2d/Simple Space/ship_A.png @ 64")
+check("an ILLEGAL name in the manifest is a complaint",
+      any("not a file name" in p for p in _d["problems"]), str(_d["problems"]))
+check("...and the picture the code opens counts as MISSING",
+      _d["missing"], str(_d["missing"]))
+check("...and the reason says what was wrong, not just which name",
+      any("not a file name" in w for w in _d["why_missing"]),
+      str(_d["why_missing"]))
+
+# ...and the same name with nothing declaring it at all, which is the
+# other half of the same guard.
+_e = friend_api._art(_BAD, "")
+check("a capitalised name the code opens is caught with no manifest at all",
+      "BG_TILE.png" in _e["missing"], str(_e["missing"]))
+# A well-formed name the folder already holds is still NOT a complaint,
+# or every update would refuse itself.
+_f = friend_api._art('art.node("ship.png", 0, 0)', "", have=("ship.png",))
+check("...while a picture the folder already has is fine",
+      not _f["missing"], str(_f["missing"]))
+
+print("\n== the guidance describes the format the server ACCEPTS")
+# The system prompt and this block are concatenated into one system
+# text, and they disagreed: prompt.py says "THERE IS NO assets module"
+# while the art guidance still showed `SHIP = ... ` and `import assets`.
+# The model followed the later of the two, which is this one.
+check("the art guidance shows a FILE name on the left",
+      "ship.png =" in assets.GUIDANCE, "")
+check("...and does not teach the assets.py that no longer exists",
+      "import assets" not in assets.GUIDANCE
+      and "assets.SHIP" not in assets.GUIDANCE)
+# Every example name in the block has to be one parse_manifest accepts,
+# or the guidance is teaching a refusal.
+import re as _re                                      # noqa: E402
+# MANIFEST-SHAPED LINES ONLY — a left side, and a right side that is a
+# bare art path. Deliberately NOT keyed on the left side looking legal,
+# which would skip exactly the `SHIP = ...` this exists to catch; the
+# code examples further down (`sp = art.node(...)`) do not end in a
+# path, so they fall out on the right side instead.
+#
+# The PATH may contain spaces ("2d/Simple Space/ship_A.png"), so the
+# right side is `.+` and not `\S+` — which is how this first extracted
+# nothing at all and passed by finding no examples to object to.
+_ex = _re.findall(r"^\s{4}(\S+)\s*=\s*.+\.png\s*(?:@\s*\d+\s*)?$",
+                  assets.GUIDANCE, _re.M)
+check("every example name in it is one the parser accepts", _ex and
+      all(assets._NAME.match(n) for n in _ex), str(_ex))
+# ...and it must say to scale on the device rather than ask twice: two
+# bakes of one path is two downloads and two images to do what one
+# attribute does.
+check("...and it says to scale on the device rather than re-bake",
+      "scale" in assets.GUIDANCE)
+
 print("\n== what the server says back is DRAWN ON A TULIP")
 # EVERY `detail=` here lands in friend's transcript, which is a
 # TEXTGRID in a mono face — and the mono faces carry Latin-1 and no
