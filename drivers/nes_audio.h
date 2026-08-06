@@ -238,7 +238,29 @@ static void nes_aud_install(void)
  * thing to call and cannot get the platforms out of step. */
 static void nes_aud_set_osc(int osc)
 {
+    uint16_t was = nes_aud_osc;
     nes_aud_osc = (osc < 0) ? 0xffff : (uint16_t)osc;
+#ifdef __EMSCRIPTEN__
+    /* ON WEB THE RING GOES STALE WHILE NOBODY IS LISTENING, because the
+     * consumer there is per-oscillator (nes_aud_render) and simulation mode
+     * points it at no oscillator at all. Whatever was in the ring when the
+     * switch happened would otherwise be the first ~186 ms played on the way
+     * back to direct audio -- a burst of history under the picture. Drop it,
+     * and let produce refill from where the console actually is.
+     *
+     * Safe to touch `r` here and NOWHERE ELSE: this build's output is a
+     * ScriptProcessorNode on the main thread, so the consumer is the same
+     * thread as this call. On every other target `r` belongs to the audio
+     * thread and the producer may not write it -- which costs nothing there,
+     * since amy's block-done hook drains in both modes and the ring never
+     * goes stale in the first place. */
+    if (was != nes_aud_osc) {
+        nes_aud_r = nes_aud_w;   /* empty, not rewound: `w` is the console's */
+        nes_aud_on = false;      /* ...and prime a cushion again, as at start */
+    }
+#else
+    (void)was;
+#endif
 }
 
 /* ---- producer: the app's frame ------------------------------------- */
@@ -397,7 +419,37 @@ static int nes_aud_frames_due_wall(uint32_t now_us)
 
 /* Exactly one frame's worth of samples per emulated frame -- which is what
  * keeps the pitch honest. The count comes from how many frames actually ran,
- * never from a clock, so a dropped or doubled frame carries its own audio. */
+ * never from a clock, so a dropped or doubled frame carries its own audio.
+ *
+ * **THE RENDER IS THE APU'S CLOCK, SO A FULL RING MAY NOT SKIP IT.** Envelopes,
+ * sweeps and length counters are all clocked inside apu_process (nes_host.c
+ * says so where nes_host_apu_view reads them), so `apu_render` is not merely
+ * how the samples are fetched -- it is the only thing that advances the APU
+ * at all. This used to clamp `want` to the room left in the ring and return
+ * early when that was zero, which turns "nobody is listening" into "the APU
+ * stops", and the AMY simulation then reads a FREEZE-FRAME: whichever
+ * channels were sounding at that instant sound for ever.
+ *
+ * It is permanent ON WEB IN SIMULATION MODE, which is how it was reported --
+ * noise that never stops, and only in a browser. The consumer there is
+ * nes_aud_render, gated on `osc == nes_aud_osc`, and simulation mode sets
+ * that to -1 (0xffff) so it matches no oscillator: nothing drains the ring,
+ * so it fills in NES_AUD_RING / 735 frames -- about eleven, a fifth of a
+ * second -- and the APU stops there and then. The stall detector does not
+ * save it: that hands PACING to the wall clock, which keeps the console
+ * asking for frames, straight into a ring with no room. The picture is
+ * unaffected either way -- nes_host_frame runs from its own count in
+ * drivers/nes.c -- so the game plays on over a stuck chord. The desktop
+ * escapes it because its consumer is amy's block-done hook, which drains
+ * every block regardless of which mode is up.
+ *
+ * The same trap is reachable on every target, and this file already
+ * documents the way in: a stalled output device stops the consumer, and
+ * frames_due hands pacing to the wall clock so the console keeps running --
+ * straight into a full ring. So the fix belongs here rather than in the web
+ * path. Render the frames that ran, always; store what fits and drop the
+ * rest, because an overflowed ring is a delivery problem and the emulator's
+ * clock is not. */
 static void nes_aud_produce(int frames)
 {
     int base = nes_host_audio_frame_samples();
@@ -406,16 +458,18 @@ static void nes_aud_produce(int frames)
 
     int32_t want = frames * base;
 
-    uint32_t room = NES_AUD_RING - nes_aud_level() - 1;
-    if ((uint32_t)want > room) want = (int32_t)room;
-    if (want <= 0)
-        return;
-
     static int16_t tmp[4096];
     if (want > (int)(sizeof tmp / sizeof tmp[0]))
         want = (int)(sizeof tmp / sizeof tmp[0]);
 
     int got = nes_host_audio(tmp, want);
+    if (got <= 0)
+        return;
+
+    /* Only now does the ring get a say, and only over how much is KEPT. */
+    uint32_t room = NES_AUD_RING - nes_aud_level() - 1;
+    if ((uint32_t)got > room)
+        got = (int)room;
     if (got <= 0)
         return;
 

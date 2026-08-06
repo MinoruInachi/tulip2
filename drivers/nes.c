@@ -320,6 +320,20 @@ static mp_obj_t c_nes_audio_taken(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_nes_audio_taken_obj, c_nes_audio_taken);
 
+/* c_nes.apu_rendered() -- samples the APU has been asked to render, ever.
+ *
+ * The PRODUCER's twin of audio_taken above, and the same argument for
+ * existing: the render is what clocks the APU's envelopes, sweeps and
+ * length counters, so this is the only way Python can ask whether the
+ * emulator's sound is running at all. Frozen while frames() climbs is a
+ * game playing on over a stuck chord -- what a full ring used to cause on
+ * web, where nothing drains it in AMY-simulation mode. */
+static mp_obj_t c_nes_apu_rendered(void)
+{
+    return mp_obj_new_int_from_uint(nes_host_apu_samples());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_nes_apu_rendered_obj, c_nes_apu_rendered);
+
 static mp_obj_t c_nes_audio_osc(mp_obj_t osc_in)
 {
     nes_aud_set_osc(mp_obj_get_int(osc_in));
@@ -377,6 +391,7 @@ static const mp_rom_map_elem_t c_nes_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_reset),    MP_ROM_PTR(&c_nes_reset_obj)},
     {MP_ROM_QSTR(MP_QSTR_audio_level), MP_ROM_PTR(&c_nes_audio_level_obj)},
     {MP_ROM_QSTR(MP_QSTR_audio_osc), MP_ROM_PTR(&c_nes_audio_osc_obj)},
+    {MP_ROM_QSTR(MP_QSTR_apu_rendered), MP_ROM_PTR(&c_nes_apu_rendered_obj)},
     {MP_ROM_QSTR(MP_QSTR_audio_taken), MP_ROM_PTR(&c_nes_audio_taken_obj)},
 
     {MP_ROM_QSTR(MP_QSTR_fps),    MP_ROM_PTR(&c_nes_fps_obj)},

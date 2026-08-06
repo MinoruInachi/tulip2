@@ -378,6 +378,62 @@ async function main() {
       console.log("  SKIP  consumption: amy is not rendering (no gesture)");
     }
 
+    // THE AMY SIMULATION READS AN APU THAT MUST STILL BE RUNNING, and on
+    // web nothing drains the ring while it is up: the consumer there is
+    // per-oscillator and simulation mode points it at no oscillator at
+    // all. So a produce that skipped apu_render for want of ring room
+    // stopped the APU about eleven frames in -- envelopes, sweeps and
+    // length counters are all clocked inside it -- and the simulation
+    // read a FREEZE-FRAME for the rest of the session. Reported as noise
+    // that never stops, in a browser only.
+    //
+    // The probe is apu_rendered(), NOT frames and NOT the ring level and
+    // NOT profile()'s microseconds. Video frames run from their own count
+    // and would tick over a dead APU; the level pins full here whether or
+    // not this is fixed, because that is what "nobody is listening" looks
+    // like; and the microseconds are a ~20 us render against a browser
+    // clock quantised to a millisecond, so a HEALTHY emulator reads zero
+    // most frames (measured: 2 ms over 90 frames, i.e. two straddles).
+    // apu_rendered moves once per render or never. It needs no gesture
+    // either -- the emulator runs on the page's rAF loop, not amy's.
+    page.console.length = 0;
+    await page.py([
+      "app._set_audio('amy', save=False)",   // save=False: no appdata write
+      "print('SIMMODE', app.audio_mode)",
+    ].join("\n"));
+    // Two windows. The first is the one in which the ring FILLS (~11
+    // frames), so measuring across it would pass on the broken build;
+    // what has to keep running is the APU after that.
+    await sleep(1500);
+    await page.py("_a0 = c_nes.apu_rendered()");   // ...the ring is full now
+    await sleep(1500);
+    await page.py([
+      "print('SIMAPU', c_nes.apu_rendered() - _a0)",
+      "print('SIMRING', c_nes.audio_level())",
+    ].join("\n"));
+    await sleep(300);
+    const simMode = page.console.find((l) => l.startsWith("SIMMODE")) || "";
+    check(/SIMMODE amy/.test(simMode), "the NES switches to the AMY simulation",
+      simMode + " | " + page.console.join(" | "));
+    const simApu = +(page.console.find((l) => l.startsWith("SIMAPU")) || "")
+      .replace(/\D+/g, "");
+    const simRing = +(page.console.find((l) => l.startsWith("SIMRING")) || "")
+      .replace(/\D+/g, "");
+    // The full ring is the precondition, not the fault: it proves this
+    // really is the case that used to stop the APU. If it ever reads low,
+    // something started draining and the check below has gone soft.
+    check(simRing > 6000,
+      "...with nothing draining its ring, which is the case that broke",
+      "ring " + simRing + " of 8192");
+    // ~735 samples a frame at 60 Hz, so a second and a half is tens of
+    // thousands. The bar is deliberately well clear of zero rather than
+    // near the true figure: what is being asserted is that the clock is
+    // TURNING, and pinning it to a rate would make this a flaky speed
+    // test on whatever machine happens to run CI.
+    check(simApu > 10000,
+      "...and the APU keeps being rendered anyway (it is its own clock)",
+      "apu_render got " + simApu + " samples over ~1.5 s with the ring full");
+
     // ...and one frame after all that, to prove the host loop still runs.
     page.console.length = 0;
     // REBOOT IS A PAGE RELOAD HERE, and the binding that makes it one

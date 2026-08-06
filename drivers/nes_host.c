@@ -71,6 +71,17 @@ static int snd_rate;               /* APU render rate; 0 = never render */
  * question this app exists to get right, and this is the only way to measure
  * it: divide by wall seconds and it must be ~60 whatever the host is doing. */
 static uint32_t frames_done;
+/* Samples apu_render has actually been given, since this cart started.
+ *
+ * A COUNT rather than the microseconds beside it, because this answers
+ * "is the APU's clock running at all" and prof_apu cannot: the render is
+ * ~20 us against a browser clock quantised to a millisecond, so a healthy
+ * emulator measures zero most frames and the reading is statistical. This
+ * one moves once per render or never. It is what nes_audio.h's rule --
+ * the render IS the APU's clock, so a full ring may not skip it -- is
+ * checked against, and what to look at first when a game plays on over
+ * frozen sound. */
+static uint32_t apu_samples;
 static const uint8_t *rom_bytes;   /* borrowed, not owned -- see nes_host.h */
 static nes_t         *machine;
 static bool           running;
@@ -181,6 +192,7 @@ int nes_host_audio(int16_t *dst, int n)
     const uint32_t t0 = PROF_NOW();
     apu_render(dst, n);   /* signed 16-bit mono; sample_bits below says so */
     prof_apu += PROF_NOW() - t0;
+    apu_samples += (uint32_t)n;
     return n;
 }
 
@@ -429,6 +441,7 @@ const char *nes_host_start(const uint8_t *rom, size_t len, int sample_rate,
 {
     snd_rate = sample_rate > 0 ? sample_rate : 0;
     frames_done = 0;
+    apu_samples = 0;
     if (running)
         nes_host_stop();
 
@@ -497,6 +510,7 @@ void nes_host_stop(void)
 
 int nes_host_running(void) { return running ? 1 : 0; }
 uint32_t nes_host_frames(void) { return frames_done; }
+uint32_t nes_host_apu_samples(void) { return apu_samples; }
 
 void nes_host_profile(uint32_t *emu, uint32_t *blit, uint32_t *apu)
 {

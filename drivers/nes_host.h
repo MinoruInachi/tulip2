@@ -73,6 +73,15 @@ int nes_host_is_pal(void);
  * around. */
 uint32_t nes_host_frames(void);
 
+/* Samples apu_render has been given since the cart started. The APU's
+ * envelopes, sweeps and length counters are clocked inside that render (see
+ * nes_host_apu_view), so this is how a caller asks whether the emulator's
+ * sound clock is running at all -- a count, not the microseconds in
+ * nes_host_profile, which are too small to read on a millisecond host
+ * clock. Frozen while frames_done climbs is a game playing on over a stuck
+ * chord, which is exactly what a full ring used to cause. */
+uint32_t nes_host_apu_samples(void);
+
 /* Run exactly one NES frame and write the picture to `dst` as RGB565.
  * `stride_bytes` is dst's row pitch, so the caller can hand us a window into a
  * bigger image. Returns false once the cart has powered itself off.
