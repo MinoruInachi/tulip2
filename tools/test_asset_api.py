@@ -157,4 +157,29 @@ if fails:
     for f in fails:
         print("  " + f)
     sys.exit(1)
+
+# ---- a filter that can stand ALONE --------------------------------------
+# `parse_filters` claims `animated`, so a search for it leaves no terms —
+# and the endpoint's "say what to look for" guard was written when every
+# filter was a SIZE, where that really is the same sentence as an empty
+# query. It is not the same for this one: 177 sprites out of 39,713 is a
+# set worth browsing, and it is exactly what ticking the box with nothing
+# typed means. Reported as `search failed: 400`.
+r = c.get("/api/assets/search", params={"q": "animated"})
+check("`animated` alone is a search, not an empty query",
+      r.status_code == 200 and r.json()["total"] > 0,
+      "%s %s" % (r.status_code, r.text[:60]))
+check("...and every hit really is one",
+      all(h.get("frames", 0) > 1 for h in r.json()["hits"]),
+      str([h.get("frames") for h in r.json()["hits"][:5]]))
+# ...but a SIZE alone still is not. "everything, but small" is not a
+# search, and the guard is still doing its job for the case it was
+# written for.
+r = c.get("/api/assets/search", params={"q": "maxw=32"})
+check("a size filter alone is still refused", r.status_code == 400,
+      str(r.status_code))
+r = c.get("/api/assets/search", params={"q": ""})
+check("...and so is nothing at all", r.status_code == 400,
+      str(r.status_code))
+
 print("ASSET API OK")

@@ -85,7 +85,14 @@ def search(q: str = "", limit: int = 30, offset: int = 0) -> dict:
     if not assets.have_index():
         raise HTTPException(status_code=503, detail="no asset index here")
     terms, _f = assets.parse_filters(q)
-    if not terms:
+    # NOTHING TO SEARCH FOR IS A 400 — but `animated` IS something to
+    # search for. This guard was written when every filter was a SIZE,
+    # and a size alone genuinely means nothing ("everything, but small"),
+    # so "no terms" and "no query" were the same sentence. `animated` is
+    # not: it names 177 specific sprites out of 39,713, and asking for
+    # all of them is exactly what somebody ticking the box with an empty
+    # search field means. It refused them with "say what to look for".
+    if not terms and not _f.get("anim"):
         raise HTTPException(status_code=400, detail="say what to look for")
     hits, total, filters = assets.find(q, limit, offset)
     return {"hits": hits, "total": total, "filters": filters,

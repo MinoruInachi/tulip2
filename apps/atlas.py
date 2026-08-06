@@ -488,13 +488,14 @@ class Atlas(ui.App):
         # SEARCHES AT ONCE, like the colour chips and unlike the
         # sliders: a filter you have to press Search after is a filter
         # you tap twice. (`want()` is the Edit/Save route and refuses
-        # without a selected sprite, which is not what this is.) Only
-        # when there is something to search FOR — toggling it against an
-        # empty box would ask the server for all 177 and look like a
-        # button that runs a search of its own.
-        self.anim_cb.callback = lambda _v: (
-            search(self.query()) if (state["q"] or self.q.text.strip())
-            else None)
+        # without a selected sprite, which is not what this is.)
+        #
+        # AND WITH AN EMPTY BOX TOO, which the first cut refused on the
+        # grounds that it would "ask for all 177" — that being precisely
+        # what somebody ticking this box with nothing typed means. There
+        # are 177 animations in 39,713 sprites; browsing them is the
+        # whole reason for the control.
+        self.anim_cb.callback = lambda _v: search(self.query())
         root.add(self.anim_cb)
         root.add(surfer.label("animated", sx + 34, TOP + 8, C_DIM, UI))
 
