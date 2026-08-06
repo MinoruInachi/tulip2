@@ -55,6 +55,18 @@ def _gone(name, scr, how):
         _fail("%s: the bystander was taken down with it" % how)
     if ui.current() is not _t.repl_screen:
         _fail("%s: the REPL is not on screen" % how)
+    # ...AND THE MACHINE REMEMBERS WHAT DIED. The traceback used to go
+    # to the console and nowhere else, so the app that WROTE the broken
+    # line — friend, in the next window along — never heard about it.
+    # This is what `fix` at the prompt and friend's own crash notice
+    # both read.
+    crash = ui.last_crash()
+    if crash is None:
+        _fail("%s: nothing recorded in ui.last_crash()" % how)
+    elif crash["app"] != name:
+        _fail("%s: last_crash says %r, not %r" % (how, crash["app"], name))
+    elif "Traceback" not in crash["tb"]:
+        _fail("%s: the record has no traceback in it" % how)
 
 
 def _boom(_scr):

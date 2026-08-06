@@ -170,6 +170,82 @@ def apps():
     return list(_order)
 
 
+# ------------------------------------------------------ the last crash
+#
+# WHAT DIED, KEPT WHERE SOMETHING ELSE CAN READ IT. tulip.py's crash
+# handler prints a traceback and hands the screen back to the REPL, and
+# that is where the news used to end: the app that WROTE the broken code
+# — friend, in the next window along — never heard a word about it. So
+# the machine now remembers its last one.
+#
+# It lives in ui.py rather than in tulip.py because friend may not
+# import tulip (that name BOOTS a Tulip; see synth.py's note), and
+# because this is a fact about the app registry, which is ui's. One
+# slot, not a log: the question anybody asks is "what broke just now",
+# and a queue of these is a machine keeping a grudge.
+_crashed = [None]
+
+
+def tb_text(e, limit=2000):
+    """A whole traceback as text.
+
+    `str(e)` is "can't convert tuple to int" — true, and it does not say
+    WHICH line, which is the entire difference between a fix and a
+    guess. MicroPython has no `traceback` module and `sys.print_exception`
+    wants a file-like, so a tiny sink collects it.
+    """
+    class Sink:
+        def __init__(self):
+            self.parts = []
+
+        def write(self, s):
+            self.parts.append(s)
+
+    sink = Sink()
+    try:
+        sys.print_exception(e, sink)
+        return "".join(sink.parts)[:limit]
+    except Exception:                # noqa: BLE001 — a report may not throw
+        return "%s: %s" % (type(e).__name__, e)
+
+
+def note_crash(app, name, tb):
+    """Record that `app` died, with its traceback.
+
+    `app` is the MODULE/folder name and `name` is the task bar's, which
+    are not the same thing once the bar has de-duplicated a second
+    instance to `edit 2` — a repair has to open the folder, so the app
+    name is the one that matters and the bar's is only for saying it out
+    loud. `n` is a counter, so a reader can tell a crash it has already
+    reported from an identical one that has just happened again.
+    """
+    was = _crashed[0]
+    _crashed[0] = {"app": app, "name": name or app, "tb": tb,
+                   "n": (was["n"] + 1) if was else 1}
+    return _crashed[0]
+
+
+def last_crash():
+    """The last app crash, or None. See note_crash."""
+    return _crashed[0]
+
+
+def clear_crash():
+    """Forget it — what a repair, or a clean run, has earned."""
+    _crashed[0] = None
+
+
+def repairable(app):
+    """Can this app be opened and rewritten by whatever fixes apps?
+
+    A FOLDER IN THE USER'S OWN DRAWER, and nothing else. The shipped
+    apps are frozen into the firmware on two of the three targets and
+    have no file to edit at all, so offering to repair `tracker` is an
+    offer that cannot be kept.
+    """
+    return bool(app) and app_folder(app) is not None
+
+
 def full():
     """Is the machine at its app ceiling? (The REPL does not count.)"""
     return len(_order) - 1 >= MAX_APPS
@@ -589,7 +665,11 @@ def _launch(name):
     folder = app_folder(name)
     if folder is None:
         sys.modules.pop(name, None)
-        __import__(name)
+        try:
+            __import__(name)
+        except Exception as e:
+            note_crash(name, name, tb_text(e))
+            raise
         return
     if folder not in sys.path:
         sys.path.insert(0, folder)
@@ -607,7 +687,18 @@ def _launch(name):
     # them somebody else's pictures.
     for mod in ("main", "assets"):
         sys.modules.pop(mod, None)
-    __import__("main")
+    # AN APP THAT WILL NOT EVEN START IS A CRASH TOO, and it is the one
+    # the host's own handler never sees: this raises out through
+    # whoever called it — the REPL's `run("exploder")`, the launcher's
+    # tap — rather than out of a frame. Recorded here because this is
+    # the only place that knows the app's NAME while the exception is
+    # still in hand; re-raised unchanged, so every caller's own cleanup
+    # is exactly as it was.
+    try:
+        __import__("main")
+    except Exception as e:
+        note_crash(name, name, tb_text(e))
+        raise
 
 
 class App:

@@ -222,6 +222,53 @@ cheap half of the answer — it reads every call in apps/, python/ and
 tools/ against the defs in the same file and would have caught rally's
 `say()` without running anything.
 
+**AND THE MACHINE REMEMBERS WHAT DIED.** The traceback used to go to the
+console and nowhere else, which is a dead end for the one case that
+matters most: an app **friend just wrote**. It throws on line 33 of
+`frame()`, the host quits it, you are back at the prompt holding a
+traceback about code you did not write — and friend, one window along,
+never heard a word, because by then friend is backgrounded and its own
+frame is not being called.
+
+`ui.note_crash(app, name, tb)` / `ui.last_crash()` is that one slot, and
+three things about it:
+
+- **It lives in `ui.py`, not in tulip.py.** friend may not `import
+  tulip` — that name BOOTS a Tulip — and this is a fact about the app
+  registry, which is ui's. It is ONE slot rather than a log, because
+  the question anybody asks is "what broke just now" and a queue of
+  these is a machine keeping a grudge.
+- **The APP name and the BAR's name are both kept**, and they are not
+  the same thing: a repair opens a FOLDER, and the bar has already
+  de-duplicated a second instance to `edit 2`. `n` is a counter, so a
+  reader can tell a crash it has already reported from an identical one
+  that has just happened again.
+- **`ui._launch` records too**, which is the crash the host's handler
+  never sees: an app that will not even start raises out through
+  whoever called it — `run("exploder")` at the prompt, a launcher tap —
+  rather than out of a frame. It is re-raised unchanged, so every
+  caller's own cleanup is exactly as it was.
+
+**A TRACEBACK WITH NO NEXT MOVE ON THE END OF IT IS A DEAD END**, so the
+handler prints one:
+
+```
+exploder crashed:
+Traceback (most recent call last):
+  File "main.py", line 33, in frame
+TypeError: can't convert tuple to int
+`fix` and friend will try to repair exploder, or
+`edit("exploder/main.py")` to look at it yourself.
+```
+
+`fix` is a bare prompt word, `friend`'s idiom and for its reason. It
+starts or focuses friend and hands it the record; the OFFER is at the
+prompt because that is where a crash leaves you standing. It is offered
+only for an app `ui.repairable()` says yes to — a folder in the user's
+own drawer — since the shipped apps are frozen on two of the three
+targets and have no file to edit at all, and an offer that cannot be
+kept is worse than no offer.
+
 ## One file picker
 
 `ui.pick()` is the machine's file dialog, and it is ONE because there
@@ -694,6 +741,54 @@ the Tulip): these are bytes off the network being written into somebody's
 filesystem, so a name with a slash in it is a write outside the folder,
 and the lock belongs on the machine that holds the files as well as on
 the one that bakes them.
+
+**THE SERVER CANNOT TELL WHETHER AN APP RUNS**, only whether it parses,
+is a UIScreen, and imports nothing missing. A `TypeError: can't convert
+tuple to int` on line 33 of `frame()` gets past every one of those. So
+friend runs what it wrote, on the frame after it writes it, before it
+says the app is finished: `smoke()` starts the app, drives
+`SMOKE_FRAMES` (5) frames, and puts it away again.
+
+- **It drives the frames BY HAND, and it has to.** `ui.tick()` only ever
+  calls the CURRENT app's frame, so the moment the app under test
+  presents itself friend is backgrounded and friend's own frame — the
+  code doing the testing — stops being called. They are called straight,
+  inside the one friend frame that started it. Nothing composes in
+  between, which is exactly right here: the question is "does it throw",
+  not "what does it look like". It is also why nothing flickers — by the
+  time `surfer.tick()` composes, friend is back on screen.
+- **Five frames, because a FIRST frame is where these break** — the ones
+  that read something `build()` got wrong. Few enough that a heavy app
+  costs one slow friend frame and not a stall anybody sees.
+- **It puts the app away whatever happens.** A check that leaves the app
+  it was testing on screen is not a check, it is a launch; one that
+  leaves a crashed app in the task bar is exactly the dead slot
+  `run_app` already exists to prevent.
+- Touch handlers are NOT exercised, since nobody is touching it. A crash
+  that needs a finger still arrives the long way round.
+
+**AND THE LONG WAY ROUND IS `ui.last_crash()`.** An app that starts fine
+and dies ten seconds later is caught by the HOST, printed at the prompt
+and quit there — friend hears nothing. Two doors back in, and they are
+the same door from either side:
+
+- **friend's `activate` asks what died while it was away.** If it was
+  the app friend is holding, the transcript says so and offers `/fix`.
+  It ASKS rather than acting: a generation the machine started on its
+  own while you were reading something else is one nobody asked for.
+  Once, not every time you switch back — hence the counter on the
+  record.
+- **`fix` at the prompt** is the same thing for somebody who never had
+  friend open. It starts friend, and `fix_now()` DEFERS to friend's own
+  next frame rather than opening a folder from inside the REPL's exec.
+
+`ask_repair()` is the one place a traceback goes back up, and the latch
+on it is worth keeping: **ONCE automatically, unlimited when asked.** A
+second failure of an unattended repair means the fix did not work, and a
+machine that keeps trying burns somebody's quota on a loop nobody is
+watching — but a person typing `/fix` IS watching, so that path forces
+it. The traceback rides in `body["error"]` as well as in the sentence,
+so the server can see that an app it wrote did not run.
 
 **A generation is twenty to seventy seconds, so the wait has to say two
 things**: that it is working, and how to stop. The transcript line reads
@@ -4550,7 +4645,12 @@ make test-friend  # headless: everything a screenshot of a chat window
                   # queue reaching the transcript, a wrap that drops no
                   # word and does not eat /help's columns, the scroll
                   # clamped at both ends, and /quit going through the
-                  # frame rather than tearing down the group it is in
+                  # frame rather than tearing down the group it is in.
+                  # Plus the three routes a BROKEN app comes back by: a
+                  # launch that throws, a crash on a LATER frame (which
+                  # the smoke check runs the app to find), and `fix`
+                  # typed at the prompt by somebody who never had friend
+                  # open at all
 make test-world   # TULIP WORLD end to end, in two stages: the protocol
                   # against a real service from REAL MicroPython (the tar
                   # round trip, a hostile archive, a unicode description),
@@ -4590,7 +4690,9 @@ make nes-harness  # the NES core with NO MicroPython and no window:
                   # leaves only the binding a suspect
 make test-crash   # headless: an app that throws from frame() and one
                   # that throws from a touch handler, each checked to
-                  # take itself down and nothing else
+                  # take itself down and nothing else -- and to leave
+                  # the machine holding its traceback, which is what
+                  # `fix` at the prompt and friend both read
 make bench-edit   # what the editor's redraw paths COST on a real file:
                   # a one-line scroll, a page, and the no-scroll floor.
                   # Desktop numbers — read the RATIOS

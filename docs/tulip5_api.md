@@ -381,7 +381,18 @@ ui.run("tracker")          # ...and host the loop (for a standalone script)
 ui.available()             # every app the launcher would list
 ui.modules()               # everything importable, app or not
 ui.is_app("tracker")       # does it follow the protocol?
+ui.last_crash()            # what died last: {app, name, tb, n} — or None
+ui.repairable("myapp")     # is it a folder here, so something could fix it?
 ```
+
+**The machine remembers the last app crash.** An exception in an app's
+frame or touch handler is caught by the host, printed at the prompt and
+quits that app — and `ui.last_crash()` is what is left behind, so a tool
+that did not see it happen can still read the traceback. `friend` uses
+it to offer a repair, and `fix` at the prompt hands it over. `n` counts
+up, so a reader can tell a crash it has already acted on from an
+identical one that has just happened again; `ui.clear_crash()` forgets
+it.
 
 **An app may REFUSE to quit** by returning `False` from its quit hook —
 nothing is torn down and it stays on screen. Exactly one app uses it: the

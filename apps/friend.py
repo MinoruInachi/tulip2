@@ -236,6 +236,7 @@ HELP = ("make me an app that ...   what this is for",
         "/copy <app> [as] a modifiable copy of an app that ships",
         "/apps            what there is, yours and shipped",
         "/run             run what we just made  (it opens beside me)",
+        "/fix             it crashed - hand me the traceback",
         "/edit            open the app's code in the editor",
         "/clear           empty the transcript  (^L does it too)",
         "/pwd             the drawer I am working in",
@@ -251,6 +252,11 @@ HELP = ("make me an app that ...   what this is for",
 # that grows without bound, and a Tulip's heap is not large; 400 wrapped
 # lines is ~16 screens at mono16 and a few tens of KB.
 SCROLLBACK = 400
+
+# How many frames the check after a write runs the app for. See smoke():
+# a first frame is where a generated app breaks, and five gets past the
+# ones that read something build() got wrong without costing a stall.
+SMOKE_FRAMES = 5
 
 # -------------------------------------------------------------- layout
 #
@@ -325,6 +331,9 @@ state = {
     "beat": 0,          # which frame of the dance
     "sinceq": 0,        # frames since the request went out, for the dots
     "run": False,       # "run it" asked for; the next frame does it
+    "smoke": False,     # ...and the same, for the check after a write
+    "fixme": None,      # (app, traceback) from `fix` at the prompt
+    "seen_crash": 0,    # which ui.last_crash() we have already reported
     "fixing": False,    # a repair is in flight; only ever one in a row
     "broke": None,      # the traceback to report with the next request
     "scr": None,
@@ -816,25 +825,14 @@ def reloaded(app, wrote):
 def traceback_of(e):
     """The whole traceback as text, not just the message.
 
-    `str(e)` is "function takes 4 positional arguments but 5 were given"
-    — true, and it does not say WHICH call. The traceback has the line,
-    and a line number is the difference between a fix and a guess.
-    MicroPython has no `traceback` module; `sys.print_exception` writes
-    to a file-like, so a tiny sink collects it.
+    `str(e)` is "can't convert tuple to int" — true, and it does not say
+    WHICH line, which is the difference between a fix and a guess. It
+    lives in `ui` now rather than here, because the HOST's crash handler
+    needs the identical text for the crashes friend never sees (see
+    `fix_now`) and two spellings of one traceback is how the two halves
+    of a repair start disagreeing about what broke.
     """
-    class Sink:
-        def __init__(self):
-            self.parts = []
-
-        def write(self, s):
-            self.parts.append(s)
-
-    sink = Sink()
-    try:
-        sys.print_exception(e, sink)
-        return "".join(sink.parts)[:2000]
-    except Exception:
-        return "%s: %s" % (type(e).__name__, e)
+    return ui.tb_text(e)
 
 
 def run_app(name):
@@ -862,6 +860,158 @@ def run_app(name):
                 except Exception:
                     pass          # tearing down a half-built app may throw
         raise
+
+
+def smoke(name, frames=SMOKE_FRAMES):
+    """Start the app, run a few frames, and put it away again.
+
+    THE SERVER CANNOT CHECK THAT AN APP RUNS. It checks that the code
+    parses, that it is a UIScreen and that it imports nothing missing —
+    and a `TypeError: can't convert tuple to int` on line 33 of
+    `frame()` sails past every one of those. The only thing that finds
+    it is running it, so friend runs it, on the frame after it writes
+    it, before saying "wrote it and it starts".
+
+    IT DRIVES THE FRAMES BY HAND, and that is the one unusual thing
+    here. `ui.tick()` only ever calls the CURRENT app's frame, so the
+    moment this app presents itself friend is backgrounded and friend's
+    own frame — the code doing the testing — stops being called. The
+    frames are therefore called straight, inside the one friend frame
+    that started it. Nothing composes in between (CLAUDE.md's note on
+    tests that drive frame() by hand), which is right for this: the
+    question is "does it throw", not "what does it look like".
+
+    A FIRST FRAME IS WHERE THESE BREAK — the ones that read something
+    `build()` got wrong. Five is enough to get past them and few enough
+    that a heavy app costs one slow friend frame rather than a stall
+    anybody sees. Touch handlers are not exercised, since nobody is
+    touching it, so a crash that needs a finger still arrives the long
+    way round: the host's handler, and `ui.last_crash()`.
+    """
+    home = ui.current()
+    scr = None
+    try:
+        run_app(name)                # raises if it will not even build
+        scr = ui.current()
+        # AN APP THAT BUILT AND NEVER PRESENTED LEAVES US AS THE CURRENT
+        # SCREEN, and that is not hypothetical — a generated main.py
+        # that forgets its final `.present()` does exactly this.
+        # Driving frames then means driving OUR OWN, from inside our own
+        # frame, and the `quit()` below would take friend down instead
+        # of the app under test. So the app under test is only ever a
+        # screen that is not us.
+        if scr is home:
+            scr = None
+            note("it built but never showed itself - a folder app has "
+                 "to end in `.present()`")
+            return
+        for _ in range(frames):
+            if not scr.active or scr.frame_cb is None:
+                break
+            if scr.frame_cb(scr) is False:
+                break                # it asked to quit; that is not a crash
+    finally:
+        # PUT IT AWAY, WHATEVER HAPPENED. A check that leaves the app it
+        # was testing on screen is not a check, it is a launch — and one
+        # that leaves it in the task bar after a crash is exactly the
+        # dead slot run_app's docstring is about.
+        #
+        # THE LAUNCH IS INSIDE THE try FOR THIS REASON: an app that
+        # presents itself and THEN throws is spared by run_app's own
+        # cleanup (which deliberately never quits `ui.current()`), so
+        # wrapping only the frame loop handed back a crashed app
+        # standing in front of friend. `scr` is unset on that path, so
+        # whatever is on screen and is not us is the thing to put away.
+        dead = scr if scr is not None else ui.current()
+        try:
+            if dead is not None and dead is not home and dead in ui.apps():
+                dead.quit()
+        except Exception:            # noqa: BLE001 — a quit hook may throw
+            pass
+        # AND THE SAME NEWS MUST NOT ARRIVE TWICE. A launch that failed
+        # is recorded by ui for the benefit of whoever was not watching,
+        # and friend WAS watching — it is about to report the exception
+        # itself. Without this, presenting friend below fires its
+        # activate hook, which says "it crashed while it was running"
+        # one line before "it did not start".
+        _seen()
+        try:
+            if home is not None and ui.current() is not home:
+                home.present()
+        except Exception:            # noqa: BLE001
+            pass
+
+
+def _seen():
+    """Mark the machine's last crash as already reported in here."""
+    crash = ui.last_crash()
+    if crash is not None:
+        state["seen_crash"] = crash["n"]
+
+
+def ask_repair(tb, why="It does not run.", force=False):
+    """Hand a traceback back to the model and ask for a repair.
+
+    ONCE, unless somebody asked out loud. A second failure means the fix
+    did not work, and a machine that keeps trying is one that burns
+    somebody's quota on a loop nobody is watching. `force` is what the
+    person typing `/fix` gets, because a person typing it IS watching —
+    which is the whole difference between the two callers.
+    """
+    _seen()
+    if state["fixing"] and not force:
+        note("still broken - tell me what it should do differently, "
+             "or /edit it yourself")
+        state["fixing"] = False
+        return False
+    state["fixing"] = True
+    state["broke"] = tb
+    reply(why + " Fix this and change nothing else:\n" + tb)
+    return True
+
+
+def fix_now(app, tb):
+    """`fix` at the prompt: repair the app that just died.
+
+    The entry point tulip.py's `fix` word calls once it has started
+    friend. Friend never hears about a crash inside an app's own frame —
+    by then friend is backgrounded, and the host has quit the app and
+    gone back to the REPL — so the machine keeps the traceback
+    (`ui.last_crash`) and this is the door back in.
+
+    IT DEFERS, like everything else here that changes what is on screen:
+    this runs from the REPL's exec, and opening a folder retitles the
+    task bar. The next frame does the work.
+    """
+    state["fixme"] = (app, tb)
+    return True
+
+
+def crash_notice():
+    """Say so if the app we are holding died while we were away.
+
+    Called when friend comes back to the screen. The crash happened in
+    another app's frame, was printed at the prompt and quit there; this
+    is the same news arriving where the code was written. It ASKS
+    rather than acting — a repair the machine started on its own while
+    you were reading something else is a generation nobody asked for,
+    and this is the one place the offer has to be a question.
+    """
+    crash = ui.last_crash()
+    if crash is None or crash["n"] == state["seen_crash"]:
+        return False
+    if crash["app"] != state["app"]:
+        return False
+    state["seen_crash"] = crash["n"]
+    # The LAST line of a traceback is the error itself, which is the
+    # part worth putting in a sentence. The rest was printed at the
+    # prompt, and goes to the model whole if you say yes.
+    last = [ln for ln in crash["tb"].strip().split("\n") if ln.strip()]
+    note("%s crashed while it was running: %s"
+         % (crash["app"], last[-1].strip() if last else "no traceback"))
+    note("say `/fix` and I will try to repair it, or `/edit` to look at "
+         "it yourself")
+    return True
 
 
 # ------------------------------------------------------------- asking
@@ -1047,9 +1197,19 @@ def landed(r):
              "this app and still bakes an assets.py. It needs a redeploy.")
     for problem in d.get("problems") or ():
         note("...but: %s" % problem)
-    note("wrote %s/%s - say `/run` to try it, `/edit` to read it, or "
-         "just tell me what to change"
+    note("wrote %s/%s - checking that it starts..."
          % (state["app"], ", ".join(wrote)))
+    # ...AND RUN IT, BRIEFLY. See smoke(): the server cannot tell whether
+    # an app runs, only whether it parses, so the first thing friend does
+    # with what it just wrote is start it, drive a few frames and put it
+    # away. A first-frame TypeError is then something friend finds and
+    # repairs before anybody is told it is finished, rather than
+    # something you find by running it and landing back at the prompt.
+    #
+    # NOT FROM HERE. This is net.poll()'s callback inside the host tick,
+    # and starting an app presents it over the group this is writing
+    # into. The next frame does it, exactly as `/run` does.
+    state["smoke"] = True
 
 
 def copied(r, name, src_name):
@@ -1175,8 +1335,8 @@ def shipped_source(name):
     return None
 
 
-COMMANDS = ("/help", "/clear", "/pwd", "/quit", "/run", "/apps", "/open",
-            "/new", "/copy", "/edit", "/ping", "/server", "/art")
+COMMANDS = ("/help", "/clear", "/pwd", "/quit", "/run", "/fix", "/apps",
+            "/open", "/new", "/copy", "/edit", "/ping", "/server", "/art")
 
 
 def command(src):
@@ -1254,6 +1414,30 @@ def command(src):
             # new app presents itself over the top of the group this
             # function is drawing into. The next frame does it.
             state["run"] = True
+    elif cmd == "/fix":
+        # THE TRACEBACK IS ALREADY IN HAND, wherever it came from: the
+        # app broke on the way up (`/run` kept it in `broke`), or it
+        # broke later in its own frame and the HOST caught it and left
+        # it in `ui.last_crash()`. Preferring the machine's is what
+        # makes "run it, watch it die, come back and say /fix" work,
+        # which is the whole complaint this answers.
+        crash = ui.last_crash()
+        tb = None
+        if crash is not None and crash["app"] == state["app"]:
+            tb = crash["tb"]
+            state["seen_crash"] = crash["n"]
+        elif state["broke"]:
+            tb = state["broke"]
+        if state["app"] is None:
+            note("nothing open - `/new <name>` or `/open <name>`")
+        elif tb is None:
+            note("nothing has broken that I know of - `/run` it and I "
+                 "will see what happens")
+        else:
+            # FORCED, because a person typing this is watching. The
+            # once-only latch exists to stop an unattended loop, and
+            # this is the opposite of unattended.
+            ask_repair(tb, force=True)
     elif cmd == "/edit":
         # `edit` is bound in the REPL's NAMESPACE, not on the tulip
         # module — `sys.modules["tulip"].edit` is an AttributeError, and
@@ -1696,19 +1880,40 @@ class Friend(ui.App):
                     # they asked for a working app, and "it broke, shall I
                     # fix it?" is a worse answer than fixing it.
                     note("it did not start: %s: %s" % (type(e).__name__, e))
-                    if state["fixing"]:
-                        # ONCE. A second failure means the fix did not work,
-                        # and a machine that keeps trying is one that burns
-                        # somebody's quota on a loop nobody is watching.
-                        note("still broken - tell me what it should do "
-                             "differently, or /edit it yourself")
+                    ask_repair(traceback_of(e))
+            if state["smoke"]:
+                # THE CHECK AFTER A WRITE. Same handling as `/run` and
+                # deliberately so — the difference is only that nobody
+                # asked for it, so a pass says one line and moves on.
+                state["smoke"] = False
+                if state["app"] in ui.running:
+                    # ALREADY UP, so starting it again would put a
+                    # second instance in the task bar to prove what the
+                    # first one is proving by standing there.
+                    note("it is already open - `/run` restarts it with "
+                         "what I just wrote.")
+                else:
+                    try:
+                        smoke(state["app"])
                         state["fixing"] = False
-                    else:
-                        state["fixing"] = True
-                        tb = traceback_of(e)
-                        state["broke"] = tb
-                        reply("It does not run. Fix this and change nothing "
-                              "else:\n" + tb)
+                        note("...and it starts. `/run` to play with it.")
+                    except Exception as e:
+                        note("it did not start: %s: %s"
+                             % (type(e).__name__, e))
+                        ask_repair(traceback_of(e))
+            if state["fixme"] is not None:
+                # `fix` at the prompt. The app named is what DIED, which
+                # is not necessarily the one open here — somebody may
+                # have run it, watched it break, and typed `fix` a
+                # session later.
+                app, tb = state["fixme"]
+                state["fixme"] = None
+                _seen()
+                if app != state["app"]:
+                    open_app(app)
+                if state["app"] == app:
+                    note("looking at what %s died of..." % app)
+                    ask_repair(tb, force=True)
             if state["quit"]:
                 state["quit"] = False        # so a restart does not inherit it
                 return False                 # the host tears the app down
@@ -1742,6 +1947,14 @@ class Friend(ui.App):
 
     def frame(self):
         return self.run_frame()
+
+    # COMING BACK IS WHEN THE NEWS ARRIVES. An app that throws in its own
+    # frame is caught by the HOST, printed at the prompt and quit there —
+    # friend is backgrounded by then and hears nothing at all. So the
+    # first frame after friend is on screen again asks the machine what
+    # died while it was away.
+    def activate(self):
+        crash_notice()
 
     # Going to another window stops the wait music, which is the whole
     # reason it is frame-driven: what you are waiting for is not on screen.

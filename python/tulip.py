@@ -370,6 +370,67 @@ class _Friend:
             self.c.write("friend: not in this build\n")
 
 
+class _Fix:
+    """`fix` bare at the prompt — hand the last crash back to friend.
+
+        exploder crashed:
+        Traceback (most recent call last):
+          File "main.py", line 33, in frame
+        TypeError: can't convert tuple to int
+        `fix` and friend will try to repair exploder, or
+        `edit("exploder/main.py")` to look at it yourself.
+
+    THE OFFER IS AT THE PROMPT BECAUSE THAT IS WHERE THE CRASH LEAVES
+    YOU. An app that throws is quit and the screen goes back here, so a
+    traceback with no next move on the end of it is a dead end for
+    anybody who did not write the code — which for an app friend wrote
+    is everybody. The word is `fix` for `friend`'s reason: bare-name,
+    upysh's idiom, one thing to type.
+
+    It never guesses at WHICH app: `ui.last_crash()` is what died, and
+    an app friend cannot open (a shipped one, frozen and with no file
+    anywhere) is refused out loud rather than opened as an empty folder
+    of that name."""
+
+    def __init__(self, console):
+        self.c = console
+
+    def _w(self, msg):
+        self.c.write(msg + "\n")
+
+    def __repr__(self):
+        self.__call__()
+        return ""
+
+    def __call__(self):
+        crash = ui.last_crash()
+        if crash is None:
+            self._w("fix: nothing has crashed")
+            return
+        app = crash["app"]
+        if not ui.repairable(app):
+            self._w("fix: %s is not one of yours - I can only repair an "
+                    "app in a folder here" % app)
+            return
+        try:
+            ui.start("friend")
+        except ImportError:
+            self._w("fix: friend is not in this build")
+            return
+        # friend is a MODULE once ui.start has imported it, and the
+        # repair belongs to the app rather than to this word: everything
+        # here does is point it at what died. It defers to its own next
+        # frame, for the reason every friend command does — this runs
+        # from the REPL's exec, and friend's group is not ours to draw
+        # into.
+        mod = sys.modules.get("friend")
+        entry = getattr(mod, "fix_now", None)
+        if entry is None:
+            self._w("fix: this friend is older than `fix`")
+            return
+        entry(app, crash["tb"])
+
+
 class _World:
     """`world` bare at the prompt starts TULIP WORLD; the verbs on it are
     the board without the app.
@@ -1006,6 +1067,11 @@ def main():
     # `friend` bare at the prompt — the code-writing helper, at the
     # drawer you are standing in.
     ns["friend"] = _Friend(console)
+    # ...and `fix` is what the crash handler tells you to type. It is
+    # bound unconditionally, so a machine with no friend answers the
+    # word rather than raising NameError at somebody who was told to
+    # type it.
+    ns["fix"] = _Fix(console)
     ns["world"] = _World(console)
 
     import os
@@ -1134,8 +1200,13 @@ def main():
         tb = buf.getvalue()
         scr = ui.current()
         who = None
+        what = None
         if scr is not None and scr is not repl_screen:
             who = scr.name
+            # The FOLDER name, not the bar's: a repair opens a folder,
+            # and the bar has de-duplicated a second instance to
+            # "edit 2". ui remembers it for exactly this.
+            what = scr.app
             # quit() runs the app's own quit hook — the hook of an app
             # that has just proved it can throw — so it gets its own net.
             # A hook that fails must not stop the app being torn down.
@@ -1158,6 +1229,19 @@ def main():
         state["repeats"] = 0
         console.write(head + tb)
         print(head + tb, end="")
+        # WHAT DIED, WHERE SOMETHING ELSE CAN READ IT. The traceback has
+        # been printed and the screen is about to go back to the prompt,
+        # and until now that was the end of it — the app that WROTE the
+        # broken line never heard. Recorded for friend, and offered right
+        # here, because after a crash the prompt is where you are
+        # standing and a traceback with no next move is a dead end.
+        if what:
+            ui.note_crash(what, who, tb)
+            if ui.repairable(what):
+                console.write(
+                    "`fix` and friend will try to repair %s, or "
+                    "`edit(\"%s/main.py\")` to look at it yourself.\n"
+                    % (what, what))
         # Back to the prompt: the dead app's scene is gone, but if it was
         # not the app on screen that died the console is still behind
         # whatever is.

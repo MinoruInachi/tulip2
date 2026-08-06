@@ -477,5 +477,182 @@ check("a reply for a cancelled request is dropped, not printed",
 live.net.post = _realpost
 
 
+
+# ---- an app that broke ---------------------------------------------
+# THE HOLE THIS FILLS: the server can tell whether generated code parses
+# and imports, and cannot tell whether it RUNS. A `TypeError: can't
+# convert tuple to int` on line 33 of frame() gets past every check
+# there is, the app is quit by the host, and the person is left at the
+# prompt holding a traceback about code they did not write. Friend never
+# heard a word about it, because by then friend is backgrounded.
+#
+# So there are three routes in and all three are here: the launch that
+# throws (recorded by ui itself), the crash that happens LATER in the
+# app's own frame (recorded by the host and read when friend comes back
+# to the screen), and `fix` typed at the prompt.
+live.state["busy"] = None
+live.state["fixing"] = False
+live.state["broke"] = None
+ui.clear_crash()
+
+try:
+    os.mkdir(ROOT + "/boom")
+except OSError:
+    pass
+with open(ROOT + "/boom/main.py", "w") as _f:
+    _f.write("import ui\n"
+             "scr = ui.UIScreen('boom')\n"
+             "raise TypeError(\"can't convert tuple to int\")\n")
+try:
+    live.run_app("boom")
+    check("an app that will not start raises", False, "it did not")
+except Exception:
+    check("an app that will not start raises", True)
+crash = ui.last_crash()
+check("...and the MACHINE recorded it, not just whoever was watching",
+      crash is not None and crash["app"] == "boom", str(crash))
+check("...with the traceback, which is where the line number is",
+      "can't convert tuple to int" in (crash or {}).get("tb", ""))
+check("...and a folder here is something that CAN be repaired",
+      ui.repairable("boom") and not ui.repairable("tracker"))
+check("...and a half-built app is not left in the task bar",
+      "boom" not in ui.running)
+
+# THE SMOKE CHECK. An app that runs is started, driven a few frames and
+# put away again — the whole point being that it is gone afterwards, and
+# that friend is what is on screen. A test that left it up would be
+# testing `/run`.
+with open(ROOT + "/boom/main.py", "w") as _f:
+    _f.write("import ui\n"
+             "class Boom(ui.App):\n"
+             "    def build(self):\n"
+             "        self.n = 0\n"
+             "    def frame(self):\n"
+             "        self.n += 1\n"
+             "        open('%s/boom/ran', 'w').write(str(self.n))\n"
+             "        return True\n"
+             "Boom().present()\n" % ROOT)
+live.smoke("boom")
+with open(ROOT + "/boom/ran") as _f:
+    ran = int(_f.read())
+check("the check after a write really runs the app's frames",
+      ran == live.SMOKE_FRAMES, str(ran))
+check("...and puts it away again", "boom" not in ui.running)
+check("...leaving friend on screen", ui.current() is w.ui)
+
+# ...and one that breaks on a LATER frame, which is the case the server
+# cannot see and `/run` alone would not catch either — it starts fine.
+with open(ROOT + "/boom/main.py", "w") as _f:
+    _f.write("import ui\n"
+             "class Boom(ui.App):\n"
+             "    def build(self):\n"
+             "        self.n = 0\n"
+             "    def frame(self):\n"
+             "        self.n += 1\n"
+             "        if self.n > 1:\n"
+             "            raise TypeError(\"can't convert tuple to int\")\n"
+             "        return True\n"
+             "Boom().present()\n")
+try:
+    live.smoke("boom")
+    check("a crash on a LATER frame is caught by the check", False,
+          "it did not raise")
+except Exception as e:
+    check("a crash on a LATER frame is caught by the check",
+          "tuple" in str(e), str(e))
+check("...and that app is put away too", "boom" not in ui.running)
+check("...and friend is back on screen", ui.current() is w.ui)
+
+# WHAT LANDING A REPLY NOW DOES: writes, then checks. The note has to
+# say both, or an app that was written and never started reads as one
+# that was written and works.
+live.state["app"] = "boom"
+live.state["fixing"] = False
+posted = []
+# The body is a JSON STRING under `body=`, not a `json=` kwarg —
+# net.py takes bytes and has no serialiser of its own.
+live.net.post = lambda url, **kw: (posted.append(kw.get("body")), FakeReq())[1]
+deliver(FakeReply({"files": {"main.py": "import ui\n"
+                             "class Boom(ui.App):\n"
+                             "    def frame(self):\n"
+                             "        return True\n"
+                             "Boom().present()\n"},
+                   "note": "fixed", "assets": [], "problems": []}))
+check("a write asks for the app to be started", live.state["smoke"] is True)
+ui.tick()
+check("...and the frame does it, then says it starts",
+      any("it starts" in t for t, _f, _m in live.state["lines"]))
+check("...without leaving it running", "boom" not in ui.running)
+
+# ...and when it does NOT start, the traceback goes straight back up
+# with no question asked. They asked for a working app.
+with open(ROOT + "/boom/main.py", "w") as _f:
+    _f.write("raise TypeError(\"can't convert tuple to int\")\n")
+live.state["fixing"] = False
+live.state["smoke"] = True
+posted = []
+ui.tick()
+check("a broken app is reported", any("did not start" in t
+                                      for t, _f, _m in live.state["lines"]))
+check("...and repaired without being asked",
+      any("tuple to int" in str(p) for p in posted), str(posted))
+check("...ONCE. A second failure stops rather than looping on somebody's "
+      "quota", live.state["fixing"] is True)
+live.state["smoke"] = True
+posted = []
+ui.tick()
+check("...so the second time it says so and sends nothing",
+      not posted and any("still broken" in t
+                         for t, _f, _m in live.state["lines"]), str(posted))
+
+# ---- the crash friend never saw ------------------------------------
+# The app was started, ran for a while, and threw in its own frame. The
+# HOST caught that, printed it at the prompt and quit it; friend was
+# backgrounded and heard nothing. Coming back to the screen is when it
+# finds out.
+live.state["fixing"] = False
+live.state["broke"] = None
+ui.note_crash("boom", "boom", "Traceback (most recent call last):\n"
+              "  File \"main.py\", line 33, in frame\n"
+              "TypeError: can't convert tuple to int\n")
+live.crash_notice()
+check("friend is told what died while it was away",
+      any("boom crashed while it was running" in t
+          for t, _f, _m in live.state["lines"]))
+check("...naming the error, which is the line worth reading",
+      any("can't convert tuple to int" in t
+          for t, _f, _m in live.state["lines"]))
+check("...and it ASKS rather than spending a generation on its own",
+      live.state["busy"] is None)
+before = len(live.state["lines"])
+live.crash_notice()
+check("...and says it once, not every time you switch back",
+      len(live.state["lines"]) == before)
+
+posted = []
+w.submit("/fix")
+check("/fix hands the traceback back", any("line 33" in str(p)
+                                           for p in posted), str(posted))
+live.cancel()
+
+# `fix` AT THE PROMPT is the same thing for somebody who never had
+# friend open: it defers to friend's own frame rather than opening a
+# folder from inside the REPL's exec.
+live.state["app"] = None
+live.state["fixing"] = False
+live.fix_now("boom", "Traceback:\n  File \"main.py\", line 33\n"
+                     "TypeError: can't convert tuple to int\n")
+check("`fix` at the prompt asks rather than acting in place",
+      live.state["fixme"] is not None and live.state["app"] is None)
+posted = []
+ui.tick()
+check("...and the frame opens the folder that died",
+      live.state["app"] == "boom")
+check("...and asks for the repair", any("line 33" in str(p) for p in posted),
+      str(posted))
+live.cancel()
+live.net.post = _realpost
+
+
 print("OK" if not fails else "FAIL: %d" % len(fails))
 sys.exit(1 if fails else 0)
