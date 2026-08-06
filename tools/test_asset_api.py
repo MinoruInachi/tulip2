@@ -182,4 +182,21 @@ r = c.get("/api/assets/search", params={"q": ""})
 check("...and so is nothing at all", r.status_code == 400,
       str(r.status_code))
 
+
+
+# ---- a NAME beats a shorter path ----------------------------------------
+# Somebody browsing atlas reads names — EXPLOSION1, TANK_EXPLOSION1 — and
+# then asks for one by name. Shortest-path-first is the right default and
+# exactly wrong here: EXPLOSION1 ranked THIRD for `explosion`, behind two
+# TANK_EXPLOSION1s, so "use the EXPLOSION1 animated thing" came back with
+# a different explosion and nothing was technically wrong.
+r = c.get("/api/assets/search", params={"q": "explosion1"})
+first = r.json()["hits"][0]
+check("an exact NAME is the first hit", first["name"] == "EXPLOSION1",
+      "%s (%s)" % (first["name"], first["path"]))
+r2 = c.get("/api/assets/search", params={"q": "explosion"})
+check("...while the plain word still ranks by path",
+      r2.json()["hits"][0]["name"] != "EXPLOSION1",
+      r2.json()["hits"][0]["name"])
+
 print("ASSET API OK")

@@ -246,10 +246,25 @@ def find(query: str, limit: int = MAX_HITS,
             except ValueError:
                 pass
         hits.append(hit)
-    # SHORTEST FIRST: a short path is the plain version of a thing and a
-    # long one is a variant buried in a subfolder, and the plain one is
-    # almost always what somebody meant.
-    hits.sort(key=lambda r: (len(r["path"]), r["path"]))
+    # AN EXACT NAME WINS OUTRIGHT, and everything else is shortest-path
+    # first. A short path is the plain version of a thing and a long one
+    # is a variant buried in a subfolder, so the plain one is almost
+    # always what somebody meant — but that heuristic is wrong the
+    # moment somebody NAMES a sprite, which is exactly what they do
+    # after browsing atlas.
+    #
+    # Reported: "use the EXPLOSION1 animated thing" came back with a
+    # different explosion. EXPLOSION1 is real
+    # (2d/Pirate Pack/Effects/explosion1.png, 3 frames) and it ranked
+    # THIRD for `explosion`, behind two TANK_EXPLOSION1s with shorter
+    # paths — so the model searched, took what was offered first, and
+    # was never wrong by its own lights.
+    #
+    # `name_of` is what atlas SHOWS and what a manifest line is keyed by,
+    # so it is the name somebody read and typed back.
+    want = {t.lower() for t in words}
+    hits.sort(key=lambda r: (0 if r["name"].lower() in want else 1,
+                             len(r["path"]), r["path"]))
     total = len(hits)
     n = max(1, min(limit, MAX_HITS))
     off = max(0, min(int(offset or 0), total))
@@ -533,6 +548,24 @@ who asks for a sprite and gets a stick figure made of shapes did not get
 what they asked for.
 
 If the request names an exact path, use that path and do not search.
+
+**NEVER WRITE A PATH FROM MEMORY.** Every path you use must have come
+back from search_assets IN THIS CONVERSATION. You know Kenney's library
+and you will recall real filenames from it — `regularExplosion00.png`,
+`playerShip1_blue.png` — and a recalled name is how you end up shipping
+a sprite nobody asked for: it is usually a real file, so nothing fails,
+and the person gets a picture they did not choose. If you have not
+searched for it, you do not have it.
+
+**A CAPITALISED NAME IS A SPRITE SOMEBODY HAS ALREADY CHOSEN.** `atlas`
+shows every result by that name — EXPLOSION1, PLAYERRED_WALK,
+TANK_EXPLOSION1 — so a request saying "use the EXPLOSION1 one" is
+naming a specific picture that person has looked at, not describing a
+kind of picture. Search for that exact word: it is ranked first, so the
+top hit IS the one they meant. Do not substitute a similar sprite
+because its path is shorter or its name is close — a near miss here is
+the one mistake they will certainly notice, since they picked it by
+eye.
 
 COPY THE PATH EXACTLY as search_assets prints it, folder and all. You
 may remember a Kenney FILENAME from somewhere else — `enemyRed1.png`,
