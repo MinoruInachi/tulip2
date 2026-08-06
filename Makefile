@@ -380,7 +380,16 @@ test: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUI
 # test is tulip's own host loop -- see tools/test_crash.py. The
 # screenshot is the proof the loop survived: it is taken at frame 10,
 # several frames after the crash.
-.PHONY: test-crash
+.PHONY: test-crash test-stdin
+test-stdin: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+	@mkdir -p build
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" TULIP_STDIN=0 \
+		SURF_REPL_FEED=$$'exec(open("$(abspath tools/test_stdin.py)").read())\n' \
+		$(MPY_UNIX) -c 'import tulip' 2>&1 | tee $(abspath build)/stdin.log
+	@grep -q "STDIN-TEST OK" build/stdin.log || { \
+		echo "FAIL:"; cat build/stdin.log; exit 1; }
+	@echo "OK → the terminal is a keyboard, metered under surfer's ring"
+
 test-crash: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	@mkdir -p build
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \

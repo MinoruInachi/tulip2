@@ -370,6 +370,115 @@ class _Friend:
             self.c.write("friend: not in this build\n")
 
 
+class _Stdin:
+    """The terminal that launched `make run` is a SECOND KEYBOARD.
+
+    Type or paste into it and the characters arrive as ordinary key
+    events, so they land wherever a keystroke would have: the prompt,
+    friend's box, the editor. That is the whole feature, and it is worth
+    it for one thing the SDL window cannot do — **paste**. There is no
+    clipboard here (that is SDL's, and a surfer question), but the
+    terminal already has one, and a machine you can paste a paragraph
+    into is a different machine to test with.
+
+    **IT GOES INTO THE KEY QUEUE, NOT INTO THE REPL.** Input belongs to
+    the app on screen — that is the rule the key queue exists to keep —
+    so typing here has to mean exactly what typing at the window means,
+    or the terminal would be a back door that only ever reached the
+    prompt. Paste into friend, and it goes into friend.
+
+    **AND IT HAS TO BE METERED, because that queue is 64 deep and DROPS
+    SILENTLY WHEN FULL** ("typing outran the reader", surfer's keys.c).
+    A key event also carries `char utf8[8]`, so a pasted line cannot
+    ride in one of them however much you would like it to. Shovelling a
+    500-character paste in at once therefore delivers about 64 of it,
+    with no error anywhere and no way to tell which end was lost. So
+    stdin is drained into a buffer of our own — the kernel's pipe buffer
+    is not somewhere to leave data either — and `PER_FRAME` events go in
+    per tick. A sentence lands in a few frames; a very long paste types
+    itself in visibly, which is the honest thing for it to look like.
+
+    Two guards, and both matter:
+
+    - **DESKTOP ONLY.** On the device `sys.stdin` is the serial console
+      that MicroPython's own REPL reads, and registering it here would
+      take the serial prompt away — the one way in when the panel is
+      not working. `select` exists there, so the try/except is not the
+      guard; the platform check is.
+    - **EOF TURNS IT OFF FOR GOOD.** A closed or exhausted stdin polls
+      readable for ever and reads "", so without this it is a hot loop
+      on every frame for the rest of the session. That is the state
+      every piped invocation ends in, `make test` included.
+    """
+
+    # Under surfer's 64, with room left for somebody typing at the
+    # window into the same queue on the same frame.
+    PER_FRAME = 24
+    # How much to take out of the kernel in one tick. Bigger than
+    # PER_FRAME on purpose: reading is cheap and leaving a paste sitting
+    # in a pipe is not, so the buffer here fills faster than it empties.
+    PER_READ = 1024
+
+    def __init__(self, stream=None):
+        self.pending = ""
+        self.poll = None
+        self.stream = stream if stream is not None else sys.stdin
+        if sys.platform not in ("linux", "darwin"):
+            return
+        try:
+            import select
+            p = select.poll()
+            p.register(self.stream, select.POLLIN)
+            self.poll = p
+        except Exception:      # noqa: BLE001 — a convenience may not throw
+            self.poll = None
+
+    def ready(self):
+        return self.poll is not None
+
+    def _drain(self):
+        """Take what is there, without waiting for what is not."""
+        if self.poll is None:
+            return
+        for _ in range(self.PER_READ):
+            if not self.poll.poll(0):
+                return
+            try:
+                ch = self.stream.read(1)
+            except Exception:  # noqa: BLE001
+                self.poll = None
+                return
+            if not ch:                    # EOF: readable for ever after
+                self.poll = None
+                return
+            self.pending += ch
+
+    def _pump(self):
+        """Up to PER_FRAME characters into the key queue, as typing.
+
+        ONE slice a frame, not one a character: `pending` is the whole
+        paste, and taking it apart a character at a time copies the
+        remainder every time, which is quadratic in the size of the
+        thing somebody pasted.
+        """
+        if not self.pending:
+            return
+        chunk = self.pending[:self.PER_FRAME]
+        self.pending = self.pending[self.PER_FRAME:]
+        for ch in chunk:
+            if ch == "\r":
+                continue                  # \r\n is one Enter, not two
+            if ch == "\n":
+                surfer._key(surfer.KEY_ENTER, "", False)
+            else:
+                surfer._key(surfer.KEY_TEXT, ch, False)
+
+    def tick(self):
+        """One frame's worth. Whatever will not block, and return."""
+        self._drain()
+        self._pump()
+
+
 class _Fix:
     """`fix` bare at the prompt — hand the last crash back to friend.
 
@@ -1093,6 +1202,21 @@ def main():
         device they are all correctly absent."""
         return os.getenv(name) if hasattr(os, "getenv") else None
 
+    # THE TERMINAL IS A KEYBOARD, on the targets that have one. Off with
+    # TULIP_STDIN=0 — a desktop where something else wants stdin, or a
+    # harness that would rather this stayed out of the way.
+    host_keys = None
+    if env("TULIP_STDIN") != "0":
+        host_keys = _Stdin()
+        if not host_keys.ready():
+            host_keys = None
+        else:
+            # TO STDOUT, where the person who could use it is looking.
+            # Nobody discovers this by staring at the window, and the
+            # window is the only place the banner goes.
+            print("stdin: this terminal is a keyboard too - type or "
+                  "paste, Enter sends")
+
     feed = env("SURF_REPL_FEED")
     shot = env("SURF_SHOT")
     # Which frame to shoot, and whether to stop afterwards. Both exist for
@@ -1155,6 +1279,12 @@ def main():
         # block and returns: a whole HTTPS GET measured 384 ms on the
         # P4X, which is 23 frames of a picture that does not move.
         net.poll()
+        # ...and the TERMINAL, which on a desktop is a second keyboard —
+        # the one with a clipboard behind it. Same shape as every poll
+        # above: take what is there, never wait for what is not. See
+        # _Stdin for why it is metered rather than shovelled in.
+        if host_keys is not None:
+            host_keys.tick()
         t2 = time.ticks_us() if prof else 0
         ui.tick()                    # the active app's frame, if any
         if prof:

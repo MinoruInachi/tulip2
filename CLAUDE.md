@@ -2371,6 +2371,60 @@ Two MicroPython notes it is built on: `str.isidentifier` does not exist
 (hence an explicit character set), and `dir()` DOES work on a C module —
 `dir(surfer)` is the 88 names above.
 
+## The terminal that started it is a second keyboard
+
+`make run` leaves you at a shell prompt with nothing to type into.
+`_Stdin` in tulip.py makes that terminal a keyboard: type or paste into
+it and the characters arrive as ordinary key events. It exists for ONE
+thing the SDL window cannot do — **paste** — and that is worth a
+feature on its own, because a machine you can paste a paragraph into is
+a different machine to test friend with.
+
+**IT GOES INTO THE KEY QUEUE, NOT INTO THE REPL.** Input belongs to the
+app on screen; that is the rule the queue exists to keep. So typing at
+the terminal means exactly what typing at the window means, and pasting
+while friend is up goes into friend's box. A back door that only ever
+reached the prompt would be a second input model to keep in step.
+
+**AND IT HAS TO BE METERED.** surfer's key ring is **64 deep and drops
+silently when it is full** ("typing outran the reader", keys.c), and an
+event carries `char utf8[8]`, so a pasted line cannot ride in one of
+them however much you would like it to. Shovelling a 500-character
+paste in at once therefore delivers about 64 of it, with no error
+anywhere and no way to tell which end was lost. So stdin is drained
+into a buffer of tulip's own — the kernel's pipe buffer is not
+somewhere to leave data either — and `PER_FRAME` (24, under the 64 with
+room for somebody typing at the window on the same frame) go in per
+tick. A sentence lands in a few frames; a very long paste types itself
+in visibly, which is the honest thing for it to look like.
+
+Two guards, and both are load-bearing:
+
+- **DESKTOP ONLY**, on `sys.platform`. On the device `sys.stdin` is the
+  serial console that MicroPython's own REPL reads, and registering it
+  would take away the serial prompt — the one way in when the panel is
+  not working. `select` exists there, so the try/except is NOT the
+  guard; the platform check is.
+- **EOF TURNS IT OFF FOR GOOD.** A closed or exhausted stdin polls
+  readable for ever and reads `""`, so without the latch this is a hot
+  loop on every frame for the rest of the session — and that is the
+  state every piped invocation ends in, `make test` included.
+
+It is polled in `_tick` beside midi, wifi, clock, task and net, in the
+same shape they all have: take what is there, never wait for what is
+not. `TULIP_STDIN=0` turns it off, which is what the test uses so the
+real one does not compete with `SURF_REPL_FEED`.
+
+The line-buffering is the terminal's, not ours: a tty in canonical mode
+hands over a line at a time, so a paste with no trailing newline waits
+for Enter. That is the right behaviour — you can edit it first.
+
+**A CLIPBOARD IN THE SDL WINDOW IS THE OTHER HALF AND IS NOT THIS.**
+cmd-V would be a surfer change (`SDL_GetClipboardText` in its SDL hal),
+and it passes surfer's own test — any non-Tulip SDL app wants paste —
+so it belongs there rather than here if it is ever wanted. `make
+test-stdin`.
+
 ## Console scrollback
 
 The console keeps ten screens of history (`SCROLLBACK` in tulip.py):
@@ -4688,6 +4742,13 @@ make nes-harness  # the NES core with NO MicroPython and no window:
                   # reach for when the window is black -- it clears the
                   # 6502, the palette and the stride in one second and
                   # leaves only the binding a suspect
+make test-stdin   # headless: the terminal as a second keyboard. The
+                  # thing worth testing is INVISIBLE -- surfer's key
+                  # ring is 64 deep and drops silently when full, so an
+                  # unmetered paste of 500 characters delivers about 64
+                  # of it with no error anywhere. Plus EOF turning the
+                  # poll off, which is otherwise a hot loop on every
+                  # frame for the rest of the session
 make test-crash   # headless: an app that throws from frame() and one
                   # that throws from a touch handler, each checked to
                   # take itself down and nothing else -- and to leave
@@ -4717,7 +4778,7 @@ make test-web     # ... in a REAL headless Chrome, driven over the
 `make test-friend`, `make test-midicontrol`, `make test-clock`,
 `make test-emoji`, `make test-pick`, `make test-files`,
 `make test-pixie`, `make test-anim`, `make test-api`, `make test-crash`,
-`make test-nes`
+`make test-stdin`, `make test-nes`
 and `make lint` must
 stay green (`test-nes` skips itself where there is no ROM).
 `make test-web` too, on a machine with a browser and emscripten — it
