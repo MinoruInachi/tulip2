@@ -609,21 +609,18 @@ device that scale is the PPA's hardware block. Pick the size here when
 there is ONE size you draw at; reach for `scale` the moment there are
 several. At most 12 assets.
 
-**BUT AN ANIMATION CANNOT BE SCALED, so ask for THOSE at each size you
-need.** `art.node` gives back a playing filmstrip when the file is an
-animated one, and a filmstrip takes no transform — setting `.scale` on
-it does nothing at all, silently, which is far worse than an error
-because the code looks right and the picture never changes. So a still
-picture at three sizes is ONE line here and three `scale`s; an
-ANIMATION at three sizes is three lines here, with three names:
+**AN ANIMATION SCALES THE SAME WAY.** `art.node` gives back a playing
+filmstrip when the file is an animated one, and `.scale` works on it
+exactly as it does on a still — so an explosion at three sizes is still
+ONE line here and three scales, and the code is the same either way:
 
-    boom_small.png  = <path> @ 24
-    boom_mid.png    = <path> @ 48
-    boom_big.png    = <path> @ 96
+    for x, s in ((80, 0.5), (300, 1.0), (600, 2.0)):
+        n = art.node("boom.png", x, 200)
+        n.scale = s
+        self.ui.add(n)
 
-If you are unsure whether the art you picked is animated, assume it is
-when its name or the request says it moves — an explosion, a walk, a
-flame — and give it a line per size.
+You do not have to know which kind you got, and must not ask for the
+same path twice to get two sizes of it.
 """
 
 TOOL = {
