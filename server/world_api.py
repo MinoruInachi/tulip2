@@ -138,7 +138,7 @@ def _rate(kind: str, ip: str, cap: int) -> None:
     seen = [t for t in _hits.get(key, []) if t > now - 3600]
     if len(seen) >= cap:
         raise HTTPException(status_code=429,
-                            detail="Slow down — %d %s an hour is the limit."
+                            detail="Slow down - %d %s an hour is the limit."
                                    % (cap, kind))
     seen.append(now)
     _hits[key] = seen
@@ -263,7 +263,7 @@ async def upload(request: Request, name: str = "", kind: str = "file",
     if len(data) > MAX_UPLOAD:
         raise HTTPException(
             status_code=413,
-            detail="Too big — %d MB is the limit." % (MAX_UPLOAD // 1048576))
+            detail="Too big - %d MB is the limit." % (MAX_UPLOAD // 1048576))
 
     safe = ws.safe_name(name)
     item_id = ws.add_item(who["id"], safe, kind, (descr or "")[:MAX_DESCR],

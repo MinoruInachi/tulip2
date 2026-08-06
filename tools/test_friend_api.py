@@ -245,6 +245,47 @@ _meta = anim.info(_pngs["walk.png"])
 check("...and the PNG SAYS SO ITSELF, which is what makes art.node play it",
       bool(_meta) and _meta["frames"] == _used[0]["frames"], str(_meta))
 
+print("\n== what the server says back is DRAWN ON A TULIP")
+# EVERY `detail=` here lands in friend's transcript, which is a
+# TEXTGRID in a mono face — and the mono faces carry Latin-1 and no
+# more. An em dash is therefore a '?' on the glass, so the message
+# "That is too long — one or two sentences" reached somebody as
+# "too long ? one or two sentences", which reads like a broken font in
+# the middle of a sentence they did not write.
+#
+# tulip5's own `make lint` already refuses a non-Latin-1 character in a
+# string for exactly this reason. The server is not linted by it, and
+# its strings are drawn on the same glass, so the rule is enforced
+# here instead.
+import re                                            # noqa: E402
+_msgs = []
+for _name in ("friend_api", "world_api", "asset_api"):
+    try:
+        with open(os.path.join(REPO, "server", _name + ".py")) as _f:
+            _src = _f.read()
+    except OSError:
+        continue
+    for _m in re.finditer(r'detail=\(?\s*("(?:[^"\\]|\\.)*")', _src):
+        _msgs.append((_name, _m.group(1)))
+check("there are messages to check at all", len(_msgs) > 5, str(len(_msgs)))
+_out = [(n, m) for n, m in _msgs if any(ord(c) > 255 for c in m)]
+check("every message the client draws is Latin-1", not _out, str(_out))
+
+print("\n== a REPAIR is not a sentence, and is not capped like one")
+# The traceback rides inside `request` (which is what makes an older
+# client work), so measuring it against "one or two sentences" rejected
+# the one request that most needs to get through. Reported from a Tulip:
+# `fix` at the prompt answered "That is too long".
+check("a repair is allowed more room than a sentence",
+      friend_api.MAX_REPAIR_CHARS > friend_api.MAX_REQUEST_CHARS,
+      "%s vs %s" % (friend_api.MAX_REPAIR_CHARS,
+                    friend_api.MAX_REQUEST_CHARS))
+# ...and it has to clear what the CLIENT will actually send: friend caps
+# its traceback at 2000 characters and wraps a sentence round it.
+check("...and enough of it for the traceback the client sends",
+      friend_api.MAX_REPAIR_CHARS >= 2000 + 200,
+      str(friend_api.MAX_REPAIR_CHARS))
+
 print()
 if bad:
     sys.exit("FAILED: %d\n  %s" % (len(bad), "\n  ".join(bad)))

@@ -253,10 +253,20 @@ HELP = ("make me an app that ...   what this is for",
 # lines is ~16 screens at mono16 and a few tens of KB.
 SCROLLBACK = 400
 
-# How many frames the check after a write runs the app for. See smoke():
-# a first frame is where a generated app breaks, and five gets past the
-# ones that read something build() got wrong without costing a stall.
-SMOKE_FRAMES = 5
+# How many frames the check after a write runs the app for. See smoke().
+#
+# IT WAS FIVE, AND FIVE IS AN EIGHTH OF A SECOND. That catches the app
+# that breaks on its first frame and nothing else — and the app that
+# broke in practice was a fireworks display, which is exactly the shape
+# five frames cannot reach: it comes up, sits there, and throws when the
+# first rocket SPAWNS, several frames in. friend said "it starts" and
+# then `/run` crashed, which is worse than not having checked, because
+# it is a check that reported success.
+#
+# Half a second is enough for anything on a spawn timer that a person
+# would call immediate, and it is spent ONCE, straight after a
+# generation that took twenty to seventy seconds.
+SMOKE_FRAMES = 30
 
 # -------------------------------------------------------------- layout
 #
@@ -1896,7 +1906,15 @@ class Friend(ui.App):
                     try:
                         smoke(state["app"])
                         state["fixing"] = False
-                        note("...and it starts. `/run` to play with it.")
+                        # SAY WHAT WAS ACTUALLY CHECKED. This used to
+                        # read "...and it starts", which is a promise
+                        # the check cannot make — an app that throws on
+                        # its fiftieth frame passes it. A check that
+                        # overstates what it proved is worse than no
+                        # check, because you stop reading the screen.
+                        note("...and it ran for %d frames without "
+                             "breaking. `/run` to play with it."
+                             % SMOKE_FRAMES)
                     except Exception as e:
                         note("it did not start: %s: %s"
                              % (type(e).__name__, e))

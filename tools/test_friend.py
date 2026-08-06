@@ -581,7 +581,7 @@ deliver(FakeReply({"files": {"main.py": "import ui\n"
 check("a write asks for the app to be started", live.state["smoke"] is True)
 ui.tick()
 check("...and the frame does it, then says it starts",
-      any("it starts" in t for t, _f, _m in live.state["lines"]))
+      any("without breaking" in t for t, _f, _m in live.state["lines"]))
 check("...without leaving it running", "boom" not in ui.running)
 
 # ...and when it does NOT start, the traceback goes straight back up

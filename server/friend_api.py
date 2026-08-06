@@ -76,6 +76,15 @@ MAX_TOKENS = int(os.getenv("FRIEND_MAX_TOKENS", "8000"))
 # calls, which is the lookup budget the prompt actually asks for.
 MAX_TOOL_TURNS = int(os.getenv("FRIEND_MAX_TOOL_TURNS", "4"))
 MAX_REQUEST_CHARS = int(os.getenv("FRIEND_MAX_REQUEST_CHARS", "600"))
+# A REPAIR IS NOT A SENTENCE, and the cap above is about a sentence. A
+# repair request carries a TRACEBACK — two thousand characters of
+# machine output whose length nobody chose — so measuring it against
+# "one or two sentences" rejects the one request that most needs to go
+# through. Reported from a Tulip: `fix` at the prompt answered "That is
+# too long - one or two sentences", which reads as a complaint about a
+# sentence the person never wrote. The client caps its traceback at
+# 2000; this is that plus the sentence wrapped round it, with room.
+MAX_REPAIR_CHARS = int(os.getenv("FRIEND_MAX_REPAIR_CHARS", "4000"))
 MAX_FILE_CHARS = 24000
 
 # Rate limits, per IP and overall, in a 24h window. This is somebody's
@@ -1001,13 +1010,21 @@ def do_generate(body: GenerateRequest, request: Request) -> dict:
     if not API_KEY:
         raise HTTPException(status_code=503,
                             detail="Tulip Friend is not configured here")
-    text = " ".join((body.request or "").split()).strip()
+    raw = (body.request or "").strip()
+    text = " ".join(raw.split()).strip()
     if len(text) < 3:
         raise HTTPException(status_code=400,
                             detail="Say what you want the app to do")
-    if len(text) > MAX_REQUEST_CHARS:
-        raise HTTPException(status_code=400,
-                            detail="That is too long — one or two sentences")
+    # THE CAP DEPENDS ON WHO WROTE THE REQUEST. `error` set means this is
+    # the machine handing back a traceback, not a person typing — see
+    # MAX_REPAIR_CHARS. Checked here rather than at the client, so a
+    # Tulip already out in the world is fixed by this deploy alone.
+    if len(text) > (MAX_REPAIR_CHARS if body.error else MAX_REQUEST_CHARS):
+        raise HTTPException(
+            status_code=400,
+            detail=("That traceback is too big to send - trim it"
+                    if body.error else
+                    "That is too long - one or two sentences"))
     name = (body.app or "myapp").strip().lower()
     if not _APP_NAME.match(name):
         raise HTTPException(status_code=400,
@@ -1032,7 +1049,7 @@ def do_generate(body: GenerateRequest, request: Request) -> dict:
     mine, everyone = _count(ip)
     if everyone >= GLOBAL_PER_DAY:
         raise HTTPException(status_code=429,
-                            detail="Tulip Friend is busy — try later")
+                            detail="Tulip Friend is busy - try later")
     if mine >= PER_IP_PER_DAY:
         raise HTTPException(status_code=429,
                             detail="That is %d apps today. Try tomorrow."
@@ -1049,7 +1066,13 @@ def do_generate(body: GenerateRequest, request: Request) -> dict:
 
     rid = (body.id or "")[:64]
     try:
-        result = generate(text, name, files, rid)
+        # THE MODEL GETS THE NEWLINES BACK ON A REPAIR. Collapsing
+        # whitespace is right for a sentence somebody typed and wrong
+        # for a traceback: its FRAMES are the part carrying the file and
+        # the line number, and flattened into one line they are still
+        # parseable and much harder to read. `text` stays the collapsed
+        # form, because that is what the log and the store want.
+        result = generate(raw if body.error else text, name, files, rid)
     except _Stopped:
         # The client called it off and is not listening. Say so plainly,
         # log nothing as a failure -- the app is not broken, somebody
