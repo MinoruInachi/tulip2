@@ -63,6 +63,14 @@ for name, code, want, hint in [
      "import ui, surfer\nsurfer.init(1, 2)\nscr = ui.UIScreen('a')\n",
      False, "init"),
     ("a syntax error is refused", "import ui\ndef (:\n", False, "parse"),
+    # ...AND IT QUOTES THE LINE. "line 1, invalid syntax" sent somebody
+    # to look at line 1 of the file they had been shown -- which was
+    # `import math` and parses perfectly, because the prose the model
+    # put ABOVE it never became part of any file. The number alone is
+    # unanswerable from the outside; the text is the whole diagnosis.
+    ("...and the message QUOTES the offending line",
+     "Here is the app:\nimport math\nx = (\n", False,
+     "'Here is the app:'"),
     ("an unknown module is refused",
      "import ui, numpy\nscr = ui.UIScreen('a')\n", False, "numpy"),
     ("...even second in a list",

@@ -328,8 +328,18 @@ def validate(code: str, also: set[str] | None = None) -> tuple[bool, str]:
     try:
         compile(code, "<app>", "exec")
     except SyntaxError as exc:
-        return False, "the code does not parse: line %s, %s" % (
-            exc.lineno, exc.msg)
+        # NAME THE LINE, not just its number. "line 1, invalid syntax"
+        # sent somebody to look at line 1 of the file they were shown --
+        # which parses perfectly, because the file was never written:
+        # what failed to compile is what the MODEL said, and on this
+        # failure that is thrown away. Quoting it is the difference
+        # between a fault you can see and one you have to guess at.
+        lines = (code or "").split("\n")
+        bad = lines[exc.lineno - 1] if 0 < (exc.lineno or 0) <= len(lines) \
+            else ""
+        return False, ("the code does not parse: line %s, %s%s"
+                       % (exc.lineno, exc.msg,
+                          (" -- %r" % bad[:80]) if bad.strip() else ""))
     # AN APP IS EITHER SHAPE. `ui.App` is the one to write and subclasses
     # rather than calling UIScreen, so testing for the constructor alone
     # would refuse every app in the style the prompt now teaches.
@@ -735,6 +745,11 @@ def generate(request_text: str, app_name: str,
                          for n, b in pngs.items()},
             "note": note,
             "assets": used, "problems": problems, "tool_calls": tool_calls,
+            # What was COMPILED, kept for the log even when it never
+            # became a file — see the store call in do_generate. Not sent
+            # to the client: an app that failed to parse is not something
+            # to write into somebody's folder.
+            "raw_code": code,
             "tokens": totals}
 
 
@@ -1053,7 +1068,13 @@ def do_generate(body: GenerateRequest, request: Request) -> dict:
     # for".
     rid = store.add(ip=ip, app=name, request=text, parent=parent, kind=kind,
                     ok=result["ok"], why=result["why"],
-                    code=result["files"].get("main.py", ""),
+                    # THE CODE THAT FAILED IS KEPT TOO. It used to be
+                    # stored only on success -- so the one row anybody
+                    # would ever want to read, the one that broke, was
+                    # the one row with nothing in it. `raw_code` is what
+                    # was compiled, whether or not it became a file.
+                    code=(result["files"].get("main.py", "")
+                          or result.get("raw_code", "")),
                     files=result["files"], assets=result["assets"],
                     note=result["note"], model=MODEL,
                     secs=round(time.time() - started, 1),
