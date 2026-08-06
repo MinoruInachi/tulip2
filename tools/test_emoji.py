@@ -122,10 +122,19 @@ check("...and the next character still lands after it", b_ink)
 g.destroy()
 
 # ---- the app -------------------------------------------------------------
-import emoji as _emoji_app          # noqa: E402  (needs the screen up first)
+# THE SHEET IS A TAB OF `fontshow` NOW, not an app of its own. It always
+# was the same question fontshow asks — which pictures this machine can
+# draw, and which faces — and two names in the launcher for one specimen
+# sheet was the accident.
+import fontshow as _fontshow        # noqa: E402  (needs the screen up first)
 
-app = [s for s in ui.apps() if s.name == "emoji"][0].owner
-check("the app built", len(app.names) == len(names), str(len(app.names)))
+app = [s for s in ui.apps() if s.name == "fontshow"][0].owner
+# ...and the emoji tab is the one under test. Set rather than tapped
+# because the STRIP is test-fontshow's business; what this file is for
+# is what the page does once it is up.
+app.tabs.value = 2
+app.frame()
+check("the app built", len(app.e_names) == len(names), str(len(app.e_names)))
 
 # TYPED, through surfer's own key queue — not by setting .text.
 #
@@ -143,11 +152,11 @@ def type_in(s):
 
 
 type_in("square")
-check("the box takes TYPED keys", app.q.text == "square", repr(app.q.text))
-check("...and the filter follows them", 0 < len(app.shown) < len(names),
-      str(len(app.shown)))
+check("the box takes TYPED keys", app.e_q.text == "square", repr(app.e_q.text))
+check("...and the filter follows them", 0 < len(app.e_shown) < len(names),
+      str(len(app.e_shown)))
 check("...to names that contain it",
-      all("square" in n for n in app.shown))
+      all("square" in n for n in app.e_shown))
 
 for _ in range(len("square")):
     surfer._key(surfer.KEY_BACKSPACE, "", False)
@@ -155,79 +164,79 @@ surfer.tick()
 ui.tick()
 app.frame()
 check("clearing the box restores the set",
-      app.q.text == "" and len(app.shown) == len(names),
-      "%r %d" % (app.q.text, len(app.shown)))
+      app.e_q.text == "" and len(app.e_shown) == len(names),
+      "%r %d" % (app.e_q.text, len(app.e_shown)))
 
 # paging is clamped at both ends rather than running off
-app.want_page = -5
+app.e_want_page = -5
 app.frame()
-check("paging back past the first page stops there", app.page == 0)
-app.want_page = 9999
+check("paging back past the first page stops there", app.e_page == 0)
+app.e_want_page = 9999
 app.frame()
-last = app.page
-app.want_page = last + 1
+last = app.e_page
+app.e_want_page = last + 1
 app.frame()
-check("...and forward past the last", app.page == last, str(app.page))
+check("...and forward past the last", app.e_page == last, str(app.e_page))
 
-app.want_page = 0
+app.e_want_page = 0
 app.frame()
 
 # A REAL TAP, through the dispatch. The first cell is at (16, SHEET_Y)
 # and the group is CELL_W-6 x CELL_H-6, so a point well inside it is a
 # hit on the group and not on either label.
-want = app.shown[0]
-tap(16 + 30, _emoji_app.SHEET_Y + 20)
-check("a tap on a sheet cell picks that emoji", app.picked == want,
-      "%r wanted %r" % (app.picked, want))
+want = app.e_shown[0]
+tap(16 + 30, _fontshow.PAGE_Y + _fontshow.E_SHEET_Y + 20)
+check("a tap on a sheet cell picks that emoji", app.e_picked == want,
+      "%r wanted %r" % (app.e_picked, want))
 check("...and the readout says how to write it",
-      'surfer.emoji("%s")' % want in app.pick_text, app.pick_text)
+      'surfer.emoji("%s")' % want in app.e_pick_text, app.e_pick_text)
 
 # ---- the specimen popup -------------------------------------------------
 #
 # A tap also opens it, so everything below has to close it first — which
 # is itself the check that a tap anywhere off the panel dismisses it.
-check("a tap opens the specimen", app.pop_open)
+check("a tap opens the specimen", app.e_pop_open)
 check("...titled with the codepoint",
-      ("U+%04X" % ord(surfer.emoji(want))) in app.spec_title_text,
-      app.spec_title_text)
+      ("U+%04X" % ord(surfer.emoji(want))) in app.e_spec_title_text,
+      app.e_spec_title_text)
 check("...showing every fixed-width face",
-      set(app.spec_mono) == set(surfer.fonts(True)),
-      "%d of %d" % (len(app.spec_mono), len(surfer.fonts(True))))
+      set(app.e_spec_mono) == set(surfer.fonts(True)),
+      "%d of %d" % (len(app.e_spec_mono), len(surfer.fonts(True))))
 check("...smallest cell first, and it is an 8px one",
-      surfer.font(app.spec_mono[0]).cell_h == 8,
-      "%s is %dpx" % (app.spec_mono[0], surfer.font(app.spec_mono[0]).cell_h))
+      surfer.font(app.e_spec_mono[0]).cell_h == 8,
+      "%s is %dpx" % (app.e_spec_mono[0], surfer.font(app.e_spec_mono[0]).cell_h))
 check("...up to the largest face the build has",
-      surfer.font(app.spec_prop[-1]).cell_h ==
+      surfer.font(app.e_spec_prop[-1]).cell_h ==
       max(surfer.font(f).cell_h for f in surfer.fonts()),
-      app.spec_prop[-1])
+      app.e_spec_prop[-1])
 check("...one specimen node per face",
-      len(app.spec_grids) == len(app.spec_mono) and
-      len(app.spec_labels) == len(app.spec_prop))
+      len(app.e_spec_grids) == len(app.e_spec_mono) and
+      len(app.e_spec_labels) == len(app.e_spec_prop))
 
 # a key closes it rather than typing into the box behind it
-before = app.q.text
+before = app.e_q.text
 surfer._key(surfer.KEY_TEXT, "z", False)
 surfer.tick()
 ui.tick()
 app.frame()
-check("a key closes the specimen", not app.pop_open)
-check("...without typing into the box behind it", app.q.text == before,
-      repr(app.q.text))
+check("a key closes the specimen", not app.e_pop_open)
+check("...without typing into the box behind it", app.e_q.text == before,
+      repr(app.e_q.text))
 
 # ...and a tap anywhere off the panel closes it too
-app.want_pick = 0
+app.e_want_pick = 0
 app.frame()
-check("re-opened", app.pop_open)
+check("re-opened", app.e_pop_open)
 tap(4, H_APP - 4)
-check("a tap off the panel closes it", not app.pop_open)
+check("a tap off the panel closes it", not app.e_pop_open)
 
 # the tap must land anywhere in the cell, including on the NAME under the
 # picture — a handler on the picture alone leaves that half dead
-app.picked = None
-tap(16 + 30, _emoji_app.SHEET_Y + 45)
-check("a tap works on the name under the picture", app.picked == want,
-      repr(app.picked))
-app.want_close = True
+app.e_picked = None
+tap(16 + 30, _fontshow.PAGE_Y + _fontshow.E_SHEET_Y + 45)
+check("a tap works on the name under the picture", app.e_picked == want,
+      repr(app.e_picked))
+app.e_want_close = True
 app.frame()
 
 print("")

@@ -300,10 +300,26 @@ def add_item(owner: int, name: str, kind: str, descr: str,
     A row whose blob is missing is a listing entry that 404s on download;
     a blob with no row is a file nobody can see, which the next sweep can
     collect. The second is the better failure, so the bytes land first.
+
+    **AND IT REPLACES THE SAME PERSON'S ITEM OF THAT NAME.** A board is a
+    list of things people made, not of every time they pressed send:
+    uploading `trippy` twice put two of them on it, the old above or
+    below the new with nothing to tell them apart but a timestamp nobody
+    reads. Owner-scoped, so two people may each have a `trippy`.
+
+    NEW FIRST, OLD SECOND, and that order is the whole safety of it. A
+    crash between the two leaves BOTH — which the listing hides, since it
+    shows the newest of each pair — where deleting first would leave
+    somebody with neither. The client asks before it gets here (see
+    `mine_named`); this is what makes the replace true rather than a
+    promise the listing merely appears to keep.
     """
+    old = mine_named(owner, name)
     row_id = _reserve(owner, name, kind, descr, len(data),
                       hashlib.sha256(data).hexdigest())
     blob_path(row_id).write_bytes(data)
+    if old and old["id"] != row_id:
+        delete_item(old["id"], owner)
     return row_id
 
 
@@ -344,13 +360,30 @@ _ITEM_SQL = ("SELECT i.*, p.name AS owner_name FROM item i"
              " JOIN person p ON p.id = i.owner")
 
 
+# THE NEWEST OF EACH (name, owner), AND NOTHING ELSE. A board is a list
+# of THINGS people made, not of every time they pressed send: uploading
+# `trippy` twice put two `trippy`s on it, the old one above or below the
+# new one with nothing to tell them apart but a timestamp nobody reads.
+#
+# `add_item` already deletes the row it supersedes, so nothing new can
+# duplicate — this is what hides the pairs that were made BEFORE it did,
+# which are real rows on a real volume and not ours to delete on a
+# listing query.
+#
+# MAX(i.id), not MAX(i.ts): two uploads inside one second share a
+# timestamp (ts is whole seconds) and the tie would be broken by
+# whatever order sqlite felt like, so the same query could answer
+# differently twice. The id is monotonic by construction.
+_NEWEST = (" i.id IN (SELECT MAX(id) FROM item GROUP BY owner, name)")
+
+
 def items(limit: int = 60, offset: int = 0, q: str = "") -> dict:
     c = _conn()
     try:
         args: list = []
-        where = ""
+        where = " WHERE" + _NEWEST
         if q:
-            where = " WHERE i.name LIKE ? OR i.descr LIKE ?"
+            where += " AND (i.name LIKE ? OR i.descr LIKE ?)"
             args = ["%" + q + "%", "%" + q + "%"]
         total = c.execute("SELECT COUNT(*) FROM item i" + where,
                           args).fetchone()[0]
@@ -359,6 +392,23 @@ def items(limit: int = 60, offset: int = 0, q: str = "") -> dict:
             args + [max(1, min(limit, 200)), max(0, offset)]).fetchall()
         return {"total": int(total),
                 "items": [_item_dict(r) for r in rows]}
+    finally:
+        c.close()
+
+
+def mine_named(owner: int, name: str) -> dict | None:
+    """This person's existing item of that name, or None.
+
+    What the client asks BEFORE uploading, so it can say "this will
+    replace your existing X" rather than silently making a second one.
+    Owner-scoped: two people may both have a `trippy` and neither
+    replaces the other."""
+    c = _conn()
+    try:
+        r = c.execute(_ITEM_SQL + " WHERE i.owner=? AND i.name=?"
+                      " ORDER BY i.id DESC LIMIT 1",
+                      (owner, name)).fetchone()
+        return _item_dict(r) if r else None
     finally:
         c.close()
 

@@ -371,7 +371,7 @@ def check_fonts():
 # that is an app — the launcher's list.
 FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon", "art",
                   "atlas",
-                  "audioview", "clock", "editor", "emoji", "files",
+                  "audioview", "clock", "editor", "files",
                   "fontshow", "forest",
                   "friend", "gamma9001", "midi", "midicontrol", "midimon",
                   "music", "nes", "net", "padtest", "paint", "parallax",
@@ -454,7 +454,7 @@ def modules():
 # no `ui.UIScreen(` to find, because edit() builds the screen in
 # python/edit.py. This list is the escape hatch for a module the scan
 # cannot judge, which is exactly that case.
-FROZEN_APPS = ("amyboard", "atlas", "audioview", "editor", "emoji", "files",
+FROZEN_APPS = ("amyboard", "atlas", "audioview", "editor", "files",
                "fontshow", "forest", "friend", "gamma9001",
                "midicontrol", "midimon", "nes", "padtest", "paint",
                "parallax", "pixie", "pulse", "rally", "settings", "shaders",
@@ -1043,6 +1043,24 @@ class UIScreen:
         was = _current[0]
         if was is self:
             return self
+        # WHAT IS QUEUED BELONGS TO THE APP THAT WAS ON SCREEN. Keys go
+        # to the app on screen — that is the rule the whole key path is
+        # built on — and a queue carried across a switch breaks it in
+        # the one direction nobody looks.
+        #
+        # An app is only expected to drain `surfer.keys()` if it WANTS
+        # keys, and a game does not: it reads `surfer.pad()`, which is
+        # the same presses seen as a d-pad. So nothing drains the queue
+        # while a game is up, `_take_hotkeys` dutifully puts every one
+        # back each frame, and the space bar you have been jumping with
+        # for five minutes is still sitting there. Switch to `friend`
+        # and it types all of them into the box at once.
+        #
+        # Reported exactly that way. The fix is here rather than in the
+        # game, because "every app that ignores keys must remember to
+        # throw them away" is a rule that gets forgotten once and then
+        # silently fills somebody's editor.
+        surfer.keys()
         if was is not None:
             was.deactivate()
             # ...and it becomes the app quitting this one goes BACK to.
@@ -1533,7 +1551,7 @@ def _pick_ok_ext(name, exts):
 
 
 def pick(on_ok, title="Open a file", ok="Open", exts=None, dirs=False,
-         start=None, floor=None):
+         start=None, floor=None, root_ok=True):
     """Put up the file picker. -> the group, so a test can find it.
 
         ui.pick(self.load, title="Open a picture", ok="Open",
@@ -1561,7 +1579,7 @@ def pick(on_ok, title="Open a file", ok="Open", exts=None, dirs=False,
         here = "/"
     st = {"cwd": here.rstrip("/") or "/", "sel": None, "rows": [],
           "bgs": [],
-          "on_ok": on_ok, "exts": exts, "dirs": dirs,
+          "on_ok": on_ok, "exts": exts, "dirs": dirs, "root_ok": root_ok,
           "floor": (floor or _pick_home()).rstrip("/") or "/",
           "want": None}
     _pick[3] = st
@@ -1591,9 +1609,26 @@ def pick(on_ok, title="Open a file", ok="Open", exts=None, dirs=False,
     cancel = surfer.button(x0 + 14, fy, 110, 38, "Cancel")
     cancel.callback = lambda _v: _pick_ask(("close", None))
     g.add(cancel)
-    st["ok_btn"] = surfer.button(x0 + PICK_W - 154, fy, 140, 38, ok)
+    # TWO BUTTONS, ONE SHOWING. `ok` may be a single legend or the PAIR
+    # (folder, file), and a surfer button's legend is baked when the node
+    # is made — `set_label` is the tabs widget's, not the button's. So a
+    # legend that changes is a second button, which is atlas's answer to
+    # the same wall (there it is a colour that cannot change, and the
+    # fix is a second label).
+    #
+    # It matters here because "send this" is the question the dialog
+    # cannot answer: standing in a folder with nothing picked, it sends
+    # the FOLDER, and with a file picked it sends the FILE. One legend
+    # for two acts is how somebody ends up uploading the wrong thing.
+    ok_dir, ok_file = (ok, ok) if isinstance(ok, str) else (ok[0], ok[1])
+    st["ok_btn"] = surfer.button(x0 + PICK_W - 154, fy, 140, 38, ok_file)
     st["ok_btn"].callback = lambda _v: _pick_ask(("ok", None))
     g.add(st["ok_btn"])
+    st["ok_dir_btn"] = surfer.button(x0 + PICK_W - 154, fy, 140, 38, ok_dir)
+    st["ok_dir_btn"].callback = lambda _v: _pick_ask(("ok", None))
+    g.add(st["ok_dir_btn"])
+    st["ok_labels"] = (ok_dir, ok_file)
+    st["ok_label"] = ""
 
     surfer.screen().add(g)
     _pick[0] = g
@@ -1708,11 +1743,22 @@ def _pick_sync_ok():
     st = _pick[3]
     if st is None:
         return
-    live = st["sel"] is not None or st["dirs"]
-    st["ok_btn"].node.hidden = not live
+    picked = st["sel"] is not None
+    # THE FOLDER YOU ARE STANDING IN IS NOT ALWAYS AN ANSWER. `root_ok`
+    # is False for a caller that must not be handed the whole drawer —
+    # World, where "send this folder" at home means uploading every app
+    # and song on the machine. atlas keeps the default: it is choosing
+    # somewhere to SAVE, and home is a perfectly good place to save.
+    at_root = st["cwd"].rstrip("/") == (st["floor"] or "").rstrip("/")
+    dir_ok = st["dirs"] and not (at_root and not st["root_ok"])
+    live = picked or dir_ok
+    st["ok_btn"].node.hidden = not (live and picked)
+    st["ok_dir_btn"].node.hidden = not (live and not picked)
     # REMEMBERED, because `hidden` is write-only on a node — rally's
     # rule. Nothing can read back what the dialog is showing, so it says.
     st["ok_live"] = live
+    st["ok_label"] = ("" if not live
+                      else st["ok_labels"][1 if picked else 0])
 
 
 def _pick_row_touch(name, is_dir, bg, idx):
@@ -1757,6 +1803,18 @@ def pick_ok_live():
     and taskbar.layout() give to the same problem."""
     st = _pick[3]
     return bool(st and st.get("ok_live"))
+
+
+def pick_ok_label():
+    """WHICH legend the OK button is showing, or "" when it is hidden.
+
+    Reported rather than read back for `pick_ok_live`'s reason — a
+    surfer node is write-only from Python — and it matters more here
+    than usual: the two legends are two different ACTS, so a test that
+    only asked "is the button live" would pass on a dialog offering to
+    send the wrong thing."""
+    st = _pick[3]
+    return (st or {}).get("ok_label", "")
 
 
 def pick_sel():
@@ -1829,7 +1887,13 @@ def pick_tick():
             st["cwd"] = "%s/%s" % (st["cwd"].rstrip("/"), arg)
         _pick_fill()
     elif what == "sel":
-        st["sel"] = arg[0]
+        # TAPPING THE PICKED FILE AGAIN UNPICKS IT. Without this there is
+        # no way back to "send this folder" once you have touched a file
+        # — you would have to leave the folder and come back — which was
+        # reported exactly that way.
+        st["sel"] = None if st["sel"] == arg[0] else arg[0]
+        if st["sel"] is None:
+            arg = (None, -1)
         p = _bar().palette()
         for i, bg in enumerate(st["bgs"]):
             bg.set_color(PICK_SEL if i == arg[1]

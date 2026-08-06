@@ -205,6 +205,13 @@ def icons(ids, done=None):
                     headers={"Content-Type": "application/json"}, done=done)
 
 
+def mine(name, done=None):
+    """My own item of that name, or None -- what the app asks before it
+    uploads, so it can offer to replace rather than duplicate."""
+    return net.get("%s/api/world/mine?name=%s" % (SERVER, _q(name)),
+                   headers=_auth(), done=done)
+
+
 def fetch(item_id, done=None):
     """The raw bytes. `download()` is what you usually want."""
     return net.get("%s/api/world/item/%d/download" % (SERVER, int(item_id)),

@@ -414,10 +414,22 @@ a, b = live.dance(0), live.dance(1)
 check("the dance animates", a != b)
 check("...at a fixed width, so the line does not jitter",
       len(a) == len(b) == live.DANCE_W + 2)
-check("...in music notes the mono font can draw",
+# DRAWABLE, which for an emoji is not a question about the mono face.
+# The notes are 🎵/🎶 now, and an emoji is a fallback FACE — a codepoint
+# no text face carries is found in the colour set instead — so asking
+# `font(FONT_MONO).codepoints()` about one is asking the wrong object and
+# would fail on a perfectly good picture. Either answer is a picture on
+# screen; neither is a '?'.
+_drawable = set(surfer.font(ui.FONT_MONO).codepoints())
+_emoji = {surfer.emoji(n) for n in surfer.emoji()}
+check("...in notes something can actually draw",
       (live.NOTE_A in a or live.NOTE_B in a) and
-      all(ord(c) in surfer.font(ui.FONT_MONO).codepoints()
+      all(ord(c) in _drawable or c in _emoji
           for c in (live.NOTE_A, live.NOTE_B)))
+# ...and the CELL width is what must not jitter, which is the number
+# `len` stops answering the moment a glyph is two columns wide.
+check("...at a fixed CELL width, emoji and all",
+      live.dwidth(a) == live.dwidth(b))
 
 live.state["lines"] = []
 live.say_friend(live.THINKING)

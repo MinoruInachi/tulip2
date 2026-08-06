@@ -241,6 +241,32 @@ check("quitting a backgrounded app drops it from the bar",
 check("...and the app on screen is untouched", ui.current() is repl)
 
 
+# ---- keys do not follow you out of an app --------------------------------
+# A GAME NEVER DRAINS THE KEY QUEUE. It reads surfer.pad(), which is the
+# same presses seen as a d-pad, so nothing takes them off the queue and
+# _take_hotkeys puts every one back each frame. Switch away and the next
+# app to drain gets the lot: reported as `friend` filling up with the
+# spaces somebody had been jumping with.
+#
+# Queued through surfer's OWN queue and read back through it, because the
+# whole bug lives in that queue and a test that kept its own list would
+# only ever agree with itself.
+a = ui.UIScreen("keysA")
+b = ui.UIScreen("keysB")
+a.present()
+for _ch in "   ":                       # three jumps, nobody listening
+    surfer._key(surfer.KEY_TEXT, " ", False)
+ui.tick()                               # the host re-queues what it does not take
+b.present()
+check("a switch drops the keys the last app never read",
+      surfer.keys() == [], "keys survived the switch")
+# ...and the app you land on can still type. The flush is one queue, not
+# a mode: a key pressed AFTER the switch belongs to whoever is on screen.
+surfer._key(surfer.KEY_TEXT, "x", False)
+got = [k[1] for k in surfer.keys()]
+check("...but a key pressed after it still arrives", got == ["x"], str(got))
+
+
 # ---- an exhausted pool must not break switching ---------------------------
 hog = []
 try:

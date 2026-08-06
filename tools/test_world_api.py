@@ -210,13 +210,61 @@ with c:                                     # fires the startup hook
           bool(mine) and mine[0].get("icon") is True,
           str(mine[:1]))
 
+    # ---- one name, one row ---------------------------------------------
+    # A board is a list of things people MADE, not of every time they
+    # pressed send. Uploading the same name twice used to put two on it,
+    # distinguishable only by a timestamp nobody reads.
+    r = c.post("/api/world/upload?name=twice&kind=file&descr=first",
+               content=b"one", headers={"X-World-Token": TOK})
+    first_id = r.json()["id"]
+    r = c.post("/api/world/upload?name=twice&kind=file&descr=second",
+               content=b"two!", headers={"X-World-Token": TOK})
+    second_id = r.json()["id"]
+    rows = [i for i in c.get("/api/world/files").json()["items"]
+            if i["name"] == "twice"]
+    check("the same name twice is ONE row", len(rows) == 1, str(len(rows)))
+    check("...and it is the NEWEST", rows and rows[0]["id"] == second_id,
+          str(rows))
+    check("...with the new bytes", rows and rows[0]["bytes"] == 4, str(rows))
+    check("...and the superseded blob really went",
+          c.get("/api/world/item/%d/download" % first_id).status_code
+          in (404, 410),
+          str(c.get("/api/world/item/%d/download" % first_id).status_code))
+
+    # ANOTHER PERSON'S `twice` IS THEIR OWN. Owner-scoped, or the first
+    # person to upload a common name would own it for everybody.
+    r = c.post("/api/world/upload?name=twice&kind=file&descr=theirs",
+               content=b"mine", headers={"X-World-Token": OTHER})
+    check("...but somebody else's same name is their own",
+          r.status_code == 200, str(r.status_code))
+    rows = [i for i in c.get("/api/world/files").json()["items"]
+            if i["name"] == "twice"]
+    check("...so the board shows one each", len(rows) == 2, str(len(rows)))
+
+    # ---- what the client asks BEFORE uploading --------------------------
+    r = c.get("/api/world/mine?name=twice", headers={"X-World-Token": TOK})
+    check("mine finds my own by name",
+          r.json()["item"] and r.json()["item"]["id"] == second_id,
+          str(r.json()))
+    r = c.get("/api/world/mine?name=nothing_like_it",
+              headers={"X-World-Token": TOK})
+    check("...and answers None for one I have not got",
+          r.json()["item"] is None, str(r.json()))
+    r = c.get("/api/world/mine?name=twice")
+    check("...and refuses to answer without a token",
+          r.status_code == 401, str(r.status_code))
+
     # ---- listing -------------------------------------------------------
     r = c.get("/api/world/files")
     lst = r.json()
-    # THREE, not six: the nameless, the oversized and the empty were
-    # refused, so a listing of three is the assertion that they really
-    # were refused rather than stored under some fallback.
-    check("the listing has exactly the accepted uploads", lst["total"] == 3,
+    # FIVE, and every number in that is load-bearing. Three from the
+    # uploads above (the nameless one got a fallback name and counts; the
+    # oversized and the empty were refused and must not) plus the two
+    # `twice` rows, which are two people's, not two of anybody's — the
+    # THIRD upload of that name replaced the first rather than adding to
+    # it. A listing that grew to six would mean either a refusal landed
+    # or the replace did not.
+    check("the listing has exactly the accepted uploads", lst["total"] == 5,
           str(lst["total"]))
     check("the listing is newest first",
           lst["items"][0]["ts"] >= lst["items"][-1]["ts"])

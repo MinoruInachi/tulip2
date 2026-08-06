@@ -101,17 +101,35 @@ C_YELLOW = surfer.rgb(247, 226, 20)
 # the emptiest, and at a 10x22 cell it read as a horizontal rule under
 # the flower rather than as part of it — so the header is one row
 # shorter and the type beside it has room to breathe.
-ART = ("  /\\    /\\    /\\  ",
-       " /##\\  /##\\  /##\\ ",
-       "|####\\/####\\/####|",
-       " \\##############/ ")
-# k outline   p left petal   r the centre drop   y right petal
-# The tips take their petal's colour rather than the outline's: two
-# cells of dark up there read as a gap, not as an edge.
-INK = ("kkppkkkkrrkkkkyykk",
-       "kkppkkkkrrkkkkyykk",
-       "kppppkkrrrrkkyyyyk",
-       "kkpppprrrrrryyyykk")
+# THE SHAPE IS WRITTEN IN ASCII AND DRAWN IN BLOCKS. CP437 carries the
+# block glyphs and the mono faces bake them, but `make lint` refuses a
+# non-Latin-1 LITERAL in a string — rightly, since a string can be drawn
+# in any face and only the fixed-width ones have these. This app is the
+# exception the lint's own comment anticipates (it is all textgrid, and
+# surfer refuses a proportional face for one), so the characters arrive
+# through `chr()` and the source still shows the picture.
+#
+#   #  full block      _  lower half      ^  upper half
+BLOCK = {"#": chr(0x2588), "_": chr(0x2584), "^": chr(0x2580), " ": " "}
+# A CUP WITH THREE BUMPS, not three shapes side by side. The first cut
+# kept the old outline's three separate petals and filled them in, and
+# solid blocks turn that into three crosses with gaps between them —
+# strokes can suggest a join that fill has to actually make. Only row 0
+# is allowed to be three things; everything under it is one flower.
+_ART = ("  ___  ____  ___  ",
+        "##################",
+        " ################ ",
+        "   ^^^^^^^^^^^^   ")
+ART = tuple("".join(BLOCK[c] for c in row) for row in _ART)
+# p left petal   r the centre   y right petal. NO OUTLINE COLOUR any
+# more: an outline is what you draw when the shape is made of strokes,
+# and a solid block has an edge already. The three petals keep their
+# columns all the way down so the head reads as three petals merged
+# rather than as one lump.
+INK = ("pppppprrrrrryyyyyy",
+       "pppppprrrrrryyyyyy",
+       "pppppprrrrrryyyyyy",
+       "pppppprrrrrryyyyyy")
 PAINT = {"k": C_BLACK, "p": C_PURPLE, "r": C_RED, "y": C_YELLOW}
 LOGO_H = len(ART)
 LOGO_W = len(ART[0])
@@ -121,11 +139,85 @@ LOGO_W = len(ART[0])
 # a caption, and the blank rows are what make the mark and the type read
 # as one block rather than as a wall.
 TITLE = "T U L I P   F R I E N D"
+# ...and the caption wears the flower too. It is defined after
+# TULIP, below, because `_e` needs surfer to have answered first.
 BLURB = "i can help you write tulip apps!"
+
+# ---------------------------------------------------------- emoji
+#
+# AN EMOJI OWNS TWO CELLS AND `set_cells` DOES NOT KNOW IT. That advance
+# is `set_row`'s business, deliberately — a caller using set_cells keeps
+# its own columns and a hidden extra step would desync it — and this app
+# is such a caller everywhere. So `put()` below counts, exactly as
+# `files` does; it is the same problem and this is the same answer,
+# written twice rather than shared because a chat and a file listing
+# have no other line of code in common.
+#
+# What is WIDE is read off surfer's set rather than guessed at from the
+# codepoint: the question is which FACE answered, and only surfer knows.
+
+
+def _e(name):
+    """One emoji character, or "" where the build's set lacks it.
+
+    Never a placeholder. A name that is not in the set drawing SOMETHING
+    is the one failure nothing downstream can detect, so it draws
+    nothing and the line has a gap where a picture would be."""
+    return surfer.emoji(name) or ""
+
+
+WIDE = {}
+for _n in surfer.emoji():
+    _c = surfer.emoji(_n)
+    if _c:
+        WIDE[_c] = True
+
+
+def dwidth(s):
+    """How many CELLS a string occupies, which is not its length."""
+    n = 0
+    for ch in s:
+        n += 2 if ch in WIDE else 1
+    return n
+
+
+def put(x, y, s, fg, bg):
+    """set_cells, counting the two cells an emoji owns. -> next column.
+
+    The cell under a picture's right half is BLANKED, for set_row's
+    reason: the paint loop skips a cell owned by the wide glyph to its
+    left, so anything left there is invisible right up until the glyph
+    becomes something narrow and a stale character appears from nowhere.
+    """
+    run = ""
+    for ch in s:
+        if ch in WIDE:
+            if run:
+                grid.set_cells(x, y, run, fg, bg)
+                x += len(run)
+                run = ""
+            grid.set_cells(x, y, ch, fg, bg)
+            grid.set_cells(x + 1, y, " ", fg, bg)
+            x += 2
+        else:
+            run += ch
+    if run:
+        grid.set_cells(x, y, run, fg, bg)
+        x += len(run)
+    return x
+
+
+TULIP = _e("tulip")
+if TULIP:
+    BLURB = TULIP + " " + BLURB
 
 PROMPT = "> "
 YOU = "> "          # how your own lines are marked in the transcript
-THEM = "* "         # ...and its
+# ...and ITS mark is the flower, which is the app's whole face. It falls
+# back to `*` on a build with no emoji set, and everything that lays out
+# around it measures with `dwidth` rather than `len`, so the hanging
+# indent lines up either way.
+THEM = (TULIP + " ") if TULIP else "* "
 
 # IT ASKS BEFORE IT LISTENS, and that is the one bit of ceremony here.
 # Everything you type is a change to an app, so which app has to be
@@ -257,7 +349,10 @@ def wrap(text, width):
     first thing anyone saw."""
     out = []
     for para in text.split("\n"):
-        if len(para) <= width:
+        # MEASURED IN CELLS, not characters. A tulip is one character and
+        # two columns, so a line carrying one is a column wider than its
+        # length says and would run past the chat into the margin.
+        if dwidth(para) <= width:
             out.append(para)
             continue
         line = ""
@@ -266,7 +361,7 @@ def wrap(text, width):
                 continue
             while True:
                 sep = " " if line else ""
-                if len(line) + len(sep) + len(word) <= width:
+                if dwidth(line) + len(sep) + dwidth(word) <= width:
                     line += sep + word
                     break
                 if line:
@@ -294,8 +389,10 @@ def add(prefix, text, fg, mark=None):
     not re-wrap what is already there. It applies to the next thing you
     send, which is the right trade for a screen this cheap to fill.)"""
     lines = state["lines"]
-    pad = " " * len(prefix)
-    for i, s in enumerate(wrap(text, CHAT_W - len(prefix))):
+    # ...and the hang is the mark's WIDTH in cells, so a two-cell flower
+    # is followed by text that lines up with the first word under it.
+    pad = " " * dwidth(prefix)
+    for i, s in enumerate(wrap(text, CHAT_W - dwidth(prefix))):
         lines.append(((prefix if i == 0 else pad) + s, fg,
                       mark if i == 0 else None))
     if len(lines) > SCROLLBACK:
@@ -367,7 +464,13 @@ def note(text):
 # is a TEXTGRID, and surfer refuses to build one from a proportional
 # face, so the mono set is guaranteed here. The escape says so out loud
 # instead of quietly widening the lint for everybody.
-NOTE_A, NOTE_B = chr(0x266A), chr(0x266B)
+# EMOJI NOTES, not CP437's. These are a fallback FACE, so they draw in
+# any face at whatever size it is and need no `chr()` to get past the
+# lint — the set is part of what is drawable now. They fall back to
+# CP437's own notes where the build has no emoji, which is the one place
+# `chr()` is still right: a mono face is guaranteed here.
+NOTE_A = _e("music_note") or chr(0x266A)
+NOTE_B = _e("music_notes") or chr(0x266B)
 THINKING = "thinking..."
 DANCE_W = 12            # how far the notes travel before they wrap
 DANCE_EVERY = 6         # frames a step: ~10 a second, a walk not a blur
@@ -1269,7 +1372,7 @@ def draw_header():
             grid.set_cells(LOGO_X + i, r, art[i:j], PAINT[ink[i]], C_BG)
             i = j
     grid.set_cells(TEXT_X, 1, TITLE[:COLS - TEXT_X], C_INK, C_BG)
-    grid.set_cells(TEXT_X, 2, BLURB[:COLS - TEXT_X], C_ORANGE, C_BG)
+    put(TEXT_X, 2, BLURB[:COLS - TEXT_X], C_ORANGE, C_BG)
 
 
 def shorten(path, width):
@@ -1315,11 +1418,11 @@ def draw_chat():
         text, fg, mark = lines[i]
         if not text:
             continue
-        grid.set_cells(CHAT_X, y, text[:CHAT_W], fg, C_BG)
+        put(CHAT_X, y, text[:CHAT_W], fg, C_BG)
         if mark is not None:
             # the bullet in the tulip's red, the words in ink: a label
             # cannot change colour halfway, but a grid cell can
-            grid.set_cells(CHAT_X, y, text[:len(THEM)], mark, C_BG)
+            put(CHAT_X, y, text[:len(THEM)], mark, C_BG)
 
 
 def box_pos(i):

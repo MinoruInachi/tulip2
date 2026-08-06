@@ -243,6 +243,68 @@ surfer._touch(_x + _w - 84, _y + _h - 31, surfer.TOUCH_UP)
 surfer.tick(); ui.tick(); app.frame()
 check("...and the button hands the folder to the upload",
       (app.upload_path or "").endswith("/app_folder"), str(app.upload_path))
+# THE DIALOG TAKES THE KEYBOARD ITSELF, and it is measured AFTER it is
+# up. Reported as ten seconds before the description field would focus:
+# the weigh ran in the frame that opened the panel, so the panel was on
+# screen and the frame loop was not running -- which from the outside
+# looks like a dialog ignoring taps.
+# THE DIALOG TAKES THE KEYBOARD ITSELF, and the folder is weighed AFTER
+# it is up. Reported as ten seconds before the description field would
+# focus: the weigh ran in the frame that opened the panel, so the panel
+# was on screen and the frame loop was not -- which from the outside is
+# indistinguishable from a dialog ignoring taps.
+#
+# Driven through _chose_upload directly, because the ORDER is the whole
+# point and any spin() in between would hide it.
+app._chose_upload("app_folder")
+check("the upload dialog focuses its field on open",
+      app.focused is app.u_desc, str(app.focused))
+check("...WITHOUT having walked the tree first",
+      app.u_size == 0 and app.u_weigh is not None,
+      "%s %s" % (app.u_size, app.u_weigh))
+app.u_desc.text = ""
+for ch in "typed straight in":
+    surfer._key(surfer.KEY_TEXT, ch, False)
+check("...so typing lands with no tap at all",
+      settle(lambda: app.u_desc.text == "typed straight in"),
+      repr(app.u_desc.text))
+check("...and the weigh landed a frame later", app.u_size > 0,
+      str(app.u_size))
+# ---- the button says WHICH THING it will send --------------------------
+# Four rules, none of which a screenshot shows, and every one of them
+# reported: one legend for two acts, no way to unpick a file, "send this
+# folder" offered at home, and a size nobody counted until the upload
+# had already failed.
+app.open_picker("what would you like to send?", app._chose_upload)
+spin(2)
+check("at HOME the folder cannot be sent", ui.pick_ok_label() == "",
+      repr(ui.pick_ok_label()))
+_rows = ui.pick_rows()
+_x, _y, _w, _h, _vx, _vy, _rh = ui.pick_layout()
+_i = [r[0] for r in _rows].index("app_folder")
+surfer._touch(_vx + 60, _vy + _i * _rh + _rh // 2, surfer.TOUCH_DOWN)
+surfer._touch(_vx + 60, _vy + _i * _rh + _rh // 2, surfer.TOUCH_UP)
+surfer.tick(); ui.tick(); app.frame()
+check("...but inside one it offers the FOLDER",
+      ui.pick_ok_label() == "send this folder", repr(ui.pick_ok_label()))
+_rows = ui.pick_rows()
+_fi = [r[0] for r in _rows].index("inside.txt")
+def _tap_file():
+    surfer._touch(_vx + 60, _vy + _fi * _rh + _rh // 2, surfer.TOUCH_DOWN)
+    surfer._touch(_vx + 60, _vy + _fi * _rh + _rh // 2, surfer.TOUCH_UP)
+    surfer.tick(); ui.tick(); app.frame()
+_tap_file()
+check("...picking a file makes it the FILE",
+      ui.pick_ok_label() == "send this file", repr(ui.pick_ok_label()))
+# THE ONE THERE WAS NO WAY BACK FROM. Tapping it again unpicks it.
+_tap_file()
+check("...and tapping it again goes back to the folder",
+      ui.pick_ok_label() == "send this folder", repr(ui.pick_ok_label()))
+ui.dismiss_pick()
+spin(2)
+
+app.upload_path = "app_folder"
+app.u_size, app.u_files = app._weigh("app_folder")
 app.u_desc.text = "a folder from the app"
 app.do_send()
 spin(60)
@@ -250,6 +312,18 @@ app.refresh()
 settle(lambda: any(i["kind"] == "folder" for i in app.items))
 fid = [i for i in app.items if i["kind"] == "folder"]
 check("the folder went up as a folder", bool(fid), str(app.items))
+
+# ...AND ONE OVER THE CEILING IS REFUSED BEFORE A BYTE GOES OUT. The tar
+# is built in memory, so an oversized folder fails on THIS machine and
+# after the wait — which reads as a broken upload rather than a full one.
+_was = app.u_size
+app.upload_path = "app_folder"      # the successful send above cleared it
+app.u_size = app.MAX_SEND + 1
+app.unote("")
+app.do_send()
+check("an oversized upload is refused before sending",
+      "limit" in app.u_note_text, repr(app.u_note_text))
+app.u_size = _was
 
 # THE ROW DRAWS THE APP'S OWN PICTURE, and that is asked of the app
 # rather than of a screenshot: all three answers here (own icon, generic
@@ -279,6 +353,61 @@ if fid:
           settle(lambda: worldnet._exists("app_folder/app_folder/inside.txt")
                  or "expanded" in (app.d_note_text or "")),
           app.d_note_text)
+
+# ---- download AND RUN ---------------------------------------------------
+# Almost everything on this board is an app, so the two-tap version of
+# the commonest intention is worth a button. What is worth testing is
+# not the launch -- `ui.start` is the launcher's own route and has its
+# own tests -- but that the INTENT survives the overwrite question,
+# which is where a flag like this quietly gets dropped.
+app._ask("detail", [i["kind"] for i in app.items].index("folder"))
+spin(3)
+app._ask("download_run")
+check("download-and-run asks about the copy already here",
+      settle(lambda: app.confirm_open), "no confirm")
+app._ask("confirm_yes")
+# The OUTCOME, not the flag: `frame()` consumes `todo` on the very next
+# pass, so a settle() on it races the thing it is watching.
+#
+# `app_folder` here has no main.py, which is the case that would have
+# gone silent: MicroPython imports a directory with no __init__.py
+# without importing, running or raising anything, so `ui.start` returns
+# happily having done nothing at all.
+check("...and after answering, the run really was attempted",
+      settle(lambda: "not an app" in app.d_note_text),
+      repr(app.d_note_text))
+check("...and it stayed on world rather than half-starting something",
+      ui.current().name == "world", ui.current().name)
+spin(2)
+app._ask("close_detail")
+spin(2)
+
+# ---- uploading it AGAIN asks before it replaces -------------------------
+# The board shows one row per (name, owner) and the second upload really
+# does replace the first, so this is the question that must not be
+# skipped: the board is the only copy some of this has.
+app.upload_path = "app_folder"
+app.u_size, app.u_files = app._weigh("app_folder")
+app.u_desc.text = "the second time"
+app.do_send()
+check("uploading a name I already have ASKS first",
+      settle(lambda: app.confirm_open), "no confirm")
+check("...and says what it will replace",
+      "replace your app_folder" in app.c_text_text, repr(app.c_text_text))
+check("...and has NOT sent anything yet", app.pending is None,
+      str(app.pending))
+app._ask("confirm_yes")
+check("...then replaces when told to",
+      settle(lambda: app.todo == ("uploaded", None) or not app.confirm_open),
+      "")
+spin(40)
+app.refresh()
+settle(lambda: any(i["kind"] == "folder" for i in app.items))
+_folders = [i for i in app.items if i["name"] == "app_folder"]
+check("...leaving ONE row, not two", len(_folders) == 1, str(len(_folders)))
+check("...the newer one", _folders and _folders[0]["descr"] == "the second time",
+      str(_folders[:1]))
+
 
 # ---- chat ---------------------------------------------------------------
 app.say_in.text = "hello from the app"

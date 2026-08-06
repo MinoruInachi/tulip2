@@ -3696,7 +3696,21 @@ Three things that follow, all of which cost something to find:
   `surfer.textgrid(..., "emoji16")` is refused — it would pass the mono
   test (one box per picture) and then be offered as a console font.
 
-`apps/emoji.py` is the sheet: every name in the set, searchable, paged,
+**The sheet is `fontshow`'s THIRD TAB**, not an app of its own. It was
+one, and it turned out to be asking fontshow's question: which pictures
+this machine can draw beside which faces it has. Two names in the
+launcher for one specimen sheet was the accident, and the merge cost a
+row of the sheet (four of five, since a tab page is shorter than a
+screen) and gained the specimen popup a neighbour that explains it. Its
+attributes are all `e_`-prefixed inside `Fontshow`, because that class
+already had a `page`, a `show()` and a `groups` belonging to the
+specimen pager — two tabs quietly sharing one `self.page` is a bug you
+find by watching the wrong list move. **One key queue, drained once, and
+`tabs.value` decides what it means**: a space is a character in the
+emoji tab's search box and a page turn on the specimen tab, and
+`surfer.keys()` is a queue that cannot be read twice.
+
+It is every name in the set, searchable, paged,
 with a textgrid strip under it because the grid and the label are
 **separate C and fail separately**. Tapping one opens a SPECIMEN — that
 emoji in every fixed-width face the build has (6x8 up to 16x32, each in

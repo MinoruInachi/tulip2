@@ -142,12 +142,12 @@ module("audioview.py", base_path=APPS)
 # Midnight Commander: two panels of files, an emoji per kind, and the
 # operations on the word row. All textgrid, so there is no art to freeze
 module("files.py", base_path=APPS)
-# every baked font on screen, paged
+# every baked font on screen, paged — and on its third tab the EMOJI
+# set, searchable, which was its own app until it turned out to be the
+# same question: which pictures this machine can draw, and which faces.
+# No art to freeze either way; the emoji atlas is a surfer built-in face
+# like any other.
 module("fontshow.py", base_path=APPS)
-# the emoji set, searchable — and the proof that a codepoint no text face
-# carries draws as a picture in BOTH text paths. No art to freeze: the
-# atlas is a surfer built-in face like any other
-module("emoji.py", base_path=APPS)
 # fonts, console colour, volume, wifi, the clock
 module("settings.py", base_path=APPS)
 # Mille Bornes, card faces drawn at load time from surfer shapes — no

@@ -68,7 +68,6 @@ FIELD_H = 30
 # and the strip is the only thing saying which one you are in. 56px is
 # 8.4 mm on the panel, past every thumb guideline there is.
 TAB_H = 56
-TAB_ICON = 28
 PAGE_Y = TAB_H
 PAGE_H = H - TAB_H - 4
 
@@ -84,6 +83,15 @@ CHAT_ROWS = 16
 def _fit(s, n):
     s = str(s)
     return s if len(s) <= n else s[:n - 2] + ".."
+
+
+def _tab(emoji, word):
+    """A tab's legend: the picture and the word, or the word alone on a
+    build whose emoji set does not carry it. Never a placeholder -- a
+    name that is not in the set drawing SOMETHING is the one failure
+    nothing downstream could detect."""
+    ch = surfer.emoji(emoji)
+    return ("%s %s" % (ch, word)) if ch else word
 
 
 def _size(n):
@@ -111,18 +119,39 @@ class World(ui.App):
         self.tick = 0
         self.pick_dirs_ok = True
         self.upload_path = None
+        self.u_size, self.u_files = 0, 0
+        self.u_weigh = None        # a folder waiting to be measured
         self.confirm_cb = None
+        self.c_text_text = ""
+        self._dl_replace = False
+        self._dl_run = False
         self.icons = {}            # item id -> Image, from one batch call
         self.icons_req = None
 
         self.ui.add(surfer.rect(0, 0, W, H, C_BG))
 
-        tabs = surfer.tabs(0, 0, W, H - 4, ("files", "chat"), TAB_H,
-                           C_BG, C_TAB)
+        # THE PICTURE IS IN THE TAB'S OWN LABEL, which is what deleted
+        # `_tab_icons` and its arithmetic. It used to be a sprite out of
+        # the machine's folder/page pair plus a speech bubble built from
+        # five rects -- two ways of drawing one kind of thing -- each
+        # placed at an offset measured off a probe label, because the
+        # widget centres its text and an icon beside it has to guess
+        # where that lands. An emoji is a surfer FALLBACK FACE, so it is
+        # just a character: the widget measures and centres the whole
+        # legend, and there is nothing left to line up.
+        #
+        # WHAT IT COSTS IS SIZE, worth knowing before reaching for this
+        # again: emoji are baked at 12 and 16px (a 24 existed and came
+        # out on flash pressure), and a face takes the largest set that
+        # fits its line -- so 16px is the ceiling against the 28px sprite
+        # this replaced. A label cannot scale and an emoji is not an
+        # Image, so that is a fact rather than a number to tune.
+        tabs = surfer.tabs(0, 0, W, H - 4,
+                           (_tab("folder", "files"), _tab("speech", "chat")),
+                           TAB_H, C_BG, C_TAB)
         self.ui.add(tabs)
         self.tabs = tabs
         files_p, chat_p = tabs.page(0), tabs.page(1)
-        self._tab_icons()
 
         self._build_files(files_p)
         self._build_chat(chat_p)
@@ -133,71 +162,6 @@ class World(ui.App):
 
         self._who()
         self.refresh()
-
-    # ------------------------------------------------------------- icons
-    def _tab_icons(self):
-        """A picture beside each tab's name.
-
-        **NOT AN EMOJI, AND THAT IS NOT A CHOICE.** Every face surfer
-        carries is Latin-1 or CP437 — there is no emoji coverage anywhere
-        in the registry — and `make lint` refuses a character outside
-        Latin-1 in a string precisely because a string can be drawn in
-        ANY face. So an icon here is ART: a sprite out of the machine's
-        own folder/page pair, or a few rects.
-
-        The tabs widget owns its own labels and centres them, so the
-        icons sit at a fixed offset from each tab's left edge rather than
-        being tucked against the text — measured off ONE label rather
-        than guessed, because the house font is a preference and an
-        estimate in pixels drifts the moment it changes.
-        """
-        tab_w = W // 2
-        probe = surfer.label("files", -900, -900, C_DIM, ui.FONT_MID)
-        self.ui.add(probe)
-        text_w = probe.w or 40
-        probe.detach()
-        # left of the centred label, with a comfortable gap
-        x = tab_w // 2 - text_w // 2 - TAB_ICON - 12
-        y = (TAB_H - TAB_ICON) // 2
-
-        # THE SAME FOLDER the rows below it draw, out of `ui.file_icons`
-        # — this tab and the listing under it mean the same word, so
-        # they had better not be two different pictures of it.
-        img = ui.file_icons()[0]
-        if img is not None:
-            folder = surfer.sprite(img, x, y)
-            if img.w:
-                folder.scale = float(TAB_ICON) / img.w
-            self.ui.add(folder)
-        self._bubble(tab_w + x, y, TAB_ICON)
-
-    def _bubble(self, x, y, n):
-        """A speech bubble, in rects, because nothing baked is one and
-        node-level drawing here is rectangles only — there is no poly or
-        circle NODE, just rect, label, sprite and the widgets.
-
-        **OUTLINE, NOT FILLED**, and that is the load-bearing part. A tab
-        is drawn in the PAGE's colour when it is current and a dimmer one
-        when it is not, so a filled icon carrying either colour is wrong
-        on one of the two states. An outline has no background of its
-        own and reads correctly on both — the same reason the folder
-        beside it is an alpha sprite.
-
-        The first cut was filled and read as a small monitor.
-        """
-        g = surfer.group(x, y)
-        g.set_clip(n, n)
-        body = n * 3 // 4
-        t = 2
-        g.add(surfer.rect(0, 0, n, t, C_INK))               # top
-        g.add(surfer.rect(0, body - t, n, t, C_INK))        # bottom
-        g.add(surfer.rect(0, 0, t, body, C_INK))            # left
-        g.add(surfer.rect(n - t, 0, t, body, C_INK))        # right
-        # the tail, stepped down-left: two rects suggest the diagonal a
-        # poly would draw, and nothing here can draw a poly.
-        g.add(surfer.rect(5, body, 7, t + 1))
-        g.add(surfer.rect(5, body + t + 1, 4, t + 2))
-        self.ui.add(g)
 
     # ------------------------------------------------------------ files
     def _build_files(self, page):
@@ -475,7 +439,15 @@ class World(ui.App):
         dl = surfer.button(x0 + 16, y0 + dh - 56, 130, 38, "download")
         dl.callback = lambda _v: self._ask("download")
         g.add(dl)
-        self.d_del = surfer.button(x0 + 156, y0 + dh - 56, 110, 38, "delete")
+        # THE COMMON CASE, ONE TAP. Almost everything on this board is an
+        # app, and downloading one and then going to find it in the
+        # launcher is two acts for one intention. It is the same download
+        # — the overwrite question included — with a `run` on the end.
+        self.d_run = surfer.button(x0 + 156, y0 + dh - 56, 180, 38,
+                                   "download and run")
+        self.d_run.callback = lambda _v: self._ask("download_run")
+        g.add(self.d_run)
+        self.d_del = surfer.button(x0 + 346, y0 + dh - 56, 110, 38, "delete")
         self.d_del.callback = lambda _v: self._ask("delete")
         g.add(self.d_del)
         cl = surfer.button(x0 + dw - 116, y0 + dh - 56, 100, 38, "close")
@@ -521,7 +493,7 @@ class World(ui.App):
         self.detail_open = False
 
     # --------------------------------------------------------- download
-    def do_download(self, replace=False):
+    def do_download(self, replace=False, run=False):
         if self.detail_id is None:
             return
         it = self._item(self.detail_id)
@@ -529,11 +501,14 @@ class World(ui.App):
             return
         name = worldnet.safe_name(it["name"])
         if not replace and self._exists(name):
+            # The intent has to survive the question, or answering
+            # "replace" downloads it and forgets you asked it to run.
             return self.ask_confirm(
                 "%s is already here. Replace it?" % _fit(name, 40),
-                lambda: self.do_download(True))
-        self.dnote("downloading ...")
+                lambda: self.do_download(True, run))
+        self.dnote("downloading ..." if not run else "downloading, then run ...")
         self._dl_replace = replace
+        self._dl_run = run
         worldnet.fetch(self.detail_id, done=self._dl_landed)
 
     def _dl_landed(self, r):
@@ -548,8 +523,38 @@ class World(ui.App):
         except OSError as e:
             return self.dnote("could not write it: %s" % e)
         self.dnote(msg)
+        # RUN ON THE NEXT FRAME, never from here. This is a net callback,
+        # and starting an app presents a screen over the one this app is
+        # drawing into -- the launcher's rule, which every other handler
+        # in this file already obeys.
+        if ok and self._dl_run:
+            self._dl_run = False
+            self.todo = ("run", worldnet.safe_name(it["name"]))
 
-    def do_delete(self):
+    def do_run(self, name):
+        """Start what was just downloaded, by name.
+
+        `ui.start` is the launcher's own route: it focuses an app that is
+        already running and imports one that is not, which is exactly
+        right for a thing you may have downloaded twice.
+
+        **CHECKED FIRST, BECAUSE THE FAILURE IS SILENT.** A folder with
+        no `main.py` is not an app, and `__import__` on a directory with
+        no `__init__.py` SUCCEEDS QUIETLY in MicroPython -- it imports
+        nothing, runs nothing and raises nothing (ui.app_folder's own
+        docstring says so, and it is why that function exists). So a
+        `try` around `ui.start` catches everything except the case this
+        button will actually meet: somebody tapping it on a song, a ROM
+        or a folder of pictures, and getting no app and no complaint.
+        """
+        if ui.app_folder(name) is None and not self._exists(name + ".py"):
+            return self.dnote("downloaded - but %s is not an app, so there "
+                              "is nothing to run" % _fit(name, 30))
+        try:
+            ui.start(name)
+        except Exception as e:
+            self.dnote("downloaded, but it will not run: %s: %s"
+                       % (type(e).__name__, e))
         if self.detail_id is None:
             return
 
@@ -672,9 +677,27 @@ class World(ui.App):
         what you are about to hand to a file board other people read is
         worth seeing named on the button first.
         """
-        ui.pick(cb, title=title, ok="send this", dirs=dirs_ok,
+        # TWO LEGENDS, because the button does two things. Standing in a
+        # folder with nothing picked it sends the FOLDER; with a file
+        # picked it sends the FILE, and one word for both is how somebody
+        # uploads their whole drawer meaning to send one song. Tapping
+        # the picked file again unpicks it, which is what makes "back to
+        # the folder" reachable at all.
+        #
+        # `root_ok=False`: at home, "send this folder" would be every app
+        # and song on the machine. atlas keeps the default — it is
+        # choosing somewhere to SAVE, and home is a fine place to save.
+        ui.pick(cb, title=title,
+                ok=("send this folder", "send this file"),
+                dirs=dirs_ok, root_ok=False,
                 exts=None if only is None else (only,),
-                start=self._home())
+                # THE FLOOR AND THE START ARE THE SAME PLACE. Without
+                # the floor the picker starts here and `..` climbs to
+                # `fs.root()`, so "the folder you are in" and "the
+                # folder you cannot go above" were two different
+                # directories — and `root_ok` above, which compares
+                # them, then never fired.
+                start=self._home(), floor=self._home())
 
     # ----------------------------------------------------------- upload
     def _build_upload(self):
@@ -723,8 +746,22 @@ class World(ui.App):
         self.open_picker("what would you like to send?", self._chose_upload)
 
     def _chose_upload(self, path):
+        # SHOW IT FIRST, MEASURE IT AFTER. Weighing a folder is a stat
+        # per file over the whole tree, and doing it here put that walk
+        # in the very frame that opens the dialog -- so on anything
+        # slower than a laptop the panel appeared and then sat there
+        # ignoring taps until the walk finished. Reported as ten seconds
+        # before the description field would take focus, which is what a
+        # frozen frame loop looks like from the outside: nothing is
+        # broken, nothing is running either.
+        #
+        # `frame()` does it on the next pass and fills the line in. The
+        # size is only needed when Send is pressed, and a human typing a
+        # description is several hundred frames of head start.
         self.upload_path = path
-        self.u_what.set_text(_fit(path, 60))
+        self.u_size, self.u_files = 0, 0
+        self.u_weigh = path
+        self.u_what.set_text("%s   (sizing ...)" % _fit(path, 44))
         # Say which of the two it will be BEFORE it is sent. Whether a
         # folder has an icon is knowable here and invisible afterwards,
         # and "no icon.png in it" is something you can go and fix.
@@ -732,6 +769,35 @@ class World(ui.App):
         self.unote("")
         self.upload.hidden = False
         self.upload_open = True
+        # ...AND IT TAKES THE KEYBOARD ON ITS OWN. A dialog you have to
+        # tap before you can type is a dialog that looks broken for the
+        # first second -- sign-in has said so in a comment since it was
+        # written, and this panel simply never did it.
+        self._focus(self.u_desc)
+
+    # WHAT IT WILL COST, counted BEFORE anything is sent. A folder is
+    # tarred into memory whole (net.py has no streaming body), so the
+    # ceiling is the client's heap long before it is the server's disk —
+    # and finding out by watching a 6 MB upload fail is the worst way to
+    # learn it. The number is deliberately modest; raise it when the
+    # sending path stops holding the whole thing at once.
+    MAX_SEND = 1024 * 1024
+
+    def _weigh(self, path):
+        """(bytes, files) for a file or a whole folder tree."""
+        if not worldnet._isdir(path):
+            try:
+                return os.stat(path)[6], 1
+            except OSError:
+                return 0, 0
+        total = n = 0
+        for _rel, full in worldnet._walk(path):
+            try:
+                total += os.stat(full)[6]
+                n += 1
+            except OSError:
+                pass
+        return total, n
 
     def _icon_line(self, path):
         if not worldnet._isdir(path):
@@ -741,6 +807,43 @@ class World(ui.App):
         return "no icon.png in it -- add one and it gets a picture"
 
     def do_send(self):
+        if not self.upload_path:
+            return
+        # REFUSED HERE, not by the server. The bytes have to be read and
+        # tarred into memory before a single one goes out, so a folder
+        # over the ceiling fails on THIS machine — and it fails after the
+        # wait, which reads as a broken upload rather than a full one.
+        if self.u_size > self.MAX_SEND:
+            return self.unote("that is %s and the limit is %s - send a "
+                              "smaller folder"
+                              % (_size(self.u_size), _size(self.MAX_SEND)))
+        # ASK BEFORE YOU REPLACE. Uploading the same folder twice used to
+        # make a second one; it replaces now (worldstore.add_item), which
+        # is right and is exactly the sort of thing that must not happen
+        # silently — the board is the only copy some of this has.
+        #
+        # The server is asked rather than `self.items` searched: the
+        # listing is one page of a filtered view, so a name that is not
+        # on screen is not the same as a name you do not have, and
+        # guessing wrong here replaces somebody's work without asking.
+        name = self.upload_path.rstrip("/").split("/")[-1]
+        self.unote("checking ...")
+
+        def known(r):
+            it = (worldnet._json(r) or {}).get("item") if r.ok else None
+            if it:
+                self.unote("")
+                self.ask_confirm("this will replace your %s (%s)"
+                                 % (it["name"], _size(it["bytes"])),
+                                 self._send_now)
+            else:
+                # A LOOKUP THAT FAILED IS NOT A NO. It means we do not
+                # know, and the upload is the thing that was asked for —
+                # so it goes ahead and the server's own replace stands.
+                self._send_now()
+        worldnet.mine(name, done=known)
+
+    def _send_now(self):
         if not self.upload_path:
             return
         self.unote("sending ...")
@@ -777,6 +880,12 @@ class World(ui.App):
         self.ui.add(g)
 
     def ask_confirm(self, text, cb):
+        # MIRRORED, like every other status line here: a surfer label is
+        # write-only, so the question somebody is actually being asked
+        # cannot be read back off the tree. This one carries the name of
+        # the thing about to be replaced, which is the whole point of
+        # asking.
+        self.c_text_text = text
         self.c_text.set_text(_fit(text, 60))
         self.confirm_cb = cb
         self.confirm.hidden = False
@@ -914,6 +1023,15 @@ class World(ui.App):
 
     def frame(self):
         self._keys()
+        # The deferred weigh, one frame after the dialog went up so the
+        # panel is already on screen and taking taps while it runs.
+        if self.u_weigh is not None:
+            path, self.u_weigh = self.u_weigh, None
+            self.u_size, self.u_files = self._weigh(path)
+            self.u_what.set_text("%s   (%s%s)"
+                                 % (_fit(path, 44), _size(self.u_size),
+                                    ", %d files" % self.u_files
+                                    if self.u_files > 1 else ""))
         job, arg = self.todo if self.todo else (None, None)
         self.todo = None
         if job == "refresh":
@@ -924,6 +1042,10 @@ class World(ui.App):
             self.close_detail()
         elif job == "download":
             self.do_download()
+        elif job == "download_run":
+            self.do_download(run=True)
+        elif job == "run":
+            self.do_run(arg)
         elif job == "delete":
             self.do_delete()
         elif job == "focus":

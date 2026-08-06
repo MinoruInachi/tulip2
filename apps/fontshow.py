@@ -46,6 +46,34 @@ ROW_H = 22                    # 3.3mm on the panel -- see the note in pick()
 GLYPH_X = LIST_W + 2 * PAD
 GLYPH_W = W - GLYPH_X - PAD
 
+# ---- the emoji tab ----
+#
+# The emoji sheet was its own APP and is a tab here, because it is the
+# same thing fontshow already is: a specimen sheet for what this machine
+# can draw. Emoji are a surfer FALLBACK FACE — a codepoint no text face
+# carries is found in a colour set instead of becoming '?' — so "which
+# pictures are there" and "which faces are there" are two answers to one
+# question, and they were two names in the launcher.
+#
+# TEN columns, and the number comes from the NAME rather than from how
+# many pictures fit: `sparkling_heart` is 15 characters and ui12 runs
+# about 6px each, so a narrower cell clipped a third of the set to
+# `arrow_upper_` — two of which are the same string, which is worse than
+# a smaller sheet.
+E_COLS = 10
+E_CELL_W = 96
+E_CELL_H = 62                 # picture + its name under it
+# FOUR rows, where the standalone app had five. A page here is PAGE_H
+# rather than the whole screen, and the console strip below is not
+# optional — it is the OTHER paint path and the only thing that would
+# catch a textgrid regression. Forty per page against fifty is the
+# cheaper half of that trade.
+E_ROWS = 4
+E_SHEET_Y = 68
+E_SHEET_H = E_ROWS * E_CELL_H
+E_GRID_COLS = 58
+E_GRID_ROWS = 4
+
 # ---- the house purple (same family as gamma9001 / voices) ----
 C_BG = surfer.rgb(26, 18, 38)
 C_TOP = surfer.rgb(68, 52, 101)
@@ -171,15 +199,17 @@ class Fontshow(ui.App):
         # The current tab is drawn in the PAGE's colour, settings' rule —
         # its foot is flat and the join disappears.
         tabs = surfer.tabs(0, TAB_Y, W, TAB_H + PAGE_H,
-                           ("specimens", "glyphs"), TAB_H, C_PANEL, C_BG)
+                           ("specimens", "glyphs", "emoji"), TAB_H,
+                           C_PANEL, C_BG)
         root.add(tabs)
         self.tabs = tabs         # so a test can drive the strip
-        spec_p, glyph_p = tabs.page(0), tabs.page(1)
-        for p in (spec_p, glyph_p):
+        spec_p, glyph_p, emoji_p = tabs.page(0), tabs.page(1), tabs.page(2)
+        for p in (spec_p, glyph_p, emoji_p):
             p.add(surfer.rect(0, 0, W, PAGE_H, C_PANEL))
 
         self._build_specimens(spec_p)
         self._build_glyphs(glyph_p)
+        self._build_emoji(emoji_p)
 
     # ------------------------------------------------------- specimens
     def _build_specimens(self, page):
@@ -330,11 +360,330 @@ class Fontshow(ui.App):
                      "first": rows[0][0] if rows else None,
                      "last": rows[-1][0] if rows else None}
 
+    # ------------------------------------------------------------ emoji
+    #
+    # Everything the `emoji` app was. Its attributes are all `e_`-prefixed
+    # because this class already has a `page`, a `show()` and a `groups`
+    # belonging to the specimen pager, and two tabs quietly sharing one
+    # `self.page` is a bug you find by watching the wrong list move.
+    def _build_emoji(self, page):
+        self.e_names = surfer.emoji()        # every name, already sorted
+        self.e_shown = list(self.e_names)
+        self.e_page = 0
+        self.e_picked = None
+        # what a tap or a button ASKED for; frame() acts on it. Declared
+        # here rather than sprung on frame() by a handler, so the hooks
+        # read the same whether or not anything has been touched yet.
+        self.e_want_page = None
+        self.e_want_pick = None
+        self.e_want_close = False
+
+        page.add(surfer.label("the set", PAD, 14, C_DIM, UI))
+        # search: one field, focused whenever this tab is up. A textinput
+        # draws text and a caret and nothing else, and the caret is gated
+        # on focus — atlas's note, and the reason this is not a tap away.
+        page.add(surfer.rect(120, 8, 240, 28, C_BG))
+        self.e_q = surfer.textinput(128, 13, 224, C_TEXT, ui.FONT_SMALL)
+        page.add(self.e_q)
+
+        self.e_count = surfer.label("", 372, 14, C_DIM, ui.FONT_SMALL)
+        page.add(self.e_count)
+
+        prev = surfer.button(W - 210, 6, 44, 30, "<")
+        prev.callback = lambda _v: self.e_turn(-1)
+        page.add(prev)
+        nxt = surfer.button(W - 160, 6, 44, 30, ">")
+        nxt.callback = lambda _v: self.e_turn(1)
+        page.add(nxt)
+
+        # what a tap reports. A label's text cannot be read back, so the
+        # app keeps its own copy — taskbar.layout()'s answer.
+        self.e_pick_text = ""
+        self.e_pick = surfer.label("", PAD, 42, C_TITLE, ui.FONT_MID)
+        page.add(self.e_pick)
+
+        # ---- the sheet: one group per cell, so the TAP has something to
+        # land on. A handler on the picture's label would leave the name
+        # under it dead and the gap between them live — the settings
+        # font-list bug, which is the easiest mistake here to make twice.
+        self.e_cells = []
+        for i in range(E_COLS * E_ROWS):
+            gx = 16 + (i % E_COLS) * E_CELL_W
+            gy = E_SHEET_Y + (i // E_COLS) * E_CELL_H
+            g = surfer.group(gx, gy)
+            g.set_clip(E_CELL_W - 6, E_CELL_H - 6)
+            pic = surfer.label("", 4, 2, C_TEXT, ui.FONT_BIG)
+            nm = surfer.label("", 2, 38, C_DIM, ui.FONT_SMALL)
+            g.add(pic)
+            g.add(nm)
+            g.on_touch = self.e_tapper(i)
+            page.add(g)
+            self.e_cells.append((g, pic, nm))
+
+        # ---- the console strip: the OTHER paint path. The sheet is
+        # labels (per-glyph blends) and this is a textgrid (the cell
+        # composer, where an emoji owns two cells because it is square
+        # and a cell is not). They are separate pieces of C and they fail
+        # separately, which is why both are on screen.
+        gy = E_SHEET_Y + E_SHEET_H + 8
+        page.add(surfer.label(
+            "a textgrid — an emoji owns two cells, so it can be square",
+            PAD, gy, C_DIM, ui.FONT_SMALL))
+        self.e_grid = surfer.textgrid(E_GRID_COLS, E_GRID_ROWS, C_TEXT,
+                                      C_BG, ui.FONT_MONO)
+        self.e_grid.x_pos, self.e_grid.y_pos = PAD, gy + 20
+        page.add(self.e_grid)
+
+        self._build_specimen_pop()
+        self.e_fill()
+        self.e_console()
+        self.e_last_q = self.e_q.text
+
+    # One emoji at every size the machine has, which is the question the
+    # sheet cannot answer: each face falls back to the emoji set NEAREST
+    # ITS OWN SIZE, so this is also where you see that choice being made.
+    #
+    # BUILT ONCE AND SHOWN, never built from inside the tap's handler —
+    # midicontrol's rule. A label bakes its face when the node is made
+    # and set_text cannot change it, so one node per face is the only
+    # arrangement that works anyway.
+    #
+    # It goes on the ROOT and not on the page: it is a modal over the
+    # whole app, and a panel clipped to a tab page would be cut off by
+    # the tab it belongs to.
+    def _build_specimen_pop(self):
+        mono = set(surfer.fonts(True))
+
+        def by_size(names):
+            return sorted(names, key=lambda n: surfer.font(n).cell_h)
+
+        self.e_spec_mono = by_size([f for f in surfer.fonts() if f in mono])
+        # ...and a SPREAD of the proportional ramp rather than all 33 of
+        # them, which would be six nearly identical rows per size
+        want = ("helvR08", "ui12", "ui16", "ui23", "ui28", "ui36", "ui48")
+        self.e_spec_prop = by_size([f for f in want if surfer.font(f)])
+
+        pw, ph = 764, 396
+        px, py = (W - pw) // 2, (H - ph) // 2 - 10
+
+        # The scrim is a clipped GROUP with a handler, not a rect: a
+        # group draws nothing, so the sheet stays visible behind the
+        # panel. ui.alert's shape, and its reason.
+        self.e_pop = surfer.group(0, 0)
+        self.e_pop.set_clip(W, H)
+        self.e_pop.on_touch = self.e_scrim_tap
+        self.e_pop.add(surfer.rect(px, py, pw, ph, C_TOP))
+        self.e_pop.add(surfer.rect(px, py, pw, 34, C_PANEL))
+
+        self.e_spec_title = surfer.label("", px + 12, py + 7, C_TEXT,
+                                         ui.FONT_MID)
+        self.e_spec_title_text = ""
+        self.e_pop.add(self.e_spec_title)
+        close = surfer.button(px + pw - 44, py + 4, 36, 26, "x")
+        close.callback = lambda _v: self.e_close_specimen()
+        self.e_pop.add(close)
+
+        cy = py + 44
+        self.e_pop.add(surfer.label("fixed width — a textgrid cell",
+                                    px + 14, cy, C_DIM, ui.FONT_SMALL))
+        self.e_pop.add(surfer.label("proportional — a label",
+                                    px + 400, cy, C_DIM, ui.FONT_SMALL))
+        cy += 20
+
+        # left: one small grid per mono face, showing the emoji BETWEEN
+        # two letters, because "does it fit the cell" is a question about
+        # what it sits next to
+        self.e_spec_grids = []
+        y = cy
+        for n in self.e_spec_mono:
+            f = surfer.font(n)
+            self.e_pop.add(surfer.label("%s %dx%d" % (n, f.cell_w, f.cell_h),
+                                        px + 14, y, C_DIM, UI))
+            g = surfer.textgrid(5, 1, C_TEXT, C_BG, n)
+            g.x_pos, g.y_pos = px + 150, y
+            self.e_pop.add(g)
+            self.e_spec_grids.append(g)
+            y += max(f.cell_h, 12) + 5
+
+        # right: one label per face
+        self.e_spec_labels = []
+        y = cy
+        for n in self.e_spec_prop:
+            f = surfer.font(n)
+            self.e_pop.add(surfer.label("%s  %dpx line" % (n, f.cell_h),
+                                        px + 400, y + 2, C_DIM, UI))
+            lab = surfer.label("", px + 510, y, C_TEXT, n)
+            self.e_pop.add(lab)
+            self.e_spec_labels.append(lab)
+            y += f.cell_h + 6
+
+        # The ceiling is worth SAYING, because the panel shows it and
+        # nothing else explains it: every face takes the largest emoji
+        # set that fits its line box, and 16 is the largest there is, so
+        # everything above ui16 wears one. A 24 existed and came out on
+        # flash pressure — see EMOJI_NAMES in surfer's Makefile.
+        self.e_pop.add(surfer.label(
+            "emoji are baked at 12 and 16px — a face takes the largest that "
+            "fits its line, so everything above ui16 wears a 16",
+            px + 14, py + ph - 22, C_DIM, UI))
+
+        self.e_pop.hidden = True
+        self.e_pop_open = False
+        self.ui.add(self.e_pop)
+
+    def e_scrim_tap(self, phase, x, y):
+        # anywhere that misses the panel closes it. The panel's own rect
+        # is a later sibling, so a tap on it never reaches this.
+        if phase == surfer.TOUCH_UP:
+            self.e_want_close = True
+
+    def e_close_specimen(self):
+        self.e_want_close = True
+
+    def e_show_specimen(self, name):
+        ch = surfer.emoji(name)
+        self.e_spec_title_text = '%s   surfer.emoji("%s")   U+%04X' % (
+            ch, name, ord(ch))
+        self.e_spec_title.set_text(self.e_spec_title_text)
+        for g in self.e_spec_grids:
+            g.set_row(0, "A" + ch + "A")
+        for lab in self.e_spec_labels:
+            lab.set_text("A" + ch + "A")
+        # fronted, so it is over the sheet even though the sheet's cells
+        # were added after it on a later fill()
+        self.e_pop.detach()
+        self.ui.add(self.e_pop)
+        self.e_pop.hidden = False
+        self.e_pop_open = True
+
+    # A tap ASKS and frame() acts — every handler here would otherwise
+    # rebuild labels from inside surfer's own touch dispatch, which is
+    # walking the tree it would be changing. The launcher's rule.
+    def e_tapper(self, i):
+        def hit(phase, x, y):
+            if phase == surfer.TOUCH_UP:
+                self.e_want_pick = i
+        return hit
+
+    def e_turn(self, d):
+        self.e_want_page = self.e_page + d
+
+    def e_query(self):
+        return self.e_q.text.strip().lower()
+
+    def e_fill(self):
+        """Draw the current page of the current filter."""
+        per = E_COLS * E_ROWS
+        pages = max(1, (len(self.e_shown) + per - 1) // per)
+        if self.e_page >= pages:
+            self.e_page = pages - 1
+        if self.e_page < 0:
+            self.e_page = 0
+        start = self.e_page * per
+        for i, (g, pic, nm) in enumerate(self.e_cells):
+            k = start + i
+            if k < len(self.e_shown):
+                name = self.e_shown[k]
+                pic.set_text(surfer.emoji(name))
+                nm.set_text(name)
+                g.hidden = False
+            else:
+                g.hidden = True
+        self.e_count.set_text("%d of %d   page %d/%d"
+                              % (len(self.e_shown), len(self.e_names),
+                                 self.e_page + 1, pages))
+
+    def e_console(self):
+        """A few lines of ordinary console text with emoji in them."""
+        e = surfer.emoji
+        self.e_grid.set_row(0, " $ make test")
+        self.e_grid.set_row(1, " %s 479 checks, 0 failures  %s"
+                            % (e("check"), e("rocket")))
+        self.e_grid.set_row(2, " %s 2 warnings   %s cpu 41%%   %s 12:04"
+                            % (e("warning"), e("fire"), e("alarm_clock")))
+        self.e_grid.set_row(3, " %s%s%s ...and plain text still lines up."
+                            % (e("red_circle"), e("yellow_circle"),
+                               e("green_circle")))
+
+    def e_frame(self, keys):
+        """The emoji tab's share of one frame. `keys` is this frame's
+        queue, already drained by the caller — there is one queue and
+        both tabs want it, so the drain happens once and the current tab
+        decides what it means."""
+        # A TEXTINPUT HAS NO KEYBOARD OF ITS OWN. It draws text and a
+        # caret and nothing else, so the app has to hand it what
+        # surfer.keys() reports — atlas and midicontrol both do exactly
+        # this. Without it the field looks perfectly normal, holds focus,
+        # shows a caret, and cannot be typed into.
+        for kind, text, shift in keys:
+            if self.e_pop_open:
+                # a key while the specimen is up closes it rather than
+                # typing into a box behind a panel — the same reason the
+                # scrim swallows taps
+                self.e_want_close = True
+                continue
+            if kind == surfer.KEY_ENTER:
+                continue        # the filter is live; nothing to submit
+            self.e_q.key((kind, text, shift))
+
+        # the box is then POLLED rather than driving a callback:
+        # refiltering per keystroke is what makes it feel like a filter
+        # instead of a form
+        q = self.e_q.text
+        if q != self.e_last_q:
+            self.e_last_q = q
+            n = self.e_query()
+            self.e_shown = ([x for x in self.e_names if n in x] if n
+                            else list(self.e_names))
+            self.e_page = 0
+            self.e_fill()
+
+        p = self.e_want_page
+        if p is not None:
+            self.e_want_page = None
+            self.e_page = p
+            self.e_fill()
+
+        i = self.e_want_pick
+        if i is not None:
+            self.e_want_pick = None
+            per = E_COLS * E_ROWS
+            k = self.e_page * per + i
+            if k < len(self.e_shown):
+                name = self.e_shown[k]
+                self.e_picked = name
+                self.e_pick_text = ('%s  surfer.emoji("%s")   ord %d'
+                                    % (surfer.emoji(name), name,
+                                       ord(surfer.emoji(name))))
+                self.e_pick.set_text(self.e_pick_text)
+                self.e_show_specimen(name)
+
+        if self.e_want_close:
+            self.e_want_close = False
+            self.e_pop.hidden = True
+            self.e_pop_open = False
+
     def frame(self):
         if self.want != self.sel:
             self.show_glyphs(self.want)
 
-        for kind, text, _shift in surfer.keys():
+        # ONE QUEUE, DRAINED ONCE, AND THE CURRENT TAB DECIDES WHAT IT
+        # MEANS. `surfer.keys()` is a queue and not something you can
+        # peek at, so two tabs cannot both read it — and they want
+        # opposite things from the same key: on the emoji tab a space is
+        # a character being typed into the search box, and on the
+        # specimen tab it turns the page. `tabs.value` is which one is
+        # up, which the widget already knows.
+        keys = surfer.keys()
+        if self.tabs.value == 2:
+            self.e_frame(keys)
+            keys = ()
+        # ...and the emoji tab keeps its focus for as long as it is the
+        # one on screen. A textinput's caret is gated on focus, and a
+        # field you can type into with no caret reads as a dead box.
+        self.e_q.focus(self.tabs.value == 2)
+
+        for kind, text, _shift in keys:
             if kind in (surfer.KEY_LEFT, surfer.KEY_PGUP, surfer.KEY_UP):
                 self.show(self.page - 1)
             elif kind in (surfer.KEY_RIGHT, surfer.KEY_PGDN, surfer.KEY_DOWN,

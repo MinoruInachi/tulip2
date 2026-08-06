@@ -317,6 +317,21 @@ def icons(body: dict) -> dict:
     return {"ok": True, "icons": out}
 
 
+@app.get("/api/world/mine")
+def mine(name: str, request: Request) -> dict:
+    """Have I already uploaded something called this?
+
+    Asked BEFORE an upload so the client can say "this will replace your
+    existing X" rather than quietly making a second one. Owner-scoped
+    and token-gated: whether somebody ELSE has a `trippy` is none of the
+    asker's business, and answering that would turn this into a way to
+    enumerate a stranger's uploads by guessing names.
+    """
+    who = _me(request)
+    it = ws.mine_named(who["id"], ws.safe_name(name)[:MAX_NAME])
+    return {"ok": True, "item": it}
+
+
 @app.get("/api/world/files")
 def files(limit: int = 60, offset: int = 0, q: str = "") -> dict:
     return {"ok": True, **ws.items(limit, offset, q)}

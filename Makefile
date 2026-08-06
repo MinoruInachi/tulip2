@@ -535,7 +535,9 @@ test-friend: mac
 		$(MPY_UNIX) $(abspath tools/test_friend.py)
 .PHONY: test-friend
 
-# headless: emoji. A screenshot cannot show any of this — the wrong
+# headless: emoji, which is fontshow's THIRD TAB rather than an app of
+# its own — same question, so it was two names in the launcher for one
+# specimen sheet. A screenshot cannot show any of this — the wrong
 # atlas draws a plausible piece of a letter, a wide glyph clipped to one
 # cell is a convincing narrow picture, and a name that is not in the set
 # drawing anything at all would be undetectable downstream. So it reads
