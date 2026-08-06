@@ -43,6 +43,8 @@ import sqlite3
 import time
 from pathlib import Path
 
+import volume
+
 DB = Path(os.getenv("FRIEND_DB", "/tmp/tulip_friend.db")).expanduser()
 IP_DAYS = int(os.getenv("FRIEND_IP_DAYS", "30"))
 
@@ -84,8 +86,16 @@ def _conn() -> sqlite3.Connection:
     return c
 
 
+_BOOT: dict = {}
+
+
 def setup() -> None:
     global _fts
+    # COUNT THIS START on the disk itself, beside the database. See
+    # volume.py: durable() can only tell you the path is spelled like a
+    # volume, and a volume that failed to mount leaves an ordinary
+    # directory at that same path.
+    _BOOT.update(volume.note_boot(DB.parent))
     c = _conn()
     try:
         for stmt in SCHEMA.strip().split(";\n"):
@@ -104,13 +114,24 @@ def setup() -> None:
 
 
 def durable() -> bool:
-    """Is the database somewhere a deploy will not throw away?
+    """Is the database somewhere a deploy is MEANT not to throw away?
 
     A path under /tmp is a laptop, or a Railway container with no volume
     mounted — which looks identical to working until the first redeploy
     takes the lot.
+
+    It answers about the PATH, which is the configuration and not the
+    fact: a volume that fails to mount leaves an ordinary directory at
+    the same path and this still says yes. `boots()` is the empirical
+    half — see volume.py.
     """
     return not str(DB).startswith("/tmp")
+
+
+def boots() -> int:
+    """How many times a store here has started. 1 for ever means the
+    disk is not surviving restarts, which `durable()` cannot see."""
+    return (_BOOT or volume.read(DB.parent)).get("boots", 0)
 
 
 def add(**kw) -> int:
@@ -245,7 +266,8 @@ def stats() -> dict:
                         (int((time.time() - 86400) * 1000),)).fetchone()
         return {"total": r["n"] or 0, "ok": r["ok"] or 0,
                 "people": r["ips"] or 0, "mean_secs": round(r["secs"] or 0, 1),
-                "today": day["n"] or 0, "durable": durable()}
+                "today": day["n"] or 0, "durable": durable(),
+                "boots": boots()}
     finally:
         c.close()
 

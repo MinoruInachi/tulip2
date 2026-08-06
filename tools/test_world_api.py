@@ -324,6 +324,37 @@ with c:                                     # fires the startup hook
     check("health admits an ephemeral store",
           h["store"]["durable"] is False, "TMP should not be durable")
 
+    # ---- and the EMPIRICAL half ---------------------------------------
+    # `durable` answers about the PATH, which is the configuration. A
+    # volume that failed to mount leaves an ordinary directory at that
+    # same path, so the check passes while every deploy eats the board —
+    # exactly the failure it exists to make visible. The boot counter is
+    # the fact: it climbs on a disk that survives and reads 1 for ever on
+    # one that does not.
+    import volume as _vol                              # noqa: E402
+    check("health carries a boot count", h["store"].get("boots", 0) >= 1,
+          str(h["store"].get("boots")))
+    _d = os.path.join(TMP, "vol_probe")
+    _first = _vol.note_boot(_d)
+    check("a fresh disk starts at 1", _first["boots"] == 1, str(_first))
+    check("...and a disk that SURVIVES counts up",
+          _vol.note_boot(_d)["boots"] == 2 and
+          _vol.note_boot(_d)["boots"] == 3)
+    check("...and remembers when it first started",
+          _vol.read(_d)["first"] == _first["first"])
+    # THE ALARM ITSELF: a wiped disk reads 1 every single time, which is
+    # what "boots: 1 after five redeploys" on a live service means.
+    shutil.rmtree(_d, ignore_errors=True)
+    check("a disk that was THROWN AWAY reads 1 again",
+          _vol.note_boot(_d)["boots"] == 1)
+    # A marker that cannot be read must not raise: a half-written file
+    # after a crash would otherwise take the store down on every boot
+    # from then on, with the diagnostic doing more damage than the fault.
+    with open(os.path.join(_d, _vol.NAME), "w") as _f:
+        _f.write("boots=not a number\n")
+    check("a corrupt marker is treated as absent, not as an error",
+          _vol.read(_d)["boots"] == 0 and _vol.note_boot(_d)["boots"] == 1)
+
 shutil.rmtree(TMP, ignore_errors=True)
 
 print()

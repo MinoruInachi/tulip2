@@ -47,6 +47,8 @@ import sqlite3
 import time
 from pathlib import Path
 
+import volume
+
 DIR = Path(os.getenv("WORLD_DIR", "/tmp/tulip_world")).expanduser()
 DB = DIR / "world.db"
 BLOBS = DIR / "blob"
@@ -115,9 +117,17 @@ def _conn() -> sqlite3.Connection:
     return c
 
 
+_BOOT: dict = {}
+
+
 def setup() -> None:
     BLOBS.mkdir(parents=True, exist_ok=True)
     ICONS.mkdir(parents=True, exist_ok=True)
+    # COUNT THIS START, on the disk itself. See volume.py: `durable()`
+    # below can only tell you the path is spelled like a volume, and a
+    # volume that failed to mount leaves an ordinary directory at that
+    # same path — so the check passes while every deploy eats the board.
+    _BOOT.update(volume.note_boot(DIR))
     c = _conn()
     try:
         c.executescript(SCHEMA)
@@ -127,8 +137,21 @@ def setup() -> None:
 
 
 def durable() -> bool:
-    """Is this on a volume, or will a redeploy eat it?"""
+    """Is this MEANT to survive a redeploy?
+
+    The path, and only the path — which is the CONFIGURATION and not the
+    fact. `boots` below is the fact. Kept as it was because a laptop
+    running out of /tmp is genuinely not durable and should say so, and
+    because it is the one question that can be answered before anything
+    has ever started here.
+    """
     return not str(DIR).startswith("/tmp")
+
+
+def boots() -> int:
+    """How many times a store here has started — 1 for ever means the
+    disk is not surviving restarts. See volume.py."""
+    return (_BOOT or volume.read(DIR)).get("boots", 0)
 
 
 def stats() -> dict:
@@ -141,6 +164,11 @@ def stats() -> dict:
             "messages": q("SELECT COUNT(*) FROM msg"),
             "bytes": q("SELECT COALESCE(SUM(bytes),0) FROM item"),
             "durable": durable(),
+            # THE EMPIRICAL HALF. `durable` says the path is
+            # meant to persist; this says whether anything
+            # ever has. Stuck at 1 across real redeploys is
+            # the alarm -- see volume.py.
+            "boots": boots(),
         }
     finally:
         c.close()

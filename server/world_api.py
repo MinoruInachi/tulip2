@@ -105,10 +105,15 @@ app = FastAPI(title="Tulip World")
 def _startup() -> None:
     ws.setup()
     s = ws.stats()
-    print("[world] store %s (%s) — %d people, %d items, %d messages"
+    # BOOT COUNT IN THE LINE, because this is the line somebody reads
+    # when they suspect the disk. `durable` is the path; `boot N` is
+    # whether anything has ever survived — see volume.py. Stuck at 1
+    # across real redeploys is the alarm the path check cannot raise.
+    print("[world] store %s (%s, boot %d) — %d people, %d items, %d messages"
           % (ws.DIR,
              "durable" if s["durable"] else
              "EPHEMERAL — no volume mounted, a redeploy will lose it",
+             s.get("boots", 0),
              s["people"], s["items"], s["messages"]), flush=True)
 
 

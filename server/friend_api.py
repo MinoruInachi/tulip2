@@ -102,9 +102,9 @@ app = FastAPI(title="Tulip Friend")
 def _startup() -> None:
     store.setup()
     n = store.prune()
-    print("[friend] store %s (%s), %d ip%s aged out"
+    print("[friend] store %s (%s, boot %d), %d ip%s aged out"
           % (store.DB, "durable" if store.durable() else "EPHEMERAL — no "
-             "volume mounted, a redeploy will lose it", n,
+             "volume mounted, a redeploy will lose it", store.boots(), n,
              "" if n == 1 else "s"), flush=True)
 
 # THE WEB BUILD IS A BROWSER, and a browser will not call another origin

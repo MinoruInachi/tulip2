@@ -555,15 +555,58 @@ class World(ui.App):
         except Exception as e:
             self.dnote("downloaded, but it will not run: %s: %s"
                        % (type(e).__name__, e))
+
+    # ----------------------------------------------------------- delete
+    def do_delete(self):
+        """Take it off the board.
+
+        **THIS WAS THE TAIL OF `do_run`, AND IT ATE PEOPLE'S UPLOADS.**
+        `download and run` ended by calling `worldnet.remove()` on the
+        item it had just run, so downloading your own app DELETED IT
+        FROM THE BOARD — and the button that was supposed to do this
+        called `self.do_delete()`, which did not exist at all. A
+        mis-merge, and the two halves hid each other: the delete button
+        raised AttributeError (which the host catches, so the app simply
+        vanished), and the deleting was happening somewhere nobody would
+        look for it.
+
+        The reason it went unnoticed for so long is that it FAILS SAFE on
+        anything you do not own — the server checks, so downloading
+        somebody else's app 401s on the way out and their item survives.
+        It only destroys YOUR OWN, which is the half nobody else can
+        see. In the log: `DELETE /api/world/item/6 -> 401` for another
+        person's folder, `DELETE /api/world/item/9 -> 200` for the
+        uploader's own, one line after downloading it.
+
+        It ASKS first, like every other destructive thing here. The
+        server is the real guard — an item is deleted by its owner or
+        not at all — but a board is a thing other people are reading,
+        and one tap should not be the whole of taking something off it.
+        """
+        if self.detail_id is None:
+            return
+        it = self._item(self.detail_id)
+        if it is None:
+            return
+        self.ask_confirm("Take %s off the board? This cannot be undone."
+                         % _fit(it["name"], 34), self._really_delete)
+
+    def _really_delete(self):
         if self.detail_id is None:
             return
 
         def landed(r):
             if r.ok:
-                self._ask("close_detail")
-                self._ask("refresh")
+                # ONE JOB, and it has to be one: `todo` is a single slot,
+                # so the `_ask("close_detail"); _ask("refresh")` this
+                # came from threw the close away and kept the refresh.
+                # And closing does NOT refresh by itself, so the board
+                # would otherwise still be showing the row that has just
+                # gone.
+                self._ask("deleted")
             else:
                 self.dnote("could not: %s" % worldnet.why(r))
+        self.dnote("deleting ...")
         worldnet.remove(self.detail_id, done=landed)
 
     # ----------------------------------------------------------- signin
@@ -1040,6 +1083,12 @@ class World(ui.App):
             self.open_detail(arg)
         elif job == "close_detail":
             self.close_detail()
+        elif job == "deleted":
+            # BOTH, from one job. The row is gone on the server, so the
+            # panel showing it has to go and the list under it has to be
+            # asked again.
+            self.close_detail()
+            self.refresh()
         elif job == "download":
             self.do_download()
         elif job == "download_run":
