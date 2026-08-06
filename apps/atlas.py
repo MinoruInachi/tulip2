@@ -497,7 +497,12 @@ class Atlas(ui.App):
         # whole reason for the control.
         self.anim_cb.callback = lambda _v: search(self.query())
         root.add(self.anim_cb)
-        root.add(surfer.label("animated", sx + 34, TOP + 8, C_DIM, UI))
+        # `anim`, not `animated`: the four slider columns leave about
+        # 84px at the end of the row and the longer word ran off it.
+        # Both spellings are the same filter server-side (_ANIM_WORDS),
+        # so the term this appends is unchanged and only the legend is
+        # shorter.
+        root.add(surfer.label("anim", sx + 34, TOP + 8, C_DIM, UI))
 
         self.dot = surfer.rect(PAD, TOP + FILTERS_H + 8, 6, 6, C_DIM)
         root.add(self.dot)
