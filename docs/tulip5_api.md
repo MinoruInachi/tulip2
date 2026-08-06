@@ -456,21 +456,57 @@ volume, wifi — read at boot before there is a console.
 
 ---
 
+## An app's pictures
+
+The PNGs in the app's own folder, beside `main.py`:
+
+```python
+import art
+
+self.ui.add(art.node("ship.png", 100, 80))   # a sprite
+self.ui.add(art.node("walk.png", 40, 200))   # ...and this one WALKS
+```
+
+**One call, and the file decides which kind it is.** `art.node()` reads
+the PNG's own `Animation` chunk and gives you a playing
+`surfer.filmstrip` when there is one and a plain `surfer.sprite` when
+there is not — so drawing a walk cycle and drawing a rock are the same
+line of code. That is what makes Tulip Friend able to ask for "an
+animated walking guy" and use the answer without knowing what came back.
+
+```python
+art.image("ship.png")      # the surfer Image, decoded once and cached
+art.frames("walk.png")     # 5 -- or 1 for an ordinary picture
+art.load("ship.png")       # the raw bytes
+art.forget()               # free the pixels (detach the nodes FIRST)
+```
+
+Images are cached and never freed on their own, `appicon`'s rule: a
+surfer Image is not released when Python drops it. It looks in the
+folder `ui` launched, then the working directory, then `sys.path`.
+
 ## An app's icon
 
-Every app has a 32x32 picture: in the launcher list, and on the left of
-its task-bar button. The shipped ones are baked into one atlas. **Yours
-is a PNG you drop next to it:**
+Every app has a 32x32 picture: in the launcher list, on the left of its
+task-bar button, and beside it on the TULIP WORLD board. The shipped ones
+are baked into one atlas. **Yours goes in one place and there is no
+other:**
 
 ```
-myapp.py
-myapp.png          <- 32x32, with an ALPHA CHANNEL
+myapp/
+  main.py
+  icon.png         <- 32x32, with an ALPHA CHANNEL
 ```
 
-`icons/myapp.png` works too, and `myapp/icon.png` is looked at first —
-that is where this is going: an app being a FOLDER, with its modules,
-its data and its picture in it, which is what an app somebody else wrote
-will have to be.
+An app is a FOLDER — `ui.app_folder` runs `myapp/main.py`, Tulip Friend
+writes that shape and World sends it — so its picture lives in the folder
+with everything else it owns. A single loose `myapp.py` has no icon,
+because it has nowhere to keep one; give it a folder and it has.
+
+It used to also accept `myapp.png` beside the `.py` and `icons/myapp.png`.
+Both are gone. Three spellings of one thing meant this paragraph had a
+"works too" and a "looked at first" in it, and three `open()` calls per
+app on every task-bar rebuild.
 
 ```python
 import appicon

@@ -159,10 +159,47 @@ check("...and REFUSES to clobber without replace=", not ok, msg)
 ok, msg = worldnet.save(r, "wt_saved.bin", replace=True)
 check("...and replaces when told to", ok, msg)
 
+# A FOLDER'S ICON RIDES WITH IT, and nobody is asked for one. The whole
+# point is that this is the app's OWN picture, so the test puts one where
+# an app keeps it — `<folder>/icon.png` — and never mentions it again.
+#
+# It has to WAIT ON THE CALLBACK rather than on the request. `upload()`
+# hands back the tar's request, and the icon is a second one started from
+# its `done`; `wait()` returns the moment the first lands, which is
+# before the icon exists. The callback is the thing that now means "all
+# of it arrived", which is exactly why the app refreshes from there.
+with open("wt_src/icon.png", "wb") as f:
+    f.write(b"\x89PNG\r\n\x1a\n" + b"\x00" * 40)
+
+
+def wait_done(start, secs=30):
+    import time
+    landed = []
+    start(lambda r: landed.append(r))
+    end = time.time() + secs
+    while not landed and time.time() < end:
+        net.poll()
+        time.sleep(0.01)
+    return landed[0] if landed else None
+
+
 # a folder, end to end through the server
-r = wait(worldnet.upload("wt_src", "a folder"))
-check("upload a folder as a tar", r.ok, worldnet.why(r) if not r.ok else "")
-folder_id = worldnet._json(r)["id"] if r.ok else 0
+r = wait_done(lambda cb: worldnet.upload("wt_src", "a folder", done=cb))
+check("upload a folder as a tar", r is not None and r.ok,
+      worldnet.why(r) if r is not None else "never landed")
+folder_id = worldnet._json(r)["id"] if r is not None and r.ok else 0
+
+r = wait(worldnet.item(folder_id))
+check("...and its icon.png went with it, unasked",
+      r.ok and worldnet._json(r)["item"]["icon"] is True,
+      str(worldnet._json(r).get("item", {}).get("icon")) if r.ok else "")
+
+r = wait(worldnet.icons([folder_id, item_id]))
+got = (worldnet._json(r) or {}).get("icons") or {}
+check("...and comes back in the batch the board draws from",
+      r.ok and str(folder_id) in got, str(sorted(got)))
+check("...while a plain FILE has none, and is simply absent",
+      str(item_id) not in got, str(sorted(got)))
 r = wait(worldnet.item(folder_id))
 check("...and the server calls it a folder",
       r.ok and worldnet._json(r)["item"]["kind"] == "folder")

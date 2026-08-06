@@ -74,11 +74,9 @@ said = texts()
 check("a typed line reaches the transcript",
       any(t.startswith("> hello friend") for t in said))
 # It no longer ECHOES: with nothing open, a line is read as the answer
-# to "what shall we work on", and a two-word answer is not a name.
-# A SLASH IS A COMMAND AND ANYTHING ELSE IS A REQUEST, always — `new X`
-# used to switch apps when nothing was open and be a change request when
-# something was, which rewrote somebody's app when they meant to start a
-# fresh one.
+# to "what shall we work on", and "hello friend" is not a command shape
+# — a command word and at most a name is, and that runs the command
+# rather than asking about it.
 check("...and is answered by asking what to work on",
       any("nothing open yet" in t for t in said))
 check("...and the box is empty again", st["line"] == "" and st["cursor"] == 0)
@@ -253,14 +251,42 @@ live = sys.modules["friend"]
 check("it opens with nothing open", live.state["app"] is None)
 w.submit("a bouncing ball")
 check("...and a bare line opens nothing", live.state["app"] is None)
+# A BARE COMMAND WORD IS THE COMMAND, whatever is open. The shape of the
+# line decides and nothing else does, so these two spellings do the same
+# thing — and neither costs a generation.
 w.submit("new ball")
-check("...nor does the bare command", live.state["app"] is None)
-w.submit("/new ball")
-check("`/new ball` opens a folder", live.state["app"] == "ball")
+check("...while `new ball` IS `/new ball`", live.state["app"] == "ball")
+w.submit("/open ball")
+check("`/open ball` opens a folder", live.state["app"] == "ball")
 w.submit("new pong")
-check("...and `new pong` with one open is caught, not sent",
-      live.state["app"] == "ball" and live.state["busy"] is None
-      and any("with a slash" in t for t, _f, _m in live.state["lines"]))
+check("...and `new pong` with one open SWITCHES, without asking the model",
+      live.state["app"] == "pong" and live.state["busy"] is None)
+w.submit("open ball")
+check("...and `open ball` goes back", live.state["app"] == "ball")
+# EVERY command word, not just the three that take a name. `run` went to
+# the model and sat there thinking, typed by somebody who had just been
+# told to say `/run`.
+w.submit("run")
+check("a lone `run` runs, it does not ask the model",
+      live.state["busy"] is None and live.state["run"] is True,
+      str(live.state["busy"]))
+live.state["run"] = False
+w.submit("pwd")
+check("...and so does any other lone command word",
+      live.state["busy"] is None
+      and any(ROOT in t for t, _f, _m in live.state["lines"][-3:]))
+# ...BUT ONLY ONE WORD, because /run takes no argument: `run faster` is
+# a request, and reading it as a command would launch the app and throw
+# `faster` away without saying so.
+w.submit("run faster")
+check("...while `run faster` is still a REQUEST", live.state["busy"] is not None)
+live.cancel()
+# THE WIDTH IS THE GUARD. Five words beginning with `new` is a sentence
+# about an app, not a command, so it goes where a request goes.
+w.submit("new thought about the space ship: make it red")
+check("...but a SENTENCE starting with `new` is still a request",
+      live.state["app"] == "ball" and live.state["busy"] is not None)
+live.cancel()
 
 def deliver(r):
     """Hand friend a reply as the network would.
@@ -294,10 +320,69 @@ check("...and the folder is then one of yours", "ball" in live.folders())
 check("...and it said so", any("wrote ball/" in t
                               for t, _f, _m in live.state["lines"]))
 
+# ---- the art, as FILES ---------------------------------------------
+# It used to come back as an `assets.py` of PNG byte literals, replaced
+# wholesale by every answer. It is PNGs in the folder now, so the two
+# things worth proving are that bytes survive the trip (base64 through a
+# JSON field, written "wb") and that an ANIMATED one arrives animated —
+# which is the whole of "animated assets just work": nothing in the
+# generated app says which kind it asked for.
+import binascii                                     # noqa: E402
+import anim                                          # noqa: E402
+import art                                           # noqa: E402
+
+# A REAL PNG, because `art` DECODES what it writes and a fake one would
+# land in the "a broken picture costs that row its art" branch and pass
+# for the wrong reason. The Makefile runs this from surfer/, which is
+# where the SDL host expects its assets, so this path is relative to
+# there — the same assumption `SURF_SHOT` in that recipe already makes.
+with open("assets/kenney/playerShip1_blue.png", "rb") as _f:
+    STILL = _f.read()
+WALK = anim.tag(STILL, {"frames": 2, "fps": 8, "loop": 1})
+deliver(FakeReply({"files": {"main.py": "import ui, art\n"
+                             "scr = ui.UIScreen('ball')\n"},
+                   "binaries": {"ship.png": binascii.b2a_base64(STILL)
+                                .decode().strip(),
+                                "walk.png": binascii.b2a_base64(WALK)
+                                .decode().strip()},
+                   "note": "a ship", "assets": [], "problems": []}))
+check("a picture is written into the app folder, as bytes",
+      "ship.png" in os.listdir(ROOT + "/ball"))
+with open(ROOT + "/ball/ship.png", "rb") as _f:
+    check("...byte for byte", _f.read() == STILL)
+
+art.here(ROOT + "/ball")
+art.forget()
+# EVERY surfer node is the same `Node` class exposing the same names, so
+# `hasattr(n, "fps")` tells you nothing — it is true of a rect. What
+# separates them is the VALUE: a still is 0.0, and a filmstrip is only
+# as wide as ONE frame.
+_s = art.node("ship.png", 0, 0)
+check("art.node on a still gives a plain sprite", _s.fps == 0, str(_s.fps))
+_n = art.node("walk.png", 0, 0)
+check("...and on an ANIMATION it gives a filmstrip that PLAYS",
+      _n.fps == 8, str(_n.fps))
+check("...one frame wide, not the whole strip", _n.w == _s.w // 2,
+      "%s vs %s" % (_n.w, _s.w))
+check("...at the frame count the FILE carries", art.frames("walk.png") == 2)
+# A NAME THAT IS A PATH IS REFUSED HERE TOO. The server will not bake one
+# (assets._NAME), and this is the lock on the machine that holds the
+# files -- the two exist separately on purpose.
+_bad = live.write_art("ball", {"../escaped.png": binascii.b2a_base64(STILL)
+                               .decode().strip()})
+check("a picture named like a path is not written", _bad == [],
+      str(_bad))
+check("...and really did not land", "escaped.png" not in os.listdir(ROOT))
+
 sent = live.read_app("ball")
 check("an existing app is read back to be CHANGED",
       "UIScreen" in sent.get("main.py", ""), sent)
-check("...but baked art is NOT sent back", "assets.py" not in sent)
+# The NAMES of the pictures, so the model reuses them -- and none of the
+# bytes, which are most of a request and have nothing in them to read.
+check("...and the art is named, not sent",
+      sent.get("assets") == "ship.png\nwalk.png", repr(sent.get("assets")))
+check("...with no PNG bytes anywhere in it",
+      not any("PNG" in str(v) for v in sent.values()), str(sent.keys()))
 
 deliver(FakeReply({"files": {}, "note": "x"}))
 check("an empty reply says so rather than writing nothing",

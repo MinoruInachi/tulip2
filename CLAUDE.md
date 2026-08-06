@@ -641,25 +641,59 @@ cannot have is an error that stops the write rather than a note under
 "wrote main.py". An app that cannot start is not a smaller win than no
 app; it is a crash with a filename on it.
 
-**`assets.py` is REPLACED by each answer's block, not merged**, and that
-is the rule an update breaks if nothing guards it. The model is never
-shown the file — it is a hundred kilobytes of PNG literals with nothing
-in them to read — so on a second round it declares only the art it is
-adding, the server bakes exactly that, and the picture round one used is
-deleted from under code that still draws it. `AttributeError: 'assets'
-has no attribute 'SHIP'` on the first frame.
+**THE ART IS FILES IN THE APP FOLDER, and `assets.py` is gone.** What
+came back used to be a generated module binding names to PNG byte
+literals — `SHIP = b'\\x89PNG...'` — which an app then drew as
+`assets.SHIP`. It is `ship.png` sitting beside `main.py` now, drawn with
+`art.node("ship.png", x, y)`.
 
-Two halves to that, and it needs both. `bake()` leaves the manifest in
-`assets.py` AS COMMENTS (`#   SHIP = 2d/.../ship_A.png @ 48`), which
-costs nothing at import; `read_app` sends those lines and none of the
-bytes — 79 characters instead of 100 KB — and the prompt says the block
-is the WHOLE list. And `_art()` asks the question the other way round:
-which `assets.NAME` does the CODE use that the block does not list?
-Checking only "did the manifest bake" cannot see this, because the
-manifest is not wrong, it is SHORT. A name that fails either way goes
-into the same `missing` set the retry loop already drives, so the model
-is asked again with the reason and refused if the second answer is no
-better.
+That file was written for a machine with no obvious place to put a
+picture, and an app is a FOLDER, so the obvious place exists. Three
+things it bought:
+
+- **an update ADDS a file instead of replacing a module**, which
+  deletes a whole class of bug. `assets.py` was rewritten from whatever
+  manifest each answer emitted, so a second round that declared only the
+  art it was ADDING deleted the picture round one used — `AttributeError:
+  'assets' has no attribute 'SHIP'` on the first frame. Preventing that
+  took the manifest being echoed back into the file as comments, the
+  client scraping those comments out and sending them up, a paragraph of
+  prompt begging the model to repeat every line verbatim, and a check in
+  `_art` for names the block dropped. **All four are deleted.** Nothing
+  touches `ship.png` unless something writes `ship.png`.
+- **the art is art.** You can open it, edit it in `pixie`, drop a better
+  one over it, or send the folder through World. A hundred kilobytes of
+  byte literals in a source file is none of those.
+- **it costs nothing at import.** A `.py` of byte literals is parsed and
+  held by the VM whether the app draws it or not.
+
+What is left of `_art()` is the honest half: art the model asked for that
+does not exist, and pictures the CODE opens that nothing has. The second
+one now takes `have` — the names the client says are already in the
+folder — because on an update the code may quite correctly draw a
+picture no line of this round's manifest mentions.
+
+**AN ANIMATED ASSET JUST WORKS, and neither end has to know.** If the
+path the model names is the leader of an animation group, `bake()` emits
+the whole FILMSTRIP with its `Animation` chunk (the format `python/anim.py`
+defines) instead of the first frame, and `art.node()` reads that chunk and
+returns a playing `surfer.filmstrip` at the file's own fps. So the model
+searches for "an animated walking guy", names the path it gets back, and
+draws it with the same line it would use for a rock — which is the only
+way this could work, since it cannot be asked to reason about a frame
+layout it never sees. The decision is made on the SERVER, from the index,
+because that is the only place that knows the other frames exist.
+
+**Bytes ride in their own field.** `files` is text and stays text — the
+client writes it with `open(p, "w")`, and a PNG through that is corrupt on
+some targets and a `UnicodeDecodeError` on the rest — so the pictures come
+back base64'd in `binaries` and are written `"wb"`. Two fields also means
+an older client gets no art rather than a folder of mojibake. A file NAME
+is checked at both ends (`assets._NAME` on the server, `_art_name_ok` on
+the Tulip): these are bytes off the network being written into somebody's
+filesystem, so a name with a slash in it is a write outside the folder,
+and the lock belongs on the machine that holds the files as well as on
+the one that bakes them.
 
 **A generation is twenty to seventy seconds, so the wait has to say two
 things**: that it is working, and how to stop. The transcript line reads
@@ -2725,22 +2759,66 @@ first, and a held direction REPEATS on a keyboard's shape (`DPAD_DELAY`
 frames, then every `DPAD_RATE`) because holding right to cross a line is
 the point. `pad.set_dpad()` is how `make test-edit` drives it.
 
+## An app's own pictures
+
+`python/art.py` is how a folder app draws the PNGs sitting next to its
+`main.py` — which is what Tulip Friend writes and what World sends:
+
+```python
+import art
+self.ui.add(art.node("ship.png", 100, 80))   # a sprite
+self.ui.add(art.node("walk.png", 40, 200))   # ...and this one WALKS
+```
+
+**ONE CALL, AND THE FILE DECIDES WHICH KIND IT IS.** `node()` reads the
+PNG's own `Animation` chunk (the format `anim.py` defines) and returns a
+`surfer.filmstrip` at the fps the file names, or a plain sprite when
+there is no chunk. Nothing above has to ask, which is the entire point:
+an app that draws a walk cycle and an app that draws a rock are the same
+line of code, so a generator can ask for either without knowing which it
+got back.
+
+**IT LOOKS IN THE FOLDER `ui` LAUNCHED, then the cwd, then `sys.path`** —
+`app_folder`'s own order, for its reason. `sys.path` alone is not enough
+and that is not theoretical: `_launch` INSERTS each folder app's
+directory and never removes it, so after two apps have run, a `ship.png`
+in either is findable from both and the older one wins. `ui._launch`
+calls `art.here(folder)` because it is the only place that knows which
+app is actually starting.
+
+Images are cached and never freed — `appicon`'s rule, and a surfer Image
+is not released when Python drops it. `art.forget()` is the way back, and
+it is sprites-before-images: a node still in the tree after its image is
+destroyed draws from freed memory, which exits with status 0 and no
+traceback anywhere.
+
 ## An app's picture
 
-Every app has a 32x32 icon with alpha: in the launcher list, and on the
-LEFT of its task-bar button. `python/appicon.py` answers "what does this
-app look like", and it answers in a fixed order — the first hit wins:
+Every app has a 32x32 icon with alpha: in the launcher list, on the LEFT
+of its task-bar button, and beside it on TULIP WORLD's board.
+`python/appicon.py` answers "what does this app look like", and **there
+is exactly one place to put one**:
 
-1. **`<app>/icon.png`** — the app's own FOLDER. Nothing ships this shape
-   yet (an app here is one `.py`), and it is first on purpose: it is
-   where this is going. tulipcc had app folders — several modules, data
-   files, a picture — and an app somebody else wrote is going to be one.
-2. **`<app>.png` beside `<app>.py`**, or `icons/<app>.png`. This is the
-   answer to "I wrote an app, how do I give it an icon" TODAY: drop a
-   32x32 PNG with an alpha channel in your own directory.
-3. **the baked atlas**, `build/gen/app_icons.py`, which is where the
-   shipped set lives.
-4. **nothing** — and the caller draws no icon rather than a placeholder.
+1. **`<app>/icon.png`** — the app's own FOLDER, beside its `main.py`.
+2. **the baked atlas**, `build/gen/app_icons.py`, which is where the
+   shipped set lives and which nobody outside this repo writes.
+3. **nothing** — and the caller draws no icon rather than a placeholder.
+
+**IT TOOK THREE PATHS AND THAT WAS TWO TOO MANY.** `<app>.png` beside
+`<app>.py` and `icons/<app>.png` were both accepted, from when an app was
+a single file and a folder was only where this was going. A folder is
+what an app IS now — `ui.app_folder` runs `<app>/main.py`, Friend writes
+that shape, World sends one — so the folder answer stopped being the
+aspirational one and became the only one that fits everything else.
+
+The documentation was the tell: "how do I give my app an icon" ran to a
+paragraph containing a *works too* and a *looked at first*, which is what
+three spellings of one thing always costs. It is one line now. It also
+cost three `open()` calls per app per miss, on a bar that rebuilds on
+every app start, quit, page flip and retitle.
+
+An app that is still one loose `.py` therefore has no icon of its own.
+That is correct rather than a regression — it has nowhere to keep one.
 
 **ONE ATLAS for the shipped set**, solitaire's rule for solitaire's
 reason: a sprite is an image plus a `set_src` rectangle, so 22 icons in
@@ -2754,8 +2832,8 @@ decode per rebuild would be a real cost rather than a theoretical one.
 released when Python drops it — only `destroy()` frees the pixels, so a
 per-rebuild decode would leak. Two dozen 4 KB images held for the
 session is cheaper and simpler than tracking who is still drawing one.
-A MISS is cached too: without that, six slots would stat eighteen paths
-per rebuild.
+A MISS is cached too: without that, six slots would stat six paths per
+rebuild — eighteen, before the two extra spellings went.
 
 **Keyed by the MODULE name, not the bar's**, `appdata`'s distinction and
 for its reason — the bar de-duplicates a second editor to `edit 2`, and
@@ -4178,9 +4256,44 @@ AT THE SAME TIME as the bytes it was built from, on a machine whose heap
 is smaller than that. So the body IS the file and the metadata rides in
 the query string, where percent-encoding carries a unicode description
 with nobody writing a parser. `net.py` already takes a `bytes` body and
-arbitrary headers, so the client side is one call. The preview image is
-a SECOND request against the item for the same reason: one blob per
-request means neither end ever holds two.
+arbitrary headers, so the client side is one call. The icon is a SECOND
+request against the item for the same reason: one blob per request means
+neither end ever holds two.
+
+**AN ITEM'S PICTURE IS ITS APP ICON, AND NOBODY CHOOSES IT.** It was any
+PNG at all, picked by hand from a `picture...` button at upload time —
+and **the app never drew the result anywhere**, so what that dialog
+actually did was ask somebody for a file and put it in a drawer. What a
+board of shared apps wants is the picture the app ALREADY HAS, so
+`worldnet.upload` sends `<folder>/icon.png` if the folder has one and
+sends nothing if it does not. One file feeds the launcher, the task bar
+and the board, so they cannot disagree about what an app looks like —
+the same reason `appicon` is down to that one path.
+
+The server still checks the magic bytes and still **never opens the
+ARCHIVE** to go looking for an icon: extracting a member server-side is
+exactly the zip-slip write the "a folder is a tar the server never
+opens" rule exists to prevent, and the client has the folder in its
+hands already. It goes FIRST, too — the upload's callback waits for it,
+because calling back the moment the tar landed has the app refresh its
+list before the icon exists, leaving the row you just uploaded as the
+one row with no picture until the next refresh.
+
+**EVERY ROW HAS A PICTURE and a screenful of them is ONE REQUEST.**
+`POST /api/world/icons` takes ids and answers base64, which is atlas's
+rule and atlas's measurement — a request per row fills a list in over
+ten seconds on a hotspot, and base64's extra third is free at a couple
+of KB an icon where it was fatal at 6 MB a folder. An item with no icon
+is ABSENT from the map rather than an error: most of a board has not got
+one, and a caller that must handle a miss anyway does not want it spelled
+two ways. What a row without one draws is `ui.file_icons()` — the same
+folder and page `ui.pick` draws, because two pictures meaning "folder" on
+one machine is worse than none.
+
+The on-disk directory is still `image/` and the column is still
+`has_image`: both hold live data on a Railway volume and renaming either
+is a migration bought for nothing. Everything a reader touches — the
+functions, the JSON key, the routes — says `icon`.
 
 **THE BLOB IS NEVER NAMED BY THE UPLOADER.** A payload lives at
 `WORLD_DIR/blob/<id>`, an integer the store assigned; the typed name is

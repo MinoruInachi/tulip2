@@ -56,6 +56,10 @@ module("taskbar.py", base_path=PY)
 # lookup (a user PNG first, then the baked atlas); app_icons.py is the
 # atlas, baked by tools/gen_app_icons.py.
 module("appicon.py", base_path=PY)
+# ...and the app's OWN pictures: the PNGs beside its main.py, animated
+# or not, which is what Tulip Friend writes instead of an assets.py.
+# It imports anim.py, frozen below.
+module("art.py", base_path=PY)
 module("taskbar_assets.py", base_path=GEN)
 module("app_icons.py", base_path=GEN)
 # THESE FIVE MUST BE FROZEN OR THE BOOT DIES ON THE IMPORT: tulip.py

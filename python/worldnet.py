@@ -187,8 +187,22 @@ def item(item_id, done=None):
     return net.get("%s/api/world/item/%d" % (SERVER, int(item_id)), done=done)
 
 
-def image_url(item_id):
-    return "%s/api/world/item/%d/image" % (SERVER, int(item_id))
+def icon_url(item_id):
+    return "%s/api/world/item/%d/icon" % (SERVER, int(item_id))
+
+
+def icons(ids, done=None):
+    """Every icon for a screenful, base64'd, in ONE request.
+
+    atlas's rule and atlas's measurement: a request per row fills a list
+    in over ten seconds on a hotspot. The answer is `{"12": "<b64>"}` —
+    keys are STRINGS, because they came through JSON — and an id with no
+    icon is simply absent rather than being an error.
+    """
+    import json
+    return net.post(SERVER + "/api/world/icons",
+                    body=json.dumps({"ids": [int(i) for i in ids]}),
+                    headers={"Content-Type": "application/json"}, done=done)
 
 
 def fetch(item_id, done=None):
@@ -204,20 +218,61 @@ def upload(path, descr="", name=None, done=None):
     whole thing is read into memory because `net.py` has no streaming
     body, which is the real ceiling on what can be sent from a device
     and the reason the server's cap is where it is.
+
+    THE FOLDER'S OWN `icon.png` GOES WITH IT, and nobody is asked. There
+    used to be a `picture...` button at upload time taking any PNG at
+    all, which is two mistakes: it made somebody choose a picture for a
+    thing that already has one, and it let the board disagree with the
+    launcher about what an app looks like. An app's icon is
+    `<app>/icon.png` — the one place `appicon` looks — so that is the
+    file, and a folder without one simply has no picture on the board.
+
+    It rides on a SECOND request because one blob per request is this
+    protocol's rule, and it goes FIRST — the caller's `done` waits for
+    it. Calling back the moment the tar landed would have the app
+    refresh its list before the icon existed, so the row you just
+    uploaded would be the one row without a picture until the next
+    refresh. A failure there is reported by nobody and undoes nothing:
+    the upload has already landed and is the thing that mattered.
     """
     kind = "folder" if _isdir(path) else "file"
     data = tar_dir(path) if kind == "folder" else _read(path)
     shown = name or path.rstrip("/").split("/")[-1]
+    icon = _icon_bytes(path) if kind == "folder" else None
+
+    def landed(r):
+        item_id = (_json(r) or {}).get("id") if r.ok else None
+        if icon is None or not item_id:
+            return done(r) if done else None
+        net.post("%s/api/world/item/%d/icon" % (SERVER, int(item_id)),
+                 body=icon, headers=_auth(), timeout_ms=SLOW_MS,
+                 done=lambda _ir: done(r) if done else None)
+
     return net.post("%s/api/world/upload?name=%s&kind=%s&descr=%s"
                     % (SERVER, _q(shown), kind, _q(descr)),
-                    body=data, headers=_auth(), done=done,
+                    body=data, headers=_auth(), done=landed,
                     timeout_ms=SLOW_MS)
 
 
-def put_image(item_id, png_bytes, done=None):
-    return net.post("%s/api/world/item/%d/image" % (SERVER, int(item_id)),
-                    body=png_bytes, headers=_auth(), done=done,
-                    timeout_ms=SLOW_MS)
+# The server's own cap is 512 KB; this one is here so a 4 MB "icon"
+# fails at home rather than after being uploaded.
+MAX_ICON = 512 * 1024
+
+
+def _icon_bytes(path):
+    """`<folder>/icon.png` if there is one, else None.
+
+    Checked by MAGIC as well as by name, the same test the server
+    applies: a file called icon.png that is a JPEG would otherwise be a
+    400 arriving a round trip later, for something knowable here.
+    """
+    try:
+        data = _read(path.rstrip("/") + "/icon.png")
+    except OSError:
+        return None
+    if len(data) > MAX_ICON or not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return None
+    return data
 
 
 def remove(item_id, done=None):

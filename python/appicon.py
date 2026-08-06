@@ -5,21 +5,31 @@ every other icon's — a name you have to READ is slower than a picture
 you recognise, and on a 120px task-bar slot `gamma9001` does not fit
 while its icon always does.
 
-WHERE ONE COMES FROM, in order. The first answer wins:
+WHERE ONE COMES FROM, and **there is exactly one place to put one**:
 
-  1. `<app>/icon.png` — the app's own FOLDER. Nothing ships this shape
-     yet: an app here is one .py file. It is first in the list because
-     it is where this is going — an app with several modules, some data
-     and a picture, which is what tulipcc's app folders were and what an
-     app somebody else wrote will have to be.
-  2. `<app>.png` beside `<app>.py`, and `icons/<app>.png`. This is the
-     answer for "I wrote an app, how do I give it an icon" TODAY: drop a
-     32x32 PNG with an alpha channel next to it in your own directory.
-  3. the BAKED ATLAS (`build/gen/app_icons.py`), which is where the
-     shipped apps' icons live.
-  4. nothing — and the caller draws no icon rather than a placeholder,
+  1. `<app>/icon.png` — the app's own FOLDER, beside its `main.py`.
+  2. the BAKED ATLAS (`build/gen/app_icons.py`), which is where the
+     shipped apps' icons live and which nobody outside this repo writes.
+  3. nothing — and the caller draws no icon rather than a placeholder,
      because a row of identical grey squares is worse than a row of
      names.
+
+**IT USED TO ACCEPT THREE PATHS AND THAT WAS TWO TOO MANY.** `<app>.png`
+beside `<app>.py` and `icons/<app>.png` were both here, from when an app
+was a single file and a folder was only where this was going. A folder is
+what an app IS now — `ui.app_folder` runs `<app>/main.py`, Tulip Friend
+writes that shape, and TULIP WORLD sends one — so the folder answer is no
+longer the aspirational one, it is the only one that fits everything else.
+
+Three ways to do one thing is three things to get wrong and three things
+to document, and the documentation was the tell: the answer to "how do I
+give my app an icon" ran to a paragraph with a "works too" and a "looked
+at first" in it. It is one line now. It also cost three `open()` calls
+per app per miss, which the bar pays on every rebuild.
+
+An app that is still one loose `.py` therefore has no icon of its own,
+which is correct rather than a regression: it has nowhere to keep one.
+Give it a folder — `myapp/main.py` and `myapp/icon.png` — and it has.
 
 **One atlas for the shipped set**, solitaire's rule and for solitaire's
 reason: a sprite is an image plus a `set_src` rectangle, so 22 icons in
@@ -60,41 +70,40 @@ def _atlas():
     return _sheet[0]
 
 
-def _paths(app):
-    # A FOLDER FIRST — see the module docstring. `icons/` is the tidy
-    # answer for somebody with several apps in one directory.
-    return ("%s/icon.png" % app, "%s.png" % app, "icons/%s.png" % app)
+def path(app):
+    """Where an app's own icon goes. THE one place — see the header."""
+    return "%s/icon.png" % app
 
 
 def _file_image(app):
-    """A PNG the user put there, or None. Cached both ways: a hit holds
-    the image, a miss is remembered so the bar does not stat three paths
-    per app per rebuild."""
+    """The app folder's `icon.png`, or None. Cached both ways: a hit
+    holds the image, a miss is remembered so the bar does not stat the
+    same path once per app per rebuild."""
     if app in _own:
         return _own[app]
     if app in _missing:
         return None
-    for p in _paths(app):
-        try:
-            f = open(p, "rb")
-        except OSError:
-            continue
-        try:
-            data = f.read()
-        finally:
-            f.close()
-        try:
-            img = surfer.image(data)
-        except Exception as e:
-            # A broken icon is not a broken app. Say so once — this runs
-            # from the bar's rebuild, so a raise here would take the
-            # chrome down with it.
-            print("appicon: %s: %s" % (p, e))
-            break
-        _own[app] = (img, img.w)
-        return _own[app]
-    _missing[app] = True
-    return None
+    p = path(app)
+    try:
+        f = open(p, "rb")
+    except OSError:
+        _missing[app] = True
+        return None
+    try:
+        data = f.read()
+    finally:
+        f.close()
+    try:
+        img = surfer.image(data)
+    except Exception as e:
+        # A broken icon is not a broken app. Say so once — this runs
+        # from the bar's rebuild, so a raise here would take the
+        # chrome down with it.
+        print("appicon: %s: %s" % (p, e))
+        _missing[app] = True
+        return None
+    _own[app] = (img, img.w)
+    return _own[app]
 
 
 def have(app):

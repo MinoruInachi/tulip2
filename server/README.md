@@ -5,7 +5,7 @@ an app that bounces a ball"* or *"change this so the ship is black"* and
 gets back a folder of files to run.
 
 ```
-POST /api/friend/generate   {request, app, files?}  -> {files, note, assets}
+POST /api/friend/generate   {request, app, files?}  -> {files, binaries, note}
 POST /api/friend/stop       {id}                    -> stop that generation
 GET  /api/friend/apps                               -> the shipped app list
 GET  /api/friend/apps/{name}                        -> one app's source
@@ -82,7 +82,7 @@ this is the same shape.)
 182 MB over 39,721 files — it cannot ship to a 6 MiB device filesystem
 or into a wasm, and its index alone is 4.4 MB. So a trimmed index lives
 here, the model searches it, and the bytes are fetched from surfer's
-public repo and baked into an `assets.py` beside the generated app. A
+public repo and written as PNG FILES into the generated app's folder. A
 path the model invents is refused before anything is fetched: it is not
 in the index, so it does not exist. That is the rule enforced by code
 rather than by asking nicely.
@@ -95,15 +95,21 @@ beat four hundred that nearly do, and a fast turn is the whole product.
 
 ```json
 {"ok": true, "app": "ball",
- "files": {"main.py": "...", "assets.py": "..."},
+ "files": {"main.py": "..."},
+ "binaries": {"ball.png": "<base64>"},
  "note": "a ball you can flick with a finger",
- "assets": [{"name": "BALL", "path": "2d/...", "size": 32, "bytes": 449}],
+ "assets": [{"name": "ball.png", "path": "2d/...", "size": 32,
+             "bytes": 449, "frames": 1}],
  "problems": []}
 ```
 
-`files` is what to write into the app's folder. `problems` is non-fatal
-grumbling (art that could not be baked, a manifest line that was
-dropped) — the app still runs.
+`files` is text and `binaries` is base64 PNGs; both are written into the
+app's folder, and the app draws a picture with `art.node("ball.png")`.
+An asset whose `frames` is more than 1 is an animated FILMSTRIP (see
+python/anim.py) and `art.node` plays it without being asked to.
+
+`problems` is non-fatal grumbling (art that could not be baked, a
+manifest line that was dropped) — the app still runs.
 
 Failures are HTTP: 400 a bad request, 422 could not write a valid app
 (the detail says why, in words a person can act on), 429 out of quota,

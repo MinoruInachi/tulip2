@@ -23,9 +23,30 @@ query string, where percent-encoding handles a unicode description
 without anyone writing a parser. `net.py` already takes a `bytes` body
 and arbitrary headers, so the client side of this is one call.
 
-The image is a SECOND request against the item rather than a second part
+The icon is a SECOND request against the item rather than a second part
 of the first, for the same reason: one blob per request means neither
 end ever holds two.
+
+**AN ITEM'S PICTURE IS ITS APP ICON, AND NOBODY CHOOSES IT.** It used to
+be any PNG at all, picked by hand in a `picture...` dialog at upload
+time — and the app never drew it anywhere, so what that dialog actually
+did was ask somebody for a file and put it in a drawer. What a board of
+shared apps wants is the picture the app ALREADY HAS: the client sends
+`<folder>/icon.png` if the folder has one and sends nothing if it does
+not, so an icon on the board and an icon in the launcher cannot disagree
+— there is one file and it is the app's own. See `python/appicon.py`,
+which is down to that one path for the same reason.
+
+The server still checks it is a PNG by its magic and still never opens
+the ARCHIVE to go looking for one: extracting a member server-side is
+how you get a zip-slip write, and the client already has the folder in
+its hands. Bytes in, same bytes out, exactly like the blob.
+
+**AND A SCREENFUL OF ICONS ARRIVES IN ONE REQUEST** (`/api/world/icons`),
+which is atlas's rule and was measured there: a round trip per row over
+a hotspot fills a list in over ten seconds. base64 costs a third more
+bytes and is right here for the same reason it is wrong for an upload —
+an icon is a couple of KB, so nothing ever holds two of anything big.
 
 **THE TOKEN IS A HEADER** (`X-World-Token`), never a query parameter —
 query strings land in access logs and browser history, and this one is a
@@ -43,6 +64,7 @@ are what stop it being free storage for a stranger.
 
 from __future__ import annotations
 
+import base64
 import os
 import time
 
@@ -56,7 +78,14 @@ import worldstore as ws
 # Caps. Each is an env var because the right number is a property of the
 # disk somebody is paying for, not of this code.
 MAX_UPLOAD = int(os.getenv("WORLD_MAX_UPLOAD", str(25 * 1024 * 1024)))
-MAX_IMAGE = int(os.getenv("WORLD_MAX_IMAGE", str(2 * 1024 * 1024)))
+# An icon is 32x32 with alpha — a couple of KB. The cap is generous
+# rather than tight because somebody's 256px source is still a perfectly
+# good icon (the sprite scales it), and because a batch of these is
+# base64'd into one answer: 64 of them at the cap would be the only
+# route here that could hold real memory, which is what MAX_ICON_BATCH
+# is for.
+MAX_ICON = int(os.getenv("WORLD_MAX_ICON", str(512 * 1024)))
+MAX_ICON_BATCH = int(os.getenv("WORLD_MAX_ICON_BATCH", "120"))
 MAX_DESCR = int(os.getenv("WORLD_MAX_DESCR", "2000"))
 MAX_MSG = int(os.getenv("WORLD_MAX_MSG", "400"))
 MAX_NAME = 120
@@ -242,9 +271,11 @@ async def upload(request: Request, name: str = "", kind: str = "file",
     return {"ok": True, "id": item_id, "name": safe, "bytes": len(data)}
 
 
-@app.post("/api/world/item/{item_id}/image")
-async def put_image(item_id: int, request: Request) -> dict:
-    """A PNG preview. Its own request so neither end holds two blobs."""
+@app.post("/api/world/item/{item_id}/icon")
+async def put_icon(item_id: int, request: Request) -> dict:
+    """The item's `icon.png`. Its own request so neither end holds two
+    blobs, and sent by the client without asking anybody — see the
+    header."""
     who = _me(request)
     it = ws.item(item_id)
     if not it:
@@ -252,14 +283,38 @@ async def put_image(item_id: int, request: Request) -> dict:
     if it["owner"] != who["name"]:
         raise HTTPException(status_code=403, detail="Not yours.")
     data = await request.body()
-    if len(data) > MAX_IMAGE:
-        raise HTTPException(status_code=413, detail="Image too big.")
+    if len(data) > MAX_ICON:
+        raise HTTPException(status_code=413, detail="Icon too big.")
     # Checked by MAGIC, not by the name — the name is decoration here and
     # the byte prefix is the only honest answer to "is this a PNG".
     if not data.startswith(b"\x89PNG\r\n\x1a\n"):
-        raise HTTPException(status_code=400, detail="Images are PNG.")
-    ws.set_image(item_id, data)
+        raise HTTPException(status_code=400, detail="Icons are PNG.")
+    ws.set_icon(item_id, data)
     return {"ok": True}
+
+
+@app.post("/api/world/icons")
+def icons(body: dict) -> dict:
+    """Every icon on one screenful, base64'd, in ONE answer.
+
+    atlas's rule, measured there: a request per row is a list that fills
+    in over ten seconds on a hotspot. An id with no icon is simply absent
+    from the map rather than being an error — a board is mostly things
+    that have not got one, and a caller that has to handle a miss anyway
+    does not want it spelled two ways.
+    """
+    ids = (body or {}).get("ids") or []
+    if not isinstance(ids, list) or len(ids) > MAX_ICON_BATCH:
+        raise HTTPException(status_code=400, detail="Ask for fewer.")
+    out = {}
+    for i in ids:
+        try:
+            path = ws.icon_path(int(i))
+        except (TypeError, ValueError):
+            continue
+        if path.exists():
+            out[str(int(i))] = base64.b64encode(path.read_bytes()).decode()
+    return {"ok": True, "icons": out}
 
 
 @app.get("/api/world/files")
@@ -296,11 +351,11 @@ def download(item_id: int) -> Response:
                  "X-World-Kind": it["kind"]})
 
 
-@app.get("/api/world/item/{item_id}/image")
-def get_image(item_id: int) -> Response:
-    path = ws.image_path(item_id)
+@app.get("/api/world/item/{item_id}/icon")
+def get_icon(item_id: int) -> Response:
+    path = ws.icon_path(item_id)
     if not path.exists():
-        raise HTTPException(status_code=404, detail="No image.")
+        raise HTTPException(status_code=404, detail="No icon.")
     return Response(content=path.read_bytes(), media_type="image/png")
 
 

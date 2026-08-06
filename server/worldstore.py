@@ -50,7 +50,13 @@ from pathlib import Path
 DIR = Path(os.getenv("WORLD_DIR", "/tmp/tulip_world")).expanduser()
 DB = DIR / "world.db"
 BLOBS = DIR / "blob"
-IMAGES = DIR / "image"
+# An item's picture is its app ICON now (world_api's header says why it
+# is no longer any PNG somebody picked). The DIRECTORY keeps its old
+# name, and so does the `has_image` column: both hold live data on a
+# Railway volume, and renaming either would be a migration bought for
+# nothing. Everything a reader touches — the functions, the JSON key,
+# the routes — says `icon`.
+ICONS = DIR / "image"
 
 PBKDF2_ROUNDS = int(os.getenv("WORLD_PBKDF2_ROUNDS", "210000"))
 
@@ -111,7 +117,7 @@ def _conn() -> sqlite3.Connection:
 
 def setup() -> None:
     BLOBS.mkdir(parents=True, exist_ok=True)
-    IMAGES.mkdir(parents=True, exist_ok=True)
+    ICONS.mkdir(parents=True, exist_ok=True)
     c = _conn()
     try:
         c.executescript(SCHEMA)
@@ -283,8 +289,8 @@ def blob_path(item_id: int) -> Path:
     return BLOBS / str(int(item_id))
 
 
-def image_path(item_id: int) -> Path:
-    return IMAGES / str(int(item_id))
+def icon_path(item_id: int) -> Path:
+    return ICONS / str(int(item_id))
 
 
 def add_item(owner: int, name: str, kind: str, descr: str,
@@ -316,8 +322,8 @@ def _reserve(owner: int, name: str, kind: str, descr: str,
         c.close()
 
 
-def set_image(item_id: int, data: bytes) -> None:
-    image_path(item_id).write_bytes(data)
+def set_icon(item_id: int, data: bytes) -> None:
+    icon_path(item_id).write_bytes(data)
     c = _conn()
     try:
         c.execute("UPDATE item SET has_image=1 WHERE id=?", (item_id,))
@@ -329,7 +335,7 @@ def set_image(item_id: int, data: bytes) -> None:
 def _item_dict(r: sqlite3.Row) -> dict:
     return {"id": int(r["id"]), "name": r["name"], "kind": r["kind"],
             "descr": r["descr"] or "", "bytes": int(r["bytes"]),
-            "sha": r["sha"], "image": bool(r["has_image"]),
+            "sha": r["sha"], "icon": bool(r["has_image"]),
             "ts": int(r["ts"]), "gets": int(r["gets"]),
             "owner": r["owner_name"]}
 
@@ -386,7 +392,7 @@ def delete_item(item_id: int, owner: int) -> bool:
     finally:
         c.close()
     if gone:
-        for p in (blob_path(item_id), image_path(item_id)):
+        for p in (blob_path(item_id), icon_path(item_id)):
             try:
                 p.unlink()
             except OSError:

@@ -116,10 +116,13 @@ Five hooks, all optional:
   blank one.** They are easy to confuse and the failure is
   `TypeError: object with buffer protocol required`. Drawing needs
   `image_new(w, h, True)` for one with alpha.
-- **Only `import assets` if you asked for art.** It is a module the
-  server writes from your assets block; with no block there is no
-  module, and the app dies with `ImportError: no module named
-  'assets'`. Draw with shapes instead and import nothing.
+- **THERE IS NO `assets` MODULE. Never `import assets`.** Art is PNG
+  FILES in the app's folder, drawn with `art.node("ship.png", x, y)` —
+  see the assets block below. `import assets` dies with `ImportError: no
+  module named 'assets'`, and `assets.SHIP` is not a thing that has ever
+  existed on this machine. (Some shipped apps say
+  `import space_assets as assets`; those are their own baked modules and
+  are not available to you.)
 - **A NODE'S POSITION IS AN INTEGER.** `n.x_pos = 3.7` raises
   `TypeError: can't convert float to int`. Animation carries a float
   speed, so keep the float in your own state and `int()` on the way out:
@@ -181,13 +184,33 @@ The user asked for one difference; give them exactly that difference.
 Output the complete file and NOTHING else — no explanation, no preamble.
 
 Optionally, an assets block FIRST if the app needs pictures (see the
-art tool), then the code. THE BLOCK IS THE WHOLE ASSET LIST, not the
-new part of it: assets.py is rewritten from it, so anything you leave
-out is deleted even if the code still draws it.
+art tool), then the code. Each line names a FILE the app folder will
+get, and the app opens it by that name:
 
 ```assets
-SHIP = 2d/Simple Space/ship_A.png @ 48
+ship.png = 2d/Simple Space/ship_A.png @ 48
+walk.png = 2d/Platformer Art/playerRed_walk.png @ 64
 ```
+
+LIST ONLY THE PICTURES YOU ARE ADDING. The files already in the folder
+stay exactly as they are — this block is not a list to repeat, and
+leaving a line out deletes nothing.
+
+Draw them with `art`, which takes the file name and works out the rest:
+
+```python
+import art
+
+self.ui.add(art.node("ship.png", 100, 80))   # a sprite
+self.ui.add(art.node("walk.png", 40, 200))   # ...and this one WALKS
+```
+
+`art.node()` returns a PLAYING animation when the file is an animated
+one and a plain sprite when it is not, so you do not have to know which
+you asked for — ask the art tool for "walk" or "run" or "explosion" and
+draw the answer the same way you would draw a rock. `art.image(name)`
+is the raw surfer Image if you need one, and `art.frames(name)` is the
+frame count.
 
 ```python
 # the whole app
@@ -207,11 +230,16 @@ def frame_request(request: str, app: str, files: dict[str, str] | None) -> str:
         out.append("The user is working on an app called `%s`. Modify it to "
                    "satisfy the request — keep everything else as it is."
                    % app)
-        # The art it already has, as the block that baked it. NOT the
-        # bytes: those are most of a request and there is nothing in them
-        # to read. This is here because assets.py is REPLACED by the new
-        # answer's block, so a name left out is a picture deleted from
-        # under code that still draws it.
+        # WHICH PICTURES IT HAS, by NAME. Not the bytes: those are most
+        # of a request and there is nothing in them to read.
+        #
+        # This used to carry the manifest that baked `assets.py` plus a
+        # paragraph begging the model to repeat every line of it, because
+        # that file was rewritten from each answer's block and a dropped
+        # name deleted a picture the code still drew. The art is FILES
+        # now, so nothing is rewritten and the paragraph is gone: this is
+        # a plain statement of what is there, so the model reuses a
+        # picture instead of asking for a second copy of it.
         art = files.get("assets")
         for name, text in sorted(files.items()):
             if name == "assets":
@@ -219,12 +247,11 @@ def frame_request(request: str, app: str, files: dict[str, str] | None) -> str:
             body = (text or "")[:24000]
             out.append("<file name=\"%s\">\n%s\n</file>" % (name, body))
         if art:
-            out.append("This app already has art, baked from this block:\n"
-                       "```assets\n%s\n```\n"
-                       "assets.py is REPLACED by whatever block you output, "
-                       "so repeat every line above that the code still uses, "
-                       "verbatim, and add any new ones. Dropping a line "
-                       "deletes that picture." % art)
+            out.append("This app's folder already has these pictures, and "
+                       "they stay unless you overwrite them by name:\n%s\n"
+                       "Draw them with art.node(\"<name>\", x, y). Only list "
+                       "a picture in an assets block if you are ADDING it."
+                       % art)
     else:
         out.append("The user is making a NEW app called `%s`." % app)
     out.append("<request>\n%s\n</request>" % request.strip())

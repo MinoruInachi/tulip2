@@ -58,6 +58,7 @@ import prefs
 import surfer
 
 import appicon
+import art
 
 W, H = 1024, 600
 
@@ -368,7 +369,8 @@ def check_fonts():
 # taskbar and the baked `_assets` tables are all frozen too and are not
 # things to type at a prompt. FROZEN_APPS below is the narrower subset
 # that is an app — the launcher's list.
-FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon", "atlas",
+FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon", "art",
+                  "atlas",
                   "audioview", "clock", "editor", "emoji", "files",
                   "fontshow", "forest",
                   "friend", "gamma9001", "midi", "midicontrol", "midimon",
@@ -591,6 +593,18 @@ def _launch(name):
         return
     if folder not in sys.path:
         sys.path.insert(0, folder)
+    # WHICH FOLDER IS RUNNING, for `art` to find the app's own pictures
+    # in. sys.path alone is not enough: it accumulates every folder app
+    # ever launched this session, so two apps that both ship a
+    # `ship.png` would draw whichever was started first. The one being
+    # launched is the honest answer and this is the only place that
+    # knows it.
+    art.here(folder)
+    # `assets` is dropped too, and only for the app folders written
+    # BEFORE the art became PNG files: nothing generates an assets.py
+    # any more, but the ones already on people's machines still import
+    # one, and a stale module cached from another folder app would hand
+    # them somebody else's pictures.
     for mod in ("main", "assets"):
         sys.modules.pop(mod, None)
     __import__("main")
@@ -1450,11 +1464,24 @@ _pick = [None, None, None, None]
 _pick_ico = [None, None, False]
 
 
+def file_icons():
+    """The machine's (folder, page) pictures, or (None, None).
+
+    THE SAME TWO the file picker draws, and that is the point of it
+    being public: `world`'s board lists folders and files the same way
+    `ui.pick` does, and a board that invented its own pair would mean
+    two pictures for "this is a folder" on one machine. Decoded once for
+    the session and never freed — every picker the machine opens draws
+    from these.
+    """
+    return _pick_icons()
+
+
 def _pick_icons():
     """(folder, page) images, or (None, None) on a build without them.
 
     Moved here from edit.py, which is where they were baked for and
-    which is now one of four callers. A build that never ran
+    which is now one of five callers. A build that never ran
     tools/gen_editor_icons.py still gets a working picker with no icons
     rather than an ImportError at the worst moment.
     """

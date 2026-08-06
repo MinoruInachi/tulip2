@@ -1,10 +1,18 @@
 """world -- TULIP WORLD: the file board and the room.
 
 Two tabs. **Files** is what people have uploaded; tapping one opens a
-detail view with the description, the preview and a Download button.
-**Chat** is one room, a textgrid, polled. `python/worldnet.py` is the
-protocol and this file is only the drawing — which is why `world.files()`
-and `world.download(3)` work at the prompt with this app never opened.
+detail view with the description and a Download button. **Chat** is one
+room, a textgrid, polled. `python/worldnet.py` is the protocol and this
+file is only the drawing — which is why `world.files()` and
+`world.download(3)` work at the prompt with this app never opened.
+
+**EVERY ROW HAS A PICTURE, AND AN APP'S OWN ONE WINS.** A folder that
+uploaded an `icon.png` shows it; everything else gets the machine's
+generic folder or page, the same two `ui.pick` draws. There is no
+"upload a picture" step any more and no picture that is not an icon: the
+board and the launcher read one file, `<app>/icon.png`, so they cannot
+disagree about what an app looks like. The icons for a screenful arrive
+in ONE request (`worldnet.icons`), which is atlas's rule.
 
 **A TAP ASKS; `frame()` ACTS.** Every handler here sets a field and
 returns. Opening the detail view, closing a dialog, starting a download
@@ -36,7 +44,6 @@ dialog.
 import os
 import time
 
-import appicon
 import surfer
 import ui
 import worldnet
@@ -104,8 +111,9 @@ class World(ui.App):
         self.tick = 0
         self.pick_dirs_ok = True
         self.upload_path = None
-        self.image_path = None
         self.confirm_cb = None
+        self.icons = {}            # item id -> Image, from one batch call
+        self.icons_req = None
 
         self.ui.add(surfer.rect(0, 0, W, H, C_BG))
 
@@ -126,7 +134,6 @@ class World(ui.App):
         self._who()
         self.refresh()
 
-
     # ------------------------------------------------------------- icons
     def _tab_icons(self):
         """A picture beside each tab's name.
@@ -135,8 +142,8 @@ class World(ui.App):
         carries is Latin-1 or CP437 — there is no emoji coverage anywhere
         in the registry — and `make lint` refuses a character outside
         Latin-1 in a string precisely because a string can be drawn in
-        ANY face. So an icon here is ART: a sprite out of the app-icon
-        atlas, or a few rects.
+        ANY face. So an icon here is ART: a sprite out of the machine's
+        own folder/page pair, or a few rects.
 
         The tabs widget owns its own labels and centres them, so the
         icons sit at a fixed offset from each tab's left edge rather than
@@ -153,9 +160,14 @@ class World(ui.App):
         x = tab_w // 2 - text_w // 2 - TAB_ICON - 12
         y = (TAB_H - TAB_ICON) // 2
 
-        folder = appicon.node("", x, y, default=True)
-        if folder is not None:
-            folder.scale = float(TAB_ICON) / appicon.SIZE
+        # THE SAME FOLDER the rows below it draw, out of `ui.file_icons`
+        # — this tab and the listing under it mean the same word, so
+        # they had better not be two different pictures of it.
+        img = ui.file_icons()[0]
+        if img is not None:
+            folder = surfer.sprite(img, x, y)
+            if img.w:
+                folder.scale = float(TAB_ICON) / img.w
             self.ui.add(folder)
         self._bubble(tab_w + x, y, TAB_ICON)
 
@@ -234,6 +246,7 @@ class World(ui.App):
         self.note("%d of %d" % (len(self.items), d.get("total", 0))
                   if self.items else "nothing up here yet -- upload something")
         self._fill_rows()
+        self._fetch_icons()
 
     def _fill_rows(self):
         for n in self.rows:
@@ -244,21 +257,25 @@ class World(ui.App):
             row.set_clip(W - 40, ROW_H - 4)
             row.add(surfer.rect(0, 0, W - 40, ROW_H - 4,
                                 C_ROW if i % 2 else C_ROW2))
-            # A FOLDER GETS A PICTURE, not a pair of brackets. `[]` was
-            # meant to read as a folder and reads as the missing-glyph
-            # box instead, which is exactly what it looks like. An emoji
-            # is not available -- surfer's faces are Latin-1/CP437 and
-            # carry no emoji at all -- so this is the same generic folder
-            # sprite the launcher gives an app with no icon of its own:
-            # ONE atlas image, one sprite per row.
+            # EVERY ROW GETS A PICTURE, and an app's OWN one wins.
+            #
+            # A picture per row is the whole reason a listing is
+            # readable: a wall of near-identical strings has nothing for
+            # the eye to land on, and "which of these is the app I
+            # wrote" should not be a question you answer by reading.
+            # So, in order: the item's own icon.png if it uploaded one,
+            # then the machine's generic folder or page — the SAME two
+            # `ui.pick` draws, because two pictures meaning "folder" on
+            # one machine is worse than none.
+            #
+            # An emoji is not an option here: surfer's faces are
+            # Latin-1/CP437 and carry no emoji at all, which is what the
+            # `[]` this replaced actually was.
+            ic = self._row_icon(it, 8, (ROW_H - 4 - ROW_ICON) // 2)
             nx = 10
-            if it["kind"] == "folder":
-                ic = appicon.node("", 8, (ROW_H - 4 - ROW_ICON) // 2,
-                                  default=True)
-                if ic is not None:
-                    ic.scale = float(ROW_ICON) / appicon.SIZE
-                    row.add(ic)
-                    nx = 8 + ROW_ICON + 8
+            if ic is not None:
+                row.add(ic)
+                nx = 8 + ROW_ICON + 8
             row.add(surfer.label(_fit(it["name"], 30),
                                  nx, 5, C_INK, ui.FONT_SMALL))
             row.add(surfer.label(_fit(it["descr"] or "-", 46),
@@ -281,6 +298,68 @@ class World(ui.App):
             row.on_touch = pick
             self.list.add(row)
             self.rows.append(row)
+
+    def _icon_image(self, it):
+        """WHICH picture this row draws — the app's own if it has one.
+
+        Split out from the sprite it goes in because a sprite cannot be
+        asked what it is showing: a surfer node is write-only from
+        Python, so `make test-world` could otherwise only assert that
+        SOMETHING was drawn, which every one of the three answers here
+        satisfies. Same reason `taskbar.layout()` exists.
+
+        A sprite is an image plus a rectangle, so the two generic ones
+        cost NOTHING per row beyond the node — `ui.file_icons()` decodes
+        them once for the session and every picker on the machine draws
+        from that same pair. An uploaded icon is its own Image, held in
+        `self.icons` for exactly the reason `appicon` holds its own: a
+        surfer Image is not freed when Python drops it, so decoding one
+        per refresh would leak a screenful at a time.
+        """
+        own = self.icons.get(it["id"])
+        if own is not None:
+            return own
+        folder, page = ui.file_icons()
+        return folder if it["kind"] == "folder" else page
+
+    def _row_icon(self, it, x, y):
+        """...and that picture as a sprite, ready to add, or None."""
+        img = self._icon_image(it)
+        if img is None:
+            return None
+        sp = surfer.sprite(img, x, y)
+        if img.w and img.w != ROW_ICON:
+            sp.scale = float(ROW_ICON) / img.w
+        return sp
+
+    def _fetch_icons(self):
+        """The icons for what is on screen, in ONE request.
+
+        Only for items that SAY they have one (`it["icon"]` comes back
+        in the listing) and only for ones not already held, so a refresh
+        of the same board asks for nothing at all. atlas's rule: a
+        request per row fills a list in over ten seconds on a hotspot.
+        """
+        want = [it["id"] for it in self.items
+                if it.get("icon") and it["id"] not in self.icons]
+        if not want:
+            return
+        self.icons_req = worldnet.icons(want, done=self._icons_landed)
+
+    def _icons_landed(self, r):
+        import binascii
+        self.icons_req = None
+        got = ((worldnet._json(r) or {}).get("icons") or {}) if r.ok else {}
+        for k, b64 in got.items():
+            try:
+                self.icons[int(k)] = surfer.image(binascii.a2b_base64(b64))
+            except Exception:
+                pass          # a bad icon costs that row its picture
+        if got:
+            # The rows were drawn before these landed, which is the
+            # point of not blocking — so draw them again now there is
+            # something new to draw.
+            self._fill_rows()
 
     def note(self, s):
         """Say it, and REMEMBER having said it.
@@ -613,11 +692,15 @@ class World(ui.App):
                            ui.FONT_SMALL))
         self.u_desc = self._field(g, x0 + 12, y0 + 96, dw - 24,
                                   submit="send")
-        img = surfer.button(x0 + 16, y0 + 140, 130, 34, "picture...")
-        img.callback = lambda _v: self._ask("pick_image")
-        g.add(img)
-        self.u_img = surfer.label("(optional PNG)", x0 + 156, y0 + 148,
-                                  C_DIM, ui.FONT_SMALL)
+        # NO `picture...` BUTTON. It used to be here, taking any PNG at
+        # all — and the app never drew the result anywhere, so what it
+        # actually did was ask somebody for a file and put it in a
+        # drawer. A folder's picture is its own `icon.png` now, sent by
+        # `worldnet.upload` without anybody being asked; this line says
+        # so, because a folder that arrives without one should look like
+        # a thing you can fix rather than a thing that went wrong.
+        self.u_img = surfer.label("", x0 + 16, y0 + 146, C_DIM,
+                                  ui.FONT_SMALL)
         g.add(self.u_img)
         self.u_note = surfer.label("", x0 + 16, y0 + 190, C_WARN,
                                    ui.FONT_SMALL)
@@ -641,18 +724,21 @@ class World(ui.App):
 
     def _chose_upload(self, path):
         self.upload_path = path
-        self.image_path = None
         self.u_what.set_text(_fit(path, 60))
-        self.u_img.set_text("(optional PNG)")
+        # Say which of the two it will be BEFORE it is sent. Whether a
+        # folder has an icon is knowable here and invisible afterwards,
+        # and "no icon.png in it" is something you can go and fix.
+        self.u_img.set_text(self._icon_line(path))
         self.unote("")
         self.upload.hidden = False
         self.upload_open = True
 
-    def _chose_image(self, path):
-        self.image_path = path
-        self.u_img.set_text(_fit(path.rsplit("/", 1)[-1], 30))
-        self.upload.hidden = False
-        self.upload_open = True
+    def _icon_line(self, path):
+        if not worldnet._isdir(path):
+            return "a file -- the board shows these with a page icon"
+        if worldnet._icon_bytes(path) is not None:
+            return "icon.png found -- it will show on the board"
+        return "no icon.png in it -- add one and it gets a picture"
 
     def do_send(self):
         if not self.upload_path:
@@ -660,18 +746,8 @@ class World(ui.App):
         self.unote("sending ...")
 
         def landed(r):
-            d = worldnet._json(r) or {}
             if not r.ok:
                 return self.unote(worldnet.why(r))
-            if self.image_path:
-                # The picture is its own request -- see worldnet's header.
-                # Its failure is reported and does NOT undo the upload,
-                # which has already landed and is the thing that mattered.
-                try:
-                    with open(self.image_path, "rb") as f:
-                        worldnet.put_image(d["id"], f.read())
-                except OSError:
-                    pass
             self._ask("uploaded")
         try:
             worldnet.upload(self.upload_path, self.u_desc.text or "",
@@ -873,11 +949,6 @@ class World(ui.App):
         elif job == "close_upload":
             self.upload.hidden = True
             self.upload_open = False
-        elif job == "pick_image":
-            self.upload.hidden = True
-            self.upload_open = False
-            self.open_picker("a PNG to show with it", self._chose_image,
-                             dirs_ok=False, only=".png")
         elif job == "send":
             self.do_send()
         elif job == "uploaded":

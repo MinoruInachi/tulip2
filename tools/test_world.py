@@ -81,6 +81,12 @@ try:
                  # MicroPython's built-in `sys` is immutable, so
                  # `sys.argv = [...]` raises rather than being ignored.
                  WORLD_PORT=str(PORT), WORLD_WORK=work,
+                 # A REAL png for the icon half: the app DECODES what
+                 # comes back, so the protocol test's magic-plus-zeros
+                 # would land in the "a bad icon costs that row its
+                 # picture" branch and pass for the wrong reason.
+                 WORLD_TEST_PNG=os.path.join(
+                     ROOT, "surfer/assets/kenney/playerShip1_blue.png"),
                  SURF_REPL_FEED="exec(open('%s').read())\n"
                                 % os.path.join(
                                     ROOT, "tools/world_app_drive.py"),

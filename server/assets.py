@@ -361,11 +361,22 @@ def fetch(path: str) -> bytes:
 
 # ---------------------------------------------------------------- baking
 
-_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,23}$")
+# A FILE NAME, and a deliberately narrow one: it is written into an app
+# folder on somebody's Tulip, so nothing here may be a path. No slash, no
+# dot but the one before `png`, no leading underscore, 1..24 characters
+# of stem. `../../main.py` is not a near miss to be sanitised — it fails
+# the match and is refused, which is `worldstore.safe_name`'s argument
+# made one step earlier.
+_NAME = re.compile(r"[a-z][a-z0-9_]{0,23}\.png$")
 
 
 def parse_manifest(text: str) -> tuple[list[tuple[str, str, int]], list[str]]:
-    """`NAME = path/to/art.png @ 48` a line. -> (wants, complaints).
+    """`ship.png = path/to/art.png @ 48` a line. -> (wants, complaints).
+
+    The left-hand side is the FILENAME the app will open, because that
+    is what an app folder holds now — it used to be a CONSTANT, when
+    what came back was an `assets.py` binding names to byte literals.
+    Same shape, and the thing being named is the thing that exists.
 
     Deliberately a flat, line-based format rather than JSON: the model
     writes it by hand in a fenced block, and one malformed line should
@@ -393,7 +404,8 @@ def parse_manifest(text: str) -> tuple[list[tuple[str, str, int]], list[str]]:
                 continue
         path = rest.strip().strip('"\'')
         if not _NAME.match(name):
-            bad.append("%r is not a NAME (upper case, letters and _)" % name)
+            bad.append("%r is not a file name (lower case letters, digits "
+                       "and _, ending .png)" % name)
             continue
         if name in seen:
             bad.append("%s appears twice" % name)
@@ -437,41 +449,50 @@ def parse_manifest(text: str) -> tuple[list[tuple[str, str, int]], list[str]]:
     return wants, bad
 
 
-def bake(wants: list[tuple[str, str, int]]) -> tuple[str, list[dict]]:
-    """-> (the text of assets.py, one record per asset).
+def bake(wants: list[tuple[str, str, int]]) -> tuple[dict[str, bytes],
+                                                     list[dict]]:
+    """-> ({filename: png bytes}, one record per asset).
 
-    Trimmed to its ink before fitting, the same as the app icons: sheet
-    art often sits in a padded box, and fitting the box makes the drawing
-    smaller than its neighbour's.
+    **REAL FILES, not an `assets.py` of byte literals.** An app is a
+    FOLDER, so a picture goes next to the code as a picture: it can be
+    opened, edited in `pixie`, replaced by a better one, or sent to
+    somebody through World, and it costs nothing at import. The module
+    of literals it replaced also had a failure mode files do not have —
+    it was REWRITTEN from each round's manifest, so a second answer that
+    forgot to re-declare a name deleted art the code still drew.
+
+    **AN ANIMATION BAKES ITSELF, and the caller never asks.** If the
+    path is the leader of an animation group, what lands is the whole
+    filmstrip with its `Animation` chunk (see python/anim.py) rather
+    than the first frame — so `art.node("walk.png")` on the Tulip comes
+    back playing. That is the entire implementation of "animated assets
+    just work": the decision is made HERE, from the index, because here
+    is the only place that knows the other frames exist.
+
+    Stills are trimmed to their ink before fitting, the same as the app
+    icons: sheet art often sits in a padded box, and fitting the box
+    makes the drawing smaller than its neighbour's.
     """
     if not wants:
-        return "", []
-    out = ["# Baked by Tulip Friend from Kenney's CC0 art (kenney.nl).",
-           "# PNG bytes; hand one to surfer.image().",
-           ""]
+        return {}, []
+    out: dict[str, bytes] = {}
     used = []
+    groups = anim_groups()
     for name, path, size in wants:
-        data = fetch(path)
-        w, h, rgba = decode_png(data, path)
-        w, h, rgba = trim(rgba, w, h)
-        png = write_png(size, size, fit(rgba, w, h, size))
-        out.append("%s = %r" % (name, png))
-        used.append({"name": name, "path": path, "size": size,
-                     "bytes": len(png)})
-    # THE MANIFEST THAT MADE THIS FILE, so the next round can re-declare
-    # it. This file is REPLACED on every update, and the model is never
-    # shown its bytes (they are most of a request and it has no reason to
-    # read them), so without these lines it cannot know that SHIP exists
-    # and drops it from the block -- which deletes the picture the code
-    # still draws. A comment, not data: it costs nothing at import, and
-    # `friend` reads it back out of the file.
-    out.append("")
-    out.append("# ASSETS (the block that baked this; keep the lines you"
-               " still use)")
-    for name, path, size in wants:
-        out.append("#   %s = %s @ %d" % (name, path, size))
-    out.append("")
-    return "\n".join(out), used
+        rec = {"name": name, "path": path, "size": size, "frames": 1}
+        if path in groups:
+            png, fw, fh, n = bake_strip(path, size)
+            rec["frames"] = n
+            rec["frame_w"], rec["frame_h"] = fw, fh
+        else:
+            data = fetch(path)
+            w, h, rgba = decode_png(data, path)
+            w, h, rgba = trim(rgba, w, h)
+            png = write_png(size, size, fit(rgba, w, h, size))
+        out[name] = png
+        rec["bytes"] = len(png)
+        used.append(rec)
+    return out, used
 
 
 GUIDANCE = """

@@ -568,11 +568,11 @@ def _sine(x):
 
 # ------------------------------------------------------- the workbench
 #
-# An app is a FOLDER — `ball/main.py`, and `ball/assets.py` when the
-# server baked art into it. Nothing ships that shape yet (an app here is
-# one .py), and it is the shape anyway because it is where this is
-# going: tulipcc had app folders, and an app somebody else wrote will
-# have several modules, its data and its picture in one place.
+# An app is a FOLDER — `ball/main.py`, plus `ball/ship.png` and any other
+# pictures it uses, which the app draws with `art.node("ship.png")`. That
+# is the shape an app somebody else wrote has always been going to be:
+# several modules, its data and its art in one place, which is also
+# exactly what World sends and what an `icon.png` sits in.
 #
 # Running one puts its folder on sys.path and imports `main`, dropping
 # the module first so a second run picks up the new code — `ui.start()`
@@ -581,7 +581,11 @@ def _sine(x):
 # time, and the folder name is what the screen and the task bar are
 # called.
 SERVER = "https://tulip-friend-production.up.railway.app"
-FILES = ("main.py", "assets.py")
+# The TEXT files an app is made of. Its pictures are PNGs beside them
+# and are not in this list: they arrive base64'd in `binaries` and are
+# written as bytes, never read back as source. `assets.py` was here when
+# baked art was a module of byte literals; nothing writes one now.
+FILES = ("main.py",)
 
 
 def folders():
@@ -603,44 +607,35 @@ def read_app(name):
     """What is in the folder now, to send as the thing to CHANGE."""
     out = {}
     for fn in FILES:
-        # assets.py is BAKED ART and can be a hundred kilobytes of PNG
-        # bytes. Sending it back would be most of the request and the
-        # model has no reason to read it — it names art by path and the
-        # server bakes it again.
-        #
-        # But it must know WHAT ART IS THERE, because the server replaces
-        # assets.py with whatever the new answer's block says: a name the
-        # model forgets to re-list is a picture deleted from an app whose
-        # code still draws it. bake() leaves the manifest in the file as
-        # comments for exactly this, so send those lines and none of the
-        # bytes — a few dozen characters instead of a hundred kilobytes.
-        if fn == "assets.py":
-            man = assets_manifest(name)
-            if man:
-                out["assets"] = man
-            continue
         try:
             with open("%s/%s/%s" % (state["root"], name, fn)) as f:
                 out[fn] = f.read()
         except OSError:
             pass
+    # WHAT ART IS THERE, BY NAME, and none of the bytes. A picture is a
+    # file in the folder now, so this is a plain listing — it used to be
+    # the manifest comments scraped back out of a generated assets.py,
+    # which existed because that file was REPLACED by each answer and the
+    # model had to be told to re-declare every line or delete somebody's
+    # art. Nothing is replaced now; this is here so the model reuses the
+    # ship it already has instead of asking for a second copy of it.
+    art = art_files(name)
+    if art:
+        out["assets"] = "\n".join(art)
     return out
 
 
-def assets_manifest(name):
-    """The `NAME = path @ size` lines baked into the app's assets.py."""
-    lines = []
+def art_files(name):
+    """The app's own pictures: `<name>.png` in its folder, sorted."""
+    out = []
     try:
-        with open("%s/%s/assets.py" % (state["root"], name)) as f:
-            for line in f:
-                line = line.strip()
-                if line.startswith("#") and "=" in line and "@" in line:
-                    body = line.lstrip("#").strip()
-                    if body[:1].isupper():
-                        lines.append(body)
+        for e in os.listdir("%s/%s" % (state["root"], name)):
+            if e.endswith(".png"):
+                out.append(e)
     except OSError:
         pass
-    return "\n".join(lines)
+    out.sort()
+    return out
 
 
 def write_app(name, files):
@@ -658,12 +653,46 @@ def write_app(name, files):
     wrote = []
     for fn, text in files.items():
         if fn not in FILES:
-            continue              # the server sends these two; ignore any other
+            continue              # only what this client knows how to write
         with open("%s/%s/%s" % (state["root"], name, fn), "w") as f:
             f.write(text)
         wrote.append(fn)
     fs.sync()                     # web's filesystem is not durable until this
     return wrote
+
+
+def write_art(name, binaries):
+    """The app's pictures, base64'd by the server. -> the names written.
+
+    **"wb", AND THE NAME IS CHECKED HERE TOO.** These are bytes off the
+    network being written into somebody's filesystem, so a name with a
+    slash in it is a write outside the folder. The server refuses one
+    already (`assets._NAME`), which is where it should be refused —
+    this is the second lock on the same door, and it is the one on the
+    machine that actually holds the files.
+    """
+    import binascii
+    wrote = []
+    for fn, b64 in (binaries or {}).items():
+        if not _art_name_ok(fn):
+            note("ignored a picture with an odd name: %s" % fn[:40])
+            continue
+        try:
+            data = binascii.a2b_base64(b64)
+        except Exception:
+            note("could not decode %s" % fn)
+            continue
+        with open("%s/%s/%s" % (state["root"], name, fn), "wb") as f:
+            f.write(data)
+        wrote.append(fn)
+    if wrote:
+        fs.sync()
+    return wrote
+
+
+def _art_name_ok(fn):
+    return (fn.endswith(".png") and "/" not in fn and "\\" not in fn
+            and ".." not in fn and not fn.startswith("."))
 
 
 def reloaded(app, wrote):
@@ -874,6 +903,11 @@ def landed(r):
         note("nothing came back")
         return
     wrote = write_app(state["app"], files)
+    # THE PICTURES, into the same folder. Their own field because `files`
+    # is text and these are bytes -- see the server's `generate`. They go
+    # in BEFORE the editor is told and before the note below, so `/run`
+    # on the next line finds a folder that is complete.
+    wrote += write_art(state["app"], d.get("binaries"))
     # ...AND TELL THE EDITOR. Open a file in the editor, ask friend to
     # change it, and without this the editor is still showing what it
     # read before — with a save button that would put the old version
@@ -884,8 +918,30 @@ def landed(r):
                          else "has unsaved changes — save or reopen it "
                               "to see the new version"))
     say_friend(d.get("note") or "done")
+    # REPORT WHAT LANDED, not what the server said it was sending. These
+    # are two different facts and they came apart the first time they
+    # could: an older server answers with an `assets` list and no
+    # `binaries` field, so friend announced every picture by name and
+    # wrote none of them -- "friend said it did" for a folder with no
+    # art in it. `wrote` is the filesystem's answer.
     for got in d.get("assets") or ():
-        note("art: %s (%d px)" % (got.get("path", "?"), got.get("size", 0)))
+        name = got.get("name", "?")
+        if name not in wrote:
+            continue
+        # SAY WHEN IT MOVES. An animation is the one asset whose name
+        # does not tell you what it is, and "walk.png, 5 frames" is the
+        # difference between a picture that looks broken and one you can
+        # see is a filmstrip.
+        n = got.get("frames") or 1
+        note("art: %s -> %s (%d px%s)"
+             % (got.get("path", "?"), name, got.get("size", 0),
+                ", %d frames" % n if n > 1 else ""))
+    # ...and if art was promised and none of it arrived, SAY SO. Silence
+    # here reads as an app that simply did not want pictures, which is
+    # the one thing it is not.
+    if (d.get("assets") and not d.get("binaries")):
+        note("...but no pictures came with it - the server is older than "
+             "this app and still bakes an assets.py. It needs a redeploy.")
     for problem in d.get("problems") or ():
         note("...but: %s" % problem)
     note("wrote %s/%s - say `/run` to try it, `/edit` to read it, or "
@@ -1136,45 +1192,59 @@ def submit(text):
     if command(text):
         return
     state["fixing"] = False          # a sentence of your own is a fresh start
-    # ONE RULE: A SLASH IS A COMMAND, ANYTHING ELSE IS A REQUEST.
+    # A BARE COMMAND WORD IS THE COMMAND. `new pong` runs `/new pong`.
     #
-    # `new X` used to work as a command when nothing was open and go to
-    # the generator as a CHANGE when something was — the same words
-    # meaning two different things depending on state, which is a trap
-    # you fall into exactly once and then distrust the app for ever.
-    # Somebody typed `new X` meaning "start a fresh one" and got their
-    # old app rewritten.
+    # This has been all three ways round. First `new X` was a command
+    # with nothing open and a REQUEST with something open — the same
+    # words meaning two things depending on state, so somebody typed
+    # `new X` meaning "start a fresh one" and had their old app
+    # rewritten. Then it was neither: both spellings asked "did you mean
+    # `/new`?", which is safe, consistent, and makes you type the thing
+    # you just typed again.
     #
-    # So the bare forms are gone. What is left is one rule with no state
-    # in it, and the only cost is a beginner who types a bare name at
-    # the opening question — which is answered below rather than
-    # silently sent somewhere.
+    # What it is now is the shape of the line deciding, with no state in
+    # it: one or two words beginning with a command word, the rest of
+    # them valid names, is that command. Nothing is sent to the model,
+    # because there is no reading of `new pong` as a sentence about an
+    # app — and a wrong guess here is cheap and instant either way,
+    # where a wrong guess towards the model costs a minute and a
+    # rewritten app.
+    #
+    # THE WIDTH IS THE WHOLE GUARD. `new thought about the space ship`
+    # is five words and goes to the model untouched; `new colours` is
+    # two, and is the price — it opens an app called `colours` rather
+    # than recolouring anything. That is recoverable in one word
+    # (`/open` the old name, which is on screen) and it is not a
+    # generation you paid for. `copy` takes its documented second name
+    # too, since `copy parallax mine` cannot be read as English when
+    # both words are names.
+    #
+    # A LONE COMMAND WORD IS THAT COMMAND, whichever one it is. This
+    # started as new/open/copy only, and `run` — typed by somebody who
+    # had just been told to say `/run` — went to the model and sat there
+    # thinking. Every word in COMMANDS is here now, because there is no
+    # reading of a one-word line as a description of an app.
+    #
+    # THE ARITY IS WHAT DECIDES THE SECOND WORD, and this is the part
+    # worth keeping. `/run`, `/apps`, `/edit` and the rest take no
+    # argument, so only ONE word can be them: `run faster` is a perfectly
+    # ordinary request, and treating it as `/run` would launch the app
+    # and silently throw the word `faster` away. The ones that take an
+    # argument accept the second word, since that is their real shape.
+    word = text.split()
+    head = word[0].lower()
+    bare = tuple(c[1:] for c in COMMANDS)
+    shaped = (len(word) == 1 and head in bare) or (
+        (len(word) == 2 and head in ("new", "open", "copy"))
+        or (len(word) == 3 and head == "copy"))
+    if shaped and all(_name_ok(w) for w in word[1:]):
+        if command("/" + text):
+            return
     if state["app"] is None:
-        word = text.split()
-        maybe = word[0] if len(word) == 1 and _name_ok(word[0]) else None
+        # Not a command and nothing open: there is nowhere for a request
+        # to go, so say where things start rather than sending it.
         note("nothing open yet - say `/new <name>` to start one, "
              "`/open <name>` for one of yours, or `/copy <app>`")
-        if maybe:
-            note("...did you mean `/new %s`?" % maybe)
-        return
-    # ...and the near-miss that started all this: `new pong` typed at an
-    # open app. Under the rule above that is a REQUEST, which is
-    # consistent and is still not what anybody means by it. So a line
-    # that is exactly a command word and a name is not sent anywhere —
-    # it asks. Narrow on purpose: two or three words, all of them valid
-    # names, so "new colours please" is a request and passes straight
-    # through.
-    word = text.split()
-    # EXACTLY the shape of the command it is imitating and no wider:
-    # `new pong`, `open pong`, `copy parallax mine`. Three words caught
-    # "new colours please", which is a perfectly ordinary request — the
-    # guard is for a mistyped command, not for policing English.
-    shaped = ((len(word) == 2 and word[0].lower() in ("new", "open"))
-              or (2 <= len(word) <= 3 and word[0].lower() == "copy"))
-    if shaped and all(_name_ok(w) for w in word[1:]):
-        note("did you mean `/%s` with a slash? That switches apps. "
-             "Say it another way if you really meant it as a change to "
-             "%s/." % (text, state["app"]))
         return
     reply(text)
 

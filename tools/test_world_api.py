@@ -171,22 +171,44 @@ with c:                                     # fires the startup hook
     check("nothing was written outside WORLD_DIR",
           not os.path.exists("/tmp/etc/passwd"))
 
-    # ---- images --------------------------------------------------------
+    # ---- icons ---------------------------------------------------------
     PNG = (b"\x89PNG\r\n\x1a\n" + b"\x00" * 40)
-    r = c.post("/api/world/item/%d/image" % ITEM, content=PNG,
+    r = c.post("/api/world/item/%d/icon" % ITEM, content=PNG,
                headers={"X-World-Token": TOK})
-    check("a PNG preview attaches", r.status_code == 200, str(r.status_code))
-    r = c.post("/api/world/item/%d/image" % ITEM, content=b"GIF89a not a png",
+    check("an icon attaches", r.status_code == 200, str(r.status_code))
+    r = c.post("/api/world/item/%d/icon" % ITEM, content=b"GIF89a not a png",
                headers={"X-World-Token": TOK})
     check("a non-PNG is refused by its MAGIC", r.status_code == 400,
           str(r.status_code))
-    r = c.post("/api/world/item/%d/image" % ITEM, content=PNG,
+    r = c.post("/api/world/item/%d/icon" % ITEM, content=PNG,
                headers={"X-World-Token": OTHER})
-    check("somebody else cannot attach an image to my item",
+    check("somebody else cannot attach an icon to my item",
           r.status_code == 403, str(r.status_code))
-    r = c.get("/api/world/item/%d/image" % ITEM)
-    check("the preview comes back as a png",
+    r = c.get("/api/world/item/%d/icon" % ITEM)
+    check("the icon comes back as a png",
           r.status_code == 200 and r.content == PNG)
+
+    # THE BATCH, which is what the board's list actually calls. The two
+    # things worth asserting are that the bytes survive base64 intact and
+    # that an id with NO icon is absent rather than an error — the
+    # client's miss path is "not in the map", so an error or a null here
+    # would be a row that never draws.
+    import base64 as _b64
+    r = c.post("/api/world/icons", json={"ids": [ITEM, 999999]})
+    got = r.json()["icons"]
+    check("a screenful of icons comes back in one request",
+          r.status_code == 200 and _b64.b64decode(got[str(ITEM)]) == PNG,
+          str(sorted(got)))
+    check("an id with no icon is absent, not an error",
+          "999999" not in got, str(sorted(got)))
+    r = c.post("/api/world/icons", json={"ids": list(range(500))})
+    check("an oversized batch is refused", r.status_code == 400,
+          str(r.status_code))
+    r = c.get("/api/world/files")
+    mine = [i for i in r.json()["items"] if i["id"] == ITEM]
+    check("the listing SAYS which items have one",
+          bool(mine) and mine[0].get("icon") is True,
+          str(mine[:1]))
 
     # ---- listing -------------------------------------------------------
     r = c.get("/api/world/files")

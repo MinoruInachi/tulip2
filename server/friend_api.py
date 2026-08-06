@@ -27,6 +27,7 @@ repo to make it work.
 from __future__ import annotations
 
 import ast
+import base64
 import hmac
 import os
 import re
@@ -211,7 +212,13 @@ KNOWN = {
     "surfer", "ui", "synth", "midi", "amy", "appdata", "appicon", "task",
     "net", "clock", "fs", "prefs", "pysh", "wifi", "time", "math",
     "random", "sys", "os", "gc", "json", "struct", "array", "micropython",
-    "assets",
+    # the app's own pictures, and the animated-PNG format under it
+    "art", "anim",
+    # NOT "assets". It was here when the server wrote an assets.py of
+    # PNG byte literals beside the app; nothing writes one now, so
+    # `import assets` is an ImportError on the first frame. An app
+    # written BEFORE the change still imports it and still has the file
+    # — that is what `also` is for, and it keeps working.
 }
 
 _FROM = re.compile(r"^\s*from\s+([A-Za-z_][A-Za-z0-9_.]*)", re.M)
@@ -339,6 +346,24 @@ def validate(code: str, also: set[str] | None = None) -> tuple[bool, str]:
         return False, ("it calls surfer.init() outside `if __name__ == "
                        "\"__main__\":`. Under tulip the screen is already "
                        "up, and re-initialising it takes the machine down")
+    # `import assets` GETS ITS OWN MESSAGE, before the generic one below.
+    # It is the single likeliest wrong import there is — every app this
+    # service wrote before the art became files starts with it, so it is
+    # all over the model's idea of what a Tulip app looks like — and
+    # "assets, which this MicroPython does not have" is true and teaches
+    # nothing. Naming the replacement is what makes the one corrective
+    # retry work; a model told only that it was wrong writes it again.
+    #
+    # Unless the app ALREADY imports it: an app generated before the
+    # change still has its assets.py sitting beside main.py, and a
+    # request to change the colour of something must not refuse it.
+    if "assets" in imported(code) and "assets" not in (also or set()):
+        return False, ("it does `import assets`, and there is no such "
+                       "module. Art is PNG files in the app's folder: put "
+                       "the picture in an ```assets block as "
+                       "`ship.png = <kenney path> @ 48` and draw it with "
+                       "`art.node(\"ship.png\", x, y)`, which plays an "
+                       "animation by itself if the file is one")
     unknown = sorted(imported(code) - KNOWN - (also or set()))
     if unknown:
         return False, ("it imports %s, which this MicroPython does not have"
@@ -637,7 +662,8 @@ def generate(request_text: str, app_name: str,
     # has just worked out cannot start. So it gets the same treatment
     # every other fault here gets: name it, ask again, and refuse if the
     # second answer is no better.
-    art = _art(code, manifest)
+    have = tuple(n for n in (files or ()) if n.endswith(".png"))
+    art = _art(code, manifest, have)
     if art["missing"]:
         print("[friend] art missing for %s - asking again"
               % ", ".join(sorted(art["missing"])), flush=True)
@@ -676,7 +702,7 @@ def generate(request_text: str, app_name: str,
         code3, manifest3, note3 = split_answer(raw3)
         ok3, _why3 = validate(code3, had)
         if ok3 and code3:
-            art3 = _art(code3, manifest3)
+            art3 = _art(code3, manifest3, have)
             if not art3["missing"]:
                 code, manifest, note = code3, manifest3, (note3 or note)
                 art = art3
@@ -690,37 +716,61 @@ def generate(request_text: str, app_name: str,
                "shapes instead" % "; ".join(art["why_missing"]))
 
     out_files: dict[str, str] = {}
+    pngs: dict[str, bytes] = {}
     used: list[dict] = []
     problems: list[str] = art["problems"]
     if ok:
-        if art["assets_py"]:
-            out_files["assets.py"] = art["assets_py"]
+        pngs = art["pngs"]
         used = art["used"]
         if code:
             out_files["main.py"] = code + "\n"
 
-    return {"ok": ok, "why": why, "files": out_files, "note": note,
+    # THE PICTURES RIDE IN THEIR OWN FIELD, base64'd. `files` is text and
+    # has to stay text -- the client writes it with `open(p, "w")` and a
+    # PNG through that is a corrupted PNG on some targets and a
+    # UnicodeDecodeError on the rest. Two fields also means an older
+    # client simply gets no art rather than a folder full of mojibake.
+    return {"ok": ok, "why": why, "files": out_files,
+            "binaries": {n: base64.b64encode(b).decode()
+                         for n, b in pngs.items()},
+            "note": note,
             "assets": used, "problems": problems, "tool_calls": tool_calls,
             "tokens": totals}
 
 
-def _art(code: str, manifest: str) -> dict:
-    """Bake a manifest, and say which names the CODE will miss.
+def _art(code: str, manifest: str, have: tuple = ()) -> dict:
+    """Bake a manifest, and say which pictures the CODE will miss.
 
-    Split out because it now runs twice -- once on the first answer and
-    once on the corrected one -- and because "which names did not
-    survive" is the question the caller acts on, not a string it prints.
+    `have` is what the app folder ALREADY holds, sent up by the client:
+    on an update the code may quite correctly open a picture no line of
+    this round's manifest mentions, because last round wrote it.
+
+    Split out because it runs twice -- once on the first answer and once
+    on the corrected one -- and because "which names did not survive" is
+    the question the caller acts on, not a string it prints.
+
+    **HALF OF THIS USED TO BE ABOUT assets.py BEING REPLACED**, and that
+    half is gone with it. The art is FILES in the app folder now, so an
+    update that forgets to re-declare `ship.png` leaves `ship.png`
+    exactly where it was; there is no way for a short manifest to delete
+    a picture the code still draws. What is left is the honest question:
+    did the model ask for art that does not exist, and does the code
+    need it?
     """
-    out: dict[str, Any] = {"assets_py": "", "used": [], "problems": [],
+    out: dict[str, Any] = {"pngs": {}, "used": [], "problems": [],
                            "missing": set(), "why_missing": []}
-    if not manifest.strip():
-        return out
+    # NO EARLY RETURN ON AN EMPTY MANIFEST. It used to bail here, which
+    # skipped the "does the code open a picture nothing has?" check
+    # below — and an answer with NO assets block whose code nonetheless
+    # draws `ship.png` is precisely the commonest way to get that wrong.
+    # `parse_manifest("")` is an empty list and every loop below is a
+    # no-op, so there is nothing to guard against.
     wants, bad = assets.parse_manifest(manifest)
     out["problems"] += bad
     asked = set()
     for line in manifest.splitlines():
         head = line.split("=")[0].strip()
-        if head and head.isupper():
+        if head.endswith(".png"):
             asked.add(head)
     got = {n for n, _p, _s in wants}
     for name in sorted(asked - got):
@@ -731,30 +781,27 @@ def _art(code: str, manifest: str) -> dict:
             out["why_missing"].append(
                 next((b for b in bad if b.startswith(name + ":")), name))
 
-    # ...AND THE SAME QUESTION THE OTHER WAY ROUND, which is the half that
-    # was missing and the half that bites on an UPDATE.
+    # ...AND THE SAME QUESTION THE OTHER WAY ROUND: a picture the CODE
+    # opens that no manifest line ever baked. On a first round that is a
+    # name the model invented; on an UPDATE it may well be a file the
+    # folder already has from last time, which is why this is only a
+    # complaint when the client did not send that name back to us.
     #
-    # assets.py is REPLACED, not merged -- the server bakes exactly this
-    # manifest and the app folder gets that file. On a second round the
-    # model is shown main.py and the art it already has, and if it drops a
-    # name from the block while the code still draws it, that picture is
-    # gone from the folder. Checking only "did the manifest bake" cannot
-    # see it: the manifest is fine, it is just SHORT.
-    #
-    # Symptom before this: round one works, round two writes both files
-    # and the app dies on its first frame with AttributeError: 'assets'
-    # has no attribute 'SHIP' -- the failure the comment above is about,
-    # arriving from the one direction it did not cover.
-    for name in sorted(set(re.findall(r"\bassets\.([A-Z][A-Z0-9_]*)\b", code))):
-        if name not in got:
+    # `art.node("ship.png")` and `art.image("ship.png")` are the two
+    # spellings there are, so one pattern finds both — matched on the
+    # STRING rather than on the call, because a name built at runtime is
+    # not something a regex can chase and a false alarm here refuses a
+    # perfectly good app.
+    for name in sorted(set(re.findall(r"""["']([a-z][a-z0-9_]*\.png)["']""",
+                                      code))):
+        if name not in got and name not in have:
             out["missing"].add(name)
             out["why_missing"].append(
-                "%s: the code draws assets.%s but the assets block does not "
-                "list it, and assets.py is replaced by that block" % (name, name))
+                "%s: the code opens %s but nothing lists it, and the app "
+                "has no such file" % (name, name))
     if wants:
         try:
-            text, out["used"] = assets.bake(wants)
-            out["assets_py"] = text
+            out["pngs"], out["used"] = assets.bake(wants)
         except Exception as exc:       # noqa: BLE001
             out["problems"].append("art could not be baked: %s" % exc)
     return out
@@ -1017,6 +1064,10 @@ def do_generate(body: GenerateRequest, request: Request) -> dict:
                             detail="Could not write that one: %s"
                                    % result["why"])
     return {"ok": True, "id": rid, "app": name, "files": result["files"],
+            # The pictures, base64'd, as `{"ship.png": "<b64>"}` — written
+            # into the app folder beside main.py. Text and bytes stay in
+            # separate fields; see `generate`.
+            "binaries": result["binaries"],
             "note": result["note"], "assets": result["assets"],
             "problems": result["problems"], "model": MODEL,
             "remaining_today": max(0, PER_IP_PER_DAY - (mine + 1))}

@@ -111,12 +111,17 @@ spin(3)
 check("opening sign-in focuses the first field",
       app.focused is app.s_name, str(app.focused))
 
+# SETTLE, NOT A FIXED SPIN. A key is delivered on the frame the app
+# drains the queue, and how many frames that takes is not ours to
+# predict: the board's icon batch can land in the middle of one of these
+# and cost a frame. A fixed `spin(4)` read the field mid-word and failed
+# with a plausible-looking off-by-one-keystroke ('dquery' for 'query'),
+# which is a flake that looks exactly like a real input bug.
 app.s_name.text = ""
 for ch in "typed-in":
     surfer._key(surfer.KEY_TEXT, ch, False)
-spin(4)
-check("KEYS REACH THE FOCUSED FIELD", app.s_name.text == "typed-in",
-      repr(app.s_name.text))
+check("KEYS REACH THE FOCUSED FIELD",
+      settle(lambda: app.s_name.text == "typed-in"), repr(app.s_name.text))
 
 surfer._key(surfer.KEY_TEXT, "\t", False)
 spin(3)
@@ -125,9 +130,8 @@ check("tab moves to the next field", app.focused is app.s_pw,
 app.s_pw.text = ""              # it still holds the register password
 for ch in "secret":
     surfer._key(surfer.KEY_TEXT, ch, False)
-spin(4)
-check("...and the password takes keys too", app.s_pw.text == "secret",
-      repr(app.s_pw.text))
+check("...and the password takes keys too",
+      settle(lambda: app.s_pw.text == "secret"), repr(app.s_pw.text))
 check("...while still being MASKED on screen", app.s_pw.mask == "*",
       repr(app.s_pw.mask))
 
@@ -142,15 +146,14 @@ check("closing hands focus back to the search box",
       app.focused is app.q, str(app.focused))
 for ch in "query":
     surfer._key(surfer.KEY_TEXT, ch, False)
-spin(3)
-check("...which is typable too", app.q.text == "query", repr(app.q.text))
+check("...which is typable too", settle(lambda: app.q.text == "query"),
+      repr(app.q.text))
 app.q.text = ""
 
 # ---- uploading, so there is something to look at ------------------------
 with open("app_probe.bin", "wb") as f:
     f.write(bytes(range(256)) * 8)
 app.upload_path = "app_probe.bin"
-app.image_path = None
 app.u_desc.text = "from the app driver"
 app.do_send()
 check("the app can upload", settle(lambda: app.todo == ("uploaded", None)
@@ -207,6 +210,18 @@ except OSError:
     pass
 with open("app_folder/inside.txt", "wb") as f:
     f.write(b"inside the folder")
+# ...and the app's OWN picture, where an app keeps it. Nothing below ever
+# mentions it again: that is the point of the `picture...` button going.
+#
+# A REAL PNG, not the magic-plus-zeros the protocol test uses. That one is
+# enough for the server, which only reads the first eight bytes — but this
+# end DECODES it, and `surfer.image()` on a fake would raise into the
+# handler that skips a bad icon, leaving the row on the generic folder and
+# the assertion below passing for the wrong reason.
+with open(os.getenv("WORLD_TEST_PNG"), "rb") as f:
+    REAL_PNG = f.read()
+with open("app_folder/icon.png", "wb") as f:
+    f.write(REAL_PNG)
 # THROUGH THE PICKER, not by setting upload_path. Assigning the
 # attribute tests the upload and never the wiring that fills it — the
 # same gap that let an unusable search box pass its own test. This is
@@ -235,6 +250,21 @@ app.refresh()
 settle(lambda: any(i["kind"] == "folder" for i in app.items))
 fid = [i for i in app.items if i["kind"] == "folder"]
 check("the folder went up as a folder", bool(fid), str(app.items))
+
+# THE ROW DRAWS THE APP'S OWN PICTURE, and that is asked of the app
+# rather than of a screenshot: all three answers here (own icon, generic
+# folder, generic page) put a 26px sprite in the same place, so an image
+# proves only that SOMETHING was drawn. `_icon_image` is the decision.
+if fid:
+    settle(lambda: fid[0]["id"] in app.icons)
+    check("...and its own icon.png reached the board",
+          fid[0]["id"] in app.icons, str(sorted(app.icons)))
+    check("...and the row draws THAT, not the generic folder",
+          app._icon_image(fid[0]) is app.icons.get(fid[0]["id"]))
+    _file = [i for i in app.items if i["kind"] == "file"]
+    if _file:
+        check("...while a file with no icon falls back to the page",
+              app._icon_image(_file[0]) is ui.file_icons()[1])
 if fid:
     # The folder we just sent is still on disk, so this also exercises the
     # overwrite confirm for a FOLDER -- the case where getting it wrong

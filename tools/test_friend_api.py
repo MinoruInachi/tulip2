@@ -32,6 +32,10 @@ def check(what, cond, detail=""):
 
 import assets            # noqa: E402
 import reference         # noqa: E402
+# python/anim.py, which server/assets.py already puts on the path for
+# itself — the FORMAT is shared, so the strip the server bakes and the
+# strip `art.node` plays are read by one implementation.
+import anim              # noqa: E402
 
 try:
     import friend_api    # noqa: E402
@@ -67,9 +71,26 @@ for name, code, want, hint in [
      "from numpy import x\nscr = ui.UIScreen('a')\n", False, "numpy"),
     ("an alias is fine",
      "import ui, random as r\nscr = ui.UIScreen('a')\n", True, ""),
+    # THE LIKELIEST WRONG IMPORT THERE IS. Every app this service wrote
+    # before the art became files starts with it, so it is all over the
+    # model's idea of what a Tulip app looks like -- and the generic
+    # "this MicroPython does not have" would teach it nothing.
+    ("import assets is refused",
+     "import ui, assets\nscr = ui.UIScreen('a')\n", False, "art.node"),
+    ("...and the reason names the block, not just the module",
+     "import assets\nscr = ui.UIScreen('a')\n", False, "ship.png"),
+    ("art and anim are fine",
+     "import ui, art, anim\nscr = ui.UIScreen('a')\n", True, ""),
 ]:
     ok, why = friend_api.validate(code)
     check(name, ok is want and (not hint or hint in why), why)
+
+# ...BUT AN APP THAT ALREADY HAS ONE KEEPS IT. An app generated before
+# the change still has its assets.py beside main.py, and a request to
+# recolour something must not be refused for an import that works.
+_old = "import ui, assets\nscr = ui.UIScreen('a')\n"
+ok, why = friend_api.validate(_old, {"assets"})
+check("an app that ALREADY imports assets is still changeable", ok, why)
 
 print("\n== every app that ships would pass its own validator")
 for app in reference.app_names():
@@ -83,7 +104,7 @@ for app in reference.app_names():
     check("  %s" % app, ok, why)
 
 print("\n== the answer is pulled out of whatever the model wrapped it in")
-raw = ("Sure.\n\n```assets\nSHIP = 2d/Simple Space/ship_A.png @ 48\n```\n\n"
+raw = ("Sure.\n\n```assets\nship.png = 2d/Simple Space/ship_A.png @ 48\n```\n\n"
        "```python\nx = 1\n```\n\nNOTE: a ship.\n")
 code, man, note = friend_api.split_answer(raw)
 check("code from the python fence", code == "x = 1", code)
@@ -115,19 +136,31 @@ check("a nonsense query says so", "No Kenney art" in
       assets.search("zzzznotathing")["content"])
 
 wants, complaints = assets.parse_manifest(
-    "SHIP = 2d/Simple Space/ship_A.png @ 48\n"
-    "FAKE = 2d/Not Real/cool_ship.png @ 48\n"
+    "ship.png = 2d/Simple Space/ship_A.png @ 48\n"
+    "fake.png = 2d/Not Real/cool_ship.png @ 48\n"
     "bad line\n"
-    "lower = 2d/Simple Space/ship_B.png @ 48\n"
-    "HUGE = 2d/Simple Space/ship_B.png @ 9999\n")
+    "SHIP = 2d/Simple Space/ship_B.png @ 48\n"
+    "huge.png = 2d/Simple Space/ship_B.png @ 9999\n")
 names = [n for n, _, _ in wants]
-check("a real path is kept", names == ["SHIP"], names)
+check("a real path is kept", names == ["ship.png"], names)
 check("an INVENTED path is refused",
       any("no such Kenney file" in c for c in complaints), complaints)
 check("a malformed line is refused", any("'='" in c for c in complaints))
-check("a lower-case name is refused", any("is not a NAME" in c
-                                          for c in complaints))
+check("the OLD constant spelling is refused", any("is not a file name" in c
+                                                  for c in complaints))
 check("an absurd size is refused", any("outside" in c for c in complaints))
+
+# A NAME IS WRITTEN INTO SOMEBODY'S FILESYSTEM, so it may not be a path.
+# Refused here as well as on the Tulip: two locks on one door, and this
+# is the one that stops the bytes ever being baked.
+_bad_names = ("../main.py = 2d/Simple Space/ship_A.png @ 48",
+              "a/b.png = 2d/Simple Space/ship_A.png @ 48",
+              "/tmp/x.png = 2d/Simple Space/ship_A.png @ 48",
+              "ship.py = 2d/Simple Space/ship_A.png @ 48",
+              ".hidden.png = 2d/Simple Space/ship_A.png @ 48")
+for line in _bad_names:
+    w, c = assets.parse_manifest(line)
+    check("  refuses %s" % line.split(" =")[0], not w and bool(c), str(c))
 
 print("\n== the corpus is readable, and only the corpus")
 check("apps are listed", len(reference.app_names()) > 10)
@@ -147,24 +180,49 @@ for escape in ("../../etc/passwd", "server/friend_api.py", "/etc/passwd",
 
 print("\n== a path that is only mis-CAPITALISED is the path")
 wants, bad = assets.parse_manifest(
-    "CLOUD1 = 2d/Background elements/cloud1.png @ 64\n")
+    "cloud1.png = 2d/Background elements/cloud1.png @ 64\n")
 check("case is fixed silently", wants and wants[0][1] ==
       "2d/Background Elements/cloud1.png", str(wants))
 check("...and says nothing about it", not bad, str(bad))
 
 print("\n== art the code needs and cannot have stops the app being written")
-CODE = ("import ui, assets\n\n\nclass A(ui.App):\n"
-        "    def build(self):\n        self.ui.add(assets.BIRD)\n")
-a = friend_api._art(CODE, "BIRD = 2d/Enemies/flyingCritter.png @ 32\n")
+CODE = ("import ui, art\n\n\nclass A(ui.App):\n"
+        "    def build(self):\n        self.ui.add(art.node(\"bird.png\"))\n")
+a = friend_api._art(CODE, "bird.png = 2d/Enemies/flyingCritter.png @ 32\n")
 check("a name the code uses and the bake lost is MISSING",
-      a["missing"] == {"BIRD"}, str(a["missing"]))
+      a["missing"] == {"bird.png"}, str(a["missing"]))
 check("...and the reason names the path",
       any("flyingCritter" in w for w in a["why_missing"]), str(a["why_missing"]))
 b = friend_api._art("import ui\nscr = ui.UIScreen('a')\n",
-                    "BIRD = 2d/Enemies/flyingCritter.png @ 32\n")
+                    "bird.png = 2d/Enemies/flyingCritter.png @ 32\n")
 check("...but a name the code never uses is only litter", not b["missing"])
-c = friend_api._art(CODE, "BIRD = 2d/Simple Space/ship_A.png @ 32\n")
-check("real art is not missing", not c["missing"] and c["assets_py"])
+c = friend_api._art(CODE, "bird.png = 2d/Simple Space/ship_A.png @ 32\n")
+check("real art is not missing",
+      not c["missing"] and "bird.png" in c["pngs"], str(c["missing"]))
+check("...and what comes back is a PNG, not a python file",
+      c["pngs"]["bird.png"][:8] == b"\x89PNG\r\n\x1a\n")
+
+# AN UPDATE MAY DRAW A PICTURE NO MANIFEST LINE MENTIONS, because last
+# round wrote it into the folder. That is the whole difference from the
+# assets.py shape, where a short block DELETED art and this check had to
+# treat the omission as fatal.
+d = friend_api._art(CODE, "", have=("bird.png",))
+check("a picture the app ALREADY has is not missing", not d["missing"],
+      str(d["missing"]))
+e = friend_api._art(CODE, "")
+check("...but one nothing has ever baked still is", e["missing"] == {"bird.png"},
+      str(e["missing"]))
+
+print("\n== an animation bakes as ONE filmstrip, tagged, without being asked")
+_leader = next(iter(assets.anim_groups()))
+_w, _c = assets.parse_manifest("walk.png = %s @ 64" % _leader)
+check("an animation leader parses", len(_w) == 1, str(_c))
+_pngs, _used = assets.bake(_w)
+check("...and bakes to one file", list(_pngs) == ["walk.png"], str(list(_pngs)))
+check("...with more than one frame", _used[0]["frames"] > 1, str(_used[0]))
+_meta = anim.info(_pngs["walk.png"])
+check("...and the PNG SAYS SO ITSELF, which is what makes art.node play it",
+      bool(_meta) and _meta["frames"] == _used[0]["frames"], str(_meta))
 
 print()
 if bad:
