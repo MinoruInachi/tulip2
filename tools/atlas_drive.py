@@ -85,6 +85,40 @@ check("...and no two hits are frames of the same thing",
 lead = anims[0]
 check("...which says how many frames it has", lead["frames"] > 1,
       lead["frames"])
+
+# ---- the `animated` checkbox --------------------------------------------
+# 177 animations out of 39,713 is a needle nobody finds by typing, and
+# `animated` is a word that could plausibly be in a path -- so the thing
+# worth proving is that it is claimed as a FILTER rather than ANDed as a
+# term, which would match the handful of files named "animated" and look
+# like a working but very selective search.
+# LIKE FOR LIKE: the same word, with and without the box ticked. The box
+# and the colour chips both feed query(), so they are set explicitly
+# here -- comparing against whatever an earlier part of this driver left
+# in them would compare two different searches.
+# THE TOTAL, not the page. A screenful is capped, so both searches come
+# back with a full page and comparing lengths compares the cap.
+_mixed = atlas.state["total"]
+a.q.text = "walk"
+del atlas.state["colors"][:]
+a.anim_cb.value = True
+check("the checkbox appends a filter, not a search word",
+      "animated" in a.size_terms(), repr(a.size_terms()))
+atlas.search(a.query())
+for _ in range(600):
+    import net; net.poll(); surfer.tick()
+    if atlas.state["busy"] is None and atlas.state["hits"]: break
+    time.sleep(0.02)
+only = atlas.state["hits"]
+check("...and every hit is then an animation",
+      only and all(h.get("frames", 0) > 1 for h in only),
+      "%d of %d" % (sum(1 for h in only if h.get("frames", 0) > 1), len(only)))
+check("...which is FEWER than the same search without it",
+      0 < atlas.state["total"] < _mixed,
+      "%d vs %d" % (atlas.state["total"], _mixed))
+a.anim_cb.value = False
+check("...and unticking it takes the term back off",
+      "animated" not in a.size_terms(), repr(a.size_terms()))
 img = atlas.state["imgs"].get(lead["path"])
 d3 = atlas.state["dims"].get(lead["path"])
 check("the server sent ONE strip, not one frame",

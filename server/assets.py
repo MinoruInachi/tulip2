@@ -133,12 +133,24 @@ def have_index() -> bool:
 _FILTER = re.compile(r"^(min|max)(w|h)?=(\d+)$")
 
 
+# A FILTER, NOT A SEARCH TERM. `animated` is a word that could plausibly
+# be in a path, so it has to be claimed deliberately -- left as a term it
+# would be ANDed against the path and match the handful of files with
+# "animated" in the name rather than the 177 animations. It is the same
+# bargain the size filters make, and the same one `color_words` makes
+# from the other direction.
+_ANIM_WORDS = ("animated", "anim")
+
+
 def parse_filters(query: str) -> tuple[list[str], dict]:
-    """-> (search terms, {minw, maxw, minh, maxh}). Unknown words stay
-    terms, so a typo searches rather than silently filtering."""
+    """-> (search terms, {minw, maxw, minh, maxh, anim}). Unknown words
+    stay terms, so a typo searches rather than silently filtering."""
     terms, f = [], {}
     for t in re.split(r"\s+", (query or "").strip().lower()):
         if not t:
+            continue
+        if t in _ANIM_WORDS:
+            f["anim"] = 1
             continue
         m = _FILTER.match(t)
         if not m:
@@ -203,6 +215,12 @@ def find(query: str, limit: int = MAX_HITS,
         # whole animation, so `walk` returns one thing you can pick up
         # rather than five that clutter the page.
         if an == "^":
+            continue
+        # ...AND ONLY THE ANIMATIONS, when asked. `an` is a frame COUNT
+        # on a leader and "" on an ordinary sprite, so this is the whole
+        # test: 177 of them out of 39,713, which is a filter worth a
+        # checkbox rather than a query nobody would guess.
+        if f.get("anim") and not an:
             continue
         low = p.lower()
         if not all(t in low or t == col for t in words):

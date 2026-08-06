@@ -477,6 +477,27 @@ class Atlas(ui.App):
             root.add(self.slabels[key])
             sx += 232
 
+        # ...AND THE ONE FILTER THAT IS NOT A NUMBER. 177 animations out
+        # of 39,713 is a needle nobody would find by typing, and it is
+        # the thing you most want to narrow to when you are looking for
+        # one — so it is a checkbox at the end of the row rather than a
+        # query word people would have to be told about. It appends
+        # `animated` to whatever was typed, exactly as the sliders append
+        # theirs, so the box stays the whole truth of what was sent.
+        self.anim_cb = surfer.checkbox(sx + 6, TOP + 7)
+        # SEARCHES AT ONCE, like the colour chips and unlike the
+        # sliders: a filter you have to press Search after is a filter
+        # you tap twice. (`want()` is the Edit/Save route and refuses
+        # without a selected sprite, which is not what this is.) Only
+        # when there is something to search FOR — toggling it against an
+        # empty box would ask the server for all 177 and look like a
+        # button that runs a search of its own.
+        self.anim_cb.callback = lambda _v: (
+            search(self.query()) if (state["q"] or self.q.text.strip())
+            else None)
+        root.add(self.anim_cb)
+        root.add(surfer.label("animated", sx + 34, TOP + 8, C_DIM, UI))
+
         self.dot = surfer.rect(PAD, TOP + FILTERS_H + 8, 6, 6, C_DIM)
         root.add(self.dot)
         self.msg = surfer.label("", PAD + 12, TOP + FILTERS_H + 4, C_DIM, UI)
@@ -593,9 +614,12 @@ class Atlas(ui.App):
         return fn
 
     def size_terms(self):
-        """The slider row as query terms, appended to whatever was typed."""
-        return " ".join("%s=%d" % (k, n)
-                        for k, n in sorted(state["size"].items()) if n)
+        """The filter row as query terms, appended to whatever was typed."""
+        out = ["%s=%d" % (k, n)
+               for k, n in sorted(state["size"].items()) if n]
+        if self.anim_cb.value:
+            out.append("animated")
+        return " ".join(out)
 
     # -- the colour chips
     def chipper(self, name):
