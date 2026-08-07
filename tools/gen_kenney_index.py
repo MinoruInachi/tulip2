@@ -29,6 +29,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pnglite                                          # noqa: E402
+import assetid                                          # noqa: E402
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(HERE, "surfer", "assets", "kenney", "lib")
@@ -199,6 +200,26 @@ def load_cache():
     return out
 
 
+def load_ids():
+    """path -> id, from whatever the index already has.
+
+    An ID that has been handed out is FINAL. It is what somebody wrote in
+    a note and what friend was told to use, so a rebuild must never
+    renumber one — see tools/assetid.py. This is why the generator reads
+    its own output before writing it, the same way it does for colour.
+    """
+    out = {}
+    try:
+        with open(OUT, encoding="utf-8") as f:
+            for line in f:
+                p = line.rstrip("\n").split("\t")
+                if len(p) >= 5 and p[0] and p[4]:
+                    out[p[0]] = p[4]
+    except OSError:
+        pass
+    return out
+
+
 def main():
     lib = sys.argv[1] if len(sys.argv) > 1 else LIB
     src = os.path.join(lib, "index.tsv")
@@ -236,8 +257,19 @@ def main():
         lead = anims.get(r[0])
         r.append(str(len(lead[1])) if lead else ("^" if r[0] in follow else ""))
 
+    # ...and a fifth: the CANONICAL ID, which is the only column here a
+    # person ever types. Kept across rebuilds (load_ids), so this only
+    # ever names sprites that are new.
+    kept = load_ids()
+    ids = assetid.assign([r[0] for r in rows], kept)
+    for r in rows:
+        r.append(ids[r[0]])
+    print("%d ids: %d kept, %d new"
+          % (len(rows), sum(1 for r in rows if r[0] in kept),
+             sum(1 for r in rows if r[0] not in kept)), file=sys.stderr)
+
     with open(OUT, "w", encoding="utf-8") as f:
-        f.write("path\tsize\tcolor\tanim\n")
+        f.write("path\tsize\tcolor\tanim\tid\n")
         f.write("\n".join("\t".join(r) for r in rows))
         f.write("\n")
 

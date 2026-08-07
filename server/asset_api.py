@@ -75,7 +75,12 @@ def health() -> dict:
     that moves when the code moves is the cheapest possible answer.
     """
     return {"ok": True, "index": len(assets._load()), "ref": assets.SURFER_REF,
-            "colors": sorted(assets.color_words())}
+            "colors": sorted(assets.color_words()),
+            # ...and for the same reason: an index WITHOUT the id column
+            # answers every search exactly as it did before and simply
+            # never resolves an id, which is a deploy failure with no
+            # symptom until somebody tries to use one.
+            "ids": sum(1 for _p, _w, _c, _a, i in assets._load() if i)}
 
 
 @app.get("/api/assets/search")
@@ -107,7 +112,7 @@ def _paths() -> set[str]:
     read at import and this process does not outlive a deploy."""
     global _path_set
     if _path_set is None:
-        _path_set = {p for p, _wh, _c, _a in assets._load()}
+        _path_set = {p for p, _wh, _c, _a, _i in assets._load()}
     return _path_set
 
 

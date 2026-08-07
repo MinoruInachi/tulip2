@@ -33,6 +33,7 @@ costs a transformed blit forever.
 
 from __future__ import annotations
 
+import gzip
 import os
 import re
 import sys
@@ -48,6 +49,10 @@ REPO = HERE.parent
 sys.path.insert(0, str(REPO / "tools"))
 from pnglite import (decode_png, downscale, trim, fit,   # noqa: E402
                      write_png)
+# ...and the CANONICAL ID, from the same place the generator gets it.
+# Two implementations of "what is this sprite called" is how an ID stops
+# meaning one picture.
+import assetid                                           # noqa: E402
 # ...and the ANIMATION FORMAT, from python/, for the same reason: the
 # device reads and writes the same filmstrips this bakes, and two
 # implementations of one file format is how they stop being one format.
@@ -76,12 +81,16 @@ FETCH_TIMEOUT = 20
 _index: list[tuple[str, str, str]] | None = None
 
 
-def _load() -> list[tuple[str, str, str, str]]:
-    """(path, size, colour, anim) per sprite.
+def _load() -> list[tuple[str, str, str, str, str]]:
+    """(path, size, colour, anim, id) per sprite.
 
     `anim` is "" for an ordinary sprite, a FRAME COUNT on the first frame
     of an animation, and "^" on every following frame — which find()
     drops, so a five-frame walk cycle is one search result and not five.
+
+    `id` is the CANONICAL NAME — five characters, unique across the whole
+    library, and the only column here anybody types. See tools/assetid.py
+    for why the file name is not one.
     """
     global _index
     if _index is None:
@@ -91,11 +100,89 @@ def _load() -> list[tuple[str, str, str, str]]:
                 for line in f:
                     parts = line.rstrip("\n").split("\t")
                     if len(parts) >= 2 and parts[0] and parts[0] != "path":
-                        while len(parts) < 4:
+                        while len(parts) < 5:
                             parts.append("")
-                        rows.append((parts[0], parts[1], parts[2], parts[3]))
+                        rows.append((parts[0], parts[1], parts[2],
+                                     parts[3], parts[4]))
         _index = rows
     return _index
+
+
+_by_id: dict[str, str] | None = None
+_id_of: dict[str, str] | None = None
+
+
+def _id_maps() -> tuple[dict, dict]:
+    global _by_id, _id_of
+    if _by_id is None:
+        _by_id = {i: p for p, _wh, _c, _a, i in _load() if i}
+        _id_of = {p: i for p, _wh, _c, _a, i in _load() if i}
+    return _by_id, _id_of
+
+
+def id_path(code: str) -> str | None:
+    """The one path this ID names, or None. The whole point of the column."""
+    return _id_maps()[0].get(assetid.normalise(code))
+
+
+def path_id(path: str) -> str:
+    return _id_maps()[1].get(path, "")
+
+
+# ---------------------------------------------------------------- labels
+#
+# WHAT THE PICTURE IS, as against what the path says it is. The index was
+# built on "the path IS the description", which holds right up to a
+# numbered tile sheet: `tile_0106.png` describes nothing, there are 31 of
+# them, and one is a slice of pizza that no search for `pizza` could ever
+# reach. tools/label_assets.py reads them with a vision model and writes
+# this file.
+#
+# ITS OWN FILE, joined by path, for three reasons: the run is long and
+# costed and a HALF-FINISHED one has to be usable, `gen_kenney_index.py`
+# should be able to rebuild the index without knowing this exists, and a
+# label is an OPINION where every other column is a measurement.
+#
+# MISSING IS THE NORMAL CASE, so nothing may require it: a sprite with no
+# label searches exactly as it did before.
+#
+# GZIPPED, because this file is COMMITTED and shipped in the deploy
+# image: 39,262 labels is 19.8 MB of text against 3.6 MB gzipped, and git
+# keeps every version of every blob for ever. The plain one is read too
+# but never written — it is the labeller's working copy, gitignored, and
+# `label_assets.py --compact` is what turns it into the shipped file.
+LABELS = HERE / "kenney_labels.tsv.gz"
+LABELS_PLAIN = HERE / "kenney_labels.tsv"
+
+_labels: dict[str, str] | None = None
+
+
+def _label_rows():
+    """Rows out of both label files, gzipped or not."""
+    for src in (LABELS_PLAIN, LABELS):
+        if not src.is_file():
+            continue
+        if src.suffix == ".gz":
+            f = gzip.open(src, "rt", encoding="utf-8")
+        else:
+            f = src.open(encoding="utf-8")
+        with f:
+            for line in f:
+                p = line.rstrip("\n").split("\t")
+                if len(p) >= 3 and p[0] and p[0] != "path":
+                    yield p
+
+
+def labels() -> dict:
+    """path -> one lower-case blob of label + tags, ready to substring."""
+    global _labels
+    if _labels is None:
+        out = {}
+        for p in _label_rows():
+            tags = p[3].replace(",", " ") if len(p) > 3 else ""
+            out[p[0]] = ("%s %s" % (p[2], tags)).lower()
+        _labels = out
+    return _labels
 
 
 _anim: dict | None = None
@@ -176,8 +263,47 @@ def color_words() -> set:
     """
     global _color_words
     if _color_words is None:
-        _color_words = {c for _p, _wh, c, _a in _load() if c}
+        _color_words = {c for _p, _wh, c, _a, _i in _load() if c}
     return _color_words
+
+
+def _label_name(path: str) -> str:
+    """Just the human-readable half of a label — no tags."""
+    global _label_names
+    if _label_names is None:
+        _label_names = {q[0]: q[2] for q in _label_rows()}
+    return _label_names.get(path, "")
+
+
+_label_names: dict | None = None
+
+
+def _hit(row) -> dict:
+    """One index row as the dict every caller downstream expects.
+
+    ONE place, because there are two ways out of find() now — the ID
+    short-circuit and the matcher — and a hit missing its `id` from one
+    of them is a row atlas draws with no name under it.
+    """
+    p, wh, col, an, cid = row
+    try:
+        w, h = (int(x) for x in wh.lower().split("x"))
+    except Exception:           # noqa: BLE001 — a malformed index row
+        w = h = 0
+    hit = {"path": p, "w": w, "h": h, "name": name_of(p), "color": col,
+           "id": cid}
+    # WHAT IT IS, when anybody has looked. Absent rather than empty for a
+    # sprite that has not been through the vision pass, so a caller can
+    # tell "nobody has labelled this" from "labelled as nothing".
+    lab = _label_name(p)
+    if lab:
+        hit["label"] = lab
+    if an and an != "^":
+        try:
+            hit["frames"] = int(an)
+        except ValueError:
+            pass
+    return hit
 
 
 def find(query: str, limit: int = MAX_HITS,
@@ -190,6 +316,32 @@ def find(query: str, limit: int = MAX_HITS,
     """
     rows = _load()
     terms, f = parse_filters(query)
+
+    # AN ID IS AN ANSWER, NOT A QUERY — so it short-circuits the whole
+    # matcher and returns the ONE sprite it names.
+    #
+    # It has to happen here rather than in a route of its own, because
+    # the point of an ID is that somebody types it into the same box they
+    # type `pizza` into, and tells friend "use PBHC4" in the same
+    # sentence they would have said "use a pizza". A term that reached
+    # the matcher below would be ANDed against the path and match
+    # nothing, since the ID is in no path.
+    #
+    # Anything else in the query is DROPPED, deliberately: an ID already
+    # identifies exactly one picture, so `PBHC4 blue maxw=16` can only
+    # ever narrow it to nothing, and answering nothing to somebody who
+    # named the thing they wanted is the wrong reading of the sentence.
+    for t in terms:
+        if assetid.looks_like_id(t):
+            p = id_path(t)
+            if p:
+                return [_hit(r) for r in rows if r[0] == p], 1, f
+            # A well-formed ID that names nothing is not a search term
+            # either. Falling through would search the paths for `PBHC9`
+            # and report "no matches", which reads as "the art is gone"
+            # rather than "you mistyped one character".
+            return [], 0, dict(f, bad_id=assetid.normalise(t))
+
     # COLOUR WORDS ARE AN **OR** GROUP; everything else is ANDed.
     #
     # A term matching the path OR the colour is what makes `green grass`
@@ -209,8 +361,9 @@ def find(query: str, limit: int = MAX_HITS,
     vocab = color_words()
     colors = [t for t in terms if t in vocab]
     words = [t for t in terms if t not in vocab]
+    lmap = labels()
     hits = []
-    for p, wh, col, an in rows:
+    for p, wh, col, an, _cid in rows:
         # A CONTINUATION FRAME IS NOT A RESULT. The leader carries the
         # whole animation, so `walk` returns one thing you can pick up
         # rather than five that clutter the page.
@@ -222,8 +375,14 @@ def find(query: str, limit: int = MAX_HITS,
         # checkbox rather than a query nobody would guess.
         if f.get("anim") and not an:
             continue
+        # A TERM MATCHES THE PATH, THE COLOUR, **OR THE LABEL** — one
+        # more OR on a rule that already had two, so nothing that
+        # matched before stops matching. `lab` is "" for every sprite
+        # that has not been through the vision pass, which is the
+        # normal case and costs nothing.
         low = p.lower()
-        if not all(t in low or t == col for t in words):
+        lab = lmap.get(p, "")
+        if not all(t in low or t == col or t in lab for t in words):
             continue
         if colors and not any(c == col or c in low for c in colors):
             continue
@@ -239,13 +398,7 @@ def find(query: str, limit: int = MAX_HITS,
             continue
         if f.get("maxh") and h > f["maxh"]:
             continue
-        hit = {"path": p, "w": w, "h": h, "name": name_of(p), "color": col}
-        if an and an != "^":
-            try:
-                hit["frames"] = int(an)
-            except ValueError:
-                pass
-        hits.append(hit)
+        hits.append(_hit((p, wh, col, an, _cid)))
     # AN EXACT NAME WINS OUTRIGHT, and everything else is shortest-path
     # first. A short path is the plain version of a thing and a long one
     # is a variant buried in a subfolder, so the plain one is almost
@@ -294,10 +447,21 @@ def search(query: str, limit: int = MAX_HITS) -> dict:
     if not terms:
         return {"content": "Give something to search for.", "is_error": True}
     hits3, total, f = find(query, limit)
-    hits = [(h["path"], "%dx%d%s" % (h["w"], h["h"],
-                                     " " + h["color"] if h["color"] else ""))
+    # THE ID GOES FIRST ON THE LINE, because it is the column that
+    # answers the question the path cannot: which of the 31 files called
+    # `tile_0106.png` is the slice of pizza. A person browsing atlas
+    # reads one off the screen and says "use PBHC4", and this is where
+    # the model learns that such a thing exists at all.
+    hits = [(h["id"], h["path"], "%dx%d%s" % (h["w"], h["h"],
+                                              " " + h["color"] if h["color"]
+                                              else ""))
             for h in hits3]
     if not hits:
+        if f.get("bad_id"):
+            return {"content": "%s is not an id in this library. An id is "
+                               "five characters and identifies exactly one "
+                               "sprite — check it, or search by words "
+                               "instead." % f["bad_id"]}
         why = (" with those size limits" if f else "")
         return {"content": "No Kenney art matches %r%s. Try a simpler word "
                            "(ship, tree, coin, arrow, tile) — and if there "
@@ -306,12 +470,17 @@ def search(query: str, limit: int = MAX_HITS) -> dict:
     lines = ["%d matches%s:" % (total,
                                 "" if total <= len(hits) else
                                 " (showing the %d simplest)" % len(hits))]
-    lines += ["%s\t%s" % (p, wh) for p, wh in hits]
+    lines += ["%s\t%s\t%s%s" % (h["id"], h["path"],
+                                  "%dx%d%s" % (h["w"], h["h"],
+                                               " " + h["color"]
+                                               if h["color"] else ""),
+                                  "\t" + h["label"] if h.get("label") else "")
+              for h in hits3]
     return {"content": "\n".join(lines)}
 
 
 def exists(path: str) -> bool:
-    return any(p == path for p, _wh, _c, _a in _load())
+    return any(p == path for p, _wh, _c, _a, _i in _load())
 
 
 _by_lower: dict[str, str] | None = None
@@ -334,7 +503,7 @@ def same_but_case(path: str) -> str | None:
     global _by_lower
     if _by_lower is None:
         _by_lower = {}
-        for p, _wh, _c, _a in _load():
+        for p, _wh, _c, _a, _i in _load():
             _by_lower.setdefault(p.lower(), p)
     return _by_lower.get((path or "").lower())
 
@@ -356,7 +525,7 @@ def by_basename(path: str) -> list[str]:
     global _by_base
     if _by_base is None:
         _by_base = {}
-        for p, _wh, _c, _a in _load():
+        for p, _wh, _c, _a, _i in _load():
             _by_base.setdefault(p.rsplit("/", 1)[-1], []).append(p)
     return _by_base.get(path.rsplit("/", 1)[-1], [])
 
@@ -447,6 +616,19 @@ def parse_manifest(text: str) -> tuple[list[tuple[str, str, int]], list[str]]:
             bad.append("%s: size %d is outside 4..%d" % (name, size, MAX_SIZE))
             continue
         if not exists(path):
+            # AN ID IS A PATH SPELLED THE SHORT WAY, and a model that has
+            # been handed one ("use PBHC4") will sometimes write it here
+            # rather than the path it resolved to. It names exactly one
+            # sprite, so this is a lookup and not a guess — the same
+            # silent, no-decision-to-make case as the capitalisation
+            # fix below, and refusing it would be refusing the one
+            # spelling the person actually chose.
+            if assetid.looks_like_id(path):
+                by_id = id_path(path)
+                if by_id:
+                    wants.append((name, by_id, size))
+                    seen.add(name)
+                    continue
             # CASE FIRST, because it is not a guess: the same path in a
             # different capitalisation is that path. Silent, too -- there
             # is nothing for anybody to decide.
@@ -628,8 +810,20 @@ TOOL = {
     "description": ("Search Kenney's CC0 art library (39,721 sprites) by "
                     "words in the file path, which is also its description "
                     "— 'space ship', 'tree', 'coin', 'ui arrow'. Returns "
-                    "path and pixel size. These are the ONLY images "
+                    "ID, path and pixel size. These are the ONLY images "
                     "available; a path not returned here cannot be used.\n"
+                    "AN ID IS A QUERY ALL BY ITSELF. Every sprite has a "
+                    "five-character id in the first column — PBHC4, "
+                    "39TUJ — and searching for one returns exactly that "
+                    "sprite and nothing else. If the person you are "
+                    "talking to names an id, SEARCH FOR IT VERBATIM and "
+                    "use what comes back. They are reading it off the "
+                    "atlas app, where it is printed under the picture, "
+                    "and it is the only way to say WHICH picture: "
+                    "thirty-one different files are called "
+                    "'tile_0106.png' and one of them is a slice of "
+                    "pizza. Do not search for the file name when you "
+                    "have been given an id, and never invent one.\n"
                     "COLOUR IS A SEARCH TERM: every sprite carries its "
                     "dominant colour, so 'green grass', 'red button', "
                     "'blue tile' all work. The twelve words are black, "

@@ -15,3 +15,8 @@ server/__pycache__/
 # secrets: never. Tulip Friend reads this for local runs.
 .env
 .env.*
+
+# The labeller works in plain text (20 MB at full coverage) and ships
+# the gzipped one (3.6 MB). `label_assets.py --compact` makes the second
+# from the first; only that one is committed.
+server/kenney_labels.tsv

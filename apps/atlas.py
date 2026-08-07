@@ -531,12 +531,24 @@ class Atlas(ui.App):
             g.add(nm)
             sz = surfer.label("", 4, CELL_H - 20, C_DIM, UI)
             g.add(sz)
+            # THE ID, sharing the size row rather than taking a third
+            # line — a cell is 96px and the art already has 54 of them,
+            # so there is no room for a line and no need: `18x18` uses a
+            # quarter of the width.
+            #
+            # It is the one string in this cell somebody TYPES, which is
+            # why it is not dim. The name above it is `TILE_0106` for
+            # thirty-one different pictures; this is the one that says
+            # WHICH.
+            cid = surfer.label("", 78, CELL_H - 20, C_OK, UI)
+            g.add(cid)
             g.add(zg)
             g.on_touch = self.picker(i)
             g.hidden = True
             root.add(g)
             self.cells.append({"g": g, "bg": bg, "nm": nm, "sz": sz,
-                               "zoom": zg, "sprite": None, "zoomed": False})
+                               "cid": cid, "zoom": zg, "sprite": None,
+                               "zoomed": False})
         # ---- the pager, UNDER THE LAST IMAGE ------------------------
         # It used to live in the title bar next to Search, which put "go
         # to the next screenful of pictures" as far from the pictures as
@@ -670,7 +682,14 @@ class Atlas(ui.App):
                     if i < len(state["hits"]):
                         state["sel"] = i
                         h = state["hits"][i]
-                        say("%s  %dx%d" % (h["path"], h["w"], h["h"]))
+                        # THE ID LEADS THE LINE, because this line is
+                        # what somebody reads out to friend. The path is
+                        # still here — it is what the manifest gets —
+                        # but it is not the part a person retypes.
+                        say("%s   %s%dx%d   %s"
+                            % (h.get("id") or "?",
+                               h["label"] + "   " if h.get("label") else "",
+                               h["w"], h["h"], h["path"]))
                 self._down = None
         return hit
 
@@ -874,7 +893,12 @@ class Atlas(ui.App):
         self.bw, self.bh = dw, dh
         self.bx = self.by = 6
         self.bvx, self.bvy = 3, 2
-        self.lb_cap.set_text("%s   %dx%d" % (h["name"], h["w"], h["h"]))
+        # The inspector is where somebody DECIDES this is the picture, so
+        # the id is in the caption beside the name rather than buried in
+        # the path line under it.
+        self.lb_cap.set_text("%s   %s   %dx%d"
+                             % (h.get("id") or "?", h["name"],
+                                h["w"], h["h"]))
         self.lb_detail.set_text(h["path"][:52])
         self.lb_detail2.set_text(
             "source %dx%d%s" % (dw, dh,
@@ -1031,6 +1055,7 @@ class Atlas(ui.App):
             c["g"].hidden = False
             c["bg"].set_color(C_SEL if state["sel"] == i else C_PANEL)
             c["nm"].set_text(h["name"][:16])
+            c["cid"].set_text(h.get("id") or "")
             if h.get("frames"):
                 c["sz"].set_text("%dx%d  %df" % (h["w"], h["h"], h["frames"]))
             else:

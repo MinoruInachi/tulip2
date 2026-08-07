@@ -86,15 +86,15 @@ plain = c.get("/api/assets/search", params={"q": "grass maxw=32"}).json()
 check("...and the colour word narrowed it",
       d["total"] < plain["total"], "%d vs %d" % (d["total"], plain["total"]))
 check("the index carries a colour for most of the library",
-      sum(1 for _p, _wh, col, _anim in assets._load() if col) > 39000,
-      str(sum(1 for _p, _wh, col, _anim in assets._load() if col)))
+      sum(1 for _p, _wh, col, _anim, _i in assets._load() if col) > 39000,
+      str(sum(1 for _p, _wh, col, _anim, _i in assets._load() if col)))
 
 # THE COUNT IN THE PROSE MUST MATCH THE DATA. It did not: the docs said
 # "eleven words" in three places while listing all twelve, which a reader
 # has to stop and count to catch — and the model reads that sentence as
 # its tool description. Tying the number to the index means the next
 # colour added cannot leave the prose behind.
-_colors = {c for _p, _wh, c, _anim in assets._load() if c}
+_colors = {c for _p, _wh, c, _anim, _i in assets._load() if c}
 check("the index uses exactly the vocabulary the namer defines",
       len(_colors) == 12, "%d: %s" % (len(_colors), sorted(_colors)))
 _desc = assets.TOOL["description"]
@@ -151,13 +151,6 @@ if online:
     check("...and names the one it does not, rather than failing the batch",
           d["missing"] == ["2d/nope/missing.png"], str(d["missing"]))
 
-print()
-if fails:
-    print("FAIL (%d):" % len(fails))
-    for f in fails:
-        print("  " + f)
-    sys.exit(1)
-
 # ---- a filter that can stand ALONE --------------------------------------
 # `parse_filters` claims `animated`, so a search for it leaves no terms —
 # and the endpoint's "say what to look for" guard was written when every
@@ -198,5 +191,115 @@ r2 = c.get("/api/assets/search", params={"q": "explosion"})
 check("...while the plain word still ranks by path",
       r2.json()["hits"][0]["name"] != "EXPLOSION1",
       r2.json()["hits"][0]["name"])
+
+
+# ---- the CANONICAL ID ---------------------------------------------------
+# The name is not one. Thirty-one files in this library are called
+# `tile_0106.png` and `name_of` turns every one of them into TILE_0106, so
+# "use TILE_0106" is a coin toss between 31 pictures — one of which is a
+# slice of pizza. The id is what somebody reads off atlas and says out
+# loud, so what it has to be is UNIQUE, STABLE and unambiguous.
+import assetid                                          # noqa: E402
+
+_rows = assets._load()
+_ids = [i for _p, _w, _c, _a, i in _rows if i]
+check("every sprite has an id", len(_ids) == len(_rows),
+      "%d ids for %d sprites" % (len(_ids), len(_rows)))
+check("...and no two share one", len(set(_ids)) == len(_ids),
+      "%d unique" % len(set(_ids)))
+check("...of the documented length",
+      all(len(i) == assetid.LENGTH for i in _ids), "mixed lengths")
+check("...out of an alphabet with no I, O, 0 or 1",
+      not (set("".join(_ids)) - set(assetid.ALPHABET)),
+      "".join(sorted(set("".join(_ids)) - set(assetid.ALPHABET))))
+
+# STABLE ACROSS A REBUILD, which is the whole reason it is a hash of the
+# path and not a counter: an id somebody wrote down, or that friend was
+# told to use, must not come to mean a different picture because art was
+# added. Anything but a collision is a pure function of its own path.
+_pure = sum(1 for p, _w, _c, _a, i in _rows if assetid.code_for(p) == i)
+check("an id is a pure function of its path", _pure > len(_rows) - 100,
+      "%d of %d" % (_pure, len(_rows)))
+
+# AN ID IS A QUERY ALL BY ITSELF, which is the point: it goes in the same
+# box as `pizza`, and it returns the one sprite and not a search.
+_pizza = "2d/Pixel Platformer Food Expansion/Tiles/tile_0106.png"
+_pid = assets.path_id(_pizza)
+r = c.get("/api/assets/search", params={"q": _pid})
+_h = r.json()["hits"]
+check("an id searches to exactly one sprite",
+      len(_h) == 1 and _h[0]["path"] == _pizza,
+      "%d hits" % len(_h))
+r = c.get("/api/assets/search", params={"q": _pid.lower()})
+check("...however it is typed", r.json()["hits"][0]["path"] == _pizza)
+# ...and anything else in the query is dropped rather than ANDed, since
+# an id already names one picture and can only be narrowed to nothing.
+r = c.get("/api/assets/search", params={"q": "%s blue maxw=8" % _pid})
+check("...and it is not narrowed into nothing",
+      r.json()["hits"][0]["path"] == _pizza)
+
+# A WELL-FORMED ID THAT NAMES NOTHING IS NOT A SEARCH TERM. Falling
+# through would search the paths for it and report "no matches", which
+# reads as "the art is gone" rather than "you mistyped one character".
+_bad = "22222" if not assets.id_path("22222") else "33333"
+r = c.get("/api/assets/search", params={"q": _bad})
+check("a mistyped id says so", r.json()["total"] == 0
+      and r.json()["filters"].get("bad_id") == _bad,
+      str(r.json()["filters"]))
+check("...and search() explains it rather than saying no match",
+      "not an id" in assets.search(_bad)["content"])
+
+# A REAL WORD OF THE RIGHT LENGTH IS STILL A SEARCH. `looks_like_id`
+# demands a digit for exactly this reason — a search for `chest` that
+# silently became an id lookup returning nothing is the worst kind of
+# wrong answer, because it looks like the art is not there.
+for _word in ("chest", "stone", "arrow", "grass", "sword"):
+    check("%r is a word, not an id" % _word,
+          c.get("/api/assets/search",
+                params={"q": _word}).json()["total"] > 0)
+
+# AN ID IS ALSO A PATH IN A MANIFEST, because a model handed one will
+# sometimes write it where the path goes. It names exactly one sprite, so
+# resolving it is a lookup and not a guess.
+_w, _bad2 = assets.parse_manifest("pizza.png = %s @ 32" % _pid)
+check("a manifest line may name an id", _w and _w[0][1] == _pizza,
+      "%s %s" % (_w, _bad2))
+
+check("...and the deploy can see the column",
+      c.get("/health").json()["ids"] == len(_rows))
+
+
+# ---- the VISION LABELS --------------------------------------------------
+# The premise of this index is "the path IS the description", and it holds
+# until a numbered tile sheet: `tile_0106.png` describes nothing at all.
+# A label makes the picture searchable by what it is. It is OPTIONAL —
+# most of the library has not been through the pass — so the only thing
+# that must hold is that having one adds matches and never removes any.
+if assets.labels():
+    r = c.get("/api/assets/search", params={"q": "pizza"})
+    _h = r.json()["hits"]
+    check("a labelled sprite is findable by what it IS",
+          any(x["path"] == _pizza for x in _h),
+          "%d hits for pizza" % len(_h))
+    _tile = [x for x in _h if x["path"] == _pizza]
+    check("...and the label rides on the hit",
+          _tile and _tile[0].get("label") == "slice of pizza",
+          str(_tile[0].get("label") if _tile else "not in hits"))
+    check("...and reaches the model's own view of the search",
+          "slice of pizza" in assets.search("pizza")["content"])
+else:
+    print("no labels yet — skipping the vision-label checks")
+
+# THE VERDICT GOES LAST, and it used to go in the middle — so every
+# check appended below it (the `animated` filter, the exact-NAME rule,
+# the ids, the labels) printed FAIL and then exited 0 anyway. A test
+# harness that reports green on a red check is worse than no harness,
+# and the tell was subtle: `ASSET API OK` on the line after a FAIL.
+print()
+if fails:
+    print("FAIL (%d):" % len(fails))
+    for f in fails:
+        print("  " + f)
+    sys.exit(1)
 
 print("ASSET API OK")
