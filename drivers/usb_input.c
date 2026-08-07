@@ -72,6 +72,14 @@ static bool usage_to_key(uint8_t u, uint8_t mods, surfer_key *out)
     bool shift = (mods & 0x22) != 0;
     memset(out, 0, sizeof *out);
     out->shift = shift;
+    /* ONLY THE NAMED KEYS BELOW CARRY IT — cleared again on the base_map
+     * path, and never reached by ctrl+letter, which emit_usage has
+     * already turned into a control character. It is the same set the
+     * SDL hal flags, and the two agreeing is the whole point: a chord
+     * that works on one platform and not the other is the exact shape of
+     * the ctrl+letter bug this driver already carries a note about.
+     * 0x11 = LCtrl|RCtrl. */
+    out->ctrl = (mods & 0x11) != 0;
     switch (u) {
     case 0x28: out->kind = SURFER_KEY_ENTER; return true;
     /* HID Escape. The SDL hal delivers this too and the two must agree:
@@ -80,7 +88,13 @@ static bool usage_to_key(uint8_t u, uint8_t mods, surfer_key *out)
     case 0x29: out->kind = SURFER_KEY_ESC; return true;
     case 0x2a: out->kind = SURFER_KEY_BACKSPACE; return true;
     case 0x2b: out->kind = SURFER_KEY_TEXT;  /* tab, as a terminal sends it */
-               out->shift = false;
+               /* SHIFT IS KEPT, and it was being cleared here while the
+                * SDL hal passed it straight through — the two drivers
+                * disagreeing about one key, which is how shift+Tab
+                * (pye's KEY_BACKTAB) worked on a laptop and not on the
+                * panel. There is nothing about Tab that wants the
+                * modifier dropped; ctrl+Tab never arrives here at all,
+                * since emit_usage takes that chord first. */
                out->utf8[0] = '\t';
                return true;
     case 0x4a: out->kind = SURFER_KEY_HOME; return true;
@@ -97,6 +111,12 @@ static bool usage_to_key(uint8_t u, uint8_t mods, surfer_key *out)
         char ch = shift ? shift_map[u] : base_map[u];
         if (ch) {
             out->kind = SURFER_KEY_TEXT;
+            /* ctrl+DIGIT and ctrl+PUNCTUATION reach here, and the SDL hal
+             * drops them entirely (its scancode switch has no case for
+             * either). Reporting a flag the desktop cannot is how one
+             * platform grows a chord the other has never heard of, so
+             * this path stays plain text on both. */
+            out->ctrl = false;
             out->utf8[0] = ch;
             return true;
         }

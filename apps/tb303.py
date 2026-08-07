@@ -715,7 +715,7 @@ class Tb303(ui.App):
         # --------------------------------------------------------- frames
         def step_frame():
             # the keyboard, for people who would rather not aim a mouse
-            for kind, txt, _shift in surfer.keys():
+            for kind, txt, _shift, _ctrl in surfer.keys():
                 if kind != surfer.KEY_TEXT:
                     continue
                 if txt == " ":

@@ -486,12 +486,79 @@ _KEYSEQ = {
 }
 
 
-def key_bytes(kind, text, shift):
-    """One surfer key event as the characters a terminal would deliver."""
+# A MODIFIED KEY IS A DIFFERENT SEQUENCE, NOT A FLAG ON THE WIRE, so a
+# terminal spells the chord out: xterm sends `CSI 1;<m> X` for the letter
+# forms (arrows, Home, End) and `CSI <n>;<m> ~` for the numbered ones
+# (Delete, PgUp, PgDn), where the modifier digit is 1 + a bitmask —
+# 2 shift, 5 ctrl, 6 both. These are the two shapes, keyed by whether the
+# plain sequence ends in `~`.
+#
+# ONLY EMIT A CHORD THE CONSUMER ACTUALLY BINDS. A program that does not
+# know the modified form does NOT fall back to the plain one: pye matches
+# its KEYMAP by exact string, so an unmapped `\x1b[1;5H` fails to match
+# and then leaves its tail to be read as typed text. Hence a table of
+# what pye maps rather than a general modifier encoder — the general
+# encoder was tried first and typed `[1;5H` into the document.
+_MOD_SHIFT = 1
+_MOD_CTRL = 2
+
+# (kind, mods) -> the sequence, for every modified key tulip-pye binds.
+# Cross-check against tulip_pye.Editor.KEYMAP before adding one; the
+# comment is the pye name so the two can be read side by side.
+_CHORD = {
+    (surfer.KEY_LEFT,  _MOD_SHIFT): "\x1b[1;2D",   # selection
+    (surfer.KEY_RIGHT, _MOD_SHIFT): "\x1b[1;2C",
+    (surfer.KEY_UP,    _MOD_SHIFT): "\x1b[1;2A",
+    (surfer.KEY_DOWN,  _MOD_SHIFT): "\x1b[1;2B",
+    (surfer.KEY_LEFT,  _MOD_CTRL):  "\x1b[1;5D",   # KEY_WORD_LEFT
+    (surfer.KEY_RIGHT, _MOD_CTRL):  "\x1b[1;5C",   # KEY_WORD_RIGHT
+    (surfer.KEY_UP,    _MOD_CTRL):  "\x1b[1;5A",   # KEY_SCRLUP
+    (surfer.KEY_DOWN,  _MOD_CTRL):  "\x1b[1;5B",   # KEY_SCRLDN
+    (surfer.KEY_HOME,  _MOD_CTRL):  "\x1b[1;5H",   # KEY_FIRST
+    (surfer.KEY_END,   _MOD_CTRL):  "\x1b[1;5F",   # KEY_LAST
+    (surfer.KEY_PGUP,  _MOD_CTRL):  "\x1b[5;5~",   # KEY_PREV
+    (surfer.KEY_PGDN,  _MOD_CTRL):  "\x1b[6;5~",   # KEY_NEXT
+    (surfer.KEY_DELETE, _MOD_SHIFT): "\x1b[3;2~",  # KEY_DEL_LINE
+    (surfer.KEY_DELETE, _MOD_CTRL):  "\x1b[3;5~",  # KEY_DEL_WORD
+}
+
+
+def key_bytes(kind, text, shift, ctrl=False):
+    """One surfer key event as the characters a terminal would deliver.
+
+    `ctrl` DEFAULTS TO FALSE so a caller that has not been widened still
+    works — surfer.keys() grew a fourth element, and this is called from
+    the pad cursor as well as from the key queue.
+
+    ctrl+LETTER does not arrive here as a flag: a driver has already
+    turned it into its control character, so it comes through the
+    KEY_TEXT branch as `\\x13` and pye reads it straight out of KEYMAP.
+    The flag is only ever set on keys that have no such character, which
+    is exactly the set _CHORD covers.
+    """
     if kind == surfer.KEY_TEXT:
+        # Shift+Tab is the one chord in the text branch, because Tab is
+        # delivered as the character a terminal sends rather than as a
+        # key of its own. CSI Z is the standard back-tab.
+        if shift and text == "\t":
+            return "\x1b[Z"                # pye's KEY_BACKTAB
         return text
-    seq = _KEYSEQ.get(kind, "")
-    if shift and kind in (surfer.KEY_UP, surfer.KEY_DOWN,
-                          surfer.KEY_LEFT, surfer.KEY_RIGHT):
-        return "\x1b[1;2" + seq[-1]        # pye's selection keys
-    return seq
+    mods = (_MOD_SHIFT if shift else 0) | (_MOD_CTRL if ctrl else 0)
+    if mods:
+        # AN UNBOUND COMBINATION DEGRADES ONE MODIFIER AT A TIME rather
+        # than falling straight to the bare key. ctrl+shift+Left is the
+        # case that matters: pye binds shift+Left (extend the selection)
+        # and ctrl+Left (word left) and not the pair, and dropping BOTH
+        # loses the selection the shift plainly asked for. Shift is the
+        # one kept, because it is the modifier that says what to do with
+        # the movement rather than how far to move.
+        #
+        # Falling all the way through is still right at the end of it:
+        # the person meant the key, and a keyboard that goes dead
+        # because a hand is resting on ctrl is worse than one that
+        # ignores the hand.
+        for m in (mods, mods & _MOD_SHIFT):
+            seq = _CHORD.get((kind, m))
+            if seq is not None:
+                return seq
+    return _KEYSEQ.get(kind, "")

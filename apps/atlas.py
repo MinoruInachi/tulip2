@@ -1087,7 +1087,7 @@ class Atlas(ui.App):
         # business collecting the keystrokes aimed at a dialog.
         keys = surfer.keys()
         if not (ui.pick_open() or self.lb_open):
-            for kind, text, _shift in keys:
+            for kind, text, _shift, _ctrl in keys:
                 if kind == surfer.KEY_ENTER:
                     search(self.query())
                 else:

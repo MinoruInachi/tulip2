@@ -1913,7 +1913,7 @@ class Friend(ui.App):
             note(line)
 
         def frame():
-            for kind, text, shift in surfer.keys():
+            for kind, text, shift, _ctrl in surfer.keys():
                 key(kind, text, shift)
             if state["run"]:
                 state["run"] = False

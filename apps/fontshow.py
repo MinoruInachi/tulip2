@@ -615,7 +615,7 @@ class Fontshow(ui.App):
         # surfer.keys() reports — atlas and midicontrol both do exactly
         # this. Without it the field looks perfectly normal, holds focus,
         # shows a caret, and cannot be typed into.
-        for kind, text, shift in keys:
+        for kind, text, shift, _ctrl in keys:
             if self.e_pop_open:
                 # a key while the specimen is up closes it rather than
                 # typing into a box behind a panel — the same reason the
@@ -683,7 +683,7 @@ class Fontshow(ui.App):
         # field you can type into with no caret reads as a dead box.
         self.e_q.focus(self.tabs.value == 2)
 
-        for kind, text, _shift in keys:
+        for kind, text, _shift, _ctrl in keys:
             if kind in (surfer.KEY_LEFT, surfer.KEY_PGUP, surfer.KEY_UP):
                 self.show(self.page - 1)
             elif kind in (surfer.KEY_RIGHT, surfer.KEY_PGDN, surfer.KEY_DOWN,

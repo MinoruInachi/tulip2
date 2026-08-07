@@ -228,7 +228,7 @@ class Shaders(ui.App):
         self.ui.add(self.spr)
 
     def _keys(self):
-        for kind, text, _shift in surfer.keys():
+        for kind, text, _shift, _ctrl in surfer.keys():
             if kind != surfer.KEY_TEXT or not text:
                 continue
             c = text[0].lower()

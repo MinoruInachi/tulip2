@@ -1218,7 +1218,7 @@ def key_prompt(kind, txt, _shift):
 
 def keys():
     mode = state["mode"]
-    for kind, txt, shift in surfer.keys():
+    for kind, txt, shift, _ctrl in surfer.keys():
         if mode == "pick":
             key_pick(kind, txt, shift)
         elif mode == "prompt":

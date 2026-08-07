@@ -940,6 +940,63 @@ class Repl:
                 self.key(surfer.KEY_TEXT, ch, False)
 
 
+# ------------------------------------------------------------------- CV
+# The AMYboard shell's two control-voltage jacks, each way. This is the
+# machine's spelling of them, and it exists because the SILENCE was the
+# bug: amyworld's tulipcc-compat patch installed a no-op `cv_out` on this
+# module whenever it found none — which was always — so a call that
+# reached no hardware at all looked exactly like a call that worked. A
+# DAC write that does nothing and says nothing is the worst answer there
+# is, so both of these RAISE where there is no CV.
+#
+# VOLTS FIRST, matching tulipcc and every AMYboard sketch written against
+# it. `c_amy` takes the CHANNEL first, so this flips them — which is the
+# other half of why the wrapper is worth having.
+
+
+def _cv(name):
+    """The `c_amy` entry point, or None where this build has not got it.
+
+    Asked per call rather than cached: a build either has these or does
+    not, and one attribute lookup is nothing beside an I2C transaction.
+    Web's c_amy binds neither, which is why the getattr is the portable
+    question rather than the platform name — the same shape `reboot`
+    uses for `machine.reset`."""
+    try:
+        import c_amy
+    except ImportError:
+        return None
+    return getattr(c_amy, name, None)
+
+
+def cv_out(volts, channel=0):
+    """Put `volts` on CV out `channel` (0 or 1). Nominal +/-10 V.
+
+    Raises RuntimeError where there is no CV: no GP8413 answered at
+    start, or this build has no CV path at all."""
+    fn = _cv("cv_out")
+    if fn is None:
+        raise RuntimeError("no CV on this build")
+    fn(channel, volts)               # c_amy takes the channel FIRST
+    return None
+
+
+def cv_in(channel=0):
+    """Read CV in `channel` (0 or 1), in volts.
+
+    This is what the poll task last cached — one scan per AMY block — so
+    it never touches I2C and is free to call every frame. The jack is
+    safe to +/-10 V but the ADC only RESOLVES to about +6.3 V; anything
+    above that reads +6.3, which is where a 1V/oct quantizer's top
+    octaves land. See `cv_read_task` in drivers/amy_p4.c.
+
+    Raises RuntimeError where there is no CV, for cv_out's reason."""
+    fn = _cv("cv_in")
+    if fn is None:
+        raise RuntimeError("no CV on this build")
+    return fn(channel)
+
+
 def drops():
     """Take in whatever was dragged onto the window, and SAY SO.
 
@@ -1301,7 +1358,7 @@ def main():
             # history, the same as it walks the editor's caret. Polled
             # only while the REPL is the app on screen, for exactly the
             # reason the key queue is: a game reads the pad itself.
-            for kind, text, shift in list(surfer.keys()) + pad_cursor.poll():
+            for kind, text, shift, _ctrl in list(surfer.keys()) + pad_cursor.poll():
                 repl.key(kind, text, shift)
         if app_frame is not None and app_frame() is False:
             app_frame = None

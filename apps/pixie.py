@@ -1013,7 +1013,7 @@ class Pixie(ui.App):
         """A desktop has no second finger. `+`/`-` zoom about the middle,
         the arrows pan a tenth of the box, `0` is native and `m` is the
         biggest cell there is."""
-        for kind, text, _shift in surfer.keys():
+        for kind, text, _shift, _ctrl in surfer.keys():
             if kind == surfer.KEY_TEXT:
                 if text in ("+", "="):
                     self.nudge(1)

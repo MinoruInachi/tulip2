@@ -875,7 +875,7 @@ was built for.
 every app drains the same queue.
 
 ```python
-for kind, text, shift in surfer.keys():
+for kind, text, shift, ctrl in surfer.keys():
     if kind == surfer.KEY_TEXT:
         print(text)
     elif kind == surfer.KEY_LEFT:
@@ -886,6 +886,17 @@ surfer.keys_held()          # what is down right now
 surfer.has_touch()
 surfer.touches()            # ((id, x, y), ...) — up to 5 contacts, stable ids
 ```
+
+**`ctrl+LETTER never sets `ctrl`.`** It arrives as `KEY_TEXT` holding its
+control character — `^S` is `"\x13"` — which is what a terminal puts on
+the wire and what the REPL and the editor already read. The flag is for
+the keys that have no control character of their own: ctrl+Delete,
+ctrl+arrow, ctrl+Home/End, ctrl+PgUp/PgDn. Before it existed those were
+indistinguishable from the bare key, so an app simply could not bind
+them.
+
+The tuple **was three elements**. `kind, text, shift = k` raises now —
+unpack the full width, or index.
 
 Touch reaches widgets and node handlers as single-pointer events:
 
@@ -1018,6 +1029,38 @@ the one that needs the render hook rather than a poll: the render runs
 three times faster than a frame loop, so a waveform sampled per frame
 drops two blocks in three and the transients with them. `apps/audioview.py`
 draws all four views from these.
+
+---
+
+## Control voltage
+
+```python
+import tulip
+tulip.cv_out(3.5, 0)   # VOLTS first, then the channel (0 or 1)
+tulip.cv_in(1)         # ...and back, in volts
+```
+
+The AMYboard shell's two jacks each way, on the P4 with the shell
+attached. Out is nominal ±10 V through the GP8413; in is read by the
+ADS1015 once per AMY block and cached, so `cv_in` never touches I2C and
+is free to call every frame.
+
+- **Volts first, channel second** — tulipcc's order, so a sketch written
+  for an AMYboard reads the same here. The binding underneath
+  (`c_amy.cv_out`) takes the CHANNEL first; this wrapper is the one to
+  call.
+- **Both RAISE where there is no CV** — no GP8413 answered at start, or
+  a build with no CV path (desktop, web). That is deliberate: `tulip`
+  carried a silent no-op `cv_out` for a while, and a DAC write that does
+  nothing and says nothing is indistinguishable from one that worked.
+  `amyboard.cv_out` inside a World sketch keeps the forgiving version.
+- **The input reads to about +6.3 V, not +10.** The jack is safe to
+  ±10 V but the ADC saturates above that, so a 1V/oct quantizer's top
+  octaves read flat. Calibrated on the bench (tulipcc#1284); the
+  constants are in `cv_read_task`, `drivers/amy_p4.c`.
+- To have an OSCILLATOR drive a jack rather than writing volts by hand,
+  `c_amy.set_cv_from_osc(channel, osc)` routes it and keeps it out of
+  the audio mix; channel −1 clears.
 
 ---
 

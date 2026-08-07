@@ -916,7 +916,15 @@ def _take_hotkeys():
             # back to it.
             switch = True
         else:
-            surfer._key(k[0], k[1], k[2])
+            # PUT BACK EVERY FIELD, including ones this function has no
+            # opinion about. The hotkey scan is the one place the whole
+            # machine's keys pass through, so a field dropped here is a
+            # field NO app can ever see — and it fails silently, since
+            # the key still arrives and still works, just without its
+            # modifier. ctrl was added to the event after this line was
+            # written, and re-pushing the first three would have made
+            # ctrl+Delete dead everywhere while looking perfectly fine.
+            surfer._key(k[0], k[1], k[2], k[3])
     return quit_it, switch
 
 
@@ -967,8 +975,11 @@ class PadCursor:
     you may well be sitting at with a controller and no keyboard — the
     Qw/ST Pad plugs into the same i2c connector the panel does. So the
     editor and the REPL each poll one of these and get events shaped like
-    `surfer.keys()` — the same (kind, text, shift) tuples, so nothing
-    downstream ever learns where they came from.
+    `surfer.keys()` — the same (kind, text, shift, ctrl) tuples, so
+    nothing downstream ever learns where they came from. A pad has no
+    modifier keys, so both flags are always False; they are there so the
+    two streams can be concatenated and read by one loop, which is what
+    tulip.py and edit.py both do.
 
     Only readers of TEXT do this, and it is deliberately NOT global: a
     game reads `surfer.pad()` itself, and a d-pad that also typed into
@@ -1024,7 +1035,7 @@ class PadCursor:
                 continue
             n = self.held[i]
             if n == 0 or (n >= DPAD_DELAY and (n - DPAD_DELAY) % DPAD_RATE == 0):
-                out.append((_DPAD_KEYS[i], "", False))
+                out.append((_DPAD_KEYS[i], "", False, False))
             self.held[i] = n + 1
         return out
 

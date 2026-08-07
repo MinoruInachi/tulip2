@@ -1144,7 +1144,7 @@ def key_confirm(kind, txt, _shift):
 
 
 def keys():
-    for kind, txt, shift in surfer.keys():
+    for kind, txt, shift, _ctrl in surfer.keys():
         mode = state["mode"]
         if mode == "prompt":
             key_prompt(kind, txt, shift)

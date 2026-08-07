@@ -2465,6 +2465,68 @@ mirrors the hal exactly (HID usage 0x04..0x1d is A..Z, so the character
 is usage−3). ^A/^E stay HOME/END on both, which is what the REPL's line
 editing needs and costs the editor pye's `KEY_TOGGLE` and `KEY_REDRAW`.
 
+**AND THE CHORDS ON KEYS THAT ARE NOT LETTERS WERE DEAD ON BOTH**, which
+is the same bug one layer down and hid for longer still. ctrl+letter has
+a control character to become; ctrl+**Delete** has not, so both drivers
+did the only thing they could and threw the modifier away — `chord =
+false; /* ctrl+arrow still arrows */` in the SDL hal, `break; /*
+ctrl+arrow etc: plain keys */` in `usb_input.c`. A `surfer_key` had no
+ctrl field to put it in. So ctrl+Del arrived indistinguishable from Del,
+and with it ctrl+arrow, ctrl+Home/End and ctrl+PgUp/PgDn.
+
+It was reported as ctrl+Del and shift+Del specifically, and that is not a
+coincidence: **they are the only two entries in pye's KEYMAP with no
+^-chord alternative.** `KEY_DEL_WORD` and `KEY_DEL_LINE` have one binding
+each, while KEY_FIRST/LAST/NEXT/BACKTAB all have ^T/^B/^W/^U to fall back
+on — so every other broken chord had a working synonym and looked like a
+preference rather than a fault.
+
+Three separate faults, in three places:
+
+- **shift+Del was OURS alone.** `shift` rode the event correctly from
+  both drivers all along; `vt.key_bytes` simply never spelled the
+  modifier out for anything but arrows, so Delete went out as a plain
+  `\x1b[3~` whatever you were holding.
+- **ctrl needed a field**, so `surfer_key` grew one and
+  `surfer.keys()` is a FOUR-tuple now. surfer's CLAUDE.md has the design
+  and the two rejected alternatives; the one worth repeating here is
+  that folding ctrl into the `shift` slot as a bitmask breaks nothing
+  and is wrong — `if shift:` would be true with ctrl alone held.
+- **shift+Tab was a DRIVER DISAGREEMENT**, found while widening the
+  rest: the SDL hal passed shift through on Tab and `usb_input.c`
+  cleared it (`out->shift = false`), so pye's `KEY_BACKTAB` worked on a
+  laptop and not on the panel. Exactly the split the ctrl+letter note
+  above exists to warn about, sitting three lines under it.
+
+Two rules `key_bytes` follows, and both were arrived at by getting them
+wrong first:
+
+- **ONLY EMIT A CHORD THE CONSUMER BINDS.** pye matches its KEYMAP by
+  exact string and does NOT fall back to the plain form, so an unmapped
+  `\x1b[1;5H` fails to match and then leaves its tail to be read as
+  typed text. A general xterm modifier encoder was the first cut and it
+  typed `[1;5H` into the document. Hence `vt._CHORD`, a table of what
+  pye actually maps — and `make test-edit` checks every entry against
+  `tulip_pye.Editor.KEYMAP` rather than against a second copy of the
+  string, since agreeing with itself is the one thing a hardcoded
+  expectation cannot fail to do.
+- **An unbound combination degrades ONE MODIFIER AT A TIME.**
+  ctrl+shift+Left is bound by neither, and dropping both loses the
+  selection the shift plainly asked for; shift is the one kept, because
+  it says what to do with the movement rather than how far to move.
+  Falling all the way to the bare key at the end of that is still right
+  — a keyboard that goes dead because a hand is resting on ctrl is worse
+  than one that ignores the hand.
+
+**And `ui._take_hotkeys` had to be widened or none of it would have
+worked.** It drains the whole machine's key queue looking for ^Q and
+^Tab and re-pushes everything else with `surfer._key`, so a re-push that
+copied only the first three fields would have stripped ctrl from every
+key before any app ever saw it — the key still arriving, still working,
+and its modifier silently gone machine-wide. That is the one place in
+the system where a dropped field costs everything at once, and it has a
+check of its own in `make test-edit`.
+
 Divergence so far: **syntax highlighting**. Upstream draws each line as
 one plain string and has no colour beyond the status bar and the
 selection. The fork adds a Python scanner (`tokenize()` — a scanner, not
@@ -3233,6 +3295,48 @@ off. It is a real loop and worth knowing before debugging a phantom. It
 is also why `make test-midicontrol` asserts the negative case on whether
 the app CALLED `inject`, and never on what arrived: what arrives is a
 property of the machine it is running on.
+
+## Control voltage, and the no-op that shadowed it
+
+`tulip.cv_out(volts, channel=0)` and `tulip.cv_in(channel=0)` are the
+AMYboard shell's two jacks each way. **VOLTS FIRST**, tulipcc's order, so
+a sketch written for an AMYboard reads the same here — and the binding
+under it, `c_amy.cv_out(channel, volts)`, takes them the OTHER way round,
+which is half of why the wrapper is worth having.
+
+**The other half is that the name was already taken, by a no-op.**
+`amyworld.patch_host()` installed `t.cv_out = lambda volts, channel=0:
+None` whenever the tulip module had none — and it never had one, so the
+stand-in always won. Once the amyboard app had been opened, which
+`World.__init__` does at build time, `tulip.cv_out(3.5, 0)` at the prompt
+of a board with a GP8413 on the bus wrote nothing and said nothing, for
+the rest of the session. **A DAC write that silently does nothing is
+indistinguishable from one that worked**, which is why both functions
+RAISE where there is no CV rather than returning quietly, and why the
+forgiving version stayed behind on `_Amyboard` — the object a World
+sketch actually calls, whose own bargain is that a sketch reading CV
+still runs on a laptop and just reads nothing.
+
+The general rule, since `patch_host` is additive and full of these:
+**a compat stand-in for a name tulip5 has not got yet is a name tulip5
+can never quietly grow.** Adding the real one is the fix; the guard then
+skips the stub, which is what makes the patch safe in the first place.
+
+**cv_in is bench-calibrated and cv_out must not be "fixed"**
+(tulipcc#1284, mirrored here). The measured ADC transfer is
+`raw = 20080 + 2003*V`; the constants this shipped with never described
+the hardware AND the mapping's offset was wrong the other way, so the two
+errors nearly cancelled and `cv_in` read `0.99*V - 0.61` — right except
+for a constant −0.6 V, which reads as an analog fault rather than as
+arithmetic. **Change both or neither**: either one alone is worse than
+the pair was. The ADC saturates at raw 32752, so the readable window is
+about −10 V to **+6.3 V** and a 1V/oct quantizer's top octaves read flat;
+the jack itself is fine to ±10 V, only the reading clips.
+
+`cv_out` is correct as it stands and the GP8413's **range register must
+be left alone**: the output stage is a TL074 at gain 4 with a −9.9 V
+offset, sized for the part's power-up 0–5 V range, so switching it to
+10 V would double every output and clip the positives at the op-amp rail.
 
 ## midicontrol
 

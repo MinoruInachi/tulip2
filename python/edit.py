@@ -188,8 +188,8 @@ class _TulipIO:
         """Drain surfer's key queue into pye's. Called on the way into a
         wait, so a key that arrived during the last frame is picked up
         without spending another one."""
-        for kind, text, shift in surfer.keys():
-            self.pending += vt.key_bytes(kind, text, shift)
+        for kind, text, shift, ctrl in surfer.keys():
+            self.pending += vt.key_bytes(kind, text, shift, ctrl)
             # A keystroke ends a drag's hold on the view (see _text_drag):
             # the page stays exactly where the finger left it until you go
             # back to the keyboard, and from then on the caret leads again.
@@ -207,8 +207,8 @@ class _TulipIO:
         # and _collect runs again from inside rd() every time pye asks
         # for a key and finds none, so polling it there made the repeat
         # rate a function of how often the editor happened to look.
-        for kind, text, shift in self.pad.poll():
-            self.pending += vt.key_bytes(kind, text, shift)
+        for kind, text, shift, ctrl in self.pad.poll():
+            self.pending += vt.key_bytes(kind, text, shift, ctrl)
             if self.editor is not None:
                 self.editor.pin_top = False
         self._collect()

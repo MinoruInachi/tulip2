@@ -1146,7 +1146,7 @@ class Nes(ui.App):
         and the pad reports a level -- holding `r` should not reset sixty
         times a second."""
         for k in surfer.keys():
-            kind, text, _shift = k
+            kind, text = k[0], k[1]
             if kind != surfer.KEY_TEXT or not text:
                 continue
             c = text[0].lower()

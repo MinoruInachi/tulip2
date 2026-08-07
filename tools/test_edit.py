@@ -123,6 +123,51 @@ check("backspace", vt.key_bytes(surfer.KEY_BACKSPACE, "", False), "\x7f")
 check("shift-up (select)", vt.key_bytes(surfer.KEY_UP, "", True), "\x1b[1;2A")
 check("plain text", vt.key_bytes(surfer.KEY_TEXT, "k", False), "k")
 
+# ---- 2a. the MODIFIED keys, which is the whole of ctrl+Del and friends
+#
+# EVERY CHORD IS CHECKED AGAINST pye's OWN KEYMAP rather than against a
+# second copy of the sequence written out here. Writing the string twice
+# proves the table agrees with the test and nothing else — and the bug
+# this exists to catch is precisely a sequence that no KEYMAP entry
+# matches, which pye does not report: it fails to match and then reads
+# the tail as typed text, so a wrong `\x1b[1;5H` puts `[1;5H` in the
+# document. Anything unmapped is dead input with no error anywhere.
+import tulip_pye as _pye
+
+for (kind, mods), seq in vt._CHORD.items():
+    check("chord %d/%d is in pye's KEYMAP" % (kind, mods),
+          seq in _pye.Editor.KEYMAP, True)
+
+check("ctrl-del is DEL_WORD",
+      _pye.Editor.KEYMAP[vt.key_bytes(surfer.KEY_DELETE, "", False, True)],
+      _pye.KEY_DEL_WORD)
+check("shift-del is DEL_LINE",
+      _pye.Editor.KEYMAP[vt.key_bytes(surfer.KEY_DELETE, "", True, False)],
+      _pye.KEY_DEL_LINE)
+check("ctrl-left is WORD_LEFT",
+      _pye.Editor.KEYMAP[vt.key_bytes(surfer.KEY_LEFT, "", False, True)],
+      _pye.KEY_WORD_LEFT)
+check("ctrl-home is FIRST",
+      _pye.Editor.KEYMAP[vt.key_bytes(surfer.KEY_HOME, "", False, True)],
+      _pye.KEY_FIRST)
+check("shift-tab is BACKTAB",
+      _pye.Editor.KEYMAP[vt.key_bytes(surfer.KEY_TEXT, "\t", True)],
+      _pye.KEY_BACKTAB)
+# ...and a plain Tab still indents rather than un-indenting
+check("plain tab is TAB",
+      _pye.Editor.KEYMAP[vt.key_bytes(surfer.KEY_TEXT, "\t", False)],
+      _pye.KEY_TAB)
+# An UNBOUND combination degrades ONE MODIFIER AT A TIME. pye binds
+# shift+Left and ctrl+Left and not the pair, and dropping both would lose
+# the selection the shift plainly asked for.
+check("ctrl+shift-left keeps the shift",
+      vt.key_bytes(surfer.KEY_LEFT, "", True, True), "\x1b[1;2D")
+check("ctrl-backspace falls back to plain",
+      vt.key_bytes(surfer.KEY_BACKSPACE, "", False, True), "\x7f")
+# The default is what keeps a 3-argument caller working.
+check("ctrl defaults off", vt.key_bytes(surfer.KEY_DELETE, "", False),
+      "\x1b[3~")
+
 # ---- 2b. syntax highlighting reaches the glass as per-cell colour
 import tulip_pye
 
@@ -488,6 +533,18 @@ import ui
 ui.W, ui.H            # touch it so a missing ui fails here, not later
 repl = ui.UIScreen("repl")
 repl.present()
+
+# The ctrl flag has to SURVIVE THE HOST, which is where it would be lost:
+# _take_hotkeys drains the whole machine's queue and re-pushes what it
+# does not want, so a re-push that dropped a field would leave the key
+# working and its modifier silently gone in every app at once — no error,
+# and ctrl+Delete dead everywhere while looking perfectly fine.
+surfer.keys()                                     # start from empty
+surfer._key(surfer.KEY_DELETE, "", False, True)
+ui._take_hotkeys()
+check("ctrl survives the hotkey scan",
+      [(k[0], k[2], k[3]) for k in surfer.keys()],
+      [(surfer.KEY_DELETE, False, True)])
 scr = edit.edit(FILE)
 
 
