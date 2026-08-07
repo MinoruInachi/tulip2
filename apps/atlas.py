@@ -39,13 +39,27 @@ sprites — appicon.py's rule, and the reason `clear_results()` destroys
 before it forgets. Measured cheaply: 24 tiles at 48px is ~220 KB of
 ARGB, which is nothing once and everything on the fortieth search.
 
-SAVING WRITES `assets.py`, not a loose PNG, because that is what a Tulip
-app already reads: `import assets; surfer.image(assets.SHIP_A)`. It
-MERGES — reads what is there, adds the new name, writes it back — and
-keeps the `# ASSETS` manifest comments that friend's server leaves
-behind, so a later friend round can still see what the folder has and
-will not delete it. Replacing the file instead is exactly the bug that
-cost friend an app's art.
+SAVING WRITES A PNG NAMED BY ITS ID — `PBHC4.png` — into the app folder,
+and both halves of that are deliberate.
+
+A FILE, not `assets.py`. This used to merge a `NAME = b'...'` binding
+into a generated Python module, which is what friend's art was before it
+became files; friend deleted that, and its reasons apply here word for
+word. An update rewrote the module from whatever manifest it emitted, so
+a round declaring only what it was ADDING deleted the picture the round
+before had written. A file cannot do that. It also makes the art ART —
+you can open it, edit it in pixie, drop a better one over it, or send the
+folder through World — and it costs nothing at import, where a `.py` of
+byte literals is parsed and held whether the app draws it or not.
+
+...AND THE NAME IS THE ID, because the two obvious alternatives are the
+same bug. `TILE_0106` is what `name_of` calls thirty-one different
+pictures and `tile_0106.png` is what Kenney calls them, so either one
+puts two sprites from two packs at one filename: the second overwrites
+the first and nothing anywhere says so. The id is unique across the
+library and is the same five characters printed under the picture on this
+screen, so the file in the folder, the row in atlas and the `art.node()`
+line drawing it all say the same thing.
 
 WHERE IT SAVES IS ASKED, not cycled. There used to be an `app` button
 that stepped through the folders with a `main.py` in them, which is two
@@ -189,56 +203,44 @@ def home():
     return fs.root().rstrip("/") or "/"
 
 
-def read_assets(app):
-    """-> (text, set of names already in it). Missing file is empty."""
-    try:
-        with open("%s/assets.py" % app) as f:
-            text = f.read()
-    except OSError:
-        return "", set()
-    names = set()
-    for line in text.split("\n"):
-        head = line.split("=")[0].strip()
-        # NOT isalnum(): MicroPython's str has isalpha and isdigit and
-        # NOT that one, which is in tulip5's CLAUDE.md because it took
-        # the editor down once. It raises here rather than at a redraw,
-        # but it raises just the same.
-        if (head and head.isupper()
-                and all(c.isalpha() or c.isdigit() or c == "_"
-                        for c in head)):
-            names.add(head)
-    return text, names
-
-
 def save_to(app, hit, png):
-    """Add one sprite to the folder's assets.py. -> a message.
+    """Write one sprite into the app folder as `<ID>.png`. -> a message.
 
-    MERGES rather than rewrites, and keeps the `# ASSETS` manifest lines
-    the friend server writes: that block is how a later friend round
-    knows what art the app already has, and dropping it is how the art
-    gets deleted from under code that still draws it.
+    **A PNG FILE, NOT `assets.py`.** This used to merge a `NAME = b'...'`
+    binding into a generated Python module, which is what friend's art
+    was before it became files — and friend deleted that for reasons
+    that apply here word for word: an update rewrote the module from
+    whatever manifest it emitted, so a second round that declared only
+    what it was ADDING deleted the picture the first round wrote. A file
+    cannot do that. Nothing touches `PBHC4.png` unless something writes
+    `PBHC4.png`.
+
+    It also makes the art ART: you can open it, edit it in pixie, drop a
+    better one over it, or send the folder through World — none of which
+    is true of a hundred kilobytes of byte literals in a source file the
+    VM parses whether the app draws it or not.
+
+    **AND THE NAME IS THE ID.** `hit["name"]` is `TILE_0106` for
+    thirty-one different pictures, so two of them in one folder is a
+    collision that overwrites the first and says nothing; the Kenney
+    filename has exactly the same problem. The id is unique, and it is
+    the same five characters printed under the picture on this screen —
+    so the file, the row in atlas and the code drawing it all agree.
     """
-    text, have = read_assets(app)
-    name = hit["name"]
-    if name in have:
-        return "%s is already in %s" % (name, app), C_WARN
-    body = text.rstrip("\n")
-    if not body:
-        body = ("# Art from atlas (Kenney, CC0 — kenney.nl).\n"
-                "# PNG bytes; hand one to surfer.image().")
-    # the manifest block has to stay LAST, so a new name goes above it
-    head, sep, man = body.partition("\n# ASSETS")
-    head = head.rstrip("\n") + "\n%s = %r\n" % (name, png)
-    man = (sep + man) if sep else (
-        "\n# ASSETS (the block that baked this; keep the lines you still use)")
-    man = man.rstrip("\n") + "\n#   %s = %s @ %d\n" % (name, hit["path"], TILE)
+    name = "%s.png" % (hit.get("id") or "art")
+    dest = "%s/%s" % (app, name)
     try:
-        with open("%s/assets.py" % app, "w") as f:
-            f.write(head + man)
+        os.stat(dest)
+        return "%s is already in %s" % (name, app), C_WARN
+    except OSError:
+        pass
+    try:
+        with open(dest, "wb") as f:
+            f.write(png)
         fs.sync()              # web's filesystem is not durable until this
     except OSError as e:
-        return "could not write %s: %s" % (app, e), C_WARN
-    return "saved %s to %s/assets.py" % (name, app), C_OK
+        return "could not write %s: %s" % (dest, e), C_WARN
+    return "saved %s to %s   art.node(\"%s\", x, y)" % (name, app, name), C_OK
 
 
 # ------------------------------------------------------------- searching
@@ -989,10 +991,21 @@ class Atlas(ui.App):
         # server made, not a re-encode of a decoded one.
         state["busy"] = net.post(
             SERVER + "/api/assets/pngs",
-            body=json.dumps({"paths": [h["path"]], "size": TILE}),
+            # `anim` MATCHES THE SEARCH, and it did not. The grid asks
+            # for animations and plays them, so a walk cycle is walking
+            # on screen — and this call left the flag off, so what
+            # landed in the folder was frame one, silently. You saved
+            # the thing you were watching and got a still of it.
+            #
+            # The strip is an ordinary PNG carrying an `Animation` chunk
+            # (python/anim.py), and `art.node()` reads that chunk and
+            # returns a playing filmstrip, so the saved file works as an
+            # animation with nothing else to do.
+            body=json.dumps({"paths": [h["path"]], "size": TILE,
+                             "anim": True}),
             headers={"Content-Type": "application/json"},
             done=lambda r: self.saved(r, h), timeout_ms=20000)
-        say("saving %s..." % h["name"])
+        say("saving %s..." % (h.get("id") or h["name"]))
 
     def saved(self, r, h):
         state["busy"] = None

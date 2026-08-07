@@ -33,13 +33,29 @@ surfer.init(ui.W, ui.H)
 ui.UIScreen("host").present()
 os.chdir(DRAWER)
 import atlas
+
+
+def _isfile(path):
+    """os.path is not on this MicroPython; os.stat raising IS the test."""
+    try:
+        os.stat(path)
+        return True
+    except OSError:
+        return False
 atlas.SERVER = "http://127.0.0.1:%s" % sys.argv[1]
 a = [s for s in ui.apps() if s.name == "atlas"][0].owner
 
 fails = []
 def check(w, ok, d=""):
+    # `%s` AND NOT `+`: a detail is whatever the caller had in its hand,
+    # and several of them pass a surfer Node. Concatenating raised
+    # `unsupported types for __add__: 'str', 'Node'` from inside the
+    # failure path — so a real FAIL took the whole run down with a
+    # TypeError two frames from the check that failed, and the message
+    # naming the actual problem was never printed.
     if not ok: fails.append(w)
-    print("%-52s %s%s" % (w, "ok" if ok else "FAIL", "" if ok else "  " + d))
+    print("%-52s %s%s" % (w, "ok" if ok else "FAIL",
+                          "" if ok else "  %s" % (d,)))
 
 check("quote() encodes a space", atlas.quote("space ship") == "space%20ship",
       atlas.quote("space ship"))
@@ -125,9 +141,17 @@ check("the server sent ONE strip, not one frame",
       img is not None and img.w == d3[0] * lead["frames"],
       img and (img.w, d3 and d3[0], lead["frames"]))
 a.frame()
+# THE CELLS HOLD THE **CURRENT** SEARCH, and this walked the list from
+# the search before it — `hits` is the unfiltered `walk`, the grid is
+# showing the filtered one. It only ever worked because the two happened
+# to put `lead` at the same index, which is not a property of anything:
+# it broke the day the index grew vision labels and `walk` started
+# matching sprites labelled "walking" as well as sprites with walk in
+# the path. Ask the grid what it is drawing.
 cell = None
+_cur = atlas.state["hits"]
 for i, c in enumerate(a.cells):
-    if i < len(hits) and hits[i]["path"] == lead["path"]:
+    if i < len(_cur) and _cur[i]["path"] == lead["path"]:
         cell = c
 check("...and the grid drew it as a filmstrip",
       cell is not None and cell["sprite"] is not None
@@ -238,32 +262,56 @@ for _ in range(400):
     if atlas.state["busy"] is None: break
     time.sleep(0.02)
 print("  msg:", atlas.state["msg"])
-name = atlas.state["hits"][0]["name"]
-body = open("ball/assets.py").read()
-check("save wrote assets.py", ("%s = b" % name) in body, body[:70])
-check("...and left a manifest line", ("#   %s = " % name) in body)
+# ---- WHAT LANDS IN THE FOLDER IS `<ID>.png` -----------------------------
+# Not `assets.py`, and not the Kenney filename. Both of those were the
+# same bug from opposite ends: `TILE_0106` is what name_of calls
+# thirty-one different pictures and `tile_0106.png` is what Kenney calls
+# them, so two sprites from two packs land on one name and the second
+# quietly overwrites the first. An id is unique, and it is what atlas
+# prints under the picture — so what you read on screen is what the file
+# is called and what art.node() opens.
+h0 = atlas.state["hits"][0]
+first = "%s.png" % h0["id"]
+check("save wrote <id>.png into the folder", _isfile("ball/" + first),
+      str(os.listdir("ball")))
+check("...and NOT assets.py", not _isfile("ball/assets.py"),
+      str(os.listdir("ball")))
+check("...nor the Kenney file name",
+      not _isfile("ball/" + h0["path"].rsplit("/", 1)[-1]),
+      str(os.listdir("ball")))
+check("...and the message names the file and how to draw it",
+      first in atlas.state["msg"] and "art.node" in atlas.state["msg"],
+      atlas.state["msg"])
+with open("ball/" + first, "rb") as f:
+    _b = f.read()
+check("the saved bytes are a real PNG surfer can load",
+      _b[:4] == b"\x89PNG" and surfer.image(_b) is not None, repr(_b[:8]))
 
-# saving a second one MERGES rather than replacing
+# a second save ADDS A FILE; it can neither replace nor delete the first,
+# which is the whole reason this is not a generated module any more.
 atlas.state["sel"] = 1
 a.do_save()
 for _ in range(400):
     import net; net.poll(); surfer.tick()
     if atlas.state["busy"] is None: break
     time.sleep(0.02)
-body = open("ball/assets.py").read()
-n2 = atlas.state["hits"][1]["name"]
-check("a second save MERGES, it does not replace",
-      ("%s = b" % name) in body and ("%s = b" % n2) in body)
-check("...and the manifest has both",
-      body.count("#   ") >= 2, str(body.count("#   ")))
-check("...with the manifest still LAST",
-      body.rindex("#   ") > body.rindex(" = b"))
+h1 = atlas.state["hits"][1]
+second = "%s.png" % h1["id"]
+check("a second save ADDS a file", _isfile("ball/" + second), second)
+check("...and cannot have touched the first", _isfile("ball/" + first))
+check("...and the two sprites got two different names", first != second,
+      "%s / %s" % (first, second))
 
-# and the art actually loads back
-ns = {}
-exec(open("ball/assets.py").read(), ns)
-img = surfer.image(ns[name])
-check("the saved bytes are a real PNG surfer can load", img is not None)
+# SAVING THE SAME ONE TWICE IS REFUSED rather than silently rewritten —
+# the id is the name, so there is nothing a second copy could be called.
+atlas.state["sel"] = 0
+a.do_save()
+for _ in range(400):
+    import net; net.poll(); surfer.tick()
+    if atlas.state["busy"] is None: break
+    time.sleep(0.02)
+check("saving one twice says so instead of writing it again",
+      "already in" in atlas.state["msg"], atlas.state["msg"])
 
 
 

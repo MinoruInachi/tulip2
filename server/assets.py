@@ -564,21 +564,100 @@ def fetch(path: str) -> bytes:
 # ---------------------------------------------------------------- baking
 
 # A FILE NAME, and a deliberately narrow one: it is written into an app
-# folder on somebody's Tulip, so nothing here may be a path. No slash, no
-# dot but the one before `png`, no leading underscore, 1..24 characters
-# of stem. `../../main.py` is not a near miss to be sanitised — it fails
-# the match and is refused, which is `worldstore.safe_name`'s argument
-# made one step earlier.
-_NAME = re.compile(r"[a-z][a-z0-9_]{0,23}\.png$")
+# folder on somebody's Tulip, so nothing here may be a path. `../../main.py`
+# is not a near miss to be sanitised — it fails the match and is refused,
+# which is `worldstore.safe_name`'s argument made one step earlier.
+#
+# IT ACCEPTS AN ID-SHAPED NAME NOW (`PBHC4.png`) as well as a written one
+# (`ship.png`), because the server names the file after the sprite and an
+# id is upper case and may start with a digit — `39TUJ`, `9886P`. The old
+# rule was `[a-z][a-z0-9_]{0,23}`, which refuses both of those.
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_]{0,23}\.png$")
+
+
+def art_filename(path: str) -> str:
+    """What an app folder calls this sprite: `PBHC4.png`.
+
+    **THE SPRITE NAMES ITSELF, and the alternatives are both worse.** The
+    Kenney filename is not a name — thirty-one of them are `tile_0106.png`,
+    so two sprites from two packs collide in one folder and neither says
+    which picture it is. A name the model invents (`ship.png`) reads well
+    in code and is a dead end the moment anybody asks "which ship?": it
+    survives no round trip, and an app somebody downloads from World
+    carries pictures whose provenance is gone.
+
+    An id is unique across the library, stable, and the same thing atlas
+    prints under the picture — so the file in the folder, the row in the
+    index and the code that draws it all say the same five characters.
+    """
+    return "%s.png" % (path_id(path) or "art")
+
+
+def describe_art(listing: str) -> str:
+    """`PBHC4.png` -> `PBHC4.png - slice of pizza, 18x18 orange`.
+
+    **AN ID IS OPAQUE, WHICH IS THE COST OF NAMING FILES AFTER ONE.** The
+    client sends the app folder's listing so the model knows what art is
+    already downloaded — and a bare `PBHC4.png` tells it a file exists
+    and nothing whatever about the picture. Somebody who saved a sprite
+    out of atlas and typed "I downloaded this pizza thing, make it
+    bounce" would be talking about a name the model cannot connect to a
+    pizza.
+
+    So the server says what each one IS, out of the index it already
+    holds: the vision label if that sprite has one, otherwise the Kenney
+    path, which is a description for most of the library. NO BYTES EVER
+    CROSS — the client sends five characters per picture and this fills
+    in the rest locally, which is the whole reason the id is the filename.
+
+    A name that is not an id (art from before this, or a file somebody
+    dropped in by hand) is passed through untouched. It is still a
+    picture the app has and the model still needs to know about it.
+    """
+    out = []
+    for raw in (listing or "").splitlines():
+        name = raw.strip()
+        if not name:
+            continue
+        stem = name[:-4] if name.lower().endswith(".png") else name
+        path = id_path(stem) if assetid.looks_like_id(stem) else None
+        if not path:
+            out.append(name)
+            continue
+        bits = []
+        lab = _label_name(path)
+        if lab:
+            bits.append(lab)
+        for p, wh, col, _a, _i in _load():
+            if p == path:
+                bits.append(wh + (" " + col if col else ""))
+                break
+        if path in anim_groups():
+            bits.append("an ANIMATION, %d frames"
+                        % len(anim_groups()[path][1]))
+        # The path last and only when there is no label: it is a
+        # description of last resort, and a long one.
+        if not lab:
+            bits.append(path)
+        out.append("%s - %s" % (name, ", ".join(bits)) if bits else name)
+    return "\n".join(out)
 
 
 def parse_manifest(text: str) -> tuple[list[tuple[str, str, int]], list[str]]:
-    """`ship.png = path/to/art.png @ 48` a line. -> (wants, complaints).
+    """`PBHC4 @ 48` a line. -> (wants, complaints).
 
-    The left-hand side is the FILENAME the app will open, because that
-    is what an app folder holds now — it used to be a CONSTANT, when
-    what came back was an `assets.py` binding names to byte literals.
-    Same shape, and the thing being named is the thing that exists.
+    A line NAMES A SPRITE — by id, or by its Kenney path — and gives the
+    size to bake it at. The file the app folder gets is the sprite's own
+    id (see `art_filename`), so there is no left-hand side to choose and
+    no way for the name in the folder to disagree with the picture in it.
+
+    **A LEGACY `name = ref @ size` IS ACCEPTED AND ITS NAME IGNORED.**
+    The format used to let the model pick the filename, and a model that
+    still writes one should not have its whole app refused over a
+    spelling. What it does mean is that such an answer's CODE will open
+    the name it chose, which nothing wrote — and that is caught, loudly,
+    by friend_api's "the code opens X but nothing lists it" check, which
+    is a retry with a reason rather than a broken app.
 
     Deliberately a flat, line-based format rather than JSON: the model
     writes it by hand in a fenced block, and one malformed line should
@@ -591,70 +670,69 @@ def parse_manifest(text: str) -> tuple[list[tuple[str, str, int]], list[str]]:
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        if "=" not in line:
-            bad.append("no '=' in %r" % line[:80])
-            continue
-        name, _, rest = line.partition("=")
-        name = name.strip()
+        # The legacy form's name is dropped here and nowhere else.
+        if "=" in line:
+            _old, _, line = line.partition("=")
+            line = line.strip()
         size = DEFAULT_SIZE
+        rest = line
         if "@" in rest:
             rest, _, s = rest.rpartition("@")
             try:
                 size = int(s.strip())
             except ValueError:
-                bad.append("bad size in %r" % line[:80])
+                bad.append("bad size in %r" % raw.strip()[:80])
                 continue
-        path = rest.strip().strip('"\'')
-        if not _NAME.match(name):
-            bad.append("%r is not a file name (lower case letters, digits "
-                       "and _, ending .png)" % name)
-            continue
-        if name in seen:
-            bad.append("%s appears twice" % name)
+        ref = rest.strip().strip('"\'')
+        if not ref:
+            bad.append("no sprite named in %r" % raw.strip()[:80])
             continue
         if not (4 <= size <= MAX_SIZE):
-            bad.append("%s: size %d is outside 4..%d" % (name, size, MAX_SIZE))
+            bad.append("%s: size %d is outside 4..%d" % (ref, size, MAX_SIZE))
             continue
+        path = ref
         if not exists(path):
-            # AN ID IS A PATH SPELLED THE SHORT WAY, and a model that has
-            # been handed one ("use PBHC4") will sometimes write it here
-            # rather than the path it resolved to. It names exactly one
-            # sprite, so this is a lookup and not a guess — the same
-            # silent, no-decision-to-make case as the capitalisation
-            # fix below, and refusing it would be refusing the one
-            # spelling the person actually chose.
+            # AN ID IS THE SPELLING TO PREFER, and now the usual one: it
+            # names exactly one sprite, so this is a lookup and not a
+            # guess.
             if assetid.looks_like_id(path):
                 by_id = id_path(path)
-                if by_id:
-                    wants.append((name, by_id, size))
-                    seen.add(name)
+                if not by_id:
+                    bad.append("%s: there is no sprite with that id" % ref)
                     continue
-            # CASE FIRST, because it is not a guess: the same path in a
-            # different capitalisation is that path. Silent, too -- there
-            # is nothing for anybody to decide.
-            cased = same_but_case(path)
-            if cased:
-                path = cased
-                seen.add(name)
-                wants.append((name, path, size))
-                continue
-            # The folder is wrong but the filename may be right — see
-            # by_basename. One match is an answer; several is a guess,
-            # and a guess about which picture somebody meant is worse
-            # than asking.
-            same = by_basename(path)
-            if len(same) == 1:
-                bad.append("%s: %s is really at %s - used that"
-                           % (name, path.rsplit("/", 1)[-1], same[0]))
-                path = same[0]
-            elif same:
-                bad.append("%s: no %s, and %d files share that name: %s"
-                           % (name, path, len(same), ", ".join(same[:3])))
-                continue
+                path = by_id
             else:
-                bad.append("%s: there is no such Kenney file: %s"
-                           % (name, path))
-                continue
+                # CASE FIRST, because it is not a guess: the same path in
+                # a different capitalisation is that path. Silent, too --
+                # there is nothing for anybody to decide.
+                cased = same_but_case(path)
+                if cased:
+                    path = cased
+                else:
+                    # The folder is wrong but the filename may be right —
+                    # see by_basename. One match is an answer; several is
+                    # a guess, and a guess about which picture somebody
+                    # meant is worse than asking.
+                    same = by_basename(path)
+                    if len(same) == 1:
+                        bad.append("%s: %s is really at %s - used that"
+                                   % (ref, path.rsplit("/", 1)[-1], same[0]))
+                        path = same[0]
+                    elif same:
+                        bad.append("%s: no %s, and %d files share that "
+                                   "name: %s — name it by its id instead"
+                                   % (ref, path, len(same),
+                                      ", ".join(same[:3])))
+                        continue
+                    else:
+                        bad.append("%s: there is no such Kenney file: %s"
+                                   % (ref, path))
+                        continue
+        name = art_filename(path)
+        # THE SAME SPRITE TWICE IS ONE FILE, which the old format could
+        # not express: two invented names for one path wrote it twice.
+        if name in seen:
+            continue
         seen.add(name)
         wants.append((name, path, size))
         if len(wants) >= MAX_ASSETS:

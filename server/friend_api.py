@@ -1010,11 +1010,20 @@ def _art(code: str, manifest: str, have: tuple = ()) -> dict:
     asked = set()
     for line in manifest.splitlines():
         line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
+        if not line or line.startswith("#"):
             continue
-        head = line.split("=")[0].strip()
-        if head:
-            asked.add(head)
+        # THERE IS NO LEFT-HAND SIDE ANY MORE. A line names a SPRITE and
+        # the file is that sprite's id, so what a failed line intended is
+        # derivable only when it named an id — which is the spelling the
+        # prompt asks for and the one atlas prints. This used to read
+        # `line.split("=")[0]`, the filename the model picked, and there
+        # is no longer one to pick.
+        if "=" in line:
+            _lhs, _, line = line.partition("=")
+            line = line.strip()
+        ref = line.split("@")[0].strip().strip("\"'")
+        if assets.assetid.looks_like_id(ref):
+            asked.add("%s.png" % assets.assetid.normalise(ref))
     got = {n for n, _p, _s in wants}
     for name in sorted(asked - got):
         # ONLY IF THE CODE USES IT. A manifest line for a picture the app

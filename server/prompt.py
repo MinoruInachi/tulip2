@@ -117,7 +117,7 @@ Five hooks, all optional:
   `TypeError: object with buffer protocol required`. Drawing needs
   `image_new(w, h, True)` for one with alpha.
 - **THERE IS NO `assets` MODULE. Never `import assets`.** Art is PNG
-  FILES in the app's folder, drawn with `art.node("ship.png", x, y)` —
+  FILES in the app's folder, drawn with `art.node("NM4KP.png", x, y)` —
   see the assets block below. `import assets` dies with `ImportError: no
   module named 'assets'`, and `assets.SHIP` is not a thing that has ever
   existed on this machine. (Some shipped apps say
@@ -194,13 +194,20 @@ The user asked for one difference; give them exactly that difference.
 Output the complete file and NOTHING else — no explanation, no preamble.
 
 Optionally, an assets block FIRST if the app needs pictures (see the
-art tool), then the code. Each line names a FILE the app folder will
-get, and the app opens it by that name:
+art tool), then the code. Each line is a sprite's ID and the size to
+bake it at — the five-character code the art tool returns in its first
+column:
 
 ```assets
-ship.png = 2d/Simple Space/ship_A.png @ 48
-walk.png = 2d/Platformer Art/playerRed_walk.png @ 64
+NM4KP @ 48
+7QW3Z @ 64
 ```
+
+**THE FILE IS THE ID.** `NM4KP @ 48` writes `NM4KP.png` into the app
+folder and that is what the app opens. Do not invent a name for it and
+do not use the Kenney filename: thirty-one different files in this
+library are called `tile_0106.png`, so a folder named that way cannot
+say which picture it holds, and two sprites from two packs collide.
 
 LIST ONLY THE PICTURES YOU ARE ADDING. The files already in the folder
 stay exactly as they are — this block is not a list to repeat, and
@@ -211,8 +218,14 @@ Draw them with `art`, which takes the file name and works out the rest:
 ```python
 import art
 
-self.ui.add(art.node("ship.png", 100, 80))   # a sprite
-self.ui.add(art.node("walk.png", 40, 200))   # ...and this one WALKS
+self.ui.add(art.node("NM4KP.png", 100, 80))   # a sprite
+self.ui.add(art.node("7QW3Z.png", 40, 200))   # ...and this one WALKS
+```
+
+An id is not a readable name, so say what it is where it is used:
+
+```python
+SHIP, WALKER = "NM4KP.png", "7QW3Z.png"
 ```
 
 `art.node()` returns a PLAYING animation when the file is an animated
@@ -273,7 +286,29 @@ def frame_request(request: str, app: str, files: dict[str, str] | None,
     see EDIT_PROTOCOL. The caller decides, from how long the file is.
     """
     out = []
-    if files:
+    # CODE AND ART ARE TWO DIFFERENT QUESTIONS, and lumping them under
+    # one `if files:` is why the commonest way anybody starts a project
+    # did not work. Somebody browses atlas, saves a sprite into a fresh
+    # folder, and says "I downloaded this pizza thing, make it bounce" —
+    # there is no main.py, so the client sent nothing, and the model was
+    # told "the user is making a NEW app" with no idea a pizza was
+    # sitting in the folder it was writing into.
+    code = {n: t for n, t in (files or {}).items()
+            if n != "assets" and (t or "").strip()}
+    art = (files or {}).get("assets")
+    if art:
+        # WHAT EACH ONE IS, not just that it exists. `PBHC4.png` names a
+        # picture the model has never seen and cannot guess at, so the
+        # server fills in the label and the size from the index it
+        # already has. No bytes cross for this — the client sends five
+        # characters per picture, which is the whole point of the file
+        # being named after its id.
+        try:
+            import assets as _assets
+            art = _assets.describe_art(art)
+        except Exception:            # noqa: BLE001
+            pass                     # the bare listing is still useful
+    if code:
         out.append("The user is working on an app called `%s`. Modify it to "
                    "satisfy the request — keep everything else as it is."
                    % app)
@@ -287,20 +322,20 @@ def frame_request(request: str, app: str, files: dict[str, str] | None,
         # now, so nothing is rewritten and the paragraph is gone: this is
         # a plain statement of what is there, so the model reuses a
         # picture instead of asking for a second copy of it.
-        art = files.get("assets")
-        for name, text in sorted(files.items()):
-            if name == "assets":
-                continue
+        for name, text in sorted(code.items()):
             body = (text or "")[:24000]
             out.append("<file name=\"%s\">\n%s\n</file>" % (name, body))
-        if art:
-            out.append("This app's folder already has these pictures, and "
-                       "they stay unless you overwrite them by name:\n%s\n"
-                       "Draw them with art.node(\"<name>\", x, y). Only list "
-                       "a picture in an assets block if you are ADDING it."
-                       % art)
     else:
         out.append("The user is making a NEW app called `%s`." % app)
+    if art:
+        out.append("This app's folder ALREADY HAS these pictures, and they "
+                   "stay there unless you overwrite one by name:\n%s\n"
+                   "Draw them with art.node(\"<name>\", x, y). They are "
+                   "already downloaded, so do NOT list one in an assets "
+                   "block and do not search for it again — a block is only "
+                   "for art you are ADDING. If the user is talking about a "
+                   "picture, it is almost certainly one of these."
+                   % art)
     out.append("<request>\n%s\n</request>" % request.strip())
     out.append(EDIT_PROTOCOL if edits
                else "Output the file, and nothing else.")

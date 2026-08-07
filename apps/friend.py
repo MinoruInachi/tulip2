@@ -1068,9 +1068,25 @@ def reply(text):
         # fixes your app and one that stops writing the bug.
         body["error"] = state["broke"]
         state["broke"] = None
+    # WHAT IS IN THE FOLDER — code AND art, and the gate used to be only
+    # the first. `main.py` having content meant "modify this", and
+    # anything else was sent as nothing at all; so the commonest way a
+    # project actually starts did not work. You browse atlas, save a
+    # sprite into a fresh folder, and say "I downloaded this pizza thing,
+    # can you make it bounce" — no main.py, so the listing never left the
+    # machine, and the model wrote a new app with no idea a pizza was
+    # sitting in the folder it was writing into.
+    #
+    # The two questions are separate on the server too (`frame_request`
+    # decides new-vs-modify from the CODE), so sending art alone is not
+    # mistaken for "modify this app".
+    #
+    # NAMES ONLY, NEVER BYTES. A picture is `<ID>.png` now, so this is
+    # five characters each and the server fills in what they are from
+    # its own index — see assets.describe_art.
     have = read_app(state["app"])
-    if have.get("main.py", "").strip():
-        body["files"] = have            # ...so it MODIFIES rather than rewrites
+    if have.get("main.py", "").strip() or have.get("assets"):
+        body["files"] = have
     # THINKING, and it dances. What was here said "writing it..." /
     # "changing it..." once and then sat still for the forty seconds that
     # follow, which reads as a machine that has stopped rather than one

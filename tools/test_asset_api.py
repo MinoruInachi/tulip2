@@ -290,6 +290,76 @@ if assets.labels():
 else:
     print("no labels yet — skipping the vision-label checks")
 
+
+# ---- THE FILE IN THE APP FOLDER IS THE SPRITE'S ID ----------------------
+# A manifest line names a SPRITE and the file is that sprite's id, so
+# there is no name for the model to invent and no way for the name in the
+# folder to disagree with the picture in it. The two things it replaced
+# were the same bug from opposite ends: `TILE_0106` (what name_of calls
+# thirty-one pictures) and `tile_0106.png` (what Kenney calls them) both
+# put two sprites from two packs at one filename.
+_w, _b = assets.parse_manifest("%s @ 32" % _pid)
+check("a manifest line is named by its id",
+      _w == [("%s.png" % _pid, _pizza, 32)], "%s %s" % (_w, _b))
+_w, _b = assets.parse_manifest("%s @ 18" % _pizza)
+check("...and naming the PATH gets the same file name",
+      _w and _w[0][0] == "%s.png" % _pid, str(_w))
+# The old `name = ref @ size` form still parses — a model that writes one
+# should not have its app refused over a spelling — but the name it picked
+# is dropped, and its code opening that name is caught by the "the code
+# opens X but nothing lists it" check rather than shipping broken.
+_w, _b = assets.parse_manifest("ship.png = %s @ 32" % _pid)
+check("a legacy line parses and its invented name is dropped",
+      _w and _w[0][0] == "%s.png" % _pid, str(_w))
+# ONE SPRITE IS ONE FILE, which the old format could not express: two
+# invented names for one path wrote the same picture twice.
+_w, _b = assets.parse_manifest("%s @ 32\n%s @ 48" % (_pid, _pid))
+check("the same sprite twice is one file", len(_w) == 1, str(_w))
+_w, _b = assets.parse_manifest("ZZZZ9 @ 32")
+check("an id that names nothing is refused with a reason",
+      not _w and _b and "id" in _b[0], str(_b))
+
+# ---- ...AND THE SERVER SAYS WHAT AN ID IS ------------------------------
+# Naming files after ids costs readability, and this is what buys it back.
+# The client sends the app folder's listing so the model knows what art is
+# already downloaded — five characters a picture, no bytes — and a bare
+# `PBHC4.png` says a file exists and nothing about the picture. Somebody
+# who saved a sprite out of atlas and typed "I downloaded this pizza
+# thing, make it bounce" is talking about a name the model cannot connect
+# to a pizza unless the server fills it in from the index.
+_d = assets.describe_art("%s.png\nship.png" % _pid)
+check("an id in a folder listing is described",
+      _pid in _d and "pizza" in _d.lower(), _d)
+check("...with its size, since the model is laying it out",
+      "18x18" in _d, _d)
+check("...and a name that is not an id passes through untouched",
+      "ship.png" in _d.splitlines()[1], _d)
+
+import prompt as prompt_mod                             # noqa: E402
+_new = prompt_mod.frame_request("I downloaded this pizza thing, can you "
+                                "make it bounce around", "bouncer",
+                                {"assets": "%s.png" % _pid})
+check("ART WITH NO CODE still reaches the model",
+      "%s.png" % _pid in _new, _new[:200])
+check("...described, so the request makes sense", "pizza" in _new.lower())
+check("...as a NEW app, not as one to modify",
+      "NEW app" in _new and "Modify it" not in _new, _new[:120])
+_mod = prompt_mod.frame_request("make it faster", "bouncer",
+                                {"main.py": "x = 1", "assets": "%s.png"
+                                 % _pid})
+check("...while real code still asks for a modification",
+      "Modify it" in _mod and "<file name=\"main.py\">" in _mod, _mod[:120])
+check("...and lists the art there too", "pizza" in _mod.lower())
+# THE RAW LISTING IS WHAT `have` IS BUILT FROM, so annotating must not
+# reach it: friend_api splits `files["assets"]` on newlines to decide
+# which pictures the folder already holds, and a description on the end
+# of each line would make every one of them an unknown name.
+_files = {"assets": "%s.png" % _pid}
+prompt_mod.frame_request("x", "y", _files)
+check("...and the listing the caller passed is not rewritten",
+      _files["assets"] == "%s.png" % _pid, _files["assets"])
+
+
 # THE VERDICT GOES LAST, and it used to go in the middle — so every
 # check appended below it (the `animated` filter, the exact-NAME rule,
 # the ids, the labels) printed FAIL and then exited 0 anyway. A test
