@@ -415,8 +415,22 @@ def find(query: str, limit: int = MAX_HITS,
     #
     # `name_of` is what atlas SHOWS and what a manifest line is keyed by,
     # so it is the name somebody read and typed back.
+    # ...AND A THING THAT **IS** WHAT YOU ASKED FOR BEATS A THING MERELY
+    # TAGGED WITH IT. Labels match on the description AND its search
+    # words, which is what makes recall good and what makes this tier
+    # necessary: `ui/Cursor Pack/Basic/Double/resize_e_diagonal.png` is
+    # labelled "pie slice" with `pizza` among its words — a fair tag for
+    # a diagonal wedge — and its path is SHORTER than either real
+    # pizza's, so shortest-path-first put a mouse cursor at the top of a
+    # search for `pizza` and friend would have drawn one.
+    #
+    # The test is the label's NAME, not its tags: the name is what the
+    # sprite was judged to BE and the tags are things it is like.
     want = {t.lower() for t in words}
     hits.sort(key=lambda r: (0 if r["name"].lower() in want else 1,
+                             0 if (want and all(
+                                 w in (r.get("label") or "").lower()
+                                 for w in want)) else 1,
                              len(r["path"]), r["path"]))
     total = len(hits)
     n = max(1, min(limit, MAX_HITS))
@@ -902,6 +916,14 @@ TOOL = {
                     "'tile_0106.png' and one of them is a slice of "
                     "pizza. Do not search for the file name when you "
                     "have been given an id, and never invent one.\n"
+                    "SEARCH FOR WHAT THE PICTURE IS, not for a file name. "
+                    "Every sprite has been looked at and described, so "
+                    "'pizza', 'knight', 'wheat', 'bed' all work even "
+                    "where nothing in the path says so — 25,565 of these "
+                    "files are called things like 'tile_0106.png', which "
+                    "describes nothing. Search the OBJECT you want. A hit "
+                    "shows its description in the last column, so you can "
+                    "tell which of several is the one you meant.\n"
                     "COLOUR IS A SEARCH TERM: every sprite carries its "
                     "dominant colour, so 'green grass', 'red button', "
                     "'blue tile' all work. The twelve words are black, "

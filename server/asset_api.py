@@ -80,7 +80,12 @@ def health() -> dict:
             # answers every search exactly as it did before and simply
             # never resolves an id, which is a deploy failure with no
             # symptom until somebody tries to use one.
-            "ids": sum(1 for _p, _w, _c, _a, i in assets._load() if i)}
+            "ids": sum(1 for _p, _w, _c, _a, i in assets._load() if i),
+            # ...and the LABELS, for the same reason again: a deploy that
+            # shipped without them answers every path search exactly as
+            # it did before and simply never finds a pizza, which is a
+            # failure with no symptom until somebody looks for one.
+            "labels": len(assets.labels())}
 
 
 @app.get("/api/assets/search")

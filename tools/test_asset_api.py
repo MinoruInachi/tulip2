@@ -335,6 +335,25 @@ check("...with its size, since the model is laying it out",
 check("...and a name that is not an id passes through untouched",
       "ship.png" in _d.splitlines()[1], _d)
 
+# A THING THAT **IS** WHAT YOU ASKED FOR BEATS A THING TAGGED WITH IT.
+# Labels match on the description and its search words both, which is
+# what makes recall good and exactly what makes this tier necessary: a
+# resize cursor is labelled "pie slice" with `pizza` among its words —
+# fair enough for a diagonal wedge — and its path is SHORTER than either
+# real pizza's, so shortest-path-first put a mouse cursor at the top of
+# a search for `pizza`.
+if assets.labels():
+    _h = c.get("/api/assets/search", params={"q": "pizza"}).json()["hits"]
+    check("a real pizza outranks a thing merely tagged pizza",
+          "pizza" in (_h[0].get("label") or "").lower(),
+          "%s %s" % (_h[0].get("label"), _h[0]["path"]))
+    # ...and a PATH match still works, because most of the library is
+    # named honestly and a label is an opinion that can be wrong: this
+    # sprite is at `.../Items/wheat.png` and was labelled "yellow shield".
+    _h = c.get("/api/assets/search", params={"q": "wheat"}).json()["hits"]
+    check("...while a path that says the word still ranks",
+          "wheat" in _h[0]["path"].lower(), _h[0]["path"])
+
 import prompt as prompt_mod                             # noqa: E402
 _new = prompt_mod.frame_request("I downloaded this pizza thing, can you "
                                 "make it bounce around", "bouncer",
