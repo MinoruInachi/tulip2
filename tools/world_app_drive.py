@@ -40,6 +40,19 @@ PORT = int(os.getenv("WORLD_PORT") or "8079")
 _work = os.getenv("WORLD_WORK") or "."
 os.chdir(_work)
 
+# ...AND THE SCRATCH DIRECTORY IS THE DRAWER, not merely the place we are
+# standing. On a real machine those are the same thing at boot —
+# `fs.setup()` chdirs into `fs.root()` — and the picker asks BOTH
+# questions: it opens at the working directory and floors `..` at the
+# drawer. Leaving `fs.root()` pointing at the tester's own Tulip folder
+# made this driver the one environment where they differ for no reason,
+# which is how "at HOME the folder cannot be sent" came to pass for the
+# wrong reason: World used to pass the cwd as the floor too, so the check
+# held whatever `fs.root()` said.
+import fs                                           # noqa: E402
+_here = os.getcwd().rstrip("/") or "/"
+fs.root = lambda: _here + "/"
+
 import net                                          # noqa: E402
 import worldnet                                     # noqa: E402
 worldnet.SERVER = "http://127.0.0.1:%d" % PORT
@@ -299,6 +312,37 @@ check("...and both are open at once, which is why it has to be",
       "confirm=%s upload=%s" % (app.confirm_open, app.upload_open))
 app._ask("confirm_no")
 surfer.tick(); ui.tick(); app.frame()
+# ---- THE REPORTED BUG, exactly as it was hit ---------------------------
+# `cd("brick_em")` at the prompt, THEN open World, THEN tap upload. The
+# picker opens where you are standing, and World used to pass that as the
+# floor as well — so the app folder read as the root of everything: no
+# `..` to leave by, and `send this folder` dead because `root_ok` took it
+# for the whole drawer. Both halves of the dialog, from one line.
+#
+# It has to be driven in this order to mean anything. Descending INTO the
+# folder through the dialog (just above) is a different code path — the
+# floor was already decided when the picker opened.
+_was = os.getcwd()
+os.chdir("app_folder")
+app.open_picker("what would you like to send?", app._chose_upload)
+spin(2)
+check("opened from INSIDE an app folder, the folder is sendable",
+      ui.pick_ok_label() == "send this folder", repr(ui.pick_ok_label()))
+check("...and there is a way back up to the drawer",
+      ".." in [r[0] for r in ui.pick_rows()], str(ui.pick_rows()))
+_r2 = ui.pick_rows()
+_x2, _y2, _w2, _h2, _vx2, _vy2, _rh2 = ui.pick_layout()
+_ui2 = [r[0] for r in _r2].index("..")
+surfer._touch(_vx2 + 60, _vy2 + _ui2 * _rh2 + _rh2 // 2, surfer.TOUCH_DOWN)
+surfer._touch(_vx2 + 60, _vy2 + _ui2 * _rh2 + _rh2 // 2, surfer.TOUCH_UP)
+surfer.tick(); ui.tick(); app.frame()
+check("...which really does land on the drawer",
+      ui.pick_path().rstrip("/") == _was.rstrip("/"), ui.pick_path())
+check("...where the whole drawer is refused again",
+      ui.pick_ok_label() == "", repr(ui.pick_ok_label()))
+ui.dismiss_pick()
+os.chdir(_was)
+
 # ---- the button says WHICH THING it will send --------------------------
 # Four rules, none of which a screenshot shows, and every one of them
 # reported: one legend for two acts, no way to unpick a file, "send this
@@ -308,6 +352,8 @@ app.open_picker("what would you like to send?", app._chose_upload)
 spin(2)
 check("at HOME the folder cannot be sent", ui.pick_ok_label() == "",
       repr(ui.pick_ok_label()))
+check("...and there is nothing above home to climb to",
+      ".." not in [r[0] for r in ui.pick_rows()], str(ui.pick_rows()))
 _rows = ui.pick_rows()
 _x, _y, _w, _h, _vx, _vy, _rh = ui.pick_layout()
 _i = [r[0] for r in _rows].index("app_folder")
@@ -316,6 +362,8 @@ surfer._touch(_vx + 60, _vy + _i * _rh + _rh // 2, surfer.TOUCH_UP)
 surfer.tick(); ui.tick(); app.frame()
 check("...but inside one it offers the FOLDER",
       ui.pick_ok_label() == "send this folder", repr(ui.pick_ok_label()))
+check("...with a way back out of it",
+      ".." in [r[0] for r in ui.pick_rows()], str(ui.pick_rows()))
 _rows = ui.pick_rows()
 _fi = [r[0] for r in _rows].index("inside.txt")
 def _tap_file():

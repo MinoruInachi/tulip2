@@ -1790,6 +1790,14 @@ def _pick_listing(st):
     fs_.sort()
     if st["exts"] == ():
         fs_ = []                      # folders-only: files are not an answer
+    # EQUALITY IS THE RIGHT TEST HERE, which is worth a line because
+    # "how far up `..` goes" reads like it wants containment. It does
+    # not: going up is one `rsplit`, so a walk from `~/drawer/app` under
+    # a floor of `~/drawer` lands EXACTLY on the floor and stops. It can
+    # never step over it. Containment would only change the case where
+    # the cwd is outside the floor altogether — and there it would offer
+    # no `..` at all, stranding somebody who had `cd`'d to /tmp, which
+    # is the same complaint this whole area exists to answer.
     lead = [".."] if cwd != st["floor"] and cwd != "/" else []
     return lead, ds, fs_
 
@@ -1872,7 +1880,22 @@ def _pick_sync_ok():
     # World, where "send this folder" at home means uploading every app
     # and song on the machine. atlas keeps the default: it is choosing
     # somewhere to SAVE, and home is a perfectly good place to save.
-    at_root = st["cwd"].rstrip("/") == (st["floor"] or "").rstrip("/")
+    # A ROOT IS THE DRAWER **OR** THE HOST'S `/`, and it was only the
+    # first. That was the same answer for every caller that opened AT
+    # its floor, and World does not any more: its floor is the drawer
+    # while it opens wherever you are standing, so `..` can now reach
+    # `/` — and "send this folder" there means tarring the whole
+    # machine.
+    #
+    # What this must NOT do is refuse everything outside the drawer. A
+    # first cut said "strictly inside the floor" and took out
+    # `make test-world`, which works in a scratch directory on purpose;
+    # somebody who has deliberately `cd`'d somewhere is standing in a
+    # folder they chose, and that is a fine thing to send. Only the two
+    # directories that mean "everything" are refused.
+    floor = (st["floor"] or "/").rstrip("/") or "/"
+    here = st["cwd"].rstrip("/") or "/"
+    at_root = here == floor or here == "/"
     dir_ok = st["dirs"] and not (at_root and not st["root_ok"])
     live = picked or dir_ok
     st["ok_btn"].node.hidden = not (live and picked)

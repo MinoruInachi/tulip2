@@ -734,13 +734,26 @@ class World(ui.App):
                 ok=("send this folder", "send this file"),
                 dirs=dirs_ok, root_ok=False,
                 exts=None if only is None else (only,),
-                # THE FLOOR AND THE START ARE THE SAME PLACE. Without
-                # the floor the picker starts here and `..` climbs to
-                # `fs.root()`, so "the folder you are in" and "the
-                # folder you cannot go above" were two different
-                # directories — and `root_ok` above, which compares
-                # them, then never fired.
-                start=self._home(), floor=self._home())
+                # START HERE, BUT THE FLOOR IS THE DRAWER — two
+                # different questions, which the previous version of
+                # this line answered with one `os.getcwd()`.
+                #
+                # The cwd is not a fixed place: `fs.setup()` only puts
+                # you at the drawer to begin with, and `cd("brick_em")`
+                # at the prompt moves it. Pinning the floor to it made
+                # the floor wherever you happened to be standing — so
+                # opening this from inside an app folder offered no `..`
+                # at all (cwd == floor) AND `root_ok` read that folder
+                # as "the whole drawer" and killed `send this folder`
+                # with it. Reported exactly that way: inside brick_em,
+                # no way up and nothing uploadable.
+                #
+                # Leaving `floor` alone takes ui.pick's default,
+                # `fs.root()`, which is the thing `root_ok` is actually
+                # protecting — sending the drawer means sending every
+                # app and song on the machine. An app folder is not
+                # that; it is the likeliest thing anybody opens this for.
+                start=self._home())
 
     # ----------------------------------------------------------- upload
     def _build_upload(self):

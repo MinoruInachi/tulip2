@@ -195,6 +195,54 @@ ui.dismiss_pick()
 check("dismiss_pick closes it", not ui.pick_open())
 check("...and is safe with nothing up", ui.dismiss_pick() is None)
 
+
+# ---- OPENED BELOW THE FLOOR ---------------------------------------------
+# `start` and `floor` are two different questions and the picker is
+# routinely given two different answers: World opens where you ARE and
+# floors at the drawer. Reported from the bench, and it took both halves
+# of the dialog out at once — `cd("brick_em")` at the prompt, open World,
+# tap upload, and you are inside brick_em with no `..` to leave by and a
+# dead `send this folder` button, because World was passing os.getcwd()
+# as the floor as well as the start. The folder you have cd'd into is not
+# the root of anything.
+ui.pick(opened, exts=None, dirs=True, root_ok=False,
+        start="%s/sub" % ROOT, floor=ROOT)
+check("opened below the floor, there is a way up",
+      ".." in [r[0] for r in ui.pick_rows()], str(ui.pick_rows()))
+check("...and the folder you are standing in is a valid answer",
+      ui.pick_ok_live(), ui.pick_ok_label())
+# ...and one step up really is the floor, which is what stops `..` — the
+# walk lands ON it rather than stepping over it.
+tap(*row_xy(row_index(".."), dx=60))
+check("`..` climbs exactly to the floor", ui.pick_path() == ROOT,
+      ui.pick_path())
+check("...where it stops", ".." not in [r[0] for r in ui.pick_rows()],
+      str(ui.pick_rows()))
+check("...and root_ok=False refuses the drawer itself",
+      not ui.pick_ok_live(), ui.pick_ok_label())
+ui.dismiss_pick()
+
+# THE HOST'S ROOT IS A ROOT TOO. A picker that opens below its floor can
+# walk `..` past it to `/` — World can, now that its floor is the drawer
+# rather than wherever it opened — and "send this folder" there means
+# tarring the whole machine.
+ui.pick(opened, exts=None, dirs=True, root_ok=False, start="/", floor=ROOT)
+check("`/` is not an answer either", not ui.pick_ok_live(),
+      ui.pick_ok_label())
+ui.dismiss_pick()
+# ...but an ordinary folder outside the floor IS one. Somebody who has
+# cd'd somewhere is standing in a folder they chose on purpose, and
+# `make test-world` does exactly that in a scratch directory.
+ui.pick(opened, exts=None, dirs=True, root_ok=False, start="%s/sub" % ROOT,
+        floor="/nowhere")
+check("a folder outside the floor is still an answer", ui.pick_ok_live())
+ui.dismiss_pick()
+# ...while the default, root_ok=True, still says yes anywhere — atlas is
+# choosing somewhere to SAVE and the drawer is a fine place to save.
+ui.pick(opened, exts=(), dirs=True, start=ROOT, floor=ROOT)
+check("root_ok=True still offers the folder you are in", ui.pick_ok_live())
+ui.dismiss_pick()
+
 print("")
 if fails:
     print("PICK FAILED:")
