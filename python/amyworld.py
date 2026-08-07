@@ -263,15 +263,32 @@ class _Amyboard:
     def show_neopixels(self, seesaw_dev=0x49):
         pass
 
-    # -- the analog board, which this machine has not got. Answering
-    # zero rather than raising is the same bargain amyboard.py already
-    # makes for a board with no seesaw on the bus: a sketch that reads
-    # CV runs, it just reads nothing.
+    # -- the analog board. REAL where the machine has one — these
+    # forward to tulip's own pair, so a sketch drives the AMYboard
+    # shell's jacks exactly as it does on tulipcc — and quiet where it
+    # has not: answering zero rather than raising is the same bargain
+    # amyboard.py already makes for a board with no seesaw on the bus,
+    # so a sketch that reads CV still RUNS on a laptop, it just reads
+    # nothing. That softness belongs here, on the compat object, and
+    # not on `tulip` itself: a person typing cv_out at the prompt is
+    # asking the machine a question and deserves the error.
     def cv_out(self, volts, channel=0):
-        pass
+        t = sys.modules.get("tulip")    # never `import tulip` — it BOOTS one
+        if t is None:
+            return
+        try:
+            t.cv_out(volts, channel)
+        except RuntimeError:
+            pass                        # no CV on this bench
 
     def cv_in(self, channel=0):
-        return 0.0
+        t = sys.modules.get("tulip")
+        if t is None:
+            return 0.0
+        try:
+            return t.cv_in(channel)
+        except RuntimeError:
+            return 0.0
 
     def ads1015_raw(self, channel=0):
         return 0
@@ -558,10 +575,15 @@ def patch_host():
             t.board = lambda: "TULIP5"
         if not hasattr(t, "stderr_write"):
             t.stderr_write = lambda s: print(s)
-        if not hasattr(t, "cv_out"):
-            t.cv_out = lambda volts, channel=0: None
-        if not hasattr(t, "cv_in"):
-            t.cv_in = lambda channel=0: 0.0
+        # NO cv_out/cv_in HERE, and that absence is the point. This used
+        # to install `lambda volts, channel=0: None` — and since tulip
+        # had no cv_out of its own, the guard always fired and the no-op
+        # always won. So `tulip.cv_out(1.0, 0)` at the prompt of a
+        # machine WITH a GP8413 on the bus silently did nothing, for as
+        # long as the amyboard app had been opened once. tulip.py owns
+        # both names now and raises where there is no hardware; the
+        # forgiving version stays on `AmyBoard` below, which is the
+        # spelling a sketch uses.
 
     if not hasattr(midi, "add_callback"):
         raw = {}

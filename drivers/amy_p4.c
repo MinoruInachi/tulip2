@@ -74,7 +74,14 @@ static i2c_master_bus_handle_t shell_bus;
 static i2c_master_dev_handle_t dev_pcm9211, dev_gp8413, dev_ads1015;
 
 static bool amy_running = false;
-static bool cv_present;            /* GP8413 answered during start */
+/* TWO chips, TWO flags, because they fail SEPARATELY and one flag made
+ * the working half unreachable. Measured on the AMY_PROTO bench with an
+ * AMYboard jacked in for its CV chips: the scan answers 0x40 and 0x48
+ * and NOT 0x58 — the ADS1015 is right there and reading fine, and a
+ * single `cv_present` set from the GP8413's probe alone had cv_in
+ * refusing to answer because the DAC beside it was missing. */
+static bool cv_dac;                /* GP8413 answered during start */
+static bool cv_adc;                /* ADS1015 answered during start */
 static const char *start_fail;     /* set on hard failure; c_amy raises it */
 
 /* ------------------------------------------------------------------ */
@@ -145,7 +152,14 @@ static uint8_t *cv_map;
 
 static void gp8413_write(uint8_t channel, float sample_pm1)
 {
-    /* [-1, 1] -> nominal [-10 V, +10 V] -> [0x0000, 0x7FFF] */
+    /* [-1, 1] -> nominal [-10 V, +10 V] -> [0x0000, 0x7FFF].
+     *
+     * This is correct as it stands and the DAC's RANGE REGISTER (0x01)
+     * must be left alone: the output stage is a TL074 at gain 4 with a
+     * -9.9 V offset (30K feedback, 10K to A3V3), i.e. jack = 4*V_dac -
+     * 9.9, sized for the GP8413's power-up 0-5 V range. Switching the
+     * part to its 10 V range would double every output and clip the
+     * positives at the op-amp rail (tulipcc#1284). */
     float volts = sample_pm1 * 10.0f;
     int32_t v = (int32_t)(((volts + 10.0f) / 20.0f) * 0x8000);
     if (v < 0) v = 0;
@@ -195,9 +209,23 @@ static uint16_t ads1015_read(uint8_t reg)
 static void cv_read_task(void *arg)
 {
     (void)arg;
-    /* raw counts at the shell's front-end divider; same calibration
-     * constants the amyboard build ships */
-    const int32_t min = 1058, max = 21312;
+    /* BENCH-CALIBRATED, and both numbers below moved together because
+     * fixing either one alone makes it worse (tulipcc#1284, 2026-08-07:
+     * cv_out looped into cv_in, cv_out itself verified on a multimeter).
+     * The measured transfer is linear, raw = 20080 + 2003*V.
+     *
+     * The constants this shipped with (1058/21312) never described this
+     * hardware, and the mapping's -10.0 offset was wrong the other way —
+     * so the two errors very nearly cancelled and cv_in read about
+     * 0.99*V - 0.61: right, except for a constant -0.6 V that looked
+     * like an analog fault rather than arithmetic.
+     *
+     * The ADC saturates at raw 32752, so the READABLE window is about
+     * -10 V to +6.3 V and anything above reads +6.3. The jack is still
+     * fine to +/-10 V — only the reading clips, which is what a 1V/oct
+     * quantizer's top octaves run into. */
+    const int32_t min = 10064;      /* -5 V */
+    const int32_t max = 30096;      /* +5 V */
     /* one scan per AMY block so CV tracks the audio cadence */
     TickType_t period = (AMY_BLOCK_SIZE * configTICK_RATE_HZ
                          + AMY_SAMPLE_RATE / 2) / AMY_SAMPLE_RATE;
@@ -215,8 +243,9 @@ static void cv_read_task(void *arg)
                 vTaskDelay(pdMS_TO_TICKS(1));
             }
             int32_t raw = ads1015_read(ADS1015_REG_CONVERT);
+            /* map [min, max] -> [-5 V, +5 V] */
             cv_cached[ch] = (((float)(raw - min)) / (float)(max - min)) * 10.0f
-                            - 10.0f;
+                            - 5.0f;
         }
         xTaskDelayUntil(&last, period);
     }
@@ -277,15 +306,17 @@ static bool tulip_amy_start(void)
         start_fail = "pcm9211 register writes failed";
         return false;
     }
-    cv_present = true;      /* the shell always carries the CV chips */
+    cv_dac = cv_adc = true; /* the shell always carries both CV chips */
 #else
     /* AMY_PROTO: audio needs no bus, but the AMYboard shell's I2C can
      * be jacked in for its CV DAC/ADC. Probe, never gate: a missing
      * shell just means no CV. */
-    if (shell_bus == NULL && shell_i2c_init() != ESP_OK)
+    if (shell_bus == NULL && shell_i2c_init() != ESP_OK) {
         printf("amy: shell i2c unavailable, CV disabled\n");
-    else
-        cv_present = i2c_master_probe(shell_bus, GP8413_ADDR, 50) == ESP_OK;
+    } else {
+        cv_dac = i2c_master_probe(shell_bus, GP8413_ADDR, 50) == ESP_OK;
+        cv_adc = i2c_master_probe(shell_bus, ADS1015_ADDR, 50) == ESP_OK;
+    }
 #endif
 
     amy_config_t c = amy_default_config();
@@ -374,28 +405,31 @@ static bool tulip_amy_start(void)
     c.ram_caps_sample = MALLOC_CAP_SPIRAM;
     c.ram_caps_sysex = MALLOC_CAP_SPIRAM;
 
-    if (cv_present) {
+    /* the render hook DRIVES the DAC and the coef hook READS the ADC, so
+     * each rides on its own chip rather than on "CV is here" */
+    if (cv_dac)
         c.amy_external_render_hook = cv_render_hook;
+    if (cv_adc)
         c.amy_external_coef_hook = cv_coef_hook;
-    }
 
     amy_start(c);
 
     midi_q_install();   /* AFTER start: see midi_q.h */
     audio_tap_install();  /* ...and the output tap, for the same reason */
 
-    if (cv_present) {
+    if (cv_dac) {
         cv_map = malloc_caps(c.max_oscs, MALLOC_CAP_INTERNAL);
         if (cv_map)
             memset(cv_map, 0, c.max_oscs);
+    }
+    if (cv_adc)
         xTaskCreatePinnedToCore(cv_read_task, "amy_cv", 4096, NULL,
                                 tskIDLE_PRIORITY + 1, NULL, 0);
-    }
 #if TULIP_AMY_HW_SHELL
     printf("amy: running (shell: I2S slave on ext 512fs, MIDI uart1)\n");
 #else
-    printf("amy: running (AMY_PROTO: I2S master, MIDI uart1, cv %s)\n",
-           cv_present ? "yes" : "no");
+    printf("amy: running (AMY_PROTO: I2S master, MIDI uart1, cv out %s in %s)\n",
+           cv_dac ? "yes" : "no", cv_adc ? "yes" : "no");
 #endif
     amy_running = true;
     return true;
@@ -504,14 +538,64 @@ static mp_obj_t c_amy_midi_in(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_midi_in_obj, c_amy_midi_in);
 
-/* CV lives on the shell's I2C chips; cv_present says whether they
- * answered at start (always on the shell, probed on AMY_PROTO). */
-static void require_cv(void)
+/* CV lives on the shell's I2C chips (always there on the shell, probed
+ * on AMY_PROTO). THREE states wear one message otherwise, and they want
+ * completely different fixes: "AMY never started, so nothing was ever
+ * probed" is upstream of CV entirely, and each chip can be missing on
+ * its own. The first version said `GP8413 absent` for all of them, which
+ * is what sent a bench session looking at CV wires. */
+static void require_cv(bool have, uint8_t addr)
 {
-    if (!cv_present)
+    if (have)
+        return;
+    if (!amy_running)
         mp_raise_msg(&mp_type_RuntimeError,
-                     MP_ERROR_TEXT("no CV hardware detected (GP8413 absent)"));
+                     MP_ERROR_TEXT("AMY is not started, so CV was never "
+                                   "probed - call c_amy.start() first"));
+    /* the address is the whole content of the message, so build it */
+    mp_raise_msg_varg(&mp_type_RuntimeError,
+                      MP_ERROR_TEXT("nothing answered at 0x%02x on the shell "
+                                    "i2c bus - c_amy.i2c_scan() to see what "
+                                    "did"), addr);
 }
+
+/* Which CV chips answered at start, as (out, in). The C side prints this
+ * in its `amy: running` line — but a C printf does NOT reach the serial
+ * console in tulip mode, and the glass only carries Python's own "AMY
+ * running", which says nothing about CV. So until this existed there was
+ * no way to READ the flags cv_out and cv_in raise on, from anywhere. */
+static mp_obj_t c_amy_cv_present(void)
+{
+    mp_obj_t t[2] = {mp_obj_new_bool(cv_dac), mp_obj_new_bool(cv_adc)};
+    return mp_obj_new_tuple(2, t);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_cv_present_obj, c_amy_cv_present);
+
+/* Scan the shell i2c bus: a list of the addresses that answered.
+ *
+ * On the HARDWARE controller, deliberately — machine.SoftI2C on 32/33
+ * works, but it re-muxes those pins away from the controller and AMY
+ * then needs a reboot before it will start again. This one costs
+ * nothing and brings the bus up itself, so it answers whether or not
+ * AMY started.
+ *
+ * READ IT WITH SUSPICION: a floating SDA reads back its own last driven
+ * level and fake-ACKs EVERY address, so a scan that returns most of the
+ * range means an unwired or unpowered bus, not a full one. A short,
+ * specific list is the healthy answer — the shell's own chips are 0x40
+ * (PCM9211), 0x48 (ADS1015) and 0x58 (GP8413). */
+static mp_obj_t c_amy_i2c_scan(void)
+{
+    if (shell_bus == NULL && shell_i2c_init() != ESP_OK)
+        mp_raise_msg(&mp_type_RuntimeError,
+                     MP_ERROR_TEXT("shell i2c bus unavailable"));
+    mp_obj_t found = mp_obj_new_list(0, NULL);
+    for (uint8_t a = 0x08; a <= 0x77; a++)
+        if (i2c_master_probe(shell_bus, a, 20) == ESP_OK)
+            mp_obj_list_append(found, MP_OBJ_NEW_SMALL_INT(a));
+    return found;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_i2c_scan_obj, c_amy_i2c_scan);
 
 /* route osc -> CV channel (and silence it from the mix); channel -1
  * clears. Bound by the amy package at import, so it must not raise on
@@ -531,7 +615,7 @@ static MP_DEFINE_CONST_FUN_OBJ_2(c_amy_set_cv_from_osc_obj, c_amy_set_cv_from_os
 /* direct CV DAC write, for bench-testing the analog path from the REPL */
 static mp_obj_t c_amy_cv_out(mp_obj_t ch_in, mp_obj_t volts_in)
 {
-    require_cv();
+    require_cv(cv_dac, GP8413_ADDR);
     gp8413_write((uint8_t)mp_obj_get_int(ch_in),
                  (float)mp_obj_get_float(volts_in) / 10.0f);
     return mp_const_none;
@@ -541,7 +625,7 @@ static MP_DEFINE_CONST_FUN_OBJ_2(c_amy_cv_out_obj, c_amy_cv_out);
 /* read the cached CV input, volts */
 static mp_obj_t c_amy_cv_in(mp_obj_t ch_in)
 {
-    require_cv();
+    require_cv(cv_adc, ADS1015_ADDR);
     mp_int_t ch = mp_obj_get_int(ch_in);
     return mp_obj_new_float(ch >= 0 && ch < 2 ? cv_cached[ch] : 0.0f);
 }
@@ -1033,6 +1117,8 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_midi_hook), MP_ROM_PTR(&c_amy_midi_hook_obj)},
     {MP_ROM_QSTR(MP_QSTR_set_cv_from_osc), MP_ROM_PTR(&c_amy_set_cv_from_osc_obj)},
     {MP_ROM_QSTR(MP_QSTR_cv_out), MP_ROM_PTR(&c_amy_cv_out_obj)},
+    {MP_ROM_QSTR(MP_QSTR_cv_present), MP_ROM_PTR(&c_amy_cv_present_obj)},
+    {MP_ROM_QSTR(MP_QSTR_i2c_scan), MP_ROM_PTR(&c_amy_i2c_scan_obj)},
     {MP_ROM_QSTR(MP_QSTR_cv_in), MP_ROM_PTR(&c_amy_cv_in_obj)},
     {MP_ROM_QSTR(MP_QSTR_ticks_ms), MP_ROM_PTR(&c_amy_ticks_ms_obj)},
     {MP_ROM_QSTR(MP_QSTR_seq_tick), MP_ROM_PTR(&c_amy_seq_tick_obj)},
