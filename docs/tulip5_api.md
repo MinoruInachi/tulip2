@@ -617,11 +617,15 @@ n.add(child)
 n.detach()                # take it out of the tree, keep it alive
 n.destroy()
 n.damage()                # force a repaint (after retinting, say)
-n.hits(other)             # COLLISION detection: do the two nodes' on-screen
-                          # footprints overlap? (not a point test) — use
-                          # this, never your own rectangle arithmetic:
-                          # x_pos is parent-relative, hits() is absolute,
-                          # and a hidden node correctly never collides
+n.hits(other)             # COLLISION detection: do the two nodes overlap
+                          # ON THE INK? Boxes first, then a sprite or
+                          # filmstrip answers from its image's alpha, so
+                          # transparent pixels do not collide — a sword
+                          # collides where it is drawn, not at the empty
+                          # corner of its square. Use this, never your
+                          # own rectangle arithmetic: x_pos is parent-
+                          # relative, hits() is absolute, and a hidden
+                          # node correctly never collides
 n.on_touch = fn           # fn(phase, x, y); phase is TOUCH_DOWN/MOVE/UP
 n.set_color(c)            # RECTS only — a silent no-op on a label
 n.set_text("...")         # labels

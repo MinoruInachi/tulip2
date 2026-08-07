@@ -133,9 +133,11 @@ Five hooks, all optional:
   `(colour, alpha)` — `img.circle(32, 32, 30, (surfer.rgb(255,70,10), 60))`
   — and `surfer.rgb(r, g, b, a)` is a TypeError.
 - **COLLISION DETECTION IS `a.hits(b)`.** Every node has it: do the two
-  nodes' on-screen footprints overlap, in ABSOLUTE coordinates. Never
-  write rectangle-overlap arithmetic from `x_pos`/`w` by hand — `x_pos`
-  is relative to the node's PARENT, so hand-rolled overlap goes quietly
+  nodes overlap ON THE INK, in ABSOLUTE coordinates — a sprite's
+  transparent pixels do not collide, so a diagonal sword collides where
+  it is drawn and not at the empty corner of its square. Never write
+  rectangle-overlap arithmetic from `x_pos`/`w` by hand — `x_pos` is
+  relative to the node's PARENT, so hand-rolled overlap goes quietly
   wrong the moment the two nodes live in different groups, and a hidden
   or destroyed node still "collides" in your arithmetic while `hits()`
   already answers no. `apps/parallax.py` collides its ship this way:
