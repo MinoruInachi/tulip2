@@ -199,7 +199,7 @@ app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUIL
 app-run: app
 	open "$(APP_DIR)"
 
-.PHONY: submodules mac run test test-edit bench-edit shots test-rally fontshow test-fontshow test-fontshow-glyphs test-back test-reload \
+.PHONY: submodules mac run test test-edit bench-edit shots test-rally fontshow test-fontshow test-fontshow-glyphs test-back test-reload test-timer \
         web web-run \
         esp32-p4 esp32-p4-flash \
         esp32-p4x esp32-p4x-flash esp32-p4-drums esp32-p4x-drums clean
@@ -670,6 +670,14 @@ test-reload: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 test-back: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_UNIX) $(abspath tools)/test_back.py
+
+# The SCREEN timers: app time (frozen while backgrounded, dead with the
+# quit), driven through the real ui.tick() with the clock stubbed at the
+# documented seam -- the suspension claim is the whole design and is
+# exactly what a screenshot cannot show.
+test-timer: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		$(MPY_UNIX) $(abspath tools)/test_timer.py
 
 # The glyph tab, driven: picking a face rebuilds the table, the table
 # matches Font.codepoints(), and a mono face really does carry CP437. A

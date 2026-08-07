@@ -426,6 +426,41 @@ REPL. It is still a crash — it just costs one app.
 
 ---
 
+## Timers that belong to your app
+
+```python
+t = self.ui.after(500, fn)          # fn() in half a second of APP time
+t = self.ui.soon(fn)                # next frame — the deferral idiom
+t = self.ui.every(1000, fn)         # repeats until fn returns False
+t.cancel()                          # idempotent; t.active says which
+
+if self.ui.cooldown("hit", 300):    # am I allowed to do this again yet?
+    self.bounce(a, b)               # yes — and armed the 300ms lockout
+```
+
+These run on **app time**: they freeze while your app is backgrounded,
+the way `frame()` does, and they die when it quits — so a callback can
+never fire into a destroyed screen. Milliseconds, like `task.after()`.
+
+The split from `task.py`: `task.after()` is the MACHINE's timer — wall
+clock, keeps running while you are hidden, survives your quit — which is
+right for net callbacks and chrome and wrong for an X mark that should
+fade half a second of *gameplay* later. Anything musical is neither:
+`synth.Seq` keeps time backgrounded and on the machine's one tempo.
+
+A timer callback fires from the host's tick, **after** surfer's touch
+dispatch has returned, so it may destroy nodes — the thing a touch
+handler must never do. `self.ui.soon(fn)` from a touch handler is the
+ask-then-act rule with a name. Capture loop variables by default
+argument (`lambda m=mark: m.destroy()`), or every callback in the loop
+shares the last value.
+
+A repeat that comes due late fires ONCE and re-anchors — it never
+replays the backlog — and a callback that raises is a crash like any
+other: that app quits, the traceback is recorded, `fix` is offered.
+
+---
+
 ## Telling the user something
 
 ```python

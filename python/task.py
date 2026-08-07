@@ -68,7 +68,13 @@ def _now():
 # --------------------------------------------------------------- timers
 def after(ms, fn, *args):
     """Call fn(*args) once, about `ms` from now. Returns a handle you can
-    pass to cancel(). "About", because the resolution is a frame."""
+    pass to cancel(). "About", because the resolution is a frame.
+
+    This is WALL time and MACHINE scope: it runs while your app is
+    backgrounded and still fires after your app has quit. For a timer
+    that should freeze with the app and die with it — an X mark that
+    fades, a cooldown — use the screen's own `self.ui.after()`; see
+    ui.py's timers section."""
     t = [time.ticks_add(_now(), int(ms)), fn, args, 0, False]
     _timers.append(t)
     return t

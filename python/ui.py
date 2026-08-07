@@ -879,6 +879,97 @@ QUIT_KEY = "\x11"        # ^Q — quits the app on screen, like the red x
 SWITCH_KEY = "\x1e"
 
 
+class Timer:
+    """A pending screen timer — what `scr.after()` / `scr.every()` hand
+    back. `cancel()` is idempotent and `active` says whether it can still
+    fire. Nothing else on it is API: `left` is app-time remaining in ms,
+    and a test may read it, but an app that steers by it is re-inventing
+    `every()`."""
+
+    def __init__(self, ms, fn, args, period):
+        self.fn = fn
+        self.args = args
+        self.left = int(ms)
+        self.period = int(period)
+        self.active = True
+
+    def cancel(self):
+        self.active = False
+
+
+# One frame's worth of APP TIME, for the screen timers. A module
+# function rather than inline in tick() so a headless test can replace
+# it (`ui._frame_dt = lambda: 16`) — MicroPython's C `time` module is
+# immutable, so the clock cannot be stubbed any closer to the source.
+# Clamped: a pathological stall (an import, a smoke test, a debugger)
+# advances timers by at most _DT_MAX rather than firing everything that
+# "happened" while the panel was frozen.
+_DT_MAX = 500
+_dt_anchor = [None]
+
+
+def _frame_dt():
+    now = time.ticks_ms()
+    last = _dt_anchor[0]
+    _dt_anchor[0] = now
+    if last is None:
+        return 0
+    dt = time.ticks_diff(now, last)
+    if dt < 0:
+        return 0
+    return dt if dt < _DT_MAX else _DT_MAX
+
+
+def _run_timers(scr, dt):
+    """Advance one screen's timers by dt ms and fire what came due.
+
+    Called from tick() for the CURRENT screen only, which is the whole
+    suspension story: a backgrounded app's timers freeze exactly the way
+    its frame() does, with no code of their own.
+
+    The list is REASSIGNED before anything fires, so a callback that
+    schedules a follow-up appends to the live list rather than the one
+    being walked — the same mutation-under-iteration trap task.py's
+    _run_timers documents. A repeat fires ONCE however late it is and
+    re-anchors (`due()`'s rule: anchor on the cadence, never bank a
+    BACKLOG) — a UI timer that catches up is a stutter, and drift-free
+    beats belong to the C sequencer, not here.
+
+    A callback that RAISES is deliberately not caught: it propagates out
+    of ui.tick() to tulip's _frame handler, which blames the app on
+    screen — whose timer it is, by construction — quits it and records
+    the crash for `fix`. task.py catches instead because a machine-wide
+    timer has nobody to quit; these belong to somebody."""
+    timers = scr._timers
+    if not timers:
+        return
+    due = []
+    live = []
+    for t in timers:
+        if not t.active:
+            continue                 # cancelled: falls out of the list here
+        t.left -= dt
+        if t.left > 0:
+            live.append(t)
+            continue
+        due.append(t)
+        if t.period:
+            t.left += t.period
+            if t.left <= 0:          # more than a whole period late: skip,
+                t.left = t.period    # don't replay the burst
+            live.append(t)
+        else:
+            t.active = False
+    scr._timers = live
+    for t in due:
+        if not scr.running:
+            # a callback quit the screen; quit() deadened every handle,
+            # so what is left of `due` must not fire into freed nodes
+            return
+        if t.fn is not None and t.fn(*t.args) is False and t.period:
+            t.cancel()
+
+
 def _take_hotkeys():
     """Pull the host's own chords out of the key queue.
 
@@ -945,6 +1036,14 @@ def tick():
     if quit_it and scr is not None and _order and scr is not _order[0]:
         scr.quit()
         return
+    # Screen timers run HERE, from the host's own tick — after surfer's
+    # touch dispatch has returned, before the frame — which is what makes
+    # a timer callback a safe place to destroy nodes, and `soon()` the
+    # ask-then-act idiom with a name. Only the current screen's: a
+    # backgrounded app's timers are as suspended as its frame().
+    dt = _frame_dt()
+    if scr is not None and scr.active:
+        _run_timers(scr, dt)
     if scr is not None and scr.active and scr.frame_cb is not None:
         if scr.frame_cb(scr) is False:
             scr.quit()
@@ -1130,6 +1229,8 @@ class UIScreen:
         self.game = game
         self.active = False
         self.running = True
+        self._timers = []        # this screen's Timers; see after()
+        self._cooldowns = {}     # name -> Timer; see cooldown()
         running[name] = self
         _order.append(self)
 
@@ -1159,6 +1260,69 @@ class UIScreen:
             node.y_pos = y
         self.group.add(node)
         return node
+
+    # ------------------------------------------------------------ timers
+    # APP TIME, not wall time: these advance only on frames this screen
+    # actually runs, so they freeze while the app is backgrounded and die
+    # when it quits — the two properties `task.after()` deliberately has
+    # not got. The split: task.py is the MACHINE's timer (wall clock,
+    # runs while you are hidden, survives your quit — net, chrome, slow
+    # work); these are the APP's (an X mark that fades, a cooldown, a
+    # deferred teardown). Anything musical is neither — the C sequencer
+    # (synth.Seq) keeps time backgrounded and on the machine's one tempo.
+    #
+    # Milliseconds, matching task.after(500) — one unit machine-wide,
+    # because two `after`s that disagree about what 0.5 means is a trap.
+
+    def after(self, ms, fn, *args):
+        """Call fn(*args) once, `ms` of app time from now. Returns a
+        Timer with cancel() and .active.
+
+        Fires from the host's tick, NOT from surfer's touch dispatch, so
+        the callback may destroy nodes — the thing a touch handler may
+        never do. Capture loop variables by default argument
+        (`lambda m=mark: m.destroy()`), or every callback shares the
+        loop's last value."""
+        t = Timer(ms, fn, args, 0)
+        self._timers.append(t)
+        return t
+
+    def soon(self, fn, *args):
+        """Next frame — the ask-then-act idiom with a name. What a touch
+        handler calls when it wants to do something illegal right now
+        (destroy the tree being dispatched into, present another app).
+        Unlike task.soon() it dies with this screen, so it cannot fire
+        into an app that quit in between."""
+        return self.after(0, fn, *args)
+
+    def every(self, ms, fn, *args):
+        """Call fn(*args) every `ms` of app time, until it returns False
+        or you cancel(). A late repeat fires once and re-anchors rather
+        than replaying the backlog — for drift-free beats use synth.Seq,
+        which also keeps playing while you are backgrounded."""
+        t = Timer(ms, fn, args, ms)
+        self._timers.append(t)
+        return t
+
+    def cooldown(self, name, ms):
+        """Am I allowed to do this again yet? True arms the named
+        lockout for `ms` and means go; False means still hot. One line
+        at the site of the action, in place of a flag declared in
+        build(), set at the collision and cleared in a callback:
+
+            if self.ui.cooldown("hit", 300):
+                self.bounce(a, b)
+
+        Names are the app's own; an expired entry is replaced on the
+        next ask, so the dict holds at most one Timer per distinct name
+        ever used."""
+        t = self._cooldowns.get(name)
+        if t is not None and t.active:
+            return False
+        t = Timer(ms, None, (), 0)
+        self._timers.append(t)
+        self._cooldowns[name] = t
+        return True
 
     # ------------------------------------------------------------ switch
     def present(self):
@@ -1237,6 +1401,15 @@ class UIScreen:
             return
         self.deactivate()
         self.running = False
+        # Timers die WITH the screen, deadened one by one so a handle
+        # somebody kept reads .active False rather than lying — and so a
+        # quit from inside a timer callback stops the rest of that
+        # frame's due list firing into a destroyed group (_run_timers
+        # checks scr.running between callbacks).
+        for t in self._timers:
+            t.active = False
+        del self._timers[:]
+        self._cooldowns.clear()
         running.pop(self.name, None)
         if self in _order:
             _order.remove(self)

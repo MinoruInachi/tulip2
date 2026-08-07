@@ -269,6 +269,61 @@ own drawer — since the shipped apps are frozen on two of the three
 targets and have no file to edit at all, and an offer that cannot be
 kept is worse than no offer.
 
+## App timers — `self.ui.after()`, and the split from task.py
+
+Every screen has timers of its own, because every app was hand-rolling
+`msg_at = ticks_ms()` and a compare in `frame()` (files, shaders,
+forest), and a cooldown flag on top of that is three pieces of state for
+one question:
+
+```python
+self.ui.after(500, fn)            # once, half a second of APP time on
+self.ui.soon(fn)                  # next frame — the deferral idiom, named
+self.ui.every(1000, fn)           # until fn returns False, or .cancel()
+if self.ui.cooldown("hit", 300):  # True arms the lockout and means go
+    self.bounce(a, b)
+```
+
+**APP TIME, and that is the whole design.** They are advanced in
+`ui.tick()` for the CURRENT screen only, so a backgrounded app's timers
+freeze exactly the way its `frame()` does — with no code of their own —
+and they die with the quit, deadened so a kept handle reads `.active
+False` rather than lying. That is the split from **task.py**, which is
+the MACHINE's timer: wall clock, machine scope, runs while you are
+hidden, survives your quit — right for net.py's callbacks and wrong for
+an X mark that should fade half a second of *gameplay* later, or a
+`task.soon` firing into an app that quit in between. Anything musical is
+neither: `synth.Seq` keeps time backgrounded, on the machine's one
+tempo. Milliseconds, because `task.after(500)` set the unit and two
+`after`s disagreeing about what 0.5 means is a trap.
+
+Four decisions, each forced by something already in this file:
+
+- **A callback MAY destroy nodes**, which is the quiet win: it fires
+  from the host's tick, after `surfer.tick()`'s touch dispatch has
+  returned, so `self.ui.soon(fn)` is the launcher's ask-then-act rule
+  with a name instead of a hand-rolled `self.todo` (atlas, world and
+  friend each carry one).
+- **A late repeat fires ONCE and re-anchors** — `due()`'s rule, anchor
+  on the cadence and never bank a backlog — because a UI timer that
+  catches up after a stall is a stutter. Drift-free beats are the C
+  sequencer's job.
+- **An exception is NOT caught**: it propagates to tulip's `_frame`
+  handler, which blames the app on screen — whose timer it is, by
+  construction — quits it, and records the crash for `fix`. task.py
+  catches and prints instead, because a machine-wide timer has nobody
+  to quit; these belong to somebody.
+- **A quit from inside a callback stops the rest of that frame's due
+  list** (`_run_timers` checks `scr.running` between firings), or the
+  second callback runs into the group the first one just destroyed.
+
+The clock seam is `ui._frame_dt` — a Python function precisely so a
+test can replace it, since MicroPython's C `time` module is immutable
+(the `sys` lesson). Clamped to 500 ms, so a stalled frame advances
+timers by at most that. `make test-timer` drives all of it through the
+real `ui.tick()`, suspension included — which is the half a screenshot
+cannot show.
+
 ## One file picker
 
 `ui.pick()` is the machine's file dialog, and it is ONE because there
@@ -4794,6 +4849,13 @@ make test-files   # the file manager, in a SCRATCH DIRECTORY because it
 make test-taskbar # headless: the bar's slot layout at every app count,
                   # which button is sunken, the close boxes, and that
                   # the launcher dismisses on a tap anywhere else
+make test-timer   # headless: the screen timers, through the real
+                  # ui.tick() with the clock stubbed at ui._frame_dt.
+                  # The check that matters is SUSPENSION -- a
+                  # backgrounded app's timer neither fires nor counts
+                  # down -- plus death with the quit, the no-burst
+                  # re-anchor, and an exception PROPAGATING to the
+                  # crash handler rather than being swallowed
 make test-anim    # headless: the animated-asset FORMAT -- an ordinary
                   # PNG reads as not-an-animation, a tagged one still
                   # decodes in a tool that ignores the chunk (the whole
@@ -4891,7 +4953,7 @@ make test-web     # ... in a REAL headless Chrome, driven over the
 `make test-friend`, `make test-midicontrol`, `make test-clock`,
 `make test-emoji`, `make test-pick`, `make test-files`,
 `make test-pixie`, `make test-anim`, `make test-api`, `make test-crash`,
-`make test-stdin`, `make test-nes`
+`make test-stdin`, `make test-nes`, `make test-timer`
 and `make lint` must
 stay green (`test-nes` skips itself where there is no ROM).
 `make test-web` too, on a machine with a browser and emscripten — it

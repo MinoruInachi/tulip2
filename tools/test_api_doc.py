@@ -165,6 +165,13 @@ ok("save_data", lambda: scr.save_data({"a": 1}))
 ok("load_data", lambda: scr.load_data({}))
 ok("retitle", lambda: scr.retitle("sub"))
 ok("holds_quit_key", lambda: setattr(scr, "holds_quit_key", lambda: False))
+# the screen timers — semantics are make test-timer's job; this is the
+# doc's signatures, actually called
+ok("scr.after", lambda: scr.after(500, lambda: None))
+ok("scr.soon", lambda: scr.soon(lambda: None))
+ok("scr.every+cancel", lambda: scr.every(1000, lambda: None).cancel())
+ok("timer.active", lambda: scr.after(500, lambda: None).active)
+ok("scr.cooldown", lambda: scr.cooldown("apicheck", 300))
 ok("ui.current", lambda: ui.current())
 ok("ui.apps", lambda: ui.apps())
 ok("ui.available", lambda: ui.available())
