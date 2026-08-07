@@ -51,6 +51,50 @@ check("a background quit is not resurrected", ui.current() is not g,
 check("...and we land somewhere alive", ui.current() in ui.apps(),
       str(ui.current()))
 
+
+# ---- and the app you asked for is the app that runs -------------------
+# EVERY FOLDER APP'S MODULE IS CALLED `main`, and `sys.path` accumulates
+# every folder ever launched without ever giving an entry back. `_launch`
+# used to insert a folder only when it was NEW, so an app that had run
+# before kept whatever position it already had — behind anything
+# launched since — and `__import__("main")` takes the FIRST match.
+#
+# Reported from a Tulip: download and run walker2, then `/open trippy`
+# and `/run`, and walker2 runs. Restarting friend does not help, because
+# sys.path belongs to the machine and outlives the app that changed it.
+import os                                             # noqa: E402
+ROOT = "/tmp/tulip_launch_test"
+ran = os.path.join(ROOT, "ran.txt")
+for name in ("first", "second"):
+    d = os.path.join(ROOT, name)
+    try:
+        os.makedirs(d)
+    except OSError:
+        pass
+    with open(os.path.join(d, "main.py"), "w") as f:
+        # It records WHICH folder's main.py executed, which is the only
+        # thing that can tell these apart from the outside.
+        f.write("open(%r, 'w').write(%r)\n" % (ran, name))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+
+def launched(name):
+    ui._launch(name)
+    with open(ran) as f:
+        return f.read()
+
+
+check("a folder app runs its own main.py", launched("first") == "first")
+check("...and so does the next one", launched("second") == "second")
+# THE ONE THAT WAS BROKEN: `first` is already on sys.path by now, so the
+# old code left it sitting behind `second` and imported second/main.py.
+check("...and going BACK to the first one runs the FIRST one",
+      launched("first") == "first",
+      "ran the wrong app — sys.path order")
+check("...repeatedly, in either direction",
+      launched("second") == "second" and launched("first") == "first")
+
 print()
 if fails: print("FAIL"); sys.exit(1)
 print("BACK-TO-PREVIOUS OK")

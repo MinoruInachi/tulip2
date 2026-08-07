@@ -671,8 +671,29 @@ def _launch(name):
             note_crash(name, name, tb_text(e))
             raise
         return
-    if folder not in sys.path:
-        sys.path.insert(0, folder)
+    # THE FOLDER GOES TO THE FRONT, EVERY TIME — not only when it is new.
+    #
+    # `sys.path` accumulates every folder app ever launched this session
+    # and never gives an entry back, and every folder app's module is
+    # called `main`. `__import__("main")` takes the FIRST match on the
+    # path, so `if folder not in sys.path` left an app that had run
+    # before sitting at whatever position it already had — behind
+    # anything launched since. Run trippy, then walker2, then ask for
+    # trippy again and you get WALKER2, for the rest of the session:
+    # dropping `main` from sys.modules makes the import happen again,
+    # against a path that still finds the wrong file.
+    #
+    # Reported exactly that way — "/open trippy then /run runs walker2,
+    # and restarting friend does not help". It does not help because
+    # sys.path belongs to the machine and outlives any app that changed
+    # it; only a reboot cleared it.
+    #
+    # The comment below already knew about this accumulation and fixed
+    # the half it was about (which folder's PICTURES to draw). This is
+    # the same disease in the module itself.
+    if folder in sys.path:
+        sys.path.remove(folder)
+    sys.path.insert(0, folder)
     # WHICH FOLDER IS RUNNING, for `art` to find the app's own pictures
     # in. sys.path alone is not enough: it accumulates every folder app
     # ever launched this session, so two apps that both ship a
