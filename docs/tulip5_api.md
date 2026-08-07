@@ -617,7 +617,11 @@ n.add(child)
 n.detach()                # take it out of the tree, keep it alive
 n.destroy()
 n.damage()                # force a repaint (after retinting, say)
-n.hits(other)             # do these two nodes OVERLAP? (not a point test)
+n.hits(other)             # COLLISION detection: do the two nodes' on-screen
+                          # footprints overlap? (not a point test) — use
+                          # this, never your own rectangle arithmetic:
+                          # x_pos is parent-relative, hits() is absolute,
+                          # and a hidden node correctly never collides
 n.on_touch = fn           # fn(phase, x, y); phase is TOUCH_DOWN/MOVE/UP
 n.set_color(c)            # RECTS only — a silent no-op on a label
 n.set_text("...")         # labels
