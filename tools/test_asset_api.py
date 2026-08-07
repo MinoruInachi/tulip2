@@ -379,6 +379,48 @@ check("...and the listing the caller passed is not rewritten",
       _files["assets"] == "%s.png" % _pid, _files["assets"])
 
 
+
+# ---- "THE APP HAS NO SUCH FILE" NEEDS TO KNOW WHAT THE APP HAS --------
+# `have` is the CLIENT's folder listing, so an empty one means either
+# "the folder is empty" or "nobody told me" — and the check assumed the
+# first and REFUSED the app. Reported from the bench: six pictures
+# dropped into a folder, "make something with these", and all six came
+# back as art the app "will not have", about files sitting on the disk.
+import friend_api                                       # noqa: E402
+
+_code = 'art.node("flower.png", 1, 1)\nart.node("NM4KP.png", 2, 2)'
+
+
+def _missing(files):
+    _h = tuple(n.strip() for n in (files or {}).get("assets", "").splitlines()
+               if n.strip())
+    _h += tuple(n for n in (files or ()) if n.endswith(".png"))
+    return friend_api._art(_code, "", _h, listed=files is not None)["missing"]
+
+
+check("a client that sent no listing is not contradicted",
+      _missing(None) == set(), str(_missing(None)))
+check("...but one that says the folder is EMPTY is believed",
+      _missing({}) == {"flower.png", "NM4KP.png"}, str(_missing({})))
+check("...and a listed picture is not called missing",
+      _missing({"assets": "flower.png\nNM4KP.png"}) == set())
+check("...while one it did not list still is",
+      _missing({"assets": "flower.png"}) == {"NM4KP.png"})
+
+# AND THE COMPLAINT SAYS THE RULE. A name like `flower.png` is not a near
+# miss, it is the OLD convention where the model chose what to call a
+# picture — so a reply that only says "nothing lists it" sends it off to
+# search for art the folder may already have.
+_w = friend_api._art('art.node("flower.png", 1, 1)', "", (),
+                     listed=True)["why_missing"][0]
+check("an invented name is told the naming rule",
+      "five-character id" in _w, _w[:90])
+_w = friend_api._art('art.node("NM4KP.png", 1, 1)', "", (),
+                     listed=True)["why_missing"][0]
+check("...while a well-formed id gets the plain answer",
+      "nothing lists it" in _w, _w[:90])
+
+
 # THE VERDICT GOES LAST, and it used to go in the middle — so every
 # check appended below it (the `animated` filter, the exact-NAME rule,
 # the ids, the labels) printed FAIL and then exited 0 anyway. A test

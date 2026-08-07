@@ -66,6 +66,14 @@ CREATE TABLE IF NOT EXISTS gen (
     model    TEXT,
     secs     REAL,
     tokens   TEXT,                      -- {in, out, cache} as JSON
+    sent     TEXT,                      -- THE INPUT: the user turn as the
+                                        -- model actually received it —
+                                        -- the framed request, the files
+                                        -- that rode with it and the
+                                        -- folder's art listing. `files`
+                                        -- below is the OUTPUT, which is
+                                        -- a different thing with a
+                                        -- confusingly similar name
     edits    TEXT                       -- the SEARCH/REPLACE blocks, when
                                         -- the answer was a CHANGE and not
                                         -- a rewrite. What the model sent,
@@ -119,7 +127,7 @@ def setup() -> None:
         # it. "duplicate column" is the expected answer on every boot
         # after the one that adds it, so it is not an error; anything
         # else is.
-        for col, decl in (("edits", "TEXT"),):
+        for col, decl in (("edits", "TEXT"), ("sent", "TEXT")):
             try:
                 c.execute("ALTER TABLE gen ADD COLUMN %s %s" % (col, decl))
             except sqlite3.OperationalError as exc:
@@ -154,7 +162,7 @@ def boots() -> int:
 def add(**kw) -> int:
     cols = ("ts", "ip", "app", "request", "parent", "kind", "ok", "why",
             "code", "files", "assets", "note", "model", "secs", "tokens",
-            "edits")
+            "edits", "sent")
     row = {k: kw.get(k) for k in cols}
     row["ts"] = row["ts"] or int(time.time() * 1000)
     row["ok"] = 1 if row["ok"] else 0
@@ -256,6 +264,12 @@ def get(rid: int, admin: bool = False) -> dict | None:
         # lines that moved is not reviewing the answer, it is doing
         # the diff by eye.
         d["edits"] = _col(r, "edits")
+        # WHAT WENT IN. The dashboard showed the answer in full and the
+        # question as one line of `request`, so the CONTEXT — the code
+        # being changed, which pictures the folder had — was invisible,
+        # and that context is most of what decides whether an answer was
+        # any good. An older row simply has none.
+        d["sent"] = _col(r, "sent")
         d["secs"] = r["secs"]
         d["tokens"] = json.loads(r["tokens"] or "{}")
         if admin:

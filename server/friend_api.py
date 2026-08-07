@@ -630,10 +630,16 @@ def generate(request_text: str, app_name: str,
     # to a 400-line app and a whole file to a new one.
     base = (files or {}).get("main.py") or ""
     want_edits = base.count("\n") + 1 >= EDIT_MIN_LINES
-    messages: list[dict[str, Any]] = [
-        {"role": "user",
-         "content": prompt_mod.frame_request(request_text, app_name, files,
-                                             edits=want_edits)}]
+    # KEPT, because the dashboard needs to show what went IN. This is
+    # the whole user turn as the model receives it — the request, the
+    # code being changed, and the folder's art listing with each id
+    # described — and it is the context that decides whether an answer
+    # was any good. The system prompt and the tool definitions are not
+    # here on purpose: they are the same on every row and would be most
+    # of the database.
+    framed = prompt_mod.frame_request(request_text, app_name, files,
+                                      edits=want_edits)
+    messages: list[dict[str, Any]] = [{"role": "user", "content": framed}]
 
     totals = {"in": 0, "out": 0, "cache": 0}
 
@@ -869,7 +875,7 @@ def generate(request_text: str, app_name: str,
     # ...and any key that IS a picture, so a client that sends them that
     # way instead is not a silent regression.
     have += tuple(n for n in (files or ()) if n.endswith(".png"))
-    art = _art(code, manifest, have)
+    art = _art(code, manifest, have, listed=files is not None)
     if art["missing"]:
         print("[friend] art missing for %s - asking again"
               % ", ".join(sorted(art["missing"])), flush=True)
@@ -919,7 +925,8 @@ def generate(request_text: str, app_name: str,
         code3, manifest3, note3 = split_answer(raw3)
         ok3, _why3 = validate(code3, had)
         if ok3 and code3:
-            art3 = _art(code3, manifest3, have)
+            art3 = _art(code3, manifest3, have,
+                        listed=files is not None)
             if not art3["missing"]:
                 code, manifest, note = code3, manifest3, (note3 or note)
                 art = art3
@@ -954,6 +961,7 @@ def generate(request_text: str, app_name: str,
     # UnicodeDecodeError on the rest. Two fields also means an older
     # client simply gets no art rather than a folder full of mojibake.
     return {"ok": ok, "why": why, "files": out_files,
+            "sent": framed,
             "binaries": {n: base64.b64encode(b).decode()
                          for n, b in pngs.items()},
             "note": note,
@@ -967,7 +975,8 @@ def generate(request_text: str, app_name: str,
             "tokens": totals}
 
 
-def _art(code: str, manifest: str, have: tuple = ()) -> dict:
+def _art(code: str, manifest: str, have: tuple = (),
+         listed: bool = True) -> dict:
     """Bake a manifest, and say which pictures the CODE will miss.
 
     `have` is what the app folder ALREADY holds, sent up by the client:
@@ -1058,13 +1067,46 @@ def _art(code: str, manifest: str, have: tuple = ()) -> dict:
     # nothing at all and sailed through the one guard whose job is to
     # catch a picture the app cannot open. The names worth catching here
     # are precisely the ones that are NOT well formed.
+    #
+    # ...AND ONLY WHEN WE ACTUALLY KNOW WHAT IS IN THE FOLDER. `have` is
+    # the CLIENT's listing, so an empty one means either "the folder is
+    # empty" or "nobody told me", and this check cannot tell them apart —
+    # it just assumed the first and refused the app.
+    #
+    # That is not hypothetical: a client from before the folder listing
+    # was sent for an app with no `main.py` yet sends nothing, so
+    # somebody who dropped six pictures into an empty folder and asked
+    # for something using them got all six reported as art the app "will
+    # not have" — about files sitting right there on their disk. A
+    # server that refuses a correct app because it was not told
+    # something is worse than one that lets a wrong name through, which
+    # the smoke check catches by RUNNING the app a moment later.
     for name in sorted(set(re.findall(r"""["']([A-Za-z0-9_.-]+\.png)["']""",
                                       code))):
+        if not listed:
+            break
         if name not in got and name not in have:
             out["missing"].add(name)
-            out["why_missing"].append(
-                "%s: the code opens %s but nothing lists it, and the app "
-                "has no such file" % (name, name))
+            # SAY THE RULE, not just the symptom. A name like
+            # `flower.png` is not a near miss — it is the OLD convention,
+            # where the model chose what to call a picture — and the
+            # reply that only says "nothing lists it" sends it off to
+            # search for art it may already have rather than to open the
+            # file under the name it actually has. An id is five
+            # characters from the alphabet in assetid.py; anything else
+            # was invented.
+            if not assets.assetid.looks_like_id(name[:-4]):
+                out["why_missing"].append(
+                    "%s: art files are named after the SPRITE — its "
+                    "five-character id, like NM4KP.png — and never after "
+                    "what you would call it. Either the picture is "
+                    "already in the folder under its id (open that name), "
+                    "or list the sprite in an assets block and open the "
+                    "id it gets." % name)
+            else:
+                out["why_missing"].append(
+                    "%s: the code opens %s but nothing lists it, and the "
+                    "app has no such file" % (name, name))
     if wants:
         try:
             out["pngs"], out["used"] = assets.bake(wants)
@@ -1259,7 +1301,7 @@ def do_generate(body: GenerateRequest, request: Request) -> dict:
         raise HTTPException(status_code=400,
                             detail="App names are lower case letters, "
                                    "digits and _")
-    files = body.files or None
+    files = body.files
     if files:
         if len(files) > 8:
             raise HTTPException(status_code=400, detail="Too many files")
@@ -1344,7 +1386,8 @@ def do_generate(body: GenerateRequest, request: Request) -> dict:
                     note=result["note"], model=MODEL,
                     secs=round(time.time() - started, 1),
                     tokens=result["tokens"],
-                    edits=result.get("edits") or None)
+                    edits=result.get("edits") or None,
+                    sent=result.get("sent"))
 
     if not result["ok"]:
         raise HTTPException(status_code=422,

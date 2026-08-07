@@ -1102,9 +1102,13 @@ def reply(text):
     # NAMES ONLY, NEVER BYTES. A picture is `<ID>.png` now, so this is
     # five characters each and the server fills in what they are from
     # its own index — see assets.describe_art.
-    have = read_app(state["app"])
-    if have.get("main.py", "").strip() or have.get("assets"):
-        body["files"] = have
+    # ALWAYS SENT, EVEN EMPTY, and that is the point rather than tidiness.
+    # The server uses this to decide whether a picture the code opens
+    # really is missing — and an ABSENT `files` and an EMPTY one are two
+    # different facts it cannot otherwise tell apart: "the folder has
+    # nothing in it" against "this client never told me". It assumed the
+    # first and refused apps whose art was sitting on the disk.
+    body["files"] = read_app(state["app"])
     # THINKING, and it dances. What was here said "writing it..." /
     # "changing it..." once and then sat still for the forty seconds that
     # follow, which reads as a machine that has stopped rather than one

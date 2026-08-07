@@ -552,8 +552,22 @@ The PNGs in the app's own folder, beside `main.py`:
 ```python
 import art
 
-self.ui.add(art.node("ship.png", 100, 80))   # a sprite
-self.ui.add(art.node("walk.png", 40, 200))   # ...and this one WALKS
+self.ui.add(art.node("NM4KP.png", 100, 80))   # a sprite
+self.ui.add(art.node("7QW3Z.png", 40, 200))   # ...and this one WALKS
+```
+
+**A PICTURE IS NAMED AFTER THE SPRITE IT IS**, not after what you were
+going to call it. `NM4KP` is the id atlas prints under the picture and
+the first column a Kenney search answers with; `art.node` opens a file
+like any other, so a name of your own works — but nothing else will
+know what it is. Thirty-one files in that library are called
+`tile_0106.png` and one of them is a slice of pizza, so a folder named
+that way cannot say which picture it holds, and two sprites from two
+packs collide on one name. Give a readable name to the CONSTANT
+instead:
+
+```python
+SHIP, WALKER = "NM4KP.png", "7QW3Z.png"
 ```
 
 **One call, and the file decides which kind it is.** `art.node()` reads
@@ -564,9 +578,9 @@ line of code. That is what makes Tulip Friend able to ask for "an
 animated walking guy" and use the answer without knowing what came back.
 
 ```python
-art.image("ship.png")      # the surfer Image, decoded once and cached
-art.frames("walk.png")     # 5 -- or 1 for an ordinary picture
-art.load("ship.png")       # the raw bytes
+art.image("NM4KP.png")     # the surfer Image, decoded once and cached
+art.frames("7QW3Z.png")    # 5 -- or 1 for an ordinary picture
+art.load("NM4KP.png")      # the raw bytes
 art.forget()               # free the pixels (detach the nodes FIRST)
 ```
 

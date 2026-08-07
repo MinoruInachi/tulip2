@@ -128,8 +128,25 @@ async function load() {
           + " edit(s), applied to main.py\n\n" + d.edits
           + "\n\n# ---- the result ----\n\n" + files
         : files;
+      // ...AND WHAT WENT IN, which this showed one line of. `request` is
+      // the sentence somebody typed; the CONTEXT around it — the code
+      // being changed, and which pictures the folder already had, each
+      // id described — is most of what decides whether an answer was any
+      // good, and none of it was visible. Collapsed, because the answer
+      // is still the thing you open a row to read.
+      //
+      // The system prompt and the tool definitions are deliberately not
+      // stored: they are identical on every row and would be most of the
+      // database. This is the user turn, verbatim.
+      const sent = d.sent
+        ? '<details style="margin:6px 0"><summary class=s>input · '
+          + d.sent.length + ' chars — what the model received</summary>'
+          + '<pre>' + d.sent.replace(/</g, "&lt;") + '</pre></details>'
+        : '<div class=s style="margin:6px 0">(input not recorded — this '
+          + 'row predates it)</div>';
       pre.innerHTML = '<td colspan=8>'
         + (cost ? '<div class=s style="margin:4px 0">' + cost + '</div>' : "")
+        + sent
         + '<pre>' + (body || "(nothing)").replace(/</g, "&lt;")
         + "</pre></td>";
       tr.after(pre);
