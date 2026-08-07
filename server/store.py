@@ -65,7 +65,11 @@ CREATE TABLE IF NOT EXISTS gen (
     note     TEXT,
     model    TEXT,
     secs     REAL,
-    tokens   TEXT                        -- {in, out, cache} as JSON
+    tokens   TEXT,                      -- {in, out, cache} as JSON
+    edits    TEXT                       -- the SEARCH/REPLACE blocks, when
+                                        -- the answer was a CHANGE and not
+                                        -- a rewrite. What the model sent,
+                                        -- verbatim -- `code` is the result
 );
 CREATE INDEX IF NOT EXISTS gen_ts ON gen(ts);
 CREATE INDEX IF NOT EXISTS gen_app ON gen(app);
@@ -108,6 +112,19 @@ def setup() -> None:
                     _fts = False
                 else:
                     raise
+        # COLUMNS ADDED AFTER THE FIRST DEPLOY. `CREATE TABLE IF NOT
+        # EXISTS` does nothing at all to a table that already exists, so
+        # a new column reaches a live database only through an ALTER —
+        # and this one runs against a Railway volume with real rows in
+        # it. "duplicate column" is the expected answer on every boot
+        # after the one that adds it, so it is not an error; anything
+        # else is.
+        for col, decl in (("edits", "TEXT"),):
+            try:
+                c.execute("ALTER TABLE gen ADD COLUMN %s %s" % (col, decl))
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
         c.commit()
     finally:
         c.close()
@@ -136,7 +153,8 @@ def boots() -> int:
 
 def add(**kw) -> int:
     cols = ("ts", "ip", "app", "request", "parent", "kind", "ok", "why",
-            "code", "files", "assets", "note", "model", "secs", "tokens")
+            "code", "files", "assets", "note", "model", "secs", "tokens",
+            "edits")
     row = {k: kw.get(k) for k in cols}
     row["ts"] = row["ts"] or int(time.time() * 1000)
     row["ok"] = 1 if row["ok"] else 0
@@ -181,6 +199,21 @@ def latest_for(app: str, ip: str) -> int | None:
         c.close()
 
 
+def _col(r: sqlite3.Row, name: str, default=None):
+    """A column an OLDER database file may not have yet.
+
+    `sqlite3.Row` RAISES for a name it does not carry rather than
+    answering None, so a reader that runs against a file written before
+    the matching ALTER — a rollback, a copied-down database, a boot that
+    half-finished — would take the dashboard down over a column that is
+    only ever nice to have.
+    """
+    try:
+        return r[name]
+    except (IndexError, KeyError):
+        return default
+
+
 def _public(r: sqlite3.Row) -> dict:
     """A row as anybody may see it — no IP, ever."""
     return {"id": r["id"], "ts": r["ts"], "app": r["app"],
@@ -218,6 +251,13 @@ def get(rid: int, admin: bool = False) -> dict | None:
             return None
         d = _public(r)
         d["files"] = json.loads(r["files"] or "{}")
+        # WHAT THE MODEL ACTUALLY SENT, when it sent a change rather
+        # than a rewrite. Reading a 216-line file to find the two
+        # lines that moved is not reviewing the answer, it is doing
+        # the diff by eye.
+        d["edits"] = _col(r, "edits")
+        d["secs"] = r["secs"]
+        d["tokens"] = json.loads(r["tokens"] or "{}")
         if admin:
             d["ip"] = r["ip"]
             d["why"] = r["why"]

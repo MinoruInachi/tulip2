@@ -41,7 +41,7 @@
 <div id="warn"></div>
 <table><thead><tr>
   <th>when</th><th>app</th><th>kind</th><th>asked for</th>
-  <th>result</th><th>s</th><th>ip</th>
+  <th>result</th><th>s</th><th>out</th><th>ip</th>
 </tr></thead><tbody id="rows"></tbody></table>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -95,6 +95,11 @@ async function load() {
           : '<span class=bad>' + ((r.why || "failed")).replace(/</g, "&lt;")
             + "</span>"}</td>
       <td class=s>${r.secs ?? ""}</td>
+      <!-- OUTPUT TOKENS, because they are ~76% of the bill and the
+           one number that says whether a turn was a diff or a
+           rewrite: a change to a 216-line app is ~1k either way it
+           went, and ~6k if it was reprinted. -->
+      <td class=s>${(r.tokens && r.tokens.out) ?? ""}</td>
       <td class=ip>${r.ip || ""}</td>`;
     tr.onclick = async () => {
       if (tr.nextSibling && tr.nextSibling.dataset
@@ -106,8 +111,27 @@ async function load() {
       const files = Object.entries(d.files || {})
         .map(([n, t]) => "# " + n + "\n" + (n.endsWith("assets.py")
           ? "(" + t.length + " bytes of baked art)" : t)).join("\n\n");
-      pre.innerHTML = '<td colspan=7><pre>'
-        + (files || "(nothing)").replace(/</g, "&lt;") + "</pre></td>";
+      // WHAT THE MODEL SENT COMES FIRST, and on a change that is the
+      // DIFF, not the file. Finding the two lines that moved in 216
+      // lines of result is doing the diff by eye — which is what this
+      // showed before, because the whole file was all that was stored.
+      // A rewrite has no edits and falls through to the file, as it
+      // must: there the whole file IS the answer.
+      const tk = d.tokens || {};
+      const cost = [d.secs != null ? d.secs + "s" : "",
+                    tk.out != null ? tk.out + " out" : "",
+                    tk.in != null ? tk.in + " in" : "",
+                    tk.cache ? tk.cache + " cached" : ""]
+                   .filter(Boolean).join("  ·  ");
+      const body = d.edits
+        ? "# what the model sent — " + (d.edits.match(/<<<<<<< SEARCH/g) || []).length
+          + " edit(s), applied to main.py\n\n" + d.edits
+          + "\n\n# ---- the result ----\n\n" + files
+        : files;
+      pre.innerHTML = '<td colspan=8>'
+        + (cost ? '<div class=s style="margin:4px 0">' + cost + '</div>' : "")
+        + '<pre>' + (body || "(nothing)").replace(/</g, "&lt;")
+        + "</pre></td>";
       tr.after(pre);
     };
     $("rows").append(tr);

@@ -296,6 +296,62 @@ _h = friend_api._art(_CODE, "", have=())
 check("...while one nothing has still is",
       "explosion1.png" in _h["missing"], str(_h["missing"]))
 
+print("\n== what the model SENT is kept, not just what came out")
+# The dashboard showed the whole 216-line file for a turn that changed
+# two lines, because the whole file was all the store held. `code` is
+# the RESULT; this is the answer.
+_pairs = [("rows = 18", "rows = 36"), ("cols = 24", "cols = 48")]
+_txt = friend_api.edits_text(_pairs)
+check("edits_text round-trips through the parser",
+      friend_api.parse_edits(_txt) == _pairs, _txt)
+check("...and is empty for a whole-file answer",
+      friend_api.edits_text([]) == "")
+
+# THE MIGRATION IS THE RISKY HALF: it runs against a Railway volume with
+# real rows in it, and `CREATE TABLE IF NOT EXISTS` does nothing to a
+# table that already exists — so a column added later arrives only
+# through the ALTER in setup().
+import sqlite3 as _sq                                  # noqa: E402
+import tempfile as _tmp                                # noqa: E402
+import importlib as _imp                               # noqa: E402
+_d = _tmp.mkdtemp()
+_old_db = os.environ.get("FRIEND_DB")
+os.environ["FRIEND_DB"] = os.path.join(_d, "f.db")
+import store as _store                                 # noqa: E402
+_imp.reload(_store)
+_c = _sq.connect(_store.DB)
+_c.execute("CREATE TABLE gen (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+           " ts INTEGER NOT NULL, ip TEXT, app TEXT NOT NULL,"
+           " request TEXT NOT NULL, parent INTEGER, kind TEXT NOT NULL,"
+           " ok INTEGER NOT NULL, why TEXT, code TEXT, files TEXT,"
+           " assets TEXT, note TEXT, model TEXT, secs REAL, tokens TEXT)")
+_c.execute("INSERT INTO gen (ts,app,request,kind,ok,code,files,tokens,secs)"
+           " VALUES (1,'old','written before the column','change',1,'x=1',"
+           "'{}','{}',3.0)")
+_c.commit(); _c.close()
+_store.setup()
+check("a database written before the column still opens",
+      _store.get(1)["request"] == "written before the column")
+check("...and its rows read as having no edits, not as an error",
+      _store.get(1)["edits"] is None)
+_store.setup()      # every boot after the first hits "duplicate column"
+check("...and a second boot is not an error", _store.get(1) is not None)
+_rid = _store.add(app="daleks", request="2x as dense", kind="change",
+                  ok=True, code="rows = 36\n", files={"main.py": "rows = 36\n"},
+                  tokens={"in": 900, "out": 1027, "cache": 7000}, secs=13.0,
+                  edits=_txt)
+_got = _store.get(_rid)
+check("a change stores the blocks it applied", _got["edits"] == _txt)
+check("...and the detail carries what a turn COST",
+      _got["secs"] == 13.0 and _got["tokens"]["out"] == 1027, str(_got.get("tokens")))
+check("...and so does the list the dashboard renders",
+      (_store.recent(5, admin=True)[0].get("tokens") or {}).get("out") == 1027)
+if _old_db is None:
+    os.environ.pop("FRIEND_DB", None)
+else:
+    os.environ["FRIEND_DB"] = _old_db
+_imp.reload(_store)
+
 print("\n== the guidance describes the format the server ACCEPTS")
 # The system prompt and this block are concatenated into one system
 # text, and they disagreed: prompt.py says "THERE IS NO assets module"

@@ -239,6 +239,18 @@ def apply_edits(original: str, edits: list[tuple[str, str]]) -> tuple[str, str]:
     return text, ""
 
 
+def edits_text(edits: list[tuple[str, str]]) -> str:
+    """The blocks back as text, for the log and the dashboard.
+
+    Rebuilt from the parsed pairs rather than sliced out of the answer,
+    so what is stored is exactly what was APPLIED — an answer's prose,
+    its assets block and any near-miss the retry replaced are not part
+    of the change and should not be shown as though they were.
+    """
+    return "\n".join("<<<<<<< SEARCH\n%s\n=======\n%s\n>>>>>>> REPLACE"
+                     % (find, put) for find, put in edits)
+
+
 def resolve_answer(raw: str, base: str,
                    want_edits: bool) -> tuple[str, str, str, str]:
     """An answer -> (code, manifest, note, complaint).
@@ -721,6 +733,11 @@ def generate(request_text: str, app_name: str,
         stop = getattr(resp, "stop_reason", "")
 
     code, manifest, note, edit_why = resolve_answer(raw, base, want_edits)
+    # WHAT THE MODEL ACTUALLY SENT, kept for the dashboard. `code` is
+    # the RESULT; reading a 216-line file to find the two lines that
+    # moved is doing the diff by eye. Empty when the answer was a
+    # whole file, which is exactly what parse_edits returns for one.
+    applied = parse_edits(raw) if (want_edits and not edit_why) else []
     ok, why = validate(code, had)
     if edit_why:
         # An edit that would not apply is not "no code in the answer" —
@@ -768,6 +785,7 @@ def generate(request_text: str, app_name: str,
                       if getattr(b, "type", "") == "text")
         code2, manifest2, note2 = split_answer(raw)
         if code2:
+            applied = []      # the retry sent a whole file after all
             code, note = code2, (note2 or note)
             manifest = manifest2 or manifest
         ok, why = validate(code, had)
@@ -945,6 +963,7 @@ def generate(request_text: str, app_name: str,
             # to the client: an app that failed to parse is not something
             # to write into somebody's folder.
             "raw_code": code,
+            "edits": edits_text(applied),
             "tokens": totals}
 
 
@@ -1315,7 +1334,8 @@ def do_generate(body: GenerateRequest, request: Request) -> dict:
                     files=result["files"], assets=result["assets"],
                     note=result["note"], model=MODEL,
                     secs=round(time.time() - started, 1),
-                    tokens=result["tokens"])
+                    tokens=result["tokens"],
+                    edits=result.get("edits") or None)
 
     if not result["ok"]:
         raise HTTPException(status_code=422,
