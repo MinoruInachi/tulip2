@@ -213,7 +213,15 @@ def load_ids():
         with open(OUT, encoding="utf-8") as f:
             for line in f:
                 p = line.rstrip("\n").split("\t")
-                if len(p) >= 5 and p[0] and p[4]:
+                # ...AND ONLY IF IT IS STILL A LEGAL ID. An id the
+                # current rule cannot READ is not an id — it is a string
+                # that will never resolve — so it is re-minted rather
+                # than preserved. That is what re-issued the 9,657
+                # all-letter codes the first cut of code_for produced,
+                # and it is how any future tightening reaches the rows
+                # that need it without a migration of its own.
+                if (len(p) >= 5 and p[0] and p[4]
+                        and assetid.looks_like_id(p[4])):
                     out[p[0]] = p[4]
     except OSError:
         pass

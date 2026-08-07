@@ -52,11 +52,31 @@ def _code(seed: bytes) -> str:
 
 
 def code_for(path: str, probe: int = 0) -> str:
-    """The ID this path wants. `probe` is the collision escape hatch."""
+    """The ID this path wants. `probe` is the collision escape hatch.
+
+    **EVERY ID CONTAINS A DIGIT, and that is not decoration — it is what
+    makes `looks_like_id` sound.** Without it the alphabet is 24 letters
+    and 8 digits, so (24/32)^5 = 23.7% of codes come out all-letters:
+    measured on the real library, 9,657 of 39,713. Those cannot be told
+    apart from an ordinary five-letter word, so `looks_like_id` refused
+    them — and a quarter of the library became unreachable by the very
+    name atlas prints under it. `GVVBT` resolved to nothing at all.
+
+    Rejection sampling rather than forcing a digit into a fixed slot,
+    which would bias the shape of every id; 76% pass first time. What it
+    buys is worth more than the 24% of the space it gives up: no English
+    word can ever be mistaken for an id, and no id can ever be missed,
+    both by construction rather than by a lookup that might be stale.
+    """
     seed = path.encode("utf-8")
     if probe:
         seed += b"\x00" + str(probe).encode("ascii")
-    return _code(seed)
+    n = 0
+    while True:
+        c = _code(seed if not n else seed + b"#" + str(n).encode("ascii"))
+        if any(ch.isdigit() for ch in c):
+            return c
+        n += 1
 
 
 def assign(paths, taken: dict | None = None) -> dict:
@@ -86,8 +106,9 @@ def assign(paths, taken: dict | None = None) -> dict:
 def looks_like_id(s: str) -> bool:
     """Is this word an ID rather than a search term?
 
-    Deliberately strict: five characters, all in the alphabet, and at
-    least one digit. Without the digit test, real words of the right
+    Five characters, all in the alphabet, and at least one digit —
+    which `code_for` guarantees, so this is EXACT and not a heuristic.
+    Without the digit test, real words of the right
     length get eaten — the library has sprites whose paths contain
     `stone`, `chest`, `arrow`... and a search for `chest` that silently
     became an exact-ID lookup returning nothing is the worst kind of

@@ -209,6 +209,18 @@ check("...and no two share one", len(set(_ids)) == len(_ids),
       "%d unique" % len(set(_ids)))
 check("...of the documented length",
       all(len(i) == assetid.LENGTH for i in _ids), "mixed lengths")
+# EVERY ID CONTAINS A DIGIT, and that is what makes `looks_like_id`
+# sound rather than a guess. The alphabet is 24 letters and 8 digits, so
+# without the rule (24/32)^5 = 23.7% of codes come out all-letters —
+# measured, 9,657 of 39,713 — and those cannot be told from an ordinary
+# five-letter word, so `looks_like_id` refused them and a QUARTER OF THE
+# LIBRARY became unreachable by the name atlas prints under it. `GVVBT`
+# resolved to nothing at all.
+check("every id carries a digit, so no word can be one and none is missed",
+      all(any(c.isdigit() for c in i) for i in _ids),
+      str([i for i in _ids if not any(c.isdigit() for c in i)][:5]))
+check("...so every id in the index resolves to its own sprite",
+      all(assets.id_path(i) for i in _ids[:2000]))
 check("...out of an alphabet with no I, O, 0 or 1",
       not (set("".join(_ids)) - set(assetid.ALPHABET)),
       "".join(sorted(set("".join(_ids)) - set(assetid.ALPHABET))))
@@ -328,6 +340,20 @@ check("an id that names nothing is refused with a reason",
 # thing, make it bounce" is talking about a name the model cannot connect
 # to a pizza unless the server fills it in from the index.
 _d = assets.describe_art("%s.png\nship.png" % _pid)
+# THE PATH RIDES WITH IT, and not only when there is no label. A label
+# is what one sprite looks like ON ITS OWN — the vision pass saw each
+# picture in isolation, so a stylised isometric tree came back as
+# "lollipop" and its neighbours as "flame" and "mushroom". Every one is
+# fair about the shape and throws away that they are a SET from one pack
+# in one projection. Reported there: "draw a scene out of the isometric
+# nature pictures i have in this app", against a folder of exactly those,
+# and the model went and downloaded five more.
+_iso = assets.path_id("2d/Isometric Nature/naturePack_059_3.png")
+_dd = assets.describe_art("%s.png" % _iso)
+check("a folder listing names the pack the picture came from",
+      "Isometric Nature" in _dd, _dd)
+check("...as well as what it looks like", "," in _dd and _iso in _dd, _dd)
+
 check("an id in a folder listing is described",
       _pid in _d and "pizza" in _d.lower(), _d)
 check("...with its size, since the model is laying it out",

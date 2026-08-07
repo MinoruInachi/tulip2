@@ -649,10 +649,24 @@ def describe_art(listing: str) -> str:
         if path in anim_groups():
             bits.append("an ANIMATION, %d frames"
                         % len(anim_groups()[path][1]))
-        # The path last and only when there is no label: it is a
-        # description of last resort, and a long one.
-        if not lab:
-            bits.append(path)
+        # **THE PATH ALWAYS, NOT ONLY WHEN THERE IS NO LABEL** — because
+        # the two say different things and the model needs both.
+        #
+        # A label is what one sprite looks like ON ITS OWN: the vision
+        # pass saw each picture in isolation, so `2d/Isometric Nature/
+        # naturePack_059_3.png` came back as "lollipop" and its
+        # neighbours as "flame" and "mushroom". Every one of those is a
+        # fair description of the shape and every one throws away the
+        # thing that matters — that they are a SET, from one pack, in one
+        # projection.
+        #
+        # Reported exactly there: "draw a scene out of the isometric
+        # nature pictures i have in this app" against a folder of
+        # isometric nature pictures, and the model went and downloaded
+        # five more, because a flame, a lollipop and a mushroom are not
+        # what anybody would build an isometric scene out of. The path
+        # says `Isometric Nature` in as many words.
+        bits.append(path)
         out.append("%s - %s" % (name, ", ".join(bits)) if bits else name)
     return "\n".join(out)
 

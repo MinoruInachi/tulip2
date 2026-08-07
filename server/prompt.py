@@ -193,18 +193,28 @@ The user asked for one difference; give them exactly that difference.
 
 Output the complete file and NOTHING else — no explanation, no preamble.
 
-Optionally, an assets block FIRST if the app needs pictures (see the
-art tool), then the code. Each line is a sprite's ID and the size to
-bake it at — the five-character code the art tool returns in its first
-column:
+Optionally, an assets block FIRST if the app needs pictures, then the
+code.
+
+**THE ASSETS BLOCK IS AN ORDER FORM, NOT A DECLARATION.** Each line
+asks for a sprite to be fetched from the library, baked, and written
+into the app's folder — so it is only for art the folder HAS NOT GOT
+YET. It is not how a picture is used and not something to list a file
+in twice; art is drawn from CODE, by file name, whether it arrived this
+round or was already there.
+
+Each line is a sprite's ID and the size to bake it at — the
+five-character code the art tool returns in its first column:
 
 ```assets
 NM4KP @ 48
 7QW3Z @ 64
 ```
 
-**THE FILE IS THE ID.** `NM4KP @ 48` writes `NM4KP.png` into the app
-folder and that is what the app opens. Do not invent a name for it and
+**THE FILE IS THE ID.** `NM4KP @ 48` downloads that sprite as
+`NM4KP.png` in the app folder, and `art.node("NM4KP.png", x, y)` in
+your code is what draws it. Both are needed for art you are adding;
+only the second for art the folder already has. Do not invent a name for it and
 do not use the Kenney filename: thirty-one different files in this
 library are called `tile_0106.png`, so a folder named that way cannot
 say which picture it holds, and two sprites from two packs collide.
@@ -328,13 +338,29 @@ def frame_request(request: str, app: str, files: dict[str, str] | None,
     else:
         out.append("The user is making a NEW app called `%s`." % app)
     if art:
-        out.append("This app's folder ALREADY HAS these pictures, and they "
-                   "stay there unless you overwrite one by name:\n%s\n"
-                   "Draw them with art.node(\"<name>\", x, y). They are "
-                   "already downloaded, so do NOT list one in an assets "
-                   "block and do not search for it again — a block is only "
-                   "for art you are ADDING. If the user is talking about a "
-                   "picture, it is almost certainly one of these."
+        out.append("THE APP FOLDER ALREADY HAS THESE PICTURES. Each line "
+                   "is the file name, what the picture is, its size, and "
+                   "the library path it came from:\n%s\n"
+                   "**USE THESE.** Somebody chose them and downloaded "
+                   "them on purpose, which is a much better signal about "
+                   "what this app is for than anything you would find by "
+                   "searching — and if the request mentions pictures at "
+                   "all it means these ones. Draw them with "
+                   "art.node(\"<name>\", x, y) exactly as you would any "
+                   "other picture — referencing them in your code is the "
+                   "whole point. What you must not do is put one in an "
+                   "ASSETS BLOCK: that block is an order form that "
+                   "DOWNLOADS art the folder has not got, and these are "
+                   "already here. Nor search for another copy of one.\n"
+                   "READ THE PATH, not just the description. The "
+                   "description is what one sprite looks like ON ITS OWN "
+                   "and it loses the context: a stylised isometric tree "
+                   "gets called a lollipop. The path names the pack, so "
+                   "pictures sharing one are a SET meant to be drawn "
+                   "together, in one style and one projection.\n"
+                   "Search for art only if the request genuinely needs "
+                   "something none of these can be, and then ADD to them "
+                   "rather than replacing them."
                    % art)
     out.append("<request>\n%s\n</request>" % request.strip())
     out.append(EDIT_PROTOCOL if edits
