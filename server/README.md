@@ -31,18 +31,20 @@ Size filters live in the query — `maxw`/`minw`/`maxh`/`minh`, and
 `min`/`max` for both axes. `make asset-server` runs it on :8078;
 `make test-asset-api` and `make test-atlas` cover it.
 
-**ONE `railway.json` SERVES BOTH SERVICES**, picked by a variable:
+**ONE `railway.json` SERVES ALL THREE SERVICES**, picked by a variable:
 
 ```json
 "startCommand": "uvicorn ${RAILWAY_APP_MODULE:-friend_api}:app ..."
 ```
 
-`asset-search` sets `RAILWAY_APP_MODULE=asset_api`; `tulip-friend` sets
-nothing and gets the default. Railway runs the start command through a
-shell, so the expansion works — verified by deploying the new service
-and asking `/health` which app answered before this file was ever
-pushed, precisely because getting it wrong would have taken friend down
-on its next deploy.
+`asset-search` sets `RAILWAY_APP_MODULE=asset_api`, TULIP WORLD's
+service sets `RAILWAY_APP_MODULE=world_api` (see `world_api.py` — the
+one of the three that holds state and wants a volume), and
+`tulip-friend` sets nothing and gets the default. Railway runs the
+start command through a shell, so the expansion works — verified by
+deploying the new service and asking `/health` which app answered
+before this file was ever pushed, precisely because getting it wrong
+would have taken friend down on its next deploy.
 
 Why not a second config file: the config-file PATH is a per-service
 setting the CLI cannot set, and Railway's config-as-code needs an npm
@@ -251,15 +253,19 @@ curl -s https://tulip-friend-production.up.railway.app/health
 ## Deploying it yourself
 
 `railway.json` at the repo root starts it. Railway clones without
-submodules, which is why the two things that come from elsewhere are
+submodules, which is why the things that come from elsewhere are
 vendored here rather than read from `amy/` and `surfer/`:
 
 ```bash
-cut -f1,3 surfer/assets/kenney/lib/index.tsv > server/kenney_index.tsv
+python3 tools/gen_kenney_index.py surfer/assets/kenney/lib
 cp amy/docs/*.md server/refdocs/amy/
 ```
 
-`make friend-refresh` does both. Re-run it when either moves.
+`make friend-refresh` does both. Re-run it when either moves. The index
+is generated, not cut from surfer's — the generator adds the dominant-
+colour and animation columns that atlas's colour search and the
+animation dedup read, and reuses colours already in the old index so a
+re-run after new art costs only the new art.
 
 ### Two routes, and the first is better
 

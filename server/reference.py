@@ -35,7 +35,7 @@ HERE = Path(__file__).resolve().parent
 # "how do I do this" — it is the shape, the hooks and the house style in
 # one file. `api` is the doc every call in it is executed by a test, so
 # it cannot rot. `lib` is what an app imports. `amy_docs` is vendored
-# (tools/sync_friend_docs.py) because the amy submodule is not checked
+# (`make friend-refresh`) because the amy submodule is not checked
 # out in a deploy.
 ROOTS: dict[str, tuple[tuple[Path, ...], tuple[str, ...]]] = {
     "apps": ((REPO / "apps",), (".py",)),

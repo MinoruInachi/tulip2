@@ -54,6 +54,18 @@ reboot()
 
 # Clear the console.
 clear
+
+# The coding assistant, in a window. friend("dir") cds there first, the
+# way typing `claude` in a terminal means "work here".
+friend
+
+# Hand the machine's last app crash to friend for repair — the offer the
+# crash handler prints at the prompt.
+fix
+
+# TULIP WORLD, the BBS. `world` bare opens the app; the verbs work with
+# it never opened, and the answers arrive on a later tick.
+world.files(); world.download(3); world.say("hello")
 ```
 
 The screen an app gets is **not** the whole panel. The task bar owns the
@@ -434,6 +446,37 @@ if you want to ask first.
 
 ---
 
+## Asking for a file
+
+`ui.pick()` is the machine's one file dialog — the editor, pixie, atlas
+and world all open the same one, so use it rather than building a list
+of rows.
+
+```python
+ui.pick(self.load, title="Open a picture", ok="Open", exts=(".png",))
+ui.pick(self.save_into, title="Save where?", ok="Save here",
+        exts=(), dirs=True)
+```
+
+`on_ok(path)` gets ONE argument, an absolute path — and it is called on
+a later tick, never from the touch handler that asked for the dialog,
+which is inside the very tree closing it destroys.
+
+- **A tap selects, the button commits.** The caller names that button,
+  so it is the point of the dialog. A folder is the exception and
+  descends on the tap.
+- `exts=None` accepts any file, a tuple accepts those, and `exts=()`
+  accepts none — which also stops files being listed, since a dialog
+  whose answer is a folder has no use for them.
+- `dirs=True` makes the folder you are STANDING IN a valid answer —
+  atlas's "Save here", world's "send this folder".
+- A file that does not match is shown, and inert: you should be able to
+  see the `.png` is there.
+- It browses a private path, never `os.chdir`, and `..` stops at your
+  user directory (`floor` moves that, `start` picks where it opens).
+
+---
+
 ## Saving an app's data
 
 One file per app under `data/`, named after the app, holding a Python
@@ -709,6 +752,22 @@ tg.view(), tg.history()
 anywhere, because a tracker's screen genuinely is a grid of text:
 
 ![tracker](img/tracker.png)
+
+**Emoji are characters.** `surfer.emoji("fire")` gives you the
+CHARACTER, so it concatenates into any label or textgrid — emoji are a
+fallback *face*, found for a codepoint no text face carries, so nothing
+learns a second way to draw a picture:
+
+```python
+surfer.label("build " + surfer.emoji("check"), 10, 10, INK, ui.FONT_MID)
+tg.set_row(0, "shipped " + surfer.emoji("rocket"))
+```
+
+An emoji is square and a cell is not, so it owns TWO cells in a
+textgrid. `set_row` advances by display width; `set_cells` does not —
+its callers keep their own column arithmetic (`files` counts the cells
+itself). `fontshow`'s third tab is the whole set, searchable, with a
+specimen of each picture beside every face the build has.
 
 ---
 
@@ -1240,8 +1299,14 @@ make web          # tulip mode in a canvas
 Per-area headless tests, all of which must stay green: `test-synth`,
 `test-edit`, `test-rally`, `test-rally-ui`, `test-taskbar`,
 `test-tracker`, `test-midicontrol`, `test-task`, `test-clock`,
-`test-api`, `test-crash` — and `test-web`, which boots the web build in a headless
-Chrome, imports every app the launcher lists and fails on a traceback.
+`test-api`, `test-crash`, `test-back`, `test-settings`, `test-emoji`,
+`test-anim`, `test-pick`, `test-files`, `test-pixie`, `test-friend`,
+`test-atlas`, `test-world`, `test-stdin`, `test-reload` — and
+`test-nes`, which skips itself with a message where there is no ROM.
+The three server services have their own: `test-friend-api`,
+`test-asset-api`, `test-world-api`. And `test-web` boots the web build
+in a headless Chrome, imports every app the launcher lists and fails on
+a traceback.
 
 **surfer nodes cannot be walked from Python**, so anything a test needs to
 know has to be *reported*. That is why `taskbar.layout()`,
@@ -1268,15 +1333,22 @@ dump.
 
 | | |
 |---|---|
-| [friend](img/friend.png) | a code-writing helper, 1990 vintage — a stub |
+| [friend](img/friend.png) | the coding assistant, 1990 vintage — writes, runs and repairs apps |
 | [tracker](img/tracker.png) | four-channel pattern tracker, all textgrid |
-| [midicontrol](img/midicontrol.png) | 16 faders + 16 knobs sending MIDI CC |
-| [amyboard](img/amyboard.png) | the AMYboard panel, with MIDI-CC learn |
+| [midicontrol](img/midicontrol.png) | 10 faders + 10 knobs sending MIDI CC, each with a name |
+| [amyboard](img/amyboard.png) | the AMYboard panel, with a World page that runs sketches |
 | [tb303](img/tb303.png) | a Roland TB-303 over one AMY oscillator |
 | [gamma9001](img/gamma9001.png) | the drum machine |
 | [voices](img/voices.png) | Juno-6 and DX7 banks, multitouch keyboard |
 | [midimon](img/midimon.png) | incoming MIDI as hex beside plain English |
 | [editor](img/editor.png) | tulip-pye |
+| atlas | 39,713 Kenney sprites, searched by word, size and colour |
+| pixie | the pixel editor — a zoomable grid, and animation cels |
+| files | two-panel file manager, Midnight Commander's shape |
+| world | TULIP WORLD — shared files and folders, and one chat room |
+| nes | a NES in a window (Chase ships; drop a `.nes` in your directory) |
+| shaders | procedural drawing demos, and what each one costs |
+| [audioview](img/audioview.png) | scope, waveform, spectrum and spectrogram |
 | [parallax](img/parallax.png) | a scrolling shooter |
 | [rally](img/rally.png) | Mille Bornes, card faces drawn at load time |
 | [solitaire](img/solitaire.png) | Klondike and Golf |
@@ -1284,9 +1356,9 @@ dump.
 | [pulse](img/pulse.png) | A8 tint cycling |
 | [paint](img/paint.png) | multitouch scribble pad |
 | [widgets](img/widgets.png) | every widget, with live readouts |
-| [fontshow](img/fontshow.png) | every registered face |
+| [fontshow](img/fontshow.png) | every registered face — and the emoji sheet |
 | [padtest](img/padtest.png) | gamepads |
-| [settings](img/settings.png) | fonts, colour, volume |
+| [settings](img/settings.png) | fonts, colour, volume, wifi & time |
 
 ---
 
@@ -1296,8 +1368,6 @@ Documented here so the gaps are honest rather than surprising:
 
 - **Non-blocking DNS**, the one step of a transfer that still costs a
   frame or three.
-- **Tulip World 2** — file sharing, message passing, high scores.
-- **Tulip Friend** — an app writer, like the AMYboard sketch generator.
 - **On-device C** — compiled audio effects, oscillators and particle
   generators, the way tulipcc's C API works.
 - **AMY effect buses.**

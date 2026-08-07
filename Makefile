@@ -982,14 +982,21 @@ $(FRIEND_VENV)/bin/uvicorn: server/requirements.txt
 	python3 -m venv $(FRIEND_VENV)
 	$(FRIEND_VENV)/bin/pip install -q -r server/requirements.txt
 
-# The two things that come from elsewhere. Railway clones without
+# The things that come from elsewhere. Railway clones without
 # submodules, so they are vendored rather than read from surfer/ and
 # amy/ — re-run this when either moves.
+#
+# The index is GENERATED, not cut: gen_kenney_index.py reads surfer's
+# index.tsv and writes server/kenney_index.tsv (path, size, dominant
+# colour, anim) AND server/kenney_anim.tsv (the frame list per
+# animation). Colours already in the old index are reused, so a re-run
+# after new art costs only the new art. A plain `cut` of surfer's index
+# used to live here — it would clobber the colour and anim columns and
+# silently break atlas's colour search and the animation dedup.
 friend-refresh:
 	@mkdir -p server/refdocs/amy
-	cut -f1,3 "$(SURFER)/assets/kenney/lib/index.tsv" > server/kenney_index.tsv
+	python3 tools/gen_kenney_index.py "$(SURFER)/assets/kenney/lib"
 	cp amy/docs/*.md server/refdocs/amy/
-	@echo "→ server/kenney_index.tsv ($$(wc -l < server/kenney_index.tsv) sprites)"
 
 # `.env` is sourced if it is there, which is how the key reaches a local
 # run without being on anybody's command line (or in their shell
