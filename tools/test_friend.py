@@ -563,6 +563,28 @@ except Exception as e:
 check("...and that app is put away too", "boom" not in ui.running)
 check("...and friend is back on screen", ui.current() is w.ui)
 
+# AN APP THAT BUILDS AND NEVER PRESENTS IS A FAILURE, not a pass. This
+# returned normally after note()ing the complaint, which the caller
+# reads as success — so friend printed "it built but never showed
+# itself" and "...and it ran for 30 frames without breaking" one line
+# apart, about an app that never appeared. Reported from a Tulip
+# exactly that way.
+with open(ROOT + "/boom/main.py", "w") as _f:
+    _f.write("import ui\n"
+             "class Boom(ui.App):\n"
+             "    def frame(self):\n"
+             "        return True\n"
+             "Boom()\n")           # ...and never .present()
+try:
+    live.smoke("boom")
+    check("an app that never presents itself FAILS the check", False,
+          "it returned as though it had passed")
+except Exception as e:
+    check("an app that never presents itself FAILS the check",
+          "present()" in str(e), str(e))
+check("...and friend is still the app on screen", ui.current() is w.ui)
+check("...and friend was not the thing quit", w.ui.running)
+
 # WHAT LANDING A REPLY NOW DOES: writes, then checks. The note has to
 # say both, or an app that was written and never started reads as one
 # that was written and works.

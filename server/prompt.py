@@ -223,8 +223,45 @@ NOTE: a ship you steer with the arrow keys; tap to fire.
 """
 
 
-def frame_request(request: str, app: str, files: dict[str, str] | None) -> str:
-    """The user's turn: what they asked, and what they already have."""
+EDIT_PROTOCOL = """\
+This file is long, so CHANGE it — do not reprint it. Output one or more
+SEARCH/REPLACE blocks and nothing else:
+
+```edits
+<<<<<<< SEARCH
+    self.speed = 2.0
+=======
+    self.speed = 2.0 * random.uniform(0.9, 1.1)
+>>>>>>> REPLACE
+```
+
+Rules, and the first two are what make this work at all:
+
+- The SEARCH text must appear in the file **exactly** — the same
+  characters and the same indentation, copied from what you were given.
+  It is matched literally, not fuzzily.
+- It must match exactly ONE place. If the line you want appears more
+  than once, include enough lines around it to be unique.
+- Keep each block small: the lines that change plus a little context.
+- Several blocks are fine, applied in order. To delete code, leave the
+  REPLACE side empty. To add a new function, SEARCH for the line you
+  want to add it after and put both in the REPLACE.
+- An ```assets block still goes before the code, as usual.
+
+If the change is so large that editing makes no sense — a rewrite, or a
+new file — output the whole file in a ```python block instead, exactly
+as you would for a new app. Both are accepted; edits are cheaper and
+faster, so prefer them when they fit.
+"""
+
+
+def frame_request(request: str, app: str, files: dict[str, str] | None,
+                  edits: bool = False) -> str:
+    """The user's turn: what they asked, and what they already have.
+
+    `edits` asks for SEARCH/REPLACE blocks instead of the whole file —
+    see EDIT_PROTOCOL. The caller decides, from how long the file is.
+    """
     out = []
     if files:
         out.append("The user is working on an app called `%s`. Modify it to "
@@ -255,5 +292,6 @@ def frame_request(request: str, app: str, files: dict[str, str] | None) -> str:
     else:
         out.append("The user is making a NEW app called `%s`." % app)
     out.append("<request>\n%s\n</request>" % request.strip())
-    out.append("Output the file, and nothing else.")
+    out.append(EDIT_PROTOCOL if edits
+               else "Output the file, and nothing else.")
     return "\n\n".join(out)

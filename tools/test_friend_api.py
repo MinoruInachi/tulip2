@@ -328,6 +328,78 @@ check("every example name in it is one the parser accepts", _ex and
 check("...and it says to scale on the device rather than re-bake",
       "scale" in assets.GUIDANCE)
 
+print("\n== a long file is CHANGED, not reprinted")
+# WHY THIS EXISTS: output is ~76% of this service's bill, and a one-line
+# change to a 379-line app was costing a full rewrite — measured three
+# failures in one day at ~15,500 output tokens each, both the first call
+# and the corrective retry running into the token ceiling, 110-134
+# seconds apiece, and the person told the answer was empty.
+_BASE = ("import ui\n"
+         "class Trippy(ui.App):\n"
+         "    def build(self):\n"
+         "        self.speed = 2.0\n"
+         "    def frame(self):\n"
+         "        return True\n"
+         "Trippy().present()\n")
+_ANSWER = ("Faster circles.\n\n```edits\n"
+           "<<<<<<< SEARCH\n        self.speed = 2.0\n"
+           "=======\n        self.speed = 3.0\n>>>>>>> REPLACE\n```\n")
+_e = friend_api.parse_edits(_ANSWER)
+check("SEARCH/REPLACE blocks parse", len(_e) == 1, str(_e))
+_new, _why = friend_api.apply_edits(_BASE, _e)
+check("...and apply", "self.speed = 3.0" in _new and not _why, _why or _new)
+check("...changing only that line",
+      _new.count("\n") == _BASE.count("\n"), _new)
+
+# EXACT AND UNIQUE, both directions. A silently mis-applied edit is a
+# corrupt app that still compiles, which is far worse than a failed one.
+_miss = friend_api.apply_edits(_BASE, [("self.speed = 9.9", "x")])[1]
+check("a SEARCH that matches nothing is refused", "does not match" in _miss,
+      _miss)
+_dup = friend_api.apply_edits("a = 1\na = 1\n", [("a = 1", "a = 2")])[1]
+check("...and one that matches twice is refused, by count",
+      "matches 2 places" in _dup, _dup)
+check("an empty answer is not an empty edit",
+      "no edits" in friend_api.apply_edits(_BASE, [])[1])
+# A deletion is an empty REPLACE — it must parse, not be dropped.
+_del = friend_api.parse_edits(
+    "<<<<<<< SEARCH\n    self.speed = 2.0\n=======\n>>>>>>> REPLACE")
+check("a deletion (empty REPLACE) parses", _del == [("    self.speed = 2.0",
+                                                     "")], str(_del))
+
+# resolve_answer is the routing: a whole file always wins, edits are
+# only consulted when there is no code block.
+_c, _m, _n, _w = friend_api.resolve_answer(_ANSWER, _BASE, True)
+check("an edits answer resolves to the WHOLE post-edit file",
+      "self.speed = 3.0" in _c and not _w, _w or _c[:80])
+_whole = "```python\nimport ui\nscr = ui.UIScreen('x')\n```"
+_c2 = friend_api.resolve_answer(_whole, _BASE, True)[0]
+check("...but a whole file still wins when one is sent",
+      "UIScreen" in _c2 and "speed" not in _c2, _c2)
+_c3, _, _, _w3 = friend_api.resolve_answer(
+    "<<<<<<< SEARCH\nnope\n=======\nx\n>>>>>>> REPLACE", _BASE, True)
+check("...and a bad edit yields a complaint, not silent code",
+      not _c3 and "does not match" in _w3, _w3)
+check("edits are not parsed at all when they were not asked for",
+      friend_api.resolve_answer(_ANSWER, _BASE, False)[0] == "")
+
+check("the threshold is a LINE count, not a guess",
+      friend_api.EDIT_MIN_LINES > 0 and
+      friend_api.MAX_TOKENS >= 16000, "%s / %s"
+      % (friend_api.EDIT_MIN_LINES, friend_api.MAX_TOKENS))
+# The prompt has to actually describe the format the parser accepts —
+# the two drifting apart is the whole failure mode of a hand-written
+# protocol. Round-trip the block out of the guidance itself.
+import prompt as _prompt                               # noqa: E402
+check("the protocol text the model is given parses with our own parser",
+      len(friend_api.parse_edits(_prompt.EDIT_PROTOCOL)) == 1,
+      str(friend_api.parse_edits(_prompt.EDIT_PROTOCOL)))
+check("...and the request asks for it only when told to",
+      "SEARCH" in _prompt.frame_request("x", "a", {"main.py": _BASE},
+                                        edits=True)
+      and "SEARCH" not in _prompt.frame_request("x", "a",
+                                                {"main.py": _BASE}))
+
 print("\n== what the server says back is DRAWN ON A TULIP")
 # EVERY `detail=` here lands in friend's transcript, which is a
 # TEXTGRID in a mono face — and the mono faces carry Latin-1 and no

@@ -67,7 +67,25 @@ def _key() -> str:
 
 API_KEY = _key()
 MODEL = os.getenv("FRIEND_MODEL", "claude-sonnet-5")
-MAX_TOKENS = int(os.getenv("FRIEND_MAX_TOKENS", "8000"))
+# AN APP CAN OUTGROW ONE ANSWER, and 8000 was not enough for the apps
+# people are now building. `trippy` is 379 lines and the protocol asks
+# for the WHOLE file every turn, so a one-line change cost a full
+# rewrite: measured three failures in one day at ~15,500 output tokens
+# apiece — the first call and the corrective retry each running to the
+# ceiling — and the person waited 110-134 seconds to be told the answer
+# was empty.
+#
+# 16000 is the ceiling for a NON-STREAMING request; past roughly that,
+# the SDK's own guidance is to stream or risk an HTTP timeout, and this
+# path does not stream. The real fix is not to rewrite the file at all —
+# see EDIT_MIN_LINES — and this is the backstop for the first
+# generation, which has nothing to edit.
+MAX_TOKENS = int(os.getenv("FRIEND_MAX_TOKENS", "16000"))
+# Over this many lines, an existing file is CHANGED rather than
+# rewritten. Under it, a whole-file rewrite is small enough that the
+# edit protocol's one failure mode — a SEARCH block that does not match
+# — costs more than it saves.
+EDIT_MIN_LINES = int(os.getenv("FRIEND_EDIT_MIN_LINES", "60"))
 # HOW LONG SOMEBODY WAITS IS A FEATURE, and on a phone it is nearly the
 # only one. Six turns of search/read measured 40 s end to end from iOS
 # Safari — and a forty-second fetch on a phone is a fetch that has to
@@ -163,6 +181,89 @@ def _count(ip: str) -> tuple[int, int]:
 # ------------------------------------------------------------ extraction
 
 _FENCE = re.compile(r"```(\w*)[ \t]*\n(.*?)```", re.S)
+
+
+_EDIT = re.compile(
+    r"<{5,9} SEARCH[ \t]*\n(.*?)\n?={5,9}[ \t]*\n(.*?)\n?>{5,9} REPLACE",
+    re.S)
+
+
+def parse_edits(raw: str) -> list[tuple[str, str]]:
+    """SEARCH/REPLACE blocks out of an answer. -> [(find, put), ...]
+
+    **THE PROTOCOL EXISTS BECAUSE THE WHOLE FILE WAS THE OUTPUT.** Asking
+    a model to reprint 379 lines to change one of them is what made a
+    turn cost ~6000 output tokens, run for two minutes, and then fail
+    against the token ceiling — output is 76% of this service's bill and
+    almost all of it was retyping code that did not change.
+
+    Deliberately the shape everything else uses (git conflict markers,
+    aider, this repo's own editor), because it is the shape the model
+    has seen most: an exact slice of the file, then what replaces it.
+    The marker run is 5..9 characters so a model that writes six or
+    eight of them is not punished for it, and the trailing newline
+    before each marker is optional so an empty REPLACE (a deletion) is
+    expressible.
+    """
+    return [(m.group(1), m.group(2)) for m in _EDIT.finditer(raw or "")]
+
+
+def apply_edits(original: str, edits: list[tuple[str, str]]) -> tuple[str, str]:
+    """Apply them in order. -> (new_text, complaint) — one or the other.
+
+    **EXACT, AND UNIQUE.** No fuzzy matching, no whitespace tolerance, no
+    "nearest line" fallback: a SEARCH that matches twice is ambiguous and
+    a SEARCH that matches zero times is a model that did not read the
+    file it was given. Both are refused, by name, so the retry can say
+    which block was wrong — and a silently mis-applied edit is a corrupt
+    app that compiles, which is far worse than a failed one.
+
+    Order matters and is honoured: a later block may legitimately search
+    text that an earlier one just introduced.
+    """
+    if not edits:
+        return "", "no edits in the answer"
+    text = original
+    for i, (find, put) in enumerate(edits, 1):
+        if not find:
+            return "", "edit %d has an empty SEARCH block" % i
+        n = text.count(find)
+        if n == 0:
+            return "", ("edit %d does not match the file: %r"
+                        % (i, find[:120]))
+        if n > 1:
+            return "", ("edit %d matches %d places — include enough "
+                        "surrounding lines to make it unique: %r"
+                        % (i, n, find[:120]))
+        text = text.replace(find, put, 1)
+    return text, ""
+
+
+def resolve_answer(raw: str, base: str,
+                   want_edits: bool) -> tuple[str, str, str, str]:
+    """An answer -> (code, manifest, note, complaint).
+
+    A WHOLE FILE ALWAYS WINS, even when edits were asked for: the
+    protocol tells the model to send one when the change is too large to
+    edit, and a model that rewrites anyway has still answered the
+    question. Edits are only consulted when there is no code block —
+    which is also what makes this safe to run unconditionally.
+
+    `complaint` is set only when edits were found and would not apply.
+    That is a different failure from "no code in the answer" and gets a
+    different retry: the block that did not match, by name, and a
+    request for the whole file instead.
+    """
+    code, manifest, note = split_answer(raw)
+    if code or not want_edits:
+        return code, manifest, note, ""
+    edits = parse_edits(raw)
+    if not edits:
+        return "", manifest, note, ""
+    new, why = apply_edits(base, edits)
+    if why:
+        return "", manifest, note, why
+    return new, manifest, note, ""
 
 
 def split_answer(raw: str) -> tuple[str, str, str]:
@@ -511,9 +612,16 @@ def generate(request_text: str, app_name: str,
                    + reference.TOOL_GUIDANCE + assets.GUIDANCE)
     system = [{"type": "text", "text": system_text,
                "cache_control": {"type": "ephemeral"}}]
+    # CHANGE A LONG FILE, DO NOT REPRINT IT. The decision is made from
+    # the file itself rather than from the request, because the request
+    # does not know how big the app is — "add a paddle" is a small edit
+    # to a 400-line app and a whole file to a new one.
+    base = (files or {}).get("main.py") or ""
+    want_edits = base.count("\n") + 1 >= EDIT_MIN_LINES
     messages: list[dict[str, Any]] = [
         {"role": "user",
-         "content": prompt_mod.frame_request(request_text, app_name, files)}]
+         "content": prompt_mod.frame_request(request_text, app_name, files,
+                                             edits=want_edits)}]
 
     totals = {"in": 0, "out": 0, "cache": 0}
 
@@ -612,13 +720,28 @@ def generate(request_text: str, app_name: str,
                       if getattr(b, "type", "") == "text")
         stop = getattr(resp, "stop_reason", "")
 
-    code, manifest, note = split_answer(raw)
+    code, manifest, note, edit_why = resolve_answer(raw, base, want_edits)
     ok, why = validate(code, had)
+    if edit_why:
+        # An edit that would not apply is not "no code in the answer" —
+        # say which block, so the retry below can be specific.
+        ok, why = False, edit_why
     if not ok:
         # The two facts that tell a truncation from a model that wandered
         # off, and neither is visible from the 422 the caller gets.
         print("[friend] first pass not ok: %s (stop=%s, raw=%d chars, "
               "tail=%r)" % (why, stop, len(raw), raw[-120:]), flush=True)
+        # RAN OUT OF ROOM IS ITS OWN ANSWER. `stop_reason == "max_tokens"`
+        # means the answer was cut off mid-sentence, so "no code in the
+        # answer" describes the symptom and hides the cause — reported
+        # from a Tulip as a 133-second wait ending in an empty reply, for
+        # a 379-line app the model could not finish reprinting. It is
+        # still worth one retry (edits are far smaller than a rewrite,
+        # and that is what the retry asks for), but the person gets the
+        # true reason if that fails too.
+        if stop == "max_tokens":
+            why = ("the answer was too long to finish (%s). The app may be "
+                   "too big to rewrite in one go" % why)
 
     # ONE corrective retry, and it names the fault. A model that is told
     # "invalid" writes the same thing again; one told "it sits in `while
@@ -627,9 +750,19 @@ def generate(request_text: str, app_name: str,
     if not ok:
         messages.append({"role": "assistant",
                          "content": echoable(resp.content)})
+        # THE WHOLE FILE IS THE FALLBACK, and this is the one failure
+        # mode the edit protocol adds: a SEARCH block that does not match
+        # the file exactly. It costs one extra call in the bad case and
+        # saves most of an answer in the common one — and asking for
+        # edits again would most likely reproduce the same near-miss.
         messages.append({"role": "user", "content":
-                         "That will not run: %s. Output the corrected file "
-                         "and nothing else." % why})
+                         ("Those edits could not be applied: %s\n"
+                          "Do not try to edit again. Output the COMPLETE "
+                          "file in one ```python block, with your change "
+                          "made, and nothing else." % edit_why)
+                         if edit_why else
+                         ("That will not run: %s. Output the corrected file "
+                          "and nothing else." % why)})
         resp = call(False)
         raw = "".join(b.text for b in resp.content
                       if getattr(b, "type", "") == "text")

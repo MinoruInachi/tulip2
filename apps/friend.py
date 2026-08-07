@@ -911,10 +911,20 @@ def smoke(name, frames=SMOKE_FRAMES):
         # of the app under test. So the app under test is only ever a
         # screen that is not us.
         if scr is home:
+            # NOT A PASS — IT IS THE FAILURE THIS CHECK EXISTS FOR. This
+            # used to note() the complaint and RETURN, which the caller
+            # reads as success: friend printed "it built but never showed
+            # itself" and "...and it ran for 30 frames without breaking"
+            # one line apart, about an app that never appeared. Reported
+            # from a Tulip exactly that way.
+            #
+            # Raising sends it down the same path as any other failed
+            # start — reported once, and repaired — and the message IS
+            # the fix, which is what the model needs to see.
             scr = None
-            note("it built but never showed itself - a folder app has "
-                 "to end in `.present()`")
-            return
+            raise RuntimeError(
+                "it built but never showed itself - a folder app has to "
+                "end in `.present()`")
         for _ in range(frames):
             if not scr.active or scr.frame_cb is None:
                 break
