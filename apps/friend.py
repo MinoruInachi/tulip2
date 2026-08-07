@@ -904,6 +904,12 @@ def smoke(name, frames=SMOKE_FRAMES):
     way round: the host's handler, and `ui.last_crash()`.
     """
     home = ui.current()
+    # WHAT WAS ALREADY THERE, so the teardown below can put away
+    # everything the launch made and nothing it did not. A UIScreen
+    # registers itself when it is CONSTRUCTED (run_app's docstring), so
+    # "what the launch made" is not the same question as "what is on
+    # screen" — see the sweep.
+    before = list(ui.apps())
     scr = None
     try:
         run_app(name)                # raises if it will not even build
@@ -912,9 +918,10 @@ def smoke(name, frames=SMOKE_FRAMES):
         # SCREEN, and that is not hypothetical — a generated main.py
         # that forgets its final `.present()` does exactly this.
         # Driving frames then means driving OUR OWN, from inside our own
-        # frame, and the `quit()` below would take friend down instead
-        # of the app under test. So the app under test is only ever a
-        # screen that is not us.
+        # frame. So the app under test is only ever a screen that is not
+        # us — and the teardown below finds the one that was made by
+        # what is NEW rather than by what is in front, which is how it
+        # gets put away on this path at all.
         if scr is home:
             # NOT A PASS — IT IS THE FAILURE THIS CHECK EXISTS FOR. This
             # used to note() the complaint and RETURN, which the caller
@@ -926,7 +933,6 @@ def smoke(name, frames=SMOKE_FRAMES):
             # Raising sends it down the same path as any other failed
             # start — reported once, and repaired — and the message IS
             # the fix, which is what the model needs to see.
-            scr = None
             raise RuntimeError(
                 "it built but never showed itself - a folder app has to "
                 "end in `.present()`")
@@ -945,14 +951,26 @@ def smoke(name, frames=SMOKE_FRAMES):
         # presents itself and THEN throws is spared by run_app's own
         # cleanup (which deliberately never quits `ui.current()`), so
         # wrapping only the frame loop handed back a crashed app
-        # standing in front of friend. `scr` is unset on that path, so
-        # whatever is on screen and is not us is the thing to put away.
-        dead = scr if scr is not None else ui.current()
-        try:
-            if dead is not None and dead is not home and dead in ui.apps():
+        # standing in front of friend.
+        #
+        # AND IT IS A SWEEP OF WHAT IS NEW, NOT OF WHAT IS ON SCREEN.
+        # This used to put away `ui.current()`, which is only the app
+        # under test when that app PRESENTED itself — and the one case
+        # the check exists to catch is the app that did not. There the
+        # current screen is friend, so nothing was quit and the screen
+        # `Boom()` had already registered by being constructed stayed in
+        # ui.running and in the task bar for the rest of the session: a
+        # dead slot, and the next attempt de-duplicated to `boom 2`.
+        # Exactly the disease run_app's docstring is about, arriving
+        # through the one door run_app cannot see, since from its side
+        # the launch RETURNED.
+        for dead in ui.apps():
+            if dead in before or dead is home:
+                continue
+            try:
                 dead.quit()
-        except Exception:            # noqa: BLE001 — a quit hook may throw
-            pass
+            except Exception:        # noqa: BLE001 — a quit hook may throw
+                pass
         # AND THE SAME NEWS MUST NOT ARRIVE TWICE. A launch that failed
         # is recorded by ui for the benefit of whoever was not watching,
         # and friend WAS watching — it is about to report the exception

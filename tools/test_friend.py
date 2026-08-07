@@ -59,12 +59,37 @@ def texts():
     return [t for t, _fg, _mark in st["lines"]]
 
 
+# TYPING HAS TO BE METERED, and this is not a detail of the test — it
+# is the same 64 that tulip.py's `_Stdin` is built around. surfer's key
+# ring is KEY_Q_LEN (64) deep and DROPS SILENTLY when it is full
+# ("typing outran the reader", keys.c), so a line pushed in one go with
+# no tick between arrives about 63 characters long with no error
+# anywhere. That is invisible for every short line in this file and it
+# quietly gutted the one check that types a long one: 230 characters
+# became 63, which fits the box, so "a line past two rows scrolls the
+# box" was asserting against a line that never got past one.
+#
+# 24 is `_Stdin.PER_FRAME`, and for its reason: comfortably under 64
+# with room for anything else the same frame pushes.
+PER_TICK = 24
+
+
+def push(keys):
+    """Push (kind, text) pairs through the real queue, ticking often
+    enough that none of them are dropped."""
+    for i in range(0, len(keys), PER_TICK):
+        for kind, text in keys[i:i + PER_TICK]:
+            surfer._key(kind, text, False)
+        ui.tick()
+    if not keys:
+        ui.tick()               # an empty push is still a frame
+
+
 def type_line(s, enter=True):
-    for ch in s:
-        surfer._key(surfer.KEY_TEXT, ch, False)
+    keys = [(surfer.KEY_TEXT, ch) for ch in s]
     if enter:
-        surfer._key(surfer.KEY_ENTER, "", False)
-    ui.tick()
+        keys.append((surfer.KEY_ENTER, ""))
+    push(keys)
 
 
 # ---- the keyboard, all the way through -----------------------------
@@ -201,7 +226,13 @@ check("...keeping the caret inside it",
       0 <= st["cursor"] - st["off"] <= friend.ROOM - 1,
       "%d - %d" % (st["cursor"], st["off"]))
 _at = friend.box_pos(st["cursor"] - st["off"])
-check("...on a real row", _at is not None and 0 <= _at[1] < friend.BOX_ROWS,
+# box_pos answers in GRID rows, so the window is R_INPUT..+BOX_ROWS and
+# not 0..BOX_ROWS. Asked the other way this reads `0 <= 24 < 2`, which
+# is false for every position the box has — so the check could only ever
+# fail, and did, saying nothing about the caret either way.
+check("...on a real row",
+      _at is not None
+      and friend.R_INPUT <= _at[1] < friend.R_INPUT + friend.BOX_ROWS,
       str(_at))
 # THE CLAMP ITSELF: anything past the window has no position at all, so
 # it cannot be drawn on top of the last row.
@@ -216,10 +247,10 @@ for _r in range(friend.BOX_ROWS):
     check("row %d ends inside the box" % _r,
           _x0 + _cap - 1 <= friend.BOX_X + 2 + friend.INNER - 1,
           "%d + %d" % (_x0, _cap))
-# Walking back to the start brings the window back with it.
-for _i in range(st["cursor"]):
-    surfer._key(surfer.KEY_LEFT, "", False)
-ui.tick()
+# Walking back to the start brings the window back with it — metered,
+# like the typing above, since 230 arrows outrun the ring exactly the
+# same way and would leave the caret stranded mid-line.
+push([(surfer.KEY_LEFT, "")] * st["cursor"])
 check("...and walking back to the start scrolls it home", st["off"] == 0,
       str(st["off"]))
 st["line"], st["cursor"], st["off"] = "", 0, 0
@@ -622,6 +653,18 @@ except Exception as e:
           "present()" in str(e), str(e))
 check("...and friend is still the app on screen", ui.current() is w.ui)
 check("...and friend was not the thing quit", w.ui.running)
+# ...AND THE SCREEN IT DID BUILD IS PUT AWAY. A UIScreen registers
+# itself when it is CONSTRUCTED, so `Boom()` is in ui.running and in the
+# task bar the instant that file runs — presenting has nothing to do
+# with it. smoke() used to tear down `ui.current()`, which on THIS path
+# is friend, so it quit nothing and left a slot that does nothing for
+# the rest of the session; the next attempt then de-duplicated to
+# `boom 2`. It is the dead slot run_app's docstring is about, arriving
+# by the one door run_app cannot see — from its side the launch
+# returned. Every check below inherited the mess, which is how one
+# missing teardown read as six unrelated failures.
+check("...and the screen it DID build is not left in the task bar",
+      "boom" not in ui.running, str(sorted(ui.running)))
 
 # WHAT LANDING A REPLY NOW DOES: writes, then checks. The note has to
 # say both, or an app that was written and never started reads as one
@@ -664,6 +707,12 @@ ui.tick()
 check("...so the second time it says so and sends nothing",
       not posted and any("still broken" in t
                          for t, _f, _m in live.state["lines"]), str(posted))
+# THAT REPAIR IS STILL IN FLIGHT. It is a real request — that is the
+# point of the two checks above — so the machine is still thinking, and
+# the next scenario is about one that is NOT. Every other block here
+# ends the same way; this one could not, back when the repair never
+# went out at all.
+live.cancel()
 
 # ---- the crash friend never saw ------------------------------------
 # The app was started, ran for a while, and threw in its own frame. The

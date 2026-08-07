@@ -760,10 +760,19 @@ says the app is finished: `smoke()` starts the app, drives
 - **Five frames, because a FIRST frame is where these break** — the ones
   that read something `build()` got wrong. Few enough that a heavy app
   costs one slow friend frame and not a stall anybody sees.
-- **It puts the app away whatever happens.** A check that leaves the app
-  it was testing on screen is not a check, it is a launch; one that
-  leaves a crashed app in the task bar is exactly the dead slot
-  `run_app` already exists to prevent.
+- **It puts the app away whatever happens, and it finds it by what is
+  NEW rather than by what is in FRONT.** A check that leaves the app it
+  was testing on screen is not a check, it is a launch; one that leaves
+  a crashed app in the task bar is exactly the dead slot `run_app`
+  already exists to prevent. The teardown used to quit `ui.current()`,
+  which is the app under test only when that app PRESENTED itself — and
+  the case this check exists to catch is the one that did not. There the
+  current screen is friend, so nothing was quit and the screen the app
+  had already registered BY BEING CONSTRUCTED sat in `ui.running` and in
+  the task bar for the rest of the session, with the next attempt
+  de-duplicating to `boom 2`. `run_app`'s own cleanup cannot reach it:
+  from its side the launch returned. So smoke snapshots `ui.apps()` and
+  sweeps whatever the launch added.
 - Touch handlers are NOT exercised, since nobody is touching it. A crash
   that needs a finger still arrives the long way round.
 
