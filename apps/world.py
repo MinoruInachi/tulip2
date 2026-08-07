@@ -931,6 +931,24 @@ class World(ui.App):
         self.c_text_text = text
         self.c_text.set_text(_fit(text, 60))
         self.confirm_cb = cb
+        # ON TOP OF WHATEVER ASKED IT. Nodes draw in the order they were
+        # ADDED and `hidden` does not change that — so the confirm, built
+        # before the upload dialog, came up BEHIND it: the question about
+        # the upload was covered by the upload. Reported from a Tulip as
+        # "the replace-this-upload confirmation pops up behind the edit-
+        # this-description popup".
+        #
+        # Re-adding detaches and appends, which is how the console and
+        # the task bar front themselves, and it beats fixing the build
+        # order because the confirm is the INNERMOST question there is —
+        # it is always asked about whatever is already on screen, so any
+        # dialog added after it would break the order again.
+        #
+        # Safe from here: every caller reaches this from the frame or
+        # from a net callback, never from inside surfer's touch dispatch,
+        # so nothing is re-parenting the tree a dispatch is walking.
+        self.confirm.detach()
+        self.ui.add(self.confirm)
         self.confirm.hidden = False
         self.confirm_open = True
 

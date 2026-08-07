@@ -270,6 +270,35 @@ check("...so typing lands with no tap at all",
       repr(app.u_desc.text))
 check("...and the weigh landed a frame later", app.u_size > 0,
       str(app.u_size))
+
+# ---- the confirm draws ON TOP of the dialog that asked -----------------
+# Nodes draw in the ORDER THEY WERE ADDED, and `hidden` does not change
+# that — so the confirm, built before the upload dialog, came up behind
+# it and the question about the upload was covered by the upload.
+# Reported from a Tulip as "the replace-this-upload confirmation pops up
+# behind the edit-this-description popup".
+#
+# Read the FRAMEBUFFER, because this is precisely the failure a
+# screenshot assertion misses by being about the wrong pixel: both
+# panels are open and both are "not hidden" either way. The confirm's
+# top-left corner sits inside the upload panel, so if the confirm is on
+# top that pixel CHANGES when it opens, and if it is behind it does not.
+# Colour is compared against itself rather than a constant — the
+# framebuffer is RGB565 and a named colour does not survive the round
+# trip exactly.
+_CX, _CY = 260, 200                      # the confirm panel's own corner
+surfer.tick(); ui.tick()
+_before = bytes(surfer.fb_read(_CX, _CY, 1, 1))
+app.ask_confirm("this will replace your thing (1 KB)", lambda: None)
+surfer.tick(); ui.tick()
+_after = bytes(surfer.fb_read(_CX, _CY, 1, 1))
+check("a confirm over the upload dialog is drawn ON TOP of it",
+      _before != _after, "%r stayed %r" % (_before, _after))
+check("...and both are open at once, which is why it has to be",
+      app.confirm_open and app.upload_open,
+      "confirm=%s upload=%s" % (app.confirm_open, app.upload_open))
+app._ask("confirm_no")
+surfer.tick(); ui.tick(); app.frame()
 # ---- the button says WHICH THING it will send --------------------------
 # Four rules, none of which a screenshot shows, and every one of them
 # reported: one legend for two acts, no way to unpick a file, "send this
