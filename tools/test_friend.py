@@ -186,6 +186,44 @@ friend.touch(surfer.TOUCH_DOWN, x, friend.GY + lay["input"] * friend.CH)
 check("a tap in the box moves the caret", st["cursor"] == 3, str(st["cursor"]))
 friend.touch(surfer.TOUCH_UP, x, friend.GY + lay["input"] * friend.CH)
 
+# ---- the box holds more than it shows ------------------------------
+# A THIRD ROW'S WORTH MUST SCROLL, NOT OVERWRITE. box_pos used to clamp
+# the row with min(BOX_ROWS - 1, ...) while the column kept wrapping, so
+# text past two rows was drawn back over the second row — and the scroll
+# that should have prevented it snapped `off` to 0 for every value the
+# first overflow produces, so the box never scrolled at all. Reported as
+# "the 3rd line appears on the second line overwriting the existing
+# line". None of this is visible in a screenshot of a SHORT line.
+st["line"], st["cursor"], st["off"] = "", 0, 0
+type_line("y" * (friend.ROOM + 40), enter=False)
+check("a line past two rows scrolls the box", st["off"] > 0, str(st["off"]))
+check("...keeping the caret inside it",
+      0 <= st["cursor"] - st["off"] <= friend.ROOM - 1,
+      "%d - %d" % (st["cursor"], st["off"]))
+_at = friend.box_pos(st["cursor"] - st["off"])
+check("...on a real row", _at is not None and 0 <= _at[1] < friend.BOX_ROWS,
+      str(_at))
+# THE CLAMP ITSELF: anything past the window has no position at all, so
+# it cannot be drawn on top of the last row.
+check("a character past the window has no position",
+      friend.box_pos(friend.ROOM) is None
+      and friend.box_pos(friend.ROOM + 500) is None)
+# ...and no row runs into the padding or the border, which the old draw
+# loop did by measuring against the border column.
+for _r in range(friend.BOX_ROWS):
+    _cap = friend.TEXT_W if _r == 0 else friend.INNER
+    _x0 = friend.box_pos(0 if _r == 0 else friend.TEXT_W)[0]
+    check("row %d ends inside the box" % _r,
+          _x0 + _cap - 1 <= friend.BOX_X + 2 + friend.INNER - 1,
+          "%d + %d" % (_x0, _cap))
+# Walking back to the start brings the window back with it.
+for _i in range(st["cursor"]):
+    surfer._key(surfer.KEY_LEFT, "", False)
+ui.tick()
+check("...and walking back to the start scrolls it home", st["off"] == 0,
+      str(st["off"]))
+st["line"], st["cursor"], st["off"] = "", 0, 0
+
 # ---- slash commands ------------------------------------------------
 friend.clear()
 st["line"], st["cursor"], st["off"] = "", 0, 0   # the tap above left one

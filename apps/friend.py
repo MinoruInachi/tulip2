@@ -304,6 +304,11 @@ BOX_W = COLS - 2 * MARGIN
 # what is left inside the border and its one space of padding
 INNER = BOX_W - 4
 TEXT_W = INNER - len(PROMPT)          # room for the line you are typing
+# WHAT THE BOX HOLDS AT ONCE. The first row is indented past the prompt
+# and the rest are not, so this is not BOX_ROWS * INNER — and every
+# other number here is derived from it rather than recomputed, because
+# the three places that used to do their own arithmetic disagreed.
+ROOM = TEXT_W + INNER * (BOX_ROWS - 1)
 
 BLANK = " " * COLS
 
@@ -1637,11 +1642,22 @@ def box_pos(i):
     function and not `divmod`. Getting it wrong puts the caret one cell
     off the text on the second line only, which is the sort of thing you
     stare at for a while.
+
+    **None WHEN IT IS OUTSIDE THE BOX**, which the caller has to handle.
+    This used to clamp with `min(BOX_ROWS - 1, ...)`, and a clamp is
+    exactly wrong here: the row was pinned to the last one while the
+    column kept wrapping, so a third row's worth of text was drawn back
+    over the second. Reported as "the 3rd line appears on the second
+    line overwriting the existing line".
     """
+    if i < 0:
+        return None
     if i < TEXT_W:
         return BOX_X + 2 + len(PROMPT) + i, R_INPUT
     i -= TEXT_W
-    row = min(BOX_ROWS - 1, 1 + i // INNER)
+    row = 1 + i // INNER
+    if row >= BOX_ROWS:
+        return None
     return BOX_X + 2 + (i % INNER), R_INPUT + row
 
 
@@ -1664,30 +1680,41 @@ def draw_box():
         grid.set_cells(BOX_X + BOX_W - 1, R_INPUT + r, "|", C_DIM, C_BG)
 
     line, cursor = state["line"], state["cursor"]
-    # What the two rows hold together. Past that the whole thing scrolls
-    # by whole rows, so the caret's line is always the last one shown.
-    room = TEXT_W + INNER * (BOX_ROWS - 1)
+    # SCROLL BY A WHOLE ROW, and this is what was broken. The old snap
+    # read
+    #     off = TEXT_W + ((off - TEXT_W) // INNER) * INNER if off > TEXT_W else 0
+    # which sends any `off` at or below TEXT_W — every value the first
+    # overflow produces — straight back to 0. So the box never scrolled:
+    # it kept showing the first two rows while the caret walked off the
+    # end, and box_pos' clamp folded that third row back onto the second.
+    #
+    # The top row always carries the prompt, so it always holds TEXT_W
+    # whatever `off` is, and one row of scroll is exactly TEXT_W
+    # characters. Stepping a whole row at a time is what stops the text
+    # shuffling sideways under the caret as you type.
     off = state["off"]
-    if cursor < off:
-        off = max(0, cursor - INNER)
-    if cursor - off > room - 1:
-        off = cursor - room + 1
-    # ...on a row boundary, or the wrap point moves as you type and the
-    # text appears to shuffle sideways under the caret
-    if off:
-        off = TEXT_W + ((off - TEXT_W) // INNER) * INNER if off > TEXT_W else 0
+    while off > 0 and cursor < off:
+        off = max(0, off - TEXT_W)
+    while cursor - off > ROOM - 1:
+        off += TEXT_W
     state["off"] = off
 
     grid.set_cells(BOX_X + 2, R_INPUT, PROMPT, C_ORANGE, C_BG)
-    shown = line[off:off + room]
+    # ROW BY ROW, from each row's own capacity. The loop this replaces
+    # measured `take` against the BORDER column rather than the last
+    # text column, so it drew one character too many on every row —
+    # into the padding, and one out of step with box_pos, which put the
+    # second row's text a cell to the right of where a tap thought it
+    # was.
+    shown = line[off:off + ROOM]
     at = 0
-    while at < len(shown):
-        x, row = box_pos(at)
-        take = min(len(shown) - at, (BOX_X + BOX_W - 1) - x)
-        if take <= 0:
+    for r in range(BOX_ROWS):
+        if at >= len(shown):
             break
-        grid.set_cells(x, row, shown[at:at + take], C_INK, C_BG)
-        at += take
+        cap = TEXT_W if r == 0 else INNER
+        x = BOX_X + 2 + (len(PROMPT) if r == 0 else 0)
+        grid.set_cells(x, R_INPUT + r, shown[at:at + cap], C_INK, C_BG)
+        at += cap
     draw_caret()
 
 
@@ -1695,7 +1722,10 @@ def draw_caret():
     """An inverse block, blinking. Its own function because it is the one
     thing on this screen that changes when nothing has happened, and a
     whole redraw twice a second for a cursor would be silly."""
-    x, row = box_pos(state["cursor"] - state["off"])
+    at = box_pos(state["cursor"] - state["off"])
+    if at is None:
+        return          # scrolled out; draw_box puts it back in view
+    x, row = at
     i = state["cursor"]
     under = state["line"][i] if i < len(state["line"]) else " "
     on = (state["blink"] // 20) % 2 == 0
