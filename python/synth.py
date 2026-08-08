@@ -10,9 +10,15 @@ instead.
 
     import synth
 
-    drums = synth.Synth(polyphony=10, patch=385, tag="mygame")
-    drums.send(note=36, vel=2, pan=0.1)
-    drums.release()             # num_voices=0: the voices go back
+    bass = synth.Synth(polyphony=2, patch=1, tag="mygame")
+    bass.send(note=36, vel=1, pan=0.1)
+    bass.release()              # num_voices=0: the voices go back
+
+    (A DRUM KIT is the one thing a Synth cannot hold: kit patches
+    384+ play their drums back through the MIDI channel with their own
+    synth number, and allocated numbers start at 17, past the 16
+    channels — so the kit lands on somebody else's synth, or nowhere,
+    silently. Drums go through `synth.adopt(10)`; see Adopted below.)
 
 Three pools, because a real app needs all three:
 

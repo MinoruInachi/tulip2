@@ -42,6 +42,12 @@ ROOTS: dict[str, tuple[tuple[Path, ...], tuple[str, ...]]] = {
     "api": ((REPO / "docs",), (".md", ".py")),
     "lib": ((REPO / "python",), (".py",)),
     "amy_docs": ((HERE / "refdocs" / "amy",), (".md",)),
+    # The AMYboard generator's featured/official sketches, vendored
+    # (tools/fetch_amyboard_sketches.py). They are the SOUND DESIGN
+    # ground truth this corpus lacked — small, complete, music-first —
+    # but they are written in AMYboard's dialect; the translation table
+    # in amy_guidance.md says what changes on a Tulip.
+    "music": ((HERE / "refdocs" / "sketches",), (".py",)),
 }
 CATEGORIES = list(ROOTS)
 
@@ -51,7 +57,14 @@ MAX_HITS = 60
 # quarter of a megabyte across four tool turns — and the time that costs
 # is the difference between a 13-second answer and a 100-second one.
 # Somebody watching a screen feels every second of that.
+#
+# amy_docs is the one exception: synth.md — the file that defines the
+# engine — is 36k, so the flat cap silently cut the last third off the
+# ONE document a music request most needs, on every single read. The
+# model never knows what it did not see, which is the worst shape a
+# truncation can have.
 MAX_READ_CHARS = 24000
+READ_CAPS = {"amy_docs": 40000}
 MAX_QUERY = 200
 
 # Files that are in a root but are not reference material. `tulip.py` is
@@ -80,8 +93,10 @@ def rel(p: Path) -> str:
         return str(p.relative_to(HERE.parent))
 
 
-def _resolve(path: str) -> Path | None:
-    """A path the caller asked for, or None if it is not in the corpus.
+def _resolve(path: str) -> tuple[Path, str] | None:
+    """(path, category) for a path the caller asked for, or None if it
+    is not in the corpus. The category comes back because the read cap
+    is per category (see READ_CAPS).
 
     Resolved first, THEN checked against the roots, so `../` and symlinks
     cannot walk out. Checking the string before resolving is the classic
@@ -90,14 +105,14 @@ def _resolve(path: str) -> Path | None:
     if not path or len(path) > 300:
         return None
     cand = (REPO / path).resolve()
-    for roots, sufs in ROOTS.values():
+    for cat, (roots, sufs) in ROOTS.items():
         for root in roots:
             try:
                 cand.relative_to(root.resolve())
             except ValueError:
                 continue
             if cand.is_file() and cand.suffix in sufs and cand.name not in SKIP:
-                return cand
+                return cand, cat
     return None
 
 
@@ -141,17 +156,19 @@ def search_reference(query: str, category: str | None = None) -> dict:
 
 
 def read_reference(path: str) -> dict:
-    p = _resolve(path)
-    if p is None:
+    hit = _resolve(path)
+    if hit is None:
         return {"content": "Not a reference file: %s. Use list_reference "
                            "to see what exists." % path, "is_error": True}
+    p, cat = hit
     try:
         text = p.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         return {"content": "Could not read %s: %s" % (path, exc),
                 "is_error": True}
-    if len(text) > MAX_READ_CHARS:
-        text = text[:MAX_READ_CHARS] + "\n\n…[truncated]"
+    cap = READ_CAPS.get(cat, MAX_READ_CHARS)
+    if len(text) > cap:
+        text = text[:cap] + "\n\n…[truncated]"
     return {"content": "# %s\n%s" % (rel(p), text)}
 
 
@@ -194,17 +211,31 @@ REFERENCE TOOLS — use them before writing, do not guess an API.
 Categories: apps (complete working Tulip apps — the best answer to "how
 do I do this"), api (docs/tulip5_api.md, every call in it executed by a
 test), lib (the modules an app imports: ui, surfer usage, synth, midi,
-appdata, appicon), amy_docs (the synth engine).
+appdata, appicon), amy_docs (the AMY synth engine: synth.md is the API
+— every send() kwarg, the coefficient dicts, envelopes, filters),
+music (complete sound-design examples: drum machines, basslines,
+ambient pads, arpeggiators — in AMYboard dialect, see the translation
+table above).
 
 Read ONE app close to what is being asked for, and look up any call you
 are not certain of. Two or three focused lookups, then write.
+
+THE EXCEPTION IS SOUND. If the request involves music or sound at all —
+a soundtrack, a drum beat, one sound effect on a collision — do NOT
+write the audio from memory: your prior sense of AMY's parameters is
+wrong more often than it feels. Search music for a sketch that makes a
+sound LIKE the one asked for and read it, and verify any send() kwarg
+you did not see there against amy_docs/synth.md. Spending two extra
+lookups on sound is always worth it; a wrong kwarg plays nothing and
+says nothing.
 """
 
 TOOLS = [
     {
         "name": "list_reference",
         "description": ("List the reference files available: complete Tulip "
-                        "apps, the API doc, the library modules, AMY's docs."),
+                        "apps, the API doc, the library modules, AMY's docs, "
+                        "and the music sketches (sound-design examples)."),
         "input_schema": {
             "type": "object",
             "properties": {

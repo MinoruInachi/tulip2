@@ -1,0 +1,2 @@
+Fetched from https://tulipcc-production.up.railway.app/api/amyboardworld (tags: featured, official) by tools/fetch_amyboard_sketches.py
+— run `make friend-refresh` to update. Do not edit in place.

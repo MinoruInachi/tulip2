@@ -259,9 +259,12 @@ vendored here rather than read from `amy/` and `surfer/`:
 ```bash
 python3 tools/gen_kenney_index.py surfer/assets/kenney/lib
 cp amy/docs/*.md server/refdocs/amy/
+python3 tools/fetch_amyboard_sketches.py   # AMYboard's featured/official
+                                           # sketches -> refdocs/sketches/,
+                                           # the `music` reference category
 ```
 
-`make friend-refresh` does both. Re-run it when either moves. The index
+`make friend-refresh` does all three. Re-run it when any moves. The index
 is generated, not cut from surfer's — the generator adds the dominant-
 colour and animation columns that atlas's colour search and the
 animation dedup read, and reuses colours already in the old index so a

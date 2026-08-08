@@ -736,6 +736,36 @@ art. The answer arrives LATER than the call, because an app may not sit
 and wait for a socket: `net.py`'s non-blocking fetch is the shape — send,
 print a "thinking" line, let a callback add the reply.
 
+**SOUND GETS ALWAYS-ON GUIDANCE, because tools were proven not enough.**
+friend had the same three reference tools and the same vendored amy docs
+as tulipcc's AMYboard generator and was still worse at AMY — and the
+generation log showed why: a model does not look up what it does not
+know it is wrong about. It "knows" a plausible AMY and writes it
+confidently — a GM drum kit on an allocated Synth (silent, and the
+correction round kept the broken shape), GM program numbers read as AMY
+patch numbers (`patch=81  # FM lead` is Juno preset 81). tulipcc hit the
+identical wall and answered with `AMY_AGENTS.md` in the system prompt;
+`server/amy_guidance.md` is that answer here — the kwarg allowlist,
+patch ranges, the `adopt(10)` rule, vel-vs-amp, envelope strings,
+mod-dict LFOs, SFX recipes lifted from parallax, and the dialect table
+for the sketches below. Loaded per request like `pitfalls.md` (an edit
+is a push; stable bytes keep the prompt cache warm), ~3k tokens that
+caching prices at a fraction of a cent. Three supporting changes:
+`MAX_TOOL_TURNS` back to 6 (a ceiling, not a target — UI requests stop
+at 2–3 on their own, and the requests that spend 6 are the ones where a
+wrong kwarg costs the user a whole silent round trip), a per-category
+read cap so `synth.md` (36 KB) stops being silently truncated by the
+flat 24 KB limit on every read, and a `music` reference category —
+AMYboard World's featured/official sketches, vendored by
+`tools/fetch_amyboard_sketches.py` (in `make friend-refresh`), curation
+theirs. They stay in AMYboard dialect ON PURPOSE: what friend mines
+them for is the sound design, the guidance file maps the plumbing, and
+38 hand-ported sketches would be 38 chances to break a sound nobody
+here can verify by ear. `python/synth.py`'s own module docstring was
+teaching the kit-on-a-Synth trap as its lead example — the lib category
+is reference corpus, so a doc bug there is a generation bug — and is
+fixed with it.
+
 **AN APP CANNOT ASK FOR ART THAT DOES NOT EXIST.** The model searches an
 INDEX of the real Kenney library and names paths out of it; a path it
 invents is refused before a byte is fetched, and art the CODE needs and

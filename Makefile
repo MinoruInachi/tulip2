@@ -1005,6 +1005,7 @@ friend-refresh:
 	@mkdir -p server/refdocs/amy
 	python3 tools/gen_kenney_index.py "$(SURFER)/assets/kenney/lib"
 	cp amy/docs/*.md server/refdocs/amy/
+	python3 tools/fetch_amyboard_sketches.py
 
 # `.env` is sourced if it is there, which is how the key reaches a local
 # run without being on anybody's command line (or in their shell

@@ -86,13 +86,18 @@ MAX_TOKENS = int(os.getenv("FRIEND_MAX_TOKENS", "16000"))
 # edit protocol's one failure mode — a SEARCH block that does not match
 # — costs more than it saves.
 EDIT_MIN_LINES = int(os.getenv("FRIEND_EDIT_MIN_LINES", "60"))
-# HOW LONG SOMEBODY WAITS IS A FEATURE, and on a phone it is nearly the
-# only one. Six turns of search/read measured 40 s end to end from iOS
-# Safari — and a forty-second fetch on a phone is a fetch that has to
-# survive the tab staying in front for forty seconds, which is not a
-# thing anybody does. Four still lets it read one app and check two
-# calls, which is the lookup budget the prompt actually asks for.
-MAX_TOOL_TURNS = int(os.getenv("FRIEND_MAX_TOOL_TURNS", "4"))
+# HOW LONG SOMEBODY WAITS IS A FEATURE — six turns of search/read once
+# measured 40 s end to end from iOS Safari, which is why this was cut to
+# four. It is back to six because the cap is a CEILING, not a target: a
+# UI request stops at two or three lookups on its own, so the everyday
+# answer stays fast, and the requests that genuinely spend five or six
+# are the SOUND ones — where the alternative is a confidently wrong
+# amy.send() that plays nothing, and the user pays a whole round trip
+# (a minute, and some trust) to report the silence. Measured from the
+# generation log: "add a high hat sound" followed by "the high hat
+# sound is not playing" is two generations where one slower one would
+# have done.
+MAX_TOOL_TURNS = int(os.getenv("FRIEND_MAX_TOOL_TURNS", "6"))
 MAX_REQUEST_CHARS = int(os.getenv("FRIEND_MAX_REQUEST_CHARS", "600"))
 # A REPAIR IS NOT A SENTENCE, and the cap above is about a sentence. A
 # repair request carries a TRACEBACK — two thousand characters of
@@ -605,6 +610,34 @@ def pitfalls() -> str:
             "reproduce them:\n\n" + body + "\n")
 
 
+def amy_guidance() -> str:
+    """The curated AMY sound-design guidance, appended to every request.
+
+    The AMYboard generator in tulipcc proved the shape: it has the same
+    three reference tools and the same vendored amy docs as this server,
+    and it still needed a maintainer-edited AMY_AGENTS.md in the system
+    prompt — because a model does not look up what it does not know it
+    is wrong about. It "knows" a plausible AMY (GM program numbers for
+    patches, a drum kit on an allocated synth) and writes it
+    confidently; only an always-on correction catches that class. Both
+    of those examples are from THIS server's generation log.
+
+    pitfalls()'s loading rules: a file so an edit is a push, read fresh
+    each request, stable bytes so the prompt cache stays warm. Costs
+    ~3k tokens, which prompt caching prices at a fraction of a cent on
+    warm requests — noise against the tool loop it often saves.
+    """
+    try:
+        text = (HERE / "amy_guidance.md").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    body = text.split("---", 1)[-1].strip()
+    if not body:
+        return ""
+    return ("\n\nMAKING SOUND — authoritative AMY guidance; prefer these "
+            "patterns over what you already believe:\n\n" + body + "\n")
+
+
 # The last few failures reported by real machines, newest last. In
 # MEMORY on purpose: this is evidence to read while deciding what to
 # write into pitfalls.md, not a record to keep. Railway's own log has
@@ -620,7 +653,7 @@ def generate(request_text: str, app_name: str,
     import anthropic       # lazy: the module imports without the dep
 
     client = anthropic.Anthropic(api_key=API_KEY)
-    system_text = (prompt_mod.SYSTEM + pitfalls()
+    system_text = (prompt_mod.SYSTEM + pitfalls() + amy_guidance()
                    + reference.TOOL_GUIDANCE + assets.GUIDANCE)
     system = [{"type": "text", "text": system_text,
                "cache_control": {"type": "ephemeral"}}]
