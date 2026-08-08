@@ -347,8 +347,23 @@ def add_item(owner: int, name: str, kind: str, descr: str,
                       hashlib.sha256(data).hexdigest())
     blob_path(row_id).write_bytes(data)
     if old and old["id"] != row_id:
+        if old["gets"]:
+            _carry_gets(row_id, old["gets"])
         delete_item(old["id"], owner)
     return row_id
+
+
+def _carry_gets(item_id: int, gets: int) -> None:
+    """The download count rides across a replace. The count is about the
+    THING — this person's `trippy` — and a new version is the same thing,
+    better; a counter that zeroed on every update would punish exactly
+    the uploads a board wants."""
+    c = _conn()
+    try:
+        c.execute("UPDATE item SET gets=? WHERE id=?", (gets, item_id))
+        c.commit()
+    finally:
+        c.close()
 
 
 def _reserve(owner: int, name: str, kind: str, descr: str,

@@ -254,6 +254,25 @@ with c:                                     # fires the startup hook
     check("...and refuses to answer without a token",
           r.status_code == 401, str(r.status_code))
 
+    # ---- the download count survives a replace --------------------------
+    # The count is about the THING — this person's `twice` — and a new
+    # version is the same thing, better. A counter that zeroed on every
+    # update would punish exactly the uploads a board wants.
+    c.get("/api/world/item/%d/download" % second_id)
+    c.get("/api/world/item/%d/download" % second_id)
+    r = c.post("/api/world/upload?name=twice&kind=file&descr=third",
+               content=b"three", headers={"X-World-Token": TOK})
+    third_id = r.json()["id"]
+    rows = [i for i in c.get("/api/world/files").json()["items"]
+            if i["id"] == third_id]
+    check("the download count rides across a replace",
+          rows and rows[0]["gets"] == 2, str(rows[:1]))
+    c.get("/api/world/item/%d/download" % third_id)
+    rows = [i for i in c.get("/api/world/files").json()["items"]
+            if i["id"] == third_id]
+    check("...and keeps counting from there",
+          rows and rows[0]["gets"] == 3, str(rows[:1]))
+
     # ---- listing -------------------------------------------------------
     r = c.get("/api/world/files")
     lst = r.json()
