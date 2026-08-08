@@ -114,6 +114,62 @@ class Settings(ui.App):
         for p in (fonts_p, colour_p, synth_p, net_p, world_p):
             p.add(surfer.rect(0, 0, PAGE_W, PAGE_H, PANEL))
 
+        # ------------------------------------------------------- text fields
+        #
+        # ONE FOCUSED FIELD, AND THE APP DECIDES WHICH. surfer's
+        # `ti.focus()` only sets the draw-the-caret flag — `ti.key()`
+        # types into the field regardless — so "feed every field and let
+        # focus sort it out" types every keystroke into ALL of them at
+        # once. That is exactly how this app shipped: reported as all
+        # three World fields filling with the same characters. The world
+        # app never had the bug because it does what this now does —
+        # track the focused field itself and feed keys to it alone.
+        #
+        # The plate is a GROUP with the handler on the group (the font
+        # list's own rule, three paragraphs up): a handler on the rect
+        # would be dead under the textinput drawn over it, and a bare
+        # textinput takes no taps at all — which is why tapping these
+        # fields used to do nothing.
+        FIELD = surfer.rgb(18, 18, 24)
+        FIELD_ON = surfer.rgb(44, 54, 78)      # the focused one, visibly so
+        self.tis = []                          # (textinput, its plate)
+        self.focused = None
+
+        def focus_field(ti):
+            self.focused = ti
+            for f, bg in self.tis:
+                f.focus(f is ti)
+                bg.set_color(FIELD_ON if f is ti else FIELD)
+        self.focus_field = focus_field
+
+        def field_at(parent, x, y, w, text="", mask=None):
+            g = surfer.group(x, y)
+            g.set_clip(w, 30)
+            bg = surfer.rect(0, 0, w, 30, FIELD)
+            g.add(bg)
+            ti = surfer.textinput(6, 6, w - 12, INK, FONT_SMALL)
+            ti.text = text
+            if mask:
+                ti.mask = mask
+            g.add(ti)
+
+            def hit(phase, _x, _y, ti=ti):
+                # A recolour and a flag — no node is made or destroyed,
+                # so acting inside the touch dispatch is legal here.
+                if phase == surfer.TOUCH_DOWN:
+                    focus_field(ti)
+            # ON BOTH NODES. The textinput has a C touch handler of its
+            # own (a tap places the caret), so a tap on the text row is
+            # dispatched THERE and a handler on the group below it never
+            # fires — the group only catches the plate's margins. The
+            # binding chains a Python on_touch after the caret move, so
+            # this is the supported way to hear those taps.
+            ti.on_touch = hit
+            g.on_touch = hit
+            parent.add(g)
+            self.tis.append((ti, bg))
+            return ti
+
         # ------------------------------------------------------------ fonts
         # One list of every face, drawn in ITSELF — the only honest way to
         # pick a font — and four slot buttons saying where the next pick
@@ -456,13 +512,8 @@ class Settings(ui.App):
                                                      "*"))):
                 ry = y + 40 + i * 40
                 net_p.add(surfer.label(label, 20, ry + 6, DIM, FONT_SMALL))
-                net_p.add(surfer.rect(120, ry, 500, 30, surfer.rgb(18, 18, 24)))
-                ti = surfer.textinput(126, ry + 6, 488, INK, FONT_SMALL)
-                ti.text = prefs.get(key) or ""
-                if mask:
-                    ti.mask = mask
-                net_p.add(ti)
-                fields[key] = ti
+                fields[key] = field_at(net_p, 120, ry, 500,
+                                       text=prefs.get(key) or "", mask=mask)
 
             def join(_pressed):
                 """Save what is typed, then start associating. Returns at
@@ -533,11 +584,7 @@ class Settings(ui.App):
                                  ("pw", "password", "*"),
                                  ("email", "e-mail", None)):
             world_p.add(surfer.label(label, 20, wy + 6, DIM, FONT_SMALL))
-            world_p.add(surfer.rect(120, wy, 500, 30, surfer.rgb(18, 18, 24)))
-            ti = surfer.textinput(126, wy + 6, 488, INK, FONT_SMALL)
-            if mask:
-                ti.mask = mask
-            world_p.add(ti)
+            ti = field_at(world_p, 120, wy, 500, mask=mask)
             setattr(self, "w_" + key, ti)
             self.world_tis.append(ti)
             wy += 40
@@ -710,14 +757,13 @@ class Settings(ui.App):
 
     def frame(self):
         self._goto_asked()
-        # the wifi and world fields want the keyboard; whichever was
-        # tapped last keeps it, which is what focus() already tracks per
-        # node
+        # THE FOCUSED FIELD ALONE gets the keyboard. `ti.key()` types
+        # whether or not the caret is drawn — focus is a display flag,
+        # not a filter — so feeding every field here is how one
+        # keystroke landed in all three World boxes at once.
         for k in surfer.keys():
-            for ti in self.fields.values():
-                ti.key(k)
-            for ti in self.world_tis:
-                ti.key(k)
+            if self.focused is not None:
+                self.focused.key(k)
         self.wifi_frame()
         if self.reboot_armed[0]:
             self.reboot_armed[0] -= 1

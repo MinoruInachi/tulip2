@@ -129,17 +129,30 @@ check("the account fields are not saved as prefs",
 check("the password draws masked", sapp.w_pw.mask == "*",
       repr(sapp.w_pw.mask))
 
-# ...and they take the keyboard, which is the bug a screenshot cannot
-# see: a textinput has no keyboard of its own, so a frame() that did not
-# feed these would draw a caret and accept nothing.
-sapp.w_name.focus(True)
+# ...and the keyboard goes to the field you TAPPED, and to it alone.
+# surfer's focus flag only draws the caret — ti.key() types regardless
+# — so feeding every field "and letting focus sort it out" typed each
+# keystroke into all three boxes at once. Reported exactly that way,
+# which is why the tap goes through the real touch queue and the other
+# two fields are asserted EMPTY: a caret in the right box and text in
+# every box look identical to a test that only reads the tapped one.
+fx = settings.TAB_X + 120 + 40                 # the username plate
+fy = settings.TAB_Y + settings.TAB_H + 80 + 15
+tap(fx, fy)
+check("a tap focuses the field it landed on",
+      sapp.focused is sapp.w_name, str(sapp.focused))
 sapp.w_name.text = ""
+sapp.w_pw.text = ""
+sapp.w_email.text = ""
 for ch in "someone":
     surfer._key(surfer.KEY_TEXT, ch, False)
 surfer.tick()
 ui.tick()
-check("the world fields take keys", sapp.w_name.text == "someone",
+check("the tapped field takes the keys", sapp.w_name.text == "someone",
       repr(sapp.w_name.text))
+check("...AND ONLY that field",
+      sapp.w_pw.text == "" and sapp.w_email.text == "",
+      repr((sapp.w_pw.text, sapp.w_email.text)))
 
 
 # ---- the buttons outside the tabs act on the whole file ---------------

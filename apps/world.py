@@ -382,6 +382,13 @@ class World(ui.App):
         def hit(phase, _x, _y, ti=ti):
             if phase == surfer.TOUCH_DOWN:
                 self._ask("focus", ti)
+        # ON BOTH NODES: the textinput's own C handler (tap places the
+        # caret) catches a tap on the text row before the group below is
+        # ever walked, and the binding chains a Python on_touch after
+        # the caret move. Group-only left the middle of the plate moving
+        # the caret WITHOUT moving focus — keys kept landing in the last
+        # field. Settings hit the same thing; this is the same fix.
+        ti.on_touch = hit
         g.on_touch = hit
         parent.add(g)
         self.fields.append((ti, bg, submit))
