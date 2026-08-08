@@ -4377,14 +4377,21 @@ emscripten's `findWasmBinary()` checks `locateFile` before falling back
 to `new URL(...)`, which is the hook the page uses to point at the
 stamped binary.
 
-`make web-deploy` puts it on the internet: `build/web` is three files
-and a `vercel.json`, so Vercel serves it as static hosting with no build
-step of its own. **No COOP/COEP headers**, unlike tulipcc's page — this
-build takes miniaudio's ScriptProcessorNode path precisely so it needs
-no SharedArrayBuffer, which is what those headers exist to unlock. The
-only ones that matter are the wasm's content type and an immutable cache
-on it: 8 MB that changes only when this repo does. It needs `vercel
-login` once.
+**A PUSH TO MAIN IS THE DEPLOY.** `.github/workflows/web.yml` builds
+and puts it on Vercel on every push that touches something reaching the
+browser (path-filtered; `workflow_dispatch` is the button for a
+submodule bump the filter missed). That is the answer to "how does the
+site update" — never tell anybody they must run a deploy by hand after
+pushing; the public build being whatever was last on somebody's laptop
+is exactly what the workflow exists to end, and it already shipped a
+stale wasm once. `make web-deploy` still works and is the manual
+fallback: `build/web` is three files and a `vercel.json`, so Vercel
+serves it as static hosting with no build step of its own (needs
+`vercel login` once). **No COOP/COEP headers**, unlike tulipcc's page —
+this build takes miniaudio's ScriptProcessorNode path precisely so it
+needs no SharedArrayBuffer, which is what those headers exist to
+unlock. The only ones that matter are the wasm's content type and an
+immutable cache on it: 8 MB that changes only when this repo does.
 
 `make test-web` is the check, and it is a REAL browser: headless Chrome
 driven over the DevTools protocol by node, no npm install (node ships a
