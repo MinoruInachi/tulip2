@@ -4222,6 +4222,39 @@ trying to press, and the hardware strip hides itself under 480px of
 height — in landscape a phone has no room for chrome, and the machine is
 what you came for.
 
+**A PHONE GETS A VIRTUAL PAD**, because a machine you steer with
+`surfer.pad(0)` has no arrow keys there: a d-pad bottom-left and the
+four face buttons bottom-right, page chrome like the hardware strip.
+It feeds `surfer.pad(0).set_dpad()/set_buttons()` through Python — the
+MIDI menus' split (the page reads the browser, Tulip is changed through
+its own API) — and writes the HARDWARE source, so the keyboard map on
+source 1 still ORs in and nothing downstream learns where the input
+came from, which is the pad layer's whole point. Four decisions:
+
+- **FIXED to the viewport corners, not in the flow.** In portrait the
+  corners are the letterbox under the canvas; in landscape they are
+  where thumbs already are, semi-transparent over the canvas edges —
+  the mobile-game layout — and the canvas is never resized for a strip
+  landscape cannot afford. The button diamond starts 66px up because
+  the bottom-right 10px corner is the soft keyboard toggle's.
+- **The d-pad is ONE surface, not four buttons**: bits come from where
+  the finger IS (angle thresholds, dead centre), so rolling from up to
+  up+right is a move rather than a release-and-press, and a diagonal
+  is two thresholds crossed at once — what an 8-way hat is.
+- **The buttons are A/B/X/Y and nothing else.** X and Y are what the
+  NES app reads for START and SELECT, so no fifth button is invented.
+  Calls cross into the VM only when the bits CHANGE; a resting finger
+  costs nothing per frame.
+- **Handlers install unconditionally; only visibility is gated** (touch
+  devices, or `?pad=1` — the soft keyboard's `?kbd=1` lesson). That is
+  what lets `make test-web` put a synthetic finger on the east arm and
+  the A button and ask the PAD ITSELF what a game would read — a
+  handler on the wrong element looks identical in a screenshot. It
+  checks the release too, because a pad stuck on is worse than none
+  and the release path is the half a demo never exercises.
+  (`setPointerCapture` throws on a synthetic pointer, so it is wrapped
+  — capture is a nicety for a finger that wanders off the pad.)
+
 **A FILE DRAGGED ONTO THE WINDOW IS SAVED**, into the same IndexedDB
 filesystem everything else here lives in — which is how you get a `.py`,
 a `.nes` or a song onto a machine that is a browser tab and has no

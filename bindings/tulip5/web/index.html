@@ -116,6 +116,44 @@
   #kbdin { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px;
            opacity: 0; pointer-events: none; border: 0; padding: 0;
            font-size: 16px; }   /* 16px or iOS zooms the page on focus */
+  /* THE VIRTUAL PAD: a d-pad bottom-left and four buttons bottom-right,
+     because a machine you steer with `surfer.pad(0)` has no arrow keys
+     on a phone. FIXED to the viewport corners rather than in the flow:
+     in portrait those corners are the letterbox under the canvas, and
+     in landscape they are the two places thumbs already are — the
+     mobile-game layout — without the canvas being resized for a strip
+     it can't afford there. Semi-transparent for the landscape case,
+     where a wide canvas runs under them. Shown by body.pad (touch
+     devices, or ?pad=1 to reach this path on a desktop); the handlers
+     are installed regardless, which is what makes it drivable by
+     make test-web. */
+  #dpad, #abxy { position: fixed; display: none; z-index: 9;
+                 -webkit-user-select: none; user-select: none;
+                 touch-action: none; }
+  body.pad #dpad, body.pad #abxy { display: block; }
+  #dpad { left: calc(10px + var(--sal)); bottom: calc(10px + var(--sab));
+          width: 148px; height: 148px; }
+  #dpad svg { width: 100%; height: 100%; }
+  #dpad .cross { fill: rgba(27, 30, 38, .78); stroke: #333844; }
+  #dpad path[data-d] { fill: #6a7488; }
+  #dpad path[data-d].on { fill: #dbe4f5; }
+  /* the button diamond sits ABOVE the keyboard toggle, which keeps its
+     corner: bottom-right 10px is #kbd's, so this starts at 66 */
+  #abxy { right: calc(10px + var(--sar)); bottom: calc(66px + var(--sab));
+          width: 150px; height: 150px; }
+  #abxy .b { position: absolute; width: 54px; height: 54px;
+             border-radius: 50%; background: rgba(27, 30, 38, .78);
+             color: #b8c0cf; border: 1px solid #333844;
+             font: 600 17px system-ui; display: flex;
+             align-items: center; justify-content: center;
+             -webkit-user-select: none; user-select: none;
+             touch-action: none; }
+  #abxy .b.on { background: rgba(47, 58, 85, .9); color: #dbe4f5; }
+  /* SNES compass: X north, Y west, A east, B south */
+  #abxy .bx { left: 48px; top: 0; }
+  #abxy .by { left: 0; top: 48px; }
+  #abxy .ba { right: 0; top: 48px; }
+  #abxy .bb { left: 48px; bottom: 0; }
   /* The drag-and-drop target is the WHOLE PAGE, so this is only the
      thing that says so. `pointer-events: none` matters: a sheet over the
      canvas that could be hit would change what the drop event lands on,
@@ -158,6 +196,26 @@
 <textarea id="kbdin" autocapitalize="off" autocorrect="off"
           autocomplete="off" spellcheck="false" aria-hidden="true"></textarea>
 <div id="drop">drop files here to save them into Tulip</div>
+<!-- The virtual pad. Four cross arms drawn as one SVG (each arm is a
+     path so it can light up), and four round buttons. Labels are the
+     pad vocabulary every app reads: X/Y are what the NES app uses for
+     START and SELECT, so nothing here invents a fifth button. -->
+<div id="dpad" aria-hidden="true">
+  <svg viewBox="0 0 148 148">
+    <path class="cross" d="M54 6 h40 v48 h48 v40 h-48 v48 h-40 v-48
+                           h-48 v-40 h48 z"/>
+    <path data-d="1" d="M74 18 l-12 17 h24 z"/>
+    <path data-d="2" d="M74 130 l-12 -17 h24 z"/>
+    <path data-d="4" d="M18 74 l17 -12 v24 z"/>
+    <path data-d="8" d="M130 74 l-17 -12 v24 z"/>
+  </svg>
+</div>
+<div id="abxy" aria-hidden="true">
+  <div class="b bx" data-b="4">X</div>
+  <div class="b by" data-b="8">Y</div>
+  <div class="b ba" data-b="1">A</div>
+  <div class="b bb" data-b="2">B</div>
+</div>
 <div id="hw">
   <select id="midi-in"><option>MIDI in: asking…</option></select>
   <select id="midi-out"><option>MIDI out: asking…</option></select>
@@ -508,6 +566,91 @@
     field.addEventListener("blur", () => show(false));
   };
 
+  // ---- the virtual pad: a d-pad and four buttons for a machine with
+  // no arrow keys. It feeds `surfer.pad(0)` through Python — the MIDI
+  // menus' split: the page reads the browser (a finger on a div), Tulip
+  // is changed through its own API. set_dpad/set_buttons write the
+  // HARDWARE source, so the keyboard map (source 1) still ORs in and a
+  // desktop with ?pad=1 loses nothing.
+  //
+  // Handlers go in UNCONDITIONALLY and only the visibility is gated,
+  // which is what lets make test-web drive this on a machine with no
+  // touchscreen — the soft keyboard's ?kbd=1 lesson, one step further.
+  // Calls cross into the VM only when the BITS change: a finger resting
+  // on a button costs nothing per frame.
+  const vpad = () => {
+    if (navigator.maxTouchPoints ||
+        new URLSearchParams(location.search).has("pad"))
+      document.body.classList.add("pad");
+    const py = (call) => { try { run("import surfer\n" + call); } catch (e) {} };
+    const state = { d: -1, b: -1 };       // -1: never sent, so 0 sends once
+    const feedD = (v) => {
+      if (state.d === v) return;
+      state.d = v;
+      py("surfer.pad(0).set_dpad(" + v + ")");
+      for (const p of dpad.querySelectorAll("path"))
+        p.classList.toggle("on", !!(v & +p.dataset.d));
+    };
+    const feedB = (v) => {
+      if (state.b === v) return;
+      state.b = v;
+      py("surfer.pad(0).set_buttons(" + v + ")");
+    };
+
+    // The d-pad is ONE surface, not four buttons: bits come from where
+    // the finger IS, so rolling from up to up+right is a move, not a
+    // release and a press — and a diagonal is simply two thresholds
+    // crossed at once, which is what an 8-way hat is.
+    const dpad = document.getElementById("dpad");
+    const bits = (e) => {
+      const r = dpad.getBoundingClientRect();
+      if (!r.width) return 0;
+      const nx = (e.clientX - r.left) / r.width * 2 - 1;
+      const ny = (e.clientY - r.top) / r.height * 2 - 1;
+      if (nx * nx + ny * ny < 0.09) return 0;        // dead centre
+      return (ny < -0.35 ? 1 : 0) | (ny > 0.35 ? 2 : 0) |
+             (nx < -0.35 ? 4 : 0) | (nx > 0.35 ? 8 : 0);
+    };
+    let steer = -1;                        // the one finger the hat follows
+    dpad.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      steer = e.pointerId;
+      // capture keeps the hat steering a finger that wanders off the
+      // pad; a SYNTHETIC pointer (make test-web's) cannot be captured
+      // and throws, and the steering works without it
+      try { dpad.setPointerCapture(steer); } catch (err) {}
+      feedD(bits(e));
+    });
+    dpad.addEventListener("pointermove", (e) => {
+      if (e.pointerId === steer) feedD(bits(e));
+    });
+    for (const ev of ["pointerup", "pointercancel"])
+      dpad.addEventListener(ev, (e) => {
+        if (e.pointerId !== steer) return;
+        steer = -1;
+        feedD(0);
+      });
+
+    // The buttons are independent surfaces so two thumbs can chord;
+    // each holds its own bit and the OR of the held ones is the wire.
+    let held = 0;
+    for (const b of document.querySelectorAll("#abxy .b")) {
+      const bit = +b.dataset.b;
+      const set = (on) => {
+        held = on ? (held | bit) : (held & ~bit);
+        b.classList.toggle("on", on);
+        feedB(held);
+      };
+      b.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        try { b.setPointerCapture(e.pointerId); } catch (err) {}
+        set(true);
+      });
+      for (const ev of ["pointerup", "pointercancel"])
+        b.addEventListener(ev, () => set(false));
+    }
+  };
+
   if (new URLSearchParams(location.search).has("probe")) {
     status.textContent = "probe mode";
   } else {
@@ -565,6 +708,7 @@
 
       hardware();
       softkeys();
+      vpad();
       dropzone();
 
       let rafId = 0, toId = 0;

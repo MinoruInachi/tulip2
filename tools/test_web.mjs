@@ -242,6 +242,49 @@ async function main() {
     const pcm = page.console.find((l) => l.startsWith("PCM")) || "";
     check(/^PCM \d+ 18889$/.test(pcm.trim()), "the gamma drum banks are linked in", pcm);
 
+    // ---- the virtual pad feeds surfer.pad(0) through the page --------
+    // The pad's handlers install even where its visibility is gated off
+    // (this headless Chrome has no touchscreen), so the test adds the
+    // class for real geometry, puts a synthetic finger on the d-pad's
+    // east arm and another on the A button, and then asks the PAD
+    // ITSELF — not the DOM — what a game would read. A handler on the
+    // wrong element, a broken bits() threshold or a feed that never
+    // reaches the VM all look identical in a screenshot.
+    page.console.length = 0;
+    await page.eval(`(() => {
+      document.body.classList.add("pad");
+      const el = document.getElementById("dpad");
+      const r = el.getBoundingClientRect();
+      el.dispatchEvent(new PointerEvent("pointerdown", {
+        pointerId: 7, bubbles: true,
+        clientX: r.left + r.width * 0.9, clientY: r.top + r.height / 2,
+      }));
+      document.querySelector("#abxy .ba").dispatchEvent(
+        new PointerEvent("pointerdown", { pointerId: 8, bubbles: true }));
+      return 1;
+    })()`);
+    await page.py("import surfer\nprint('VPAD', surfer.pad(0).right, surfer.pad(0).a)");
+    await sleep(200);
+    const vpad = page.console.find((l) => l.startsWith("VPAD ")) || "";
+    check(/^VPAD True True$/.test(vpad.trim()),
+          "a finger on the virtual pad reaches surfer.pad(0)", vpad);
+
+    // ...and lifting releases it: a pad stuck on is worse than no pad,
+    // and the release path is the half a demo never exercises.
+    page.console.length = 0;
+    await page.eval(`(() => {
+      document.getElementById("dpad").dispatchEvent(
+        new PointerEvent("pointerup", { pointerId: 7, bubbles: true }));
+      document.querySelector("#abxy .ba").dispatchEvent(
+        new PointerEvent("pointerup", { pointerId: 8, bubbles: true }));
+      return 1;
+    })()`);
+    await page.py("import surfer\nprint('VPADUP', surfer.pad(0).dpad, surfer.pad(0).buttons)");
+    await sleep(200);
+    const vpadup = page.console.find((l) => l.startsWith("VPADUP")) || "";
+    check(/^VPADUP 0 0$/.test(vpadup.trim()),
+          "...and lifting the fingers releases it", vpadup);
+
 
     // Every app in the manifest imports. `ui.modules()` is the launcher's
     // own scan, so this is exactly the list a user can tap.
