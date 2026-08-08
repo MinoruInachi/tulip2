@@ -537,6 +537,24 @@ def kv_get(app: str, key: str) -> str | None:
         c.close()
 
 
+def kv_all(limit: int = 500) -> list[dict]:
+    """Every key on the shelf, newest write first — the dashboard's view.
+    The value comes back as stored (JSON text); the caller decodes. The
+    writer's NAME rides along because "who last wrote this" is the whole
+    reason `who` is a column."""
+    c = _conn()
+    try:
+        rows = c.execute(
+            "SELECT k.app, k.k, k.v, k.ts, p.name AS who FROM kv k"
+            " LEFT JOIN person p ON p.id = k.who"
+            " ORDER BY k.ts DESC LIMIT ?",
+            (max(1, min(limit, 2000)),)).fetchall()
+        return [{"app": r["app"], "k": r["k"], "v": r["v"],
+                 "ts": int(r["ts"]), "who": r["who"] or ""} for r in rows]
+    finally:
+        c.close()
+
+
 def kv_count(app: str) -> int:
     """How many keys an app already holds — what the ceiling is checked
     against before a NEW key lands."""

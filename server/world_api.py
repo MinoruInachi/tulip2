@@ -69,9 +69,10 @@ import os
 import time
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import HTMLResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+from pathlib import Path
 
 import worldstore as ws
 
@@ -175,6 +176,22 @@ def _me(request: Request) -> dict:
 @app.get("/health")
 def health() -> dict:
     return {"ok": True, "store": ws.stats(), "max_upload": MAX_UPLOAD}
+
+
+@app.get("/dashboard", response_class=HTMLResponse)
+def dashboard() -> str:
+    """The operator's view: the board, the room and the kv drawer on one
+    page. friend's dashboard rule — one static file, no build step, no
+    dependencies, because a dashboard that needs npm is a dashboard that
+    stops working in a year. Unlike friend's it takes no token: every
+    pane reads routes that are already public, so a gate here would
+    protect nothing and cost a password.
+    """
+    here = Path(__file__).parent
+    try:
+        return (here / "world_dashboard.html").read_text(encoding="utf-8")
+    except OSError:
+        raise HTTPException(status_code=404, detail="No dashboard here")
 
 
 # ------------------------------------------------------------ sign in
@@ -462,6 +479,24 @@ def kv_set(request: Request, body: dict, app: str = "",
                                    % MAX_KV_KEYS)
     ws.kv_set(a, key, raw, who["id"])
     return {"ok": True}
+
+
+@app.get("/api/world/kv/all")
+def kv_dump(limit: int = 200) -> dict:
+    """Every key, newest write first — what the dashboard's kv pane
+    draws. Public like the reads it aggregates: any row here is
+    reachable one `GET /api/world/kv` at a time already, and the data is
+    game shelves, not anybody's account."""
+    import json
+    out = []
+    for r in ws.kv_all(limit):
+        try:
+            v = json.loads(r["v"])
+        except ValueError:
+            v = None                      # a row a bug wrote; show, don't 500
+        out.append({"app": r["app"], "k": r["k"], "value": v,
+                    "who": r["who"], "ts": r["ts"]})
+    return {"ok": True, "kv": out}
 
 
 # --------------------------------------------------------------- chat

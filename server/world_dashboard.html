@@ -1,0 +1,247 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Tulip World</title>
+<!-- The operator's view of TULIP WORLD: the file board, the room and
+     the kv drawer on one page. friend's dashboard rule — one file, no
+     build step, no dependencies — and unlike friend's it takes no
+     token, because every pane reads routes that are already public.
+
+     EVERYTHING HERE IS SOMEBODY ELSE'S TEXT (names, descriptions, chat,
+     kv values), so the page builds DOM nodes and assigns textContent;
+     nothing user-written ever lands in innerHTML. -->
+<style>
+  body { margin: 0; background: #12141a; color: #c8d0df;
+         font: 14px/1.5 ui-monospace, Menlo, monospace; }
+  header { padding: 14px 18px; border-bottom: 1px solid #262b36;
+           display: flex; gap: 18px; align-items: baseline; flex-wrap: wrap; }
+  h1 { font: 600 15px/1 ui-monospace, monospace; margin: 0; color: #e8eefc; }
+  h2 { font: 600 13px/1 ui-monospace, monospace; color: #e8eefc;
+       margin: 26px 18px 8px; letter-spacing: .06em; }
+  h2 .n { color: #78808f; font-weight: 500; }
+  .s { color: #78808f; }
+  .s b { color: #b8c0cf; font-weight: 600; }
+  .warn { background: #3a2a12; color: #ffb454; padding: 8px 18px; }
+  button { background: #1b1e26; color: #dbe4f5; border: 1px solid #333844;
+           border-radius: 5px; padding: 5px 10px; font: inherit;
+           cursor: pointer; }
+  button:hover { border-color: #4a5262; }
+  input { background: #1b1e26; color: #dbe4f5; border: 1px solid #333844;
+          border-radius: 5px; padding: 5px 8px; font: inherit; }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { padding: 7px 10px; border-bottom: 1px solid #1e232d;
+           text-align: left; vertical-align: top; }
+  th { color: #78808f; font-weight: 500; }
+  tr:hover { background: #171b23; }
+  a { color: #7aa2ff; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .kind { color: #7aa2ff; }
+  .who { color: #ffb454; white-space: nowrap; }
+  .dim { color: #5a6272; white-space: nowrap; }
+  .num { text-align: right; color: #b8c0cf; white-space: nowrap; }
+  .icon { width: 22px; height: 22px; vertical-align: middle;
+          image-rendering: pixelated; }
+  .desc { color: #98a0af; }
+  pre { background: #0d0f14; border: 1px solid #262b36; border-radius: 6px;
+        padding: 8px 10px; overflow-x: auto; white-space: pre;
+        margin: 0; max-width: 60ch; }
+  details > summary { cursor: pointer; color: #7aa2ff; }
+  .app { color: #b3ff9e; }
+  .key { color: #e8eefc; }
+  section { margin-bottom: 8px; }
+  .empty { color: #5a6272; padding: 10px 18px; }
+</style>
+
+<header>
+  <h1>tulip world</h1>
+  <span class="s" id="stats">&hellip;</span>
+  <span style="flex:1"></span>
+  <input id="q" placeholder="search files" size="18">
+  <button id="refresh">refresh</button>
+  <span class="s"><input type="checkbox" id="live" checked> live</span>
+</header>
+<div class="warn" id="warn" hidden></div>
+
+<section>
+  <h2>FILES <span class="n" id="files_n"></span></h2>
+  <table id="files">
+    <tr><th></th><th>name</th><th>kind</th><th class="num">size</th>
+        <th>by</th><th class="num">gets</th><th>description</th>
+        <th>when</th></tr>
+  </table>
+  <div class="empty" id="files_empty" hidden>nothing up here yet</div>
+</section>
+
+<section>
+  <h2>CHAT <span class="n" id="chat_n"></span></h2>
+  <table id="chat"></table>
+  <div class="empty" id="chat_empty" hidden>a quiet room</div>
+</section>
+
+<section>
+  <h2>KV <span class="n" id="kv_n"></span></h2>
+  <table id="kv">
+    <tr><th>app</th><th>key</th><th>value</th><th>last writer</th>
+        <th>when</th></tr>
+  </table>
+  <div class="empty" id="kv_empty" hidden>no app has shelved anything</div>
+</section>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function size(n) {
+  if (n < 1024) return n + " B";
+  if (n < 1048576) return (n / 1024).toFixed(1) + " K";
+  return (n / 1048576).toFixed(1) + " M";
+}
+
+function when(ts) {
+  // chat is ms; item timestamps are whole seconds (worldstore stores
+  // both, differently, for historical reasons) — tell them apart by
+  // size rather than by remembering which route this row came from.
+  const d = new Date(ts < 1e12 ? ts * 1000 : ts);
+  return d.toLocaleDateString() + " " +
+         d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+}
+
+async function grab(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(url + " -> " + r.status);
+  return r.json();
+}
+
+function clearRows(table) {
+  // keep the header row, drop the rest
+  while (table.rows.length > 1) table.deleteRow(1);
+  if (table.rows.length && table.rows[0].cells[0].tagName !== "TH")
+    table.deleteRow(0);
+}
+
+function drawFiles(items) {
+  const t = $("files");
+  while (t.rows.length > 1) t.deleteRow(1);
+  $("files_n").textContent = items.length ? "(" + items.length + ")" : "";
+  $("files_empty").hidden = !!items.length;
+  for (const it of items) {
+    const tr = t.insertRow();
+    const ic = tr.insertCell();
+    if (it.icon) {
+      const img = el("img", "icon");
+      img.src = "/api/world/item/" + it.id + "/icon";
+      img.onerror = () => img.remove();
+      ic.appendChild(img);
+    } else {
+      ic.appendChild(el("span", "dim", it.kind === "folder" ? "[+]" : "[ ]"));
+    }
+    const name = tr.insertCell();
+    const a = el("a", null, it.name);
+    a.href = "/api/world/item/" + it.id + "/download";
+    name.appendChild(a);
+    tr.insertCell().appendChild(el("span", "kind", it.kind));
+    tr.insertCell().className = "num";
+    tr.cells[3].textContent = size(it.bytes);
+    tr.insertCell().appendChild(el("span", "who", it.owner));
+    tr.insertCell().className = "num";
+    tr.cells[5].textContent = it.gets || "";
+    tr.insertCell().appendChild(el("span", "desc", it.descr || ""));
+    tr.insertCell().appendChild(el("span", "dim", when(it.ts)));
+  }
+}
+
+function drawChat(messages) {
+  const t = $("chat");
+  clearRows(t);
+  $("chat_n").textContent = messages.length ? "(" + messages.length + ")" : "";
+  $("chat_empty").hidden = !!messages.length;
+  for (const m of messages) {
+    const tr = t.insertRow();
+    tr.insertCell().appendChild(el("span", "dim", when(m.ts)));
+    tr.insertCell().appendChild(el("span", "who", m.who));
+    tr.insertCell().appendChild(el("span", null, m.text));
+  }
+}
+
+// which folded kv values the reader has opened, so the live refresh
+// does not snap them shut every 8 seconds. Keyed by app|key, which is
+// the row's identity across redraws.
+const kvOpen = new Set();
+
+function drawKv(rows) {
+  const t = $("kv");
+  while (t.rows.length > 1) t.deleteRow(1);
+  $("kv_n").textContent = rows.length ? "(" + rows.length + ")" : "";
+  $("kv_empty").hidden = !!rows.length;
+  for (const r of rows) {
+    const tr = t.insertRow();
+    tr.insertCell().appendChild(el("span", "app", r.app));
+    tr.insertCell().appendChild(el("span", "key", r.k));
+    const vc = tr.insertCell();
+    const text = JSON.stringify(r.value, null, 1);
+    if (text && text.length > 120) {
+      // long values fold, so one fat score table does not push the
+      // rest of the drawer off the screen
+      const id = r.app + "|" + r.k;
+      const d = el("details");
+      d.open = kvOpen.has(id);
+      d.addEventListener("toggle", () =>
+        d.open ? kvOpen.add(id) : kvOpen.delete(id));
+      d.appendChild(el("summary", null,
+                       text.slice(0, 100).replace(/\s+/g, " ") + "…"));
+      const p = el("pre", null, JSON.stringify(r.value, null, 2));
+      d.appendChild(p);
+      vc.appendChild(d);
+    } else {
+      vc.appendChild(el("pre", null, text));
+    }
+    tr.insertCell().appendChild(el("span", "who", r.who || ""));
+    tr.insertCell().appendChild(el("span", "dim", when(r.ts)));
+  }
+}
+
+async function refresh() {
+  $("warn").hidden = true;
+  try {
+    const q = encodeURIComponent($("q").value || "");
+    const [health, files, chat, kv] = await Promise.all([
+      grab("/health"),
+      grab("/api/world/files?limit=200&q=" + q),
+      grab("/api/world/chat?limit=200"),
+      grab("/api/world/kv/all"),
+    ]);
+    const s = health.store;
+    $("stats").innerHTML = "";
+    const bits = [["people", s.people], ["items", s.items],
+                  ["messages", s.messages], ["shelf keys", kv.kv.length],
+                  ["bytes", size(s.bytes)],
+                  ["disk", s.durable ? "durable, boot " + s.boots
+                                     : "EPHEMERAL"]];
+    for (const [k, v] of bits) {
+      const b = el("b", null, String(v));
+      $("stats").appendChild(b);
+      $("stats").appendChild(document.createTextNode(" " + k + "   "));
+    }
+    drawFiles(files.items || []);
+    drawChat(chat.messages || []);
+    drawKv(kv.kv || []);
+  } catch (e) {
+    $("warn").textContent = "could not reach the service: " + e.message;
+    $("warn").hidden = false;
+  }
+}
+
+$("refresh").onclick = refresh;
+$("q").addEventListener("keydown", e => { if (e.key === "Enter") refresh(); });
+// live means the room reads like a room. 8 s is the app's own polling
+// manner: cheap against a `since`-less 200-row read, fast enough that a
+// conversation is followable from a second screen.
+setInterval(() => { if ($("live").checked) refresh(); }, 8000);
+refresh();
+</script>

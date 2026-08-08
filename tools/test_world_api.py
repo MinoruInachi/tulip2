@@ -422,6 +422,26 @@ with c:                                     # fires the startup hook
     check("...while rewriting an existing one still lands",
           r.status_code == 200, str(r.status_code))
 
+    # ---- the dashboard -------------------------------------------------
+    # One static page over routes that are already public, so what is
+    # worth asserting is that it serves and that the ONE route added for
+    # it answers with what the kv section above shelved.
+    r = c.get("/dashboard")
+    check("the dashboard serves", r.status_code == 200
+          and "tulip world" in r.text, str(r.status_code))
+    r = c.get("/api/world/kv/all")
+    rows = r.json()["kv"]
+    check("kv/all lists what was shelved",
+          any(x["app"] == "brick_game" and x["k"] == "high_scores"
+              and x["value"] == {"brian": 130} for x in rows),
+          str(rows[:2]))
+    check("...naming the last writer",
+          any(x["k"] == "high_scores" and x["who"] == "brian"
+              for x in rows), str(rows[:2]))
+    check("...newest write first",
+          all(rows[i]["ts"] >= rows[i + 1]["ts"]
+              for i in range(len(rows) - 1)))
+
     # ---- health --------------------------------------------------------
     r = c.get("/health")
     h = r.json()

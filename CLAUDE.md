@@ -4762,6 +4762,20 @@ cannot carry instead of raising, so `kv_set` round-trips through
 terms). `ui.world_user()` is the instant "who am I" a game asks before
 posting a score.
 
+**`/dashboard` is the operator's view** — the board, the room and the kv
+drawer on one page, friend's dashboard rule (one static file,
+`server/world_dashboard.html`, no build step, no dependencies). Unlike
+friend's it takes no token: every pane reads routes that are already
+public, so a gate would protect nothing and cost a password.
+`/api/world/kv/all` is the one route added for it (per-key reads exist;
+a dashboard needs to enumerate), public for the same reason. Everything
+on the page is somebody else's text — names, descriptions, chat, kv
+values — so it builds DOM nodes and assigns `textContent`; nothing
+user-written ever lands in innerHTML. The kv pane folds long values,
+and the fold survives the 8 s live refresh (open state kept by app|key
+across redraws — a `<details>` rebuilt every poll snaps shut under the
+reader otherwise).
+
 **SIGNING IN LIVES IN SETTINGS NOW**, on a World tab, and the world app
 lost its dialog: the token was already a PREF beside the wifi password,
 so the settings app was always its drawer, and a GAME wanting "Log in
