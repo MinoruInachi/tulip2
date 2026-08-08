@@ -545,6 +545,64 @@ volume, wifi — read at boot before there is a console.
 
 ---
 
+## An app's SHARED data: the World kv store
+
+The same idea one shelf up: `save_data` is this machine's drawer, the
+kv store is your app's shelf on TULIP WORLD — a high-score table every
+player of your game reads and writes. Keyed by the app's name like
+`save_data`, and the name never crosses the API, so your app reaches its
+own keys and nobody else's.
+
+```python
+import ui
+
+class Brick(ui.App):
+    def build(self):
+        # who is this machine signed in as? "" when nobody is.
+        self.player = ui.world_user()
+        # read the table — value arrives LATER, in the callback
+        self.ui.kv_get("high_scores", done=self.got_scores)
+
+    def got_scores(self, value, err):
+        # value: whatever was last set; None if nobody ever has.
+        # err: None, or "not connected" (offline), or a sentence.
+        self.scores = value or {}
+
+    def game_over(self, score):
+        if not self.player:
+            return   # offer ui.world_login() instead — see below
+        self.scores[self.player] = max(score,
+                                       self.scores.get(self.player, 0))
+        self.ui.kv_set("high_scores", self.scores,
+                       done=lambda err: None)
+```
+
+The contract, all of it:
+
+- **Nothing blocks, ever.** Both calls return at once and the answer
+  lands in `done` on a later tick, so they are safe in `build()`, in a
+  `frame()`, anywhere. A machine that is knowably offline answers
+  *immediately* with `err = "not connected"` — a game-over screen never
+  stalls on a socket. Cope with the error by carrying on; scores that
+  did not save is not a crash.
+- **Values are JSON** — dicts, lists, strings, numbers, bools, None.
+  16 KB per value, 64 keys per app; both refuse rather than truncate.
+- **Reading is open; writing needs a signed-in machine** (`kv_set`
+  answers `"not signed in"` without a round trip). That is the hook for
+  the classic screen: *"Log in to save your high score!"* — a **nah**
+  button that does nothing and a **sure** button that calls
+  `ui.world_login()`, which opens the settings app on its World tab,
+  where accounts live. Safe to call straight from the button's own
+  callback; it defers the app switch itself.
+
+```python
+ui.world_user()     # the signed-in TULIP WORLD name, or "" — instant
+ui.world_login()    # settings, open on the World (account) tab
+ui.open_settings()  # ...or plain settings, any page
+```
+
+---
+
 ## An app's pictures
 
 The PNGs in the app's own folder, beside `main.py`:

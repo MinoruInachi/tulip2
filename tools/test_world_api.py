@@ -34,6 +34,9 @@ os.environ["WORLD_DIR"] = TMP
 # The real cost is right for a server and wrong for a test that makes a
 # dozen accounts; the schema stores rounds per row, so this is honest.
 os.environ["WORLD_PBKDF2_ROUNDS"] = "1000"
+# Small enough to actually reach in a test; the ceiling itself is what
+# is being checked, not the production number.
+os.environ["WORLD_MAX_KV_KEYS"] = "5"
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "server"))
@@ -334,6 +337,90 @@ with c:                                     # fires the startup hook
                headers={"X-World-Token": TOK})
     check("an empty message is refused", r.status_code == 400,
           str(r.status_code))
+
+    # ---- the per-app kv drawer -----------------------------------------
+    # A game's high-score table: `self.ui.kv_set("high_scores", {...})`
+    # from the Tulip side lands here with the APP as the namespace.
+    # Reads are open (scores show before anybody signs in); writes take
+    # a token, which is what makes "log in to save your high score"
+    # true. Both caps REFUSE rather than truncate.
+    SCORES = {"brian": 100, "douglas": 80}
+    r = c.post("/api/world/kv?app=brick_game&k=high_scores",
+               json={"value": SCORES})
+    check("kv set without a token is refused", r.status_code == 401,
+          str(r.status_code))
+
+    r = c.get("/api/world/kv?app=brick_game&k=high_scores")
+    check("a key nobody wrote answers value None, not 404",
+          r.status_code == 200 and r.json()["value"] is None,
+          str(r.status_code))
+
+    r = c.post("/api/world/kv?app=brick_game&k=high_scores",
+               json={"value": SCORES}, headers={"X-World-Token": TOK})
+    check("kv set lands", r.status_code == 200, str(r.status_code))
+    r = c.get("/api/world/kv?app=brick_game&k=high_scores")
+    # note the GET above carries no token: reads are open by design
+    check("...and the value comes back as the same dict",
+          r.json()["value"] == SCORES, str(r.json()))
+
+    # THE APP IS THE NAMESPACE: another app's identical key is its own.
+    r = c.post("/api/world/kv?app=other_game&k=high_scores",
+               json={"value": [1, 2, 3]}, headers={"X-World-Token": OTHER})
+    check("another app can hold the same key", r.status_code == 200,
+          str(r.status_code))
+    check("...without touching the first app's",
+          c.get("/api/world/kv?app=brick_game&k=high_scores")
+          .json()["value"] == SCORES)
+    check("...and reads back its own",
+          c.get("/api/world/kv?app=other_game&k=high_scores")
+          .json()["value"] == [1, 2, 3])
+
+    # last write wins — the whole contract of a score table
+    c.post("/api/world/kv?app=brick_game&k=high_scores",
+           json={"value": {"brian": 120}}, headers={"X-World-Token": TOK})
+    check("a rewrite replaces wholesale",
+          c.get("/api/world/kv?app=brick_game&k=high_scores")
+          .json()["value"] == {"brian": 120})
+
+    # names are checked, both of them, because they land in SQL and in
+    # the query string of every client that ever reads them back
+    r = c.get("/api/world/kv?app=../evil&k=x")
+    check("a traversing app name is refused", r.status_code == 400,
+          str(r.status_code))
+    r = c.post("/api/world/kv?app=brick_game&k=has%20space",
+               json={"value": 1}, headers={"X-World-Token": TOK})
+    check("a key with a space is refused", r.status_code == 400,
+          str(r.status_code))
+    r = c.post("/api/world/kv?app=brick_game&k=high_scores",
+               json={"wrong": 1}, headers={"X-World-Token": TOK})
+    check('a body without "value" is refused', r.status_code == 400,
+          str(r.status_code))
+
+    r = c.post("/api/world/kv?app=brick_game&k=high_scores",
+               json={"value": "x" * (world_api.MAX_KV + 16)},
+               headers={"X-World-Token": TOK})
+    check("an oversized value is REFUSED, not truncated",
+          r.status_code == 413, str(r.status_code))
+    check("...and the old value survived the refusal",
+          c.get("/api/world/kv?app=brick_game&k=high_scores")
+          .json()["value"] == {"brian": 120})
+
+    # the key ceiling is on NEW keys: rewriting forever is the designed
+    # use, a fresh key per game played is the abuse it stops
+    for i in range(world_api.MAX_KV_KEYS - 1):
+        r = c.post("/api/world/kv?app=brick_game&k=k%d" % i,
+                   json={"value": i}, headers={"X-World-Token": TOK})
+    check("an app fills up to the key ceiling", r.status_code == 200,
+          str(r.status_code))
+    r = c.post("/api/world/kv?app=brick_game&k=one_too_many",
+               json={"value": 0}, headers={"X-World-Token": TOK})
+    check("...then a NEW key is refused", r.status_code == 409,
+          str(r.status_code))
+    r = c.post("/api/world/kv?app=brick_game&k=high_scores",
+               json={"value": {"brian": 130}},
+               headers={"X-World-Token": TOK})
+    check("...while rewriting an existing one still lands",
+          r.status_code == 200, str(r.status_code))
 
     # ---- health --------------------------------------------------------
     r = c.get("/health")

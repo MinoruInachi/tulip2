@@ -251,6 +251,31 @@ ok("task.run/then", lambda: _t.then(lambda r: None))
 ok("task.poll", lambda: task.poll())
 task.reset()
 
+# --- the World kv store. Stood-in offline (test-clock's rule: a test
+# that reaches the internet fails on a train), which is ALSO the
+# documented contract worth proving — offline, both calls answer their
+# callback immediately, before the call even returns.
+import worldnet                                     # noqa: E402
+_off = worldnet._offline
+worldnet._offline = lambda: True
+_kv = []
+ok("scr.kv_get", lambda: scr.kv_get("high_scores",
+                                    done=lambda v, e: _kv.append((v, e))))
+ok("scr.kv_set", lambda: scr.kv_set("high_scores", {"a": 1},
+                                    done=lambda e: _kv.append(e)))
+# kv_get is offline; kv_set never got that far — no token in this
+# harness, and "not signed in" is checked first, with no round trip.
+if _kv != [(None, "not connected"), "not signed in"]:
+    bad.append("kv did not fast-fail: %r" % (_kv,))
+worldnet._offline = _off
+ok("ui.world_user", lambda: ui.world_user())
+# world_login/open_settings DEFER an app start through task.soon; the
+# ask and the timer are both taken back so nothing fires later.
+ok("ui.world_login", lambda: ui.world_login())
+ok("ui.open_settings", lambda: ui.open_settings())
+ui.settings_page_asked()
+task.reset()
+
 # --- wifi (no radio on the desktop: every call is a documented no-op)
 ok("wifi.supported", lambda: wifi.supported())
 ok("wifi.scan", lambda: wifi.scan())

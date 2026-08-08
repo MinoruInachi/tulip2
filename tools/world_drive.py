@@ -221,12 +221,83 @@ r = wait(worldnet.chat(since=last))
 check("since= gives an empty list in a quiet room",
       r.ok and worldnet._json(r)["messages"] == [])
 
+# ---- the kv drawer -----------------------------------------------------
+# The game-facing halves live on ui.App (`self.ui.kv_set`), which only
+# adds the app name; the contract worth driving from real MicroPython is
+# HERE — the callbacks, the fast-fail paths, and a dict surviving the
+# round trip through json and the query string.
+
+
+def kv_wait(start, secs=30):
+    """Like wait_done, but for kv callbacks — which get (value, err) or
+    (err,) rather than a request. The whole tuple comes back so a test
+    can tell 'landed with None' from 'never landed'."""
+    import time
+    box = []
+    start(lambda *a: box.append(a))
+    end = time.time() + secs
+    while not box and time.time() < end:
+        net.poll()
+        time.sleep(0.01)
+    return box[0] if box else None
+
+
+SCORES = {"driver": 9000, "someone": 12}
+got = kv_wait(lambda cb: worldnet.kv_set("drivegame", "high_scores",
+                                         SCORES, done=cb))
+check("kv_set lands with no error", got == (None,), str(got))
+got = kv_wait(lambda cb: worldnet.kv_get("drivegame", "high_scores",
+                                         done=cb))
+check("kv_get hands the dict back", got == (SCORES, None), str(got))
+got = kv_wait(lambda cb: worldnet.kv_get("drivegame", "nothing_yet",
+                                         done=cb))
+check("a key nobody wrote is (None, no error)", got == (None, None),
+      str(got))
+
+# OFFLINE ANSWERS AT ONCE — the whole point of the fast-fail. The desktop
+# cannot actually be offline (wifi.supported() is False, the host owns
+# the network), so the knowable-offline branch is driven by standing in
+# for _offline the way test-clock stands in for its socket. No net.poll
+# below: the callback must land before this call returns.
+_real_offline = worldnet._offline
+worldnet._offline = lambda: True
+_box = []
+worldnet.kv_get("drivegame", "high_scores",
+                done=lambda v, e: _box.append((v, e)))
+check("offline, kv_get answers not connected IMMEDIATELY",
+      _box == [(None, worldnet.NOT_CONNECTED)], str(_box))
+_box = []
+worldnet.kv_set("drivegame", "high_scores", SCORES,
+                done=lambda e: _box.append(e))
+check("...and so does kv_set", _box == [worldnet.NOT_CONNECTED],
+      str(_box))
+worldnet._offline = _real_offline
+
+# a value repr cannot carry fails AT THE CALL, not a round trip later
+_box = []
+worldnet.kv_set("drivegame", "bad", lambda: None,
+                done=lambda e: _box.append(e))
+check("an un-JSON-able value fails at the call",
+      _box and _box[0] and "JSON" in _box[0], str(_box))
+
 # signing out
 worldnet.logout()
 check("logout forgets the token here", not worldnet.signed_in())
 r = wait(worldnet.say("should not land"))
 check("...and the server stops taking my word for it",
       not r.ok and r.status == 401, str(r.status))
+
+# ...which also closes the kv drawer for WRITING, said here rather than
+# by the server: no token, no round trip.
+_box = []
+worldnet.kv_set("drivegame", "high_scores", SCORES,
+                done=lambda e: _box.append(e))
+check("signed out, kv_set says so without a round trip",
+      _box == ["not signed in"], str(_box))
+# ...while reading stays open — scores show before anybody signs in
+got = kv_wait(lambda cb: worldnet.kv_get("drivegame", "high_scores",
+                                         done=cb))
+check("...and kv_get still reads", got == (SCORES, None), str(got))
 
 restore()
 

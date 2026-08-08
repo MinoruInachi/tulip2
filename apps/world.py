@@ -156,7 +156,6 @@ class World(ui.App):
         self._build_files(files_p)
         self._build_chat(chat_p)
         self._build_detail()
-        self._build_signin()
         self._build_confirm()
         self._build_upload()
 
@@ -184,10 +183,17 @@ class World(ui.App):
         # Who I am, and the way in and out. It is on the FILES page rather
         # than floating over both because the task bar owns the top of the
         # screen and a second always-there strip would cost a row of list.
+        #
+        # SIGNING IN LIVES IN SETTINGS NOW (its World tab), where the
+        # machine's other credentials live — so the button here is a door
+        # rather than a dialog: signed out it reads "sign in" and goes
+        # there (ui.world_login), signed in it reads "sign out" and does
+        # it in place. The label IS the state, updated by _who().
         self.who_l = surfer.label("", 620, 15, C_DIM, ui.FONT_SMALL)
         page.add(self.who_l)
         self.sign_b = surfer.button(W - 116, 8, 106, 32, "sign in")
-        self.sign_b.callback = lambda _v: self._ask("signin")
+        self.sign_b.callback = lambda _v: self._ask(
+            "logout" if worldnet.signed_in() else "signin")
         page.add(self.sign_b)
 
         self.list = surfer.scrollview(10, 50, W - 20, ROWS_SHOWN * ROW_H)
@@ -341,10 +347,6 @@ class World(ui.App):
         self.d_note_text = s
         self.d_note.set_text(_fit(s, 60))
 
-    def snote(self, s):
-        self.s_note_text = s
-        self.s_note.set_text(_fit(s, 60))
-
     def unote(self, s):
         self.u_note_text = s
         self.u_note.set_text(_fit(s, 60))
@@ -405,13 +407,11 @@ class World(ui.App):
         """Which fields are reachable depends on which panel is up. A
         `hidden` node cannot be asked, so this reads the app's own record
         of what is open — the same reason every status line is mirrored."""
-        if ti in (self.s_name, self.s_pw, self.s_email):
-            return not self.signin_open
         if ti is self.u_desc:
             return not self.upload_open
         # ui.pick answers for itself now — it is the machine's modal
-        # rather than one of this app's three.
-        return self.signin_open or self.upload_open or ui.pick_open()
+        # rather than one of this app's dialogs.
+        return self.upload_open or ui.pick_open()
 
     # ----------------------------------------------------------- detail
     def _build_detail(self):
@@ -610,100 +610,34 @@ class World(ui.App):
         worldnet.remove(self.detail_id, done=landed)
 
     # ----------------------------------------------------------- signin
-    def _build_signin(self):
-        g = surfer.group(0, 0)
-        g.set_clip(W, H)
-        g.on_touch = lambda ph, x, y: None
-        x0, y0, dw, dh = 200, 70, W - 400, 400
-        g.add(surfer.rect(x0, y0, dw, dh, C_PANEL))
-        g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BG))
-        g.add(surfer.label("tulip world", x0 + 16, y0 + 12, C_INK,
-                           ui.FONT_BIG))
-        g.add(surfer.label("a username and a password. the e-mail is only "
-                           "for resetting it.", x0 + 16, y0 + 50, C_DIM,
-                           ui.FONT_SMALL))
-
-        def field(label, dy, mask=None):
-            g.add(surfer.label(label, x0 + 16, y0 + dy + 6, C_DIM,
-                               ui.FONT_SMALL))
-            return self._field(g, x0 + 116, y0 + dy, dw - 146, mask=mask)
-
-        self.s_name = field("username", 84)
-        # The buffer is untouched -- the mask is only what is DRAWN, so
-        # the password still posts as typed.
-        self.s_pw = field("password", 122, mask="*")
-        self.s_email = field("e-mail", 160)
-
-        self.s_mail = surfer.checkbox(x0 + 110, y0 + 190)
-        g.add(self.s_mail)
-        g.add(surfer.label("send me the occasional tulip e-mail",
-                           x0 + 146, y0 + 192, C_DIM, ui.FONT_SMALL))
-
-        self.s_note = surfer.label("", x0 + 16, y0 + 230, C_WARN,
-                                   ui.FONT_SMALL)
-        self.s_note_text = ""
-        g.add(self.s_note)
-
-        reg = surfer.button(x0 + 16, y0 + dh - 60, 150, 40, "make an account")
-        reg.callback = lambda _v: self._ask("register")
-        g.add(reg)
-        lg = surfer.button(x0 + 176, y0 + dh - 60, 110, 40, "sign in")
-        lg.callback = lambda _v: self._ask("login")
-        g.add(lg)
-        out = surfer.button(x0 + 296, y0 + dh - 60, 110, 40, "sign out")
-        out.callback = lambda _v: self._ask("logout")
-        g.add(out)
-        cl = surfer.button(x0 + dw - 106, y0 + dh - 60, 90, 40, "close")
-        cl.callback = lambda _v: self._ask("close_signin")
-        g.add(cl)
-
-        g.hidden = True
-        self.signin = g
-        self.signin_open = False
-        self.ui.add(g)
+    #
+    # THERE IS NO SIGN-IN DIALOG HERE ANY MORE. Accounts live on the
+    # settings app's World tab — the machine's credential beside the
+    # wifi password, which is where the token already was — and this app
+    # offers the trip instead of a form: `ui.world_login()` starts (or
+    # focuses) settings on that tab. The offer is a confirm, because the
+    # taps that land here meant "upload" or "say", not "sign in", and a
+    # machine that changes apps under a finger without asking is a
+    # machine that lost somebody's half-typed message.
 
     def _who(self):
         me = worldnet.whoami()
         self.who_l.set_text(("signed in as %s" % _fit(me, 16)) if me
                             else "not signed in")
+        # The one button is the way in AND the way out; the label is the
+        # only thing saying which it will do.
+        self.sign_b.label = "sign out" if me else "sign in"
 
-    def do_register(self):
-        n, p = self.s_name.text or "", self.s_pw.text or ""
-        if len(n) < 2 or len(p) < 8:
-            return self.snote("a username, and a password of at "
-                              "least 8 characters")
-        self.snote("making the account ...")
-
-        def landed(r):
-            if r.ok:
-                self.snote("")
-                self._ask("close_signin")
-                self._who()
-            else:
-                # The server checks the name is free and says so in words;
-                # showing its sentence beats inventing a second one that
-                # could disagree with it.
-                self.snote(worldnet.why(r))
-        worldnet.register(n, p, self.s_email.text or "",
-                          bool(self.s_mail.value), done=landed)
-
-    def do_login(self):
-        n, p = self.s_name.text or "", self.s_pw.text or ""
-
-        def landed(r):
-            if r.ok:
-                self.snote("")
-                self._ask("close_signin")
-                self._who()
-            else:
-                self.snote(worldnet.why(r))
-        self.snote("signing in ...")
-        worldnet.login(n, p, done=landed)
+    def offer_login(self, doing):
+        """'Sign in to <do the thing>?' — sure goes to settings, nah
+        stays put."""
+        self.ask_confirm("sign in to tulip world to %s?" % doing,
+                         ui.world_login, yes="sure", no="nah")
 
     def do_logout(self):
         worldnet.logout()
         self._who()
-        self.snote("signed out")
+        self.note("signed out")
 
     # ----------------------------------------------------------- picker
     def open_picker(self, title, cb, dirs_ok=True, only=None):
@@ -798,7 +732,7 @@ class World(ui.App):
 
     def start_upload(self):
         if not worldnet.signed_in():
-            return self._ask("signin")
+            return self.offer_login("upload")
         self.open_picker("what would you like to send?", self._chose_upload)
 
     def _chose_upload(self, path):
@@ -924,18 +858,19 @@ class World(ui.App):
         g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BG))
         self.c_text = surfer.label("", x0 + 16, y0 + 20, C_INK, ui.FONT_SMALL)
         g.add(self.c_text)
-        yes = surfer.button(x0 + 16, y0 + dh - 54, 120, 38, "replace")
-        yes.callback = lambda _v: self._ask("confirm_yes")
-        g.add(yes)
-        no = surfer.button(x0 + dw - 106, y0 + dh - 54, 90, 38, "keep")
-        no.callback = lambda _v: self._ask("confirm_no")
-        g.add(no)
+        self.c_yes = surfer.button(x0 + 16, y0 + dh - 54, 120, 38, "replace")
+        self.c_yes.callback = lambda _v: self._ask("confirm_yes")
+        g.add(self.c_yes)
+        self.c_no = surfer.button(x0 + dw - 106, y0 + dh - 54, 90, 38, "keep")
+        self.c_no.callback = lambda _v: self._ask("confirm_no")
+        g.add(self.c_no)
         g.hidden = True
         self.confirm = g
         self.confirm_open = False
+        self.c_labels = ("replace", "keep")
         self.ui.add(g)
 
-    def ask_confirm(self, text, cb):
+    def ask_confirm(self, text, cb, yes="replace", no="keep"):
         # MIRRORED, like every other status line here: a surfer label is
         # write-only, so the question somebody is actually being asked
         # cannot be read back off the tree. This one carries the name of
@@ -943,6 +878,13 @@ class World(ui.App):
         # asking.
         self.c_text_text = text
         self.c_text.set_text(_fit(text, 60))
+        # The BUTTONS say what the two answers do, per question: the
+        # overwrite pair reads replace/keep, the sign-in offer sure/nah.
+        # Set every call, or a custom pair lingers into the next confirm.
+        # Mirrored like every label here — a button's legend is write-only.
+        self.c_yes.label = yes
+        self.c_no.label = no
+        self.c_labels = (yes, no)
         self.confirm_cb = cb
         # ON TOP OF WHATEVER ASKED IT. Nodes draw in the order they were
         # ADDED and `hidden` does not change that — so the confirm, built
@@ -983,7 +925,9 @@ class World(ui.App):
         if not text.strip():
             return
         if not worldnet.signed_in():
-            return self._ask("signin")
+            # The line stays in the box: coming back signed in should
+            # find the message where it was left, not gone.
+            return self.offer_login("chat")
         worldnet.say(text, done=lambda r: self._ask("poll_chat"))
         self.say_in.text = ""
 
@@ -1131,19 +1075,9 @@ class World(ui.App):
         elif job == "focus":
             self._focus(arg)
         elif job == "signin":
-            self.signin.hidden = False
-            self.signin_open = True
-            # A dialog you have to tap before you can type is a dialog
-            # that looks broken for the first second.
-            self._focus(self.s_name)
-        elif job == "close_signin":
-            self.signin.hidden = True
-            self.signin_open = False
-            self._focus(self.q)
-        elif job == "register":
-            self.do_register()
-        elif job == "login":
-            self.do_login()
+            # The door, not a dialog: settings' World tab, deferred by
+            # world_login itself so the same call is legal from a button.
+            ui.world_login()
         elif job == "logout":
             self.do_logout()
         elif job == "upload":

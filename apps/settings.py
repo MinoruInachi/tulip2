@@ -59,6 +59,7 @@ INK = surfer.rgb(228, 230, 236)
 DIM = surfer.rgb(140, 144, 156)
 ACC = surfer.rgb(120, 200, 255)
 OK = surfer.rgb(90, 230, 130)
+WARN = surfer.rgb(240, 150, 120)
 ROWH = 26
 REBOOT_ARM = 240      # frames the reboot button stays armed (~4s at 60)
 
@@ -66,7 +67,13 @@ REBOOT_ARM = 240      # frames the reboot button stays armed (~4s at 60)
 TAB_X, TAB_Y = 16, 60
 TAB_W, TAB_H = W - 2 * TAB_X, 40
 PAGE_W, PAGE_H = TAB_W, H - TAB_Y - TAB_H - 12
-TABS = ("Fonts", "Colours", "Synth", "WiFi & Time")
+TABS = ("Fonts", "Colours", "Synth", "WiFi & Time", "World")
+
+# What `ui.open_settings(page)` may name — the words a CALLER uses, so
+# they are short and stable rather than the tab's display string, which
+# is a wording choice this table exists to insulate against.
+PAGE_INDEX = {"fonts": 0, "colours": 1, "synth": 2, "wifi": 3, "time": 3,
+              "world": 4}
 
 # the four font slots, in the order they are shown
 SLOTS = (("font_small", "labels"), ("font_mid", "body"),
@@ -102,8 +109,9 @@ class Settings(ui.App):
         tabs = surfer.tabs(TAB_X, TAB_Y, TAB_W, TAB_H + PAGE_H, TABS, TAB_H,
                            PANEL, TAB_DIM)
         root.add(tabs)
-        fonts_p, colour_p, synth_p, net_p = (tabs.page(i) for i in range(4))
-        for p in (fonts_p, colour_p, synth_p, net_p):
+        fonts_p, colour_p, synth_p, net_p, world_p = (tabs.page(i)
+                                                      for i in range(5))
+        for p in (fonts_p, colour_p, synth_p, net_p, world_p):
             p.add(surfer.rect(0, 0, PAGE_W, PAGE_H, PANEL))
 
         # ------------------------------------------------------------ fonts
@@ -493,6 +501,120 @@ class Settings(ui.App):
             def wifi_frame():
                 return
 
+        # ------------------------------------------------------------ world
+        #
+        # THE MACHINE'S TULIP WORLD ACCOUNT, and the one place it is made
+        # or entered. It used to be a dialog inside the world app, which
+        # was the wrong drawer twice over: the token is a PREF (the
+        # machine's credential, beside the wifi password), and a game
+        # that wants "log in to save your high score" should be able to
+        # send somebody HERE — `ui.world_login()` opens this app on this
+        # tab — rather than growing a sign-in dialog of its own or
+        # knowing the world app exists.
+        #
+        # These fields are DELIBERATELY NOT in `fields`: that dict is
+        # "textinput per pref key" and do_save writes every entry to
+        # prefs, which would put a plaintext password in
+        # tulip_settings.py. The token lands in prefs by worldnet's own
+        # hand, on a successful answer, and only the token.
+        import worldnet
+        world_p.add(surfer.label("tulip world account", 20, 14, ACC,
+                                 FONT_MID))
+        self.w_who = surfer.label("", 260, 18, DIM, FONT_SMALL)
+        world_p.add(self.w_who)
+        world_p.add(surfer.label(
+            "one account for the file board, the chat room and app "
+            "high scores. the e-mail is only for resetting a password.",
+            20, 44, DIM, FONT_SMALL))
+
+        self.world_tis = []
+        wy = 80
+        for key, label, mask in (("name", "username", None),
+                                 ("pw", "password", "*"),
+                                 ("email", "e-mail", None)):
+            world_p.add(surfer.label(label, 20, wy + 6, DIM, FONT_SMALL))
+            world_p.add(surfer.rect(120, wy, 500, 30, surfer.rgb(18, 18, 24)))
+            ti = surfer.textinput(126, wy + 6, 488, INK, FONT_SMALL)
+            if mask:
+                ti.mask = mask
+            world_p.add(ti)
+            setattr(self, "w_" + key, ti)
+            self.world_tis.append(ti)
+            wy += 40
+
+        self.w_mail = surfer.checkbox(120, wy)
+        world_p.add(self.w_mail)
+        world_p.add(surfer.label("send me the occasional tulip e-mail",
+                                 156, wy + 2, DIM, FONT_SMALL))
+        wy += 40
+
+        # Mirrored beside the node, the world app's rule: a surfer label
+        # is write-only, so the sentence somebody actually reads has to
+        # be kept where a test can read it too.
+        self.w_note_text = ""
+        self.w_note = surfer.label("", 20, wy + 56, WARN, FONT_SMALL)
+        world_p.add(self.w_note)
+
+        def wnote(s):
+            self.w_note_text = s
+            self.w_note.set_text(s[:80])
+
+        def world_show():
+            me = worldnet.whoami()
+            self.w_who.set_text(("signed in as %s" % me) if me
+                                else "not signed in")
+
+        self._world_show = world_show
+
+        def w_landed(r):
+            if r.ok:
+                wnote("")
+                world_show()
+                say("welcome, %s" % worldnet.whoami())
+            else:
+                # The server's own sentence: it knows whether the name
+                # was taken or the password wrong, and inventing a second
+                # wording here could only disagree with it.
+                wnote(worldnet.why(r))
+
+        def w_register(_v):
+            n, p = self.w_name.text or "", self.w_pw.text or ""
+            if len(n) < 2 or len(p) < 8:
+                return wnote("a username, and a password of at least "
+                             "8 characters")
+            wnote("making the account ...")
+            worldnet.register(n, p, self.w_email.text or "",
+                              bool(self.w_mail.value), done=w_landed)
+
+        def w_login(_v):
+            wnote("signing in ...")
+            worldnet.login(self.w_name.text or "", self.w_pw.text or "",
+                           done=w_landed)
+
+        def w_logout(_v):
+            was = worldnet.whoami()
+            worldnet.logout()
+            world_show()
+            wnote(("goodbye, %s" % was) if was else "")
+
+        # The handlers by name as well as on the buttons, because a
+        # surfer button cannot be asked for its callback — the same
+        # reporting rule as w_note_text, and what lets a test drive a
+        # sign-in without inventing button coordinates.
+        self.w_do_register, self.w_do_login, self.w_do_logout = (
+            w_register, w_login, w_logout)
+
+        wb = surfer.button(120, wy + 4, 160, 34, "make an account")
+        wb.callback = w_register
+        world_p.add(wb)
+        wb2 = surfer.button(290, wy + 4, 110, 34, "sign in")
+        wb2.callback = w_login
+        world_p.add(wb2)
+        wb3 = surfer.button(410, wy + 4, 110, 34, "sign out")
+        wb3.callback = w_logout
+        world_p.add(wb3)
+        world_show()
+
         # ----------------------------------------------------------- reboot
         #
         # Two taps, not one: a hard reset loses the REPL, every running app
@@ -558,17 +680,43 @@ class Settings(ui.App):
         self.reboot_armed = reboot_armed
         self.reboot_b = reboot_b
         self.say = say
+        self.tabs = tabs
         # surfer nodes cannot be walked from Python, so the app says what it
         # drew: the tabs widget itself and the page groups behind it. The
         # same answer taskbar.layout() gives to the same problem.
         self.ui.view = {"tabs": tabs, "names": TABS,
-                        "pages": (fonts_p, colour_p, synth_p, net_p)}
+                        "pages": (fonts_p, colour_p, synth_p, net_p,
+                                  world_p)}
+        # A caller may have asked for a particular page BEFORE this app
+        # existed — ui.world_login() from a game that has never seen
+        # settings running. activate() below covers the ask that arrives
+        # while it already is.
+        self._goto_asked()
+
+    def _goto_asked(self):
+        """Honour ui.open_settings(page). Checked in build() (the ask
+        that arrived before this app existed) and every frame() — not
+        activate(), because present() on the app already on screen
+        returns early and never fires it, which is exactly the case of
+        settings asking for its own page. One dict read a frame."""
+        page = ui.settings_page_asked()
+        if page in PAGE_INDEX:
+            self.tabs.value = PAGE_INDEX[page]
+
+    def activate(self):
+        # Whoever signed in or out elsewhere (the prompt's world.logout(),
+        # a fresh boot) — the tab tells the truth on every visit.
+        self._world_show()
 
     def frame(self):
-        # the wifi fields want the keyboard; whichever was tapped last
-        # keeps it, which is what focus() already tracks per node
+        self._goto_asked()
+        # the wifi and world fields want the keyboard; whichever was
+        # tapped last keeps it, which is what focus() already tracks per
+        # node
         for k in surfer.keys():
             for ti in self.fields.values():
+                ti.key(k)
+            for ti in self.world_tis:
                 ti.key(k)
         self.wifi_frame()
         if self.reboot_armed[0]:

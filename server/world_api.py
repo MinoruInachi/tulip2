@@ -89,12 +89,20 @@ MAX_ICON_BATCH = int(os.getenv("WORLD_MAX_ICON_BATCH", "120"))
 MAX_DESCR = int(os.getenv("WORLD_MAX_DESCR", "2000"))
 MAX_MSG = int(os.getenv("WORLD_MAX_MSG", "400"))
 MAX_NAME = 120
+# The per-app key/value drawer. A value is a high-score table, not a
+# save file — 16 KB of JSON is hundreds of entries — and the key ceiling
+# is what stops one app being free storage a row at a time. Both refuse
+# rather than truncate, the upload cap's rule: a silently truncated
+# score table is a corrupt one somebody reads later.
+MAX_KV = int(os.getenv("WORLD_MAX_KV", str(16 * 1024)))
+MAX_KV_KEYS = int(os.getenv("WORLD_MAX_KV_KEYS", "64"))
 
 # Per-IP, per-hour. Uploads are the expensive one (disk somebody pays
 # for); chat is chatty by nature and cheap, so it gets a lot more room.
 LIMIT_UPLOAD = int(os.getenv("WORLD_LIMIT_UPLOAD", "40"))
 LIMIT_CHAT = int(os.getenv("WORLD_LIMIT_CHAT", "240"))
 LIMIT_REGISTER = int(os.getenv("WORLD_LIMIT_REGISTER", "10"))
+LIMIT_KV = int(os.getenv("WORLD_LIMIT_KV", "240"))
 
 MIN_PASSWORD = 8
 
@@ -385,6 +393,74 @@ def remove(item_id: int, request: Request) -> dict:
     if not ws.delete_item(item_id, who["id"]):
         raise HTTPException(status_code=404,
                             detail="No such item of yours.")
+    return {"ok": True}
+
+
+# ----------------------------------------------------------------- kv
+#
+# The per-app key/value drawer: `kv.set("high_scores", {...})` from a
+# game, keyed by the APP. The app name and the key ride in the QUERY
+# STRING rather than the path, because a key is whatever a developer
+# typed and starlette does not route an encoded slash through a path
+# parameter — the metadata-in-the-query-string rule this API already
+# has. Reads are open (a high-score table is shown before anybody signs
+# in); writes take a token, which is also what makes "log in to save
+# your high score" true rather than decoration.
+
+_KV_OK = set("abcdefghijklmnopqrstuvwxyz"
+             "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.")
+
+
+def _kv_name(s: str, what: str, cap: int) -> str:
+    s = (s or "").strip()
+    if not 1 <= len(s) <= cap or any(ch not in _KV_OK for ch in s):
+        raise HTTPException(
+            status_code=400,
+            detail="A kv %s is 1-%d characters of letters, digits, _-." %
+                   (what, cap))
+    return s
+
+
+@app.get("/api/world/kv")
+def kv_get(app: str = "", k: str = "") -> dict:
+    """One value back, decoded. A missing key answers `value: None`
+    rather than 404 — it is the first boot of every game that keeps
+    scores, and a client that must handle "nothing yet" anyway does not
+    want it spelled two ways (the icons batch's rule).
+
+    (`app` the parameter shadows `app` the FastAPI instance inside this
+    function, which is fine — the decorator was resolved at module scope
+    and nothing in the body wants the server object.)"""
+    import json
+    a = _kv_name(app, "app", 40)
+    key = _kv_name(k, "key", 64)
+    raw = ws.kv_get(a, key)
+    return {"ok": True, "value": None if raw is None else json.loads(raw)}
+
+
+@app.post("/api/world/kv")
+def kv_set(request: Request, body: dict, app: str = "",
+           k: str = "") -> dict:
+    who = _me(request)
+    _rate("kv", _client_ip(request), LIMIT_KV)
+    import json
+    a = _kv_name(app, "app", 40)
+    key = _kv_name(k, "key", 64)
+    if not isinstance(body, dict) or "value" not in body:
+        raise HTTPException(status_code=400,
+                            detail='The body is {"value": ...}.')
+    raw = json.dumps(body["value"])
+    if len(raw.encode()) > MAX_KV:
+        raise HTTPException(status_code=413,
+                            detail="Too big - %d KB is the limit for a "
+                                   "kv value." % (MAX_KV // 1024))
+    # The ceiling is on NEW keys only: rewriting high_scores forever is
+    # the designed use, growing a fresh key per game played is the abuse.
+    if ws.kv_get(a, key) is None and ws.kv_count(a) >= MAX_KV_KEYS:
+        raise HTTPException(status_code=409,
+                            detail="That app already holds %d keys."
+                                   % MAX_KV_KEYS)
+    ws.kv_set(a, key, raw, who["id"])
     return {"ok": True}
 
 

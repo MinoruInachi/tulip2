@@ -3923,8 +3923,8 @@ ten seconds of audio into fifteen seconds of picture.
 
 ## Settings
 
-**It is four TABS now, on surfer's new `tabs` widget** — Fonts, Colours,
-Synth, WiFi & Time — and the app is why the widget exists. Everything
+**It is five TABS now, on surfer's new `tabs` widget** — Fonts, Colours,
+Synth, WiFi & Time, World — and the app is why the widget exists. Everything
 used to be four panels tiled into one 1024x546 screen with the save row
 squeezed under them, and every new setting made the fit worse: the time
 row went in at 34 px tall because that was the gap left. A tab is a page
@@ -3979,6 +3979,7 @@ have to reboot to believe is one you stop trusting:
 | volume | immediately, one machine-wide AMY message |
 | time | the zone is device-only for the reason clock.py gives — where the host owns it the row says so and offers nothing. `sync now` returns at once; the answer lands on a later tick |
 | wifi | device only (`prefs.wifi_supported()`); the fields are what `wifi.start()` reads at boot, so saving them and rebooting is how a board joins a network |
+| world | the machine's TULIP WORLD account, moved here from the world app — the token is a PREF beside the wifi password, so this is its drawer. `ui.world_login()` opens this tab from anywhere (a game's "log in to save your high score!"), via `ui.open_settings(page)`: the ask is consumed in `frame()`, not `activate()`, because `present()` on the app already on screen returns early. The account fields are deliberately NOT in `fields` — that dict is saved to prefs wholesale, and a password does not belong in `tulip_settings.py` |
 
 There is also a **reboot** button, calling `tulip.reboot()` — the same
 API `reboot` at the prompt uses, which returns a message instead of
@@ -4732,7 +4733,48 @@ no live sessions. A wrong password and an unknown name give the SAME
 answer, or the error tells a stranger which names exist.
 
 Chat is POLLED, not pushed, and `since=` makes that cheap — a quiet room
-costs an empty list. A websocket would save a request every few seconds
+costs an empty list.
+
+**A PER-APP KV DRAWER** (`/api/world/kv`) is the third thing the service
+holds: a game's high-score table, `kv.set` from whoever just finished a
+game and `kv.get` on the next machine's boot. The APP is the namespace
+and it never crosses the developer-facing API —
+`self.ui.kv_set("high_scores", {...})` / `self.ui.kv_get(key, done)`
+on the screen supply
+`scr.app` themselves, save_data's key and save_data's reason, which is
+also all the "only the calling app reaches its own keys" there is (and
+all there needs to be — the threat model is a typo, not an attacker).
+The names ride in the QUERY STRING, not the path — a key is whatever a
+developer typed and starlette does not route an encoded slash — and the
+value is JSON the server stores as TEXT and never acts on: the blobs'
+posture, one shelf up. Reads are open (scores show before anybody signs
+in); writes take the token, which is what makes "log in to save your
+high score" true. Caps REFUSE rather than truncate (16 KB a value, 64
+keys an app — and the key ceiling gates NEW keys only, because
+rewriting `high_scores` forever is the designed use and a fresh key per
+game played is the abuse). Client-side the calls **fail fast and never
+block**: knowably-offline (a device whose radio is down) answers the
+callback `"not connected"` before the call returns, no token answers
+`"not signed in"` the same way, and a value JSON cannot carry fails AT
+THE CALL — MicroPython's `json.dumps` writes the REPR of an object it
+cannot carry instead of raising, so `kv_set` round-trips through
+`loads` to catch it (appdata.save's check-before-write, in JSON's
+terms). `ui.world_user()` is the instant "who am I" a game asks before
+posting a score.
+
+**SIGNING IN LIVES IN SETTINGS NOW**, on a World tab, and the world app
+lost its dialog: the token was already a PREF beside the wifi password,
+so the settings app was always its drawer, and a GAME wanting "Log in
+to save your high score!" needs somewhere to send somebody that is not
+"open the world app and find the button". `ui.world_login()` is that
+somewhere — it records the page ask and defers `start("settings")`
+through `task.soon`, so it is legal straight from a button's touch
+handler, which is exactly where "sure, take me there" lives. The world
+app's own gates (upload, chat, the sign-in button) use it too: signed
+out, upload and say put up the app's confirm reading **sure / nah**
+(the line someone typed STAYS IN THE BOX — switching apps must not eat
+a half-written message), and the one button is the way in and the way
+out, its label flipped by `_who()`. A websocket would save a request every few seconds
 and cost a connection to hold open through sleep, a lost network and a
 backgrounded tab, on a client whose `net.py` is deliberately
 non-blocking with no persistent socket at all.

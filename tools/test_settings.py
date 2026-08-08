@@ -98,6 +98,50 @@ check("a tap where the font list is does not reach it while it is away",
       tabs.value == 1)
 
 
+# ---- the World tab: where an app SENDS somebody to sign in ------------
+#
+# `ui.world_login()` is a game's "sure, take me there" button: it names
+# the page and defers a start through task.soon. Settings is ALREADY the
+# current app here, which is precisely the case activate() cannot cover
+# (present() on the current app returns early), so this is also the
+# check that the ask is consumed in frame().
+check("there is a World tab", "World" in view["names"],
+      str(view["names"]))
+wi = list(view["names"]).index("World")
+check("...and the page table agrees",
+      settings.PAGE_INDEX["world"] == wi, str(settings.PAGE_INDEX))
+tabs.value = 0
+ui.world_login()
+import task                     # noqa: E402
+for _ in range(3):
+    task.poll()
+    surfer.tick()
+    ui.tick()
+check("world_login lands settings on the World tab", tabs.value == wi,
+      "value %d" % tabs.value)
+
+# The account fields are NOT the prefs fields: do_save writes every
+# entry of `fields` to prefs, and a password does not belong in
+# tulip_settings.py.
+sapp = scr.owner
+check("the account fields are not saved as prefs",
+      not any(ti in sapp.fields.values() for ti in sapp.world_tis))
+check("the password draws masked", sapp.w_pw.mask == "*",
+      repr(sapp.w_pw.mask))
+
+# ...and they take the keyboard, which is the bug a screenshot cannot
+# see: a textinput has no keyboard of its own, so a frame() that did not
+# feed these would draw a caret and accept nothing.
+sapp.w_name.focus(True)
+sapp.w_name.text = ""
+for ch in "someone":
+    surfer._key(surfer.KEY_TEXT, ch, False)
+surfer.tick()
+ui.tick()
+check("the world fields take keys", sapp.w_name.text == "someone",
+      repr(sapp.w_name.text))
+
+
 # ---- the buttons outside the tabs act on the whole file ---------------
 #
 # save WRITES, so note whether there was a settings file here before: a

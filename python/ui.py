@@ -871,6 +871,58 @@ def current():
     return _current[0]
 
 
+# ------------------------------------------------- TULIP WORLD, for apps
+#
+# The three questions a game with a high-score table asks, surfaced here
+# so an app never imports worldnet or learns the protocol: who am I
+# (world_user), read/write my shelf (self.ui.kv_get / kv_set, on the
+# screen because they are keyed by the app's name), and "send me
+# somewhere I can sign in" (world_login) — for the game-over screen that
+# says "Log in to save your high score!" with a nah and a sure.
+
+_settings_page = [None]        # which page settings should open on
+
+
+def world_user():
+    """The TULIP WORLD name this machine is signed in as, or "".
+    Instant — it reads prefs, not the network — so a game-over screen
+    can ask it every frame."""
+    try:
+        import worldnet
+        return worldnet.whoami()
+    except ImportError:
+        return ""
+
+
+def open_settings(page=None):
+    """Start (or focus) the settings app, optionally on a named tab.
+    DEFERRED to the machine's next tick via task.soon, so it is safe to
+    call from anywhere — a button's touch handler included, which is
+    exactly where "sure, take me there" lives. Presenting an app from
+    inside surfer's touch dispatch is the launcher's forbidden move,
+    and an API most callers reach from a button must not offer it."""
+    if page:
+        _settings_page[0] = page
+    import task
+    task.soon(lambda: start("settings"))
+
+
+def world_login():
+    """Send somebody to sign in to TULIP WORLD: the settings app, open
+    on its World tab. That tab is where accounts live — apps offer the
+    trip rather than growing sign-in dialogs of their own."""
+    open_settings("world")
+
+
+def settings_page_asked():
+    """Which page a caller asked settings to open on; reading TAKES it,
+    so a request cannot go stale and fire again on the next launch.
+    Settings reads this in build() and activate() — both, because the
+    ask arrives whether the app is unbuilt, backgrounded or on screen."""
+    page, _settings_page[0] = _settings_page[0], None
+    return page
+
+
 QUIT_KEY = "\x11"        # ^Q — quits the app on screen, like the red x
 # ^Tab — the next app in start order, wrapping, the REPL included. Tab is
 # not a letter, so the drivers cannot turn the chord into a control
@@ -1251,6 +1303,34 @@ class UIScreen:
         """What save_data() last wrote, or `default`. Never raises."""
         import appdata
         return appdata.load(self.app, default)
+
+    # THE SHARED HALF of the same idea: save_data is this machine's
+    # drawer, these are the app's shelf on TULIP WORLD — a high-score
+    # table every player of this game reads and writes. Keyed by
+    # `self.app` exactly like save_data and for the same reason (the
+    # second instance is "edit 2" on the bar and its scores are still
+    # the editor's), which is also what keeps an app inside its own
+    # keys: the name never crosses the API, so there is nothing to
+    # spell wrong or borrow.
+    #
+    # Both return AT ONCE and the answer arrives in `done`, from the
+    # host's tick — so a callback may touch nodes, and a machine that
+    # is offline answers immediately with "not connected" rather than
+    # stalling a game-over screen on a socket. See worldnet.kv_get.
+    def kv_set(self, key, value, done=None):
+        """Put `value` (anything JSON carries: dicts, lists, strings,
+        numbers) on this app's shelf. `done(err)` — err is None on
+        success, "not connected" offline, "not signed in" with no
+        account (ui.world_login() is the way to offer one)."""
+        import worldnet
+        return worldnet.kv_set(self.app, key, value, done)
+
+    def kv_get(self, key, done=None):
+        """The value last set under `key`, from anybody's machine.
+        `done(value, err)` — value is None for a key nobody has written
+        yet, err as in kv_set (reading needs no sign-in)."""
+        import worldnet
+        return worldnet.kv_get(self.app, key, done)
 
     # ---------------------------------------------------------------- ui
     def add(self, node, x=None, y=None):

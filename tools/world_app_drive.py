@@ -85,11 +85,17 @@ import prefs                                        # noqa: E402
 _saved = (prefs.get("world_token", ""), prefs.get("world_name", ""))
 
 
+import task                                         # noqa: E402
+
+
 def spin(n=40):
-    """Frames, the way the host runs them: compose, pump, let it act."""
+    """Frames, the way the host runs them: compose, pump, let it act.
+    task.poll() is in the loop because ui.world_login defers its
+    app-start through task.soon — the host tick runs it, so this must."""
     for _ in range(n):
         surfer.tick()
         net.poll()
+        task.poll()
         ui.tick()
         time.sleep(0.005)
 
@@ -103,26 +109,25 @@ def settle(pred, n=400):
 
 
 # ---- signing in --------------------------------------------------------
-app.s_name.text = "appdriver"
-app.s_pw.text = "a-good-password"
-app.s_email.text = "a@example.com"
-app.do_register()
+# Through worldnet, because the app no longer HAS a sign-in dialog:
+# accounts live on the settings app's World tab now, and the app's route
+# there — the offer, the trip, signing in on the other side — is driven
+# at the end of this file, where being signed OUT is the state it needs.
+worldnet.register("appdriver", "a-good-password", "a@example.com")
 check("register lands and the app knows who I am",
       settle(lambda: worldnet.whoami() == "appdriver"), worldnet.whoami())
+app._who()
 
 # ---- TYPING, through surfer's own key queue -----------------------------
-# The checks above set `.text` directly, which is exactly why they did not
-# catch the bug this section exists for: a surfer textinput has NO
-# KEYBOARD OF ITS OWN, so an app that never drains surfer.keys() draws a
-# caret and accepts nothing. Reported from the mac as "I cannot focus
-# these boxes to type in them", and invisible to every test that assigns
-# the field instead of typing into it.
-app._ask("close_signin")
-spin(2)
-app._ask("signin")
+# Setting `.text` directly is exactly how the bug this section exists for
+# went unseen: a surfer textinput has NO KEYBOARD OF ITS OWN, so an app
+# that never drains surfer.keys() draws a caret and accepts nothing.
+# Reported from the mac as "I cannot focus these boxes to type in them",
+# and invisible to every test that assigns the field instead of typing.
+app._ask("focus", app.q)
 spin(3)
-check("opening sign-in focuses the first field",
-      app.focused is app.s_name, str(app.focused))
+check("a tap's focus lands on the search box", app.focused is app.q,
+      str(app.focused))
 
 # SETTLE, NOT A FIXED SPIN. A key is delivered on the frame the app
 # drains the queue, and how many frames that takes is not ours to
@@ -130,37 +135,26 @@ check("opening sign-in focuses the first field",
 # and cost a frame. A fixed `spin(4)` read the field mid-word and failed
 # with a plausible-looking off-by-one-keystroke ('dquery' for 'query'),
 # which is a flake that looks exactly like a real input bug.
-app.s_name.text = ""
+app.q.text = ""
 for ch in "typed-in":
     surfer._key(surfer.KEY_TEXT, ch, False)
 check("KEYS REACH THE FOCUSED FIELD",
-      settle(lambda: app.s_name.text == "typed-in"), repr(app.s_name.text))
+      settle(lambda: app.q.text == "typed-in"), repr(app.q.text))
 
 surfer._key(surfer.KEY_TEXT, "\t", False)
 spin(3)
-check("tab moves to the next field", app.focused is app.s_pw,
+check("tab moves to the next live field", app.focused is app.say_in,
       str(app.focused))
-app.s_pw.text = ""              # it still holds the register password
+app.say_in.text = ""
 for ch in "secret":
     surfer._key(surfer.KEY_TEXT, ch, False)
-check("...and the password takes keys too",
-      settle(lambda: app.s_pw.text == "secret"), repr(app.s_pw.text))
-check("...while still being MASKED on screen", app.s_pw.mask == "*",
-      repr(app.s_pw.mask))
+check("...which takes keys too",
+      settle(lambda: app.say_in.text == "secret"), repr(app.say_in.text))
+app.say_in.text = ""
 
-# a tap on a field focuses it -- through the queue, on the group
-app._ask("focus", app.s_email)
+app._ask("focus", app.q)
 spin(2)
-check("focus follows a tap", app.focused is app.s_email)
-
-app._ask("close_signin")
-spin(3)
-check("closing hands focus back to the search box",
-      app.focused is app.q, str(app.focused))
-for ch in "query":
-    surfer._key(surfer.KEY_TEXT, ch, False)
-check("...which is typable too", settle(lambda: app.q.text == "query"),
-      repr(app.q.text))
+check("focus follows a tap back again", app.focused is app.q)
 app.q.text = ""
 
 # ---- uploading, so there is something to look at ------------------------
@@ -523,6 +517,82 @@ check("a long line WRAPS rather than running off the grid",
 check("...and every line fits the grid",
       all(len(l) <= world.CHAT_COLS for l in app.chat_lines),
       str(max(len(l) for l in app.chat_lines)))
+
+# ---- kv, through the APP'S OWN SURFACE ----------------------------------
+# `self.ui.kv_set` / `kv_get` are the whole game-facing API: the app name
+# never crosses it, which is the namespacing WORKING rather than being
+# remembered. Driven here because this is the one test with a real screen
+# and a real service at once.
+_kerr = []
+app.ui.kv_set("high_scores", {"appdriver": 5}, done=lambda e: _kerr.append(e))
+check("self.ui.kv_set lands", settle(lambda: _kerr) and _kerr[0] is None,
+      str(_kerr))
+_kval = []
+app.ui.kv_get("high_scores", done=lambda v, e: _kval.append((v, e)))
+check("self.ui.kv_get reads it back",
+      settle(lambda: _kval) and _kval[0] == ({"appdriver": 5}, None),
+      str(_kval))
+_other = []
+worldnet.kv_get("some_other_app", "high_scores",
+                done=lambda v, e: _other.append((v, e)))
+check("...and it went in under THIS app's name, nobody else's",
+      settle(lambda: _other) and _other[0] == (None, None), str(_other))
+_named = []
+worldnet.kv_get("world", "high_scores",
+                done=lambda v, e: _named.append((v, e)))
+check("...spelled out: the key sits under the screen's app name",
+      settle(lambda: _named) and _named[0] == ({"appdriver": 5}, None),
+      str(_named))
+
+# ---- signed out, the app OFFERS the trip to settings --------------------
+# The dialog went; what is left is a question in the app's own confirm
+# ("sure"/"nah") and a door: ui.world_login() starts settings on its
+# World tab. The line someone typed STAYS IN THE BOX either way —
+# switching apps must not eat a half-written message.
+worldnet.logout()
+app._who()
+app.say_in.text = "hello unsigned"
+app.do_say()
+check("saying while signed out ASKS instead of failing",
+      app.confirm_open and "sign in" in app.c_text_text,
+      repr(app.c_text_text))
+check("...in the offer's own words", app.c_labels == ("sure", "nah"),
+      str(app.c_labels))
+check("...with the line still in the box",
+      app.say_in.text == "hello unsigned", repr(app.say_in.text))
+app._ask("confirm_no")
+spin(3)
+check("nah stays in world", ui.current().name == "world",
+      ui.current().name)
+
+app.do_say()
+check("asking again still asks", settle(lambda: app.confirm_open), "")
+app._ask("confirm_yes")
+check("sure lands on the settings app",
+      settle(lambda: ui.current().name == "settings"), ui.current().name)
+import settings as settings_mod                     # noqa: E402
+s = ui.current().owner
+check("...open on its World tab",
+      s.tabs.value == settings_mod.PAGE_INDEX["world"],
+      str(s.tabs.value))
+
+# ---- and sign in FROM settings, the way a person would ------------------
+s.w_name.text = "appdriver"
+s.w_pw.text = "a-good-password"
+s.w_do_login(None)
+check("settings signs the machine in",
+      settle(lambda: worldnet.whoami() == "appdriver"), worldnet.whoami())
+check("...and says so", s.w_note_text == "", repr(s.w_note_text))
+
+ui.start("world")
+spin(3)
+check("back in world, signed in and the message survived",
+      ui.current().name == "world" and worldnet.signed_in()
+      and app.say_in.text == "hello unsigned", repr(app.say_in.text))
+app.do_say()
+check("...and saying now goes through",
+      settle(lambda: any("hello unsigned" in l for l in app.chat_lines)),
+      str(app.chat_lines[-2:]))
 
 prefs.set("world_token", _saved[0])
 prefs.set("world_name", _saved[1])

@@ -309,6 +309,98 @@ def save(r, name, kind="file", replace=False):
     return True, "saved %s (%d bytes)" % (name, len(r.data))
 
 
+# ----------------------------------------------------------------- kv
+#
+# The per-app key/value drawer — a game's high-score table. Apps do not
+# call these: `self.ui.kv_get("high_scores", done=...)` on their screen
+# supplies the app name for them, which is the whole of "only the
+# calling app reaches its own keys" and also what keeps the namespacing
+# an implementation detail. These two are the protocol underneath, plus
+# the prompt's way in.
+#
+# **THEY NEVER LAG AND NEVER RAISE.** Both return at once (net.py's
+# rule) and both FAIL FAST where the answer is already knowable: a
+# device whose radio is not associated gets its callback immediately
+# with NOT_CONNECTED, before any socket is touched — a game over screen
+# must not stall on a machine that is simply offline. Where the host
+# owns the networking (desktop, web) there is nothing to ask, so a dead
+# link is discovered by the request failing and reported the same way.
+
+NOT_CONNECTED = "not connected"
+
+
+def _offline():
+    """Knowably offline, right now, without blocking. Only the device
+    can answer yes — a desktop or a browser is the host's network and
+    the request itself is the only probe there is."""
+    try:
+        import wifi
+        return wifi.supported() and not wifi.connected()
+    except ImportError:
+        return False
+
+
+def kv_get(app, key, done=None):
+    """One value back: `done(value, err)`. `value` is whatever was last
+    set (None for a key nobody has written), `err` is None or a short
+    sentence — NOT_CONNECTED when the machine is offline."""
+    if _offline():
+        if done:
+            done(None, NOT_CONNECTED)
+        return None
+
+    def landed(r):
+        if not done:
+            return
+        if not r.ok:
+            return done(None, NOT_CONNECTED if r.error else why(r))
+        d = _json(r)
+        if not isinstance(d, dict):
+            return done(None, "bad answer")
+        done(d.get("value"), None)
+    return net.get("%s/api/world/kv?app=%s&k=%s"
+                   % (SERVER, _q(app), _q(key)), done=landed)
+
+
+def kv_set(app, key, value, done=None):
+    """Write one value: `done(err)`, err None on success. Needs a signed
+    -in machine (that is what "log in to save your high score" means),
+    and says so without a round trip when there is no token."""
+    if not signed_in():
+        if done:
+            done("not signed in")
+        return None
+    if _offline():
+        if done:
+            done(NOT_CONNECTED)
+        return None
+    import json
+    try:
+        body = json.dumps({"value": value})
+        # MicroPython's dumps does not raise on an object JSON cannot
+        # carry — it writes the REPR into the string, making invalid
+        # JSON the server would 400 a round trip later. The loads is
+        # what actually catches it, here at the call: appdata.save's
+        # check-before-write rule, in JSON's terms.
+        json.loads(body)
+    except (TypeError, ValueError) as e:
+        if done:
+            done("not JSON-able: %s" % e)
+        return None
+
+    def landed(r):
+        if not done:
+            return
+        if r.ok:
+            return done(None)
+        done(NOT_CONNECTED if r.error else why(r))
+    return net.post("%s/api/world/kv?app=%s&k=%s"
+                    % (SERVER, _q(app), _q(key)),
+                    body=body, headers=_auth({"Content-Type":
+                                              "application/json"}),
+                    done=landed)
+
+
 # --------------------------------------------------------------- chat
 
 def chat(since=0, limit=80, done=None):

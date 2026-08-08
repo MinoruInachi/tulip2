@@ -105,6 +105,21 @@ CREATE TABLE IF NOT EXISTS msg (
     FOREIGN KEY (person) REFERENCES person(id)
 );
 
+-- The per-app key/value drawer (a game's high-score table). The APP is
+-- the namespace and the value is JSON text this server never parses
+-- beyond checking it IS JSON — the same posture as the blobs: bytes in,
+-- same bytes out, nothing here ever acts on the content. `who` records
+-- the last writer for the day somebody abuses it; it is not an owner,
+-- because a high-score table is exactly a row every player writes.
+CREATE TABLE IF NOT EXISTS kv (
+    app       TEXT NOT NULL,
+    k         TEXT NOT NULL,
+    v         TEXT NOT NULL,              -- JSON, as the client sent it
+    who       INTEGER,                    -- last writer (person id), for audit
+    ts        INTEGER NOT NULL,
+    PRIMARY KEY (app, k)
+);
+
 CREATE INDEX IF NOT EXISTS item_ts ON item(ts DESC);
 CREATE INDEX IF NOT EXISTS msg_id  ON msg(id DESC);
 """
@@ -491,6 +506,46 @@ def delete_item(item_id: int, owner: int) -> bool:
             except OSError:
                 pass                      # already gone is the wanted state
     return gone
+
+
+# ----------------------------------------------------------------- kv
+
+def kv_set(app: str, key: str, value_json: str, who: int | None) -> None:
+    """Write one key. INSERT OR REPLACE, because the last write winning
+    is the whole contract — a high-score table is rewritten wholesale by
+    whoever just finished a game."""
+    c = _conn()
+    try:
+        c.execute("INSERT OR REPLACE INTO kv (app, k, v, who, ts)"
+                  " VALUES (?,?,?,?,?)",
+                  (app, key, value_json, who, int(time.time() * 1000)))
+        c.commit()
+    finally:
+        c.close()
+
+
+def kv_get(app: str, key: str) -> str | None:
+    """The JSON text last written, or None. A missing key is a normal
+    state (the first boot of every game that keeps scores), not an
+    error, so it is None rather than a raise."""
+    c = _conn()
+    try:
+        r = c.execute("SELECT v FROM kv WHERE app=? AND k=?",
+                      (app, key)).fetchone()
+        return r["v"] if r else None
+    finally:
+        c.close()
+
+
+def kv_count(app: str) -> int:
+    """How many keys an app already holds — what the ceiling is checked
+    against before a NEW key lands."""
+    c = _conn()
+    try:
+        return int(c.execute("SELECT COUNT(*) FROM kv WHERE app=?",
+                             (app,)).fetchone()[0])
+    finally:
+        c.close()
 
 
 # --------------------------------------------------------------- chat
