@@ -386,6 +386,26 @@ class Edit(ui.App):
 
         # ---- the toolbar. Files and New are ours; the rest are keystrokes.
         def open_picked(path):
+            # IN PLACE when THIS editor is a pristine empty buffer — a
+            # File > New or a bare `edit()` that has never held a file
+            # or a keystroke. The new-window rule exists because going
+            # to find a second file is not a wish to stop looking at
+            # the first; an empty unnamed buffer is nothing to keep
+            # looking at, and a new editor beside it would leave a
+            # blank window on the bar that nobody asked for.
+            #
+            # pye's own loop only repaints after a key, and the
+            # generator is suspended waiting for one — so the buffer
+            # is filled and drawn HERE, the same calls edit_loop makes.
+            # frame() retitles from io.editor.fname, so the bar's
+            # second line follows by itself.
+            ed = io.editor
+            if (ed is not None and not getattr(ed, "prompting", False)
+                    and ed.fname == "" and ed.content == [""]):
+                ed.get_file(path)
+                ed.total_lines = len(ed.content)
+                ed.display_window()
+                return
             edit(path, tab_size=tab_size, undo=undo)
 
         def show_files():

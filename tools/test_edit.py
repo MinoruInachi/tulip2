@@ -625,7 +625,8 @@ check("Read In is on it", "Read In ^R" in [t[0] for t in scr.tools], True)
 # shared picker and are covered once, in make test-pick, instead of four
 # times badly. What is left here is the part that is genuinely the
 # EDITOR's: which files it offers, and that OK opens a NEW editor beside
-# the one you were in.
+# the one you were in — unless the one you were in is a pristine empty
+# buffer, which opens the pick in place (tested at the New section).
 check("Files starts closed", ui.pick_open(), False)
 tap(*tool("Files"))
 check("Files opens the picker", ui.pick_open(), True)
@@ -706,6 +707,23 @@ taskbar.build()
 slots = [e[0] for e in taskbar.layout()]
 check("both editors have a slot on the bar",
       ("edit" in slots and "edit 2" in slots), True)
+
+# A PRISTINE empty editor opens the pick IN PLACE. The new-window rule
+# exists because going for a second file is not a wish to stop looking
+# at the first — and a File > New that has never held a file or a
+# keystroke is nothing to keep looking at, so a third window beside it
+# would be a blank slot on the bar that nobody asked for.
+tap(*tool("Files"))
+tap(*pick_row("test.txt"))
+_x, _y, _w, _h, _vx, _vy, _rh = ui.pick_layout()
+tap(_x + _w - 84, _y + _h - 31)                                    # OK
+frames(4)
+check("a pristine editor opens the pick in place",
+      ui.current() is second, True)
+check("...taking the file's name on the bar", second.subtitle, "test.txt")
+check("...and standing no third editor up", "edit 3" in ui.running, False)
+check("...with the file really in the buffer",
+      second.io.editor.fname.endswith("test.txt"), True)
 
 second.quit()
 frames(2)

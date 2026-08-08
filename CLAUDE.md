@@ -2913,6 +2913,13 @@ text:
   hold both — that is what the bar's second line was built for. (The
   toolbar's Open ^O still swaps the buffer inside THIS editor: it is
   pye's own key, and pye's slot list is how pye works.)
+  **A PRISTINE EMPTY EDITOR is the exception and opens the pick IN
+  PLACE**: a File > New or a bare `edit()` that has never held a file or
+  a keystroke is nothing to keep looking at, and a new window beside it
+  would leave a blank slot on the bar nobody asked for. The buffer is
+  filled and drawn from `open_picked` itself — pye's loop is suspended
+  waiting on a key and would not repaint until one arrived — and the
+  bar's second line follows from `frame()`'s retitle as always.
 - **The dialog is sized from the ROW, not the row from the dialog.** Ten
   of them, because the number that matters is how big ONE is under a
   finger: at fifteen they were 20px, which is 3.0 mm on the 169 dpi panel
