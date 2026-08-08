@@ -432,6 +432,24 @@ def find(query: str, limit: int = MAX_HITS,
                                  w in (r.get("label") or "").lower()
                                  for w in want)) else 1,
                              len(r["path"]), r["path"]))
+    # A FIVE-CHARACTER MISS IS ALMOST ALWAYS A MISTYPED ID, and saying
+    # "nothing matched" about one is the least useful true sentence
+    # available. `looks_like_id` demands a digit, so a code somebody
+    # remembers slightly wrong — or an id from before ids were re-issued
+    # — never reaches the short-circuit above and falls through to a
+    # word search that was never going to find anything.
+    #
+    # Reported as exactly that: `JBNLP`, read off atlas, answering no
+    # hits with no clue why.
+    #
+    # Only on a SINGLE term with nothing found, so it cannot shadow a
+    # real search: a five-letter word that matches something is a search
+    # and stays one.
+    if not hits and len(terms) == 1 and not f.get("bad_id"):
+        t = assetid.normalise(terms[0])
+        if len(t) == assetid.LENGTH and all(c in assetid.ALPHABET
+                                            for c in t):
+            f = dict(f, bad_id=t)
     total = len(hits)
     n = max(1, min(limit, MAX_HITS))
     off = max(0, min(int(offset or 0), total))
@@ -472,10 +490,11 @@ def search(query: str, limit: int = MAX_HITS) -> dict:
             for h in hits3]
     if not hits:
         if f.get("bad_id"):
-            return {"content": "%s is not an id in this library. An id is "
-                               "five characters and identifies exactly one "
-                               "sprite — check it, or search by words "
-                               "instead." % f["bad_id"]}
+            return {"content": "%s is not an id in this library, and "
+                               "nothing matches it as a word either. An id "
+                               "is five characters and names exactly one "
+                               "sprite — check it, or search by what the "
+                               "picture IS instead." % f["bad_id"]}
         why = (" with those size limits" if f else "")
         return {"content": "No Kenney art matches %r%s. Try a simpler word "
                            "(ship, tree, coin, arrow, tile) — and if there "

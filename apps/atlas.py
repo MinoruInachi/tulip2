@@ -345,7 +345,13 @@ def found(r):
         return
     hits = d.get("hits") or []
     if not hits:
-        say("nothing matched", C_WARN)
+        # A FIVE-CHARACTER MISS IS ALMOST ALWAYS A MISTYPED ID, and the
+        # server says so rather than leaving "nothing matched" to stand
+        # for both "no such picture" and "you are one character out on a
+        # code you read off this very screen".
+        bad = (d.get("filters") or {}).get("bad_id")
+        say("no sprite has the id %s — check it, or search for what the "
+            "picture is" % bad if bad else "nothing matched", C_WARN)
         return
     state["hits"] = hits
     state["total"] = d.get("total", len(hits))

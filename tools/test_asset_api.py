@@ -253,6 +253,24 @@ check("...and it is not narrowed into nothing",
 # A WELL-FORMED ID THAT NAMES NOTHING IS NOT A SEARCH TERM. Falling
 # through would search the paths for it and report "no matches", which
 # reads as "the art is gone" rather than "you mistyped one character".
+# ...AND A CODE WITH NO DIGIT IN IT IS STILL RECOGNISABLY AN ATTEMPT AT
+# ONE. `looks_like_id` demands a digit, so a code somebody remembers
+# slightly wrong never reaches the short-circuit and used to fall
+# through to a word search that was never going to find anything —
+# reported as `JBNLP` answering "nothing matched" with no clue why.
+_r = c.get("/api/assets/search", params={"q": "JBNLP"}).json()
+check("a five-character miss is reported as a bad id, not as no match",
+      _r["total"] == 0 and _r["filters"].get("bad_id") == "JBNLP",
+      str(_r["filters"]))
+# ...but only when it finds NOTHING, so it cannot shadow a real search:
+# five old ids collided with dictionary words (GRUNT, TENCH...), which is
+# why ids carry a digit now, and a five-letter word that matches
+# something is a search and stays one.
+_r = c.get("/api/assets/search", params={"q": "grass"}).json()
+check("...while a five-letter word that DOES match stays a search",
+      _r["total"] > 100 and not _r["filters"].get("bad_id"),
+      "%d %s" % (_r["total"], _r["filters"]))
+
 _bad = "22222" if not assets.id_path("22222") else "33333"
 r = c.get("/api/assets/search", params={"q": _bad})
 check("a mistyped id says so", r.json()["total"] == 0
