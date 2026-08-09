@@ -296,6 +296,8 @@ _hl = [None]            # the launcher row lit under a finger
 _scrim = [None]         # the tap-anywhere-else catcher, while it is open
 _panel_img = [None]     # the launcher's backing image — freed by hand, see below
 _panel_at = [None]      # (x, y, w, h) of the panel, for launcher_layout()
+_rows_shown = [()]      # [(name, kind)] the root panel drew
+_sub = [None, None, None, None, ()]   # cascade: group, image, at, title, names
 _bar_sync = [None, -1]  # (bar, scrollview, content_h, view_h), last offset
 _pending = [None]       # what a tapped row asked for, for the next tick
 
@@ -1650,15 +1652,72 @@ def launcher_layout():
     return _panel_at[0] if _popup[0] is not None else None
 
 
+def launcher_rows():
+    """[(name, kind)] as the root panel drew them, top to bottom —
+    kind is "app" or "folder". The same contract as launcher_layout:
+    told, not recomputed."""
+    return list(_rows_shown[0]) if _popup[0] is not None else None
+
+
+def launcher_sub():
+    """(folder, (x, y, w, h), names) of the open cascade, or None."""
+    if _popup[0] is None or _sub[0] is None:
+        return None
+    return (_sub[3], _sub[2], tuple(_sub[4]))
+
+
+# The launcher's folder GROUPS, Windows 95's arrangement: a folder row
+# wears an arrow and opens a cascade beside the panel. Which apps sit
+# where is POLICY, so it is a table — and an app the machine has that
+# no list names is the user's own, gathered under "Yours" at the top,
+# because the thing you made or downloaded is the thing you are most
+# likely opening. framebench and the benchmarks are not here: they
+# print rather than present and were never apps.
+LAUNCHER_GROUPS = (
+    ("Music", ("amyboard", "audioview", "gamma9001", "midicontrol",
+               "midimon", "tb303", "tracker", "voices")),
+    ("Demos", ("fontshow", "forest", "padtest", "paint", "pulse",
+               "shaders", "space", "textscale", "widgets")),
+    ("Games", ("solitaire", "rally", "parallax", "nes")),
+)
+
+
+def launcher_groups():
+    """(groups, root): the folder list as it will DRAW — a group only
+    appears when at least one of its apps exists on this build — and
+    the root apps, which are the shipped ones no group names."""
+    names = [n for n in modules() if is_app(n)]
+    grouped = set()
+    for _t, members in LAUNCHER_GROUPS:
+        grouped.update(members)
+    shipped = set(FROZEN_APPS) | grouped
+    yours = tuple(n for n in names if n not in shipped)
+    root = [n for n in names if n in FROZEN_APPS and n not in grouped]
+    out = []
+    if yours:
+        out.append(("Yours", yours))
+    for title, members in LAUNCHER_GROUPS:
+        have = tuple(m for m in members if m in names)
+        if have:
+            out.append((title, have))
+    return out, root
+
+
 def open_launcher():
-    """Every app, over the tulip button. Tap one to go to it; tap
-    anywhere else to put the list away."""
+    """Every app, over the tulip button — folders first, Windows 95's
+    arrangement: Yours (the machine's own drawer, when it has one),
+    then the shipped groups, each opening a cascade beside the panel;
+    then the root apps. Tap one to go to it; tap anywhere else to put
+    the list away."""
     p = _bar().palette()
 
-    names = [n for n in modules() if is_app(n)]
-    if not names:
+    groups, root = launcher_groups()
+    rows = ([(t, "folder") for t, _m in groups]
+            + [(n, "app") for n in root])
+    if not rows:
         return
-    content = len(names) * ROW_H
+    _rows_shown[0] = tuple(rows)
+    content = len(rows) * ROW_H
     h = min(APP_H - 20, content + 12)
     # IT STANDS ON THE BAR, and lines up with the button it came out of:
     # its left edge is the tulip plate's and its foot is the strip's top
@@ -1698,50 +1757,109 @@ def open_launcher():
     bar.set_range(content, h - 12, 0)
     bar.callback = lambda pos: sv.scroll_to(0, int(pos))
 
-    cur = _current[0]
     y = 0
-    for name in names:
-        scr = running.get(name)
-        # a ROW is a group with the handler on it, never a rect with a
-        # label stacked over it: a hit walks UP from the topmost node, so
-        # a handler on the background would never see a tap that landed
-        # on the text (CLAUDE.md, learned three times now)
-        row = surfer.group(0, y)
-        row.set_clip(PANEL_W - 14, ROW_H)
-        sv.add(row)
-        if scr is not None and scr is cur:
-            row.add(surfer.rect(0, 1, PANEL_W - 14, ROW_H - 2, p.face))
-        # Pressed feedback, added ABOVE the on-screen-app fill and BELOW
-        # the text so it reads as the row lighting up rather than the
-        # label being covered. Hidden until a finger is on it; `hidden`
-        # is write-only on a node, so which one is lit is remembered in
-        # _hl rather than read back off the tree.
-        hl = surfer.rect(0, 1, PANEL_W - 14, ROW_H - 2, p.light)
-        hl.hidden = True
-        row.add(hl)
-        # THE ICON, and here every row gets one — the default folder
-        # included. A list where some rows have a picture and some do
-        # not reads as broken, which is the opposite of the bar, where a
-        # meaningless icon would have displaced a name in 120px.
-        ico = appicon.node(name, 8, (ROW_H - appicon.SIZE) // 2,
-                           default=True)
-        ind = 10
-        if ico is not None:
-            row.add(ico)
-            ind = 8 + appicon.SIZE + 10
-        row.add(surfer.label(name[:24], ind, (ROW_H - 12) // 2, p.text,
-                             FONT_SMALL))
-        if scr is not None:
-            # a running app gets a dot, so the list still tells you what
-            # is up without needing a section to say so
-            row.add(surfer.rect(PANEL_W - 30, ROW_H // 2 - 4, 8, 8, p.dark))
-        _tappable(row, scr if scr is not None else name, hl)
+    for name, kind in rows:
+        _launch_row(sv, 0, y, name, kind, p)
         y += ROW_H
 
     surfer.screen().add(g)
     _popup[0] = g
     _bar_sync[0] = (bar, sv, content, h - 12)
     _bar().set_apps_down(True)
+    _front_bar()
+
+
+def _launch_row(parent, x, y, name, kind, p):
+    """One launcher row, app or folder — a ROW is a group with the
+    handler on it, never a rect with a label stacked over it: a hit
+    walks UP from the topmost node, so a handler on the background
+    would never see a tap that landed on the text (CLAUDE.md, learned
+    three times now)."""
+    cur = _current[0]
+    scr = running.get(name) if kind == "app" else None
+    row = surfer.group(x, y)
+    row.set_clip(PANEL_W - 14, ROW_H)
+    parent.add(row)
+    if scr is not None and scr is cur:
+        row.add(surfer.rect(0, 1, PANEL_W - 14, ROW_H - 2, p.face))
+    # Pressed feedback, added ABOVE the on-screen-app fill and BELOW
+    # the text so it reads as the row lighting up rather than the
+    # label being covered. Hidden until a finger is on it; `hidden`
+    # is write-only on a node, so which one is lit is remembered in
+    # _hl rather than read back off the tree.
+    hl = surfer.rect(0, 1, PANEL_W - 14, ROW_H - 2, p.light)
+    hl.hidden = True
+    row.add(hl)
+    # THE ICON, and here every row gets one — the default folder
+    # included, which for a FOLDER row is not a stand-in but the
+    # literal picture of what it is. A list where some rows have a
+    # picture and some do not reads as broken.
+    ico = appicon.node(name if kind == "app" else "", 8,
+                       (ROW_H - appicon.SIZE) // 2, default=True)
+    ind = 10
+    if ico is not None:
+        row.add(ico)
+        ind = 8 + appicon.SIZE + 10
+    row.add(surfer.label(name[:24], ind, (ROW_H - 12) // 2, p.text,
+                         FONT_SMALL))
+    if kind == "folder":
+        # Windows 95's arrow: the row says a cascade comes out of it.
+        row.add(surfer.label(">", PANEL_W - 32, (ROW_H - 12) // 2,
+                             p.text, FONT_SMALL))
+        _tappable(row, ("folder", name), hl)
+        return
+    if scr is not None:
+        # a running app gets a dot, so the list still tells you what
+        # is up without needing a section to say so
+        row.add(surfer.rect(PANEL_W - 30, ROW_H // 2 - 4, 8, 8, p.dark))
+    _tappable(row, scr if scr is not None else name, hl)
+
+
+def _close_sub():
+    if _sub[0] is not None:
+        _clear_hl()
+        _sub[0].destroy()
+        _sub[0] = None
+    if _sub[1] is not None:
+        _sub[1].destroy()
+        _sub[1] = None
+    _sub[2] = _sub[3] = None
+    _sub[4] = ()
+
+
+def _toggle_sub(title):
+    """The cascade: a folder's own panel, standing beside the root one
+    with the same foot on the bar. Tapping the folder again — or a
+    different folder — is handled here, and both arrive DEFERRED
+    through launcher_tick, never from inside the dispatch that is
+    walking the row's own tree."""
+    if _sub[3] == title:
+        _close_sub()
+        return
+    _close_sub()
+    names = ()
+    for t, members in launcher_groups()[0]:
+        if t == title:
+            names = members
+            break
+    if not names:
+        return
+    p = _bar().palette()
+    h = min(APP_H - 20, len(names) * ROW_H + 12)
+    x0 = _panel_at[0][0] + PANEL_W
+    y0 = APP_H - h
+    g = surfer.group(0, 0)
+    _sub[1] = _bar().panel_skin(PANEL_W, h, foot=False)
+    g.add(surfer.sprite(_sub[1], x0, y0))
+    y = y0 + 6
+    for name in names:
+        _launch_row(g, x0 + 4, y, name, "app", p)
+        y += ROW_H
+    surfer.screen().add(g)
+    _sub[0] = g
+    _sub[2] = (x0, y0, PANEL_W, h)
+    _sub[3] = title
+    _sub[4] = names
     _front_bar()
 
 
@@ -2351,6 +2469,10 @@ def launcher_tick():
     want = _pending[0]
     if want is not None:
         _pending[0] = None
+        if isinstance(want, tuple):
+            # a FOLDER row: toggle its cascade, the launcher stays up
+            _toggle_sub(want[1])
+            return
         close_launcher()
         if isinstance(want, str):
             start(want)
@@ -2382,6 +2504,7 @@ def _clear_hl():
 
 def close_launcher():
     _clear_hl()
+    _close_sub()
     was = _popup[0] is not None
     if _popup[0] is not None:
         _popup[0].destroy()

@@ -364,11 +364,78 @@ tap(taskbar.SQ_PAD + taskbar.SQ // 2, ui.H - ui.BAR_H // 2)
 check("a tap on the tulip button toggles it shut", ui._popup[0] is None)
 check("...and releases the button", apps_down() is False)
 
+# ---- Windows 95 folder groups -------------------------------------------
+# The root panel is folders first, then the ungrouped shipped apps; a
+# folder row opens a CASCADE beside the panel and the grouped apps live
+# only there. All of it reported (launcher_rows / launcher_sub), the
+# taskbar.layout() answer to the same problem, and driven by taps.
+reopen()
+rows = ui.launcher_rows()
+folders = [n for n, k in rows if k == "folder"]
+apps_in_root = [n for n, k in rows if k == "app"]
+check("the shipped groups are folder rows",
+      all(f in folders for f in ("Music", "Demos", "Games")), str(folders))
+check("...standing before the root apps",
+      rows[0][1] == "folder", str(rows[0]))
+check("a grouped app is NOT in the root list",
+      "gamma9001" not in apps_in_root and "solitaire" not in apps_in_root,
+      apps_in_root)
+check("...and the root apps are the ungrouped shipped ones",
+      "settings" in apps_in_root and "files" in apps_in_root,
+      apps_in_root)
+
+
+def row_tap(name):
+    x0, y0, _w, _h = ui.launcher_layout()
+    i = [n for n, _k in ui.launcher_rows()].index(name)
+    tap(x0 + 50, y0 + 6 + i * ui.ROW_H + ui.ROW_H // 2)
+
+
+row_tap("Music")
+sub = ui.launcher_sub()
+check("tapping a folder opens its cascade", sub is not None and
+      sub[0] == "Music" and "gamma9001" in sub[2], str(sub))
+check("...standing BESIDE the panel, foot on the bar",
+      sub[1][0] == ui.launcher_layout()[0] + ui.PANEL_W
+      and sub[1][1] + sub[1][3] == ui.APP_H, str(sub[1]))
+row_tap("Games")
+sub = ui.launcher_sub()
+check("tapping another folder switches the cascade",
+      sub is not None and sub[0] == "Games" and "nes" in sub[2], str(sub))
+row_tap("Games")
+check("tapping it again folds it", ui.launcher_sub() is None)
+row_tap("Demos")
+tap(700, 200)
+check("a tap on the app area closes panel AND cascade",
+      ui._popup[0] is None and ui.launcher_sub() is None)
+
+# An app the machine has that no list names is YOURS, top of the list.
+# The junk goes in the SCRIPT'S OWN directory: a script-run puts that
+# on sys.path (which is also why the harness's test files themselves
+# appear under Yours here — a harness artifact, not a machine one; on
+# a real Tulip the scan reaches the user's drawer and nothing else).
+import os                                                      # noqa: E402
+_junk = sys.argv[0].rsplit("/", 1)[0] + "/zzmine.py"
+with open(_junk, "w") as f:
+    f.write("import ui\n\nclass Zzmine(ui.App):\n    pass\n")
+try:
+    reopen()
+    rows = ui.launcher_rows()
+    check("an unshipped app files under Yours, first",
+          rows[0] == ("Yours", "folder"), str(rows[0]))
+    row_tap("Yours")
+    sub = ui.launcher_sub()
+    check("...and the cascade holds it",
+          sub is not None and "zzmine" in sub[2], str(sub))
+finally:
+    os.remove(_junk)
+ui.close_launcher()
+
 # and a row for a RUNNING app switches to it rather than starting a second
 target = made[0]
 target_name = target.name
 reopen()
-row = [n for n in ui.modules() if ui.is_app(n)]
+row = [n for n, _k in ui.launcher_rows()]
 if target_name in row:
     x0, y0, _w, _h = ui.launcher_layout()
     before = len(ui.apps())

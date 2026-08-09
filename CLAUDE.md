@@ -472,12 +472,24 @@ would mean tapping app N+1 quits app N.
   from; toggling repaints it and damages the strip rather than rebuilding
   the bar, which would mean destroying the very node whose touch handler
   is running.
-- **Apps** opens the launcher: **one flat list of every app**, running or
-  not. The running/available split made you look in two places for a name
-  you already knew, and the answer to "what happens if I tap it" is the
-  same either way — `start()` focuses one that is running rather than
-  importing it twice. A running app gets a dot; the one on screen gets a
-  filled row. The panel is drawn from the BAR's palette (it used to be a
+- **Apps** opens the launcher: every app, running or not, under
+  WINDOWS 95 FOLDER GROUPS. The root panel is folders first — `Yours`
+  (anything the scan finds that no shipped list names: the user's own
+  drawer and World downloads, top because the thing you made is the
+  thing you are most likely opening), then `Music`, `Demos`, `Games`,
+  each row wearing a `>` — followed by the ungrouped shipped apps
+  (atlas, editor, files, friend, pixie, settings, world). Tapping a
+  folder opens a CASCADE beside the panel, same foot on the bar;
+  tapping it again folds it, another folder switches it, and the scrim
+  closes both. Which app sits where is POLICY, so it is a table
+  (`ui.LAUNCHER_GROUPS`); a group only draws when at least one of its
+  apps exists on the build, and the folder taps defer through
+  `launcher_tick` like every other row — never acting from inside the
+  dispatch that is walking them. `launcher_rows()` and
+  `launcher_sub()` report what was drawn, `launcher_layout()`'s
+  contract. The benchmarks and framebench are in no group because they
+  were never apps — they print rather than present. A running app gets
+  a dot; the one on screen gets a filled row. The panel is drawn from the BAR's palette (it used to be a
   purple panel on a grey bar), so recolouring the bar recolours it.
 - **The panel is PART OF THE BAR, and that is two pixels either way.** It
   used to float 2px clear of the strip and 2px in from the screen edge,
