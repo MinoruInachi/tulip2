@@ -35,10 +35,12 @@ the pane and the strip's thumbnails all follow a stroke live. Shapes
 RUBBER-BAND — the preview draws in flat, which both zoom paths read,
 following the finger and restoring what it covered — and commit on
 release; the zoom floats on the grid's bottom-right corner. SELECT is
-a marching-ants rectangle with cut/copy/paste (a paste is aimed by
-selecting its destination; the clipboard survives cel and document
-changes, which is how art moves between frames); piskel's lasso,
-shape-select, dither and colour-swap bucket are not here yet.
+a marching-ants rectangle — two SCREEN pixels thick at any zoom, on
+its own overlay, snapped to source-pixel bounds, animated — with
+cut/copy/paste (a paste is aimed by selecting its destination; the
+clipboard survives cel and document changes, which is how art moves
+between frames); piskel's lasso, shape-select, dither and colour-swap
+bucket are not here yet.
 
 **THE HANDOVER FROM atlas IS THROUGH `appdata`**, not through an import:
 the two are separate screens with separate lifetimes, and a module-level
@@ -347,6 +349,11 @@ class Pixie(ui.App):
         self.pvu = []             # flat bytes a shape PREVIEW covered
         self.sel = None           # (x0, y0, x1, y1), cel coords
         self.clip = None          # (w, h, ARGB bytes) — survives docs
+        self.ov = None            # the band's screen-space overlay
+        self.ovsp = None
+        self.ov_spans = []        # what the last band draw wrote
+        self.ov_zero = bytes(4 * BOX_W)       # one overlay row of clear
+        self.ants = 0             # the march's phase
         self.amv = None           # memoryview of art
         self.chk = 2              # the checker pitch flat was baked with
         self.tool_ctl = {}        # palette rects, for a test's finger
@@ -493,6 +500,9 @@ class Pixie(ui.App):
 
         self.build_tools()
         self.build_canvas()
+        # THE ANTS MARCH on an app timer: suspended backgrounded, dead
+        # on quit, and only doing work while a selection is up.
+        self.ui.every(120, self._ants_tick)
 
         # The grid box. A CLIPPED GROUP, so the scaled sprite can hang off
         # both edges by a sub-cell offset and still be drawn only inside
@@ -798,6 +808,10 @@ class Pixie(ui.App):
         self.zsp = surfer.sprite(self.flat, 0, 0)
         self.zsp.hidden = True
         self.box.add(self.zsp)
+        if self.ovsp is not None:
+            # last added draws last: the band stays above both paths
+            self.ovsp.detach()
+            self.box.add(self.ovsp)
         # The preview WEARS THE SAME FIT and sits WHERE THE PANE DRAWS,
         # so pressing Play swaps pictures without the picture jumping —
         # it used to sit at the group's corner while the pane centred.
@@ -1118,10 +1132,14 @@ class Pixie(ui.App):
 
         self.cv_w = field("width", 8)
         self.cv_h = field("height", 50)
-        rs = surfer.button(190, 8, 130, 76, "resize")
+        rs = surfer.button(176, 8, 148, 34, "resize")
         rs.callback = lambda _v: self.ask("cv_resize")
         cp_.add(rs)
-        self.cv_ctl["resize"] = (PAGE_OX + 190, PAGE_OY + 8, 130, 76)
+        self.cv_ctl["resize"] = (PAGE_OX + 176, PAGE_OY + 8, 148, 34)
+        sc = surfer.button(176, 50, 148, 34, "scale + resize")
+        sc.callback = lambda _v: self.ask("cv_resize", 1)
+        cp_.add(sc)
+        self.cv_ctl["scale"] = (PAGE_OX + 176, PAGE_OY + 50, 148, 34)
         cp_.add(surfer.label("rotate this frame", 6, 108, C_DIM,
                              ui.FONT_SMALL))
         for k, deg in enumerate((90, 180, 270)):
@@ -1182,7 +1200,7 @@ class Pixie(ui.App):
         self.dirty = True
         self._cv_fields()
 
-    def cv_resize(self):
+    def cv_resize(self, scale=False):
         if self.art is None or self.cv_w is None:
             return
         try:
@@ -1198,21 +1216,47 @@ class Pixie(ui.App):
             return
         if (nw, nh) == (self.fw, self.fh):
             return
-        # Row slices, not pixels: the overlap copies whole, new ground
-        # stays transparent, anchored top-left.
         new = surfer.image_new(nw * self.frames, nh, 1)
         nmv = memoryview(new)
         omv = self.amv
-        span = min(self.fw, nw) * 4
-        for c in range(self.frames):
-            for y in range(min(self.fh, nh)):
-                s = y * self.art.stride + c * self.fw * 4
-                d = y * new.stride + c * nw * 4
-                nmv[d:d + span] = omv[s:s + span]
+        if scale:
+            # SCALE + RESIZE: the picture stretches to the new box,
+            # nearest-neighbour — whole pixels, no blur, pixel art's
+            # own resample — per cel, so the strip's alignment holds.
+            for c in range(self.frames):
+                so = c * self.fw * 4
+                do = c * nw * 4
+                for y in range(nh):
+                    ro = y * self.fh // nh * self.art.stride + so
+                    dr = y * new.stride + do
+                    for x in range(nw):
+                        o = ro + (x * self.fw // nw) * 4
+                        d = dr + x * 4
+                        nmv[d:d + 4] = omv[o:o + 4]
+        else:
+            # PLAIN RESIZE: the picture keeps its CENTRE — cropped
+            # evenly when the box shrinks, new transparent ground all
+            # round when it grows. Row slices over the overlap.
+            dx = (nw - self.fw) // 2
+            dy = (nh - self.fh) // 2
+            sx0 = max(0, -dx)
+            dx0 = max(0, dx)
+            span = min(self.fw - sx0, nw - dx0) * 4
+            if span > 0:
+                for c in range(self.frames):
+                    for y in range(nh):
+                        sy = y - dy
+                        if not (0 <= sy < self.fh):
+                            continue
+                        srow = (sy * self.art.stride
+                                + (c * self.fw + sx0) * 4)
+                        drow = y * new.stride + (c * nw + dx0) * 4
+                        nmv[drow:drow + span] = omv[srow:srow + span]
         n = self.frames
         self._replace_art(new, nw, nh)
-        self.say("resized %d frame%s to %dx%d"
-                 % (n, "" if n == 1 else "s", nw, nh))
+        self.say("%s %d frame%s to %dx%d"
+                 % ("scaled" if scale else "resized",
+                    n, "" if n == 1 else "s", nw, nh))
 
     def _cel_map(self, inv):
         """THIS cel through `inv(dx, dy) -> (sx, sy) or None`, in
@@ -1539,6 +1583,7 @@ class Pixie(ui.App):
             if self.pvu or self.sel is not None:
                 self._preview_clear()
                 self.sel = None
+                self._band_render()
             self.stroke = {"a": p, "b": p}
             if t not in ("pick", "select"):
                 # BEFORE the first daub: this is the picture undo
@@ -1566,8 +1611,7 @@ class Pixie(ui.App):
             self._preview_clear()
             self._preview_draw()
         elif t == "select":
-            self._preview_clear()
-            self._band_draw(self.stroke["a"], self.stroke["b"])
+            self._band_render()
         # Everything repaints the grid it draws on.
         self.dirty = True
 
@@ -1605,35 +1649,91 @@ class Pixie(ui.App):
         if self.zsp is not None:
             self.zsp.damage()
 
-    def _band_draw(self, a, b):
-        """The selection band: the rect outline in ALTERNATING black
-        and white, marching-ants' trick, because a band in the ink's
-        colour disappears on art of that colour. Shares `pvu` with the
-        shape preview — the same save-and-restore, the same reverse
-        replay."""
-        base = self.cel * self.fw
-        for px_, py_ in self._shape_pts("rect", a, b):
-            if not (0 <= px_ < self.fw and 0 <= py_ < self.fh):
-                continue
-            fo = py_ * self.flat.stride + (base + px_) * 2
-            self.pvu.append((fo, self.pmv[fo], self.pmv[fo + 1]))
-            col = 0x0000 if ((px_ + py_) & 2) else 0xFFFF
-            self.pmv[fo] = col & 0xff
-            self.pmv[fo + 1] = col >> 8
-        self.flat.flush()
-        if self.zsp is not None:
-            self.zsp.damage()
+    def _band_render(self):
+        """The selection band, in SCREEN pixels, on an overlay above
+        both grid paths.
+
+        The first version drew the band into FLAT, which meant SOURCE
+        pixels: at cell 48 each "ant" was a 48-px slab and the art
+        under the selection could not be seen — and clearing it needed
+        a rebake nobody triggered, so a retired band's pixels stayed
+        lit. The overlay is box-sized ARGB with its own sprite (kept
+        above both grid sprites), the band is two SCREEN pixels thick
+        at every zoom, and the dashes march on the app timer below.
+        The clear touches only the SPANS the last draw wrote — a
+        whole-overlay clear would be a megabyte of writes per tick."""
+        if self.ov is None:
+            self.ov = surfer.image_new(BOX_W, BOX_H, 1)
+            self.ovmv = memoryview(self.ov)
+            self.ovsp = surfer.sprite(self.ov, 0, 0)
+            self.box.add(self.ovsp)
+        mv = self.ovmv
+        stride = self.ov.stride
+        for o, ln in self.ov_spans:
+            mv[o:o + ln] = self.ov_zero[:ln]
+        had = bool(self.ov_spans)
+        del self.ov_spans[:]
+        r = None
+        if self.stroke is not None and self.tool == "select":
+            a, b = self.stroke["a"], self.stroke["b"]
+            r = (min(a[0], b[0]), min(a[1], b[1]),
+                 max(a[0], b[0]), max(a[1], b[1]))
+        elif self.sel is not None:
+            r = self.sel
+        if r is not None and self.flat is not None:
+            cell = self.cell
+            bx0 = max(0, int((r[0] - self.vx) * cell))
+            by0 = max(0, int((r[1] - self.vy) * cell))
+            bx1 = min(BOX_W - 1, int((r[2] + 1 - self.vx) * cell) - 1)
+            by1 = min(BOX_H - 1, int((r[3] + 1 - self.vy) * cell) - 1)
+            if bx1 > bx0 and by1 > by0:
+                ants = self.ants * 3
+                white = b"\xff\xff\xff\xff"
+                black = b"\x00\x00\x00\xff"
+
+                def hline(y):
+                    for yy in (y, y + 1):
+                        if not (0 <= yy < BOX_H):
+                            continue
+                        row = yy * stride
+                        for x in range(bx0, bx1 + 1):
+                            mv[row + x * 4:row + x * 4 + 4] = (
+                                white if ((x + ants) // 6) & 1 else black)
+                        self.ov_spans.append((row + bx0 * 4,
+                                              (bx1 - bx0 + 1) * 4))
+
+                def vline(x):
+                    if not (0 <= x < BOX_W - 1):
+                        return
+                    for y in range(by0, by1 + 1):
+                        o = y * stride + x * 4
+                        c = white if ((y + ants) // 6) & 1 else black
+                        mv[o:o + 4] = c
+                        mv[o + 4:o + 8] = c
+                        self.ov_spans.append((o, 8))
+                hline(by0)
+                hline(by1 - 1)
+                vline(bx0)
+                vline(bx1 - 1)
+        if had or self.ov_spans:
+            self.ov.flush()
+            self.ovsp.damage()
+
+    def _ants_tick(self):
+        if (self.sel is not None
+                or (self.stroke is not None and self.tool == "select")):
+            self.ants += 1
+            self._band_render()
+        return True
 
     def stroke_end(self):
         s, t = self.stroke, self.tool
         self.stroke = None
         if s is not None and t == "select":
-            # The band STAYS — pvu keeps holding what it covered, and
-            # every edit path restores it before touching flat.
             x0, x1 = sorted((s["a"][0], s["b"][0]))
             y0, y1 = sorted((s["a"][1], s["b"][1]))
             self.sel = (x0, y0, x1, y1)
-            self.dirty = True
+            self._band_render()   # the band STAYS, on its own overlay
             return
         self._preview_clear()
         if s is not None and t in ("line", "rect", "oval"):
@@ -1673,7 +1773,7 @@ class Pixie(ui.App):
             for x in range(x0, x1 + 1):
                 self._put_px(x, y, (0, 0, 0, 0))
         self._push_snap()
-        self._band_draw((x0, y0), (x1, y1))
+        self._band_render()
         self.dirty = True
         self.say("cut %dx%d" % (self.clip[0], self.clip[1]))
 
@@ -1701,9 +1801,7 @@ class Pixie(ui.App):
                     self._put_px(dx0 + x, dy0 + y,
                                  (px[o + 2], px[o + 1], px[o], a))
         self._push_snap()
-        if self.sel is not None:
-            self._band_draw((self.sel[0], self.sel[1]),
-                            (self.sel[2], self.sel[3]))
+        self._band_render()
         self.dirty = True
         self.say("pasted %dx%d" % (w, h))
 
@@ -1739,6 +1837,7 @@ class Pixie(ui.App):
         self.stroke = None        # a stroke belongs to ONE cel
         self._preview_clear()
         self.sel = None           # ...and so does a selection
+        self._band_render()
         self._push_snap()
         self.clamp()
         self.build_strip()
@@ -2285,6 +2384,7 @@ class Pixie(ui.App):
             self.bake()
         else:
             self.scaled()
+        self._band_render()   # the band follows pan and zoom
         self.native()
 
     def scaled(self):
@@ -2474,6 +2574,7 @@ class Pixie(ui.App):
                 self.stroke = None
                 self._preview_clear()
                 self.sel = None
+                self._band_render()
                 self._push_snap()
             (ax, ay), (bx, by) = mine[0], mine[1]
             dx, dy = bx - ax, by - ay
@@ -2621,6 +2722,7 @@ class Pixie(ui.App):
                 self.stroke = None
                 self._preview_clear()
                 self.sel = None
+                self._band_render()
                 self._push_snap()
                 self._retool()
             elif what == "undo":
@@ -2641,7 +2743,7 @@ class Pixie(ui.App):
                 self.ink = (0, 0, 0, 0)
                 self._redot()
             elif what == "cv_resize":
-                self.cv_resize()
+                self.cv_resize(bool(arg))
             elif what == "cv_rot":
                 self.cv_rot(arg)
             elif what == "cv_flip":
@@ -2730,7 +2832,9 @@ class Pixie(ui.App):
         for sp in self.icon_sprites:
             sp.destroy()
         del self.icon_sprites[:]
-        for img in (self.canvas, self.pane, self.icon_img):
+        if self.ovsp is not None:
+            self.ovsp.destroy()
+        for img in (self.canvas, self.pane, self.icon_img, self.ov):
             if img is not None:
                 img.destroy()
         self.icon_img = None

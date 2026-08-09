@@ -1262,9 +1262,12 @@ The **Canvas** tab is the document's SHAPE, and its two halves have
 different scopes on purpose. Width and height (typed, Enter or
 `resize` commits — refused outside 1..512, and the fields re-read the
 truth on every document change) apply to EVERY frame, because a strip
-whose cels disagree about their size is not a strip; resize anchors
-top-left, crops what falls off and pads new ground transparent, by row
-slices. Rotate and mirror act on THE FRAME YOU ARE ON — what an
+whose cels disagree about their size is not a strip; resize is TWO
+buttons — `resize` keeps the picture CENTRED, cropping evenly when the
+box shrinks and padding transparent ground all round when it grows, by
+row slices over the overlap; `scale + resize` stretches the pixels to
+the new box, nearest-neighbour (whole pixels, no blur — pixel art's
+own resample), per cel so the strip's alignment holds. Rotate and mirror act on THE FRAME YOU ARE ON — what an
 animation wants: one cel of a walk cycle turned, not the lot — and are
 therefore IN PLACE, about the cel's centre, since a per-frame rotate
 cannot swap a cel's dimensions out from under its neighbours: corners

@@ -1068,13 +1068,34 @@ _tid[0] += 1
 _b = _tid[0]
 app.gestures([(_b,) + scr(1, 1)])
 app.gestures([(_b,) + scr(3, 3)])
-check("the band marches mid-drag",
-      src_px(1, 1) in (0x0000, 0xFFFF), hex(src_px(1, 1)))
+
+
+def ov_alpha(x, y):
+    """The band overlay's alpha at one SCREEN pixel of the box."""
+    if app.ov is None:
+        return 0
+    mv = memoryview(app.ov)
+    return mv[y * app.ov.stride + x * 4 + 3]
+
+
+_bx = int((1 - app.vx) * app.cell) + 4    # on the band's top edge
+_by = int((1 - app.vy) * app.cell)
+check("the band marches mid-drag, on the OVERLAY",
+      ov_alpha(_bx, _by) == 255, ov_alpha(_bx, _by))
+check("...never in flat", src_px(1, 1) == SCOL[0], hex(src_px(1, 1)))
 app.gestures([])
 app.frame()
 check("release keeps the selection", app.sel == (1, 1, 3, 3), app.sel)
-check("...and the band standing",
-      src_px(1, 1) in (0x0000, 0xFFFF), hex(src_px(1, 1)))
+check("...and the band standing", ov_alpha(_bx, _by) == 255,
+      ov_alpha(_bx, _by))
+_a0 = app.ants
+_dt = ui._frame_dt
+ui._frame_dt = lambda: 200
+for _ in range(3):
+    ui.tick()
+ui._frame_dt = _dt
+check("...with the ants actually marching", app.ants > _a0,
+      (app.ants, _a0))
 check("...with the art untouched under it",
       app._read_px(1, 1) == exp565(SCOL[0]), app._read_px(1, 1))
 _r = app.tool_ctl["copy"]
@@ -1110,6 +1131,8 @@ check("...and undo puts them back", app._read_px(2, 2) == BLACK,
 _r = app.tool_ctl["pen"]
 tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
 check("changing tool retires the selection", app.sel is None, app.sel)
+check("...and the band's pixels go OUT — the reported bug",
+      ov_alpha(_bx, _by) == 0, ov_alpha(_bx, _by))
 
 # ------------------------------------------------- undo
 # A step is a STROKE, banked on release and only when it changed a
@@ -1204,39 +1227,59 @@ app.frame()
 app.frame()
 check("Enter resizes EVERY frame", app.fw == 6 and app.fh == 6
       and app.frames == 2, (app.fw, app.fh, app.frames))
-check("...keeping the old pixels top-left",
-      app._read_px(1, 2) == BLACK
-      and app._read_px(0, 0) == exp565(SCOL[0]), app._read_px(1, 2))
-check("...and the new ground is transparent",
-      app._read_px(5, 0)[3] == 0, app._read_px(5, 0))
+# Centred: 4->6 wide puts one new column each side, so the marker
+# (1,2) rides to (2,2) and column 0 is virgin ground.
+check("...keeping the picture CENTRED",
+      app._read_px(2, 2) == BLACK
+      and app._read_px(1, 0) == exp565(SCOL[0]), app._read_px(2, 2))
+check("...with new transparent ground both sides",
+      app._read_px(0, 0)[3] == 0 and app._read_px(5, 0)[3] == 0,
+      (app._read_px(0, 0), app._read_px(5, 0)))
 app.goto(1)
 check("...in the second frame too",
-      app._read_px(0, 0) == exp565(SCOL[1]) and app._read_px(5, 0)[3] == 0,
-      app._read_px(0, 0))
+      app._read_px(1, 0) == exp565(SCOL[1]) and app._read_px(5, 0)[3] == 0,
+      app._read_px(1, 0))
 app.goto(0)
 
 # Rotate 90 — THIS frame only. On a square cel the in-place quarter
-# turn is the exact map (sx, sy) -> (fh-1-sy, sx): marker (1,2) lands
-# at (3,1).
+# turn is the exact map (sx, sy) -> (fh-1-sy, sx): marker (2,2) lands
+# at (3,2).
 _r = app.cv_ctl["90"]
 tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
 check("rotate moves the marker where the arithmetic says",
-      app._read_px(3, 1) == BLACK, app._read_px(3, 1))
+      app._read_px(3, 2) == BLACK, app._read_px(3, 2))
 app.goto(1)
 check("...and the frame you were NOT on is untouched",
-      app._read_px(1, 2) == BLACK and app._read_px(3, 1) != BLACK,
-      (app._read_px(1, 2), app._read_px(3, 1)))
+      app._read_px(2, 2) == BLACK and app._read_px(3, 2) != BLACK,
+      (app._read_px(2, 2), app._read_px(3, 2)))
 app.goto(0)
-# Mirror horizontally, this frame: (3,1) -> (2,1).
+# Mirror horizontally, this frame: (3,2) -> (2,2).
 _r = app.cv_ctl["flip h"]
 tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
-check("flip h reflects it", app._read_px(2, 1) == BLACK,
-      app._read_px(2, 1))
+check("flip h reflects it", app._read_px(2, 2) == BLACK,
+      app._read_px(2, 2))
 app.goto(1)
 check("...leaving its neighbour alone",
-      app._read_px(1, 2) == BLACK, app._read_px(1, 2))
+      app._read_px(2, 2) == BLACK, app._read_px(2, 2))
 app.goto(0)
 check("...and everything is marked unsaved", app.dirty_doc)
+
+# SCALE + RESIZE stretches the pixels, nearest-neighbour, every frame:
+# 6x6 halved to 3x3 puts the cel-0 marker (2,2) at (1,1).
+for _lbl, _digit in (("width", "3"), ("height", "3")):
+    _f = app.cv_ctl[_lbl]
+    tap(_f[0] + _f[2] // 2, _f[1] + _f[3] // 2)
+    for _ in range(6):
+        feed(surfer.KEY_BACKSPACE)
+    feed(surfer.KEY_TEXT, _digit)
+    app.frame()
+_r = app.cv_ctl["scale"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("scale + resize stretches every frame",
+      (app.fw, app.fh) == (3, 3) and app.frames == 2,
+      (app.fw, app.fh))
+check("...and the marker scales with it",
+      app._read_px(1, 1) == BLACK, app._read_px(1, 1))
 
 # The DESTRUCTIVE rotate: 45 by nearest-neighbour, in place. A 9x9
 # with the centre marked and one arm three up: the centre survives any
