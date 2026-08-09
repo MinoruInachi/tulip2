@@ -554,14 +554,21 @@ FADE_EVERY = 3          # frames between level messages: 3 synths a step,
                         # does not need to be sample-accurate.
 
 
-def music_start():
-    """Begin the wait music. Cheap to call twice."""
+def music_start(resume=False):
+    """Begin the wait music. Cheap to call twice.
+
+    `resume` keeps the arpeggio's PLACE — switching back to a friend
+    that is still thinking picks the tune up where it left off, rather
+    than starting it over as though the wait had just begun. The fade
+    still comes up from silence either way: it is the arrival that
+    should be gentle, wherever the tune is."""
     m = state["music"]
     if m["on"] or m["snd"] is None:
         return
     m["on"] = True
-    m["step"] = 0
-    m["i"] = 0
+    if not resume:
+        m["step"] = 0
+        m["i"] = 0
     m["done"] = -1
     m["fade"] = 0.0         # ...and up from silence, not straight in
     m["fade_to"] = 1.0
@@ -2051,6 +2058,13 @@ class Friend(ui.App):
     # died while it was away.
     def activate(self):
         crash_notice()
+        # A REQUEST STILL IN FLIGHT gets its music back, where it left
+        # off. deactivate stopped it because the thing you were waiting
+        # for was not on screen — and now it is again, so the same
+        # reasoning runs the other way. Reported as exactly this: tab
+        # away while friend thinks, tab back, silence.
+        if state["busy"] is not None:
+            music_start(resume=True)
 
     # Going to another window stops the wait music, which is the whole
     # reason it is frame-driven: what you are waiting for is not on screen.

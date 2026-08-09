@@ -762,6 +762,42 @@ check("...and asks for the repair", any("line 33" in str(p) for p in posted),
 live.cancel()
 live.net.post = _realpost
 
+# ------------------------------------------------- the wait music resumes
+# Tab away while friend thinks and the music stops — what you were
+# waiting for is not on screen. Tab BACK and it comes back WHERE IT
+# LEFT OFF: same step, same place in the arpeggio, fading in. Reported
+# as tab-away-tab-back silence.
+_m = live.state["music"]
+if _m["snd"] is not None:
+    live.music_start()
+    for _ in range(40):                    # walk the tune somewhere
+        live.music_frame()
+    _step = _m["step"]
+    check("the music runs while thinking", _m["on"] and _step > 0,
+          str(_step))
+    live.state["busy"] = object()          # a request still in flight
+    # A REAL tab-away: present the REPL, which deactivates friend.
+    # Calling deactivate() by hand leaves friend still "current", and
+    # present() on the current screen returns early — activate would
+    # never run and the test would be checking nothing.
+    repl.present()
+    check("tabbing away stops it", not _m["on"])
+    w.ui.present()
+    check("tabbing back RESUMES it", _m["on"])
+    check("...where it left off, not from the top",
+          _m["step"] >= _step, str((_m["step"], _step)))
+    check("...fading in, not slamming", _m["fade_to"] == 1.0
+          and _m["fade"] < 1.0, str(_m["fade"]))
+    live.state["busy"] = None
+    live.music_stop()
+    # ...and with NOTHING in flight, coming back stays quiet.
+    repl.present()
+    w.ui.present()
+    check("with no request in flight, coming back stays quiet",
+          not _m["on"])
+else:
+    check("the music runs while thinking (no AMY on this build)", True)
+
 
 print("OK" if not fails else "FAIL: %d" % len(fails))
 sys.exit(1 if fails else 0)
