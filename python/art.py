@@ -49,6 +49,20 @@ only `destroy()` frees the pixels. So two nodes made from one name share
 one decode, and an app that rebuilds its screen does not leak a
 screenful. An app that really wants the pixels back calls
 `art.forget(name)` — which is the only reason that function exists.
+
+**BUT THE CACHE BELIEVES THE DISK, not itself.** It is keyed by the
+RESOLVED PATH (a bare name would serve app A's `ship.png` to app B) and
+each entry carries the file's (size, mtime); an entry that no longer
+matches is decoded fresh. That is what makes an edit visible on the
+next app start: save over a PNG from a mac editor, from pixie, or by a
+World download, restart the app, and it draws the new picture — it used
+to draw the old one until the whole machine was rebooted, because the
+cache outlives every app by design and nothing ever asked the disk
+again. The SUPERSEDED image is deliberately not destroyed: a node in
+some still-running app may be drawing it, and a sprite whose image is
+freed draws from freed memory. One stale picture per edit cycle, priced
+in KBs and bounded by how often a human saves, against a crash with no
+traceback on it.
 """
 
 import os
@@ -61,7 +75,7 @@ try:
 except ImportError:              # a build without it: stills still work
     anim = None
 
-_imgs = {}                       # name -> (Image, info-or-None)
+_imgs = {}                       # path -> (Image, info-or-None, (size, mtime))
 _dirs = [None]                   # the folder ui last launched, if any
 
 
@@ -104,18 +118,48 @@ def load(name):
         f.close()
 
 
+def _sig(p):
+    """(size, mtime) — what says a file on disk is still the file we
+    decoded. mtime alone is not enough on FAT, whose clock ticks in
+    two-second steps; the pair is cheap and catches an edit either
+    way."""
+    try:
+        st = os.stat(p)
+        return (st[6], st[8])
+    except OSError:
+        return None
+
+
 def _decoded(name):
-    if name in _imgs:
-        return _imgs[name]
-    data = load(name)
+    p = _folder(name)
+    if p is None:
+        raise OSError("no %s in this app's folder" % name)
+    sig = _sig(p)
+    got = _imgs.get(p)
+    if got is not None and got[2] == sig:
+        return got
+    # A MISS, or the file CHANGED UNDERNEATH US — edited in pixie, saved
+    # over from a mac editor, replaced by a World download. Decode
+    # fresh, and deliberately do NOT destroy the stale Image: a node in
+    # some still-running app may be drawing it, and a sprite whose image
+    # is freed draws from freed memory (exit status 0, no traceback).
+    # One superseded picture per edit cycle is a leak priced in KBs and
+    # bounded by how often a human saves; the alternative is a crash
+    # with no name on it.
+    f = open(p, "rb")
+    try:
+        data = f.read()
+    finally:
+        f.close()
     info = None
     if anim is not None:
         try:
             info = anim.info(data)
         except Exception:
             info = None          # a picture that is simply not animated
-    _imgs[name] = (surfer.image(data), info)
-    return _imgs[name]
+    got = (surfer.image(data), info, sig)
+    _imgs[p] = got
+    return got
 
 
 def image(name):
@@ -176,9 +220,17 @@ def forget(name=None):
     drawing from that memory, so detach them FIRST — sprites before
     images, the rule atlas learned by exiting with status 0 and no
     traceback anywhere."""
-    names = [name] if name else list(_imgs)
-    for n in names:
-        got = _imgs.pop(n, None)
+    if name is None:
+        keys = list(_imgs)
+    else:
+        # The cache is keyed by resolved PATH; accept the bare name too,
+        # including for a file that has since been deleted and so cannot
+        # resolve any more.
+        p = _folder(name)
+        keys = [k for k in _imgs
+                if k == p or k == name or k.endswith("/" + name)]
+    for k in keys:
+        got = _imgs.pop(k, None)
         if got is not None:
             try:
                 got[0].destroy()

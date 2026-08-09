@@ -3165,6 +3165,19 @@ it is sprites-before-images: a node still in the tree after its image is
 destroyed draws from freed memory, which exits with status 0 and no
 traceback anywhere.
 
+**AND THE CACHE BELIEVES THE DISK.** It is keyed by the RESOLVED PATH
+(a bare name would serve app A's `ship.png` to app B) and each entry
+carries the file's (size, mtime); an entry that no longer matches is
+decoded fresh. Save over a PNG — from a mac editor, from pixie, from a
+World download — restart the app, and it draws the new picture; it used
+to draw the old one until the whole MACHINE rebooted, because the cache
+outlives every app by design and nothing ever asked the disk again
+(reported from the bench exactly that way). The superseded image is
+deliberately NOT destroyed — a node in some still-running app may be
+drawing it, and the sprite-outliving-image failure has no traceback —
+so an edit cycle leaks one superseded picture, priced in KBs and
+bounded by how often a human saves.
+
 ## An app's picture
 
 Every app has a 32x32 icon with alpha: in the launcher list, on the LEFT

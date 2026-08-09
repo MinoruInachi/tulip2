@@ -914,6 +914,36 @@ check("...with every frame reachable", fsp.frame == SN - 1, fsp.frame)
 fsp.destroy()
 art.forget()
 
+# ------------------------------------------- the cache believes the disk
+# Save over a PNG from a mac editor, restart the app, and art used to
+# draw the OLD picture until the whole machine rebooted: the cache
+# outlives every app by design and never asked the disk again. Each
+# entry carries the file's (size, mtime) now — and the superseded image
+# is deliberately NOT destroyed, because a node in some still-running
+# app may be drawing it.
+img_a = surfer.image_new(4, 4, 1)
+img_a.fill(BAND_A)
+with open(DRAWER + "/fresh.png", "wb") as f:
+    f.write(surfer.write_png(img_a))
+img_a.destroy()
+i1 = art.image("fresh.png")
+check("first read decodes the file", i1.w == 4, i1.w)
+check("an unchanged file is a cache hit", art.image("fresh.png") is i1)
+img_b = surfer.image_new(6, 6, 1)
+img_b.fill(BAND_B)
+with open(DRAWER + "/fresh.png", "wb") as f:
+    f.write(surfer.write_png(img_b))
+img_b.destroy()
+i2 = art.image("fresh.png")
+check("a file edited on disk is decoded FRESH",
+      i2 is not i1 and i2.w == 6, (i2 is i1, i2.w))
+check("...and the stale image stays alive for whoever draws it",
+      i1.w == 4, i1.w)
+art.forget("fresh.png")
+check("forget takes the bare name, path-keyed cache or not",
+      art.image("fresh.png") is not i2)
+art.forget()
+
 # ---------------------------------------------------------------- teardown
 # The failure this guards against has NO traceback: a sprite outliving
 # its image draws from freed memory and MicroPython exits with status 0.
