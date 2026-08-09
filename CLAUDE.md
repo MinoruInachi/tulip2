@@ -1313,7 +1313,14 @@ than drawing with it). Three things structural:
   the task bar's fallback rule.
 
 Not there yet, deliberately: piskel's selections, lasso, dither and
-colour-swap bucket, and undo. `make test-pixie` draws with every tool
+colour-swap bucket. UNDO is there: a step is a STROKE — down to up,
+the bucket and the shapes included — keeping the CEL as it was when
+the stroke began (every Edit tool acts inside one cel), pushed on
+release and only when the stroke changed a pixel; twelve deep;
+restored through the same reflatten path dup uses, standing on the cel
+being restored. The stack clears when the document changes SHAPE — a
+snapshot of cel 3 means nothing after a delete renumbers the cels. A
+palette button, and z / ctrl-z. `make test-pixie` draws with every tool
 through `gestures()` (drawing is POLLED — the pinch's rule, so a test
 hands it the contact list) and reads the ART's bytes back. Two fingers pinch it, one finger pans it, and it
 opens either from atlas's Edit button or from a `Files ...` of its own,
