@@ -295,6 +295,14 @@ class Pixie(ui.App):
         self.sheet_ctl = {}       # "fps-"/"fps+"/"done" -> (x, y, w, h)
         self.sheet_fps = None     # the live fps readout label
         self.sheet_fps_cx = 0     # ...and where its centre belongs
+        # Save As — the other tenant of the same modal slot. One panel
+        # at a time, so `sheet` and its gating serve both.
+        self.sas_name = None      # the name textinput while it is up
+        self.sas_where = None     # the label naming the destination
+        self.sas_note = None      # the panel's own status line
+        self.sas_note_text = ""   # ...readable, a label is write-only
+        self.sas_dir = ""         # where save will write
+        self.sas_armed = False    # "exists - save again to replace"
         self.note_text = ""       # what say() last said — a label is
         # write-only, so the sentence somebody reads is kept beside it
 
@@ -315,14 +323,17 @@ class Pixie(ui.App):
         sv = surfer.button(232, 6, 80, 32, "Save")
         sv.callback = lambda _v: self.ask("save")
         root.add(sv)
-        pl = surfer.button(320, 6, 80, 32, "Play")
+        sa = surfer.button(320, 6, 96, 32, "Save as")
+        sa.callback = lambda _v: self.ask("saveas")
+        root.add(sa)
+        pl = surfer.button(424, 6, 80, 32, "Play")
         pl.callback = lambda _v: self.ask("play")
         root.add(pl)
-        cl = surfer.button(408, 6, 80, 32, "Cels")
+        cl = surfer.button(512, 6, 80, 32, "Cels")
         cl.callback = lambda _v: self.ask("cels")
         root.add(cl)
 
-        self.head = surfer.label("pixie", 500, 12, C_TEXT, ui.FONT_MID)
+        self.head = surfer.label("pixie", 604, 12, C_TEXT, ui.FONT_MID)
         root.add(self.head)
         self.zlab = surfer.label("", 0, 12, C_ACC, ui.FONT_MID)
         root.add(self.zlab)
@@ -770,24 +781,30 @@ class Pixie(ui.App):
         if self.art is None:
             return
         if not self.path:
-            self.say("no filename — open one from Files first")
+            self.say("no filename — Save as gives it one")
             return
         try:
-            data = surfer.write_png(self.art)
-            if self.frames > 1:
-                meta = dict(self.meta)
-                meta["frames"] = self.frames
-                data = anim.tag(data, meta)
-            with open(self.path, "wb") as f:
-                f.write(data)
-            fs.sync()
+            n = self._write(self.path)
         except Exception as e:                            # noqa: BLE001
             self.say("could not save: %s" % e)
             return
         self.dirty_doc = False
         self.say("saved %s  %d frame%s  %d bytes"
                  % (self.name, self.frames, "" if self.frames == 1 else "s",
-                    len(data)))
+                    n))
+
+    def _write(self, path):
+        """The document as bytes, onto the disk. Raises; the two callers
+        each have their own place to put the complaint."""
+        data = surfer.write_png(self.art)
+        if self.frames > 1:
+            meta = dict(self.meta)
+            meta["frames"] = self.frames
+            data = anim.tag(data, meta)
+        with open(path, "wb") as f:
+            f.write(data)
+        fs.sync()
+        return len(data)
 
     # ---- the Cels sheet
     def sheet_counts(self):
@@ -892,6 +909,11 @@ class Pixie(ui.App):
         self.sheet_rows = []
         self.sheet_ctl = {}
         self.sheet_fps = None
+        self.sas_name = None
+        self.sas_where = None
+        self.sas_note = None
+        self.sas_note_text = ""
+        self.sas_armed = False
         # The gesture anchors went stale while the scrim held the glass.
         self.own = []
         self.skip = []
@@ -941,6 +963,145 @@ class Pixie(ui.App):
         if self.sheet_fps is not None:
             self.sheet_fps.set_text("%d" % v)
             self.sheet_fps.x_pos = self.sheet_fps_cx - self.sheet_fps.w // 2
+
+    # ---- Save As
+    def open_saveas(self):
+        """A name and a folder — the two halves of "where".
+
+        The name is a textinput fed from frame() (surfer's has no
+        keyboard of its own — midicontrol's bargain, one field wide),
+        prefilled with the current name because Save As usually means
+        "this, but called something else". The folder goes through
+        `ui.pick` with `dirs=True` — atlas's Save dialog, which is what
+        that mode of the one picker exists for — so this panel never
+        grows a file browser of its own."""
+        if self.sheet:
+            return
+        if self.art is None:
+            self.say("open a picture first")
+            return
+        pw, ph = 560, 240
+        px = (W - pw) // 2
+        py = max(BAR_H + 8, (H - ph) // 2)
+
+        scrim = surfer.group(0, 0)
+        scrim.set_clip(W, H)
+
+        def scrim_touch(phase, _x, _y):
+            if phase == surfer.TOUCH_UP:
+                self.ask("sheet_off")
+        scrim.on_touch = scrim_touch
+        self.ui.add(scrim)
+
+        p = self.path
+        if p and "/" in p:
+            self.sas_dir = p.rsplit("/", 1)[0] or "/"
+        else:
+            try:
+                self.sas_dir = os.getcwd()
+            except OSError:
+                self.sas_dir = "."
+
+        panel = surfer.group(px, py)
+        panel.add(surfer.rect(0, 0, pw, ph, C_GRID))
+        panel.add(surfer.rect(2, 2, pw - 4, ph - 4, C_TOP))
+        panel.add(surfer.label("save as", 14, 10, C_TEXT, ui.FONT_MID))
+        panel.add(surfer.label("name", 14, 58, C_DIM, ui.FONT_MID))
+        panel.add(surfer.rect(84, 52, pw - 98, 34, C_VOID))
+        self.sas_name = surfer.textinput(92, 58, pw - 114, C_TEXT,
+                                         ui.FONT_MID)
+        self.sas_name.text = (p.rsplit("/", 1)[-1] if p
+                              else (self.name or "picture.png"))
+        self.sas_name.focus(True)
+        panel.add(self.sas_name)
+        panel.add(surfer.label("into", 14, 106, C_DIM, ui.FONT_MID))
+        self.sas_where = surfer.label(self.sas_dir, 84, 110, C_DIM,
+                                      ui.FONT_SMALL)
+        panel.add(self.sas_where)
+        fold = surfer.button(84, 136, 150, 40, "folder...")
+        fold.callback = lambda _v: self.ask("sas_pick")
+        panel.add(fold)
+        self.sas_note = surfer.label("", 14, ph - 42, C_ACC, ui.FONT_SMALL)
+        panel.add(self.sas_note)
+        sv = surfer.button(pw - 244, ph - 52, 110, 40, "save")
+        sv.callback = lambda _v: self.ask("saveas_go")
+        panel.add(sv)
+        cn = surfer.button(pw - 124, ph - 52, 110, 40, "cancel")
+        cn.callback = lambda _v: self.ask("sheet_off")
+        panel.add(cn)
+        self.ui.add(panel)
+        self.sheet = [scrim, panel]
+        self.sheet_ctl = {"save": (px + pw - 244, py + ph - 52, 110, 40),
+                          "cancel": (px + pw - 124, py + ph - 52, 110, 40),
+                          "folder": (px + 84, py + 136, 150, 40),
+                          "name": (px + 84, py + 52, pw - 98, 34)}
+
+    def _sas_say(self, s):
+        self.sas_note_text = s
+        if self.sas_note is not None:
+            self.sas_note.set_text(s)
+
+    def _sas_set_dir(self, path):
+        """ui.pick's answer — absolute, the picker's contract."""
+        self.sas_dir = path
+        self.sas_armed = False
+        if self.sas_where is not None:
+            self.sas_where.set_text(path)
+
+    def saveas_go(self):
+        if self.art is None or self.sas_name is None:
+            return
+        nm = self.sas_name.text.strip()
+        if not nm:
+            self._sas_say("it needs a name")
+            return
+        if "/" in nm or "\\" in nm or ".." in nm:
+            # A name with a path in it is a write outside the folder the
+            # panel names — friend's _art_name_ok rule, one screen up.
+            self._sas_say("just a name - the folder is chosen above")
+            return
+        if not nm.lower().endswith(".png"):
+            nm += ".png"
+        dest = self.sas_dir or "."
+        path = dest.rstrip("/") + "/" + nm
+        # "The same file" has to survive the open path being relative:
+        # a picture opened as `sheet.png` and saved-as into the cwd is
+        # one file with two spellings, and arming on it would make plain
+        # overwrite-in-place cost a mystery second tap.
+        cur = self.path
+        if cur and "/" not in cur:
+            try:
+                cur = os.getcwd().rstrip("/") + "/" + cur
+            except OSError:
+                pass
+        exists = False
+        try:
+            os.stat(path)
+            exists = True
+        except OSError:
+            pass
+        if exists and path != cur and not self.sas_armed:
+            # ARMED, not refused and not silently taken: the settings
+            # reboot button's two-tap shape. Any edit to the name or a
+            # new folder disarms it.
+            self.sas_armed = True
+            self._sas_say("%s exists - save again to replace it" % nm)
+            return
+        try:
+            n = self._write(path)
+        except Exception as e:                            # noqa: BLE001
+            self._sas_say("could not save: %s" % e)
+            return
+        self.path = path
+        self.name = nm
+        self.head.set_text("pixie — %s" % nm)
+        self.dirty_doc = False
+        # Remembered, open_file's rule: the last thing saved is the
+        # answer to "what am I editing" next boot.
+        self.ui.save_data({"file": path})
+        self.close_sheet()
+        self.say("saved %s  %d frame%s  %d bytes"
+                 % (nm, self.frames, "" if self.frames == 1 else "s", n))
 
     def toggle_play(self):
         """The native pane PLAYS it, which is the only way to see whether
@@ -1317,6 +1478,14 @@ class Pixie(ui.App):
                 self.close_sheet()
             elif what == "fps":
                 self.set_fps(arg)
+            elif what == "saveas":
+                self.open_saveas()
+            elif what == "saveas_go":
+                self.saveas_go()
+            elif what == "sas_pick":
+                ui.pick(self._sas_set_dir, title="Save into which folder?",
+                        ok="Save here", exts=(), dirs=True,
+                        start=self.sas_dir)
             elif what == "sheet_off":
                 self.close_sheet()
         # THE PICKER OWNS THE INPUT WHILE IT IS UP, and the keys and the
@@ -1330,8 +1499,24 @@ class Pixie(ui.App):
             self.scrolled(surfer.wheel())
             self.keys()
         else:
-            surfer.keys()         # drained, so it does not pile up
-            surfer.wheel()        # ...and so does the wheel the list left
+            # Drained, so nothing piles up — and Save As's name field is
+            # the one place a key still MEANS something: a textinput has
+            # no keyboard of its own (midicontrol's bargain), so the app
+            # feeds the focused field and only that field. Never while
+            # the folder picker is over the top of it.
+            for k in surfer.keys():
+                if ui.pick_open():
+                    continue
+                if k[0] == surfer.KEY_ESC:
+                    self.ask("sheet_off")
+                elif self.sas_name is not None:
+                    if k[0] == surfer.KEY_ENTER:
+                        self.ask("saveas_go")
+                    elif self.sas_name.key(k):
+                        # An edit disarms the overwrite question: it is
+                        # about the name it was asked about.
+                        self.sas_armed = False
+            surfer.wheel()        # ...and the wheel the list left behind
         if self.dirty:
             self.dirty = False
             self.render()

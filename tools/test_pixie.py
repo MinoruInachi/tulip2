@@ -640,7 +640,7 @@ check("a bare sheet opens as ONE picture — pixie never guesses",
 check("...but the width being N squares earns the hint",
       "Cels" in app.note_text, app.note_text)
 
-tap(448, 22)                              # the Cels button in the bar
+tap(552, 22)                              # the Cels button in the bar (x 512..592)
 check("Cels opens the sheet", bool(app.sheet) and bool(app.sheet_rows),
       len(app.sheet_rows))
 counts = [r[0] for r in app.sheet_rows]
@@ -659,7 +659,7 @@ tap(30, pixie.H - 20)                     # well outside the panel
 check("a tap anywhere else closes it", not app.sheet)
 
 # Tap a count through the dispatch: the slice, and everything downstream.
-tap(448, 22)
+tap(552, 22)
 _r = [r for r in app.sheet_rows if r[0] == SN][0]
 tap(_r[1] + _r[3] // 2, _r[2] + _r[4] // 2)
 check("tapping a count slices the picture",
@@ -679,7 +679,7 @@ check("...and the grid shows the cel the slice made",
       hex(canvas_px(ox + cell // 2, oy + cell // 2)))
 
 # fps lives on the same sheet, nudged rather than typed.
-tap(448, 22)
+tap(552, 22)
 _fx = app.sheet_ctl["fps+"]
 tap(_fx[0] + _fx[2] // 2, _fx[1] + _fx[3] // 2)
 tap(_fx[0] + _fx[2] // 2, _fx[1] + _fx[3] // 2)
@@ -701,7 +701,7 @@ check("...with the cel size the sheet promised",
       ti and (ti["fw"], ti["fh"]))
 
 # ...and slicing back to 1 un-tags it: a plain PNG again.
-tap(448, 22)
+tap(552, 22)
 _r = [r for r in app.sheet_rows if r[0] == 1][0]
 tap(_r[1] + _r[3] // 2, _r[2] + _r[4] // 2)
 check("slicing back to 1 makes it one picture again", app.frames == 1,
@@ -711,6 +711,117 @@ with open(DRAWER + "/sheet.png", "rb") as f:
     untagged = f.read()
 check("...and save writes a plain PNG, tag gone",
       anim.info(untagged) is None)
+
+# ------------------------------------------------- Save As
+# A name typed through the REAL key path (frame() feeds the textinput —
+# a field a test assigns to is a field that passes on a broken
+# keyboard), a folder through ui.pick, and the overwrite ARM: exists
+# says so and stays put, the second save replaces.
+
+
+# The drawer OUTLIVES a run, so anything this section will create has
+# to be gone first — a leftover copy2.png from a broken run makes the
+# save ARM on it and every check downstream reads as a regression.
+for _p in ("copy2.png", "sub/deep.png"):
+    try:
+        os.remove(DRAWER + "/" + _p)
+    except OSError:
+        pass
+try:
+    os.rmdir(DRAWER + "/sub")
+except OSError:
+    pass
+
+
+def feed(kind, text=""):
+    surfer._key(kind, text, False)
+
+
+def type_name(s):
+    for _ in range(24):
+        feed(surfer.KEY_BACKSPACE)
+    for ch in s:
+        feed(surfer.KEY_TEXT, ch)
+    app.frame()
+
+
+tap(368, 22)                              # the Save as button (x 320..416)
+check("Save as opens with the current name filled in",
+      app.sas_name is not None and app.sas_name.text == "sheet.png",
+      app.sas_name and app.sas_name.text)
+check("...and the file's own folder as the destination",
+      app.sas_dir == DRAWER, app.sas_dir)
+type_name("copy2")
+feed(surfer.KEY_ENTER)
+app.frame()
+app.frame()
+check("Enter saves under the typed name, .png supplied",
+      app.path == DRAWER + "/copy2.png" and app.name == "copy2.png",
+      app.path)
+check("...the file is really there and still plain",
+      os.stat(DRAWER + "/copy2.png")[6] > 0)
+check("...the panel closed and the document is clean",
+      not app.sheet and not app.dirty_doc)
+
+# The overwrite arm. ship.png exists and is somebody else's picture.
+_ship0 = os.stat(DRAWER + "/ship.png")[6]
+tap(368, 22)
+type_name("ship")
+_sv = app.sheet_ctl["save"]
+tap(_sv[0] + _sv[2] // 2, _sv[1] + _sv[3] // 2)
+check("a name that exists ARMS instead of replacing",
+      bool(app.sheet) and "exists" in app.sas_note_text
+      and os.stat(DRAWER + "/ship.png")[6] == _ship0,
+      app.sas_note_text)
+tap(_sv[0] + _sv[2] // 2, _sv[1] + _sv[3] // 2)
+check("...and the second save replaces it",
+      not app.sheet and os.stat(DRAWER + "/ship.png")[6] != _ship0
+      and app.path == DRAWER + "/ship.png", app.path)
+
+# The folder goes through ui.pick — atlas's Save dialog, dirs only.
+try:
+    os.mkdir(DRAWER + "/sub")
+except OSError:
+    pass
+tap(368, 22)
+_fd = app.sheet_ctl["folder"]
+tap(_fd[0] + _fd[2] // 2, _fd[1] + _fd[3] // 2)
+_rows = [r[0] for r in ui.pick_rows()]
+check("folder... opens the one picker, folders only",
+      ui.pick_open() and "sub" in _rows and "ship.png" not in _rows,
+      _rows)
+_px, _py, _pw, _ph, _vx, _vy, _rh = ui.pick_layout()
+_i = _rows.index("sub")
+tap(_vx + 60, _vy + _i * _rh + _rh // 2)  # the `sub` row descends
+tap(_px + _pw - 84, _py + _ph - 31)       # Save here
+check("...and Save here lands on the folder you are standing in",
+      app.sas_dir.endswith("/sub"), app.sas_dir)
+type_name("deep")
+feed(surfer.KEY_ENTER)
+app.frame()
+app.frame()
+check("...and the save goes there",
+      app.path.endswith("/sub/deep.png")
+      and os.stat(DRAWER + "/sub/deep.png")[6] > 0, app.path)
+
+# What a name may not be.
+tap(368, 22)
+type_name("")
+feed(surfer.KEY_ENTER)
+app.frame()
+app.frame()
+check("an empty name is refused, panel still up",
+      bool(app.sheet) and "name" in app.sas_note_text, app.sas_note_text)
+type_name("a/b")
+feed(surfer.KEY_ENTER)
+app.frame()
+app.frame()
+check("...and so is a name with a path in it",
+      bool(app.sheet) and "folder" in app.sas_note_text, app.sas_note_text)
+feed(surfer.KEY_ESC)
+app.frame()
+app.frame()
+check("Esc closes it", not app.sheet)
 
 # ------------------------------------------------- art.image_anim
 # The same job from CODE: a bare sheet the CALLER slices, for an app

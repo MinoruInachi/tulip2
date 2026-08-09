@@ -1383,6 +1383,20 @@ instead of closing the sheet), every button ASKS and `frame()` acts,
 and while the sheet is up the poll-driven inputs — `gestures()` and the
 wheel, which no scrim can stop — are drained, ui.pick's bargain.
 
+**Save As is a name and a folder, and only the name is new UI.** The
+field is a `surfer.textinput` fed from `frame()` while the panel is up
+(a textinput has no keyboard of its own — midicontrol's bargain, one
+field wide; Enter saves, Esc cancels), prefilled with the current name
+because Save As usually means "this, but called something else". The
+folder goes through `ui.pick` with `dirs=True` — atlas's Save dialog,
+which is what that mode of the one picker exists for — so the panel
+never grows a file browser of its own. A name that exists ARMS instead
+of replacing or refusing (the settings reboot button's two-tap shape:
+"x.png exists - save again to replace it", disarmed by any edit), a
+name with a path in it is refused (friend's `_art_name_ok` rule — the
+folder is chosen above), and `.png` is supplied when left off. It
+shares the Cels sheet's modal slot and gating, one panel at a time.
+
 **And the same job from CODE is `art.image_anim(name, fw, fh, fps)`**,
 for an app that ships a bare sheet rather than a person looking at one:
 a playing `surfer.filmstrip` sliced by the caller. `fh` defaults to the
