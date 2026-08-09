@@ -37,6 +37,7 @@ os.chdir(_repo + "/build/apidata")
 
 import appdata
 import appicon
+import art
 import fs
 import midi
 import net
@@ -303,8 +304,8 @@ try:
 except OSError as e:
     bad.append("cannot read %s (%r)" % (DOC, e))
 mods = {"surfer": surfer, "ui": ui, "synth": synth, "midi": midi,
-        "appdata": appdata, "fs": fs, "prefs": prefs, "task": task,
-        "net": net, "wifi": wifi}
+        "appdata": appdata, "art": art, "fs": fs, "prefs": prefs,
+        "task": task, "net": net, "wifi": wifi}
 # MicroPython's `re` is the minimal one and has no findall, so scan by
 # hand. Note str has isalpha and isdigit but NOT isalnum here.
 SKIP = ("py", "c", "h", "md")      # ...the doc talks about ui.py as a FILE

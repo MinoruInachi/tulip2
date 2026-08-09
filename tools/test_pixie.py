@@ -561,6 +561,125 @@ check("...and it really advances", len(seen) > 1, sorted(seen))
 app.toggle_play()
 check("...and stops", not app.playing and app.play.fps == 0)
 
+# ------------------------------------------------- slicing a foreign sheet
+# What Piskel and its relatives export: the frames side by side in one
+# PNG with NO metadata anywhere (verified against a real export — IHDR,
+# IDAT, IEND and nothing else). The Cels sheet is how a person tells
+# pixie the one fact the file cannot: the count. Driven through the
+# REAL dispatch, because a button whose handler acted where it stood
+# would destroy the very group being walked and a screenshot of either
+# looks fine.
+SW2, SH2, SN = 8, 8, 5                    # 40x8, five 8x8 cels
+sheet_img = surfer.image_new(SW2 * SN, SH2, 1)
+SCOL = []
+for i in range(SN):
+    c = surfer.rgb(40 + i * 40, 200 - i * 35, 60 + i * 35)
+    SCOL.append(c)
+    sheet_img.fill(c, i * SW2, 0, SW2, SH2)
+bare = surfer.write_png(sheet_img)
+sheet_img.destroy()
+with open(DRAWER + "/sheet.png", "wb") as f:
+    f.write(bare)
+check("the sheet really carries no animation tag", anim.info(bare) is None)
+
+app.open_file(DRAWER + "/sheet.png")
+check("a bare sheet opens as ONE picture — pixie never guesses",
+      app.frames == 1 and app.fw == SW2 * SN, (app.frames, app.fw))
+check("...but the width being N squares earns the hint",
+      "Cels" in app.note_text, app.note_text)
+
+tap(448, 22)                              # the Cels button in the bar
+check("Cels opens the sheet", bool(app.sheet) and bool(app.sheet_rows),
+      len(app.sheet_rows))
+counts = [r[0] for r in app.sheet_rows]
+check("...offering exactly the counts that cut the width evenly",
+      counts == [n for n in range(1, pixie.MAX_FRAMES + 1)
+                 if (SW2 * SN) % n == 0], counts)
+
+# The scrim owns the glass: a wheel must not zoom the picture behind
+# the sheet, and a tap outside the panel closes it.
+was_cell = app.cell
+surfer._wheel(CX, CY, 0, -40)
+app.frame()
+check("with the sheet up, a wheel never zooms the picture",
+      app.cell == was_cell, app.cell)
+tap(30, pixie.H - 20)                     # well outside the panel
+check("a tap anywhere else closes it", not app.sheet)
+
+# Tap a count through the dispatch: the slice, and everything downstream.
+tap(448, 22)
+_r = [r for r in app.sheet_rows if r[0] == SN][0]
+tap(_r[1] + _r[3] // 2, _r[2] + _r[4] // 2)
+check("tapping a count slices the picture",
+      app.frames == SN and app.fw == SW2 and app.fh == SH2,
+      (app.frames, app.fw, app.fh))
+check("...closes the sheet", not app.sheet)
+check("...marks it unsaved", app.dirty_doc)
+check("...and the strip grew a button per cel",
+      len(app.strip_shown) == SN, app.strip_shown)
+app.zoom_to(pixie.MAX_CELL, pixie.BOX_X, pixie.BOX_Y)
+app.goto(2)
+app.render()
+cell = app.cell
+ox, oy = int(-app.vx * cell), int(-app.vy * cell)
+check("...and the grid shows the cel the slice made",
+      canvas_px(ox + cell // 2, oy + cell // 2) == SCOL[2],
+      hex(canvas_px(ox + cell // 2, oy + cell // 2)))
+
+# fps lives on the same sheet, nudged rather than typed.
+tap(448, 22)
+_fx = app.sheet_ctl["fps+"]
+tap(_fx[0] + _fx[2] // 2, _fx[1] + _fx[3] // 2)
+tap(_fx[0] + _fx[2] // 2, _fx[1] + _fx[3] // 2)
+check("the + button raises the fps", app.meta.get("fps") == 12, app.meta)
+_dn = app.sheet_ctl["done"]
+tap(_dn[0] + _dn[2] // 2, _dn[1] + _dn[3] // 2)
+check("done closes the sheet", not app.sheet)
+
+# SAVE writes the belief into the file — the whole point of the slice.
+app.save()
+with open(DRAWER + "/sheet.png", "rb") as f:
+    tagged = f.read()
+ti = anim.info(tagged)
+check("save writes the animation tag into the file",
+      ti is not None and ti["frames"] == SN and ti["fps"] == 12,
+      ti and (ti["frames"], ti["fps"]))
+check("...with the cel size the sheet promised",
+      ti and ti["fw"] == SW2 and ti["fh"] == SH2,
+      ti and (ti["fw"], ti["fh"]))
+
+# ...and slicing back to 1 un-tags it: a plain PNG again.
+tap(448, 22)
+_r = [r for r in app.sheet_rows if r[0] == 1][0]
+tap(_r[1] + _r[3] // 2, _r[2] + _r[4] // 2)
+check("slicing back to 1 makes it one picture again", app.frames == 1,
+      app.frames)
+app.save()
+with open(DRAWER + "/sheet.png", "rb") as f:
+    untagged = f.read()
+check("...and save writes a plain PNG, tag gone",
+      anim.info(untagged) is None)
+
+# ------------------------------------------------- art.image_anim
+# The same job from CODE: a bare sheet the CALLER slices, for an app
+# that ships one rather than a person looking at one. A filmstrip walks
+# a grid row-major in surfer, so this covers Piskel's columns x rows
+# export too — which the Animation chunk cannot even say.
+import art                                                     # noqa: E402
+
+with open(DRAWER + "/sheet.png", "wb") as f:
+    f.write(bare)                          # the untagged original again
+art.forget()
+fsp = art.image_anim("sheet.png", SW2, SH2, fps=12)
+check("art.image_anim slices a bare sheet from code",
+      fsp is not None and fsp.w == SW2 and fsp.h == SH2,
+      fsp and (fsp.w, fsp.h))
+check("...playing at the caller's fps", fsp.fps == 12.0, fsp.fps)
+fsp.frame = SN - 1
+check("...with every frame reachable", fsp.frame == SN - 1, fsp.frame)
+fsp.destroy()
+art.forget()
+
 # ---------------------------------------------------------------- teardown
 # The failure this guards against has NO traceback: a sprite outliving
 # its image draws from freed memory and MicroPython exits with status 0.

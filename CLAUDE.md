@@ -1354,6 +1354,36 @@ file is (see the format above). Four things that shape the app:
   filmstrip, because a row of stills cannot tell you whether a cycle
   reads.
 
+**A FOREIGN SHEET IS SLICED BY SAYING SO, never by guessing.** Piskel
+and its relatives export an animation as frames side by side in a PNG
+with NO metadata anywhere — verified against a real export off World
+(plop_splat's bird: IHDR, IDAT, IEND and nothing else; Piskel keeps its
+fps and count in the `.piskel` project file, never in the PNG) — and
+that layout is exactly anim.py's, minus the one fact the pixels cannot
+supply: the count. The `Cels` button opens a modal sheet OFFERING the
+counts that cut the width evenly, each button naming the cel size it
+would make (`10 - 64x64`), because the valid answers are enumerable and
+a choice you can see cannot be answered wrongly — atlas's "asked, not
+cycled", inverted. Picking one re-slices the document where it stands;
+fps is nudged on the same sheet; Save then writes the Animation chunk
+and the file plays in `art.node()` everywhere. Slicing back to 1
+un-tags it. The most pixie volunteers is a HINT when a still's width is
+an exact multiple of its height — a 4:1 landscape drawing and a
+four-frame walk are the same pixels, and only a person knows which.
+The scrim and panel are SIBLINGS (midicontrol's shape: a hit walks up
+ancestors only, so a tap on the panel that misses a button dies there
+instead of closing the sheet), every button ASKS and `frame()` acts,
+and while the sheet is up the poll-driven inputs — `gestures()` and the
+wheel, which no scrim can stop — are drained, ui.pick's bargain.
+
+**And the same job from CODE is `art.image_anim(name, fw, fh, fps)`**,
+for an app that ships a bare sheet rather than a person looking at one:
+a playing `surfer.filmstrip` sliced by the caller. `fh` defaults to the
+image's height (one row); given both it plays a GRID sheet — Piskel's
+columns x rows export — because surfer's filmstrip walks a grid
+row-major on its own, which is more than the Animation chunk can even
+say.
+
 **`self.cel`, and NEVER `self.frame`.** `frame` is one of ui.App's six
 reserved names — it is the per-frame hook — and shadowing it makes the
 host call an integer sixty times a second. It shipped that way for about

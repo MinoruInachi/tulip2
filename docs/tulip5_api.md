@@ -642,6 +642,19 @@ art.load("NM4KP.png")      # the raw bytes
 art.forget()               # free the pixels (detach the nodes FIRST)
 ```
 
+**A bare sprite sheet with no Animation chunk** — what Piskel and most
+editors export — plays too, when the CALLER says how to cut it:
+
+```python
+guy = art.image_anim("sheet.png", 24, 24, fps=12)   # 24x24 frames
+self.ui.add(guy)
+```
+
+The frame height defaults to the image's (one row); give both and a
+grid sheet (columns x rows) plays row-major. Or open it in `pixie` and
+press `Cels` to write the count into the file once, after which plain
+`art.node()` is enough.
+
 Images are cached and never freed on their own, `appicon`'s rule: a
 surfer Image is not released when Python drops it. It looks in the
 folder `ui` launched, then the working directory, then `sys.path`.

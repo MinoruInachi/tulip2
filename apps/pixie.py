@@ -89,6 +89,20 @@ animation is actually drawn — you keep what is the same and change what
 moves. It is also the only way to make an animation here at all until
 there is a brush: duplicate, then edit.
 
+## A foreign sheet becomes an animation by SAYING SO
+
+Piskel and its relatives export an animation as frames side by side in
+one PNG with no metadata anywhere — which is anim.py's layout exactly,
+minus the one fact that cannot be recovered from the pixels: the count.
+`Cels` opens a sheet offering the counts that cut the width EVENLY
+(anim.py derives the frame width from the count, so an uneven cut would
+leave a sliver of pixels no cel owns), plus the fps; pick one and Save
+writes the Animation chunk, and the file plays in `art.node()`
+everywhere. pixie never slices on its own: a 4:1 landscape drawing and
+a four-frame walk cycle are the same pixels, and only a person knows
+which — the most it does is a one-line hint when the width is an exact
+multiple of the height, which is a suggestion and not a behaviour.
+
 **The panes are IMAGES, not nodes.** The native view has a rectangle on
 it showing what the grid is looking at, and a rect cannot be resized
 (`n.w` is read-only — rally's note), so an outline made of nodes would
@@ -266,6 +280,17 @@ class Pixie(ui.App):
         self.skip = []            # ...and contacts that did not
         self.g1 = None            # one-finger anchor
         self.g2 = None            # two-finger anchor
+        # The Cels sheet — the modal that slices a foreign sprite sheet.
+        # The app says what it drew (`sheet_rows`, `sheet_ctl`), because
+        # surfer nodes cannot be walked from Python and a test that
+        # recomputed the layout would only ever agree with itself.
+        self.sheet = []           # [scrim, panel] while it is up
+        self.sheet_rows = []      # (count, x, y, w, h) per count button
+        self.sheet_ctl = {}       # "fps-"/"fps+"/"done" -> (x, y, w, h)
+        self.sheet_fps = None     # the live fps readout label
+        self.sheet_fps_cx = 0     # ...and where its centre belongs
+        self.note_text = ""       # what say() last said — a label is
+        # write-only, so the sentence somebody reads is kept beside it
 
         root = self.ui
         root.add(surfer.rect(0, 0, W, H, C_BG))
@@ -287,8 +312,11 @@ class Pixie(ui.App):
         pl = surfer.button(320, 6, 80, 32, "Play")
         pl.callback = lambda _v: self.ask("play")
         root.add(pl)
+        cl = surfer.button(408, 6, 80, 32, "Cels")
+        cl.callback = lambda _v: self.ask("cels")
+        root.add(cl)
 
-        self.head = surfer.label("pixie", 412, 12, C_TEXT, ui.FONT_MID)
+        self.head = surfer.label("pixie", 500, 12, C_TEXT, ui.FONT_MID)
         root.add(self.head)
         self.zlab = surfer.label("", 0, 12, C_ACC, ui.FONT_MID)
         root.add(self.zlab)
@@ -361,6 +389,7 @@ class Pixie(ui.App):
         self.say("Files... to open a picture, or pick one in atlas")
 
     def say(self, s):
+        self.note_text = s
         self.note.set_text(s)
         self.note.hidden = False
 
@@ -478,20 +507,35 @@ class Pixie(ui.App):
         self.name = name
         self.mode = None
         self.note.hidden = True
+        self.note_text = ""
         self.dirty_doc = False
         self.head.set_text("pixie — %s" % name)
 
-        # Open showing the WHOLE CEL where it fits, which is what you
-        # want to see first; a 4000 px sprite starts at native and you
-        # pinch in. Never past the touch ceiling.
+        self.refit()
+        self.build_strip()
+        self.dirty = True
+        # A HINT, never a behaviour: a wide picture whose width is an
+        # exact multiple of its height is what a sprite sheet usually
+        # looks like — Piskel exports one with no metadata anywhere —
+        # but it is also what a 4:1 landscape drawing looks like, and
+        # only a person knows which. So pixie says the word and slices
+        # nothing on its own.
+        if (info is None and self.fh
+                and self.fw % self.fh == 0
+                and 2 <= self.fw // self.fh <= MAX_FRAMES):
+            self.say("%d square cells wide - Cels slices it into "
+                     "an animation" % (self.fw // self.fh))
+
+    def refit(self):
+        """Open showing the WHOLE CEL where it fits, which is what you
+        want to see first; a 4000 px sprite starts at native and you
+        pinch in. Never past the touch ceiling."""
         fit = min(BOX_W // max(self.fw, 1), BOX_H // max(self.fh, 1))
         self.zoom = float(max(MIN_CELL, min(MAX_CELL, fit)))
         self.recell()
         self.vx = (self.fw - BOX_W / self.cell) / 2.0
         self.vy = (self.fh - BOX_H / self.cell) / 2.0
         self.clamp()
-        self.build_strip()
-        self.dirty = True
 
     def drop_art(self):
         """Let go of every picture and everything pointing at one.
@@ -711,6 +755,159 @@ class Pixie(ui.App):
         self.say("saved %s  %d frame%s  %d bytes"
                  % (self.name, self.frames, "" if self.frames == 1 else "s",
                     len(data)))
+
+    # ---- the Cels sheet
+    def sheet_counts(self):
+        """Which frame counts this picture can be cut into: the divisors
+        of its width, up to MAX_FRAMES. anim.py DERIVES the frame width
+        from the count, so a count that does not divide evenly would
+        leave a sliver of pixels no cel owns."""
+        if self.art is None:
+            return []
+        return [n for n in range(1, MAX_FRAMES + 1)
+                if self.art.w % n == 0]
+
+    def open_sheet(self):
+        """The modal that slices a foreign sprite sheet.
+
+        The counts are OFFERED, never typed: the valid answers are
+        enumerable — the divisors of the width — and a row of buttons
+        each naming the cel size it would make ("10 - 64x64") cannot be
+        answered wrongly, where a number field must validate and then
+        explain. atlas's rule about the cycled `app` button, inverted:
+        show the choices.
+
+        Built on OPEN rather than once, because the counts belong to
+        the picture — that is a rebuild per document, not per tap. The
+        scrim and panel are SIBLINGS, midicontrol's shape: a hit walks
+        up ANCESTORS only, so a tap on the panel that misses a button
+        dies in the panel instead of reaching the scrim and closing
+        what you were reading."""
+        if self.sheet:
+            return
+        if self.art is None:
+            self.say("open a picture first")
+            return
+        counts = self.sheet_counts()
+        cols = 3
+        bw, bh, gap = 148, 40, 8
+        rows = (len(counts) + cols - 1) // cols
+        pw = cols * bw + (cols - 1) * gap + 28
+        fy = 44 + rows * (bh + gap) + 4
+        ph = fy + bh + 12
+        px = (W - pw) // 2
+        py = max(BAR_H + 8, (H - ph) // 2)
+
+        scrim = surfer.group(0, 0)
+        scrim.set_clip(W, H)
+
+        def scrim_touch(phase, _x, _y):
+            if phase == surfer.TOUCH_UP:
+                self.ask("sheet_off")
+        scrim.on_touch = scrim_touch
+        self.ui.add(scrim)
+
+        panel = surfer.group(px, py)
+        panel.add(surfer.rect(0, 0, pw, ph, C_GRID))
+        panel.add(surfer.rect(2, 2, pw - 4, ph - 4, C_TOP))
+        title = surfer.label("cels", 14, 10, C_TEXT, ui.FONT_MID)
+        panel.add(title)
+        # Measured, never estimated — ui.py's rule for a label whose
+        # neighbour depends on how wide it came out.
+        panel.add(surfer.label("counts that cut %d px evenly"
+                               % self.art.w,
+                               14 + title.w + 12, 14, C_DIM,
+                               ui.FONT_SMALL))
+        self.sheet_rows = []
+        for k, n in enumerate(counts):
+            bx = 14 + (k % cols) * (bw + gap)
+            by = 44 + (k // cols) * (bh + gap)
+            legend = ("1  (whole picture)" if n == 1 else
+                      "%d  -  %dx%d" % (n, self.art.w // n, self.art.h))
+            b = surfer.button(bx, by, bw, bh, legend)
+            b.callback = lambda _v, n=n: self.ask("slice", n)
+            panel.add(b)
+            self.sheet_rows.append((n, px + bx, py + by, bw, bh))
+        panel.add(surfer.label("fps", 14, fy + 9, C_DIM, ui.FONT_MID))
+        down = surfer.button(60, fy, 48, bh, "-")
+        down.callback = lambda _v: self.ask("fps", -1)
+        panel.add(down)
+        up = surfer.button(178, fy, 48, bh, "+")
+        up.callback = lambda _v: self.ask("fps", 1)
+        panel.add(up)
+        self.sheet_fps_cx = 143           # between the - and the +
+        self.sheet_fps = surfer.label("%d" % (self.meta.get("fps") or 10),
+                                      0, fy + 9, C_ACC, ui.FONT_MID)
+        self.sheet_fps.x_pos = self.sheet_fps_cx - self.sheet_fps.w // 2
+        panel.add(self.sheet_fps)
+        done = surfer.button(pw - 114, fy, 100, bh, "done")
+        done.callback = lambda _v: self.ask("sheet_off")
+        panel.add(done)
+        self.ui.add(panel)
+        self.sheet = [scrim, panel]
+        self.sheet_ctl = {"fps-": (px + 60, py + fy, 48, bh),
+                          "fps+": (px + 178, py + fy, 48, bh),
+                          "done": (px + pw - 114, py + fy, 100, bh)}
+
+    def close_sheet(self):
+        # Called from frame(), never from a handler: the buttons live in
+        # the very group this destroys. Destroying a group takes its
+        # children with it — ui.pick's teardown is the precedent.
+        for n in self.sheet:
+            n.destroy()
+        del self.sheet[:]
+        self.sheet_rows = []
+        self.sheet_ctl = {}
+        self.sheet_fps = None
+        # The gesture anchors went stale while the scrim held the glass.
+        self.own = []
+        self.skip = []
+        self.g1 = self.g2 = None
+        self.dirty = True
+
+    def set_frames(self, n):
+        """Cut the picture into n cels. The pixels do not move — only
+        what the machine believes about them, and Save writes the belief
+        into the file as anim.py's tEXt chunk. That is what turns a
+        foreign sprite sheet (Piskel exports one with no metadata at
+        all) into a Tulip animation `art.node()` plays everywhere."""
+        if self.art is None or n < 1 or n > MAX_FRAMES:
+            return
+        if self.art.w % n:
+            self.say("%d does not cut %d px evenly" % (n, self.art.w))
+            return
+        if n == self.frames:
+            return
+        self.playing = False
+        self.frames = n
+        self.fw = self.art.w // n
+        self.fh = self.art.h
+        self.cel = 0
+        self.strip_first = 0
+        self.dirty_doc = True
+        self.reflatten()
+        self.refit()
+        self.build_strip()
+        self.dirty = True
+        if n > 1:
+            self.say("%d cels of %dx%d - Save writes the animation tag"
+                     % (n, self.fw, self.fh))
+        else:
+            self.say("one picture again - Save writes a plain PNG")
+
+    def set_fps(self, d):
+        v = max(1, min(60, int(self.meta.get("fps") or 10) + d))
+        if v == self.meta.get("fps"):
+            return
+        self.meta["fps"] = v
+        if self.frames > 1:
+            self.dirty_doc = True
+            self.dirty = True
+        if self.playing and self.play is not None:
+            self.play.fps = float(v)
+        if self.sheet_fps is not None:
+            self.sheet_fps.set_text("%d" % v)
+            self.sheet_fps.x_pos = self.sheet_fps_cx - self.sheet_fps.w // 2
 
     def toggle_play(self):
         """The native pane PLAYS it, which is the only way to see whether
@@ -1062,11 +1259,24 @@ class Pixie(ui.App):
                 self.save()
             elif what == "play":
                 self.toggle_play()
+            elif what == "cels":
+                self.open_sheet()
+            elif what == "slice":
+                # Answering the one question closes the sheet: you came
+                # to say how many, and Play is what you do next.
+                self.set_frames(arg)
+                self.close_sheet()
+            elif what == "fps":
+                self.set_fps(arg)
+            elif what == "sheet_off":
+                self.close_sheet()
         # THE PICKER OWNS THE INPUT WHILE IT IS UP, and the keys and the
         # wheel are DRAINED rather than ignored: a pinch or a scroll aimed
         # at the dialog would otherwise pile up and all arrive at the
-        # canvas the moment it closes.
-        if not ui.pick_open():
+        # canvas the moment it closes. The Cels sheet is the same bargain:
+        # its scrim swallows the DISPATCHED touches, but gestures() POLLS
+        # the contact list and the wheel and would pan straight through it.
+        if not ui.pick_open() and not self.sheet:
             self.gestures(surfer.touches())
             self.scrolled(surfer.wheel())
             self.keys()

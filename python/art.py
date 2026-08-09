@@ -5,6 +5,8 @@ import art
 
 ship = art.node("ship.png", 100, 80)      # a sprite
 guy  = art.node("walk.png", 40, 200)      # ...and this one WALKS
+dino = art.image_anim("dino.png", 24, 24, fps=12)   # a bare sheet,
+                                          # sliced by the caller
 ```
 
 **ONE CALL, AND THE FILE DECIDES WHICH KIND IT IS.** `node()` reads the
@@ -144,6 +146,29 @@ def node(name, x=0, y=0):
         sp.fps = (info or {}).get("fps", 10) or 10
         return sp
     return surfer.sprite(img, x, y)
+
+
+def image_anim(name, fw, fh=None, fps=10, x=0, y=0):
+    """A sprite SHEET played from code, for a file that does not say.
+
+    `node()` is the right call when the PNG carries its own Animation
+    chunk; this is the one for a sheet from somewhere else — Piskel and
+    its relatives export the frames in a bare PNG with no metadata
+    anywhere — where the CALLER knows the frame size and the file does
+    not. The frame height defaults to the image's, one row; give both
+    and a grid sheet (Piskel's columns x rows export) plays too, because
+    surfer's filmstrip walks a grid row-major on its own. That is more
+    than the Animation chunk can even say, which only knows one row —
+    so this is not just the tag minus the tagging.
+
+    Returns a PLAYING `surfer.filmstrip`. The frame count is derived
+    from the image and the frame size, anim.py's rule: a declared count
+    that disagreed with the pixels would draw garbage with no way to
+    tell which of the two was right."""
+    img = image(name)
+    sp = surfer.filmstrip(img, fw, fh or img.h, x, y)
+    sp.fps = fps or 0
+    return sp
 
 
 def forget(name=None):
