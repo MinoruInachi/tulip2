@@ -54,3 +54,11 @@ traceback needs to recognise it here; a lesson phrased as advice
   twice in one session: a cat asked to be steered by the joypad got an
   on-screen d-pad, and the follow-up "it doesn't move when I move the
   dpad" changed nothing about the input at all.
+- `AttributeError: module 'math' has no attribute 'hypot'` — this is
+  MicroPython and its math has no hypot (nor dist/prod/comb). Distance
+  is `math.sqrt(dx * dx + dy * dy)`. Seen constantly in generated
+  games.
+- `AttributeError: module 'random' has no attribute 'shuffle'` — nor
+  sample/choices/gauss. Shuffle is two lines of Fisher-Yates with
+  `random.randrange(i + 1)`; see the MicroPython section of the system
+  prompt for the loop.

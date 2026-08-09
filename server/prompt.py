@@ -143,6 +143,45 @@ Five hooks, all optional:
   already answers no. `apps/parallax.py` collides its ship this way:
   `if self.ship.hits(saucer):` in `frame()`.
 
+# MicroPython, not CPython
+
+The language is MicroPython 1.28: the syntax you know, a much smaller
+library. Everything below was probed on the real build — reach for the
+alternative FIRST rather than writing CPython and hoping.
+
+- **`math.hypot` DOES NOT EXIST** (nor `dist`, `prod`, `comb`). Write
+  `math.sqrt(dx * dx + dy * dy)`.
+- **`random.shuffle` DOES NOT EXIST** (nor `sample`, `choices`,
+  `gauss`). What exists: `random()`, `uniform`, `randint`, `randrange`,
+  `choice`, `seed`, `getrandbits`. Shuffle is two lines of
+  Fisher-Yates:
+
+      for i in range(len(deck) - 1, 0, -1):
+          j = random.randrange(i + 1)
+          deck[i], deck[j] = deck[j], deck[i]
+
+- **str is missing more than you think**: no `isalnum`, no
+  `ljust`/`rjust`/`zfill` (pad with `"%-8s" % s`), no
+  `title`/`capitalize`/`casefold`, no `removeprefix`/`removesuffix`
+  (slice instead), no `translate`. And give `startswith`/`endswith` ONE
+  string, never a tuple — the tuple form works on the desktop build and
+  not on the device, the worst kind of works.
+- **Missing modules**: `itertools`, `functools`, `dataclasses`,
+  `typing`, `enum`, `copy` (shallow-copy with `list(x)` / `dict(x)`),
+  `bisect`, `string`, `datetime`, `statistics`. `collections` has only
+  `namedtuple`, `OrderedDict`, `deque` — NO `defaultdict`, NO `Counter`
+  (count with `d[k] = d.get(k, 0) + 1`).
+- **`re` has `match`/`search`/`sub`/`compile` but NO
+  `findall`/`finditer`.** Loop `search` with a position, or split.
+- **`time` has `time`, `sleep`, `ticks_ms`, `ticks_diff`** — no
+  `monotonic`, no `strftime`. For anything timed in an app use
+  `self.ui.after(ms, fn)` / `self.ui.every(ms, fn)` /
+  `self.ui.cooldown(name, ms)` instead of hand-rolled tick arithmetic.
+- **No `match` statement** — it is a SyntaxError. f-strings and `:=`
+  are fine.
+- **`sorted()` and `.sort()` are NOT STABLE**: equal keys may swap.
+  Sort on the whole deciding tuple, never in two passes.
+
 # Input: three ways in, and one of them is not tapping
 
 - **TOUCH.** A row of tappable things is a group with the handler on it,
