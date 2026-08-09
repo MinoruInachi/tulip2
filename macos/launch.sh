@@ -27,4 +27,10 @@ export MICROPYPATH
 # (which does `import tulip` looking for tulipcc's C module) re-executes
 # it and boots a second Tulip on top of the first. Importing it by name
 # is what `make run`, the device and the web build all do.
-exec "$here/micropython" -c 'import tulip' "$@"
+#
+# `-X heapsize=64m`: the unix port's default GC heap is 2 MiB, FIXED,
+# while the device auto-grows into PSRAM and the web page passes 64 MiB
+# — an unflagged mac Tulip is the smallest-heap Tulip by thirty times,
+# and a World upload died tarring a folder in it. Keep in step with
+# MPY_HEAP in the Makefile.
+exec "$here/micropython" -X heapsize=64m -c 'import tulip' "$@"

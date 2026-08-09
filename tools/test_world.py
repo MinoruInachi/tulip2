@@ -63,7 +63,8 @@ try:
 
     # Stage one: the protocol, with no screen in the way.
     r = subprocess.run(
-        [mpy, os.path.join(ROOT, "tools/world_drive.py"), str(PORT)],
+        [mpy, "-X", "heapsize=64m",
+         os.path.join(ROOT, "tools/world_drive.py"), str(PORT)],
         cwd=work, env=dict(os.environ, MICROPYPATH=mp_path))
     if r.returncode:
         sys.exit(r.returncode)
@@ -74,7 +75,7 @@ try:
     # tulip as a script would build a second machine (see CLAUDE.md).
     print()
     r = subprocess.run(
-        [mpy, "-c", "import tulip"],
+        [mpy, "-X", "heapsize=64m", "-c", "import tulip"],
         cwd=os.path.join(ROOT, "surfer"),
         env=dict(os.environ, MICROPYPATH=mp_path + ":" + work,
                  # The port rides in the ENVIRONMENT, not in argv:

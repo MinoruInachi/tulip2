@@ -94,7 +94,8 @@ def run(name):
     env = dict(os.environ, MICROPYPATH=path,
                SURF_REPL_FEED="import %s\n" % name)
     try:
-        p = subprocess.run([mpy, "-c", "import tulip"], cwd=surfer, env=env,
+        p = subprocess.run([mpy, "-X", "heapsize=64m", "-c", "import tulip"],
+                           cwd=surfer, env=env,
                            capture_output=True, text=True, timeout=90)
     except subprocess.TimeoutExpired:
         return "hung"

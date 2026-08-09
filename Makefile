@@ -26,6 +26,16 @@ AMY    := $(abspath amy)
 MPY    := $(abspath micropython)
 
 MPY_UNIX := $(MPY)/ports/unix/build-standard/micropython
+# THE DESKTOP'S GC HEAP, and it has to be said out loud: the unix
+# port's default is 2 MiB, FIXED — while the device auto-grows into
+# 32 MB of PSRAM and the web page passes 64 MiB — so an unflagged mac
+# Tulip was the smallest-heap Tulip by thirty times, and a World
+# upload died tarring a modest folder ("MemoryError: memory allocation
+# failed, allocating 32257 bytes"). 64m matches the web build; the
+# same-answer-on-every-target rule, applied to the biggest pool there
+# is. Every recipe that RUNS the binary goes through MPY_RUN.
+MPY_HEAP := -X heapsize=64m
+MPY_RUN  := $(MPY_UNIX) $(MPY_HEAP)
 
 # runtime import path for tulip mode. The repo's own Python is split:
 #   python/  the environment — tulip, ui, fs, pysh, the editor
@@ -354,7 +364,7 @@ mac: $(AMY_MIDI_LIB) $(AMY_DRUMS_C) $(BUILD_INFO)
 # the first. Importing it by name is also what device and web do.
 run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(EDITOR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_UNIX) -c 'import tulip'
+		$(MPY_RUN) -c 'import tulip'
 
 # smoke test: boot tulip mode, type `import gamma9001` into the on-screen
 # REPL, screenshot, exit. Passing = the gamma9001 UI came up.
@@ -369,7 +379,7 @@ test: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUI
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'import gamma9001\n' \
 		SURF_SHOT=$(abspath build)/tulip5_smoke.ppm \
-		$(MPY_UNIX) -c 'import tulip' 2>&1 | tee $(abspath build)/smoke.log
+		$(MPY_RUN) -c 'import tulip' 2>&1 | tee $(abspath build)/smoke.log
 	@test -s build/tulip5_smoke.ppm || { echo "FAIL: no screenshot"; exit 1; }
 	@if grep -q Traceback build/smoke.log; then \
 		echo "FAIL: the app raised —"; cat build/smoke.log; exit 1; fi
@@ -385,7 +395,7 @@ test-stdin: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	@mkdir -p build
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" TULIP_STDIN=0 \
 		SURF_REPL_FEED=$$'exec(open("$(abspath tools/test_stdin.py)").read())\n' \
-		$(MPY_UNIX) -c 'import tulip' 2>&1 | tee $(abspath build)/stdin.log
+		$(MPY_RUN) -c 'import tulip' 2>&1 | tee $(abspath build)/stdin.log
 	@grep -q "STDIN-TEST OK" build/stdin.log || { \
 		echo "FAIL:"; cat build/stdin.log; exit 1; }
 	@echo "OK → the terminal is a keyboard, metered under surfer's ring"
@@ -395,7 +405,7 @@ test-crash: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'exec(open("$(abspath tools/test_crash.py)").read())\n' \
 		SURF_SHOT=$(abspath build)/crash.ppm \
-		$(MPY_UNIX) -c 'import tulip' 2>&1 | tee $(abspath build)/crash.log
+		$(MPY_RUN) -c 'import tulip' 2>&1 | tee $(abspath build)/crash.log
 	@test -s build/crash.ppm || { echo "FAIL: the machine died with the app"; exit 1; }
 	@grep -q "CRASH-TEST OK" build/crash.log || { \
 		echo "FAIL: —"; cat build/crash.log; exit 1; }
@@ -412,7 +422,7 @@ test-rally-ui: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'exec(open("$(abspath tools/test_rally_ui.py)").read())\n' \
 		SURF_SHOT=$(abspath build)/rally_ui.ppm \
-		$(MPY_UNIX) -c 'import tulip' 2>&1 | tee $(abspath build)/rally_ui.log
+		$(MPY_RUN) -c 'import tulip' 2>&1 | tee $(abspath build)/rally_ui.log
 	@grep -q "RALLY-UI OK" build/rally_ui.log || { \
 		echo "FAIL: —"; cat build/rally_ui.log; exit 1; }
 	@if grep -q Traceback build/rally_ui.log; then \
@@ -434,7 +444,7 @@ test-nes: mac $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS)
 		$(if $(NES_ROM),NES_ROM="$(abspath $(NES_ROM))",) \
 		SURF_REPL_FEED=$$'exec(open("$(abspath tools/test_nes.py)").read())\n' \
 		SURF_SHOT=$(abspath build)/nes_ui.ppm \
-		$(MPY_UNIX) -c 'import tulip' 2>&1 | tee $(abspath build)/nes_ui.log
+		$(MPY_RUN) -c 'import tulip' 2>&1 | tee $(abspath build)/nes_ui.log
 	@grep -q "NES OK" build/nes_ui.log || { \
 		echo "FAIL: —"; cat build/nes_ui.log; exit 1; }
 	@if grep -q Traceback build/nes_ui.log; then \
@@ -492,14 +502,14 @@ shots: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BU
 
 test-edit: mac $(EDITOR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_UNIX) $(abspath tools/test_edit.py)
+		$(MPY_RUN) $(abspath tools/test_edit.py)
 
 # what the editor's redraw paths COST, on a real file. Desktop numbers,
 # so read the ratios: a one-line scroll that costs a full screen is wrong
 # on any machine, and that is what this is here to catch.
 bench-edit: mac $(EDITOR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_UNIX) $(abspath tools/bench_edit.py) \
+		$(MPY_RUN) $(abspath tools/bench_edit.py) \
 		$(abspath apps/tb303.py)
 
 # the AMY allocator, headless: gamma9001 and parallax alive at once, and
@@ -509,7 +519,7 @@ bench-edit: mac $(EDITOR_ASSETS)
 .PHONY: test-synth
 test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(EDITOR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_UNIX) $(abspath tools/test_synth.py)
+		$(MPY_RUN) $(abspath tools/test_synth.py)
 
 # The task bar, headless: slot layout at every app count, which button is
 # sunken, close boxes, and that a full node pool cannot break switching.
@@ -526,12 +536,12 @@ test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK)
 # through the one in front.
 test-settings: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_UNIX) $(abspath tools/test_settings.py)
+		$(MPY_RUN) $(abspath tools/test_settings.py)
 .PHONY: test-settings
 
 test-clock: mac
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_UNIX) $(abspath tools/test_clock.py)
+		$(MPY_RUN) $(abspath tools/test_clock.py)
 .PHONY: test-clock
 
 # `friend`, headless: the keyboard and the finger, which is everything a
@@ -541,7 +551,7 @@ test-clock: mac
 # frame instead of tearing down the group it is drawing into.
 test-friend: mac
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_UNIX) $(abspath tools/test_friend.py)
+		$(MPY_RUN) $(abspath tools/test_friend.py)
 .PHONY: test-friend
 
 # headless: emoji, which is fontshow's THIRD TAB rather than an app of
@@ -554,7 +564,7 @@ test-friend: mac
 # surfer's own touch queue.
 test-emoji: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_UNIX) $(abspath tools/test_emoji.py)
+		$(MPY_RUN) $(abspath tools/test_emoji.py)
 
 # headless: the ONE file picker. Everything is driven through surfer's
 # real touch queue, because "is this reachable by a finger" is the whole
@@ -563,11 +573,11 @@ test-emoji: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 # identical in a screenshot, which is how two apps shipped it.
 test-pick: mac $(TASKBAR_ASSETS) $(EDITOR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_UNIX) $(abspath tools/test_pick.py)
+		$(MPY_RUN) $(abspath tools/test_pick.py)
 
 test-taskbar: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_UNIX) $(abspath tools/test_taskbar.py)
+		$(MPY_RUN) $(abspath tools/test_taskbar.py)
 
 # the file manager, headless, and it runs in a SCRATCH DIRECTORY because
 # it deletes things: fs.setup() chdirs into the user's real Tulip
@@ -580,7 +590,7 @@ test-taskbar: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 test-files: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		FILES_TMP="$(abspath build/files_test)" \
-		$(MPY_UNIX) $(abspath tools/test_files.py)
+		$(MPY_RUN) $(abspath tools/test_files.py)
 .PHONY: test-files
 
 # pixie's viewer: which SOURCE PIXEL landed in which cell, read back out
@@ -597,12 +607,12 @@ test-files: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 # because frames are trimmed to their ink and come in different sizes.
 test-anim: mac
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_UNIX) $(abspath tools/test_anim.py)
+		$(MPY_RUN) $(abspath tools/test_anim.py)
 .PHONY: test-anim
 
 test-pixie: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_UNIX) $(abspath tools/test_pixie.py)
+		$(MPY_RUN) $(abspath tools/test_pixie.py)
 .PHONY: test-pixie
 
 # appdata (an app's own saved settings, the round trip and the three ways
@@ -620,16 +630,16 @@ test-pixie: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 # really SUSPENDS between polls rather than running to completion.
 test-task: mac
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_UNIX) $(abspath tools/test_task.py) $(abspath .)
+		$(MPY_RUN) $(abspath tools/test_task.py) $(abspath .)
 
 test-api: mac
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_UNIX) $(abspath tools/test_api_doc.py) \
+		$(MPY_RUN) $(abspath tools/test_api_doc.py) \
 		$(abspath docs/tulip5_api.md)
 
 test-midicontrol: mac
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_UNIX) $(abspath tools/test_midicontrol.py)
+		$(MPY_RUN) $(abspath tools/test_midicontrol.py)
 
 # the tracker, headless: the keyboard (where `1` is a note cut and where
 # it is the digit 1), the slot budget, the transport, and the two rules
@@ -639,7 +649,7 @@ test-midicontrol: mac
 .PHONY: test-tracker
 test-tracker: mac $(VOICES_PATCHES) $(TASKBAR_ASSETS) $(APP_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_UNIX) $(abspath tools/test_tracker.py)
+		$(MPY_RUN) $(abspath tools/test_tracker.py)
 
 # Rally 1000's rule engine, headless: whole games played by the app's own
 # AI on both sides. It counts the deck after every single card, which is
@@ -648,7 +658,7 @@ test-tracker: mac $(VOICES_PATCHES) $(TASKBAR_ASSETS) $(APP_ICONS)
 # up when a Coup Fourre lands on the last card of an extended hand.
 test-rally: mac
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_UNIX) $(abspath tools/test_rally.py)
+		$(MPY_RUN) $(abspath tools/test_rally.py)
 
 # fontshow: every font in surfer's registry on screen at once, paged.
 # Arrows or the buttons page. The list is enumerated, so a face added to
@@ -656,7 +666,7 @@ test-rally: mac
 fontshow: mac
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'import fontshow\n' \
-		$(MPY_UNIX) -c 'import tulip'
+		$(MPY_RUN) -c 'import tulip'
 
 # headless: one screenshot per page, so a font rebake can be eyeballed
 # without a window. Page count follows the fonts, hence the glob.
@@ -664,12 +674,12 @@ fontshow: mac
 # loudly, when the buffer has unsaved changes.
 test-reload: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_UNIX) $(abspath tools)/test_reload.py
+		$(MPY_RUN) $(abspath tools)/test_reload.py
 
 # Quitting an app returns to the one you came from, not to the REPL.
 test-back: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_UNIX) $(abspath tools)/test_back.py
+		$(MPY_RUN) $(abspath tools)/test_back.py
 
 # The SCREEN timers: app time (frozen while backgrounded, dead with the
 # quit), driven through the real ui.tick() with the clock stubbed at the
@@ -677,7 +687,7 @@ test-back: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 # exactly what a screenshot cannot show.
 test-timer: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_UNIX) $(abspath tools)/test_timer.py
+		$(MPY_RUN) $(abspath tools)/test_timer.py
 
 # The glyph tab, driven: picking a face rebuilds the table, the table
 # matches Font.codepoints(), and a mono face really does carry CP437. A
@@ -685,7 +695,7 @@ test-timer: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 # indistinguishable from a font that has '?' there.
 test-fontshow-glyphs: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_UNIX) $(abspath tools)/test_fontshow_glyphs.py
+		$(MPY_RUN) $(abspath tools)/test_fontshow_glyphs.py
 
 test-fontshow: mac
 	@mkdir -p build
@@ -693,7 +703,7 @@ test-fontshow: mac
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'import fontshow\n' \
 		SURF_SHOT=$(abspath build)/tulip5.ppm \
-		$(MPY_UNIX) -c 'import tulip'
+		$(MPY_RUN) -c 'import tulip'
 	@ls build/tulip5_fontshow*.ppm
 
 # ---- web: tulip mode in the browser ----

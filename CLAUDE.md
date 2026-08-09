@@ -5169,6 +5169,23 @@ Device-only work uses `make esp32-p4-flash PORT=/dev/...` (or
 
 ## The mac .app
 
+**The desktop boots with `-X heapsize=64m`, and the flag is
+load-bearing.** The unix port's default GC heap is 2 MiB, FIXED — while
+the device auto-grows into 32 MB of PSRAM
+(`MICROPY_GC_SPLIT_HEAP_AUTO`) and the web page passes 64 MiB to
+`mp_js_init` — so an unflagged mac Tulip was the smallest-heap Tulip by
+thirty times, and a World upload died tarring a modest folder
+(`MemoryError: memory allocation failed, allocating 32257 bytes` out of
+`worldnet.tar_dir`, which builds the archive in memory, then copies it,
+then hands it to net as a body — three copies of the folder alive at
+once by design, priced for the device's headroom). The same-answer-on-
+every-target rule, applied to the biggest pool there is. It lives in
+`MPY_HEAP` in the Makefile — every recipe that RUNS the binary goes
+through `MPY_RUN` — in `macos/launch.sh` for the .app, and in the two
+test drivers that spawn micropython themselves (test_world,
+friend_eval). Stack is the port's default (~80 KB on 64-bit) and has
+not needed touching.
+
 `make app` assembles `build/Tulip 5.app`. The desktop build is a
 MicroPython binary plus a tree of `.py` — nothing is frozen here, unlike
 the device — so the bundle carries both, and `macos/launch.sh` (a legal
