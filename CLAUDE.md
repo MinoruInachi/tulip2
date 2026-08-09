@@ -1352,8 +1352,22 @@ file is (see the format above). Four things that shape the app:
   clip the strip only when the strip is wider than the pane, which for a
   small sprite it is not — so five cels of a walk cycle all showed at
   once in the view whose entire job is to show one. Two fills either
-  side; `blit` takes no source rect from Python, which is also why
-  `_copy_cel` moves a cel by blitting the whole strip at an offset.
+  side, painted AFTER the blit — which is why the trick is legal there.
+- **`_copy_cel` goes through a ONE-CEL SCRATCH, and the old shortcut is
+  a warning.** `blit` takes no source rect from Python and it
+  COMPOSITES, so "blit the whole strip at an offset and let the
+  destination edge clip it" writes every interior cel the shifted strip
+  overlaps and layers ink where it lands — reported as "copy the 10th
+  frame and every frame wears it", and delete had the same disease.
+  An edge only clips at the EDGES. A scratch exactly one cel wide makes
+  the clipping honest (the strip goes in at `-i*fw`, the scratch keeps
+  one cel, that lands in the new strip touching fw pixels and no more),
+  and both scratch and a new strip start TRANSPARENT, where compositing
+  IS copying — measured byte-for-byte. dup and del both build the new
+  strip from empty, every destination cel written exactly once.
+  `make test-pixie` reads the WHOLE sequence back after dup-at-last,
+  dup-mid, and delete, because the first version of the test checked
+  only the copy and the cel after it and this shipped.
 - **A NEW CEL IS A COPY of the one you are on**, landing next to it
   rather than at the end — which is how cel animation is drawn, and the
   only way to make an animation here at all until there is a brush.

@@ -749,14 +749,37 @@ class Pixie(ui.App):
         # ASK, never act: these run inside surfer's touch dispatch and
         # what they do rebuilds the very group being walked. They SAY
         # what they do, too — they were `+` and `x`, and an `x` beside a
-        # picture reads as "close", not "drop this frame".
-        for label, want, bx in (("copy", "dup", NAT_X + NAT_W - 2 * bw),
-                                ("delete", "del", NAT_X + NAT_W - bw)):
-            b = surfer.button(bx, STRIP_Y, bw - 4, STRIP_H - 4, label)
-            b.callback = lambda _v, w=want: self.ask(w)
-            self.ui.add(b)
-            self.thumbs.append(b)
-            self.strip_ctl[label] = (bx, STRIP_Y, bw - 4, STRIP_H - 4)
+        # picture reads as "close", not "drop this frame". "new copy"
+        # is two lines, which surfer's button cannot draw (a legend is
+        # one line), so it is a DRAWN button — a group with the handler
+        # on the group, the tappable-row rule.
+        bx = NAT_X + NAT_W - 2 * bw
+        g = surfer.group(bx, STRIP_Y)
+        g.set_clip(bw - 4, STRIP_H - 4)
+        g.add(surfer.rect(0, 0, bw - 4, STRIP_H - 4, C_PANE))
+        for k, word in enumerate(("new", "copy")):
+            lb = surfer.label(word, 0, 11 + k * 18, C_TEXT, ui.FONT_SMALL)
+            lb.x_pos = (bw - 4 - lb.w) // 2
+            g.add(lb)
+        down = [0, 0]
+
+        def _dup_touch(phase, x, y):
+            if phase == surfer.TOUCH_DOWN:
+                down[0], down[1] = x, y
+            elif phase == surfer.TOUCH_UP:
+                dx, dy = x - down[0], y - down[1]
+                if dx * dx + dy * dy < 36:
+                    self.ask("dup")
+        g.on_touch = _dup_touch
+        self.ui.add(g)
+        self.thumbs.append(g)
+        self.strip_ctl["copy"] = (bx, STRIP_Y, bw - 4, STRIP_H - 4)
+        bx = NAT_X + NAT_W - bw
+        b = surfer.button(bx, STRIP_Y, bw - 4, STRIP_H - 4, "delete")
+        b.callback = lambda _v: self.ask("del")
+        self.ui.add(b)
+        self.thumbs.append(b)
+        self.strip_ctl["delete"] = (bx, STRIP_Y, bw - 4, STRIP_H - 4)
 
     def _pick(self, node, i):
         down = [0, 0]
@@ -796,11 +819,13 @@ class Pixie(ui.App):
         # Everything up to and including the current cel, then the copy,
         # then the rest — so the new one lands NEXT to its original
         # rather than at the end, which is where you want to draw it.
-        wide.blit(self.art, 0, 0)
-        src = self.art
-        for i in range(self.frames - 1, self.cel, -1):
-            self._copy_cel(src, wide, i, i + 1)
-        self._copy_cel(src, wide, self.cel, self.cel + 1)
+        # EVERY cel is placed onto the virgin strip individually; the
+        # old shape (blit the whole strip, then shift the tail) wrote
+        # every overlapping cel per blit and COMPOSITED where it wrote,
+        # so duplicating the last cel of a walk cycle shifted the lot
+        # and layered each frame's ink over its neighbour's.
+        for j in range(n):
+            self._copy_cel(self.art, wide, j if j <= self.cel else j - 1, j)
         self.art.destroy()
         self.art = wide
         self.frames = n
@@ -832,13 +857,27 @@ class Pixie(ui.App):
         self.dirty = True
 
     def _copy_cel(self, src, dst, i, j):
-        """Cel i of `src` into cel j of `dst`.
+        """Cel i of `src` into cel j of `dst` — EXACTLY that cel.
 
-        `blit` takes no source rect from Python, so the whole strip goes
-        in at an OFFSET that puts the wanted cel where it belongs and the
-        destination's own width clips the rest. Cheap, and it means this
-        needs no per-pixel loop."""
-        dst.blit(src, (j - i) * self.fw, 0)
+        `blit` takes no source rect from Python, and it COMPOSITES. The
+        old whole-strip-at-an-offset trick trusted the destination edge
+        to clip, but an edge only clips at the EDGES: every interior cel
+        the shifted strip overlapped was written too, and with alpha art
+        each one accumulated its neighbour's ink — reported as "copy the
+        10th frame and every frame wears it". A scratch exactly one cel
+        wide is what makes the clipping honest: the strip goes in at
+        -i*fw and the scratch's own edges keep ONE cel, which then lands
+        in `dst` touching fw pixels and no more. Both scratch and a new
+        strip start TRANSPARENT, and compositing onto transparent is a
+        copy (measured byte-for-byte), so nothing bleeds.
+
+        The caller must aim each destination cel's write at VIRGIN
+        pixels exactly once — dup and del both build their new strip
+        from empty for this reason."""
+        tmp = surfer.image_new(self.fw, self.fh, 1)
+        tmp.blit(src, -i * self.fw, 0)
+        dst.blit(tmp, j * self.fw, 0)
+        tmp.destroy()
 
     def save(self):
         """The document, back out as one file.

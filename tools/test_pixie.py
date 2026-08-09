@@ -482,23 +482,40 @@ app.pan(-100000, 0)
 check("a cel cannot be panned out of into the next one",
       app.vx + pixie.BOX_W / app.cell <= app.fw + 0.001, app.vx)
 
-# A NEW CEL IS A COPY, and it lands NEXT to the one it came from.
+# A NEW CEL IS A COPY, and it lands NEXT to the one it came from —
+# and EVERY OTHER CEL KEEPS ITS OWN PICTURE, which is the check the
+# first version of this test did not make: _copy_cel blitted the whole
+# strip at an offset and blit COMPOSITES, so duplicating a cel shifted
+# its neighbours and layered each frame's ink over the next — reported
+# as "copy the 10th frame and every frame wears it".
+
+
+def cels_now():
+    """The colour at the centre of every cel, straight off the flat."""
+    return [src_px(k * app.fw + app.fw // 2, app.fh // 2)
+            for k in range(app.frames)]
+
+
 app.goto(1)
 app.dup_frame()
 check("dup adds a cel", app.frames == NF + 1, app.frames)
 check("...and lands you on the copy, next to its original", app.cel == 2)
 check("...which is marked unsaved", app.dirty_doc)
-app.render()
-cell = app.cell
-ox, oy = int(-app.vx * cell), int(-app.vy * cell)
-check("...and the copy really is the same picture",
-      canvas_px(ox + cell // 2, oy + cell // 2) == CEL[1],
-      hex(canvas_px(ox + cell // 2, oy + cell // 2)))
-app.goto(3)
-app.render()
-check("...and the cels after it were not disturbed",
-      canvas_px(ox + cell // 2, oy + cell // 2) == CEL[2],
-      hex(canvas_px(ox + cell // 2, oy + cell // 2)))
+check("...and the WHOLE strip is right, not just the copy",
+      cels_now() == [CEL[0], CEL[1], CEL[1], CEL[2]],
+      [hex(c) for c in cels_now()])
+
+# Douglas's case: copy the LAST cel. The old arithmetic shifted every
+# frame and this is where it showed first.
+app.goto(app.frames - 1)
+app.dup_frame()
+check("copying the LAST cel appends one copy, disturbing nothing",
+      cels_now() == [CEL[0], CEL[1], CEL[1], CEL[2], CEL[2]],
+      [hex(c) for c in cels_now()])
+app.del_frame()
+check("...and deleting it puts the strip back",
+      cels_now() == [CEL[0], CEL[1], CEL[1], CEL[2]],
+      [hex(c) for c in cels_now()])
 
 # SAVE writes ONE file, tagged, with the ART and not the checkerboard.
 app.save()
@@ -524,11 +541,16 @@ app.open_file(DRAWER + "/walk.png")
 check("re-opening it round-trips", app.frames == NF + 1 and app.fw == FW,
       (app.frames, app.fw))
 
-# delete
+# delete — and the survivors keep their own pictures (del shared
+# _copy_cel and the same compositing disease: the kept cels used to
+# arrive wearing each other's ink).
 app.goto(1)
 n0 = app.frames
 app.del_frame()
 check("delete drops a cel", app.frames == n0 - 1, app.frames)
+check("...and the survivors keep their own pictures",
+      cels_now() == [CEL[0], CEL[1], CEL[2]],
+      [hex(c) for c in cels_now()])
 while app.frames > 1:
     app.del_frame()
 app.del_frame()
