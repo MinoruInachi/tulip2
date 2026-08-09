@@ -12,8 +12,10 @@ to say otherwise) — and a zoomed GRID on the right, most of the
 screen, where a pixel is big enough to put a finger on. Two fingers
 pinch the grid, one finger pans it.
 
-The left column is TABS: **Animation** is that reference view, the
-Play and Cels buttons, and the cel strip; **Edit** is the tool palette
+The left column is TABS — **Edit** first and DEFAULT, because pixie
+is an editor and the tab you land on should hold the tools; then
+**Animation**, the reference view with the Play and Cels buttons and
+the cel strip; then **Canvas**. **Edit** is the tool palette
 — piskel's shape (pen, mirror pen, bucket, eraser, line, rectangle,
 ellipse, hand, dropper, lighten; pen sizes 1..4 drawn as squares of
 the selected ink; a colour picker and an ink pair with swap);
@@ -30,8 +32,10 @@ composites (it cannot write "transparent here") and fill carries no
 alpha, so bytes are the only honest way to put one pixel down or take
 one away. Every write lands in `flat` in the same breath, so the grid,
 the pane and the strip's thumbnails all follow a stroke live. Shapes
-preview on the CANVAS and commit on release; piskel's selections,
-lasso, dither and colour-swap bucket are not here yet.
+RUBBER-BAND — the preview draws in flat, which both zoom paths read,
+following the finger and restoring what it covered — and commit on
+release; the zoom floats on the grid's bottom-right corner; piskel's
+selections, lasso, dither and colour-swap bucket are not here yet.
 
 **THE HANDOVER FROM atlas IS THROUGH `appdata`**, not through an import:
 the two are separate screens with separate lifetimes, and a module-level
@@ -337,6 +341,7 @@ class Pixie(ui.App):
         self.undo_stack = []      # (cel, (fw, fh), bytes) — see UNDO_MAX
         self.snap = None          # the cel as it was when a stroke began
         self.touched = False      # ...and whether the stroke changed it
+        self.pvu = []             # flat bytes a shape PREVIEW covered
         self.amv = None           # memoryview of art
         self.chk = 2              # the checker pitch flat was baked with
         self.tool_ctl = {}        # palette rects, for a test's finger
@@ -398,38 +403,34 @@ class Pixie(ui.App):
         root.add(surfer.rect(0, 0, W, H, C_BG))
         root.add(surfer.rect(0, 0, W, BAR_H, C_TOP))
 
-        files = surfer.button(10, 6, 110, 32, "Files")
+        nw = surfer.button(10, 6, 70, 32, "New")
+        nw.callback = lambda _v: self.ask("new")
+        root.add(nw)
+        files = surfer.button(88, 6, 110, 32, "Files")
         files.callback = lambda _v: self.ask_files()
         root.add(files)
-        zout = surfer.button(128, 6, 46, 32, "-")
-        zin = surfer.button(178, 6, 46, 32, "+")
-        zout.callback = lambda _v: self.nudge(-1)
-        zin.callback = lambda _v: self.nudge(1)
-        root.add(zout)
-        root.add(zin)
-
-        sv = surfer.button(232, 6, 80, 32, "Save")
+        sv = surfer.button(206, 6, 80, 32, "Save")
         sv.callback = lambda _v: self.ask("save")
         root.add(sv)
-        sa = surfer.button(320, 6, 96, 32, "Save as")
+        sa = surfer.button(294, 6, 96, 32, "Save as")
         sa.callback = lambda _v: self.ask("saveas")
         root.add(sa)
 
-        self.head = surfer.label("pixie", 432, 12, C_TEXT, ui.FONT_MID)
+        self.head = surfer.label("pixie", 410, 12, C_TEXT, ui.FONT_MID)
         root.add(self.head)
-        self.zlab = surfer.label("", 0, 12, C_ACC, ui.FONT_MID)
-        root.add(self.zlab)
 
         # THE LEFT COLUMN IS TABS — Animation, Edit, Canvas. The widget
         # owns the showing and hiding (settings' rule: `hidden` is
         # write-only, so a hand-rolled page switch keeps a shadow and
         # gets it wrong).
+        # EDIT FIRST AND DEFAULT: pixie is an editor, and the tab you
+        # land on should hold the tools.
         self.tabs = surfer.tabs(TAB_X, TAB_Y, LEFT_W, TAB_H + PAGE_H,
-                                ("Animation", "Edit", "Canvas"), TAB_H,
+                                ("Edit", "Animation", "Canvas"), TAB_H,
                                 C_TOP, C_BG)
         root.add(self.tabs)
-        fp = self.fpage = self.tabs.page(0)
-        ep = self.epage = self.tabs.page(1)
+        ep = self.epage = self.tabs.page(0)
+        fp = self.fpage = self.tabs.page(1)
         cp_ = self.cpage = self.tabs.page(2)
         fp.add(surfer.rect(0, 0, LEFT_W, PAGE_H, C_BG))
         ep.add(surfer.rect(0, 0, LEFT_W, PAGE_H, C_BG))
@@ -499,6 +500,20 @@ class Pixie(ui.App):
         self.canvas.fill(C_VOID)
         self.bsp = surfer.sprite(self.canvas, 0, 0)
         self.box.add(self.bsp)
+
+        # THE ZOOM FLOATS on the picture it zooms, bottom right — where
+        # a thumb already is, and where +/- reads as "of this". Added
+        # AFTER the box so they draw over it; the repaint they cost the
+        # box is two small rects, not the bar's every-frame tax.
+        self.zoom_ctl = {}
+        zo = surfer.button(W - 108, H - 48, 46, 40, "-")
+        zo.callback = lambda _v: self.nudge(-1)
+        root.add(zo)
+        self.zoom_ctl["-"] = (W - 108, H - 48, 46, 40)
+        zi = surfer.button(W - 56, H - 48, 46, 40, "+")
+        zi.callback = lambda _v: self.nudge(1)
+        root.add(zi)
+        self.zoom_ctl["+"] = (W - 56, H - 48, 46, 40)
 
         # THE STATUS LINE SITS ON A PLATE, because it sits OVER THE
         # PICTURE: dim grey straight onto the grid disappears the moment
@@ -758,6 +773,8 @@ class Pixie(ui.App):
         self.amv = memoryview(self.art)
         self.chk = check_size(self.art)
         self.stroke = None
+        del self.pvu[:]           # flat is fresh from art: no preview
+        # in it, and the saved bytes point into the one just destroyed
         # THE NATIVE PANE ALWAYS SHOWS THE WHOLE CEL. A cel bigger than
         # the pane used to be blitted 1:1 and clipped — and the bird
         # sheet's crop landed exactly on cell boundaries, so ten frames
@@ -1235,6 +1252,31 @@ class Pixie(ui.App):
     def cv_rot(self, deg):
         if self.art is None:
             return
+        # ONE FRAME, QUARTER TURN: nothing constrains the canvas, so a
+        # 128x64 becomes a 64x128 with every pixel kept — the exact
+        # transpose. An ANIMATION's cels must all share one size, so
+        # there the turn is in place about the cel's centre and the
+        # overhang crops; turning the whole strip's shape is what the
+        # width and height fields are for.
+        if self.frames == 1 and deg in (90, 270):
+            fw, fh = self.fw, self.fh
+            new = surfer.image_new(fh, fw, 1)
+            nmv = memoryview(new)
+            omv = self.amv
+            for sy in range(fh):
+                ro = sy * self.art.stride
+                for sx in range(fw):
+                    if deg == 90:
+                        dx, dy = fh - 1 - sy, sx
+                    else:
+                        dx, dy = sy, fw - 1 - sx
+                    o = ro + sx * 4
+                    d = dy * new.stride + dx * 4
+                    nmv[d:d + 4] = omv[o:o + 4]
+            self._replace_art(new, fh, fw)
+            self.say("rotated %d degrees - now %dx%d"
+                     % (deg, self.fw, self.fh))
+            return
         self._cel_map(self._rot_inv(deg))
         self.say("rotated frame %d by %d degrees"
                  % (self.cel + 1, deg % 360))
@@ -1253,7 +1295,7 @@ class Pixie(ui.App):
         """Is a one-finger drag a BRUSH right now? Only on the Edit tab,
         with something open, with a tool that draws — `hand` keeps the
         pan, which is why it exists."""
-        return (self.tabs.value == 1 and self.art is not None
+        return (self.tabs.value == 0 and self.art is not None
                 and self.tool != "hand")
 
     # ---- pixels
@@ -1498,12 +1540,52 @@ class Pixie(ui.App):
                 self.ink = self._read_px(p[0], p[1])
                 self._redot()
             self.stroke["b"] = p
-        # Shapes preview; everything repaints the grid it draws on.
+        if t in ("line", "rect", "oval"):
+            # The rubber band: repainted from scratch every move, so it
+            # follows the finger rather than trailing it.
+            self._preview_clear()
+            self._preview_draw()
+        # Everything repaints the grid it draws on.
         self.dirty = True
+
+    # A SHAPE IN FLIGHT previews in FLAT, which is the one place both
+    # draw paths read: the baked grid rebakes from it and the scaled
+    # sprite shows it directly, so the rubber band follows the finger
+    # at every zoom. The bytes it covers are saved and put back —
+    # restored in REVERSE, because the shape's point walk crosses
+    # itself and the first save of a pixel is the true one.
+    def _preview_clear(self):
+        for fo, b0, b1 in reversed(self.pvu):
+            self.pmv[fo] = b0
+            self.pmv[fo + 1] = b1
+        if self.pvu:
+            del self.pvu[:]
+            self.flat.flush()
+            if self.zsp is not None:
+                self.zsp.damage()
+
+    def _preview_draw(self):
+        s = self.stroke
+        if s is None or self.tool not in ("line", "rect", "oval"):
+            return
+        col = self._sw(self.ink)
+        b0, b1 = col & 0xff, col >> 8
+        base = self.cel * self.fw
+        for px_, py_ in self._shape_pts(self.tool, s["a"], s["b"]):
+            if not (0 <= px_ < self.fw and 0 <= py_ < self.fh):
+                continue
+            fo = py_ * self.flat.stride + (base + px_) * 2
+            self.pvu.append((fo, self.pmv[fo], self.pmv[fo + 1]))
+            self.pmv[fo] = b0
+            self.pmv[fo + 1] = b1
+        self.flat.flush()
+        if self.zsp is not None:
+            self.zsp.damage()
 
     def stroke_end(self):
         s, t = self.stroke, self.tool
         self.stroke = None
+        self._preview_clear()
         if s is not None and t in ("line", "rect", "oval"):
             for q in self._shape_pts(t, s["a"], s["b"]):
                 self._stamp(q[0], q[1])
@@ -1540,6 +1622,7 @@ class Pixie(ui.App):
             return
         self.cel = i
         self.stroke = None        # a stroke belongs to ONE cel
+        self._preview_clear()
         self._push_snap()
         self.clamp()
         self.build_strip()
@@ -1887,6 +1970,51 @@ class Pixie(ui.App):
                           "folder": (px + 84, py + 136, 150, 40),
                           "name": (px + 84, py + 52, pw - 98, 34)}
 
+    # ---- New: a blank 32x32
+    def new_doc(self):
+        img = surfer.image_new(32, 32, 1)     # transparent, ARGB
+        self.adopt(img, "untitled.png")
+        # adopt leaves self.path alone, and a blank has NO file behind
+        # it: Save says so and points at Save as, which prefills the
+        # name above.
+        self.path = ""
+        self.say("a blank 32x32 - Save as gives it a home")
+
+    def open_newconfirm(self):
+        """The unsaved-changes question, asked where the answer can be
+        tapped — the editor's quit dialog's reasoning, for New."""
+        if self.sheet:
+            return
+        pw, ph = 460, 140
+        px = (W - pw) // 2
+        py = max(BAR_H + 8, (H - ph) // 2)
+        scrim = surfer.group(0, 0)
+        scrim.set_clip(W, H)
+
+        def scrim_touch(phase, _x, _y):
+            if phase == surfer.TOUCH_UP:
+                self.ask("sheet_off")
+        scrim.on_touch = scrim_touch
+        self.ui.add(scrim)
+        panel = surfer.group(px, py)
+        panel.add(surfer.rect(0, 0, pw, ph, C_GRID))
+        panel.add(surfer.rect(2, 2, pw - 4, ph - 4, C_TOP))
+        panel.add(surfer.label("unsaved changes", 14, 12, C_TEXT,
+                               ui.FONT_MID))
+        panel.add(surfer.label("%s has edits nothing has saved"
+                               % (self.name or "this picture"),
+                               14, 44, C_DIM, ui.FONT_SMALL))
+        for k, (lbl, want) in enumerate((("cancel", "sheet_off"),
+                                         ("discard", "new_go"),
+                                         ("save + new", "new_save"))):
+            b = surfer.button(14 + k * 148, ph - 52, 140, 40, lbl)
+            b.callback = lambda _v, w=want: self.ask(w)
+            panel.add(b)
+            self.sheet_ctl[lbl] = (px + 14 + k * 148, py + ph - 52,
+                                   140, 40)
+        self.ui.add(panel)
+        self.sheet = [scrim, panel]
+
     def _sas_say(self, s):
         self.sas_note_text = s
         if self.sas_note is not None:
@@ -2023,11 +2151,6 @@ class Pixie(ui.App):
         if self.flat is None:
             return
         self.psp.hidden = self.playing
-        # Measured, not estimated: a label carries the width of its own
-        # text once built, and counting characters drifts the moment the
-        # house font changes underneath. ui.py's rule.
-        self.zlab.set_text("cell %d px   1:%d" % (self.cell, self.cell))
-        self.zlab.x_pos = W - self.zlab.w - 16
         # A picture that FITS has nowhere to pan, so say which state the
         # box is in rather than letting a correct no-op read as a bug.
         self.cap.set_text("%s  %dx%d%s" % (
@@ -2041,26 +2164,9 @@ class Pixie(ui.App):
                            if fits else
                            "drag to pan  ~  pinch, scroll or + - to zoom")
         if self.cell >= BAKE_CELL:
+            # A shape in flight is already IN flat (see _preview_draw),
+            # so the bake shows the rubber band with no work here.
             self.bake()
-            # A SHAPE IN FLIGHT previews on the CANVAS, never in the
-            # art: the overlay is repainted from flat every frame the
-            # stroke moves, so letting go somewhere else costs nothing
-            # and committing is stroke_end's one write.
-            if (self.stroke is not None
-                    and self.tool in ("line", "rect", "oval")):
-                cell = self.cell
-                gap = max(1, cell - 1)
-                ox = int(-self.vx * cell)
-                oy = int(-self.vy * cell)
-                col = self._sw(self.ink)
-                for px_, py_ in self._shape_pts(self.tool,
-                                                self.stroke["a"],
-                                                self.stroke["b"]):
-                    cx = ox + px_ * cell
-                    cy = oy + py_ * cell
-                    if 0 <= cx < BOX_W and 0 <= cy < BOX_H:
-                        self.canvas.fill(col, cx, cy, gap, gap)
-                self.bsp.damage()
         else:
             self.scaled()
         self.native()
@@ -2227,7 +2333,13 @@ class Pixie(ui.App):
             tid, x, y = t[0], t[1], t[2]
             seen.append(tid)
             if tid not in self.own and tid not in self.skip:
-                if BOX_X <= x < W and BOX_Y <= y < H:
+                # The floating zoom buttons live INSIDE the box, so a
+                # contact that starts on one belongs to the WIDGET —
+                # without this a tap on + would also paint a pixel
+                # under it, or pan the view a hair.
+                on_zoom = any(zx <= x < zx + zw and zy <= y < zy + zh
+                              for zx, zy, zw, zh in self.zoom_ctl.values())
+                if not on_zoom and BOX_X <= x < W and BOX_Y <= y < H:
                     self.own.append(tid)
                 else:
                     self.skip.append(tid)
@@ -2240,8 +2352,11 @@ class Pixie(ui.App):
             self.g1 = None
             if self.stroke is not None:
                 # A second finger is a pinch, not art — but a pen's
-                # daubs already landed, so the step still banks.
+                # daubs already landed, so the step still banks. A
+                # shape's rubber band vanishes uncommitted, which is
+                # what cancelling means.
                 self.stroke = None
+                self._preview_clear()
                 self._push_snap()
             (ax, ay), (bx, by) = mine[0], mine[1]
             dx, dy = bx - ax, by - ay
@@ -2380,6 +2495,7 @@ class Pixie(ui.App):
             elif what == "tool":
                 self.tool = arg
                 self.stroke = None
+                self._preview_clear()
                 self._push_snap()
                 self._retool()
             elif what == "undo":
@@ -2404,6 +2520,26 @@ class Pixie(ui.App):
                 for ti in (self.cv_w, self.cv_h):
                     if ti is not None:
                         ti.focus(ti is arg)
+            elif what == "new":
+                # ASK before discarding work; go straight through when
+                # there is nothing to lose.
+                if self.art is not None and self.dirty_doc:
+                    self.open_newconfirm()
+                else:
+                    self.new_doc()
+            elif what == "new_go":
+                self.close_sheet()
+                self.new_doc()
+            elif what == "new_save":
+                self.close_sheet()
+                if self.path:
+                    self.save()
+                    if not self.dirty_doc:      # the save really landed
+                        self.new_doc()
+                else:
+                    # A blank has no file to save into: hand the person
+                    # to Save As instead, and New is one tap away after.
+                    self.open_saveas()
             elif what == "saveas":
                 self.open_saveas()
             elif what == "saveas_go":

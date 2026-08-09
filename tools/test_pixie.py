@@ -61,6 +61,10 @@ os.chdir(DRAWER)
 import pixie                                                    # noqa: E402
 
 app = [s for s in ui.apps() if s.name == "pixie"][0].owner
+# Edit is the DEFAULT tab now, where a one-finger drag is a brush —
+# everything below up to the Edit section was written against the
+# Animation tab's pan-and-strip behaviour, so stand there first.
+app.tabs.value = 1
 
 fails = []
 
@@ -331,14 +335,16 @@ check("letting go drops both anchors", app.g1 is None and app.g2 is None)
 # pinch cannot arrive on the desktop at all and these two are it.
 app.zoom_to(6, CX, CY)
 was = app.cell
-surfer._touch(178 + 23, 22, surfer.TOUCH_DOWN)
-surfer._touch(178 + 23, 22, surfer.TOUCH_UP)
+_zi = app.zoom_ctl["+"]
+surfer._touch(_zi[0] + _zi[2] // 2, _zi[1] + _zi[3] // 2, surfer.TOUCH_DOWN)
+surfer._touch(_zi[0] + _zi[2] // 2, _zi[1] + _zi[3] // 2, surfer.TOUCH_UP)
 surfer.tick()
-check("the + button zooms in", app.cell == was + 1, (was, app.cell))
-surfer._touch(128 + 23, 22, surfer.TOUCH_DOWN)
-surfer._touch(128 + 23, 22, surfer.TOUCH_UP)
+check("the floating + zooms in", app.cell == was + 1, (was, app.cell))
+_zo = app.zoom_ctl["-"]
+surfer._touch(_zo[0] + _zo[2] // 2, _zo[1] + _zo[3] // 2, surfer.TOUCH_DOWN)
+surfer._touch(_zo[0] + _zo[2] // 2, _zo[1] + _zo[3] // 2, surfer.TOUCH_UP)
 surfer.tick()
-check("...and - zooms out", app.cell == was, (was, app.cell))
+check("...and the floating - zooms out", app.cell == was, (was, app.cell))
 
 surfer._key(surfer.KEY_TEXT, "+", False)
 app.frame()
@@ -909,7 +915,7 @@ ART3 = surfer.image_new(8 * 3, 8, 1)
 for i in range(3):
     ART3.fill(SCOL[i], i * 8, 0, 8, 8)
 app.adopt(ART3, "paint", {"frames": 3, "fps": 8})
-app.tabs.value = 1
+app.tabs.value = 0
 app.frame()
 check("the Edit tab starts on the pen, size 1",
       app.tool == "pen" and app.pen == 1, (app.tool, app.pen))
@@ -975,6 +981,34 @@ check("a line commits on release, every pixel of it",
       all(app._read_px(k, 0) == BLACK for k in range(5)),
       [app._read_px(k, 0) for k in range(5)])
 
+# THE RUBBER BAND: the shape follows the finger while it is still
+# down, drawn in FLAT (both zoom paths read it) and never in the art —
+# and moving the finger takes the old band away.
+app.goto(2)
+app.render()
+# No app.frame() while the synthetic finger is down: the frame's own
+# poll reads the hal's EMPTY contact list and would end the stroke.
+# The preview writes flat synchronously, so there is nothing to wait
+# for.
+_tid[0] += 1
+_b = _tid[0]
+app.gestures([(_b,) + scr(0, 3)])
+app.gestures([(_b,) + scr(4, 3)])
+check("the band is visible mid-drag",
+      src_px(2 * 8 + 2, 3) == surfer.rgb(0, 0, 0),
+      hex(src_px(2 * 8 + 2, 3)))
+check("...and the ART is untouched under it",
+      app._read_px(2, 3) == exp565(SCOL[2]), app._read_px(2, 3))
+app.gestures([(_b,) + scr(4, 1)])
+check("moving the finger takes the old band away",
+      src_px(2 * 8 + 2, 3) == SCOL[2], hex(src_px(2 * 8 + 2, 3)))
+app.gestures([])
+app.frame()
+check("...and release commits where the finger ended",
+      app._read_px(4, 1) == BLACK, app._read_px(4, 1))
+app.undo()
+app.goto(0)
+
 _r = app.tool_ctl["rect"]
 tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
 stroke((1, 2), (5, 6))
@@ -1011,14 +1045,12 @@ check("a pen size is a tap away", app.pen == 2, app.pen)
 check("...and the size squares wear the ink", len(app.size_dots) == 4,
       len(app.size_dots))
 app.pen = 1
-app.tabs.value = 0
-app.frame()
 
 # ------------------------------------------------- undo
 # A step is a STROKE, banked on release and only when it changed a
 # pixel; restoring walks the same reflatten path dup uses, so the
 # grid, the pane and the thumbs all agree afterwards.
-app.tabs.value = 1
+app.tabs.value = 0
 app.frame()
 _r = app.tool_ctl["pen"]
 tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
@@ -1075,8 +1107,6 @@ app.dup_frame()
 check("dup clears the undo stack", not app.undo_stack,
       len(app.undo_stack))
 app.del_frame()
-app.tabs.value = 0
-app.frame()
 
 # ------------------------------------------------- the Canvas tab
 # Resize, quarter turns and mirrors, EVERY frame at once — verified by
@@ -1163,7 +1193,22 @@ check("...moves the arm off its old spot",
       app._read_px(4, 1) != BLACK, app._read_px(4, 1))
 check("...to the diagonal, where 45 degrees puts it",
       app._read_px(6, 2) == BLACK, app._read_px(6, 2))
-app.tabs.value = 0
+
+# A SINGLE frame has no strip to agree with, so a quarter turn is the
+# exact transpose: a 4x6 becomes a 6x4 with every pixel kept — the
+# marker (1,2) lands at (fh-1-2, 1) = (3,1).
+CV4 = surfer.image_new(4, 6, 1)
+CV4.fill(SCOL[4])
+app.adopt(CV4, "cv4")
+app._put_px(1, 2, (0, 0, 0, 255))
+app._edited()
+_r = app.cv_ctl["90"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("one frame's quarter turn swaps the canvas, losslessly",
+      (app.fw, app.fh) == (6, 4) and app._read_px(3, 1) == BLACK
+      and app.cv_w.text == "6",
+      (app.fw, app.fh, app._read_px(3, 1)))
+app.tabs.value = 1
 app.frame()
 
 # ------------------------------------------------- the status plate
@@ -1259,6 +1304,42 @@ art.forget("fresh.png")
 check("forget takes the bare name, path-keyed cache or not",
       art.image("fresh.png") is not i2)
 art.forget()
+
+# ------------------------------------------------- New
+# A blank 32x32 behind a confirmation when there is work to lose —
+# and no dialog at all when there is not.
+app.open_file(DRAWER + "/sheet.png")
+app._put_px(0, 0, (0, 0, 0, 255))
+app._edited()
+tap(45, 22)                               # the New button (x 10..80)
+check("New with unsaved work asks first",
+      bool(app.sheet) and "discard" in app.sheet_ctl,
+      list(app.sheet_ctl))
+_r = app.sheet_ctl["cancel"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("cancel keeps the document", not app.sheet and app.fw == 40,
+      (bool(app.sheet), app.fw))
+tap(45, 22)
+_r = app.sheet_ctl["save + new"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("save + new saves and opens the blank",
+      not app.sheet and (app.fw, app.fh) == (32, 32) and app.path == ""
+      and not app.dirty_doc, (app.fw, app.fh, app.path))
+check("...and the edit really reached the file",
+      anim.info(open(DRAWER + "/sheet.png", "rb").read()) is None
+      and os.stat(DRAWER + "/sheet.png")[6] > 0)
+tap(45, 22)                               # a clean blank: no dialog
+check("New over a clean document goes straight through",
+      not app.sheet and (app.fw, app.fh) == (32, 32),
+      (bool(app.sheet), app.fw))
+app._put_px(1, 1, (0, 0, 0, 255))
+app._edited()
+tap(45, 22)
+_r = app.sheet_ctl["discard"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("discard throws the edits away and opens the blank",
+      not app.sheet and app._read_px(1, 1)[3] == 0,
+      app._read_px(1, 1))
 
 # ---------------------------------------------------------------- teardown
 # The failure this guards against has NO traceback: a sprite outliving

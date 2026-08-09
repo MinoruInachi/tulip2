@@ -1236,8 +1236,15 @@ boundary on an exact multiple of the cell.
 atlas draws a result with `frames > 1` as a `surfer.filmstrip` at
 `ANIM_FPS`, so the grid shows a walk cycle walking.
 
-`pixie` is the pixel editor: a narrow left column under TABS, and the
-zoomable grid — most of the screen now — on the right. The
+`pixie` is the pixel editor: a narrow left column under TABS — Edit
+FIRST AND DEFAULT, then Animation, then Canvas — and the zoomable grid,
+most of the screen, on the right, with the zoom's +/- FLOATING on its
+bottom-right corner (where a thumb already is; a contact starting on
+them is excluded from the box's gesture ownership, or a tap on + would
+also paint). The top bar is file operations only — New, Files, Save,
+Save as; New opens a blank 32x32 behind an unsaved-changes
+confirmation (cancel / discard / save + new) when there is work to
+lose, and straight through when there is not. The
 **Animation** tab is the reference view (the WHOLE picture, at its own
 size where it fits the pane and scaled DOWN where it does not, because
 a pane that clips lies about how much picture there is: the bird
@@ -1265,6 +1272,11 @@ crop, new ground is transparent. Each op remaps into a fresh strip
 built fully before the old one goes (dup_frame's order), the other
 cels riding over verbatim by rows.
 
+A SINGLE frame has no strip to agree with, so its quarter turn is
+the exact TRANSPOSE — a 128x64 becomes a 64x128 with every pixel kept,
+and the fields follow. An animation's cels must share one size, so
+there the turn stays in place and the overhang crops; reshaping the
+whole strip is what the width and height fields are for.
 Quarter turns are exact; **the DESTRUCTIVE group (45, -45) is
 nearest-neighbour and says so in its name**. No blur — whole pixels
 move to their closest bin — but the rotated lattice sits at root-2
@@ -1299,10 +1311,15 @@ than drawing with it). Three things structural:
   so the grid, the pane and the strip's thumbnails follow a stroke
   live. The once-per-frame `_edited()` does the flush, the nat rescale
   and the sprite damage, however many pixels the stroke touched.
-- **Shapes preview on the CANVAS, never in the art**: the overlay is
-  repainted from flat every frame the stroke moves, and stroke_end's
-  single write is the commit. The tool buttons are DRAWN buttons
-  because a tool has a SELECTED state and surfer's button has not.
+- **Shapes RUBBER-BAND, and the preview lives in FLAT** — the one
+  buffer both zoom paths read, so the band follows the finger at any
+  cell size (the first cut previewed on the baked canvas only, and at
+  low zoom the band simply did not appear). The bytes it covers are
+  saved and restored IN REVERSE, because a shape's point walk crosses
+  itself and the first save of a pixel is the true one; the art is
+  never touched until release commits. The tool buttons are DRAWN
+  buttons because a tool has a SELECTED state and surfer's button has
+  not.
 - **The tool pictures are PISKEL'S OWN icons** — vendored under
   `assets/piskel` (Apache-2.0, 46x46, white strokes drawn for a dark
   toolbar, which this is), baked by `tools/gen_pixie_icons.py` into
