@@ -12,12 +12,17 @@ to say otherwise) — and a zoomed GRID on the right, most of the
 screen, where a pixel is big enough to put a finger on. Two fingers
 pinch the grid, one finger pans it.
 
-The left column is TABS: **Frame** is that reference view plus the cel
-strip, **Edit** is the tool palette — piskel's shape (pen, mirror pen,
-bucket, eraser, line, rectangle, ellipse, hand, dropper, lighten; pen
-sizes 1..4; a colour picker and an ink pair with swap). On the Edit
-tab a one-finger drag IS the tool — `hand` gives it back to panning,
-and the two-finger pinch still zooms either way. Drawing is per-pixel
+The left column is TABS: **Animation** is that reference view, the
+Play and Cels buttons, and the cel strip; **Edit** is the tool palette
+— piskel's shape (pen, mirror pen, bucket, eraser, line, rectangle,
+ellipse, hand, dropper, lighten; pen sizes 1..4 drawn as squares of
+the selected ink; a colour picker and an ink pair with swap);
+**Canvas** is the document as a whole — width and height fields,
+quarter-turn rotates and mirrors, every one applied to EVERY frame,
+because a strip whose cels disagree about their size is not a strip.
+On the Edit tab a one-finger drag IS the tool — `hand` gives it back
+to panning, and the two-finger pinch still zooms either way. Drawing
+is per-pixel
 through the art's BUFFER, and that is forced rather than chosen: blit
 composites (it cannot write "transparent here") and fill carries no
 alpha, so bytes are the only honest way to put one pixel down or take
@@ -170,16 +175,24 @@ PAGE_OX, PAGE_OY = TAB_X, TAB_Y + TAB_H
 BOX_X, BOX_Y = TAB_X + LEFT_W + 8, BAR_H
 BOX_W, BOX_H = W - BOX_X, H - BAR_H
 
-# The Frame page: the native pane, then the strip, then two caption
-# lines. The strip is 60 px because a thumbnail you pick a cel with is
-# a button: 9.0 mm on the 169 dpi panel, past Google's floor.
+# The Animation page: the native pane, a Play/Cels row, the strip,
+# then two caption lines. The strip is 60 px because a thumbnail you
+# pick a cel with is a button: 9.0 mm on the 169 dpi panel, past
+# Google's floor.
 STRIP_H = 60
 CAP_H = 42
+ROW_H = 40               # the Play / Cels row between pane and strip
 NAT_X, NAT_Y = 2, 4
-NAT_H = PAGE_H - NAT_Y - STRIP_H - CAP_H - 12
-STRIP_Y = NAT_Y + NAT_H + 4
+NAT_H = PAGE_H - NAT_Y - ROW_H - 4 - STRIP_H - CAP_H - 12
+ROW_Y = NAT_Y + NAT_H + 4
+STRIP_Y = ROW_Y + ROW_H + 4
 CAP_Y = STRIP_Y + STRIP_H + 2   # the caption sits UNDER the strip
 THUMB = 44               # the picture inside a strip button
+
+# The Canvas page: a document is resized, rotated and mirrored as a
+# WHOLE — every cel of it — so the controls live on their own tab
+# rather than pretending to be per-frame.
+CV_MAX = 512             # a side, in pixels; frames multiply the width
 
 NOTE_H = 34              # the status plate over the grid box
 NOTE_MS = 3500           # ...and how long a timed message stays up
@@ -318,8 +331,13 @@ class Pixie(ui.App):
         self.tool_rects = {}      # tool -> plate rect (recoloured)
         self.size_rects = {}      # size -> plate rect
         self.sw_a = self.sw_b = None      # the two colour swatches
+        self.size_dots = {}       # size -> the ink square on its button
         self.icon_img = None      # piskel's tool atlas, decoded once
         self.icon_sprites = []    # ...and who is drawing from it
+        self.anim_ctl = {}        # Play/Cels rects, for a test's finger
+        self.cv_w = self.cv_h = None      # the Canvas tab's two fields
+        self.cv_focus = None      # ...and which one the keys feed
+        self.cv_ctl = {}          # Canvas controls, for a test's finger
         self.play = None          # the filmstrip that previews it
         self.playing = False
         self.pending = None       # what a strip button asked for
@@ -384,28 +402,26 @@ class Pixie(ui.App):
         sa = surfer.button(320, 6, 96, 32, "Save as")
         sa.callback = lambda _v: self.ask("saveas")
         root.add(sa)
-        pl = surfer.button(424, 6, 80, 32, "Play")
-        pl.callback = lambda _v: self.ask("play")
-        root.add(pl)
-        cl = surfer.button(512, 6, 80, 32, "Cels")
-        cl.callback = lambda _v: self.ask("cels")
-        root.add(cl)
 
-        self.head = surfer.label("pixie", 604, 12, C_TEXT, ui.FONT_MID)
+        self.head = surfer.label("pixie", 432, 12, C_TEXT, ui.FONT_MID)
         root.add(self.head)
         self.zlab = surfer.label("", 0, 12, C_ACC, ui.FONT_MID)
         root.add(self.zlab)
 
-        # THE LEFT COLUMN IS TABS — Frame and Edit. The widget owns the
-        # showing and hiding (settings' rule: `hidden` is write-only, so
-        # a hand-rolled page switch keeps a shadow and gets it wrong).
+        # THE LEFT COLUMN IS TABS — Animation, Edit, Canvas. The widget
+        # owns the showing and hiding (settings' rule: `hidden` is
+        # write-only, so a hand-rolled page switch keeps a shadow and
+        # gets it wrong).
         self.tabs = surfer.tabs(TAB_X, TAB_Y, LEFT_W, TAB_H + PAGE_H,
-                                ("Frame", "Edit"), TAB_H, C_TOP, C_BG)
+                                ("Animation", "Edit", "Canvas"), TAB_H,
+                                C_TOP, C_BG)
         root.add(self.tabs)
         fp = self.fpage = self.tabs.page(0)
         ep = self.epage = self.tabs.page(1)
+        cp_ = self.cpage = self.tabs.page(2)
         fp.add(surfer.rect(0, 0, LEFT_W, PAGE_H, C_BG))
         ep.add(surfer.rect(0, 0, LEFT_W, PAGE_H, C_BG))
+        cp_.add(surfer.rect(0, 0, LEFT_W, PAGE_H, C_BG))
 
         # The native pane is one IMAGE — the picture and the rectangle
         # showing where the grid is looking, both baked into it, because
@@ -425,6 +441,21 @@ class Pixie(ui.App):
         self.preview.set_clip(NAT_W, NAT_H)
         fp.add(self.preview)
 
+        # Play and Cels belong to the ANIMATION, so they live on its
+        # page — between the pane they act on and the strip they serve —
+        # rather than in the top bar among the file operations.
+        self.anim_ctl = {}
+        pl = surfer.button(NAT_X, ROW_Y, 120, ROW_H, "Play")
+        pl.callback = lambda _v: self.ask("play")
+        fp.add(pl)
+        self.anim_ctl["play"] = (PAGE_OX + NAT_X, PAGE_OY + ROW_Y,
+                                 120, ROW_H)
+        cl = surfer.button(NAT_X + 128, ROW_Y, 120, ROW_H, "Cels")
+        cl.callback = lambda _v: self.ask("cels")
+        fp.add(cl)
+        self.anim_ctl["cels"] = (PAGE_OX + NAT_X + 128, PAGE_OY + ROW_Y,
+                                 120, ROW_H)
+
         self.cap = surfer.label("nothing open", NAT_X, CAP_Y,
                                 C_DIM, ui.FONT_SMALL)
         fp.add(self.cap)
@@ -443,6 +474,7 @@ class Pixie(ui.App):
         fp.add(self.hint)
 
         self.build_tools()
+        self.build_canvas()
 
         # The grid box. A CLIPPED GROUP, so the scaled sprite can hang off
         # both edges by a sub-cell offset and still be drawn only inside
@@ -643,6 +675,7 @@ class Pixie(ui.App):
         self.refit()
         self.build_strip()
         self.dirty = True
+        self._cv_fields()
         # A HINT, never a behaviour: a wide picture whose width is an
         # exact multiple of its height is what a sprite sheet usually
         # looks like — Piskel exports one with no metadata anywhere —
@@ -880,9 +913,33 @@ class Pixie(ui.App):
             # plus a set_src rectangle, appicon's rule.
             self.icon_img = surfer.image(pixie_icons.ATLAS)
         ep.add(surfer.label("size", 6, 12, C_DIM, ui.FONT_SMALL))
+        # The size buttons are SQUARES OF INK, not numerals: a brush is
+        # a picture of itself, and the squares wear the selected colour
+        # so they double as a swatch you cannot miss.
         for i in range(4):
-            self._pal_btn(ep, 56 + i * 48, 4, 42, 36, str(i + 1),
-                          ("pen_size", i + 1), self.size_rects, i + 1)
+            bx, bw2, bh2 = 56 + i * 48, 42, 36
+            g = surfer.group(bx, 4)
+            g.set_clip(bw2, bh2)
+            r = surfer.rect(0, 0, bw2, bh2, C_PANE)
+            g.add(r)
+            side = 6 * (i + 1)
+            dot = surfer.rect((bw2 - side) // 2, (bh2 - side) // 2,
+                              side, side, self._sw(self.ink))
+            g.add(dot)
+            self.size_dots[i + 1] = dot
+            down = [0, 0]
+
+            def _sz_touch(phase, tx, ty, _n=i + 1, _d=down):
+                if phase == surfer.TOUCH_DOWN:
+                    _d[0], _d[1] = tx, ty
+                elif phase == surfer.TOUCH_UP:
+                    dx, dy = tx - _d[0], ty - _d[1]
+                    if dx * dx + dy * dy < 36:
+                        self.ask("pen_size", _n)
+            g.on_touch = _sz_touch
+            ep.add(g)
+            self.size_rects[i + 1] = r
+            self.tool_ctl[i + 1] = (PAGE_OX + bx, PAGE_OY + 4, bw2, bh2)
         tools = (("pen", "pen"), ("mirror", "mirr"), ("fill", "fill"),
                  ("erase", "erase"), ("line", "line"), ("rect", "rect"),
                  ("oval", "oval"), ("hand", "hand"), ("pick", "pick"),
@@ -898,21 +955,29 @@ class Pixie(ui.App):
         # pair, `no ink` makes the primary transparent (drawing
         # transparent IS erasing, which is what makes the shape tools
         # able to erase too).
-        cp = surfer.colorpicker(2, 212, 170)
+        cp = surfer.colorpicker(2, 212, 150)
         cp.callback = self._ink_picked
         ep.add(cp)
-        self.sw_b = surfer.rect(216, 232, 44, 44, self._sw(self.ink2))
-        self.sw_a = surfer.rect(196, 216, 44, 44, self._sw(self.ink))
+        # Everything beside and below the picker is placed from what
+        # the picker MEASURED, ui.py's rule for a neighbour whose size
+        # you did not choose — the first cut eyeballed it and the
+        # buttons landed on the picker's own face.
+        cpw = cp.node.w
+        cph = cp.node.h
+        cx = 2 + cpw + 16
+        self.sw_b = surfer.rect(cx + 20, 232, 44, 44, self._sw(self.ink2))
+        self.sw_a = surfer.rect(cx, 216, 44, 44, self._sw(self.ink))
         ep.add(self.sw_b)
         ep.add(self.sw_a)
-        sw = surfer.button(196, 288, 90, 36, "swap")
+        by = 212 + cph + 12
+        sw = surfer.button(2, by, 130, 36, "swap")
         sw.callback = lambda _v: self.ask("swap")
         ep.add(sw)
-        self.tool_ctl["swap"] = (PAGE_OX + 196, PAGE_OY + 288, 90, 36)
-        ni = surfer.button(196, 330, 90, 36, "no ink")
+        self.tool_ctl["swap"] = (PAGE_OX + 2, PAGE_OY + by, 130, 36)
+        ni = surfer.button(140, by, 130, 36, "no ink")
         ni.callback = lambda _v: self.ask("noink")
         ep.add(ni)
-        self.tool_ctl["noink"] = (PAGE_OX + 196, PAGE_OY + 330, 90, 36)
+        self.tool_ctl["noink"] = (PAGE_OX + 140, PAGE_OY + by, 130, 36)
         self._retool()
 
     def _pal_btn(self, host, x, y, w, h, lbl, askargs, registry, key,
@@ -962,7 +1027,163 @@ class Pixie(ui.App):
         # A widget callback: state and a repaint only, never a rebuild.
         self.ink = (((c >> 11) & 31) << 3, ((c >> 5) & 63) << 2,
                     (c & 31) << 3, 255)
-        self.sw_a.set_color(self._sw(self.ink))
+        self._redot()
+
+    def _redot(self):
+        """Everything that WEARS the ink follows it: the swatch pair
+        and the four size squares, which double as a swatch you cannot
+        miss."""
+        if self.sw_a is not None:
+            self.sw_a.set_color(self._sw(self.ink))
+        if self.sw_b is not None:
+            self.sw_b.set_color(self._sw(self.ink2))
+        for d in self.size_dots.values():
+            d.set_color(self._sw(self.ink))
+
+    # ---- the Canvas tab: the document as a whole
+    def build_canvas(self):
+        """Width, height, quarter turns and mirrors — every one an
+        ALL-FRAMES operation, which is why they are their own tab: a
+        strip whose cels disagree about their size is not a strip.
+
+        Rotation is quarter turns and nothing else, the machine's own
+        rule (`sprite.rot` raises on anything finer): a 45-degree turn
+        of a raster needs resampling, and resampled pixel art is mush."""
+        cp_ = self.cpage
+        self.cv_ctl = {}
+
+        def field(label, y):
+            cp_.add(surfer.label(label, 6, y + 6, C_DIM, ui.FONT_MID))
+            cp_.add(surfer.rect(70, y, 100, 34, C_VOID))
+            ti = surfer.textinput(78, y + 6, 84, C_TEXT, ui.FONT_MID)
+            cp_.add(ti)
+            self.cv_ctl[label] = (PAGE_OX + 70, PAGE_OY + y, 100, 34)
+
+            def tap(phase, _x, _y, _ti=ti):
+                if phase == surfer.TOUCH_UP:
+                    self.ask("cv_focus", _ti)
+            ti.on_touch = tap        # the binding CHAINS after the caret
+            return ti
+
+        self.cv_w = field("width", 8)
+        self.cv_h = field("height", 50)
+        rs = surfer.button(190, 8, 130, 76, "resize")
+        rs.callback = lambda _v: self.ask("cv_resize")
+        cp_.add(rs)
+        self.cv_ctl["resize"] = (PAGE_OX + 190, PAGE_OY + 8, 130, 76)
+        cp_.add(surfer.label("rotate", 6, 108, C_DIM, ui.FONT_SMALL))
+        for k, (lbl, n) in enumerate((("90", 1), ("180", 2), ("270", 3))):
+            b = surfer.button(6 + k * 82, 130, 76, 40, lbl)
+            b.callback = lambda _v, n=n: self.ask("cv_rot", n)
+            cp_.add(b)
+            self.cv_ctl[lbl] = (PAGE_OX + 6 + k * 82, PAGE_OY + 130,
+                                76, 40)
+        cp_.add(surfer.label("mirror", 6, 184, C_DIM, ui.FONT_SMALL))
+        for k, (lbl, ax) in enumerate((("flip h", "h"), ("flip v", "v"))):
+            b = surfer.button(6 + k * 130, 206, 124, 40, lbl)
+            b.callback = lambda _v, ax=ax: self.ask("cv_flip", ax)
+            cp_.add(b)
+            self.cv_ctl[lbl] = (PAGE_OX + 6 + k * 130, PAGE_OY + 206,
+                                124, 40)
+        cp_.add(surfer.label("every operation applies to EVERY frame",
+                             6, 262, C_DIM, ui.FONT_SMALL))
+        self._cv_fields()
+
+    def _cv_fields(self):
+        """The fields tell the truth about the document, whenever the
+        document changes shape under them."""
+        if self.cv_w is None:
+            return
+        self.cv_w.text = str(self.fw) if self.art is not None else ""
+        self.cv_h.text = str(self.fh) if self.art is not None else ""
+
+    def _replace_art(self, new, nfw, nfh):
+        """A whole-document operation lands: point everything at the
+        new strip. The new image is fully built BEFORE the old one goes
+        (dup_frame's order), and the stale memoryview is dropped first."""
+        self.amv = None
+        self.art.destroy()
+        self.art = new
+        self.fw, self.fh = nfw, nfh
+        self.dirty_doc = True
+        self.reflatten()
+        self.refit()
+        self.build_strip()
+        self.dirty = True
+        self._cv_fields()
+
+    def cv_resize(self):
+        if self.art is None or self.cv_w is None:
+            return
+        try:
+            nw = int(self.cv_w.text.strip())
+            nh = int(self.cv_h.text.strip())
+        except ValueError:
+            self.say("width and height are numbers")
+            self._cv_fields()
+            return
+        if not (1 <= nw <= CV_MAX and 1 <= nh <= CV_MAX):
+            self.say("1 to %d a side" % CV_MAX)
+            self._cv_fields()
+            return
+        if (nw, nh) == (self.fw, self.fh):
+            return
+        # Row slices, not pixels: the overlap copies whole, new ground
+        # stays transparent, anchored top-left.
+        new = surfer.image_new(nw * self.frames, nh, 1)
+        nmv = memoryview(new)
+        omv = self.amv
+        span = min(self.fw, nw) * 4
+        for c in range(self.frames):
+            for y in range(min(self.fh, nh)):
+                s = y * self.art.stride + c * self.fw * 4
+                d = y * new.stride + c * nw * 4
+                nmv[d:d + span] = omv[s:s + span]
+        n = self.frames
+        self._replace_art(new, nw, nh)
+        self.say("resized %d frame%s to %dx%d"
+                 % (n, "" if n == 1 else "s", nw, nh))
+
+    def _cv_remap(self, nfw, nfh, xy):
+        """Every cel through `xy(sx, sy) -> (dx, dy)`, into a fresh
+        strip. Per-pixel in Python — a button press, not a frame path."""
+        new = surfer.image_new(nfw * self.frames, nfh, 1)
+        nmv = memoryview(new)
+        omv = self.amv
+        for c in range(self.frames):
+            so = c * self.fw * 4
+            do = c * nfw * 4
+            for sy in range(self.fh):
+                ro = sy * self.art.stride + so
+                for sx in range(self.fw):
+                    dx, dy = xy(sx, sy)
+                    o = ro + sx * 4
+                    d = dy * new.stride + do + dx * 4
+                    nmv[d:d + 4] = omv[o:o + 4]
+        self._replace_art(new, nfw, nfh)
+
+    def cv_rot(self, quarters):
+        if self.art is None:
+            return
+        fw, fh = self.fw, self.fh
+        if quarters == 1:
+            self._cv_remap(fh, fw, lambda sx, sy: (fh - 1 - sy, sx))
+        elif quarters == 2:
+            self._cv_remap(fw, fh,
+                           lambda sx, sy: (fw - 1 - sx, fh - 1 - sy))
+        else:
+            self._cv_remap(fh, fw, lambda sx, sy: (sy, fw - 1 - sx))
+        self.say("rotated every frame %d degrees" % (90 * quarters))
+
+    def cv_flip(self, axis):
+        if self.art is None:
+            return
+        fw, fh = self.fw, self.fh
+        if axis == "h":
+            self._cv_remap(fw, fh, lambda sx, sy: (fw - 1 - sx, sy))
+        else:
+            self._cv_remap(fw, fh, lambda sx, sy: (sx, fh - 1 - sy))
+        self.say("mirrored every frame")
 
     def editing(self):
         """Is a one-finger drag a BRUSH right now? Only on the Edit tab,
@@ -1139,17 +1360,15 @@ class Pixie(ui.App):
             elif t == "fill":
                 self._flood(p[0], p[1])
             elif t == "pick":
-                got = self._read_px(p[0], p[1])
-                self.ink = got
-                self.sw_a.set_color(self._sw(got))
+                self.ink = self._read_px(p[0], p[1])
+                self._redot()
         else:
             if t in ("pen", "mirror", "erase", "lite"):
                 for q in self._pts_line(self.stroke["b"], p):
                     self._daub(q)
             elif t == "pick":
-                got = self._read_px(p[0], p[1])
-                self.ink = got
-                self.sw_a.set_color(self._sw(got))
+                self.ink = self._read_px(p[0], p[1])
+                self._redot()
             self.stroke["b"] = p
         # Shapes preview; everything repaints the grid it draws on.
         self.dirty = True
@@ -1442,6 +1661,7 @@ class Pixie(ui.App):
         self.refit()
         self.build_strip()
         self.dirty = True
+        self._cv_fields()
         if n > 1:
             self.say("%d cels of %dx%d - Save writes the animation tag"
                      % (n, self.fw, self.fh))
@@ -1945,7 +2165,19 @@ class Pixie(ui.App):
     def keys(self):
         """A desktop has no second finger. `+`/`-` zoom about the middle,
         the arrows pan a tenth of the box, `0` is native and `m` is the
-        biggest cell there is."""
+        biggest cell there is.
+
+        ON THE CANVAS TAB the keys feed the focused field instead — a
+        textinput has no keyboard of its own, and a `4` that zoomed the
+        grid while you typed a width would be the tracker's overloading
+        bug without the tracker's excuse."""
+        if self.tabs.value == 2:
+            for k in surfer.keys():
+                if k[0] == surfer.KEY_ENTER:
+                    self.ask("cv_resize")
+                elif self.cv_focus is not None:
+                    self.cv_focus.key(k)
+            return
         for kind, text, _shift, _ctrl in surfer.keys():
             if kind == surfer.KEY_TEXT:
                 if text in ("+", "="):
@@ -2013,11 +2245,21 @@ class Pixie(ui.App):
                 self._retool()
             elif what == "swap":
                 self.ink, self.ink2 = self.ink2, self.ink
-                self.sw_a.set_color(self._sw(self.ink))
-                self.sw_b.set_color(self._sw(self.ink2))
+                self._redot()
             elif what == "noink":
                 self.ink = (0, 0, 0, 0)
-                self.sw_a.set_color(self._sw(self.ink))
+                self._redot()
+            elif what == "cv_resize":
+                self.cv_resize()
+            elif what == "cv_rot":
+                self.cv_rot(arg)
+            elif what == "cv_flip":
+                self.cv_flip(arg)
+            elif what == "cv_focus":
+                self.cv_focus = arg
+                for ti in (self.cv_w, self.cv_h):
+                    if ti is not None:
+                        ti.focus(ti is arg)
             elif what == "saveas":
                 self.open_saveas()
             elif what == "saveas_go":

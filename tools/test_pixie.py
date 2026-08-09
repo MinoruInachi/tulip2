@@ -397,6 +397,12 @@ def tap(x, y):
     app.frame()
 
 
+def tap_cels():
+    """Cels lives on the Animation page now, so its rect is reported."""
+    r = app.anim_ctl["cels"]
+    tap(r[0] + r[2] // 2, r[1] + r[3] // 2)
+
+
 # ---------------------------------------------------------------- Files
 # The dialog is ui.pick now — its mechanics are covered once, in
 # make test-pick. What is pixie's is the FILTER and what OK does with
@@ -665,7 +671,7 @@ check("a bare sheet opens as ONE picture — pixie never guesses",
 check("...but the width being N squares earns the hint",
       "Cels" in app.note_text, app.note_text)
 
-tap(552, 22)                              # the Cels button in the bar (x 512..592)
+tap_cels()
 check("Cels opens the sheet", bool(app.sheet) and bool(app.sheet_rows),
       len(app.sheet_rows))
 counts = [r[0] for r in app.sheet_rows]
@@ -684,7 +690,7 @@ tap(30, pixie.H - 20)                     # well outside the panel
 check("a tap anywhere else closes it", not app.sheet)
 
 # Tap a count through the dispatch: the slice, and everything downstream.
-tap(552, 22)
+tap_cels()
 _r = [r for r in app.sheet_rows if r[0] == SN][0]
 tap(_r[1] + _r[3] // 2, _r[2] + _r[4] // 2)
 check("tapping a count slices the picture",
@@ -704,7 +710,7 @@ check("...and the grid shows the cel the slice made",
       hex(canvas_px(ox + cell // 2, oy + cell // 2)))
 
 # fps lives on the same sheet, nudged rather than typed.
-tap(552, 22)
+tap_cels()
 _fx = app.sheet_ctl["fps+"]
 tap(_fx[0] + _fx[2] // 2, _fx[1] + _fx[3] // 2)
 tap(_fx[0] + _fx[2] // 2, _fx[1] + _fx[3] // 2)
@@ -726,7 +732,7 @@ check("...with the cel size the sheet promised",
       ti and (ti["fw"], ti["fh"]))
 
 # ...and slicing back to 1 un-tags it: a plain PNG again.
-tap(552, 22)
+tap_cels()
 _r = [r for r in app.sheet_rows if r[0] == 1][0]
 tap(_r[1] + _r[3] // 2, _r[2] + _r[4] // 2)
 check("slicing back to 1 makes it one picture again", app.frames == 1,
@@ -1002,7 +1008,73 @@ check("the hand gives the finger back to panning", not app.editing())
 _r = app.tool_ctl[2]
 tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
 check("a pen size is a tap away", app.pen == 2, app.pen)
+check("...and the size squares wear the ink", len(app.size_dots) == 4,
+      len(app.size_dots))
 app.pen = 1
+app.tabs.value = 0
+app.frame()
+
+# ------------------------------------------------- the Canvas tab
+# Resize, quarter turns and mirrors, EVERY frame at once — verified by
+# a marker pixel whose journey through the operations is arithmetic.
+CV2 = surfer.image_new(4 * 2, 6, 1)       # two cels of 4x6
+CV2.fill(SCOL[0], 0, 0, 4, 6)
+CV2.fill(SCOL[1], 4, 0, 4, 6)
+app.adopt(CV2, "cv", {"frames": 2, "fps": 5})
+app._put_px(1, 2, (0, 0, 0, 255))         # the marker, cel 0 at (1,2)
+app._edited()
+app.tabs.value = 2
+app.frame()
+check("the Canvas fields tell the document's truth",
+      app.cv_w.text == "4" and app.cv_h.text == "6",
+      (app.cv_w.text, app.cv_h.text))
+
+# Resize by TYPING — the field is fed through the real key path, and
+# Enter commits.
+_f = app.cv_ctl["width"]
+tap(_f[0] + _f[2] // 2, _f[1] + _f[3] // 2)
+check("tapping a field focuses it", app.cv_focus is app.cv_w)
+for _ in range(6):
+    feed(surfer.KEY_BACKSPACE)
+feed(surfer.KEY_TEXT, "6")
+feed(surfer.KEY_ENTER)
+app.frame()
+app.frame()
+check("Enter resizes EVERY frame", app.fw == 6 and app.fh == 6
+      and app.frames == 2, (app.fw, app.fh, app.frames))
+check("...keeping the old pixels top-left",
+      app._read_px(1, 2) == BLACK
+      and app._read_px(0, 0) == exp565(SCOL[0]), app._read_px(1, 2))
+check("...and the new ground is transparent",
+      app._read_px(5, 0)[3] == 0, app._read_px(5, 0))
+app.goto(1)
+check("...in the second frame too",
+      app._read_px(0, 0) == exp565(SCOL[1]) and app._read_px(5, 0)[3] == 0,
+      app._read_px(0, 0))
+app.goto(0)
+
+# Rotate 90: (sx, sy) -> (fh-1-sy, sx), so the marker (1,2) lands at
+# (3,1) in a 6x6 cel.
+_r = app.cv_ctl["90"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("rotate moves the marker where the arithmetic says",
+      app._read_px(3, 1) == BLACK, app._read_px(3, 1))
+# Mirror horizontally: (3,1) -> (2,1).
+_r = app.cv_ctl["flip h"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("flip h reflects it", app._read_px(2, 1) == BLACK,
+      app._read_px(2, 1))
+check("...and everything is marked unsaved", app.dirty_doc)
+
+# A non-square rotate swaps the cel's dimensions.
+CV3 = surfer.image_new(4, 6, 1)
+CV3.fill(SCOL[2])
+app.adopt(CV3, "cv3")
+_r = app.cv_ctl["90"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("a 4x6 rotates into a 6x4",
+      (app.fw, app.fh) == (6, 4) and app.cv_w.text == "6",
+      (app.fw, app.fh, app.cv_w.text))
 app.tabs.value = 0
 app.frame()
 

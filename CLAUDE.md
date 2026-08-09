@@ -1237,23 +1237,45 @@ atlas draws a result with `frames > 1` as a `surfer.filmstrip` at
 `ANIM_FPS`, so the grid shows a walk cycle walking.
 
 `pixie` is the pixel editor: a narrow left column under TABS, and the
-zoomable grid — most of the screen now — on the right. The **Frame**
-tab is the reference view (the WHOLE picture, at its own size where it
-fits the pane and scaled DOWN where it does not, because a pane that
-clips lies about how much picture there is: the bird sheet's 1:1 crop
-landed exactly on cell boundaries and ten frames read as eight) plus
-the cel strip, one FIXED row that sized the column —
+zoomable grid — most of the screen now — on the right. The
+**Animation** tab is the reference view (the WHOLE picture, at its own
+size where it fits the pane and scaled DOWN where it does not, because
+a pane that clips lies about how much picture there is: the bird
+sheet's 1:1 crop landed exactly on cell boundaries and ten frames read
+as eight), the Play and Cels buttons — they act on the animation, so
+they live on its page rather than in the top bar among the file
+operations — plus the cel strip, one FIXED row that sized the column:
 `< [cel][cel] > [new copy][delete]`, every control keeping its place
 whatever the count. The fitted copy is made once per document
 (`image_scale`, the compositor's own transform), never per redraw, and
 the Play preview wears the same fit in the same place so pressing Play
 does not jump the picture.
 
+The **Canvas** tab is the document as a WHOLE: width and height fields
+(typed, Enter or `resize` commits — refused outside 1..512, and the
+fields re-read the truth on every document change), quarter-turn
+rotates and the two mirrors. Every operation applies to EVERY frame,
+which is why they are their own tab — a strip whose cels disagree
+about their size is not a strip. Resize anchors top-left, crops what
+falls off and pads new ground transparent, by row slices; rotate and
+mirror are one per-pixel remap into a fresh strip (a button press, not
+a frame path), built fully before the old strip goes — dup_frame's
+order. Rotation is quarter turns AND NOTHING ELSE, the machine's own
+rule (`sprite.rot` raises on anything finer): a 45-degree turn of a
+raster needs resampling, and resampled pixel art is mush. On this tab
+the keyboard feeds the focused field, not the zoom keys — a `4` that
+zoomed the grid while you typed a width would be the tracker's
+column-overloading bug without the tracker's excuse.
+
 The **Edit** tab is piskel's toolbar, tulip's parts: pen, mirror pen,
 bucket, eraser, line, rectangle, ellipse, hand, dropper, lighten; pen
-sizes 1..4; a permanent colour picker (not a popup — the page has the
-room) and an ink pair with swap, where `no ink` makes the primary
-transparent so the shape tools can erase too. On that tab a one-finger
+sizes 1..4, drawn as SQUARES OF INK rather than numerals — a brush is
+a picture of itself, and the squares wear the selected colour so they
+double as a swatch; a permanent colour picker (not a popup — the page
+has the room; everything beside and below it is placed from what the
+picker MEASURED, because the first cut eyeballed it and the buttons
+landed on the picker's face) and an ink pair with swap, where `no ink`
+makes the primary transparent so the shape tools can erase too. On that tab a one-finger
 drag IS the tool (`hand` gives it back to panning; a two-finger pinch
 still zooms either way — a second finger cancels the stroke rather
 than drawing with it). Three things structural:
