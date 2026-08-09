@@ -823,6 +823,51 @@ app.frame()
 app.frame()
 check("Esc closes it", not app.sheet)
 
+# ------------------------------------------------- the strip's steppers
+# Ten cels in a window that holds four: the window has always FOLLOWED
+# the selection — which served the keyboard's [ and ] and nobody else,
+# because a tap only reaches the buttons drawn, so on the glass the
+# cels past the window could not be gotten to at all. The steppers are
+# that door, and they are driven here by TAPS for exactly that reason.
+ten = surfer.image_new(8 * 10, 8, 1)
+TCOL = []
+for i in range(10):
+    c = surfer.rgb(20 + i * 22, 60 + i * 18, 240 - i * 20)
+    TCOL.append(c)
+    ten.fill(c, i * 8, 0, 8, 8)
+app.adopt(ten, "ten", {"frames": 10, "fps": 8})
+check("more cels than fit grows the two steppers",
+      "<" in app.strip_ctl and ">" in app.strip_ctl
+      and len(app.strip_shown) < 10,
+      (app.strip_shown, list(app.strip_ctl)))
+
+
+def tap_ctl(name):
+    r = app.strip_ctl[name]
+    tap(r[0] + r[2] // 2, r[1] + r[3] // 2)
+
+
+for _ in range(12):                       # more taps than cels: the clamp
+    tap_ctl(">")
+check("> walks the selection to the LAST cel, window following",
+      app.cel == 9 and app.strip_shown[-1] == 9,
+      (app.cel, app.strip_shown))
+tap_ctl("<")
+check("...and < walks it back", app.cel == 8, app.cel)
+
+# The two words act on the cel you are standing on.
+tap_ctl("copy")
+check("copy duplicates the current cel", app.frames == 11, app.frames)
+tap_ctl("delete")
+check("...and delete drops it again", app.frames == 10, app.frames)
+
+few = surfer.image_new(8 * 3, 8, 1)
+few.fill(TCOL[0])
+app.adopt(few, "few", {"frames": 3})
+check("a strip that fits keeps no steppers",
+      "<" not in app.strip_ctl and ">" not in app.strip_ctl,
+      list(app.strip_ctl))
+
 # ------------------------------------------------- art.image_anim
 # The same job from CODE: a bare sheet the CALLER slices, for an app
 # that ships one rather than a person looking at one. A filmstrip walks

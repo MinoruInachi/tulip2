@@ -1357,6 +1357,16 @@ file is (see the format above). Four things that shape the app:
 - **A NEW CEL IS A COPY of the one you are on**, landing next to it
   rather than at the end — which is how cel animation is drawn, and the
   only way to make an animation here at all until there is a brush.
+  The strip's buttons say so now — `copy` and `delete`, which were `+`
+  and `x`, and an `x` beside a picture reads as "close". And **the
+  strip's window has a door a finger can open**: it always followed the
+  SELECTED cel, which served the keyboard's `[` `]` and nobody else — a
+  tap only reaches the buttons drawn, so on the glass the cels past the
+  window simply could not be reached. `<` `>` steppers appear when
+  there are more cels than fit (both together, atlas's pager rule) and
+  step the selection, so the window follows for free; the ends clamp,
+  a scrollbar at its stop. The task bar grew its `>>` for the identical
+  reason.
   `Play` runs the whole thing over the native pane through surfer's
   filmstrip, because a row of stills cannot tell you whether a cycle
   reads.

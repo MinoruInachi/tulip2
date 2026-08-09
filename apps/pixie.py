@@ -148,6 +148,10 @@ NAT_W, NAT_H = BOX_X - 24, H - BAR_H - 10 - 30 - STRIP_H
 STRIP_Y = NAT_Y + NAT_H + 4
 CAP_Y = STRIP_Y + STRIP_H + 2   # the caption sits UNDER the strip
 THUMB = 44               # the picture inside a strip button
+PG = 48                  # a strip stepper: 7.2 mm on the 169 dpi panel,
+                         # past Apple's 6.9 mm floor — and it costs no
+                         # cel: 44 and 48 both leave four showing when
+                         # the strip pages
 
 # A cell you can hit. The panel is 1024x600 over 7 inches — 169 dpi, so a
 # pixel is 0.15 mm — and 48 px is 7.2 mm, past Apple's 6.9 mm floor and
@@ -263,6 +267,7 @@ class Pixie(ui.App):
         self.thumbs = []          # the frame strip's nodes
         self.strip_first = 0      # first cel the strip is showing
         self.strip_shown = []     # ...and which, for a test to read back
+        self.strip_ctl = {}       # "<" ">" "copy" "delete" -> (x,y,w,h)
         self.play = None          # the filmstrip that previews it
         self.playing = False
         self.pending = None       # what a strip button asked for
@@ -637,9 +642,10 @@ class Pixie(ui.App):
         del self.thumbs[:]
 
     def build_strip(self):
-        """One button per cel, plus `+` to copy this one and `x` to drop
-        it. Rebuilt whole rather than patched: it changes only when the
-        DOCUMENT changes, which is a keystroke and not a frame."""
+        """One button per cel, `copy` and `delete` for the current one,
+        and `<` `>` steppers when there are more cels than fit. Rebuilt
+        whole rather than patched: it changes only when the DOCUMENT
+        changes, which is a keystroke and not a frame."""
         self.drop_thumbs()
         n = self.frames
         # A cel button is the whole strip height, with the picture drawn
@@ -648,14 +654,41 @@ class Pixie(ui.App):
         # thumbnail of 44.
         bw = STRIP_H
         room = NAT_W - 2 * bw - 8
-        show = max(1, min(n, max(1, room // bw)))
+        show = max(1, room // bw)
+        # THE WINDOW NEEDS A DOOR A FINGER CAN OPEN. It has always
+        # followed the SELECTED cel, which serves the keyboard's [ and ]
+        # — and served nobody else: a tap only reaches the buttons
+        # drawn, so on the glass the cels past the window simply could
+        # not be gotten to. The task bar hit the identical problem and
+        # grew its pager. `<` `>` step the selection the way [ ] do, so
+        # the window follows for free; both appear together and stay
+        # (atlas's rule — a control that comes and goes moves its
+        # neighbour under your finger), and a step past either end is
+        # clamped by goto, a scrollbar at its stop.
+        paged = n > show
+        x0 = NAT_X
+        if paged:
+            room -= 2 * (PG + 4)
+            show = max(1, room // bw)
+            x0 = NAT_X + PG + 4
+        show = min(n, show)
         self.strip_first = min(self.strip_first, max(0, n - show))
         if self.cel < self.strip_first:
             self.strip_first = self.cel
         elif self.cel >= self.strip_first + show:
             self.strip_first = self.cel - show + 1
         self.strip_shown = []
-        x = NAT_X
+        self.strip_ctl = {}
+        if paged:
+            for lbl, d, bx in (("<", -1, NAT_X),
+                               (">", 1, x0 + show * bw)):
+                b = surfer.button(bx, STRIP_Y, PG, STRIP_H - 4, lbl)
+                b.callback = (lambda _v, d=d:
+                              self.ask("pick", self.cel + d))
+                self.ui.add(b)
+                self.thumbs.append(b)
+                self.strip_ctl[lbl] = (bx, STRIP_Y, PG, STRIP_H - 4)
+        x = x0
         for k in range(show):
             i = self.strip_first + k
             if i >= n:
@@ -680,13 +713,16 @@ class Pixie(ui.App):
             self._pick(g, i)
             x += bw
         # ASK, never act: these run inside surfer's touch dispatch and
-        # what they do rebuilds the very group being walked.
-        for label, want, bx in (("+", "dup", NAT_X + NAT_W - 2 * bw),
-                                ("x", "del", NAT_X + NAT_W - bw)):
+        # what they do rebuilds the very group being walked. They SAY
+        # what they do, too — they were `+` and `x`, and an `x` beside a
+        # picture reads as "close", not "drop this frame".
+        for label, want, bx in (("copy", "dup", NAT_X + NAT_W - 2 * bw),
+                                ("delete", "del", NAT_X + NAT_W - bw)):
             b = surfer.button(bx, STRIP_Y, bw - 4, STRIP_H - 4, label)
             b.callback = lambda _v, w=want: self.ask(w)
             self.ui.add(b)
             self.thumbs.append(b)
+            self.strip_ctl[label] = (bx, STRIP_Y, bw - 4, STRIP_H - 4)
 
     def _pick(self, node, i):
         down = [0, 0]
