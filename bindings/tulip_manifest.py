@@ -185,6 +185,8 @@ module("forest_assets.py", base_path=EX)
 # A8 tint colour cycling, on the hardware's one-entry palette
 module("pulse.py", base_path=APPS)
 module("padtest.py", base_path=APPS)
+# surfer.text_image watched working: three bakes, scales breathing
+module("textscale.py", base_path=APPS)
 # multitouch scribble pad, for looking at the touchscreen
 module("paint.py", base_path=APPS)
 # every surfer widget on one screen, with live readouts
