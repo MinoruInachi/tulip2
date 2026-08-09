@@ -1138,6 +1138,24 @@ import art                                                     # noqa: E402
 with open(DRAWER + "/sheet.png", "wb") as f:
     f.write(bare)                          # the untagged original again
 art.forget()
+# art.node on BOTH kinds — the one call every generated app uses, and
+# the one call no test drove: the cache rework changed _decoded's
+# shape and node() kept unpacking the old one, which took plop_splat
+# down with "too many values to unpack" while image() and frames()
+# (they index) sailed on.
+_still = art.node("sheet.png", 5, 7)
+check("art.node returns a sprite for a bare sheet",
+      _still is not None and _still.w == SW2 * SN and _still.x_pos == 5,
+      _still and (_still.w, _still.x_pos))
+_still.destroy()
+with open(DRAWER + "/tagged.png", "wb") as f:
+    f.write(anim.tag(bare, {"frames": SN, "fps": 9}))
+_anim = art.node("tagged.png", 0, 0)
+check("...and a playing filmstrip for a tagged one",
+      _anim is not None and _anim.w == SW2 and abs(_anim.fps - 9) < 0.01,
+      _anim and (_anim.w, _anim.fps))
+_anim.destroy()
+art.forget()
 fsp = art.image_anim("sheet.png", SW2, SH2, fps=12)
 check("art.image_anim slices a bare sheet from code",
       fsp is not None and fsp.w == SW2 and fsp.h == SH2,

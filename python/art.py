@@ -182,7 +182,7 @@ def node(name, x=0, y=0):
     rule, because a stored width that disagreed with the actual pixels
     would draw garbage with no way to tell which of the two was right.
     """
-    img, info = _decoded(name)
+    img, info, _sig = _decoded(name)
     n = (info or {}).get("frames", 1)
     if n > 1 and img.w:
         fw = img.w // n
