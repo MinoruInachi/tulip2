@@ -1014,6 +1014,70 @@ app.pen = 1
 app.tabs.value = 0
 app.frame()
 
+# ------------------------------------------------- undo
+# A step is a STROKE, banked on release and only when it changed a
+# pixel; restoring walks the same reflatten path dup uses, so the
+# grid, the pane and the thumbs all agree afterwards.
+app.tabs.value = 1
+app.frame()
+_r = app.tool_ctl["pen"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+app.ink = (0, 0, 0, 255)      # the dropper test left its pick behind
+UD = surfer.image_new(8, 8, 1)
+UD.fill(SCOL[3])
+app.adopt(UD, "ud")
+check("opening a document clears the undo stack", not app.undo_stack)
+app.zoom_to(pixie.MAX_CELL, pixie.BOX_X, pixie.BOX_Y)
+app.render()
+stroke((2, 2))
+check("a stroke banks one undo step", len(app.undo_stack) == 1,
+      len(app.undo_stack))
+stroke((5, 5))
+check("...one per stroke", len(app.undo_stack) == 2,
+      len(app.undo_stack))
+_r = app.tool_ctl["undo"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("undo takes back the LAST stroke and only it",
+      app._read_px(5, 5) == exp565(SCOL[3])
+      and app._read_px(2, 2) == BLACK,
+      (app._read_px(5, 5), app._read_px(2, 2)))
+check("...and the flat followed", src_px(5, 5) == SCOL[3],
+      hex(src_px(5, 5)))
+surfer._key(surfer.KEY_TEXT, "z", False)
+app.frame()
+check("z undoes the stroke before it too",
+      app._read_px(2, 2) == exp565(SCOL[3]), app._read_px(2, 2))
+check("...and the stack is spent", not app.undo_stack)
+surfer._key(surfer.KEY_TEXT, "z", False)
+app.frame()
+check("an empty stack says so instead of crashing",
+      "nothing" in app.note_text, app.note_text)
+# The dropper edits nothing, so it banks nothing.
+_r = app.tool_ctl["pick"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+stroke((1, 1))
+check("a pick banks no step", not app.undo_stack, len(app.undo_stack))
+# The bucket banks like anything else.
+_r = app.tool_ctl["fill"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+app.ink = (0, 0, 0, 255)
+stroke((3, 3))
+check("a flood is one step", len(app.undo_stack) == 1
+      and app._read_px(0, 0) == BLACK, len(app.undo_stack))
+surfer._key(surfer.KEY_TEXT, "z", False)
+app.frame()
+check("...and one undo drains it whole",
+      app._read_px(0, 0) == exp565(SCOL[3]), app._read_px(0, 0))
+# A shape change clears the stack: a snapshot of cel 3 means nothing
+# after the cels renumber.
+stroke((4, 4))
+app.dup_frame()
+check("dup clears the undo stack", not app.undo_stack,
+      len(app.undo_stack))
+app.del_frame()
+app.tabs.value = 0
+app.frame()
+
 # ------------------------------------------------- the Canvas tab
 # Resize, quarter turns and mirrors, EVERY frame at once — verified by
 # a marker pixel whose journey through the operations is arithmetic.

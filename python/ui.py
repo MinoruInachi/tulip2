@@ -1447,17 +1447,42 @@ class UIScreen:
         _build_bar()
         _front_bar()
         if self.activate_cb is not None:
-            self.activate_cb(self)
+            # Netted for deactivate's reason: an activate hook that
+            # throws must not stop the screen it belongs to from
+            # ARRIVING — the switch has already happened.
+            try:
+                self.activate_cb(self)
+            except Exception as e:            # noqa: BLE001
+                self._hook_crashed("activate", e)
         return self
 
+    def _hook_crashed(self, hook, e):
+        tb = tb_text(e)
+        print("%s's %s hook crashed:" % (self.name, hook))
+        print(tb, end="")
+        note_crash(getattr(self, "app", self.name), self.name, tb)
+
     def deactivate(self):
-        """Off screen, still alive. No frames from here until present()."""
+        """Off screen, still alive. No frames from here until present().
+
+        THE HOOK IS NETTED, and the net is load-bearing: present() runs
+        the outgoing screen's deactivate, and present() is also how the
+        CRASH HANDLER puts the REPL back after an app dies. A hook that
+        throws there escapes through the handler and takes the whole
+        machine down — reported exactly that way, a generated app whose
+        build() died before `self.snd` existed throwing AttributeError
+        out of the recovery itself, burying the original traceback
+        under the secondary one. Printed and recorded for `fix`; the
+        switch completes regardless."""
         if not self.active:
             return
         self.active = False
         self.group.hidden = True
         if self.deactivate_cb is not None:
-            self.deactivate_cb(self)
+            try:
+                self.deactivate_cb(self)
+            except Exception as e:            # noqa: BLE001
+                self._hook_crashed("deactivate", e)
 
     def quit(self):
         """Gone for good: hooks run, nodes freed, slot released.

@@ -196,6 +196,13 @@ THUMB = 44               # the picture inside a strip button
 # rather than pretending to be per-frame.
 CV_MAX = 512             # a side, in pixels; frames multiply the width
 
+# Undo keeps whole-CEL snapshots — every Edit tool acts inside one cel,
+# the bucket included, so a cel is the natural unit and the restore is
+# one memcpy-shaped loop. Twelve deep: a 64x64 cel is 16 KB a step, and
+# even the CV_MAX worst case stays inside what the machine can carry
+# for a button that saves a drawing.
+UNDO_MAX = 12
+
 NOTE_H = 34              # the status plate over the grid box
 NOTE_MS = 3500           # ...and how long a timed message stays up
 
@@ -327,6 +334,9 @@ class Pixie(ui.App):
         self.ink2 = (0, 0, 0, 0)          # secondary — transparent
         self.stroke = None        # {"a": (sx, sy), "b": (sx, sy)}
         self.px_dirty = False     # pixels changed this frame
+        self.undo_stack = []      # (cel, (fw, fh), bytes) — see UNDO_MAX
+        self.snap = None          # the cel as it was when a stroke began
+        self.touched = False      # ...and whether the stroke changed it
         self.amv = None           # memoryview of art
         self.chk = 2              # the checker pitch flat was baked with
         self.tool_ctl = {}        # palette rects, for a test's finger
@@ -656,6 +666,7 @@ class Pixie(ui.App):
             img = conv
         self.art = img
         self.stroke = None
+        self._undo_clear()
         self.frames = int((info or {}).get("frames") or 1)
         if self.frames < 1 or img.w // self.frames < 1:
             self.frames = 1
@@ -914,6 +925,10 @@ class Pixie(ui.App):
             # ONE decode for the whole palette — a sprite is an image
             # plus a set_src rectangle, appicon's rule.
             self.icon_img = surfer.image(pixie_icons.ATLAS)
+        un = surfer.button(252, 4, 78, 36, "undo")
+        un.callback = lambda _v: self.ask("undo")
+        ep.add(un)
+        self.tool_ctl["undo"] = (PAGE_OX + 252, PAGE_OY + 4, 78, 36)
         ep.add(surfer.label("size", 6, 12, C_DIM, ui.FONT_SMALL))
         # The size buttons are SQUARES OF INK, not numerals: a brush is
         # a picture of itself, and the squares wear the selected colour
@@ -1129,6 +1144,7 @@ class Pixie(ui.App):
         self.art = new
         self.fw, self.fh = nfw, nfh
         self.dirty_doc = True
+        self._undo_clear()
         self.reflatten()
         self.refit()
         self.build_strip()
@@ -1276,6 +1292,7 @@ class Pixie(ui.App):
         self.pmv[fo] = c & 0xff
         self.pmv[fo + 1] = c >> 8
         self.px_dirty = True
+        self.touched = True
 
     def _read_px(self, sx, sy):
         gx = self.cel * self.fw + sx
@@ -1386,6 +1403,64 @@ class Pixie(ui.App):
                     down = m
                 x += 1
 
+    # ---- undo
+    # A step is a STROKE — down to up, the bucket and the shapes
+    # included — and what it keeps is the CEL as it was when the stroke
+    # began, since every Edit tool acts inside one cel. Pushed on
+    # release, and only when the stroke actually changed a pixel, so a
+    # tap that drew nothing never eats a slot. The stack clears when
+    # the document changes SHAPE (open, slice, dup, del, canvas ops):
+    # a snapshot of cel 3 means nothing after a delete renumbers the
+    # cels.
+    def _snap_cel(self):
+        fw4 = self.fw * 4
+        base = self.cel * fw4
+        out = bytearray(fw4 * self.fh)
+        for y in range(self.fh):
+            s = y * self.art.stride + base
+            out[y * fw4:(y + 1) * fw4] = self.amv[s:s + fw4]
+        return (self.cel, (self.fw, self.fh), bytes(out))
+
+    def _push_snap(self):
+        """The end of a stroke, however it ended — release, a second
+        finger, a cel change mid-drag. Idempotent: no snapshot or no
+        change means no step."""
+        if self.snap is not None and self.touched:
+            self.undo_stack.append(self.snap)
+            if len(self.undo_stack) > UNDO_MAX:
+                self.undo_stack.pop(0)
+        self.snap = None
+        self.touched = False
+
+    def _undo_clear(self):
+        del self.undo_stack[:]
+        self.snap = None
+        self.touched = False
+
+    def undo(self):
+        if self.art is None or not self.undo_stack:
+            self.say("nothing to undo")
+            return
+        cel, dims, px = self.undo_stack.pop()
+        if dims != (self.fw, self.fh) or cel >= self.frames:
+            return               # unreachable while _undo_clear holds
+        # Stand on the cel being restored, or an undo of a stroke made
+        # two cels ago changes pixels nobody is looking at.
+        self.cel = cel
+        fw4 = self.fw * 4
+        base = cel * fw4
+        for y in range(self.fh):
+            d = y * self.art.stride + base
+            self.amv[d:d + fw4] = px[y * fw4:(y + 1) * fw4]
+        self.art.flush()
+        self.dirty_doc = True
+        # The dup/del path: flat is derived, so rebuild it and everyone
+        # pointing at it rather than patching pixels twice.
+        self.reflatten()
+        self.build_strip()
+        self.dirty = True
+        self.say("undone - %d more" % len(self.undo_stack))
+
     def _cel_at(self, x, y):
         """Screen point -> cel pixel, or None outside the cel."""
         if self.flat is None or not (BOX_X <= x < W and BOX_Y <= y < H):
@@ -1403,6 +1478,11 @@ class Pixie(ui.App):
         t = self.tool
         if self.stroke is None:
             self.stroke = {"a": p, "b": p}
+            if t != "pick":
+                # BEFORE the first daub: this is the picture undo
+                # restores.
+                self.snap = self._snap_cel()
+                self.touched = False
             if t in ("pen", "mirror", "erase", "lite"):
                 self._daub(p)
             elif t == "fill":
@@ -1427,6 +1507,7 @@ class Pixie(ui.App):
         if s is not None and t in ("line", "rect", "oval"):
             for q in self._shape_pts(t, s["a"], s["b"]):
                 self._stamp(q[0], q[1])
+        self._push_snap()
         self.dirty = True
 
     def _edited(self):
@@ -1459,6 +1540,7 @@ class Pixie(ui.App):
             return
         self.cel = i
         self.stroke = None        # a stroke belongs to ONE cel
+        self._push_snap()
         self.clamp()
         self.build_strip()
         self.dirty = True
@@ -1487,6 +1569,7 @@ class Pixie(ui.App):
         self.frames = n
         self.cel += 1
         self.dirty_doc = True
+        self._undo_clear()
         self.reflatten()
         self.build_strip()
         self.dirty = True
@@ -1508,6 +1591,7 @@ class Pixie(ui.App):
         self.frames = n
         self.cel = min(self.cel, n - 1)
         self.dirty_doc = True
+        self._undo_clear()
         self.reflatten()
         self.build_strip()
         self.dirty = True
@@ -1705,6 +1789,7 @@ class Pixie(ui.App):
         self.cel = 0
         self.strip_first = 0
         self.dirty_doc = True
+        self._undo_clear()
         self.reflatten()
         self.refit()
         self.build_strip()
@@ -2153,7 +2238,11 @@ class Pixie(ui.App):
 
         if len(mine) >= 2:
             self.g1 = None
-            self.stroke = None    # a second finger is a pinch, not art
+            if self.stroke is not None:
+                # A second finger is a pinch, not art — but a pen's
+                # daubs already landed, so the step still banks.
+                self.stroke = None
+                self._push_snap()
             (ax, ay), (bx, by) = mine[0], mine[1]
             dx, dy = bx - ax, by - ay
             d = (dx * dx + dy * dy) ** 0.5
@@ -2248,6 +2337,10 @@ class Pixie(ui.App):
                     self.dup_frame()
                 elif text == "s":
                     self.save()
+                elif text in ("z", "\x1a"):
+                    # z, and ctrl-z as its control character — the
+                    # chord every hand tries first.
+                    self.undo()
             elif kind == surfer.KEY_LEFT:
                 self.pan(BOX_W // 10, 0)
             elif kind == surfer.KEY_RIGHT:
@@ -2287,7 +2380,10 @@ class Pixie(ui.App):
             elif what == "tool":
                 self.tool = arg
                 self.stroke = None
+                self._push_snap()
                 self._retool()
+            elif what == "undo":
+                self.undo()
             elif what == "pen_size":
                 self.pen = arg
                 self._retool()

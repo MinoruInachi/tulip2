@@ -81,7 +81,13 @@ def _check():
     _s["step"] += 1
     step = _s["step"]
 
-    if step == 3:                       # frame() crashed two frames ago
+    # THE STEPS ARE PACKED, and the packing is load-bearing: a scripted
+    # run exits at the end of any frame past the tenth that finds the
+    # REPL current — which is exactly what every recovery makes true,
+    # ON the crash frame itself (app_frame is skipped there, the whole
+    # _tick aborted). So the last crash has to land by frame 10 or its
+    # verification never runs. No idle steps.
+    if step == 1:                       # frame() crashed last frame
         _gone("crasher", _s["victim"], "frame")
         # now the touch path: a full-screen rect whose handler throws
         scr = ui.UIScreen("toucher")
@@ -90,14 +96,27 @@ def _check():
         r.on_touch = _boom_touch
         scr.add(r)
         scr.present()
-    elif step == 4:
+    elif step == 2:
         # dispatched synchronously, so this raises right here — out of
         # app_frame instead of out of surfer.tick(), but into the same
         # try, which is the whole point of catching it at the host.
         surfer._touch(ui.W // 2, ui.APP_H // 2, surfer.TOUCH_DOWN)
         _fail("touch: the handler did not raise")
-    elif step == 5:
+    elif step == 3:
         _gone("toucher", _s["toucher"], "touch")
+        # THE RECOVERY ITSELF must survive a broken app: the handler
+        # puts the REPL back through present(), present() runs the dead
+        # app's deactivate hook, and a hook that throws there used to
+        # escape through the handler and take the machine with it —
+        # burying the ORIGINAL traceback under the secondary one. The
+        # shape reported: a generated app whose build() died before
+        # `self.snd` existed, throwing AttributeError out of its own
+        # deactivate during the crash handler's cleanup.
+        scr = ui.UIScreen("hooky", frame=_boom, deactivate=_boom_deact)
+        _s["hooky"] = scr
+        scr.present()
+    elif step == 4:
+        _gone("hooky", _s["hooky"], "hook")
         sys.stdout.write("CRASH-TEST %s\n"
                          % ("OK" if not _s["fails"] else "FAIL"))
         return False                    # ... and hand the loop back
@@ -106,6 +125,10 @@ def _check():
 
 def _boom_touch(_phase, _x, _y):
     raise ValueError("a touch handler is app code too")
+
+
+def _boom_deact(_scr):
+    raise AttributeError("'FaceBall' object has no attribute 'snd'")
 
 
 ui.UIScreen("bystander")
