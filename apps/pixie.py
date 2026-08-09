@@ -140,6 +140,11 @@ import fs
 import net
 import ui
 
+try:
+    import pixie_icons           # piskel's tool art, baked by the
+except ImportError:              # generator — text labels without it,
+    pixie_icons = None           # the taskbar's fallback rule
+
 W, H = ui.W, ui.APP_H
 
 BAR_H = 44
@@ -313,6 +318,8 @@ class Pixie(ui.App):
         self.tool_rects = {}      # tool -> plate rect (recoloured)
         self.size_rects = {}      # size -> plate rect
         self.sw_a = self.sw_b = None      # the two colour swatches
+        self.icon_img = None      # piskel's tool atlas, decoded once
+        self.icon_sprites = []    # ...and who is drawing from it
         self.play = None          # the filmstrip that previews it
         self.playing = False
         self.pending = None       # what a strip button asked for
@@ -858,12 +865,20 @@ class Pixie(ui.App):
     def build_tools(self):
         """The tool palette, on the Edit page.
 
-        DRAWN buttons throughout (a group, a plate rect, a label),
+        DRAWN buttons throughout (a group, a plate rect, the picture),
         because a tool button has a SELECTED state and surfer's button
         has not — the plate recolours, atlas's disabled-button trade in
-        the other direction. Piskel's selections, lasso, dither and
+        the other direction. The pictures are PISKEL'S OWN tool icons
+        (assets/piskel, Apache-2.0, baked into one atlas) — white
+        strokes drawn for a dark toolbar, which this is; a build that
+        never ran the generator gets text labels instead, the task
+        bar's fallback rule. Piskel's selections, lasso, dither and
         colour-swap bucket are not here yet; what is here draws."""
         ep = self.epage
+        if pixie_icons is not None:
+            # ONE decode for the whole palette — a sprite is an image
+            # plus a set_src rectangle, appicon's rule.
+            self.icon_img = surfer.image(pixie_icons.ATLAS)
         ep.add(surfer.label("size", 6, 12, C_DIM, ui.FONT_SMALL))
         for i in range(4):
             self._pal_btn(ep, 56 + i * 48, 4, 42, 36, str(i + 1),
@@ -874,40 +889,52 @@ class Pixie(ui.App):
                  ("lite", "lite"))
         for k, (name, lbl) in enumerate(tools):
             bx = 2 + (k % 4) * 84
-            by = 48 + (k // 4) * 46
-            self._pal_btn(ep, bx, by, 80, 42, lbl, ("tool", name),
-                          self.tool_rects, name)
+            by = 48 + (k // 4) * 54
+            self._pal_btn(ep, bx, by, 80, 50, lbl, ("tool", name),
+                          self.tool_rects, name, icon=name)
         # THE COLOUR IS A PERMANENT PICKER, not a popup: the page has
         # the room, and a control that is always there needs no second
         # modal system. It sets the PRIMARY ink; `swap` exchanges the
         # pair, `no ink` makes the primary transparent (drawing
         # transparent IS erasing, which is what makes the shape tools
         # able to erase too).
-        cp = surfer.colorpicker(2, 196, 170)
+        cp = surfer.colorpicker(2, 212, 170)
         cp.callback = self._ink_picked
         ep.add(cp)
-        self.sw_b = surfer.rect(216, 196, 44, 44, self._sw(self.ink2))
-        self.sw_a = surfer.rect(196, 180, 44, 44, self._sw(self.ink))
+        self.sw_b = surfer.rect(216, 232, 44, 44, self._sw(self.ink2))
+        self.sw_a = surfer.rect(196, 216, 44, 44, self._sw(self.ink))
         ep.add(self.sw_b)
         ep.add(self.sw_a)
-        sw = surfer.button(196, 236, 90, 36, "swap")
+        sw = surfer.button(196, 288, 90, 36, "swap")
         sw.callback = lambda _v: self.ask("swap")
         ep.add(sw)
-        self.tool_ctl["swap"] = (PAGE_OX + 196, PAGE_OY + 236, 90, 36)
-        ni = surfer.button(196, 278, 90, 36, "no ink")
+        self.tool_ctl["swap"] = (PAGE_OX + 196, PAGE_OY + 288, 90, 36)
+        ni = surfer.button(196, 330, 90, 36, "no ink")
         ni.callback = lambda _v: self.ask("noink")
         ep.add(ni)
-        self.tool_ctl["noink"] = (PAGE_OX + 196, PAGE_OY + 278, 90, 36)
+        self.tool_ctl["noink"] = (PAGE_OX + 196, PAGE_OY + 330, 90, 36)
         self._retool()
 
-    def _pal_btn(self, host, x, y, w, h, lbl, askargs, registry, key):
+    def _pal_btn(self, host, x, y, w, h, lbl, askargs, registry, key,
+                 icon=None):
         g = surfer.group(x, y)
         g.set_clip(w, h)
         r = surfer.rect(0, 0, w, h, C_PANE)
         g.add(r)
-        t = surfer.label(lbl, 0, (h - 17) // 2, C_TEXT, ui.FONT_SMALL)
-        t.x_pos = (w - t.w) // 2
-        g.add(t)
+        idx = (pixie_icons.INDEX.get(icon)
+               if icon is not None and self.icon_img is not None else None)
+        if idx is not None:
+            sp = surfer.sprite(self.icon_img,
+                               (w - pixie_icons.ICON) // 2,
+                               (h - pixie_icons.ICON) // 2)
+            sp.set_src(idx * pixie_icons.ICON, 0,
+                       pixie_icons.ICON, pixie_icons.ICON)
+            g.add(sp)
+            self.icon_sprites.append(sp)
+        else:
+            t = surfer.label(lbl, 0, (h - 17) // 2, C_TEXT, ui.FONT_SMALL)
+            t.x_pos = (w - t.w) // 2
+            g.add(t)
         down = [0, 0]
 
         def touch(phase, tx, ty):
@@ -2042,13 +2069,18 @@ class Pixie(ui.App):
     def closing(self):
         # Sprites first, then images: a sprite outliving its pixels draws
         # from freed memory and MicroPython exits with status 0 and no
-        # traceback anywhere.
+        # traceback anywhere. The palette's icon sprites and their atlas
+        # are the same bargain.
         self.drop_art()
         self.bsp.destroy()
         self.psp.destroy()
-        for img in (self.canvas, self.pane):
+        for sp in self.icon_sprites:
+            sp.destroy()
+        del self.icon_sprites[:]
+        for img in (self.canvas, self.pane, self.icon_img):
             if img is not None:
                 img.destroy()
+        self.icon_img = None
 
 
 if __name__ == "__main__":

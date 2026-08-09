@@ -142,6 +142,14 @@ $(APP_ICONS): tools/gen_app_icons.py tools/pnglite.py
 	@mkdir -p build/gen
 	python3 tools/gen_app_icons.py "$(SURFER)/assets/kenney/lib" > $@
 
+# pixie's Edit-palette tool icons: piskel's own art (assets/piskel,
+# Apache-2.0), one 46px cell per tool in one atlas.
+PIXIE_ICONS := build/gen/pixie_icons.py
+$(PIXIE_ICONS): tools/gen_pixie_icons.py tools/pnglite.py \
+		$(wildcard assets/piskel/*.png)
+	@mkdir -p build/gen
+	python3 tools/gen_pixie_icons.py > $@
+
 # The editor tree's row icons: a Kenney folder and a lined page.
 EDITOR_ASSETS := build/gen/editor_assets.py
 $(EDITOR_ASSETS): tools/gen_editor_icons.py
@@ -170,7 +178,7 @@ $(ICNS): tools/gen_icon.py
 	iconutil -c icns "$(ICONSET)" -o $@
 
 .PHONY: app app-run test-fonts-missing
-app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(EDITOR_ASSETS) $(ICNS)
+app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(ICNS)
 	rm -rf "$(APP_DIR)"
 	mkdir -p "$(APP_DIR)/Contents/MacOS" \
 	         "$(APP_DIR)/Contents/Resources/lib" \
@@ -362,7 +370,7 @@ mac: $(AMY_MIDI_LIB) $(AMY_DRUMS_C) $(BUILD_INFO)
 # tulipcc's C module) — as a script this file is __main__, the name is
 # free, and that import RE-EXECUTES it, booting a second Tulip on top of
 # the first. Importing it by name is also what device and web do.
-run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(EDITOR_ASSETS)
+run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) -c 'import tulip'
 
@@ -374,7 +382,7 @@ run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUIL
 # half-built UI on the glass, and the file was non-empty, so this target
 # went green while the drum machine was dead. tulip.py mirrors every
 # traceback to stdout, so fail on that too.
-test: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(EDITOR_ASSETS)
+test: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
 	@mkdir -p build
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'import gamma9001\n' \
@@ -391,7 +399,7 @@ test: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUI
 # screenshot is the proof the loop survived: it is taken at frame 10,
 # several frames after the crash.
 .PHONY: test-crash test-stdin
-test-stdin: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+test-stdin: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 	@mkdir -p build
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" TULIP_STDIN=0 \
 		SURF_REPL_FEED=$$'exec(open("$(abspath tools/test_stdin.py)").read())\n' \
@@ -400,7 +408,7 @@ test-stdin: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 		echo "FAIL:"; cat build/stdin.log; exit 1; }
 	@echo "OK → the terminal is a keyboard, metered under surfer's ring"
 
-test-crash: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+test-crash: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 	@mkdir -p build
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'exec(open("$(abspath tools/test_crash.py)").read())\n' \
@@ -417,7 +425,7 @@ test-crash: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 # two badges on a card you have picked up, and the three ways out of it.
 # The rules engine is make test-rally; this is the finger.
 .PHONY: test-rally-ui
-test-rally-ui: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+test-rally-ui: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 	@mkdir -p build
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'exec(open("$(abspath tools/test_rally_ui.py)").read())\n' \
@@ -438,7 +446,7 @@ test-rally-ui: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 # at one, or drop a .nes in the user directory. With neither, this SKIPS —
 # `make test-web` does the same where there is no browser.
 .PHONY: test-nes
-test-nes: mac $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS)
+test-nes: mac $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 	@mkdir -p build
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(if $(NES_ROM),NES_ROM="$(abspath $(NES_ROM))",) \
@@ -497,7 +505,7 @@ test-fonts-missing: mac
 # Every app's picture, for the README gallery. One process per app; the
 # list comes from ui.FROZEN_APPS so the gallery cannot drift from what the
 # launcher offers.
-shots: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
+shots: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
 	TULIP_PATH="$(TULIP_PATH)" python3 tools/shoot_apps.py $(APPS)
 
 test-edit: mac $(EDITOR_ASSETS)
@@ -517,7 +525,7 @@ bench-edit: mac $(EDITOR_ASSETS)
 # cycle, which is where the audio teardown/rebuild pair has to be
 # symmetric. Captures the real wire messages.
 .PHONY: test-synth
-test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(EDITOR_ASSETS)
+test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) $(abspath tools/test_synth.py)
 
@@ -534,7 +542,7 @@ test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK)
 # the strip picks, and — the half a screenshot cannot show — the page you
 # are not looking at is really gone, so a control on it cannot be tapped
 # through the one in front.
-test-settings: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+test-settings: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) $(abspath tools/test_settings.py)
 .PHONY: test-settings
@@ -562,7 +570,7 @@ test-friend: mac
 # drawing anything at all would be undetectable downstream. So it reads
 # the FRAMEBUFFER for the grid half and drives the sheet's taps through
 # surfer's own touch queue.
-test-emoji: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+test-emoji: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) $(abspath tools/test_emoji.py)
 
@@ -575,7 +583,7 @@ test-pick: mac $(TASKBAR_ASSETS) $(EDITOR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) $(abspath tools/test_pick.py)
 
-test-taskbar: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+test-taskbar: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) $(abspath tools/test_taskbar.py)
 
@@ -587,7 +595,7 @@ test-taskbar: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 # by one, so an off-by-one draws a perfectly convincing listing with the
 # first letter of every name under a picture), read back out of the
 # FRAMEBUFFER; and what is on the disk after a question was answered no.
-test-files: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+test-files: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		FILES_TMP="$(abspath build/files_test)" \
 		$(MPY_RUN) $(abspath tools/test_files.py)
@@ -610,7 +618,7 @@ test-anim: mac
 		$(MPY_RUN) $(abspath tools/test_anim.py)
 .PHONY: test-anim
 
-test-pixie: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+test-pixie: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) $(abspath tools/test_pixie.py)
 .PHONY: test-pixie
@@ -647,7 +655,7 @@ test-midicontrol: mac
 # playing, and that a drum kit only sounds on a synth number that is
 # also a MIDI channel.
 .PHONY: test-tracker
-test-tracker: mac $(VOICES_PATCHES) $(TASKBAR_ASSETS) $(APP_ICONS)
+test-tracker: mac $(VOICES_PATCHES) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) $(abspath tools/test_tracker.py)
 
@@ -672,12 +680,12 @@ fontshow: mac
 # without a window. Page count follows the fonts, hence the glob.
 # An editor re-reads its file when friend rewrites it -- and refuses to,
 # loudly, when the buffer has unsaved changes.
-test-reload: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+test-reload: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) $(abspath tools)/test_reload.py
 
 # Quitting an app returns to the one you came from, not to the REPL.
-test-back: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+test-back: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) $(abspath tools)/test_back.py
 
@@ -685,7 +693,7 @@ test-back: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 # quit), driven through the real ui.tick() with the clock stubbed at the
 # documented seam -- the suspension claim is the whole design and is
 # exactly what a screenshot cannot show.
-test-timer: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+test-timer: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) $(abspath tools)/test_timer.py
 
@@ -693,7 +701,7 @@ test-timer: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 # matches Font.codepoints(), and a mono face really does carry CP437. A
 # screenshot cannot show this -- a missing glyph draws as '?', which is
 # indistinguishable from a font that has '?' there.
-test-fontshow-glyphs: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+test-fontshow-glyphs: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) $(abspath tools)/test_fontshow_glyphs.py
 
@@ -846,7 +854,7 @@ build/nesweb/%.o: %.c
 $(NES_WEB_LIB): $(NES_WEB_OBJ)
 	emar rcs $@ $(NES_WEB_OBJ)
 
-web: $(AMY_DRUMS_C) $(AMY_WEB_LIB) $(NES_WEB_LIB) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(EDITOR_ASSETS)
+web: $(AMY_DRUMS_C) $(AMY_WEB_LIB) $(NES_WEB_LIB) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
 	$(call drop_stale_qstrs,$(MPY)/ports/webassembly/build-web)
 	$(MAKE) -C $(SURFER) build/libsurfer-web.a
 	$(MAKE) -C $(MPY)/ports/webassembly \
@@ -944,7 +952,7 @@ define device_build
 		USER_C_MODULES=$(abspath micropython.cmake) $(1)"
 endef
 
-esp32-p4: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
+esp32-p4: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4-flash PORT=...)"
 
@@ -954,7 +962,7 @@ esp32-p4-flash:
 # rev v3.1 silicon: same sources, different board def + IDF
 esp32-p4x: BOARD := TULIP_P4X
 esp32-p4x: IDF_EXPORT := $(IDF_V3X)
-esp32-p4x: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
+esp32-p4x: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4x-flash PORT=...)"
 
@@ -1054,7 +1062,7 @@ test-world: mac $(FRIEND_VENV)/bin/uvicorn
 # atlas end to end: the service on a port, the app driven against it, and
 # a real sprite saved into a real folder. Needs the network -- the art is
 # in surfer's repo -- and skips itself where fastapi is not installed.
-test-atlas: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(FRIEND_VENV)/bin/uvicorn
+test-atlas: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(FRIEND_VENV)/bin/uvicorn
 	ATLAS_TEST_PY=$(abspath $(FRIEND_VENV))/bin/python \
 		$(FRIEND_VENV)/bin/python tools/test_atlas.py
 

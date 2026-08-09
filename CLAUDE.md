@@ -1272,6 +1272,14 @@ than drawing with it). Three things structural:
   repainted from flat every frame the stroke moves, and stroke_end's
   single write is the commit. The tool buttons are DRAWN buttons
   because a tool has a SELECTED state and surfer's button has not.
+- **The tool pictures are PISKEL'S OWN icons** — vendored under
+  `assets/piskel` (Apache-2.0, 46x46, white strokes drawn for a dark
+  toolbar, which this is), baked by `tools/gen_pixie_icons.py` into
+  one atlas keyed by pixie's tool names so the app never spells a
+  piskel path. All fifteen are baked — the five tools pixie has not
+  grown yet included, because the atlas is the cheap place to be
+  early — and a build that never ran the generator gets text labels,
+  the task bar's fallback rule.
 
 Not there yet, deliberately: piskel's selections, lasso, dither and
 colour-swap bucket, and undo. `make test-pixie` draws with every tool

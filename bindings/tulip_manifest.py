@@ -62,6 +62,7 @@ module("appicon.py", base_path=PY)
 module("art.py", base_path=PY)
 module("taskbar_assets.py", base_path=GEN)
 module("app_icons.py", base_path=GEN)
+module("pixie_icons.py", base_path=GEN)
 # THESE FIVE MUST BE FROZEN OR THE BOOT DIES ON THE IMPORT: tulip.py
 # imports each at module scope and polls them on the tick. midi.py was
 # missing from web for several commits and took the whole build down at

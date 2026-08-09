@@ -907,6 +907,9 @@ app.tabs.value = 1
 app.frame()
 check("the Edit tab starts on the pen, size 1",
       app.tool == "pen" and app.pen == 1, (app.tool, app.pen))
+check("the palette wears piskel's icons, one sprite per tool",
+      app.icon_img is not None and len(app.icon_sprites) == 10,
+      (app.icon_img, len(app.icon_sprites)))
 
 
 def exp565(c):
