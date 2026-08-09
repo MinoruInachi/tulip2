@@ -862,6 +862,24 @@ surfer.widget_font("ui12")   # the face buttons and dropdowns draw with
 its own text once built, so `x = cx - n.w // 2` is exact at any face.
 Estimating px-per-glyph works right up until the house font changes.
 
+**BIG CHUNKY TEXT is a BAKE, not a bigger label.** A label cannot
+scale — text nodes have no transform — but a string can be baked into
+an ARGB image and shown on a sprite, and a sprite scales on the
+compositor's own path (the PPA's hardware block on the device):
+
+```python
+img = surfer.text_image("GAME OVER", surfer.rgb(255, 60, 60), ui.FONT_BIG)
+sp = surfer.sprite(img, 200, 180)
+sp.scale = 4.0                  # chunky: whole multiples stay crisp
+self.ui.add(sp)
+```
+
+`text_image(str, color, font, wrap_w)` renders exactly what a label
+would — colour, wrap, emoji fallback included — into an image that is
+YOURS: destroy it when its sprites are gone (sprites first, then the
+image), and note whole-number scales keep pixel edges crisp where
+fractional ones resample.
+
 A **textgrid** is a grid of character cells — the console and the editor
 are both one. It sizes its cell from `M`, so it refuses a proportional
 face.

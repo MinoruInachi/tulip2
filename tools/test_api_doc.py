@@ -69,6 +69,18 @@ lbl = surfer.label("hi", 4, 4, surfer.rgb(9, 9, 9), ui.FONT_BIG)
 scr.add(lbl)
 ok("label.set_text", lambda: lbl.set_text("yo"))
 ok("label .w", lambda: lbl.w)
+# Chunky text: the doc's bake-and-scale example, run for real — and the
+# bake must actually contain INK, since an empty transparent image is a
+# perfectly plausible-looking failure.
+_ti = surfer.text_image("BIG", surfer.rgb(255, 200, 40), ui.FONT_BIG)
+_tm = memoryview(_ti)
+ok("surfer.text_image bakes ink",
+   lambda: ([None for y in range(_ti.h) for x in range(_ti.w)
+             if _tm[y * _ti.stride + x * 4 + 3]] or 1/0) and None)
+_ts = surfer.sprite(_ti, 0, 0)
+ok("...and the sprite scales it", lambda: setattr(_ts, "scale", 4.0))
+_ts.destroy()
+_ti.destroy()
 r2 = surfer.rect(0, 0, 4, 4, 0); scr.add(r2)
 ok("rect.set_color", lambda: r2.set_color(surfer.rgb(2, 2, 2)))
 ok("node.x_pos set", lambda: setattr(r2, "y_pos", 12))
