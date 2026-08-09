@@ -1236,16 +1236,47 @@ boundary on an exact multiple of the cell.
 atlas draws a result with `frames > 1` as a `surfer.filmstrip` at
 `ANIM_FPS`, so the grid shows a walk cycle walking.
 
-`pixie` is the pixel editor: the WHOLE picture on the left — at its own
-size where it fits the pane and scaled DOWN to fit where it does not,
-because a pane that clips lies about how much picture there is: the
-bird sheet's 1:1 crop landed exactly on cell boundaries and ten frames
-read as eight, with nothing visibly cut off to say otherwise — a
-zoomable grid — the right half of the screen — on the right, and a strip
-of CELS along the bottom when what you opened is an animation. The
-fitted copy is made once per document (`image_scale`, the compositor's
-own transform), never per redraw, and the Play preview wears the same
-fit in the same place so pressing Play does not jump the picture. Two fingers pinch it, one finger pans it, and it
+`pixie` is the pixel editor: a narrow left column under TABS, and the
+zoomable grid — most of the screen now — on the right. The **Frame**
+tab is the reference view (the WHOLE picture, at its own size where it
+fits the pane and scaled DOWN where it does not, because a pane that
+clips lies about how much picture there is: the bird sheet's 1:1 crop
+landed exactly on cell boundaries and ten frames read as eight) plus
+the cel strip, one FIXED row that sized the column —
+`< [cel][cel] > [new copy][delete]`, every control keeping its place
+whatever the count. The fitted copy is made once per document
+(`image_scale`, the compositor's own transform), never per redraw, and
+the Play preview wears the same fit in the same place so pressing Play
+does not jump the picture.
+
+The **Edit** tab is piskel's toolbar, tulip's parts: pen, mirror pen,
+bucket, eraser, line, rectangle, ellipse, hand, dropper, lighten; pen
+sizes 1..4; a permanent colour picker (not a popup — the page has the
+room) and an ink pair with swap, where `no ink` makes the primary
+transparent so the shape tools can erase too. On that tab a one-finger
+drag IS the tool (`hand` gives it back to panning; a two-finger pinch
+still zooms either way — a second finger cancels the stroke rather
+than drawing with it). Three things structural:
+
+- **Drawing is per-pixel through the art's BUFFER, and that is forced,
+  not chosen**: `blit` composites, so it cannot write "transparent
+  here", and `fill` carries no alpha — bytes are the only honest way
+  to put one pixel down or take one away. ARGB8888 is little-endian
+  BGRA, PROBED rather than assumed.
+- **Every write lands in `flat` in the same breath** — art and view in
+  one call, the checker re-derived with flatten()'s own arithmetic —
+  so the grid, the pane and the strip's thumbnails follow a stroke
+  live. The once-per-frame `_edited()` does the flush, the nat rescale
+  and the sprite damage, however many pixels the stroke touched.
+- **Shapes preview on the CANVAS, never in the art**: the overlay is
+  repainted from flat every frame the stroke moves, and stroke_end's
+  single write is the commit. The tool buttons are DRAWN buttons
+  because a tool has a SELECTED state and surfer's button has not.
+
+Not there yet, deliberately: piskel's selections, lasso, dither and
+colour-swap bucket, and undo. `make test-pixie` draws with every tool
+through `gestures()` (drawing is POLLED — the pinch's rule, so a test
+hands it the contact list) and reads the ART's bytes back. Two fingers pinch it, one finger pans it, and it
 opens either from atlas's Edit button or from a `Files ...` of its own,
 the editor's dialog listing pictures instead of text.
 

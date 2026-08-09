@@ -1,4 +1,4 @@
-"""pixie — a pixel image editor. The VIEWER half; editing comes next.
+"""pixie — a pixel image editor.
 
     import pixie                     # or Files ..., or atlas's Edit button
 
@@ -8,9 +8,23 @@ see what you are making — at 1:1 where it fits and scaled DOWN to fit
 where it does not, because a pane that clips lies about how much
 picture there is (the bird sheet's crop landed exactly on cell
 boundaries, and ten frames read as eight with nothing visibly cut off
-to say otherwise) — and a zoomed GRID on the right, the right half of
-the screen, where a pixel is big enough to put a finger on. Two
-fingers pinch the grid, one finger pans it.
+to say otherwise) — and a zoomed GRID on the right, most of the
+screen, where a pixel is big enough to put a finger on. Two fingers
+pinch the grid, one finger pans it.
+
+The left column is TABS: **Frame** is that reference view plus the cel
+strip, **Edit** is the tool palette — piskel's shape (pen, mirror pen,
+bucket, eraser, line, rectangle, ellipse, hand, dropper, lighten; pen
+sizes 1..4; a colour picker and an ink pair with swap). On the Edit
+tab a one-finger drag IS the tool — `hand` gives it back to panning,
+and the two-finger pinch still zooms either way. Drawing is per-pixel
+through the art's BUFFER, and that is forced rather than chosen: blit
+composites (it cannot write "transparent here") and fill carries no
+alpha, so bytes are the only honest way to put one pixel down or take
+one away. Every write lands in `flat` in the same breath, so the grid,
+the pane and the strip's thumbnails all follow a stroke live. Shapes
+preview on the CANVAS and commit on release; piskel's selections,
+lasso, dither and colour-swap bucket are not here yet.
 
 **THE HANDOVER FROM atlas IS THROUGH `appdata`**, not through an import:
 the two are separate screens with separate lifetimes, and a module-level
@@ -116,6 +130,7 @@ picture, and the node count does not move.
 """
 import binascii
 import json
+import math
 import os
 
 import surfer
@@ -129,29 +144,37 @@ W, H = ui.W, ui.APP_H
 
 BAR_H = 44
 
-# The grid is THE RIGHT HALF OF THE SCREEN, which is the whole layout
-# decision: the picture is worth as much room as the pixels are.
-BOX_X, BOX_Y = W // 2, BAR_H
+# THE LEFT COLUMN SITS UNDER TABS — Frame (the whole-cel view and the
+# strip) and Edit (the tool palette) — and the STRIP ROW SIZED IT:
+# `< [cel][cel] > [new copy][delete]` with no whitespace to spare is
+# 332 px, and the grid got back everything the column gave up. The
+# picture being edited is worth more room than the reference view.
+TAB_X, TAB_Y = 8, BAR_H + 4
+TAB_H = 32
+PG = 44                  # a strip stepper: 6.6 mm on the panel
+CELW = 56                # a cel button, and the two word buttons
+GAP = 4
+NAT_W = 2 * PG + 4 * CELW + 5 * GAP     # 332 — the strip row IS the width
+LEFT_W = NAT_W + 4
+PAGE_H = H - TAB_Y - TAB_H - 4
+# A tabs page is a group at (TAB_X, TAB_Y + TAB_H); everything inside
+# is PAGE-RELATIVE, and this pair is how a recorded control rect gets
+# back to screen coordinates for a test's finger.
+PAGE_OX, PAGE_OY = TAB_X, TAB_Y + TAB_H
+
+BOX_X, BOX_Y = TAB_X + LEFT_W + 8, BAR_H
 BOX_W, BOX_H = W - BOX_X, H - BAR_H
 
-# The native pane fills the left half, less an inset, the FRAME STRIP
-# and a caption line.
-#
-# The strip is 60 px because a thumbnail you pick a cel with is a button:
-# 9.0 mm on the 169 dpi panel, past Google's floor, and the same argument
-# the task bar and the Files dialog's rows both make. It costs the native
-# view height, which is the right trade — the native view is a reference
-# and the strip is a control.
+# The Frame page: the native pane, then the strip, then two caption
+# lines. The strip is 60 px because a thumbnail you pick a cel with is
+# a button: 9.0 mm on the 169 dpi panel, past Google's floor.
 STRIP_H = 60
-NAT_X, NAT_Y = 12, BAR_H + 10
-NAT_W, NAT_H = BOX_X - 24, H - BAR_H - 10 - 30 - STRIP_H
+CAP_H = 42
+NAT_X, NAT_Y = 2, 4
+NAT_H = PAGE_H - NAT_Y - STRIP_H - CAP_H - 12
 STRIP_Y = NAT_Y + NAT_H + 4
 CAP_Y = STRIP_Y + STRIP_H + 2   # the caption sits UNDER the strip
 THUMB = 44               # the picture inside a strip button
-PG = 48                  # a strip stepper: 7.2 mm on the 169 dpi panel,
-                         # past Apple's 6.9 mm floor — and it costs no
-                         # cel: 44 and 48 both leave four showing when
-                         # the strip pages
 
 NOTE_H = 34              # the status plate over the grid box
 NOTE_MS = 3500           # ...and how long a timed message stays up
@@ -188,6 +211,7 @@ C_ACC = surfer.rgb(252, 211, 77)
 C_MARK = surfer.rgb(252, 211, 77)  # the viewport outline on the native pane
 C_CHK_A = surfer.rgb(150, 150, 158)
 C_CHK_B = surfer.rgb(108, 108, 118)
+C_SEL = surfer.rgb(64, 92, 148)   # the selected tool's plate
 
 SERVER = "https://tulip5-assets.up.railway.app"
 
@@ -268,9 +292,27 @@ class Pixie(ui.App):
         self.path = ""            # where save() writes
         self.dirty_doc = False    # edited since the last save
         self.thumbs = []          # the frame strip's nodes
+        self.thumb_sprites = []   # ...the sprites among them, to damage
         self.strip_first = 0      # first cel the strip is showing
         self.strip_shown = []     # ...and which, for a test to read back
         self.strip_ctl = {}       # "<" ">" "copy" "delete" -> (x,y,w,h)
+        # The Edit tab: piskel's shape, tulip's parts. `amv` is a
+        # writable view of the ART (drawing is per-pixel through the
+        # buffer protocol — blit composites and fill has no alpha, so
+        # neither can write "transparent here"), and every edit updates
+        # `flat` in the same breath so both panes and the thumbs follow.
+        self.tool = "pen"
+        self.pen = 1              # brush size, 1..4 px
+        self.ink = (0, 0, 0, 255)         # primary, RGBA
+        self.ink2 = (0, 0, 0, 0)          # secondary — transparent
+        self.stroke = None        # {"a": (sx, sy), "b": (sx, sy)}
+        self.px_dirty = False     # pixels changed this frame
+        self.amv = None           # memoryview of art
+        self.chk = 2              # the checker pitch flat was baked with
+        self.tool_ctl = {}        # palette rects, for a test's finger
+        self.tool_rects = {}      # tool -> plate rect (recoloured)
+        self.size_rects = {}      # size -> plate rect
+        self.sw_a = self.sw_b = None      # the two colour swatches
         self.play = None          # the filmstrip that previews it
         self.playing = False
         self.pending = None       # what a strip button asked for
@@ -347,26 +389,38 @@ class Pixie(ui.App):
         self.zlab = surfer.label("", 0, 12, C_ACC, ui.FONT_MID)
         root.add(self.zlab)
 
+        # THE LEFT COLUMN IS TABS — Frame and Edit. The widget owns the
+        # showing and hiding (settings' rule: `hidden` is write-only, so
+        # a hand-rolled page switch keeps a shadow and gets it wrong).
+        self.tabs = surfer.tabs(TAB_X, TAB_Y, LEFT_W, TAB_H + PAGE_H,
+                                ("Frame", "Edit"), TAB_H, C_TOP, C_BG)
+        root.add(self.tabs)
+        fp = self.fpage = self.tabs.page(0)
+        ep = self.epage = self.tabs.page(1)
+        fp.add(surfer.rect(0, 0, LEFT_W, PAGE_H, C_BG))
+        ep.add(surfer.rect(0, 0, LEFT_W, PAGE_H, C_BG))
+
         # The native pane is one IMAGE — the picture and the rectangle
         # showing where the grid is looking, both baked into it, because
         # a rect node cannot be resized and an outline of nodes would be
-        # rebuilt on every frame of a drag.
-        root.add(surfer.rect(NAT_X - 2, NAT_Y - 2, NAT_W + 4, NAT_H + 4,
-                             C_GRID))
+        # rebuilt on every frame of a drag. Page-relative, like the
+        # whole Frame page.
+        fp.add(surfer.rect(NAT_X - 2, NAT_Y - 2, NAT_W + 4, NAT_H + 4,
+                           C_GRID))
         self.pane = surfer.image_new(NAT_W, NAT_H)
         self.pane.fill(C_PANE)
         self.psp = surfer.sprite(self.pane, NAT_X, NAT_Y)
-        root.add(self.psp)
+        fp.add(self.psp)
         # The preview sits OVER the native pane and is hidden until you
         # press Play: the same picture, the same place, one of the two
         # showing. A clipped group, so a big cel cannot spill.
         self.preview = surfer.group(NAT_X, NAT_Y)
         self.preview.set_clip(NAT_W, NAT_H)
-        root.add(self.preview)
+        fp.add(self.preview)
 
         self.cap = surfer.label("nothing open", NAT_X, CAP_Y,
                                 C_DIM, ui.FONT_SMALL)
-        root.add(self.cap)
+        fp.add(self.cap)
         # WHAT MOVES IT, said out loud, and it earned its place the hard
         # way: the first thing anyone does is drag, the picture opens
         # FITTING the box, and a picture that fits has nowhere to pan —
@@ -375,10 +429,13 @@ class Pixie(ui.App):
         # states you are in, and it names the keys, which is the whole
         # answer on a laptop: surfer feeds `touches()` from DIRECT touch
         # devices only, so a mac trackpad is a mouse and a wheel and a
-        # pinch there can never arrive.
-        self.hint = surfer.label("", NAT_X, CAP_Y, C_DIM,
+        # pinch there can never arrive. Its own line, under the caption
+        # — the column is too narrow to share one.
+        self.hint = surfer.label("", NAT_X, CAP_Y + 20, C_DIM,
                                  ui.FONT_SMALL)
-        root.add(self.hint)
+        fp.add(self.hint)
+
+        self.build_tools()
 
         # The grid box. A CLIPPED GROUP, so the scaled sprite can hang off
         # both edges by a sub-cell offset and still be drawn only inside
@@ -548,7 +605,16 @@ class Pixie(ui.App):
         draws from freed memory — and MicroPython exits with status 0 and
         no traceback anywhere."""
         self.drop_art()
+        # THE DOCUMENT IS ALWAYS ARGB, converted at the door: the Edit
+        # tab writes pixels with alpha, and one uniform format beats a
+        # format test in every drawing call. blit converts (probed).
+        if img.format != 1:
+            conv = surfer.image_new(img.w, img.h, 1)
+            conv.blit(img, 0, 0)
+            img.destroy()
+            img = conv
         self.art = img
+        self.stroke = None
         self.frames = int((info or {}).get("frames") or 1)
         if self.frames < 1 or img.w // self.frames < 1:
             self.frames = 1
@@ -607,11 +673,13 @@ class Pixie(ui.App):
             self.play.destroy()
             self.play = None
         self.pmv = None
+        self.amv = None
         for old in (self.nat, self.flat, self.art):
             if old is not None:
                 old.destroy()
         self.nat = self.flat = self.art = None
         self.nat_s = 1.0
+        self.stroke = None
 
     def reflatten(self):
         """Rebuild the view copy from the art, and re-point everything.
@@ -634,6 +702,9 @@ class Pixie(ui.App):
         self.flat = flatten(self.art)
         self.pmv = memoryview(self.flat)
         self.pstride = self.flat.stride
+        self.amv = memoryview(self.art)
+        self.chk = check_size(self.art)
+        self.stroke = None
         # THE NATIVE PANE ALWAYS SHOWS THE WHOLE CEL. A cel bigger than
         # the pane used to be blitted 1:1 and clipped — and the bird
         # sheet's crop landed exactly on cell boundaries, so ten frames
@@ -669,43 +740,24 @@ class Pixie(ui.App):
     def drop_thumbs(self):
         # A WIDGET IS NOT A NODE and has no destroy() of its own — the
         # node it hangs off does, and `.node` is how you reach it. The
-        # strip mixes both (cel buttons are groups, `+`/`x` are widgets),
-        # so this has to ask.
+        # strip mixes both (cel buttons are groups, the steppers are
+        # widgets), so this has to ask.
         for n in self.thumbs:
             (n.node if hasattr(n, "node") else n).destroy()
         del self.thumbs[:]
+        del self.thumb_sprites[:]
 
     def build_strip(self):
-        """One button per cel, `copy` and `delete` for the current one,
-        and `<` `>` steppers when there are more cels than fit. Rebuilt
-        whole rather than patched: it changes only when the DOCUMENT
-        changes, which is a keystroke and not a frame."""
+        """`< [cel][cel] > [new copy][delete]`, one fixed row — the row
+        that SIZED the left column. Two cels show; the steppers walk
+        the selection the way [ ] do and the window follows, clamped at
+        the ends like a scrollbar at its stop. Every control keeps its
+        place whatever the count, so nothing moves under a finger.
+        Rebuilt whole rather than patched: it changes only when the
+        DOCUMENT changes, which is a keystroke and not a frame."""
         self.drop_thumbs()
         n = self.frames
-        # A cel button is the whole strip height, with the picture drawn
-        # INSET — so what you can hit is bigger than what you can see,
-        # which is the task bar's rule and the reason 60 px buys a
-        # thumbnail of 44.
-        bw = STRIP_H
-        room = NAT_W - 2 * bw - 8
-        show = max(1, room // bw)
-        # THE WINDOW NEEDS A DOOR A FINGER CAN OPEN. It has always
-        # followed the SELECTED cel, which serves the keyboard's [ and ]
-        # — and served nobody else: a tap only reaches the buttons
-        # drawn, so on the glass the cels past the window simply could
-        # not be gotten to. The task bar hit the identical problem and
-        # grew its pager. `<` `>` step the selection the way [ ] do, so
-        # the window follows for free; both appear together and stay
-        # (atlas's rule — a control that comes and goes moves its
-        # neighbour under your finger), and a step past either end is
-        # clamped by goto, a scrollbar at its stop.
-        paged = n > show
-        x0 = NAT_X
-        if paged:
-            room -= 2 * (PG + 4)
-            show = max(1, room // bw)
-            x0 = NAT_X + PG + 4
-        show = min(n, show)
+        show = min(n, 2)
         self.strip_first = min(self.strip_first, max(0, n - show))
         if self.cel < self.strip_first:
             self.strip_first = self.cel
@@ -713,73 +765,82 @@ class Pixie(ui.App):
             self.strip_first = self.cel - show + 1
         self.strip_shown = []
         self.strip_ctl = {}
-        if paged:
-            for lbl, d, bx in (("<", -1, NAT_X),
-                               (">", 1, x0 + show * bw)):
-                b = surfer.button(bx, STRIP_Y, PG, STRIP_H - 4, lbl)
-                b.callback = (lambda _v, d=d:
-                              self.ask("pick", self.cel + d))
-                self.ui.add(b)
-                self.thumbs.append(b)
-                self.strip_ctl[lbl] = (bx, STRIP_Y, PG, STRIP_H - 4)
-        x = x0
-        for k in range(show):
+        host = self.fpage
+        bh = STRIP_H - 4
+
+        def ctl(name, x, w):
+            # SCREEN coordinates: the page is a group at (PAGE_OX,
+            # PAGE_OY), and a test's finger works in screen space.
+            self.strip_ctl[name] = (PAGE_OX + x, PAGE_OY + STRIP_Y, w, bh)
+
+        x = NAT_X
+        for lbl, d in (("<", -1),):
+            b = surfer.button(x, STRIP_Y, PG, bh, lbl)
+            b.callback = lambda _v, d=d: self.ask("pick", self.cel + d)
+            host.add(b)
+            self.thumbs.append(b)
+            ctl(lbl, x, PG)
+        x += PG + GAP
+        for k in range(2):
             i = self.strip_first + k
-            if i >= n:
-                break
-            g = surfer.group(x, STRIP_Y)
-            g.set_clip(bw - 4, STRIP_H - 4)
-            self.ui.add(g)
-            self.thumbs.append(g)
-            g.add(surfer.rect(0, 0, bw - 4, STRIP_H - 4,
-                              C_ACC if i == self.cel else C_PANE))
-            sc = min(1.0, float(THUMB) / max(self.fw, self.fh, 1))
-            if sc < 1.0 / 16:
-                sc = 1.0 / 16
-            sp = surfer.sprite(self.flat, 0, 0)
-            sp.set_src(i * self.fw, 0, self.fw, self.fh)
-            if sc != 1.0:
-                sp.scale = sc
-            sp.x_pos = (bw - 4 - int(self.fw * sc)) // 2
-            sp.y_pos = (STRIP_H - 4 - int(self.fh * sc)) // 2
-            g.add(sp)
-            self.strip_shown.append(i)
-            self._pick(g, i)
-            x += bw
+            if i < n:
+                g = surfer.group(x, STRIP_Y)
+                g.set_clip(CELW, bh)
+                host.add(g)
+                self.thumbs.append(g)
+                g.add(surfer.rect(0, 0, CELW, bh,
+                                  C_ACC if i == self.cel else C_PANE))
+                sc = min(1.0, float(THUMB) / max(self.fw, self.fh, 1))
+                if sc < 1.0 / 16:
+                    sc = 1.0 / 16
+                sp = surfer.sprite(self.flat, 0, 0)
+                sp.set_src(i * self.fw, 0, self.fw, self.fh)
+                if sc != 1.0:
+                    sp.scale = sc
+                sp.x_pos = (CELW - int(self.fw * sc)) // 2
+                sp.y_pos = (bh - int(self.fh * sc)) // 2
+                g.add(sp)
+                self.thumb_sprites.append(sp)
+                self.strip_shown.append(i)
+                self._pick(g, i)
+            x += CELW + GAP
+        b = surfer.button(x, STRIP_Y, PG, bh, ">")
+        b.callback = lambda _v: self.ask("pick", self.cel + 1)
+        host.add(b)
+        self.thumbs.append(b)
+        ctl(">", x, PG)
+        x += PG + GAP
         # ASK, never act: these run inside surfer's touch dispatch and
-        # what they do rebuilds the very group being walked. They SAY
-        # what they do, too — they were `+` and `x`, and an `x` beside a
-        # picture reads as "close", not "drop this frame". "new copy"
+        # what they do rebuilds the very group being walked. "new copy"
         # is two lines, which surfer's button cannot draw (a legend is
         # one line), so it is a DRAWN button — a group with the handler
         # on the group, the tappable-row rule.
-        bx = NAT_X + NAT_W - 2 * bw
-        g = surfer.group(bx, STRIP_Y)
-        g.set_clip(bw - 4, STRIP_H - 4)
-        g.add(surfer.rect(0, 0, bw - 4, STRIP_H - 4, C_PANE))
+        g = surfer.group(x, STRIP_Y)
+        g.set_clip(CELW, bh)
+        g.add(surfer.rect(0, 0, CELW, bh, C_PANE))
         for k, word in enumerate(("new", "copy")):
             lb = surfer.label(word, 0, 11 + k * 18, C_TEXT, ui.FONT_SMALL)
-            lb.x_pos = (bw - 4 - lb.w) // 2
+            lb.x_pos = (CELW - lb.w) // 2
             g.add(lb)
         down = [0, 0]
 
-        def _dup_touch(phase, x, y):
+        def _dup_touch(phase, tx, ty):
             if phase == surfer.TOUCH_DOWN:
-                down[0], down[1] = x, y
+                down[0], down[1] = tx, ty
             elif phase == surfer.TOUCH_UP:
-                dx, dy = x - down[0], y - down[1]
+                dx, dy = tx - down[0], ty - down[1]
                 if dx * dx + dy * dy < 36:
                     self.ask("dup")
         g.on_touch = _dup_touch
-        self.ui.add(g)
+        host.add(g)
         self.thumbs.append(g)
-        self.strip_ctl["copy"] = (bx, STRIP_Y, bw - 4, STRIP_H - 4)
-        bx = NAT_X + NAT_W - bw
-        b = surfer.button(bx, STRIP_Y, bw - 4, STRIP_H - 4, "delete")
+        ctl("copy", x, CELW)
+        x += CELW + GAP
+        b = surfer.button(x, STRIP_Y, CELW, bh, "delete")
         b.callback = lambda _v: self.ask("del")
-        self.ui.add(b)
+        host.add(b)
         self.thumbs.append(b)
-        self.strip_ctl["delete"] = (bx, STRIP_Y, bw - 4, STRIP_H - 4)
+        ctl("delete", x, CELW)
 
     def _pick(self, node, i):
         down = [0, 0]
@@ -793,6 +854,306 @@ class Pixie(ui.App):
                     self.ask("pick", i)
         node.on_touch = touch
 
+    # ---- the Edit tab: piskel's shape, tulip's parts
+    def build_tools(self):
+        """The tool palette, on the Edit page.
+
+        DRAWN buttons throughout (a group, a plate rect, a label),
+        because a tool button has a SELECTED state and surfer's button
+        has not — the plate recolours, atlas's disabled-button trade in
+        the other direction. Piskel's selections, lasso, dither and
+        colour-swap bucket are not here yet; what is here draws."""
+        ep = self.epage
+        ep.add(surfer.label("size", 6, 12, C_DIM, ui.FONT_SMALL))
+        for i in range(4):
+            self._pal_btn(ep, 56 + i * 48, 4, 42, 36, str(i + 1),
+                          ("pen_size", i + 1), self.size_rects, i + 1)
+        tools = (("pen", "pen"), ("mirror", "mirr"), ("fill", "fill"),
+                 ("erase", "erase"), ("line", "line"), ("rect", "rect"),
+                 ("oval", "oval"), ("hand", "hand"), ("pick", "pick"),
+                 ("lite", "lite"))
+        for k, (name, lbl) in enumerate(tools):
+            bx = 2 + (k % 4) * 84
+            by = 48 + (k // 4) * 46
+            self._pal_btn(ep, bx, by, 80, 42, lbl, ("tool", name),
+                          self.tool_rects, name)
+        # THE COLOUR IS A PERMANENT PICKER, not a popup: the page has
+        # the room, and a control that is always there needs no second
+        # modal system. It sets the PRIMARY ink; `swap` exchanges the
+        # pair, `no ink` makes the primary transparent (drawing
+        # transparent IS erasing, which is what makes the shape tools
+        # able to erase too).
+        cp = surfer.colorpicker(2, 196, 170)
+        cp.callback = self._ink_picked
+        ep.add(cp)
+        self.sw_b = surfer.rect(216, 196, 44, 44, self._sw(self.ink2))
+        self.sw_a = surfer.rect(196, 180, 44, 44, self._sw(self.ink))
+        ep.add(self.sw_b)
+        ep.add(self.sw_a)
+        sw = surfer.button(196, 236, 90, 36, "swap")
+        sw.callback = lambda _v: self.ask("swap")
+        ep.add(sw)
+        self.tool_ctl["swap"] = (PAGE_OX + 196, PAGE_OY + 236, 90, 36)
+        ni = surfer.button(196, 278, 90, 36, "no ink")
+        ni.callback = lambda _v: self.ask("noink")
+        ep.add(ni)
+        self.tool_ctl["noink"] = (PAGE_OX + 196, PAGE_OY + 278, 90, 36)
+        self._retool()
+
+    def _pal_btn(self, host, x, y, w, h, lbl, askargs, registry, key):
+        g = surfer.group(x, y)
+        g.set_clip(w, h)
+        r = surfer.rect(0, 0, w, h, C_PANE)
+        g.add(r)
+        t = surfer.label(lbl, 0, (h - 17) // 2, C_TEXT, ui.FONT_SMALL)
+        t.x_pos = (w - t.w) // 2
+        g.add(t)
+        down = [0, 0]
+
+        def touch(phase, tx, ty):
+            if phase == surfer.TOUCH_DOWN:
+                down[0], down[1] = tx, ty
+            elif phase == surfer.TOUCH_UP:
+                dx, dy = tx - down[0], ty - down[1]
+                if dx * dx + dy * dy < 36:
+                    self.ask(*askargs)
+        g.on_touch = touch
+        host.add(g)
+        registry[key] = r
+        self.tool_ctl[key] = (PAGE_OX + x, PAGE_OY + y, w, h)
+
+    def _retool(self):
+        for name, r in self.tool_rects.items():
+            r.set_color(C_SEL if name == self.tool else C_PANE)
+        for size, r in self.size_rects.items():
+            r.set_color(C_SEL if size == self.pen else C_PANE)
+
+    def _sw(self, ink):
+        return surfer.rgb(ink[0], ink[1], ink[2]) if ink[3] else C_VOID
+
+    def _ink_picked(self, c):
+        # A widget callback: state and a repaint only, never a rebuild.
+        self.ink = (((c >> 11) & 31) << 3, ((c >> 5) & 63) << 2,
+                    (c & 31) << 3, 255)
+        self.sw_a.set_color(self._sw(self.ink))
+
+    def editing(self):
+        """Is a one-finger drag a BRUSH right now? Only on the Edit tab,
+        with something open, with a tool that draws — `hand` keeps the
+        pan, which is why it exists."""
+        return (self.tabs.value == 1 and self.art is not None
+                and self.tool != "hand")
+
+    # ---- pixels
+    # Drawing is PER-PIXEL through the art's buffer, and that is forced:
+    # blit COMPOSITES (it cannot write "transparent here") and fill has
+    # no alpha, so the only way to erase — and the only way to write one
+    # honest pixel — is bytes. ARGB8888 is little-endian BGRA (probed,
+    # not assumed). Every write lands in `flat` in the same breath, so
+    # the grid, the pane and the thumbs all read the truth; the checker
+    # is re-derived with the same arithmetic flatten() used.
+    def _put_px(self, sx, sy, ink):
+        if not (0 <= sx < self.fw and 0 <= sy < self.fh):
+            return
+        r, g, b, a = ink
+        gx = self.cel * self.fw + sx
+        o = sy * self.art.stride + gx * 4
+        mv = self.amv
+        mv[o] = b
+        mv[o + 1] = g
+        mv[o + 2] = r
+        mv[o + 3] = a
+        if a == 255:
+            c = surfer.rgb(r, g, b)
+        else:
+            k = self.chk
+            c = (C_CHK_B if ((gx // k) & 1) ^ ((sy // k) & 1)
+                 else C_CHK_A)
+            if a:
+                cr = ((c >> 11) & 31) << 3
+                cg = ((c >> 5) & 63) << 2
+                cb = (c & 31) << 3
+                c = surfer.rgb((r * a + cr * (255 - a)) // 255,
+                               (g * a + cg * (255 - a)) // 255,
+                               (b * a + cb * (255 - a)) // 255)
+        fo = sy * self.flat.stride + gx * 2
+        self.pmv[fo] = c & 0xff
+        self.pmv[fo + 1] = c >> 8
+        self.px_dirty = True
+
+    def _read_px(self, sx, sy):
+        gx = self.cel * self.fw + sx
+        o = sy * self.art.stride + gx * 4
+        mv = self.amv
+        return (mv[o + 2], mv[o + 1], mv[o], mv[o + 3])
+
+    def _stamp(self, sx, sy, ink=None):
+        ink = self.ink if ink is None else ink
+        for dy in range(self.pen):
+            for dx in range(self.pen):
+                self._put_px(sx + dx, sy + dy, ink)
+
+    def _daub(self, p):
+        t = self.tool
+        if t == "erase":
+            self._stamp(p[0], p[1], (0, 0, 0, 0))
+        elif t == "lite":
+            for dy in range(self.pen):
+                for dx in range(self.pen):
+                    sx, sy = p[0] + dx, p[1] + dy
+                    if not (0 <= sx < self.fw and 0 <= sy < self.fh):
+                        continue
+                    r, g, b, a = self._read_px(sx, sy)
+                    if a:
+                        self._put_px(sx, sy, (min(255, r + 20),
+                                              min(255, g + 20),
+                                              min(255, b + 20), a))
+        else:
+            self._stamp(p[0], p[1])
+            if t == "mirror":
+                # The vertical-axis pen: the same daub, reflected in the
+                # CEL's own middle — a brush wider than a pixel reflects
+                # as a block, so the far edge lines up.
+                self._stamp(self.fw - p[0] - self.pen, p[1])
+
+    def _pts_line(self, a, b):
+        x0, y0 = a
+        x1, y1 = b
+        dx = abs(x1 - x0)
+        dy = -abs(y1 - y0)
+        sx = 1 if x0 < x1 else -1
+        sy = 1 if y0 < y1 else -1
+        err = dx + dy
+        while True:
+            yield (x0, y0)
+            if x0 == x1 and y0 == y1:
+                return
+            e2 = 2 * err
+            if e2 >= dy:
+                err += dy
+                x0 += sx
+            if e2 <= dx:
+                err += dx
+                y0 += sy
+
+    def _shape_pts(self, tool, a, b):
+        if tool == "line":
+            for p in self._pts_line(a, b):
+                yield p
+            return
+        x0, x1 = min(a[0], b[0]), max(a[0], b[0])
+        y0, y1 = min(a[1], b[1]), max(a[1], b[1])
+        if tool == "rect":
+            for x in range(x0, x1 + 1):
+                yield (x, y0)
+                yield (x, y1)
+            for y in range(y0 + 1, y1):
+                yield (x0, y)
+                yield (x1, y)
+            return
+        # oval: parametric outline, dense enough that no step skips a
+        # pixel at this size — duplicates are harmless, a pixel written
+        # twice is that pixel.
+        cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+        rx, ry = (x1 - x0) / 2.0, (y1 - y0) / 2.0
+        steps = max(8, int(4 * (rx + ry)))
+        for k in range(steps):
+            th = 6.283185 * k / steps
+            yield (int(cx + rx * math.cos(th) + 0.5),
+                   int(cy + ry * math.sin(th) + 0.5))
+
+    def _flood(self, sx, sy):
+        """Scanline flood fill inside the CEL, matching the exact ARGB
+        value under the tap."""
+        target = self._read_px(sx, sy)
+        if target == self.ink:
+            return
+        stack = [(sx, sy)]
+        while stack:
+            x, y = stack.pop()
+            if not (0 <= y < self.fh):
+                continue
+            while x > 0 and self._read_px(x - 1, y) == target:
+                x -= 1
+            up = down = False
+            while x < self.fw and self._read_px(x, y) == target:
+                self._put_px(x, y, self.ink)
+                if y > 0:
+                    m = self._read_px(x, y - 1) == target
+                    if m and not up:
+                        stack.append((x, y - 1))
+                    up = m
+                if y < self.fh - 1:
+                    m = self._read_px(x, y + 1) == target
+                    if m and not down:
+                        stack.append((x, y + 1))
+                    down = m
+                x += 1
+
+    def _cel_at(self, x, y):
+        """Screen point -> cel pixel, or None outside the cel."""
+        if self.flat is None or not (BOX_X <= x < W and BOX_Y <= y < H):
+            return None
+        fx = self.vx + (x - BOX_X) / self.cell
+        fy = self.vy + (y - BOX_Y) / self.cell
+        if fx < 0 or fy < 0 or fx >= self.fw or fy >= self.fh:
+            return None
+        return (int(fx), int(fy))
+
+    def stroke_to(self, x, y):
+        p = self._cel_at(x, y)
+        if p is None:
+            return
+        t = self.tool
+        if self.stroke is None:
+            self.stroke = {"a": p, "b": p}
+            if t in ("pen", "mirror", "erase", "lite"):
+                self._daub(p)
+            elif t == "fill":
+                self._flood(p[0], p[1])
+            elif t == "pick":
+                got = self._read_px(p[0], p[1])
+                self.ink = got
+                self.sw_a.set_color(self._sw(got))
+        else:
+            if t in ("pen", "mirror", "erase", "lite"):
+                for q in self._pts_line(self.stroke["b"], p):
+                    self._daub(q)
+            elif t == "pick":
+                got = self._read_px(p[0], p[1])
+                self.ink = got
+                self.sw_a.set_color(self._sw(got))
+            self.stroke["b"] = p
+        # Shapes preview; everything repaints the grid it draws on.
+        self.dirty = True
+
+    def stroke_end(self):
+        s, t = self.stroke, self.tool
+        self.stroke = None
+        if s is not None and t in ("line", "rect", "oval"):
+            for q in self._shape_pts(t, s["a"], s["b"]):
+                self._stamp(q[0], q[1])
+        self.dirty = True
+
+    def _edited(self):
+        """Everything downstream of a changed pixel, once per frame.
+
+        Writing an image is INVISIBLE twice over — the compositor tracks
+        nodes and the P4's PPA reads physical memory — so the flush and
+        the damage are both load-bearing, and the thumbs' sprites point
+        at the very flat that changed."""
+        self.px_dirty = False
+        self.dirty_doc = True
+        self.dirty = True
+        self.art.flush()
+        self.flat.flush()
+        if self.nat is not None:
+            surfer.image_scale(self.nat, self.flat)
+        for sp in self.thumb_sprites:
+            sp.damage()
+        if self.zsp is not None:
+            self.zsp.damage()
+
     def ask(self, what, arg=0):
         self.pending = (what, arg)
 
@@ -803,6 +1164,7 @@ class Pixie(ui.App):
         if i == self.cel:
             return
         self.cel = i
+        self.stroke = None        # a stroke belongs to ONE cel
         self.clamp()
         self.build_strip()
         self.dirty = True
@@ -1298,9 +1660,27 @@ class Pixie(ui.App):
         self.hint.set_text("all of it fits - pinch, scroll or + to zoom in"
                            if fits else
                            "drag to pan  ~  pinch, scroll or + - to zoom")
-        self.hint.x_pos = NAT_X + NAT_W - self.hint.w
         if self.cell >= BAKE_CELL:
             self.bake()
+            # A SHAPE IN FLIGHT previews on the CANVAS, never in the
+            # art: the overlay is repainted from flat every frame the
+            # stroke moves, so letting go somewhere else costs nothing
+            # and committing is stroke_end's one write.
+            if (self.stroke is not None
+                    and self.tool in ("line", "rect", "oval")):
+                cell = self.cell
+                gap = max(1, cell - 1)
+                ox = int(-self.vx * cell)
+                oy = int(-self.vy * cell)
+                col = self._sw(self.ink)
+                for px_, py_ in self._shape_pts(self.tool,
+                                                self.stroke["a"],
+                                                self.stroke["b"]):
+                    cx = ox + px_ * cell
+                    cy = oy + py_ * cell
+                    if 0 <= cx < BOX_W and 0 <= cy < BOX_H:
+                        self.canvas.fill(col, cx, cy, gap, gap)
+                self.bsp.damage()
         else:
             self.scaled()
         self.native()
@@ -1478,6 +1858,7 @@ class Pixie(ui.App):
 
         if len(mine) >= 2:
             self.g1 = None
+            self.stroke = None    # a second finger is a pinch, not art
             (ax, ay), (bx, by) = mine[0], mine[1]
             dx, dy = bx - ax, by - ay
             d = (dx * dx + dy * dy) ** 0.5
@@ -1495,11 +1876,20 @@ class Pixie(ui.App):
         elif len(mine) == 1:
             self.g2 = None
             x, y = mine[0]
-            if self.g1 is not None:
-                self.pan(x - self.g1[0], y - self.g1[1])
-            self.g1 = (x, y)
+            # ON THE EDIT TAB A FINGER IS THE TOOL — the whole point of
+            # the tab. `hand` keeps the pan, and the pinch above still
+            # zooms, so nothing is lost, only defaulted differently.
+            if self.editing():
+                self.g1 = None
+                self.stroke_to(x, y)
+            else:
+                if self.g1 is not None:
+                    self.pan(x - self.g1[0], y - self.g1[1])
+                self.g1 = (x, y)
         else:
             self.g1 = self.g2 = None
+            if self.stroke is not None:
+                self.stroke_end()
 
     def scrolled(self, evs):
         """A wheel over the box zooms it, about the pointer.
@@ -1587,6 +1977,20 @@ class Pixie(ui.App):
                 self.close_sheet()
             elif what == "fps":
                 self.set_fps(arg)
+            elif what == "tool":
+                self.tool = arg
+                self.stroke = None
+                self._retool()
+            elif what == "pen_size":
+                self.pen = arg
+                self._retool()
+            elif what == "swap":
+                self.ink, self.ink2 = self.ink2, self.ink
+                self.sw_a.set_color(self._sw(self.ink))
+                self.sw_b.set_color(self._sw(self.ink2))
+            elif what == "noink":
+                self.ink = (0, 0, 0, 0)
+                self.sw_a.set_color(self._sw(self.ink))
             elif what == "saveas":
                 self.open_saveas()
             elif what == "saveas_go":
@@ -1626,6 +2030,10 @@ class Pixie(ui.App):
                         # about the name it was asked about.
                         self.sas_armed = False
             surfer.wheel()        # ...and the wheel the list left behind
+        # Everything downstream of a changed pixel, ONCE a frame however
+        # many the stroke touched.
+        if self.px_dirty:
+            self._edited()
         if self.dirty:
             self.dirty = False
             self.render()

@@ -459,8 +459,8 @@ check("...and it keeps the file's own numbers",
       app.meta.get("fps") == 8 and app.meta.get("anchor") == "bottom",
       app.meta)
 check("...starting on the first", app.cel == 0)
-check("the strip drew a button per cel",
-      len(app.strip_shown) == NF, app.strip_shown)
+check("the strip shows its two-cel window",
+      len(app.strip_shown) == 2, app.strip_shown)
 
 # THE GRID SHOWS ONE CEL, and which one is the whole point.
 app.zoom_to(pixie.MAX_CELL, pixie.BOX_X, pixie.BOX_Y)
@@ -476,11 +476,14 @@ for i in range(NF):
             bad.append((i, hex(canvas_px(cx, cy)), hex(CEL[i])))
 check("stepping a cel shows THAT cel in the grid", not bad, bad)
 
-# ...and you cannot pan out of it into its neighbour
+# ...and you cannot pan out of it into its neighbour. At this zoom the
+# cel FITS the (wider) box, so the clamp's promise is the centred one;
+# the dragged-past-the-edge half lives in the big-picture section.
 app.goto(0)
 app.pan(-100000, 0)
-check("a cel cannot be panned out of into the next one",
-      app.vx + pixie.BOX_W / app.cell <= app.fw + 0.001, app.vx)
+check("a cel that fits stays CENTRED however hard you drag",
+      abs(app.vx - (app.fw - pixie.BOX_W / app.cell) / 2.0) < 1e-6,
+      app.vx)
 
 # A NEW CEL IS A COPY, and it lands NEXT to the one it came from —
 # and EVERY OTHER CEL KEEPS ITS OWN PICTURE, which is the check the
@@ -590,9 +593,9 @@ check("...and stops", not app.playing and app.play.fps == 0)
 # The pane scales to fit now, and the proof is BOTH ENDS of the picture
 # landing in it: a left band, a right band, and the middle, each found
 # where the scale says they are.
-WIDE = 2 * pixie.NAT_W                    # exactly half-scale, no rounding
-BAND_A = surfer.rgb(224, 32, 32)
-BAND_B = surfer.rgb(32, 64, 224)
+WIDE = 4 * pixie.NAT_W                    # exactly quarter-scale — and
+BAND_A = surfer.rgb(224, 32, 32)          # wider than the GRID BOX too,
+BAND_B = surfer.rgb(32, 64, 224)          # so the marker is a window
 BAND_C = surfer.rgb(32, 192, 96)
 wide_img = surfer.image_new(WIDE, 40)
 wide_img.fill(BAND_C)
@@ -600,28 +603,28 @@ wide_img.fill(BAND_A, 0, 0, 16, 40)
 wide_img.fill(BAND_B, WIDE - 16, 0, 16, 40)
 app.adopt(wide_img, "wide")
 check("a cel wider than the pane gets a fitted copy",
-      app.nat is not None and app.nat_s == 0.5, (app.nat, app.nat_s))
+      app.nat is not None and app.nat_s == 0.25, (app.nat, app.nat_s))
 app.render()
-_py = (pixie.NAT_H - 20) // 2
+_py = (pixie.NAT_H - 10) // 2
 check("...and the LEFT edge of the picture is in the pane",
-      pane_px(4, _py + 10) == BAND_A, hex(pane_px(4, _py + 10)))
-check("...and the RIGHT edge too — the half that used to be clipped",
-      pane_px(pixie.NAT_W - 5, _py + 10) == BAND_B,
-      hex(pane_px(pixie.NAT_W - 5, _py + 10)))
+      pane_px(1, _py + 5) == BAND_A, hex(pane_px(1, _py + 5)))
+check("...and the RIGHT edge too — the part that used to be clipped",
+      pane_px(pixie.NAT_W - 2, _py + 5) == BAND_B,
+      hex(pane_px(pixie.NAT_W - 2, _py + 5)))
 check("...with the middle where the scale says",
-      pane_px(pixie.NAT_W // 2, _py + 10) == BAND_C,
-      hex(pane_px(pixie.NAT_W // 2, _py + 10)))
-# The grid still shows 512 of the 976 source pixels, and the marker says
-# so IN THE PANE'S SCALE: half the source is half the drawn width.
+      pane_px(pixie.NAT_W // 2, _py + 5) == BAND_C,
+      hex(pane_px(pixie.NAT_W // 2, _py + 5)))
+# The grid shows a window of the source, and the marker says so IN THE
+# PANE'S SCALE: a quarter of the source is a quarter of the drawn width.
 _mx0 = int(app.vx * app.nat_s)
 _mw = int((app.vx + pixie.BOX_W / app.cell) * app.nat_s + 0.999) - _mx0
 check("...and the marker frames the grid's window, scaled",
       pane_px(_mx0, _py) == pixie.C_MARK
-      and pane_px(_mx0 + _mw - 1, _py + 19) == pixie.C_MARK,
+      and pane_px(_mx0 + _mw - 1, _py + 9) == pixie.C_MARK,
       (hex(pane_px(_mx0, _py)), _mx0, _mw))
 check("the Play preview wears the same fit, in the same place",
-      app.play.scale == 0.5
-      and app.play.x_pos == (pixie.NAT_W - pixie.NAT_W) // 2
+      app.play.scale == 0.25
+      and app.play.x_pos == 0
       and app.play.y_pos == _py, (app.play.scale, app.play.y_pos))
 
 # ...and a picture that fits keeps the 1:1 pane it always had.
@@ -689,8 +692,8 @@ check("tapping a count slices the picture",
       (app.frames, app.fw, app.fh))
 check("...closes the sheet", not app.sheet)
 check("...marks it unsaved", app.dirty_doc)
-check("...and the strip grew a button per cel",
-      len(app.strip_shown) == SN, app.strip_shown)
+check("...and the strip window follows",
+      len(app.strip_shown) == 2, app.strip_shown)
 app.zoom_to(pixie.MAX_CELL, pixie.BOX_X, pixie.BOX_Y)
 app.goto(2)
 app.render()
@@ -886,9 +889,119 @@ check("...and delete drops it again", app.frames == 10, app.frames)
 few = surfer.image_new(8 * 3, 8, 1)
 few.fill(TCOL[0])
 app.adopt(few, "few", {"frames": 3})
-check("a strip that fits keeps no steppers",
-      "<" not in app.strip_ctl and ">" not in app.strip_ctl,
+check("the strip row is FIXED — steppers stay whatever the count",
+      "<" in app.strip_ctl and ">" in app.strip_ctl,
       list(app.strip_ctl))
+
+# ------------------------------------------------- the Edit tab draws
+# Real pixels through the real routes: tools tapped through the
+# DISPATCH (a handler on the wrong node looks identical in a
+# screenshot), strokes through gestures() — drawing is POLLED, the
+# pinch's rule, so a test hands it the contact list — and the proof
+# read back out of the ART's bytes and the FLAT both.
+ART3 = surfer.image_new(8 * 3, 8, 1)
+for i in range(3):
+    ART3.fill(SCOL[i], i * 8, 0, 8, 8)
+app.adopt(ART3, "paint", {"frames": 3, "fps": 8})
+app.tabs.value = 1
+app.frame()
+check("the Edit tab starts on the pen, size 1",
+      app.tool == "pen" and app.pen == 1, (app.tool, app.pen))
+
+
+def exp565(c):
+    """A 565 colour as the ARGB bytes fill() expanded it to."""
+    return (((c >> 11) & 31) << 3, ((c >> 5) & 63) << 2,
+            (c & 31) << 3, 255)
+
+
+def scr(sx, sy):
+    """The screen point over cel pixel (sx, sy)."""
+    return (pixie.BOX_X + int((sx - app.vx) * app.cell) + app.cell // 2,
+            pixie.BOX_Y + int((sy - app.vy) * app.cell) + app.cell // 2)
+
+
+_tid = [50]
+
+
+def stroke(*pts):
+    _tid[0] += 1
+    for p in pts:
+        app.gestures([(_tid[0],) + scr(*p)])
+    app.gestures([])
+    app.frame()
+
+
+app.zoom_to(pixie.MAX_CELL, pixie.BOX_X, pixie.BOX_Y)
+app.render()
+BLACK = (0, 0, 0, 255)
+stroke((2, 3))
+check("a pen touch paints the pixel under it",
+      app._read_px(2, 3) == BLACK, app._read_px(2, 3))
+check("...and the FLAT followed", src_px(2, 3) == surfer.rgb(0, 0, 0),
+      hex(src_px(2, 3)))
+check("...and the document is unsaved", app.dirty_doc)
+
+_r = app.tool_ctl["mirror"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("tapping a tool through the dispatch selects it",
+      app.tool == "mirror", app.tool)
+stroke((1, 5))
+check("the mirror pen paints the reflection too",
+      app._read_px(1, 5) == BLACK and app._read_px(6, 5) == BLACK,
+      (app._read_px(1, 5), app._read_px(6, 5)))
+
+_r = app.tool_ctl["erase"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+stroke((2, 3))
+check("the eraser writes TRANSPARENT, which no fill or blit can",
+      app._read_px(2, 3)[3] == 0, app._read_px(2, 3))
+check("...and the flat shows the checker there",
+      src_px(2, 3) in (pixie.C_CHK_A, pixie.C_CHK_B), hex(src_px(2, 3)))
+
+_r = app.tool_ctl["line"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+stroke((0, 0), (4, 0))
+check("a line commits on release, every pixel of it",
+      all(app._read_px(k, 0) == BLACK for k in range(5)),
+      [app._read_px(k, 0) for k in range(5)])
+
+_r = app.tool_ctl["rect"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+stroke((1, 2), (5, 6))
+check("a rectangle is an OUTLINE",
+      app._read_px(1, 2) == BLACK and app._read_px(5, 6) == BLACK
+      and app._read_px(3, 4) != BLACK,
+      (app._read_px(1, 2), app._read_px(3, 4)))
+
+app.goto(1)
+app.render()
+_r = app.tool_ctl["fill"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+stroke((4, 4))
+check("the bucket floods the cel it was tapped in",
+      app._read_px(0, 0) == BLACK and app._read_px(7, 7) == BLACK,
+      (app._read_px(0, 0), app._read_px(7, 7)))
+app.goto(2)
+check("...and never its neighbour",
+      app._read_px(4, 4) == exp565(SCOL[2]), app._read_px(4, 4))
+
+_r = app.tool_ctl["pick"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+stroke((4, 4))
+check("the dropper picks the colour under it",
+      app.ink == exp565(SCOL[2]), app.ink)
+
+_r = app.tool_ctl["hand"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("the hand gives the finger back to panning", not app.editing())
+
+_r = app.tool_ctl[2]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("a pen size is a tap away", app.pen == 2, app.pen)
+app.pen = 1
+app.tabs.value = 0
+app.frame()
 
 # ------------------------------------------------- the status plate
 # The note used to be dim grey drawn straight over the grid — invisible
