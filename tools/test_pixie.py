@@ -924,7 +924,7 @@ app.frame()
 check("the Edit tab starts on the pen, size 1",
       app.tool == "pen" and app.pen == 1, (app.tool, app.pen))
 check("the palette wears piskel's icons, one sprite per tool",
-      app.icon_img is not None and len(app.icon_sprites) == 11,
+      app.icon_img is not None and len(app.icon_sprites) == 12,
       (app.icon_img, len(app.icon_sprites)))
 
 
@@ -1133,6 +1133,37 @@ tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
 check("changing tool retires the selection", app.sel is None, app.sel)
 check("...and the band's pixels go OUT — the reported bug",
       ov_alpha(_bx, _by) == 0, ov_alpha(_bx, _by))
+
+# THE LASSO: a diamond traced around the centre. The mask is the loop's
+# inside PLUS the drawn path, cut lifts only that shape, and the
+# corners of the bounding box stay untouched — the whole difference
+# between a lasso and a rectangle.
+_r = app.tool_ctl["lasso"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("the lasso is a tool like any other", app.tool == "lasso", app.tool)
+_tid[0] += 1
+_b = _tid[0]
+app.gestures([(_b,) + scr(3, 1)])
+app.gestures([(_b,) + scr(5, 3)])
+app.gestures([(_b,) + scr(3, 5)])
+app.gestures([(_b,) + scr(1, 3)])
+app.gestures([])
+app.frame()
+check("the loop closes into a masked selection",
+      app.sel == (1, 1, 5, 5) and app.sel_mask is not None, app.sel)
+check("...that holds the inside and not the corner",
+      app.sel_mask[2 * 5 + 2] == 1 and app.sel_mask[0] == 0,
+      (app.sel_mask[12], app.sel_mask[0]))
+_r = app.tool_ctl["cut"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("cut lifts the SHAPE, not the box",
+      app._read_px(3, 3)[3] == 0 and app._read_px(2, 2)[3] == 0
+      and app._read_px(1, 1) == exp565(SCOL[0]),
+      (app._read_px(3, 3), app._read_px(1, 1)))
+app.undo()
+check("...and undo puts the shape back",
+      app._read_px(2, 2) == BLACK
+      and app._read_px(3, 3) == exp565(SCOL[0]), app._read_px(2, 2))
 
 # ------------------------------------------------- undo
 # A step is a STROKE, banked on release and only when it changed a

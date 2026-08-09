@@ -1342,8 +1342,14 @@ lands), transparent clip pixels leave the ground alone so a cut sprite
 lands on a new background whole, cut and paste are undo steps like any
 stroke, and the clipboard survives cel and document changes — which is
 how art moves between frames. x / c / v at the keyboard (plain c only:
-ctrl-c is the machine's interrupt). Not there yet, deliberately:
-piskel's lasso, shape-select, dither and colour-swap bucket. UNDO is there: a step is a STROKE — down to up,
+ctrl-c is the machine's interrupt). THE LASSO is select's freehand
+twin: the traced loop closes into a MASK (even-odd scanline fill
+through cel centres, with the drawn path itself OR'd in — the outline
+you traced is part of what you selected), the band is the path itself
+marching on the overlay, cut clears only masked pixels, and copy bakes
+the mask into the clip AS TRANSPARENCY so paste needs no mask of its
+own — it already skips a == 0. Not there yet, deliberately: piskel's
+shape-select, dither and colour-swap bucket. UNDO is there: a step is a STROKE — down to up,
 the bucket and the shapes included — keeping the CEL as it was when
 the stroke began (every Edit tool acts inside one cel), pushed on
 release and only when the stroke changed a pixel; twelve deep;

@@ -348,6 +348,8 @@ class Pixie(ui.App):
         self.touched = False      # ...and whether the stroke changed it
         self.pvu = []             # flat bytes a shape PREVIEW covered
         self.sel = None           # (x0, y0, x1, y1), cel coords
+        self.sel_mask = None      # lasso: bytes, 1 = inside, rect-sized
+        self.sel_path = None      # ...and the drawn loop, for the band
         self.clip = None          # (w, h, ARGB bytes) — survives docs
         self.ov = None            # the band's screen-space overlay
         self.ovsp = None
@@ -790,7 +792,7 @@ class Pixie(ui.App):
         self.stroke = None
         del self.pvu[:]           # flat is fresh from art: no preview
         # in it, and the saved bytes point into the one just destroyed
-        self.sel = None
+        self._drop_sel()
         # THE NATIVE PANE ALWAYS SHOWS THE WHOLE CEL. A cel bigger than
         # the pane used to be blitted 1:1 and clipped — and the bird
         # sheet's crop landed exactly on cell boundaries, so ten frames
@@ -999,7 +1001,8 @@ class Pixie(ui.App):
                  ("line", "line", "line"), ("rect", "rect", "rect"),
                  ("oval", "oval", "oval"), ("hand", "hand", "hand"),
                  ("pick", "pick", "pick"), ("lite", "lite", "lite"),
-                 ("select", "sel", "select_rect"))
+                 ("select", "sel", "select_rect"),
+                 ("lasso", "lasso", "select_lasso"))
         for k, (name, lbl, ick) in enumerate(tools):
             bx = 2 + (k % 4) * 84
             by = 48 + (k // 4) * 54
@@ -1582,14 +1585,16 @@ class Pixie(ui.App):
             # the band later "restores".
             if self.pvu or self.sel is not None:
                 self._preview_clear()
-                self.sel = None
+                self._drop_sel()
                 self._band_render()
             self.stroke = {"a": p, "b": p}
-            if t not in ("pick", "select"):
+            if t not in ("pick", "select", "lasso"):
                 # BEFORE the first daub: this is the picture undo
                 # restores.
                 self.snap = self._snap_cel()
                 self.touched = False
+            if t == "lasso":
+                self.stroke["path"] = [p]
             if t in ("pen", "mirror", "erase", "lite"):
                 self._daub(p)
             elif t == "fill":
@@ -1604,13 +1609,17 @@ class Pixie(ui.App):
             elif t == "pick":
                 self.ink = self._read_px(p[0], p[1])
                 self._redot()
+            elif t == "lasso":
+                path = self.stroke["path"]
+                if path[-1] != p:
+                    path.append(p)
             self.stroke["b"] = p
         if t in ("line", "rect", "oval"):
             # The rubber band: repainted from scratch every move, so it
             # follows the finger rather than trailing it.
             self._preview_clear()
             self._preview_draw()
-        elif t == "select":
+        elif t in ("select", "lasso"):
             self._band_render()
         # Everything repaints the grid it draws on.
         self.dirty = True
@@ -1649,6 +1658,11 @@ class Pixie(ui.App):
         if self.zsp is not None:
             self.zsp.damage()
 
+    def _drop_sel(self):
+        self.sel = None
+        self.sel_mask = None
+        self.sel_path = None
+
     def _band_render(self):
         """The selection band, in SCREEN pixels, on an overlay above
         both grid paths.
@@ -1674,12 +1688,44 @@ class Pixie(ui.App):
         had = bool(self.ov_spans)
         del self.ov_spans[:]
         r = None
+        path = None
+        closed = True
         if self.stroke is not None and self.tool == "select":
             a, b = self.stroke["a"], self.stroke["b"]
             r = (min(a[0], b[0]), min(a[1], b[1]),
                  max(a[0], b[0]), max(a[1], b[1]))
+        elif self.stroke is not None and self.tool == "lasso":
+            path = self.stroke.get("path")
+            closed = False            # the loop closes on release
         elif self.sel is not None:
-            r = self.sel
+            if self.sel_path is not None:
+                path = self.sel_path
+            else:
+                r = self.sel
+        if path is not None and len(path) >= 2 and self.flat is not None:
+            # THE LASSO'S BAND IS ITS OWN PATH, drawn segment by
+            # segment in screen space through cel centres — the same
+            # two-pixel dashes, marching the same march.
+            cell = self.cell
+            ants = self.ants * 3
+            white = b"\xff\xff\xff\xff"
+            black = b"\x00\x00\x00\xff"
+            segs = len(path) if closed else len(path) - 1
+            for i in range(segs):
+                pa, pb = path[i], path[(i + 1) % len(path)]
+                sa = (int((pa[0] + 0.5 - self.vx) * cell),
+                      int((pa[1] + 0.5 - self.vy) * cell))
+                sb = (int((pb[0] + 0.5 - self.vx) * cell),
+                      int((pb[1] + 0.5 - self.vy) * cell))
+                for sx, sy in self._pts_line(sa, sb):
+                    if not (0 <= sx < BOX_W - 1 and 0 <= sy < BOX_H - 1):
+                        continue
+                    c = white if ((sx + sy + ants) // 6) & 1 else black
+                    for yy in (sy, sy + 1):
+                        o = yy * stride + sx * 4
+                        mv[o:o + 4] = c
+                        mv[o + 4:o + 8] = c
+                        self.ov_spans.append((o, 8))
         if r is not None and self.flat is not None:
             cell = self.cell
             bx0 = max(0, int((r[0] - self.vx) * cell))
@@ -1733,7 +1779,24 @@ class Pixie(ui.App):
             x0, x1 = sorted((s["a"][0], s["b"][0]))
             y0, y1 = sorted((s["a"][1], s["b"][1]))
             self.sel = (x0, y0, x1, y1)
+            self.sel_mask = None
+            self.sel_path = None
             self._band_render()   # the band STAYS, on its own overlay
+            return
+        if s is not None and t == "lasso":
+            pts = s.get("path") or []
+            if len(pts) >= 3:
+                x0 = min(q[0] for q in pts)
+                x1 = max(q[0] for q in pts)
+                y0 = min(q[1] for q in pts)
+                y1 = max(q[1] for q in pts)
+                mask = self._lasso_mask(pts, x0, y0,
+                                        x1 - x0 + 1, y1 - y0 + 1)
+                if any(mask):
+                    self.sel = (x0, y0, x1, y1)
+                    self.sel_mask = mask
+                    self.sel_path = list(pts)
+            self._band_render()
             return
         self._preview_clear()
         if s is not None and t in ("line", "rect", "oval"):
@@ -1741,6 +1804,37 @@ class Pixie(ui.App):
                 self._stamp(q[0], q[1])
         self._push_snap()
         self.dirty = True
+
+    def _lasso_mask(self, pts, x0, y0, w, h):
+        """Which pixels the loop encloses: even-odd scanline fill
+        through cel centres, with the DRAWN PATH itself OR'd in — the
+        outline you traced is part of what you selected, which is also
+        what makes a thin lasso stroke selectable at all."""
+        mask = bytearray(w * h)
+        n = len(pts)
+        for row in range(h):
+            yc = y0 + row + 0.5
+            xs = []
+            for i in range(n):
+                ay = pts[i][1] + 0.5
+                by = pts[(i + 1) % n][1] + 0.5
+                if (ay <= yc) != (by <= yc):
+                    ax = pts[i][0] + 0.5
+                    bx = pts[(i + 1) % n][0] + 0.5
+                    t = (yc - ay) / (by - ay)
+                    xs.append(ax + t * (bx - ax))
+            xs.sort()
+            base = row * w
+            for k in range(0, len(xs) - 1, 2):
+                for col in range(w):
+                    if xs[k] <= x0 + col + 0.5 < xs[k + 1]:
+                        mask[base + col] = 1
+        for i in range(n):
+            for q in self._pts_line(pts[i], pts[(i + 1) % n]):
+                cx_, cy_ = q[0] - x0, q[1] - y0
+                if 0 <= cx_ < w and 0 <= cy_ < h:
+                    mask[cy_ * w + cx_] = 1
+        return bytes(mask)
 
     # ---- the clipboard
     def _clip_take(self):
@@ -1751,6 +1845,13 @@ class Pixie(ui.App):
         for y in range(h):
             s = (y0 + y) * self.art.stride + (base + x0) * 4
             out[y * w * 4:(y + 1) * w * 4] = self.amv[s:s + w * 4]
+        if self.sel_mask is not None:
+            # The lasso's shape rides in the clip as TRANSPARENCY, so
+            # paste needs no mask of its own — it already skips a == 0.
+            m = self.sel_mask
+            for i in range(w * h):
+                if not m[i]:
+                    out[i * 4 + 3] = 0
         self.clip = (w, h, bytes(out))
 
     def sel_copy(self):
@@ -1769,9 +1870,12 @@ class Pixie(ui.App):
         self.snap = self._snap_cel()
         self.touched = False
         x0, y0, x1, y1 = self.sel
+        m = self.sel_mask
+        w = x1 - x0 + 1
         for y in range(y0, y1 + 1):
             for x in range(x0, x1 + 1):
-                self._put_px(x, y, (0, 0, 0, 0))
+                if m is None or m[(y - y0) * w + (x - x0)]:
+                    self._put_px(x, y, (0, 0, 0, 0))
         self._push_snap()
         self._band_render()
         self.dirty = True
@@ -1836,7 +1940,7 @@ class Pixie(ui.App):
         self.cel = i
         self.stroke = None        # a stroke belongs to ONE cel
         self._preview_clear()
-        self.sel = None           # ...and so does a selection
+        self._drop_sel()          # ...and so does a selection
         self._band_render()
         self._push_snap()
         self.clamp()
@@ -2573,7 +2677,7 @@ class Pixie(ui.App):
                 # what cancelling means.
                 self.stroke = None
                 self._preview_clear()
-                self.sel = None
+                self._drop_sel()
                 self._band_render()
                 self._push_snap()
             (ax, ay), (bx, by) = mine[0], mine[1]
@@ -2721,7 +2825,7 @@ class Pixie(ui.App):
                 self.tool = arg
                 self.stroke = None
                 self._preview_clear()
-                self.sel = None
+                self._drop_sel()
                 self._band_render()
                 self._push_snap()
                 self._retool()
