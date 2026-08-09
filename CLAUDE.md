@@ -1329,8 +1329,18 @@ than drawing with it). Three things structural:
   early — and a build that never ran the generator gets text labels,
   the task bar's fallback rule.
 
-Not there yet, deliberately: piskel's selections, lasso, dither and
-colour-swap bucket. UNDO is there: a step is a STROKE — down to up,
+SELECT is there: a rectangle drag drawn as a marching-ants band —
+alternating black and white, because a band in the ink's colour
+disappears on art of that colour — sharing the shape preview's
+save-and-restore, standing until a new stroke, a tool change or a cel
+change retires it. CUT / COPY / PASTE ride it: a paste is AIMED by
+selecting its destination first (its top-left is where the clip
+lands), transparent clip pixels leave the ground alone so a cut sprite
+lands on a new background whole, cut and paste are undo steps like any
+stroke, and the clipboard survives cel and document changes — which is
+how art moves between frames. x / c / v at the keyboard (plain c only:
+ctrl-c is the machine's interrupt). Not there yet, deliberately:
+piskel's lasso, shape-select, dither and colour-swap bucket. UNDO is there: a step is a STROKE — down to up,
 the bucket and the shapes included — keeping the CEL as it was when
 the stroke began (every Edit tool acts inside one cel), pushed on
 release and only when the stroke changed a pixel; twelve deep;

@@ -34,8 +34,11 @@ one away. Every write lands in `flat` in the same breath, so the grid,
 the pane and the strip's thumbnails all follow a stroke live. Shapes
 RUBBER-BAND — the preview draws in flat, which both zoom paths read,
 following the finger and restoring what it covered — and commit on
-release; the zoom floats on the grid's bottom-right corner; piskel's
-selections, lasso, dither and colour-swap bucket are not here yet.
+release; the zoom floats on the grid's bottom-right corner. SELECT is
+a marching-ants rectangle with cut/copy/paste (a paste is aimed by
+selecting its destination; the clipboard survives cel and document
+changes, which is how art moves between frames); piskel's lasso,
+shape-select, dither and colour-swap bucket are not here yet.
 
 **THE HANDOVER FROM atlas IS THROUGH `appdata`**, not through an import:
 the two are separate screens with separate lifetimes, and a module-level
@@ -342,6 +345,8 @@ class Pixie(ui.App):
         self.snap = None          # the cel as it was when a stroke began
         self.touched = False      # ...and whether the stroke changed it
         self.pvu = []             # flat bytes a shape PREVIEW covered
+        self.sel = None           # (x0, y0, x1, y1), cel coords
+        self.clip = None          # (w, h, ARGB bytes) — survives docs
         self.amv = None           # memoryview of art
         self.chk = 2              # the checker pitch flat was baked with
         self.tool_ctl = {}        # palette rects, for a test's finger
@@ -775,6 +780,7 @@ class Pixie(ui.App):
         self.stroke = None
         del self.pvu[:]           # flat is fresh from art: no preview
         # in it, and the saved bytes point into the one just destroyed
+        self.sel = None
         # THE NATIVE PANE ALWAYS SHOWS THE WHOLE CEL. A cel bigger than
         # the pane used to be blitted 1:1 and clipped — and the bird
         # sheet's crop landed exactly on cell boundaries, so ten frames
@@ -974,44 +980,52 @@ class Pixie(ui.App):
             ep.add(g)
             self.size_rects[i + 1] = r
             self.tool_ctl[i + 1] = (PAGE_OX + bx, PAGE_OY + 4, bw2, bh2)
-        tools = (("pen", "pen"), ("mirror", "mirr"), ("fill", "fill"),
-                 ("erase", "erase"), ("line", "line"), ("rect", "rect"),
-                 ("oval", "oval"), ("hand", "hand"), ("pick", "pick"),
-                 ("lite", "lite"))
-        for k, (name, lbl) in enumerate(tools):
+        tools = (("pen", "pen", "pen"), ("mirror", "mirr", "mirror"),
+                 ("fill", "fill", "fill"), ("erase", "erase", "erase"),
+                 ("line", "line", "line"), ("rect", "rect", "rect"),
+                 ("oval", "oval", "oval"), ("hand", "hand", "hand"),
+                 ("pick", "pick", "pick"), ("lite", "lite", "lite"),
+                 ("select", "sel", "select_rect"))
+        for k, (name, lbl, ick) in enumerate(tools):
             bx = 2 + (k % 4) * 84
             by = 48 + (k // 4) * 54
             self._pal_btn(ep, bx, by, 80, 50, lbl, ("tool", name),
-                          self.tool_rects, name, icon=name)
+                          self.tool_rects, name, icon=ick)
+        # The clipboard row. Paste lands at the SELECTION's top-left,
+        # which is how a paste is aimed: select the destination first.
+        for k, (lbl, want) in enumerate((("cut", "cut"), ("copy", "copy"),
+                                         ("paste", "paste"))):
+            b = surfer.button(2 + k * 112, 212, 106, 38, lbl)
+            b.callback = lambda _v, w=want: self.ask(w)
+            ep.add(b)
+            self.tool_ctl[lbl] = (PAGE_OX + 2 + k * 112, PAGE_OY + 212,
+                                  106, 38)
         # THE COLOUR IS A PERMANENT PICKER, not a popup: the page has
         # the room, and a control that is always there needs no second
         # modal system. It sets the PRIMARY ink; `swap` exchanges the
         # pair, `no ink` makes the primary transparent (drawing
         # transparent IS erasing, which is what makes the shape tools
         # able to erase too).
-        cp = surfer.colorpicker(2, 212, 150)
+        cp = surfer.colorpicker(2, 258, 130)
         cp.callback = self._ink_picked
         ep.add(cp)
-        # Everything beside and below the picker is placed from what
-        # the picker MEASURED, ui.py's rule for a neighbour whose size
-        # you did not choose — the first cut eyeballed it and the
-        # buttons landed on the picker's own face.
-        cpw = cp.node.w
-        cph = cp.node.h
-        cx = 2 + cpw + 16
-        self.sw_b = surfer.rect(cx + 20, 232, 44, 44, self._sw(self.ink2))
-        self.sw_a = surfer.rect(cx, 216, 44, 44, self._sw(self.ink))
+        # Everything beside the picker is placed from what the picker
+        # MEASURED, ui.py's rule for a neighbour whose size you did not
+        # choose — the first cut eyeballed it and the buttons landed on
+        # the picker's own face.
+        cx = 2 + cp.node.w + 14
+        self.sw_b = surfer.rect(cx + 20, 274, 44, 44, self._sw(self.ink2))
+        self.sw_a = surfer.rect(cx, 258, 44, 44, self._sw(self.ink))
         ep.add(self.sw_b)
         ep.add(self.sw_a)
-        by = 212 + cph + 12
-        sw = surfer.button(2, by, 130, 36, "swap")
+        sw = surfer.button(cx, 330, 120, 36, "swap")
         sw.callback = lambda _v: self.ask("swap")
         ep.add(sw)
-        self.tool_ctl["swap"] = (PAGE_OX + 2, PAGE_OY + by, 130, 36)
-        ni = surfer.button(140, by, 130, 36, "no ink")
+        self.tool_ctl["swap"] = (PAGE_OX + cx, PAGE_OY + 330, 120, 36)
+        ni = surfer.button(cx, 372, 120, 36, "no ink")
         ni.callback = lambda _v: self.ask("noink")
         ep.add(ni)
-        self.tool_ctl["noink"] = (PAGE_OX + 140, PAGE_OY + by, 130, 36)
+        self.tool_ctl["noink"] = (PAGE_OX + cx, PAGE_OY + 372, 120, 36)
         self._retool()
 
     def _pal_btn(self, host, x, y, w, h, lbl, askargs, registry, key,
@@ -1519,8 +1533,14 @@ class Pixie(ui.App):
             return
         t = self.tool
         if self.stroke is None:
+            # A new stroke retires whatever band is standing — the old
+            # selection included, or a pen daub would land under bytes
+            # the band later "restores".
+            if self.pvu or self.sel is not None:
+                self._preview_clear()
+                self.sel = None
             self.stroke = {"a": p, "b": p}
-            if t != "pick":
+            if t not in ("pick", "select"):
                 # BEFORE the first daub: this is the picture undo
                 # restores.
                 self.snap = self._snap_cel()
@@ -1545,6 +1565,9 @@ class Pixie(ui.App):
             # follows the finger rather than trailing it.
             self._preview_clear()
             self._preview_draw()
+        elif t == "select":
+            self._preview_clear()
+            self._band_draw(self.stroke["a"], self.stroke["b"])
         # Everything repaints the grid it draws on.
         self.dirty = True
 
@@ -1582,15 +1605,107 @@ class Pixie(ui.App):
         if self.zsp is not None:
             self.zsp.damage()
 
+    def _band_draw(self, a, b):
+        """The selection band: the rect outline in ALTERNATING black
+        and white, marching-ants' trick, because a band in the ink's
+        colour disappears on art of that colour. Shares `pvu` with the
+        shape preview — the same save-and-restore, the same reverse
+        replay."""
+        base = self.cel * self.fw
+        for px_, py_ in self._shape_pts("rect", a, b):
+            if not (0 <= px_ < self.fw and 0 <= py_ < self.fh):
+                continue
+            fo = py_ * self.flat.stride + (base + px_) * 2
+            self.pvu.append((fo, self.pmv[fo], self.pmv[fo + 1]))
+            col = 0x0000 if ((px_ + py_) & 2) else 0xFFFF
+            self.pmv[fo] = col & 0xff
+            self.pmv[fo + 1] = col >> 8
+        self.flat.flush()
+        if self.zsp is not None:
+            self.zsp.damage()
+
     def stroke_end(self):
         s, t = self.stroke, self.tool
         self.stroke = None
+        if s is not None and t == "select":
+            # The band STAYS — pvu keeps holding what it covered, and
+            # every edit path restores it before touching flat.
+            x0, x1 = sorted((s["a"][0], s["b"][0]))
+            y0, y1 = sorted((s["a"][1], s["b"][1]))
+            self.sel = (x0, y0, x1, y1)
+            self.dirty = True
+            return
         self._preview_clear()
         if s is not None and t in ("line", "rect", "oval"):
             for q in self._shape_pts(t, s["a"], s["b"]):
                 self._stamp(q[0], q[1])
         self._push_snap()
         self.dirty = True
+
+    # ---- the clipboard
+    def _clip_take(self):
+        x0, y0, x1, y1 = self.sel
+        w, h = x1 - x0 + 1, y1 - y0 + 1
+        out = bytearray(w * h * 4)
+        base = self.cel * self.fw
+        for y in range(h):
+            s = (y0 + y) * self.art.stride + (base + x0) * 4
+            out[y * w * 4:(y + 1) * w * 4] = self.amv[s:s + w * 4]
+        self.clip = (w, h, bytes(out))
+
+    def sel_copy(self):
+        if self.art is None or self.sel is None:
+            self.say("select something first")
+            return
+        self._clip_take()
+        self.say("copied %dx%d" % (self.clip[0], self.clip[1]))
+
+    def sel_cut(self):
+        if self.art is None or self.sel is None:
+            self.say("select something first")
+            return
+        self._clip_take()
+        self._preview_clear()             # the band's bytes, put back
+        self.snap = self._snap_cel()
+        self.touched = False
+        x0, y0, x1, y1 = self.sel
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                self._put_px(x, y, (0, 0, 0, 0))
+        self._push_snap()
+        self._band_draw((x0, y0), (x1, y1))
+        self.dirty = True
+        self.say("cut %dx%d" % (self.clip[0], self.clip[1]))
+
+    def sel_paste(self):
+        """At the SELECTION's top-left — a paste is aimed by selecting
+        its destination — or the cel's corner with nothing selected.
+        Transparent clip pixels leave the ground alone, which is what
+        lets a cut sprite land on a new background whole."""
+        if self.art is None:
+            return
+        if self.clip is None:
+            self.say("nothing copied yet")
+            return
+        w, h, px = self.clip
+        dx0, dy0 = (self.sel[0], self.sel[1]) if self.sel else (0, 0)
+        self._preview_clear()
+        self.snap = self._snap_cel()
+        self.touched = False
+        for y in range(h):
+            ro = y * w * 4
+            for x in range(w):
+                o = ro + x * 4
+                a = px[o + 3]
+                if a:
+                    self._put_px(dx0 + x, dy0 + y,
+                                 (px[o + 2], px[o + 1], px[o], a))
+        self._push_snap()
+        if self.sel is not None:
+            self._band_draw((self.sel[0], self.sel[1]),
+                            (self.sel[2], self.sel[3]))
+        self.dirty = True
+        self.say("pasted %dx%d" % (w, h))
 
     def _edited(self):
         """Everything downstream of a changed pixel, once per frame.
@@ -1623,6 +1738,7 @@ class Pixie(ui.App):
         self.cel = i
         self.stroke = None        # a stroke belongs to ONE cel
         self._preview_clear()
+        self.sel = None           # ...and so does a selection
         self._push_snap()
         self.clamp()
         self.build_strip()
@@ -2357,6 +2473,7 @@ class Pixie(ui.App):
                 # what cancelling means.
                 self.stroke = None
                 self._preview_clear()
+                self.sel = None
                 self._push_snap()
             (ax, ay), (bx, by) = mine[0], mine[1]
             dx, dy = bx - ax, by - ay
@@ -2456,6 +2573,13 @@ class Pixie(ui.App):
                     # z, and ctrl-z as its control character — the
                     # chord every hand tries first.
                     self.undo()
+                elif text in ("x", "\x18"):
+                    self.sel_cut()
+                elif text == "c":
+                    # plain c only: ctrl-c is the machine's interrupt
+                    self.sel_copy()
+                elif text in ("v", "\x16"):
+                    self.sel_paste()
             elif kind == surfer.KEY_LEFT:
                 self.pan(BOX_W // 10, 0)
             elif kind == surfer.KEY_RIGHT:
@@ -2496,10 +2620,17 @@ class Pixie(ui.App):
                 self.tool = arg
                 self.stroke = None
                 self._preview_clear()
+                self.sel = None
                 self._push_snap()
                 self._retool()
             elif what == "undo":
                 self.undo()
+            elif what == "cut":
+                self.sel_cut()
+            elif what == "copy":
+                self.sel_copy()
+            elif what == "paste":
+                self.sel_paste()
             elif what == "pen_size":
                 self.pen = arg
                 self._retool()

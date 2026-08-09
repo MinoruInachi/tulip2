@@ -591,7 +591,11 @@ check("...and Play starts it", app.playing and app.play.fps > 0, app.play.fps)
 import time                                                    # noqa: E402
 seen = set()
 t0 = time.ticks_ms()
-while time.ticks_diff(time.ticks_ms(), t0) < 500:
+# Until it moves or 2 s, not a fixed 500 ms: a loaded build box can
+# starve the ticks long enough that a hard window reads a working
+# filmstrip as a stuck one — measured, it flaked exactly once.
+while (len(seen) < 2
+       and time.ticks_diff(time.ticks_ms(), t0) < 2000):
     surfer.tick()
     seen.add(app.play.frame)
 check("...and it really advances", len(seen) > 1, sorted(seen))
@@ -920,7 +924,7 @@ app.frame()
 check("the Edit tab starts on the pen, size 1",
       app.tool == "pen" and app.pen == 1, (app.tool, app.pen))
 check("the palette wears piskel's icons, one sprite per tool",
-      app.icon_img is not None and len(app.icon_sprites) == 10,
+      app.icon_img is not None and len(app.icon_sprites) == 11,
       (app.icon_img, len(app.icon_sprites)))
 
 
@@ -1045,6 +1049,67 @@ check("a pen size is a tap away", app.pen == 2, app.pen)
 check("...and the size squares wear the ink", len(app.size_dots) == 4,
       len(app.size_dots))
 app.pen = 1
+
+# ------------------------------- select, and the clipboard
+# A selection is a marching-ants band (alternating black and white, so
+# it reads on any art), cut and paste are undo steps like any stroke,
+# and a paste is AIMED by selecting its destination first.
+SELD = surfer.image_new(8, 8, 1)
+SELD.fill(SCOL[0])
+app.adopt(SELD, "seld")
+app._put_px(2, 2, (0, 0, 0, 255))
+app._edited()
+app.zoom_to(pixie.MAX_CELL, pixie.BOX_X, pixie.BOX_Y)
+app.render()
+_r = app.tool_ctl["select"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("select is a tool like any other", app.tool == "select", app.tool)
+_tid[0] += 1
+_b = _tid[0]
+app.gestures([(_b,) + scr(1, 1)])
+app.gestures([(_b,) + scr(3, 3)])
+check("the band marches mid-drag",
+      src_px(1, 1) in (0x0000, 0xFFFF), hex(src_px(1, 1)))
+app.gestures([])
+app.frame()
+check("release keeps the selection", app.sel == (1, 1, 3, 3), app.sel)
+check("...and the band standing",
+      src_px(1, 1) in (0x0000, 0xFFFF), hex(src_px(1, 1)))
+check("...with the art untouched under it",
+      app._read_px(1, 1) == exp565(SCOL[0]), app._read_px(1, 1))
+_r = app.tool_ctl["copy"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("copy takes the rect", app.clip is not None
+      and app.clip[:2] == (3, 3), app.clip and app.clip[:2])
+_tid[0] += 1
+_b = _tid[0]
+app.gestures([(_b,) + scr(5, 5)])
+app.gestures([(_b,) + scr(7, 7)])
+app.gestures([])
+app.frame()
+_r = app.tool_ctl["paste"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("paste lands at the selection's corner — the marker rides along",
+      app._read_px(6, 6) == BLACK, app._read_px(6, 6))
+app.undo()
+check("...and is ONE undo step",
+      app._read_px(6, 6) == exp565(SCOL[0]), app._read_px(6, 6))
+_tid[0] += 1
+_b = _tid[0]
+app.gestures([(_b,) + scr(2, 2)])
+app.gestures([])
+app.frame()
+_r = app.tool_ctl["cut"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("cut lifts the pixels into the clipboard",
+      app._read_px(2, 2)[3] == 0 and app.clip[:2] == (1, 1),
+      (app._read_px(2, 2), app.clip and app.clip[:2]))
+app.undo()
+check("...and undo puts them back", app._read_px(2, 2) == BLACK,
+      app._read_px(2, 2))
+_r = app.tool_ctl["pen"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("changing tool retires the selection", app.sel is None, app.sel)
 
 # ------------------------------------------------- undo
 # A step is a STROKE, banked on release and only when it changed a
