@@ -1236,9 +1236,16 @@ boundary on an exact multiple of the cell.
 atlas draws a result with `frames > 1` as a `surfer.filmstrip` at
 `ANIM_FPS`, so the grid shows a walk cycle walking.
 
-`pixie` is the pixel editor: a picture at its own size on the left, a
+`pixie` is the pixel editor: the WHOLE picture on the left — at its own
+size where it fits the pane and scaled DOWN to fit where it does not,
+because a pane that clips lies about how much picture there is: the
+bird sheet's 1:1 crop landed exactly on cell boundaries and ten frames
+read as eight, with nothing visibly cut off to say otherwise — a
 zoomable grid — the right half of the screen — on the right, and a strip
-of CELS along the bottom when what you opened is an animation. Two fingers pinch it, one finger pans it, and it
+of CELS along the bottom when what you opened is an animation. The
+fitted copy is made once per document (`image_scale`, the compositor's
+own transform), never per redraw, and the Play preview wears the same
+fit in the same place so pressing Play does not jump the picture. Two fingers pinch it, one finger pans it, and it
 opens either from atlas's Edit button or from a `Files ...` of its own,
 the editor's dialog listing pictures instead of text.
 

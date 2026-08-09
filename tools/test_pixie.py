@@ -561,6 +561,58 @@ check("...and it really advances", len(seen) > 1, sorted(seen))
 app.toggle_play()
 check("...and stops", not app.playing and app.play.fps == 0)
 
+# ------------------------------------------- the pane shows the WHOLE cel
+# A cel wider than the native pane used to be blitted 1:1 and clipped —
+# and the bird sheet's crop landed exactly on cell boundaries, so ten
+# frames read as eight with nothing visibly cut off to say otherwise.
+# The pane scales to fit now, and the proof is BOTH ENDS of the picture
+# landing in it: a left band, a right band, and the middle, each found
+# where the scale says they are.
+WIDE = 2 * pixie.NAT_W                    # exactly half-scale, no rounding
+BAND_A = surfer.rgb(224, 32, 32)
+BAND_B = surfer.rgb(32, 64, 224)
+BAND_C = surfer.rgb(32, 192, 96)
+wide_img = surfer.image_new(WIDE, 40)
+wide_img.fill(BAND_C)
+wide_img.fill(BAND_A, 0, 0, 16, 40)
+wide_img.fill(BAND_B, WIDE - 16, 0, 16, 40)
+app.adopt(wide_img, "wide")
+check("a cel wider than the pane gets a fitted copy",
+      app.nat is not None and app.nat_s == 0.5, (app.nat, app.nat_s))
+app.render()
+_py = (pixie.NAT_H - 20) // 2
+check("...and the LEFT edge of the picture is in the pane",
+      pane_px(4, _py + 10) == BAND_A, hex(pane_px(4, _py + 10)))
+check("...and the RIGHT edge too — the half that used to be clipped",
+      pane_px(pixie.NAT_W - 5, _py + 10) == BAND_B,
+      hex(pane_px(pixie.NAT_W - 5, _py + 10)))
+check("...with the middle where the scale says",
+      pane_px(pixie.NAT_W // 2, _py + 10) == BAND_C,
+      hex(pane_px(pixie.NAT_W // 2, _py + 10)))
+# The grid still shows 512 of the 976 source pixels, and the marker says
+# so IN THE PANE'S SCALE: half the source is half the drawn width.
+_mx0 = int(app.vx * app.nat_s)
+_mw = int((app.vx + pixie.BOX_W / app.cell) * app.nat_s + 0.999) - _mx0
+check("...and the marker frames the grid's window, scaled",
+      pane_px(_mx0, _py) == pixie.C_MARK
+      and pane_px(_mx0 + _mw - 1, _py + 19) == pixie.C_MARK,
+      (hex(pane_px(_mx0, _py)), _mx0, _mw))
+check("the Play preview wears the same fit, in the same place",
+      app.play.scale == 0.5
+      and app.play.x_pos == (pixie.NAT_W - pixie.NAT_W) // 2
+      and app.play.y_pos == _py, (app.play.scale, app.play.y_pos))
+
+# ...and a picture that fits keeps the 1:1 pane it always had.
+small_img = surfer.image_new(20, 12)
+small_img.fill(BAND_A)
+app.adopt(small_img, "small")
+check("a picture that fits needs no fitted copy",
+      app.nat is None and app.nat_s == 1.0, (app.nat, app.nat_s))
+check("...and Play sits where the pane draws it, centred",
+      app.play.x_pos == (pixie.NAT_W - 20) // 2
+      and app.play.y_pos == (pixie.NAT_H - 12) // 2,
+      (app.play.x_pos, app.play.y_pos))
+
 # ------------------------------------------------- slicing a foreign sheet
 # What Piskel and its relatives export: the frames side by side in one
 # PNG with NO metadata anywhere (verified against a real export — IHDR,

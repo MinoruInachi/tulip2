@@ -3,10 +3,14 @@
     import pixie                     # or Files ..., or atlas's Edit button
 
 Two views of one image, side by side, which is the arrangement every
-pixel editor has settled on: the picture at its own size on the LEFT, so
-you can see what you are making, and a zoomed GRID on the right — the
-right half of the screen — where a pixel is big enough to put a finger
-on. Two fingers pinch the grid, one finger pans it.
+pixel editor has settled on: the WHOLE picture on the LEFT, so you can
+see what you are making — at 1:1 where it fits and scaled DOWN to fit
+where it does not, because a pane that clips lies about how much
+picture there is (the bird sheet's crop landed exactly on cell
+boundaries, and ten frames read as eight with nothing visibly cut off
+to say otherwise) — and a zoomed GRID on the right, the right half of
+the screen, where a pixel is big enough to put a finger on. Two
+fingers pinch the grid, one finger pans it.
 
 **THE HANDOVER FROM atlas IS THROUGH `appdata`**, not through an import:
 the two are separate screens with separate lifetimes, and a module-level
@@ -244,6 +248,8 @@ class Pixie(ui.App):
     def build(self):
         self.art = None           # the DOCUMENT: ARGB, real alpha, saved
         self.flat = None          # ...over a checkerboard, opaque RGB565
+        self.nat = None           # ...downscaled so a cel FITS the native
+        self.nat_s = 1.0          # pane, None while flat already does
         self.frames = 1           # cels in the strip
         self.fw = self.fh = 0     # one cel
         self.cel = 0              # the cel being edited. NOT `frame`:
@@ -551,10 +557,11 @@ class Pixie(ui.App):
             self.play.destroy()
             self.play = None
         self.pmv = None
-        for old in (self.flat, self.art):
+        for old in (self.nat, self.flat, self.art):
             if old is not None:
                 old.destroy()
-        self.flat = self.art = None
+        self.nat = self.flat = self.art = None
+        self.nat_s = 1.0
 
     def reflatten(self):
         """Rebuild the view copy from the art, and re-point everything.
@@ -569,16 +576,42 @@ class Pixie(ui.App):
             self.play.destroy()
             self.play = None
         self.pmv = None
+        if self.nat is not None:
+            self.nat.destroy()
+            self.nat = None
         if self.flat is not None:
             self.flat.destroy()
         self.flat = flatten(self.art)
         self.pmv = memoryview(self.flat)
         self.pstride = self.flat.stride
+        # THE NATIVE PANE ALWAYS SHOWS THE WHOLE CEL. A cel bigger than
+        # the pane used to be blitted 1:1 and clipped — and the bird
+        # sheet's crop landed exactly on cell boundaries, so ten frames
+        # read as eight with nothing visibly cut off to say otherwise.
+        # `nat` is the strip downscaled until one cel fits, made ONCE
+        # here (image_scale is the compositor's own transform — the
+        # PPA's SRM block on the device) rather than per redraw.
+        self.nat_s = 1.0
+        if self.fw > NAT_W or self.fh > NAT_H:
+            s = min(NAT_W / self.fw, NAT_H / self.fh)
+            self.nat = surfer.image_new(max(1, int(self.flat.w * s)),
+                                        max(1, int(self.flat.h * s)))
+            surfer.image_scale(self.nat, self.flat)
+            self.nat_s = self.nat.w / self.flat.w
         self.zsp = surfer.sprite(self.flat, 0, 0)
         self.zsp.hidden = True
         self.box.add(self.zsp)
+        # The preview WEARS THE SAME FIT and sits WHERE THE PANE DRAWS,
+        # so pressing Play swaps pictures without the picture jumping —
+        # it used to sit at the group's corner while the pane centred.
         self.play = surfer.filmstrip(self.flat, self.fw, self.fh, 0, 0)
         self.play.hidden = True
+        if self.nat_s < 1.0:
+            self.play.scale = self.nat_s
+        cw = int(self.fw * self.nat_s)
+        ch = int(self.fh * self.nat_s)
+        self.play.x_pos = (NAT_W - cw) // 2
+        self.play.y_pos = (NAT_H - ch) // 2
         self.preview.add(self.play)
         self.mode = None
 
@@ -1079,36 +1112,52 @@ class Pixie(ui.App):
         self.bsp.damage()
 
     def native(self):
-        """The picture at 1:1, with the grid's window drawn on it."""
-        pane, img = self.pane, self.flat
+        """The WHOLE cel, with the grid's window drawn on it.
+
+        At 1:1 where it fits, and through `nat` — the strip downscaled
+        until one cel fits the pane — where it does not, because a pane
+        that clips is a pane that lies about how much picture there is:
+        the bird sheet's crop landed exactly on cell boundaries and ten
+        frames read as eight."""
+        pane = self.pane
+        img = self.nat if self.nat is not None else self.flat
+        s = self.nat_s
+        n = max(self.frames, 1)
+        # Cel boundaries IN THE DRAWN IMAGE, so a downscale's rounding
+        # cannot let a sliver of the neighbouring cel show: boundary i
+        # is i*img.w//n whatever the scale did to the total width.
+        b0 = (self.cel * img.w) // n
+        cw = max(1, (self.cel + 1) * img.w // n - b0)
+        ch = img.h
         pane.fill(C_PANE)
-        px = (NAT_W - self.fw) // 2
-        py = (NAT_H - self.fh) // 2
+        px = (NAT_W - cw) // 2
+        py = (NAT_H - ch) // 2
         # ONE CEL. blit takes no source rect from Python, so the whole
         # strip goes in at an offset that lands the wanted cel where it
         # belongs and the pane's own edges clip the rest — the same trick
         # _copy_cel uses, and the reason neither needs a pixel loop.
-        pane.blit(img, px - self.cel * self.fw, py)
+        pane.blit(img, px - b0, py)
         # ...and MASK its neighbours. The pane's own edges clip the rest
         # of the strip only when the strip is wider than the pane, which
         # for a small sprite it is not — so five cels of a walk cycle all
         # showed at once in the view whose whole job is to show ONE.
         if self.frames > 1:
             pane.fill(C_PANE, 0, 0, px, NAT_H)
-            pane.fill(C_PANE, px + self.fw, 0, NAT_W - px - self.fw, NAT_H)
+            pane.fill(C_PANE, px + cw, 0, NAT_W - px - cw, NAT_H)
         # Four fills, not four rects: a rect cannot be resized, so an
         # outline of nodes would be destroyed and rebuilt every frame a
         # finger moves.
         #
-        # CLAMPED TO THE PICTURE, in the picture's own coordinates. The
-        # window is bigger than the image whenever the image fits, so an
-        # unclamped box slides off up and to the left and draws its two
-        # remaining sides in the corner of the pane — which reads as a
-        # stray rectangle rather than as "you are looking at all of it".
+        # CLAMPED TO THE PICTURE, in the DRAWN image's coordinates —
+        # source coordinates times the pane's scale. The window is
+        # bigger than the image whenever the image fits, so an unclamped
+        # box slides off up and to the left and draws its two remaining
+        # sides in the corner of the pane — which reads as a stray
+        # rectangle rather than as "you are looking at all of it".
         vw, vh = BOX_W / self.cell, BOX_H / self.cell
-        mx0, my0 = max(0, int(self.vx)), max(0, int(self.vy))
-        mx1 = min(self.fw, int(self.vx + vw + 0.999))
-        my1 = min(self.fh, int(self.vy + vh + 0.999))
+        mx0, my0 = max(0, int(self.vx * s)), max(0, int(self.vy * s))
+        mx1 = min(cw, int((self.vx + vw) * s + 0.999))
+        my1 = min(ch, int((self.vy + vh) * s + 0.999))
         rw, rh = max(1, mx1 - mx0), max(1, my1 - my0)
         x0, y0 = px + mx0, py + my0
         pane.fill(C_MARK, x0, y0, rw, 1)
