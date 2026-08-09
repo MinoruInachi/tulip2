@@ -868,6 +868,32 @@ check("a strip that fits keeps no steppers",
       "<" not in app.strip_ctl and ">" not in app.strip_ctl,
       list(app.strip_ctl))
 
+# ------------------------------------------------- the status plate
+# The note used to be dim grey drawn straight over the grid — invisible
+# the moment the art behind it was dark, and "saved" you cannot read is
+# "saved" that did not happen. It sits on a plate now and takes itself
+# down: driven through the real ui.tick with the clock seam stubbed,
+# test-timer's idiom, because the taking-down is a screen timer and a
+# headless run never waits 3.5 seconds.
+app.say("a timed message")
+check("say() puts the sentence up", app.note_text == "a timed message",
+      app.note_text)
+_dt = ui._frame_dt
+ui._frame_dt = lambda: 400
+for _ in range(12):                       # 4.8 s of app time
+    ui.tick()
+ui._frame_dt = _dt
+check("...and it takes itself down after NOTE_MS", app.note_text == "",
+      app.note_text)
+app.say("held guidance", hold=True)
+ui._frame_dt = lambda: 400
+for _ in range(12):
+    ui.tick()
+ui._frame_dt = _dt
+check("a held message stays up", app.note_text == "held guidance",
+      app.note_text)
+app.unsay()
+
 # ------------------------------------------------- art.image_anim
 # The same job from CODE: a bare sheet the CALLER slices, for an app
 # that ships one rather than a person looking at one. A filmstrip walks

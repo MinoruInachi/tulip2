@@ -153,6 +153,9 @@ PG = 48                  # a strip stepper: 7.2 mm on the 169 dpi panel,
                          # cel: 44 and 48 both leave four showing when
                          # the strip pages
 
+NOTE_H = 34              # the status plate over the grid box
+NOTE_MS = 3500           # ...and how long a timed message stays up
+
 # A cell you can hit. The panel is 1024x600 over 7 inches — 169 dpi, so a
 # pixel is 0.15 mm — and 48 px is 7.2 mm, past Apple's 6.9 mm floor and
 # most of Google's 9. The desktop window is always coarser than the glass,
@@ -310,6 +313,7 @@ class Pixie(ui.App):
         self.sas_armed = False    # "exists - save again to replace"
         self.note_text = ""       # what say() last said — a label is
         # write-only, so the sentence somebody reads is kept beside it
+        self.note_t = None        # the timer that takes it down again
 
         root = self.ui
         root.add(surfer.rect(0, 0, W, H, C_BG))
@@ -388,9 +392,23 @@ class Pixie(ui.App):
         self.bsp = surfer.sprite(self.canvas, 0, 0)
         self.box.add(self.bsp)
 
-        self.note = surfer.label("", BOX_X + 16, BOX_Y + 16, C_DIM,
+        # THE STATUS LINE SITS ON A PLATE, because it sits OVER THE
+        # PICTURE: dim grey straight onto the grid disappears the moment
+        # the art behind it is dark, and "saved" you cannot read is
+        # "saved" that did not happen. Known bg, bright ink, clipped so
+        # a long sentence is cut at the plate instead of spilling past
+        # it — and it hides ITSELF a few seconds later (`ui.after`, so
+        # it freezes backgrounded like everything else). `hold=True`
+        # keeps the ones that are the screen's only guidance.
+        self.note_g = surfer.group(BOX_X + 12, BOX_Y + 12)
+        self.note_g.set_clip(BOX_W - 24, NOTE_H)
+        self.note_g.add(surfer.rect(0, 0, BOX_W - 24, NOTE_H, C_GRID))
+        self.note_g.add(surfer.rect(1, 1, BOX_W - 26, NOTE_H - 2, C_TOP))
+        self.note = surfer.label("", 10, (NOTE_H - 22) // 2, C_TEXT,
                                  ui.FONT_MID)
-        root.add(self.note)
+        self.note_g.add(self.note)
+        self.note_g.hidden = True
+        root.add(self.note_g)
 
         self.start()
 
@@ -408,12 +426,29 @@ class Pixie(ui.App):
         if hand.get("path"):
             self.fetch(hand)
             return
-        self.say("Files... to open a picture, or pick one in atlas")
+        self.say("Files... to open a picture, or pick one in atlas",
+                 hold=True)
 
-    def say(self, s):
+    def say(self, s, hold=False):
+        """A sentence on the plate. Timed by default; `hold=True` for a
+        message that IS the screen's guidance (an empty pixie's "Files...
+        to open", a fetch in flight) and goes away only when something
+        replaces it."""
         self.note_text = s
         self.note.set_text(s)
-        self.note.hidden = False
+        self.note_g.hidden = False
+        if self.note_t is not None:
+            self.note_t.cancel()
+            self.note_t = None
+        if not hold:
+            self.note_t = self.ui.after(NOTE_MS, self.unsay)
+
+    def unsay(self):
+        if self.note_t is not None:
+            self.note_t.cancel()
+            self.note_t = None
+        self.note_g.hidden = True
+        self.note_text = ""
 
     def fetch(self, hand):
         """Pull the sprite atlas handed us out of the asset service.
@@ -431,7 +466,7 @@ class Pixie(ui.App):
         server = hand.get("server") or SERVER
         want = max(int(hand.get("w") or 0), int(hand.get("h") or 0)) or 64
         self.name = hand.get("name") or hand.get("path")
-        self.say("fetching %s..." % self.name)
+        self.say("fetching %s..." % self.name, hold=True)
         try:
             self.busy = net.post(
                 server + "/api/assets/pngs",
@@ -528,8 +563,7 @@ class Pixie(ui.App):
         self.reflatten()
         self.name = name
         self.mode = None
-        self.note.hidden = True
-        self.note_text = ""
+        self.unsay()
         self.dirty_doc = False
         self.head.set_text("pixie — %s" % name)
 
