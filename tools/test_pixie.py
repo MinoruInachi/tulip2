@@ -1022,6 +1022,9 @@ CV2.fill(SCOL[0], 0, 0, 4, 6)
 CV2.fill(SCOL[1], 4, 0, 4, 6)
 app.adopt(CV2, "cv", {"frames": 2, "fps": 5})
 app._put_px(1, 2, (0, 0, 0, 255))         # the marker, cel 0 at (1,2)
+app.goto(1)
+app._put_px(1, 2, (0, 0, 0, 255))         # ...and a twin in cel 1
+app.goto(0)
 app._edited()
 app.tabs.value = 2
 app.frame()
@@ -1053,28 +1056,49 @@ check("...in the second frame too",
       app._read_px(0, 0))
 app.goto(0)
 
-# Rotate 90: (sx, sy) -> (fh-1-sy, sx), so the marker (1,2) lands at
-# (3,1) in a 6x6 cel.
+# Rotate 90 — THIS frame only. On a square cel the in-place quarter
+# turn is the exact map (sx, sy) -> (fh-1-sy, sx): marker (1,2) lands
+# at (3,1).
 _r = app.cv_ctl["90"]
 tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
 check("rotate moves the marker where the arithmetic says",
       app._read_px(3, 1) == BLACK, app._read_px(3, 1))
-# Mirror horizontally: (3,1) -> (2,1).
+app.goto(1)
+check("...and the frame you were NOT on is untouched",
+      app._read_px(1, 2) == BLACK and app._read_px(3, 1) != BLACK,
+      (app._read_px(1, 2), app._read_px(3, 1)))
+app.goto(0)
+# Mirror horizontally, this frame: (3,1) -> (2,1).
 _r = app.cv_ctl["flip h"]
 tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
 check("flip h reflects it", app._read_px(2, 1) == BLACK,
       app._read_px(2, 1))
+app.goto(1)
+check("...leaving its neighbour alone",
+      app._read_px(1, 2) == BLACK, app._read_px(1, 2))
+app.goto(0)
 check("...and everything is marked unsaved", app.dirty_doc)
 
-# A non-square rotate swaps the cel's dimensions.
-CV3 = surfer.image_new(4, 6, 1)
+# The DESTRUCTIVE rotate: 45 by nearest-neighbour, in place. A 9x9
+# with the centre marked and one arm three up: the centre survives any
+# rotation about it, the arm leaves where it was, and (6,2) is the one
+# destination whose inverse-map lands exactly on the arm — worked by
+# hand, not copied from the implementation.
+CV3 = surfer.image_new(9, 9, 1)
 CV3.fill(SCOL[2])
 app.adopt(CV3, "cv3")
-_r = app.cv_ctl["90"]
+app._put_px(4, 4, (0, 0, 0, 255))
+app._put_px(4, 1, (0, 0, 0, 255))
+app._edited()
+_r = app.cv_ctl["45"]
 tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
-check("a 4x6 rotates into a 6x4",
-      (app.fw, app.fh) == (6, 4) and app.cv_w.text == "6",
-      (app.fw, app.fh, app.cv_w.text))
+check("destructive 45 keeps the centre and the cel's size",
+      app._read_px(4, 4) == BLACK and (app.fw, app.fh) == (9, 9),
+      (app._read_px(4, 4), app.fw, app.fh))
+check("...moves the arm off its old spot",
+      app._read_px(4, 1) != BLACK, app._read_px(4, 1))
+check("...to the diagonal, where 45 degrees puts it",
+      app._read_px(6, 2) == BLACK, app._read_px(6, 2))
 app.tabs.value = 0
 app.frame()
 

@@ -17,9 +17,11 @@ Play and Cels buttons, and the cel strip; **Edit** is the tool palette
 — piskel's shape (pen, mirror pen, bucket, eraser, line, rectangle,
 ellipse, hand, dropper, lighten; pen sizes 1..4 drawn as squares of
 the selected ink; a colour picker and an ink pair with swap);
-**Canvas** is the document as a whole — width and height fields,
-quarter-turn rotates and mirrors, every one applied to EVERY frame,
-because a strip whose cels disagree about their size is not a strip.
+**Canvas** is the document's shape — width and height apply to EVERY
+frame (a strip whose cels disagree about their size is not a strip),
+while rotate and mirror act on the frame you are ON, in place, which
+is what an animation wants; the destructive group (45, -45) is
+nearest-neighbour and says so in its name.
 On the Edit tab a one-finger drag IS the tool — `hand` gives it back
 to panning, and the two-finger pinch still zooms either way. Drawing
 is per-pixel
@@ -1042,13 +1044,16 @@ class Pixie(ui.App):
 
     # ---- the Canvas tab: the document as a whole
     def build_canvas(self):
-        """Width, height, quarter turns and mirrors — every one an
-        ALL-FRAMES operation, which is why they are their own tab: a
-        strip whose cels disagree about their size is not a strip.
+        """The document's shape. Width and height apply to EVERY frame
+        — a strip whose cels disagree about their size is not a strip —
+        while rotate and mirror act on THE FRAME YOU ARE ON, which is
+        what an animation wants: one cel of a walk cycle turned, not
+        the lot. Per-frame rotation is therefore IN PLACE, about the
+        cel's centre — it cannot swap a cel's dimensions out from under
+        its neighbours — so corners crop and new ground is transparent.
 
-        Rotation is quarter turns and nothing else, the machine's own
-        rule (`sprite.rot` raises on anything finer): a 45-degree turn
-        of a raster needs resampling, and resampled pixel art is mush."""
+        Quarter turns are exact; the DESTRUCTIVE group (45, -45) is
+        nearest-neighbour and says so in its name."""
         cp_ = self.cpage
         self.cv_ctl = {}
 
@@ -1071,22 +1076,40 @@ class Pixie(ui.App):
         rs.callback = lambda _v: self.ask("cv_resize")
         cp_.add(rs)
         self.cv_ctl["resize"] = (PAGE_OX + 190, PAGE_OY + 8, 130, 76)
-        cp_.add(surfer.label("rotate", 6, 108, C_DIM, ui.FONT_SMALL))
-        for k, (lbl, n) in enumerate((("90", 1), ("180", 2), ("270", 3))):
-            b = surfer.button(6 + k * 82, 130, 76, 40, lbl)
-            b.callback = lambda _v, n=n: self.ask("cv_rot", n)
+        cp_.add(surfer.label("rotate this frame", 6, 108, C_DIM,
+                             ui.FONT_SMALL))
+        for k, deg in enumerate((90, 180, 270)):
+            b = surfer.button(6 + k * 82, 130, 76, 40, str(deg))
+            b.callback = lambda _v, d=deg: self.ask("cv_rot", d)
             cp_.add(b)
-            self.cv_ctl[lbl] = (PAGE_OX + 6 + k * 82, PAGE_OY + 130,
+            self.cv_ctl[str(deg)] = (PAGE_OX + 6 + k * 82, PAGE_OY + 130,
+                                     76, 40)
+        # THE DESTRUCTIVE GROUP, and the name is the documentation: a
+        # 45-degree turn of a raster is nearest-neighbour — no blur,
+        # but pixels drop and double (the rotated lattice sits at root-2
+        # pitch against the grid), and two 45s do not make a clean 90.
+        # A one-shot effect you clean up by hand, not an operation you
+        # round-trip.
+        cp_.add(surfer.label("destructive rotate", 6, 184, C_DIM,
+                             ui.FONT_SMALL))
+        for k, (lbl, deg) in enumerate((("45", 45), ("-45", -45))):
+            b = surfer.button(6 + k * 82, 206, 76, 40, lbl)
+            b.callback = lambda _v, d=deg: self.ask("cv_rot", d)
+            cp_.add(b)
+            self.cv_ctl[lbl] = (PAGE_OX + 6 + k * 82, PAGE_OY + 206,
                                 76, 40)
-        cp_.add(surfer.label("mirror", 6, 184, C_DIM, ui.FONT_SMALL))
+        cp_.add(surfer.label("mirror this frame", 6, 260, C_DIM,
+                             ui.FONT_SMALL))
         for k, (lbl, ax) in enumerate((("flip h", "h"), ("flip v", "v"))):
-            b = surfer.button(6 + k * 130, 206, 124, 40, lbl)
+            b = surfer.button(6 + k * 130, 282, 124, 40, lbl)
             b.callback = lambda _v, ax=ax: self.ask("cv_flip", ax)
             cp_.add(b)
-            self.cv_ctl[lbl] = (PAGE_OX + 6 + k * 130, PAGE_OY + 206,
+            self.cv_ctl[lbl] = (PAGE_OX + 6 + k * 130, PAGE_OY + 282,
                                 124, 40)
-        cp_.add(surfer.label("every operation applies to EVERY frame",
-                             6, 262, C_DIM, ui.FONT_SMALL))
+        cp_.add(surfer.label("resize changes every frame - the rest",
+                             6, 336, C_DIM, ui.FONT_SMALL))
+        cp_.add(surfer.label("act on the frame you are standing on",
+                             6, 356, C_DIM, ui.FONT_SMALL))
         self._cv_fields()
 
     def _cv_fields(self):
@@ -1144,46 +1167,71 @@ class Pixie(ui.App):
         self.say("resized %d frame%s to %dx%d"
                  % (n, "" if n == 1 else "s", nw, nh))
 
-    def _cv_remap(self, nfw, nfh, xy):
-        """Every cel through `xy(sx, sy) -> (dx, dy)`, into a fresh
-        strip. Per-pixel in Python — a button press, not a frame path."""
-        new = surfer.image_new(nfw * self.frames, nfh, 1)
+    def _cel_map(self, inv):
+        """THIS cel through `inv(dx, dy) -> (sx, sy) or None`, in
+        place; every other cel rides over verbatim, by rows. In place
+        because a strip's cels must agree about their size — a
+        per-frame rotate cannot swap a cel's dimensions out from under
+        its neighbours — so the cel keeps its box, corners crop, and
+        new ground is transparent. Per-pixel in Python: a button press,
+        not a frame path."""
+        new = surfer.image_new(self.art.w, self.fh, 1)
         nmv = memoryview(new)
         omv = self.amv
+        rowlen = self.fw * 4
         for c in range(self.frames):
-            so = c * self.fw * 4
-            do = c * nfw * 4
-            for sy in range(self.fh):
-                ro = sy * self.art.stride + so
-                for sx in range(self.fw):
-                    dx, dy = xy(sx, sy)
-                    o = ro + sx * 4
-                    d = dy * new.stride + do + dx * 4
+            if c == self.cel:
+                continue
+            for y in range(self.fh):
+                s = y * self.art.stride + c * rowlen
+                d = y * new.stride + c * rowlen
+                nmv[d:d + rowlen] = omv[s:s + rowlen]
+        base = self.cel * self.fw
+        for dy in range(self.fh):
+            drow = dy * new.stride
+            for dx in range(self.fw):
+                got = inv(dx, dy)
+                if got is None:
+                    continue
+                sx, sy = got
+                if 0 <= sx < self.fw and 0 <= sy < self.fh:
+                    o = sy * self.art.stride + (base + sx) * 4
+                    d = drow + (base + dx) * 4
                     nmv[d:d + 4] = omv[o:o + 4]
-        self._replace_art(new, nfw, nfh)
+        self._replace_art(new, self.fw, self.fh)
 
-    def cv_rot(self, quarters):
+    def _rot_inv(self, deg):
+        """The inverse-rotation map about the cel's centre. Quarter
+        turns come out exact (cos/sin land within 1e-16 of 0/1 and the
+        rounding absorbs it); anything else is nearest-neighbour — the
+        destructive group's business."""
+        a = math.radians(deg)
+        ca, sa = math.cos(a), math.sin(a)
+        cx = (self.fw - 1) / 2.0
+        cy = (self.fh - 1) / 2.0
+
+        def inv(dx, dy):
+            fx = cx + (dx - cx) * ca + (dy - cy) * sa
+            fy = cy - (dx - cx) * sa + (dy - cy) * ca
+            return (int(math.floor(fx + 0.5)), int(math.floor(fy + 0.5)))
+        return inv
+
+    def cv_rot(self, deg):
         if self.art is None:
             return
-        fw, fh = self.fw, self.fh
-        if quarters == 1:
-            self._cv_remap(fh, fw, lambda sx, sy: (fh - 1 - sy, sx))
-        elif quarters == 2:
-            self._cv_remap(fw, fh,
-                           lambda sx, sy: (fw - 1 - sx, fh - 1 - sy))
-        else:
-            self._cv_remap(fh, fw, lambda sx, sy: (sy, fw - 1 - sx))
-        self.say("rotated every frame %d degrees" % (90 * quarters))
+        self._cel_map(self._rot_inv(deg))
+        self.say("rotated frame %d by %d degrees"
+                 % (self.cel + 1, deg % 360))
 
     def cv_flip(self, axis):
         if self.art is None:
             return
         fw, fh = self.fw, self.fh
         if axis == "h":
-            self._cv_remap(fw, fh, lambda sx, sy: (fw - 1 - sx, sy))
+            self._cel_map(lambda dx, dy: (fw - 1 - dx, dy))
         else:
-            self._cv_remap(fw, fh, lambda sx, sy: (sx, fh - 1 - sy))
-        self.say("mirrored every frame")
+            self._cel_map(lambda dx, dy: (dx, fh - 1 - dy))
+        self.say("mirrored frame %d" % (self.cel + 1))
 
     def editing(self):
         """Is a one-finger drag a BRUSH right now? Only on the Edit tab,

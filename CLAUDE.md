@@ -1251,19 +1251,28 @@ whatever the count. The fitted copy is made once per document
 the Play preview wears the same fit in the same place so pressing Play
 does not jump the picture.
 
-The **Canvas** tab is the document as a WHOLE: width and height fields
-(typed, Enter or `resize` commits — refused outside 1..512, and the
-fields re-read the truth on every document change), quarter-turn
-rotates and the two mirrors. Every operation applies to EVERY frame,
-which is why they are their own tab — a strip whose cels disagree
-about their size is not a strip. Resize anchors top-left, crops what
-falls off and pads new ground transparent, by row slices; rotate and
-mirror are one per-pixel remap into a fresh strip (a button press, not
-a frame path), built fully before the old strip goes — dup_frame's
-order. Rotation is quarter turns AND NOTHING ELSE, the machine's own
-rule (`sprite.rot` raises on anything finer): a 45-degree turn of a
-raster needs resampling, and resampled pixel art is mush. On this tab
-the keyboard feeds the focused field, not the zoom keys — a `4` that
+The **Canvas** tab is the document's SHAPE, and its two halves have
+different scopes on purpose. Width and height (typed, Enter or
+`resize` commits — refused outside 1..512, and the fields re-read the
+truth on every document change) apply to EVERY frame, because a strip
+whose cels disagree about their size is not a strip; resize anchors
+top-left, crops what falls off and pads new ground transparent, by row
+slices. Rotate and mirror act on THE FRAME YOU ARE ON — what an
+animation wants: one cel of a walk cycle turned, not the lot — and are
+therefore IN PLACE, about the cel's centre, since a per-frame rotate
+cannot swap a cel's dimensions out from under its neighbours: corners
+crop, new ground is transparent. Each op remaps into a fresh strip
+built fully before the old one goes (dup_frame's order), the other
+cels riding over verbatim by rows.
+
+Quarter turns are exact; **the DESTRUCTIVE group (45, -45) is
+nearest-neighbour and says so in its name**. No blur — whole pixels
+move to their closest bin — but the rotated lattice sits at root-2
+pitch against the grid, so pixels drop and double, hand-placed stairs
+become machine-placed jags, and two 45s do NOT make a clean 90
+(measured: 12 ink pixels -> 10 across a double turn). A one-shot
+effect you clean up by hand, offered as exactly that. On this tab the
+keyboard feeds the focused field, not the zoom keys — a `4` that
 zoomed the grid while you typed a width would be the tracker's
 column-overloading bug without the tracker's excuse.
 
