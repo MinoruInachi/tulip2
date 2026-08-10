@@ -173,7 +173,19 @@ def find_port(log):
 
     boards = usb_consoles()
     if want:
+        others = [b[1] for b in boards if b[1] != want]
         boards = [b for b in boards if b[1] == want]
+        # "no ESP console" would be a LIE with the other board sitting
+        # there -- say which one is missing and what is present instead,
+        # or a pinned logger looks broken rather than pinned.
+        if not boards and others:
+            key = ("seen",) + tuple(sorted(others))
+            global _said_many
+            if _said_many != key:
+                _said_many = key
+                stamp(log, "=== waiting for board %s; ignoring %s ==="
+                           % (want, ", ".join(sorted(others))))
+            return None, None
     if not boards:
         return None, None
     if len(boards) > 1:
