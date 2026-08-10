@@ -1180,8 +1180,12 @@ def reply(text):
                              # and max_tokens), so this is a backstop
                              # for a dead link and not a budget for the
                              # model: set it past anything the server
-                             # can legitimately take.
-                             timeout_ms=240000,
+                             # can legitimately take. 240 s was not
+                             # past it — a six-tool-turn change on a
+                             # 650-line app finished in 243.2 s and the
+                             # client had already hung up, an abort with
+                             # no 502 anywhere to explain it.
+                             timeout_ms=360000,
                              done=landed)
 
 

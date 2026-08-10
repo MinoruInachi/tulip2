@@ -108,7 +108,19 @@ MAX_REQUEST_CHARS = int(os.getenv("FRIEND_MAX_REQUEST_CHARS", "600"))
 # sentence the person never wrote. The client caps its traceback at
 # 2000; this is that plus the sentence wrapped round it, with room.
 MAX_REPAIR_CHARS = int(os.getenv("FRIEND_MAX_REPAIR_CHARS", "4000"))
-MAX_FILE_CHARS = 24000
+# A FILE OVER THE CAP IS REFUSED, NEVER TRUNCATED. This was a silent
+# [:24000] slice for a while, and what that does to an app in edit mode
+# is vicious: the model reads a file with no end, the edits are applied
+# against the same chopped base, and the answer handed back is the
+# person's app minus its last lines — the final `.present()` included,
+# so the smoke check fails on an app they watched work yesterday. When
+# the cut lands on valid syntax (it did: `return self.handle_spl`)
+# nothing even fails to compile; the tail of the game is simply gone,
+# and every subsequent edit re-chops whatever the person put back.
+# world_api's rule, learned again: a silently truncated file is a
+# corrupt app somebody gets back. 100k chars is ~25k tokens, small
+# against the model's context and far past any app friend has written.
+MAX_FILE_CHARS = int(os.getenv("FRIEND_MAX_FILE_CHARS", "100000"))
 
 # Rate limits, per IP and overall, in a 24h window. This is somebody's
 # API bill: the global cap is the one that matters, because a per-IP cap
@@ -1338,7 +1350,13 @@ def do_generate(body: GenerateRequest, request: Request) -> dict:
     if files:
         if len(files) > 8:
             raise HTTPException(status_code=400, detail="Too many files")
-        files = {k: (v or "")[:MAX_FILE_CHARS] for k, v in files.items()}
+        for k, v in files.items():
+            if len(v or "") > MAX_FILE_CHARS:
+                raise HTTPException(
+                    status_code=400,
+                    detail="%s is too big to send (%d chars against a "
+                           "%d cap) - split the app into more files"
+                           % (k, len(v), MAX_FILE_CHARS))
 
     if body.error:
         # ONE LINE, greppable, and printed as well as kept: Railway's log
