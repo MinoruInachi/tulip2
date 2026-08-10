@@ -1680,7 +1680,7 @@ LAUNCHER_GROUPS = (
     ("Demos", ("fontshow", "forest", "padtest", "paint", "pulse",
                "shaders", "space", "textscale", "widgets")),
     ("Games", ("solitaire", "rally", "parallax", "nes")),
-    ("Dev", ("editor", "pixie", "friend")),
+    ("Dev", ("atlas", "editor", "pixie", "friend", "ssh")),
 )
 
 
