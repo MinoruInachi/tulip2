@@ -1896,6 +1896,71 @@ emoji section for `_put_wide`. Both are gated per run on `max(s)`
 against the lowest special character, so the editor's ASCII hot path
 pays one comparison per run and nothing else.
 
+**...AND THEN IT HAD NO SPACES BETWEEN THE WORDS**, which was the SAME
+report one layer down: the glyphs were right and the line read
+`Tackleyourtoughestworkwith`. Not a font problem and not a width
+problem — **a missing cursor op**. `CSI n G` (CHA, go to an absolute
+column) was not implemented, and a modern TUI renderer does not write
+the spaces between words at all: it writes a word and JUMPS to where
+the next one starts. Captured off a real session through a pty at
+102x24, one second of Claude Code carries **73 CHAs against a single
+cursor-forward**, so dropping them silently closes every gap on every
+line.
+
+That is the shape of this whole class of bug and the reason for the
+test target: **a terminal fails in a way that still looks like text.**
+An unimplemented final byte draws no error and leaves no litter — it
+draws the same words, slightly wrong, which reads as a font or a face
+problem and sends you to the bake. Twice.
+
+So the parser now implements what the wire actually carries, taken from
+the capture rather than from a wish list: `G`/`` ` `` (CHA/HPA) and `d`
+(VPA), `E`/`F` (CNL/CPL), `X` (ECH), `@`/`P` (ICH/DCH), `L`/`M`
+(IL/DL), `S`/`T` (SU/SD), `s`/`u` and `ESC 7`/`ESC 8` (cursor save and
+restore, which Claude Code opens its session with), and `?1049` — the
+ALT SCREEN, without which a full-screen program never goes away and the
+shell that was underneath is gone for good on exit. IL/DL stay inside
+the scroll region, which is what keeps a status line where it was put.
+
+Three more, each its own fault:
+
+- **A QUERY NEEDS SOMEWHERE TO ANSWER.** `CSI c` and `CSI 6n` are
+  questions, and a program may wait on one before drawing anything. A
+  `Terminal` owns a grid and not a socket, so the owner supplies the way
+  back — `term.reply`, which ssh.py points at the channel and the editor
+  leaves None. A dropped answer is what every query used to get.
+- **THE UTF-8 DECODE HAS TO SURVIVE A PACKET BOUNDARY.** ssh.py did
+  `data.decode("utf-8", "replace")` per read, which is correct exactly
+  while every read ends on a character boundary — and a socket promises
+  no such thing. A box-drawing character is three bytes and a screenful
+  of a TUI is thousands of them, so a split is a matter of time; when it
+  comes, `replace` makes two U+FFFD out of one character and every
+  column after it is out by one. `vt.Utf8` holds the tail back, ONE PER
+  STREAM, since stdout and stderr must not share it. It cuts on the lead
+  byte's own length field because MicroPython's decoder raises without
+  saying how much it consumed.
+- **AN OSC IS NOT A CSI AND CANNOT SHARE ITS RUNAWAY CAP.** Both were
+  abandoned at 32 characters, and `ESC ] 0 ; <title> BEL` carries a
+  PATH — this machine's own working directory is 96. So setting the
+  window title dropped the sequence partway and printed the rest of the
+  title, and the BEL, as ordinary text. 512 for OSC/DCS/APC/PM, 32 for
+  a CSI, which really is a handful of digits.
+
+The BLOCK QUADRANTS are the last of the `?`s and the one the logo is
+made of: `▘▛▜▝` (U+2596..259F). CP437 carries the HALVES and the shades
+and has no quadrants at all, so a face baked to it draws Claude Code's
+banner as a row of question marks. `_TUI_SUBST` degrades each to the
+half-block covering the same edge — the mark comes out blocky but
+readable — and a face that carries them skips the table and draws the
+real shape.
+
+`make test-vt` is the parser on its own, asserted against the SHADOW
+buffer cell by cell, with the literals taken from that capture. It
+found four wrong expectations in its own first run and none in the
+code, which is the right way round: `CSI 15G` puts `check:` at columns
+14..19 and `CSI 22G` lands on 21, so there is exactly ONE blank between
+them, and a test that assumed two would have been a bug written down.
+
 `make test-ssh`. The crypto half runs always against published vectors —
 RFC 7748, FIPS-197, SP800-38A, RFC 4231, FIPS 180-4, RFC 8032, including
 the NEGATIVES, since a verifier that returns True for everything passes
@@ -5404,6 +5469,15 @@ make run          # boot tulip mode (on-screen REPL)
 make test         # headless: feeds `import gamma9001` to the REPL,
                   # screenshots to build/tulip5_smoke.ppm — the
                   # acceptance test for any change
+make test-vt      # the VT parser on its own, which is what an ssh
+                  # session is made of -- and it exists because a
+                  # terminal fails in a way that STILL LOOKS LIKE TEXT.
+                  # An unimplemented final byte draws no error and leaves
+                  # no litter: it draws the same words with the gaps
+                  # closed up, which reads as a font problem and sends
+                  # you to the bake. Twice, here. The literals are real
+                  # wire data captured off Claude Code through a pty,
+                  # and every assertion is against the shadow buffer
 make test-synth   # headless: gamma9001 AND parallax alive at once,
                   # the AMY numbers they got checked for collisions and
                   # a switch cycle checked for symmetry
@@ -5561,6 +5635,7 @@ make test-web     # ... in a REAL headless Chrome, driven over the
 `make test-rally-ui`, `make test-taskbar`, `make test-tracker`,
 `make test-friend`, `make test-midicontrol`, `make test-clock`,
 `make test-emoji`, `make test-pick`, `make test-files`, `make test-ssh`,
+`make test-vt`,
 `make test-pixie`, `make test-anim`, `make test-api`, `make test-crash`,
 `make test-stdin`, `make test-nes`, `make test-timer`
 and `make lint` must

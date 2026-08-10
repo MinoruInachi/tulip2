@@ -217,7 +217,7 @@ app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUIL
 app-run: app
 	open "$(APP_DIR)"
 
-.PHONY: submodules mac run test test-edit bench-edit shots test-rally fontshow test-fontshow test-fontshow-glyphs test-back test-reload test-timer \
+.PHONY: submodules mac run test test-edit test-vt bench-edit shots test-rally fontshow test-fontshow test-fontshow-glyphs test-back test-reload test-timer \
         web web-run \
         esp32-p4 esp32-p4-flash \
         esp32-p4x esp32-p4x-flash esp32-p4-drums esp32-p4x-drums clean
@@ -511,6 +511,15 @@ shots: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BU
 test-edit: mac $(EDITOR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) $(abspath tools/test_edit.py)
+
+# the VT parser on its own, which is what an ssh session is made of. A
+# terminal fails in a way that still looks like text -- a dropped CSI G
+# draws the same words with the gaps closed up, which reads as a font
+# problem -- so this asserts the SHADOW buffer cell by cell, against
+# literals captured off a real Claude Code session through a pty.
+test-vt: mac
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		$(MPY_RUN) $(abspath tools/test_vt.py)
 
 # what the editor's redraw paths COST, on a real file. Desktop numbers,
 # so read the ratios: a one-line scroll that costs a full screen is wrong

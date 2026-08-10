@@ -69,6 +69,8 @@ class Ssh(ui.App):
         self.conn = None
         self.chan = None
         self.job = None
+        self.dec_out = vt.Utf8()    # replaced per session in opened()
+        self.dec_err = vt.Utf8()
         self.mode = "menu"          # menu | ask | connecting | session | dead
         self.ask = None             # {"label", "text", "mask", "then"}
         self.profile = None
@@ -253,6 +255,12 @@ class Ssh(ui.App):
         self.chan = c.open_session()
         ch = self.chan
         term = self.term
+        self.dec_out = vt.Utf8()
+        self.dec_err = vt.Utf8()
+        # A QUERY NEEDS SOMEWHERE TO ANSWER. `CSI c` and `CSI 6n` are
+        # questions the remote asks, and a Terminal owns a grid rather
+        # than a socket — so the app is the only thing holding both ends.
+        term.reply = lambda s: ch.send(s.encode())
 
         def go():
             yield from c.wait(ch)
@@ -277,13 +285,18 @@ class Ssh(ui.App):
             elif c.state == "closed" and self.mode == "session":
                 self.ended()
         if self.chan is not None and self.mode == "session":
+            # THE DECODE IS STATEFUL, one per stream — see vt.Utf8. A
+            # character split across two reads used to arrive as two
+            # replacement marks and knock every column after it out of
+            # step, and a TUI is thousands of three-byte characters, so
+            # a read landing mid-character is only a matter of time.
             data = self.chan.recv()
             if data:
-                self.term.write(data.decode("utf-8", "replace"))
+                self.term.write(self.dec_out.feed(data))
                 self.draw_cursor()
             err = self.chan.recv_err()
             if err:
-                self.term.write(err.decode("utf-8", "replace"))
+                self.term.write(self.dec_err.feed(err))
                 self.draw_cursor()
             if self.chan.closed:
                 self.ended()

@@ -114,6 +114,31 @@ _TUI_SUBST = (
     (0x201C, (), '"'),
     (0x201D, (), '"'),
     (0x2026, (), "."),
+    (0x23F5, (0x25BA,), ">"),    # the medium right triangle, on status rows
+    # THE QUADRANT BLOCKS, which is what a logo is drawn out of. CP437
+    # carries the halves (U+2580/2584/258C/2590) and the shades, and it
+    # has no quadrants at all — so a face baked to CP437 draws Claude
+    # Code's own banner as a row of '?', which is exactly how it was
+    # reported. Each falls back to the half-block covering the same edge,
+    # or to a full block where three quadrants are lit: the logo comes
+    # out blocky rather than right, which is the most a face without the
+    # glyphs can do. A face that HAS them (surfer's mono, once the bake
+    # carries U+2596..259F) skips this table entirely and draws the real
+    # shape.
+    (0x2596, (0x2584,), "#"),    # lower left
+    (0x2597, (0x2584,), "#"),    # lower right
+    (0x2598, (0x2580,), "#"),    # upper left
+    (0x2599, (0x2588,), "#"),    # all but upper right
+    (0x259A, (0x2592,), "#"),    # the two diagonals -> medium shade
+    (0x259B, (0x2588,), "#"),    # all but lower right
+    (0x259C, (0x2588,), "#"),    # all but lower left
+    (0x259D, (0x2580,), "#"),    # upper right
+    (0x259E, (0x2592,), "#"),
+    (0x259F, (0x2588,), "#"),    # all but upper left
+    # A NO-BREAK SPACE IS A SPACE, and a face that has not got one draws
+    # '?' in the middle of a sentence. It is width one either way, so the
+    # substitution costs no column arithmetic.
+    (0x00A0, (), " "),
 )
 
 
@@ -202,6 +227,16 @@ class Terminal:
         self._esc = ""                    # partial escape sequence
         self._args = {}                   # CSI body -> parsed params
         self._cursor_at = None            # where draw_cursor last painted
+        self._saved = None                # DECSC / DECRC, and ANSI CSI s/u
+        self._alt = None                  # the screen ?1049 switched away from
+        # WHAT THE TERMINAL SAYS BACK. A few sequences are QUESTIONS —
+        # `CSI c` asks what kind of terminal this is, `CSI 6n` asks where
+        # the cursor is — and a program that asks one may wait for the
+        # answer before drawing anything. There is nothing here to write
+        # to, since a Terminal owns a grid and not a socket, so the owner
+        # supplies the way back: ssh.py points it at the channel, the
+        # editor leaves it None and the questions are dropped as before.
+        self.reply = None
         # what this face cannot draw and what the emoji fallback makes
         # WIDE — see _termglyphs. _hi gates the whole feature per run.
         self._subst, self._wide, self._hi = _termglyphs(cell)
@@ -421,6 +456,118 @@ class Terminal:
                 self._repaint_row(r)
         self._repaint_row(self.bot if n > 0 else self.top)
 
+    # -------------------------------------------------- editing in place
+    # ICH/DCH/ECH and IL/DL are how a full-screen program changes ONE row
+    # or opens ONE gap rather than repainting the screen — a transcript
+    # that grows a line, a list that loses one. Without them the sequence
+    # is dropped and the text that follows lands on top of what was there,
+    # so the damage is not a missing effect but a corrupted screen.
+    #
+    # All of them work the SHADOW first and repaint from it, which is the
+    # module's rule everywhere: the grid cannot be read, so the shadow is
+    # the only thing that knows what a shifted cell used to hold.
+    def _erase_chars(self, n):
+        """ECH: blank n cells from the cursor, WITHOUT moving it."""
+        self._erase(self.row, self.col, min(self.cols, self.col + n))
+
+    def _shift_row(self, n, insert):
+        """ICH/DCH: open or close a gap of n cells at the cursor.
+
+        The tail moves and the row keeps its width — cells pushed past
+        the right margin are lost, and the far end is filled with blanks
+        in the CURRENT colours, which is what a program filling a line
+        expects to inherit."""
+        r, c = self.row, self.col
+        if c >= self.cols:
+            return
+        n = min(max(1, n), self.cols - c)
+        fg, bg = (self.bg, self.fg) if self.reverse else (self.fg, self.bg)
+        for rows, blank in ((self.ch, " "), (self.cfg, fg), (self.cbg, bg)):
+            row = rows[r]
+            if insert:
+                row[c:] = ([blank] * n + row[c:])[:self.cols - c]
+            else:
+                row[c:] = row[c + n:] + [blank] * n
+        self._repaint_row(r)
+
+    def _shift_lines(self, n, insert):
+        """IL/DL: open or close a gap of n rows at the cursor row.
+
+        Confined to the scroll region, and a no-op outside it — that is
+        the DEC rule, and it is what stops a program's status line being
+        pushed off the bottom by a transcript scrolling above it."""
+        r = self.row
+        if r < self.top or r > self.bot:
+            return
+        n = min(max(1, n), self.bot - r + 1)
+        for rows, blank in ((self.ch, " "),
+                            (self.cfg, self.fg_default),
+                            (self.cbg, self.bg_default)):
+            seg = rows[r:self.bot + 1]
+            new = [[blank] * self.cols for _ in range(n)]
+            rows[r:self.bot + 1] = (new + seg[:-n]) if insert else (seg[n:] + new)
+        for rr in range(r, self.bot + 1):
+            self._repaint_row(rr)
+
+    # ------------------------------------------------------------ cursor
+    def _save_cursor(self):
+        """DECSC / CSI s. The colours ride with it, which is the point —
+        a program saves its place mid-render and expects to carry on in
+        the same ink."""
+        self._saved = (self.row, self.col, self.fg, self.bg,
+                       self.bold, self.reverse)
+
+    def _restore_cursor(self):
+        if self._saved is None:
+            self.row = self.col = 0
+            return
+        (self.row, self.col, self.fg, self.bg,
+         self.bold, self.reverse) = self._saved
+        self.row = min(self.row, self.rows - 1)
+        self.col = min(self.col, self.cols - 1)
+
+    def _alt_screen(self, on):
+        """?1049: a full-screen program's own screen, and the shell's back
+        afterwards.
+
+        WITHOUT THIS A TUI NEVER GOES AWAY. The program paints over
+        whatever was on the glass and, on exit, the terminal is left
+        holding its last frame — the shell prompt that was underneath is
+        gone for good. Keeping one saved copy is the whole implementation;
+        a second `h` while already switched is ignored rather than saving
+        the alternate over the original, or quitting would restore the
+        program instead of the shell."""
+        if on:
+            if self._alt is not None:
+                return
+            self._alt = ([r[:] for r in self.ch],
+                         [r[:] for r in self.cfg],
+                         [r[:] for r in self.cbg],
+                         self.row, self.col)
+            self.clear()
+            self.row = self.col = 0
+        else:
+            if self._alt is None:
+                return
+            ch, cfg, cbg, row, col = self._alt
+            self._alt = None
+            self.ch, self.cfg, self.cbg = ch, cfg, cbg
+            self.row = min(row, self.rows - 1)
+            self.col = min(col, self.cols - 1)
+            for r in range(self.rows):
+                self._repaint_row(r)
+
+    def _answer(self, s):
+        """Send a reply to a query, if the owner gave us somewhere to
+        send it. Never an error when it did not: the editor has no
+        socket, and a dropped answer is what the old code did to every
+        query anyway."""
+        if self.reply is not None:
+            try:
+                self.reply(s)
+            except Exception as e:         # a dead channel must not take
+                print("vt: reply failed:", e)   # the terminal down with it
+
     # ------------------------------------------------------------ stream
     def write(self, s):
         """Feed the terminal a chunk of the byte stream.
@@ -443,8 +590,8 @@ class Terminal:
                 if self._complete(self._esc):
                     self._run(self._esc)
                     self._esc = ""
-                elif len(self._esc) > 32:      # runaway: give up, drop it
-                    self._esc = ""
+                elif len(self._esc) > self._esc_max():
+                    self._esc = ""             # runaway: give up, drop it
                 continue
             ch = s[i]
             if ch >= " ":
@@ -479,6 +626,18 @@ class Terminal:
                 self.col = min(self.cols - 1, (self.col + 8) & ~7)
             i += 1
 
+    def _esc_max(self):
+        """How long this escape may get before it is called runaway.
+
+        A CSI is a handful of digits and semicolons, so 32 is generous.
+        AN OSC IS NOT: `ESC ] 0 ; <title> BEL` carries a PATH, and this
+        machine's own working directory is 96 characters. The single
+        32-char cap dropped the sequence partway and then printed the
+        rest of the title — the path, the BEL — as ordinary text, so
+        setting the window title littered the screen. They are different
+        shapes and want different limits."""
+        return 512 if self._esc[1:2] in ("]", "P", "_", "^") else 32
+
     @staticmethod
     def _complete(seq):
         """Is this escape sequence finished? CSI runs until a letter."""
@@ -486,7 +645,7 @@ class Terminal:
             return False
         if seq[1] == "[":
             return len(seq) > 2 and ("@" <= seq[-1] <= "~")
-        if seq[1] in "]P":                 # OSC/DCS: ends at BEL or ESC\
+        if seq[1] in "]P_^":               # OSC/DCS/APC/PM: BEL or ESC\
             return seq.endswith("\x07") or seq.endswith("\x1b\\")
         return True                        # two-character escape
 
@@ -496,12 +655,22 @@ class Terminal:
                 self._reverse_index()
             elif seq[1] == "D":
                 self._index()
+            elif seq[1] == "E":
+                self.col = 0
+                self._index()
+            elif seq[1] == "7":            # DECSC, and Claude Code opens
+                self._save_cursor()        # its session with one
+            elif seq[1] == "8":            # DECRC
+                self._restore_cursor()
             return                         # other two-char escapes: ignore
         body, final = seq[2:-1], seq[-1]
         if body.startswith("?"):           # DEC private modes
-            if body[1:] == "25":
+            mode = body[1:]
+            if mode == "25":
                 self.cursor_on = final == "h"
-            return                         # ?9 mouse reporting etc: ignore
+            elif mode in ("1049", "47", "1047"):
+                self._alt_screen(final == "h")
+            return                         # ?1000 mouse reporting etc: ignore
         # Parsed parameters, CACHED by body. A syntax-coloured repaint
         # emits the same dozen SGR sequences hundreds of times a page —
         # Monokai has eight colours and pye re-states one per token — and
@@ -530,6 +699,48 @@ class Terminal:
             self.col = min(self.cols - 1, self.col + max(1, n))
         elif final == "D":
             self.col = max(0, self.col - max(1, n))
+        # CHA/HPA — GO TO AN ABSOLUTE COLUMN, and this is the one whose
+        # absence was visible in every screenshot. A modern TUI renderer
+        # does not write the spaces between words; it writes a word and
+        # then JUMPS to where the next one starts, so a captured second
+        # of Claude Code carries 73 of these against one CUF. Dropping
+        # them silently is not a lost effect — every gap closes up and
+        # the line comes out as `Tackleyourtoughestwork`, which is
+        # exactly how it was reported.
+        elif final in "G`":
+            self.col = min(self.cols - 1, max(0, max(1, n) - 1))
+        elif final == "d":                 # VPA: absolute row
+            self.row = min(self.rows - 1, max(0, max(1, n) - 1))
+        elif final == "E":                 # CNL: n rows down, column 0
+            self.col = 0
+            self.row = min(self.rows - 1, self.row + max(1, n))
+        elif final == "F":                 # CPL: n rows up, column 0
+            self.col = 0
+            self.row = max(0, self.row - max(1, n))
+        elif final == "X":                 # ECH
+            self._erase_chars(max(1, n))
+        elif final == "@":                 # ICH
+            self._shift_row(max(1, n), True)
+        elif final == "P":                 # DCH
+            self._shift_row(max(1, n), False)
+        elif final == "L":                 # IL
+            self._shift_lines(max(1, n), True)
+        elif final == "M":                 # DL
+            self._shift_lines(max(1, n), False)
+        elif final in "ST":                # SU / SD
+            for _ in range(min(max(1, n), self.rows)):
+                self._scroll(1 if final == "S" else -1)
+        elif final == "s":                 # ANSI.SYS save/restore, the
+            self._save_cursor()            # other spelling of ESC 7/8
+        elif final == "u":
+            self._restore_cursor()
+        elif final == "c":                 # DA: "what are you?"
+            self._answer("\x1b[?1;2c")     # a VT100 with AVO, which is
+        elif final == "n":                 # what this actually is
+            if n == 6:                     # DSR: where is the cursor?
+                self._answer("\x1b[%d;%dR" % (self.row + 1, self.col + 1))
+            elif n == 5:
+                self._answer("\x1b[0n")
         elif final == "K":
             if n == 0:
                 self._erase(self.row, self.col, self.cols)
@@ -625,6 +836,54 @@ class Terminal:
         r, c = self.row, min(self.col, self.cols - 1)
         self.grid.set_cell(c, r, self.ch[r][c], self.cbg[r][c], self.cfg[r][c])
         self._cursor_at = (r, c)
+
+
+class Utf8:
+    """A UTF-8 decoder that SURVIVES A PACKET BOUNDARY.
+
+    `data.decode("utf-8", "replace")` per read is correct exactly while
+    every read ends on a character boundary, and a socket promises no
+    such thing. A box-drawing character is three bytes and a screenful
+    of a TUI is thousands of them, so an ssh read splitting one is not a
+    corner case — it is a matter of time. When it happens `replace`
+    turns the two halves into two U+FFFD, which is a wrong glyph AND a
+    wrong column count, and every column after it on that line is out by
+    one until the next absolute move.
+
+    So the tail of an incomplete sequence is HELD BACK and prepended to
+    the next chunk. One of these per stream — stdout and stderr are
+    separate streams and must not share a tail.
+
+    Truncation is decided from the LEAD byte's own length field rather
+    than by trying to decode and catching, because MicroPython's decoder
+    raises without saying how much it consumed, which leaves a caller
+    with no way to know where to cut."""
+
+    def __init__(self):
+        self.tail = b""
+
+    def feed(self, data):
+        buf = self.tail + data if self.tail else data
+        n = len(buf)
+        cut = n
+        # Walk back over at most three continuation bytes looking for the
+        # lead byte of a sequence that has not all arrived yet. Nothing
+        # further back can be incomplete: the longest sequence is four.
+        i = n - 1
+        while i >= 0 and i > n - 5:
+            b = buf[i]
+            if b < 0x80:                  # ASCII: whatever precedes is whole
+                break
+            if b >= 0xC0:                 # a lead byte, so this is its run
+                need = 2 if b < 0xE0 else (3 if b < 0xF0 else 4)
+                if n - i < need:
+                    cut = i
+                break
+            i -= 1                        # 0x80..0xBF: a continuation byte
+        self.tail = buf[cut:]
+        if not cut:
+            return ""
+        return bytes(buf[:cut]).decode("utf-8", "replace")
 
 
 # ---------------------------------------------------------------- keys
