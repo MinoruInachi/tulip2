@@ -374,12 +374,14 @@ rows = ui.launcher_rows()
 folders = [n for n, k in rows if k == "folder"]
 apps_in_root = [n for n, k in rows if k == "app"]
 check("the shipped groups are folder rows",
-      all(f in folders for f in ("Music", "Demos", "Games")), str(folders))
+      all(f in folders for f in ("Music", "Demos", "Games", "Dev")),
+      str(folders))
 check("...standing before the root apps",
       rows[0][1] == "folder", str(rows[0]))
 check("a grouped app is NOT in the root list",
-      "gamma9001" not in apps_in_root and "solitaire" not in apps_in_root,
-      apps_in_root)
+      "gamma9001" not in apps_in_root and "solitaire" not in apps_in_root
+      and "editor" not in apps_in_root and "pixie" not in apps_in_root,
+      str(apps_in_root))
 check("...and the root apps are the ungrouped shipped ones",
       "settings" in apps_in_root and "files" in apps_in_root,
       apps_in_root)
@@ -395,13 +397,30 @@ row_tap("Music")
 sub = ui.launcher_sub()
 check("tapping a folder opens its cascade", sub is not None and
       sub[0] == "Music" and "gamma9001" in sub[2], str(sub))
-check("...standing BESIDE the panel, foot on the bar",
-      sub[1][0] == ui.launcher_layout()[0] + ui.PANEL_W
-      and sub[1][1] + sub[1][3] == ui.APP_H, str(sub[1]))
+_px0, _py0, _pw0, _ph0 = ui.launcher_layout()
+_names = [n for n, _k in ui.launcher_rows()]
+_row_y = _py0 + 6 + _names.index("Music") * ui.ROW_H
+check("...standing BESIDE the panel, at its arrow (clamped to fit)",
+      sub[1][0] == _px0 + ui.PANEL_W
+      and sub[1][1] == max(10, min(_row_y, ui.APP_H - sub[1][3])),
+      str(sub[1]))
 row_tap("Games")
 sub = ui.launcher_sub()
 check("tapping another folder switches the cascade",
       sub is not None and sub[0] == "Games" and "nes" in sub[2], str(sub))
+# Games is short and low enough that no clamp applies: the cascade's
+# top IS its folder row — the arrow it came out of.
+_row_y = _py0 + 6 + _names.index("Games") * ui.ROW_H
+check("...coming out of its own arrow exactly",
+      sub[1][1] == _row_y, str((sub[1][1], _row_y)))
+row_tap("Dev")
+sub = ui.launcher_sub()
+check("Dev holds the workbench",
+      sub is not None and set(sub[2]) == {"editor", "pixie", "friend"},
+      str(sub))
+row_tap("Dev")                            # fold Dev...
+row_tap("Games")                          # ...and stand Games back up,
+                                          # for the fold check below
 row_tap("Games")
 check("tapping it again folds it", ui.launcher_sub() is None)
 row_tap("Demos")

@@ -45,7 +45,15 @@ G = "2d/Generic Items/Colored/genericItem_color_%03d.png"
 # at this will want to know whether a pick was considered or arbitrary,
 # and for a stand-in set that is the only thing worth recording.
 PICKS = [
+    ("Demos",       G % 85,  "a demo disc — the FOLDER, not an app: the "
+                             "launcher's groups draw from this atlas too"),
+    ("Dev",         G % 2,   "a hammer: the folder where things get built"),
+    ("Games",       "2d/Boardgame Pack/Dice/dieRed5.png",
+                             "a red die, out of the pack solitaire ships"),
+    ("Music",       G % 84,  "headphones"),
     ("amyboard",    G % 75,  "a bare circuit board — the AMY board"),
+    ("atlas",       G % 32,  "an open book of maps — an atlas, literally; "
+                             "the BLUE book, so it is not fontshow's"),
     ("audioview",   G % 52,  "a monitor: the app is a screen showing sound"),
     ("editor",      G % 24,  "a marker pen"),
     ("fontshow",    G % 33,  "an open book — a specimen sheet"),
@@ -54,9 +62,12 @@ PICKS = [
     ("friend",      G % 65,  "a phone: a conversation, not a program"),
     ("gamma9001",   G % 74,  "a box covered in buttons: a drum machine"),
     ("midicontrol", G % 66,  "a handheld with a control wheel on it"),
+    ("files",       G % 145, "a briefcase: where the documents live"),
     ("midimon",     G % 38,  "a clipboard — a log of what arrived"),
     ("padtest",     G % 81,  "a gamepad"),
     ("paint",       G % 31,  "a palette"),
+    ("pixie",       G % 27,  "a paintbrush, and the ORANGE one — editor "
+                             "carries the marker and paint the palette"),
     ("parallax",    "2d/Space Shooter Remastered/playerShip1_blue.png",
                              "the ship you fly"),
     ("pulse",       G % 105, "a flask: a demo, an experiment"),
@@ -72,6 +83,7 @@ PICKS = [
     ("tracker",     G % 88,  "a tape reel: a pattern, running"),
     ("voices",      G % 83,  "a microphone — voices"),
     ("widgets",     G % 86,  "a pointer: the app is every control there is"),
+    ("world",       G % 162, "a compass: the world, navigated"),
 ]
 
 # A SCREEN'S NAME IS NOT ALWAYS ITS MODULE'S. The launcher entry is

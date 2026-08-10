@@ -1679,6 +1679,7 @@ LAUNCHER_GROUPS = (
     ("Demos", ("fontshow", "forest", "padtest", "paint", "pulse",
                "shaders", "space", "textscale", "widgets")),
     ("Games", ("solitaire", "rally", "parallax", "nes")),
+    ("Dev", ("editor", "pixie", "friend")),
 )
 
 
@@ -1794,8 +1795,11 @@ def _launch_row(parent, x, y, name, kind, p):
     # included, which for a FOLDER row is not a stand-in but the
     # literal picture of what it is. A list where some rows have a
     # picture and some do not reads as broken.
-    ico = appicon.node(name if kind == "app" else "", 8,
-                       (ROW_H - appicon.SIZE) // 2, default=True)
+    # ...a FOLDER row's own name reaches the atlas too: the launcher
+    # groups have pictures there now (headphones, a demo disc, a die, a
+    # hammer), and one the atlas has not got — Yours — falls through to
+    # the default folder, which for that row is the honest picture.
+    ico = appicon.node(name, 8, (ROW_H - appicon.SIZE) // 2, default=True)
     ind = 10
     if ico is not None:
         row.add(ico)
@@ -1847,9 +1851,24 @@ def _toggle_sub(title):
     p = _bar().palette()
     h = min(APP_H - 20, len(names) * ROW_H + 12)
     x0 = _panel_at[0][0] + PANEL_W
-    y0 = APP_H - h
+    # THE CASCADE COMES OUT OF ITS ARROW, Windows 95's own geometry: the
+    # sub-panel's top lines up with the folder row that opened it,
+    # clamped so the whole thing stays on screen. Bottom-anchoring it
+    # read as a second, unrelated menu standing on the bar.
+    row_y = APP_H - h
+    for i, (n, k) in enumerate(_rows_shown[0]):
+        if k == "folder" and n == title:
+            off = 0
+            st = _bar_sync[0]
+            if st is not None and st[1] is not None:
+                off = st[1].scroll_offset()[1]
+            row_y = _panel_at[0][1] + 6 + i * ROW_H - off
+            break
+    y0 = max(10, min(row_y, APP_H - h))
     g = surfer.group(0, 0)
-    _sub[1] = _bar().panel_skin(PANEL_W, h, foot=False)
+    # ...and a cascade that floats gets its foot bevel back; only one
+    # standing on the bar leaves that edge flat.
+    _sub[1] = _bar().panel_skin(PANEL_W, h, foot=(y0 + h < APP_H))
     g.add(surfer.sprite(_sub[1], x0, y0))
     y = y0 + 6
     for name in names:
