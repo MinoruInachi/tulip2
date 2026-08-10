@@ -63,6 +63,12 @@ DEFAULTS = {
     # worldnet did exactly that and signing in looked like it worked.
     "world_token": "",
     "world_name": "",
+    # WHERE EVERY SHIPPED APP FILES in the launcher — None means the
+    # built-in table (ui.LAUNCHER_GROUPS), a dict {folder: [names]}
+    # (folder "Root" = the root panel) is the user's own arrangement,
+    # written by settings' Taskbar tab. A Python literal like the rest
+    # of this file: `edit("tulip_settings.py")` shows you the map.
+    "launcher_groups": None,
 }
 
 _v = dict(DEFAULTS)

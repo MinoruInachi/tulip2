@@ -482,7 +482,17 @@ would mean tapping app N+1 quits app N.
   folder opens a CASCADE beside the panel, same foot on the bar;
   tapping it again folds it, another folder switches it, and the scrim
   closes both. Which app sits where is POLICY, so it is a table
-  (`ui.LAUNCHER_GROUPS`); a group only draws when at least one of its
+  (`ui.LAUNCHER_GROUPS`) — with the USER'S OWN ARRANGEMENT laid over
+  it: settings' Taskbar tab shows a column per folder plus Root, tap
+  an app to pick it up, tap a column to file it there (tap-picks-
+  tap-drops — the gesture a drag ends with, and one a test's finger
+  can drive; the redraw defers through `self.ui.soon`, since a tapped
+  row is inside the very tree the redraw destroys). Every move applies
+  LIVE through the `launcher_groups` pref (`ui.launcher_place()` is
+  the overlay; an app a future build ships that the saved blob never
+  heard of falls to the built-in placement rather than vanishing), and
+  settings' save makes it stick — prefs' one rule, the key is in
+  DEFAULTS. A group only draws when at least one of its
   apps exists on the build, and the folder taps defer through
   `launcher_tick` like every other row — never acting from inside the
   dispatch that is walking them. `launcher_rows()` and

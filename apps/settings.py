@@ -57,6 +57,8 @@ PANEL = surfer.rgb(34, 34, 42)
 TAB_DIM = surfer.rgb(24, 24, 30)     # the tabs you are not on
 INK = surfer.rgb(228, 230, 236)
 DIM = surfer.rgb(140, 144, 156)
+ACCENT = surfer.rgb(252, 211, 77)    # the Taskbar tab's picked-up app
+SEL_INK = surfer.rgb(24, 24, 30)     # ...and readable lettering on it
 ACC = surfer.rgb(120, 200, 255)
 OK = surfer.rgb(90, 230, 130)
 WARN = surfer.rgb(240, 150, 120)
@@ -67,13 +69,13 @@ REBOOT_ARM = 240      # frames the reboot button stays armed (~4s at 60)
 TAB_X, TAB_Y = 16, 60
 TAB_W, TAB_H = W - 2 * TAB_X, 40
 PAGE_W, PAGE_H = TAB_W, H - TAB_Y - TAB_H - 12
-TABS = ("Fonts", "Colours", "Synth", "WiFi & Time", "World")
+TABS = ("Fonts", "Colours", "Synth", "WiFi & Time", "World", "Taskbar")
 
 # What `ui.open_settings(page)` may name — the words a CALLER uses, so
 # they are short and stable rather than the tab's display string, which
 # is a wording choice this table exists to insulate against.
 PAGE_INDEX = {"fonts": 0, "colours": 1, "synth": 2, "wifi": 3, "time": 3,
-              "world": 4}
+              "world": 4, "taskbar": 5}
 
 # the four font slots, in the order they are shown
 SLOTS = (("font_small", "labels"), ("font_mid", "body"),
@@ -109,9 +111,9 @@ class Settings(ui.App):
         tabs = surfer.tabs(TAB_X, TAB_Y, TAB_W, TAB_H + PAGE_H, TABS, TAB_H,
                            PANEL, TAB_DIM)
         root.add(tabs)
-        fonts_p, colour_p, synth_p, net_p, world_p = (tabs.page(i)
-                                                      for i in range(5))
-        for p in (fonts_p, colour_p, synth_p, net_p, world_p):
+        (fonts_p, colour_p, synth_p, net_p, world_p,
+         tb_p) = (tabs.page(i) for i in range(6))
+        for p in (fonts_p, colour_p, synth_p, net_p, world_p, tb_p):
             p.add(surfer.rect(0, 0, PAGE_W, PAGE_H, PANEL))
 
         # ------------------------------------------------------- text fields
@@ -662,6 +664,101 @@ class Settings(ui.App):
         world_p.add(wb3)
         world_show()
 
+        # ---------------------------------------------------------- taskbar
+        #
+        # WHERE EVERY SHIPPED APP FILES in the launcher: a column for
+        # the root panel and one per folder. Tap an app to pick it up,
+        # tap a column to put it there — tap-picks-tap-drops rather
+        # than a drag, which is the gesture a drag ENDS with anyway,
+        # and one a test's finger can drive. Every move applies LIVE
+        # (the launcher reads the pref on every open); `save` up top
+        # makes it stick, prefs' one rule.
+        #
+        # The redraw is DEFERRED through self.ui.soon: a tapped row is
+        # inside the very tree the redraw destroys, and a timer
+        # callback is the one place that destruction is safe.
+        tb = self.tb = {"sel": None, "nodes": [], "cols": {}, "rows": {}}
+        TB_TITLES = [""] + [t for t, _m in ui.LAUNCHER_GROUPS]
+        TB_X, TB_Y = 14, 14
+        COL_W = (PAGE_W - 2 * TB_X - 8) // len(TB_TITLES)
+        TB_ROW = 26
+        PG_OX, PG_OY = TAB_X, TAB_Y + TAB_H   # page origin, screen coords
+        tb_p.add(surfer.label("tap an app, then tap the column it should "
+                              "live in - save makes it stick", TB_X,
+                              PAGE_H - 26, DIM, ui.FONT_SMALL))
+
+        def tb_move(name, title):
+            place = ui.launcher_place()
+            place[name] = title
+            blob = {}
+            for n, t in place.items():
+                blob.setdefault(t or "Root", []).append(n)
+            for t in blob:
+                blob[t].sort()
+            prefs.set("launcher_groups", blob)
+
+        def tb_redraw():
+            for n in tb["nodes"]:
+                (n.node if hasattr(n, "node") else n).destroy()
+            del tb["nodes"][:]
+            tb["cols"].clear()
+            tb["rows"].clear()
+            place = ui.launcher_place()
+            for i, title in enumerate(TB_TITLES):
+                x = TB_X + i * COL_W
+                # THE COLUMN IS THE DROP TARGET, the whole of it: a
+                # group with the handler, rows added after so a tap on
+                # a row finds the row first (siblings, topmost wins).
+                col = surfer.group(x, TB_Y)
+                col.set_clip(COL_W - 8, PAGE_H - TB_Y - 34)
+                col.add(surfer.rect(0, 0, COL_W - 8, PAGE_H - TB_Y - 34,
+                                    TAB_DIM))
+                col.add(surfer.rect(0, 0, COL_W - 8, TB_ROW + 4,
+                                    PANEL if tb["sel"] else TAB_DIM))
+                hd = surfer.label(title or "Root", 0, 8,
+                                  INK if tb["sel"] else DIM, ui.FONT_SMALL)
+                hd.x_pos = (COL_W - 8 - hd.w) // 2
+                col.add(hd)
+                col.on_touch = (lambda ph, _x, _y, t=title:
+                                tb_tap_col(ph, t))
+                tb_p.add(col)
+                tb["nodes"].append(col)
+                tb["cols"][title] = (PG_OX + x, PG_OY + TB_Y,
+                                     COL_W - 8, PAGE_H - TB_Y - 34)
+                y = TB_ROW + 8
+                for name in sorted(n for n, t in place.items()
+                                   if t == title):
+                    row = surfer.group(x + 2, TB_Y + y)
+                    row.set_clip(COL_W - 12, TB_ROW - 2)
+                    row.add(surfer.rect(0, 0, COL_W - 12, TB_ROW - 2,
+                                        ACCENT if name == tb["sel"]
+                                        else PANEL))
+                    row.add(surfer.label(name[:14], 8, 5,
+                                         SEL_INK if name == tb["sel"]
+                                         else INK, ui.FONT_SMALL))
+                    row.on_touch = (lambda ph, _x, _y, n=name:
+                                    tb_tap_row(ph, n))
+                    tb_p.add(row)
+                    tb["nodes"].append(row)
+                    tb["rows"][name] = (PG_OX + x + 2, PG_OY + TB_Y + y,
+                                        COL_W - 12, TB_ROW - 2)
+                    y += TB_ROW
+
+        def tb_tap_row(phase, name):
+            if phase != surfer.TOUCH_UP:
+                return
+            tb["sel"] = None if tb["sel"] == name else name
+            self.ui.soon(tb_redraw)
+
+        def tb_tap_col(phase, title):
+            if phase != surfer.TOUCH_UP or tb["sel"] is None:
+                return
+            tb_move(tb["sel"], title)
+            tb["sel"] = None
+            self.ui.soon(tb_redraw)
+
+        tb_redraw()
+
         # ----------------------------------------------------------- reboot
         #
         # Two taps, not one: a hard reset loses the REPL, every running app
@@ -733,7 +830,7 @@ class Settings(ui.App):
         # same answer taskbar.layout() gives to the same problem.
         self.ui.view = {"tabs": tabs, "names": TABS,
                         "pages": (fonts_p, colour_p, synth_p, net_p,
-                                  world_p)}
+                                  world_p, tb_p)}
         # A caller may have asked for a particular page BEFORE this app
         # existed — ui.world_login() from a game that has never seen
         # settings running. activate() below covers the ask that arrives

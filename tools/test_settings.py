@@ -157,6 +157,39 @@ check("...AND ONLY that field",
 
 # ---- the buttons outside the tabs act on the whole file ---------------
 #
+# ---- the Taskbar tab: where every app files ------------------------
+# Tap an app to pick it up, tap a column to put it there. Driven by
+# real taps: the rows and columns report their rects (scr.owner.tb),
+# because a handler on the wrong node looks identical in a screenshot.
+tabs.value = 5
+_app = scr.owner
+_tb = _app.tb
+_r = _tb["rows"]["atlas"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("tapping an app picks it up", _tb["sel"] == "atlas",
+      str(_tb["sel"]))
+_c = _tb["cols"]["Music"]
+tap(_c[0] + _c[2] // 2, _c[1] + 12)     # the column's header strip
+_saved = prefs.get("launcher_groups")
+check("tapping a column files it there",
+      isinstance(_saved, dict) and "atlas" in _saved.get("Music", ()),
+      str(_saved and _saved.get("Music")))
+_groups, _root = ui.launcher_groups()
+check("...and the LAUNCHER agrees, live",
+      "atlas" in dict(_groups).get("Music", ()) and "atlas" not in _root,
+      str(dict(_groups).get("Music")))
+check("...with the rest undisturbed",
+      "gamma9001" in dict(_groups).get("Music", ())
+      and "settings" in _root, str(_root))
+# ...and back, tapping the Root column.
+_r = _tb["rows"]["atlas"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+_c = _tb["cols"][""]
+tap(_c[0] + _c[2] // 2, _c[1] + 12)
+_groups, _root = ui.launcher_groups()
+check("moving it home again works too", "atlas" in _root, str(_root))
+prefs.set("launcher_groups", None)      # leave no arrangement behind
+
 # save WRITES, so note whether there was a settings file here before: a
 # test that leaves one behind in whatever directory it ran in is a test
 # that edits the machine it is checking.
