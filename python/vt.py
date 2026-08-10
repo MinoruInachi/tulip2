@@ -139,7 +139,73 @@ _TUI_SUBST = (
     # '?' in the middle of a sentence. It is width one either way, so the
     # substitution costs no column arithmetic.
     (0x00A0, (), " "),
+    (0x00D7, (), "x"),
+    (0x21B3, (), ">"),           # the connectors a tool result hangs off
+    (0x21B5, (), "<"),
+    (0x23CE, (), "<"),
+    (0x2937, (), ">"),
+    (0x2BA1, (), ">"),
+    (0x2B07, (0x2193,), "v"),
+    (0x26A0, (), "!"),           # the warning triangle, one cell wide
 )
+
+# ...AND THE RULE UNDER THE TABLE, because the table is a hand-kept list
+# and a hand-kept list always lags. The entries above exist for the cases
+# where a SPECIFIC lookalike beats the generic one — a rounded corner
+# wants a square corner, a check wants the root sign — but the first
+# version of this file listed five of the spinner asterisks and Claude
+# Code cycles through eleven, so the other six came out as '?' and the
+# report was "still some ? marks". Measured against the shipped mono
+# bake: the table alone left 25 of a current TUI's characters undrawable.
+#
+# So anything the face has not got and the table does not name falls
+# through to its BLOCK's default. What that buys is that a program
+# nobody has run yet, drawing a glyph nobody has listed, degrades to
+# something readable instead of to a mark indistinguishable from the
+# question marks in its own prose.
+#
+# `""` means DROP IT — a zero-width character occupies no column on the
+# remote's wcwidth either, so substituting a space would shift the rest
+# of the line right by one and undo the whole point of the exercise.
+_RANGE_SUBST = (
+    (0x2000, 0x200A, " "),       # every width of space
+    (0x200B, 0x200F, ""),        # ...and the zero-width ones: DROP
+    (0x2010, 0x2015, "-"),       # dashes
+    (0x2018, 0x201B, "'"),
+    (0x201C, 0x201F, '"'),
+    (0x2027, 0x2027, "."),
+    (0x202A, 0x202E, ""),        # bidi marks: zero width
+    (0x202F, 0x202F, " "),       # NARROW NO-BREAK SPACE, which is what a
+                                 # TUI puts before a parenthetical and is
+                                 # a SPACE, not a joiner — it sat in the
+                                 # gap between two ranges and came out as
+                                 # the '?' in `Beboppin'? (3s`
+    (0x2030, 0x205E, "-"),
+    (0x205F, 0x205F, " "),       # medium mathematical space: also a space
+    (0x2060, 0x2064, ""),        # word joiner and friends: zero width
+    (0x2190, 0x21FF, ">"),       # arrows the CP437 four do not cover
+    (0x2200, 0x22FF, "-"),       # maths: minus, times, the operators
+    (0x2300, 0x23FF, "*"),       # misc technical
+    (0x2500, 0x257F, "+"),       # box drawing
+    (0x2580, 0x259F, "#"),       # block elements
+    (0x25A0, 0x25FF, "*"),       # geometric shapes
+    (0x2600, 0x26FF, "*"),       # misc symbols
+    (0x2700, 0x27BF, "*"),       # dingbats — the spinner family lives here
+    (0x27C0, 0x27FF, ">"),
+    (0x2900, 0x297F, ">"),       # supplemental arrows
+    (0x2B00, 0x2BFF, "*"),
+    (0xFE00, 0xFE0F, ""),        # variation selectors: zero width
+    (0xFEFF, 0xFEFF, ""),
+)
+
+
+def _range_subst(cp):
+    """The block default for a codepoint no table entry names, or None
+    to leave it alone and let surfer draw its '?'."""
+    for lo, hi, rep in _RANGE_SUBST:
+        if lo <= cp <= hi:
+            return rep
+    return None
 
 
 def _termglyphs(face):
@@ -179,14 +245,19 @@ def _termglyphs(face):
         if (c and len(c) == 1 and ord(c) not in carried
                 and c not in subst):
             wide[c] = True
-    lo = None
-    for ch in subst:
-        if lo is None or ch < lo:
-            lo = ch
-    for ch in wide:
-        if lo is None or ch < lo:
-            lo = ch
-    return subst, wide, lo
+    # THE THRESHOLD IS U+00A0 AND NOT THE LOWEST TABLE ENTRY, which is
+    # the bug that let `×` and the thin spaces through. It used to be the
+    # minimum over what the table happened to name, so a face carrying
+    # every listed character got a HIGH threshold — and anything below
+    # it never reached the special path at all, however undrawable it
+    # was. Nothing under U+00A0 can ever need help (ASCII is carried by
+    # every face here by construction, and the C1 range does not print),
+    # and everything above it is now decided per character by the range
+    # rule, so this is both the correct gate and a fixed one. The
+    # editor's ASCII hot path still pays exactly one comparison per run.
+    # A CHARACTER rather than an int, because the gate is `max(s) >= hi`
+    # and max() over a string gives a string.
+    return subst, wide, "\xa0"
 
 
 class Terminal:
@@ -240,6 +311,11 @@ class Terminal:
         # what this face cannot draw and what the emoji fallback makes
         # WIDE — see _termglyphs. _hi gates the whole feature per run.
         self._subst, self._wide, self._hi = _termglyphs(cell)
+        try:                              # what the face actually has,
+            self._carried = set(cell.codepoints())   # for _degrade
+        except (AttributeError, TypeError, ValueError):
+            self._carried = set()
+            self._hi = None               # no coverage to reason from
         self.clear()
 
     # ------------------------------------------------------------ screen
@@ -334,10 +410,35 @@ class Terminal:
                     self._put_plain("".join(out))
                     out = []
                 self._put_wide(ch)
-            else:
-                out.append(sub.get(ch, ch))
+                continue
+            rep = sub.get(ch)
+            if rep is None:
+                rep = self._degrade(ch)
+            if rep:                       # "" is a zero-width character,
+                out.append(rep)           # which costs no cell at all
         if out:
             self._put_plain("".join(out))
+
+    def _degrade(self, ch):
+        """What to draw for a character the table has not already
+        answered for, MEMOISED into the same table.
+
+        The answer is `ch` itself whenever the face carries it, which is
+        the common case and the reason this is worth caching: after the
+        first sighting a run of box-drawing costs one dict hit per
+        character, exactly as it did when the table was the whole
+        story."""
+        cp = ord(ch)
+        if cp in self._carried:
+            rep = ch
+        else:
+            rep = _range_subst(cp)
+            if rep is None:
+                rep = ch              # nothing sensible: let it be '?'
+            elif rep and ord(rep) not in self._carried:
+                rep = ch              # ...and neither is the stand-in
+        self._subst[ch] = rep
+        return rep
 
     def _put_plain(self, s):
         """The margin-splitting loop both paths land in, one cell per

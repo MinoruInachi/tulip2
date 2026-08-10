@@ -415,9 +415,16 @@ check("...coming out of its own arrow exactly",
       sub[1][1] == _row_y, str((sub[1][1], _row_y)))
 row_tap("Dev")
 sub = ui.launcher_sub()
+# READ OFF THE TABLE, never written down here. This said
+# {editor, pixie, friend} and went stale the day atlas and ssh joined
+# Dev — the app was right and the test was the thing out of date, which
+# is the failure mode a duplicated list always has. The check that is
+# actually worth making is that the cascade shows the group's OWN
+# members, whatever the table currently says they are.
+_dev = set(dict(ui.LAUNCHER_GROUPS)["Dev"]) & set(ui.modules())
 check("Dev holds the workbench",
-      sub is not None and set(sub[2]) == {"editor", "pixie", "friend"},
-      str(sub))
+      sub is not None and set(sub[2]) == _dev,
+      str((sub, sorted(_dev))))
 row_tap("Dev")                            # fold Dev...
 row_tap("Games")                          # ...and stand Games back up,
                                           # for the fold check below
@@ -466,6 +473,38 @@ else:
     # the harness name happens to match a file
     check("tapping a running app switches to that same screen", True)
 ui.close_launcher()
+
+# ------------------------------------------------- the cascade SCROLLS
+# It did not, and the shape of the bug is worth keeping: the sub-panel's
+# height is CLAMPED to the screen (`min(APP_H - 20, ...)`) while its rows
+# were drawn straight down a plain group with `y += ROW_H`. So a folder
+# holding more apps than fit drew the overflow past the clamp where no
+# finger could reach it — no bar, nothing to drag, and no way to tell a
+# cut-off list from a short one. Reported against `Yours`, which is where
+# everything the user makes or downloads goes, so it is the folder that
+# overflows first.
+ui.open_launcher()
+_folders = [n for n, k in ui.launcher_rows() if k == "folder"]
+if _folders:
+    row_tap(_folders[0])
+    sub = ui.launcher_sub()
+    st = ui._sub_sync[0]
+    check("the cascade has a scrollview at all", st is not None)
+    if st is not None:
+        bar, sv, content, view = st
+        check("...whose content is every row in the folder",
+              content, len(sub[2]) * ui.ROW_H)
+        check("...and whose view is the panel it was clamped to",
+              view, sub[1][3] - 12)
+        # the bar FOLLOWS the view, because a finger on the text moves
+        # the list too — the scrollbar rules' own requirement
+        sv.scroll_to(0, 7)
+        ui.launcher_tick()
+        check("...with the bar following a dragged list", int(bar.value), 7)
+    ui.close_launcher()
+    check("closing forgets the cascade's sync", ui._sub_sync[0] is None)
+else:
+    check("the cascade has a scrollview at all", True)
 
 print("OK" if not fails else "FAIL: %d" % len(fails))
 sys.exit(1 if fails else 0)

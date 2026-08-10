@@ -499,7 +499,18 @@ would mean tapping app N+1 quits app N.
   `launcher_tick` like every other row — never acting from inside the
   dispatch that is walking them. `launcher_rows()` and
   `launcher_sub()` report what was drawn, `launcher_layout()`'s
-  contract. The benchmarks and framebench are in no group because they
+  contract.
+  **A CASCADE SCROLLS, exactly like the root panel it came out of**, and
+  it did not: its height is CLAMPED to the screen
+  (`min(APP_H - 20, ...)`) while its rows were drawn straight down a
+  plain group with `y += ROW_H` — so a folder holding more apps than fit
+  drew the overflow past the clamp, where no finger could reach it. No
+  bar, nothing to drag, and no way to tell a cut-off list from a short
+  one. `Yours` hits it first, being where everything the user makes or
+  downloads goes. It carries the root panel's scrollview and scrollbar
+  now, and `launcher_tick` polls BOTH syncs — a bar has to FOLLOW a list
+  dragged by its own text, not merely drive it.
+  The benchmarks and framebench are in no group because they
   were never apps — they print rather than present. A running app gets
   a dot; the one on screen gets a filled row. The panel is drawn from the BAR's palette (it used to be a
   purple panel on a grey bar), so recolouring the bar recolours it.
@@ -1953,6 +1964,52 @@ banner as a row of question marks. `_TUI_SUBST` degrades each to the
 half-block covering the same edge — the mark comes out blocky but
 readable — and a face that carries them skips the table and draws the
 real shape.
+
+**AND THEN THERE WERE STILL `?` MARKS, BECAUSE A HAND-KEPT LIST ALWAYS
+LAGS.** `_TUI_SUBST` named FIVE of the spinner asterisks and Claude Code
+cycles through ELEVEN, so the other six came out as question marks the
+moment it started thinking. Measured against the shipped bake, the table
+alone left **25** of a current TUI's characters undrawable — the extra
+asterisks, `⚠`, `×`, `−`, `―`, and the thin and narrow spaces.
+
+So there is a RULE under the table now, `_RANGE_SUBST`: anything the
+face has not got and the table does not name falls through to its
+Unicode BLOCK's default — dingbats to `*`, box drawing to `+`, blocks
+to `#`, dashes to `-`, spaces to a space, arrows to `>`. The table
+survives for the cases where a SPECIFIC lookalike beats the generic one
+(a rounded corner wants a square corner, a check wants the root sign),
+and the rule catches everything else. What it buys is that a program
+nobody has run yet, drawing a glyph nobody has listed, degrades to
+something readable instead of to a mark **indistinguishable from the
+question marks in its own prose** — which is what made this bug so hard
+to see in the first place.
+
+Three things it had to get right:
+
+- **THE GATE MOVED TO U+00A0 AND IS NOW FIXED.** It used to be the
+  minimum over what the table happened to name, which is subtly
+  self-defeating: a face carrying every listed character gets a HIGH
+  threshold, so anything below it never reaches the special path at all
+  however undrawable it is. That is exactly what let `×` (U+00D7) and
+  the thin spaces through. Nothing under U+00A0 can ever need help —
+  ASCII is carried by every face here by construction — so the correct
+  gate is a constant, and the editor's ASCII hot path still pays one
+  comparison per run.
+- **A ZERO-WIDTH CHARACTER IS DROPPED, NOT SPACED.** It costs no column
+  on the remote's wcwidth either, so substituting a space would push the
+  rest of the line right by one and undo the exact column agreement this
+  module exists to keep. `""` is a legal replacement, which is why
+  `_put_special` tests the result rather than appending it blind.
+- **The degradation is LAZY and MEMOISED into the same table**, so after
+  a character's first sighting a run of box drawing costs one dict hit
+  each, exactly as it did when the table was the whole story.
+
+**A NARROW NO-BREAK SPACE SAT IN A GAP BETWEEN TWO RANGES** and is worth
+the line, because it is the one a test caught rather than a person:
+U+202F is a SPACE and fell between the bidi marks below it and the
+punctuation above, so it degraded to nothing and came out as the `?` in
+`Beboppin'? (3s`. U+205F was the mirror mistake in the same table —
+mapped to zero-width when it is a real space.
 
 `make test-vt` is the parser on its own, asserted against the SHADOW
 buffer cell by cell, with the literals taken from that capture. It

@@ -299,6 +299,7 @@ _panel_at = [None]      # (x, y, w, h) of the panel, for launcher_layout()
 _rows_shown = [()]      # [(name, kind)] the root panel drew
 _sub = [None, None, None, None, ()]   # cascade: group, image, at, title, names
 _bar_sync = [None, -1]  # (bar, scrollview, content_h, view_h), last offset
+_sub_sync = [None, -1]  # ...and the cascade's own, same shape
 _pending = [None]       # what a tapped row asked for, for the next tick
 
 C_BAR = surfer.rgb(68, 52, 101)
@@ -1859,6 +1860,8 @@ def _launch_row(parent, x, y, name, kind, p):
 
 
 def _close_sub():
+    _sub_sync[0] = None
+    _sub_sync[1] = -1
     if _sub[0] is not None:
         _clear_hl()
         _sub[0].destroy()
@@ -1909,10 +1912,27 @@ def _toggle_sub(title):
     # standing on the bar leaves that edge flat.
     _sub[1] = _bar().panel_skin(PANEL_W, h, foot=(y0 + h < APP_H))
     g.add(surfer.sprite(_sub[1], x0, y0))
-    y = y0 + 6
+    # A CASCADE SCROLLS, exactly like the root panel it came out of.
+    # It did not, and the height above is why that showed: `h` is
+    # CLAMPED to the screen, so a folder with more apps in it than fit
+    # drew its rows straight down past the clamp and the ones past the
+    # bottom were simply unreachable — no bar, nothing to drag, and no
+    # way to tell a cut-off list from a short one. `Yours` is the folder
+    # that hits it first, because it is where everything the user makes
+    # or downloads goes.
+    content = len(names) * ROW_H
+    sv = surfer.scrollview(x0 + 4, y0 + 6, PANEL_W - 14, h - 12)
+    g.add(sv)
+    bar = surfer.scrollbar(x0 + PANEL_W - 9, y0 + 6, h - 12)
+    g.add(bar)
+    bar.set_range(content, h - 12, 0)
+    bar.callback = lambda pos: sv.scroll_to(0, int(pos))
+    y = 0
     for name in names:
-        _launch_row(g, x0 + 4, y, name, "app", p)
+        _launch_row(sv, 0, y, name, "app", p)
         y += ROW_H
+    _sub_sync[0] = (bar, sv, content, h - 12)
+    _sub_sync[1] = -1
     surfer.screen().add(g)
     _sub[0] = g
     _sub[2] = (x0, y0, PANEL_W, h)
@@ -2537,14 +2557,18 @@ def launcher_tick():
         else:
             want.present()
         return
-    st = _bar_sync[0]
-    if st is None or st[0] is None:
-        return
-    bar, sv, content, view = st
-    off = sv.scroll_offset()[1]
-    if off != _bar_sync[1]:
-        _bar_sync[1] = off
-        bar.value = off
+    # Both panels poll their own scrollview, for the reason the scrollbar
+    # rules give: the list can also be moved by a finger on the text, so
+    # the bar has to follow it rather than only drive it.
+    for sync in (_bar_sync, _sub_sync):
+        st = sync[0]
+        if st is None or st[0] is None:
+            continue
+        bar, sv, content, view = st
+        off = sv.scroll_offset()[1]
+        if off != sync[1]:
+            sync[1] = off
+            bar.value = off
 
 
 def _clear_hl():

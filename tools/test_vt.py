@@ -232,6 +232,49 @@ t = term()
 t.write("\u2598\u259b\u259c\u259d")
 check("quadrant blocks are never '?'", "?" in row(t, 0), False)
 
+# ------------------------------------------- ...and the RULE under the table
+# The table is hand-kept and a hand-kept list always lags: the first cut
+# named five of the spinner asterisks and Claude Code cycles through
+# eleven, so the other six came back as '?' and the report was "still
+# some ? marks". This checks the RANGE rule catches what no entry names.
+# Written THROUGH the terminal, because the degradation is lazy and
+# reading the table alone measures the wrong thing.
+TUI = ("\u2026\u2014\u2013\u2018\u2019\u201c\u201d\xb7\u2022"
+       "\u2193\u2191\u2192\u2190"
+       "\u273b\u273d\u2733\u2736\u2722\u2743\u2734\u2735\u2737\u2738\u2739"
+       "\u23bf\u23fa\u23f5\u25cf\u25cb\u25b6\u25c0\u2713\u2714\u2717\u2718"
+       "\u276f\u276e\xab\xbb\u26a0\u2588\u2580\u2584\u258c\u2590"
+       "\u2596\u2597\u2598\u2599\u259a\u259b\u259c\u259d\u259e\u259f"
+       "\u250c\u2510\u2514\u2518\u2500\u2502\u256d\u256e\u256f\u2570"
+       "\u2501\u2503\u2015\u2212\xd7"
+       "\u2605\u2606\u25aa\u25ab\u25a0\u25a1\u2261\u2318\u21b5\u23ce"
+       "\u21b3\u2937\u2ba1\u2b07\u21e2")
+undrawable = []
+for ch in TUI:
+    tt = term()
+    tt.write(ch)
+    if ord(tt.ch[0][0]) not in carried:
+        undrawable.append("U+%04X" % ord(ch))
+    tt.close()
+check("no TUI character reaches the glass undrawable", undrawable, [])
+
+# A ZERO-WIDTH CHARACTER COSTS NO CELL. Substituting a space would push
+# the rest of the line right by one and undo the column agreement this
+# whole module exists to keep \u2014 the remote's wcwidth counted zero.
+t = term()
+t.write("a\u200b\ufeff\u2060b")
+check("zero-width characters are dropped, not spaced", row(t, 0), "ab")
+
+t = term()
+t.write("a\u2009b\u202fc")
+check("...but a thin space really is a space", row(t, 0), "a b c")
+
+# The gate has to sit at U+00A0 rather than at the lowest table entry:
+# with every entry carried by this face the threshold rose above `\xd7`
+# and the thin spaces, so they never reached the special path at all.
+# That is exactly what let them through after the table was widened.
+check("the gate is U+00A0, not the table's minimum", term()._hi, "\xa0")
+
 # ------------------------------------------------------ a real capture
 # Straight off the wire: Claude Code's own trust prompt at 102 columns.
 # It exercises CHA, SGR-256, bold, and the box rule all at once.
