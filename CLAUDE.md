@@ -3230,9 +3230,28 @@ it does not), not string equality: on macOS `/tmp` is a symlink to
 `/private/tmp` and comparing absolute paths made reload silently find
 nothing. `make test-reload`.
 
-Two Tulip-specific deviations from stock pye: Ctrl-C stays the global
-interrupt rather than pye's copy, and Esc is not bound — quit with
-Ctrl-Q. (Esc used to CLOSE THE DESKTOP WINDOW from inside surfer's SDL
+Two Tulip-specific deviations from stock pye, one of them since
+half-undone: **^C IS COPY IN THE EDITOR NOW**, through a claim rather
+than a rebinding. The drivers still turn every ctrl-C into the VM's
+KeyboardInterrupt before any app can see it — that is the
+runaway-loop rescue, and it can live nowhere else: when a loop typed
+at the prompt has the machine stuck, the key queue is dead and the VM
+interrupt is the only wire still working. What changed is the HOST
+LOOP's handler: a screen that sets `wants_interrupt` (the editor, the
+`holds_quit_key` idiom) gets the chord RE-INJECTED into the key queue
+as the `\x03` pye's KEYMAP has mapped to KEY_COPY all along, instead
+of being dumped at the REPL. Two invariants hold: double-^C within
+1.5 s bails to the serial REPL UNCONDITIONALLY, checked first — the
+panic button outranks the claim, and it is what rescues an opted-in
+app stuck in its own loop — and the runaway-REPL rescue is untouched,
+because prompt code runs with the REPL current and the REPL never
+claims. `make test-crash` drives both paths through a real
+KeyboardInterrupt raised in the host's own loop, its two interrupts
+spaced past the double-tap window so the panic path does not fire in
+the middle of the test. (PASTE still has no chord: every reachable
+control character in pye's KEYMAP is spoken for, so giving paste one
+means displacing something — a decision, not a drive-by.) And Esc is
+not bound — quit with Ctrl-Q. (Esc used to CLOSE THE DESKTOP WINDOW from inside surfer's SDL
 pump, taking the REPL, every running app and anything unsaved with it.
 It is `surfer.KEY_ESC` now and means whatever the app on screen decides;
 the editor decides nothing.) Ctrl+letter reaches

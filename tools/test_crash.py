@@ -32,6 +32,7 @@ The checks, in order of what actually matters:
     music box should still be playing.
 """
 import sys
+import time
 
 import surfer
 
@@ -117,6 +118,38 @@ def _check():
         scr.present()
     elif step == 4:
         _gone("hooky", _s["hooky"], "hook")
+        # ^C AND THE APP THAT CLAIMS IT. The drivers schedule the VM
+        # interrupt for every ctrl-C (the runaway-loop rescue), and the
+        # host loop re-injects it as a KEY for a screen that set
+        # `wants_interrupt` — raising KeyboardInterrupt from app_frame
+        # rides the identical wire, so this is the real path end to
+        # end. Note the frame-10 exit does not bite here: the machine
+        # stays on wanty, never the REPL.
+        scr = ui.UIScreen("wanty")
+        scr.wants_interrupt = True
+        _s["wanty"] = scr
+        scr.present()
+    elif step == 5:
+        surfer.keys()                   # a clean queue for the check
+        raise KeyboardInterrupt
+    elif step == 6:
+        if ui.current() is not _s["wanty"]:
+            _fail("claim: ^C left the app that claimed it")
+        got = [k for k in surfer.keys()]
+        if not any(k[0] == surfer.KEY_TEXT and k[1] == "\x03"
+                   for k in got):
+            _fail("claim: the chord was not re-injected: %r" % (got,))
+        # SPACED PAST THE DOUBLE-TAP WINDOW, or the second interrupt
+        # below reads as the panic double-press and exits to serial.
+        t0 = time.ticks_ms()
+        while time.ticks_diff(time.ticks_ms(), t0) < 1600:
+            pass
+        ui.running["bystander"].present()    # no claim on this one
+    elif step == 7:
+        raise KeyboardInterrupt
+    elif step == 8:
+        if ui.current() is not _t.repl_screen:
+            _fail("no claim: ^C did not hand back the REPL")
         sys.stdout.write("CRASH-TEST %s\n"
                          % ("OK" if not _s["fails"] else "FAIL"))
         return False                    # ... and hand the loop back

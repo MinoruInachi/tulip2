@@ -1493,13 +1493,32 @@ def main():
                 break
         except KeyboardInterrupt:
             now = time.ticks_ms()
+            # THE DOUBLE-TAP IS UNCONDITIONAL and checked FIRST: it is
+            # the panic button, and it must work even when the app on
+            # screen has claimed single ^C below — an editor stuck in
+            # its own loop can eat re-injected keys for ever, but it
+            # cannot eat this.
             if last_int and time.ticks_diff(now, last_int) < 1500:
                 console.write("^C -> serial REPL (import tulip to return)\n")
                 break
             last_int = now
+            # AN APP MAY CLAIM SINGLE ^C (`wants_interrupt` on its
+            # screen — the editor, where ^C is copy). The drivers still
+            # interrupt the VM (they must: when a runaway loop has the
+            # machine stuck, the key queue is dead and this wire is the
+            # only one left), so the claim is honoured HERE, by putting
+            # the chord back into the queue as the \x03 the app's keymap
+            # expects and not presenting the REPL. The runaway-loop
+            # rescue is untouched: code typed at the prompt runs with
+            # the REPL current, which never claims.
+            cur = ui.current()
+            if cur is not repl_screen and getattr(cur, "wants_interrupt",
+                                                  False):
+                surfer._key(surfer.KEY_TEXT, "\x03", False)
+                continue
             # apps no longer block the loop, so ^C is not how you leave
             # one — but it should still get you back to the prompt.
-            if ui.current() is not repl_screen:
+            if cur is not repl_screen:
                 repl_screen.present()
             console.write("^C  (again within 1.5s for serial REPL)\n")
             repl._prompt()

@@ -379,6 +379,15 @@ class Edit(ui.App):
     def build(self):
         names, tab_size, undo = self.names, self.tab_size, self.undo
         scr = self.ui
+        # ^C IS COPY HERE. The drivers turn ctrl-C into the VM's
+        # KeyboardInterrupt before any app can see it — that is the
+        # runaway-loop rescue and it must stay — but the host's loop
+        # honours this claim by re-injecting the chord into the key
+        # queue instead of presenting the REPL, and pye's own KEYMAP
+        # has carried \x03 -> KEY_COPY all along, waiting for it.
+        # Double-^C within 1.5s still bails to the serial REPL,
+        # unconditionally: the panic button outranks the claim.
+        scr.wants_interrupt = True
         term = vt.Terminal(GRID_W, GRID_H, parent=scr.group)
         term.grid.x_pos = GRID_X
         term.grid.y_pos = GRID_Y
