@@ -41,6 +41,58 @@ COLS = 8           # atlas columns; a strip 21 wide would be a 672px image
 
 G = "2d/Generic Items/Colored/genericItem_color_%03d.png"
 
+
+# ssh's icon is DRAWN, because the library has no terminal: its only two
+# computers — the beige CRT (#051) and the monitor (#052) — are already
+# the REPL button and audioview, and nothing else in 39k sprites says "a
+# prompt on another machine". So it is the thing itself: a rounded black
+# screen with a green `>_`. Drawn at 4x with hard edges and handed to the
+# same trim/fit as the Kenney art, so the box-filter downscale
+# antialiases the corners and the strokes for free.
+TERM_W, TERM_H, TERM_R = 128, 96, 16   # 4x a 32x24 cell; r is 4px final
+TERM_BG = bytes((16, 16, 16, 255))
+TERM_FG = bytes((64, 232, 96, 255))    # phosphor green, bright enough
+                                       # to carry the icon on the bar's
+                                       # light grey once the black is
+                                       # only a frame around it
+
+
+def _seg_dist2(px, py, x0, y0, x1, y1):
+    dx, dy = x1 - x0, y1 - y0
+    t = ((px - x0) * dx + (py - y0) * dy) / float(dx * dx + dy * dy)
+    t = 0.0 if t < 0.0 else (1.0 if t > 1.0 else t)
+    ex, ey = x0 + t * dx - px, y0 + t * dy - py
+    return ex * ex + ey * ey
+
+
+def draw_terminal():
+    w, h, r = TERM_W, TERM_H, TERM_R
+    out = bytearray(w * h * 4)
+    segs = ((22, 26, 46, 46), (46, 46, 22, 66))    # the two strokes of >
+    for y in range(h):
+        for x in range(w):
+            # rounded-rect test: clamp to the inner rect and measure to
+            # the clamp point — zero along the flats, the corner circle
+            # in the corners.
+            cx = min(max(x, r), w - 1 - r)
+            cy = min(max(y, r), h - 1 - r)
+            if (x - cx) ** 2 + (y - cy) ** 2 > r * r:
+                continue
+            ink = 56 <= x < 94 and 60 <= y < 74    # the _
+            if not ink:
+                for s in segs:
+                    if _seg_dist2(x, y, *s) <= 49:  # 7px half-stroke
+                        ink = True
+                        break
+            o = (y * w + x) * 4
+            out[o:o + 4] = TERM_FG if ink else TERM_BG
+    return w, h, bytes(out)
+
+
+# art values that are drawn rather than read; the loop dispatches on the
+# prefix so a pick and a drawing sit in the same list.
+DRAWN = {"draw:terminal": draw_terminal}
+
 # app -> (art, why). The WHY is not decoration: the next person to look
 # at this will want to know whether a pick was considered or arbitrary,
 # and for a stand-in set that is the only thing worth recording.
@@ -79,6 +131,9 @@ PICKS = [
                              "the ace of spades, out of the game's own deck"),
     ("space",       "2d/Space Shooter Remastered/ufoBlue.png",
                              "a saucer, so it is not the same ship as parallax"),
+    ("ssh",         "draw:terminal",
+                             "drawn: a black rounded screen with a green "
+                             ">_ — see draw_terminal above for why"),
     ("tb303",       G % 68,  "a small blue box with a screen and buttons"),
     ("tracker",     G % 88,  "a tape reel: a pattern, running"),
     ("voices",      G % 83,  "a microphone — voices"),
@@ -107,10 +162,13 @@ def main():
 
     cells = []
     for name, art, _why in PICKS + [("_default", DEFAULT[0], DEFAULT[1])]:
-        path = os.path.join(lib, art)
-        if not os.path.exists(path):
-            sys.exit("gen_app_icons: no such art: %s" % path)
-        w, h, rgba = read_png(path)
+        if art in DRAWN:
+            w, h, rgba = DRAWN[art]()
+        else:
+            path = os.path.join(lib, art)
+            if not os.path.exists(path):
+                sys.exit("gen_app_icons: no such art: %s" % path)
+            w, h, rgba = read_png(path)
         # TRIM FIRST. Sheet art often sits in a padded box, and fitting
         # that box into the square makes the drawing smaller than its
         # neighbour's — the set then reads as random sizes rather than
