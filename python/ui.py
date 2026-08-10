@@ -1752,7 +1752,10 @@ LAUNCHER_GROUPS = (
     ("Demos", ("fontshow", "forest", "padtest", "paint", "pulse",
                "shaders", "space", "textscale", "widgets")),
     ("Games", ("solitaire", "rally", "parallax", "nes")),
-    ("Dev", ("atlas", "editor", "pixie", "friend", "ssh")),
+    # friend is deliberately NOT in Dev: writing an app by asking for
+    # one is the machine's front door, not a developer tool, so it sits
+    # on the root panel with settings and world.
+    ("Dev", ("atlas", "editor", "pixie", "ssh")),
 )
 
 

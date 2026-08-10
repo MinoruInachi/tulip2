@@ -278,6 +278,16 @@ class Ssh(ui.App):
             yield from ch.pty(cols=term.cols, rows=term.rows)
             yield from ch.shell()
             self.mode = "session"
+            # ^C BELONGS TO THE REMOTE while a session is up: claim it
+            # (the editor's wants_interrupt idiom) and the host re-
+            # injects the chord as \x03, which key_bytes passes to the
+            # channel like any other byte -- an interrupt on the far
+            # end, which is what ^C at a shell means. Without the claim
+            # it dumped you at the local REPL mid-session. Double-^C
+            # within 1.5s still bails to the serial REPL, and the claim
+            # is dropped the moment the session ends, so at the menu ^C
+            # is the machine's own again.
+            self.ui.wants_interrupt = True
         self.job = c.spawn(go())
         self.term.clear()
         if c.banner:
@@ -316,6 +326,7 @@ class Ssh(ui.App):
     def ended(self):
         code = self.chan.exit_status if self.chan else None
         self.mode = "menu"
+        self.ui.wants_interrupt = False
         if self.conn:
             self.conn.close()
         self.conn = self.chan = self.job = None
@@ -353,6 +364,7 @@ class Ssh(ui.App):
 
     # ----------------------------------------------------------- hooks
     def closing(self):
+        self.ui.wants_interrupt = False
         if self.conn is not None:
             self.conn.close()
         self.conn = self.chan = self.job = None
