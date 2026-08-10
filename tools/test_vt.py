@@ -279,6 +279,30 @@ for face in surfer.fonts(True):
             break
 check("...on every mono face the build ships", bad_face, [])
 
+# BRAILLE IS A SPINNER, not a writing system, in this context: half the
+# CLI world animates with ⠋⠙⠹⠸ and Claude Code puts one in its window
+# title. It sat in the gap between the dingbats and the supplemental
+# arrows, so it would have been a '?' the first time a program drew one
+# on the SCREEN rather than into the title bar.
+t = term()
+t.write("⠋⠙⠹⠸⠼⠴⠦⠧")
+check("braille spinners degrade", [c for c in row(t, 0)
+                                   if ord(c) not in carried], [])
+
+# ...AND WHAT IS STILL UNDRAWABLE IS REPORTABLE. A '?' on screen is
+# indistinguishable from a question mark in the program's own prose, so
+# a screenshot cannot say which character failed and the reader's font
+# is half the answer. Two rounds of "still ? marks" went by with the
+# character never identified; vt.unknown() names it.
+vt._unknown.clear()
+t = term()
+t.write("plain ascii is never unknown")
+check("nothing ordinary is reported", vt.unknown(), [])
+t.write("Жἀ")               # Cyrillic Zhe, Greek extended
+check("...but a character with no home is", vt.unknown(),
+      ["0x416", "0x1f00"])
+vt._unknown.clear()
+
 # A ZERO-WIDTH CHARACTER COSTS NO CELL. Substituting a space would push
 # the rest of the line right by one and undo the column agreement this
 # whole module exists to keep \u2014 the remote's wcwidth counted zero.

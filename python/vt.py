@@ -192,8 +192,16 @@ _RANGE_SUBST = (
     (0x2600, 0x26FF, "*"),       # misc symbols
     (0x2700, 0x27BF, "*"),       # dingbats — the spinner family lives here
     (0x27C0, 0x27FF, ">"),
-    (0x2900, 0x297F, ">"),       # supplemental arrows
+    # BRAILLE, which is a spinner and not a writing system here: half the
+    # CLI world animates with ⠋⠙⠹⠸, and Claude Code puts one in its
+    # window TITLE. It fell in the gap between the dingbats and the
+    # supplemental arrows and would have been a '?' the first time any
+    # program drew one on the screen rather than into the title bar.
+    (0x2800, 0x28FF, "*"),
+    (0x2900, 0x29FF, ">"),       # supplemental arrows + misc maths
+    (0x2A00, 0x2AFF, "-"),
     (0x2B00, 0x2BFF, "*"),
+    (0x3000, 0x3000, " "),       # the ideographic space
     (0xFE00, 0xFE0F, ""),        # variation selectors: zero width
     (0xFEFF, 0xFEFF, ""),
 )
@@ -206,6 +214,36 @@ def _range_subst(cp):
         if lo <= cp <= hi:
             return rep
     return None
+
+
+# EVERY CODEPOINT THAT REACHED THE GLASS AS '?', so the next report of
+# one is a question somebody can ANSWER instead of guess at.
+#
+# This exists because the guessing is genuinely hard from the outside: a
+# '?' on screen is indistinguishable from a question mark in the
+# program's own prose, so a screenshot cannot tell you which character
+# failed, and reproducing it needs the remote's exact bytes AND the
+# reader's exact font. Two rounds of "still ? marks" went by with the
+# character never identified. `vt.unknown()` at the prompt names it.
+_unknown = {}
+
+
+def unknown():
+    """Every codepoint this session could not draw: `['0x2591', ...]`.
+
+    Run it after seeing a '?' on screen and it names the character. One
+    entry per codepoint, not per sighting -- the substitution is memoised
+    on first contact, so a count here would always read 1 and would be a
+    lie dressed as data.
+
+    Machine-wide and per SESSION rather than per Terminal, because the
+    terminal that drew the '?' has usually been destroyed by the time
+    anybody thinks to ask.
+
+    Sorted by CODEPOINT and formatted after, not by the hex string --
+    '0x1f00' sorts before '0x416' as text, which puts a list meant to be
+    read in codepoint order in the wrong one."""
+    return [hex(cp) for cp in sorted(_unknown)]
 
 
 def wide_set(face):
@@ -457,10 +495,10 @@ class Terminal:
             rep = ch
         else:
             rep = _range_subst(cp)
-            if rep is None:
-                rep = ch              # nothing sensible: let it be '?'
-            elif rep and ord(rep) not in self._carried:
-                rep = ch              # ...and neither is the stand-in
+            beaten = rep is None or (rep and ord(rep) not in self._carried)
+            if beaten:
+                rep = ch              # nothing sensible, or the stand-in
+                _unknown[cp] = True   # is missing too: this draws as '?'
         self._subst[ch] = rep
         return rep
 
