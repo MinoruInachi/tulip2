@@ -1349,6 +1349,25 @@ class Rally(ui.App):
         score_g.add(next_b)
         score_g.add(close_score_b)
 
+        # TULIP WORLD's shared table: key "high_scores", name -> best
+        # grand total, the machine-wide schema. Written when the GAME
+        # (not a hand) ends; the sheet's foot shows the standing best.
+        world_me = ui.world_user()
+        world = {"scores": {}}
+        world_lbl = surfer.label("", 396, 478, INK, FONT_SMALL)
+        score_g.add(world_lbl)
+
+        def show_world():
+            b = sorted(world["scores"].items(), key=lambda kv: -kv[1])[:1]
+            if b:
+                world_lbl.set_text("world best: %s %d" % (b[0][0], b[0][1]))
+
+        def got_world(value, err):
+            world["scores"] = value if isinstance(value, dict) else {}
+            show_world()
+
+        self.ui.kv_get("high_scores", done=got_world)
+
         rules_g = panel(112, 40, 800, 500)
         rules_g.add(surfer.label("How to play", 140, 56, INK, FONT_BIG))
         rules_sv = surfer.scrollview(140, 100, 720, 356)
@@ -1708,6 +1727,13 @@ class Rally(ui.App):
             next_b.node.hidden = False
             fill_score(g["rows"], score_title_for(g))
             if g["game_over"] is not None:
+                if world_me:
+                    best = max(g["totals"][0],
+                               world["scores"].get(world_me, 0))
+                    world["scores"][world_me] = best
+                    self.ui.kv_set("high_scores", world["scores"],
+                                   done=lambda err: None)
+                    show_world()
                 if g["game_over"] == 0:
                     score_title.set_text("You win the game!")
                     play_notes((60, 64, 67, 72, 76), 8, 0.5)

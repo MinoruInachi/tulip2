@@ -511,6 +511,25 @@ class Parallax(ui.App):
                                  FONT_BIG)
         root.add(score_lbl)
 
+        # TULIP WORLD's shared table: key "high_scores", name -> best run
+        # score, the machine-wide schema. Read once here; die() writes.
+        world = {"me": ui.world_user(), "scores": {}}
+        best_lbl = surfer.label("", 0, 8, surfer.rgb(255, 236, 150),
+                                FONT_SMALL)
+        root.add(best_lbl)
+
+        def show_best():
+            b = sorted(world["scores"].items(), key=lambda kv: -kv[1])[:1]
+            if b:
+                best_lbl.set_text("best %d %s" % (b[0][1], b[0][0]))
+                best_lbl.x_pos = W - best_lbl.w - 12
+
+        def got_world(value, err):
+            world["scores"] = value if isinstance(value, dict) else {}
+            show_best()
+
+        self.ui.kv_get("high_scores", done=got_world)
+
         state.update({"frames": 0, "t0": time.ticks_ms(), "n": 0, "score": 0,
                       "dead": 0, "sigh": 0})
 
@@ -555,6 +574,13 @@ class Parallax(ui.App):
                 oscs.mute()
                 drum.send(note=49, vel=1.0)
                 drum.send(note=45, vel=1.0)
+            if world["me"] and state["score"]:
+                best = max(int(state["score"]),
+                           world["scores"].get(world["me"], 0))
+                world["scores"][world["me"]] = best
+                self.ui.kv_set("high_scores", world["scores"],
+                               done=lambda err: None)
+                show_best()
 
         def restart():
             state["dead"] = 0

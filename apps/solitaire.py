@@ -263,6 +263,38 @@ class Solitaire(ui.App):
         banner = surfer.label("", 0, 0, GOLD, FONT_BIG)
         banner.hidden = True
         root.add(banner)
+        wins_lbl = surfer.label("", 0, 0, GOLD, FONT_SMALL)
+        wins_lbl.hidden = True
+        root.add(wins_lbl)
+
+        # TULIP WORLD's shared table: key "high_scores", name -> number,
+        # the machine-wide schema. A card game has no score, so the
+        # number here is WINS — golf cleared or the klondike cascade;
+        # the golf "Stuck" ending is a loss and counts nothing.
+        me = ui.world_user()
+        world = {"scores": {}}
+
+        def got_world(value, err):
+            world["scores"] = value if isinstance(value, dict) else {}
+
+        self.ui.kv_get("high_scores", done=got_world)
+
+        def show_wins():
+            b = sorted(world["scores"].items(), key=lambda kv: -kv[1])[:3]
+            if not b:
+                return
+            wins_lbl.set_text("world wins:  " + "   ".join(
+                "%s %d" % (n, c) for n, c in b))
+            wins_lbl.x_pos = W // 2 - wins_lbl.w // 2
+            wins_lbl.y_pos = H // 2 + 2
+            wins_lbl.hidden = False
+
+        def record_win():
+            if me:
+                world["scores"][me] = world["scores"].get(me, 0) + 1
+                self.ui.kv_set("high_scores", world["scores"],
+                               done=lambda err: None)
+            show_wins()
 
         # ---- a click when a card lands. Not a music app: it makes noises,
         # so it stops when you switch away and hands the osc back on quit.
@@ -359,6 +391,7 @@ class Solitaire(ui.App):
                         click(30, 0.3)
                     return
                 stats["won"] = True
+                record_win()
                 banner.set_text("Round complete!  %d moves" % stats["moves"])
                 banner.x_pos, banner.y_pos = W // 2 - 160, H // 2 - 34
                 banner_bg.hidden = False
@@ -368,6 +401,7 @@ class Solitaire(ui.App):
                 return
             if all(len(piles[P_FOUND + i]) == 13 for i in range(4)):
                 stats["won"] = True
+                record_win()
                 # ...and the cards come down off the foundations, which is
                 # the only part of Windows Solitaire anybody remembers. The
                 # banner waits until they have all gone (or until you tap).
@@ -493,6 +527,7 @@ class Solitaire(ui.App):
             piles[src].extend(cards)
             stats["moves"] += 1
             banner.hidden = banner_bg.hidden = True
+            wins_lbl.hidden = True
             stats["won"] = False
             relayout()
             click(50)
@@ -581,6 +616,7 @@ class Solitaire(ui.App):
             stats["moves"] = stats["deals"] = 0
             stats["won"] = False
             banner.hidden = banner_bg.hidden = True
+            wins_lbl.hidden = True
             relayout()
             click(80, 0.3)
 
@@ -684,6 +720,7 @@ class Solitaire(ui.App):
                 return
             if stats["won"] and phase == surfer.TOUCH_DOWN:
                 banner.hidden = banner_bg.hidden = True
+                wins_lbl.hidden = True
                 stats["won"] = False
                 return
             if phase == surfer.TOUCH_DOWN:
