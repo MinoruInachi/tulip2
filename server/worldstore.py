@@ -480,6 +480,18 @@ def item(item_id: int) -> dict | None:
         c.close()
 
 
+def item_owner(item_id: int) -> int | None:
+    """The owner's numeric id, for the admin replace — `item()` answers
+    with the owner's NAME, which is the right shape everywhere else."""
+    c = _conn()
+    try:
+        r = c.execute("SELECT owner FROM item WHERE id=?",
+                      (item_id,)).fetchone()
+        return int(r["owner"]) if r else None
+    finally:
+        c.close()
+
+
 def count_get(item_id: int) -> None:
     c = _conn()
     try:

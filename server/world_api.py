@@ -107,6 +107,12 @@ LIMIT_KV = int(os.getenv("WORLD_LIMIT_KV", "240"))
 
 MIN_PASSWORD = 8
 
+# The operator's key, for the ONE route ordinary tokens cannot express:
+# repairing somebody's broken upload in place (see admin_replace). Left
+# unset, that route answers 403 to everything — a deploy that never
+# sets it has not grown a door.
+ADMIN_TOKEN = os.getenv("WORLD_ADMIN_TOKEN", "")
+
 app = FastAPI(title="Tulip World")
 
 
@@ -299,6 +305,35 @@ async def upload(request: Request, name: str = "", kind: str = "file",
     item_id = ws.add_item(who["id"], safe, kind, (descr or "")[:MAX_DESCR],
                           data)
     return {"ok": True, "id": item_id, "name": safe, "bytes": len(data)}
+
+
+@app.post("/api/world/admin/replace/{item_id}")
+async def admin_replace(item_id: int, request: Request,
+                        descr: str = "") -> dict:
+    """A new payload for an EXISTING item, owner and name unchanged —
+    the operator repairing a broken upload for somebody without holding
+    their token. Everything else about the replace is `add_item`'s own
+    (newest wins, download count carried), so this cannot drift from
+    what a real re-upload does. The body is the file, `descr` optional;
+    absent it the item keeps the description it had."""
+    if not ADMIN_TOKEN or request.headers.get("x-admin-token",
+                                              "") != ADMIN_TOKEN:
+        raise HTTPException(status_code=403, detail="Admin token required")
+    it = ws.item(item_id)
+    if it is None:
+        raise HTTPException(status_code=404, detail="No such item.")
+    data = await request.body()
+    if not data:
+        raise HTTPException(status_code=400, detail="Nothing was uploaded.")
+    if len(data) > MAX_UPLOAD:
+        raise HTTPException(
+            status_code=413,
+            detail="Too big - %d MB is the limit." % (MAX_UPLOAD // 1048576))
+    owner = ws.item_owner(item_id)
+    new_id = ws.add_item(owner, it["name"], it["kind"],
+                         (descr or it["descr"])[:MAX_DESCR], data)
+    return {"ok": True, "id": new_id, "name": it["name"],
+            "owner": it["owner"], "bytes": len(data)}
 
 
 @app.post("/api/world/item/{item_id}/icon")
