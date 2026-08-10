@@ -258,6 +258,27 @@ for ch in TUI:
     tt.close()
 check("no TUI character reaches the glass undrawable", undrawable, [])
 
+# ...ON EVERY MONO FACE, not just the house one. The goal is that a TUI
+# reads on ANY fixed-width face the build ships, and mono16 is the least
+# interesting of the twelve because it is the one that carries the most
+# — the CP437 ROM faces are where a substitution actually has to work.
+# This was mono16-only until a throwaway harness forgot to pass `font=`
+# to Terminal and appeared to find eleven broken faces; the finding was
+# spurious, the GAP IN COVERAGE WAS REAL.
+bad_face = []
+for face in surfer.fonts(True):
+    ff = surfer.font(face)
+    car = set(ff.codepoints())
+    for ch in TUI:
+        tt = vt.Terminal(24 * ff.cell_w, 3 * ff.cell_h, font=face)
+        tt.write(ch)
+        got = tt.ch[0][0]
+        tt.close()
+        if ord(got) not in car:
+            bad_face.append("%s U+%04X" % (face, ord(ch)))
+            break
+check("...on every mono face the build ships", bad_face, [])
+
 # A ZERO-WIDTH CHARACTER COSTS NO CELL. Substituting a space would push
 # the rest of the line right by one and undo the column agreement this
 # whole module exists to keep \u2014 the remote's wcwidth counted zero.
