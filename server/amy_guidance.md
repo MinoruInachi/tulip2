@@ -143,9 +143,12 @@ oscs.send(0, wave=amy.PULSE, duty={"const": 0.5, "mod": 0.4},
   vel=0.7)`. Two notes a fifth apart, the second a frame later, reads
   as "collect".
 - **Thud / splat / impact**: one PCM drum hit off a kit —
-  `drums.send(note=36, vel=1)` (kick) or 49 (crash) — or gamma9001's
-  raw form: `oscs.send(0, wave=amy.PCM, preset=10, vel=1)` (presets
-  0–18 are the baked TR-808 bank; a preset re-pitches with `note=`).
+  `drums.send(note=36, vel=1)` (kick) or 49 (crash) — or ONE SAMPLE as
+  its own instrument, which is what gamma9001 does per channel:
+  `snd.Synth(polyphony=1, patch_string="v0w7p10Z")`, where 10 is the PCM
+  preset (0–18 are the baked TR-808 bank) and `note=` re-pitches it off
+  the sample's own root. Reach for that when you want a specific sample
+  rather than whichever drum a kit put on a note.
 - **Alarm / siren**: a SINE or SAW osc whose `freq` you move per frame,
   or the LFO idiom above with a slow triangle into `freq`.
 

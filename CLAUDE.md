@@ -2653,6 +2653,37 @@ did. What changes is that an app wanting its OWN kit — a second kit
 beside the machine's, or one it can re-patch without disturbing anybody
 — no longer has to fight for channel 10.
 
+**AND ONE SAMPLE CAN BE AN INSTRUMENT, which is what gamma9001 is now.**
+Take a kit apart and each drum in it is one PCM osc — `v0w7p<preset>Z`
+in the wire code a patch is written in — plus a note command pointing at
+it. `Synth` takes `patch_string`, so that first half on its own is a
+perfectly good patch: `snd.Synth(polyphony=1, patch_string="v0w7p3Z")`
+is an instrument whose sound IS the 808 clap, played with `note=root +
+whatever`, and `pan`, `filter_freq` and `resonance` still ride the note
+event. gamma9001's eight channels are eight of these.
+
+That is the answer whenever the app wants a PARTICULAR sample rather
+than whichever drum a kit happens to put on a note, and gamma9001 is the
+case that proves the difference is real. Its sound chooser offers 155
+samples; the seven kits between them expose **96** of those — the two
+kits nobody wrote cover the Extras and Acoustic Percussion banks at all,
+and 27 of the 44 Percussion sounds have no note command anywhere. Worse
+for a drum machine specifically: **in a kit the NOTE picks the drum**,
+so gamma9001's Pit knob (±24 semitones off the sample's own root) would
+walk through 48 different drums instead of re-pitching one.
+
+Two things measured while converting it, both worth not re-deriving:
+
+- **`polyphony` buys a drum machine nothing.** A repeated note-on for
+  the same note re-uses its voice, so four hits 60 ms apart render
+  identically at `polyphony=1` and at `4` — a hi-hat chokes itself on a
+  Synth exactly as it did on one osc. Ask for 1.
+- **Changing the sample is one `patch_string` send**, and every
+  sequencer event already written for that channel survives it: an
+  event names the SYNTH, not the sound. gamma9001 still rewrites its
+  steps on a sample change, but only because the new sample's ROOT note
+  moved — not because the events knew what they were playing.
+
 Other pieces:
 
 - `synth.adopt(10)` **shares** one of AMY's standing synths — parallax
@@ -2667,9 +2698,12 @@ Other pieces:
 - `synth.send(...)` is for what genuinely IS machine-wide — tempo,
   volume, reverb, `sequencer_run`. Not allocated, just passed through.
   An app that changes one owns putting it back on activate.
-- `Oscs(n, oneshot=True)` for a run that RETRIGGERS rather than sustains
-  (gamma9001's PCM hits). Nothing is remembered, so unmute stays quiet
-  instead of playing one phantom hit of whatever was last tapped.
+- `Oscs(n, oneshot=True)` for a run that RETRIGGERS rather than sustains.
+  Nothing is remembered, so unmute stays quiet instead of playing one
+  phantom hit of whatever was last tapped. **No app uses it today** —
+  gamma9001's drum hits were the case it was written for, and they are
+  eight Synths now (below) — but it is what a PCM one-shot run wants and
+  it is the half of Oscs that a standing voice like tb303's is not.
 - **With no AMY at all** every allocation still succeeds and every send
   is dropped, so an app has ONE code path instead of `if not SND: return`
   down every function. `synth.amy` is amy's constants when there are any
@@ -2686,6 +2720,14 @@ Measured with both apps up (`make test-synth`): gamma9001 slots 0..127
 and oscs 1016..1023, parallax synths 17/18/19 + adopted 10, slots
 128..241 (114, the same count as before) and oscs 1009..1015. No
 overlap; the switch cycle deletes 114 and writes back exactly 114.
+
+**Those osc numbers are gamma9001's OLD shape** and the paragraph is
+kept as it was last measured. It now holds eight SYNTHS (one per
+channel, each patched to its sample) and no oscs at all, so parallax's
+synths move up behind it — expected, not yet re-measured, and the
+reason the assertions in `test_synth.py` are about OVERLAP and pool
+bounds rather than about particular numbers. Re-run it and rewrite this
+paragraph with what it says.
 
 **Pool sizes are identical on device and desktop** — 1024 oscs, 192
 voices, set in both `drivers/amy_p4.c` and `drivers/amy_desktop.c`

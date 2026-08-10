@@ -688,10 +688,13 @@ class Oscs(_Alloc):
     and unmute() rebuild it from the merged state. off() forgets, so a
     voice that stopped for a reason stays stopped.
 
-    oneshot=True for a run that RETRIGGERS instead — gamma9001's PCM
-    hits, where each send is a drum being struck. Nothing is remembered
-    and unmute() stays quiet, rather than playing one phantom hit of
-    whatever was last tapped."""
+    oneshot=True for a run that RETRIGGERS instead — a PCM one-shot,
+    where each send is a drum being struck. Nothing is remembered and
+    unmute() stays quiet, rather than playing one phantom hit of
+    whatever was last tapped. (This was gamma9001's shape; its channels
+    are Synths patched to their samples now, which is the better answer
+    when a sound is a THING an instrument holds rather than a message.
+    An osc is still right for a voice you nudge per frame.)"""
 
     kind = "oscs"
 

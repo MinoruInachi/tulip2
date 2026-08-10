@@ -7,10 +7,10 @@
 # and every channel name opens a scrolling chooser over all 155 sounds.
 # Skin: the Koblo purple of the web gamma9001 (amy/docs/gamma9001).
 #
-# Sound mapping (per lit step): one raw osc per channel, wave=PCM,
-# preset=channel sample, note=root+pitch, pan/vel/filter from the
-# channel knobs, on a sequencer slot at tick step*12 (+swing) of 192.
-# The osc and slot NUMBERS come from synth.py, not from this file.
+# Sound mapping: one SYNTH per channel, patched to that channel's PCM
+# sample, and per lit step an event of note=root+pitch with pan/vel/filter
+# from the channel knobs, on a sequencer slot at tick step*12 (+swing) of
+# 192. The synth and slot NUMBERS come from synth.py, not from this file.
 # Transport = amy sequencer_run; playhead = synth.seq_tick().
 # Web (no AMY at all): the UI runs silent, same as the old demo —
 # synth.py drops the sends, so there is only one code path here.
@@ -51,15 +51,30 @@ ROW_H = 92
 TICK = 12                    # 48 PPQ -> a 16th is 12 ticks
 LOOP = NUM_STEPS * TICK
 
-# The AMY numbers this app plays on are ALLOCATED, not picked. One raw
-# osc per channel and one sequencer slot per pad — 128 of them, which is
+# The AMY numbers this app plays on are ALLOCATED, not picked. One synth
+# per channel and one sequencer slot per pad — 128 of them, which is
 # half the machine's slots, and when they were written in by hand as
 # "tags 0..127" they overlapped parallax's song (tags 100+) exactly. Two
 # apps can be alive at once here; that is the whole point of the app
 # model, and it means the numbers cannot be a constant in either file.
 #
-# oneshot: every send to these oscs strikes a drum. Nothing to restore
-# after a mute, and re-sending the last one would be a phantom hit.
+# A CHANNEL IS A SYNTH WHOSE PATCH IS ITS SAMPLE. `patch_string` takes
+# the same wire code a baked patch is written in, and one PCM osc of it
+# is `v0w7p<preset>Z` — which is, letter for letter, what one drum of
+# amy's own kit patches (384..390) is made of. So a channel holds its
+# sound the way any instrument holds a patch, and eight channels are
+# eight instruments playing eight different banks at once.
+#
+# WHY NOT THE KIT PATCHES THEMSELVES: a kit exposes only the presets
+# somebody wrote a note command for — 96 of these 155 sounds, with two
+# whole banks (Extras, Acoustic Percussion) having no kit at all — and
+# in a kit the NOTE picks the drum, which is the one thing the Pit knob
+# (±24 semitones off the sample's own root) needs it not to do.
+#
+# WHY polyphony=1: a repeated note-on for the same note re-uses its
+# voice, so more voices buy a drum machine nothing — measured, four hits
+# 60 ms apart render identically at 1 voice and at 4. A hi-hat chokes
+# itself here exactly as it did on one osc, which is what an 808 does.
 #
 # NOTE there is no mute here at all: gamma9001 deliberately keeps playing
 # while you are in another app (that is what "backgrounded apps are fully
@@ -68,8 +83,12 @@ LOOP = NUM_STEPS * TICK
 amy = synth.amy              # constants (PCM, FILTER_LPF); sends go below
 SND = synth.live()
 snd = synth.Group("gamma9001")
-oscs = snd.Oscs(NUM_CH, oneshot=True)
 seq = snd.Seq(NUM_CH * NUM_STEPS)
+
+
+def pcm_patch(preset):
+    """The wire code for one PCM osc — a single drum out of a kit."""
+    return "v0w7p%dZ" % preset
 
 
 def _slot(ch, step):
@@ -98,6 +117,14 @@ def _find_sound(frag):
 
 
 DEFAULT_KIT = [_find_sound(n) for n in _DEF_NAMES]
+
+# The eight channel instruments, each patched to the sample it starts on.
+# Allocated at import beside `seq` above rather than in build(), because
+# a channel's synth NUMBER is part of the sound path — every sequencer
+# event names it — and snd_preview() can be reached before build() has
+# finished laying the panel out.
+chans = [snd.Synth(polyphony=1, patch_string=pcm_patch(SOUNDS[s][1]))
+         for s in DEFAULT_KIT]
 
 # ---- the Koblo purple (amy/docs/gamma9001/style.css) ----
 C_BG = surfer.rgb(26, 18, 38)              # #1a1226
@@ -168,7 +195,11 @@ def snd_step(ch, step):
     if step % 2 == 1:
         tick += int(TICK * 0.5 * state["shuffle"])
     cut = 2 ** c["Cut"]
-    kw = {"osc": oscs.osc(ch), "wave": amy.PCM, "preset": preset,
+    # The sample is the channel's PATCH, so an event carries no wave and no
+    # preset — only how to strike it. `note` is still the sample's own root
+    # plus the Pit knob, which is why a channel that changes sample rewrites
+    # its steps: the root moved, even though the patch is what holds it.
+    kw = {"synth": chans[ch].number,
           "note": root + int(round(c["Pit"])),
           "vel": c["Vol"] * (1.5 if v == 2 else 1.0),
           "pan": c["Pan"]}
@@ -189,12 +220,21 @@ def snd_pattern():
         snd_channel(ch)
 
 
+def snd_sample(ch):
+    """Re-patch a channel to the sample it now holds. One send, and every
+    sequencer event already written for this channel keeps playing —
+    they name the synth, not the sound."""
+    c = state["channels"][ch]
+    name, preset, root, _ = SOUNDS[c["sample"]]
+    chans[ch].send(patch_string=pcm_patch(preset))
+
+
 def snd_preview(ch):
     """One immediate hit with the channel's current settings."""
     c = state["channels"][ch]
     name, preset, root, _ = SOUNDS[c["sample"]]
-    oscs.send(ch, wave=amy.PCM, preset=preset,
-              note=root + int(round(c["Pit"])), vel=c["Vol"], pan=c["Pan"])
+    chans[ch].send(note=root + int(round(c["Pit"])),
+                   vel=c["Vol"], pan=c["Pan"])
 
 
 # The FX rack, the tempo and the transport are AMY-wide — one reverb, one
@@ -222,13 +262,14 @@ def snd_transport(on):
         synth.send(sequencer_run=1)   # idempotent: the clock always runs
     else:
         seq.mute()
-        oscs.all_off()
+        for c in chans:
+            c.all_off()
 
 
 def snd_stop_all():
-    """Quit: hand the slots and oscs back, and leave the global transport
-    running — parallax's song is on the same clock and did not ask to be
-    stopped just because the drum machine closed."""
+    """Quit: hand the slots and the synths back, and leave the global
+    transport running — parallax's song is on the same clock and did not
+    ask to be stopped just because the drum machine closed."""
     snd.release()
     synth.send(sequencer_run=1)
 
@@ -476,7 +517,8 @@ class Gamma9001(ui.App):
                     ch = chooser_for[0]
                     state["channels"][ch]["sample"] = i
                     name_lbls[ch].set_text(SOUNDS[i][0][:14])
-                    snd_channel(ch)
+                    snd_sample(ch)      # the channel's PATCH is the sound
+                    snd_channel(ch)     # ...its steps only for the new root
                     snd_preview(ch)
                 # tap on the text must also pick (sibling label eats the hit)
                 tappable(r, pick)
