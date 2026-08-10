@@ -1770,6 +1770,122 @@ draws a perfectly convincing listing with the first letter of every name
 under a picture), and what is on the disk after a question was answered
 NO.
 
+## ssh, and a panel that is somebody else's computer
+
+`ssh` is a terminal on another machine, and the files app's eighth button
+is `connect` — put a server in one panel, press `copy`, and the file goes
+over scp. **It is the same button and that is the design**: you do not
+learn a second verb to put a file on a server.
+
+`python/sshclient.py` is the transport, auth and channel layers; it is
+the whole protocol and nothing else on this machine had one.
+`python/sshcrypt.py` is the primitives under it, `python/servers.py` is
+the profile list both apps read — its own `appdata` drawer, named for
+the THING rather than either reader, because a server typed into one app
+must be pickable from the other and two copies are two lists that
+disagree the first time you fix a password.
+
+**THE HANDSHAKE IS A GENERATOR, and it is the EDITOR's answer rather
+than net.py's.** An app builds its UI and returns, so a `while not done:
+recv()` would freeze the panel for the length of a key exchange. net.py
+solves that with a hand-written state machine (`"dns"`, `"connect"`,
+`"handshake"`), which is right for one request and miserable for a dozen
+ordered round trips — every local variable becomes a field. pye instead
+YIELDS where it wants to block, `yield from` all the way down, and the
+app calls `next()` once a frame; that reads like straight-line protocol
+code here. It costs the editor's rule too: **everything on that path
+must be `yield from`** or the call returns a generator instead of an
+answer. Measured: a full connect is 14 poll() calls, so about a quarter
+of a second of frames.
+
+**poll() STEPS UNTIL IT WOULD BLOCK, not once**, and that is throughput
+rather than tidiness: one step is one PACKET, so at 60 fps a 32 KB
+packet caps a transfer around 2 MB/s in theory and far less in practice.
+The generator yields WITHOUT consuming when it needs more bytes, so "the
+input buffer stopped shrinking" is exactly the signal that it is waiting
+on the network again. Bounded at 64, because a chatty server must not be
+able to hold the frame loop.
+
+**MicroPython EXPOSES ALMOST NO CRYPTO, and that decides the cipher
+suite.** mbedtls is linked on both targets that can open a socket, with
+X25519, AES-CTR and ChaCha20 in it, and none of that is reachable from
+Python — `cryptolib` publishes AES in ECB and CBC and that is all. So
+the suite is the smallest one a current OpenSSH accepts:
+`curve25519-sha256` + `aes*-ctr` + `hmac-sha2-256`, with an AEAD
+deliberately not attempted (chacha20-poly1305 needs a second key
+schedule and a Poly1305; aes-gcm needs GHASH). **AES-CTR is built on
+ECB** — CTR *is* "encrypt the counter and xor" — because
+`MICROPY_PY_CRYPTOLIB_CTR` defaults to 0 and only the `coverage` variant
+turns it on; reaching it would mean two build changes on two targets for
+one mode, and the ECB path works on every build today. The xor is ONE
+bignum operation over the whole packet rather than a Python loop.
+Verified on the P4X's own VM: 128 KB in 13 ms.
+
+**The host key is VERIFIED — ed25519 and RSA both — and remembered.**
+Skipping that check is what every "it connects!" milestone does and it
+is worth being blunt about: without it the session is exactly as exposed
+as no encryption at all to anyone on the path. `ssh_known.py` in the
+user's directory is the trust store, prefs.py's format for prefs.py's
+reason, and a changed key raises `HostKeyChanged` — its own class
+because it is the one failure that must never be retried automatically.
+
+**Ed25519 is VERIFIED but never SIGNED**, which is not laziness: a bad
+verify costs a comparison, whereas signing needs a secret-dependent
+scalar multiplication that MicroPython's bignums cannot do in constant
+time, and a key that leaks itself through timing is worse than one that
+is not offered. So publickey auth is RSA (one modexp, the same exposure
+a password already has) and an ed25519 private key is refused BY NAME
+rather than failing somewhere inside the handshake.
+
+**FOUR THINGS PASSED UNDER CPYTHON AND DIED ON THE REAL VM**, which is
+this repo's oldest trap and why `make test-ssh` runs under MicroPython:
+
+- **`hashlib` has md5, sha1 and sha256 and nothing else.** There is not
+  even a `MICROPY_PY_HASHLIB_SHA512` to switch on, so no build change
+  can produce one — and **Ed25519 is DEFINED over SHA-512**, so an
+  ed25519 host key cannot be checked without one. `sshcrypt.sha512` is
+  it, with the constants GENERATED from the primes rather than typed.
+- **`int` has no `bit_length`.** It is on the RSA path and in `mpint`,
+  so host key verification and the exchange hash both wanted it.
+  `sshcrypt.bits()` goes via `hex()` — one conversion, four bits a
+  character — rather than shifting 2048 times.
+- **A `bytearray` cannot have a slice deleted.** `del buf[:n]` is a
+  CPython habit; every receive path here was written with it.
+- **A built-in exception exposes no `__init__`**, so
+  `SSHError.__init__(self, ...)` raises AttributeError — from inside
+  `HostKeyChanged`, i.e. the one path that must never fail quietly.
+  `super().__init__` works on both.
+
+**THE REMOTE LISTING IS `ls`, chosen over SFTP.** SFTP is the
+non-deprecated way and it is twenty packet types, a request-id table and
+a second subsystem channel; this app needs four verbs — list, delete,
+mkdir, rename — and each is one line of shell, while the transfer goes
+over scp either way. `-L` dereferences links so a link to a directory
+reads as one and the `->` that would break the split never appears, and
+the name is taken with `split(None, 8)` because that is the one form
+surviving both GNU's and BSD's date columns — and because a file called
+`my holiday photos` must not become three files. If this ever grows
+resume or a progress bar that needs a size up front, SFTP earns its keep
+and `sshclient` is where it goes.
+
+A remote refill FIRES and returns, the panel draws `...`, and `frame()`
+fills the rows in — the same bargain net.py makes, for the same reason.
+Folders are REFUSED by the transfer rather than flattened: scp's D/E
+recursion is not implemented, and a half-copied tree reporting success is
+worse than a sentence saying to go into it. A remote panel wears a
+different icon and says whose machine it is, because two identical halves
+of a screen are a keypress away from deleting the wrong computer's files.
+
+**WEB CANNOT RUN ANY OF IT** and says so at the constructor rather than
+failing on an import: a browser has no sockets, only `fetch`, which is
+the whole reason net.py has a web branch at all.
+
+`make test-ssh`. The crypto half runs always against published vectors —
+RFC 7748, FIPS-197, SP800-38A, RFC 4231, FIPS 180-4, RFC 8032, including
+the NEGATIVES, since a verifier that returns True for everything passes
+every valid vector. The live half needs an sshd and skips with a message
+without one, test-nes's bargain.
+
 `solitaire` plays **Klondike and Golf**, chosen by the `game:` button.
 Golf is 35 cards face up in seven columns of five, one foundation started
 from the stock, and any card at the FOOT of a column goes on it if it is
@@ -5230,6 +5346,18 @@ make test-pick    # headless: the ONE file picker, driven through
                   # background rect leaves the name and icon dead and
                   # looks identical in a screenshot, which is how two
                   # apps shipped it
+make test-ssh     # the SSH client. The CRYPTO half runs always and
+                  # needs no network -- published vectors for X25519,
+                  # AES-CTR, HMAC, SHA-512 and ed25519, the negative
+                  # cases included, since a verifier that says yes to
+                  # everything passes every valid vector. Under the real
+                  # MicroPython on purpose: four of these passed under
+                  # CPython and died on the VM (no hashlib.sha512, no
+                  # int.bit_length, no `del bytearray[:n]`, and a
+                  # built-in exception with no __init__). The LIVE half
+                  # wants an sshd -- SSH_TEST_HOST=... SSH_TEST_USER=...
+                  # SSH_TEST_KEY=... -- and SKIPS with a message without
+                  # one, the way test-nes does with no ROM
 make test-files   # the file manager, in a SCRATCH DIRECTORY because it
                   # deletes things. Two halves a screenshot cannot show:
                   # the column arithmetic -- an emoji owns two cells and
@@ -5343,7 +5471,7 @@ make test-web     # ... in a REAL headless Chrome, driven over the
 `make test`, `make test-synth`, `make test-edit`, `make test-rally`,
 `make test-rally-ui`, `make test-taskbar`, `make test-tracker`,
 `make test-friend`, `make test-midicontrol`, `make test-clock`,
-`make test-emoji`, `make test-pick`, `make test-files`,
+`make test-emoji`, `make test-pick`, `make test-files`, `make test-ssh`,
 `make test-pixie`, `make test-anim`, `make test-api`, `make test-crash`,
 `make test-stdin`, `make test-nes`, `make test-timer`
 and `make lint` must

@@ -453,9 +453,10 @@ FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon", "art",
                   "fontshow", "forest",
                   "friend", "gamma9001", "midi", "midicontrol", "midimon",
                   "music", "nes", "net", "padtest", "paint", "parallax",
-                  "pixie", "prefs", "pulse", "rally", "settings", "shaders",
-                  "solitaire",
-                  "space", "synth", "task", "tb303", "textscale", "tracker",
+                  "pixie", "prefs", "pulse", "rally", "servers", "settings",
+                  "shaders", "solitaire",
+                  "space", "ssh", "sshclient", "sshcrypt", "synth", "task",
+                  "tb303", "textscale", "tracker",
                   "voices", "widgets", "wifi", "world", "worldnet")
 # ...plus these on the DEVICE only, and they are the only three that
 # differ: two benchmarks and a frame profiler, all of which measure a
@@ -537,8 +538,8 @@ FROZEN_APPS = ("amyboard", "atlas", "audioview", "editor", "files",
                "midicontrol", "midimon", "nes", "padtest", "paint",
                "parallax", "pixie", "pulse", "rally", "settings", "shaders",
                "solitaire",
-               "space", "tb303", "textscale", "tracker", "voices", "widgets",
-               "world")
+               "space", "ssh", "tb303", "textscale", "tracker", "voices",
+               "widgets", "world")
 
 _is_app_cache = {}
 

@@ -396,8 +396,158 @@ def rm_tree(path):
 #
 # A panel is a place, a listing, a cursor and a set of marks. Two of them,
 # and `act` says which one has the keyboard.
+# ------------------------------------------------------------- the remote
+#
+# A PANEL CAN BE SOMEBODY ELSE'S COMPUTER, and almost nothing above this
+# section had to learn about it. A panel is a path and a list of rows; a
+# remote panel is a path and a list of rows that took a round trip to
+# arrive. Everything that draws, marks, highlights, pages and reports
+# carries on unchanged, which is the whole reason this fits in one app
+# rather than being a second one.
+#
+# **THE ONE THING THAT GENUINELY DIFFERS IS THAT A LISTING IS NOT
+# INSTANT.** `refill()` is called from key handlers and from `activate`
+# and has always returned with the rows in hand; over a network it cannot.
+# So a remote refill FIRES a job and returns, the panel draws `...` until
+# the answer lands, and `frame()` — which is already polling the
+# connection — fills the rows in and marks the screen dirty. That is the
+# same bargain net.py makes and for the same reason: the host owns the
+# frame loop.
+#
+# **THE PROTOCOL IS `ls`, AND THAT IS A DELIBERATE CHOICE OVER SFTP.**
+# SFTP is the non-deprecated way to list a directory and it is twenty
+# packet types, a request-id table and a second subsystem channel; `ls
+# -lLA` is one exec channel and a split. Both ends of that trade were
+# considered and the deciding fact is that this app only ever needs four
+# verbs — list, delete, mkdir, rename — and each is one line of shell,
+# while the transfers go over scp either way. If this ever grows resume,
+# or a progress bar that needs a size before it starts, SFTP earns its
+# keep and `sshclient` is where it would go.
+#
+# `-L` dereferences symlinks, so a link to a directory reads as a
+# directory and the `->` that would break the split never appears. The
+# name is taken with `split(None, 8)` because that is the one form that
+# survives both GNU's and BSD's date columns, and because a file called
+# `my holiday photos` must not become three files.
+
+_conns = []                 # every live connection, polled once a frame
+
+
+def remote(pn):
+    return pn.get("conn") is not None
+
+
+def rlabel(pn):
+    return pn.get("host") or "remote"
+
+
+def _parse_ls(text):
+    rows = []
+    for line in text.split("\n"):
+        line = line.rstrip("\r")
+        if not line or line.startswith("total "):
+            continue
+        parts = line.split(None, 8)
+        if len(parts) < 9:
+            continue
+        mode, name = parts[0], parts[8]
+        if name in (".", ".."):
+            continue
+        is_dir = mode[:1] == "d"
+        try:
+            size = int(parts[4])
+        except ValueError:
+            size = 0
+        rows.append((name, is_dir, size))
+    # Folders first, then files, each alphabetical — the order ui.pick
+    # and the local listing already use, applied here so the two panels
+    # never disagree about how a directory is arranged.
+    rows.sort(key=lambda r: (0 if r[1] else 1, r[0].lower()))
+    return rows
+
+
+def rrefill(pn, keep=None):
+    """Ask the server what is in this directory. Returns at once."""
+    import sshclient
+    c = pn["conn"]
+    if c is None or c.state != "ready":
+        return
+    pn["pending"] = True
+
+    def landed(err, out, errout, status):
+        pn["pending"] = False
+        if err is not None or status not in (0, None):
+            why = (errout or b"").decode("utf-8", "replace").strip()
+            say(why or ("cannot read %s" % pn["path"]), True)
+            pn["rows"] = [("..", True, 0)] if pn["path"] != "/" else []
+            dirty()
+            return
+        rows = _parse_ls(out.decode("utf-8", "replace"))
+        if pn["path"] != "/":
+            rows = [("..", True, 0)] + rows
+        pn["rows"] = rows
+        pn["marks"] = {}
+        if keep is not None:
+            for i, r in enumerate(rows):
+                if r[0] == keep:
+                    pn["sel"] = i
+                    break
+            else:
+                pn["sel"] = min(pn["sel"], len(rows) - 1)
+        clamp(pn)
+        dirty()
+
+    c.spawn(sshclient.run(
+        c, "cd %s && ls -lLA" % _sq(pn["path"]), landed))
+
+
+def _sq(path):
+    """Single-quote for the remote shell. Every remote path this app
+    sends goes through here — a folder called `don't` is not exotic, and
+    an unquoted one would be a syntax error at best."""
+    return "'" + path.replace("'", "'\\''") + "'"
+
+
+def rrun(pn, cmd, ok_msg):
+    """One shell command on the remote, reported the way a local
+    operation is."""
+    import sshclient
+    c = pn["conn"]
+    if c is None or c.state != "ready":
+        say("not connected", True)
+        return
+
+    def landed(err, out, errout, status):
+        if err is not None or status not in (0, None):
+            why = (errout or b"").decode("utf-8", "replace").strip()
+            say(why or "%s" % (err or "failed"), True)
+        else:
+            say(ok_msg)
+        refill(pn, None)
+    c.spawn(sshclient.run(c, cmd, landed))
+
+
+def disconnect(pn):
+    c = pn.get("conn")
+    if c is not None:
+        try:
+            c.close()
+        except Exception:                               # noqa: BLE001
+            pass
+        if c in _conns:
+            _conns.remove(c)
+    pn["conn"] = None
+    pn["host"] = ""
+    pn["pending"] = False
+    pn["path"] = pn.get("last_local") or "/"
+    refill(pn, None)
+    dirty()
+
+
 def new_panel(path):
-    return {"path": path, "rows": [], "sel": 0, "top": 0, "marks": {}}
+    return {"path": path, "rows": [], "sel": 0, "top": 0, "marks": {},
+            # None until this panel is somebody else's computer
+            "conn": None, "host": "", "pending": False}
 
 
 state = {"pans": [new_panel("/"), new_panel("/")],
@@ -470,6 +620,8 @@ def refill(pn, keep=None):
     """Re-read a panel from the disk, holding the cursor on `keep` if it
     is still there. Marks are dropped, because a mark names a file in a
     listing that no longer exists."""
+    if remote(pn):
+        return rrefill(pn, keep)
     try:
         rows = listing(pn["path"])
     except OSError as e:
@@ -510,7 +662,10 @@ def go(pn, path, keep=None):
     """Take a panel somewhere. The cursor lands on `keep` — which is how
     going UP puts you on the folder you just came out of, rather than at
     the top of a directory you now have to search for it in."""
-    if not isdir(path):
+    # A remote panel cannot be asked "is that a folder?" without a round
+    # trip, so it is not asked: `ls` will say so, and a wrong turn costs
+    # an error message rather than a wrong screen.
+    if not remote(pn) and not isdir(path):
         say("%s is not a folder" % path, True)
         return
     pn["path"] = path
@@ -659,10 +814,20 @@ def draw_heads():
         grid.set_cells(x0, R_HEAD, "|", C_SEP, C_BG)
         grid.set_cells(x0, R_RULE, "+", C_SEP, C_BG)
         grid.set_cells(x0 + 1, R_RULE, "-" * pan_w(p), C_SEP, C_BG)
-        x = put(x0 + ICON_AT, R_HEAD, _e(ICON_HERE),
-                C_HEAD if active else C_DIM, C_BG)
         pn = state["pans"][p]
-        head = fit_tail(pn["path"], pan_end(p) - x - 1)
+        # A remote panel wears a different picture and says whose machine
+        # it is. Without that the two halves of the screen are identical
+        # and `delete` acts on whichever one you last touched — which is
+        # a keypress away from deleting the wrong computer's files.
+        x = put(x0 + ICON_AT, R_HEAD,
+                _e("globe_with_meridians" if remote(pn) else ICON_HERE),
+                C_HEAD if active else C_DIM, C_BG)
+        head = pn["path"]
+        if remote(pn):
+            head = "%s:%s" % (rlabel(pn), pn["path"] or "~")
+            if pn.get("pending"):
+                head += "  ..."
+        head = fit_tail(head, pan_end(p) - x - 1)
         put(x, R_HEAD, head, C_HEAD if active else C_DIM, C_BG)
     grid.set_cells(COLS - 1, R_HEAD, "|", C_SEP, C_BG)
     grid.set_cells(COLS - 1, R_RULE, "+", C_SEP, C_BG)
@@ -710,7 +875,8 @@ def draw_info():
 BROWSE_BTNS = ((ICON_HERE, "open", "open"), (ICON_DIR, "new", "mkdir"),
                ("pencil", "rename", "rename"), ("clipboard", "copy", "copy"),
                ("scissors", "move", "move"), ("trash", "delete", "delete"),
-               ("arrows_cw", "reload", "reload"))
+               ("arrows_cw", "reload", "reload"),
+               ("globe_with_meridians", "connect", "connect"))
 YN_BTNS = (("check", "yes", "yes"), ("cross_mark", "no", "no"))
 ASK_BTNS = (("check", "ok", "yes"), ("cross_mark", "cancel", "no"))
 _btn_hits = []
@@ -743,14 +909,15 @@ def draw_buttons():
 
 
 LEGEND = ("tab panel  enter open  space mark  n new  r rename  "
-          "c copy  m move  d delete  g reload")
+          "c copy  m move  d delete  g reload  s server")
 
 
 def draw_status():
     blank(R_STATUS)
     if state["mode"] == "prompt":
         a = state["ask"]
-        line = "%s: %s_" % (a["label"], a["text"])
+        shown = "*" * len(a["text"]) if a.get("mask") else a["text"]
+        line = "%s: %s_" % (a["label"], shown)
         grid.set_cells(1, R_STATUS, line[:COLS - 2], C_HEAD, C_BG)
         state["status_text"] = line
         return
@@ -779,8 +946,11 @@ def draw_all():
 
 
 # ------------------------------------------------------------- questions
-def ask(label, text, on_ok):
-    state["ask"] = {"label": label, "text": text, "ok": on_ok}
+def ask(label, text, on_ok, mask=False):
+    # `mask` stars the ECHO only — the real string is kept, so backspace
+    # and the length still behave. A password typed on a machine whose
+    # screen is the size of a book cover is worth not printing.
+    state["ask"] = {"label": label, "text": text, "ok": on_ok, "mask": mask}
     state["mode"] = "prompt"
     dirty()
 
@@ -829,6 +999,16 @@ def do_copy(move=False):
     if not rows:
         say("nothing to %s" % ("move" if move else "copy"), True)
         return
+    # ACROSS MACHINES IS A TRANSFER, and it is the same button. That is
+    # the whole design of this feature: you do not learn a second verb to
+    # put a file on a server, you put the server in the other panel and
+    # press copy.
+    if remote(src) != remote(dst):
+        return run_transfer(rows, src, dst, move)
+    if remote(src) and remote(dst):
+        say("both panels are on the server — copy through here instead",
+            True)
+        return
     if src["path"].rstrip("/") == dst["path"].rstrip("/"):
         say("both panels are in the same folder", True)
         return
@@ -839,6 +1019,82 @@ def do_copy(move=False):
                 lambda: run_copy(rows, src, dst, move))
         return
     run_copy(rows, src, dst, move)
+
+
+def run_transfer(rows, src, dst, move):
+    """scp, one file at a time, reported as it goes.
+
+    **FOLDERS ARE REFUSED RATHER THAN FLATTENED.** scp's own protocol has
+    a D/E pair for recursing and `sshclient` deliberately does not
+    implement it: a half-copied directory tree that reports success is a
+    worse answer than a sentence saying to go into it. Marking the files
+    inside works and is one keypress away.
+    """
+    import sshclient
+    files = [r for r in rows if not r[1]]
+    skipped = len(rows) - len(files)
+    if not files:
+        say("only folders selected — go in and mark the files", True)
+        return
+    up = remote(dst)
+    c = dst["conn"] if up else src["conn"]
+    if c is None or c.state != "ready":
+        say("not connected", True)
+        return
+
+    queue = list(files)
+    tally = {"ok": 0, "errs": []}
+
+    def next_one():
+        if not queue:
+            n = tally["ok"]
+            errs = tally["errs"]
+            if errs:
+                say("%s %d, failed %d: %s" %
+                    ("sent" if up else "fetched", n, len(errs), errs[0]),
+                    True)
+            else:
+                extra = ("  (%d folder%s skipped)" %
+                         (skipped, "" if skipped == 1 else "s")) if skipped \
+                    else ""
+                say("%s %d file%s%s" % ("sent" if up else "fetched", n,
+                                        "" if n == 1 else "s", extra))
+            # Only the LOCAL side can be re-read for free; the remote one
+            # costs a round trip, so both are refreshed but only because
+            # the listing genuinely changed.
+            fs.sync()
+            refill_both()
+            dirty()
+            return
+        name, _is_dir, _size = queue.pop(0)
+        s = join(src["path"], name)
+        d = join(dst["path"], name)
+
+        def landed(err, n, name=name):
+            if err is None:
+                tally["ok"] += 1
+                if move:
+                    # A move is a copy that then removes the original,
+                    # and the removal only happens once the far end has
+                    # acknowledged every byte.
+                    try:
+                        if remote(src):
+                            rrun(src, "rm -f %s" % _sq(s), "")
+                        else:
+                            rm_tree(s)
+                    except OSError as e:
+                        tally["errs"].append("%s: %s" % (name, e))
+            else:
+                tally["errs"].append("%s: %s" % (name, err))
+            next_one()
+
+        say("%s %s ..." % ("sending" if up else "fetching", name))
+        if up:
+            c.spawn(sshclient.put(c, s, d, landed))
+        else:
+            c.spawn(sshclient.get(c, s, d, landed))
+
+    next_one()
 
 
 def run_copy(rows, src, dst, move):
@@ -868,6 +1124,138 @@ def run_copy(rows, src, dst, move):
     done("moved" if move else "copied", ok, errs)
 
 
+def do_connect():
+    """Put a server in the panel you are standing in.
+
+    Typing a NUMBER picks a saved profile and typing `user@host` connects
+    to something that has never been saved — the second is what makes
+    this usable the first time, before there is a list to choose from,
+    and it is what "accepts an IP address" has to mean at a prompt with
+    no keyboard guaranteed.
+    """
+    import sshclient
+    pn = pan()
+    if remote(pn):
+        confirm("disconnect from %s?" % rlabel(pn), lambda: disconnect(pn))
+        return
+    if not sshclient.supported():
+        say("a browser tab has no sockets — ssh needs the desktop or a "
+            "board", True)
+        return
+    import servers
+    rows = servers.all()
+    if rows:
+        say("  ".join("%d=%s" % (i + 1, p["name"])
+                      for i, p in enumerate(rows[:8])))
+    ask("connect to (number, or user@host)", "",
+        lambda v: _chose(pn, v, rows))
+
+
+def _chose(pn, text, rows):
+    import servers
+    text = text.strip()
+    if not text:
+        return
+    if text.isdigit():
+        i = int(text) - 1
+        if not (0 <= i < len(rows)):
+            say("no server %s" % text, True)
+            return
+        p = rows[i]
+    else:
+        user, _, host = text.rpartition("@")
+        if not host:
+            say("need user@host", True)
+            return
+        host, _, port = host.partition(":")
+        p = servers.blank(host)
+        p["host"] = host
+        p["user"] = user or "root"
+        p["port"] = int(port) if port.isdigit() else 22
+    if servers.needs_password(p):
+        ask("password for %s" % servers.label(p), "",
+            lambda v: _open(pn, p, v), mask=True)
+    else:
+        _open(pn, p, None)
+
+
+def _open(pn, p, password):
+    import servers
+    try:
+        c = servers.connect(p, password)
+    except Exception as e:                              # noqa: BLE001
+        say("%s" % e, True)
+        return
+    pn["last_local"] = pn["path"]       # to come back to on disconnect
+    _conns.append(c)
+    pn["conn"] = c
+    pn["host"] = servers.label(p)
+    pn["rows"] = []
+    pn["sel"] = pn["top"] = 0
+    pn["marks"] = {}
+    pn["pending"] = True
+    pn["path"] = p.get("dir") or ""
+    # Remembered so the landing directory can be asked for once the
+    # handshake finishes — `pwd` is the only way to know where a login
+    # actually puts you, and it needs a channel that does not exist yet.
+    pn["_profile"] = p
+    say("connecting to %s ..." % servers.label(p))
+    dirty()
+
+
+def poll_conns():
+    """Once a frame, for every connection either panel holds."""
+    import sshclient
+    for c in list(_conns):
+        try:
+            c.poll()
+        except Exception as e:                          # noqa: BLE001
+            say("%s" % e, True)
+        if c.state in ("failed", "closed"):
+            for pn in state["pans"]:
+                if pn.get("conn") is c:
+                    err = c.error
+                    if isinstance(err, sshclient.HostKeyChanged):
+                        say("HOST KEY CHANGED for %s — refusing. "
+                            "sshclient.forget_host(\"%s\") if you trust it"
+                            % (err.host, err.host), True)
+                    elif err:
+                        say("%s" % err, True)
+                    else:
+                        say("disconnected from %s" % rlabel(pn))
+                    pn["conn"] = None
+                    pn["host"] = ""
+                    pn["pending"] = False
+                    pn["path"] = "/"
+                    pn["rows"] = []
+                    dirty()
+            _conns.remove(c)
+            continue
+        # Just became ready: find out where the login landed, then list.
+        for pn in state["pans"]:
+            if pn.get("conn") is c and pn.get("_profile") is not None \
+                    and c.state == "ready":
+                p = pn.pop("_profile")
+                if p.get("dir"):
+                    pn["path"] = p["dir"]
+                    refill(pn, None)
+                else:
+                    _land(pn, c)
+                say("connected to %s" % rlabel(pn))
+                dirty()
+
+
+def _land(pn, c):
+    import sshclient
+
+    def got(err, out, errout, status):
+        home = (out or b"").decode("utf-8", "replace").strip()
+        pn["path"] = home or "/"
+        refill(pn, None)
+        dirty()
+    c.spawn(sshclient.run(c, "pwd", got))
+
+
 def do_delete():
     pn = pan()
     rows = targets(pn)
@@ -879,6 +1267,12 @@ def do_delete():
 
 
 def run_delete(rows, pn):
+    if remote(pn):
+        # One command for the lot: a round trip per file would make
+        # deleting ten things ten times slower than deleting one, and
+        # `rm -rf --` takes a list precisely so it does not have to be.
+        args = " ".join(_sq(join(pn["path"], r[0])) for r in rows)
+        return rrun(pn, "rm -rf -- %s" % args, "deleted %d" % len(rows))
     ok, errs = 0, []
     for name, _is_dir, _size in rows:
         try:
@@ -898,6 +1292,8 @@ def make_dir(name):
         return
     pn = pan()
     path = join(pn["path"], name)
+    if remote(pn):
+        return rrun(pn, "mkdir -- %s" % _sq(path), "made %s" % name)
     if exists(path):
         say("%s is already there" % name, True)
         return
@@ -931,6 +1327,14 @@ def rename_to(old, new):
         return
     pn = pan()
     dst = join(pn["path"], new)
+    if remote(pn):
+        # -n so the server refuses rather than silently replacing: the
+        # local branch below checks `exists` first, and a remote rename
+        # that quietly ate a file would be the same operation behaving
+        # differently on the two halves of one screen.
+        return rrun(pn, "mv -n -- %s %s" % (_sq(join(pn["path"], old)),
+                                            _sq(dst)),
+                    "renamed to %s" % new)
     if exists(dst):
         say("%s is already there" % new, True)
         return
@@ -1001,6 +1405,14 @@ def do_open():
     if is_dir:
         go(pn, path)
         return
+    if remote(pn):
+        # There is no remote `edit()`: pye reads a FILE, and a file on
+        # somebody else's computer is not one until it is here. Copying
+        # it over and then opening it would be two surprises in one
+        # keystroke — where did it go, and which copy am I editing — so
+        # this says what to do instead.
+        say("copy it here first, then open it", True)
+        return
     app = opener(name)
     if app is None:
         say("nothing here opens %s" % (ext_of(name) or "that"), True)
@@ -1053,10 +1465,17 @@ def remember():
     that is quitted by the red x still runs `closing` but one that goes
     down with the machine does not."""
     scr = _screen[0]
-    if scr is not None:
-        scr.ui.save_data({"left": state["pans"][0]["path"],
-                          "right": state["pans"][1]["path"],
-                          "act": state["act"]})
+    if scr is None:
+        return
+    # A REMOTE path is not saved, and the panel's last local one goes
+    # back instead. `/home/brian/src` restored into a local panel next
+    # boot is a directory that does not exist here, so the app would
+    # open on an error — and the connection it meant is gone anyway.
+    def keep(pn):
+        return pn.get("last_local") or "/" if remote(pn) else pn["path"]
+    scr.ui.save_data({"left": keep(state["pans"][0]),
+                      "right": keep(state["pans"][1]),
+                      "act": state["act"]})
 
 
 # ------------------------------------------------------------------ keys
@@ -1109,6 +1528,10 @@ def key_letter(txt):
         say("reloaded")
     elif txt in ("a", "A"):
         mark_all()
+    elif txt in ("s", "S"):
+        # `s` for server: `c` was copy long before any of this existed,
+        # and moving it would retrain a habit to buy a mnemonic.
+        do_connect()
 
 
 def key_prompt(kind, txt, _shift):
@@ -1175,6 +1598,8 @@ def press(action):
     elif action == "reload":
         refill_both()
         say("reloaded")
+    elif action == "connect":
+        do_connect()
 
 
 def touch(phase, x, y):
@@ -1267,6 +1692,12 @@ class Files(ui.App):
 
     def frame(self):
         keys()
+        # Before anything else: a connection only advances because
+        # somebody polls it, and a listing that landed this frame has to
+        # be on screen this frame or the panel sits on `...` for as long
+        # as nothing else marks the app dirty.
+        if _conns:
+            poll_conns()
         want = state["want"]
         if want is not None:
             state["want"] = None
@@ -1290,6 +1721,18 @@ class Files(ui.App):
 
     def closing(self):
         remember()
+        # A socket does not close itself when the Python holding it goes
+        # away — the same rule as an AMY voice or a surfer Image, one
+        # layer out. Quitting with a server in a panel would otherwise
+        # leave the connection up with nothing polling it.
+        for c in list(_conns):
+            try:
+                c.close()
+            except Exception:                           # noqa: BLE001
+                pass
+        del _conns[:]
+        for pn in state["pans"]:
+            pn["conn"] = None
         _screen[0] = None
 
 

@@ -595,6 +595,16 @@ test-taskbar: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 # by one, so an off-by-one draws a perfectly convincing listing with the
 # first letter of every name under a picture), read back out of the
 # FRAMEBUFFER; and what is on the disk after a question was answered no.
+# the SSH client. The crypto half runs always, against published test
+# vectors, and needs no network; the LIVE half needs an sshd and skips
+# with a message when SSH_TEST_HOST is unset -- test-nes's bargain.
+# It runs under the real MicroPython on purpose: three of these checks
+# passed under CPython and failed on the VM (no hashlib.sha512, no
+# int.bit_length, no `del bytearray[:n]`).
+test-ssh: mac
+	SSH_TEST_TMP="$(abspath build)" $(MPY_RUN) $(abspath tools/test_ssh.py)
+.PHONY: test-ssh
+
 test-files: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		FILES_TMP="$(abspath build/files_test)" \

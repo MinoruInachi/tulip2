@@ -143,6 +143,16 @@ module("audioview.py", base_path=APPS)
 # Midnight Commander: two panels of files, an emoji per kind, and the
 # operations on the word row. All textgrid, so there is no art to freeze
 module("files.py", base_path=APPS)
+# ssh, and the client library behind it. `sshclient` is in python/ rather
+# than apps/ for worldnet's reason: the FILES app uses it too, and the
+# prompt can. `sshcrypt` is the four primitives MicroPython does not
+# expose (X25519, AES-CTR over ECB, HMAC, ed25519/RSA verify) and
+# `servers` is the profile list both apps read, which is why it is its
+# own appdata drawer and not either app's.
+module("ssh.py", base_path=APPS)
+module("sshclient.py", base_path=PY)
+module("sshcrypt.py", base_path=PY)
+module("servers.py", base_path=PY)
 # every baked font on screen, paged — and on its third tab the EMOJI
 # set, searchable, which was its own app until it turned out to be the
 # same question: which pictures this machine can draw, and which faces.
