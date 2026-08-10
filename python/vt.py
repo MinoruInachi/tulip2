@@ -65,6 +65,105 @@ def _rgb256(n):
     return surfer.rgb(g, g, g)
 
 
+# A modern TUI's vocabulary, mapped to what an older face can draw. Each
+# entry is (wanted, preferred lookalikes in order, ASCII last resort) and
+# applies ONLY when the terminal's face has not got the wanted glyph —
+# the mono bake carries most of these now (fontbake's SURF_RANGE_TERM),
+# so on mono16 this table is two entries deep, but a terminal on
+# bigblue12 or an oldschool ROM face degrades to CP437 shapes instead of
+# a row of '?'. Everything here is WIDTH ONE on the remote's arithmetic
+# (default text presentation), which is also why U+23FA and U+2714 are
+# substituted rather than left to the emoji fallback: the emoji is two
+# cells and the program that sent it counted one.
+_TUI_SUBST = (
+    (0x256D, (0x250C,), "+"),    # rounded box corners -> square
+    (0x256E, (0x2510,), "+"),
+    (0x256F, (0x2518,), "+"),
+    (0x2570, (0x2514,), "+"),
+    (0x2501, (0x2500,), "-"),    # heavy box lines -> light
+    (0x2503, (0x2502,), "|"),
+    (0x250F, (0x250C,), "+"),
+    (0x2513, (0x2510,), "+"),
+    (0x2517, (0x2514,), "+"),
+    (0x251B, (0x2518,), "+"),
+    (0x23BF, (0x2514,), "+"),    # the tool-result corner
+    (0x23FA, (0x2022,), "*"),    # the record dot -> bullet
+    (0x25CF, (0x2022,), "*"),
+    (0x2605, (0x2022,), "*"),
+    (0x25B6, (0x25BA,), ">"),    # play triangles -> CP437 pointers
+    (0x25B8, (0x25BA,), ">"),
+    (0x25C0, (0x25C4,), "<"),
+    (0x25AA, (0x25A0,), "*"),
+    (0x2713, (0x221A,), "v"),    # check -> root sign, the CP437 tick
+    (0x2714, (0x221A,), "v"),
+    (0x2717, (), "x"),
+    (0x2718, (), "x"),
+    (0x2722, (), "*"),           # the spinner asterisks
+    (0x2733, (), "*"),
+    (0x2736, (), "*"),
+    (0x273B, (), "*"),
+    (0x273D, (), "*"),
+    (0x2039, (), "<"),
+    (0x203A, (), ">"),
+    (0x276E, (0xAB,), "<"),
+    (0x276F, (0xBB,), ">"),
+    (0x2013, (), "-"),           # prose: dashes, curly quotes, ellipsis
+    (0x2014, (), "-"),
+    (0x2018, (), "'"),
+    (0x2019, (), "'"),
+    (0x201C, (), '"'),
+    (0x201D, (), '"'),
+    (0x2026, (), "."),
+)
+
+
+def _termglyphs(face):
+    """What THIS face needs help with: (subst, wide, threshold).
+
+    `subst` maps a character the face has not got to a lookalike it has.
+    `wide` is every character the emoji FALLBACK will answer for — those
+    draw as square pictures owning TWO cells (set_row's rule), so the
+    terminal must advance two columns and blank the covered cell. Wide
+    iff the face itself does not carry it, because the face wins over
+    the fallback in surfer's lookup — files.py takes the whole emoji set
+    as wide, which is right for its face and wrong in general.
+    `threshold` is the lowest character either set contains, the gate
+    that keeps all of this off the editor's hot path: a run whose max()
+    is below it cannot contain anything special."""
+    try:
+        carried = set(face.codepoints())
+    except (AttributeError, TypeError, ValueError):
+        return {}, {}, None
+    subst = {}
+    for want, alts, last in _TUI_SUBST:
+        if want in carried:
+            continue
+        rep = last
+        for a in alts:
+            if a in carried:
+                rep = chr(a)
+                break
+        subst[chr(want)] = rep
+    wide = {}
+    try:
+        names = surfer.emoji()
+    except (AttributeError, TypeError):
+        names = ()
+    for name in names:
+        c = surfer.emoji(name)
+        if (c and len(c) == 1 and ord(c) not in carried
+                and c not in subst):
+            wide[c] = True
+    lo = None
+    for ch in subst:
+        if lo is None or ch < lo:
+            lo = ch
+    for ch in wide:
+        if lo is None or ch < lo:
+            lo = ch
+    return subst, wide, lo
+
+
 class Terminal:
     """A terminal screen. Owns its own textgrid node, on top of whatever
     is already on screen; close() takes it away again."""
@@ -103,6 +202,9 @@ class Terminal:
         self._esc = ""                    # partial escape sequence
         self._args = {}                   # CSI body -> parsed params
         self._cursor_at = None            # where draw_cursor last painted
+        # what this face cannot draw and what the emoji fallback makes
+        # WIDE — see _termglyphs. _hi gates the whole feature per run.
+        self._subst, self._wide, self._hi = _termglyphs(cell)
         self.clear()
 
     # ------------------------------------------------------------ screen
@@ -169,9 +271,44 @@ class Terminal:
         colours, the bound set_cell — and one comparison instead of a
         call per character.
 
-        The wrap is handled by splitting the run at the right margin
-        rather than testing every character for it; a terminal program
-        clips to the width, so the second lap is rare."""
+        The gate up front is what keeps the special path off the hot
+        one: max() is a single C pass, and a run whose highest character
+        sits below the threshold — all of a page of code — cannot
+        contain a substitution or a wide glyph, so the cost of both to
+        the editor is one comparison per run."""
+        hi = self._hi
+        if hi is not None and s and max(s) >= hi:
+            self._put_special(s)
+        else:
+            self._put_plain(s)
+
+    def _put_special(self, s):
+        """A run that tripped the gate: substitute what the face cannot
+        draw, and give a two-cell emoji its second cell. Everything
+        between the special characters still goes through _put_run's
+        own loop in the biggest pieces there are — a box-drawing line
+        lands here whole (the box set sits above the threshold) and
+        comes out as one plain run, so tripping the gate costs the scan
+        and nothing more."""
+        wide = self._wide
+        sub = self._subst
+        out = []
+        for ch in s:
+            if ch in wide:
+                if out:
+                    self._put_plain("".join(out))
+                    out = []
+                self._put_wide(ch)
+            else:
+                out.append(sub.get(ch, ch))
+        if out:
+            self._put_plain("".join(out))
+
+    def _put_plain(self, s):
+        """The margin-splitting loop both paths land in, one cell per
+        character. The wrap is handled by splitting the run at the right
+        margin rather than testing every character for it; a terminal
+        program clips to the width, so the second lap is rare."""
         while s:
             if self.col >= self.cols:
                 self.col = 0
@@ -186,6 +323,28 @@ class Terminal:
             k = len(head)
             self._span(r, c, head, k, fg, bg)
             self.col = c + k
+
+    def _put_wide(self, ch):
+        """One character the emoji fallback will draw across TWO cells.
+
+        The advance is counted here because the grid does not do it —
+        set_cell is set_cells' sibling and keeps the caller's columns —
+        and the covered cell is blanked for set_row's reason: the paint
+        loop never draws a cell owned by the wide glyph to its left, so
+        anything left in it appears from nowhere the moment the glyph
+        becomes something narrow. Advancing two also keeps this end's
+        columns in step with the REMOTE's, whose wcwidth counted two for
+        the same character — the whole point of the exercise."""
+        if self.cols < 2:                 # a one-column grid has no room
+            self._put_plain("?")
+            return
+        if self.col >= self.cols - 1:     # needs two cells: wrap early
+            self.col = 0
+            self._index()
+        fg, bg = (self.bg, self.fg) if self.reverse else (self.fg, self.bg)
+        self._set(self.row, self.col, ch, fg, bg)
+        self._set(self.row, self.col + 1, " ", fg, bg)
+        self.col += 2
 
     def _span(self, r, c, s, k, fg, bg):
         """`k` cells of `s` at (c, r), all in one colour.

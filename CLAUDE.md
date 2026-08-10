@@ -1880,6 +1880,22 @@ of a screen are a keypress away from deleting the wrong computer's files.
 failing on an import: a browser has no sockets, only `fetch`, which is
 the whole reason net.py has a web branch at all.
 
+**A MODERN TUI OVER SSH WAS `?` MARKS AND CROOKED COLUMNS**, reported
+as Claude Code looking wrong, and it was two faults in the terminal's
+TEXT path, neither in the protocol. The `?`s: the mono bake was ASCII +
+CP437, and a current TUI is drawn from just past it — the ROUNDED box
+corners (U+256D..2570, four codepoints above where CP437's box set
+stops), the spinner asterisks, the em dashes and curly quotes prose
+arrives in. Those are in the face now (`SURF_RANGE_TERM`, fontbake.c),
+and the two DejaVu lacks (`⏺` U+23FA, `⎿` U+23BF) get CP437 lookalikes
+from vt.py's `_TUI_SUBST` — substituted rather than left to the emoji
+fallback DELIBERATELY, because the remote counted them one column wide
+and the emoji is two. The spacing: a real emoji IS two cells here and
+two columns on the remote's wcwidth, and vt.py advanced one — see the
+emoji section for `_put_wide`. Both are gated per run on `max(s)`
+against the lowest special character, so the editor's ASCII hot path
+pays one comparison per run and nothing else.
+
 `make test-ssh`. The crypto half runs always against published vectors —
 RFC 7748, FIPS-197, SP800-38A, RFC 4231, FIPS 180-4, RFC 8032, including
 the NEGATIVES, since a verifier that returns True for everything passes
@@ -4480,9 +4496,15 @@ Three things that follow, all of which cost something to find:
   character after an emoji is not written into a cell the emoji covers.
   **`set_cells` does NOT** — its callers (`Console.write`, and vt.py's
   per-cell shadow) do their own column arithmetic and a hidden extra
-  advance would desync them. So the console and the editor are not
-  emoji-aware yet; that is a wcwidth problem through vt.py rather than
-  a font one, and it is the obvious next step.
+  advance would desync them. **vt.py counts the width itself now** —
+  `_put_wide` advances two and blanks the covered cell, files.py's rule,
+  which is what keeps its columns in step with an ssh REMOTE whose
+  wcwidth counted two for the same character. Wide is decided per FACE
+  (`_termglyphs`): a char is wide iff the emoji fallback answers for it,
+  i.e. the face itself does not carry it, because the face wins in
+  surfer's lookup — the whole-set answer files.py uses would miscount
+  `⏺` on mono16, which the face now carries narrow. The console is
+  still not emoji-aware; that half remains.
 - **`make lint` reads the emoji set.** The Latin-1 rule is still right —
   a codepoint no face carries renders as `'?'`, which looks like a font
   that HAS a `'?'` there — but the set is now part of what *is*
