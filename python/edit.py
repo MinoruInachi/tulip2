@@ -374,7 +374,11 @@ class Edit(ui.App):
     def __init__(self, names, tab_size=4, undo=50):
         # build() runs inside App.__init__, so what it needs is set first
         self.names, self.tab_size, self.undo = names, tab_size, undo
-        ui.App.__init__(self)
+        # Explicitly multi now that the flag exists. Multiple editors
+        # always worked, by an accident of naming — the screen is `edit`
+        # while the launcher entry is `editor`, so start() never found
+        # one "already running" — and an accident is not an API.
+        ui.App.__init__(self, multi=True)
 
     def build(self):
         names, tab_size, undo = self.names, self.tab_size, self.undo

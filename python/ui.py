@@ -256,11 +256,13 @@ class TooManyApps(RuntimeError):
 
     A constructor cannot return None, so refusing has to be an exception
     — and it has to be IN THE CONSTRUCTOR, because that is the only gate
-    every route goes through. `ui.start()` and `ui.run()` check first and
-    never reach it, but `edit('a')` at the prompt builds a UIScreen with
-    its own hands, and so does any app anyone writes. The bar filling up
-    with a thirteenth row was exactly that: a rule enforced at the
-    launcher is a rule with a door beside it."""
+    every route goes through. `ui.start()` checks first and never
+    reaches it; `ui.run()` at the prompt rides the constructor's own
+    refusal (the alert still shows, and the REPL prints this as one
+    line); and `edit('a')` at the prompt builds a UIScreen with its own
+    hands, as does any app anyone writes. The bar filling up with a
+    thirteenth row was exactly that: a rule enforced at the launcher is
+    a rule with a door beside it."""
 
 
 def _room_or_raise():
@@ -775,14 +777,19 @@ class App:
     name cannot be both.
     """
 
-    def __init__(self, name=None, game=False):
+    def __init__(self, name=None, game=False, multi=False):
         # The class name, lower-cased, unless told otherwise: `class
         # Bounce(ui.App)` is the `bounce` app, which is the name in the
         # task bar and the name its saved data is keyed by. Explicit
         # beats clever, so `App("my name")` still wins.
+        # `multi=True` says several copies of this app may run at once:
+        # launching it while it is up opens ANOTHER one instead of
+        # focusing the first. Pair it with `self.ui.retitle("what this
+        # copy holds")` — the bar's second line is how anyone tells the
+        # copies apart.
         if name is None:
             name = type(self).__name__.lower()
-        self.ui = UIScreen(name, game=game,
+        self.ui = UIScreen(name, game=game, multi=multi,
                            frame=lambda _s: self.frame(),
                            activate=lambda _s: self.activate(),
                            deactivate=lambda _s: self.deactivate(),
@@ -826,10 +833,18 @@ def start(name):
     """Launch an app by module name or by folder, or focus it if
     already running.
 
+    Unless it declared `multi=True`: a MULTI app (the editor, ssh,
+    pixie, files, friend, or any app that says so) opens ANOTHER copy
+    instead — that is what the flag means, and the bar's second line
+    (`retitle`) is how the copies stay tellable apart. The flag is read
+    off the running instance, which is the only way it can be: the
+    single-instance question only arises when an instance exists to
+    ask.
+
     A module only executes on FIRST import, so an app that has quit has
     to be dropped from sys.modules before it will run again."""
     scr = running.get(name)
-    if scr is not None:
+    if scr is not None and not scr.multi:
         return scr.present()
     # REFUSED, and said out loud. A launcher tap that silently does
     # nothing is indistinguishable from one the machine missed, and this
@@ -843,29 +858,25 @@ def start(name):
 
 
 def run(name):
-    """Run an app FRESH — the command line's answer to `import`.
+    """Run an app from the prompt — `start()` with a friendlier name.
 
-    `import foo` runs a module once and then never again, which is not
-    what you want at a prompt: quit an app and `import` it a second time
-    does nothing at all, and neither does re-importing something you
-    have just edited. tulipcc had `run(x)` for exactly this and this is
-    that, ported.
+    A running single-instance app is FOCUSED, exactly as the launcher
+    and the task bar would: tapping a name in a list should not throw
+    away the state behind it, and neither should typing it. A MULTI app
+    (`multi=True` — the editor, ssh, pixie, files, friend) opens
+    ANOTHER copy, which is what the flag means everywhere.
 
-    So it always starts over: an already-running instance is QUIT first
-    (its quit hook runs, so it gives back its audio and its numbers),
-    the module is dropped from sys.modules, and it is imported again.
-    That is the loop anyone writing an app wants — edit, `run("mine")`,
-    look, repeat — and it needs no editor restart in between.
-
-    `start()` is the other half and stays as it is: the launcher and the
-    task bar FOCUS a running app rather than restarting it, because
-    tapping a name in a list should not throw away the state behind it.
+    It used to QUIT a running instance and start over — the edit,
+    `run("mine")`, look, repeat loop. That loop still exists and costs
+    one more word: quit the app (^Q, the red x, or `.quit()` on what
+    this returned) and `run` it again — `_launch` drops the module from
+    sys.modules every time, so the re-import always picks up the edit.
 
     Takes a name or a module."""
     name = getattr(name, "__name__", name)
     scr = running.get(name)
-    if scr is not None:
-        scr.quit()
+    if scr is not None and not scr.multi:
+        return scr.present()
     _launch(name)
     return _current[0]
 
@@ -1243,7 +1254,7 @@ def keyboard_dirs():
 
 class UIScreen:
     def __init__(self, name, activate=None, deactivate=None, quit=None,
-                 frame=None, game=False):
+                 frame=None, game=False, multi=False):
         # The house chrome face, for a standalone app that has no tulip to
         # set it. Here because a screen needs a node pool, so surfer.init()
         # has certainly run — and an app builds its widgets after making
@@ -1283,6 +1294,13 @@ class UIScreen:
         self.quit_cb = quit
         self.frame_cb = frame
         self.game = game
+        # An app that can run SEVERAL COPIES at once — the editor, ssh,
+        # pixie, files, friend, and any third-party app that says so.
+        # `start()` and `run()` read it off a RUNNING instance: True
+        # means launch another copy, False (the default) means focus the
+        # one that is up. An app that sets it owes the bar a subtitle
+        # (`retitle()`), or its slots are identical buttons.
+        self.multi = multi
         self.active = False
         self.running = True
         self._timers = []        # this screen's Timers; see after()
@@ -1856,7 +1874,11 @@ def _launch_row(parent, x, y, name, kind, p):
         # a running app gets a dot, so the list still tells you what
         # is up without needing a section to say so
         row.add(surfer.rect(PANEL_W - 30, ROW_H // 2 - 4, 8, 8, p.dark))
-    _tappable(row, scr if scr is not None else name, hl)
+    # A running SINGLE app's row carries its screen, so the tap focuses
+    # it. A MULTI app's row carries the NAME even while copies run —
+    # tapping the launcher entry means "another one", the flag's rule —
+    # and start() is what knows that.
+    _tappable(row, scr if scr is not None and not scr.multi else name, hl)
 
 
 def _close_sub():

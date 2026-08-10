@@ -831,6 +831,18 @@ def draw_heads():
         put(x, R_HEAD, head, C_HEAD if active else C_DIM, C_BG)
     grid.set_cells(COLS - 1, R_HEAD, "|", C_SEP, C_BG)
     grid.set_cells(COLS - 1, R_RULE, "+", C_SEP, C_BG)
+    # The bar's second line: where the ACTIVE panel is standing —
+    # several files apps run at once now, and the folder is what tells
+    # the slots apart. The last segment only (fit_tail's reasoning: the
+    # tail is the part that says where you are), and retitle() dedupes,
+    # so redrawing the heads costs the bar nothing unless you moved.
+    scr = _screen[0]
+    if scr is not None:
+        pn = state["pans"][state["act"]]
+        tail = (pn["path"] or "/").rstrip("/").rsplit("/", 1)[-1] or "/"
+        if remote(pn):
+            tail = "%s:%s" % (rlabel(pn), tail)
+        scr.ui.retitle(tail)
 
 
 def draw_title():
@@ -1426,12 +1438,13 @@ def do_open():
             # pixie takes its file through appdata, which is the handshake
             # it already has with atlas: two screens with two lifetimes,
             # and a file is the thing both can read in either order.
+            # pixie is MULTI now, so start() opens a fresh copy that
+            # reads this file in its build — a pixie already holding a
+            # picture keeps it, in its own slot.
             import appdata
             appdata.save("pixie", {"file": path})
-            was = ui.running.get("pixie") is not None
             ui.start("pixie")
-            say("pixie was already open — it keeps the picture it has"
-                if was else "opened %s in pixie" % name, was)
+            say("opened %s in pixie" % name)
     except ui.TooManyApps:
         say("too many apps are running — quit one first", True)
     except Exception as e:                       # noqa: BLE001
@@ -1652,6 +1665,12 @@ _screen = [None]
 
 
 class Files(ui.App):
+    def __init__(self):
+        # Two panels are a VIEW, and more than one view of a filesystem
+        # is normal — multi, with the active panel's folder on the bar's
+        # second line (set where the heads are drawn).
+        super().__init__(multi=True)
+
     def build(self):
         global grid
         scr = self.ui

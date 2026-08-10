@@ -315,6 +315,23 @@ The name comes from the class, lower-cased — `Bounce` is the `bounce`
 app in the task bar and `bounce` is what its saved data is keyed by.
 `ui.App("another name")` if you want a different one.
 
+**One copy, unless you say otherwise.** Launching an app that is
+already running focuses the running one — the launcher, `run()` at the
+prompt and the task bar all agree. An app that can genuinely hold
+several things at once declares it:
+
+```python
+class Myterm(ui.App):
+    def __init__(self):
+        super().__init__(multi=True)
+```
+
+and launching it then opens ANOTHER copy — the editor, ssh, pixie,
+files and friend all do this. A multi app owes the bar a second line,
+or its slots are identical buttons: `self.ui.retitle("prod1")` — the
+server for a terminal, the file for an editor, the folder for a
+browser. Set it whenever what the copy holds changes; it dedupes.
+
 Five hooks, all optional, all doing nothing by default:
 
 | | |
@@ -357,7 +374,8 @@ scr = ui.UIScreen("myapp",
                   deactivate=lambda s: ...,  # went to the back, still alive
                   quit=lambda s: ...,        # going away for good
                   frame=lambda s: ...,       # once a frame while on screen
-                  game=False)                # True: wants the frame-rate lock
+                  game=False,                # True: wants the frame-rate lock
+                  multi=False)               # True: several copies may run
 
 scr.add(node)              # add to the app's group; add(node, x, y) sets pos too
 scr.present()              # make this the app on screen
@@ -389,7 +407,8 @@ switching bug rather than as a typo in the app.
 ui.current()               # the UIScreen on screen, or None
 ui.apps()                  # every running UIScreen
 ui.start("tracker")        # focus it if running, else import it
-ui.run("tracker")          # ...and host the loop (for a standalone script)
+                           # (a multi=True app opens another copy instead)
+ui.run("tracker")          # the same, spelled the way a prompt spells it
 ui.available()             # every app the launcher would list
 ui.modules()               # everything importable, app or not
 ui.is_app("tracker")       # does it follow the protocol?

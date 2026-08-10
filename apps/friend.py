@@ -1976,7 +1976,11 @@ class Friend(ui.App):
         # The drawer has to be known before build() draws the header, and
         # build() runs inside App.__init__ -- so it is set first.
         state["root"] = root or os.getcwd()
-        ui.App.__init__(self)
+        # Several sessions at once, like the terminal tool it is dressed
+        # as: `friend` at the prompt with one already up opens another.
+        # The bar's second line already carries the folder being worked
+        # on (retitle in open_app), which is what tells them apart.
+        ui.App.__init__(self, multi=True)
 
     def build(self):
         global grid

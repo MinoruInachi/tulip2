@@ -263,7 +263,10 @@ TypeError: can't convert tuple to int
 ```
 
 `fix` is a bare prompt word, `friend`'s idiom and for its reason. It
-starts or focuses friend and hands it the record; the OFFER is at the
+starts a friend (friend is multi now, so with one already up that is a
+fresh session — whose module is the one `sys.modules["friend"]` holds,
+which is what keeps `fix_now` paired with the instance it drives) and
+hands it the record; the OFFER is at the
 prompt because that is where a crash leaves you standing. It is offered
 only for an app `ui.repairable()` says yes to — a folder in the user's
 own drawer — since the shipped apps are frozen on two of the three
@@ -703,6 +706,18 @@ was fine, it was just smaller than anyone had checked.
 `ui.start(name)` focuses a running app or imports it — and
 drops it from `sys.modules` first, because a module only executes on
 first import and an app that has quit would otherwise refuse to restart.
+`ui.run()` at the prompt does the same (its old quit-and-restart is
+gone: restarting fresh is quit, then run). **Unless the app declared
+`multi=True`** — `ui.App(multi=True)` / `ui.UIScreen(..., multi=True)`,
+a public flag any third-party app can set — in which case launching it
+while it is up opens ANOTHER copy. The editor, ssh, pixie, files and
+friend are multi; everything else is one-copy by default, which is what
+a launcher tap on a running app should mean. The flag is read off the
+RUNNING instance, the only place it can be read without importing the
+module to ask. A multi app owes the bar's SECOND LINE a descriptor
+(`retitle()` — the editor's line): the server for ssh, the file for the
+editor and pixie, the folder for files and friend. Slots with no second
+line are identical buttons, and six of them is a bar nobody can use.
 
 All eight apps are converted: fontshow, gamma9001, voices, parallax, and
 the four demos (space, forest, padtest, pulse) copied out of surfer's
@@ -1769,9 +1784,9 @@ text leaves you looking at mojibake with an unsaved-changes prompt
 behind it. **pixie is handed its file through `appdata`**, not through an
 argument, because that is the handshake it already has with atlas: two
 screens with two lifetimes, and a file is the thing both can read in
-either order. A pixie that is ALREADY running keeps the picture it has
-(it reads that file once, in `build`), and the status line says so
-rather than pretending the tap did something.
+either order. pixie is MULTI now, so the tap opens a FRESH pixie that
+reads the file in its `build` — one already holding a picture keeps it,
+in its own slot, and nobody's work is displaced by opening a second.
 
 `make test-files` runs in a SCRATCH DIRECTORY, because the app deletes
 things and `fs.setup()` has chdir'd into the user's real Tulip directory
@@ -3526,10 +3541,12 @@ REBUILDS the strip, which is right for a file being opened and would be
 wrong in a loop — it compares first, and returns early when nothing
 moved, so a caller who forgets is wasteful rather than fatal.
 
-Multiple instances fall out of `ui.start()` for free: `running` is keyed
-by the SCREEN's name, and the screen `edit()` builds is called `edit`,
-not `editor` — so tapping the launcher entry never finds one "already
-running" and opens another instead.
+Multiple instances are declared now — the screen passes `multi=True`,
+the flag the app-model section describes. They also still fall out of
+`ui.start()`'s lookup by accident (`running` is keyed by the SCREEN's
+name, and the screen `edit()` builds is called `edit`, not `editor`, so
+the launcher entry never finds one "already running"), but an accident
+is not an API, and the flag is what ssh, pixie, files and friend use.
 
 `apps/editor.py` is the launcher entry point and is two lines; it exists
 because `ui.start()` runs an app by IMPORTING it, and `python/edit.py`

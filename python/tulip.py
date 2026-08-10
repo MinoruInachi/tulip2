@@ -367,10 +367,11 @@ class _Friend:
     trick. The app takes the cwd when it is built and keeps it for the
     session, so it says where it is even after you have moved on.
 
-    It FOCUSES a session that is already up rather than starting a
-    second, which is `ui.start`'s rule and the right one for a
-    conversation — tapping a name should not throw away what is behind
-    it. `run("friend")` is still the way to start over.
+    friend is MULTI (`ui.App(multi=True)`), so `friend` with a session
+    already up starts ANOTHER one — which is also what typing `claude`
+    in a second terminal means, and each session's task-bar slot names
+    the folder it is working in. The one that was up keeps everything
+    it had; ^Tab and the bar are the way back to it.
 
     Not an `import friend` here: apps/ is on the path, so importing it to
     reach a launcher would RUN the app at boot. ui.start does the import

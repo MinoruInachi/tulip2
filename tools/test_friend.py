@@ -312,7 +312,10 @@ try:
     os.mkdir(ROOT)
 except OSError:
     pass
-w = ui.start("friend").owner      # the App behind the screen
+# friend is MULTI now, so a second ui.start() would open a SECOND
+# session rather than handing back the one from the check above — the
+# workbench keeps working on `again`.
+w = again.owner                   # the App behind the screen
 w.state["root"] = ROOT
 # THE MODULE OBJECT AT THE TOP OF THIS FILE IS THE DEAD SESSION'S.
 # `ui.start` drops the app from sys.modules and imports it again, so the

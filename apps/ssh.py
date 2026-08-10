@@ -61,6 +61,13 @@ S_BOLD = "\x1b[1m"
 
 class Ssh(ui.App):
 
+    def __init__(self):
+        # Several sessions at once is what a terminal is FOR — one per
+        # server, side by side on the bar. The second line carries the
+        # server's label (set in open()), which is what tells the slots
+        # apart.
+        super().__init__(multi=True)
+
     # ------------------------------------------------------------ build
     def build(self):
         scr = self.ui
@@ -224,6 +231,10 @@ class Ssh(ui.App):
     def open(self, p, password):
         import servers
         self.mode = "connecting"
+        # The bar's second line says WHOSE machine this window is, and
+        # it stays through "dead" — a slot that held a session to prod1
+        # is still the prod1 window.
+        self.ui.retitle(servers.label(p))
         self.term.clear()
         self.term.write("  connecting to %s ...\r\n" % servers.label(p))
         self.draw_cursor()

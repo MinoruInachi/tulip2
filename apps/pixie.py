@@ -312,6 +312,12 @@ def flatten(img):
 
 
 class Pixie(ui.App):
+    def __init__(self):
+        # Several pictures open at once, one pixie each — multi, with
+        # the file's name on the bar's second line (set in adopt(), the
+        # one door every document comes through).
+        super().__init__(multi=True)
+
     def build(self):
         self.art = None           # the DOCUMENT: ARGB, real alpha, saved
         self.flat = None          # ...over a checkerboard, opaque RGB565
@@ -716,6 +722,8 @@ class Pixie(ui.App):
         self.unsay()
         self.dirty_doc = False
         self.head.set_text("pixie — %s" % name)
+        # The bar's second line is how two pixies are told apart.
+        self.ui.retitle(name)
 
         self.refit()
         self.build_strip()
@@ -2393,6 +2401,7 @@ class Pixie(ui.App):
         self.path = path
         self.name = nm
         self.head.set_text("pixie — %s" % nm)
+        self.ui.retitle(nm)
         self.dirty_doc = False
         # Remembered, open_file's rule: the last thing saved is the
         # answer to "what am I editing" next boot.
