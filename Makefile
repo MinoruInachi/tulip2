@@ -220,7 +220,9 @@ app-run: app
 .PHONY: submodules mac run test test-edit test-vt bench-edit shots test-rally fontshow test-fontshow test-fontshow-glyphs test-back test-reload test-timer \
         web web-run \
         esp32-p4 esp32-p4-flash \
-        esp32-p4x esp32-p4x-flash esp32-p4-drums esp32-p4x-drums clean
+        esp32-p4x esp32-p4x-flash esp32-p4-drums esp32-p4x-drums clean \
+        serial-log serial-log-install serial-log-uninstall \
+        serial-log-pause serial-log-resume
 
 # one-time setup. The list of what to check out lives in the script, not
 # here, because a recursive clone is 767 MB of boards we do not build and
@@ -976,7 +978,9 @@ esp32-p4: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUI
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4-flash PORT=...)"
 
 esp32-p4-flash:
+	@touch $(SERIAL_PAUSE); sleep 1
 	$(call device_build,PORT=$(PORT) deploy)
+	@rm -f $(SERIAL_PAUSE)
 
 # rev v3.1 silicon: same sources, different board def + IDF
 esp32-p4x: BOARD := TULIP_P4X
@@ -988,7 +992,71 @@ esp32-p4x: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BU
 esp32-p4x-flash: BOARD := TULIP_P4X
 esp32-p4x-flash: IDF_EXPORT := $(IDF_V3X)
 esp32-p4x-flash:
+	@touch $(SERIAL_PAUSE); sleep 1
 	$(call device_build,PORT=$(PORT) deploy)
+	@rm -f $(SERIAL_PAUSE)
+
+# ---- the always-on serial log ---------------------------------------
+#
+# A panic prints its Guru Meditation and its backtrace to the console and
+# then RESETS, which closes the CDC device — so the moment worth recording
+# is exactly the moment an `idf.py monitor` dies, and unless somebody was
+# watching that window the evidence is gone. There is no coredump
+# partition to fall back on (16MiB is fully allocated; adding one would
+# reformat the board), so the console IS the record and something has to
+# be holding it at all times.
+#
+# tools/serial_log.py is that something, run by a LaunchAgent so it comes
+# back at login and after a crash. It never writes to the port (on the
+# device sys.stdin is the REPL's own console) and never touches DTR/RTS
+# (those reset an ESP32 — asserting them is what made the first version
+# reboot the board every time it attached).
+SERIAL_PAUSE  := /tmp/tulip5-serial-log.pause
+SERIAL_LOG    := $(HOME)/Library/Logs/tulip5/serial.log
+SERIAL_PLIST  := $(HOME)/Library/LaunchAgents/com.tulip5.seriallog.plist
+
+serial-log:
+	@tail -f "$(SERIAL_LOG)"
+
+# The plist is GENERATED rather than checked in, because it has to carry
+# an absolute path to this checkout and to $HOME — a hand-written one in
+# ~/Library/LaunchAgents drifts silently the day the tree moves, and what
+# it drifts into is a logger that is not running.
+serial-log-install:
+	@mkdir -p "$(dir $(SERIAL_PLIST))" "$(dir $(SERIAL_LOG))"
+	@printf '%s\n' \
+	  '<?xml version="1.0" encoding="UTF-8"?>' \
+	  '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+	  '<plist version="1.0"><dict>' \
+	  '  <key>Label</key><string>com.tulip5.seriallog</string>' \
+	  '  <key>ProgramArguments</key><array>' \
+	  '    <string>/usr/bin/python3</string>' \
+	  '    <string>$(CURDIR)/tools/serial_log.py</string>' \
+	  '    <string>--quiet</string>' \
+	  $(if $(SERIAL),'    <string>--serial</string>' '    <string>$(SERIAL)</string>',) \
+	  '  </array>' \
+	  '  <key>RunAtLoad</key><true/>' \
+	  '  <key>KeepAlive</key><true/>' \
+	  '  <key>ThrottleInterval</key><integer>10</integer>' \
+	  '  <key>StandardErrorPath</key><string>$(dir $(SERIAL_LOG))serial_log.err</string>' \
+	  '</dict></plist>' > "$(SERIAL_PLIST)"
+	@launchctl bootout gui/$$(id -u)/com.tulip5.seriallog 2>/dev/null || true
+	@launchctl bootstrap gui/$$(id -u) "$(SERIAL_PLIST)"
+	@echo "→ logging to $(SERIAL_LOG)  (make serial-log to follow)"
+
+serial-log-uninstall:
+	@launchctl bootout gui/$$(id -u)/com.tulip5.seriallog 2>/dev/null || true
+	@echo "→ stopped. The log is kept: $(SERIAL_LOG)"
+
+# esptool cannot open a port somebody else is holding. The pause EXPIRES
+# on the logger's side, so a flash that fails partway — which stops make
+# where it stands and never reaches serial-log-resume — costs ten minutes
+# of console rather than turning the log off until somebody notices.
+serial-log-pause:
+	@touch $(SERIAL_PAUSE); sleep 1
+
+serial-log-resume:
+	@rm -f $(SERIAL_PAUSE)
 
 # Gamma9001 drum banks on the device: flash drums.bin into the `drums`
 # partition (see partitions-surfer-16MiB.csv). Only needed once per board
