@@ -174,8 +174,7 @@ static mp_obj_t c_amy_midi_bytes(mp_obj_t buf_in)
     mp_get_buffer_raise(buf_in, &bi, MP_BUFFER_READ);
     if (bi.len == 0)
         return mp_const_none;
-    amy_event_midi_message_received((uint8_t *)bi.buf, (uint32_t)bi.len,
-                                    0, 0);
+    amy_event_midi_message_received((uint8_t *)bi.buf, (uint32_t)bi.len, 0);
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_midi_bytes_obj, c_amy_midi_bytes);
