@@ -303,6 +303,43 @@ check("...but a character with no home is", vt.unknown(),
       ["0x416", "0x1f00"])
 vt._unknown.clear()
 
+# ------------------------------------------ what actually reached the GLASS
+# EVERY CHECK ABOVE READS THE SHADOW, AND THE SHADOW CANNOT SEE THIS.
+# `t.ch[r][c]` is what vt.py DECIDED to draw; whether surfer could draw
+# it is a different question, and the two disagreed for months. A face
+# whose baked glyph table is not sorted by codepoint fails
+# `surf_font_glyph`'s binary search, so `font.codepoints()` lists a
+# glyph that then renders as '?' — the face LIES, vt.py believes it, and
+# no amount of shadow-reading notices. Reported as em dashes and curly
+# quotes coming out as '?' over ssh; found by comparing pixels.
+#
+# So this reads the framebuffer and compares each cell against a known
+# '?' drawn in cell 0. It is the only check here that would have caught
+# it, and it guards the sortedness invariant from the consumer's side.
+def cell_ink(col, cw, ch):
+    out = []
+    for y in range(ch):
+        for x in range(cw):
+            r, g, b = surfer.fb_read(col * cw + x, y, 1, 1)[:3]
+            out.append(1 if (r + g + b) > 180 else 0)
+    return tuple(out)
+
+
+PIXEL_TEST = "—–…‘’“”♪♫†•·✓▘⚠→×"
+fell_through = []
+for face in surfer.fonts(True):
+    ff = surfer.font(face)
+    cw, chh = ff.cell_w, ff.cell_h
+    tt = vt.Terminal((len(PIXEL_TEST) + 2) * cw, 3 * chh, font=face)
+    tt.write("?" + PIXEL_TEST)
+    surfer.tick()
+    q = cell_ink(0, cw, chh)
+    for i, c in enumerate(PIXEL_TEST):
+        if cell_ink(i + 1, cw, chh) == q:
+            fell_through.append("%s U+%04X" % (face, ord(c)))
+    tt.close()
+check("nothing falls through to '?' ON THE GLASS", fell_through, [])
+
 # A ZERO-WIDTH CHARACTER COSTS NO CELL. Substituting a space would push
 # the rest of the line right by one and undo the column agreement this
 # whole module exists to keep \u2014 the remote's wcwidth counted zero.

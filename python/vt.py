@@ -171,9 +171,17 @@ _RANGE_SUBST = (
     (0x2000, 0x200A, " "),       # every width of space
     (0x200B, 0x200F, ""),        # ...and the zero-width ones: DROP
     (0x2010, 0x2015, "-"),       # dashes
+    (0x2016, 0x2017, "|"),
     (0x2018, 0x201B, "'"),
     (0x201C, 0x201F, '"'),
+    # THE DAGGER GAP. U+2020/2021 sat between the closing quotes and the
+    # hyphenation point and matched nothing, so a footnote mark was a
+    # '?' — found by vt.unknown() on a real session, which is the whole
+    # reason that function exists.
+    (0x2020, 0x2021, "+"),
+    (0x2022, 0x2026, "."),       # bullets, leaders, the ellipsis
     (0x2027, 0x2027, "."),
+    (0x2032, 0x2037, "'"),       # primes
     (0x202A, 0x202E, ""),        # bidi marks: zero width
     (0x202F, 0x202F, " "),       # NARROW NO-BREAK SPACE, which is what a
                                  # TUI puts before a parenthetical and is

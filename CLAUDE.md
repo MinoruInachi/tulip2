@@ -2020,6 +2020,40 @@ Three things it had to get right:
   a character's first sighting a run of box drawing costs one dict hit
   each, exactly as it did when the table was the whole story.
 
+**AND THE LAST OF THE `?` MARKS WAS NOT IN THIS MODULE AT ALL.** After
+all of the above, em dashes, curly quotes, the ellipsis and the music
+notes were still question marks on the glass — and `vt.unknown()` did
+not list them, because vt.py did not think anything had gone wrong.
+
+**surfer's glyph table was not sorted, and `surf_font_glyph` BINARY
+SEARCHES it.** The baker emitted glyphs in the order its ranges were
+parsed, and `SURF_RANGE_MONO` is `"32-126," CP437 ",8230," TERM` —
+CP437 runs up to 9835, so the ellipsis and the whole terminal set after
+it landed below their predecessors and the search walked past them.
+Fixed in surfer (`716f3ae2`, pin bumped): sorted and de-duplicated at
+bake time, since the header is generated and the invariant then costs
+nothing at runtime.
+
+Two things about it are worth carrying:
+
+- **THE FACE LIED, AND THIS MODULE'S WHOLE STRATEGY IS TO ASK THE
+  FACE.** `font.codepoints()` listed those glyphs — they are in the
+  atlas, with real pixels — so `_termglyphs` correctly did NOT
+  substitute them, and they fell through surfer's lookup to '?'.
+  Everything vt.py does about missing glyphs is downstream of one
+  question, and that was the one case where the answer was wrong.
+- **EVERY TEST HERE READ THE SHADOW, AND THE SHADOW CANNOT SEE IT.**
+  `t.ch[r][c]` is what vt.py DECIDED to draw; whether surfer could draw
+  it is a different question. `make test-vt` now compares FRAMEBUFFER
+  pixels against a known '?' for every mono face — the only check that
+  catches this, verified by putting the bug back: 37 characters across
+  four faces, none after.
+
+It was also not all-or-nothing, which is what made it unreadable from
+the outside: a binary search over a nearly-sorted table finds SOME
+misplaced entries by luck, so which characters failed looked arbitrary
+and moved as ranges were edited.
+
 **A NARROW NO-BREAK SPACE SAT IN A GAP BETWEEN TWO RANGES** and is worth
 the line, because it is the one a test caught rather than a person:
 U+202F is a SPACE and fell between the bidi marks below it and the
