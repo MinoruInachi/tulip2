@@ -50,17 +50,23 @@ import worldnet
 
 W, H = ui.W, ui.APP_H
 
-C_BG = surfer.rgb(18, 20, 30)
-C_PANEL = surfer.rgb(32, 36, 52)
-C_ROW = surfer.rgb(40, 45, 64)
-C_ROW2 = surfer.rgb(46, 52, 74)
-C_INK = surfer.rgb(226, 230, 240)
-C_DIM = surfer.rgb(150, 158, 180)
-C_OK = surfer.rgb(120, 220, 150)
-C_WARN = surfer.rgb(240, 150, 120)
-C_TAB = surfer.rgb(24, 27, 40)
-C_FIELD = surfer.rgb(30, 34, 48)
-C_FIELD_ON = surfer.rgb(52, 60, 84)      # a focused field, visibly so
+# LIGHT, deliberately: it came back from the bench as "hard to see
+# there's two tabs" in the old dark scheme, where the selected face and
+# the dim face were four counts of grey apart. Dark ink on light paper,
+# and the two tab states two OBVIOUS shades: the selected tab wears the
+# page's own near-white (the join disappears -- the widget's design) and
+# the unselected ones a clearly darker grey.
+C_BG = surfer.rgb(235, 238, 244)
+C_PANEL = surfer.rgb(120, 128, 148)
+C_ROW = surfer.rgb(250, 251, 253)
+C_ROW2 = surfer.rgb(238, 241, 246)
+C_INK = surfer.rgb(24, 28, 40)
+C_DIM = surfer.rgb(98, 106, 126)
+C_OK = surfer.rgb(22, 128, 62)
+C_WARN = surfer.rgb(186, 74, 40)
+C_TAB = surfer.rgb(176, 182, 196)
+C_FIELD = surfer.rgb(255, 255, 255)
+C_FIELD_ON = surfer.rgb(214, 226, 252)   # a focused field, visibly so
 
 FIELD_H = 30
 
@@ -102,6 +108,31 @@ def _size(n):
     return "%.1f M" % (n / 1048576.0)
 
 
+# MicroPython's epoch is 2000 on the device and Unix on the desktop and
+# web; the server's timestamps are Unix ms. One probe settles it.
+_EPOCH_OFF = 946684800 if time.gmtime(0)[0] == 2000 else 0
+
+
+def _ago(ts_ms):
+    """`3 min ago`, in the biggest unit that reads. A machine whose
+    clock is not set (a device before NTP lands) says nothing rather
+    than lying -- every age it could compute would be nonsense."""
+    if not ts_ms or time.gmtime()[0] < 2022:
+        return ""
+    s = int(time.time()) + _EPOCH_OFF - ts_ms // 1000
+    if s < 0:
+        s = 0
+    if s < 60:
+        return "just now"
+    if s < 3600:
+        return "%d min ago" % (s // 60)
+    if s < 86400:
+        n = s // 3600
+        return "%d hour%s ago" % (n, "" if n == 1 else "s")
+    n = s // 86400
+    return "%d day%s ago" % (n, "" if n == 1 else "s")
+
+
 class World(ui.App):
 
     # ------------------------------------------------------------ build
@@ -116,6 +147,7 @@ class World(ui.App):
         self.chat_last = 0
         self.chat_req = None
         self.chat_lines = []
+        self.unread = 0            # messages landed while chat was not up
         self.tick = 0
         self.pick_dirs_ok = True
         self.upload_path = None
@@ -146,9 +178,11 @@ class World(ui.App):
         # fits its line -- so 16px is the ceiling against the 28px sprite
         # this replaced. A label cannot scale and an emoji is not an
         # Image, so that is a fact rather than a number to tune.
+        # The last two args are the legend colours — surfer's defaults
+        # are white-on-dark and vanish on this light face.
         tabs = surfer.tabs(0, 0, W, H - 4,
                            (_tab("folder", "files"), _tab("speech", "chat")),
-                           TAB_H, C_BG, C_TAB)
+                           TAB_H, C_BG, C_TAB, C_DIM, C_INK)
         self.ui.add(tabs)
         self.tabs = tabs
         files_p, chat_p = tabs.page(0), tabs.page(1)
@@ -251,6 +285,8 @@ class World(ui.App):
             row.add(surfer.label(_fit(it["descr"] or "-", 46),
                                  nx, 25, C_DIM, ui.FONT_SMALL))
             row.add(surfer.label(_size(it["bytes"]), W - 240, 5, C_DIM,
+                                 ui.FONT_SMALL))
+            row.add(surfer.label(_ago(it.get("ts", 0)), W - 240, 25, C_DIM,
                                  ui.FONT_SMALL))
             row.add(surfer.label(_fit(it["owner"], 14), W - 160, 5, C_DIM,
                                  ui.FONT_SMALL))
@@ -425,7 +461,10 @@ class World(ui.App):
         g = surfer.group(0, 0)
         g.set_clip(W, H)
         g.on_touch = lambda ph, x, y: None      # modal: swallow the misses
-        x0, y0, dw, dh = 80, 60, W - 160, 420
+        # Sized to what it HOLDS -- a name, a meta line, four lines of
+        # description and one row of buttons -- not to the screen. The
+        # old W-160 x 420 panel was mostly empty air.
+        x0, y0, dw, dh = (W - 600) // 2, 120, 600, 290
         g.add(surfer.rect(x0, y0, dw, dh, C_PANEL))
         g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BG))
         self.d_name = surfer.label("", x0 + 16, y0 + 14, C_INK, ui.FONT_BIG)
@@ -433,7 +472,7 @@ class World(ui.App):
         self.d_meta = surfer.label("", x0 + 16, y0 + 54, C_DIM, ui.FONT_SMALL)
         g.add(self.d_meta)
         self.d_desc = []
-        for i in range(6):
+        for i in range(4):
             l = surfer.label("", x0 + 16, y0 + 84 + i * 20, C_INK,
                              ui.FONT_SMALL)
             g.add(l)
@@ -472,9 +511,11 @@ class World(ui.App):
         it = self.items[i]
         self.detail_id = it["id"]
         self.d_name.set_text(_fit(it["name"], 34))
-        self.d_meta.set_text("%s  -  %s  -  by %s  -  %d download%s"
+        ago = _ago(it.get("ts", 0))
+        self.d_meta.set_text("%s  -  %s  -  by %s  -  %d download%s%s"
                              % (it["kind"], _size(it["bytes"]), it["owner"],
-                                it["gets"], "" if it["gets"] == 1 else "s"))
+                                it["gets"], "" if it["gets"] == 1 else "s",
+                                ("  -  " + ago) if ago else ""))
         # Wrapped by hand into fixed labels: a description is prose and
         # the panel is a fixed height, so what does not fit is cut rather
         # than allowed to grow the dialog off the bottom of the screen.
@@ -958,6 +999,10 @@ class World(ui.App):
         if not r.ok:
             return
         got = d.get("messages") or []
+        # The room's history arriving on the FIRST poll is not news --
+        # only what lands after that counts toward the unread badge.
+        first_fill = self.chat_last == 0
+        fresh = 0
         if got:
             for m in got:
                 # THE ID DECIDES, not the fact it arrived. `since` is
@@ -972,6 +1017,7 @@ class World(ui.App):
                 # would step past the ones this answer did not carry and
                 # they would never be shown.
                 self.chat_last = m["id"]
+                fresh += 1
                 who = _fit(m["who"], 12)
                 # Wrapped to the grid, with the continuation indented under
                 # the name -- a chat line that runs off the right edge is
@@ -993,6 +1039,15 @@ class World(ui.App):
             # Nothing new: the room's own high-water mark is safe to adopt
             # and keeps `since` honest if messages were pruned.
             self.chat_last = max(self.chat_last, d.get("last", 0))
+        # THE BADGE IS THE BAR'S SECOND LINE -- the multi-app descriptor
+        # slot, carrying "3 new messages" while you are off in the files
+        # tab or another app. Cleared by frame() the moment the chat tab
+        # is actually looked at, which is the only honest meaning of
+        # "read".
+        if fresh and not first_fill and self.tabs.value != 1:
+            self.unread += fresh
+            self.ui.retitle("%d new message%s"
+                            % (self.unread, "" if self.unread == 1 else "s"))
         self._draw_chat()
 
     def _draw_chat(self):
@@ -1120,6 +1175,12 @@ class World(ui.App):
         self.tick += 1
         if self.tick % POLL_FRAMES == 0:
             self.poll_chat()
+        # Looking at the chat tab IS reading it: the badge comes down.
+        # frame() only runs while this app is on screen, so the check is
+        # exactly "the room is in front of the person".
+        if self.unread and self.tabs.value == 1:
+            self.unread = 0
+            self.ui.retitle("")
         return True
 
     def activate(self):
