@@ -1709,11 +1709,13 @@ class Rally(ui.App):
                 # labels: this is also the path a REPL poke arrives by
                 fill_score(game["rows"], score_title_for(game))
                 next_b.node.hidden = False
+                close_score_b.node.hidden = game["game_over"] is None
                 open_panel("score")
                 return
             fill_score(score_hand(game, None), "Standing, hand %d"
                        % (game["hands"] + 1))
             next_b.node.hidden = True   # a widget has no .hidden of its own
+            close_score_b.node.hidden = False
             open_panel("score")
 
         def score_title_for(g):
@@ -1725,6 +1727,13 @@ class Rally(ui.App):
         def hand_over():
             g = game
             next_b.node.hidden = False
+            # NO CLOSE between hands: the sheet's only way out is "next
+            # hand", because closing it left a table nothing could
+            # restart -- the hand is over, so no card is playable and
+            # the one live control was behind the panel you just shut.
+            # At the END OF THE GAME close comes back: "new game" is a
+            # choice there, not the only move.
+            close_score_b.node.hidden = g["game_over"] is None
             fill_score(g["rows"], score_title_for(g))
             if g["game_over"] is not None:
                 if world_me:
