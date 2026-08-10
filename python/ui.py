@@ -659,6 +659,11 @@ def app_folder(name):
     return None
 
 
+# The folder app being started right now, for the screen it builds to
+# claim as its name — see the note in _launch.
+_launching = [None]
+
+
 def _launch(name):
     """Run an app's code: a folder's main.py, or a plain module.
 
@@ -721,11 +726,27 @@ def _launch(name):
     # the only place that knows the app's NAME while the exception is
     # still in hand; re-raised unchanged, so every caller's own cleanup
     # is exactly as it was.
+    #
+    # AND THE FOLDER'S NAME IS THE APP'S NAME, stamped here for the
+    # screen main.py builds to claim — art.here()'s reasoning, one
+    # shelf up. Without it the name came from the CLASS, lower-cased,
+    # and a folder called face_ball holding `class FaceBall` was two
+    # apps wearing one folder: "face_ball" in the launcher and on
+    # World, "faceball" on the bar — and, far worse, in `scr.app`, so
+    # its saved data and its kv shelf were keyed under a name no other
+    # machine could guess. The leaderboard read face_ball's shelf and
+    # the game wrote faceball's, and both were right. Consume-once, so
+    # a main.py that builds a second screen names the rest itself, and
+    # cleared in the finally so a failed import cannot mislabel
+    # whatever app starts next.
+    _launching[0] = name
     try:
         __import__("main")
     except Exception as e:
         note_crash(name, name, tb_text(e))
         raise
+    finally:
+        _launching[0] = None
 
 
 class App:
@@ -1281,6 +1302,17 @@ class UIScreen:
         # has certainly run — and an app builds its widgets after making
         # its screen, so nothing chrome is baked before this.
         chrome_font()
+        # A FOLDER APP IS NAMED BY ITS FOLDER, whatever its class is
+        # called: _launch stamps the name and the first screen built
+        # during the launch claims it. The folder is the app's public
+        # identity — the launcher lists it, World serves it, the
+        # leaderboard reads its shelf by it — and a class-derived
+        # "faceball" beside a folder called face_ball keyed the app's
+        # data under a name no other machine could guess.
+        got = _launching[0]
+        if got:
+            _launching[0] = None
+            name = got
         # What this app is CALLED, before the de-duplication below makes
         # it unique. Saved data is keyed off this, and has to be: the
         # second editor is "edit 2" on the bar but its settings are the
