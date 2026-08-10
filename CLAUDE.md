@@ -741,6 +741,17 @@ bare at the prompt starts it, the way you would type `claude` — the
 first because that is what typing `claude` in a terminal means and this
 machine has ONE working directory.
 
+**IT ONLY WORKS SIGNED IN, AND SAYS SO IN ORANGE.** friend's whole
+job is a server round trip billed to an account, so being online and
+signed in to TULIP WORLD are PRECONDITIONS, checked at boot and again
+on every activate — not errors to discover a minute into a request.
+Gated, the transcript shows one orange message and the WHOLE CHAT AREA
+is the button (a machine with no keyboard has to be able to tap its
+way out): a tap goes to settings' World tab through `ui.world_login`,
+and coming back with the account sorted greets you by name, smiley
+included. A line typed while gated is refused with the same message —
+`say_you` never runs, so the refusal cannot be mistaken for a request.
+
 **It writes apps.** `server/` is the other half — a FastAPI service that
 prompts a model with surfer's and tulip5's own reference docs, and hands
 back a folder: `myapp/main.py`, plus `myapp/assets.py` when the app uses

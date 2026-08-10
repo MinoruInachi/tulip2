@@ -338,6 +338,7 @@ state = {
     # is a machine you cannot accidentally ask to rewrite the wrong app.
     "app": None,        # the folder name, once chosen
     "busy": None,       # the in-flight net.Request, or None
+    "gated": False,     # no net or no TULIP WORLD account: see _gate_ok
     "reqid": None,      # ...and its name, so Esc can call it off
     "asked": 0,         # a counter, so two requests a millisecond apart
                         # cannot share an id (synth.ticks_ms() advances
@@ -460,6 +461,45 @@ def note(text):
     """The machine talking about itself, not the assistant talking."""
     add("  ", text, C_DIM)
     blank()
+
+
+# ------------------------------------------------------------- the gate
+#
+# friend's whole job is a server round trip billed to an account, so
+# being online and signed in to TULIP WORLD are PRECONDITIONS, not
+# errors to discover a minute into a request. The message is orange,
+# the whole transcript is the button while it stands (a machine with no
+# keyboard has to be able to tap its way out), and coming back from
+# settings greets you by name.
+GATE_MSG = ("Hey! I want to help you but you have to be online and "
+            "logged into Tulip World to work with me. Tap here to fix "
+            "that and then come back!")
+
+
+def _gate_ok():
+    """Online (as far as the machine can know without a round trip —
+    worldnet's own rule: only a device with its radio down can answer
+    no) and signed in."""
+    try:
+        import wifi
+        if wifi.supported() and not wifi.connected():
+            return False
+    except ImportError:
+        pass
+    import worldnet
+    return worldnet.signed_in()
+
+
+def gate_show():
+    state["gated"] = True
+    add(THEM, GATE_MSG, C_ORANGE, C_ORANGE)
+    blank()
+
+
+def ungate_greet():
+    state["gated"] = False
+    say_friend("Hey %s, nice to see you! %s"
+               % (ui.world_user() or "there", _e("smiley") or ":)"))
 
 
 # ------------------------------------------------------------- waiting
@@ -1542,6 +1582,13 @@ def submit(text):
     text = text.strip()
     if not text:
         return
+    if state["gated"]:
+        if _gate_ok():
+            ungate_greet()       # fixed since: straight through
+        else:
+            add(THEM, GATE_MSG, C_ORANGE, C_ORANGE)
+            blank()
+            return
     state["hist"].append(text)
     state["hist_i"] = len(state["hist"])
     state["sent"] += 1
@@ -1888,6 +1935,12 @@ def touch(phase, x, y):
     col = (x - GX) // CW
     row = (y - GY) // CH
     if phase == surfer.TOUCH_DOWN:
+        if state["gated"] and R_CHAT <= row < R_CHAT + CHAT_H:
+            # The whole message is the button: off to settings' World
+            # tab. world_login defers through task.soon, so it is legal
+            # right here in the touch handler.
+            ui.world_login()
+            return
         if R_CHAT <= row < R_CHAT + CHAT_H:
             state["drag"] = (y, state["scroll"])
         elif R_INPUT <= row < R_INPUT + BOX_ROWS:
@@ -1956,6 +2009,8 @@ class Friend(ui.App):
         say_friend(BANNER[0])
         for line in BANNER[1:]:
             note(line)
+        if not _gate_ok():
+            gate_show()
 
         def frame():
             for kind, text, shift, _ctrl in surfer.keys():
@@ -2058,6 +2113,9 @@ class Friend(ui.App):
     # died while it was away.
     def activate(self):
         crash_notice()
+        # Back from settings with the account sorted: say so, by name.
+        if state["gated"] and _gate_ok():
+            ungate_greet()
         # A REQUEST STILL IN FLIGHT gets its music back, where it left
         # off. deactivate stopped it because the thing you were waiting
         # for was not on screen — and now it is again, so the same

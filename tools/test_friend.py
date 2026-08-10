@@ -46,6 +46,12 @@ surfer.init(ui.W, ui.H)
 repl = ui.UIScreen("repl")          # app #0, exactly as under tulip
 repl.present()
 
+# SIGNED IN, so the suite drives an ungated friend — the gate has its
+# own section at the end.
+import prefs                         # noqa: E402
+prefs.set("world_name", "tester")
+prefs.set("world_token", "tok")
+
 import friend                        # noqa: E402  (after surfer.init)
 
 app = friend.screen
@@ -797,6 +803,48 @@ if _m["snd"] is not None:
           not _m["on"])
 else:
     check("the music runs while thinking (no AMY on this build)", True)
+
+
+# ------------------------------------------------- the gate
+# Signed out, friend is a SIGN that points at settings: orange text,
+# the whole transcript tappable, and coming back greets you by name.
+# REBOUND first: the restart test reimported the module, so the names
+# bound at the top of this file point at the DEAD one — a write there
+# is a write into a transcript nobody draws.
+live = sys.modules["friend"]
+w = live.screen
+st = live.state
+
+
+def alltext():
+    """The transcript as one string — wrapping splits any phrase this
+    would search for across lines."""
+    return " ".join(t for t, _fg, _m in st["lines"])
+
+
+prefs.set("world_token", "")
+check("signed out fails the gate", not live._gate_ok())
+live.gate_show()
+check("the gate says so in the transcript",
+      st["gated"] and "logged into Tulip World" in alltext(),
+      alltext()[-120:])
+_gates = alltext().count("Tap here")
+type_line("make me a game")
+check("a gated line is refused, message repeated",
+      st["gated"] and st["busy"] is None
+      and alltext().count("Tap here") == _gates + 1,
+      str(alltext().count("Tap here")))
+live.touch(surfer.TOUCH_DOWN, 400,
+           live.GY + (live.R_CHAT + 1) * live.CH)
+check("a tap on the message heads for settings' World tab",
+      ui.settings_page_asked() == "world")
+prefs.set("world_token", "tok")
+prefs.set("world_name", "tester")
+repl.present()
+w.ui.present()
+check("coming back signed in greets by name",
+      not st["gated"] and "Hey tester" in alltext(),
+      alltext()[-120:])
 
 
 print("OK" if not fails else "FAIL: %d" % len(fails))
