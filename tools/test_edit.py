@@ -323,18 +323,28 @@ run(list("hi") + ["\x13"] + list("named.txt") + ["\r", "\x11"], ([""],))
 check("^S on a new buffer asks for a name",
       open(OUT + "/named.txt").read(), "hi\n")
 
-# ---- 4c. TULIP: ^V and ^Y are the page keys (pico/nano's bindings).
-# They displace paste and redo, which is the trade, and PgUp/PgDn still
-# work — this is the chord for a keyboard that has no such keys.
-check("^V is page down", tulip_pye.Editor.KEYMAP["\x16"], tulip_pye.KEY_PGDN)
-check("^Y is page up", tulip_pye.Editor.KEYMAP["\x19"], tulip_pye.KEY_PGUP)
+# ---- 4c. TULIP: ^V is PASTE and ^Y is REDO — stock pye's bindings,
+# put back when ^C became copy, because copy/cut without paste is half
+# a feature. Paging is the PgUp/PgDn KEYS alone, driven here through
+# their escape sequences the way a keyboard actually sends them.
+check("^V is paste", tulip_pye.Editor.KEYMAP["\x16"],
+      tulip_pye.KEY_PASTE)
+check("^Y is redo", tulip_pye.Editor.KEYMAP["\x19"],
+      tulip_pye.KEY_REDO)
 LONG = ["line %d" % i for i in range(400)]
-edit_session(["\x16"] + QUIT, LONG)            # ^V from the top
+edit_session(["\x1b[6~"] + QUIT, LONG)        # PgDn from the top
 paged = _last[0]
-check("...^V moves a page down", paged.cur_line, tulip_pye.Editor.height)
-edit_session(["\x16", "\x16", "\x19"] + QUIT, LONG)
-check("...and ^Y comes back up", _last[0].cur_line,
+check("...PgDn moves a page down", paged.cur_line,
       tulip_pye.Editor.height)
+edit_session(["\x1b[6~", "\x1b[6~", "\x1b[5~"] + QUIT, LONG)
+check("...and PgUp comes back up", _last[0].cur_line,
+      tulip_pye.Editor.height)
+# ...and the round trip that made this worth doing: ^C copies the
+# line, ^V pastes it back — through the KEYMAP, the same route the
+# re-injected interrupt takes.
+edit_session(["\x03", "\x16"] + QUIT, ["abc", "xyz"])
+check("^C then ^V duplicates the line",
+      _last[0].content[:3], ["abc", "abc", "xyz"])
 
 # ---- 4d. TULIP: the scrolling MARGIN.
 #

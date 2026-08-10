@@ -213,13 +213,12 @@ class Editor:
         "\x7f": KEY_BACKSPACE,
         "\x1b[3~": KEY_DELETE,
         "\x1b[Z": KEY_BACKTAB,
-        # TULIP: ^V and ^Y are the PAGE keys, the way pico/nano bind them,
-        # because a 7" panel's keyboard is as likely to be a laptop's as a
-        # full-size one and PgUp/PgDn is where a chord is wanted most.
-        # They displace paste (^V) and redo (^Y); PgUp/PgDn still work,
-        # undo is still ^Z, and redo has no chord of its own now.
-        "\x16": KEY_PGDN,
-        "\x19": KEY_PGUP,
+        # TULIP: ^V is PASTE and ^Y is REDO again — stock pye's own
+        # bindings, put back the day ^C became copy (an app can claim
+        # the interrupt now), because copy/cut without paste is half a
+        # feature. Paging is the PgUp/PgDn keys alone.
+        "\x16": KEY_PASTE,
+        "\x19": KEY_REDO,
         "\x08": KEY_REPLC,
         # TULIP: ^R reads a file in at the caret. Replace keeps ^H, which
         # is the binding it already had — this only takes the second one.

@@ -2981,9 +2981,10 @@ Fourth: **^R reads a file IN at the caret** (`KEY_READ`), asking in the
 status line the way ^O does — the other half of Open, which puts a file
 in its own buffer. The splice is `KEY_PASTE`'s, so the undo history
 already understands it. It took ^R off Replace, which keeps the ^H it
-already had. And **^V / ^Y are the page keys**, nano's bindings, for a
-laptop keyboard with no PgUp/PgDn; that displaced paste and redo, which
-now have no chord at all.
+already had. (^V and ^Y spent a while as the page keys, nano's
+bindings — that lending is UNDONE now that ^C is copy: they are paste
+and redo again, and paging is the PgUp/PgDn keys alone. See the ^C
+claim below.)
 
 Fifth, and small but load-bearing for the quit dialog below: **a buffer
 built from CONTENT rather than a file now hashes itself at birth**.
@@ -3248,10 +3249,13 @@ because prompt code runs with the REPL current and the REPL never
 claims. `make test-crash` drives both paths through a real
 KeyboardInterrupt raised in the host's own loop, its two interrupts
 spaced past the double-tap window so the panic path does not fire in
-the middle of the test. (PASTE still has no chord: every reachable
-control character in pye's KEYMAP is spoken for, so giving paste one
-means displacing something — a decision, not a drive-by.) And Esc is
-not bound — quit with Ctrl-Q. (Esc used to CLOSE THE DESKTOP WINDOW from inside surfer's SDL
+the middle of the test. And with copy landed, ^V IS PASTE AND ^Y IS
+REDO AGAIN — stock pye's own bindings, taken back from the page keys
+they had been lent to, because copy and cut without paste is half a
+feature. Paging is the PgUp/PgDn KEYS alone now; `make test-edit`
+drives them by their escape sequences and closes the loop with the
+round trip that made all of this worth doing: ^C copies the line, ^V
+pastes it back. And Esc is not bound — quit with Ctrl-Q. (Esc used to CLOSE THE DESKTOP WINDOW from inside surfer's SDL
 pump, taking the REPL, every running app and anything unsaved with it.
 It is `surfer.KEY_ESC` now and means whatever the app on screen decides;
 the editor decides nothing.) Ctrl+letter reaches
