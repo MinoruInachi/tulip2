@@ -208,6 +208,36 @@ def _range_subst(cp):
     return None
 
 
+def wide_set(face):
+    """Every character the EMOJI FALLBACK will answer for in this face.
+
+    Those draw as square pictures owning TWO cells (set_row's rule), so
+    any caller keeping its own columns — `set_cells` deliberately does
+    not advance for them — has to count two and blank the cell the
+    picture covers. Wide iff the FACE itself has not got the codepoint,
+    because the face wins over the fallback in surfer's lookup; taking
+    the whole emoji set as wide is right for a face that carries none of
+    it and wrong in general.
+
+    Shared rather than copied: the terminal, the console and files.py
+    are three callers of one rule, and this repo has already paid for
+    two independent copies of it."""
+    try:
+        carried = set(face.codepoints())
+    except (AttributeError, TypeError, ValueError):
+        return {}
+    try:
+        names = surfer.emoji()
+    except (AttributeError, TypeError):
+        return {}
+    wide = {}
+    for name in names:
+        c = surfer.emoji(name)
+        if c and len(c) == 1 and ord(c) not in carried:
+            wide[c] = True
+    return wide
+
+
 def _termglyphs(face):
     """What THIS face needs help with: (subst, wide, threshold).
 
@@ -235,16 +265,10 @@ def _termglyphs(face):
                 rep = chr(a)
                 break
         subst[chr(want)] = rep
-    wide = {}
-    try:
-        names = surfer.emoji()
-    except (AttributeError, TypeError):
-        names = ()
-    for name in names:
-        c = surfer.emoji(name)
-        if (c and len(c) == 1 and ord(c) not in carried
-                and c not in subst):
-            wide[c] = True
+    wide = wide_set(face)
+    for ch in tuple(wide):
+        if ch in subst:           # a lookalike beats the two-cell picture:
+            del wide[ch]          # the remote counted this one column
     # THE THRESHOLD IS U+00A0 AND NOT THE LOWEST TABLE ENTRY, which is
     # the bug that let `×` and the thin spaces through. It used to be the
     # minimum over what the table happened to name, so a face carrying

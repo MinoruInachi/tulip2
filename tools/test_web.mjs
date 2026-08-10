@@ -194,9 +194,11 @@ async function main() {
     // one before it, so the stamp is the only way to tell a live update
     // from a cache serving yesterday's wasm -- which is a bug this repo
     // has already had once (the fixed wasm filename, before web_stamp).
-    const stamp = page.console.find((l) => /^build: /.test(l)) || "";
-    check(/^build: \d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(stamp),
-      "the banner says which build this is", stamp);
+    // ONE LINE NOW, banner and stamp together:
+    //   Welcome to Tulip 5 🌷 build 2026-08-10 16:52 a1b5d5c web
+    const stamp = page.console.find((l) => /\bbuild \d{4}-/.test(l)) || "";
+    check(/^Welcome to Tulip 5 .* build \d{4}-\d{2}-\d{2} \d{2}:\d{2}\b/
+      .test(stamp), "the banner says which build this is", stamp);
     check(/\bweb\b/.test(stamp), "...and that it is the web build", stamp);
 
     const traceback = page.console.filter((l) => /Traceback|Error:/.test(l));

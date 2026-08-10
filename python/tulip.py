@@ -120,6 +120,9 @@ class Console:
         self.fg = surfer.rgb(255, 255, 255)   # white on purple — BigBlue terminal
         self.bg = CONSOLE_BG
         self.grid = surfer.textgrid(cols, rows, self.fg, self.bg, font)
+        # which characters this face draws two cells wide — see write()
+        import vt
+        self._wide = vt.wide_set(surfer.font(font))
         # Scrollback: drag the console to look back at what scrolled off.
         # Any write snaps to the bottom, so typing brings you back. The
         # visible bar is off by default now — see CONSOLE_SCROLLBAR.
@@ -195,6 +198,7 @@ class Console:
         _span, where a batched write measured slower because the shadow
         still has to be recorded on this side."""
         i, n = 0, len(s)
+        wide = self._wide
         while i < n:
             if s[i] == "\n":
                 self._newline()
@@ -202,10 +206,33 @@ class Console:
                 continue
             if self.col >= self.cols:
                 self._newline()
-            # up to the next newline, or the right margin, whichever first
+            # AN EMOJI OWNS TWO CELLS AND set_cells DOES NOT KNOW IT —
+            # that advance is set_row's business, deliberately, because a
+            # caller of set_cells is keeping its own columns and a hidden
+            # extra step would desync it (surfer's textgrid.c says so).
+            # This console IS such a caller, so it counts the cells
+            # itself: files.py's rule, and the gap CLAUDE.md used to
+            # record as "the console is still not emoji-aware".
+            if s[i] in wide:
+                if self.col >= self.cols - 1:   # needs two: wrap early
+                    self._newline()
+                self.grid.set_cells(self.col, self.row, s[i],
+                                    self.fg, self.bg)
+                # blank the covered cell for set_row's reason: the paint
+                # loop skips a cell owned by the wide glyph to its left,
+                # so anything left there is invisible until the glyph
+                # becomes something narrow and it appears from nowhere
+                self.grid.set_cells(self.col + 1, self.row, " ",
+                                    self.fg, self.bg)
+                self.col += 2
+                i += 1
+                continue
+            # up to the next newline, the right margin, or the next wide
+            # glyph, whichever comes first
             room = self.cols - self.col
             j = i
-            while j < n and s[j] != "\n" and (j - i) < room:
+            while (j < n and s[j] != "\n" and (j - i) < room
+                   and s[j] not in wide):
                 j += 1
             run = s[i:j]
             self.grid.set_cells(self.col, self.row, run, self.fg, self.bg)
@@ -707,7 +734,10 @@ class Repl:
         self.history = []
         self.hist_i = 0
         self.pending = []  # continuation lines
-        self.c.write("objects: surfer, screen\n")
+        # No "objects: surfer, screen" line: the banner is ONE line, and
+        # what is already in the namespace is a thing to discover with
+        # Tab at the prompt (which completes every name there is) rather
+        # than a list printed at somebody once, on every boot, for ever.
         self._prompt()
 
     def _print(self, *args, **kw):
@@ -1050,7 +1080,18 @@ profile = None
 
 
 def build_line():
-    """WHICH BUILD THIS IS, in one line, the same on every target.
+    """THE WHOLE BANNER, in one line, the same on every target:
+
+        Welcome to Tulip 5 🌷 build 2026-08-10 16:52 a1b5d5c desktop
+
+    It was four lines and a module list, and a boot that says six things
+    is a boot nobody reads -- the one fact worth having on screen every
+    time is WHICH BUILD THIS IS. Everything else that used to print here
+    either never changes (the resolution), is reachable at the prompt
+    (`ui.modules()`, `pysh.ls`), or is a hint rather than a fact. What
+    survives is the exceptions: a boot note now prints only when
+    something went WRONG, because a silent failure is worse than a
+    second line.
 
     build_info is generated on every build (tools/gen_build_info.py) and
     frozen by the shared manifest, so a flashed board and a deployed page
@@ -1061,23 +1102,24 @@ def build_line():
     before there is anywhere to report an exception to, and a machine
     that will not boot because it cannot name itself is a bad trade.
     """
+    bits = ["Welcome to Tulip 5", "\U0001F337"]
     try:
         import build_info
     except ImportError:
-        return "build: unknown"
-    bits = [build_info.BUILD]
+        bits.append("build unknown")
+        return " ".join(bits)
+    bits.append("build " + build_info.BUILD)
     if build_info.COMMIT:
         # the `+` a dirty tree earns is part of COMMIT, so this reads
         # `e193f6f+` -- a version nobody else can check out
         bits.append(build_info.COMMIT)
     if build_info.TARGET:
         bits.append(build_info.TARGET)
-    return "build: " + "  ".join(bits)
+    return " ".join(bits)
 
 
 def main():
     surfer.init(W, H)
-    print("Welcome to Tulip 5")
     # BOTH ways out, and each has a reader the other has not: stdout is
     # the serial console on the board (so a flash can be confirmed before
     # the panel is even up) and the page's console.log in a browser,
@@ -1090,10 +1132,14 @@ def main():
     # Neither is worth failing a boot over: a read-only home or a broken
     # settings file leaves the defaults and says so once there is
     # somewhere to say it.
+    # A BOOT NOTE IS AN EXCEPTION NOW, not a running commentary: the
+    # banner is one line, so anything else on screen means something did
+    # not go the way it should. Where the user directory IS is reachable
+    # at the prompt (`pysh.pwd`, `ls`) and never changes between boots.
     boot_notes = []
     try:
         import fs
-        boot_notes.append("files: %s  (ls, cd, cat, edit, man)" % fs.setup())
+        fs.setup()
     except Exception as e:      # a read-only or missing home is not fatal
         boot_notes.append("files: unavailable (%s)" % e)
     import prefs
@@ -1142,7 +1188,6 @@ def main():
     # alongside it (ui.py).
     repl_screen = ui.UIScreen("repl")
     console = Console(cols, rows, parent=repl_screen.group)
-    console.write("Welcome to Tulip 5 (%dx%d)\n" % (W, H))
     console.write(build_line() + "\n")
 
     # UI layer sits in front of the console text, tulip-style
@@ -1156,10 +1201,9 @@ def main():
     # the default output device (drivers/amy_desktop.c). Web has no c_amy.
     try:
         import c_amy
-        if c_amy.start():
-            console.write("AMY running - try: import amy; "
-                          "amy.send(synth=1, vel=1, note=60)\n")
-        else:
+        if not c_amy.start():
+            # only the FAILURE is worth a line: a synth that came up is
+            # the expected case and says nothing you cannot hear
             console.write("AMY: no AMYboard shell detected\n")
     except ImportError:
         pass
@@ -1185,13 +1229,10 @@ def main():
     # after DHCP. A board with no radio or no saved network says nothing.
     task.reset()      # Ctrl-D dropped every generator; don't step the dead
 
-    if wifi.start():
-        console.write("wifi: connecting to %s\n" % prefs.get("wifi_ssid"))
+    wifi.start()
 
     for note in boot_notes:
         console.write(note + "\n")
-
-    console.write("including modules: " + ", ".join(ui.modules()) + "\n")
 
     ns = {"surfer": surfer, "screen": screen, "console": console}
     repl = Repl(console, ns)

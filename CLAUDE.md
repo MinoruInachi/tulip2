@@ -23,7 +23,8 @@ surfer from a tulip5 task are not — ask first.
 
 `fs.py` gives every target one user directory and `setup()` chdirs into
 it at boot, putting it and its `lib/` on `sys.path` — so a `.py` dropped
-there is importable and shows up in the boot banner's module list.
+there is importable and is listed by `ui.modules()` (which the launcher
+reads; the boot banner is one line now and lists nothing).
 
 | | where | notes |
 |---|---|---|
@@ -4625,8 +4626,11 @@ Three things that follow, all of which cost something to find:
   (`_termglyphs`): a char is wide iff the emoji fallback answers for it,
   i.e. the face itself does not carry it, because the face wins in
   surfer's lookup — the whole-set answer files.py uses would miscount
-  `⏺` on mono16, which the face now carries narrow. The console is
-  still not emoji-aware; that half remains.
+  `⏺` on mono16, which the face now carries narrow. **The console counts
+  it too now**, which the 🌷 in the one-line boot banner is what forced:
+  the rule is `vt.wide_set(face)`, shared rather than copied, because
+  the terminal, the console and files.py are three callers of one
+  question and two independent copies of it had already been written.
 - **`make lint` reads the emoji set.** The Latin-1 rule is still right —
   a codepoint no face carries renders as `'?'`, which looks like a font
   that HAS a `'?'` there — but the set is now part of what *is*
@@ -5013,12 +5017,40 @@ core, and it only fires when a driver header actually moved.
 
 ## Which build am I looking at
 
-The banner's second line, on every target:
+**THE BANNER IS ONE LINE**, on every target, and it is the whole boot:
 
 ```
-Welcome to Tulip 5 (1024x600)
-build: 2026-08-03 19:53  e193f6f+  web
+Welcome to Tulip 5 🌷 build 2026-08-10 16:52 a1b5d5c+ web
 ```
+
+It was four lines and a module list — the resolution, the build, an AMY
+hint, the wifi, where the files are, and every module on the path — and
+a boot that says six things is a boot nobody reads. The one fact worth
+having on screen every single time is WHICH BUILD THIS IS; the rest
+either never changes, is reachable at the prompt (`ui.modules()`,
+`pysh.ls`, `pysh.pwd`), or was a hint rather than a fact.
+
+**What survives is the EXCEPTIONS.** A boot note prints only when
+something went wrong — a home directory that could not be made, an AMY
+that found no shell — because a silent failure is worse than a second
+line. The drivers went quiet on success for the same reason: both
+`amy_desktop.c` and `amy_p4.c` used to `printf` a running line to
+stdout, and what the P4's named (which of the two bench rigs is live,
+whether the CV chips answered) is a question about the HARDWARE that
+`c_amy.limits()` and the cv calls answer on demand.
+
+**The 🌷 is why `Console.write` had to learn about wide glyphs**, and
+that closed a gap this file used to record as "the console is still not
+emoji-aware". An emoji owns TWO cells and `set_cells` does not advance
+for it — deliberately, since a caller of `set_cells` keeps its own
+columns and a hidden extra step would desync it — so the console counts
+the cells itself and blanks the covered one, files.py's rule and vt.py's.
+`vt.wide_set(face)` is that rule, shared rather than copied: the
+terminal, the console and files.py are three callers of one question,
+and this repo had already paid for two independent copies of it.
+The one thing still on stdout and not the glass is the desktop's
+`stdin:` hint, which is deliberate — nobody discovers that feature by
+staring at the window.
 
 `tools/gen_build_info.py` writes `build/gen/build_info.py` (BUILD,
 COMMIT, BRANCH, TARGET) and the shared manifest freezes it, so the two

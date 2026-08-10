@@ -124,8 +124,10 @@ static bool desktop_amy_start(void)
     amy_set_gamma9001_pcm(gamma9001_pcm_data);
 #endif
     amy_running = true;
-    printf("amy: running (miniaudio, %d Hz, default output device)\n",
-           AMY_SAMPLE_RATE);
+    /* Deliberately SILENT on success. The boot banner is one line and a
+     * synth that came up says nothing you cannot hear; a failure still
+     * gets a line, from the Python side that knows there is a console to
+     * put it on. */
     return true;
 }
 

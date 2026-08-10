@@ -425,12 +425,12 @@ static bool tulip_amy_start(void)
     if (cv_adc)
         xTaskCreatePinnedToCore(cv_read_task, "amy_cv", 4096, NULL,
                                 tskIDLE_PRIORITY + 1, NULL, 0);
-#if TULIP_AMY_HW_SHELL
-    printf("amy: running (shell: I2S slave on ext 512fs, MIDI uart1)\n");
-#else
-    printf("amy: running (AMY_PROTO: I2S master, MIDI uart1, cv out %s in %s)\n",
-           cv_dac ? "yes" : "no", cv_adc ? "yes" : "no");
-#endif
+    /* Deliberately SILENT on success, like the desktop driver: the boot
+     * banner is one line. What this used to name -- which of the two
+     * bench rigs is live, and whether the CV chips answered a probe --
+     * is a question about the HARDWARE rather than about the boot, and
+     * `c_amy.limits()` and the cv calls answer it on demand. A failure
+     * still gets a line, from the Python side that has a console. */
     amy_running = true;
     return true;
 }
