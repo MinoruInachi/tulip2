@@ -188,6 +188,31 @@ _c = _tb["cols"][""]
 tap(_c[0] + _c[2] // 2, _c[1] + 12)
 _groups, _root = ui.launcher_groups()
 check("moving it home again works too", "atlas" in _root, str(_root))
+
+# ...and YOUR OWN apps are movable too: a Yours column, same gestures.
+# The junk app goes in the script's own directory — a script-run puts
+# that on sys.path, the drawer's stand-in under this harness.
+_junk = sys.argv[0].rsplit("/", 1)[0] + "/aaset.py"
+with open(_junk, "w") as f:
+    f.write("import ui\n\nclass Aaset(ui.App):\n    pass\n")
+try:
+    _r = _tb["rows"]["atlas"]           # any two taps force a rescan
+    tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+    tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+    check("a drawer app shows in the Yours column",
+          "aaset" in _tb["rows"], str([k for k in _tb["rows"]
+                                       if k.startswith("zz")]))
+    _r = _tb["rows"]["aaset"]
+    tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+    _c = _tb["cols"]["Games"]
+    tap(_c[0] + _c[2] // 2, _c[1] + 12)
+    _groups, _root = ui.launcher_groups()
+    check("...and files into a folder like anything else",
+          "aaset" in dict(_groups).get("Games", ())
+          and "aaset" not in dict(_groups).get("Yours", ()),
+          str(dict(_groups).get("Games")))
+finally:
+    os.remove(_junk)
 prefs.set("launcher_groups", None)      # leave no arrangement behind
 
 # save WRITES, so note whether there was a settings file here before: a

@@ -483,8 +483,10 @@ would mean tapping app N+1 quits app N.
   tapping it again folds it, another folder switches it, and the scrim
   closes both. Which app sits where is POLICY, so it is a table
   (`ui.LAUNCHER_GROUPS`) — with the USER'S OWN ARRANGEMENT laid over
-  it: settings' Taskbar tab shows a column per folder plus Root, tap
-  an app to pick it up, tap a column to file it there (tap-picks-
+  it: settings' Taskbar tab shows a column per folder plus Root AND
+  Yours — the user's own apps default to Yours and file anywhere the
+  shipped ones can — tap an app to pick it up, tap a column to file it
+  there (tap-picks-
   tap-drops — the gesture a drag ends with, and one a test's finger
   can drive; the redraw defers through `self.ui.soon`, since a tapped
   row is inside the very tree the redraw destroys). Every move applies

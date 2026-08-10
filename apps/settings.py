@@ -678,7 +678,11 @@ class Settings(ui.App):
         # inside the very tree the redraw destroys, and a timer
         # callback is the one place that destruction is safe.
         tb = self.tb = {"sel": None, "nodes": [], "cols": {}, "rows": {}}
-        TB_TITLES = [""] + [t for t, _m in ui.LAUNCHER_GROUPS]
+        TB_TITLES = (["Yours", ""]
+                     + [t for t, _m in ui.LAUNCHER_GROUPS])
+
+        def tb_scan():
+            return [n for n in ui.modules() if ui.is_app(n)]
         TB_X, TB_Y = 14, 14
         COL_W = (PAGE_W - 2 * TB_X - 8) // len(TB_TITLES)
         TB_ROW = 26
@@ -688,7 +692,7 @@ class Settings(ui.App):
                               PAGE_H - 26, DIM, ui.FONT_SMALL))
 
         def tb_move(name, title):
-            place = ui.launcher_place()
+            place = ui.launcher_place(tb_scan())
             place[name] = title
             blob = {}
             for n, t in place.items():
@@ -703,7 +707,7 @@ class Settings(ui.App):
             del tb["nodes"][:]
             tb["cols"].clear()
             tb["rows"].clear()
-            place = ui.launcher_place()
+            place = ui.launcher_place(tb_scan())
             for i, title in enumerate(TB_TITLES):
                 x = TB_X + i * COL_W
                 # THE COLUMN IS THE DROP TARGET, the whole of it: a

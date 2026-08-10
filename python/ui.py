@@ -1683,12 +1683,16 @@ LAUNCHER_GROUPS = (
 )
 
 
-def launcher_place():
-    """Every SHIPPED app -> the folder it files under ("" = the root
-    panel): the built-in table with the user's own arrangement (prefs
-    "launcher_groups", written by settings' Taskbar tab) laid over it.
-    An app a future build ships that the saved blob never heard of
-    falls to the built-in placement rather than vanishing."""
+def launcher_place(names=None):
+    """Every app -> the folder it files under ("" = the root panel,
+    "Yours" = the user drawer's own): the built-in table with the
+    user's arrangement (prefs "launcher_groups", written by settings'
+    Taskbar tab) laid over it. `names` is the machine's scan, so the
+    user's OWN apps get a placement too — they default to Yours and
+    can be filed anywhere the shipped ones can. An app a future build
+    ships that the saved blob never heard of falls to the built-in
+    placement rather than vanishing; a saved name the machine no
+    longer has is skipped the same way."""
     place = {}
     for n in FROZEN_APPS:
         place[n] = ""
@@ -1696,6 +1700,10 @@ def launcher_place():
         for m in members:
             if m in place:
                 place[m] = t
+    if names:
+        for n in names:
+            if n not in place:
+                place[n] = "Yours"
     try:
         import prefs
         saved = prefs.get("launcher_groups", None)
@@ -1704,8 +1712,11 @@ def launcher_place():
     if isinstance(saved, dict):
         titles = [t for t, _m in LAUNCHER_GROUPS]
         for t, members in saved.items():
-            want = "" if t == "Root" else t
-            if want and want not in titles:
+            if t == "Root":
+                want = ""
+            elif t == "Yours" or t in titles:
+                want = t
+            else:
                 continue          # a folder this build has not got
             for m in members:
                 if m in place:
@@ -1716,10 +1727,10 @@ def launcher_place():
 def launcher_groups():
     """(groups, root): the folder list as it will DRAW — a group only
     appears when at least one of its apps exists on this build — and
-    the root apps, the shipped ones filed under no folder."""
+    the root apps, the ones filed under no folder."""
     names = [n for n in modules() if is_app(n)]
-    place = launcher_place()
-    yours = tuple(n for n in names if n not in place)
+    place = launcher_place(names)
+    yours = tuple(n for n in names if place.get(n) == "Yours")
     root = [n for n in names if place.get(n) == ""]
     out = []
     if yours:
