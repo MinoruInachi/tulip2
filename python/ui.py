@@ -929,6 +929,27 @@ def world_login():
     open_settings("world")
 
 
+def world_scores(app, done):
+    """ANOTHER app's high-score table: `done(value, err)`, where value
+    is the machine-wide schema — key "high_scores", a dict of player
+    name to that player's best score — or None where the game has never
+    written one. Reads are open, so this works signed out.
+
+    This is the fourth question, and the one `self.ui.kv_get` cannot
+    answer BY DESIGN: the screen's own calls are keyed to the calling
+    app so a typo cannot land in somebody else's drawer, which also
+    means a leaderboard VIEWER — an app whose whole job is reading
+    every game's table — needs a door with the app name on it. This is
+    that door, read-only, and only for the one conventional key."""
+    try:
+        import worldnet
+        return worldnet.kv_get(app, "high_scores", done)
+    except ImportError:
+        if done:
+            done(None, "not connected")
+        return None
+
+
 def settings_page_asked():
     """Which page a caller asked settings to open on; reading TAKES it,
     so a request cannot go stale and fire again on the next launch.

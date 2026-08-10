@@ -526,6 +526,25 @@ def validate(code: str, also: set[str] | None = None) -> tuple[bool, str]:
                        "`ship.png = <kenney path> @ 48` and draw it with "
                        "`art.node(\"ship.png\", x, y)`, which plays an "
                        "animation by itself if the file is one")
+    # `import worldnet` gets its own message too, and for a different
+    # reason than assets: the module IS real and frozen on every target,
+    # so "this MicroPython does not have" was a lie — and the design is
+    # that an app never imports it (ui.py says so in as many words). The
+    # whole Tulip World protocol an app wants is wrapped on the screen,
+    # so a leaderboard request that reaches for the raw client should be
+    # redirected to the API, not told the module is missing. Reported
+    # from a Tulip exactly that way: "use the leaderboard API" died on
+    # this message with nowhere to go.
+    if "worldnet" in imported(code) and "worldnet" not in (also or set()):
+        return False, ("it does `import worldnet`, which an app never "
+                       "uses directly. Tulip World is already on the "
+                       "screen: `self.ui.kv_set(\"high_scores\", value, "
+                       "done=cb)` and `self.ui.kv_get(key, done=cb)` are "
+                       "this app's own key-value shelf (value is anything "
+                       "JSON carries; done gets err=None on success), "
+                       "`ui.world_user()` says who is signed in, and "
+                       "`ui.world_login()` sends them somewhere to sign "
+                       "in. No import needed")
     unknown = sorted(imported(code) - KNOWN - (also or set()))
     if unknown:
         return False, ("it imports %s, which this MicroPython does not have"

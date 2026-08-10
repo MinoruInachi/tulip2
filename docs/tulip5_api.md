@@ -613,12 +613,31 @@ The contract, all of it:
   `ui.world_login()`, which opens the settings app on its World tab,
   where accounts live. Safe to call straight from the button's own
   callback; it defers the app switch itself.
+- **High scores are a CONVENTION, and every game should follow it**: the
+  key is `"high_scores"` and the value is a dict of player name to that
+  player's best score — `{"douglas": 4200, "brian": 3100}` — exactly
+  what the example above reads and writes. One shape means every
+  game's table works the same way, the dashboard can read any of them,
+  and a second copy of your game keeps the first one's scores. A dict
+  rather than a list of entries because a name can only hold one best
+  score (writing is `max()`, never append), and the top of the table is
+  one line: `sorted(self.scores.items(), key=lambda kv: -kv[1])[:5]`.
+  Do not invent a `"global_high_score"` number beside it — the highest
+  value in `"high_scores"` already is one.
 
 ```python
 ui.world_user()     # the signed-in TULIP WORLD name, or "" — instant
 ui.world_login()    # settings, open on the World (account) tab
 ui.open_settings()  # ...or plain settings, any page
+ui.world_scores("plop_splat", done)   # ANOTHER app's high_scores table
 ```
+
+`world_scores` is the one read that crosses apps, and it exists because
+`self.ui.kv_get` deliberately cannot: the screen's calls are keyed to
+the calling app so a typo never lands in somebody else's drawer, which
+also means a leaderboard VIEWER — an app whose whole job is reading
+every game's table — needs a door with the app name on it. Read-only,
+and only for the conventional `"high_scores"` key.
 
 ---
 

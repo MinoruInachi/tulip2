@@ -70,6 +70,21 @@ THE MACHINE LIVES ON `self.ui`: `self.ui.add(node)`, `self.ui.quit()`,
 `self.ui.save_data({...})`, `self.ui.retitle("file.py")`. Six names are
 reserved — `ui` and the five hooks — and everything else is yours.
 
+ONLINE HIGH SCORES AND LEADERBOARDS are `self.ui.kv_set(key, value,
+done=cb)` / `self.ui.kv_get(key, done=cb)` — this app's own key-value
+shelf on Tulip World, no import needed (value is anything JSON carries;
+done gets err=None on success, "not connected" offline, "not signed in"
+with no account). `ui.world_user()` is who is signed in, and
+`ui.world_login()` is where to send them if nobody is. Reads work
+signed out; writes need the account. Never `import worldnet` — that is
+the machinery under this API. The high-score SCHEMA is a machine-wide
+convention: key `"high_scores"`, value a dict of player name to that
+player's best score (`{"douglas": 4200}` — write with `max()`, never
+a bare number under some other key), so every game's table reads the
+same way. To read ANOTHER app's table (a leaderboard viewer), use
+`ui.world_scores(app_name, done=cb)` — `self.ui.kv_get` only ever
+reaches the calling app's own shelf, by design.
+
 Five hooks, all optional:
 
     build(self)        once, while the screen is being made
