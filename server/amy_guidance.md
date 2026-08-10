@@ -8,9 +8,10 @@ cache stays warm.
 Why it is always-on rather than left to the reference tools: the
 AMYboard generator in tulipcc has the same three tools and the same
 vendored amy docs, and still needed its `AMY_AGENTS.md` — a model does
-not look up what it does not know it is wrong about. Both anchor
-examples below (GM program numbers, a kit on an allocated synth) are
-from this server's own generation log, requests 199/200 and 203.
+not look up what it does not know it is wrong about. The anchor
+examples below (GM program numbers read as AMY patches, a drum kit that
+would not sound) are from this server's own generation log, requests
+199/200 and 203.
 
 **Keep it tight.** Every word ships in every generation. The best entry
 is "prefer X over Y, and why" with one small verified example — and the
@@ -55,22 +56,35 @@ To pick a patch by NAME, read `python/patches.py` (`lib`) — it lists
 all 257 melodic names — or search `music` for a sketch that wanted the
 same kind of sound.
 
-## A drum kit ONLY sounds through `adopt(10)` — never on an allocated Synth
+## Drum kits: `Synth(patch=384+)` for your own, `adopt(10)` to share
 
-`snd.Synth(polyphony=2, patch=385)` is the trap: a kit plays its drums
-by routing notes back through the MIDI channel with its own number, and
-allocated synths are numbered 17+, past the 16 MIDI channels — so the
-kit's notes land on channel 1's Juno and play *something wrong*, or
-nothing, with no error anywhere. This shipped from this server and came
-back as "the high hat sound is not playing."
+A kit is not really an instrument — it is a table of MIDI note
+commands, one per drum, which AMY plays by routing the note back
+through the synth's own number. That used to cap kits at the 16 MIDI
+channels, so an allocated synth (17+) played the wrong thing or nothing
+at all, silently, and `adopt(10)` was the only way. **AMY fixed this**:
+a kit now sounds on any synth number, and several kits play at once.
+Older tulip5 docs and sketches still say otherwise — they are stale.
 
 ```python
-snd = synth.Group("myapp")
-drums = snd.adopt(10)              # the machine's GM drum channel
-drums.send(note=42, vel=0.8)       # closed hi-hat
-drums.send(note=36, vel=1.0)       # kick; 38 snare, 46 open hat, 49 crash
-drums.send(patch=385)              # switch the kit (909) — allowed on 10
+snd  = synth.Group("myapp")
+kit  = snd.Synth(polyphony=1, patch=385)   # a 909 of your own
+perc = snd.Synth(polyphony=1, patch=390)   # ...latin percussion beside it
+kit.send(note=36, vel=1.0)    # kick; 38 snare, 42 closed hat, 46 open, 49 crash
+perc.send(note=63, vel=0.8)
+
+drums = snd.adopt(10)              # ...or the MACHINE's kit, shared
+drums.send(note=36, vel=1)
 ```
+
+ALLOCATE when the kit is the app's own: `patch=` on it disturbs
+nobody, and two kits at once is two synths. **`adopt(10)`** when you
+want the kit the machine already has (no patch to send, it is set up at
+boot) or several of your own parts deliberately on ONE kit — a `patch=`
+there changes it for every app on channel 10.
+
+`polyphony` is INERT on a kit: the patch carries its own voices, so
+three drums at once sound with `polyphony=1` (measured). Pass 1.
 
 ## `vel` is a NOTE-ON edge; `amp` is a level
 
@@ -128,7 +142,7 @@ oscs.send(0, wave=amy.PULSE, duty={"const": 0.5, "mod": 0.4},
   `DX7 TUB BELLS`, 152 `DX7 ORCH-CHIME`) then `bell.send(note=88,
   vel=0.7)`. Two notes a fifth apart, the second a frame later, reads
   as "collect".
-- **Thud / splat / impact**: one PCM drum hit through `adopt(10)` —
+- **Thud / splat / impact**: one PCM drum hit off a kit —
   `drums.send(note=36, vel=1)` (kick) or 49 (crash) — or gamma9001's
   raw form: `oscs.send(0, wave=amy.PCM, preset=10, vel=1)` (presets
   0–18 are the baked TR-808 bank; a preset re-pitches with `note=`).
@@ -181,7 +195,7 @@ their plumbing is another machine's. The mapping:
 |---|---|
 | `amy.send(synth=1, patch=P, num_voices=V)` | `s = snd.Synth(polyphony=V, patch=P)` |
 | `amy.send(synth=1, note=n, vel=v)` | `s.send(note=n, vel=v)` |
-| `amy.send(synth=10, ...)` (drums) | `snd.adopt(10).send(...)` |
+| `amy.send(synth=10, ...)` (drums) | `snd.adopt(10).send(...)`, or a `Synth(patch=384+)` of your own |
 | `def loop(step):` per 32nd note | `Seq` slots (preferred), or `frame()` + `synth.seq_tick()` |
 | `sequencer.tempo(bpm)` | `synth.tempo(bpm)` — only from a tempo control |
 | `import amyboard` (CV, encoders, OLED) | no equivalent — drop it |

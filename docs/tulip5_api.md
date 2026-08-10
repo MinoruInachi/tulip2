@@ -1151,9 +1151,13 @@ Rules that are easy to break and hard to notice:
 - **There is one tempo.** Read it with `synth.tempo()` and adopt it;
   do not re-assert your own on activate, or switching windows drags the
   tempo around.
-- **A drum kit only sounds on a synth number that is also a MIDI
-  channel** (1..16), because AMY plays kits by sending notes back out
-  through MIDI. Use `synth.adopt(10)`.
+- **A drum kit is an ordinary patch** (384+, and 258) and goes on a
+  `Synth` of your own, as many as you like: `snd.Synth(polyphony=1,
+  patch=385)`. `polyphony` is inert there — the kit carries its own
+  voices. `synth.adopt(10)` is for SHARING the machine's kit, not a
+  requirement. (It was one until amy 1.2.133: kits route their notes
+  back through the synth's own number, and that was capped at the 16
+  MIDI channels.)
 - **With no AMY at all** every allocation still succeeds and every send
   is dropped, so an app has one code path instead of `if not SND` down
   every function. (Every target has AMY today, the browser included.)

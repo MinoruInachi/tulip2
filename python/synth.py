@@ -14,11 +14,13 @@ instead.
     bass.send(note=36, vel=1, pan=0.1)
     bass.release()              # num_voices=0: the voices go back
 
-    (A DRUM KIT is the one thing a Synth cannot hold: kit patches
-    384+ play their drums back through the MIDI channel with their own
-    synth number, and allocated numbers start at 17, past the 16
-    channels — so the kit lands on somebody else's synth, or nowhere,
-    silently. Drums go through `synth.adopt(10)`; see Adopted below.)
+    (A DRUM KIT — patches 384+, and 258 — is an ordinary thing for a
+    Synth to hold, and several apps may each hold their own. It used
+    not to be: a kit plays its drums by routing the note back through
+    its own synth number, which amy capped at the 16 MIDI channels, so
+    an allocated synth (17+) landed on somebody else's kit or nowhere,
+    silently. Fixed in amy 1.2.133 — `adopt(10)` is now the way to
+    SHARE the machine's kit, not the only way to have one.)
 
 Three pools, because a real app needs all three:
 
@@ -515,8 +517,17 @@ class Synth(_Alloc):
 
     The patch can come later, which is the shape a drum machine wants:
 
-        drums = synth.Synth(polyphony=10)
+        drums = synth.Synth(polyphony=1)
         drums.send(patch=385)          # kit chosen once the UI knows one
+
+    A DRUM KIT (384+, and 258) is held like any other patch, on any
+    allocated number — two apps, or two parts of one app, can each have
+    their own and change them without disturbing each other. `polyphony`
+    is INERT there: the kit patch carries its own voices, so three drums
+    at once sound with polyphony=1 (measured against amy 1.2.133, where
+    a num_voices sent beside a kit patch changed the render not at all).
+    Ask for 1 and let the kit decide. To share the MACHINE's kit instead
+    of holding one, `adopt(10)` — see Adopted below.
 
     In that form the constructor only RESERVES the number and sends
     nothing — `num_voices` rides out with the first send instead. AMY
@@ -612,7 +623,13 @@ class Adopted(Synth):
     no num_voices=0, because that kit belongs to the machine and the next
     app to ask for channel 10 expects to find it there. Two apps may
     adopt the same number — sharing is the point — so unlike Synth this
-    never refuses."""
+    never refuses.
+
+    Sharing is also the whole of the choice: a kit will play perfectly
+    well on an allocated Synth now, so adopt one of these when you WANT
+    what everybody else has (channel 10 is set up at boot, so there is
+    no patch to send) or when several parts should move together. A
+    `patch=` sent here re-kits every app on that number."""
 
     kind = "adopted"
 

@@ -781,7 +781,7 @@ correction round kept the broken shape), GM program numbers read as AMY
 patch numbers (`patch=81  # FM lead` is Juno preset 81). tulipcc hit the
 identical wall and answered with `AMY_AGENTS.md` in the system prompt;
 `server/amy_guidance.md` is that answer here — the kwarg allowlist,
-patch ranges, the `adopt(10)` rule, vel-vs-amp, envelope strings,
+patch ranges, how a drum kit is set up, vel-vs-amp, envelope strings,
 mod-dict LFOs, SFX recipes lifted from parallax, and the dialect table
 for the sketches below. Loaded per request like `pitfalls.md` (an edit
 is a push; stable bytes keep the prompt cache warm), ~3k tokens that
@@ -2600,38 +2600,63 @@ Where the numbers come from, and why:
 | oscs | **top-down** | AMY's voice allocator scans up from `AMY_OSCS/2` and from 0 (patches.c), so raw oscs are safest at the far end. Best-effort only: AMY does not know an osc is spoken for and will still hand out a busy one when the pool is dry |
 | slots | **0+, contiguous** | 1024 (amy's default is 256; the drivers raise it) |
 
-**A DRUM KIT CANNOT GO ON AN ALLOCATED SYNTH NUMBER AT ALL**, which is
-the one place that table has a hole in it. A kit (patch 384+, and 258)
-is not really an instrument — it is a table of MIDI note commands, one
-per drum — and amy plays it by sending the note back out through the
-MIDI interface to pick that table up (`patches.c`, under
-`SYNTH_FLAGS_NOTES_VIA_MIDI`):
+**A DRUM KIT USED TO BE THE ONE HOLE IN THAT TABLE, and amy 1.2.133
+closed it.** A kit (patch 384+, and 258) is not really an instrument —
+it is a table of MIDI note commands, one per drum — and amy plays it by
+routing the note back through the MIDI machinery to pick that table up
+(`patches.c`, under `SYNTH_FLAGS_NOTES_VIA_MIDI`). It used to get there
+by PACKING the synth number into a status byte:
 
 ```c
 bytes[0] = 0x90 + (0x0F & (e->synth - 1));
 ```
 
-So the note arrives at MIDI channel `((n - 1) & 15) + 1`, and
-`amy_midi.c` aims channel *n* at synth *n* — meaning a kit only lands
-back on **itself** for n in 1..16. Allocated numbers start at 17, so a
-kit put on one plays somewhere else entirely. Measured: a kit on synth
-19 prints `synth 3 not defined` three times and is silent, and one on
-synth **17 prints nothing at all and quietly plays AMY's default Juno**,
-which is much the worse of the two — it sounds like a patch that came
-out wrong rather than like a bug, and there is no error anywhere to go
-looking for.
+which meant the note arrived at MIDI channel `((n - 1) & 15) + 1`, and
+since `amy_midi.c` aims channel *n* at synth *n*, a kit only landed back
+on **itself** for n in 1..16. Allocated numbers start at 17, so a kit on
+one played somewhere else entirely: a kit on synth 19 printed `synth 3
+not defined` three times and was silent, and one on synth **17 printed
+nothing at all and quietly played AMY's default Juno** — much the worse
+of the two, since it sounds like a patch that came out wrong rather than
+like a bug, with no error anywhere to go looking for.
 
-The answer is `adopt(10)`, and it is not a workaround: `AMY_MIDI_CHANNEL_DRUMS`
-is the drum channel this machine has, so several columns of a tracker
-pointing at it is exactly what several tracks on MIDI channel 10 have
-always meant. tracker's drum channels do that (and say so in the status
-line when a second one joins); parallax already did.
+shorepine/amy#1073 passes `e->synth` through as the channel instead, and
+sizes the mapping root lists to `max(16, config.max_synths)` rather than
+`AMY_NUM_MIDI_CHANNELS + 1` — that second half matters, since a mapping
+for synth 20 was previously rejected before it could ever be looked up.
+So **a kit is now an ordinary patch on an ordinary Synth**, and several
+apps can each hold their own. Measured against the new pin, rendering
+offline: a kit on synth 20 sounds, 20 and 21 hold different kits at
+once, synth 63 works and 64 is `out of range 0..64` (`max_synths` is
+amy's default 64, which is what `_LIMITS["synths"]` reads).
+
+Two things that measurement settled, both worth keeping:
+
+- **`num_voices` is INERT on a kit** — the patch carries its own
+  voices. `polyphony=1` and `polyphony=5` render byte-identically, and
+  three drums at once sound under either. So `Synth`'s habit of
+  attaching `num_voices` to the first send costs a kit nothing, and an
+  app should ask for 1 rather than guessing at a drum count.
+- **The error text changed with the fix**, which matters for anyone
+  reading an old bug report: the old failure said `synth 4 not defined
+  (get_flags)`, naming the channel it wrongly landed on; the surviving
+  out-of-range failure says `instrument_number 64 is out of range
+  0..64`.
+
+`adopt(10)` is therefore no longer the only way to play a kit — it is
+how you SHARE the machine's. That is still exactly right where it is
+used: `AMY_MIDI_CHANNEL_DRUMS` is the drum channel this machine has, so
+several columns of a tracker pointing at it is what several tracks on
+MIDI channel 10 have always meant. tracker's drum channels do that (and
+say so in the status line when a second one joins); parallax already
+did. What changes is that an app wanting its OWN kit — a second kit
+beside the machine's, or one it can re-patch without disturbing anybody
+— no longer has to fight for channel 10.
 
 Other pieces:
 
 - `synth.adopt(10)` **shares** one of AMY's standing synths — parallax
-  and tracker both play the GM drum kit this way, and per the paragraph
-  above it is the ONLY way to play one. Registered like anything else so
+  and tracker both play the GM drum kit this way. Registered like anything else so
   `report()` and `mute()` see it, but `release()` only lets go, and
   `mute()` is all-notes-off *without* `synth_level=0`, because a level is
   a persistent property of a synth we are only borrowing.
@@ -5326,8 +5351,8 @@ make test-rally-ui # ... and its HAND, driven by real taps: the two marks
 make test-tracker # headless: the tracker's keyboard (where `1` is a cut
                   # and where it is the digit 1), the slot budget, the
                   # transport, and the two rules it can break in
-                  # silence -- backgrounded playback, and a drum kit
-                  # only sounding on a synth that is a MIDI channel
+                  # silence -- backgrounded playback, and every kit
+                  # column landing on the shared drum channel
 make test-settings # headless: the settings app's tabs -- the strip
                   # picks, and the page you are not looking at is really
                   # gone (a control on it cannot be tapped through)
