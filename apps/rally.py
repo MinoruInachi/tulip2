@@ -345,18 +345,22 @@ def discard(g, who, c):
 def advance(g, ev):
     """Hand the turn on after an event, and start the next one.
 
-    A Coup Fourre has already dealt the victim their replacement, so this
-    only has to hand them the turn and not draw again. An offer that has
-    not been answered is a caller bug — the game cannot proceed past a
-    decision nobody made — so say so rather than silently declining it."""
+    An offer that has not been answered is a caller bug — the game
+    cannot proceed past a decision nobody made — so say so rather than
+    silently declining it.
+
+    A Coup Fourre needs NO special case here, and it had one that bled
+    cards: the slap and its replacement happen OUT OF TURN and cancel
+    out (hand -1 safety, +1 draw), so the victim's own turn still owes
+    its normal draw. Marking the replacement as the draw ("the
+    replacement WAS the draw") cost the victim one card of resting
+    hand per coup — reported from the table as "I got 3 Coup Fourres
+    and my hand was 3 cards"."""
     if g["over"]:
         return
     if ev["coup_offer"] is not None:
         raise ValueError("a Coup Fourre offer was never answered")
-    if ev["coup"] is not None:
-        g["turn"] = 1 - ev["who"]
-        g["drawn"] = True                  # the replacement WAS the draw
-    elif ev["ends"]:
+    if ev["ends"]:
         g["turn"] = 1 - ev["who"]
         g["drawn"] = False
     start_turn(g)

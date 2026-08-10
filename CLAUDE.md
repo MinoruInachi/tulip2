@@ -2237,11 +2237,12 @@ surfer that was never called, a provably semantics-free change, flipped
 it 3/3. If this test ever fails on a change that cannot plausibly reach
 it, check `synth.ticks_ms()` at deal time before believing the diff.
 It found the shape of the turn machinery: a safety does not end your
-turn, a Coup Fourre moves the turn to the VICTIM and has already dealt
-them their replacement (so the next `start_turn` must not draw again),
-and once the deck is empty the hand ends the moment the player to move
-has no legal PLAY — a discard is not a play, which is what makes it
-terminate at all.
+turn, a Coup Fourre moves the turn to the VICTIM — the slap and its
+replacement happen OUT OF TURN and cancel out, so the victim's turn
+still draws normally (treating the replacement as the turn's draw bled
+the victim one card of resting hand per coup) — and once the deck is
+empty the hand ends the moment the player to move has no legal PLAY —
+a discard is not a play, which is what makes it terminate at all.
 
 **The Coup Fourre is offered, never taken.** `play` places the hazard
 and reports `coup_offer`; `take_coup` / `decline_coup` are the two
