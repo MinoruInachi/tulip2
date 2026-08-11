@@ -1,8 +1,25 @@
 diff --git a/src/video/uikit/SDL_uikitviewcontroller.m b/src/video/uikit/SDL_uikitviewcontroller.m
-index dee4b19..5c6025b 100644
+index dee4b19..ce3391c 100644
 --- a/src/video/uikit/SDL_uikitviewcontroller.m
 +++ b/src/video/uikit/SDL_uikitviewcontroller.m
-@@ -554,10 +554,16 @@ - (void)updateKeyboard
+@@ -307,6 +307,16 @@ - (void)initKeyboard
+     textField.returnKeyType = UIReturnKeyDefault;
+     textField.secureTextEntry = NO;
+ 
++    /* tulip5: no QuickType. The field is invisible and autocorrect is
++     * off, so the prediction strip above the keyboard suggests words
++     * for text nobody can see — pure dead chrome, and it covers a band
++     * of the app that the reported keyboard height does not account
++     * for. spellCheckingType kills the iPhone predictive bar; the
++     * empty inputAssistantItem groups kill the iPad shortcuts bar. */
++    textField.spellCheckingType = UITextSpellCheckingTypeNo;
++    textField.inputAssistantItem.leadingBarButtonGroups = @[];
++    textField.inputAssistantItem.trailingBarButtonGroups = @[];
++
+     textField.hidden = YES;
+     keyboardVisible = NO;
+ 
+@@ -554,10 +564,16 @@ - (void)updateKeyboard
      self.view.frame = frame;
  }
  
