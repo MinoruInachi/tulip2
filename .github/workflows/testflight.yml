@@ -51,7 +51,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
+          # ONE level — surfer, amy, micropython — never recursive:
+          # micropython carries 26 nested submodules for boards nobody
+          # here builds (767 MB, and renesas/fsp broke the first run of
+          # this workflow with an SSL failure). CLAUDE.md's "Never clone
+          # recursively"; the unix port's own three come next.
+          submodules: true
 
       - name: tools the runner image lacks
         # cmake ships on the image; ninja drives the SDL2 build,
@@ -65,7 +70,10 @@ jobs:
             python3 -m pip install numpy
 
       - name: micropython's own submodules
-        run: make -C micropython/ports/unix submodules || true
+        # micropython-lib (the frozen manifest), berkeley-db, mbedtls —
+        # the three the unix port genuinely reads. Strict: the build
+        # needs all three, so a fetch failure should say so here.
+        run: make -C micropython/ports/unix submodules
 
       - name: build
         # Always — a fork or a secrets-less run still proves the app
