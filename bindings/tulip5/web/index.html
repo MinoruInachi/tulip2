@@ -47,6 +47,7 @@
     --sal: env(safe-area-inset-left, 0px);
     --sar: env(safe-area-inset-right, 0px);
     --hw: 44px;                      /* room kept for the hardware strip */
+    --pad: 0px;                      /* room kept for the virtual pad */
   }
   html, body { margin: 0; background: #12141a; height: 100%; }
   body { display: flex; flex-direction: column; align-items: center;
@@ -58,6 +59,17 @@
          box-sizing: border-box;
          height: 100vh;
          height: 100dvh; }
+  /* WITH THE PAD ON, IT GETS A BAND OF ITS OWN -- the hardware strip's
+     trade one row down: its height comes out of the canvas and goes
+     into the body's bottom padding, so the flex centring keeps the
+     machine ABOVE it. Floating the pad over the canvas was tried and
+     its handlers ate every tap under it -- the task bar's tulip button,
+     on an iPad -- and its double-taps zoomed the page. The band shrinks
+     a phone's landscape canvas considerably, which is acceptable ONLY
+     because the pad is opt-in: the player chose the pad over the
+     pixels, and unchecking the box gives them straight back. */
+  body.pad { --pad: 168px;           /* d-pad 148 + 10 above and below */
+             padding-bottom: calc(var(--sab) + var(--pad)); }
   /* THE CANVAS IS ALWAYS 1024x600 OF PIXELS and is only ever SCALED to
      fit — surfer renders one framebuffer at one size, and stretching it
      in CSS keeps every layout number in the whole system true. The
@@ -67,10 +79,12 @@
      where they look. */
   canvas { outline: none; display: block;
            width: min(calc(100vw - var(--sal) - var(--sar)),
-                      calc((100vh - var(--hw) - var(--sat) - var(--sab))
+                      calc((100vh - var(--hw) - var(--pad)
+                            - var(--sat) - var(--sab))
                            * 1024 / 600));
            width: min(calc(100dvw - var(--sal) - var(--sar)),
-                      calc((100dvh - var(--hw) - var(--sat) - var(--sab))
+                      calc((100dvh - var(--hw) - var(--pad)
+                            - var(--sat) - var(--sab))
                            * 1024 / 600));
            height: auto; aspect-ratio: 1024 / 600;
            touch-action: none; }   /* no double-tap zoom over the machine */
@@ -79,24 +93,33 @@
   /* The strip under the canvas is the browser's own business — MIDI
      ports and the microphone are things only the page can ask for — so
      it is deliberately page chrome and not part of Tulip's screen. */
-  #hw { display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
-        width: min(100vw, 1024px); justify-content: center;
-        padding: 6px 8px; color: #78808f; font: 13px system-ui;
-        box-sizing: border-box; }
-  /* a phone in landscape has no room for the strip at all: the machine
-     is what you came for, so the chrome goes rather than the screen.
-     And when it goes, STOP RESERVING ITS 44px -- otherwise the canvas is
-     sized for a strip that is not there and comes out smaller than it
-     needs to be, on exactly the screen with the least room to give. */
-  @media (max-height: 480px) {
-    #hw { display: none; }
-    :root { --hw: 0px; }
-  }
+  /* THE STRIP NEVER HIDES AND NEVER WRAPS. It used to display:none
+     itself on a phone in landscape to give the machine the room -- and
+     then the virtual pad's toggle moved into it, so an iPhone in
+     landscape had no way to reach the one control it most needs there,
+     and no way to scroll to it either (the page deliberately cannot
+     scroll, or Safari's chrome dances). The machine + the strip always
+     fit the visible height together, because --hw is always in the
+     canvas calc -- and that reservation is only honest if the strip is
+     ONE ROW: the Web MIDI refusal note is a sentence, and a strip that
+     wraps is taller than the 44px it was promised, which clipped the
+     top of the canvas the moment the pad's band tightened the budget.
+     So every child rides the row and the overflow scrolls sideways --
+     a row you can flick through beats a row that eats the screen.
+     flex-start, not center: centred overflowing content puts its left
+     end past where any scroll can reach. */
+  #hw { display: flex; gap: 14px; align-items: center; flex-wrap: nowrap;
+        width: min(100vw, 1024px); justify-content: flex-start;
+        overflow-x: auto; padding: 6px 8px; color: #78808f;
+        font: 13px system-ui; box-sizing: border-box; }
+  #hw > * { flex: none; white-space: nowrap; }
   /* The soft-keyboard toggle. FIXED to the viewport's bottom right,
      which is empty in both orientations: the canvas is letterboxed
      vertically in portrait (1024x600 is much wider than a phone) and
      horizontally in landscape, so this never sits on the machine — and
-     in particular never on the clock tray, which is a button. */
+     in particular never on the clock tray, which is a button. While
+     the pad is up the ABXY diamond has that corner, so the toggle
+     steps left of it, into the middle of the band nothing occupies. */
   #kbd { position: fixed; right: 10px; bottom: 10px; z-index: 10;
          width: 48px; height: 48px; border-radius: 12px; display: none;
          align-items: center; justify-content: center; cursor: pointer;
@@ -106,6 +129,7 @@
   #kbd.on { background: #2f3a55; color: #dbe4f5; border-color: #4a5878; }
   /* Shown only where there is no keyboard to begin with. */
   body.touch #kbd { display: flex; }
+  body.pad #kbd { right: calc(10px + var(--sar) + 150px + 12px); }
   /* While the keyboard is up it covers the bottom half of the screen,
      so stop centring and pin the machine to the top — otherwise the
      thing you are typing into is behind the thing you are typing on. */
@@ -118,19 +142,14 @@
            font-size: 16px; }   /* 16px or iOS zooms the page on focus */
   /* THE VIRTUAL PAD: a d-pad bottom-left and four buttons bottom-right,
      because a machine you steer with `surfer.pad(0)` has no arrow keys
-     on a phone. FIXED to the viewport corners, OVER the canvas where
-     the two overlap — the mobile-game layout, semi-transparent for it.
-     That overlap is a real cost: the pad's own handlers (touch-action:
-     none, pointerdown) eat every tap under it, and on an iPad in
-     landscape the d-pad sits exactly on the task bar's tulip button.
-     A reserved band below was tried instead and shrank the machine to
-     a postage stamp on a phone in landscape — the screen that needs
-     the pad most has the least height to pay for it. So the pad is a
-     CHOICE now, off by default: the `virtual pad?` box in the strip
-     (or ?pad=1) sets body.pad, and someone who is not playing a game
-     never loses a corner of the screen to chrome they did not ask
-     for. The handlers are installed regardless of the checkbox, which
-     is what makes it drivable by make test-web. */
+     on a phone. FIXED to the viewport corners, IN THE BAND body.pad
+     reserves above — never over the canvas, because the pad's own
+     handlers (touch-action: none, pointerdown) eat every tap under
+     them, and its corner is the task bar's tulip button. OFF by
+     default: the `virtual pad?` box in the strip (or ?pad=1) sets
+     body.pad, so the band is only paid for by somebody who asked for
+     the pad. The handlers are installed regardless of the checkbox,
+     which is what makes it drivable by make test-web. */
   #dpad, #abxy { position: fixed; display: none; z-index: 9;
                  -webkit-user-select: none; user-select: none;
                  touch-action: none; }
@@ -141,9 +160,11 @@
   #dpad .cross { fill: rgba(27, 30, 38, .78); stroke: #333844; }
   #dpad path[data-d] { fill: #6a7488; }
   #dpad path[data-d].on { fill: #dbe4f5; }
-  /* the button diamond sits ABOVE the keyboard toggle, which keeps its
-     corner: bottom-right 10px is #kbd's, so this starts at 66 */
-  #abxy { right: calc(10px + var(--sar)); bottom: calc(66px + var(--sab));
+  /* the button diamond shares the band's row with the d-pad — it sat at
+     66 to clear the keyboard toggle's corner, but the band is only as
+     tall as its tallest occupant, so the toggle moves aside (below)
+     and the diamond takes the corner */
+  #abxy { right: calc(10px + var(--sar)); bottom: calc(10px + var(--sab));
           width: 150px; height: 150px; }
   #abxy .b { position: absolute; width: 54px; height: 54px;
              border-radius: 50%; background: rgba(27, 30, 38, .78);
@@ -579,12 +600,10 @@
   // desktop with ?pad=1 loses nothing.
   //
   // OPT-IN, not automatic: the `virtual pad?` box in the strip turns it
-  // on, because the pad overlaps the canvas in landscape and eats the
-  // taps under it — the tulip button, on an iPad — so it only belongs
-  // on screen when somebody is actually playing a game. The box is in
-  // the strip, which landscape hides: turn it on in portrait and then
-  // rotate, the class rides on <body> and survives the turn. ?pad=1
-  // still forces it, which is how a desktop reaches this path at all.
+  // on, and body.pad then reserves the band the pad sits in — a corner
+  // of a machine you are not steering with a pad should never be spent
+  // on one. ?pad=1 still forces it, which is how a desktop reaches
+  // this path at all.
   //
   // Handlers go in UNCONDITIONALLY and only the visibility is gated,
   // which is what lets make test-web drive this on a machine with no
@@ -599,6 +618,21 @@
     };
     box.onchange = () => show(box.checked);
     if (new URLSearchParams(location.search).has("pad")) show(true);
+
+    // iPad Safari's double-tap "smart zoom" IGNORES touch-action: none —
+    // two quick presses of a d-pad arm zoomed the whole page mid-game.
+    // The only thing WebKit honours is preventDefault on the touch
+    // events themselves, so both pad surfaces swallow them raw (passive
+    // must be false or the call is ignored). Pointer events still fire —
+    // they are dispatched independently of touch defaults — so the
+    // steering below never sees a difference. The keyboard toggle is
+    // deliberately NOT in this list: it works by click, which
+    // preventDefault on touchend would cancel.
+    for (const id of ["dpad", "abxy"]) {
+      const el = document.getElementById(id);
+      for (const ev of ["touchstart", "touchend"])
+        el.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+    }
     const py = (call) => { try { run("import surfer\n" + call); } catch (e) {} };
     const state = { d: -1, b: -1 };       // -1: never sent, so 0 sends once
     const feedD = (v) => {
