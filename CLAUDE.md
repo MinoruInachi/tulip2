@@ -5162,6 +5162,80 @@ twice — "redefinition of enumerator", the failure this note already
 records. A full rebuild is ~9s for web now that both targets use every
 core, and it only fires when a driver header actually moved.
 
+## The iOS app
+
+`make ios-sim` and `make ios` build Tulip 5 as a real iPad/iPhone app —
+the DESKTOP build cross-compiled: the same unix port, the same surfer
+SDL hal, the same amy on miniaudio and CoreMIDI, in a .app. `ios/` holds
+the pieces; artifacts land in `build/ios/`; `make ios-install` signs the
+device build and puts it on whatever `devicectl` sees plugged in.
+Nothing is frozen — the bundle carries the Python tree like the mac
+.app does, under **`py/` and NEVER `tulip/`**: SDL chdirs into the
+bundle, the unix port puts the cwd on `sys.path`, and a directory named
+`tulip` beside the binary is what `import tulip` then silently imports —
+an empty module, exit 0, black screen, no error anywhere (the amyworld
+nesting bug's exact shape, one layer down).
+
+The pieces, and why each exists:
+
+- **SDL2 is built from source per flavor** (simulator/device), shallow-
+  cloned by `ios/build.sh` and patched with `ios/sdl2-tulip.patch` —
+  two lines exporting `SDL_tulip_kb_height_pt`, the keyboard height
+  UIKit tells SDL and SDL tells nobody. The hal fits its view into the
+  space the keyboard leaves; without the patch that number is
+  unreachable from C.
+- **`ios/main_ios.c`** is the entry: SDL owns startup on iOS (nothing
+  SDL runs before UIApplicationMain), so `main()` hands to
+  `SDL_UIKitRunApp`, which calls back once UIKit is up; the callback
+  sets MICROPYPATH from the bundle and calls the port's own main,
+  renamed to `mp_ios_main` by `-Dmain=` — and the whole build carries
+  `-DSDL_MAIN_HANDLED`, or SDL_main.h's own `#define main` collides
+  with ours under -Werror. stdout/stderr are freopen'd to
+  `Documents/console.txt`, the one place an iOS app's prints can
+  actually be read.
+- **`ios/variant/`** is the port config, outside the pinned tree.
+  `system()` is __IOS_PROHIBITED and ports/unix/modos.c calls it —
+  `ios/ios_prefix.h` force-includes stdlib then renames the CALL to a
+  stub. And `MICROPY_USE_INTERNAL_PRINTF (0)`, which is load-bearing:
+  MP's internal printf exports global vsnprintf/snprintf, statically
+  linked SDL bound its SDL_vsnprintf to it, and mp_vprintf strlen()s
+  the NULL %s SDL passes building controller-mapping strings — a
+  SIGSEGV seconds after boot, and the mac never sees it because SDL is
+  a dylib there. THE GENERAL LESSON: static third-party C in a
+  MicroPython binary meets MP's libc-shadowing symbols.
+- **Two Objective-C prebuilds**: miniaudio must be compiled AS
+  Objective-C on iOS (it includes AVFoundation headers there), and
+  amy's macos_midi.m — CoreMIDI is the same framework on iOS — needs
+  only `ios/cg_shim.h` for a vestigial CGEventSource. MP's build
+  compiles .c only, so both arrive as objects, the mac build's own
+  trick.
+- **`ios/shell/`** is a minimal Xcode project whose ONLY job is
+  signing: built once with `-allowProvisioningUpdates` and a signed-in
+  Apple ID, it mints the Apple Development certificate, registers the
+  bundle id and downloads the team profile — the three things no
+  hand-rolled codesign can conjure. `ios/sign.sh` then signs the real
+  app with the shell's certificate, entitlements and embedded profile.
+  Reinstalls MUST re-sign after every rebundle or devicectl refuses
+  with "integrity could not be verified".
+
+What the port proved about the shared code: the machine runs unmodified
+— boot, REPL, task bar, AMY with sound, CoreMIDI, real multitouch into
+`surfer.touches()` — and it found two real surfer bugs the desktop
+could not see (the contact table handing out window points, fixed, and
+the screen-keyboard lifecycle, now the kb/pd bar buttons + vpad.py).
+The keyboard bar button and the vpad overlay draw only where
+`surfer.screen_keyboard()` answers, so every other target's bar is
+untouched. A hardware keyboard case types through the hal's iOS
+key-down synthesis (usb_input.c's HID answer, one layer up), including
+ctrl chords; long pastes are still bounded by surfer's 64-deep key ring.
+
+Debugging notes that earned their keep: the port STRIPS the binary
+(`STRIP=true` keeps symbols); the wrapper and libraries ride in LDFLAGS
+where make cannot see them, so `build.sh` deletes the binary before
+every port make — a stale binary shipped once; and a simulator run is
+fully drivable headless (`simctl install/launch`, screenshots,
+`Documents/console.txt`), which is how all of this was brought up.
+
 ## Which build am I looking at
 
 **THE BANNER IS ONE LINE**, on every target, and it is the whole boot:

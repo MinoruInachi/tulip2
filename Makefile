@@ -219,6 +219,7 @@ app-run: app
 
 .PHONY: submodules mac run test test-edit test-vt bench-edit shots test-rally fontshow test-fontshow test-fontshow-glyphs test-back test-reload test-timer \
         web web-run \
+        ios ios-sim ios-install \
         esp32-p4 esp32-p4-flash \
         esp32-p4x esp32-p4x-flash esp32-p4-drums esp32-p4x-drums clean \
         serial-log serial-log-install serial-log-uninstall \
@@ -378,6 +379,44 @@ run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUIL
 
 # smoke test: boot tulip mode, type `import gamma9001` into the on-screen
 # REPL, screenshot, exit. Passing = the gamma9001 UI came up.
+# ---- ios: the same machine as a real iPhone/iPad app ----
+#
+# ios/build.sh does the work (SDL2 from source, surfer compiled per
+# flavor, the two Objective-C prebuilds, the port, the bundle); these
+# targets supply the same generated assets `run` needs, because the
+# bundle carries the whole Python tree. Needs full Xcode. See
+# CLAUDE.md's iOS section for the design and the two bugs the port
+# found (touches() mapping, MicroPython's libc-shadowing printf).
+IOS_ASSETS := $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) \
+	$(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) \
+	$(PIXIE_ICONS) $(EDITOR_ASSETS)
+
+ios-sim: $(AMY_DRUMS_C) $(IOS_ASSETS)
+	$(MAKE) -C $(MPY)/mpy-cross
+	$(MAKE) -C $(SURFER) gen
+	sh ios/build.sh sim
+	@echo "→ build/ios/app-sim/Tulip 5.app  (xcrun simctl install <sim> ...)"
+
+ios: $(AMY_DRUMS_C) $(IOS_ASSETS)
+	$(MAKE) -C $(MPY)/mpy-cross
+	$(MAKE) -C $(SURFER) gen
+	sh ios/build.sh dev
+	@echo "→ build/ios/app-dev/Tulip 5.app  (make ios-install puts it on a device)"
+
+# First "available" device devicectl can see; override with
+# IOS_DEVICE=<identifier>. The State column is compared EXACTLY —
+# "unavailable" contains "available", and a substring match here once
+# picked an unplugged phone over the connected iPad. Signing needs an
+# Apple ID in Xcode once — ios/sign.sh explains itself when missing.
+IOS_DEVICE ?= $(shell xcrun devicectl list devices 2>/dev/null \
+	| awk '$$4 == "available" || $$4 == "connected" {print $$3; exit}')
+
+ios-install: ios
+	sh ios/sign.sh
+	@test -n "$(IOS_DEVICE)" || { echo "no device — plug one in, or IOS_DEVICE=<id>"; exit 1; }
+	xcrun devicectl device install app --device $(IOS_DEVICE) "build/ios/app-dev/Tulip 5.app"
+	xcrun devicectl device process launch --device $(IOS_DEVICE) computer.tulip.tulip5
+
 #
 # A screenshot alone is NOT enough, learned the hard way: an app that
 # throws part way through building its scene still leaves a plausible

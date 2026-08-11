@@ -1,0 +1,21 @@
+diff --git a/src/video/uikit/SDL_uikitviewcontroller.m b/src/video/uikit/SDL_uikitviewcontroller.m
+index dee4b19..5c6025b 100644
+--- a/src/video/uikit/SDL_uikitviewcontroller.m
++++ b/src/video/uikit/SDL_uikitviewcontroller.m
+@@ -554,10 +554,16 @@ - (void)updateKeyboard
+     self.view.frame = frame;
+ }
+ 
++/* tulip5: the current keyboard height in view points, readable from C.
++ * SDL keeps this per view controller and offers no API; surfer's hal
++ * needs it to shrink its view into the space the keyboard leaves. */
++int SDL_tulip_kb_height_pt = 0;
++
+ - (void)setKeyboardHeight:(int)height
+ {
+     keyboardVisible = height > 0;
+     keyboardHeight = height;
++    SDL_tulip_kb_height_pt = height;
+     [self updateKeyboard];
+ }
+ 
