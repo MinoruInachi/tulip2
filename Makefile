@@ -219,7 +219,7 @@ app-run: app
 
 .PHONY: submodules mac run test test-edit test-vt bench-edit shots test-rally fontshow test-fontshow test-fontshow-glyphs test-back test-reload test-timer \
         web web-run \
-        ios ios-sim ios-install \
+        ios ios-sim ios-install ios-testflight \
         esp32-p4 esp32-p4-flash \
         esp32-p4x esp32-p4x-flash esp32-p4-drums esp32-p4x-drums clean \
         serial-log serial-log-install serial-log-uninstall \
@@ -416,6 +416,13 @@ ios-install: ios
 	@test -n "$(IOS_DEVICE)" || { echo "no device — plug one in, or IOS_DEVICE=<id>"; exit 1; }
 	xcrun devicectl device install app --device $(IOS_DEVICE) "build/ios/app-dev/Tulip 5.app"
 	xcrun devicectl device process launch --device $(IOS_DEVICE) computer.tulip.tulip5
+
+# Upload the device build to TestFlight. Needs the App Store Connect
+# app record to exist and an Apple ID in Xcode; ios/testflight.sh has
+# the whole story (icon, version stamp, archive, distribution signing,
+# upload).
+ios-testflight: ios
+	sh ios/testflight.sh
 
 #
 # A screenshot alone is NOT enough, learned the hard way: an app that

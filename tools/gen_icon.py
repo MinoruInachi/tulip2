@@ -214,6 +214,21 @@ def box_down(px, n, m):
 
 
 def main():
+    # --ios <out.png>: one 1024 PNG for the iOS asset catalog. iOS
+    # rounds its own corners and REFUSES transparency (App Store
+    # validation: "can't contain transparency"), so this variant is the
+    # same art drawn FULL BLEED — the gradient to every edge, square
+    # corners, every pixel opaque — where the mac tile keeps the Dock's
+    # margin and rounding.
+    if len(sys.argv) > 2 and sys.argv[1] == "--ios":
+        c = Canvas(BASE)
+        k = BASE / 1000.0
+        c.rounded_rect(0, 0, BASE, BASE, 0, BG_TOP, BG_BOT)
+        tulip(c, k)
+        write_png(sys.argv[2], BASE, c.px)
+        print("ios icon: %s" % sys.argv[2], file=sys.stderr)
+        return
+
     outdir = sys.argv[1] if len(sys.argv) > 1 else "build/gen/tulip5.iconset"
     os.makedirs(outdir, exist_ok=True)
     c = Canvas(BASE)
