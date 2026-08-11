@@ -18,6 +18,15 @@ to ask, which is the whole point: an app that draws a walk cycle and an
 app that draws a rock are the same line of code, so Tulip Friend can
 write either without knowing which it asked for.
 
+**STOPPING AND STARTING ONE is the node's own transport**: `guy.stop()`
+freezes it where it stands and KEEPS the speed, `guy.play()` resumes at
+that speed, `guy.play(fps)` sets a new one first, and `guy.playing`
+answers whether it is running. `.fps` is the SPEED (0 hands the frame
+to you — set `.frame` yourself, an editor's mode) and `.frame` picks a
+cel. All of it is surfer's filmstrip API, so it works on anything
+`node()` returned that walks — and is a harmless no-op on the sprites
+that do not.
+
 **THIS REPLACED `assets.py`**, the generated module of PNG bytes as
 Python literals. That file was written for a machine with no obvious
 place to put a picture, and an app is a FOLDER now, so the obvious place
