@@ -3,6 +3,7 @@
     import sd
     sd.mount()                 # -> "/sd", or raises with a real reason
     cd("/sd")                  # pysh, like any other directory
+    buf = sd.buffer(8192)      # 4-6x faster I/O -- read buffer()'s note
     sd.info()                  # (bytes_total, bytes_free)
     sd.umount()
 
@@ -50,14 +51,20 @@ _rung = None      # (width, hz) that actually worked -- see rung()
 
 
 def rung():
-    """(width, hz) the card actually mounted at, or None.
+    """(width, hz) the RUNG THAT MOUNTED, or None.
 
-    WORTH ASKING BEFORE BELIEVING A BENCHMARK. The ladder below falls
-    back silently, so a card that quietly landed on 1-bit/20 MHz gives
-    numbers a quarter of what the bus can do and looks like a slow card
-    rather than a slow negotiation. Measured here: 0.30 MB/s write and
-    1.62 MB/s read, which is about 1-bit territory and nowhere near
-    4-bit/40 MHz -- and nothing in the output said so."""
+    Worth asking before believing a benchmark, because the ladder below
+    falls back silently and a card that landed on 1-bit gives a quarter
+    of the numbers while looking like a slow card rather than a slow
+    negotiation.
+
+    BUT THIS IS WHAT WAS ASKED FOR, NOT WHAT WAS NEGOTIATED. `freq` is a
+    CEILING -- machine.SDCard sets host.max_freq_khz and sdmmc_card_init
+    settles on its own rate, which nothing here reads back. So this
+    distinguishes the rungs from each other and must not be quoted as a
+    measured bus speed; it was, once, and the false precision sent an
+    afternoon chasing a negotiation problem that did not exist. The real
+    cause of slow I/O here was buffer alignment -- see buffer()."""
     return _rung
 
 
@@ -141,6 +148,46 @@ def umount(path=MOUNT):
         c_sd.power(False)
     except ImportError:
         pass
+
+
+ALIGN = 64          # CONFIG_CACHE_L2_CACHE_LINE_SIZE on this chip
+
+
+def buffer(n):
+    """An `n`-byte buffer the SD driver can DMA straight out of.
+
+    USE THIS FOR BULK FILE I/O AND NOTHING ELSE WILL MATTER AS MUCH.
+    Measured on this board, 2 MB each way at 8 KB a time:
+
+        plain bytearray   write 0.43 MB/s   read 1.56 MB/s
+        aligned           write 2.48 MB/s   read 6.31 MB/s
+
+    5.8x and 4.1x, for an offset.
+
+    IDF's sdmmc_write_sectors DMAs the whole run of sectors in one go
+    only if the buffer passes sdmmc_host_check_buffer_alignment --
+    address AND length both a multiple of the cache line. Fail it and it
+    falls back to a loop that memcpy's and transfers ONE 512-byte sector
+    at a time: ~306 us per sector against 25.6 us of actual payload.
+    A MicroPython bytearray is 4-byte aligned at best, so ordinary code
+    fails it every time and never learns why -- the failure is silent and
+    looks exactly like a slow card.
+
+    The LENGTH half is the caller's: keep `n` a multiple of 64 (any
+    sensible I/O size already is). PSRAM is fine -- the P4 is the one chip
+    in IDF with SOC_SDMMC_PSRAM_DMA_CAPABLE, so where the buffer lives
+    does not matter, only where it starts.
+    """
+    raw = bytearray(n + ALIGN)
+    try:
+        import uctypes
+        off = (-uctypes.addressof(raw)) % ALIGN
+    except (ImportError, TypeError):
+        return memoryview(raw)[:n]      # no way to ask; no worse than before
+    # The memoryview keeps `raw` alive, and MicroPython passes its own
+    # base+offset through the buffer protocol -- which is what carries the
+    # alignment down to disk_write.
+    return memoryview(raw)[off:off + n]
 
 
 def mounted():
