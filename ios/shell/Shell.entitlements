@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- The push entitlement is here for one reason only: the TEAM
+       WILDCARD profile cannot carry it, so automatic signing is forced
+       to register the EXPLICIT computer.tulip.tulip5 App ID with Apple
+       -- which is what makes the bundle id appear in App Store
+       Connect's new-app dropdown, and what App Store distribution
+       needs anyway. The app never registers for push. -->
+  <key>aps-environment</key>
+  <string>development</string>
+</dict>
+</plist>
