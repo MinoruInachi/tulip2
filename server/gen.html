@@ -1,0 +1,200 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Tulip Friend — generation</title>
+<!-- ONE generation, everything about it, on its own page — because the
+     dashboard's inline disclosure sat inside a table that reloads
+     itself every 20 seconds, so the thing you were reading kept being
+     destroyed under you. A page holds still. Same rules as
+     dashboard.html: no build step, no dependencies, token from
+     localStorage (never the URL — a URL ends up in a screenshot). -->
+<style>
+  body { margin: 0; background: #12141a; color: #c8d0df;
+         font: 14px/1.5 ui-monospace, Menlo, monospace; }
+  header { padding: 14px 18px; border-bottom: 1px solid #262b36;
+           display: flex; gap: 18px; align-items: baseline; flex-wrap: wrap; }
+  h1 { font: 600 15px/1 ui-monospace, monospace; margin: 0; color: #e8eefc; }
+  main { padding: 12px 18px 40px; max-width: 1100px; }
+  h2 { font: 600 13px/1 ui-monospace, monospace; color: #78808f;
+       margin: 26px 0 6px; text-transform: uppercase; letter-spacing: .06em; }
+  .s { color: #78808f; }
+  .s b { color: #b8c0cf; font-weight: 600; }
+  a { color: #7aa2ff; }
+  .bad { color: #ff8a7a; }
+  .ask { color: #e8eefc; font-size: 15px; }
+  pre { background: #0d0f14; border: 1px solid #262b36; border-radius: 6px;
+        padding: 12px; overflow-x: auto; white-space: pre; margin: 6px 0 0; }
+  .add { color: #7ce38b; }
+  .del { color: #ff8a7a; }
+  .hunk { color: #7aa2ff; }
+  table { border-collapse: collapse; margin: 6px 0; }
+  td, th { padding: 4px 12px 4px 0; text-align: left; color: #c8d0df; }
+  th { color: #78808f; font-weight: 500; }
+  .warn { background: #3a2a12; color: #ffb454; padding: 8px 12px;
+          border-radius: 6px; margin: 8px 0; }
+</style>
+<header>
+  <h1><a href="/dashboard" style="color:#e8eefc;text-decoration:none">tulip
+  friend</a> <span class="s">/ generation <span id="gid"></span></span></h1>
+</header>
+<main id="main"><span class="s">loading…</span></main>
+<script>
+const rid = location.pathname.split("/").pop();
+document.getElementById("gid").textContent = rid;
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const when = (ms) => new Date(ms).toLocaleString();
+
+// A LINE DIFF, because "it sent back the original file" is exactly the
+// misread a whole-file rewrite invites: the change is real and buried
+// in 200 identical lines. LCS over lines, plain and O(n*m) — these
+// files are hundreds of lines, not thousands.
+function diff(a, b) {
+  const A = a.split("\n"), B = b.split("\n");
+  const n = A.length, m = B.length;
+  const L = Array.from({length: n + 1}, () => new Int32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--)
+    for (let j = m - 1; j >= 0; j--)
+      L[i][j] = A[i] === B[j] ? L[i+1][j+1] + 1 : Math.max(L[i+1][j], L[i][j+1]);
+  const out = [];
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (A[i] === B[j]) { out.push([" ", A[i]]); i++; j++; }
+    else if (L[i+1][j] >= L[i][j+1]) out.push(["-", A[i++]]);
+    else out.push(["+", B[j++]]);
+  }
+  while (i < n) out.push(["-", A[i++]]);
+  while (j < m) out.push(["+", B[j++]]);
+  // keep changed runs with 2 lines of context, elide the rest
+  const keep = new Array(out.length).fill(false);
+  out.forEach(([t], k) => { if (t !== " ")
+    for (let d = -2; d <= 2; d++) keep[k + d] = true; });
+  const rows = [];
+  let eliding = false;
+  out.forEach(([t, l], k) => {
+    if (!keep[k]) { if (!eliding) { rows.push(["@", "…"]); eliding = true; }
+                    return; }
+    eliding = false;
+    rows.push([t, l]);
+  });
+  return rows;
+}
+
+function pre(text) {
+  const p = document.createElement("pre");
+  p.textContent = text;
+  return p;
+}
+
+function section(title) {
+  const h = document.createElement("h2");
+  h.textContent = title;
+  document.getElementById("main").append(h);
+}
+
+async function get(id) {
+  const tok = localStorage.getItem("friend-admin") || "";
+  const r = await fetch("/api/friend/gen/" + id,
+                        { headers: { "X-Admin-Token": tok } });
+  if (!r.ok) throw new Error("gen " + id + ": HTTP " + r.status);
+  return await r.json();
+}
+
+async function load() {
+  const M = document.getElementById("main");
+  let d;
+  try { d = await get(rid); }
+  catch (e) { M.innerHTML = '<div class="warn"></div>';
+              M.firstChild.textContent = e + " — is the admin token set "
+                + "on the dashboard page?"; return; }
+  M.textContent = "";
+
+  // ---- the header facts, every one of them
+  const tk = d.tokens || {};
+  const t = document.createElement("table");
+  const row = (k, v, html) => {
+    const tr = document.createElement("tr");
+    const th = document.createElement("th"); th.textContent = k;
+    const td = document.createElement("td");
+    if (html) td.append(html); else td.textContent = v ?? "";
+    tr.append(th, td); t.append(tr);
+  };
+  row("app", d.app); row("kind", d.kind); row("when", when(d.ts));
+  row("ok", String(d.ok));
+  if (d.why) row("failed", d.why);
+  row("result", (d.lines || 0) + " lines");
+  row("took", (d.secs ?? "?") + " s");
+  row("tokens", (tk.out ?? "?") + " out · " + (tk.in ?? "?") + " in · "
+      + (tk.cache ?? 0) + " cached");
+  row("ip", d.ip || "");
+  if (d.parent != null) {
+    const a = document.createElement("a");
+    a.href = "/dashboard/gen/" + d.parent;
+    a.textContent = "generation " + d.parent;
+    row("parent", null, a);
+  }
+  if (d.note) row("note", d.note);
+  M.append(t);
+
+  section("asked for");
+  const ask = document.createElement("div");
+  ask.className = "ask"; ask.textContent = d.request || "(empty)";
+  M.append(ask);
+
+  if (d.assets && d.assets.length) {
+    section("art fetched for this answer");
+    const at = document.createElement("table");
+    const h = document.createElement("tr");
+    h.innerHTML = "<th>file</th><th>kenney path</th><th>size</th>"
+      + "<th>frames</th><th>bytes</th>";
+    at.append(h);
+    for (const a of d.assets) {
+      const tr = document.createElement("tr");
+      for (const v of [a.name, a.path, a.size, a.frames, a.bytes]) {
+        const td = document.createElement("td");
+        td.textContent = v ?? ""; tr.append(td);
+      }
+      at.append(tr);
+    }
+    M.append(at);
+  }
+
+  // ---- WHAT CHANGED, the question the row view could not answer. The
+  // stored edits when the model sent edits; a diff computed against the
+  // PARENT's file when it rewrote — a rewrite stores no edits, and "no
+  // diff" reads as "no change" when the change is 20 lines in 200.
+  if (d.edits) {
+    section("what the model sent — "
+      + (d.edits.match(/<{5,9} SEARCH/g) || []).length
+      + " edit(s), applied to main.py");
+    M.append(pre(d.edits));
+  } else if (d.parent != null && d.files && d.files["main.py"]) {
+    section("what changed vs the parent (computed — the model sent the "
+            + "whole file)");
+    try {
+      const p = await get(d.parent);
+      const before = (p.files || {})["main.py"];
+      if (before != null) {
+        const el = document.createElement("pre");
+        for (const [tag, line] of diff(before, d.files["main.py"])) {
+          const span = document.createElement("span");
+          span.className = tag === "+" ? "add" : tag === "-" ? "del"
+            : tag === "@" ? "hunk" : "";
+          span.textContent = (tag === "@" ? "" : tag) + line + "\n";
+          el.append(span);
+        }
+        M.append(el);
+      } else M.append(pre("(parent has no main.py to diff against)"));
+    } catch (e) { M.append(pre("(could not fetch parent: " + e + ")")); }
+  }
+
+  section("input — what the model received");
+  M.append(pre(d.sent || "(not recorded — this row predates it)"));
+
+  for (const [name, text] of Object.entries(d.files || {})) {
+    section("result — " + name + " (" + text.length + " chars)");
+    M.append(pre(name.endsWith("assets.py")
+      ? "(" + text.length + " bytes of baked art)" : text));
+  }
+}
+load();
+</script>
+</main>

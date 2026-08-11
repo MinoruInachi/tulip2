@@ -1249,6 +1249,22 @@ def dashboard() -> str:
         raise HTTPException(status_code=404, detail="No dashboard here")
 
 
+@app.get("/dashboard/gen/{rid}", response_class=HTMLResponse)
+def dashboard_gen(rid: str) -> str:
+    """One generation on its own page — request, context, art, edits or
+    a computed diff against the parent, and the result, all of it. The
+    dashboard's inline disclosure sat inside a table that reloads
+    itself every 20 seconds, so the thing being read kept being
+    destroyed under the reader; a page holds still, links, and can say
+    what a whole-file rewrite actually changed. The page fetches
+    /api/friend/gen/{rid} itself with the token the dashboard already
+    keeps in localStorage; `rid` is only read client-side."""
+    try:
+        return (HERE / "gen.html").read_text(encoding="utf-8")
+    except OSError:
+        raise HTTPException(status_code=404, detail="No dashboard here")
+
+
 @app.get("/api/friend/search")
 def search(q: str = "", limit: int = 30) -> dict:
     """What has anybody made? — the app store's query, available now.

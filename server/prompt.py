@@ -242,6 +242,10 @@ want. `apps/parallax.py` flies its ship this way and is worth reading.
 When you are given existing code, CHANGE IT — do not rewrite it. Keep
 its structure, its names and its style, and touch as little as you can.
 The user asked for one difference; give them exactly that difference.
+That includes ART: never fetch or add pictures for a change that did
+not ask for any, and never "improve" cosmetics nobody mentioned — a
+hitbox request that comes back with new wood-plank bars has ignored
+the person, not helped them.
 
 # Your answer
 

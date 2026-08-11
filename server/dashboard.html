@@ -101,56 +101,15 @@ async function load() {
            went, and ~6k if it was reprinted. -->
       <td class=s>${(r.tokens && r.tokens.out) ?? ""}</td>
       <td class=ip>${r.ip || ""}</td>`;
-    tr.onclick = async () => {
-      if (tr.nextSibling && tr.nextSibling.dataset
-          && tr.nextSibling.dataset.code) { tr.nextSibling.remove(); return; }
-      const d = await (await fetch("/api/friend/gen/" + r.id,
-                                   { headers: head() })).json();
-      const pre = document.createElement("tr");
-      pre.dataset.code = "1";
-      const files = Object.entries(d.files || {})
-        .map(([n, t]) => "# " + n + "\n" + (n.endsWith("assets.py")
-          ? "(" + t.length + " bytes of baked art)" : t)).join("\n\n");
-      // WHAT THE MODEL SENT COMES FIRST, and on a change that is the
-      // DIFF, not the file. Finding the two lines that moved in 216
-      // lines of result is doing the diff by eye — which is what this
-      // showed before, because the whole file was all that was stored.
-      // A rewrite has no edits and falls through to the file, as it
-      // must: there the whole file IS the answer.
-      const tk = d.tokens || {};
-      const cost = [d.secs != null ? d.secs + "s" : "",
-                    tk.out != null ? tk.out + " out" : "",
-                    tk.in != null ? tk.in + " in" : "",
-                    tk.cache ? tk.cache + " cached" : ""]
-                   .filter(Boolean).join("  ·  ");
-      const body = d.edits
-        ? "# what the model sent — " + (d.edits.match(/<<<<<<< SEARCH/g) || []).length
-          + " edit(s), applied to main.py\n\n" + d.edits
-          + "\n\n# ---- the result ----\n\n" + files
-        : files;
-      // ...AND WHAT WENT IN, which this showed one line of. `request` is
-      // the sentence somebody typed; the CONTEXT around it — the code
-      // being changed, and which pictures the folder already had, each
-      // id described — is most of what decides whether an answer was any
-      // good, and none of it was visible. Collapsed, because the answer
-      // is still the thing you open a row to read.
-      //
-      // The system prompt and the tool definitions are deliberately not
-      // stored: they are identical on every row and would be most of the
-      // database. This is the user turn, verbatim.
-      const sent = d.sent
-        ? '<details style="margin:6px 0"><summary class=s>input · '
-          + d.sent.length + ' chars — what the model received</summary>'
-          + '<pre>' + d.sent.replace(/</g, "&lt;") + '</pre></details>'
-        : '<div class=s style="margin:6px 0">(input not recorded — this '
-          + 'row predates it)</div>';
-      pre.innerHTML = '<td colspan=8>'
-        + (cost ? '<div class=s style="margin:4px 0">' + cost + '</div>' : "")
-        + sent
-        + '<pre>' + (body || "(nothing)").replace(/</g, "&lt;")
-        + "</pre></td>";
-      tr.after(pre);
-    };
+    // A NEW PAGE, not an inline disclosure. The old expansion was a
+    // row inserted into this very table — which load() rebuilds every
+    // 20 seconds, destroying whatever was being read under the reader.
+    // The page (/dashboard/gen/{id}) holds still, shows EVERYTHING —
+    // the input, the art, the edits or a computed diff against the
+    // parent, and the result — and can be kept open beside the next
+    // one. Middle-click and cmd-click work because it is a real link.
+    tr.style.cursor = "pointer";
+    tr.onclick = () => window.open("/dashboard/gen/" + r.id, "_blank");
     $("rows").append(tr);
   }
 }
