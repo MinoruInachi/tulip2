@@ -147,6 +147,13 @@ Five hooks, all optional:
   channel on a colour. Where a call takes a paint you may pass
   `(colour, alpha)` — `img.circle(32, 32, 30, (surfer.rgb(255,70,10), 60))`
   — and `surfer.rgb(r, g, b, a)` is a TypeError.
+- **A GROUP CANNOT ROTATE, MIRROR OR SCALE.** Transforms live on
+  sprites and filmstrips only; `group.rot = 90` raises TypeError. To
+  turn a character with an attached hitbox, set `.rot`/`.mirror_x` on
+  EACH sprite and reposition the attachment for the facing — a group is
+  a position parent, nothing more. (`rot` is a quarter turn
+  counter-clockwise on screen, and a rotated sprite reads its `.w`/`.h`
+  back swapped.)
 - **COLLISION DETECTION IS `a.hits(b)`.** Every node has it: do the two
   nodes overlap ON THE INK, in ABSOLUTE coordinates — a sprite's
   transparent pixels do not collide, so a diagonal sword collides where
