@@ -93,10 +93,23 @@ plutil -replace CFBundleVersion -string "$BUILD_NUM" "$APP/Info.plist"
 # and fails wanting a "3rd Party Mac Developer Installer" identity —
 # the exporter reads the platform off the APP, not the archive.
 SDKV=$(xcrun --sdk iphoneos --show-sdk-version)
+SDKB=$(xcrun --sdk iphoneos --show-sdk-build-version)
+XCB=$(xcodebuild -version | awk '/Build version/{print $3}')
+# DTXcode is the version with the dots squeezed out: 26.1.1 -> 2611
+XCV=$(xcodebuild -version | awk '/^Xcode/{split($2,v,"."); printf "%d%d%d", v[1], v[2], v[3]}')
 plutil -replace CFBundleSupportedPlatforms -json '["iPhoneOS"]' "$APP/Info.plist"
 plutil -replace DTPlatformName -string iphoneos "$APP/Info.plist"
 plutil -replace DTPlatformVersion -string "$SDKV" "$APP/Info.plist"
 plutil -replace DTSDKName -string "iphoneos$SDKV" "$APP/Info.plist"
+# ...and the TOOLCHAIN stamps. App Store Connect reads these to decide
+# what built the app; a plist without them was refused as "a beta
+# version of Xcode" with a release Xcode doing the building.
+plutil -replace DTXcode -string "$XCV" "$APP/Info.plist"
+plutil -replace DTXcodeBuild -string "$XCB" "$APP/Info.plist"
+plutil -replace DTPlatformBuild -string "$SDKB" "$APP/Info.plist"
+plutil -replace DTSDKBuild -string "$SDKB" "$APP/Info.plist"
+plutil -replace DTCompiler -string com.apple.compilers.llvm.clang.1_0 "$APP/Info.plist"
+plutil -replace BuildMachineOSBuild -string "$(sw_vers -buildVersion)" "$APP/Info.plist"
 # a 64-bit binary must SAY so, apparently
 plutil -replace UIRequiredDeviceCapabilities -json '["arm64"]' "$APP/Info.plist"
 
