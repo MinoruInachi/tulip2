@@ -294,6 +294,10 @@ def _bar():
         _taskbar[0] = taskbar
     return _taskbar[0]
 _popup = [None]         # the launcher, when open
+_overlay = [None]       # machine chrome over the APP area (vpad.py's pad):
+                        # fronted with the bar so a newly started app's
+                        # group cannot bury it
+_overlay_tick = [None]  # ...and its per-frame poll, run from tick()
 _hl = [None]            # the launcher row lit under a finger
 _scrim = [None]         # the tap-anywhere-else catcher, while it is open
 _panel_img = [None]     # the launcher's backing image — freed by hand, see below
@@ -461,7 +465,7 @@ FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon", "art",
                   "shaders", "solitaire",
                   "space", "ssh", "sshclient", "sshcrypt", "synth", "task",
                   "tb303", "textscale", "tracker",
-                  "voices", "widgets", "wifi", "world", "worldnet")
+                  "voices", "vpad", "widgets", "wifi", "world", "worldnet")
 # ...plus these on the DEVICE only, and they are the only three that
 # differ: two benchmarks and a frame profiler, all of which measure a
 # board and none of which is an app (they print rather than present, so
@@ -1137,6 +1141,8 @@ def tick():
     launcher_tick()
     alert_tick()
     pick_tick()
+    if _overlay_tick[0] is not None:
+        _overlay_tick[0]()       # the virtual pad's touch poll (vpad.py)
     scr = _current[0]
     quit_it, switch = _take_hotkeys()
     if switch and scr is not None:
@@ -1649,6 +1655,11 @@ class UIScreen:
 
 # ------------------------------------------------------------------ chrome
 def _front_bar():
+    # the overlay (the virtual pad) first, so it rides above every app
+    # group but below the bar and the launcher panel
+    if _overlay[0] is not None:
+        _overlay[0].detach()
+        surfer.screen().add(_overlay[0])
     _bar().front()
     # the bar sits above the scrim, so its buttons still work with the
     # launcher open; the panel goes above both

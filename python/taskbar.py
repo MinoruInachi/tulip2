@@ -699,7 +699,8 @@ def _build():
     _followed[0] = cur
     paged = pages > 1
 
-    room = ui.W - ctrl_w() - PAD * 2 - x - ((PAGE_W + PAD) if paged else 0)
+    room = ui.W - ctrl_w() - PAD * 2 - x - ((PAGE_W + PAD) if paged else 0) \
+        - _glass_w()
     # Divided by the apps there ARE, not by the slots there could be —
     # but capped at SLOTS, so both pages of a full bar agree on a width
     # and switching pages does not resize every button under your finger.
@@ -723,7 +724,50 @@ def _build():
                 _flip_page, center=True)
         x += PAGE_W + PAD
 
+    _glass(g)
     _controls(g)
+
+
+def _glass_w():
+    """Room the glass-input squares take, 0 on machines that have none.
+
+    Gated on `surfer.screen_keyboard()` answering at all: where the
+    platform has no screen keyboard (the desktop, the P4, a browser) the
+    keyboard toggle can only do nothing and the virtual pad has real
+    keys to lose to, so neither button exists and every existing layout
+    is untouched."""
+    if surfer.screen_keyboard() is None:
+        return 0
+    return (SQ + SQ_PAD * 2) * 2
+
+
+def _kb_tap():
+    shown = surfer.screen_keyboard()
+    if shown is not None:
+        surfer.screen_keyboard(not shown)
+
+
+def _pad_tap():
+    import vpad
+    vpad.toggle()
+    build()          # the button's sunken state has to follow the pad
+
+
+def _glass(g):
+    """The two glass-input squares, left of the tray: summon or dismiss
+    the platform's screen keyboard, and toggle the on-glass gamepad
+    (vpad.py). iOS today; anything whose input is the glass tomorrow.
+
+    Text legends rather than baked icons — the generator fallback the
+    Apps and REPL squares already have, promoted to the whole design
+    for two buttons whose words are shorter than their pictures."""
+    if not _glass_w():
+        return
+    import vpad
+    x = ui.W - ctrl_w() - PAD - _glass_w()
+    x = _square(g, x, None, "kb", _kb_tap,
+                sunken=bool(surfer.screen_keyboard()))
+    _square(g, x, None, "pd", _pad_tap, sunken=vpad.on())
 
 
 def _flip_page():

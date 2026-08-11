@@ -52,6 +52,9 @@ module("fs.py", base_path=PY)
 module("pysh.py", base_path=PY)
 # the strip along the bottom: Apps, REPL, a slot per running app, clock
 module("taskbar.py", base_path=PY)
+# the on-glass gamepad, toggled from the bar where the input IS the
+# glass (iOS); inert elsewhere, so it freezes everywhere
+module("vpad.py", base_path=PY)
 # an app's picture, in the bar and the launcher. appicon.py is the
 # lookup (a user PNG first, then the baked atlas); app_icons.py is the
 # atlas, baked by tools/gen_app_icons.py.
