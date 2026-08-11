@@ -456,6 +456,7 @@ FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon", "art",
                   "fontshow", "forest",
                   "friend", "gamma9001", "midi", "midicontrol", "midimon",
                   "music", "nes", "net", "padtest", "paint", "parallax",
+                  "pattern",
                   "pixie", "prefs", "pulse", "rally", "servers", "settings",
                   "shaders", "solitaire",
                   "space", "ssh", "sshclient", "sshcrypt", "synth", "task",
@@ -539,7 +540,8 @@ def modules():
 FROZEN_APPS = ("amyboard", "atlas", "audioview", "editor", "files",
                "fontshow", "forest", "friend", "gamma9001",
                "midicontrol", "midimon", "nes", "padtest", "paint",
-               "parallax", "pixie", "pulse", "rally", "settings", "shaders",
+               "parallax", "pattern", "pixie", "pulse", "rally", "settings",
+               "shaders",
                "solitaire",
                "space", "ssh", "tb303", "textscale", "tracker", "voices",
                "widgets", "world")
@@ -1748,7 +1750,7 @@ def launcher_sub():
 # print rather than present and were never apps.
 LAUNCHER_GROUPS = (
     ("Music", ("amyboard", "audioview", "gamma9001", "midicontrol",
-               "midimon", "tb303", "tracker", "voices")),
+               "midimon", "pattern", "tb303", "tracker", "voices")),
     ("Demos", ("fontshow", "forest", "padtest", "paint", "pulse",
                "shaders", "space", "textscale", "widgets")),
     ("Games", ("solitaire", "rally", "parallax", "nes")),

@@ -134,6 +134,9 @@ module("voices.py", base_path=APPS)
 module("voices_patches.py", base_path=GEN)
 # a four-channel pattern tracker, all of it on one textgrid
 module("tracker.py", base_path=APPS)
+# a four-voice piano-roll pattern sequencer: draw notes with a finger,
+# 32 8th-note steps in AMY's C sequencer, one slot per step
+module("pattern.py", base_path=APPS)
 # the TB-303: one AMY osc through a resonant lowpass, on the real panel
 module("tb303.py", base_path=APPS)
 # ten faders and ten knobs sending MIDI CC, each one assignable
