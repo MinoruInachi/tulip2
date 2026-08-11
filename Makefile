@@ -540,6 +540,16 @@ test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) $(abspath tools/test_synth.py)
 
+# gamma9001's export: a beat as a self-contained .py module. The module
+# it writes is imported from a scratch dir and driven for real against
+# the same allocator gamma9001 holds — collisions are the whole point —
+# and the panel is driven through surfer's touch and key queues, since a
+# name field a test assigns to passes on an app nobody can type into.
+.PHONY: test-gamma-export
+test-gamma-export: mac $(GAMMA_SOUNDS) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		$(MPY_RUN) $(abspath tools/test_gamma_export.py)
+
 # The task bar, headless: slot layout at every app count, which button is
 # sunken, close boxes, and that a full node pool cannot break switching.
 # Bare UIScreens rather than real apps -- eight real ones do not fit in

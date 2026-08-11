@@ -2873,6 +2873,62 @@ Two things measured while converting it, both worth not re-deriving:
   steps on a sample change, but only because the new sample's ROOT note
   moved — not because the events knew what they were playing.
 
+**A PATTERN HAS A LENGTH, AND IT IS THE PATTERN'S OWN.** The strip over
+the pad columns is an orange capsule on a dim 16-step track, sharing the
+columns' geometry (PAD_X/PAD_PITCH — one source, or its taps drift off
+the pads they name): tap a column and the pattern loops there, 7 and 15
+being the interesting ones, 16 the default and the maximum. Steps past
+the length are DIMMED, NOT CLEARED — the state keeps, so lengthening
+again is non-destructive — while their sequencer tags are deleted and
+every kept event's period becomes `length * TICK`, which is what makes
+the C sequencer loop short with no Python in the path; the playhead
+wraps with the same arithmetic. Stored per pattern (`state["lengths"]`,
+so a 7-long pattern 1 sits beside a 15-long pattern 2), carried by
+copy/paste, reset by clear. The capsule is ONE image redrawn on change
+— a rect cannot be resized (rally's note) and length changes at tap
+rate, not frame rate — opaque over the background so "rounded" is just
+drawing the background back. The strip is FIXED above the scrollview
+rather than a row of it (chrome overlapping a fast_scroll view is
+repaired at scroll rate), and it detaches with the rows when the
+controls page is up, or it would peek through the gaps between that
+page's panels.
+
+**AND A BEAT CAN LEAVE THE APP ENTIRELY.** gamma9001's pattern page has
+an `export` button — a name and a folder, pixie's Save As shape down to
+the armed overwrite — and what it writes is a self-contained MODULE:
+drop `beats.py` in a game's folder, `import beats; beats.start()` in
+`build()`, `beats.pattern(3)` to switch, `stop()`, `release()` on quit.
+`update()` exists for VISUALS (the current step, None while stopped);
+sound needs no per-frame call, because the pattern rides AMY's C
+sequencer like everything else here. Four decisions in the file it
+writes:
+
+- **It allocates through synth.py under its own `__name__`**, so it
+  plays beside gamma9001 itself, or two exports play beside each other.
+  Import allocates NOTHING — `start()` does — so a game that ships a
+  beat it never plays pays nothing for it.
+- **Only patterns with a lit step go out, and only the channels those
+  patterns use** — an importer should not pay eight synths for a kick
+  and a hat. Pattern keys are the UI's 1-based button numbers, so what
+  the pattern page shows is what a game passes to `pattern()`. Each
+  pattern's LENGTH rides with it (`LENGTHS = {3: 7}`, 16 where
+  unlisted); the rows keep all 16 steps of state and the module plays
+  only the first `length` of them, on the short loop — gamma9001's own
+  non-destructive rule, surviving the export.
+- **A whole beat is at most 16 slots — one per STEP, not per pad**:
+  every channel hitting a tick rides one tag as `set_many()` payload,
+  which is the case that API was added for.
+- **The FX rack stays home.** One reverb belongs to the whole machine,
+  and a game's soundtrack grabbing it would be gamma9001 reaching out of
+  a file it already left. BPM does travel — `start()` asserts it, and
+  `start(tempo=False)` is the opt-out for a game that adopts the
+  machine's clock instead.
+
+`make test-gamma-export` imports what the panel wrote and plays it
+beside the app. tracker and tb303 want the same button eventually;
+the module surface (start / pattern / stop / update / release) is the
+contract to keep when they get it.
+
 Other pieces:
 
 - `synth.adopt(10)` **shares** one of AMY's standing synths — parallax
@@ -5622,6 +5678,12 @@ make test-vt      # the VT parser on its own, which is what an ssh
 make test-synth   # headless: gamma9001 AND parallax alive at once,
                   # the AMY numbers they got checked for collisions and
                   # a switch cycle checked for symmetry
+make test-gamma-export # gamma9001's export: the module it writes,
+                  # imported from a scratch dir and driven for real --
+                  # no collisions with its maker, import allocates
+                  # nothing, stop() mutes only its own slots -- and the
+                  # panel through surfer's touch and key queues, the
+                  # armed overwrite and ^Q included
 make test-rally   # headless: 40 whole games of Rally 1000, both sides
                   # played by its own AI, the deck counted after every card
 make test-rally-ui # ... and its HAND, driven by real taps: the two marks
@@ -5778,7 +5840,8 @@ make test-web     # ... in a REAL headless Chrome, driven over the
 `make test-emoji`, `make test-pick`, `make test-files`, `make test-ssh`,
 `make test-vt`,
 `make test-pixie`, `make test-anim`, `make test-api`, `make test-crash`,
-`make test-stdin`, `make test-nes`, `make test-timer`
+`make test-stdin`, `make test-nes`, `make test-timer`,
+`make test-gamma-export`
 and `make lint` must
 stay green (`test-nes` skips itself where there is no ROM).
 `make test-web` too, on a machine with a browser and emscripten — it

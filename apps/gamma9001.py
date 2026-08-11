@@ -15,6 +15,7 @@
 # Web (no AMY at all): the UI runs silent, same as the old demo —
 # synth.py drops the sends, so there is only one code path here.
 import math
+import os
 import time
 import sys
 
@@ -49,7 +50,17 @@ NUM_PATTERNS = 16
 ROW_H = 92
 
 TICK = 12                    # 48 PPQ -> a 16th is 12 ticks
-LOOP = NUM_STEPS * TICK
+LOOP = NUM_STEPS * TICK      # the 16-step loop; a short pattern loops
+                             # at cur_len() * TICK instead
+
+# Pad column geometry — one source for the rows AND the length strip
+# above them, or the strip's taps drift off the columns they name.
+PAD_X = 396
+PAD_PITCH = 38
+PAD_W = 34
+LEN_Y = 52                   # the strip: between the top bar and the rows
+LEN_H = 30
+LEN_W = (NUM_STEPS - 1) * PAD_PITCH + PAD_W
 
 # The AMY numbers this app plays on are ALLOCATED, not picked. One synth
 # per channel and one sequencer slot per pad — 128 of them, which is
@@ -141,6 +152,12 @@ C_PAD = [surfer.rgb(36, 26, 62),           # off  #241a3e
 C_PAD_BEAT = surfer.rgb(44, 32, 80)        # #2c2050
 C_PAD_PLAY = surfer.rgb(160, 140, 200)     # #a08cc8 playhead
 C_MARK = surfer.rgb(122, 107, 163)         # #7a6ba3
+# Steps past the pattern's length: DIMMED, NOT CLEARED — the state keeps,
+# so lengthening again is non-destructive. A lit pad out there still
+# shows which of hit/accent it is holding, just quieter about it.
+C_PAD_OVER = [surfer.rgb(26, 19, 44),      # off, out of the loop
+              surfer.rgb(122, 72, 22),     # a kept hit
+              surfer.rgb(122, 58, 44)]     # a kept accent
 C_LIST = surfer.rgb(23, 16, 43)            # #17102b chooser rows
 C_LIST_SEL = surfer.rgb(85, 68, 127)       # #55447f
 
@@ -174,19 +191,29 @@ state = {
     "pattern": 0, "step": 0,
     "patterns": [[[0] * NUM_STEPS for _ in range(NUM_CH)]
                  for _ in range(NUM_PATTERNS)],
+    # per PATTERN, because a 7-long pattern 1 beside a 15-long pattern 2
+    # is the point; 16 is the default and the maximum
+    "lengths": [NUM_STEPS] * NUM_PATTERNS,
     "channels": [dict([(d[0], d[3]) for d in CH_KNOB_DEFS],
                       sample=DEFAULT_KIT[c]) for c in range(NUM_CH)],
 }
 
 
 # ------------------------------------------------------------------ sound
+def cur_len():
+    """The CURRENT pattern's length in steps, 1..16."""
+    return state["lengths"][state["pattern"]]
+
+
 def snd_step(ch, step):
     """(Re)write the sequencer event for one step of one channel; a step
-    that's off deletes its tag. This is the whole audio path — the C
-    sequencer replays these on its own clock."""
+    that's off — or past the pattern's length — deletes its tag. This is
+    the whole audio path: the C sequencer replays these on its own
+    clock, and a short pattern loops because every kept event's period
+    IS the length, not because any Python counts."""
     slot = _slot(ch, step)
     v = state["patterns"][state["pattern"]][ch][step]
-    if not v:
+    if not v or step >= cur_len():
         seq.clear(slot)
         return
     c = state["channels"][ch]
@@ -207,7 +234,7 @@ def snd_step(ch, step):
         kw["filter_type"] = amy.FILTER_LPF
         kw["filter_freq"] = int(cut)
         kw["resonance"] = c["Res"]
-    seq.set(slot, tick=tick, period=LOOP, **kw)
+    seq.set(slot, tick=tick, period=cur_len() * TICK, **kw)
 
 
 def snd_channel(ch):
@@ -272,6 +299,215 @@ def snd_stop_all():
     ask to be stopped just because the drum machine closed."""
     snd.release()
     synth.send(sequencer_run=1)
+
+
+# ------------------------------------------------- export: a beat is a .py
+# The pattern as a MODULE somebody else's app imports: drop beats.py in a
+# game's folder, `import beats`, `beats.start()` in build and the drums
+# play from AMY's C sequencer with no per-frame call — update() exists
+# for VISUALS (the current step), not for sound. Self-contained: it
+# allocates its own synths and slots through synth.py under its own
+# module name, so it runs beside gamma9001 itself, or a tb303, without
+# either knowing.
+#
+# What goes out is what the sound needs and nothing machine-wide: bpm
+# (start() asserts it, tempo=False opts out) and shuffle travel, the FX
+# rack does not — one reverb belongs to the whole machine, and a game's
+# soundtrack grabbing it would be gamma9001 reaching out of a file it
+# already left. Only patterns with a lit step are exported, and only the
+# channels those patterns use — an importer should not pay eight synths
+# for a kick and a hat. One sequencer slot per STEP, not per pad:
+# every channel hitting that tick rides one tag as set_many() payload,
+# so a whole beat costs at most 16 of the machine's 1024 slots.
+
+_EXPORT_BODY = '''
+TICK = 12                    # 48 PPQ: a 16th note is 12 ticks
+
+_loop = 16 * TICK            # the CURRENT pattern's loop, in ticks
+_snd = None
+_seq = None
+_chans = None
+_playing = False
+
+
+def _setup():
+    global _snd, _seq, _chans
+    if _snd is not None:
+        return
+    _snd = synth.Group(__name__)
+    _chans = [_snd.Synth(polyphony=1, patch_string="v0w7p%dZ" % c[1])
+              for c in CHANNELS]
+    _seq = _snd.Seq(16)
+    _seq.mute()              # armed, silent until start()
+
+
+def pattern(n):
+    """Write pattern n (a PATTERNS key) into the sequencer. Live: the
+    bar keeps its place, so switching mid-song lands on the beat."""
+    global _current, _loop
+    if n not in PATTERNS:
+        print("%s: no pattern %s (have %s)"
+              % (__name__, n, sorted(PATTERNS)))
+        return
+    _setup()
+    _current = n
+    length = LENGTHS.get(n, 16)
+    _loop = length * TICK
+    _seq.clear_all()
+    for step in range(length):
+        msgs = []
+        for ci, row in enumerate(PATTERNS[n]):
+            v = row[step]
+            if not v:
+                continue
+            _nm, _preset, note, vol, pan, cut, res = CHANNELS[ci]
+            kw = {"synth": _chans[ci].number, "note": note,
+                  "vel": vol * (1.5 if v == 2 else 1.0), "pan": pan}
+            if cut is not None:
+                kw["filter_type"] = synth.amy.FILTER_LPF
+                kw["filter_freq"] = cut
+                kw["resonance"] = res
+            msgs.append(kw)
+        if msgs:
+            tick = step * TICK
+            if step % 2:
+                tick += int(TICK * 0.5 * SHUFFLE)
+            _seq.set_many(step, msgs, tick=tick, period=_loop)
+
+
+def start(n=None, tempo=True):
+    """Allocate (first time), set the tempo and play from bar 1.
+    `tempo=False` leaves the machine's tempo alone — there is only one,
+    shared by every app on the clock."""
+    global _playing
+    _setup()
+    if tempo:
+        synth.tempo(BPM)
+    pattern(_current if n is None else n)
+    _seq.unmute()
+    synth.send(reset=synth.amy.RESET_TIMEBASE)   # a start button's right
+    synth.send(sequencer_run=1)
+    _playing = True
+
+
+def stop():
+    """Silence. The events are remembered; start() puts them back."""
+    global _playing
+    _playing = False
+    if _seq is not None:
+        _seq.mute()
+    if _chans is not None:
+        for c in _chans:
+            c.all_off()
+
+
+def update():
+    """OPTIONAL, for visuals: the current step (0 up to the pattern's
+    length), or None while stopped. Sound needs no per-frame call — the
+    pattern runs in AMY's C sequencer whatever your frame() is doing.
+    (With no AMY there is no clock, and a playing beat reads as step 0.)"""
+    if not _playing:
+        return None
+    return (synth.seq_tick() % _loop) // TICK
+
+
+def release():
+    """Give the synths and sequencer slots back — your app's quit."""
+    global _snd, _seq, _chans, _playing
+    _playing = False
+    if _snd is not None:
+        _snd.release()
+    _snd = _seq = _chans = None
+'''
+
+
+def _mod_name_ok(nm):
+    """A name `import` will take: letters, digits, _, not digit-first.
+    (MicroPython has no str.isidentifier, hence the walk.)"""
+    if not nm or nm[0].isdigit():
+        return False
+    for c in nm:
+        if not (c.isalpha() or c.isdigit() or c == "_"):
+            return False
+    return True
+
+
+def export_text(name):
+    """The exported module's source, or None with nothing lit anywhere.
+    Pattern keys are the UI's 1-based button numbers, so what you see on
+    the pattern page is what a game passes to pattern()."""
+    pats = [p for p in range(NUM_PATTERNS)
+            if any(any(row) for row in state["patterns"][p])]
+    if not pats:
+        return None
+    used = [ch for ch in range(NUM_CH)
+            if any(state["patterns"][p][ch][st]
+                   for p in pats for st in range(NUM_STEPS))]
+    first = pats[0] + 1
+    out = [
+        '"""%s -- a Gamma 9001 pattern, exported from Tulip 5.' % name,
+        "",
+        "Self-contained: it allocates its own synths and sequencer slots",
+        "through synth.py, so it plays beside whatever else is running.",
+        "",
+        "    import %s" % name,
+        "    %s.start()        # tempo, pattern %d, playing" % (name, first),
+        "    %s.pattern(n)     # switch patterns; the bar keeps its place"
+        % name,
+        "    %s.stop()         # silence -- start() resumes" % name,
+        "    %s.release()      # hand the numbers back: your app's quit"
+        % name,
+        "",
+        "update() is OPTIONAL: the pattern runs in AMY's C sequencer, so",
+        "sound needs no per-frame call. Call it for visuals -- it returns",
+        "the current step (0..15), or None while stopped.",
+        '"""',
+        "import synth",
+        "",
+        "BPM = %d" % state["bpm"],
+        "SHUFFLE = %s" % repr(round(state["shuffle"], 3)),
+        "",
+        "# (sound, preset, note, vol, pan, cutoff_hz or None, resonance)",
+        "CHANNELS = [",
+    ]
+    for ch in used:
+        c = state["channels"][ch]
+        snm, preset, root, _hdr = SOUNDS[c["sample"]]
+        cut = int(2 ** c["Cut"])
+        out.append("    (%r, %d, %d, %s, %s, %s, %s)," % (
+            snm, preset, root + int(round(c["Pit"])),
+            repr(round(c["Vol"], 3)), repr(round(c["Pan"], 3)),
+            "None" if cut >= 15800 else str(cut),
+            repr(round(c["Res"], 3))))
+    out.append("]")
+    out.append("")
+    out.append("# pattern (gamma9001's 1-based buttons) -> a row of 16")
+    out.append("# steps per channel: 0 off, 1 hit, 2 accent")
+    out.append("PATTERNS = {")
+    for p in pats:
+        out.append("    %d: [" % (p + 1))
+        for ch in used:
+            out.append("        %s," % str(state["patterns"][p][ch]))
+        out.append("    ],")
+    out.append("}")
+    out.append("")
+    out.append("# pattern -> its length in steps; 16 (the maximum) where")
+    out.append("# unlisted. The rows above keep all 16 steps of state --")
+    out.append("# only the first `length` of them play, gamma9001's own")
+    out.append("# non-destructive rule.")
+    out.append("LENGTHS = {%s}" % ", ".join(
+        "%d: %d" % (p + 1, state["lengths"][p])
+        for p in pats if state["lengths"][p] != NUM_STEPS))
+    out.append("")
+    out.append("_current = %d" % first)
+    out.append(_EXPORT_BODY.rstrip())
+    return "\n".join(out) + "\n"
+
+
+# The app says what it drew — surfer nodes cannot be walked from Python,
+# so the export panel reports itself here: taskbar.layout()'s answer.
+export_view = {"open": False, "dir": None, "armed": False, "note": "",
+               "name_ti": None, "layout": {}}
 
 
 # ------------------------------------------------------------------ ui
@@ -350,10 +586,13 @@ class Pad:
 
     def refresh(self):
         v = self.val()
+        over = self.step >= cur_len()      # kept, not played: dim it
         if v:
-            c = C_PAD[v]
+            c = C_PAD_OVER[v] if over else C_PAD[v]
         elif self.lit:
             c = C_PAD_PLAY
+        elif over:
+            c = C_PAD_OVER[0]
         elif self.step % 4 == 0:
             c = C_PAD_BEAT
         else:
@@ -425,7 +664,12 @@ class Gamma9001(ui.App):
         # repaired — so a full-width view put the bar over its own shift and
         # repainted it at scroll rate. Measured: 43-67ms/frame full-width,
         # 24-39ms with the gutter, 4.8-7.8ms with no bar at all.
-        sv = surfer.scrollview(0, 52, W - 16, ROWS_BOT - 52)
+        # ...below the LENGTH STRIP, which is FIXED rather than a row of
+        # the scroll: it is chrome about the whole pattern, and anything
+        # overlapping a fast_scroll view is repaired at scroll rate
+        # (surf_damage_above) — above it, nothing intersects the shift.
+        rows_top = LEN_Y + LEN_H + 2
+        sv = surfer.scrollview(0, rows_top, W - 16, ROWS_BOT - rows_top)
         root.add(sv)
         sv.fast_scroll(True)
         # the rows already leave a 16px gutter on the right (they are W - 16
@@ -458,8 +702,66 @@ class Gamma9001(ui.App):
                 GKnob(sv, kx, y + 2, lbl, lo, hi, dv, fmt, on_change)
             row_pads = []
             for st in range(NUM_STEPS):
-                row_pads.append(Pad(sv, 396 + st * 38, y + 22, ch, st))
+                row_pads.append(Pad(sv, PAD_X + st * PAD_PITCH, y + 22,
+                                    ch, st))
             pads.append(row_pads)
+
+        # ---------------- pattern length: an orange line over the pads
+        # A capsule on a dim 16-step track, aligned with the columns
+        # below: tap a column and the pattern loops there — 7 and 15 are
+        # the interesting ones. ONE image redrawn on change (a rect
+        # cannot be resized — rally's note, and length changes at tap
+        # rate, not frame rate), opaque over C_BG so "rounded" is just
+        # drawing the background back (rally's un-draw rule).
+        len_strip = surfer.group(0, LEN_Y)
+        len_lbl = surfer.label("length 16", 10, 7, C_DIM, FONT_SMALL)
+        len_strip.add(len_lbl)
+        len_img = surfer.image_new(LEN_W, LEN_H)
+        len_img.fill(C_BG, 0, 0, LEN_W, LEN_H)
+        len_spr = surfer.sprite(len_img, PAD_X, 0)
+        len_strip.add(len_spr)
+        self.len_spr, self.len_img = len_spr, len_img   # for closing()
+
+        def len_redraw():
+            n = cur_len()
+            cy = LEN_H // 2
+            r = 6
+            end = (n - 1) * PAD_PITCH + PAD_W
+            len_img.fill(C_BG, 0, 0, LEN_W, LEN_H)
+            len_img.fill(C_PAD_BEAT, 0, cy - 2, LEN_W, 4)   # the track
+            len_img.circle(r, cy, r, C_PAD[1])
+            len_img.circle(end - r, cy, r, C_PAD[1])
+            len_img.fill(C_PAD[1], r, cy - r, end - 2 * r, 2 * r)
+            len_spr.damage()
+            len_lbl.set_text("length %d" % n)
+
+        def set_length(n):
+            if n < 1 or n > NUM_STEPS or n == cur_len():
+                return
+            state["lengths"][state["pattern"]] = n
+            len_redraw()
+            for row in pads:
+                for p in row:
+                    p.refresh()
+            snd_pattern()      # every kept event's period is the length
+
+        len_down = [0, 0]
+
+        def len_touch(phase, x, y):
+            # tappable()'s slop test, with the coordinate kept: WHERE you
+            # tapped is the answer. The group sits at x=0 so the column
+            # arithmetic is the same whether x arrives local or global.
+            if phase == surfer.TOUCH_DOWN:
+                len_down[0], len_down[1] = x, y
+            elif phase == surfer.TOUCH_UP:
+                dx, dy = x - len_down[0], y - len_down[1]
+                if dx * dx + dy * dy < 36 and x >= PAD_X:
+                    set_length(min(NUM_STEPS,
+                                   (x - PAD_X) // PAD_PITCH + 1))
+        len_strip.set_clip(W - 16, LEN_H)   # a group needs a clip to be hit
+        len_strip.on_touch = len_touch
+        root.add(len_strip)
+        len_redraw()
 
         # starter beat: four-on-the-floor + snare + hats
         pat0 = state["patterns"][0]
@@ -564,6 +866,7 @@ class Gamma9001(ui.App):
             state["pattern"] = idx
             pat_mark.x_pos = px + 8 + (idx % 4) * 56
             pat_mark.y_pos = 38 + (idx // 4) * 36
+            len_redraw()           # the length is the pattern's own
             for row in pads:
                 for p in row:
                     p.refresh()
@@ -581,16 +884,20 @@ class Gamma9001(ui.App):
         for b in (copy_b, paste_b, clear_b):
             page2.add(b)
         clipboard = [[0] * NUM_STEPS for _ in range(NUM_CH)]
+        clipboard_len = [NUM_STEPS]
 
         def copy_cb(_v):
             pat = state["patterns"][state["pattern"]]
             for c in range(NUM_CH):
                 clipboard[c] = list(pat[c])
+            clipboard_len[0] = cur_len()   # the length is part of the pattern
 
         def paste_cb(_v):
             pat = state["patterns"][state["pattern"]]
             for c in range(NUM_CH):
                 pat[c] = list(clipboard[c])
+            state["lengths"][state["pattern"]] = clipboard_len[0]
+            len_redraw()
             for row in pads:
                 for p in row:
                     p.refresh()
@@ -601,6 +908,8 @@ class Gamma9001(ui.App):
             for c in range(NUM_CH):
                 for s in range(NUM_STEPS):
                     pat[c][s] = 0
+            state["lengths"][state["pattern"]] = NUM_STEPS   # a fresh one
+            len_redraw()
             for row in pads:
                 for p in row:
                     p.refresh()
@@ -608,6 +917,146 @@ class Gamma9001(ui.App):
         copy_b.callback = copy_cb
         paste_b.callback = paste_cb
         clear_b.callback = clear_cb
+
+        # ---------------- export: the pattern as a .py module
+        # The panel is pixie's Save As shape: a name (a textinput fed
+        # from frame() — it has no keyboard of its own) and a folder
+        # through ui.pick(dirs=True), with the overwrite ARMED rather
+        # than refused or silently taken. Built lazily, opened and
+        # closed by add/detach — the chooser's idiom, one screen up.
+        exp_parts = []
+        exp_where = [None]
+        exp_note = [None]
+
+        def exp_say(s):
+            # a label cannot be read back, so the reporter keeps the text
+            export_view["note"] = s
+            if exp_note[0] is not None:
+                exp_note[0].set_text(s)
+
+        def set_export_dir(path):
+            """ui.pick's answer — absolute, the picker's contract."""
+            export_view["dir"] = path
+            export_view["armed"] = False
+            if exp_where[0] is not None:
+                exp_where[0].set_text(path)
+
+        def close_export():
+            export_view["open"] = False
+            for n in exp_parts:
+                n.detach()
+
+        def export_go():
+            nm = (export_view["name_ti"].text or "").strip()
+            if nm.endswith(".py"):
+                nm = nm[:-3]
+            if not _mod_name_ok(nm):
+                exp_say("a module name: letters, digits, _")
+                return
+            text = export_text(nm)
+            if text is None:
+                exp_say("nothing to export - no steps are lit")
+                return
+            path = (export_view["dir"] or ".").rstrip("/") + "/" + nm + ".py"
+            exists = False
+            try:
+                os.stat(path)
+                exists = True
+            except OSError:
+                pass
+            if exists and not export_view["armed"]:
+                # the settings reboot button's two-tap shape: any edit to
+                # the name or a new folder disarms it
+                export_view["armed"] = True
+                exp_say("%s.py exists - export again to replace it" % nm)
+                return
+            try:
+                f = open(path, "w")
+                f.write(text)
+                f.close()
+            except OSError as e:
+                exp_say("could not write: %s" % e)
+                return
+            try:
+                import fs
+                fs.sync()    # IndexedDB on web: durable before a close
+            except ImportError:
+                pass
+            export_view["armed"] = False
+            exp_say("exported - import %s; %s.start()" % (nm, nm))
+
+        def build_export():
+            pw, ph = 560, 250
+            exx = (W - pw) // 2
+            exy = (H - ph) // 2
+            scrim = surfer.group(0, 0)
+            scrim.set_clip(W, H)
+
+            def scrim_touch(phase, _x, _y):
+                if phase == surfer.TOUCH_UP:
+                    close_export()
+            scrim.on_touch = scrim_touch
+            g = surfer.group(exx, exy)
+            g.add(surfer.rect(0, 0, pw, ph, C_TOP))
+            g.add(surfer.rect(2, 2, pw - 4, ph - 4, C_PANEL))
+            g.add(surfer.label("export the pattern as python", 14, 10,
+                               C_TITLE, FONT_BIG))
+            g.add(surfer.label("name", 14, 64, C_DIM, FONT_SMALL))
+            g.add(surfer.rect(84, 56, pw - 98, 34, C_LIST))
+            ti = surfer.textinput(92, 62, pw - 114, C_TEXT, ui.FONT_MID)
+            ti.text = "beats"
+            g.add(ti)
+            export_view["name_ti"] = ti
+            g.add(surfer.label("into", 14, 120, C_DIM, FONT_SMALL))
+            exp_where[0] = surfer.label("", 84, 120, C_DIM, FONT_SMALL)
+            g.add(exp_where[0])
+            fold = surfer.button(84, 146, 150, 36, "folder...")
+            fold.callback = lambda _v: ui.pick(
+                set_export_dir, title="Export into which folder?",
+                ok="Export here", exts=(), dirs=True,
+                start=export_view["dir"])
+            g.add(fold)
+            exp_note[0] = surfer.label("", 14, ph - 44, C_VAL, FONT_SMALL)
+            g.add(exp_note[0])
+            go = surfer.button(pw - 244, ph - 48, 110, 36, "export")
+            go.callback = lambda _v: export_go()
+            g.add(go)
+            cn = surfer.button(pw - 124, ph - 48, 110, 36, "close")
+            cn.callback = lambda _v: close_export()
+            g.add(cn)
+            export_view["layout"].update({
+                "name": (exx + 84, exy + 56, pw - 98, 34),
+                "folder": (exx + 84, exy + 146, 150, 36),
+                "export": (exx + pw - 244, exy + ph - 48, 110, 36),
+                "close": (exx + pw - 124, exy + ph - 48, 110, 36)})
+            exp_parts.append(scrim)
+            exp_parts.append(g)
+
+        def open_export():
+            if export_view["open"]:
+                return
+            if not exp_parts:
+                build_export()
+            if not export_view["dir"]:
+                try:
+                    export_view["dir"] = os.getcwd()
+                except OSError:
+                    export_view["dir"] = "."
+            exp_where[0].set_text(export_view["dir"])
+            exp_say("")
+            export_view["armed"] = False
+            export_view["open"] = True
+            export_view["name_ti"].focus(True)
+            for n in exp_parts:
+                root.add(n)
+
+        exp_b = surfer.button(px + 214, 196, 62, 26, "export")
+        page2.add(exp_b)
+        exp_b.callback = lambda _v: open_export()
+        export_view["layout"]["button"] = (px + 214, 52 + 196, 62, 26)
+        # ^Q while the panel is up cancels the panel, not the app — the
+        # editor's bargain with pye's prompts, one field wide
+        root.holds_quit_key = lambda: export_view["open"]
 
         def shuffle_changed(v):
             state["shuffle"] = v
@@ -695,9 +1144,13 @@ class Gamma9001(ui.App):
             if which == "pattern":
                 page2.detach()
                 root.add(sv)
+                root.add(len_strip)
                 page_btn.label = "controls >"
             else:
+                # the strip goes with the rows it describes, or it peeks
+                # through the gaps between the controls page's panels
                 sv.detach()
+                len_strip.detach()
                 root.add(page2)
                 page_btn.label = "< pattern"
 
@@ -746,8 +1199,22 @@ class Gamma9001(ui.App):
         self.frames = 0
 
         def _step():
+            # Drained always; a key only MEANS something while the export
+            # panel is up — its name field has no keyboard of its own
+            # (midicontrol's bargain), so the app feeds it, and never
+            # while the folder picker is over the top of it.
             for k in surfer.keys():
-                pass
+                if not export_view["open"] or ui.pick_open():
+                    continue
+                if k[0] == surfer.KEY_ESC or (
+                        k[0] == surfer.KEY_TEXT and k[1] == ui.QUIT_KEY):
+                    close_export()
+                elif k[0] == surfer.KEY_ENTER:
+                    export_go()
+                elif export_view["name_ti"].key(k):
+                    # an edit disarms the overwrite question: it is about
+                    # the name it was asked about
+                    export_view["armed"] = False
             # there is ONE tempo on the machine and another music app may have
             # moved it — adopt rather than fight, so the readout is not a lie
             # about what this pattern is actually running at
@@ -761,18 +1228,21 @@ class Gamma9001(ui.App):
                 cbar.set_range(chooser_bar[1], 442, csv.scroll_offset()[1])
             if state["playing"]:
                 if SND:
-                    col = (synth.seq_tick() % LOOP) // TICK
+                    # the loop is the pattern's LENGTH, not 16: the events
+                    # were written with that period, so the playhead has
+                    # to wrap where they do
+                    col = (synth.seq_tick() % (cur_len() * TICK)) // TICK
                     set_playhead(col)
                     pos_lbl.set_text("%d.%d" % (col // 4 + 1, col % 4 + 1))
                 else:                          # silent UI fallback playhead
                     now = time.ticks_ms()
                     if time.ticks_diff(now, state["_next"]) >= 0:
-                        step = state["step"]
+                        step = state["step"] % cur_len()
                         set_playhead(step)
                         pos_lbl.set_text("%d.%d" % (step // 4 + 1, step % 4 + 1))
                         state["_next"] = time.ticks_add(
                             state["_next"], 60000 // state["bpm"] // 4)
-                        state["step"] = (step + 1) % NUM_STEPS
+                        state["step"] = (step + 1) % cur_len()
 
             if shot:
                 self.frames += 1
@@ -795,6 +1265,13 @@ class Gamma9001(ui.App):
     # AMY keeps playing them
     def closing(self):
         snd_stop_all()
+        # the length strip's image is not freed when Python drops it —
+        # sprite FIRST, then image (pixie's closing order)
+        try:
+            self.len_spr.destroy()
+            self.len_img.destroy()
+        except AttributeError:
+            pass
 
 
 if __name__ == "__main__":
