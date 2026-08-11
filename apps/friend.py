@@ -755,10 +755,14 @@ def _sine(x):
 # time, and the folder name is what the screen and the task bar are
 # called.
 SERVER = "https://tulip-friend-production.up.railway.app"
-# The TEXT files an app is made of. Its pictures are PNGs beside them
-# and are not in this list: they arrive base64'd in `binaries` and are
-# written as bytes, never read back as source. `assets.py` was here when
-# baked art was a module of byte literals; nothing writes one now.
+# The files this client will WRITE from an answer. Reading is wider:
+# read_app() sends every .py in the folder, because a module somebody
+# dropped beside main.py is one the model has to SEE to call — but only
+# main.py ever comes back, so a hostile or confused answer cannot touch
+# a companion. Pictures are PNGs beside them and are not in this list:
+# they arrive base64'd in `binaries` and are written as bytes, never
+# read back as source. `assets.py` was here when baked art was a module
+# of byte literals; nothing writes one now.
 FILES = ("main.py",)
 
 
@@ -778,12 +782,31 @@ def folders():
 
 
 def read_app(name):
-    """What is in the folder now, to send as the thing to CHANGE."""
+    """What is in the folder now, to send as the thing to CHANGE.
+
+    EVERY .py in the folder goes up, not just main.py. A module dropped
+    beside it — gamma9001's exported beats.py is the case that found
+    this — is the pizza-sprite lesson in code: "music is in beats.py"
+    with the file never sent had the model writing its own drum machine
+    from scratch, because it cannot call an API it has never seen.
+    main.py rides WHOLE (the edit protocol resolves against it as sent);
+    companions are context and go up truncated to the same 24000 chars
+    the server would show of them anyway. `assets.py` stays home — the
+    byte-literal art module of the old era is kilobytes of b'\\x89PNG'
+    with nothing in it to read, and main.py's own `import assets` is
+    what keeps that import allowed server-side.
+    """
     out = {}
-    for fn in FILES:
+    try:
+        entries = sorted(os.listdir("%s/%s" % (state["root"], name)))
+    except OSError:
+        entries = []
+    for fn in entries:
+        if not fn.endswith(".py") or fn == "assets.py":
+            continue
         try:
             with open("%s/%s/%s" % (state["root"], name, fn)) as f:
-                out[fn] = f.read()
+                out[fn] = f.read() if fn == "main.py" else f.read(24000)
         except OSError:
             pass
     # WHAT ART IS THERE, BY NAME, and none of the bytes. A picture is a

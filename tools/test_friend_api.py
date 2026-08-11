@@ -456,6 +456,41 @@ check("...and the request asks for it only when told to",
       and "SEARCH" not in _prompt.frame_request("x", "a",
                                                 {"main.py": _BASE}))
 
+print("\n== a companion module in the folder is SEEN and CALLABLE")
+# "music is in beats.py" with beats.py never sent had the model writing
+# its own drum machine from scratch, and `import beats` would have been
+# refused as a missing library anyway. Three locks, tested together:
+# the module is shown, the model is told what it is, and the validator
+# lets main.py import it.
+_both = {"main.py": _BASE, "beats.py": '"""a beat"""\nimport synth\n'}
+_fr = _prompt.frame_request("use the beats", "drumtown", _both)
+check("both files are shown to the model",
+      '<file name="main.py">' in _fr and '<file name="beats.py">' in _fr,
+      _fr[:200])
+check("...and named as a companion, importable by bare name",
+      "COMPANION MODULE" in _fr and "import beats" in _fr)
+check("...which main.py alone never mentions",
+      "COMPANION" not in _prompt.frame_request("x", "a",
+                                               {"main.py": _BASE}))
+_fr2 = _prompt.frame_request("make an animation", "drumtown",
+                             {"beats.py": '"""a beat"""\n'})
+check("a folder with modules and NO main.py is a new app built "
+      "around them",
+      "NEW app" in _fr2 and "around them" in _fr2
+      and "Modify" not in _fr2, _fr2[:200])
+check("folder_modules reads the .py names and nothing else",
+      friend_api.folder_modules({"beats.py": "", "main.py": "",
+                                 "assets": "ship.png"})
+      == {"beats", "main"})
+_uses = ("import ui\nimport beats\n\n\nclass X(ui.App):\n"
+         "    def build(self):\n        beats.start()\n\n\nX().present()\n")
+ok, why = friend_api.validate(_uses,
+                              friend_api.folder_modules(_both))
+check("main.py importing the companion validates", ok, why)
+ok, why = friend_api.validate(_uses, friend_api.folder_modules(None))
+check("...and is still refused when no such file was sent",
+      not ok and "beats" in why, why)
+
 print("\n== what the server says back is DRAWN ON A TULIP")
 # EVERY `detail=` here lands in friend's transcript, which is a
 # TEXTGRID in a mono face — and the mono faces carry Latin-1 and no

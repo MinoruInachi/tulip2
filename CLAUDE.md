@@ -867,6 +867,27 @@ one now takes `have` — the names the client says are already in the
 folder — because on an update the code may quite correctly draw a
 picture no line of this round's manifest mentions.
 
+**A COMPANION MODULE IN THE FOLDER IS SENT, SEEN AND IMPORTABLE.** "make
+an animation using the beats — music is in beats.py" came back as a
+main.py with its own drum machine written from scratch, because friend
+was a one-file protocol at both ends: `read_app` sent main.py alone, so
+the model never saw the API it was asked to call (`files_in: []` in the
+generation log, against a request that names the file) — and had it
+guessed `import beats` anyway, the validator would have refused it as a
+library this MicroPython has not got. Three locks now, one per layer:
+`read_app` sends EVERY `.py` in the folder — main.py whole, since the
+edit protocol resolves against it as sent; companions truncated to the
+24 KB the server would show of them anyway; the old era's byte-literal
+`assets.py` stays home, main.py's own import keeping it allowed —
+`frame_request` names them COMPANION MODULES importable by bare name (a
+folder holding modules and no main.py yet is "build main.py around
+them", the pizza-sprite lesson in code), and `folder_modules()` joins
+the validator's `also` set so `import beats` passes exactly when
+beats.py was sent. WRITING is still main.py only — `FILES` is the write
+allowlist, so a confused answer cannot touch a companion — the model is
+told so, and a request to change a companion is answered in the note
+rather than by a file the client would silently drop.
+
 **AN ANIMATED ASSET JUST WORKS, and neither end has to know.** If the
 path the model names is the leader of an animation group, `bake()` emits
 the whole FILMSTRIP with its `Animation` chunk (the format `python/anim.py`

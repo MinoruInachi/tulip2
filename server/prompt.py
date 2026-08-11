@@ -373,9 +373,19 @@ def frame_request(request: str, app: str, files: dict[str, str] | None,
         except Exception:            # noqa: BLE001
             pass                     # the bare listing is still useful
     if code:
-        out.append("The user is working on an app called `%s`. Modify it to "
-                   "satisfy the request — keep everything else as it is."
-                   % app)
+        if "main.py" in code:
+            out.append("The user is working on an app called `%s`. Modify "
+                       "it to satisfy the request — keep everything else "
+                       "as it is." % app)
+        else:
+            # Modules and no main.py yet: somebody put them there on
+            # purpose before asking (gamma9001's exported beats.py is
+            # the case that found this) — the pizza-sprite lesson, in
+            # code. "Modify it" would name a file that does not exist.
+            out.append("The user is making a NEW app called `%s`, in a "
+                       "folder that already holds the module(s) below. "
+                       "They were put there on purpose: build main.py "
+                       "around them." % app)
         # WHICH PICTURES IT HAS, by NAME. Not the bytes: those are most
         # of a request and there is nothing in them to read.
         #
@@ -389,6 +399,19 @@ def frame_request(request: str, app: str, files: dict[str, str] | None,
         for name, text in sorted(code.items()):
             body = (text or "")[:24000]
             out.append("<file name=\"%s\">\n%s\n</file>" % (name, body))
+        others = sorted(n for n in code if n != "main.py")
+        if others:
+            first = others[0]
+            out.append("Every file above other than main.py is a "
+                       "COMPANION MODULE riding in the app's folder, "
+                       "importable by its bare name — `import %s` for "
+                       "%s; the folder is on the import path when the "
+                       "app runs. Read its docstring and CALL its API "
+                       "instead of reinventing or copying what it "
+                       "already does. You can only write main.py: never "
+                       "output another file, and if the request needs a "
+                       "companion itself changed, say so in your note "
+                       "instead." % (first[:-3], first))
     else:
         out.append("The user is making a NEW app called `%s`." % app)
     if art:

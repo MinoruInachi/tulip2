@@ -462,6 +462,25 @@ check("...and the art is named, not sent",
 check("...with no PNG bytes anywhere in it",
       not any("PNG" in str(v) for v in sent.values()), str(sent.keys()))
 
+# A COMPANION MODULE RIDES UP WITH main.py. "music is in beats.py" with
+# beats.py never sent had the model writing its own drum machine from
+# scratch -- it cannot call an API it has never seen. assets.py stays
+# home: the byte-literal art module of the old era is kilobytes with
+# nothing in it to read.
+with open(ROOT + "/ball/beats.py", "w") as _f:
+    _f.write('"""a companion beat"""\nX = 1\n')
+with open(ROOT + "/ball/assets.py", "w") as _f:
+    _f.write("SHIP = b'\\x89PNG fake bytes'\n")
+sent = live.read_app("ball")
+check("a companion .py in the folder rides up with main.py",
+      "companion beat" in sent.get("beats.py", ""), str(list(sent)))
+check("...main.py still whole beside it",
+      "UIScreen" in sent.get("main.py", ""))
+check("...and the old era's assets.py stays home",
+      "assets.py" not in sent, str(list(sent)))
+os.remove(ROOT + "/ball/beats.py")
+os.remove(ROOT + "/ball/assets.py")
+
 deliver(FakeReply({"files": {}, "note": "x"}))
 check("an empty reply says so rather than writing nothing",
       any("nothing came back" in t for t, _f, _m in live.state["lines"]))

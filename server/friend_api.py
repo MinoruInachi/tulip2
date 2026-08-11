@@ -377,6 +377,16 @@ _FROM = re.compile(r"^\s*from\s+([A-Za-z_][A-Za-z0-9_.]*)", re.M)
 _IMPORT = re.compile(r"^\s*import\s+([^\n#]+)", re.M)
 
 
+def folder_modules(files: dict[str, str] | None) -> set[str]:
+    """The module names the app's OWN FOLDER supplies: every .py the
+    client sent, by bare name. `import beats` in main.py is not a
+    library this MicroPython lacks — it is the beats.py sitting beside
+    it (the folder is on the import path when a folder app runs), and
+    the validator refusing it is how "use the music in beats.py" dies
+    with nowhere to go."""
+    return {n[:-3] for n in (files or {}) if n.endswith(".py")}
+
+
 def imported(code: str) -> set[str]:
     """Every top-level module name the code imports.
 
@@ -766,8 +776,10 @@ def generate(request_text: str, app_name: str,
         if capped:
             break
 
-    # What the app already imported is allowed to stay imported.
-    had = set()
+    # What the app already imported is allowed to stay imported — and so
+    # is anything its own folder supplies: a companion module the client
+    # sent is importable by name wherever the app runs.
+    had = folder_modules(files)
     for text in (files or {}).values():
         had |= imported(text or "")
 
