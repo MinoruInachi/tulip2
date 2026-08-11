@@ -56,6 +56,16 @@ cat > "$APP/Info.plist" <<'PLIST'
   <key>UIRequiresFullScreen</key>      <true/>
   <key>UIFileSharingEnabled</key>      <true/>
   <key>LSSupportsOpeningDocumentsInPlace</key> <true/>
+  <!-- The sentence iOS puts in the permission dialog. It is REQUIRED
+       before anything opens a capture device: without it the process is
+       killed outright rather than refused, which reads as a crash.
+       tulip.py asks on first boot; c_amy.audio_in(True) is the ask. -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Tulip uses the microphone for audio effect processing — filtering, delaying and granulating live sound through its synth.</string>
+  <!-- Play AND record, so the mic does not force the whole machine into
+       a recording-only session; mixWithOthers keeps other apps' audio
+       alive alongside Tulip's. -->
+  <key>UIBackgroundModes</key>         <array><string>audio</string></array>
   <key>ITSAppUsesNonExemptEncryption</key> <false/>
   <key>UISupportedInterfaceOrientations</key>
   <array>

@@ -1119,6 +1119,38 @@ def build_line():
     return " ".join(bits)
 
 
+def _audio_in_at_boot(c_amy):
+    """Open the mic on iOS, which is where the machine's glass is also
+    its only jack — a Tulip you can filter, delay and granulate live
+    sound through, without a cable or a preference to find first.
+
+    ONLY where the platform asks PERMISSION for it, which is the whole
+    reason this is a boot step rather than a default in the driver: iOS
+    puts up its dialog on the first open, and the honest moment for
+    that question is while somebody is looking at the machine they just
+    started. A laptop opens the capture device with no dialog at all
+    and would simply be listening, unasked, for ever — so the desktop
+    keeps `c_amy.audio_in(True)` as something you type.
+
+    `surfer.screen_keyboard()` is the platform test the whole iOS layer
+    already keys off (the bar's kb/pd buttons, vpad): it answers None
+    wherever the input is not the glass. And the DIALOG IS ASKED FOR
+    ONCE — iOS remembers the answer, so a refusal is not re-asked every
+    boot; a machine that nags is a machine people delete.
+
+    A refusal costs nothing but the mic: audio_in comes back False, the
+    device is reopened playback-only, and everything else about the
+    synth is exactly as it was."""
+    try:
+        import surfer
+        if surfer.screen_keyboard() is None:
+            return
+        c_amy.audio_in(True)
+    except Exception as e:
+        # never take the boot down for a microphone
+        print("audio in: %s" % e)
+
+
 def main():
     surfer.init(W, H)
     # BOTH ways out, and each has a reader the other has not: stdout is
@@ -1206,6 +1238,7 @@ def main():
             # only the FAILURE is worth a line: a synth that came up is
             # the expected case and says nothing you cannot hear
             console.write("AMY: no AMYboard shell detected\n")
+        _audio_in_at_boot(c_amy)
     except ImportError:
         pass
 

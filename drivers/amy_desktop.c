@@ -143,6 +143,47 @@ static mp_obj_t c_amy_start(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_start_obj, c_amy_start);
 
+/* c_amy.audio_in([on]) -> bool — open the audio device DUPLEX or
+ * playback-only. No argument asks.
+ *
+ * miniaudio decides playback-vs-duplex when the device is CREATED, so
+ * this tears the device down and makes it again — amy_web.c's shape,
+ * and the reason it cannot be a flag. Off by default everywhere,
+ * because opening a capture device is what raises the microphone
+ * permission dialog, and a machine that asks for the mic to play a
+ * drum machine is a machine people distrust. On iOS the request must
+ * additionally happen while the app is FOREGROUND and the Info.plist
+ * must carry NSMicrophoneUsageDescription, or the process is killed
+ * outright rather than refused.
+ *
+ * The audio-in oscillator is amy's AUDIO_EXT0 — the same input the NES
+ * uses for its own samples — so a Tulip with this on can filter, delay
+ * or granulate whatever the mic hears. */
+/* amy declares neither in a header — libminiaudio-audio.c defines them
+ * and amy's own callers are inside that file. */
+void miniaudio_deinit(void);
+void miniaudio_start(void);
+
+static bool audio_in_on;
+
+static mp_obj_t c_amy_audio_in(size_t n_args, const mp_obj_t *args)
+{
+    if (n_args == 0)
+        return mp_obj_new_bool(audio_in_on);
+    bool want = mp_obj_is_true(args[0]);
+    if (want == audio_in_on)
+        return mp_obj_new_bool(audio_in_on);
+    audio_in_on = want;
+    if (amy_running) {
+        amy_global.config.features.audio_in = want ? 1 : 0;
+        miniaudio_deinit();
+        miniaudio_start();
+    }
+    return mp_obj_new_bool(audio_in_on);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_audio_in_obj, 0, 1,
+                                           c_amy_audio_in);
+
 static mp_obj_t c_amy_send_wire(mp_obj_t msg_in)
 {
     /* amy_add_message takes a mutable char*; MP strings are const, and
@@ -344,6 +385,7 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_c_amy)},
     {MP_ROM_QSTR(MP_QSTR_start), MP_ROM_PTR(&c_amy_start_obj)},
     {MP_ROM_QSTR(MP_QSTR_send_wire), MP_ROM_PTR(&c_amy_send_wire_obj)},
+    {MP_ROM_QSTR(MP_QSTR_audio_in), MP_ROM_PTR(&c_amy_audio_in_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_in), MP_ROM_PTR(&c_amy_midi_in_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_bytes), MP_ROM_PTR(&c_amy_midi_bytes_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_out), MP_ROM_PTR(&c_amy_midi_out_obj)},
