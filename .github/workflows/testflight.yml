@@ -1,0 +1,91 @@
+# Build the iOS app on every push to main and put it on TestFlight.
+#
+# The web deploy's reasoning, one platform over: testers should be on
+# whatever main is, not on whatever was last on somebody's laptop. Each
+# upload becomes a new build of the same version; TestFlight offers
+# testers the update automatically, and after the version's first Beta
+# App Review, subsequent builds go out without review.
+#
+# WHAT CI CANNOT HAVE is a signed-in Xcode session, so signing and the
+# upload authenticate with an App Store Connect API KEY instead
+# (Users and Access > Integrations > App Store Connect API, role App
+# Manager or better), stored in three repo secrets:
+#   ASC_KEY_ID      the key's ID
+#   ASC_ISSUER_ID   the team's issuer id (same page)
+#   ASC_KEY_P8      the .p8 file's CONTENT (downloadable exactly once)
+# xcodebuild's cloud signing mints the Apple Distribution certificate
+# against the key — nothing from anybody's keychain is exported.
+name: testflight
+
+on:
+  push:
+    branches: [main]
+    # Only when something that reaches the app moved — the web deploy's
+    # filter plus ios/. The device boards and the servers churn without
+    # touching the bundle.
+    paths:
+      - "python/**"
+      - "apps/**"
+      - "ios/**"
+      - "drivers/**"
+      - "tools/**"
+      - "Makefile"
+      - "surfer"
+      - "amy"
+      - "micropython"
+      - ".github/workflows/testflight.yml"
+  workflow_dispatch: {}       # ...and a button, for a submodule bump
+
+concurrency:
+  # The newer commit is the build anybody wants on their phone.
+  group: testflight
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: tools the runner image lacks
+        # cmake ships on the image; ninja drives the SDL2 build,
+        # freetype gives surfer's fontbake hinted outlines (without it
+        # the build still works and the faces come out fuzzier — not a
+        # build to ship), numpy is what amy.headers needs to bake the
+        # drum banks.
+        run: |
+          brew install ninja freetype pkg-config
+          python3 -m pip install --break-system-packages numpy || \
+            python3 -m pip install numpy
+
+      - name: micropython's own submodules
+        run: make -C micropython/ports/unix submodules || true
+
+      - name: build
+        # Always — a fork or a secrets-less run still proves the app
+        # builds, and the artifact below is what it made.
+        run: make ios
+
+      - name: upload to testflight
+        # The API key wants to be a file; xcodebuild takes its path.
+        if: ${{ env.ASC_KEY_ID != '' }}
+        run: |
+          KEYDIR=$(mktemp -d)
+          printf '%s' "$ASC_KEY_P8" > "$KEYDIR/asc.p8"
+          export ASC_KEY_PATH="$KEYDIR/asc.p8"
+          sh ios/testflight.sh
+
+      - name: keep the app
+        # The exact bundle that went up (or would have, on a fork with
+        # no secrets) — how you check what CI actually built.
+        uses: actions/upload-artifact@v4
+        with:
+          name: tulip5-ios
+          path: build/ios/app-dev/
+          retention-days: 14

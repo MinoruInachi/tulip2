@@ -155,8 +155,20 @@ cat > "$TF/export.plist" <<EOF
 </plist>
 EOF
 
+# On a laptop the signed-in Xcode session carries provisioning and the
+# upload. On CI there is no session: an App Store Connect API KEY
+# stands in — ASC_KEY_PATH (the .p8 file), ASC_KEY_ID, ASC_ISSUER_ID —
+# and xcodebuild's cloud signing mints the Apple Distribution
+# certificate against it. The key needs the App Manager role or better.
+if [ -n "${ASC_KEY_PATH:-}" ]; then
+    set -- -authenticationKeyPath "$ASC_KEY_PATH" \
+           -authenticationKeyID "$ASC_KEY_ID" \
+           -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+else
+    set --
+fi
 xcodebuild -exportArchive -archivePath "$ARCH" \
     -exportOptionsPlist "$TF/export.plist" \
-    -exportPath "$TF/out" -allowProvisioningUpdates
+    -exportPath "$TF/out" -allowProvisioningUpdates "$@"
 echo "uploaded build $BUILD_NUM — App Store Connect processes it for a"
 echo "few minutes, then it appears under the app's TestFlight tab"
