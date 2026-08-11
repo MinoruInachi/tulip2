@@ -9,9 +9,10 @@
 #
 # Sound mapping: one SYNTH per channel, patched to that channel's PCM
 # sample, and per lit step an event of note=root+pitch with pan/vel/filter
-# from the channel knobs, on a sequencer slot at tick step*12 (+swing) of
-# 192. The synth and slot NUMBERS come from synth.py, not from this file.
-# Transport = amy sequencer_run; playhead = synth.seq_tick().
+# from the channel knobs, on a sequencer slot at tick phase+step*12
+# (+swing) of 192 — the phase is where play said "the bar starts now".
+# The synth and slot NUMBERS come from synth.py, not from this file.
+# Transport = amy sequencer_run; playhead = synth.seq_tick() minus phase.
 # Web (no AMY at all): the UI runs silent, same as the old demo —
 # synth.py drops the sends, so there is only one code path here.
 import math
@@ -189,6 +190,7 @@ state = {
            "echoDelay": 250, "echoFb": 0.3, "echoSync": None,
            "eqL": 0.0, "eqM": 0.0, "eqH": 0.0},
     "pattern": 0, "step": 0,
+    "phase": 0,        # absolute tick of step 0 — set by the play button
     "patterns": [[[0] * NUM_STEPS for _ in range(NUM_CH)]
                  for _ in range(NUM_PATTERNS)],
     # per PATTERN, because a 7-long pattern 1 beside a 15-long pattern 2
@@ -218,7 +220,7 @@ def snd_step(ch, step):
         return
     c = state["channels"][ch]
     name, preset, root, _ = SOUNDS[c["sample"]]
-    tick = step * TICK
+    tick = state["phase"] + step * TICK
     if step % 2 == 1:
         tick += int(TICK * 0.5 * state["shuffle"])
     cut = 2 ** c["Cut"]
@@ -328,6 +330,7 @@ _snd = None
 _seq = None
 _chans = None
 _playing = False
+_phase = 0          # absolute tick of step 0 — set by start()
 
 
 def _setup():
@@ -369,7 +372,7 @@ def pattern(n):
                 kw["resonance"] = res
             msgs.append(kw)
         if msgs:
-            tick = step * TICK
+            tick = _phase + step * TICK
             if step % 2:
                 tick += int(TICK * 0.5 * SHUFFLE)
             _seq.set_many(step, msgs, tick=tick, period=_loop)
@@ -379,13 +382,17 @@ def start(n=None, tempo=True):
     """Allocate (first time), set the tempo and play from bar 1.
     `tempo=False` leaves the machine's tempo alone — there is only one,
     shared by every app on the clock."""
-    global _playing
+    global _playing, _phase
     _setup()
     if tempo:
         synth.tempo(BPM)
+    # "the bar starts now" by PHASE: the events land at seq_tick()+2
+    # rather than the machine clock being reset, which is machine-wide
+    # and a render-thread race in amy (see synth.send's docstring) — so
+    # nothing else on the clock feels a start().
+    _phase = synth.seq_tick() + 2
     pattern(_current if n is None else n)
     _seq.unmute()
-    synth.send(reset=synth.amy.RESET_TIMEBASE)   # a start button's right
     synth.send(sequencer_run=1)
     _playing = True
 
@@ -408,7 +415,8 @@ def update():
     (With no AMY there is no clock, and a playing beat reads as step 0.)"""
     if not _playing:
         return None
-    return (synth.seq_tick() % _loop) // TICK
+    t = synth.seq_tick() - _phase
+    return 0 if t < 0 else (t % _loop) // TICK
 
 
 def release():
@@ -1160,9 +1168,14 @@ class Gamma9001(ui.App):
         # ---------------- transport + playhead
         def play_cb(_v):
             state["playing"] = True
-            # RESET_TIMEBASE restarts the bar for EVERY app on the clock, so
-            # it belongs to a start button and nowhere else
-            synth.send(reset=amy.RESET_TIMEBASE)
+            # "The bar starts now" by PHASE, never RESET_TIMEBASE:
+            # resetting the machine clock is a render-thread race in amy
+            # once it has been up a few seconds (see synth.send's
+            # docstring), and it restarts the bar for EVERY app on the
+            # clock besides. +2 ticks of lead so the rewrite lands
+            # before step 0's tick fires.
+            state["phase"] = synth.seq_tick() + 2
+            snd_pattern()
             snd_transport(True)
             state["_next"] = time.ticks_ms()
             state["step"] = 0
@@ -1230,8 +1243,11 @@ class Gamma9001(ui.App):
                 if SND:
                     # the loop is the pattern's LENGTH, not 16: the events
                     # were written with that period, so the playhead has
-                    # to wrap where they do
-                    col = (synth.seq_tick() % (cur_len() * TICK)) // TICK
+                    # to wrap where they do — and it subtracts the phase
+                    # the events were written at, clamped for play's
+                    # two-tick lead
+                    t = synth.seq_tick() - state["phase"]
+                    col = 0 if t < 0 else (t % (cur_len() * TICK)) // TICK
                     set_playhead(col)
                     pos_lbl.set_text("%d.%d" % (col // 4 + 1, col % 4 + 1))
                 else:                          # silent UI fallback playhead

@@ -2720,7 +2720,11 @@ Two things follow for anything on the clock, and both were bugs first:
   the other way: `synth.tempo()` reads what the machine is on and the
   app ADOPTS it, so both readouts tell the truth. Only turning that
   app's tempo knob changes it. `RESET_TIMEBASE` restarts the bar for
-  everyone, so it belongs to a start button and nowhere else.
+  everyone AND races the render thread once AMY has been up a few
+  seconds (see synth.send's docstring), so nothing sends it any more —
+  a start button says "the bar starts now" by writing its events at
+  `seq_tick() + 2` and subtracting that phase from its playhead, which
+  is what gamma9001, its exported modules and the tracker do.
 
 What the hooks are FOR, from the two hard cases:
 

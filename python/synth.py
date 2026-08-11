@@ -192,9 +192,21 @@ def send(**kw):
     machine in the next window does not miss a beat. Nothing here should
     ever send 0; the C sequencer with no events costs nothing.
 
-    `reset=RESET_TIMEBASE` restarts the bar for everyone, which is what
-    you want from a START button and NOT what you want on the way back
-    into an app that was already running.
+    `reset=RESET_TIMEBASE` restarts the bar for everyone — and NOTHING
+    HERE SHOULD SEND IT ANY MORE, a start button included. Beyond being
+    machine-wide, it is a THREAD RACE once AMY has been up more than a
+    couple of seconds: amy_reset_sysclock() runs in the wire parse on
+    the CALLING thread, zeroing total_blocks / total_samples /
+    sequencer_tick_count while the render thread may be inside
+    sequencer_check_and_fill doing unguarded read-modify-write on
+    next_amy_tick_us (amy's own sequencer.c comment names the hazard).
+    Measured on the desktop: with live sequencer events, a reset sent at
+    ~4 s of uptime smears the pattern into a continuous roll for a
+    second or more, severity varying run to run — it is a race. "The
+    bar starts now" is done by PHASE instead: write every event at
+    tick + (seq_tick() + 2) and subtract the same phase from the
+    playhead, which is what gamma9001, its exported modules and the
+    tracker all do. A render-thread-safe reset is an amy fix, upstream.
 
     An app that sets one of these owns putting it back the way it wants
     it on activate, because the app it switched away from is just as

@@ -112,12 +112,16 @@ status line says so when it happens.
 Melodic channels get 3 voices, which is what lets a note ring on under
 the one that follows instead of being cut off by it.
 
-STARTING THE TRANSPORT DOES NOT RESTART THE BAR — unless we are the only
-thing on the clock. `reset=RESET_TIMEBASE` is machine-wide, so a tracker
-that used it every time you pressed play would yank a gamma9001 running
-alongside out of sync. But "press play, hear row 0" is the whole
-contract of a pattern editor, so it does reset when no other app holds
-sequencer slots, and joins the running clock when one does.
+STARTING THE TRANSPORT NEVER TOUCHES THE MACHINE'S CLOCK. "Press play,
+hear row 0" is the whole contract of a pattern editor, and it used to be
+bought with `reset=RESET_TIMEBASE` when nothing else held sequencer
+slots — machine-wide, and, worse, a thread race in amy once the clock
+has been up a few seconds (see synth.send's docstring). The bar starts
+now by PHASE instead: every event is written at
+`state["phase"] + row * spd`, the phase taken from `seq_tick()` when
+play is pressed, so row 0 fires now on a clock nobody moved and a
+gamma9001 running alongside never feels it. The playhead subtracts the
+same phase.
 
 KEYS
 
@@ -298,7 +302,6 @@ for _i, _k in enumerate(_UPPER):
 HEXES = "0123456789abcdef"
 
 # --------------------------------------------------------------- sound
-amy = synth.amy
 snd = synth.Group("tracker")
 
 seq = None
@@ -422,6 +425,7 @@ state = {
     "step": 1,                 # how far the cursor drops after a note
     "spd": SPEED_DEFAULT,
     "playing": False,
+    "phase": 0,                # absolute tick of row 0 — set by play
     "follow": True,
     "lit": -1,                 # the pattern row drawn as the playhead
     "events": 0, "over": 0,
@@ -485,6 +489,7 @@ def rebuild():
     seq.clear_all()
     spd = state["spd"]
     loop = loop_ticks()
+    ph = state["phase"]        # row 0 is HERE, not at the machine's bar
     n = over = 0
     pat = pattern()
     for r in range(ROWS):
@@ -500,10 +505,10 @@ def rebuild():
             if note < 0:
                 # a cut: all notes off on that instrument, which is what
                 # a monophonic tracker channel means by ===
-                seq.set(n, tick=r * spd, period=loop,
+                seq.set(n, tick=ph + r * spd, period=loop,
                         synth=chans[c].number(), note=0, vel=0)
             else:
-                seq.set(n, tick=r * spd, period=loop,
+                seq.set(n, tick=ph + r * spd, period=loop,
                         synth=chans[c].number(), note=note,
                         vel=vel / 127.0)
             n += 1
@@ -516,24 +521,16 @@ def rebuild():
             % (over, seq.count), True)
 
 
-def alone_on_the_clock():
-    """Is any OTHER app holding sequencer slots?
-
-    The question `reset=RESET_TIMEBASE` has to ask before it fires: it
-    restarts the bar for the whole machine, so pressing play here must
-    not drag a drum machine in the next window off its own downbeat."""
-    for a in synth.owned():
-        if a.kind == "seq" and a is not seq:
-            return False
-    return True
-
-
 def transport(on):
     state["playing"] = bool(on)
     if on:
+        # "The bar starts now" by PHASE, never RESET_TIMEBASE: resetting
+        # the machine clock is a render-thread race in amy once it has
+        # been up a few seconds (see synth.send's docstring), and it
+        # yanks every other app on the clock off its downbeat besides.
+        # +2 ticks of lead so the writes land before row 0's tick fires.
+        state["phase"] = synth.seq_tick() + 2
         rebuild()
-        if alone_on_the_clock():
-            synth.send(reset=amy.RESET_TIMEBASE)
         seq.unmute()
         synth.send(sequencer_run=1)      # idempotent; the clock always runs
     else:
@@ -553,7 +550,10 @@ def play_row():
     one and from a wall clock where there is not (the web build has no
     AMY at all, and an app with one code path is the point of synth.py)."""
     if synth.live():
-        return (synth.seq_tick() % loop_ticks()) // state["spd"]
+        t = synth.seq_tick() - state["phase"]
+        if t < 0:                        # inside play's two-tick lead
+            return 0
+        return (t % loop_ticks()) // state["spd"]
     now = time.ticks_ms()
     ms = int(60000.0 / max(1.0, synth.tempo()) * state["spd"] / 48.0)
     if time.ticks_diff(now, state["_next"]) >= 0:
