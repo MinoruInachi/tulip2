@@ -77,6 +77,10 @@ $CC_BASE -target $TARGET -x objective-c -O2 \
 $CC_BASE -target $TARGET -DMACOS \
     -include "$TULIP5/ios/cg_shim.h" -I"$TULIP5/amy/src" \
     -c "$TULIP5/amy/src/macos_midi.m" -o "$IOSB/amymidi-$FLAVOR.o"
+# ...and tulip5's own UIKit: the key bar a soft keyboard lacks.
+$CC_BASE -target $TARGET -fobjc-arc -O2 \
+    -I"$TULIP5/surfer/include" \
+    -c "$TULIP5/drivers/ios_bar.m" -o "$IOSB/iosbar-$FLAVOR.o"
 xcrun ar rcs "$IOSB/libamymidi-$FLAVOR.a" "$IOSB/amymidi-$FLAVOR.o"
 
 # ---- 4. the wrapper ------------------------------------------------

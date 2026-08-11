@@ -324,6 +324,7 @@ static bool tulip_amy_start(void)
     c.i2s_bclk = AMY_PIN_I2S_BCLK;
     c.i2s_lrc = AMY_PIN_I2S_LRCLK;
     c.i2s_dout = AMY_PIN_I2S_DOUT;
+#if TULIP_AMY_AUDIO_IN
     /* Same fields both ways, opposite clock direction: on the shell,
      * MCLK is the PCM9211's 512fs SCK coming IN (amy's slave path); on
      * AMY_PROTO amy is master and EMITS 256fs on MCLK, which is exactly
@@ -331,6 +332,14 @@ static bool tulip_amy_start(void)
     c.i2s_mclk = AMY_PIN_I2S_MCLK;
     c.i2s_din = AMY_PIN_I2S_DIN;
     c.features.audio_in = 1;
+#else
+    /* Out only — see TULIP_AMY_AUDIO_IN in amy_hw.h. Both pins are left
+     * UNSET rather than set and ignored: amy's I2S setup reads these
+     * fields to decide what to claim, so naming a pin here is asking the
+     * driver to drive it. On AMY_PROTO the PCM5101 self-clocks from
+     * BCLK, so dropping MCLK costs the DAC nothing. */
+    c.features.audio_in = 0;
+#endif
 
     c.midi = AMY_MIDI_IS_UART;
     c.midi_uart = 1;

@@ -132,6 +132,7 @@ target_sources(usermod_surfer INTERFACE
     ${DRIVERS_DIR}/usb_input.c
     ${DRIVERS_DIR}/i2c_shell.c    # shared bus: AMY's CV chips + the pad
     ${DRIVERS_DIR}/qwstpad.c
+    ${DRIVERS_DIR}/sdcard_p4.c    # the card slot's power rail -- see the file
     # ---- AMY: the synth + the AMYboard-shell driver / c_amy module ----
     ${DRIVERS_DIR}/amy_p4.c
     ${DRIVERS_DIR}/amy_i2s.c

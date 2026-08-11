@@ -90,6 +90,7 @@ $(VOICES_PATCHES): $(AMY)/src/patches.h tools/gen_voices_patches.py
 # them; anything not listed here stamps an empty label.
 mac run test app shots: BUILD_LABEL := desktop
 web web-run web-deploy: BUILD_LABEL := web
+ios ios-sim ios-install ios-testflight: BUILD_LABEL := ios
 esp32-p4 esp32-p4-flash: BUILD_LABEL := TULIP_P4
 esp32-p4x esp32-p4x-flash: BUILD_LABEL := TULIP_P4X
 
@@ -1121,13 +1122,20 @@ serial-log-resume:
 AMY_DRUMS := $(AMY)/build/drums.bin
 $(AMY_DRUMS): $(AMY_DRUMS_C)
 
+# These take the port too, so they pause the serial log the same way the
+# flash targets do — esptool cannot open a port the logger is holding,
+# and the failure it gives says nothing about why.
 esp32-p4-drums: $(AMY_DRUMS)
+	@touch $(SERIAL_PAUSE); sleep 1
 	bash -c "source $(IDF_V1X) >/dev/null 2>&1 && \
 		esptool.py -p $(PORT) write_flash 0xC10000 $(AMY_DRUMS)"
+	@rm -f $(SERIAL_PAUSE)
 
 esp32-p4x-drums: $(AMY_DRUMS)
+	@touch $(SERIAL_PAUSE); sleep 1
 	bash -c "source $(IDF_V3X) >/dev/null 2>&1 && \
 		esptool.py -p $(PORT) write_flash 0xC10000 $(AMY_DRUMS)"
+	@rm -f $(SERIAL_PAUSE)
 
 # one-time: the v3.x toolchain (v5.5.3 alongside the existing v5.5.1)
 esp32-p4-idf:

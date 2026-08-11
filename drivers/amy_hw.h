@@ -19,6 +19,28 @@
 #define TULIP_AMY_HW_PROTO 1
 #define TULIP_AMY_HW_SHELL 0
 
+/* Is there anything to LISTEN to? Separate from the two above, because
+ * it varies bench to bench with the same board: AMY_PROTO is a PCM5101
+ * DAC that may or may not have a PCM1808 ADC beside it, and the shell
+ * always has its codec.
+ *
+ * It was hardcoded on, and the two comments in this tree had already
+ * drifted apart over it — this header said AMY_PROTO was "audio out
+ * only, MCLK unused" while amy_p4.c's header described the 1808 and the
+ * 256fs SCKI that feeds it. Only one of those could be true of the
+ * code, and the code was configuring an input either way.
+ *
+ * With it 0, amy is told there is no input, DIN is not claimed, and
+ * MCLK is not emitted — on AMY_PROTO the PCM5101 self-clocks from BCLK
+ * and MCLK exists ONLY to drive the 1808's SCKI, so with no ADC there
+ * is nothing for it to clock. Fewer pins driven into a bench that has
+ * nothing on the other end. */
+#if TULIP_AMY_HW_SHELL
+#define TULIP_AMY_AUDIO_IN 1        /* the shell's codec is always there */
+#else
+#define TULIP_AMY_AUDIO_IN 0        /* PCM5101 out only; no 1808 wired */
+#endif
+
 #if TULIP_AMY_HW_PROTO + TULIP_AMY_HW_SHELL != 1
 #error "pick exactly one AMY hardware setup in drivers/amy_hw.h"
 #endif

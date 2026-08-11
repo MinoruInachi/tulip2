@@ -738,7 +738,21 @@ def _glass_w():
     is untouched."""
     if surfer.screen_keyboard() is None:
         return 0
+    if _host_bar():
+        return 0        # the host draws them itself, outside the machine
     return (SQ + SQ_PAD * 2) * 2
+
+
+def _host_bar():
+    """Does the HOST draw its own key bar (drivers/ios_bar.m)? Then the
+    keyboard and pad toggles live there — at the device's own
+    resolution, beside the keys a soft keyboard lacks — and drawing a
+    second pair in here would be two switches for one lamp."""
+    try:
+        import c_ios         # noqa: F401 — its existence IS the answer
+        return True
+    except ImportError:
+        return False
 
 
 def _kb_tap():

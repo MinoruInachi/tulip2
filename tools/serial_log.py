@@ -46,19 +46,30 @@ import sys
 import termios
 import time
 
-# WHICH BOARD, and this is not a nicety: /dev/cu.usbmodem* is every phone,
-# hub and dev board on the desk, and a logger that grabs the first one
-# alphabetically is a logger holding somebody's iPhone open and reporting
-# nothing about the Tulip. So the port is found by USB IDENTITY instead of
-# by name -- 0x303a/0x1001 is Espressif's USB JTAG/serial debug unit, which
-# is the P4's own console peripheral.
+# WHICH BOARD, and this is not a nicety: /dev/cu.usb* is every phone, hub
+# and dev board on the desk, and a logger that grabs the first one
+# alphabetically is one holding somebody's iPhone open and reporting
+# nothing about the Tulip. So the port is found by USB IDENTITY.
 #
-# The device name is not a pin either way: it is assigned per port and per
-# enumeration, so it moves when the cable moves. The USB SERIAL NUMBER does
-# not -- it is the board's MAC -- which is what --serial pins when there is
-# more than one ESP board plugged in.
-ESP_VID = 0x303A
-ESP_PID = 0x1001
+# TWO KINDS OF CONSOLE, because the two boards do not expose theirs the
+# same way. The P4X talks over the chip's own USB Serial/JTAG peripheral
+# and enumerates as usbmodem-; the older P4-Function-EV-Board has a
+# CP2102N UART bridge on it instead and enumerates as usbserial-. The
+# first cut filtered on the Espressif ids alone, which found the P4X and
+# was STRUCTURALLY BLIND to the P4 -- a logger reporting nothing looks
+# exactly like a board with nothing to say.
+#
+# The device NAME is not a pin either way: it is assigned per port and per
+# enumeration, so it moves when the cable moves. The USB SERIAL NUMBER
+# does not, which is what --serial pins when two boards are plugged in.
+CONSOLE_IDS = {
+    (0x303A, 0x1001): "Espressif USB JTAG/serial",
+    (0x10C4, 0xEA60): "CP2102N UART bridge",
+}
+# The console rate, matching CONFIG_ESP_CONSOLE_UART_BAUDRATE in the board
+# def. Only the UART-bridge boards care; on USB Serial/JTAG it is ignored.
+BAUD = termios.B115200
+
 LOG_DIR = os.path.expanduser("~/Library/Logs/tulip5")
 LOG = os.path.join(LOG_DIR, "serial.log")
 PAUSE = "/tmp/tulip5-serial-log.pause"
@@ -151,7 +162,7 @@ def usb_consoles():
         name = node.get("USB Product Name", name)
         serial = node.get("USB Serial Number", serial)
         dev = node.get("IOCalloutDevice")      # /dev/cu.* -- see open_raw
-        if dev and vid == ESP_VID and pid == ESP_PID:
+        if dev and (vid, pid) in CONSOLE_IDS:
             found.append((dev, serial, name))
         for child in node.get("IORegistryEntryChildren", []):
             walk(child, vid, pid, name, serial)
@@ -217,6 +228,15 @@ def open_raw(path):
         oflag = 0
         lflag = 0
         cflag = (cflag | termios.CREAD | termios.CLOCAL) & ~termios.HUPCL
+        cflag = (cflag & ~termios.CSIZE) | termios.CS8      # 8N1
+        cflag &= ~(termios.PARENB | termios.CSTOPB)
+        # AND THE BAUD, which the first cut left at whatever the port
+        # happened to hold. On the P4X's USB Serial/JTAG that is harmless
+        # -- there is no UART in the path and the rate means nothing. On
+        # the P4's CP2102N bridge there very much is one, and the result
+        # was a log full of mojibake that reads like a board talking
+        # nonsense rather than like a logger set up wrong.
+        ispeed = ospeed = BAUD
         cc = list(cc)
         cc[termios.VMIN] = 0
         cc[termios.VTIME] = 0
@@ -224,8 +244,8 @@ def open_raw(path):
                           [iflag, oflag, cflag, lflag, ispeed, ospeed, cc])
     except termios.error:
         # A USB-Serial-JTAG device does not always accept a full termios
-        # set; it is already raw and the baud is meaningless on it, so a
-        # refusal here is not a reason to give up on the port.
+        # set; it is already raw, so a refusal here is not a reason to
+        # give up on the port.
         pass
     return fd
 
@@ -266,8 +286,8 @@ def main():
             port, serial = find_port(log)
             if port is None:
                 if not said_waiting:
-                    stamp(log, "=== no ESP console (usb %04x:%04x) -- "
-                               "waiting for a board ===" % (ESP_VID, ESP_PID))
+                    stamp(log, "=== no console attached -- waiting for a "
+                               "board ===")
                     said_waiting = True
                 time.sleep(1.0)
                 continue

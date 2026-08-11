@@ -1,0 +1,253 @@
+/* The iOS key bar: the keys a soft keyboard has not got.
+ *
+ * A phone keyboard has no Tab, no arrows and no Ctrl, and those are
+ * exactly what a REPL and an editor are made of — ^C, ^S, ^Q, Tab
+ * completion, arrowing through history. So the host draws a strip of
+ * them, in UIKit, and feeds them into surfer's key queue exactly as
+ * drivers/usb_input.c feeds a USB keyboard: `surf_key_event`, and
+ * nothing downstream learns where the keystroke came from.
+ *
+ * WHY NATIVE, AND NOT DRAWN IN THE FRAMEBUFFER. Everything else the
+ * machine shows is inside one 1024x600 image that is scaled to fit, so
+ * a strip drawn there would cost app pixels for ever (the task bar's
+ * own trade, and it already costs 54 of the 600) and would shrink on
+ * a phone exactly where there is least room. This is HOST chrome, like
+ * the web build's MIDI strip: it sits outside the machine's screen, at
+ * the device's own resolution, and it reports its height so the view
+ * fits above it. tulip5 owns it, which is also the boundary rule —
+ * surfer is a UI library and knows nothing about iOS chrome.
+ *
+ * The exported ints are the whole interface to the rest of the system:
+ *   surf_host_chrome_pt  how much room the bar takes (surfer's hal
+ *                        subtracts it, next to the keyboard's own)
+ *   surf_host_ctrl_latch a Ctrl waiting for a letter — the hal turns
+ *                        the next typed character into its control
+ *                        character, which is how ^C reaches an app
+ *                        from a keyboard with no ctrl key
+ *   tulip_ios_pad_taps   the pad button's presses, polled by Python
+ *                        (drivers/ios_ui.c -> c_ios) because the
+ *                        virtual pad is vpad.py and lives up there
+ */
+#import <UIKit/UIKit.h>
+#include "surfer.h"
+
+/* surfer's own hooks, weak-zero in its core and defined HERE for real:
+ * how much room this bar wants kept clear, and a one-shot Ctrl for the
+ * next character. Overriding them is the whole wiring — surfer needs no
+ * iOS knowledge and this file needs no surfer changes. */
+int surf_host_chrome_pt = 0;
+int surf_host_ctrl_latch = 0;
+/* ...and one of tulip5's own, polled from Python by c_ios. */
+int tulip_ios_pad_taps = 0;
+
+/* SDL's own export: the keyboard frame's top, 0 when it is down. The
+ * bar rides just above it. */
+extern int SDL_tulip_kb_top_pt;
+
+#define BAR_H 46.0
+#define KEY_H 36.0
+#define GAP   6.0
+
+enum {                       /* what a button does; tag on the UIButton */
+    K_CTRL = 1, K_TAB, K_ESC, K_LEFT, K_RIGHT, K_UP, K_DOWN, K_KBD, K_PAD,
+};
+
+@interface TulipBar : UIView
+@property(nonatomic, strong) UIButton *ctrlBtn;
+- (void)syncCtrl;
+@end
+
+static TulipBar *bar;
+static UIWindow *barWindow;
+
+static void feed(surfer_key_kind kind, const char *text, bool ctrl)
+{
+    surfer_key k = {0};
+    k.kind = (uint8_t)kind;
+    k.ctrl = ctrl;
+    if (text) {
+        strncpy(k.utf8, text, sizeof(k.utf8) - 1);
+    }
+    surf_key_event(&k);
+}
+
+@implementation TulipBar
+
+- (void)tapped:(UIButton *)b
+{
+    switch (b.tag) {
+    case K_CTRL:
+        /* LATCHES rather than being held: one thumb, two keys. The hal
+         * consumes it on the next character and un-latches, and a second
+         * press cancels — a modifier you cannot turn off is a machine
+         * that has stopped taking letters. */
+        surf_host_ctrl_latch = !surf_host_ctrl_latch;
+        [self syncCtrl];
+        return;
+    /* Tab as TEXT, the way a terminal delivers it and the way surfer's
+     * SDL hal already pushes it — tulip's REPL expands it to spaces and
+     * the editor indents. */
+    case K_TAB:   feed(SURFER_KEY_TEXT, "\t", false); break;
+    case K_ESC:   feed(SURFER_KEY_ESC, NULL, false);  break;
+    case K_LEFT:  feed(SURFER_KEY_LEFT, NULL, false);  break;
+    case K_RIGHT: feed(SURFER_KEY_RIGHT, NULL, false); break;
+    case K_UP:    feed(SURFER_KEY_UP, NULL, false);    break;
+    case K_DOWN:  feed(SURFER_KEY_DOWN, NULL, false);  break;
+    case K_KBD:   surf_screen_keyboard(SDL_tulip_kb_top_pt > 0 ? 0 : 1); break;
+    case K_PAD:   tulip_ios_pad_taps++; break;
+    }
+    /* Ctrl applies to the LETTER after it, so any other key clears it —
+     * except Ctrl itself, which returned above. */
+    if (b.tag != K_KBD && b.tag != K_PAD && surf_host_ctrl_latch) {
+        surf_host_ctrl_latch = 0;
+        [self syncCtrl];
+    }
+}
+
+- (void)syncCtrl
+{
+    BOOL on = surf_host_ctrl_latch != 0;
+    self.ctrlBtn.backgroundColor = on ? [UIColor systemBlueColor]
+                                      : [UIColor colorWithWhite:0.22 alpha:1.0];
+}
+@end
+
+static UIButton *make_button(TulipBar *parent, NSString *title, int tag,
+                             CGFloat w)
+{
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    b.tag = tag;
+    [b setTitle:title forState:UIControlStateNormal];
+    [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont systemFontOfSize:17
+                                     weight:UIFontWeightMedium];
+    b.backgroundColor = [UIColor colorWithWhite:0.22 alpha:1.0];
+    b.layer.cornerRadius = 6.0;
+    b.frame = CGRectMake(0, 0, w, KEY_H);   /* laid out below */
+    [b addTarget:parent action:@selector(tapped:)
+        forControlEvents:UIControlEventTouchUpInside];
+    [parent addSubview:b];
+    return b;
+}
+
+/* Lay the buttons out for the CURRENT width — ONE run, left to right,
+ * with any slack spent as a gap before the two toggles rather than as
+ * per-key padding. The first cut pinned the toggles to the right edge
+ * and laid the typing keys from the left independently, which is fine
+ * on an iPad and OVERLAPS on a phone: nine keys want more than 402pt
+ * and the two runs marched into each other. Sizing every key from the
+ * width there IS makes that unrepresentable. */
+static void layout_buttons(TulipBar *b)
+{
+    CGFloat w = b.bounds.size.width;
+    CGFloat inset = b.safeAreaInsets.left, rinset = b.safeAreaInsets.right;
+    CGFloat avail = w - inset - rinset - 2 * GAP;
+    NSArray<UIView *> *keys = b.subviews;
+    int n = (int)keys.count;
+    if (n < 1 || avail <= 0)
+        return;
+    /* ctrl carries a word rather than a glyph, so it gets 1.3 keys. */
+    CGFloat unit = (avail - (n - 1) * GAP) / (n + 0.3);
+    if (unit > 48) unit = 48;                  /* a key, not a paddle */
+    CGFloat cw = unit * 1.3;
+    CGFloat used = cw + (n - 1) * unit + (n - 1) * GAP;
+    CGFloat slack = avail - used;              /* an iPad's spare room */
+    CGFloat y = (BAR_H - KEY_H) / 2;
+    CGFloat x = inset + GAP;
+    for (UIView *v in keys) {
+        UIButton *btn = (UIButton *)v;
+        if (btn.tag == K_KBD && slack > 0) {   /* the toggles sit apart */
+            x += slack;
+            slack = 0;
+        }
+        CGFloat bw = (btn.tag == K_CTRL) ? cw : unit;
+        btn.frame = CGRectMake(x, y, bw, KEY_H);
+        x += bw + GAP;
+    }
+}
+
+/* Where the bar sits: directly above the keyboard when one is up, on
+ * the bottom of the screen when none is — and BELOW the safe area's
+ * bottom inset either way, so the home indicator does not sit on the
+ * keys. */
+static void place_bar(void)
+{
+    if (!bar || !barWindow)
+        return;
+    CGRect screen = barWindow.bounds;
+    CGFloat safe_b = barWindow.safeAreaInsets.bottom;
+    CGFloat h = BAR_H + (SDL_tulip_kb_top_pt > 0 ? 0 : safe_b);
+    CGFloat top = (SDL_tulip_kb_top_pt > 0) ? SDL_tulip_kb_top_pt - BAR_H
+                                            : screen.size.height - h;
+    bar.frame = CGRectMake(0, top, screen.size.width, h);
+    layout_buttons(bar);
+    /* What the machine's view must keep clear. With the keyboard up the
+     * keyboard's own height already covers the rest, so this is only
+     * ever the strip itself. */
+    surf_host_chrome_pt = (int)h;
+}
+
+void tulip_ios_bar_show(void)
+{
+    if (bar)
+        return;
+    UIWindow *w = nil;
+    for (UIScene *s in UIApplication.sharedApplication.connectedScenes) {
+        if ([s isKindOfClass:[UIWindowScene class]]) {
+            for (UIWindow *cand in ((UIWindowScene *)s).windows) {
+                if (cand.isKeyWindow) { w = cand; break; }
+            }
+            if (!w) w = ((UIWindowScene *)s).windows.firstObject;
+        }
+    }
+    if (!w)
+        return;                 /* SDL has not made its window yet */
+    barWindow = w;
+    bar = [[TulipBar alloc] initWithFrame:CGRectZero];
+    bar.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.96];
+
+    bar.ctrlBtn = make_button(bar, @"ctrl", K_CTRL, 52);
+    make_button(bar, @"tab", K_TAB, 40);
+    make_button(bar, @"esc", K_ESC, 40);
+    make_button(bar, @"←", K_LEFT, 40);
+    make_button(bar, @"↓", K_DOWN, 40);
+    make_button(bar, @"↑", K_UP, 40);
+    make_button(bar, @"→", K_RIGHT, 40);
+    make_button(bar, @"⌨", K_KBD, 40);
+    make_button(bar, @"pad", K_PAD, 40);
+
+    [w addSubview:bar];
+    place_bar();
+}
+
+/* Called from the frame loop: the keyboard moves and the device rotates
+ * without telling anybody, and both change where this goes. Cheap — two
+ * integer compares in the common case. */
+void tulip_ios_bar_tick(void)
+{
+    if (!bar) {
+        tulip_ios_bar_show();
+        return;
+    }
+    static int last_kb = -1;
+    static CGFloat last_w = -1, last_h = -1;
+    CGRect s = barWindow.bounds;
+    if (SDL_tulip_kb_top_pt != last_kb ||
+        s.size.width != last_w || s.size.height != last_h) {
+        last_kb = SDL_tulip_kb_top_pt;
+        last_w = s.size.width;
+        last_h = s.size.height;
+        place_bar();
+        [barWindow bringSubviewToFront:bar];
+    }
+    /* THE LAMP FOLLOWS THE LATCH, WHOEVER CLEARED IT. The hal consumes
+     * it on the next character and cannot reach UIKit to say so, which
+     * left ctrl lit over a latch that was already spent — a modifier
+     * that lies about being armed is worse than none. One compare a
+     * frame. */
+    static int lit = -1;
+    if (surf_host_ctrl_latch != lit) {
+        lit = surf_host_ctrl_latch;
+        [bar syncCtrl];
+    }
+}

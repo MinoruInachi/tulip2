@@ -463,7 +463,8 @@ FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon", "art",
                   "pattern",
                   "pixie", "prefs", "pulse", "rally", "servers", "settings",
                   "shaders", "solitaire",
-                  "space", "ssh", "sshclient", "sshcrypt", "synth", "task",
+                  "sd", "sdbench", "space", "ssh", "sshclient", "sshcrypt",
+                  "synth", "task",
                   "tb303", "textscale", "tracker",
                   "voices", "vpad", "widgets", "wifi", "world", "worldnet")
 # ...plus these on the DEVICE only, and they are the only three that
@@ -1143,6 +1144,7 @@ def tick():
     pick_tick()
     if _overlay_tick[0] is not None:
         _overlay_tick[0]()       # the virtual pad's touch poll (vpad.py)
+    _host_chrome_tick()
     scr = _current[0]
     quit_it, switch = _take_hotkeys()
     if switch and scr is not None:
@@ -1654,6 +1656,37 @@ class UIScreen:
 
 
 # ------------------------------------------------------------------ chrome
+_ios = [False, None]     # tried yet, and the module if there is one
+
+
+def _host_chrome_tick():
+    """The host's own key bar, where the host draws one (iOS today).
+
+    Two things per frame and both are cheap: let the bar re-place itself
+    (the keyboard moves and the device rotates without telling anybody),
+    and pick up its pad button — the bar is UIKit and cannot reach
+    vpad.py, so the button COUNTS and this acts on the count. A count
+    rather than a flag because a press during a frame the VM was busy in
+    should still arrive."""
+    if not _ios[0]:
+        _ios[0] = True
+        try:
+            import c_ios
+            _ios[1] = c_ios
+        except ImportError:
+            return               # every other target: nothing to do, ever
+    c_ios = _ios[1]
+    if c_ios is None:
+        return
+    c_ios.tick()
+    n = c_ios.pad_taps()
+    if n:
+        import vpad
+        for _ in range(n & 1):   # an even number of presses is where it was
+            vpad.toggle()
+        _bar().build()           # the pad button's state lives in the bar
+
+
 def _front_bar():
     # the overlay (the virtual pad) first, so it rides above every app
     # group but below the bar and the launcher panel

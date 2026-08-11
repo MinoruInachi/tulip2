@@ -1,9 +1,37 @@
 # Silicon: ESP32-P4 revision v1.x (the ESP32-P4-Function-EV-Board v1.4).
-# Built with IDF v5.5.1, where ESP32P4_SELECTS_REV_LESS_V3 does not exist
-# yet and rev-<3 is simply what the toolchain targets — so there is
-# nothing to assert here beyond the clock.
+# See TULIP_P4X/sdkconfig.rev3 for the v3.1 side.
 #
-# v1.x tops out at 360 MHz. (IDF >= 5.5.3 offers a 400 MHz "force" knob
+# THIS FILE HAS TO WORK UNDER BOTH IDFs, and the two disagree about what
+# the DEFAULT silicon is. Under v5.5.1 rev-<3 is simply what the toolchain
+# targets and the symbol below does not exist at all (an unknown key there
+# is a warning, not an error). Under v5.5.3 the default flipped: the P4X
+# is the current chip, so a stock build targets rev >=3.0 and would be
+# REJECTED AT BOOT by this board — "chip revision check failed".
+#
+# Both halves of that are silent, which is why they are spelled out:
+#
+#   ESP32P4_SELECTS_REV_LESS_V3   defaults to n on 5.5.3 -> rev >=3.0
+#   ESP32P4_REV_MIN               defaults to REV_MIN_301 (rev v3.1)
+#   ESP_DEFAULT_CPU_FREQ_MHZ_360  `depends on` the first symbol, so with
+#                                 it unset the 360 line below is DROPPED
+#                                 and the build falls through to 400 MHz
+#                                 on silicon nobody qualified for it
+#
+# v1.x tops out at 360 MHz. (v5.5.3 offers ESP_FORCE_400MHZ_ON_REV_LESS_V3
 # for rev <3.0, but only for chips Espressif has separately qualified —
-# not ours.) See TULIP_P4X/sdkconfig.rev3 for the v3.1 side.
+# not ours, so it stays off.)
+# REV_MIN_0, and the reason is that THE BOARD REVISION IS NOT THE SILICON
+# REVISION. This kit is the "ESP32-P4-Function-EV-Board v1.4" and the chip
+# on it reports **v0.1** (`esptool chip_id`: "Chip is ESP32-P4 (revision
+# v0.1)"). Setting the floor from the board's name gives an image esptool
+# REFUSES TO WRITE -- min_chip_rev v1.00 against a v0.1 part -- which is a
+# flash that fails rather than a board that misbehaves, so at least it
+# fails loudly. v5.5.1 got this right by accident: its ESP32P4_REV_MIN
+# default was REV_MIN_1 (v0.1), which is why the older firmware runs.
+#
+# So take the floor of the whole pre-v3 family rather than guessing at a
+# particular part. The ceiling is still v1.99 -- set by SELECTS_REV_LESS_V3
+# above, not by this -- so a v3.x image still cannot land here.
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
+CONFIG_ESP32P4_REV_MIN_0=y
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_360=y

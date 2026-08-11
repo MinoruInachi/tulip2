@@ -1,8 +1,8 @@
 diff --git a/src/video/uikit/SDL_uikitviewcontroller.m b/src/video/uikit/SDL_uikitviewcontroller.m
-index dee4b19..924fb5e 100644
+index dee4b19..3a98e95 100644
 --- a/src/video/uikit/SDL_uikitviewcontroller.m
 +++ b/src/video/uikit/SDL_uikitviewcontroller.m
-@@ -307,6 +307,16 @@ - (void)initKeyboard
+@@ -307,6 +307,24 @@ - (void)initKeyboard
      textField.returnKeyType = UIReturnKeyDefault;
      textField.secureTextEntry = NO;
  
@@ -13,13 +13,21 @@ index dee4b19..924fb5e 100644
 +     * for. spellCheckingType kills the iPhone predictive bar; the
 +     * empty inputAssistantItem groups kill the iPad shortcuts bar. */
 +    textField.spellCheckingType = UITextSpellCheckingTypeNo;
++    /* ...and NO SMART PUNCTUATION. iOS rewrites ' as U+2019 and -- as an
++     * em dash, which is charming in prose and fatal at a Python prompt:
++     * `print('hi')` comes back a SyntaxError with two characters that
++     * LOOK exactly like the ones you typed. The machine is a programming
++     * environment; it wants the keys, not the typography. */
++    textField.smartQuotesType = UITextSmartQuotesTypeNo;
++    textField.smartDashesType = UITextSmartDashesTypeNo;
++    textField.smartInsertDeleteType = UITextSmartInsertDeleteTypeNo;
 +    textField.inputAssistantItem.leadingBarButtonGroups = @[];
 +    textField.inputAssistantItem.trailingBarButtonGroups = @[];
 +
      textField.hidden = YES;
      keyboardVisible = NO;
  
-@@ -453,6 +463,7 @@ - (void)keyboardWillShow:(NSNotification *)notification
+@@ -453,6 +471,7 @@ - (void)keyboardWillShow:(NSNotification *)notification
       * want its height in the coordinate space of the view. */
      kbrect = [self.view convertRect:kbrect fromView:nil];
  
@@ -27,7 +35,7 @@ index dee4b19..924fb5e 100644
      [self setKeyboardHeight:(int)kbrect.size.height];
  #endif
  
-@@ -554,10 +565,24 @@ - (void)updateKeyboard
+@@ -554,10 +573,24 @@ - (void)updateKeyboard
      self.view.frame = frame;
  }
  

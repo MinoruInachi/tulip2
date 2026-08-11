@@ -75,6 +75,10 @@ module("wifi.py", base_path=PY)
 module("task.py", base_path=PY)
 module("net.py", base_path=PY)
 module("clock.py", base_path=PY)
+# the card slot, mounted on request at /sd -- never at boot, see sd.py
+module("sd.py", base_path=PY)
+# card speed, prints rather than presenting -- not a launcher app
+module("sdbench.py", base_path=APPS)
 # an app's own saved settings, one file per app under data/
 module("anim.py", base_path=PY)
 module("appdata.py", base_path=PY)

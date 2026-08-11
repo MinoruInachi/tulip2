@@ -25,6 +25,12 @@ CFLAGS_USERMOD += -I$(SURFER)/include -I$(SURFER)/src/hal/sdl \
                   -I$(SDL2B)/include-config-release \
                   -I$(IOSB)/sdl2/include
 
+# ---- the host's own key bar (ios_bar.m) ----
+# The C half carries the module and its QSTRs and rides the usermod
+# path; the UIKit half is prebuilt by ios/build.sh, the macos_midi.m
+# treatment, because MP's build compiles .c only.
+SRC_USERMOD_C += $(TULIP5)/drivers/ios_ui.c
+
 # ---- the NES, same list as the desktop ----
 NOFRENDO := $(TULIP5)/drivers/nofrendo
 SRC_USERMOD_C += $(TULIP5)/drivers/nes.c
@@ -91,6 +97,7 @@ CFLAGS_USERMOD += -I$(AMY)/src -DAMY_WAVETABLE=1 -DGAMMA9001=1 -DMACOS \
 # main-$(IOS_FLAVOR).o carries the real main() -> SDL_UIKitRunApp ->
 # tulip_main, and mp_ios_system.
 LDFLAGS_USERMOD += $(IOSB)/main-$(IOS_FLAVOR).o \
+	$(IOSB)/iosbar-$(IOS_FLAVOR).o \
 	$(IOSB)/miniaudio-$(IOS_FLAVOR).o \
 	$(IOSB)/libsurfer-$(IOS_FLAVOR).a \
 	$(SDL2B)/libSDL2.a \

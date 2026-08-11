@@ -49,8 +49,29 @@ except ImportError:                  # a build with no networking at all
 # password does not look like a hardware problem.
 TIMEOUT_MS = 20000
 
+# A FAILED CALL IS NOT A FAILED NETWORK, and on this machine that
+# distinction is the difference between wifi working at boot and not.
+#
+# The P4 has no radio: `active(True)` and `connect()` are RPCs over SDIO
+# to the ESP32-C6 running ESP-Hosted. At boot that link is not
+# necessarily up yet -- tulip.py calls start() while the console is
+# still being built -- so the call itself raises `Wifi Internal Error`
+# (ESP_ERR_WIFI_INTERNAL) rather than failing to associate. Treating
+# that as terminal latched status at "failed", and poll() only advances
+# a "connecting", so nothing ever tried again: the machine never
+# auto-joined, and pressing Connect in settings worked *because by then
+# the link had come up*. Reported exactly that way, and the P4X hid it
+# by winning the race (400 MHz, and a different slave firmware).
+#
+# So the call is RETRIED, backing off, until the same deadline that
+# already tells a wrong password from a weak signal. A radio that is
+# genuinely absent still ends at "failed"; it just takes 20 seconds
+# instead of no time at all.
+RETRY_MS = 500          # first retry, doubling
+RETRY_MAX_MS = 2000     # ...capped low enough to fit ~10 tries in the deadline
+
 _state = {"want": None, "status": "off", "since": 0, "done": None,
-          "error": None}
+          "error": None, "pw": "", "next_try": 0, "backoff": RETRY_MS}
 _wlan = [None]
 
 
@@ -121,20 +142,45 @@ def connect(ssid, password="", done=None):
         return True
     if not ssid:
         return False
-    sta = _sta()
     _state["want"] = ssid
+    _state["pw"] = password
     _state["done"] = done
     _state["error"] = None
     _state["since"] = _now()
     _state["status"] = "connecting"
+    _state["backoff"] = RETRY_MS
+    _state["next_try"] = 0        # first attempt is now, not in 500 ms
+    _try_associate()
+    # True means "started trying", which is all this call has ever
+    # promised — the answer arrives through status()/done().
+    return True
+
+
+def _try_associate():
+    """One attempt at active()+connect(). Never raises; a failure just
+    schedules the next go. Returns True if the calls went through."""
+    sta = _sta()
+    if sta is None:
+        return False
     try:
         if not sta.active():
             sta.active(True)
-        sta.connect(ssid, password)
+        sta.connect(_state["want"], _state["pw"])
     except OSError as e:
-        _state["status"] = "failed"
+        # Keep the reason for the settings screen, but stay "connecting":
+        # this is very often just the C6 link not being ready yet.
         _state["error"] = str(e)
+        _state["next_try"] = _now() + _state["backoff"]
+        if _state["backoff"] < RETRY_MAX_MS:
+            _state["backoff"] *= 2
         return False
+    # THE DEADLINE STARTS HERE, not when connect() was called. Otherwise
+    # the retries and the association share one 20 s budget and a link
+    # that took fifteen seconds to come up leaves five to associate in —
+    # measured, that failed at eight retries while the radio was fine.
+    # Waiting for the C6 and waiting for an AP are different waits.
+    _state["since"] = _now()
+    _state["error"] = None
     return True
 
 
@@ -189,18 +235,25 @@ def poll():
     it."""
     if _state["status"] != "connecting" or not supported():
         return
+    import time
     sta = _sta()
     ok = None
     try:
         if sta.isconnected():
             ok = True
     except OSError as e:
+        # isconnected() itself can fail while the C6 link is still coming
+        # up. Same rule as the connect call: a broken RPC is not a broken
+        # network, so retry rather than latch — the deadline below is
+        # what ends it.
         _state["error"] = str(e)
-        ok = False
+    if ok is None and _state["next_try"] and \
+            time.ticks_diff(_now(), _state["next_try"]) >= 0:
+        _state["next_try"] = 0
+        _try_associate()
     if ok is None:
         # A wrong password does not fail, it just never associates — so
         # the deadline is the only thing that tells the two apart.
-        import time
         if time.ticks_diff(_now(), _state["since"]) > TIMEOUT_MS:
             ok = False
             if _state["error"] is None:
