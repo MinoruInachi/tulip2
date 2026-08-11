@@ -18,8 +18,11 @@
  * surfer is a UI library and knows nothing about iOS chrome.
  *
  * The exported ints are the whole interface to the rest of the system:
- *   surf_host_chrome_pt  how much room the bar takes (surfer's hal
- *                        subtracts it, next to the keyboard's own)
+ *   surf_host_chrome_q16 how much of the window the bar takes, Q16 —
+ *                        a FRACTION, computed here where both numbers
+ *                        are UIKit's own, because SDL's window height
+ *                        disagrees with UIKit in landscape on a phone
+ *                        and dividing by it put the bar on the machine
  *   surf_host_ctrl_latch a Ctrl waiting for a letter — the hal turns
  *                        the next typed character into its control
  *                        character, which is how ^C reaches an app
@@ -35,7 +38,7 @@
  * how much room this bar wants kept clear, and a one-shot Ctrl for the
  * next character. Overriding them is the whole wiring — surfer needs no
  * iOS knowledge and this file needs no surfer changes. */
-int surf_host_chrome_pt = 0;
+int surf_host_chrome_q16 = 0;
 int surf_host_ctrl_latch = 0;
 /* ...and one of tulip5's own, polled from Python by c_ios. */
 int tulip_ios_pad_taps = 0;
@@ -181,10 +184,13 @@ static void place_bar(void)
                                             : screen.size.height - h;
     bar.frame = CGRectMake(0, top, screen.size.width, h);
     layout_buttons(bar);
-    /* What the machine's view must keep clear. With the keyboard up the
-     * keyboard's own height already covers the rest, so this is only
-     * ever the strip itself. */
-    surf_host_chrome_pt = (int)h;
+    /* What the machine's view must keep clear, as a FRACTION of the
+     * screen — both numbers measured here, in UIKit's own points, so
+     * nothing downstream needs a coordinate space it might have wrong.
+     * With the keyboard up its own frame covers the rest, so this is
+     * only ever the strip itself. */
+    CGFloat sh = screen.size.height;
+    surf_host_chrome_q16 = sh > 0 ? (int)((h * 65536.0) / sh) : 0;
 }
 
 void tulip_ios_bar_show(void)
