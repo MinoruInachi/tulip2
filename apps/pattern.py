@@ -1,27 +1,43 @@
 # pattern — a four-voice piano-roll pattern sequencer. gamma9001's
 # sibling: the same transport, the same two pages (patterns 1..16 + the
 # FX rack), the same C-sequencer audio path — but where gamma's grid is
-# eight drum rows of taps, this is a PIANO ROLL you draw on: 32 steps
-# (4 bars of 1/8th notes) across the bottom three quarters of the
-# screen, and a drag along a key line makes a note. A note is a note-on
-# at its start and a note-off at its end; a tap is a single step.
+# eight drum rows of taps, this is a PIANO ROLL you draw on: 64 steps
+# (4 bars of 1/16th notes), 32 visible at a time, and a drag along a
+# key line makes a note. A note is a note-on at its start and a
+# note-off at its end; a tap is a single 16th.
+#
+# THE VIEW IS A WINDOW, panned on both axes. The pitch range is C1..C8
+# (MIDI 24..108) with TWELVE rows on screen — ROW_H is 33px, which is
+# what twelve rows of the touch floor can afford — and the x window is
+# half the pattern. Three tools on a rounded PILL floating bottom-right
+# of the roll (move / pen / trash, icons, two dividers): move drags the
+# window, pen draws, trash deletes. The pill is drawn INTO the roll's
+# canvas rather than floated as an alpha sprite — img.fill carries no
+# alpha, so honest translucency is not on offer, and a pill in the
+# canvas means the roll's own handler routes its taps. A MINIMAP in the
+# top right shows all 4 bars over the whole pitch range (64 steps x 2px
+# by 85 semitones x 1px — C1..C8 maps exactly) with a white rect for
+# the window; dragging it centres the view.
 #
 # Four VOICES, each a bright colour and an AMY patch (Juno 0..127,
 # DX7 128..255), each a synth.Synth allocated through synth.py — the
 # numbers are nobody's to pick. The whole pattern rides AMY's C
 # sequencer at ONE SLOT PER STEP: every voice hitting a tick, note-offs
 # included, is set_many() payload on that step's tag, so a full pattern
-# costs 32 of the machine's 1024 slots and zero per-frame Python.
+# costs 64 of the machine's 1024 slots and zero per-frame Python.
 #
-# The roll is ONE IMAGE and one sprite (pixie's shape): notes, grid and
-# all are img.fill()s redrawn at EDIT rate, never at frame rate, and the
-# playhead is a separate 2px rect that moves. The octave range is set by
-# the touch floor — ROW_H is 40px, 6.0mm on the 169dpi panel, which is
-# what a full-width row can afford — so ten semitones fit the 400px the
-# roll gets, centred on middle C. Pinch-to-zoom on both axes is the
-# planned way out of that box; not yet. Slides (a note leaving its key
-# line) are also deliberately not here yet: a note stays on the row the
-# drag started on.
+# WHERE VOICES SHARE A CELL the row's lane SPLITS: notes render per
+# visible cell, and N voices on one cell each get an inner-height/N
+# slice, so up to four colours read side by side instead of the last
+# drawn hiding the rest. A note's start cell wears a 2px dark onset
+# mark, which is also what tells two adjacent notes apart from one
+# long one.
+#
+# The roll is ONE IMAGE and one sprite (pixie's shape): notes, grid,
+# pill and all are img.fill()s redrawn at EDIT/PAN rate, never at frame
+# rate, and the playhead is a separate 2px rect that moves. Pinch-zoom
+# on both axes and slides off the key line are still deliberately not
+# here yet.
 import time
 
 import surfer
@@ -33,37 +49,41 @@ import patches as patchlib
 W, H = ui.W, ui.APP_H
 FONT_SMALL, FONT_BIG = ui.FONT_SMALL, ui.FONT_BIG
 
-NUM_STEPS = 32               # 4 bars of 1/8th notes
+NUM_STEPS = 64               # 4 bars of 1/16th notes
+VIS_STEPS = 32               # ...half of them on screen
 NUM_PATTERNS = 16
 NUM_VOICES = 4
-TICK = 24                    # 48 PPQ -> an 8th is 24 ticks
+TICK = 12                    # 48 PPQ -> a 16th is 12 ticks
 LOOP = NUM_STEPS * TICK
 
-# ---- roll geometry. ROW_H is the touch floor speaking: 40px is 6.0mm
-# on the 169dpi panel (the task bar's own arithmetic — the SDL window at
-# 110dpi always reads more generous than the glass), and the octave
-# range is whatever that leaves of the bottom 3/4. Ten rows, centred on
-# middle C: G3..E4.
+# ---- roll geometry. Twelve rows on screen out of C1..C8; ROW_H at
+# 33px is 5.0mm on the 169dpi panel — under the tap floor, but a row is
+# a full-width DRAG target and the trade buys a whole octave in view.
+NOTE_MIN = 24                # C1
+NOTE_MAX = 108               # C8
+VIS_ROWS = 12
 ROLL_Y = 140                 # the top quarter above is the voice strip
-ROW_H = 40
-NROWS = (H - ROLL_Y - 6) // ROW_H            # 10
-ROLL_H = NROWS * ROW_H
+ROW_H = 33
+ROLL_H = VIS_ROWS * ROW_H
 KEY_W = 64                   # the piano-key gutter on the left
-STEP_W = (W - KEY_W) // NUM_STEPS            # 30
-GW = NUM_STEPS * STEP_W
-NOTE_HIGH = 60 + (NROWS - 1) // 2            # row 0, top: E4 -> G3, C4 mid
-NOTE_LOW = NOTE_HIGH - NROWS + 1
+STEP_W = (W - KEY_W) // VIS_STEPS            # 30
+GW = VIS_STEPS * STEP_W
+
+# the tool pill, in CANVAS coordinates (it is drawn into the image)
+TOOLS = ("move", "pen", "trash")
+PILL_W = 168
+PILL_H = 44
+PILL_X = GW - PILL_W - 12
+PILL_Y = ROLL_H - PILL_H - 12
+
+# the minimap: 2px a step, 1px a semitone — C1..C8 is exactly 85 rows
+MAP_W = NUM_STEPS * 2
+MAP_H = NOTE_MAX - NOTE_MIN + 1
+MAP_X = 894
+MAP_Y = 52
 
 _NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 _BLACK = (1, 3, 6, 8, 10)
-
-
-def pitch_of_row(r):
-    return NOTE_HIGH - r
-
-
-def row_of_pitch(p):
-    return NOTE_HIGH - p
 
 
 def note_name(p):
@@ -81,9 +101,9 @@ C_VAL = surfer.rgb(160, 220, 255)
 C_ROWW = surfer.rgb(46, 50, 66)              # a white key's lane
 C_ROWB = surfer.rgb(33, 36, 49)              # a black key's lane
 C_SEP = surfer.rgb(20, 22, 31)               # the seam between rows
-C_CELL = surfer.rgb(54, 58, 76)              # 8th line
-C_BEAT = surfer.rgb(66, 72, 94)              # beat line (2 steps)
-C_BAR = surfer.rgb(96, 104, 132)             # bar line (8 steps)
+C_CELL = surfer.rgb(54, 58, 76)              # 16th line
+C_BEAT = surfer.rgb(66, 72, 94)              # beat line (4 steps)
+C_BAR = surfer.rgb(96, 104, 132)             # bar line (16 steps)
 C_PLAY = surfer.rgb(255, 255, 255)
 C_KEYW = surfer.rgb(212, 216, 226)
 C_KEYB = surfer.rgb(38, 40, 52)
@@ -91,16 +111,20 @@ C_KEYW_INK = surfer.rgb(40, 44, 58)
 C_KEYB_INK = surfer.rgb(200, 205, 220)
 C_LIST = surfer.rgb(23, 26, 38)
 C_MARK = surfer.rgb(110, 118, 150)
-C_TOOL_ON = surfer.rgb(96, 104, 132)
-C_TOOL_OFF = surfer.rgb(40, 44, 60)
+C_PILL = surfer.rgb(24, 26, 36)
+C_PILL_ON = surfer.rgb(96, 104, 132)
+C_PILL_DIV = surfer.rgb(70, 76, 98)
+C_MAP_BG = surfer.rgb(22, 25, 34)
+C_MAP_BAR = surfer.rgb(46, 51, 68)
 
 # Four bright voice colours — bright on purpose: they sit on the roll's
-# dark lanes and they ARE the voice's identity everywhere (chip, notes).
+# dark lanes and they ARE the voice's identity everywhere (chip, notes,
+# minimap).
 VOICE_COL = (surfer.rgb(255, 92, 64),        # coral
              surfer.rgb(64, 224, 120),       # green
              surfer.rgb(72, 160, 255),       # blue
              surfer.rgb(255, 208, 56))       # yellow
-# the 1px border each note wears, so overlapping colours keep an edge
+# the dark shade each note's onset mark wears
 VOICE_DIM = (surfer.rgb(127, 46, 32), surfer.rgb(32, 112, 60),
              surfer.rgb(36, 80, 127), surfer.rgb(127, 104, 28))
 
@@ -123,7 +147,7 @@ def patch_line(n):
 
 
 # ---- the AMY numbers are ALLOCATED, never picked (synth.py's rule).
-# One Synth per voice holding its patch, and 32 sequencer slots — one
+# One Synth per voice holding its patch, and 64 sequencer slots — one
 # per STEP, every voice on that tick riding one tag as set_many payload,
 # which is the case that API was added for.
 amy = synth.amy
@@ -135,10 +159,12 @@ vsyn = [snd.Synth(polyphony=5, patch=DEFAULT_PATCHES[v])
 
 # The DOCUMENT: module-level, REPL-pokeable (the house rule for data
 # with indices). A note is [voice, pitch, start_step, length_steps] —
-# a list, so the roll can resize it in place mid-drag.
+# a list, so the roll can resize it in place mid-drag. view_x is the
+# leftmost visible step, view_top the highest visible pitch.
 state = {
     "bpm": 120, "master": 1.0, "playing": False,
     "pattern": 0, "voice": 0, "tool": "pen",
+    "view_x": 0, "view_top": 65,
     "patterns": [[] for _ in range(NUM_PATTERNS)],
     "voices": [{"patch": DEFAULT_PATCHES[v]} for v in range(NUM_VOICES)],
     "fx": {"reverb": 0.0, "liveness": 0.85, "chorus": 0.0, "echo": 0.0,
@@ -209,14 +235,18 @@ def snd_stop_all():
 
 
 # ------------------------------------------------------------------ edits
-def note_at(col, row):
-    """The topmost note covering (col, row) — last in the list draws
-    last, so walk backwards to find what the finger sees."""
-    p = pitch_of_row(row)
+def note_at(col, pitch, voice=None):
+    """The topmost note covering (col, pitch) — last in the list draws
+    last, so walk backwards to find what the finger sees. With `voice`,
+    only that voice's notes count: the pen filters on the SELECTED
+    voice, so drawing yellow onto a red cell adds the yellow instead of
+    grabbing the red — sharing a cell is the point. Trash passes None,
+    because any note you tap should die."""
     pat = cur_pat()
     for i in range(len(pat) - 1, -1, -1):
         n = pat[i]
-        if n[1] == p and n[2] <= col < n[2] + n[3]:
+        if n[1] == pitch and n[2] <= col < n[2] + n[3] \
+                and (voice is None or n[0] == voice):
             return n
     return None
 
@@ -327,10 +357,10 @@ class Pattern(ui.App):
         root.add(page1)
 
         # ---- voice strip: a chip per voice (tap = draw with this
-        # voice), its patch beside it (tap = chooser), pen/trash at the
-        # right. Every tap target is a GROUP with the handler on the
-        # group — a handler on a background rect leaves the labels on
-        # top of it dead (the settings-font-list bug).
+        # voice), its patch beside it (tap = chooser), the MINIMAP at
+        # the right. Every tap target is a GROUP with the handler on
+        # the group — a handler on a background rect leaves the labels
+        # on top of it dead (the settings-font-list bug).
         rings = []
         bank_lbls = []
         name_lbls = []
@@ -372,120 +402,247 @@ class Pattern(ui.App):
             show_patch(v)
         select_voice(0)
 
-        # pen / trash: drawn buttons, because a tool has a SELECTED
-        # state and surfer's button has not (atlas's rule).
-        tool_rects = {}
+        # ---- the minimap: the whole pattern at 2px a step, 1px a
+        # semitone, with a white rect for the window. Dragging it
+        # centres the view — the move tool's long-throw twin.
+        mgroup = surfer.group(MAP_X, MAP_Y)
+        mimg = surfer.image_new(MAP_W, MAP_H)
+        mspr = surfer.sprite(mimg, 0, 0)
+        mgroup.add(mspr)
+        self.map_spr, self.map_img = mspr, mimg       # for closing()
+        page1.add(mgroup)
 
-        def set_tool(t):
-            state["tool"] = t
-            for name, r in tool_rects.items():
-                r.set_color(C_TOOL_ON if name == t else C_TOOL_OFF)
+        def draw_map():
+            mimg.fill(C_MAP_BG, 0, 0, MAP_W, MAP_H)
+            for b in range(1, 4):
+                mimg.fill(C_MAP_BAR, b * 32, 0, 1, MAP_H)
+            for v, p, s, ln in cur_pat():
+                mimg.fill(VOICE_COL[v], s * 2, NOTE_MAX - p, ln * 2, 1)
+            x0 = state["view_x"] * 2
+            y0 = NOTE_MAX - state["view_top"]
+            w = VIS_STEPS * 2
+            h = VIS_ROWS
+            mimg.fill(C_PLAY, x0, y0, w, 1)
+            mimg.fill(C_PLAY, x0, y0 + h - 1, w, 1)
+            mimg.fill(C_PLAY, x0, y0, 1, h)
+            mimg.fill(C_PLAY, x0 + w - 1, y0, 1, h)
+            mspr.damage()
 
-        for i, t in enumerate(("pen", "trash")):
-            tg = surfer.group(904 + i * 60, 58)
-            r = surfer.rect(0, 0, 54, 40, C_TOOL_OFF)
-            tg.add(r)
-            tool_rects[t] = r
-            lb = surfer.label(t, 27, 12, C_TEXT, FONT_SMALL)
-            lb.x_pos = 27 - lb.w // 2      # centred by measuring (house rule)
-            tg.add(lb)
-            tg.set_clip(54, 40)
-            tappable(tg, lambda tt=t: set_tool(tt))
-            page1.add(tg)
-        set_tool("pen")
+        def map_touch(phase, x, y):
+            if phase not in (surfer.TOUCH_DOWN, surfer.TOUCH_MOVE):
+                return
+            mx = x - MAP_X
+            my = y - MAP_Y
+            set_view(mx // 2 - VIS_STEPS // 2,
+                     NOTE_MAX - my + VIS_ROWS // 2)
+        mgroup.set_clip(MAP_W, MAP_H)
+        mgroup.on_touch = map_touch
 
-        # ---- the roll: one image canvas for grid + notes (edit-rate
-        # redraws), key-gutter rects and labels as static nodes, and the
-        # playhead as its own 2px rect moved per step.
+        # ---- the roll: one image canvas for grid + notes + the tool
+        # pill (edit/pan-rate redraws), key-gutter rects and labels as
+        # static nodes repainted on a y-pan, and the playhead as its own
+        # 2px rect moved per step.
         roll = surfer.group(0, ROLL_Y)
         img = surfer.image_new(GW, ROLL_H)
         spr = surfer.sprite(img, KEY_W, 0)
         roll.add(spr)
         self.roll_spr, self.roll_img = spr, img       # for closing()
-        for r in range(NROWS):
-            p = pitch_of_row(r)
-            black = p % 12 in _BLACK
-            roll.add(surfer.rect(0, r * ROW_H, KEY_W, ROW_H - 1,
-                                 C_KEYB if black else C_KEYW))
-            roll.add(surfer.label(note_name(p), 8, r * ROW_H + 11,
-                                  C_KEYB_INK if black else C_KEYW_INK,
-                                  FONT_SMALL))
+        key_rects = []
+        key_w_lbls = []                   # dark ink, for white keys
+        key_b_lbls = []                   # light ink — a label's colour
+        for r in range(VIS_ROWS):         # cannot change, so two labels
+            kr = surfer.rect(0, r * ROW_H, KEY_W, ROW_H - 1, C_KEYW)
+            roll.add(kr)
+            key_rects.append(kr)
+            lw = surfer.label("", 8, r * ROW_H + 8, C_KEYW_INK, FONT_SMALL)
+            roll.add(lw)
+            key_w_lbls.append(lw)
+            lb = surfer.label("", 8, r * ROW_H + 8, C_KEYB_INK, FONT_SMALL)
+            roll.add(lb)
+            key_b_lbls.append(lb)
         ph = surfer.rect(KEY_W, 0, 2, ROLL_H, C_PLAY)
         ph.hidden = True
         roll.add(ph)
         page1.add(roll)
 
+        def refresh_keys():
+            for r in range(VIS_ROWS):
+                p = state["view_top"] - r
+                black = p % 12 in _BLACK
+                key_rects[r].set_color(C_KEYB if black else C_KEYW)
+                nm = note_name(p)
+                key_w_lbls[r].set_text(nm)
+                key_b_lbls[r].set_text(nm)
+                key_w_lbls[r].hidden = black
+                key_b_lbls[r].hidden = not black
+
+        # the pill's three icons, drawn with fills — small enough that
+        # silhouettes beat art, and the canvas is where the pill lives
+        def icon_move(cx, cy, c):
+            for i in range(4):            # four fingers over a palm
+                fh = 7 if i in (0, 3) else 10
+                img.fill(c, cx - 8 + i * 4, cy - fh, 3, fh)
+            img.fill(c, cx - 8, cy, 15, 5)
+            img.circle(cx - 1, cy + 4, 7, c)
+
+        def icon_pen(cx, cy, c):
+            for i in range(7):            # a diagonal shaft...
+                img.fill(c, cx + 4 - i * 2, cy - 8 + i * 2, 4, 4)
+            img.fill(c, cx - 6, cy + 6, 3, 3)     # ...down to a nib
+            img.fill(c, cx - 8, cy + 8, 2, 2)
+
+        def icon_trash(cx, cy, c):
+            img.fill(c, cx - 2, cy - 11, 4, 2)    # handle
+            img.fill(c, cx - 8, cy - 8, 16, 2)    # lid
+            img.fill(c, cx - 6, cy - 5, 2, 10)    # body
+            img.fill(c, cx + 4, cy - 5, 2, 10)
+            img.fill(c, cx - 6, cy + 3, 12, 2)
+            img.fill(c, cx - 1, cy - 3, 2, 6)     # slat
+
+        def draw_pill():
+            rr = PILL_H // 2
+            cy = PILL_Y + rr
+            img.circle(PILL_X + rr, cy, rr, C_PILL)
+            img.circle(PILL_X + PILL_W - rr, cy, rr, C_PILL)
+            img.fill(C_PILL, PILL_X + rr, PILL_Y, PILL_W - 2 * rr, PILL_H)
+            seg = TOOLS.index(state["tool"])
+            sw = PILL_W // 3
+            sx = PILL_X + seg * sw
+            if seg == 0:
+                img.circle(PILL_X + rr, cy, rr - 3, C_PILL_ON)
+                img.fill(C_PILL_ON, PILL_X + rr, PILL_Y + 3,
+                         sw - rr, PILL_H - 6)
+            elif seg == 2:
+                img.circle(PILL_X + PILL_W - rr, cy, rr - 3, C_PILL_ON)
+                img.fill(C_PILL_ON, sx, PILL_Y + 3,
+                         sw - rr, PILL_H - 6)
+            else:
+                img.fill(C_PILL_ON, sx + 2, PILL_Y + 3, sw - 4, PILL_H - 6)
+            img.fill(C_PILL_DIV, PILL_X + sw, PILL_Y + 8, 1, PILL_H - 16)
+            img.fill(C_PILL_DIV, PILL_X + 2 * sw, PILL_Y + 8, 1,
+                     PILL_H - 16)
+            icon_move(PILL_X + sw // 2, cy, C_TEXT)
+            icon_pen(PILL_X + sw + sw // 2, cy, C_TEXT)
+            icon_trash(PILL_X + 2 * sw + sw // 2, cy, C_TEXT)
+
         def draw_roll():
+            vx = state["view_x"]
+            vt = state["view_top"]
             img.fill(C_SEP, 0, 0, GW, ROLL_H)
-            for r in range(NROWS):
-                black = pitch_of_row(r) % 12 in _BLACK
+            for r in range(VIS_ROWS):
+                black = (vt - r) % 12 in _BLACK
                 img.fill(C_ROWB if black else C_ROWW,
                          0, r * ROW_H, GW, ROW_H - 1)
-            for s in range(1, NUM_STEPS):
-                if s % 8 == 0:
+            for i in range(1, VIS_STEPS):
+                s = vx + i
+                if s % 16 == 0:
                     c = C_BAR
-                elif s % 2 == 0:
+                elif s % 4 == 0:
                     c = C_BEAT
                 else:
                     c = C_CELL
-                img.fill(c, s * STEP_W, 0, 1, ROLL_H)
-            # Notes, in list order — later draws on top. Bars get a hair
-            # thinner per voice (31, 26, 21, 16px, centred), so voices
-            # overlapping on one cell nest instead of hiding each other:
-            # "colours can overlap" has to be visible, not just legal.
+                img.fill(c, i * STEP_W, 0, 1, ROLL_H)
+            # Notes, per visible CELL: voices sharing a cell split the
+            # row's inner height into a lane each (up to four), so
+            # overlapping colours sit side by side instead of the last
+            # drawn hiding the rest. Cells fill the full step width, so
+            # a note still reads as one continuous line; the 2px dark
+            # onset mark on its start cell is what separates two
+            # adjacent notes from one long one.
+            occ = {}
             for v, p, s, ln in cur_pat():
-                r = row_of_pitch(p)
-                if r < 0 or r >= NROWS:
+                r = vt - p
+                if r < 0 or r >= VIS_ROWS:
                     continue
-                bh = 31 - v * 5
-                by = r * ROW_H + (ROW_H - 1 - bh) // 2
-                bx = s * STEP_W + 1
-                bw = ln * STEP_W - 2
-                img.fill(VOICE_DIM[v], bx, by, bw, bh)
-                img.fill(VOICE_COL[v], bx + 1, by + 1, bw - 2, bh - 2)
+                for cidx in range(max(s, vx), min(s + ln, vx + VIS_STEPS)):
+                    occ.setdefault((r, cidx), []).append((v, cidx == s))
+            ih = ROW_H - 7
+            for (r, cidx), vs in occ.items():
+                vs.sort()
+                n = len(vs)
+                lh = ih // n
+                bx = (cidx - vx) * STEP_W
+                y0 = r * ROW_H + 3
+                for i, (v, is_start) in enumerate(vs):
+                    img.fill(VOICE_COL[v], bx, y0 + i * lh, STEP_W, lh - 1)
+                    if is_start:
+                        img.fill(VOICE_DIM[v], bx, y0 + i * lh, 2, lh - 1)
+            draw_pill()
             spr.damage()
 
-        # ---- the drag machine. Pen: DOWN on a note grabs it for a
-        # length change (any voice — direct manipulation beats mode
-        # rules), DOWN on empty starts a new note of the current voice,
-        # locked to the row the drag began on; MOVE quantizes to the
-        # grid; UP commits and rewrites the sequencer. Trash: the DOWN
-        # deletes. Everything here is image fills and list edits — no
-        # node is created or destroyed, so acting inside the dispatch is
-        # safe (the launcher's rule is about freeing the tree).
-        drag = {"mode": None, "note": None}
+        def set_view(vx, vt):
+            vx = min(NUM_STEPS - VIS_STEPS, max(0, vx))
+            vt = min(NOTE_MAX, max(NOTE_MIN + VIS_ROWS - 1, vt))
+            if vx == state["view_x"] and vt == state["view_top"]:
+                return
+            state["view_x"] = vx
+            state["view_top"] = vt
+            draw_roll()
+            refresh_keys()
+            draw_map()
+
+        # ---- the drag machine. The pill routes first (it is part of
+        # the canvas). Move: the window follows the finger, truncating
+        # toward zero (the editor's rule — 50px must be the same number
+        # of cells in both directions). Pen: DOWN on a note grabs it
+        # for a length change, DOWN on empty starts a new note of the
+        # current voice, locked to the row the drag began on; MOVE
+        # quantizes to the grid; UP commits and rewrites the sequencer.
+        # Trash: the DOWN deletes. Everything here is image fills and
+        # list edits — no node is created or destroyed, so acting
+        # inside the dispatch is safe.
+        drag = {"mode": None, "note": None, "ax": 0, "ay": 0,
+                "avx": 0, "avt": 0}
 
         def roll_touch(phase, x, y):
-            row = (y - ROLL_Y) // ROW_H
-            col = (x - KEY_W) // STEP_W
+            gx = x - KEY_W                 # canvas coords
+            gy = y - ROLL_Y
+            row = gy // ROW_H
+            col = state["view_x"] + gx // STEP_W
             if phase == surfer.TOUCH_DOWN:
-                if row < 0 or row >= NROWS:
+                if PILL_X <= gx < PILL_X + PILL_W and \
+                        PILL_Y <= gy < PILL_Y + PILL_H:
+                    set_tool(TOOLS[(gx - PILL_X) * 3 // PILL_W])
+                    drag["mode"] = "pill"
                     return
+                if row < 0 or row >= VIS_ROWS:
+                    return
+                p = state["view_top"] - row
                 if x < KEY_W:              # the gutter: audition the key
-                    p = pitch_of_row(row)
                     drag["mode"], drag["note"] = "key", p
                     vsyn[state["voice"]].send(note=p, vel=VEL)
                     return
-                if col < 0 or col >= NUM_STEPS:
+                if col < state["view_x"] or col >= state["view_x"] + \
+                        VIS_STEPS:
+                    return
+                if state["tool"] == "move":
+                    drag["mode"] = "pan"
+                    drag["ax"], drag["ay"] = x, y
+                    drag["avx"] = state["view_x"]
+                    drag["avt"] = state["view_top"]
                     return
                 if state["tool"] == "trash":
-                    n = note_at(col, row)
+                    n = note_at(col, p)
                     if n:
                         cur_pat().remove(n)
                         snd_pattern()
                         draw_roll()
+                        draw_map()
                     return
-                n = note_at(col, row)
+                n = note_at(col, p, state["voice"])
                 if n:
                     drag["mode"], drag["note"] = "size", n
                 else:
-                    p = pitch_of_row(row)
                     n = [state["voice"], p, col, 1]
                     cur_pat().append(n)
                     drag["mode"], drag["note"] = "new", n
                     vsyn[state["voice"]].send(note=p, vel=VEL)
                     draw_roll()
             elif phase == surfer.TOUCH_MOVE:
+                if drag["mode"] == "pan":
+                    set_view(drag["avx"] - int((x - drag["ax"]) / STEP_W),
+                             drag["avt"] + int((y - drag["ay"]) / ROW_H))
+                    return
                 n = drag["note"]
                 if drag["mode"] in ("new", "size") and n is not None:
                     col = min(NUM_STEPS - 1, max(0, col))
@@ -504,9 +661,17 @@ class Pattern(ui.App):
                     resolve_overlaps(n)
                     snd_pattern()
                     draw_roll()
+                    draw_map()
+
+        def set_tool(t):
+            if t != state["tool"]:
+                state["tool"] = t
+                draw_roll()
         roll.set_clip(W, ROLL_H)
         roll.on_touch = roll_touch
+        refresh_keys()
         draw_roll()
+        draw_map()
         snd_fx()
         snd_transport(False)      # armed, silent until play — our slots only
 
@@ -596,6 +761,7 @@ class Pattern(ui.App):
             pat_mark.x_pos = px + 8 + (idx % 4) * 56
             pat_mark.y_pos = 38 + (idx // 4) * 36
             draw_roll()
+            draw_map()
             snd_pattern()
 
         for i in range(NUM_PATTERNS):
@@ -618,11 +784,13 @@ class Pattern(ui.App):
             state["patterns"][state["pattern"]] = [list(n)
                                                   for n in clipboard[0]]
             draw_roll()
+            draw_map()
             snd_pattern()
 
         def clear_cb(_v):
             state["patterns"][state["pattern"]] = []
             draw_roll()
+            draw_map()
             snd_pattern()
         copy_b.callback = copy_cb
         paste_b.callback = paste_cb
@@ -731,15 +899,19 @@ class Pattern(ui.App):
         play.callback = play_cb
         stop.callback = stop_cb
 
-        last_col = [-1]
+        last_ph = [-1, -1]                # (col, view_x) last drawn
 
         def set_playhead(col):
-            if col == last_col[0]:
+            vx = state["view_x"]
+            if col == last_ph[0] and vx == last_ph[1]:
                 return
-            last_col[0] = col
-            ph.hidden = False
-            ph.x_pos = KEY_W + col * STEP_W
-            pos_lbl.set_text("%d.%d" % (col // 8 + 1, col % 8 + 1))
+            last_ph[0], last_ph[1] = col, vx
+            if vx <= col < vx + VIS_STEPS:
+                ph.x_pos = KEY_W + (col - vx) * STEP_W
+                ph.hidden = False
+            else:
+                ph.hidden = True
+            pos_lbl.set_text("%d.%d" % (col // 16 + 1, (col % 16) // 4 + 1))
 
         def _step():
             for _k in surfer.keys():       # drained; this app types nothing
@@ -759,7 +931,7 @@ class Pattern(ui.App):
                     if time.ticks_diff(now, state["_next"]) >= 0:
                         set_playhead(state["_step"] % NUM_STEPS)
                         state["_next"] = time.ticks_add(
-                            state["_next"], 60000 // state["bpm"] // 2)
+                            state["_next"], 60000 // state["bpm"] // 4)
                         state["_step"] = (state["_step"] + 1) % NUM_STEPS
             return True
 
@@ -771,10 +943,12 @@ class Pattern(ui.App):
     # our sequencer tags outlive the UI unless somebody deletes them
     def closing(self):
         snd_stop_all()
-        # sprite FIRST, then image (pixie's closing order)
+        # sprites FIRST, then images (pixie's closing order)
         try:
             self.roll_spr.destroy()
             self.roll_img.destroy()
+            self.map_spr.destroy()
+            self.map_img.destroy()
         except AttributeError:
             pass
 
