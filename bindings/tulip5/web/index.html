@@ -47,6 +47,7 @@
     --sal: env(safe-area-inset-left, 0px);
     --sar: env(safe-area-inset-right, 0px);
     --hw: 44px;                      /* room kept for the hardware strip */
+    --pad: 0px;                      /* room kept for the virtual pad */
   }
   html, body { margin: 0; background: #12141a; height: 100%; }
   body { display: flex; flex-direction: column; align-items: center;
@@ -58,6 +59,18 @@
          box-sizing: border-box;
          height: 100vh;
          height: 100dvh; }
+  /* THE PAD GETS A BAND OF ITS OWN, the hardware strip's trade one row
+     down: while the pad is shown, its height comes out of the canvas
+     and goes into the body's bottom padding, so the flex centring keeps
+     the machine ABOVE it. The pad used to float over the canvas in
+     landscape, and on an iPad — where the canvas runs full width — the
+     d-pad sat exactly on the task bar's tulip button, whose taps its
+     own handlers then ate. Reported from an iPad as a launcher you
+     cannot open. In portrait this costs nothing: the canvas is
+     width-limited there, so the band is letterbox that was already
+     empty. */
+  body.pad { --pad: 168px;           /* d-pad 148 + 10 above and below */
+             padding-bottom: calc(var(--sab) + var(--pad)); }
   /* THE CANVAS IS ALWAYS 1024x600 OF PIXELS and is only ever SCALED to
      fit — surfer renders one framebuffer at one size, and stretching it
      in CSS keeps every layout number in the whole system true. The
@@ -67,10 +80,12 @@
      where they look. */
   canvas { outline: none; display: block;
            width: min(calc(100vw - var(--sal) - var(--sar)),
-                      calc((100vh - var(--hw) - var(--sat) - var(--sab))
+                      calc((100vh - var(--hw) - var(--pad)
+                            - var(--sat) - var(--sab))
                            * 1024 / 600));
            width: min(calc(100dvw - var(--sal) - var(--sar)),
-                      calc((100dvh - var(--hw) - var(--sat) - var(--sab))
+                      calc((100dvh - var(--hw) - var(--pad)
+                            - var(--sat) - var(--sab))
                            * 1024 / 600));
            height: auto; aspect-ratio: 1024 / 600;
            touch-action: none; }   /* no double-tap zoom over the machine */
@@ -96,7 +111,9 @@
      which is empty in both orientations: the canvas is letterboxed
      vertically in portrait (1024x600 is much wider than a phone) and
      horizontally in landscape, so this never sits on the machine — and
-     in particular never on the clock tray, which is a button. */
+     in particular never on the clock tray, which is a button. While
+     the pad is up the ABXY diamond has that corner, so the toggle
+     steps left of it, into the middle of the band nothing occupies. */
   #kbd { position: fixed; right: 10px; bottom: 10px; z-index: 10;
          width: 48px; height: 48px; border-radius: 12px; display: none;
          align-items: center; justify-content: center; cursor: pointer;
@@ -106,6 +123,7 @@
   #kbd.on { background: #2f3a55; color: #dbe4f5; border-color: #4a5878; }
   /* Shown only where there is no keyboard to begin with. */
   body.touch #kbd { display: flex; }
+  body.pad #kbd { right: calc(10px + var(--sar) + 150px + 12px); }
   /* While the keyboard is up it covers the bottom half of the screen,
      so stop centring and pin the machine to the top — otherwise the
      thing you are typing into is behind the thing you are typing on. */
@@ -118,15 +136,13 @@
            font-size: 16px; }   /* 16px or iOS zooms the page on focus */
   /* THE VIRTUAL PAD: a d-pad bottom-left and four buttons bottom-right,
      because a machine you steer with `surfer.pad(0)` has no arrow keys
-     on a phone. FIXED to the viewport corners rather than in the flow:
-     in portrait those corners are the letterbox under the canvas, and
-     in landscape they are the two places thumbs already are — the
-     mobile-game layout — without the canvas being resized for a strip
-     it can't afford there. Semi-transparent for the landscape case,
-     where a wide canvas runs under them. Shown by body.pad (touch
-     devices, or ?pad=1 to reach this path on a desktop); the handlers
-     are installed regardless, which is what makes it drivable by
-     make test-web. */
+     on a phone. FIXED to the viewport corners, IN THE BAND body.pad
+     reserves above — never over the canvas, because the pad's own
+     handlers (touch-action: none, pointerdown) eat every tap under it,
+     and in landscape its corner is the task bar's tulip button. Shown
+     by body.pad (touch devices, or ?pad=1 to reach this path on a
+     desktop); the handlers are installed regardless, which is what
+     makes it drivable by make test-web. */
   #dpad, #abxy { position: fixed; display: none; z-index: 9;
                  -webkit-user-select: none; user-select: none;
                  touch-action: none; }
@@ -137,9 +153,11 @@
   #dpad .cross { fill: rgba(27, 30, 38, .78); stroke: #333844; }
   #dpad path[data-d] { fill: #6a7488; }
   #dpad path[data-d].on { fill: #dbe4f5; }
-  /* the button diamond sits ABOVE the keyboard toggle, which keeps its
-     corner: bottom-right 10px is #kbd's, so this starts at 66 */
-  #abxy { right: calc(10px + var(--sar)); bottom: calc(66px + var(--sab));
+  /* the button diamond shares the band's row with the d-pad — it sat at
+     66 to clear the keyboard toggle's corner, but the band is only as
+     tall as its tallest occupant, so the toggle moves aside (below)
+     and the diamond takes the corner */
+  #abxy { right: calc(10px + var(--sar)); bottom: calc(10px + var(--sab));
           width: 150px; height: 150px; }
   #abxy .b { position: absolute; width: 54px; height: 54px;
              border-radius: 50%; background: rgba(27, 30, 38, .78);
