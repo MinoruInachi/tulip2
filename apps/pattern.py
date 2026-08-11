@@ -2,22 +2,44 @@
 # sibling: the same transport, the same two pages (patterns 1..16 + the
 # FX rack), the same C-sequencer audio path — but where gamma's grid is
 # eight drum rows of taps, this is a PIANO ROLL you draw on: 64 steps
-# (4 bars of 1/16th notes), 32 visible at a time, and a drag along a
-# key line makes a note. A note is a note-on at its start and a
-# note-off at its end; a tap is a single 16th.
+# (4 bars of 1/16th notes) and a drag along a key line makes a note. A
+# note is a note-on at its start and a note-off at its end; a tap is a
+# single 16th.
 #
-# THE VIEW IS A WINDOW, panned on both axes. The pitch range is C1..C8
-# (MIDI 24..108) with TWELVE rows on screen — ROW_H is 33px, which is
-# what twelve rows of the touch floor can afford — and the x window is
-# half the pattern. Three tools on a rounded PILL floating bottom-right
-# of the roll (move / pen / trash, icons, two dividers): move drags the
-# window, pen draws, trash deletes. The pill is drawn INTO the roll's
-# canvas rather than floated as an alpha sprite — img.fill carries no
-# alpha, so honest translucency is not on offer, and a pill in the
-# canvas means the roll's own handler routes its taps. A MINIMAP in the
-# top right shows all 4 bars over the whole pitch range (64 steps x 2px
-# by 85 semitones x 1px — C1..C8 maps exactly) with a white rect for
-# the window; dragging it centres the view.
+# THE VIEW IS A WINDOW, panned on both axes and ZOOMED on both axes.
+# Zoom snaps to level tables whose entries divide the canvas exactly
+# (ZX_LEVELS x ZY_LEVELS), so there is never a partial cell: x runs 16
+# steps on screen up to all 64, y runs 6 rows up to 66 of the C1..C8
+# range (MIDI 24..108). At the small end the cells are under any touch
+# floor — accepted for now; the pinch is how you got there and how you
+# get back.
+#
+# ROLL INPUT IS POLLED, NOT DISPATCHED — pixie's architecture, for
+# pixie's reason: `on_touch` hands an app ONE stream with no contact
+# id, and a pinch is two fingers. `gest()` takes the CONTACT LIST
+# (testable — a function of a list is a function a test can hand a
+# list), owns a contact by its FIRST sample (one that starts on the
+# minimap or the top bar never draws), runs the one-finger tool machine
+# on transitions it derives itself, and reads two fingers as a pinch:
+# per-axis spread against the spread at anchor picks the zoom level,
+# the grid point under the centre stays under it, and a second finger
+# CANCELS an uncommitted stroke rather than drawing with it. A pinch
+# cannot happen on the desktop (surfer's SDL hal feeds touches() from
+# DIRECT devices only), so the WHEEL is the laptop's pinch — a notch
+# zooms both axes about the pointer — and +/-/0 at the keyboard zoom
+# about the centre.
+#
+# Three tools on a rounded PILL floating bottom-right of the roll
+# (move / pen / trash, icons, two dividers): move drags the window, pen
+# draws, trash deletes. The pill is drawn INTO the roll's canvas rather
+# than floated as an alpha sprite — img.fill carries no alpha — and the
+# polled machine routes its taps first. The key gutter is IN THE CANVAS
+# too (the row count changes with zoom, and a node per row would churn
+# the pool); eight label nodes mark the Cs and hide below 12px rows. A
+# MINIMAP in the top right, wearing a light purple ring so it reads as
+# a control, shows all 4 bars over the whole pitch range (2px a step,
+# 1px a semitone — C1..C8 maps exactly) with a white rect for the
+# window; dragging it centres the view.
 #
 # Four VOICES, each a bright colour and an AMY patch (Juno 0..127,
 # DX7 128..255), each a synth.Synth allocated through synth.py — the
@@ -25,19 +47,15 @@
 # sequencer at ONE SLOT PER STEP: every voice hitting a tick, note-offs
 # included, is set_many() payload on that step's tag, so a full pattern
 # costs 64 of the machine's 1024 slots and zero per-frame Python.
+# WHERE VOICES SHARE A CELL the row's lane SPLITS into up to four
+# colours side by side; a note's start cell wears a 2px dark onset
+# mark. The pen resizes only the SELECTED voice's notes, so drawing
+# yellow onto a red cell adds the yellow instead of grabbing the red.
 #
-# WHERE VOICES SHARE A CELL the row's lane SPLITS: notes render per
-# visible cell, and N voices on one cell each get an inner-height/N
-# slice, so up to four colours read side by side instead of the last
-# drawn hiding the rest. A note's start cell wears a 2px dark onset
-# mark, which is also what tells two adjacent notes apart from one
-# long one.
-#
-# The roll is ONE IMAGE and one sprite (pixie's shape): notes, grid,
-# pill and all are img.fill()s redrawn at EDIT/PAN rate, never at frame
-# rate, and the playhead is a separate 2px rect that moves. Pinch-zoom
-# on both axes and slides off the key line are still deliberately not
-# here yet.
+# The roll is ONE IMAGE and one sprite: notes, grid, gutter, pill and
+# all are img.fill()s redrawn at EDIT/PAN/ZOOM rate, never at frame
+# rate, and the playhead is a separate 2px rect that moves. Slides off
+# the key line are still deliberately not here.
 import time
 
 import surfer
@@ -50,30 +68,29 @@ W, H = ui.W, ui.APP_H
 FONT_SMALL, FONT_BIG = ui.FONT_SMALL, ui.FONT_BIG
 
 NUM_STEPS = 64               # 4 bars of 1/16th notes
-VIS_STEPS = 32               # ...half of them on screen
 NUM_PATTERNS = 16
 NUM_VOICES = 4
 TICK = 12                    # 48 PPQ -> a 16th is 12 ticks
 LOOP = NUM_STEPS * TICK
 
-# ---- roll geometry. Twelve rows on screen out of C1..C8; ROW_H at
-# 33px is 5.0mm on the 169dpi panel — under the tap floor, but a row is
-# a full-width DRAG target and the trade buys a whole octave in view.
+# ---- roll geometry. The canvas is fixed; the CELLS zoom. Every level
+# divides its axis exactly, so the window always holds whole cells.
 NOTE_MIN = 24                # C1
 NOTE_MAX = 108               # C8
-VIS_ROWS = 12
 ROLL_Y = 140                 # the top quarter above is the voice strip
-ROW_H = 33
-ROLL_H = VIS_ROWS * ROW_H
+ROLL_H = 396
 KEY_W = 64                   # the piano-key gutter on the left
-STEP_W = (W - KEY_W) // VIS_STEPS            # 30
-GW = VIS_STEPS * STEP_W
+GW = W - KEY_W               # 960 of grid
+ZX_LEVELS = (15, 16, 20, 24, 30, 32, 40, 48, 60)   # divisors of 960
+ZY_LEVELS = (6, 9, 12, 18, 22, 33, 44, 66)         # divisors of 396
+ZX_DEF = 30                  # 32 steps visible
+ZY_DEF = 33                  # 12 rows visible
 
 # the tool pill, in CANVAS coordinates (it is drawn into the image)
 TOOLS = ("move", "pen", "trash")
 PILL_W = 168
 PILL_H = 44
-PILL_X = GW - PILL_W - 12
+PILL_X = W - PILL_W - 12
 PILL_Y = ROLL_H - PILL_H - 12
 
 # the minimap: 2px a step, 1px a semitone — C1..C8 is exactly 85 rows
@@ -88,6 +105,23 @@ _BLACK = (1, 3, 6, 8, 10)
 
 def note_name(p):
     return _NAMES[p % 12] + str(p // 12 - 1)
+
+
+def iround(v):
+    return int(v + 0.5) if v >= 0 else int(v - 0.5)
+
+
+def snap_level(levels, target):
+    best = levels[0]
+    for lv in levels:
+        if abs(lv - target) < abs(best - target):
+            best = lv
+    return best
+
+
+def level_step(levels, cur, step):
+    i = levels.index(cur) + step
+    return levels[min(len(levels) - 1, max(0, i))]
 
 
 # ---- skin: dark slate, distinct from gamma's Koblo purple
@@ -108,7 +142,6 @@ C_PLAY = surfer.rgb(255, 255, 255)
 C_KEYW = surfer.rgb(212, 216, 226)
 C_KEYB = surfer.rgb(38, 40, 52)
 C_KEYW_INK = surfer.rgb(40, 44, 58)
-C_KEYB_INK = surfer.rgb(200, 205, 220)
 C_LIST = surfer.rgb(23, 26, 38)
 C_MARK = surfer.rgb(110, 118, 150)
 C_PILL = surfer.rgb(24, 26, 36)
@@ -116,6 +149,7 @@ C_PILL_ON = surfer.rgb(96, 104, 132)
 C_PILL_DIV = surfer.rgb(70, 76, 98)
 C_MAP_BG = surfer.rgb(22, 25, 34)
 C_MAP_BAR = surfer.rgb(46, 51, 68)
+C_MAP_RING = surfer.rgb(184, 158, 224)       # light purple: "I am a control"
 
 # Four bright voice colours — bright on purpose: they sit on the roll's
 # dark lanes and they ARE the voice's identity everywhere (chip, notes,
@@ -160,11 +194,12 @@ vsyn = [snd.Synth(polyphony=5, patch=DEFAULT_PATCHES[v])
 # The DOCUMENT: module-level, REPL-pokeable (the house rule for data
 # with indices). A note is [voice, pitch, start_step, length_steps] —
 # a list, so the roll can resize it in place mid-drag. view_x is the
-# leftmost visible step, view_top the highest visible pitch.
+# leftmost visible step, view_top the highest visible pitch, zx/zy the
+# cell size in px (always a ZX_LEVELS/ZY_LEVELS entry).
 state = {
     "bpm": 120, "master": 1.0, "playing": False,
     "pattern": 0, "voice": 0, "tool": "pen",
-    "view_x": 0, "view_top": 65,
+    "view_x": 0, "view_top": 65, "zx": ZX_DEF, "zy": ZY_DEF,
     "patterns": [[] for _ in range(NUM_PATTERNS)],
     "voices": [{"patch": DEFAULT_PATCHES[v]} for v in range(NUM_VOICES)],
     "fx": {"reverb": 0.0, "liveness": 0.85, "chorus": 0.0, "echo": 0.0,
@@ -175,6 +210,14 @@ state = {
 
 def cur_pat():
     return state["patterns"][state["pattern"]]
+
+
+def vis_steps():
+    return GW // state["zx"]
+
+
+def vis_rows():
+    return ROLL_H // state["zy"]
 
 
 # ------------------------------------------------------------------ sound
@@ -249,6 +292,16 @@ def note_at(col, pitch, voice=None):
                 and (voice is None or n[0] == voice):
             return n
     return None
+
+
+def drop_note(n):
+    """Remove by IDENTITY, not equality — two taps can make two
+    equal-valued notes, and remove() would take whichever comes first."""
+    pat = cur_pat()
+    for i, e in enumerate(pat):
+        if e is n:
+            pat.pop(i)
+            return
 
 
 def resolve_overlaps(keep):
@@ -403,11 +456,14 @@ class Pattern(ui.App):
         select_voice(0)
 
         # ---- the minimap: the whole pattern at 2px a step, 1px a
-        # semitone, with a white rect for the window. Dragging it
-        # centres the view — the move tool's long-throw twin.
-        mgroup = surfer.group(MAP_X, MAP_Y)
+        # semitone, with a white rect for the window and a light purple
+        # RING around the lot — without one it read as a stray picture
+        # rather than a control. Dragging it centres the view — the
+        # move tool's long-throw twin.
+        mgroup = surfer.group(MAP_X - 2, MAP_Y - 2)
+        mgroup.add(surfer.rect(0, 0, MAP_W + 4, MAP_H + 4, C_MAP_RING))
         mimg = surfer.image_new(MAP_W, MAP_H)
-        mspr = surfer.sprite(mimg, 0, 0)
+        mspr = surfer.sprite(mimg, 2, 2)
         mgroup.add(mspr)
         self.map_spr, self.map_img = mspr, mimg       # for closing()
         page1.add(mgroup)
@@ -420,8 +476,8 @@ class Pattern(ui.App):
                 mimg.fill(VOICE_COL[v], s * 2, NOTE_MAX - p, ln * 2, 1)
             x0 = state["view_x"] * 2
             y0 = NOTE_MAX - state["view_top"]
-            w = VIS_STEPS * 2
-            h = VIS_ROWS
+            w = min(MAP_W, vis_steps() * 2)
+            h = min(MAP_H, vis_rows())
             mimg.fill(C_PLAY, x0, y0, w, 1)
             mimg.fill(C_PLAY, x0, y0 + h - 1, w, 1)
             mimg.fill(C_PLAY, x0, y0, 1, h)
@@ -433,48 +489,52 @@ class Pattern(ui.App):
                 return
             mx = x - MAP_X
             my = y - MAP_Y
-            set_view(mx // 2 - VIS_STEPS // 2,
-                     NOTE_MAX - my + VIS_ROWS // 2)
-        mgroup.set_clip(MAP_W, MAP_H)
+            set_view(mx // 2 - vis_steps() // 2,
+                     NOTE_MAX - my + vis_rows() // 2)
+        mgroup.set_clip(MAP_W + 4, MAP_H + 4)
         mgroup.on_touch = map_touch
 
-        # ---- the roll: one image canvas for grid + notes + the tool
-        # pill (edit/pan-rate redraws), key-gutter rects and labels as
-        # static nodes repainted on a y-pan, and the playhead as its own
+        # ---- the roll: one full-width image canvas for gutter + grid
+        # + notes + the tool pill (edit/pan/zoom-rate redraws), eight
+        # C-mark labels over the gutter, and the playhead as its own
         # 2px rect moved per step.
         roll = surfer.group(0, ROLL_Y)
-        img = surfer.image_new(GW, ROLL_H)
-        spr = surfer.sprite(img, KEY_W, 0)
+        img = surfer.image_new(W, ROLL_H)
+        spr = surfer.sprite(img, 0, 0)
         roll.add(spr)
         self.roll_spr, self.roll_img = spr, img       # for closing()
-        key_rects = []
-        key_w_lbls = []                   # dark ink, for white keys
-        key_b_lbls = []                   # light ink — a label's colour
-        for r in range(VIS_ROWS):         # cannot change, so two labels
-            kr = surfer.rect(0, r * ROW_H, KEY_W, ROW_H - 1, C_KEYW)
-            roll.add(kr)
-            key_rects.append(kr)
-            lw = surfer.label("", 8, r * ROW_H + 8, C_KEYW_INK, FONT_SMALL)
-            roll.add(lw)
-            key_w_lbls.append(lw)
-            lb = surfer.label("", 8, r * ROW_H + 8, C_KEYB_INK, FONT_SMALL)
-            roll.add(lb)
-            key_b_lbls.append(lb)
+        key_lbls = []
+        for _ in range(8):                # at most 8 Cs in C1..C8
+            kl = surfer.label("", 8, 0, C_KEYW_INK, FONT_SMALL)
+            kl.hidden = True
+            roll.add(kl)
+            key_lbls.append(kl)
         ph = surfer.rect(KEY_W, 0, 2, ROLL_H, C_PLAY)
         ph.hidden = True
         roll.add(ph)
         page1.add(roll)
 
         def refresh_keys():
-            for r in range(VIS_ROWS):
-                p = state["view_top"] - r
-                black = p % 12 in _BLACK
-                key_rects[r].set_color(C_KEYB if black else C_KEYW)
-                nm = note_name(p)
-                key_w_lbls[r].set_text(nm)
-                key_b_lbls[r].set_text(nm)
-                key_w_lbls[r].hidden = black
-                key_b_lbls[r].hidden = not black
+            """Place the C labels on their rows — the gutter itself is
+            drawn in the canvas now (the row count changes with zoom),
+            and a C is always a white key, so one dark ink serves. Under
+            12px rows the text is bigger than the row: hidden."""
+            zy = state["zy"]
+            li = 0
+            if zy >= 12:
+                for r in range(vis_rows()):
+                    p = state["view_top"] - r
+                    if p % 12:
+                        continue
+                    if li >= len(key_lbls):
+                        break
+                    kl = key_lbls[li]
+                    li += 1
+                    kl.set_text(note_name(p))
+                    kl.y_pos = r * zy + max(0, (zy - 17) // 2)
+                    kl.hidden = False
+            for j in range(li, len(key_lbls)):
+                key_lbls[j].hidden = True
 
         # the pill's three icons, drawn with fills — small enough that
         # silhouettes beat art, and the canvas is where the pill lives
@@ -528,12 +588,16 @@ class Pattern(ui.App):
         def draw_roll():
             vx = state["view_x"]
             vt = state["view_top"]
-            img.fill(C_SEP, 0, 0, GW, ROLL_H)
-            for r in range(VIS_ROWS):
+            zx = state["zx"]
+            zy = state["zy"]
+            img.fill(C_SEP, 0, 0, W, ROLL_H)
+            for r in range(vis_rows()):
                 black = (vt - r) % 12 in _BLACK
+                img.fill(C_KEYB if black else C_KEYW,
+                         0, r * zy, KEY_W - 2, zy - 1)
                 img.fill(C_ROWB if black else C_ROWW,
-                         0, r * ROW_H, GW, ROW_H - 1)
-            for i in range(1, VIS_STEPS):
+                         KEY_W, r * zy, GW, zy - 1)
+            for i in range(1, vis_steps()):
                 s = vx + i
                 if s % 16 == 0:
                     c = C_BAR
@@ -541,39 +605,52 @@ class Pattern(ui.App):
                     c = C_BEAT
                 else:
                     c = C_CELL
-                img.fill(c, i * STEP_W, 0, 1, ROLL_H)
+                img.fill(c, KEY_W + i * zx, 0, 1, ROLL_H)
             # Notes, per visible CELL: voices sharing a cell split the
             # row's inner height into a lane each (up to four), so
             # overlapping colours sit side by side instead of the last
             # drawn hiding the rest. Cells fill the full step width, so
             # a note still reads as one continuous line; the 2px dark
             # onset mark on its start cell is what separates two
-            # adjacent notes from one long one.
+            # adjacent notes from one long one. The inner inset shrinks
+            # with the row, and when the lanes would be under 2px they
+            # collapse to overpainting — at that size you are looking
+            # at shape, not voices.
+            if zy >= 24:
+                pad = 3
+            elif zy >= 14:
+                pad = 2
+            else:
+                pad = 1
+            ih = zy - 1 - 2 * pad
             occ = {}
             for v, p, s, ln in cur_pat():
                 r = vt - p
-                if r < 0 or r >= VIS_ROWS:
+                if r < 0 or r >= vis_rows():
                     continue
-                for cidx in range(max(s, vx), min(s + ln, vx + VIS_STEPS)):
+                for cidx in range(max(s, vx), min(s + ln, vx + vis_steps())):
                     occ.setdefault((r, cidx), []).append((v, cidx == s))
-            ih = ROW_H - 7
             for (r, cidx), vs in occ.items():
                 vs.sort()
                 n = len(vs)
                 lh = ih // n
-                bx = (cidx - vx) * STEP_W
-                y0 = r * ROW_H + 3
+                split = lh >= 2
+                bx = KEY_W + (cidx - vx) * zx
+                y0 = r * zy + pad
                 for i, (v, is_start) in enumerate(vs):
-                    img.fill(VOICE_COL[v], bx, y0 + i * lh, STEP_W, lh - 1)
+                    ly = y0 + i * lh if split else y0
+                    hh = max(1, lh - 1) if split else ih
+                    img.fill(VOICE_COL[v], bx, ly, zx, hh)
                     if is_start:
-                        img.fill(VOICE_DIM[v], bx, y0 + i * lh, 2, lh - 1)
+                        img.fill(VOICE_DIM[v], bx, ly, 2, hh)
             draw_pill()
             spr.damage()
 
-        def set_view(vx, vt):
-            vx = min(NUM_STEPS - VIS_STEPS, max(0, vx))
-            vt = min(NOTE_MAX, max(NOTE_MIN + VIS_ROWS - 1, vt))
-            if vx == state["view_x"] and vt == state["view_top"]:
+        def set_view(vx, vt, force=False):
+            vx = min(NUM_STEPS - vis_steps(), max(0, vx))
+            vt = min(NOTE_MAX, max(NOTE_MIN + vis_rows() - 1, vt))
+            if not force and vx == state["view_x"] and \
+                    vt == state["view_top"]:
                 return
             state["view_x"] = vx
             state["view_top"] = vt
@@ -581,94 +658,192 @@ class Pattern(ui.App):
             refresh_keys()
             draw_map()
 
-        # ---- the drag machine. The pill routes first (it is part of
-        # the canvas). Move: the window follows the finger, truncating
-        # toward zero (the editor's rule — 50px must be the same number
-        # of cells in both directions). Pen: DOWN on a note grabs it
-        # for a length change, DOWN on empty starts a new note of the
-        # current voice, locked to the row the drag began on; MOVE
-        # quantizes to the grid; UP commits and rewrites the sequencer.
-        # Trash: the DOWN deletes. Everything here is image fills and
-        # list edits — no node is created or destroyed, so acting
-        # inside the dispatch is safe.
+        def set_zoom(zx, zy, fs, fp, cx, cy):
+            """Change cell size keeping grid point (fs, fp) — fractional
+            step and pitch — under screen point (cx, cy)."""
+            force = zx != state["zx"] or zy != state["zy"]
+            state["zx"] = zx
+            state["zy"] = zy
+            set_view(iround(fs - (cx - KEY_W) / zx),
+                     iround(fp + (cy - ROLL_Y) / zy), force)
+
+        # ---- the polled gesture machine (pixie's architecture — see
+        # the module comment). One finger runs the tool; two pinch.
         drag = {"mode": None, "note": None, "ax": 0, "ay": 0,
                 "avx": 0, "avt": 0}
-
-        def roll_touch(phase, x, y):
-            gx = x - KEY_W                 # canvas coords
-            gy = y - ROLL_Y
-            row = gy // ROW_H
-            col = state["view_x"] + gx // STEP_W
-            if phase == surfer.TOUCH_DOWN:
-                if PILL_X <= gx < PILL_X + PILL_W and \
-                        PILL_Y <= gy < PILL_Y + PILL_H:
-                    set_tool(TOOLS[(gx - PILL_X) * 3 // PILL_W])
-                    drag["mode"] = "pill"
-                    return
-                if row < 0 or row >= VIS_ROWS:
-                    return
-                p = state["view_top"] - row
-                if x < KEY_W:              # the gutter: audition the key
-                    drag["mode"], drag["note"] = "key", p
-                    vsyn[state["voice"]].send(note=p, vel=VEL)
-                    return
-                if col < state["view_x"] or col >= state["view_x"] + \
-                        VIS_STEPS:
-                    return
-                if state["tool"] == "move":
-                    drag["mode"] = "pan"
-                    drag["ax"], drag["ay"] = x, y
-                    drag["avx"] = state["view_x"]
-                    drag["avt"] = state["view_top"]
-                    return
-                if state["tool"] == "trash":
-                    n = note_at(col, p)
-                    if n:
-                        cur_pat().remove(n)
-                        snd_pattern()
-                        draw_roll()
-                        draw_map()
-                    return
-                n = note_at(col, p, state["voice"])
-                if n:
-                    drag["mode"], drag["note"] = "size", n
-                else:
-                    n = [state["voice"], p, col, 1]
-                    cur_pat().append(n)
-                    drag["mode"], drag["note"] = "new", n
-                    vsyn[state["voice"]].send(note=p, vel=VEL)
-                    draw_roll()
-            elif phase == surfer.TOUCH_MOVE:
-                if drag["mode"] == "pan":
-                    set_view(drag["avx"] - int((x - drag["ax"]) / STEP_W),
-                             drag["avt"] + int((y - drag["ay"]) / ROW_H))
-                    return
-                n = drag["note"]
-                if drag["mode"] in ("new", "size") and n is not None:
-                    col = min(NUM_STEPS - 1, max(0, col))
-                    ln = min(NUM_STEPS - n[2], max(1, col - n[2] + 1))
-                    if ln != n[3]:
-                        n[3] = ln
-                        draw_roll()
-            elif phase == surfer.TOUCH_UP:
-                m, n = drag["mode"], drag["note"]
-                drag["mode"], drag["note"] = None, None
-                if m == "key":
-                    vsyn[state["voice"]].send(note=n, vel=0)
-                elif m in ("new", "size") and n is not None:
-                    if m == "new":
-                        vsyn[n[0]].send(note=n[1], vel=0)
-                    resolve_overlaps(n)
-                    snd_pattern()
-                    draw_roll()
-                    draw_map()
+        own = []
+        skip = []
+        pinch = [None]
 
         def set_tool(t):
             if t != state["tool"]:
                 state["tool"] = t
                 draw_roll()
-        roll.set_clip(W, ROLL_H)
-        roll.on_touch = roll_touch
+
+        def press(x, y):
+            gy = y - ROLL_Y
+            row = gy // state["zy"]
+            if PILL_X <= x < PILL_X + PILL_W and \
+                    PILL_Y <= gy < PILL_Y + PILL_H:
+                set_tool(TOOLS[(x - PILL_X) * 3 // PILL_W])
+                drag["mode"] = "pill"
+                return
+            if row < 0 or row >= vis_rows():
+                return
+            p = state["view_top"] - row
+            if x < KEY_W:                  # the gutter: audition the key
+                drag["mode"], drag["note"] = "key", p
+                vsyn[state["voice"]].send(note=p, vel=VEL)
+                return
+            col = state["view_x"] + (x - KEY_W) // state["zx"]
+            if state["tool"] == "move":
+                drag["mode"] = "pan"
+                drag["ax"], drag["ay"] = x, y
+                drag["avx"] = state["view_x"]
+                drag["avt"] = state["view_top"]
+                return
+            if state["tool"] == "trash":
+                n = note_at(col, p)
+                if n:
+                    drop_note(n)
+                    snd_pattern()
+                    draw_roll()
+                    draw_map()
+                return
+            n = note_at(col, p, state["voice"])
+            if n:
+                drag["mode"], drag["note"] = "size", n
+            else:
+                n = [state["voice"], p, col, 1]
+                cur_pat().append(n)
+                drag["mode"], drag["note"] = "new", n
+                vsyn[state["voice"]].send(note=p, vel=VEL)
+                draw_roll()
+
+        def move(x, y):
+            if drag["mode"] == "pan":
+                # truncating toward zero — the editor's rule: equal
+                # travel is equal cells in both directions
+                set_view(drag["avx"] - int((x - drag["ax"]) / state["zx"]),
+                         drag["avt"] + int((y - drag["ay"]) / state["zy"]))
+                return
+            n = drag["note"]
+            if drag["mode"] in ("new", "size") and n is not None:
+                col = state["view_x"] + (x - KEY_W) // state["zx"]
+                col = min(NUM_STEPS - 1, max(0, col))
+                ln = min(NUM_STEPS - n[2], max(1, col - n[2] + 1))
+                if ln != n[3]:
+                    n[3] = ln
+                    draw_roll()
+
+        def release():
+            m, n = drag["mode"], drag["note"]
+            drag["mode"], drag["note"] = None, None
+            if m == "key":
+                vsyn[state["voice"]].send(note=n, vel=0)
+            elif m in ("new", "size") and n is not None:
+                if m == "new":
+                    vsyn[n[0]].send(note=n[1], vel=0)
+                resolve_overlaps(n)
+                snd_pattern()
+                draw_roll()
+                draw_map()
+
+        def cancel_drag():
+            """A second finger is a pinch, not a note (pixie's rule): an
+            uncommitted stroke vanishes; a resize keeps what it dragged."""
+            m, n = drag["mode"], drag["note"]
+            drag["mode"], drag["note"] = None, None
+            if m == "key":
+                vsyn[state["voice"]].send(note=n, vel=0)
+            elif m == "new" and n is not None:
+                drop_note(n)
+                vsyn[n[0]].send(note=n[1], vel=0)
+                draw_roll()
+            elif m == "size" and n is not None:
+                resolve_overlaps(n)
+                snd_pattern()
+                draw_roll()
+                draw_map()
+
+        def gest(pts):
+            """The roll's whole input, as a function of the contact
+            list. Ownership by FIRST sample: a drag that starts on the
+            minimap or the bar never draws here, and vice versa."""
+            seen = []
+            mine = []
+            for t in pts:
+                tid, x, y = t[0], t[1], t[2]
+                seen.append(tid)
+                if tid not in own and tid not in skip:
+                    if ROLL_Y <= y < ROLL_Y + ROLL_H:
+                        own.append(tid)
+                    else:
+                        skip.append(tid)
+                if tid in own:
+                    mine.append((x, y))
+            own[:] = [i for i in own if i in seen]
+            skip[:] = [i for i in skip if i in seen]
+            if len(mine) >= 2:
+                if drag["mode"] is not None:
+                    cancel_drag()
+                (ax, ay), (bx, by) = mine[0], mine[1]
+                dx = abs(ax - bx)
+                dy = abs(ay - by)
+                cx = (ax + bx) / 2.0
+                cy = (ay + by) / 2.0
+                if pinch[0] is None:
+                    # Anchor on the SPREAD and the zoom it started from
+                    # (a ratio against the start does not drift), plus
+                    # the grid point under the centre, which the zoom
+                    # keeps under it. An axis with under 40px of spread
+                    # is locked — fingers stacked vertically must not
+                    # blow up the x ratio.
+                    pinch[0] = (max(dx, 40.0), max(dy, 40.0),
+                                state["zx"], state["zy"],
+                                state["view_x"] +
+                                (cx - KEY_W) / state["zx"],
+                                state["view_top"] -
+                                (cy - ROLL_Y) / state["zy"],
+                                dx >= 40, dy >= 40)
+                    return
+                d0x, d0y, zx0, zy0, fs, fp, zoomx, zoomy = pinch[0]
+                zx = snap_level(ZX_LEVELS, zx0 * dx / d0x) \
+                    if zoomx else state["zx"]
+                zy = snap_level(ZY_LEVELS, zy0 * dy / d0y) \
+                    if zoomy else state["zy"]
+                set_zoom(zx, zy, fs, fp, cx, cy)
+            elif len(mine) == 1:
+                pinch[0] = None
+                x, y = mine[0]
+                if drag["mode"] is None:
+                    press(x, y)
+                else:
+                    move(x, y)
+            else:
+                pinch[0] = None
+                if drag["mode"] is not None:
+                    release()
+        self.gest = gest                   # a test can hand it a list
+
+        def wheeled(evs):
+            """THE WHEEL IS THE LAPTOP'S PINCH (pixie's rule — a mac
+            trackpad can never be two contacts, and what SDL sends for
+            two fingers there is a wheel). A notch zooms both axes one
+            level, about the pointer."""
+            for x, y, _dx, dy in evs:
+                if not (ROLL_Y <= y < ROLL_Y + ROLL_H) or not dy:
+                    continue
+                stp = 1 if dy < 0 else -1
+                zoom_about(stp, x, y)
+
+        def zoom_about(stp, x, y):
+            fs = state["view_x"] + (x - KEY_W) / state["zx"]
+            fp = state["view_top"] - (y - ROLL_Y) / state["zy"]
+            set_zoom(level_step(ZX_LEVELS, state["zx"], stp),
+                     level_step(ZY_LEVELS, state["zy"], stp),
+                     fs, fp, x, y)
+
         refresh_keys()
         draw_roll()
         draw_map()
@@ -679,6 +854,7 @@ class Pattern(ui.App):
         # holding all 257 patches under Juno / DX7 headers). Lazy: ~520
         # nodes it should not hold at boot.
         chooser = surfer.group(0, 0)
+        chooser_up = [False]
         chooser_for = [0]
         chooser_title = [None]
         chooser_bar = [None, 0]
@@ -739,9 +915,11 @@ class Pattern(ui.App):
                 chooser_title[0] = build_chooser()
             chooser_for[0] = v
             chooser_title[0].set_text("voice %d: pick a patch" % (v + 1))
+            chooser_up[0] = True
             root.add(chooser)
 
         def close_chooser():
+            chooser_up[0] = False
             chooser.detach()
 
         # ---------------- page 2: patterns + fx (gamma9001's layout)
@@ -899,23 +1077,42 @@ class Pattern(ui.App):
         play.callback = play_cb
         stop.callback = stop_cb
 
-        last_ph = [-1, -1]                # (col, view_x) last drawn
+        last_ph = [-1, -1, -1]            # (col, view_x, zx) last drawn
 
         def set_playhead(col):
             vx = state["view_x"]
-            if col == last_ph[0] and vx == last_ph[1]:
+            zx = state["zx"]
+            if col == last_ph[0] and vx == last_ph[1] and zx == last_ph[2]:
                 return
-            last_ph[0], last_ph[1] = col, vx
-            if vx <= col < vx + VIS_STEPS:
-                ph.x_pos = KEY_W + (col - vx) * STEP_W
+            last_ph[0], last_ph[1], last_ph[2] = col, vx, zx
+            if vx <= col < vx + vis_steps():
+                ph.x_pos = KEY_W + (col - vx) * zx
                 ph.hidden = False
             else:
                 ph.hidden = True
             pos_lbl.set_text("%d.%d" % (col // 16 + 1, (col % 16) // 4 + 1))
 
         def _step():
-            for _k in surfer.keys():       # drained; this app types nothing
-                pass
+            # The polled inputs. The wheel queue is DRAINED always
+            # (pixie's rule — no scrim can stop a poll) and only acted
+            # on while the roll is the page in front and no chooser is
+            # over it; gest() with an empty list is how an in-flight
+            # drag ends cleanly when the chooser opens mid-hold.
+            live = current[0] == "roll" and not chooser_up[0]
+            evs = surfer.wheel()
+            if live:
+                wheeled(evs)
+                gest(surfer.touches())
+            else:
+                gest(())
+            for k in surfer.keys():
+                if live and k[0] == surfer.KEY_TEXT:
+                    if k[1] in ("+", "="):
+                        zoom_about(1, KEY_W + GW // 2,
+                                   ROLL_Y + ROLL_H // 2)
+                    elif k[1] in ("-", "_"):
+                        zoom_about(-1, KEY_W + GW // 2,
+                                   ROLL_Y + ROLL_H // 2)
             # ONE tempo on the machine: adopt what another app set
             if int(synth.tempo()) != state["bpm"]:
                 state["bpm"] = int(synth.tempo())
