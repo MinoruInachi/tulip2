@@ -2948,6 +2948,20 @@ writes:
   a file it already left. BPM does travel — `start()` asserts it, and
   `start(tempo=False)` is the opt-out for a game that adopts the
   machine's clock instead.
+- **`start()` PHASE-SHIFTS onto the running clock and never sends
+  `RESET_TIMEBASE`.** The reset rewinds every clock amy has from the
+  calling thread while the render thread reads them, and once the
+  machine has been up a few seconds it smears the pattern into a
+  continuous roll for a second or more — reported from the bench as
+  "an oscillating tone instead of the beat", and it looked like a
+  which-folder bug because the two sessions differed only in seconds
+  of uptime (typing `cd(...)` first was the whole difference). So the
+  events are written at `tick + _phase` where `_phase` is
+  `seq_tick() + 2` at start: step 0 lands two ticks from now, the
+  machine's bar is nobody's to rewind, and `update()` subtracts the
+  same phase. gamma9001's play button and the tracker's transport now
+  start by phase the same way — nothing on the machine sends the reset
+  any more; see synth.send()'s note.
 
 `make test-gamma-export` imports what the panel wrote and plays it
 beside the app. tracker and tb303 want the same button eventually;

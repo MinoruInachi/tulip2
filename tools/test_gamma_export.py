@@ -134,6 +134,13 @@ check("...and only the two patterns with a lit step",
       "    1: [" in text and "    3: [" in text and "    2: [" not in text)
 check("...and the short pattern's length, alone",
       "LENGTHS = {3: 7}" in text, text)
+# start() phase-shifts onto the running clock instead. RESET_TIMEBASE
+# rewinds every clock AMY has while the render thread is reading them:
+# measured, a machine up a few seconds smears the pattern into a
+# continuous roll for over a second — reported from the bench as "an
+# oscillating tone instead of the beat".
+check("...and it never resets the machine's timebase",
+      "send(reset" not in text and "_phase" in text)
 
 f = open("beats.py", "w")
 f.write(text)

@@ -326,6 +326,7 @@ _EXPORT_BODY = '''
 TICK = 12                    # 48 PPQ: a 16th note is 12 ticks
 
 _loop = 16 * TICK            # the CURRENT pattern's loop, in ticks
+_phase = 0                   # the tick step 0 fires on, set by start()
 _snd = None
 _seq = None
 _chans = None
