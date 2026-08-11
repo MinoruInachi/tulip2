@@ -58,6 +58,20 @@ jobs:
           # recursively"; the unix port's own three come next.
           submodules: true
 
+      - name: newest Xcode on the image
+        # The image's DEFAULT Xcode trails: it shipped 16.x, whose iOS
+        # 18.5 SDK App Store Connect now refuses ("must be built with
+        # the iOS 26 SDK"). The image carries several; take the newest
+        # and fail here, readably, if even that is too old.
+        run: |
+          ls -d /Applications/Xcode*.app
+          NEWEST=$(ls -d /Applications/Xcode_*.app | sort -t_ -k2 -V | tail -1)
+          echo "using $NEWEST"
+          sudo xcode-select -s "$NEWEST/Contents/Developer"
+          xcodebuild -version
+          MAJOR=$(xcodebuild -version | awk '/^Xcode/{split($2,v,"."); print v[1]}')
+          test "$MAJOR" -ge 26 || { echo "no Xcode 26+ on this image"; exit 1; }
+
       - name: tools the runner image lacks
         # cmake ships on the image; ninja drives the SDL2 build,
         # freetype gives surfer's fontbake hinted outlines (without it
