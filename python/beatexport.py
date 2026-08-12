@@ -108,8 +108,29 @@ def pattern(n):
 
 # --------------------------------------------------- pattern's data shape
 # VOICES = [patch, ...] (Juno 0..127, DX7 128..255), STEPS, VEL,
-# PATTERNS = {n: [[voice, pitch, start_step, length_steps], ...]}, BPM.
+# PATTERNS = {n: [[voice, pitch, start_step, length_steps], ...]},
+# LENGTHS = {n: steps} (STEPS where unlisted — a pattern loops at its
+# OWN length, the app's non-destructive rule surviving the export),
+# CONTROLS = {n: [[voice, param, step, value 0..127], ...]} — per-tick
+# lanes (0 velocity, 1 cutoff, 2 resonance, 3 pan) on amyboard's curve
+# law; an unlisted tick sends nothing — and BPM.
 ROLL_BODY = '''
+
+# a lane's 0..127 to the AMY value it stands for — amyboard's curve():
+# (log, lo, hi, offset) per param
+_PARAM_MAP = ((False, 0.0, 1.0, 0.0), (True, 20.0, 8000.0, 0.0),
+              (True, 0.5, 16.0, 0.0), (False, 0.0, 1.0, 0.0))
+
+
+def _ctrl(prm, val):
+    lg, lo, hi, off = _PARAM_MAP[prm]
+    v = val / 127.0
+    if not lg:
+        return lo + (hi - lo) * v
+    a = lo + off
+    b = hi + off
+    return a * ((b / a) ** v) - off
+
 
 def _setup():
     global _snd, _seq, _chans
@@ -131,17 +152,39 @@ def pattern(n):
         return
     _setup()
     _current = n
-    _loop = STEPS * TICK
+    length = LENGTHS.get(n, STEPS)
+    _loop = length * TICK
     _seq.clear_all()
     ons = {}
     offs = {}
     for v, p, s, ln in PATTERNS[n]:
-        ons.setdefault(s, []).append((v, p))
-        offs.setdefault((s + ln) % STEPS, []).append((v, p))
-    for st in range(STEPS):
+        if s >= length:
+            continue         # the app keeps notes past the length; only
+        ons.setdefault(s, []).append((v, p))          # the loop plays
+        offs.setdefault((s + ln) % length, []).append((v, p))
+    vel_at = {}
+    ctl = {}
+    for v, prm, st, val in CONTROLS.get(n, ()):
+        if st >= length:
+            continue
+        if prm == 0:
+            vel_at[(v, st)] = round(_ctrl(0, val), 3)
+            continue
+        kw = ctl.setdefault((st, v), {"synth": _chans[v].number})
+        if prm == 1:
+            kw["filter_type"] = synth.amy.FILTER_LPF
+            kw["filter_freq"] = int(_ctrl(1, val))
+        elif prm == 2:
+            kw["resonance"] = round(_ctrl(2, val), 3)
+        else:
+            kw["pan"] = round(_ctrl(3, val), 3)
+    for st in range(length):
         msgs = [dict(synth=_chans[v].number, note=p + _transpose, vel=0)
                 for v, p in offs.get(st, ())]
-        msgs += [dict(synth=_chans[v].number, note=p + _transpose, vel=VEL)
+        msgs += [ctl[(st, v)] for v in range(len(_chans))
+                 if (st, v) in ctl]
+        msgs += [dict(synth=_chans[v].number, note=p + _transpose,
+                      vel=vel_at.get((v, st), VEL))
                  for v, p in ons.get(st, ())]
         if msgs:
             _seq.set_many(st, msgs, tick=_phase + st * TICK, period=_loop)
@@ -254,6 +297,61 @@ def release():
         _snd.release()
     _snd = _seq = _chans = None
 '''
+
+
+def read_song(path):
+    """The DATA half of a song module, read back — import's other end.
+
+    The exported .py IS the document format, both ways: this machine
+    has an editor, so a song you can `edit()` beats a format needing a
+    parser (prefs.py's bargain, at song size). Only the text UP TO THE
+    FIRST def is executed — the constants, which is all import wants —
+    so the runtime body never runs and a file that is not a song fails
+    on its own missing PATTERNS rather than on a surprise.
+
+    Returns (namespace, None) or (None, error_text); never raises."""
+    try:
+        f = open(path)
+        text = f.read()
+        f.close()
+    except OSError as e:
+        return None, "cannot read: %s" % e
+    i = text.find("\ndef ")
+    if i >= 0:
+        text = text[:i]
+    ns = {}
+    try:
+        exec(text, ns)
+    except Exception as e:
+        return None, "not a song module (%s)" % e
+    if not isinstance(ns.get("PATTERNS"), dict):
+        return None, "no PATTERNS in it"
+    return ns, None
+
+
+def autosave_path(app):
+    """Where an app's quit-time song lives: beside its appdata, as
+    data/<app>_song.py — a real song module, so `edit()` opens the
+    actual document and copying it out of data/ is already an export."""
+    import appdata
+    return appdata.dir() + str(app) + "_song.py"
+
+
+def autosave(app, text):
+    """Write the quit-time song. Returns True if it landed; a failure
+    is printed rather than raised — quit must finish either way."""
+    import appdata
+    import fs
+    fs.mkdir(appdata.DIR)
+    try:
+        f = open(autosave_path(app), "w")
+        f.write(text)
+        f.close()
+    except OSError as e:
+        print("%s: autosave failed: %s" % (app, e))
+        return False
+    fs.sync()      # IndexedDB on web: durable before the tab closes
+    return True
 
 
 def name_ok(nm):

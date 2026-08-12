@@ -95,11 +95,66 @@ PILL_H = 44
 PILL_X = W - PILL_W - 12
 PILL_Y = ROLL_H - PILL_H - 12
 
+# ---- CONTROL MODE: a one-segment pill (bar-graph icon) left of the
+# tools. Selected, the roll's bottom half becomes a per-tick control
+# lane — a full-height bar graph, 0..127, for the SELECTED VOICE's
+# selected parameter. Zoom is horizontal-only down there (the value
+# axis is always the full half), the same pen draws, the same trash
+# deletes, and the hand pans both halves at once. A tick's default is
+# NOT SET — nothing is sent — never 0.
+CPILL_W = 56
+CPILL_X = PILL_X - CPILL_W - 10
+PIANO_SPLIT = ROLL_H // 2                    # piano above, graph below
+GRAPH_H = ROLL_H - PIANO_SPLIT
+
+# The four parameters, mapped 0..127 exactly the way amyboard's knob
+# and `ic` CC tables map them — the same curve() law, the same ranges
+# (VCF freq log 20..8000, resonance log 0.5..16), so a curve drawn
+# here means what the same knob means there. (log, lo, hi, offset).
+PARAMS = ("Velocity", "Cutoff", "Resonance", "Pan")
+PARAM_MAP = ((False, 0.0, 1.0, 0.0),
+             (True, 20.0, 8000.0, 0.0),
+             (True, 0.5, 16.0, 0.0),
+             (False, 0.0, 1.0, 0.0))
+
+# the param chooser: a plate above the pills, a popup of four rows —
+# drawn in the canvas and routed by the polled machine, so no widget
+# fights the roll's gesture ownership
+PBTN_W = 150
+PBTN_H = 30
+PBTN_X = PILL_X + PILL_W - PBTN_W
+PBTN_Y = PILL_Y - PBTN_H - 8
+POP_ROW = 30
+POP_H = len(PARAMS) * POP_ROW + 6
+POP_Y = PBTN_Y - POP_H - 4
+
+
+def ctrl_value(prm, val):
+    """A lane's 0..127 to the AMY value it stands for — amyboard's
+    curve(), verbatim in law."""
+    lg, lo, hi, off = PARAM_MAP[prm]
+    v = val / 127.0
+    if not lg:
+        return lo + (hi - lo) * v
+    a = lo + off
+    b = hi + off
+    return a * ((b / a) ** v) - off
+
 # the minimap: 2px a step, 1px a semitone — C1..C8 is exactly 85 rows
 MAP_W = NUM_STEPS * 2
 MAP_H = NOTE_MAX - NOTE_MIN + 1
 MAP_X = 894
 MAP_Y = 52
+
+# the pattern-length strip (gamma9001's): a capsule on a dim track in
+# the band under the voice chips, left of the minimap. 12px a step is
+# under gamma's 38 — the strip DRAGS as well as taps, which is what
+# makes a thin pitch settable to the step.
+LEN_PITCH = 12
+LEN_W = NUM_STEPS * LEN_PITCH                # 768
+LEN_X = KEY_W
+LEN_Y = 104
+LEN_H = 30
 
 _NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 _BLACK = (1, 3, 6, 8, 10)
@@ -152,6 +207,12 @@ C_PILL_DIV = surfer.rgb(70, 76, 98)
 C_MAP_BG = surfer.rgb(22, 25, 34)
 C_MAP_BAR = surfer.rgb(46, 51, 68)
 C_MAP_RING = surfer.rgb(184, 158, 224)       # light purple: "I am a control"
+C_MAP_OUT = surfer.rgb(14, 16, 22)           # minimap past the length
+# steps past the pattern's length: DIMMED, NOT CLEARED — the state
+# keeps, so lengthening again is non-destructive (gamma9001's rule)
+C_ROWW_OUT = surfer.rgb(35, 38, 50)
+C_ROWB_OUT = surfer.rgb(26, 28, 38)
+C_LEN_TRACK = surfer.rgb(46, 50, 66)
 
 # Four bright voice colours — bright on purpose: they sit on the roll's
 # dark lanes and they ARE the voice's identity everywhere (chip, notes,
@@ -202,8 +263,16 @@ state = {
     "bpm": 120, "master": 1.0, "playing": False,
     "phase": 0,        # absolute tick of step 0 — set by the play button
     "pattern": 0, "voice": 0, "tool": "pen",
+    "ctrl": False, "param": 0,
     "view_x": 0, "view_top": 65, "zx": ZX_DEF, "zy": ZY_DEF,
     "patterns": [[] for _ in range(NUM_PATTERNS)],
+    # control lanes, per pattern: (voice, param) -> {step: 0..127}.
+    # Sparse on purpose — an unset tick SENDS NOTHING, which is the
+    # whole difference between "not set" and 0
+    "controls": [{} for _ in range(NUM_PATTERNS)],
+    # per PATTERN, because a 24-long pattern 1 beside a 64-long
+    # pattern 2 is the point; 64 is the default and the maximum
+    "lengths": [NUM_STEPS] * NUM_PATTERNS,
     "voices": [{"patch": DEFAULT_PATCHES[v]} for v in range(NUM_VOICES)],
     "fx": {"reverb": 0.0, "liveness": 0.85, "chorus": 0.0, "echo": 0.0,
            "echoDelay": 250, "echoFb": 0.3, "echoSync": None,
@@ -215,12 +284,28 @@ def cur_pat():
     return state["patterns"][state["pattern"]]
 
 
+def cur_len():
+    """The CURRENT pattern's length in steps, 1..64."""
+    return state["lengths"][state["pattern"]]
+
+
+def cur_ctrl():
+    """The CURRENT pattern's control lanes."""
+    return state["controls"][state["pattern"]]
+
+
+def piano_h():
+    """The piano's share of the roll: all of it, or the top half with
+    the control graph under it."""
+    return PIANO_SPLIT if state["ctrl"] else ROLL_H
+
+
 def vis_steps():
     return GW // state["zx"]
 
 
 def vis_rows():
-    return ROLL_H // state["zy"]
+    return piano_h() // state["zy"]
 
 
 # ------------------------------------------------------------------ sound
@@ -231,19 +316,51 @@ def snd_pattern():
     Offs first, so a note ending where its neighbour begins on the same
     pitch releases before the retrigger. This is the entire audio path —
     the sequencer replays these on its own clock, backgrounded included."""
+    L = cur_len()
+    loop = L * TICK
     ons = {}
     offs = {}
     for v, p, s, ln in cur_pat():
+        if s >= L:
+            continue           # kept, dimmed, silent past the length
         ons.setdefault(s, []).append((v, p))
-        offs.setdefault((s + ln) % NUM_STEPS, []).append((v, p))
+        offs.setdefault((s + ln) % L, []).append((v, p))
+    # Control lanes: an unset tick sends NOTHING (the whole difference
+    # between "not set" and 0). Velocity shapes the note-ons at its
+    # tick; cutoff, resonance and pan go out as one synth-level message
+    # per voice per tick, ordered before the ons so a note starting on
+    # the tick is struck through the new value.
+    vel_at = {}                # (voice, step) -> velocity value
+    ctl = {}                   # (step, voice) -> merged control kwargs
+    for (v, prm), lane in cur_ctrl().items():
+        for st, val in lane.items():
+            if st >= L:
+                continue
+            if prm == 0:
+                vel_at[(v, st)] = round(ctrl_value(0, val), 3)
+                continue
+            kw = ctl.setdefault((st, v), {"synth": vsyn[v].number})
+            if prm == 1:
+                kw["filter_type"] = amy.FILTER_LPF
+                kw["filter_freq"] = int(ctrl_value(1, val))
+            elif prm == 2:
+                kw["resonance"] = round(ctrl_value(2, val), 3)
+            else:
+                kw["pan"] = round(ctrl_value(3, val), 3)
     ph = state["phase"]        # step 0 is on the machine's shared downbeat
     for st in range(NUM_STEPS):
+        if st >= L:
+            seq.clear(st)      # a short pattern loops because every kept
+            continue           # event's period IS the length
         msgs = [dict(synth=vsyn[v].number, note=p, vel=0)
                 for v, p in offs.get(st, ())]
-        msgs += [dict(synth=vsyn[v].number, note=p, vel=VEL)
+        msgs += [ctl[(st, v)] for v in range(NUM_VOICES)
+                 if (st, v) in ctl]
+        msgs += [dict(synth=vsyn[v].number, note=p,
+                      vel=vel_at.get((v, st), VEL))
                  for v, p in ons.get(st, ())]
         if msgs:
-            seq.set_many(st, msgs, tick=ph + st * TICK, period=LOOP)
+            seq.set_many(st, msgs, tick=ph + st * TICK, period=loop)
         else:
             seq.clear(st)
 
@@ -298,21 +415,30 @@ export_view = {"open": False, "dir": None, "armed": False, "note": "",
                "name_ti": None, "layout": {}}
 
 
-def export_text(name):
+def export_text(name, full=False):
     """The exported module's source, or None with no notes anywhere.
     Pattern keys are the UI's 1-based buttons, so what the chooser page
-    shows is what a game passes to pattern()."""
+    shows is what a game passes to pattern().
+
+    `full` is the QUIT-SAVE's mode — the same format carrying the whole
+    session: every voice (no compact remap), the FX rack and the level,
+    and it never bails on empty, because patches picked before a single
+    note is drawn are still worth coming back to. import reads either
+    shape; a game importing a full file just holds four synths."""
     pats = [p for p in range(NUM_PATTERNS) if state["patterns"][p]]
-    if not pats:
+    if not pats and not full:
         return None
-    used = []
-    for p in pats:
-        for n in state["patterns"][p]:
-            if n[0] not in used:
-                used.append(n[0])
-    used.sort()
+    if full:
+        used = list(range(NUM_VOICES))
+    else:
+        used = []
+        for p in pats:
+            for n in state["patterns"][p]:
+                if n[0] not in used:
+                    used.append(n[0])
+        used.sort()
     vmap = {v: i for i, v in enumerate(used)}
-    first = pats[0] + 1
+    first = state["pattern"] + 1 if full else pats[0] + 1
     out = [
         '"""%s -- a pattern piano-roll song, exported from Tulip 5.' % name,
         "",
@@ -344,6 +470,39 @@ def export_text(name):
                        % (vmap[n[0]], n[1], n[2], n[3]))
         out.append("    ],")
     out.append("}")
+    out.append("")
+    out.append("# pattern -> its length in steps; %d (the maximum) where"
+               % NUM_STEPS)
+    out.append("# unlisted. The app keeps notes past the length (dimmed,")
+    out.append("# non-destructive); only steps inside the loop play.")
+    out.append("LENGTHS = {%s}" % ", ".join(
+        "%d: %d" % (p + 1, state["lengths"][p])
+        for p in pats if state["lengths"][p] != NUM_STEPS))
+    out.append("")
+    out.append("# per-tick control lanes: {pattern: [[voice, param,")
+    out.append("# step, value 0..127], ...]}. Params: 0 velocity,")
+    out.append("# 1 filter cutoff, 2 resonance, 3 pan — mapped on")
+    out.append("# amyboard's curve law by the runtime below. An")
+    out.append("# unlisted tick sends nothing.")
+    out.append("CONTROLS = {")
+    for p in pats:
+        rows = []
+        for (v, prm), lane in state["controls"][p].items():
+            if v not in vmap:
+                continue
+            for st in sorted(lane):
+                rows.append([st, vmap[v], prm, lane[st]])
+        if rows:
+            rows.sort()
+            out.append("    %d: %s," % (
+                p + 1, [[r[1], r[2], r[0], r[3]] for r in rows]))
+    out.append("}")
+    if full:
+        out.append("")
+        out.append("# session state, read back by import — harmless")
+        out.append("# extras to a game that only start()s this file")
+        out.append("FX = %s" % repr(state["fx"]))
+        out.append("MASTER = %s" % repr(round(state["master"], 3)))
     out.append("")
     out.append("_current = %d" % first)
     out.append(beatexport.PRELUDE.rstrip())
@@ -497,6 +656,8 @@ class Pattern(ui.App):
             state["voice"] = v
             for i, r in enumerate(rings):
                 r.set_color(C_TEXT if i == v else C_BG)
+            if state["ctrl"]:
+                draw_roll()        # the graph shows THIS voice's lane
 
         for v in range(NUM_VOICES):
             cx = 12 + v * 222
@@ -544,11 +705,22 @@ class Pattern(ui.App):
         page1.add(mgroup)
 
         def draw_map():
+            L = cur_len()
             mimg.fill(C_MAP_BG, 0, 0, MAP_W, MAP_H)
+            if L < NUM_STEPS:
+                mimg.fill(C_MAP_OUT, L * 2, 0, MAP_W - L * 2, MAP_H)
             for b in range(1, 4):
                 mimg.fill(C_MAP_BAR, b * 32, 0, 1, MAP_H)
             for v, p, s, ln in cur_pat():
-                mimg.fill(VOICE_COL[v], s * 2, NOTE_MAX - p, ln * 2, 1)
+                # bright inside the loop, dim past it — the kept tail
+                e = s + ln
+                my = NOTE_MAX - p
+                if s < L:
+                    mimg.fill(VOICE_COL[v], s * 2, my,
+                              (min(e, L) - s) * 2, 1)
+                if e > L:
+                    mimg.fill(VOICE_DIM[v], max(s, L) * 2, my,
+                              (e - max(s, L)) * 2, 1)
             x0 = state["view_x"] * 2
             y0 = NOTE_MAX - state["view_top"]
             w = min(MAP_W, vis_steps() * 2)
@@ -569,6 +741,57 @@ class Pattern(ui.App):
         mgroup.set_clip(MAP_W + 4, MAP_H + 4)
         mgroup.on_touch = map_touch
 
+        # ---- pattern length: a capsule on a dim track (gamma9001's
+        # strip), in the band under the chips. All 64 steps at a fixed
+        # 12px pitch with bar ticks; tap OR DRAG sets where the loop
+        # ends — the drag is what makes a 12px pitch settable to the
+        # step. ONE image redrawn on change (a rect cannot be resized —
+        # rally's note — and length changes at tap rate, not frame
+        # rate); the roll draws the same boundary at zoom precision.
+        lgroup = surfer.group(LEN_X, LEN_Y)
+        len_img = surfer.image_new(LEN_W, LEN_H)
+        len_spr = surfer.sprite(len_img, 0, 2)
+        lgroup.add(len_spr)
+        self.len_spr, self.len_img = len_spr, len_img   # for closing()
+        page1.add(lgroup)
+        len_lbl = surfer.label("", LEN_X + LEN_W + 10, LEN_Y + 8,
+                               C_DIM, FONT_SMALL)
+        page1.add(len_lbl)
+
+        def len_redraw():
+            L = cur_len()
+            cy2 = LEN_H // 2
+            r = 6
+            end = L * LEN_PITCH
+            len_img.fill(C_BG, 0, 0, LEN_W, LEN_H)
+            len_img.fill(C_LEN_TRACK, 0, cy2 - 2, LEN_W, 4)   # the track
+            for b in range(1, 4):                             # bar ticks
+                len_img.fill(C_MARK, b * 16 * LEN_PITCH, cy2 - 7, 1, 14)
+            len_img.circle(r, cy2, r, C_TITLE)
+            len_img.circle(end - r, cy2, r, C_TITLE)
+            len_img.fill(C_TITLE, r, cy2 - r, end - 2 * r, 2 * r)
+            len_spr.damage()
+            len_lbl.set_text("len %d" % L)
+
+        def set_length(n):
+            n = min(NUM_STEPS, max(1, n))
+            if n == cur_len():
+                return
+            state["lengths"][state["pattern"]] = n
+            len_redraw()
+            draw_roll()
+            draw_map()
+            snd_pattern()      # every kept event's period is the length
+
+        def len_touch(phase, x, _y):
+            # DOWN and MOVE both set it: WHERE the finger is is the
+            # answer, and dragging the capsule end is how a 12px step
+            # gets picked exactly
+            if phase in (surfer.TOUCH_DOWN, surfer.TOUCH_MOVE):
+                set_length((x - LEN_X) // LEN_PITCH + 1)
+        lgroup.set_clip(LEN_W, LEN_H + 4)   # a group needs a clip to be hit
+        lgroup.on_touch = len_touch
+
         # ---- the roll: one full-width image canvas for gutter + grid
         # + notes + the tool pill (edit/pan/zoom-rate redraws), eight
         # C-mark labels over the gutter, and the playhead as its own
@@ -587,6 +810,31 @@ class Pattern(ui.App):
         ph = surfer.rect(KEY_W, 0, 2, ROLL_H, C_PLAY)
         ph.hidden = True
         roll.add(ph)
+        # control-mode chrome text: the param button's name and the
+        # popup's four rows. Labels are NODES over the canvas (a canvas
+        # cannot set type); plates and hit-routing are the canvas's.
+        ctrlui = {"pop": False}
+        param_lbl = surfer.label("", PBTN_X + 14, PBTN_Y + 7,
+                                 C_TEXT, FONT_SMALL)
+        param_lbl.hidden = True
+        roll.add(param_lbl)
+        pop_lbls = []
+        for i in range(len(PARAMS)):
+            pl = surfer.label(PARAMS[i], PBTN_X + 14,
+                              POP_Y + 4 + i * POP_ROW + 7,
+                              C_TEXT, FONT_SMALL)
+            pl.hidden = True
+            roll.add(pl)
+            pop_lbls.append(pl)
+
+        def sync_ctrl_labels():
+            on = state["ctrl"]
+            param_lbl.hidden = not on
+            if on:
+                param_lbl.set_text(PARAMS[state["param"]])
+            show_pop = on and ctrlui["pop"]
+            for pl in pop_lbls:
+                pl.hidden = not show_pop
         page1.add(roll)
 
         def refresh_keys():
@@ -660,18 +908,76 @@ class Pattern(ui.App):
             icon_pen(PILL_X + sw + sw // 2, cy, C_TEXT)
             icon_trash(PILL_X + 2 * sw + sw // 2, cy, C_TEXT)
 
+        def icon_graph(cx, cy, c):
+            for i, bh in enumerate((7, 13, 10, 17)):   # a bar graph
+                img.fill(c, cx - 10 + i * 6, cy + 9 - bh, 4, bh)
+
+        def draw_ctrl_chrome():
+            """The control pill (one segment, selected = control mode),
+            and in control mode the param button above the pills plus
+            its popup — all canvas, routed by the polled machine."""
+            rr = PILL_H // 2
+            cy = PILL_Y + rr
+            on = state["ctrl"]
+            img.circle(CPILL_X + rr, cy, rr, C_PILL)
+            img.circle(CPILL_X + CPILL_W - rr, cy, rr, C_PILL)
+            img.fill(C_PILL, CPILL_X + rr, PILL_Y, CPILL_W - 2 * rr,
+                     PILL_H)
+            if on:
+                img.circle(CPILL_X + rr, cy, rr - 3, C_PILL_ON)
+                img.circle(CPILL_X + CPILL_W - rr, cy, rr - 3, C_PILL_ON)
+                img.fill(C_PILL_ON, CPILL_X + rr, PILL_Y + 3,
+                         CPILL_W - 2 * rr, PILL_H - 6)
+            icon_graph(CPILL_X + CPILL_W // 2, cy, C_TEXT)
+            if not on:
+                return
+            img.fill(C_PILL, PBTN_X, PBTN_Y, PBTN_W, PBTN_H)
+            img.fill(VOICE_COL[state["voice"]], PBTN_X, PBTN_Y, 4,
+                     PBTN_H)                       # whose lane this is
+            img.fill(C_TEXT, PBTN_X + PBTN_W - 18, PBTN_Y + 13, 8, 2)
+            if ctrlui["pop"]:
+                img.fill(C_PILL, PBTN_X, POP_Y, PBTN_W, POP_H)
+                for i in range(len(PARAMS)):
+                    if i == state["param"]:
+                        img.fill(C_PILL_ON, PBTN_X + 2,
+                                 POP_Y + 3 + i * POP_ROW, PBTN_W - 4,
+                                 POP_ROW - 2)
+
         def draw_roll():
             vx = state["view_x"]
             vt = state["view_top"]
             zx = state["zx"]
             zy = state["zy"]
+            L = cur_len()
+            ph_px = piano_h()
+            # rows split at the length: normal lanes inside the loop,
+            # dimmed past it (kept, not played — gamma9001's rule)
+            w_in = min(max(L - vx, 0), vis_steps()) * zx
             img.fill(C_SEP, 0, 0, W, ROLL_H)
             for r in range(vis_rows()):
+                # a partial row at the split draws its visible sliver
+                rh = min(zy - 1, ph_px - r * zy)
+                if rh <= 0:
+                    break
                 black = (vt - r) % 12 in _BLACK
                 img.fill(C_KEYB if black else C_KEYW,
-                         0, r * zy, KEY_W - 2, zy - 1)
-                img.fill(C_ROWB if black else C_ROWW,
-                         KEY_W, r * zy, GW, zy - 1)
+                         0, r * zy, KEY_W - 2, rh)
+                if w_in:
+                    img.fill(C_ROWB if black else C_ROWW,
+                             KEY_W, r * zy, w_in, rh)
+                if w_in < GW:
+                    img.fill(C_ROWB_OUT if black else C_ROWW_OUT,
+                             KEY_W + w_in, r * zy, GW - w_in, rh)
+            if state["ctrl"]:
+                # the control graph: the bottom half, ALWAYS full height
+                # — zoom is horizontal-only down here. 0 at the floor,
+                # 127 at the split, quarter guides for the eye.
+                img.fill(C_KEYB, 0, PIANO_SPLIT, KEY_W - 2, GRAPH_H)
+                if w_in:
+                    img.fill(C_MAP_BG, KEY_W, PIANO_SPLIT, w_in, GRAPH_H)
+                if w_in < GW:
+                    img.fill(C_MAP_OUT, KEY_W + w_in, PIANO_SPLIT,
+                             GW - w_in, GRAPH_H)
             for i in range(1, vis_steps()):
                 s = vx + i
                 if s % 16 == 0:
@@ -681,6 +987,15 @@ class Pattern(ui.App):
                 else:
                     c = C_CELL
                 img.fill(c, KEY_W + i * zx, 0, 1, ROLL_H)
+            if state["ctrl"]:
+                for q in (1, 2, 3):        # 32 / 64 / 96 guides
+                    img.fill(C_CELL, KEY_W,
+                             ROLL_H - 1 - (GRAPH_H - 2) * q // 4, GW, 1)
+                img.fill(C_MARK, 0, PIANO_SPLIT - 2, W, 2)   # the split
+            if 0 < w_in < GW:
+                # the loop point, at the roll's own zoom — the strip's
+                # capsule end tied to the columns it names
+                img.fill(C_TITLE, KEY_W + w_in - 1, 0, 1, ROLL_H)
             # Notes, per visible CELL: voices sharing a cell split the
             # row's inner height into a lane each (up to four), so
             # overlapping colours sit side by side instead of the last
@@ -712,13 +1027,34 @@ class Pattern(ui.App):
                 split = lh >= 2
                 bx = KEY_W + (cidx - vx) * zx
                 y0 = r * zy + pad
+                bright = cidx < L
                 for i, (v, is_start) in enumerate(vs):
                     ly = y0 + i * lh if split else y0
                     hh = max(1, lh - 1) if split else ih
-                    img.fill(VOICE_COL[v], bx, ly, zx, hh)
+                    hh = min(hh, ph_px - ly)   # clip at the graph split
+                    if hh <= 0:
+                        continue
+                    img.fill(VOICE_COL[v] if bright else VOICE_DIM[v],
+                             bx, ly, zx, hh)
                     if is_start:
-                        img.fill(VOICE_DIM[v], bx, ly, 2, hh)
+                        img.fill(VOICE_DIM[v] if bright else C_SEP,
+                                 bx, ly, 2, hh)
+            if state["ctrl"]:
+                # the selected voice's selected lane, a bar per set tick
+                # — an unset tick draws nothing, which is the point
+                lane = cur_ctrl().get((state["voice"], state["param"]))
+                if lane:
+                    vsel = state["voice"]
+                    for st, val in lane.items():
+                        if st < vx or st >= vx + vis_steps():
+                            continue
+                        bh = 2 + (GRAPH_H - 4) * val // 127
+                        img.fill(VOICE_COL[vsel] if st < L
+                                 else VOICE_DIM[vsel],
+                                 KEY_W + (st - vx) * zx,
+                                 ROLL_H - bh, zx - 1, bh)
             draw_pill()
+            draw_ctrl_chrome()
             spr.damage()
 
         def set_view(vx, vt, force=False):
@@ -755,28 +1091,89 @@ class Pattern(ui.App):
                 state["tool"] = t
                 draw_roll()
 
+        def ctrl_apply(x, y, erase):
+            """One sample of pen or trash in the graph: the finger's
+            column is the tick, its height is the value (top of the
+            half = 127, floor = 0). Dragging keeps applying, so a
+            sweep draws a curve and a sweep with trash clears one."""
+            col = state["view_x"] + (x - KEY_W) // state["zx"]
+            col = min(NUM_STEPS - 1, max(0, col))
+            key = (state["voice"], state["param"])
+            lane = cur_ctrl().get(key)
+            if erase:
+                if lane and col in lane:
+                    del lane[col]
+                    if not lane:
+                        del cur_ctrl()[key]
+                    draw_roll()
+                return
+            gy = y - ROLL_Y
+            val = (ROLL_H - gy) * 127 // GRAPH_H
+            val = min(127, max(0, val))
+            if lane is None:
+                lane = {}
+                cur_ctrl()[key] = lane
+            if lane.get(col) != val:
+                lane[col] = val
+                draw_roll()
+
         def press(x, y):
             gy = y - ROLL_Y
             row = gy // state["zy"]
+            # the param popup is modal-first: a tap picks or dismisses
+            if ctrlui["pop"]:
+                drag["mode"] = "pill"
+                if PBTN_X <= x < PBTN_X + PBTN_W and \
+                        POP_Y + 3 <= gy < POP_Y + 3 + \
+                        len(PARAMS) * POP_ROW:
+                    state["param"] = (gy - POP_Y - 3) // POP_ROW
+                ctrlui["pop"] = False
+                sync_ctrl_labels()
+                draw_roll()
+                return
+            if CPILL_X <= x < CPILL_X + CPILL_W and \
+                    PILL_Y <= gy < PILL_Y + PILL_H:
+                # toggling halves (or doubles) the piano: re-clamp the
+                # view and redraw everything through set_view's force
+                state["ctrl"] = not state["ctrl"]
+                drag["mode"] = "pill"
+                ctrlui["pop"] = False
+                sync_ctrl_labels()
+                set_view(state["view_x"], state["view_top"], True)
+                return
+            if state["ctrl"] and PBTN_X <= x < PBTN_X + PBTN_W and \
+                    PBTN_Y <= gy < PBTN_Y + PBTN_H:
+                ctrlui["pop"] = True
+                drag["mode"] = "pill"
+                sync_ctrl_labels()
+                draw_roll()
+                return
             if PILL_X <= x < PILL_X + PILL_W and \
                     PILL_Y <= gy < PILL_Y + PILL_H:
                 set_tool(TOOLS[(x - PILL_X) * 3 // PILL_W])
                 drag["mode"] = "pill"
                 return
-            if row < 0 or row >= vis_rows():
-                return
-            p = state["view_top"] - row
             if x < KEY_W:                  # the gutter: audition the key
-                drag["mode"], drag["note"] = "key", p
-                vsyn[state["voice"]].send(note=p, vel=VEL)
+                if 0 <= row < vis_rows():
+                    p = state["view_top"] - row
+                    drag["mode"], drag["note"] = "key", p
+                    vsyn[state["voice"]].send(note=p, vel=VEL)
                 return
-            col = state["view_x"] + (x - KEY_W) // state["zx"]
-            if state["tool"] == "move":
+            if state["tool"] == "move":    # the hand pans BOTH halves
                 drag["mode"] = "pan"
                 drag["ax"], drag["ay"] = x, y
                 drag["avx"] = state["view_x"]
                 drag["avt"] = state["view_top"]
                 return
+            if state["ctrl"] and gy >= PIANO_SPLIT:
+                drag["mode"] = "cerase" if state["tool"] == "trash" \
+                    else "cdraw"
+                ctrl_apply(x, y, drag["mode"] == "cerase")
+                return
+            if row < 0 or row >= vis_rows():
+                return
+            p = state["view_top"] - row
+            col = state["view_x"] + (x - KEY_W) // state["zx"]
             if state["tool"] == "trash":
                 n = note_at(col, p)
                 if n:
@@ -789,10 +1186,12 @@ class Pattern(ui.App):
             if n:
                 drag["mode"], drag["note"] = "size", n
             else:
+                # No audition: the pen is silent, and only the SEQUENCED
+                # pattern sounds. The gutter keys are the place to hear
+                # a pitch by hand.
                 n = [state["voice"], p, col, 1]
                 cur_pat().append(n)
                 drag["mode"], drag["note"] = "new", n
-                vsyn[state["voice"]].send(note=p, vel=VEL)
                 draw_roll()
 
         def move(x, y):
@@ -801,6 +1200,9 @@ class Pattern(ui.App):
                 # travel is equal cells in both directions
                 set_view(drag["avx"] - int((x - drag["ax"]) / state["zx"]),
                          drag["avt"] + int((y - drag["ay"]) / state["zy"]))
+                return
+            if drag["mode"] in ("cdraw", "cerase"):
+                ctrl_apply(x, y, drag["mode"] == "cerase")
                 return
             n = drag["note"]
             if drag["mode"] in ("new", "size") and n is not None:
@@ -816,9 +1218,9 @@ class Pattern(ui.App):
             drag["mode"], drag["note"] = None, None
             if m == "key":
                 vsyn[state["voice"]].send(note=n, vel=0)
+            elif m in ("cdraw", "cerase"):
+                snd_pattern()      # the curve lands in the sequencer once
             elif m in ("new", "size") and n is not None:
-                if m == "new":
-                    vsyn[n[0]].send(note=n[1], vel=0)
                 resolve_overlaps(n)
                 snd_pattern()
                 draw_roll()
@@ -831,9 +1233,10 @@ class Pattern(ui.App):
             drag["mode"], drag["note"] = None, None
             if m == "key":
                 vsyn[state["voice"]].send(note=n, vel=0)
+            elif m in ("cdraw", "cerase"):
+                snd_pattern()      # keep what the finger already drew
             elif m == "new" and n is not None:
                 drop_note(n)
-                vsyn[n[0]].send(note=n[1], vel=0)
                 draw_roll()
             elif m == "size" and n is not None:
                 resolve_overlaps(n)
@@ -922,6 +1325,7 @@ class Pattern(ui.App):
         refresh_keys()
         draw_roll()
         draw_map()
+        len_redraw()
         snd_fx()
         snd_transport(False)      # armed, silent until play — our slots only
 
@@ -1013,6 +1417,7 @@ class Pattern(ui.App):
             state["pattern"] = idx
             pat_mark.x_pos = px + 8 + (idx % 4) * 56
             pat_mark.y_pos = 38 + (idx // 4) * 36
+            len_redraw()           # the length is the pattern's own
             draw_roll()
             draw_map()
             snd_pattern()
@@ -1030,18 +1435,31 @@ class Pattern(ui.App):
             page2.add(b)
         clipboard = [[]]
 
+        clip_len = [NUM_STEPS]
+        clip_ctrl = [{}]
+
         def copy_cb(_v):
             clipboard[0] = [list(n) for n in cur_pat()]
+            clip_len[0] = cur_len()    # the length is part of the pattern
+            clip_ctrl[0] = {k: dict(lane)      # ...and so are the lanes
+                            for k, lane in cur_ctrl().items()}
 
         def paste_cb(_v):
             state["patterns"][state["pattern"]] = [list(n)
                                                   for n in clipboard[0]]
+            state["lengths"][state["pattern"]] = clip_len[0]
+            state["controls"][state["pattern"]] = {
+                k: dict(lane) for k, lane in clip_ctrl[0].items()}
+            len_redraw()
             draw_roll()
             draw_map()
             snd_pattern()
 
         def clear_cb(_v):
             state["patterns"][state["pattern"]] = []
+            state["lengths"][state["pattern"]] = NUM_STEPS   # a fresh one
+            state["controls"][state["pattern"]] = {}
+            len_redraw()
             draw_roll()
             draw_map()
             snd_pattern()
@@ -1185,6 +1603,12 @@ class Pattern(ui.App):
         page2.add(exp_b)
         exp_b.callback = lambda _v: open_export()
         export_view["layout"]["button"] = (px + 214, 52 + 196, 62, 26)
+        # import: the other direction of the same file, through the one
+        # picker. load_song is defined by the time a finger gets here.
+        imp_b = surfer.button(px + 10, 228, 62, 26, "import")
+        page2.add(imp_b)
+        imp_b.callback = lambda _v: ui.pick(
+            load_song, title="Import a song", ok="Import", exts=(".py",))
         # ^Q while the panel is up cancels the panel, not the app — the
         # editor's bargain with pye's prompts, one field wide
         root.holds_quit_key = lambda: export_view["open"]
@@ -1256,8 +1680,115 @@ class Pattern(ui.App):
             # machine's master, so the rest of the machine is untouched
             state["master"] = v
             snd.volume(v)
-        GKnob(page2, px + 40, 44, "Volume", 0.0, 10.0, 1.0,
-              lambda v: "%.1f" % v, master_changed)
+        vol_knob = GKnob(page2, px + 40, 44, "Volume", 0.0, 10.0, 1.0,
+                         lambda v: "%.1f" % v, master_changed)
+
+        # ---------------- import: a song .py read back in
+        # The exported module IS the document format, both directions —
+        # so import reads the export button's own product, an autosave,
+        # or a file World handed over. Everything is validated and
+        # clamped: these are constants out of a file somebody may have
+        # edited by hand, and a bad note should cost that note.
+        def load_song(path, quiet=False):
+            ns, err = beatexport.read_song(path)
+            if ns is None:
+                if quiet:
+                    print("pattern: %s" % err)
+                else:
+                    ui.alert("import: " + err)
+                return False
+            for i, patch in enumerate(ns.get("VOICES", ())):
+                if i >= NUM_VOICES:
+                    break
+                try:
+                    patch = int(patch)
+                except (TypeError, ValueError):
+                    continue
+                if 0 <= patch < len(PNAMES):
+                    state["voices"][i]["patch"] = patch
+                    show_patch(i)
+                    snd_patch(i)
+            state["patterns"] = [[] for _ in range(NUM_PATTERNS)]
+            state["lengths"] = [NUM_STEPS] * NUM_PATTERNS
+            for k, notes in ns["PATTERNS"].items():
+                try:
+                    idx = int(k) - 1
+                except (TypeError, ValueError):
+                    continue
+                if not 0 <= idx < NUM_PATTERNS:
+                    continue
+                pat = []
+                for n in notes:
+                    try:
+                        v, p, s, ln = (int(n[0]), int(n[1]),
+                                       int(n[2]), int(n[3]))
+                    except (TypeError, ValueError, IndexError, KeyError):
+                        continue
+                    if not (0 <= v < NUM_VOICES
+                            and NOTE_MIN <= p <= NOTE_MAX):
+                        continue
+                    s = min(NUM_STEPS - 1, max(0, s))
+                    pat.append([v, p, s,
+                                min(NUM_STEPS - s, max(1, ln))])
+                state["patterns"][idx] = pat
+            for k, L in ns.get("LENGTHS", {}).items():
+                try:
+                    idx = int(k) - 1
+                    L = int(L)
+                except (TypeError, ValueError):
+                    continue
+                if 0 <= idx < NUM_PATTERNS:
+                    state["lengths"][idx] = min(NUM_STEPS, max(1, L))
+            state["controls"] = [{} for _ in range(NUM_PATTERNS)]
+            ctl_in = ns.get("CONTROLS", {})
+            if isinstance(ctl_in, dict):
+                for k, rows in ctl_in.items():
+                    try:
+                        idx = int(k) - 1
+                    except (TypeError, ValueError):
+                        continue
+                    if not 0 <= idx < NUM_PATTERNS:
+                        continue
+                    for r in rows:
+                        try:
+                            v, prm, st, val = (int(r[0]), int(r[1]),
+                                               int(r[2]), int(r[3]))
+                        except (TypeError, ValueError, IndexError,
+                                KeyError):
+                            continue
+                        if not (0 <= v < NUM_VOICES
+                                and 0 <= prm < len(PARAMS)
+                                and 0 <= st < NUM_STEPS):
+                            continue
+                        state["controls"][idx].setdefault(
+                            (v, prm), {})[st] = min(127, max(0, val))
+            if "BPM" in ns:
+                try:
+                    # firing: a song's tempo is intent, the bpm knob's
+                    # own semantics (the frame loop adopts drift anyway)
+                    bpm.set(min(240, max(60, int(ns["BPM"]))))
+                except (TypeError, ValueError):
+                    pass
+            fx = ns.get("FX")
+            if isinstance(fx, dict):
+                for k in state["fx"]:
+                    if k in fx:
+                        state["fx"][k] = fx[k]
+                for k, kn in fx_knobs.items():
+                    kn.set(state["fx"][k], fire=False)
+                set_echo_sync(state["fx"]["echoSync"])
+                snd_fx()
+            if "MASTER" in ns:
+                try:
+                    vol_knob.set(min(10.0, max(0.0, float(ns["MASTER"]))))
+                except (TypeError, ValueError):
+                    pass
+            try:
+                idx = int(ns.get("_current", 1)) - 1
+            except (TypeError, ValueError):
+                idx = 0
+            select_pattern(idx if 0 <= idx < NUM_PATTERNS else 0)
+            return True
 
         # ---------------- page switching
         current = ["roll"]
@@ -1359,25 +1890,44 @@ class Pattern(ui.App):
                 cbar, csv = chooser_bar[0]
                 cbar.set_range(chooser_bar[1], 410, csv.scroll_offset()[1])
             if state["playing"]:
+                # the loop is the pattern's LENGTH, not 64: the events
+                # were written with that period, so the playhead has to
+                # wrap where they do
                 if SND:
                     t = synth.seq_tick() - state["phase"]
-                    set_playhead(0 if t < 0 else (t % LOOP) // TICK)
+                    lp = cur_len() * TICK
+                    set_playhead(0 if t < 0 else (t % lp) // TICK)
                 else:                      # silent UI fallback playhead
                     now = time.ticks_ms()
                     if time.ticks_diff(now, state["_next"]) >= 0:
-                        set_playhead(state["_step"] % NUM_STEPS)
+                        set_playhead(state["_step"] % cur_len())
                         state["_next"] = time.ticks_add(
                             state["_next"], 60000 // state["bpm"] // 4)
-                        state["_step"] = (state["_step"] + 1) % NUM_STEPS
+                        state["_step"] = (state["_step"] + 1) % cur_len()
             return True
 
         self.run_frame = _step
+
+        # ---- the quit-save, read back: the last session's song, in
+        # the same module format everything else here speaks. Loaded
+        # LAST, so every widget it refreshes exists; quiet, because a
+        # missing or broken autosave is a fresh start, not an error.
+        try:
+            os.stat(beatexport.autosave_path("pattern"))
+        except OSError:
+            pass
+        else:
+            load_song(beatexport.autosave_path("pattern"), quiet=True)
 
     def frame(self):
         return self.run_frame()
 
     # our sequencer tags outlive the UI unless somebody deletes them
     def closing(self):
+        # the session rides out as a song module in the appdata drawer,
+        # and comes back on the next launch
+        beatexport.autosave("pattern", export_text("pattern_song",
+                                                   full=True))
         snd_stop_all()
         # sprites FIRST, then images (pixie's closing order)
         try:
@@ -1385,6 +1935,8 @@ class Pattern(ui.App):
             self.roll_img.destroy()
             self.map_spr.destroy()
             self.map_img.destroy()
+            self.len_spr.destroy()
+            self.len_img.destroy()
         except AttributeError:
             pass
 

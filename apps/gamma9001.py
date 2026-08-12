@@ -328,18 +328,27 @@ def snd_stop_all():
 # rides one tag as set_many() payload, so a whole beat costs at most 16
 # of the machine's 1024 slots.
 
-def export_text(name):
+def export_text(name, full=False):
     """The exported module's source, or None with nothing lit anywhere.
     Pattern keys are the UI's 1-based button numbers, so what you see on
-    the pattern page is what a game passes to pattern()."""
+    the pattern page is what a game passes to pattern().
+
+    `full` is the QUIT-SAVE's mode — the same format carrying the whole
+    session: every channel (a kit tuned before a pad is lit is worth
+    coming back to), the FX rack and the level, and it never bails on
+    empty. import reads either shape."""
     pats = [p for p in range(NUM_PATTERNS)
             if any(any(row) for row in state["patterns"][p])]
-    if not pats:
+    if not pats and not full:
         return None
-    used = [ch for ch in range(NUM_CH)
-            if any(state["patterns"][p][ch][st]
-                   for p in pats for st in range(NUM_STEPS))]
-    first = pats[0] + 1
+    if full:
+        used = list(range(NUM_CH))
+        first = state["pattern"] + 1
+    else:
+        used = [ch for ch in range(NUM_CH)
+                if any(state["patterns"][p][ch][st]
+                       for p in pats for st in range(NUM_STEPS))]
+        first = pats[0] + 1
     out = [
         '"""%s -- a Gamma 9001 pattern, exported from Tulip 5.' % name,
         "",
@@ -387,6 +396,12 @@ def export_text(name):
     out.append("LENGTHS = {%s}" % ", ".join(
         "%d: %d" % (p + 1, state["lengths"][p])
         for p in pats if state["lengths"][p] != NUM_STEPS))
+    if full:
+        out.append("")
+        out.append("# session state, read back by import — harmless")
+        out.append("# extras to a game that only start()s this file")
+        out.append("FX = %s" % repr(state["fx"]))
+        out.append("MASTER = %s" % repr(round(state["master"], 3)))
     out.append("")
     out.append("_current = %d" % first)
     out.append(beatexport.PRELUDE.rstrip())
@@ -576,6 +591,7 @@ class Gamma9001(ui.App):
 
         pads = []
         name_lbls = []
+        ch_knobs = []      # per channel, by knob name — import sets them
         for ch in range(NUM_CH):
             y = ch * ROW_H
             sv.add(surfer.rect(0, y, W - 16, ROW_H - 4, C_ROW[ch % 2]))
@@ -584,13 +600,16 @@ class Gamma9001(ui.App):
             sv.add(nm)
             name_lbls.append(nm)
             tappable(nm, lambda c=ch: open_chooser(c))
+            row_knobs = {}
             for i, (lbl, lo, hi, dv, fmt) in enumerate(CH_KNOB_DEFS):
                 kx = 130 + i * 50
 
                 def on_change(v, c=ch, key=CH_KNOB_DEFS[i][0]):
                     state["channels"][c][key] = v
                     snd_channel(c)
-                GKnob(sv, kx, y + 2, lbl, lo, hi, dv, fmt, on_change)
+                row_knobs[lbl] = GKnob(sv, kx, y + 2, lbl, lo, hi, dv,
+                                       fmt, on_change)
+            ch_knobs.append(row_knobs)
             row_pads = []
             for st in range(NUM_STEPS):
                 row_pads.append(Pad(sv, PAD_X + st * PAD_PITCH, y + 22,
@@ -945,6 +964,13 @@ class Gamma9001(ui.App):
         page2.add(exp_b)
         exp_b.callback = lambda _v: open_export()
         export_view["layout"]["button"] = (px + 214, 52 + 196, 62, 26)
+        # import: the other direction of the same file, through the one
+        # picker. load_song is defined by the time a finger gets here.
+        imp_b = surfer.button(px + 10, 228, 62, 26, "import")
+        page2.add(imp_b)
+        imp_b.callback = lambda _v: ui.pick(
+            lambda pth: load_song(pth), title="Import a beat",
+            ok="Import", exts=(".py",))
         # ^Q while the panel is up cancels the panel, not the app — the
         # editor's bargain with pye's prompts, one field wide
         root.holds_quit_key = lambda: export_view["open"]
@@ -952,8 +978,8 @@ class Gamma9001(ui.App):
         def shuffle_changed(v):
             state["shuffle"] = v
             snd_pattern()
-        GKnob(page2, px + 34, 260, "shuffle", 0.0, 0.6, 0.0,
-              lambda v: "%d%%" % int(v * 100), shuffle_changed)
+        shuf_knob = GKnob(page2, px + 34, 260, "shuffle", 0.0, 0.6, 0.0,
+                          lambda v: "%d%%" % int(v * 100), shuffle_changed)
 
         px = panel(320, 560, "effects")
         # (label, fx key, lo, hi, default, fmt) — exactly the web app's defs
@@ -1023,11 +1049,118 @@ class Gamma9001(ui.App):
             # master, so cranking a drum machine leaves the rest alone
             state["master"] = v
             snd.volume(v)
-        GKnob(page2, px + 40, 44, "Volume", 0.0, 10.0, 1.0,
-              lambda v: "%.1f" % v, master_changed)
+        vol_knob = GKnob(page2, px + 40, 44, "Volume", 0.0, 10.0, 1.0,
+                         lambda v: "%.1f" % v, master_changed)
         page2.add(surfer.label("%d\nsounds" %
                                sum(1 for s_ in SOUNDS if s_[0]),
                                px + 16, 160, C_DIM, FONT_SMALL))
+
+        # ---------------- import: a beat .py read back in
+        # The exported module IS the document format, both directions —
+        # the export button's own product, an autosave, or a file World
+        # handed over. Channels come back by PRESET (the name travels
+        # for humans; the preset is the identity), the Pit knob by
+        # subtracting the sample's own root from the exported note.
+        # Everything is validated and clamped: constants out of a file
+        # somebody may have edited by hand, and a bad row should cost
+        # that row.
+        def load_song(path, quiet=False):
+            ns, err = beatexport.read_song(path)
+            if ns is None:
+                if quiet:
+                    print("gamma9001: %s" % err)
+                else:
+                    ui.alert("import: " + err)
+                return False
+            for i, entry in enumerate(ns.get("CHANNELS", ())):
+                if i >= NUM_CH:
+                    break
+                try:
+                    _nm, preset, note, vol, pan, cut, res = entry
+                    preset = int(preset)
+                    note = int(note)
+                except (TypeError, ValueError):
+                    continue
+                c = state["channels"][i]
+                for j, s_ in enumerate(SOUNDS):
+                    if s_[0] and s_[1] == preset:
+                        c["sample"] = j
+                        c["Pit"] = min(24, max(-24, note - s_[2]))
+                        name_lbls[i].set_text(s_[0][:14])
+                        snd_sample(i)
+                        break
+                try:
+                    c["Vol"] = min(1.2, max(0.0, float(vol)))
+                    c["Pan"] = min(1.0, max(0.0, float(pan)))
+                    c["Res"] = min(8.0, max(0.1, float(res)))
+                    c["Cut"] = LOG_CUT_MAX if cut is None else \
+                        min(LOG_CUT_MAX, max(LOG_CUT_MIN,
+                                             math.log(float(cut), 2)))
+                except (TypeError, ValueError):
+                    pass
+                for key, kn in ch_knobs[i].items():
+                    kn.set(c[key], fire=False)
+            state["patterns"] = [[[0] * NUM_STEPS for _ in range(NUM_CH)]
+                                 for _ in range(NUM_PATTERNS)]
+            state["lengths"] = [NUM_STEPS] * NUM_PATTERNS
+            for k, rows in ns["PATTERNS"].items():
+                try:
+                    idx = int(k) - 1
+                except (TypeError, ValueError):
+                    continue
+                if not 0 <= idx < NUM_PATTERNS:
+                    continue
+                for ci in range(min(NUM_CH, len(rows))):
+                    row = rows[ci]
+                    for st in range(min(NUM_STEPS, len(row))):
+                        try:
+                            v = int(row[st])
+                        except (TypeError, ValueError):
+                            continue
+                        state["patterns"][idx][ci][st] = \
+                            v if v in (0, 1, 2) else 1
+            for k, ln in ns.get("LENGTHS", {}).items():
+                try:
+                    idx = int(k) - 1
+                    ln = int(ln)
+                except (TypeError, ValueError):
+                    continue
+                if 0 <= idx < NUM_PATTERNS:
+                    state["lengths"][idx] = min(NUM_STEPS, max(1, ln))
+            if "SHUFFLE" in ns:
+                try:
+                    state["shuffle"] = min(0.6, max(0.0,
+                                                    float(ns["SHUFFLE"])))
+                    shuf_knob.set(state["shuffle"], fire=False)
+                except (TypeError, ValueError):
+                    pass
+            if "BPM" in ns:
+                try:
+                    # firing: a song's tempo is intent, the bpm knob's
+                    # own semantics (the frame loop adopts drift anyway)
+                    bpm.set(min(240, max(60, int(ns["BPM"]))))
+                except (TypeError, ValueError):
+                    pass
+            fx = ns.get("FX")
+            if isinstance(fx, dict):
+                for k in state["fx"]:
+                    if k in fx:
+                        state["fx"][k] = fx[k]
+                for k, kn in fx_knobs.items():
+                    kn.set(state["fx"][k], fire=False)
+                set_echo_sync(state["fx"]["echoSync"])
+                snd_fx()
+            if "MASTER" in ns:
+                try:
+                    vol_knob.set(min(10.0, max(0.0, float(ns["MASTER"]))))
+                except (TypeError, ValueError):
+                    pass
+            try:
+                idx = int(ns.get("_current", 1)) - 1
+            except (TypeError, ValueError):
+                idx = 0
+            select_pattern(idx if 0 <= idx < NUM_PATTERNS else 0)
+            return True
 
         # ---------------- page switching
         current = ["pattern"]
@@ -1160,12 +1293,28 @@ class Gamma9001(ui.App):
 
         self.run_frame = _step
 
+        # ---- the quit-save, read back: the last session's beat, in
+        # the same module format everything else here speaks. Loaded
+        # LAST, so every widget it refreshes exists (the starter beat
+        # above is the first-run experience; a session overwrites it);
+        # quiet, because a missing autosave is a fresh start.
+        try:
+            os.stat(beatexport.autosave_path("gamma9001"))
+        except OSError:
+            pass
+        else:
+            load_song(beatexport.autosave_path("gamma9001"), quiet=True)
+
     def frame(self):
         return self.run_frame()
 
     # our sequencer tags outlive the UI unless somebody deletes them, and
     # AMY keeps playing them
     def closing(self):
+        # the session rides out as a beat module in the appdata drawer,
+        # and comes back on the next launch
+        beatexport.autosave("gamma9001", export_text("gamma_song",
+                                                     full=True))
         snd_stop_all()
         # the length strip's image is not freed when Python drops it —
         # sprite FIRST, then image (pixie's closing order)
