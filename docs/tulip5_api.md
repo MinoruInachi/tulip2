@@ -822,7 +822,10 @@ class of "reposition the hitbox when the sprite flips" code is gone.
 
 ```python
 kitty = art.node("kitty.png", 0, 0)
-head = kitty.hitboxes.add(0, 8, 8, 8)   # offsets in the UNROTATED frame
+head = kitty.hitboxes.add(0, 8, 8, 8)   # -> a Hitbox OBJECT, not an int
+head.index                              # ...which knows its place: what
+                                        # hits() reports it as
+                                        # (offsets: the UNROTATED frame)
 back = kitty.hitboxes.add(-16, 8, 8, 8) # negative / past w-h is legal:
                                         # a reach outside the picture
 len(kitty.hitboxes)                     # 2
@@ -843,7 +846,10 @@ The contract, all of it:
   a box only hits an edible where the edible is drawn.
 - **`hits()` returns the indices** (a tuple, empty = falsy) when the
   receiver has hitboxes, and the plain bool it always did when it has
-  none. Truthiness is identical either way.
+  none. Truthiness is identical either way. Correlate with
+  `item.index` — and note `remove()` shifts later boxes down, so
+  re-read `n.hitboxes[i]` after a removal rather than holding old
+  items.
 - **Offsets are authored in the unrotated source frame** and mapped
   through the transform with the same arithmetic the ink mask uses, so
   what collides is what is drawn.
