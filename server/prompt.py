@@ -284,6 +284,14 @@ do not use the Kenney filename: thirty-one different files in this
 library are called `tile_0106.png`, so a folder named that way cannot
 say which picture it holds, and two sprites from two packs collide.
 
+**NOT EVERYTHING IS ART.** A plain rectangle, bar, panel or hitbox is
+`surfer.rect(x, y, w, h, colour)` — or an `image_new` you `fill` for
+one with alpha — never a picture file. `art.node()` only ever opens a
+file that is actually in the folder (they are listed for you, each
+with what it shows) or an id your assets block just ordered; a name
+you made up, like `headbox.png`, is a refused answer and a wasted
+round.
+
 LIST ONLY THE PICTURES YOU ARE ADDING. The files already in the folder
 stay exactly as they are — this block is not a list to repeat, and
 leaving a line out deletes nothing.

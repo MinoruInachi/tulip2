@@ -1017,9 +1017,12 @@ def generate(request_text: str, app_name: str,
         # from a Tulip as that line under a complaint about a NAME, for
         # a picture the person had picked out of atlas themselves and
         # could see was there. Say what is wrong; do not diagnose it.
+        # rstrip the join: a reason that ends in its own full stop
+        # otherwise reads "...the id it gets.. Ask again", and a person
+        # squinting at a garbled-looking error trusts it less.
         why = ("the code draws art it will not have: %s. Ask again and say "
                "what to draw with shapes instead"
-               % "; ".join(art["why_missing"]))
+               % "; ".join(art["why_missing"]).rstrip("."))
 
     out_files: dict[str, str] = {}
     pngs: dict[str, bytes] = {}
