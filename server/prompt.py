@@ -165,7 +165,9 @@ Five hooks, all optional:
 - **COLLISION DETECTION IS `a.hits(b)`.** Every node has it: do the two
   nodes overlap ON THE INK, in ABSOLUTE coordinates — a sprite's
   transparent pixels do not collide, so a diagonal sword collides where
-  it is drawn and not at the empty corner of its square. Never write
+  it is drawn and not at the empty corner of its square. INK is alpha
+  >= 128: a sprite drawn at alpha 127 looks half-there and collides
+  with NOTHING, so a translucent thing that must also collide uses 140+. Never write
   rectangle-overlap arithmetic from `x_pos`/`w` by hand — `x_pos` is
   relative to the node's PARENT, so hand-rolled overlap goes quietly
   wrong the moment the two nodes live in different groups, and a hidden

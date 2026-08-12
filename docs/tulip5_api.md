@@ -847,7 +847,9 @@ draw one into an ARGB image and show it on a sprite —
 ```python
 img = surfer.image_new(48, 48, True)          # True = ARGB, with alpha
 img.poly([(0, 0), (48, 0), (48, 48), (0, 48)],
-         (surfer.rgb(0, 0, 255), 127))        # a (colour, alpha) PAINT
+         (surfer.rgb(0, 0, 255), 140))        # a (colour, alpha) PAINT
+# 140, not 127, if this box also COLLIDES: hits() counts pixels with
+# alpha >= 128, so at 127 a hitbox is half-visible and hits nothing.
 box = surfer.sprite(img, x, y)                # ...and THIS goes on screen
 ```
 
