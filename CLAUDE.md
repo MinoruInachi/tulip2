@@ -3877,6 +3877,21 @@ drawing it, and the sprite-outliving-image failure has no traceback —
 so an edit cycle leaks one superseded picture, priced in KBs and
 bounded by how often a human saves.
 
+### ...and its hitboxes
+
+`sprite.hitboxes` is surfer's native collision-rect API (see surfer's
+CLAUDE.md): boxes authored in the unrotated frame that RIDE the
+transform, `hits()` answering a tuple of hit indices, `.visible` debug
+outlines drawn as real nodes. tulip5's half is the FILE: a `Hitboxes`
+tEXt chunk beside the `Animation` one (`anim.tag_hitboxes` /
+`anim.hitboxes`, same container argument, same replace-not-append
+splice), applied automatically by `art.node()` — so boxes drawn once in
+an editor collide in every app that draws the file, and a generated app
+collides right with no code. An empty list REMOVES the chunk: a picture
+with no boxes reads exactly like one that never had any. pixie's
+Hitboxes tab (drawing them over the zoomed grid, saving the chunk) is
+the deliberate next piece.
+
 ## An app's picture
 
 Every app has a 32x32 icon with alpha: in the launcher list, on the LEFT

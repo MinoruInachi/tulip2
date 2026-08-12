@@ -145,7 +145,7 @@ def _decoded(name):
         raise OSError("no %s in this app's folder" % name)
     sig = _sig(p)
     got = _imgs.get(p)
-    if got is not None and got[2] == sig:
+    if got is not None and got[3] == sig:
         return got
     # A MISS, or the file CHANGED UNDERNEATH US — edited in pixie, saved
     # over from a mac editor, replaced by a World download. Decode
@@ -161,12 +161,17 @@ def _decoded(name):
     finally:
         f.close()
     info = None
+    boxes = ()
     if anim is not None:
         try:
             info = anim.info(data)
         except Exception:
             info = None          # a picture that is simply not animated
-    got = (surfer.image(data), info, sig)
+        try:
+            boxes = tuple(anim.hitboxes(data))
+        except Exception:
+            boxes = ()
+    got = (surfer.image(data), info, boxes, sig)
     _imgs[p] = got
     return got
 
@@ -191,14 +196,22 @@ def node(name, x=0, y=0):
     rule, because a stored width that disagreed with the actual pixels
     would draw garbage with no way to tell which of the two was right.
     """
-    img, info, _sig = _decoded(name)
+    img, info, boxes, _sig = _decoded(name)
     n = (info or {}).get("frames", 1)
     if n > 1 and img.w:
         fw = img.w // n
         sp = surfer.filmstrip(img, fw, img.h, x, y)
         sp.fps = (info or {}).get("fps", 10) or 10
-        return sp
-    return surfer.sprite(img, x, y)
+    else:
+        sp = surfer.sprite(img, x, y)
+    # THE FILE DECIDES ITS COLLISION SHAPE, the same way it decides
+    # whether it plays: boxes drawn in an editor ride the PNG's own
+    # Hitboxes chunk and land on the node here, already riding the
+    # sprite's transforms. An app that wants different ones calls
+    # sp.hitboxes.clear() and adds its own.
+    for b in boxes:
+        sp.hitboxes.add(b[0], b[1], b[2], b[3])
+    return sp
 
 
 def image_anim(name, fw, fh=None, fps=10, x=0, y=0):

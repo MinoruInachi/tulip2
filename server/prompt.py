@@ -173,11 +173,17 @@ Five hooks, all optional:
   wrong the moment the two nodes live in different groups, and a hidden
   or destroyed node still "collides" in your arithmetic while `hits()`
   already answers no. `apps/parallax.py` collides its ship this way:
-  `if self.ship.hits(saucer):` in `frame()`. An INVISIBLE hitbox is a
-  clipped GROUP — `hb = surfer.group(x, y); hb.set_clip(w, h)` — which
-  draws nothing and collides as its box (the other node's ink still
-  counts). A fully transparent sprite never collides (no ink) and a
-  hidden node never collides, so neither of those is the way.
+  `if self.ship.hits(saucer):` in `frame()`. For a PART of a sprite (a
+  head, a sword tip) use HITBOXES: `head = sprite.hitboxes.add(x, y, w,
+  h)` — offsets in the unrotated frame, negative or past the edge is
+  legal — and they RIDE the sprite's mirror/rot automatically, so never
+  write per-facing reposition code. With hitboxes, `a.hits(b)` returns
+  a tuple of the hit indices (empty = falsy, so `if` works unchanged),
+  and the boxes REPLACE the sprite's own ink as its collision shape.
+  `head.visible = True` draws a debug outline for you. A fully
+  transparent sprite never collides (no ink) and a hidden node never
+  collides, so neither of those is ever the way to an invisible
+  hitbox.
 
 # MicroPython, not CPython
 

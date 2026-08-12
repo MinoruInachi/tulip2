@@ -137,6 +137,26 @@ check("an effect grows about the middle",
 check("a non-PNG is not an animation", anim.info(b"not a png at all") is None)
 check("a truncated PNG is not either", anim.info(png[:20]) is None)
 
+# ---- the Hitboxes chunk, the Animation chunk's sibling
+boxed = anim.tag_hitboxes(png, [(0, 8, 8, 8), (-16, 8, 40, 8)])
+check("hitboxes round-trip, negative offsets included",
+      anim.hitboxes(boxed) == [(0, 8, 8, 8), (-16, 8, 40, 8)],
+      anim.hitboxes(boxed))
+check("a plain picture has none", anim.hitboxes(png) == [])
+retag = anim.tag_hitboxes(boxed, [(1, 2, 3, 4)])
+check("retagging replaces, never appends",
+      anim.hitboxes(retag) == [(1, 2, 3, 4)])
+bare = anim.tag_hitboxes(boxed, [])
+check("an empty list removes the chunk outright",
+      anim.hitboxes(bare) == [] and len(bare) < len(boxed))
+both = anim.tag(boxed, {"frames": 2, "fps": 10})
+check("Hitboxes and Animation coexist",
+      anim.hitboxes(both) == [(0, 8, 8, 8), (-16, 8, 40, 8)]
+      and anim.info(both) is not None)
+check("a zero-size box is dropped on read",
+      anim.hitboxes(anim.tag_hitboxes(png, [(0, 0, 0, 8), (1, 1, 2, 2)]))
+      == [(1, 1, 2, 2)])
+
 print()
 if fails:
     print("FAIL: %d — %s" % (len(fails), ", ".join(fails)))

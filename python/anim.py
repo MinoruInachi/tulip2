@@ -62,6 +62,12 @@ import struct
 
 MAGIC = b"\x89PNG\r\n\x1a\n"
 KEYWORD = b"Animation"
+# ...and the machine's OTHER per-picture fact, in a sibling chunk: the
+# collision boxes an editor drew. Same container argument as Animation
+# (still a PNG, every tool opens it, tEXt survives most round trips),
+# same "the file decides" delivery — art.node() reads it and hands the
+# boxes to the sprite, so a generated app collides right with no code.
+HB_KEYWORD = b"Hitboxes"
 
 # Effects grow from the middle; anything that walks keeps its feet down.
 # Chosen from the action word the group is named for, which is the only
@@ -120,13 +126,13 @@ def _chunks(data):
         i = end
 
 
-def _text_of(data):
+def _text_of(data, keyword=KEYWORD):
     for typ, s, e in _chunks(data):
         if typ != b"tEXt":
             continue
         body = data[s + 8:e - 4]
         z = body.find(b"\x00")
-        if z >= 0 and body[:z] == KEYWORD:
+        if z >= 0 and body[:z] == keyword:
             return body[z + 1:]
     return None
 
@@ -205,8 +211,9 @@ def info(data):
     return meta
 
 
-def tag(data, meta):
-    """Return `data` carrying this Animation chunk, replacing any it had.
+def _splice_text(data, keyword, text):
+    """`data` with one tEXt chunk under `keyword` (text None = none),
+    any previous one under that keyword dropped.
 
     Inserted straight after IHDR, which is legal for tEXt and keeps it
     near the front where a partial read finds it. REPLACING rather than
@@ -215,22 +222,68 @@ def tag(data, meta):
     the stale one."""
     if data[:8] != MAGIC:
         raise ValueError("not a PNG")
-    body = KEYWORD + b"\x00" + unparse(meta).encode("latin-1")
-    chunk = (struct.pack(">I", len(body)) + b"tEXt" + body
-             + struct.pack(">I", binascii.crc32(b"tEXt" + body) & 0xffffffff))
+    chunk = b""
+    if text is not None:
+        body = keyword + b"\x00" + text.encode("latin-1")
+        chunk = (struct.pack(">I", len(body)) + b"tEXt" + body
+                 + struct.pack(">I",
+                               binascii.crc32(b"tEXt" + body) & 0xffffffff))
     out = bytearray(MAGIC)
     put = False
     for typ, s, e in _chunks(data):
         if typ == b"tEXt":
             b = data[s + 8:e - 4]
             z = b.find(b"\x00")
-            if z >= 0 and b[:z] == KEYWORD:
+            if z >= 0 and b[:z] == keyword:
                 continue                    # drop the old one
         out += data[s:e]
         if typ == b"IHDR" and not put:
             out += chunk
             put = True
     return bytes(out)
+
+
+def tag(data, meta):
+    """Return `data` carrying this Animation chunk, replacing any it
+    had."""
+    return _splice_text(data, KEYWORD, unparse(meta))
+
+
+def hitboxes(data):
+    """The picture's collision boxes: a list of (x, y, w, h), possibly
+    empty. Offsets are in the UNROTATED frame's coordinates — negative
+    or past the frame edge is legal (a reach that sticks out of the
+    picture) — the same contract sprite.hitboxes carries at runtime."""
+    text = _text_of(data, HB_KEYWORD)
+    if not text:
+        return []
+    out = []
+    meta = parse(text.decode("latin-1", "replace")
+                 if isinstance(text, bytes) else text)
+    for part in str(meta.get("boxes", "")).split(";"):
+        bits = part.split(",")
+        if len(bits) != 4:
+            continue
+        try:
+            x, y, w, h = (int(v) for v in bits)
+        except ValueError:
+            continue
+        if w > 0 and h > 0:
+            out.append((x, y, w, h))
+    return out
+
+
+def tag_hitboxes(data, boxes):
+    """`data` carrying these collision boxes; an empty list removes the
+    chunk outright — a picture with no boxes should read exactly like a
+    picture that never had any. The value is `boxes=x,y,w,h;...`, a
+    KEYED field like Animation's, so a future per-frame form can ride
+    beside it without breaking a reader that only knows this one."""
+    if not boxes:
+        return _splice_text(data, HB_KEYWORD, None)
+    text = "boxes=" + ";".join("%d,%d,%d,%d" % (b[0], b[1], b[2], b[3])
+                               for b in boxes)
+    return _splice_text(data, HB_KEYWORD, text)
 
 
 def untag(data):

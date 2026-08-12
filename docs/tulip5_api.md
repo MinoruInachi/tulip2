@@ -806,21 +806,56 @@ Five rules that account for most surprises:
   takes no alpha. A translucent anything is pixels, not a node: draw it
   into an ARGB image and show that on a sprite — the recipe opens the
   Images section below.
-- **An INVISIBLE hitbox is a clipped GROUP.** `hits()` reads ink, so a
-  fully transparent sprite never collides — and `hidden` nodes never
-  collide either, so neither trick works. A group draws nothing at all
-  and collides as its clip box (the other node's ink still counts):
+- **HITBOXES are native now** — see the Hitboxes section below. (The
+  older idiom, a clipped GROUP as an invisible box collider, still
+  works and is still the answer on a build without `sprite.hitboxes`:
+  a group draws nothing and collides as its clip box.)
 
-  ```python
-  hb = surfer.group(x, y)
-  hb.set_clip(48, 48)          # the box hits() tests
-  parent.add(hb)               # rides a parent group like any child
-  if hb.hits(edible): ...
-  ```
+---
 
-  For debugging, add a translucent poly-sprite INSIDE the group and
-  hide it for release — the group's collision does not change either
-  way.
+## Hitboxes
+
+A sprite or filmstrip carries its own collision rects, and they RIDE
+THE TRANSFORM: a box authored on the head stays on the head through
+every `mirror_x` and quarter turn, with no app arithmetic — the whole
+class of "reposition the hitbox when the sprite flips" code is gone.
+
+```python
+kitty = art.node("kitty.png", 0, 0)
+head = kitty.hitboxes.add(0, 8, 8, 8)   # offsets in the UNROTATED frame
+back = kitty.hitboxes.add(-16, 8, 8, 8) # negative / past w-h is legal:
+                                        # a reach outside the picture
+len(kitty.hitboxes)                     # 2
+kitty.hitboxes[0].x = 4                 # edit in place
+head.visible = True                     # debug outline, drawn for you
+head.visible_color = surfer.rgb(0, 255, 0)   # default white
+back.remove()                           # later boxes shift down
+kitty.hitboxes.clear()
+
+which = kitty.hits(food)                # a TUPLE of hit indices: (0,)
+if kitty.hits(food): ...                # ...so `if` works exactly as before
+```
+
+The contract, all of it:
+
+- **While a node has hitboxes they ARE its collision shape** — its own
+  box and ink stop mattering, and the OTHER node's ink still counts, so
+  a box only hits an edible where the edible is drawn.
+- **`hits()` returns the indices** (a tuple, empty = falsy) when the
+  receiver has hitboxes, and the plain bool it always did when it has
+  none. Truthiness is identical either way.
+- **Offsets are authored in the unrotated source frame** and mapped
+  through the transform with the same arithmetic the ink mask uses, so
+  what collides is what is drawn.
+- **Debug outlines are real nodes**, built and moved for you on the
+  mutations that move things; they follow a parent group for free and
+  cost nothing when not visible. At most 32 boxes per node.
+- **The PNG can carry them**: a `Hitboxes` tEXt chunk beside the
+  `Animation` one (`anim.tag_hitboxes(data, [(x, y, w, h), ...])` /
+  `anim.hitboxes(data)`), and `art.node()` applies it automatically —
+  boxes drawn once in an editor collide in every app that draws the
+  file. An app that wants different ones calls `.clear()` and adds its
+  own.
 
 ---
 
