@@ -43,7 +43,15 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15
+    # SELF-HOSTED: the Mac mini on the bench. GitHub's macOS runners
+    # bill included minutes at 10x (a five-minute build charged fifty
+    # against the month's 2,000 — the whole allowance in ~40 pushes)
+    # and metered macOS minutes cost 10x Linux's; the mini builds
+    # faster and costs nothing. If the mini is offline the run QUEUES
+    # until it is back, which for a TestFlight build is the right
+    # failure mode. The web deploy stays on GitHub's Ubuntu runners,
+    # which are near-free.
+    runs-on: [self-hosted, macmini]
     env:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -58,30 +66,22 @@ jobs:
           # recursively"; the unix port's own three come next.
           submodules: true
 
-      - name: newest Xcode on the image
-        # The image's DEFAULT Xcode trails: it shipped 16.x, whose iOS
-        # 18.5 SDK App Store Connect now refuses ("must be built with
-        # the iOS 26 SDK"). The image carries several; take the newest
-        # and fail here, readably, if even that is too old.
+      - name: the machine has what the build needs
+        # CHECKS, not installs: this is somebody's own Mac, and CI has
+        # no business brew-installing onto it — a missing tool should
+        # say so readably and be put there by a human. Xcode 26+ is
+        # what App Store Connect accepts; ninja drives the SDL2 build,
+        # freetype gives surfer's fontbake hinted outlines, numpy is
+        # what amy.headers needs to bake the drum banks.
         run: |
-          ls -d /Applications/Xcode*.app
-          NEWEST=$(ls -d /Applications/Xcode_*.app | sort -t_ -k2 -V | tail -1)
-          echo "using $NEWEST"
-          sudo xcode-select -s "$NEWEST/Contents/Developer"
           xcodebuild -version
           MAJOR=$(xcodebuild -version | awk '/^Xcode/{split($2,v,"."); print v[1]}')
-          test "$MAJOR" -ge 26 || { echo "no Xcode 26+ on this image"; exit 1; }
-
-      - name: tools the runner image lacks
-        # cmake ships on the image; ninja drives the SDL2 build,
-        # freetype gives surfer's fontbake hinted outlines (without it
-        # the build still works and the faces come out fuzzier — not a
-        # build to ship), numpy is what amy.headers needs to bake the
-        # drum banks.
-        run: |
-          brew install ninja freetype pkg-config
-          python3 -m pip install --break-system-packages numpy || \
-            python3 -m pip install numpy
+          test "$MAJOR" -ge 26 || { echo "Xcode 26+ needed on this machine"; exit 1; }
+          for t in ninja pkg-config cmake; do
+            command -v $t >/dev/null || { echo "$t missing: brew install $t"; exit 1; }
+          done
+          pkg-config --exists freetype2 || { echo "freetype missing: brew install freetype"; exit 1; }
+          python3 -c 'import numpy' || { echo "numpy missing: pip3 install numpy"; exit 1; }
 
       - name: micropython's own submodules
         # micropython-lib (the frozen manifest), berkeley-db, mbedtls —
