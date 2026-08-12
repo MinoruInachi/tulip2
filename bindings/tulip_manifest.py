@@ -85,6 +85,9 @@ module("appdata.py", base_path=PY)
 # who owns which AMY synth/osc/sequencer slot, so two apps can make a
 # noise at once without landing on the same numbers
 module("synth.py", base_path=PY)
+# the shared runtime of an EXPORTED beat — gamma9001's and pattern's
+# export buttons splice its template text into the module they write
+module("beatexport.py", base_path=PY)
 # AMY's own Python package from the pinned submodule, so synth.py's
 # `import amy` finds the real thing rather than its no-AMY stand-in.
 # It binds the c_amy C module — drivers/amy_p4.c and drivers/amy_web.c.

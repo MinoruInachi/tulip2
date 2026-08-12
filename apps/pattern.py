@@ -56,10 +56,12 @@
 # all are img.fill()s redrawn at EDIT/PAN/ZOOM rate, never at frame
 # rate, and the playhead is a separate 2px rect that moves. Slides off
 # the key line are still deliberately not here.
+import os
 import time
 
 import surfer
 
+import beatexport
 import synth
 import ui
 import patches as patchlib
@@ -198,6 +200,7 @@ vsyn = [snd.Synth(polyphony=5, patch=DEFAULT_PATCHES[v])
 # cell size in px (always a ZX_LEVELS/ZY_LEVELS entry).
 state = {
     "bpm": 120, "master": 1.0, "playing": False,
+    "phase": 0,        # absolute tick of step 0 — set by the play button
     "pattern": 0, "voice": 0, "tool": "pen",
     "view_x": 0, "view_top": 65, "zx": ZX_DEF, "zy": ZY_DEF,
     "patterns": [[] for _ in range(NUM_PATTERNS)],
@@ -233,13 +236,14 @@ def snd_pattern():
     for v, p, s, ln in cur_pat():
         ons.setdefault(s, []).append((v, p))
         offs.setdefault((s + ln) % NUM_STEPS, []).append((v, p))
+    ph = state["phase"]        # step 0 is on the machine's shared downbeat
     for st in range(NUM_STEPS):
         msgs = [dict(synth=vsyn[v].number, note=p, vel=0)
                 for v, p in offs.get(st, ())]
         msgs += [dict(synth=vsyn[v].number, note=p, vel=VEL)
                  for v, p in ons.get(st, ())]
         if msgs:
-            seq.set_many(st, msgs, tick=st * TICK, period=LOOP)
+            seq.set_many(st, msgs, tick=ph + st * TICK, period=LOOP)
         else:
             seq.clear(st)
 
@@ -251,11 +255,13 @@ def snd_patch(v):
 
 
 def snd_fx():
+    # THIS APP'S BUS, not the machine: the rack colours pattern's four
+    # voices and nothing else — gamma next door keeps its own reverb.
     x = state["fx"]
-    synth.send(reverb=[x["reverb"], x["liveness"], 0.5, 3000])
-    synth.send(chorus=[x["chorus"]])
-    synth.send(echo=[x["echo"], x["echoDelay"], 743, x["echoFb"], 0])
-    synth.send(eq=[x["eqL"], x["eqM"], x["eqH"]])
+    snd.fx(reverb=[x["reverb"], x["liveness"], 0.5, 3000])
+    snd.fx(chorus=[x["chorus"]])
+    snd.fx(echo=[x["echo"], x["echoDelay"], 743, x["echoFb"], 0])
+    snd.fx(eq=[x["eqL"], x["eqM"], x["eqH"]])
 
 
 def snd_transport(on):
@@ -275,6 +281,75 @@ def snd_stop_all():
     whatever else is on the clock did not ask to stop."""
     snd.release()
     synth.send(sequencer_run=1)
+
+
+# ------------------------------------------- export: a song is a .py
+# The piano roll as a MODULE somebody else's app imports — gamma9001's
+# export button, the same shared runtime (beatexport), the same API:
+# `import tune; tune.start()` and the song plays from AMY's C sequencer
+# with no per-frame call, on its own bus, starting on the machine's
+# shared downbeat. Only voices a note actually uses ride out, remapped
+# compact — an importer should not pay five Juno voices for a melody
+# that never leaves voice 0.
+
+# The app says what it drew — surfer nodes cannot be walked from Python,
+# so the export panel reports itself here: taskbar.layout()'s answer.
+export_view = {"open": False, "dir": None, "armed": False, "note": "",
+               "name_ti": None, "layout": {}}
+
+
+def export_text(name):
+    """The exported module's source, or None with no notes anywhere.
+    Pattern keys are the UI's 1-based buttons, so what the chooser page
+    shows is what a game passes to pattern()."""
+    pats = [p for p in range(NUM_PATTERNS) if state["patterns"][p]]
+    if not pats:
+        return None
+    used = []
+    for p in pats:
+        for n in state["patterns"][p]:
+            if n[0] not in used:
+                used.append(n[0])
+    used.sort()
+    vmap = {v: i for i, v in enumerate(used)}
+    first = pats[0] + 1
+    out = [
+        '"""%s -- a pattern piano-roll song, exported from Tulip 5.' % name,
+        "",
+        "Self-contained: it allocates its own synths, sequencer slots and",
+        "an FX bus through synth.py, so it plays beside whatever else is",
+        "running and its volume and effects are its own.",
+        "",
+    ]
+    out += beatexport.api_lines(name, first)
+    out += [
+        '"""',
+        "import synth",
+        "",
+        "BPM = %d" % state["bpm"],
+        "STEPS = %d" % NUM_STEPS,
+        "VEL = %s" % repr(VEL),
+        "",
+        "# one AMY patch per voice: Juno 0..127, DX7 128..255",
+        "VOICES = %s" % str([state["voices"][v]["patch"] for v in used]),
+        "",
+        "# pattern (the UI's 1-based buttons) ->",
+        "# [voice, pitch, start_step, length_steps] per note",
+        "PATTERNS = {",
+    ]
+    for p in pats:
+        out.append("    %d: [" % (p + 1))
+        for n in state["patterns"][p]:
+            out.append("        [%d, %d, %d, %d],"
+                       % (vmap[n[0]], n[1], n[2], n[3]))
+        out.append("    ],")
+    out.append("}")
+    out.append("")
+    out.append("_current = %d" % first)
+    out.append(beatexport.PRELUDE.rstrip())
+    out.append(beatexport.ROLL_BODY.rstrip())
+    out.append(beatexport.TAIL.rstrip())
+    return "\n".join(out) + "\n"
 
 
 # ------------------------------------------------------------------ edits
@@ -974,6 +1049,146 @@ class Pattern(ui.App):
         paste_b.callback = paste_cb
         clear_b.callback = clear_cb
 
+        # ---------------- export: the song as a .py module
+        # gamma9001's panel, verbatim in shape: a name (a textinput fed
+        # from frame() — it has no keyboard of its own) and a folder
+        # through ui.pick(dirs=True), the overwrite ARMED rather than
+        # refused or silently taken. Built lazily, opened and closed by
+        # add/detach.
+        exp_parts = []
+        exp_where = [None]
+        exp_note = [None]
+
+        def exp_say(s):
+            # a label cannot be read back, so the reporter keeps the text
+            export_view["note"] = s
+            if exp_note[0] is not None:
+                exp_note[0].set_text(s)
+
+        def set_export_dir(path):
+            """ui.pick's answer — absolute, the picker's contract."""
+            export_view["dir"] = path
+            export_view["armed"] = False
+            if exp_where[0] is not None:
+                exp_where[0].set_text(path)
+
+        def close_export():
+            export_view["open"] = False
+            for n in exp_parts:
+                n.detach()
+
+        def export_go():
+            nm = (export_view["name_ti"].text or "").strip()
+            if nm.endswith(".py"):
+                nm = nm[:-3]
+            if not beatexport.name_ok(nm):
+                exp_say("a module name: letters, digits, _")
+                return
+            text = export_text(nm)
+            if text is None:
+                exp_say("nothing to export - no notes anywhere")
+                return
+            path = (export_view["dir"] or ".").rstrip("/") + "/" + nm + ".py"
+            exists = False
+            try:
+                os.stat(path)
+                exists = True
+            except OSError:
+                pass
+            if exists and not export_view["armed"]:
+                # the settings reboot button's two-tap shape: any edit to
+                # the name or a new folder disarms it
+                export_view["armed"] = True
+                exp_say("%s.py exists - export again to replace it" % nm)
+                return
+            try:
+                f = open(path, "w")
+                f.write(text)
+                f.close()
+            except OSError as e:
+                exp_say("could not write: %s" % e)
+                return
+            try:
+                import fs
+                fs.sync()    # IndexedDB on web: durable before a close
+            except ImportError:
+                pass
+            export_view["armed"] = False
+            exp_say("exported - import %s; %s.start()" % (nm, nm))
+
+        def build_export():
+            pw, ph = 560, 250
+            exx = (W - pw) // 2
+            exy = (H - ph) // 2
+            scrim = surfer.group(0, 0)
+            scrim.set_clip(W, H)
+
+            def scrim_touch(phase, _x, _y):
+                if phase == surfer.TOUCH_UP:
+                    close_export()
+            scrim.on_touch = scrim_touch
+            g = surfer.group(exx, exy)
+            g.add(surfer.rect(0, 0, pw, ph, C_TOP))
+            g.add(surfer.rect(2, 2, pw - 4, ph - 4, C_PANEL))
+            g.add(surfer.label("export the song as python", 14, 10,
+                               C_TITLE, FONT_BIG))
+            g.add(surfer.label("name", 14, 64, C_DIM, FONT_SMALL))
+            g.add(surfer.rect(84, 56, pw - 98, 34, C_LIST))
+            ti = surfer.textinput(92, 62, pw - 114, C_TEXT, ui.FONT_MID)
+            ti.text = "tune"
+            g.add(ti)
+            export_view["name_ti"] = ti
+            g.add(surfer.label("into", 14, 120, C_DIM, FONT_SMALL))
+            exp_where[0] = surfer.label("", 84, 120, C_DIM, FONT_SMALL)
+            g.add(exp_where[0])
+            fold = surfer.button(84, 146, 150, 36, "folder...")
+            fold.callback = lambda _v: ui.pick(
+                set_export_dir, title="Export into which folder?",
+                ok="Export here", exts=(), dirs=True,
+                start=export_view["dir"])
+            g.add(fold)
+            exp_note[0] = surfer.label("", 14, ph - 44, C_VAL, FONT_SMALL)
+            g.add(exp_note[0])
+            go = surfer.button(pw - 244, ph - 48, 110, 36, "export")
+            go.callback = lambda _v: export_go()
+            g.add(go)
+            cn = surfer.button(pw - 124, ph - 48, 110, 36, "close")
+            cn.callback = lambda _v: close_export()
+            g.add(cn)
+            export_view["layout"].update({
+                "name": (exx + 84, exy + 56, pw - 98, 34),
+                "folder": (exx + 84, exy + 146, 150, 36),
+                "export": (exx + pw - 244, exy + ph - 48, 110, 36),
+                "close": (exx + pw - 124, exy + ph - 48, 110, 36)})
+            exp_parts.append(scrim)
+            exp_parts.append(g)
+
+        def open_export():
+            if export_view["open"]:
+                return
+            if not exp_parts:
+                build_export()
+            if not export_view["dir"]:
+                try:
+                    export_view["dir"] = os.getcwd()
+                except OSError:
+                    export_view["dir"] = "."
+            exp_where[0].set_text(export_view["dir"])
+            exp_say("")
+            export_view["armed"] = False
+            export_view["open"] = True
+            export_view["name_ti"].focus(True)
+            for n in exp_parts:
+                root.add(n)
+
+        exp_b = surfer.button(px + 214, 196, 62, 26, "export")
+        page2.add(exp_b)
+        exp_b.callback = lambda _v: open_export()
+        export_view["layout"]["button"] = (px + 214, 52 + 196, 62, 26)
+        # ^Q while the panel is up cancels the panel, not the app — the
+        # editor's bargain with pye's prompts, one field wide
+        root.holds_quit_key = lambda: export_view["open"]
+
         px = panel(320, 560, "effects")
         fx_defs = [
             ("Reverb", "reverb", 0.0, 1.0, 0.0, lambda v: "%.2f" % v),
@@ -1037,8 +1252,10 @@ class Pattern(ui.App):
         px = panel(900, 116, "global")
 
         def master_changed(v):
+            # pattern's own level in the mix — its bus, not the
+            # machine's master, so the rest of the machine is untouched
             state["master"] = v
-            synth.send(volume=v)
+            snd.volume(v)
         GKnob(page2, px + 40, 44, "Volume", 0.0, 10.0, 1.0,
               lambda v: "%.1f" % v, master_changed)
 
@@ -1062,9 +1279,16 @@ class Pattern(ui.App):
         # ---------------- transport + playhead
         def play_cb(_v):
             state["playing"] = True
-            # RESET_TIMEBASE restarts the bar for EVERY app on the
-            # clock, so it belongs to a start button and nowhere else
-            synth.send(reset=amy.RESET_TIMEBASE)
+            # Step 0 goes on the machine's SHARED DOWNBEAT, never
+            # RESET_TIMEBASE (a render-thread race in amy, and it
+            # restarted the bar for every other app besides — see
+            # synth.send's docstring). Alone, downbeat() is "the bar
+            # starts now"; beside music already playing it adopts that
+            # music's anchor, so this pattern comes in wherever the
+            # shared bar currently is. The rewrite is what moves the
+            # events onto the new phase.
+            state["phase"] = synth.downbeat()
+            snd_pattern()
             snd_transport(True)
             state["_next"] = time.ticks_ms()
             state["_step"] = 0
@@ -1106,6 +1330,20 @@ class Pattern(ui.App):
             else:
                 gest(())
             for k in surfer.keys():
+                # the export panel's name field has no keyboard of its
+                # own (midicontrol's bargain), so the app feeds it —
+                # and never while the folder picker is over the top
+                if export_view["open"] and not ui.pick_open():
+                    if k[0] == surfer.KEY_ESC or (
+                            k[0] == surfer.KEY_TEXT and k[1] == ui.QUIT_KEY):
+                        close_export()
+                    elif k[0] == surfer.KEY_ENTER:
+                        export_go()
+                    elif export_view["name_ti"].key(k):
+                        # an edit disarms the overwrite question: it is
+                        # about the name it was asked about
+                        export_view["armed"] = False
+                    continue
                 if live and k[0] == surfer.KEY_TEXT:
                     if k[1] in ("+", "="):
                         zoom_about(1, KEY_W + GW // 2,
@@ -1122,7 +1360,8 @@ class Pattern(ui.App):
                 cbar.set_range(chooser_bar[1], 410, csv.scroll_offset()[1])
             if state["playing"]:
                 if SND:
-                    set_playhead((synth.seq_tick() % LOOP) // TICK)
+                    t = synth.seq_tick() - state["phase"]
+                    set_playhead(0 if t < 0 else (t % LOOP) // TICK)
                 else:                      # silent UI fallback playhead
                     now = time.ticks_ms()
                     if time.ticks_diff(now, state["_next"]) >= 0:

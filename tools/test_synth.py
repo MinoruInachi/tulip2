@@ -124,6 +124,23 @@ check("every osc inside the pool",
       all(o.base >= 0 and o.base + o.count <= lim["oscs"] for o in oscs),
       "%s pool=%d" % ([(o.base, o.count) for o in oscs], lim["oscs"]))
 
+# ---- 1b. each app on a BUS of its own -----------------------------------
+gb, pb = synth.bus_of("gamma9001"), synth.bus_of("parallax")
+check("each app holds its own bus",
+      gb is not None and pb is not None and gb != pb and gb > 0 and pb > 0,
+      "gamma=%s parallax=%s" % (gb, pb))
+check("the bus pool is the machine's 16", lim.get("buses", 0) == 16,
+      str(lim.get("buses")))
+check("adopted synths stay off private buses",
+      all(a.bus is None for a in synth.owned() if a.kind == "adopted"),
+      str([(a.number, a.bus) for a in synth.owned() if a.kind == "adopted"]))
+# a bare volume= is the MASTER now (amy's volume went per-bus): it is
+# remembered and layered over each group's own level, not passed through
+synth.send(volume=0.5)
+check("a bare volume= is the master", abs(synth.master() - 0.5) < 1e-6,
+      str(synth.master()))
+synth.send(volume=1.0)
+
 
 # ---- 2. a switch cycle is symmetric -------------------------------------
 # parallax tears its audio down on deactivate (AMY's sequencer would

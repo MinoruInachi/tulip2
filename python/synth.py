@@ -55,6 +55,17 @@ clock, in sync, while you are somewhere else entirely. Such an app stops
 by muting its own Seq rather than by sending `sequencer_run=0`, which
 would stop every other app on the machine as well (see send() below).
 
+EVERY GROUP ALSO HOLDS ONE OF AMY'S 16 BUSES — its own volume and its
+own reverb/chorus/echo/EQ, so per-app mixing costs nothing to anybody
+else: `snd.volume(0.6)`, `snd.fx(reverb=[...])`, `snd.fade(400)`. Bus 0
+is the machine's shared default (REPL, MIDI keyboard, adopted synths).
+See the buses section below.
+
+AND MUSIC APPS SHARE A DOWNBEAT: write pattern events at
+`synth.downbeat() + step * TICK` with `period=loop` and a pattern
+started over one already playing comes in on the shared bar instead of
+asserting a bar of its own. See downbeat() below.
+
 `synth.report()` prints who holds what. `synth.release_tag(name)` works
 from the REPL when an app died without cleaning up.
 
@@ -158,7 +169,7 @@ FIRST_SYNTH = 17
 # -DGAMMA9001 (the TR-808 set plus five wavetables), 16 without, and a
 # build that got the wrong one plays gamma9001's kit as wavetable data.
 _LIMITS = {"oscs": 1024, "voices": 192, "synths": 64, "slots": 1024,
-           "pcm": 24}
+           "buses": 16, "pcm": 24}
 if _live:
     try:
         _LIMITS = c_amy.limits()
@@ -208,6 +219,15 @@ def send(**kw):
     playhead, which is what gamma9001, its exported modules and the
     tracker all do. A render-thread-safe reset is an amy fix, upstream.
 
+    `volume` IS NOT MACHINE-WIDE IN AMY ANY MORE — since buses landed
+    (amy 1.2.131) it is the addressed BUS's mixdown level, bus 0 when
+    unaddressed. A bare `synth.send(volume=x)` therefore means the
+    MASTER here: it is remembered and applied to every bus as
+    master * that group's own volume, so settings' knob still turns the
+    whole machine down without flattening the per-app levels under it.
+    `send(bus=n, volume=x)` addresses one bus and passes through
+    untouched, but a Group's volume() is the door an app should use.
+
     An app that sets one of these owns putting it back the way it wants
     it on activate, because the app it switched away from is just as
     entitled to have changed it."""
@@ -216,6 +236,14 @@ def send(**kw):
             _TEMPO[0] = float(kw["tempo"])
         except (TypeError, ValueError):
             pass
+    if "volume" in kw and "bus" not in kw:
+        try:
+            _MASTER[0] = float(kw.pop("volume"))
+        except (TypeError, ValueError):
+            kw.pop("volume", None)
+        _apply_master()
+        if not kw:
+            return
     _send(**kw)
 
 
@@ -235,6 +263,135 @@ def tempo(new=None):
     if new is not None:
         send(tempo=new)
     return _TEMPO[0]
+
+
+# ------------------------------------------------------------------- buses
+# AMY renders 16 FX BUSES here (the drivers ask for them; amy's own
+# default is 4), each with its own mixdown volume and its own reverb,
+# chorus, echo and EQ. Bus 0 is the machine's shared default — the REPL,
+# the default synths, a plugged-in MIDI keyboard — and 1..15 are handed
+# out ONE PER TAG, so every app gets its own volume knob and its own
+# effects without touching anybody else's. That flips the old rule:
+# "one reverb belongs to the whole machine" was true when there was one
+# reverb, and there are sixteen now.
+_MASTER = [1.0]         # settings' knob; every bus volume rides under it
+_buses = {}             # tag name -> bus number (1..buses-1)
+_busvols = {}           # tag name -> that group's own volume
+_bus_fx = {}            # bus number -> True once its FX were touched
+_bus_warned = [False]
+_FADE_STEPS = 8         # volume steps in a Group.fade()
+
+
+def master():
+    """The machine master volume — what a bare send(volume=x) sets."""
+    return _MASTER[0]
+
+
+def bus_of(name):
+    """The bus a tag holds, or None if it never asked for one."""
+    return _buses.get(name)
+
+
+def _apply_master():
+    """Re-derive every bus's mixdown volume from master * its group's
+    own level. Bus 0 has no group, so it gets the master straight."""
+    msgs = [dict(bus=0, volume=_MASTER[0])]
+    for name, b in _buses.items():
+        msgs.append(dict(bus=b, volume=_MASTER[0] * _busvols.get(name, 1.0)))
+    _send_batch(msgs)
+
+
+def _bus_for(name):
+    """The tag's own bus, allocated on first ask.
+
+    Keyed by NAME rather than by Group object, because restarting an app
+    re-imports its module and builds a fresh Group — the name is what
+    survives, so a restart reuses its old bus instead of leaking one per
+    cycle. Lowest free number first, to keep amy's per-block bus sweep
+    short (it runs 0 up to the highest bus ever activated).
+
+    None, with one printed complaint, when all fifteen are taken — the
+    caller then plays through shared bus 0, un-knobbed but audible,
+    which beats an app that raises on its twelfth neighbour."""
+    if name in _buses:
+        return _buses[name]
+    total = _LIMITS.get("buses", 16)
+    used = _buses.values()
+    b = None
+    for n in range(1, total):
+        if n not in used:
+            b = n
+            break
+    if b is None:
+        if not _bus_warned[0]:
+            _bus_warned[0] = True
+            print("synth: no free bus (%d apps hold one); staying on bus 0"
+                  % (total - 1))
+        return None
+    _buses[name] = b
+    _busvols.setdefault(name, 1.0)
+    # A reused number may still carry the last holder's effects; clear
+    # them before anyone plays through it. Level 0 allocates nothing —
+    # amy's config_* only build delay lines when a level goes above 0.
+    if b in _bus_fx:
+        del _bus_fx[b]
+        _send_batch([dict(bus=b, reverb=[0]), dict(bus=b, chorus=[0]),
+                     dict(bus=b, echo=[0]), dict(bus=b, eq=[0, 0, 0])])
+    _send(bus=b, volume=_MASTER[0] * _busvols[name])
+    return b
+
+
+def _bus_free(name):
+    _buses.pop(name, None)
+    _busvols.pop(name, None)
+
+
+# --------------------------------------------------------------- downbeat
+_LEAD = 2       # ticks of headroom so a write lands before its first fire
+_anchor = [None]
+
+
+def downbeat():
+    """The machine's shared downbeat: the absolute tick every music
+    app's step 0 anchors to.
+
+    Write a pattern's events at `downbeat() + step * TICK` with
+    `period=loop` and the C sequencer's mod arithmetic does the rest.
+    If music is already playing, the standing anchor comes back: the
+    pattern that just started SOUNDS from wherever the shared bar
+    currently is, and its step 0 lands on everybody's bar line — a drum
+    machine started over a running bass line comes in on the beat
+    rather than asserting a bar of its own. If nothing is playing, the
+    bar starts now (seq_tick() plus a small lead) and this start
+    becomes the anchor the next app joins.
+
+    Loops of different lengths agree as far as arithmetic allows: a
+    16-step pattern beside a 64-step one shares every bar line; an odd
+    7-step loop shares only what a 7-beat meter can. The anchor may be
+    long in the past by the time an app adopts it — the mod arithmetic
+    does not care, and a playhead computed as
+    (seq_tick() - phase) % loop reads correctly either way."""
+    if _anchor[0] is None or not _seq_playing():
+        _anchor[0] = seq_tick() + _LEAD
+    return _anchor[0]
+
+
+def _seq_playing():
+    """Is any sequenced music audible right now? An unmuted Seq block
+    holding events is the definition — every music app stops by muting
+    its block (the sequencer_run rule in send() above), so a muted
+    machine is one whose next start is entitled to restart the bar."""
+    for a in _owned:
+        if a.kind == "seq" and not a.muted and a._events:
+            return True
+    return False
+
+
+def _ms_ticks(ms):
+    """Milliseconds as sequencer ticks at the current tempo (48 PPQ).
+    Musical time on purpose: a fade scheduled in ticks stays glued to
+    the pattern it is fading."""
+    return max(1, int(ms * _TEMPO[0] * 48.0 / 60000.0 + 0.5))
 
 
 def ticks_ms():
@@ -579,6 +736,10 @@ class Synth(_Alloc):
         self.level = level
         self.configured = False
         _Alloc.__init__(self, tag)
+        # Its tag's own bus, so per-app volume and effects reach it.
+        # Allocated here (not at first send) so volume() works on an
+        # app that has not played a note yet.
+        self.bus = _bus_for(self.tag)
         if patch is not None:
             kw["patch"] = patch
         if kw:
@@ -586,12 +747,15 @@ class Synth(_Alloc):
 
     def send(self, **kw):
         """amy.send() aimed at this synth. The first one carries
-        num_voices, so an app that names its patch later still gets the
-        voices it asked for."""
+        num_voices and the tag's bus, so an app that names its patch
+        later still gets the voices it asked for and lands on its own
+        bus."""
         self._check()
         if not self.configured:
             self.configured = True
             kw["num_voices"] = self.polyphony
+            if self.bus is not None:
+                kw.setdefault("bus", self.bus)
             if "patch" in kw:
                 self.patch = kw["patch"]
         _send(synth=self.number, **kw)
@@ -650,7 +814,10 @@ class Adopted(Synth):
         self.polyphony = 0          # not ours to know, and not ours to count
         self.patch = None
         self.level = 1.0
-        # already set up by whoever owns it — never send it a num_voices
+        # already set up by whoever owns it — never send it a num_voices,
+        # and never move it onto a private bus: it is SHARED, and routing
+        # it would drag every other adopter's sound with it.
+        self.bus = None
         self.configured = True
         _Alloc.__init__(self, tag)
 
@@ -726,6 +893,13 @@ class Oscs(_Alloc):
         self.oneshot = oneshot
         self._last = {}
         _Alloc.__init__(self, tag)
+        # Route every osc onto the tag's bus, once, at allocation: bus
+        # is a persistent per-osc property, so it survives mute/unmute
+        # without riding in _last.
+        self.bus = _bus_for(self.tag)
+        if self.bus is not None:
+            _send_batch(dict(osc=self.base + i, bus=self.bus)
+                        for i in range(count))
 
     def osc(self, i):
         """The AMY oscillator number for index i."""
@@ -864,6 +1038,20 @@ class Seq(_Alloc):
         if not self.muted:
             self._write(i)
 
+    def oneshot(self, i, tick, **kw):
+        """Fire kw ONCE at absolute tick `tick`, on slot i, and forget
+        it: by the time anyone could mute() this block the shot is
+        history, so nothing is remembered and unmute() will not replay
+        it — a replayed past one-shot fires immediately, which for a
+        volume fade would snap the level around. Overwrites whatever
+        repeating event slot i held. Group.fade() is the caller this
+        was written for."""
+        self._check()
+        self._events.pop(i, None)
+        self._wires.pop(i, None)
+        if not self.muted:
+            _send_raw_batch((self._build(i, tick, 0, [kw]),))
+
     def clear(self, i):
         self._check()
         self._events.pop(i, None)
@@ -969,10 +1157,69 @@ class Group:
     Those three hooks are the whole reason this exists. An app's audio
     lives in C and does not care that its Python went off screen, and
     getting the teardown/rebuild pair symmetric by hand is the bug that
-    has already been written twice here."""
+    has already been written twice here.
+
+    A Group also holds ONE OF THE MACHINE'S 16 BUSES (allocated the
+    first time anything audible is made through it), which is what per-
+    app mixing hangs off:
+
+        snd.volume(0.6)                  # this app's level in the mix
+        snd.fx(reverb=[0.4, 0.85, 0.5, 3000])   # this app's reverb
+        snd.fade(400)                    # fade this app out, in C
+
+    Everything else on the machine is untouched — the FX rack an app
+    draws is its own now, not a fight over one global reverb."""
 
     def __init__(self, name):
         self.name = name
+        self._fadeseq = None
+
+    def bus(self):
+        """This group's own bus number, allocated on first ask (or None
+        with the pool dry — the group then plays through shared bus 0)."""
+        return _bus_for(self.name)
+
+    def volume(self, v):
+        """This group's level in the final mix: its bus volume, scaled
+        under the machine master. Sequenced notes, live sends and raw
+        oscs all ride it, with no per-synth bookkeeping."""
+        _busvols[self.name] = float(v)
+        b = _bus_for(self.name)
+        if b is not None:
+            _send(bus=b, volume=_MASTER[0] * _busvols[self.name])
+
+    def fx(self, **kw):
+        """Effects for THIS group alone — reverb=[...], chorus=[...],
+        echo=[...], eq=[...] aimed at its private bus, amy's own
+        argument shapes. What used to need the machine's one reverb is
+        per-app now."""
+        b = _bus_for(self.name)
+        if b is None:
+            return
+        _bus_fx[b] = True
+        _send(bus=b, **kw)
+
+    def fade(self, ms, to=0.0):
+        """Ramp this group's volume to `to` over ms, scheduled into the
+        C sequencer — no per-frame Python, and it keeps fading while
+        the app is backgrounded or the caller has no frame at all (an
+        exported beats module is the case this was written for). Eight
+        volume steps in musical time; the group's volume() is `to` from
+        here on, so the next volume(x) or unfaded start snaps back."""
+        b = _bus_for(self.name)
+        if b is None:
+            return
+        if self._fadeseq is None or not self._fadeseq.live:
+            self._fadeseq = Seq(_FADE_STEPS, tag=self.name)
+        frm = _busvols.get(self.name, 1.0)
+        _busvols[self.name] = float(to)
+        now = seq_tick()
+        total = _ms_ticks(ms)
+        for k in range(_FADE_STEPS):
+            f = (k + 1.0) / _FADE_STEPS
+            self._fadeseq.oneshot(
+                k, now + _LEAD + int(total * f),
+                bus=b, volume=_MASTER[0] * (frm + (float(to) - frm) * f))
 
     def Synth(self, polyphony=1, patch=None, **kw):
         return Synth(polyphony, patch, tag=self.name, **kw)
@@ -997,6 +1244,7 @@ class Group:
 
     def release(self):
         release_tag(self.name)
+        self._fadeseq = None
 
     def __repr__(self):
         return "<Group '%s' %d>" % (self.name, len(self.owned()))
@@ -1032,9 +1280,12 @@ def unmute_tag(name):
 
 
 def release_tag(name):
-    """Hand back every number one app holds — its quit hook."""
+    """Hand back every number one app holds — its quit hook. The tag's
+    bus goes back too; the next holder of the number gets it with the
+    last tenant's FX cleared (see _bus_for)."""
     for a in owned(name):
         a.release()
+    _bus_free(name)
 
 
 def in_use():
@@ -1051,7 +1302,8 @@ def in_use():
             "adopted": (adopted, FIRST_SYNTH),
             "voices": (voices, _LIMITS["voices"]),
             "oscs": (oscs, _LIMITS["oscs"]),
-            "slots": (slots, _LIMITS["slots"])}
+            "slots": (slots, _LIMITS["slots"]),
+            "buses": (len(_buses), _LIMITS.get("buses", 16) - 1)}
 
 
 def report():
@@ -1059,15 +1311,20 @@ def report():
     u = in_use()
     print("AMY: %s" % ("running" if _live else "not running"))
     print("  synths %d/%d   voices %d/%d   oscs %d/%d   slots %d/%d"
+          "   buses %d/%d"
           % (u["synths"][0], u["synths"][1], u["voices"][0], u["voices"][1],
-             u["oscs"][0], u["oscs"][1], u["slots"][0], u["slots"][1]))
+             u["oscs"][0], u["oscs"][1], u["slots"][0], u["slots"][1],
+             u["buses"][0], u["buses"][1]))
     if not _owned:
         print("  nothing allocated")
         return
     for name in tags():
         held = owned(name)
-        print("  %-14s %s%s"
+        b = _buses.get(name)
+        print("  %-14s %s%s%s"
               % (name, ", ".join(repr(a) for a in held),
+                 "  bus %d @%.2f" % (b, _busvols.get(name, 1.0))
+                 if b is not None else "",
                  "  (muted)" if held and all(a.muted for a in held) else ""))
 
 
@@ -1083,8 +1340,22 @@ def reset():
         a.live = False
     del _owned[:]
     _default_tag[0] = None
+    _buses.clear()
+    _busvols.clear()
+    _bus_fx.clear()
+    _bus_warned[0] = False
+    _MASTER[0] = 1.0
+    _anchor[0] = None
     if not _live:
         return
     _wire.send(reset=amy.RESET_SEQUENCER)
     for n in range(FIRST_SYNTH, _LIMITS["synths"]):
         _wire.send(synth=n, num_voices=0)
+    # Buses back to boot state — volume 1, effects off — because after a
+    # soft reset the registry above is empty while AMY, in C, still
+    # holds the last session's routing and reverbs. Level 0 allocates
+    # nothing, so this is 16 rounds of short messages and no RAM.
+    _send_batch(m for b in range(_LIMITS.get("buses", 16))
+                for m in (dict(bus=b, volume=1.0), dict(bus=b, reverb=[0]),
+                          dict(bus=b, chorus=[0]), dict(bus=b, echo=[0]),
+                          dict(bus=b, eq=[0, 0, 0])))

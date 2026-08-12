@@ -115,7 +115,13 @@ static bool desktop_amy_start(void)
      * easy to reintroduce, not because it still bites. */
     c.max_sequencer_tags = 1024;
 
-
+    /* 16 FX buses -- bus 0 is the machine's shared default, 1..15 are
+     * handed out per app by synth.py so each gets its own volume and
+     * effects. Same number on device and web for the pool-size rule:
+     * an app allocating through synth.py must get the same answer on a
+     * laptop as on the board. A bus costs a few KB of mix buffers even
+     * idle; its effects allocate only when switched on. */
+    c.max_buses = 16;
 
     amy_start(c);
     midi_q_install();   /* AFTER start: see midi_q.h */
@@ -351,9 +357,11 @@ static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_pcm_len_obj, c_amy_pcm_len);
 
 static mp_obj_t c_amy_limits(void)
 {
-    mp_obj_t d = mp_obj_new_dict(5);
+    mp_obj_t d = mp_obj_new_dict(6);
     mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_oscs),
                       MP_OBJ_NEW_SMALL_INT(amy_global.config.max_oscs));
+    mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_buses),
+                      MP_OBJ_NEW_SMALL_INT(amy_global.config.max_buses));
     mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_voices),
                       MP_OBJ_NEW_SMALL_INT(amy_global.config.max_voices));
     mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_synths),

@@ -524,12 +524,12 @@ def rebuild():
 def transport(on):
     state["playing"] = bool(on)
     if on:
-        # "The bar starts now" by PHASE, never RESET_TIMEBASE: resetting
-        # the machine clock is a render-thread race in amy once it has
-        # been up a few seconds (see synth.send's docstring), and it
-        # yanks every other app on the clock off its downbeat besides.
-        # +2 ticks of lead so the writes land before row 0's tick fires.
-        state["phase"] = synth.seq_tick() + 2
+        # Row 0 goes on the machine's SHARED DOWNBEAT, never
+        # RESET_TIMEBASE (a render-thread race in amy — see synth.send's
+        # docstring). Alone, downbeat() is "the bar starts now" with two
+        # ticks of lead; beside music already playing it adopts that
+        # music's anchor, so the song comes in on the shared bar.
+        state["phase"] = synth.downbeat()
         rebuild()
         seq.unmute()
         synth.send(sequencer_run=1)      # idempotent; the clock always runs

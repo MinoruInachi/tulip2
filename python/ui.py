@@ -456,7 +456,7 @@ def check_fonts():
 # that is an app — the launcher's list.
 FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon", "art",
                   "atlas",
-                  "audioview", "clock", "editor", "files",
+                  "audioview", "beatexport", "clock", "editor", "files",
                   "fontshow", "forest",
                   "friend", "gamma9001", "midi", "midicontrol", "midimon",
                   "music", "nes", "net", "padtest", "paint", "parallax",

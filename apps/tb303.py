@@ -113,6 +113,7 @@ state = {
     "patterns": [_empty() for _ in range(NUM_PATTERNS)],
     "pattern": 0,
     "transpose": 0,
+    "phase": 0,                # absolute tick of step 0 -- set by RUN
     "mode": M_PAT_PLAY,
     "cursor": 0,
     "playing": False,
@@ -207,13 +208,14 @@ def snd_step(st):
     nxt = pat()[(st + 1) % NUM_STEPS]
     hold = s[2] and nxt[0] is not None      # slide into a real note: no off
     note = s[0] + state["transpose"]
-    seq.set(st * 2, tick=st * TICK, period=LOOP,
+    ph = state["phase"]        # step 0 is on the machine's shared downbeat
+    seq.set(st * 2, tick=ph + st * TICK, period=LOOP,
             osc=voice.osc(0), note=note, vel=1.0 if s[1] else 0.55,
             portamento=SLIDE_MS if sliding_in else 0)
     if hold:
         seq.clear(st * 2 + 1)
     else:
-        seq.set(st * 2 + 1, tick=st * TICK + GATE, period=LOOP,
+        seq.set(st * 2 + 1, tick=ph + st * TICK + GATE, period=LOOP,
                 osc=voice.osc(0), vel=0)
 
 
@@ -232,6 +234,10 @@ def snd_transport(on):
     remembers them; unmuting writes them back exactly as they were, so
     edits made while stopped are already there when you start."""
     if on:
+        # Step 0 goes on the machine's SHARED DOWNBEAT: alone that is
+        # "the bar starts now", beside music already playing it adopts
+        # that music's anchor, so the line comes in on the shared bar.
+        state["phase"] = synth.downbeat()
         seq.unmute()
         snd_pattern()
         synth.send(sequencer_run=1)   # idempotent: the clock always runs
@@ -693,8 +699,10 @@ class Tb303(ui.App):
         tempo_k.callback = set_tempo
 
         def set_volume(v):
+            # tb303's own level in the mix -- its bus, so cranking the
+            # 303 leaves the drum machine next door alone
             state["volume"] = v
-            synth.send(volume=v * 2.0)
+            snd.volume(v * 2.0)
         vol_k.callback = set_volume
 
         def set_wave(idx):
@@ -727,7 +735,9 @@ class Tb303(ui.App):
             if not state["playing"]:
                 return True
             if synth.live():
-                t = synth.seq_tick()
+                t = synth.seq_tick() - state["phase"]
+                if t < 0:              # inside the downbeat's lead
+                    t = 0
                 st = (t % LOOP) // TICK
                 bar = t // LOOP
             else:                                # silent fallback clock

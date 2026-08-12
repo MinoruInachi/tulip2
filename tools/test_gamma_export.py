@@ -115,11 +115,13 @@ state["patterns"][2][3][10] = 1
 state["lengths"][2] = 7
 
 # ------------------------------------------------------------ the text
+import beatexport                   # noqa: E402
+
 check("an unimportable name is refused",
-      not gamma9001._mod_name_ok("my beat")
-      and not gamma9001._mod_name_ok("1beat")
-      and not gamma9001._mod_name_ok("")
-      and gamma9001._mod_name_ok("beats_2"))
+      not beatexport.name_ok("my beat")
+      and not beatexport.name_ok("1beat")
+      and not beatexport.name_ok("")
+      and beatexport.name_ok("beats_2"))
 
 text = gamma9001.export_text("beats")
 check("export_text returns source", text is not None and "import synth" in text)
@@ -219,6 +221,55 @@ check("...and gamma9001 still holds its own block",
 beats.start()
 check("start() after stop() resumes the current pattern",
       not b_seq.muted and len(beats._seq._events) == 1)
+
+# ------------------------- the harmonized API: bus, volume, transpose,
+# fades (beatexport's TAIL — shared with pattern's export)
+b_bus = synth.bus_of("beats")
+check("the beat holds a bus of its own",
+      isinstance(b_bus, int) and b_bus > 0
+      and b_bus != synth.bus_of("gamma9001"),
+      "%s vs %s" % (b_bus, synth.bus_of("gamma9001")))
+beats.volume(0.5)
+check("volume() is the beat's own level",
+      abs(synth._busvols.get("beats", 0) - 0.5) < 1e-6,
+      str(synth._busvols.get("beats")))
+_t, _p, pm0 = beats._seq._events[0]
+n_before = pm0[0]["note"]
+beats.transpose(-12)
+_t, _p, pm1 = beats._seq._events[0]
+check("transpose(-12) drops every note an octave",
+      pm1[0]["note"] == n_before - 12,
+      "%s -> %s" % (n_before, pm1[0]["note"]))
+check("...and the bar kept its place (still one slot, short loop)",
+      len(beats._seq._events) == 1 and _p == 7 * beats.TICK)
+beats.transpose(0)
+beats.fade_out(100)
+check("fade_out() goes quiet for update()", beats.update() is None)
+beats.start(fade_in=100)
+check("start(fade_in=) resumes playing", beats.update() is not None)
+
+# ---------------------------- the shared downbeat: a beat started over
+# playing music adopts its bar rather than asserting one of its own.
+# The tick is STUBBED far forward first — in a fast test every anchor
+# lands near tick 0, so without the stub "adopted the old anchor" and
+# "took a fresh one" are the same number and the check proves nothing.
+gamma9001.state["phase"] = synth.downbeat()
+gamma9001.snd_pattern()
+gamma9001.snd_transport(True)
+anchor = gamma9001.state["phase"]
+_real_tick = synth.seq_tick
+synth.seq_tick = lambda: _real_tick() + 5000
+beats.stop()
+beats.start()
+check("started beside playing music, the beat adopts its downbeat",
+      beats._phase == anchor, "%s vs %s" % (beats._phase, anchor))
+gamma9001.snd_transport(False)
+beats.stop()
+d_idle = synth.downbeat()
+check("...and with everything stopped the bar re-anchors to now",
+      d_idle >= 5000, str(d_idle))
+synth.seq_tick = _real_tick
+beats.start()
 
 beats.release()
 check("release() hands everything back", not synth.owned("beats"),

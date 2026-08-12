@@ -2722,9 +2722,14 @@ Two things follow for anything on the clock, and both were bugs first:
   app's tempo knob changes it. `RESET_TIMEBASE` restarts the bar for
   everyone AND races the render thread once AMY has been up a few
   seconds (see synth.send's docstring), so nothing sends it any more —
-  a start button says "the bar starts now" by writing its events at
-  `seq_tick() + 2` and subtracting that phase from its playhead, which
-  is what gamma9001, its exported modules and the tracker do.
+  a start button writes its events at `synth.downbeat() + step * TICK`
+  and subtracts that phase from its playhead, which is what gamma9001,
+  pattern, tb303, the tracker and every exported beat do. downbeat()
+  is the SHARED bar: alone it means "the bar starts now" (seq_tick()
+  + 2 of lead), and beside music already playing it returns the
+  standing anchor, so the C sequencer's mod arithmetic brings the new
+  pattern in wherever the shared bar currently is — a drum machine
+  started over a running bass line comes in on the beat.
 
 What the hooks are FOR, from the two hard cases:
 
@@ -2813,6 +2818,22 @@ Where the numbers come from, and why:
 | synths | **17+** | 0/1/2/10 are AMY's `default_synths`, and `amy_midi.c` routes MIDI channel *n* straight at synth *n* — an allocator handing out 5 would answer to a plugged-in keyboard. This is also why `voices.py` (which IS a MIDI-channel keyboard) needs no port |
 | oscs | **top-down** | AMY's voice allocator scans up from `AMY_OSCS/2` and from 0 (patches.c), so raw oscs are safest at the far end. Best-effort only: AMY does not know an osc is spoken for and will still hand out a busy one when the pool is dry |
 | slots | **0+, contiguous** | 1024 (amy's default is 256; the drivers raise it) |
+| buses | **1..15, one per TAG** | 16 (amy's default is 4; the drivers raise it). Bus 0 is the machine's shared default — REPL sends, the default synths, a plugged-in MIDI keyboard, adopted synths. Keyed by NAME so an app restart reuses its bus instead of leaking one per cycle; lowest number first, because amy's per-block sweep runs 0 up to the highest bus ever touched. Pool dry: one printed complaint and the app plays through bus 0 |
+
+**EVERY GROUP HOLDS A BUS, and per-app mixing hangs off it.** A Synth's
+config send carries `bus=` and an Oscs block is routed at allocation,
+so everything a tag plays lands on its own bus: `snd.volume(0.6)` is
+that app's level in the final mix, `snd.fx(reverb=[...])` its own
+reverb/chorus/echo/EQ (amy allocates an effect's delay lines only when
+its level goes above 0, so fifteen idle buses cost mix buffers and
+nothing else), and `snd.fade(ms, to)` a volume ramp SCHEDULED INTO THE
+C SEQUENCER via `Seq.oneshot()` — no per-frame Python, keeps fading
+backgrounded, which is what an exported beat with no frame of its own
+needs. gamma9001's and pattern's FX racks and volume knobs aim their
+own bus now; a released tag's bus goes back with its FX cleared on
+reuse. The one thing that must NOT be moved onto a private bus is an
+ADOPTED synth — it is shared, and routing it would drag every other
+adopter's sound with it (`Adopted.bus` is None by construction).
 
 **A DRUM KIT USED TO BE THE ONE HOLE IN THAT TABLE, and amy 1.2.133
 closed it.** A kit (patch 384+, and 258) is not really an instrument —
@@ -2943,11 +2964,13 @@ writes:
 - **A whole beat is at most 16 slots — one per STEP, not per pad**:
   every channel hitting a tick rides one tag as `set_many()` payload,
   which is the case that API was added for.
-- **The FX rack stays home.** One reverb belongs to the whole machine,
-  and a game's soundtrack grabbing it would be gamma9001 reaching out of
-  a file it already left. BPM does travel — `start()` asserts it, and
-  `start(tempo=False)` is the opt-out for a game that adopts the
-  machine's clock instead.
+- **The FX rack stays home, and the beat gets a bus of its own.** The
+  rack's settings belong to gamma's bus and do not ride the file; the
+  exported module's Group holds a fresh bus, so `volume()`, the fades
+  and any effects an importer sets are the BEAT's and touch nothing
+  else — the game's sfx included. BPM does travel — `start()` asserts
+  it, and `start(tempo=False)` is the opt-out for a game that adopts
+  the machine's clock instead.
 - **`start()` PHASE-SHIFTS onto the running clock and never sends
   `RESET_TIMEBASE`.** The reset rewinds every clock amy has from the
   calling thread while the render thread reads them, and once the
@@ -2957,16 +2980,32 @@ writes:
   which-folder bug because the two sessions differed only in seconds
   of uptime (typing `cd(...)` first was the whole difference). So the
   events are written at `tick + _phase` where `_phase` is
-  `seq_tick() + 2` at start: step 0 lands two ticks from now, the
-  machine's bar is nobody's to rewind, and `update()` subtracts the
-  same phase. gamma9001's play button and the tracker's transport now
-  start by phase the same way — nothing on the machine sends the reset
-  any more; see synth.send()'s note.
+  `synth.downbeat()` at start: alone that is "the bar starts now" (two
+  ticks of lead), beside music already playing it adopts the standing
+  anchor so the beat comes in on the shared bar, and the machine's bar
+  is nobody's to rewind. `update()` subtracts the same phase. Every
+  transport on the machine starts this way now; nothing sends the
+  reset any more; see synth.send()'s note.
+
+**THE EXPORTED RUNTIME LIVES IN `python/beatexport.py`**, shared by
+gamma9001 and pattern — both buttons write the same API and splice the
+same template text (PRELUDE, an app-shaped `_setup`/`pattern` middle —
+DRUM_BODY or ROLL_BODY — and TAIL), so the two exporters cannot drift
+the way the four file pickers did. The surface grew with the buses:
+`start(n, tempo=True, fade_in=ms)` / `pattern(n)` /
+`transpose(steps)` (live — sounding notes are cut rather than left
+holding a pitch whose note-off moved) / `volume(v)` (the beat's own
+bus) / `fade_out(ms)` (scheduled into the C sequencer, so it keeps
+fading backgrounded; the quieting parks on task.py's machine timer,
+guarded so a start() that got there first wins) / `stop()` /
+`update()` / `release()`. The exported file still imports only synth
+(and task, lazily): the runtime is TEMPLATE TEXT, not an import, so a
+beats.py travels through World whole.
 
 `make test-gamma-export` imports what the panel wrote and plays it
-beside the app. tracker and tb303 want the same button eventually;
-the module surface (start / pattern / stop / update / release) is the
-contract to keep when they get it.
+beside the app — the new API and the downbeat adoption included.
+tracker and tb303 want the same button eventually; beatexport is where
+their middles go when they get it.
 
 Other pieces:
 
@@ -2979,9 +3018,15 @@ Other pieces:
   nothing, which is right — but it means AMY has never heard of that
   number, so an `all_off()` on it prints `synth 20 not defined`. Check
   `.configured` before silencing a synth that may never have played.
-- `synth.send(...)` is for what genuinely IS machine-wide — tempo,
-  volume, reverb, `sequencer_run`. Not allocated, just passed through.
-  An app that changes one owns putting it back on activate.
+- `synth.send(...)` is for what genuinely IS machine-wide — tempo and
+  `sequencer_run`. Not allocated, just passed through. An app that
+  changes one owns putting it back on activate. REVERB AND VOLUME ARE
+  NOT ON THAT LIST ANY MORE: effects and mixdown are per-bus in amy
+  now (1.2.131), so an app's rack goes through `Group.fx()` and its
+  level through `Group.volume()`. A bare `send(volume=x)` means the
+  MASTER — synth.py remembers it and applies master × each group's own
+  volume to every bus, which is what keeps settings' knob a whole-
+  machine knob without flattening the per-app levels under it.
 - `Oscs(n, oneshot=True)` for a run that RETRIGGERS rather than sustains.
   Nothing is remembered, so unmute stays quiet instead of playing one
   phantom hit of whatever was last tapped. **No app uses it today** —

@@ -22,6 +22,7 @@ import sys
 
 import surfer
 
+import beatexport
 import synth
 import ui
 
@@ -266,16 +267,18 @@ def snd_preview(ch):
                    vel=c["Vol"], pan=c["Pan"])
 
 
-# The FX rack, the tempo and the transport are AMY-wide — one reverb, one
-# clock — so they go out unallocated. An app that changes them owns
-# putting them back the way it wants them; nobody owns them outright.
+# The FX rack and the volume knob are THIS APP'S BUS now (synth.Group
+# holds one of AMY's 16), so the rack only colours gamma's own drums —
+# a tb303 next door keeps its own reverb. Only the tempo and the
+# transport are still machine-wide: one clock.
 def snd_fx():
-    """Mirror of the web app's applyFx(), same wire values."""
+    """Mirror of the web app's applyFx(), same wire values — aimed at
+    gamma's own bus rather than at the machine."""
     x = state["fx"]
-    synth.send(reverb=[x["reverb"], x["liveness"], 0.5, 3000])
-    synth.send(chorus=[x["chorus"]])
-    synth.send(echo=[x["echo"], x["echoDelay"], 743, x["echoFb"], 0])
-    synth.send(eq=[x["eqL"], x["eqM"], x["eqH"]])
+    snd.fx(reverb=[x["reverb"], x["liveness"], 0.5, 3000])
+    snd.fx(chorus=[x["chorus"]])
+    snd.fx(echo=[x["echo"], x["echoDelay"], 743, x["echoFb"], 0])
+    snd.fx(eq=[x["eqL"], x["eqM"], x["eqH"]])
 
 
 def snd_transport(on):
@@ -312,134 +315,18 @@ def snd_stop_all():
 # module name, so it runs beside gamma9001 itself, or a tb303, without
 # either knowing.
 #
-# What goes out is what the sound needs and nothing machine-wide: bpm
-# (start() asserts it, tempo=False opts out) and shuffle travel, the FX
-# rack does not — one reverb belongs to the whole machine, and a game's
-# soundtrack grabbing it would be gamma9001 reaching out of a file it
-# already left. Only patterns with a lit step are exported, and only the
-# channels those patterns use — an importer should not pay eight synths
-# for a kick and a hat. One sequencer slot per STEP, not per pad:
-# every channel hitting that tick rides one tag as set_many() payload,
-# so a whole beat costs at most 16 of the machine's 1024 slots.
-
-_EXPORT_BODY = '''
-TICK = 12                    # 48 PPQ: a 16th note is 12 ticks
-
-_loop = 16 * TICK            # the CURRENT pattern's loop, in ticks
-_phase = 0                   # the tick step 0 fires on, set by start()
-_snd = None
-_seq = None
-_chans = None
-_playing = False
-_phase = 0          # absolute tick of step 0 — set by start()
-
-
-def _setup():
-    global _snd, _seq, _chans
-    if _snd is not None:
-        return
-    _snd = synth.Group(__name__)
-    _chans = [_snd.Synth(polyphony=1, patch_string="v0w7p%dZ" % c[1])
-              for c in CHANNELS]
-    _seq = _snd.Seq(16)
-    _seq.mute()              # armed, silent until start()
-
-
-def pattern(n):
-    """Write pattern n (a PATTERNS key) into the sequencer. Live: the
-    bar keeps its place, so switching mid-song lands on the beat."""
-    global _current, _loop
-    if n not in PATTERNS:
-        print("%s: no pattern %s (have %s)"
-              % (__name__, n, sorted(PATTERNS)))
-        return
-    _setup()
-    _current = n
-    length = LENGTHS.get(n, 16)
-    _loop = length * TICK
-    _seq.clear_all()
-    for step in range(length):
-        msgs = []
-        for ci, row in enumerate(PATTERNS[n]):
-            v = row[step]
-            if not v:
-                continue
-            _nm, _preset, note, vol, pan, cut, res = CHANNELS[ci]
-            kw = {"synth": _chans[ci].number, "note": note,
-                  "vel": vol * (1.5 if v == 2 else 1.0), "pan": pan}
-            if cut is not None:
-                kw["filter_type"] = synth.amy.FILTER_LPF
-                kw["filter_freq"] = cut
-                kw["resonance"] = res
-            msgs.append(kw)
-        if msgs:
-            tick = _phase + step * TICK
-            if step % 2:
-                tick += int(TICK * 0.5 * SHUFFLE)
-            _seq.set_many(step, msgs, tick=tick, period=_loop)
-
-
-def start(n=None, tempo=True):
-    """Allocate (first time), set the tempo and play from bar 1.
-    `tempo=False` leaves the machine's tempo alone — there is only one,
-    shared by every app on the clock."""
-    global _playing, _phase
-    _setup()
-    if tempo:
-        synth.tempo(BPM)
-    # "the bar starts now" by PHASE: the events land at seq_tick()+2
-    # rather than the machine clock being reset, which is machine-wide
-    # and a render-thread race in amy (see synth.send's docstring) — so
-    # nothing else on the clock feels a start().
-    _phase = synth.seq_tick() + 2
-    pattern(_current if n is None else n)
-    _seq.unmute()
-    synth.send(sequencer_run=1)
-    _playing = True
-
-
-def stop():
-    """Silence. The events are remembered; start() puts them back."""
-    global _playing
-    _playing = False
-    if _seq is not None:
-        _seq.mute()
-    if _chans is not None:
-        for c in _chans:
-            c.all_off()
-
-
-def update():
-    """OPTIONAL, for visuals: the current step (0 up to the pattern's
-    length), or None while stopped. Sound needs no per-frame call — the
-    pattern runs in AMY's C sequencer whatever your frame() is doing.
-    (With no AMY there is no clock, and a playing beat reads as step 0.)"""
-    if not _playing:
-        return None
-    t = synth.seq_tick() - _phase
-    return 0 if t < 0 else (t % _loop) // TICK
-
-
-def release():
-    """Give the synths and sequencer slots back — your app's quit."""
-    global _snd, _seq, _chans, _playing
-    _playing = False
-    if _snd is not None:
-        _snd.release()
-    _snd = _seq = _chans = None
-'''
-
-
-def _mod_name_ok(nm):
-    """A name `import` will take: letters, digits, _, not digit-first.
-    (MicroPython has no str.isidentifier, hence the walk.)"""
-    if not nm or nm[0].isdigit():
-        return False
-    for c in nm:
-        if not (c.isalpha() or c.isdigit() or c == "_"):
-            return False
-    return True
-
+# THE RUNTIME IT SPLICES IS beatexport's, shared with pattern's export
+# (and with whoever grows the button next), so the one API —
+# start/pattern/transpose/volume/fade_out/stop/update/release — cannot
+# drift between exporters. What goes out is what the sound needs: bpm
+# (start() asserts it, tempo=False opts out) and shuffle travel; the FX
+# rack does not — it lives on gamma's own bus now, and the exported
+# beat gets a bus of its own to put effects on. Only patterns with a
+# lit step are exported, and only the channels those patterns use — an
+# importer should not pay eight synths for a kick and a hat. One
+# sequencer slot per STEP, not per pad: every channel hitting that tick
+# rides one tag as set_many() payload, so a whole beat costs at most 16
+# of the machine's 1024 slots.
 
 def export_text(name):
     """The exported module's source, or None with nothing lit anywhere.
@@ -456,20 +343,13 @@ def export_text(name):
     out = [
         '"""%s -- a Gamma 9001 pattern, exported from Tulip 5.' % name,
         "",
-        "Self-contained: it allocates its own synths and sequencer slots",
-        "through synth.py, so it plays beside whatever else is running.",
+        "Self-contained: it allocates its own synths, sequencer slots and",
+        "an FX bus through synth.py, so it plays beside whatever else is",
+        "running and its volume and effects are its own.",
         "",
-        "    import %s" % name,
-        "    %s.start()        # tempo, pattern %d, playing" % (name, first),
-        "    %s.pattern(n)     # switch patterns; the bar keeps its place"
-        % name,
-        "    %s.stop()         # silence -- start() resumes" % name,
-        "    %s.release()      # hand the numbers back: your app's quit"
-        % name,
-        "",
-        "update() is OPTIONAL: the pattern runs in AMY's C sequencer, so",
-        "sound needs no per-frame call. Call it for visuals -- it returns",
-        "the current step (0..15), or None while stopped.",
+    ]
+    out += beatexport.api_lines(name, first)
+    out += [
         '"""',
         "import synth",
         "",
@@ -509,7 +389,9 @@ def export_text(name):
         for p in pats if state["lengths"][p] != NUM_STEPS))
     out.append("")
     out.append("_current = %d" % first)
-    out.append(_EXPORT_BODY.rstrip())
+    out.append(beatexport.PRELUDE.rstrip())
+    out.append(beatexport.DRUM_BODY.rstrip())
+    out.append(beatexport.TAIL.rstrip())
     return "\n".join(out) + "\n"
 
 
@@ -959,7 +841,7 @@ class Gamma9001(ui.App):
             nm = (export_view["name_ti"].text or "").strip()
             if nm.endswith(".py"):
                 nm = nm[:-3]
-            if not _mod_name_ok(nm):
+            if not beatexport.name_ok(nm):
                 exp_say("a module name: letters, digits, _")
                 return
             text = export_text(nm)
@@ -1137,8 +1019,10 @@ class Gamma9001(ui.App):
         px = panel(900, 116, "global")
 
         def master_changed(v):
+            # gamma's own level in the mix — its bus, not the machine's
+            # master, so cranking a drum machine leaves the rest alone
             state["master"] = v
-            synth.send(volume=v)
+            snd.volume(v)
         GKnob(page2, px + 40, 44, "Volume", 0.0, 10.0, 1.0,
               lambda v: "%.1f" % v, master_changed)
         page2.add(surfer.label("%d\nsounds" %
@@ -1169,13 +1053,14 @@ class Gamma9001(ui.App):
         # ---------------- transport + playhead
         def play_cb(_v):
             state["playing"] = True
-            # "The bar starts now" by PHASE, never RESET_TIMEBASE:
-            # resetting the machine clock is a render-thread race in amy
-            # once it has been up a few seconds (see synth.send's
-            # docstring), and it restarts the bar for EVERY app on the
-            # clock besides. +2 ticks of lead so the rewrite lands
-            # before step 0's tick fires.
-            state["phase"] = synth.seq_tick() + 2
+            # Step 0 goes on the machine's SHARED DOWNBEAT, never
+            # RESET_TIMEBASE (a render-thread race in amy — see
+            # synth.send's docstring). Alone, downbeat() is "the bar
+            # starts now" with 2 ticks of lead; beside music already
+            # playing it adopts that music's anchor, so gamma comes in
+            # wherever the shared bar currently is instead of asserting
+            # a bar of its own.
+            state["phase"] = synth.downbeat()
             snd_pattern()
             snd_transport(True)
             state["_next"] = time.ticks_ms()
