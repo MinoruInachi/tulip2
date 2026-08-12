@@ -112,14 +112,15 @@ def pattern(n):
 # LENGTHS = {n: steps} (STEPS where unlisted — a pattern loops at its
 # OWN length, the app's non-destructive rule surviving the export),
 # CONTROLS = {n: [[voice, param, step, value 0..127], ...]} — per-tick
-# lanes (0 velocity, 1 cutoff, 2 resonance, 3 pan) on amyboard's curve
-# law; an unlisted tick sends nothing — and BPM.
+# lanes (0 velocity, 1 cutoff, 2 resonance, 3 pan, 4 amp/synth_level)
+# on amyboard's curve law; an unlisted tick sends nothing — and BPM.
 ROLL_BODY = '''
 
 # a lane's 0..127 to the AMY value it stands for — amyboard's curve():
 # (log, lo, hi, offset) per param
 _PARAM_MAP = ((False, 0.0, 1.0, 0.0), (True, 20.0, 8000.0, 0.0),
-              (True, 0.5, 16.0, 0.0), (False, 0.0, 1.0, 0.0))
+              (True, 0.5, 16.0, 0.0), (False, 0.0, 1.0, 0.0),
+              (True, 0.0, 9.9, 0.1))
 
 
 def _ctrl(prm, val):
@@ -176,8 +177,10 @@ def pattern(n):
             kw["filter_freq"] = int(_ctrl(1, val))
         elif prm == 2:
             kw["resonance"] = round(_ctrl(2, val), 3)
-        else:
+        elif prm == 3:
             kw["pan"] = round(_ctrl(3, val), 3)
+        else:
+            kw["synth_level"] = round(_ctrl(4, val), 3)
     for st in range(length):
         msgs = [dict(synth=_chans[v].number, note=p + _transpose, vel=0)
                 for v, p in offs.get(st, ())]

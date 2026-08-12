@@ -107,15 +107,22 @@ CPILL_X = PILL_X - CPILL_W - 10
 PIANO_SPLIT = ROLL_H // 2                    # piano above, graph below
 GRAPH_H = ROLL_H - PIANO_SPLIT
 
-# The four parameters, mapped 0..127 exactly the way amyboard's knob
+# The five parameters, mapped 0..127 exactly the way amyboard's knob
 # and `ic` CC tables map them — the same curve() law, the same ranges
-# (VCF freq log 20..8000, resonance log 0.5..16), so a curve drawn
-# here means what the same knob means there. (log, lo, hi, offset).
-PARAMS = ("Velocity", "Cutoff", "Resonance", "Pan")
+# (VCF freq log 20..8000, resonance log 0.5..16, the VCA's shifted log
+# 0..9.9), so a curve drawn here means what the same knob means there.
+# (log, lo, hi, offset). AMP IS NOT VELOCITY: velocity is the strike,
+# fixed at each note-on; amp is the instrument's running gain
+# (synth_level, amyboard's VCA slider), applied at render without
+# retriggering anything — a swell ACROSS a held note is amp's job and
+# impossible with velocity. Its curve puts true zero at the floor and
+# about unity at mid-throw.
+PARAMS = ("Velocity", "Cutoff", "Resonance", "Pan", "Amp")
 PARAM_MAP = ((False, 0.0, 1.0, 0.0),
              (True, 20.0, 8000.0, 0.0),
              (True, 0.5, 16.0, 0.0),
-             (False, 0.0, 1.0, 0.0))
+             (False, 0.0, 1.0, 0.0),
+             (True, 0.0, 9.9, 0.1))
 
 # ---- CHORD MODE: three pills top-right of the roll, PEN ONLY — a
 # piano-emoji toggle, and (while it is on) two rounded dropdowns to its
@@ -401,8 +408,10 @@ def snd_pattern():
                 kw["filter_freq"] = int(ctrl_value(1, val))
             elif prm == 2:
                 kw["resonance"] = round(ctrl_value(2, val), 3)
-            else:
+            elif prm == 3:
                 kw["pan"] = round(ctrl_value(3, val), 3)
+            else:
+                kw["synth_level"] = round(ctrl_value(4, val), 3)
     ph = state["phase"]        # step 0 is on the machine's shared downbeat
     for st in range(NUM_STEPS):
         if st >= L:
@@ -551,9 +560,10 @@ def export_text(name, full=False):
     out.append("")
     out.append("# per-tick control lanes: {pattern: [[voice, param,")
     out.append("# step, value 0..127], ...]}. Params: 0 velocity,")
-    out.append("# 1 filter cutoff, 2 resonance, 3 pan — mapped on")
-    out.append("# amyboard's curve law by the runtime below. An")
-    out.append("# unlisted tick sends nothing.")
+    out.append("# 1 filter cutoff, 2 resonance, 3 pan, 4 amp (the")
+    out.append("# running synth level) — mapped on amyboard's curve")
+    out.append("# law by the runtime below. An unlisted tick sends")
+    out.append("# nothing.")
     out.append("CONTROLS = {")
     for p in pats:
         rows = []
