@@ -802,10 +802,42 @@ Five rules that account for most surprises:
   change, put it in a rect.
 - **`hidden` is write-only.** Remember what you put up.
 - **A node cannot be resized.** Show and hide N of them instead.
+- **A rect node is OPAQUE, always.** Its colour is a plain rgb int and
+  takes no alpha. A translucent anything is pixels, not a node: draw it
+  into an ARGB image and show that on a sprite — the recipe opens the
+  Images section below.
 
 ---
 
 ## Images and shapes
+
+**Two different things get called "drawing", and telling them apart
+answers most questions about alpha.**
+
+1. **A NODE** — `surfer.rect(x, y, w, h, color)` and friends — is a
+   thing IN THE SCENE, composited every frame. A rect node is a solid,
+   OPAQUE rectangle, always: its colour is a plain `surfer.rgb(r, g,
+   b)` int, it takes no alpha, and passing it a `(colour, alpha)`
+   tuple is a TypeError. That is not a gap — a rect node is the hal's
+   plain fill, the cheapest pixel there is.
+2. **DRAWING INTO AN IMAGE** — `img.fill`, `img.circle`, `img.poly`
+   and the rest below — writes PIXELS into a buffer, once, at load
+   time. The image is not on screen until a `surfer.sprite(img, x, y)`
+   shows it. This is where alpha lives: an ARGB image carries per-
+   pixel transparency, and the shape calls can paint with it.
+
+So the answer to "how do I make a semi-transparent rectangle?" is:
+draw one into an ARGB image and show it on a sprite —
+
+```python
+img = surfer.image_new(48, 48, True)          # True = ARGB, with alpha
+img.poly([(0, 0), (48, 0), (48, 48), (0, 48)],
+         (surfer.rgb(0, 0, 255), 127))        # a (colour, alpha) PAINT
+box = surfer.sprite(img, x, y)                # ...and THIS goes on screen
+```
+
+(There is no `img.rect` — a rectangle is `poly` with four corners, or
+`fill`'s region form below when it can be opaque.)
 
 Images are made once, drawn into once, and then blitted. **Never draw
 into an image in the frame path.**
@@ -816,29 +848,35 @@ img = surfer.image(bytes, True)        # ...as an A8 tintable mask
 # `image()` DECODES png bytes; `image_new()` makes a blank one to draw
 # into. Confusing them gives "TypeError: object with buffer protocol
 # required", which does not name either.
-img = surfer.image(png_bytes)          # decode a PNG you already have
 img = surfer.image_new(w, h)           # 0/False = opaque 565
 img = surfer.image_new(w, h, True)     # ARGB, with alpha
 img = surfer.image_new(w, h, surfer.A8)   # a tintable mask
 img.w, img.h
 img.destroy()
+```
 
-img.fill(color)
-# A COLOUR is `surfer.rgb(r, g, b)` — three arguments, no alpha. Where a
-# call takes a "paint" you may pass `(colour, alpha)` instead, 0..255:
-#     img.circle(32, 32, 30, (surfer.rgb(255, 70, 10), 60))
-# `surfer.rgb(r, g, b, a)` is a TypeError, and it is the first thing
-# anybody tries.
-# COLOUR FIRST, then an OPTIONAL width. Leaving the width off gives a
-# filled shape (a 1px line for the two line calls) — which is what most
-# drawing wants, and why it is the default rather than something to
-# spell out.
-img.line(x0, y0, x1, y1, color, width=1)
-img.lines([(x, y), ...], color, width=1)
-img.circle(cx, cy, r, color, width=0)      # width 0 / omitted = filled
-img.ellipse(cx, cy, rx, ry, color, width=0)
-img.bezier([(x0,y0), (x1,y1), (x2,y2), (x3,y3)], color, width=1)  # 3 or 4 points
-img.blit(src, x, y)
+**The SHAPE calls take a "paint"; `fill` and `blit` do not.** A paint
+is a colour, a `(colour, alpha)` pair (0..255), or two gradient stops;
+a COLOUR is always `surfer.rgb(r, g, b)` — three arguments, and
+`surfer.rgb(r, g, b, a)` is a TypeError, the first thing anybody
+tries. The shapes composite, anti-aliased, so they can lay 50% blue
+OVER what is there. `fill` is different in kind: it *overwrites* raw
+pixels with an opaque colour — no paint, no blending — and its region
+form is the workhorse rectangle when transparency is not needed:
+
+```python
+img.fill(color)                            # the whole image
+img.fill(color, x, y, w, h)                # one rectangle of it, opaque
+# paint = color | (color, alpha) | ((x0,y0,c0[,a0]), (x1,y1,c1[,a1]))
+# PAINT FIRST, then an OPTIONAL width. Leaving the width off gives a
+# filled shape (a 1px line for the two line calls).
+img.poly([(x, y), ...], paint)             # filled, anti-aliased
+img.line(x0, y0, x1, y1, paint, width=1)
+img.lines([(x, y), ...], paint, width=1)
+img.circle(cx, cy, r, paint, width=0)      # width 0 / omitted = filled
+img.ellipse(cx, cy, rx, ry, paint, width=0)
+img.bezier([(x0,y0), (x1,y1), (x2,y2), (x3,y3)], paint, width=1)  # 3 or 4 points
+img.blit(src, x, y)                        # composites src's own alpha
 
 sp = surfer.sprite(img, x, y)
 sp.set_src(x, y, w, h)                 # pick a cell out of an atlas

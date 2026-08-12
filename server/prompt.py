@@ -144,9 +144,17 @@ Five hooks, all optional:
   `self.x += self.vx` then `node.x_pos = int(self.x)`. This is the
   commonest way a working-looking app dies on its first frame.
 - **`surfer.rgb(r, g, b)` takes THREE arguments.** There is no alpha
-  channel on a colour. Where a call takes a paint you may pass
-  `(colour, alpha)` — `img.circle(32, 32, 30, (surfer.rgb(255,70,10), 60))`
-  — and `surfer.rgb(r, g, b, a)` is a TypeError.
+  channel on a colour, and `surfer.rgb(r, g, b, a)` is a TypeError.
+  Alpha lives in image SHAPE calls only — `img.poly/line/lines/circle/
+  ellipse/bezier` take a paint, which may be `(colour, alpha)`:
+  `img.circle(32, 32, 30, (surfer.rgb(255,70,10), 60))`. `img.fill`
+  and every NODE take a plain colour — a `surfer.rect` node is opaque
+  ALWAYS and refuses a paint tuple. A translucent rectangle is:
+  `img = surfer.image_new(w, h, True)` then
+  `img.poly([(0,0),(w,0),(w,h),(0,h)], (colour, alpha))` then
+  `surfer.sprite(img, x, y)`. (There is no `img.rect`; a rectangle is
+  poly with four corners, or fill's opaque region form
+  `img.fill(colour, x, y, w, h)`.)
 - **A GROUP CANNOT ROTATE, MIRROR OR SCALE.** Transforms live on
   sprites and filmstrips only; `group.rot = 90` raises TypeError. To
   turn a character with an attached hitbox, set `.rot`/`.mirror_x` on
