@@ -528,8 +528,8 @@ class Gamma9001(ui.App):
         pos_lbl = surfer.label("1.1", 420, 14, C_TEXT, FONT_BIG)
         root.add(pos_lbl)
 
-        play = surfer.button(230, 9, 48, 30, "play")
-        stop = surfer.button(282, 9, 48, 30, "stop")
+        play = surfer.button(230, 9, 48, 30, surfer.emoji("play"))
+        stop = surfer.button(282, 9, 48, 30, surfer.emoji("stop_button"))
         root.add(play)
         root.add(stop)
 

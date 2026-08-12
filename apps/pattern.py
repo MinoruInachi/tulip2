@@ -982,11 +982,10 @@ class Pattern(ui.App):
                 root_lbl.set_text(_NAMES[state["root"]])
                 type_lbl.set_text(CHORD_TYPES[state["ctype"]][0])
                 nm, seq_ = PROGS[state["prog"]]
-                if state["pstep"] >= 0:
-                    prog_lbl.set_text("%s %d/%d" % (
-                        nm, state["pstep"] + 1, len(seq_)))
-                else:
-                    prog_lbl.set_text(nm)
+                # fresh reads 1/N: the chord YOU set by hand is the
+                # first position, so the first -> goes to 2/N
+                step = state["pstep"] if state["pstep"] >= 0 else 0
+                prog_lbl.set_text("%s %d/%d" % (nm, step + 1, len(seq_)))
             for rl in rootpop_lbls:
                 rl.hidden = chordui["pop"] != "root"
             for tl in typepop_lbls:
@@ -1346,7 +1345,11 @@ class Pattern(ui.App):
                 root dropdown last set by hand."""
                 seq_ = PROGS[state["prog"]][1]
                 if state["pstep"] < 0:
-                    state["pstep"] = 0 if d > 0 else len(seq_) - 1
+                    # fresh IS position 1 — the chord set by hand — so
+                    # the first -> lands on 2/N and the first <- wraps
+                    # to the end
+                    state["pstep"] = 1 % len(seq_) if d > 0 \
+                        else len(seq_) - 1
                 else:
                     state["pstep"] = (state["pstep"] + d) % len(seq_)
                 deg = _DEG_MIN if state["kmode"] else _DEG_MAJ
