@@ -30,6 +30,7 @@ Everything is stdlib (tools/pnglite.py) — there is no PIL on the build
 machines. This runs at BUILD time; the frame path never sees it.
 """
 
+import math
 import os
 import sys
 
@@ -89,9 +90,129 @@ def draw_terminal():
     return w, h, bytes(out)
 
 
+# friend's icon is DRAWN, and it is the machine's own mark being
+# friendly: the taskbar tulip (assets/tulip_logo.png) with the centre
+# petal recoloured to friend's Workbench blue and given a face — two big
+# eyes and a smile — and the two outer petals thrown up, waving. The
+# side petals keep the mark's own lilac and yellow so it still reads as
+# THE tulip; only the centre changed clothes. Same bargain as the
+# terminal above: drawn big (512, a 1000-unit space) with hard edges,
+# and the box-filter downscale antialiases every curve for free.
+FRIEND_N = 512
+FRIEND_INK = (48, 46, 48)        # the mark's charcoal outline, sampled
+FRIEND_BODY = (58, 108, 216)     # Workbench blue (the mark's red went)
+FRIEND_LILAC = (234, 168, 255)   # the mark's own left petal
+FRIEND_YELLOW = (247, 237, 0)    # ...and its right
+
+
+def _bez(p0, p1, p2, p3, n=28):
+    out = []
+    for i in range(n + 1):
+        t = i / n
+        u = 1 - t
+        out.append((u*u*u*p0[0] + 3*u*u*t*p1[0] + 3*u*t*t*p2[0] + t*t*t*p3[0],
+                    u*u*u*p0[1] + 3*u*u*t*p1[1] + 3*u*t*t*p2[1] + t*t*t*p3[1]))
+    return out
+
+
+def _path(*segs):
+    """A closed path from ('m', pt) / ('c', c1, c2, pt), in 1000-space."""
+    pts, cur = [], (0.0, 0.0)
+    for s in segs:
+        if s[0] == "m":
+            cur = s[1]
+            pts.append(cur)
+        else:
+            pts.extend(_bez(cur, s[1], s[2], s[3])[1:])
+            cur = s[3]
+    return pts
+
+
+def _circle(cx, cy, r, n=40):
+    return [(cx + r * math.cos(2 * math.pi * i / n),
+             cy + r * math.sin(2 * math.pi * i / n)) for i in range(n)]
+
+
+def _grow(pts, f, cx=None, cy=None):
+    """Scale a path about its centroid (or a given centre) — how a petal
+    gets its outline: fill the grown path in ink, the path in colour."""
+    if cx is None:
+        cx = sum(p[0] for p in pts) / len(pts)
+        cy = sum(p[1] for p in pts) / len(pts)
+    return [(cx + (x - cx) * f, cy + (y - cy) * f) for x, y in pts]
+
+
+def _fill(px, n, pts, color):
+    """Hard-edged even-odd scanline fill; the downscale antialiases."""
+    k = n / 1000.0
+    pts = [(x * k, y * k) for x, y in pts]
+    ys = [p[1] for p in pts]
+    y0, y1 = max(0, int(min(ys))), min(n - 1, int(max(ys)) + 1)
+    edges = []
+    for i in range(len(pts)):
+        ax, ay = pts[i]
+        bx, by = pts[(i + 1) % len(pts)]
+        if ay != by:
+            edges.append((ax, ay, bx, by))
+    for y in range(y0, y1 + 1):
+        yc = y + 0.5
+        xs = []
+        for ax, ay, bx, by in edges:
+            if (ay <= yc < by) or (by <= yc < ay):
+                xs.append(ax + (yc - ay) * (bx - ax) / (by - ay))
+        xs.sort()
+        for j in range(0, len(xs) - 1, 2):
+            xa = max(0, int(xs[j] + 0.5))
+            xb = min(n, int(xs[j + 1] + 0.5))
+            base = y * n * 4
+            for x in range(xa, xb):
+                o = base + x * 4
+                px[o:o + 3] = bytes(color)
+                px[o + 3] = 255
+
+
+def draw_friend():
+    n = FRIEND_N
+    px = bytearray(n * n * 4)
+
+    # arms first: the body overlaps their shoulders (gen_icon's
+    # stem-first rule). Left petal out and up; right thrown higher —
+    # the wave.
+    left = _path(("m", (470, 740)),
+                 ("c", (260, 700), (130, 540), (110, 290)),
+                 ("c", (300, 370), (420, 540), (480, 660)))
+    _fill(px, n, _grow(left, 1.22), FRIEND_INK)
+    _fill(px, n, left, FRIEND_LILAC)
+    right = _path(("m", (530, 740)),
+                  ("c", (740, 700), (870, 500), (900, 210)),
+                  ("c", (705, 320), (580, 520), (520, 660)))
+    _fill(px, n, _grow(right, 1.22), FRIEND_INK)
+    _fill(px, n, right, FRIEND_YELLOW)
+
+    # the body: the centre teardrop, outline then inset
+    body = _path(("m", (500, 120)),
+                 ("c", (610, 290), (735, 460), (735, 645)),
+                 ("c", (735, 820), (640, 905), (500, 905)),
+                 ("c", (360, 905), (265, 820), (265, 645)),
+                 ("c", (265, 460), (390, 290), (500, 120)))
+    _fill(px, n, body, FRIEND_INK)
+    _fill(px, n, _grow(body, 0.88, 500, 600), FRIEND_BODY)
+
+    # the face: two big eyes and a smile
+    for ex in (405, 595):
+        _fill(px, n, _circle(ex, 560, 92), (255, 255, 255))
+        _fill(px, n, _circle(ex, 572, 48), FRIEND_INK)
+    sm = [(500 + 105 * math.cos(a), 715 + 105 * math.sin(a))
+          for a in [math.radians(t) for t in range(25, 156, 6)]]
+    sm += [(500 + 62 * math.cos(a), 700 + 62 * math.sin(a))
+           for a in [math.radians(t) for t in range(155, 24, -6)]]
+    _fill(px, n, sm, FRIEND_INK)
+    return n, n, bytes(px)
+
+
 # art values that are drawn rather than read; the loop dispatches on the
 # prefix so a pick and a drawing sit in the same list.
-DRAWN = {"draw:terminal": draw_terminal}
+DRAWN = {"draw:terminal": draw_terminal, "draw:friend": draw_friend}
 
 # app -> (art, why). The WHY is not decoration: the next person to look
 # at this will want to know whether a pick was considered or arbitrary,
@@ -111,7 +232,12 @@ PICKS = [
     ("fontshow",    G % 33,  "an open book — a specimen sheet"),
     ("forest",      "2d/Background Elements Remastered/bush1.png",
                              "foliage, and the only green thing here"),
-    ("friend",      G % 65,  "a phone: a conversation, not a program"),
+    ("friend",      "draw:friend",
+                             "drawn: the tulip mark itself, centre petal "
+                             "in Workbench blue with big eyes and a "
+                             "smile, outer petals up — waving. friend IS "
+                             "the machine being friendly, so it wears "
+                             "the machine's own face"),
     ("gamma9001",   G % 74,  "a box covered in buttons: a drum machine"),
     ("midicontrol", G % 66,  "a handheld with a control wheel on it"),
     ("files",       G % 145, "a briefcase: where the documents live"),

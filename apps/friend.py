@@ -74,11 +74,15 @@ C_INK = surfer.rgb(255, 255, 255)
 C_DIM = surfer.rgb(158, 194, 232)
 C_ORANGE = surfer.rgb(255, 136, 0)
 C_BLACK = surfer.rgb(0, 0, 0)
-# ...plus the logo's own three, which are the only colours here that are
-# not the Amiga's. They are the tulip's, so they do not get to change.
+# ...plus the logo's own colours, which are the only ones here that are
+# not the Amiga's. The petals are the tulip mark's; the centre wears
+# friend's own blue now — the app icon's recolour, worn in both places
+# so the bar and the header agree about what friend looks like. Red
+# stays for the error banner.
 C_RED = surfer.rgb(228, 62, 42)
 C_PURPLE = surfer.rgb(232, 168, 246)
 C_YELLOW = surfer.rgb(247, 226, 20)
+C_BLUE = surfer.rgb(58, 108, 216)    # the icon's body blue
 
 # ---------------------------------------------------------- the tulip
 #
@@ -110,27 +114,37 @@ C_YELLOW = surfer.rgb(247, 226, 20)
 # through `chr()` and the source still shows the picture.
 #
 #   #  full block      _  lower half      ^  upper half
-BLOCK = {"#": chr(0x2588), "_": chr(0x2584), "^": chr(0x2580), " ": " "}
+# ...and the FACE, which is the app icon's, in characters: o is the
+# CP437 white circle (0x09 there, U+25CB here, and 9675 is in the mono
+# bake's CP437 range) for an eye, and \--/ is the smile — ASCII, since
+# CP437 has circles and no mouth. A face cell is not a block: it shows
+# its BACKGROUND with the glyph inked over it, which is why PAINT
+# carries a background per colour code now.
+BLOCK = {"#": chr(0x2588), "_": chr(0x2584), "^": chr(0x2580), " ": " ",
+         "o": chr(0x25CB), "\\": "\\", "-": "_", "/": "/"}
 # A CUP WITH THREE BUMPS, not three shapes side by side. The first cut
 # kept the old outline's three separate petals and filled them in, and
 # solid blocks turn that into three crosses with gaps between them —
 # strokes can suggest a join that fill has to actually make. Only row 0
 # is allowed to be three things; everything under it is one flower.
 _ART = ("  ___  ____  ___  ",
-        "##################",
-        " ################ ",
+        "#######o##o#######",
+        " ######\\--/###### ",
         "   ^^^^^^^^^^^^   ")
 ART = tuple("".join(BLOCK[c] for c in row) for row in _ART)
-# p left petal   r the centre   y right petal. NO OUTLINE COLOUR any
-# more: an outline is what you draw when the shape is made of strokes,
-# and a solid block has an edge already. The three petals keep their
-# columns all the way down so the head reads as three petals merged
-# rather than as one lump.
-INK = ("pppppprrrrrryyyyyy",
-       "pppppprrrrrryyyyyy",
-       "pppppprrrrrryyyyyy",
-       "pppppprrrrrryyyyyy")
-PAINT = {"k": C_BLACK, "p": C_PURPLE, "r": C_RED, "y": C_YELLOW}
+# p left petal   b the centre (friend blue)   y right petal, plus the
+# face: w an eye (white on the blue), m the smile (ink on the blue).
+# NO OUTLINE COLOUR: an outline is what you draw when the shape is made
+# of strokes, and a solid block has an edge already. The three petals
+# keep their columns all the way down so the head reads as three petals
+# merged rather than as one lump.
+INK = ("ppppppbbbbbbyyyyyy",
+       "ppppppbwbbwbyyyyyy",
+       "ppppppbmmmmbyyyyyy",
+       "ppppppbbbbbbyyyyyy")
+PAINT = {"p": (C_PURPLE, C_BG), "b": (C_BLUE, C_BG),
+         "y": (C_YELLOW, C_BG), "w": (C_INK, C_BLUE),
+         "m": (C_BLACK, C_BLUE)}
 LOGO_H = len(ART)
 LOGO_W = len(ART[0])
 
@@ -1697,7 +1711,8 @@ def draw_header():
             j = i
             while j < LOGO_W and ink[j] == ink[i]:
                 j += 1
-            grid.set_cells(LOGO_X + i, r, art[i:j], PAINT[ink[i]], C_BG)
+            fg, bg = PAINT[ink[i]]
+            grid.set_cells(LOGO_X + i, r, art[i:j], fg, bg)
             i = j
     grid.set_cells(TEXT_X, 1, TITLE[:COLS - TEXT_X], C_INK, C_BG)
     put(TEXT_X, 2, BLURB[:COLS - TEXT_X], C_ORANGE, C_BG)
