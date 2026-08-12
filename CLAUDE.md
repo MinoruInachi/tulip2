@@ -5449,10 +5449,15 @@ the portable fallback and the small-radius case.
 
 ### Can a shader cover the whole screen?
 
-Yes, and the price is the answer. The `wobble` demo is a different KIND
-of shader — **no pixel is touched at all**: the picture is shown through
-N horizontal STRIP SPRITES, each offset in x, so the compositor moves
-bands it was going to blit anyway. Measured at the full 1024x600:
+Yes, and the price is the answer. The `wobble` demo answered it — a
+different KIND of shader, **no pixel touched at all**: the picture shown
+through N horizontal STRIP SPRITES, each offset in x, so the compositor
+moves bands it was going to blit anyway. (The demo is REMOVED from the
+shaders app now — reported from the bench as "making things act funny",
+and rightly: `_leave_warp` was never wired into `_select`, so switching
+demos left the strips up over a hidden main sprite. The question it was
+built to answer is answered, and these numbers are the answer.)
+Measured at the full 1024x600:
 
 | | ms |
 |---|---|
@@ -5488,12 +5493,15 @@ filtered right now with no surfer change at all. Wobbling a screenful of
 widgets would need an offscreen render target, which is a real surfer
 feature and not a small one.
 
-Two details the wobble needed. The bands **overlap by one source row**:
-the sprite scales by a fraction (512/192 = 2.67), so consecutive bands do
-not tile and the first cut drew a black hairline between every pair — the
-difference between a wobble and a venetian blind. And the strips point at
-the app's image, so they are torn down before it is: sprites before
-images, one level out.
+Two details a strip warp needs, kept for whoever builds the next one.
+The bands **overlap by one source row**: the sprite scales by a fraction
+(512/192 = 2.67), so consecutive bands do not tile and the first cut
+drew a black hairline between every pair — the difference between a
+wobble and a venetian blind. And the strips point at the app's image, so
+they are torn down before it is: sprites before images, one level out.
+A third, learned by the removal: **whoever shows the strips owns hiding
+them on every path out** — a demo switch, a resolution change, the quit —
+or the main sprite stays hidden under a stack of frozen bands.
 
 ## TULIP WORLD
 

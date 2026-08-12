@@ -54,18 +54,6 @@ A rung down is also worth something the numbers do not show: at 128x84
 and 192x126 the render target FITS INTERNAL SRAM (fast=True gets it), and
 above that it falls back to PSRAM.
 
-**THE WOBBLE IS A DIFFERENT KIND OF SHADER**, and it is here to answer
-whether a whole-screen post-effect is possible at all. It is: the picture
-is shown through N horizontal strip sprites and each is offset in x, so
-no CPU touches a pixel and the compositor does the work. Measured at the
-FULL 1024x600 on the P4X, 16 strips cost 29.6 ms a frame and 32 cost
-31.4 -- about 32 fps, against 16.5 ms for merely damaging the whole
-screen. So it works and it halves the frame rate, because an offset band
-damages both where it was and where it went: the bill is bandwidth, and
-it is proportional to the AREA warped rather than to the effect. Over a
-game's viewport or the NES's 256x240 it is cheap; over the whole panel it
-is a deliberate trade.
-
 THE PPA BLUR IS THE ONE TO NOTICE: full-screen it is 5.0 ms against the
 CPU blur's 146 -- twenty-nine times quicker AND a wider blur, because it
 is two scaled blits on the 2D engine instead of a kernel per pixel. That
@@ -127,22 +115,7 @@ DEMOS = (
     # then up is a bilinear blur, and on this board the 2D engine does it
     # with no CPU per pixel -- the cheapest wide blur there is here.
     ("ppa blur",  "ppa",  0,                 ("radius", "", "", "")),
-    # Not a pixel effect at all: the picture is shown through a stack of
-    # horizontal STRIP SPRITES and each strip is offset in x. No CPU
-    # touches a pixel -- moving a band is one attribute and the
-    # compositor blits it. This is the whole-screen "in/out shader"
-    # question answered in the affirmative, with a price tag; see the
-    # header.
-    ("wobble",    "warp", 0,                 ("amount", "speed", "strips",
-                                              "")),
 )
-
-# What a wobble is made of. 16 and 32 measured within 6% of each other on
-# the P4X (29.6 vs 31.4 ms full-screen) because the cost is BANDWIDTH --
-# each offset band damages where it was and where it went -- so more
-# strips buys smoothness nearly free until the PPA's ~85us-per-op floor
-# takes over at 64 (51.2 ms).
-WARP_STRIPS = (8, 12, 16, 24, 32)
 
 # how far down the ppa blur goes before coming back up. Wider = blurrier,
 # and the cost barely moves, because the work is two DMA passes and not a
@@ -181,10 +154,7 @@ class Shaders(ui.App):
         self.img = None
         self.src = None
         self.spr = None
-        self.strips = []           # the wobble's band sprites
-        self.warp_n = 0
-        self.warp_t = 0
-        self._make_images()        # clears strips, so they exist by here
+        self._make_images()
         # the ppa blur's small buffer. Made at the WIDEST divisor and
         # used at whatever size the knob asks for -- a smaller image
         # inside a bigger allocation is still a valid scale target, and
@@ -204,9 +174,6 @@ class Shaders(ui.App):
         SPRITE FIRST, THEN IMAGES, always: an Image is not freed when
         Python drops it, and a sprite left pointing at freed pixels exits
         with status 0 and no traceback anywhere."""
-        # The wobble's strips POINT AT self.img, so they go first too --
-        # same rule, one level out.
-        self._warp_strips(0)
         if self.spr:
             self.spr.detach()
             self.spr = None
@@ -238,62 +205,6 @@ class Shaders(ui.App):
             elif c == "-" and self.size_i > 0:
                 self.size_i -= 1
                 self._make_images()
-
-    def _warp_strips(self, n):
-        """Show the picture through `n` horizontal bands instead of one
-        sprite, so each band can be moved on its own.
-
-        The main sprite is HIDDEN rather than destroyed: it is what every
-        other demo draws through, and destroying the node a demo switch is
-        standing on is the launcher's rule all over again. Bands are
-        rebuilt only when the count changes — 32 sprites is 32 of a pool
-        the whole machine shares, so they are not made per frame.
-        """
-        if n == self.warp_n:
-            return
-        for sp in self.strips:
-            sp.detach()
-        del self.strips[:]
-        self.warp_n = n
-        if not n:
-            self.spr.hidden = False
-            return
-        self.spr.hidden = True
-        w, h = SIZES[self.size_i]
-        band = max(1, h // n)
-        scale = float(VIEW_W) / w
-        for i in range(n):
-            y = i * band
-            # ONE SOURCE ROW OF OVERLAP, deliberately. The sprite scales
-            # by a fraction (512/192 = 2.67), so a band's drawn height
-            # rounds and consecutive bands do not tile — the first cut
-            # drew a black hairline between every pair. Overlapping costs
-            # one row drawn twice, which at this scale nobody can see, and
-            # is the difference between a wobble and a venetian blind.
-            tall = (band + 1) if i < n - 1 else h - y
-            sp = surfer.sprite(self.img, VIEW_X,
-                               VIEW_Y + int(y * scale))
-            sp.set_src(0, y, w, tall)
-            sp.scale = scale
-            self.ui.add(sp)
-            self.strips.append(sp)
-
-    def _warp(self, p):
-        """Offset each band. The whole effect, and it is four lines.
-
-        A sine would be prettier and costs a table lookup per band per
-        frame; the triangle here is arithmetic, and at eight to thirty-two
-        bands nobody can tell. What matters for the measurement is that
-        NO PIXEL IS TOUCHED — this is the compositor moving bands it was
-        going to blit anyway.
-        """
-        amount = int(p[0] * 12) + 1
-        self.warp_t += 1 + int(p[1] * 6)
-        scale = float(VIEW_W) / SIZES[self.size_i][0]
-        for i, sp in enumerate(self.strips):
-            ph = (self.warp_t + i * 5) % 64
-            tri = ph - 32 if ph < 32 else 96 - ph - 32
-            sp.x_pos = VIEW_X + int(tri * amount * scale / 32)
 
     def _demo_list(self):
         self.rows = []
@@ -361,10 +272,6 @@ class Shaders(ui.App):
         self.ui.add(surfer.label("+/- resolution, ^Q quit", x0, H - 26,
                                  DIM, ui.FONT_SMALL))
 
-    def _leave_warp(self):
-        if self.warp_n:
-            self._warp_strips(0)
-
     def _select(self, i):
         self.demo = i
         for j, bg in enumerate(self.rows):
@@ -382,16 +289,6 @@ class Shaders(ui.App):
         elif kind == "gen":
             self.render_us = c_shade.render(self.img, which, t,
                                             p[0], p[1], p[2], p[3], self.tint)
-        elif kind == "warp":
-            # The source is an ordinary generated picture; the effect is
-            # entirely in how it is SHOWN, so the render cost here is just
-            # the plasma and the warp is whatever the compositor charges.
-            c_shade.render(self.img, FILTER_SOURCE, t, 0.3, 0.5, 0.5, 0.5,
-                           self.tint)
-            n = WARP_STRIPS[min(int(p[2] * len(WARP_STRIPS)),
-                                len(WARP_STRIPS) - 1)]
-            self._warp_strips(n)
-            self._warp(p)
         elif kind == "ppa":
             # draw a source, scale it DOWN, then back UP. The round trip
             # through a smaller image is the blur; the PPA does both legs.
