@@ -117,6 +117,62 @@ PARAM_MAP = ((False, 0.0, 1.0, 0.0),
              (True, 0.5, 16.0, 0.0),
              (False, 0.0, 1.0, 0.0))
 
+# ---- CHORD MODE: three pills top-right of the roll, PEN ONLY — a
+# piano-emoji toggle, and (while it is on) two rounded dropdowns to its
+# left for the root and the chord type. A pen tap on empty then adds
+# the whole chord: the root lands on the chosen pitch-class CLOSEST to
+# the tapped key (ties go up — tap B3 with C chosen and the chord
+# starts at C4, nothing lands on B3) and the intervals go up from
+# there. The drag stretches every note of it at once; trash and a
+# resize of an existing note stay one note at a time.
+CH_W = 56
+CH_Y = 12
+CH_X = W - 12 - CH_W
+TYPE_W = 100
+TYPE_X = CH_X - 10 - TYPE_W
+ROOT_W = 70
+ROOT_X = TYPE_X - 10 - ROOT_W
+CPOP_ROW = 27                # 12 roots at 27px squeeze inside the roll
+CPOP_Y = CH_Y + PILL_H + 4
+TPOP_ROW = 30
+CHORD_TYPES = (("Major", (0, 4, 7)), ("Minor", (0, 3, 7)),
+               ("7th", (0, 4, 7, 10)), ("Maj7", (0, 4, 7, 11)),
+               ("Min7", (0, 3, 7, 10)), ("Dim", (0, 3, 6)),
+               ("Aug", (0, 4, 8)), ("Sus4", (0, 5, 7)))
+
+# ...and a PROGRESSION group beside it. The KEY is whatever root was
+# last picked BY HAND in the dropdown, and its MODE is the quality of
+# the type picked by hand (Minor/Min7/Dim = a minor key); the arrows
+# walk the degrees and retune the chord selector to that step, leaving
+# the key where it is. A degree is (semitones up from the key,
+# CHORD_TYPES index), and THE MODE PICKS THE TABLE: in C minor the
+# same "I-V-vi-IV" walk is i, V, VI, iv — Cm, G, G#, Fm — because the
+# minor scale's degrees sit elsewhere (VI is a major chord a minor
+# sixth up, not the relative minor), with the harmonic-minor V kept
+# major, common-practice style. Without the split, walking home from
+# a C minor progression landed on C MAJOR.
+_DEG_MAJ = {"I": (0, 0), "ii": (2, 1), "iii": (4, 1), "IV": (5, 0),
+            "V": (7, 0), "vi": (9, 1), "vii": (11, 5)}
+_DEG_MIN = {"I": (0, 1), "ii": (2, 5), "iii": (3, 0), "IV": (5, 1),
+            "V": (7, 0), "vi": (8, 0), "vii": (10, 0)}
+_MINORISH = (1, 4, 5)          # Minor, Min7, Dim: a minor-key tonic
+PROGS = (("I-IV-V", ("I", "IV", "V")),
+         ("I-V-vi-IV", ("I", "V", "vi", "IV")),
+         ("ii-V-I", ("ii", "V", "I")),
+         ("I-vi-IV-V", ("I", "vi", "IV", "V")),
+         ("vi-IV-I-V", ("vi", "IV", "I", "V")),
+         ("I-IV-vi-V", ("I", "IV", "vi", "V")),
+         ("12-bar", ("I", "I", "I", "I", "IV", "IV", "I", "I",
+                     "V", "IV", "I", "V")))
+# ...one line, left to right: [<-] [progression] [->] [root] [type]
+# [chord pill] — the whole chord row reads as a sentence
+PMIN_W = 44
+PDD_W = 108
+PPLUS_X = ROOT_X - 10 - PMIN_W
+PDD_X = PPLUS_X - 8 - PDD_W
+PMIN_X = PDD_X - 8 - PMIN_W
+PPOP_ROW = 30
+
 # the param chooser: a plate above the pills, a popup of four rows —
 # drawn in the canvas and routed by the polled machine, so no widget
 # fights the roll's gesture ownership
@@ -146,13 +202,12 @@ MAP_H = NOTE_MAX - NOTE_MIN + 1
 MAP_X = 894
 MAP_Y = 52
 
-# the pattern-length strip (gamma9001's): a capsule on a dim track in
-# the band under the voice chips, left of the minimap. 12px a step is
-# under gamma's 38 — the strip DRAGS as well as taps, which is what
-# makes a thin pitch settable to the step.
-LEN_PITCH = 12
-LEN_W = NUM_STEPS * LEN_PITCH                # 768
-LEN_X = KEY_W
+# the pattern-length stepper: [<-] [n steps] [->] beside the minimap,
+# whose cyan end line it drives. Not gamma's capsule strip — this
+# roll's columns pan and zoom, so a fixed-scale strip could never sit
+# over the space it names; the cyan line in the roll and on the map is
+# where the loop actually is.
+LEN_X = MAP_X - 2 - 166
 LEN_Y = 104
 LEN_H = 30
 
@@ -212,7 +267,6 @@ C_MAP_OUT = surfer.rgb(14, 16, 22)           # minimap past the length
 # keeps, so lengthening again is non-destructive (gamma9001's rule)
 C_ROWW_OUT = surfer.rgb(35, 38, 50)
 C_ROWB_OUT = surfer.rgb(26, 28, 38)
-C_LEN_TRACK = surfer.rgb(46, 50, 66)
 
 # Four bright voice colours — bright on purpose: they sit on the roll's
 # dark lanes and they ARE the voice's identity everywhere (chip, notes,
@@ -264,6 +318,8 @@ state = {
     "phase": 0,        # absolute tick of step 0 — set by the play button
     "pattern": 0, "voice": 0, "tool": "pen",
     "ctrl": False, "param": 0,
+    "chord": False, "root": 0, "ctype": 0,
+    "key": 0, "kmode": 0, "prog": 0, "pstep": -1,   # -1: not stepped yet
     "view_x": 0, "view_top": 65, "zx": ZX_DEF, "zy": ZY_DEF,
     "patterns": [[] for _ in range(NUM_PATTERNS)],
     # control lanes, per pattern: (voice, param) -> {step: 0..127}.
@@ -379,6 +435,20 @@ def snd_fx():
     snd.fx(chorus=[x["chorus"]])
     snd.fx(echo=[x["echo"], x["echoDelay"], 743, x["echoFb"], 0])
     snd.fx(eq=[x["eqL"], x["eqM"], x["eqH"]])
+
+
+def snd_panic():
+    """All notes off, NO TAILS — this app's bus only. A note-off alone
+    starts the releases and a Juno tail rings for seconds, so the
+    voices are freed and rebuilt instead: freeing the oscs is the hard
+    cut, and the rebuild (patch + bus, synth.py's chaser) leaves every
+    synth ready for the next sequenced note. Nothing machine-wide is
+    touched — the neighbours keep playing."""
+    for v in range(NUM_VOICES):
+        vsyn[v].send(note=0, vel=0)
+        vsyn[v].send(num_voices=0)
+        vsyn[v].send(num_voices=vsyn[v].polyphony,
+                     patch=state["voices"][v]["patch"])
 
 
 def snd_transport(on):
@@ -515,10 +585,10 @@ def export_text(name, full=False):
 def note_at(col, pitch, voice=None):
     """The topmost note covering (col, pitch) — last in the list draws
     last, so walk backwards to find what the finger sees. With `voice`,
-    only that voice's notes count: the pen filters on the SELECTED
-    voice, so drawing yellow onto a red cell adds the yellow instead of
-    grabbing the red — sharing a cell is the point. Trash passes None,
-    because any note you tap should die."""
+    only that voice's notes count — and BOTH the pen and the trash
+    filter on the SELECTED voice: drawing yellow onto a red cell adds
+    the yellow instead of grabbing the red, and trashing a shared cell
+    takes only the picked colour. Sharing a cell is the point."""
     pat = cur_pat()
     for i in range(len(pat) - 1, -1, -1):
         n = pat[i]
@@ -613,13 +683,19 @@ class Pattern(ui.App):
         root.add(surfer.rect(0, 0, W, 48, C_TOP))
         root.add(surfer.label("pattern", 16, 8, C_TITLE, FONT_BIG))
 
-        pos_lbl = surfer.label("1.1", 420, 14, C_TEXT, FONT_BIG)
+        # on the title's own line: the measure counter used to sit 6px
+        # lower than everything else and read as a typo
+        pos_lbl = surfer.label("1.1", 420, 8, C_TEXT, FONT_BIG)
         root.add(pos_lbl)
 
-        play = surfer.button(230, 9, 48, 30, "play")
-        stop = surfer.button(282, 9, 48, 30, "stop")
+        play = surfer.button(230, 9, 48, 30, surfer.emoji("play"))
+        stop = surfer.button(282, 9, 48, 30, surfer.emoji("stop_button"))
         root.add(play)
         root.add(stop)
+        # the panic: silence THIS app dead, tails included
+        panic = surfer.button(724, 9, 120, 30, "all notes off")
+        root.add(panic)
+        panic.callback = lambda _v: snd_panic()
 
         def bpm_changed(v):
             state["bpm"] = int(v)
@@ -636,7 +712,7 @@ class Pattern(ui.App):
         bpm.val.set_wrap(90)
         bpm.val.set_align(surfer.ALIGN_LEFT)
 
-        page_btn = surfer.button(720, 9, 128, 30, "controls >")
+        page_btn = surfer.button(852, 9, 128, 30, "controls >")
         root.add(page_btn)
 
         # ---------------- page 1: the voice strip + the roll
@@ -721,6 +797,9 @@ class Pattern(ui.App):
                 if e > L:
                     mimg.fill(VOICE_DIM[v], max(s, L) * 2, my,
                               (e - max(s, L)) * 2, 1)
+            if L < NUM_STEPS:
+                # the loop's end, the same cyan line the roll draws
+                mimg.fill(C_TITLE, L * 2 - 1, 0, 1, MAP_H)
             x0 = state["view_x"] * 2
             y0 = NOTE_MAX - state["view_top"]
             w = min(MAP_W, vis_steps() * 2)
@@ -741,37 +820,26 @@ class Pattern(ui.App):
         mgroup.set_clip(MAP_W + 4, MAP_H + 4)
         mgroup.on_touch = map_touch
 
-        # ---- pattern length: a capsule on a dim track (gamma9001's
-        # strip), in the band under the chips. All 64 steps at a fixed
-        # 12px pitch with bar ticks; tap OR DRAG sets where the loop
-        # ends — the drag is what makes a 12px pitch settable to the
-        # step. ONE image redrawn on change (a rect cannot be resized —
-        # rally's note — and length changes at tap rate, not frame
-        # rate); the roll draws the same boundary at zoom precision.
-        lgroup = surfer.group(LEN_X, LEN_Y)
-        len_img = surfer.image_new(LEN_W, LEN_H)
-        len_spr = surfer.sprite(len_img, 0, 2)
-        lgroup.add(len_spr)
-        self.len_spr, self.len_img = len_spr, len_img   # for closing()
-        page1.add(lgroup)
-        len_lbl = surfer.label("", LEN_X + LEN_W + 10, LEN_Y + 8,
-                               C_DIM, FONT_SMALL)
+        # ---- pattern length: [<] [n steps] [>], in the band under the
+        # chips. gamma's capsule strip made sense over pads it aligned
+        # with; this roll's columns pan and zoom, so a fixed-scale strip
+        # could never sit over the space it named and read as a stray
+        # slider. The steppers say the number, and the CYAN END LINE in
+        # the roll (at zoom precision) and on the minimap is where the
+        # loop actually falls.
+        len_dec = surfer.button(LEN_X, LEN_Y + 2, 40, LEN_H,
+                                surfer.emoji("arrow_left"))
+        page1.add(len_dec)
+        len_lbl = surfer.label("", 0, LEN_Y + 9, C_DIM, FONT_SMALL)
         page1.add(len_lbl)
+        len_inc = surfer.button(LEN_X + 118, LEN_Y + 2, 40, LEN_H,
+                                surfer.emoji("arrow_right"))
+        page1.add(len_inc)
 
         def len_redraw():
-            L = cur_len()
-            cy2 = LEN_H // 2
-            r = 6
-            end = L * LEN_PITCH
-            len_img.fill(C_BG, 0, 0, LEN_W, LEN_H)
-            len_img.fill(C_LEN_TRACK, 0, cy2 - 2, LEN_W, 4)   # the track
-            for b in range(1, 4):                             # bar ticks
-                len_img.fill(C_MARK, b * 16 * LEN_PITCH, cy2 - 7, 1, 14)
-            len_img.circle(r, cy2, r, C_TITLE)
-            len_img.circle(end - r, cy2, r, C_TITLE)
-            len_img.fill(C_TITLE, r, cy2 - r, end - 2 * r, 2 * r)
-            len_spr.damage()
-            len_lbl.set_text("len %d" % L)
+            len_lbl.set_text("%d steps" % cur_len())
+            # centred between the arrows, by measuring (the house rule)
+            len_lbl.x_pos = LEN_X + 79 - len_lbl.w // 2
 
         def set_length(n):
             n = min(NUM_STEPS, max(1, n))
@@ -783,14 +851,8 @@ class Pattern(ui.App):
             draw_map()
             snd_pattern()      # every kept event's period is the length
 
-        def len_touch(phase, x, _y):
-            # DOWN and MOVE both set it: WHERE the finger is is the
-            # answer, and dragging the capsule end is how a 12px step
-            # gets picked exactly
-            if phase in (surfer.TOUCH_DOWN, surfer.TOUCH_MOVE):
-                set_length((x - LEN_X) // LEN_PITCH + 1)
-        lgroup.set_clip(LEN_W, LEN_H + 4)   # a group needs a clip to be hit
-        lgroup.on_touch = len_touch
+        len_dec.callback = lambda _v: set_length(cur_len() - 1)
+        len_inc.callback = lambda _v: set_length(cur_len() + 1)
 
         # ---- the roll: one full-width image canvas for gutter + grid
         # + notes + the tool pill (edit/pan/zoom-rate redraws), eight
@@ -814,6 +876,22 @@ class Pattern(ui.App):
         # popup's four rows. Labels are NODES over the canvas (a canvas
         # cannot set type); plates and hit-routing are the canvas's.
         ctrlui = {"pop": False}
+        # The pill icons are EMOJI — real pictures from surfer's colour
+        # fallback set, drawn UNSCALED: 16px is the largest set the
+        # build carries (the 24px set was cut for P4X flash), and a MID
+        # face wears it as-is. Labels over the canvas, centred by
+        # MEASURING (the house rule): the canvas draws the plates, the
+        # nodes draw the pictures.
+        sw_seg = PILL_W // 3
+        for ename, ecx in (("bar_chart", CPILL_X + CPILL_W // 2),
+                           ("wave", PILL_X + sw_seg // 2),
+                           ("pencil", PILL_X + sw_seg + sw_seg // 2),
+                           ("trash", PILL_X + 2 * sw_seg + sw_seg // 2)):
+            el = surfer.label(surfer.emoji(ename), 0,
+                              PILL_Y + (PILL_H - 22) // 2,
+                              C_TEXT, ui.FONT_MID)
+            el.x_pos = ecx - el.w // 2
+            roll.add(el)
         param_lbl = surfer.label("", PBTN_X + 14, PBTN_Y + 7,
                                  C_TEXT, FONT_SMALL)
         param_lbl.hidden = True
@@ -835,6 +913,86 @@ class Pattern(ui.App):
             show_pop = on and ctrlui["pop"]
             for pl in pop_lbls:
                 pl.hidden = not show_pop
+
+        # chord mode's text: the piano emoji on its pill, the two
+        # dropdowns' current values, and their popup rows
+        chordui = {"pop": None}            # None | "root" | "type"
+        chp_lbl = surfer.label(surfer.emoji("piano"), 0,
+                               CH_Y + (PILL_H - 22) // 2, C_TEXT,
+                               ui.FONT_MID)
+        chp_lbl.x_pos = CH_X + CH_W // 2 - chp_lbl.w // 2
+        roll.add(chp_lbl)
+        root_lbl = surfer.label("", ROOT_X + 14,
+                                CH_Y + (PILL_H - 17) // 2, C_TEXT,
+                                FONT_SMALL)
+        roll.add(root_lbl)
+        type_lbl = surfer.label("", TYPE_X + 14,
+                                CH_Y + (PILL_H - 17) // 2, C_TEXT,
+                                FONT_SMALL)
+        roll.add(type_lbl)
+        rootpop_lbls = []
+        for i in range(12):
+            rl = surfer.label(_NAMES[i], ROOT_X + 14,
+                              CPOP_Y + 3 + i * CPOP_ROW + 5, C_TEXT,
+                              FONT_SMALL)
+            rl.hidden = True
+            roll.add(rl)
+            rootpop_lbls.append(rl)
+        typepop_lbls = []
+        for i in range(len(CHORD_TYPES)):
+            tl = surfer.label(CHORD_TYPES[i][0], TYPE_X + 14,
+                              CPOP_Y + 3 + i * TPOP_ROW + 7, C_TEXT,
+                              FONT_SMALL)
+            tl.hidden = True
+            roll.add(tl)
+            typepop_lbls.append(tl)
+        prog_lbl = surfer.label("", PDD_X + 12,
+                                CH_Y + (PILL_H - 17) // 2, C_TEXT,
+                                FONT_SMALL)
+        roll.add(prog_lbl)
+        larrow_lbl = surfer.label(surfer.emoji("arrow_left"), 0,
+                                  CH_Y + (PILL_H - 22) // 2, C_TEXT,
+                                  ui.FONT_MID)
+        larrow_lbl.x_pos = PMIN_X + PMIN_W // 2 - larrow_lbl.w // 2
+        roll.add(larrow_lbl)
+        rarrow_lbl = surfer.label(surfer.emoji("arrow_right"), 0,
+                                  CH_Y + (PILL_H - 22) // 2, C_TEXT,
+                                  ui.FONT_MID)
+        rarrow_lbl.x_pos = PPLUS_X + PMIN_W // 2 - rarrow_lbl.w // 2
+        roll.add(rarrow_lbl)
+        progpop_lbls = []
+        for i in range(len(PROGS)):
+            pgl = surfer.label(PROGS[i][0], PDD_X + 12,
+                               CPOP_Y + 3 + i * PPOP_ROW + 7, C_TEXT,
+                               FONT_SMALL)
+            pgl.hidden = True
+            roll.add(pgl)
+            progpop_lbls.append(pgl)
+
+        def sync_chord_labels():
+            pen = state["tool"] == "pen"
+            on = pen and state["chord"]
+            chp_lbl.hidden = not pen
+            root_lbl.hidden = not on
+            type_lbl.hidden = not on
+            prog_lbl.hidden = not on
+            larrow_lbl.hidden = not on
+            rarrow_lbl.hidden = not on
+            if on:
+                root_lbl.set_text(_NAMES[state["root"]])
+                type_lbl.set_text(CHORD_TYPES[state["ctype"]][0])
+                nm, seq_ = PROGS[state["prog"]]
+                if state["pstep"] >= 0:
+                    prog_lbl.set_text("%s %d/%d" % (
+                        nm, state["pstep"] + 1, len(seq_)))
+                else:
+                    prog_lbl.set_text(nm)
+            for rl in rootpop_lbls:
+                rl.hidden = chordui["pop"] != "root"
+            for tl in typepop_lbls:
+                tl.hidden = chordui["pop"] != "type"
+            for pgl in progpop_lbls:
+                pgl.hidden = chordui["pop"] != "prog"
         page1.add(roll)
 
         def refresh_keys():
@@ -859,29 +1017,6 @@ class Pattern(ui.App):
             for j in range(li, len(key_lbls)):
                 key_lbls[j].hidden = True
 
-        # the pill's three icons, drawn with fills — small enough that
-        # silhouettes beat art, and the canvas is where the pill lives
-        def icon_move(cx, cy, c):
-            for i in range(4):            # four fingers over a palm
-                fh = 7 if i in (0, 3) else 10
-                img.fill(c, cx - 8 + i * 4, cy - fh, 3, fh)
-            img.fill(c, cx - 8, cy, 15, 5)
-            img.circle(cx - 1, cy + 4, 7, c)
-
-        def icon_pen(cx, cy, c):
-            for i in range(7):            # a diagonal shaft...
-                img.fill(c, cx + 4 - i * 2, cy - 8 + i * 2, 4, 4)
-            img.fill(c, cx - 6, cy + 6, 3, 3)     # ...down to a nib
-            img.fill(c, cx - 8, cy + 8, 2, 2)
-
-        def icon_trash(cx, cy, c):
-            img.fill(c, cx - 2, cy - 11, 4, 2)    # handle
-            img.fill(c, cx - 8, cy - 8, 16, 2)    # lid
-            img.fill(c, cx - 6, cy - 5, 2, 10)    # body
-            img.fill(c, cx + 4, cy - 5, 2, 10)
-            img.fill(c, cx - 6, cy + 3, 12, 2)
-            img.fill(c, cx - 1, cy - 3, 2, 6)     # slat
-
         def draw_pill():
             rr = PILL_H // 2
             cy = PILL_Y + rr
@@ -904,13 +1039,54 @@ class Pattern(ui.App):
             img.fill(C_PILL_DIV, PILL_X + sw, PILL_Y + 8, 1, PILL_H - 16)
             img.fill(C_PILL_DIV, PILL_X + 2 * sw, PILL_Y + 8, 1,
                      PILL_H - 16)
-            icon_move(PILL_X + sw // 2, cy, C_TEXT)
-            icon_pen(PILL_X + sw + sw // 2, cy, C_TEXT)
-            icon_trash(PILL_X + 2 * sw + sw // 2, cy, C_TEXT)
+        def rpill(x, w, on):
+            """One rounded pill plate at the chord row."""
+            rr = PILL_H // 2
+            cy = CH_Y + rr
+            img.circle(x + rr, cy, rr, C_PILL)
+            img.circle(x + w - rr, cy, rr, C_PILL)
+            img.fill(C_PILL, x + rr, CH_Y, w - 2 * rr, PILL_H)
+            if on:
+                img.circle(x + rr, cy, rr - 3, C_PILL_ON)
+                img.circle(x + w - rr, cy, rr - 3, C_PILL_ON)
+                img.fill(C_PILL_ON, x + rr, CH_Y + 3, w - 2 * rr,
+                         PILL_H - 6)
 
-        def icon_graph(cx, cy, c):
-            for i, bh in enumerate((7, 13, 10, 17)):   # a bar graph
-                img.fill(c, cx - 10 + i * 6, cy + 9 - bh, 4, bh)
+        def draw_chord_chrome():
+            """PEN ONLY: the chord toggle, and while it is on the two
+            dropdowns and whichever popup is open."""
+            if state["tool"] != "pen":
+                return
+            rpill(CH_X, CH_W, state["chord"])
+            if not state["chord"]:
+                return
+            # ...all on ONE row: [<-] [progression] [->] [root] [type]
+            rpill(PMIN_X, PMIN_W, False)
+            rpill(PDD_X, PDD_W, False)
+            rpill(PPLUS_X, PMIN_W, False)
+            rpill(ROOT_X, ROOT_W, False)
+            rpill(TYPE_X, TYPE_W, False)
+            img.fill(C_TEXT, PDD_X + PDD_W - 18, CH_Y + 21, 8, 2)
+            img.fill(C_TEXT, ROOT_X + ROOT_W - 20, CH_Y + 21, 8, 2)
+            img.fill(C_TEXT, TYPE_X + TYPE_W - 20, CH_Y + 21, 8, 2)
+            if chordui["pop"] == "prog":
+                img.fill(C_PILL, PDD_X, CPOP_Y, PDD_W,
+                         len(PROGS) * PPOP_ROW + 6)
+                img.fill(C_PILL_ON, PDD_X + 2,
+                         CPOP_Y + 3 + state["prog"] * PPOP_ROW,
+                         PDD_W - 4, PPOP_ROW - 2)
+            if chordui["pop"] == "root":
+                img.fill(C_PILL, ROOT_X, CPOP_Y, ROOT_W,
+                         12 * CPOP_ROW + 6)
+                img.fill(C_PILL_ON, ROOT_X + 2,
+                         CPOP_Y + 3 + state["root"] * CPOP_ROW,
+                         ROOT_W - 4, CPOP_ROW - 2)
+            elif chordui["pop"] == "type":
+                img.fill(C_PILL, TYPE_X, CPOP_Y, TYPE_W,
+                         len(CHORD_TYPES) * TPOP_ROW + 6)
+                img.fill(C_PILL_ON, TYPE_X + 2,
+                         CPOP_Y + 3 + state["ctype"] * TPOP_ROW,
+                         TYPE_W - 4, TPOP_ROW - 2)
 
         def draw_ctrl_chrome():
             """The control pill (one segment, selected = control mode),
@@ -928,7 +1104,6 @@ class Pattern(ui.App):
                 img.circle(CPILL_X + CPILL_W - rr, cy, rr - 3, C_PILL_ON)
                 img.fill(C_PILL_ON, CPILL_X + rr, PILL_Y + 3,
                          CPILL_W - 2 * rr, PILL_H - 6)
-            icon_graph(CPILL_X + CPILL_W // 2, cy, C_TEXT)
             if not on:
                 return
             img.fill(C_PILL, PBTN_X, PBTN_Y, PBTN_W, PBTN_H)
@@ -1055,6 +1230,7 @@ class Pattern(ui.App):
                                  ROLL_H - bh, zx - 1, bh)
             draw_pill()
             draw_ctrl_chrome()
+            draw_chord_chrome()
             spr.damage()
 
         def set_view(vx, vt, force=False):
@@ -1080,8 +1256,8 @@ class Pattern(ui.App):
 
         # ---- the polled gesture machine (pixie's architecture — see
         # the module comment). One finger runs the tool; two pinch.
-        drag = {"mode": None, "note": None, "ax": 0, "ay": 0,
-                "avx": 0, "avt": 0}
+        drag = {"mode": None, "note": None, "notes": None, "ax": 0,
+                "ay": 0, "avx": 0, "avt": 0}
         own = []
         skip = []
         pinch = [None]
@@ -1089,6 +1265,8 @@ class Pattern(ui.App):
         def set_tool(t):
             if t != state["tool"]:
                 state["tool"] = t
+                chordui["pop"] = None      # the chord row is pen-only
+                sync_chord_labels()
                 draw_roll()
 
         def ctrl_apply(x, y, erase):
@@ -1131,6 +1309,85 @@ class Pattern(ui.App):
                 sync_ctrl_labels()
                 draw_roll()
                 return
+            # the chord popups are modal-first too
+            if chordui["pop"] is not None:
+                drag["mode"] = "pill"
+                if chordui["pop"] == "root" and \
+                        ROOT_X <= x < ROOT_X + ROOT_W and \
+                        CPOP_Y + 3 <= gy < CPOP_Y + 3 + 12 * CPOP_ROW:
+                    state["root"] = (gy - CPOP_Y - 3) // CPOP_ROW
+                    # a HAND-picked root is also the progression's KEY
+                    state["key"] = state["root"]
+                    state["pstep"] = -1
+                elif chordui["pop"] == "type" and \
+                        TYPE_X <= x < TYPE_X + TYPE_W and \
+                        CPOP_Y + 3 <= gy < CPOP_Y + 3 + \
+                        len(CHORD_TYPES) * TPOP_ROW:
+                    state["ctype"] = (gy - CPOP_Y - 3) // TPOP_ROW
+                    # a HAND-picked quality is also the key's MODE: C
+                    # Minor here means the progression walks C minor
+                    state["kmode"] = 1 if state["ctype"] in _MINORISH \
+                        else 0
+                    state["pstep"] = -1
+                elif chordui["pop"] == "prog" and \
+                        PDD_X <= x < PDD_X + PDD_W and \
+                        CPOP_Y + 3 <= gy < CPOP_Y + 3 + \
+                        len(PROGS) * PPOP_ROW:
+                    state["prog"] = (gy - CPOP_Y - 3) // PPOP_ROW
+                    state["pstep"] = -1     # a fresh walk; -> starts it
+                chordui["pop"] = None
+                sync_chord_labels()
+                draw_roll()
+                return
+
+            def prog_step(d):
+                """- and + walk the degrees; the chord selector above
+                retunes to that step of the progression, in the KEY the
+                root dropdown last set by hand."""
+                seq_ = PROGS[state["prog"]][1]
+                if state["pstep"] < 0:
+                    state["pstep"] = 0 if d > 0 else len(seq_) - 1
+                else:
+                    state["pstep"] = (state["pstep"] + d) % len(seq_)
+                deg = _DEG_MIN if state["kmode"] else _DEG_MAJ
+                offset, quality = deg[seq_[state["pstep"]]]
+                state["root"] = (state["key"] + offset) % 12
+                state["ctype"] = quality
+                drag["mode"] = "pill"
+                sync_chord_labels()
+                draw_roll()
+
+            if state["tool"] == "pen" and CH_Y <= gy < CH_Y + PILL_H:
+                if CH_X <= x < CH_X + CH_W:
+                    state["chord"] = not state["chord"]
+                    drag["mode"] = "pill"
+                    sync_chord_labels()
+                    draw_roll()
+                    return
+                if state["chord"] and ROOT_X <= x < ROOT_X + ROOT_W:
+                    chordui["pop"] = "root"
+                    drag["mode"] = "pill"
+                    sync_chord_labels()
+                    draw_roll()
+                    return
+                if state["chord"] and TYPE_X <= x < TYPE_X + TYPE_W:
+                    chordui["pop"] = "type"
+                    drag["mode"] = "pill"
+                    sync_chord_labels()
+                    draw_roll()
+                    return
+                if state["chord"] and PMIN_X <= x < PMIN_X + PMIN_W:
+                    prog_step(-1)
+                    return
+                if state["chord"] and PPLUS_X <= x < PPLUS_X + PMIN_W:
+                    prog_step(1)
+                    return
+                if state["chord"] and PDD_X <= x < PDD_X + PDD_W:
+                    chordui["pop"] = "prog"
+                    drag["mode"] = "pill"
+                    sync_chord_labels()
+                    draw_roll()
+                    return
             if CPILL_X <= x < CPILL_X + CPILL_W and \
                     PILL_Y <= gy < PILL_Y + PILL_H:
                 # toggling halves (or doubles) the piano: re-clamp the
@@ -1175,7 +1432,10 @@ class Pattern(ui.App):
             p = state["view_top"] - row
             col = state["view_x"] + (x - KEY_W) // state["zx"]
             if state["tool"] == "trash":
-                n = note_at(col, p)
+                # the SELECTED voice's note only: on a shared cell,
+                # trash with blue picked takes the blue and leaves the
+                # red exactly where it was
+                n = note_at(col, p, state["voice"])
                 if n:
                     drop_note(n)
                     snd_pattern()
@@ -1184,7 +1444,26 @@ class Pattern(ui.App):
                 return
             n = note_at(col, p, state["voice"])
             if n:
+                # a resize grabs ONE note, chord mode or not
                 drag["mode"], drag["note"] = "size", n
+            elif state["chord"]:
+                # the whole chord: root on the chosen pitch-class
+                # CLOSEST to the tapped key (ties go up), intervals up
+                # from there — the tapped key itself gets nothing
+                # unless it IS a chord tone
+                base = p - ((p - state["root"]) % 12)
+                root = base + 12 if base + 12 - p <= p - base else base
+                notes = []
+                for iv in CHORD_TYPES[state["ctype"]][1]:
+                    cp = root + iv
+                    if NOTE_MIN <= cp <= NOTE_MAX:
+                        nn = [state["voice"], cp, col, 1]
+                        cur_pat().append(nn)
+                        notes.append(nn)
+                if not notes:
+                    return
+                drag["mode"], drag["notes"] = "chord", notes
+                draw_roll()
             else:
                 # No audition: the pen is silent, and only the SEQUENCED
                 # pattern sounds. The gutter keys are the place to hear
@@ -1204,6 +1483,17 @@ class Pattern(ui.App):
             if drag["mode"] in ("cdraw", "cerase"):
                 ctrl_apply(x, y, drag["mode"] == "cerase")
                 return
+            if drag["mode"] == "chord" and drag["notes"]:
+                # every note of the chord stretches together
+                col = state["view_x"] + (x - KEY_W) // state["zx"]
+                col = min(NUM_STEPS - 1, max(0, col))
+                s0 = drag["notes"][0][2]
+                ln = min(NUM_STEPS - s0, max(1, col - s0 + 1))
+                if ln != drag["notes"][0][3]:
+                    for nn in drag["notes"]:
+                        nn[3] = ln
+                    draw_roll()
+                return
             n = drag["note"]
             if drag["mode"] in ("new", "size") and n is not None:
                 col = state["view_x"] + (x - KEY_W) // state["zx"]
@@ -1214,12 +1504,18 @@ class Pattern(ui.App):
                     draw_roll()
 
         def release():
-            m, n = drag["mode"], drag["note"]
-            drag["mode"], drag["note"] = None, None
+            m, n, ns_ = drag["mode"], drag["note"], drag["notes"]
+            drag["mode"], drag["note"], drag["notes"] = None, None, None
             if m == "key":
                 vsyn[state["voice"]].send(note=n, vel=0)
             elif m in ("cdraw", "cerase"):
                 snd_pattern()      # the curve lands in the sequencer once
+            elif m == "chord" and ns_:
+                for nn in ns_:
+                    resolve_overlaps(nn)
+                snd_pattern()
+                draw_roll()
+                draw_map()
             elif m in ("new", "size") and n is not None:
                 resolve_overlaps(n)
                 snd_pattern()
@@ -1229,12 +1525,16 @@ class Pattern(ui.App):
         def cancel_drag():
             """A second finger is a pinch, not a note (pixie's rule): an
             uncommitted stroke vanishes; a resize keeps what it dragged."""
-            m, n = drag["mode"], drag["note"]
-            drag["mode"], drag["note"] = None, None
+            m, n, ns_ = drag["mode"], drag["note"], drag["notes"]
+            drag["mode"], drag["note"], drag["notes"] = None, None, None
             if m == "key":
                 vsyn[state["voice"]].send(note=n, vel=0)
             elif m in ("cdraw", "cerase"):
                 snd_pattern()      # keep what the finger already drew
+            elif m == "chord" and ns_:
+                for nn in ns_:     # the uncommitted chord vanishes whole
+                    drop_note(nn)
+                draw_roll()
             elif m == "new" and n is not None:
                 drop_note(n)
                 draw_roll()
@@ -1323,6 +1623,7 @@ class Pattern(ui.App):
                      fs, fp, x, y)
 
         refresh_keys()
+        sync_chord_labels()
         draw_roll()
         draw_map()
         len_redraw()
@@ -1935,8 +2236,6 @@ class Pattern(ui.App):
             self.roll_img.destroy()
             self.map_spr.destroy()
             self.map_img.destroy()
-            self.len_spr.destroy()
-            self.len_img.destroy()
         except AttributeError:
             pass
 
