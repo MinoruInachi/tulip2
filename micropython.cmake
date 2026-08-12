@@ -86,14 +86,6 @@ target_compile_definitions(usermod_surfer INTERFACE
     # Gamma9001 drum banks: gates the gamma PCM preset range in amy
     # (256+ from the mmapped drums partition; the TR-808 kit is baked)
     GAMMA9001=1
-    # amy's runtime diagnostics go through AMY_PRINTF (shorepine/amy#1091,
-    # pinned ahead of merge) and are compiled OUT on device: stderr here
-    # is a 115200-baud UART, and one "note off does not match" line from
-    # the audio path costs ~4 ms against the 5.8 ms block budget — an
-    # audible dropout per diagnostic. Fatal prints (allocation, panics)
-    # ignore this flag by design. The desktop build stays loud: that is
-    # the machine with a terminal and no cost to printing.
-    AMY_QUIET=1
 )
 
 target_sources(usermod_surfer INTERFACE

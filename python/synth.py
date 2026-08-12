@@ -157,6 +157,12 @@ if amy is None:
 else:
     _wire = amy
 
+# The don't-print-note-warnings bit every Synth here sends (see
+# Synth.send). Read off amy where it has the name, with the number as
+# the fallback because _NoAmy answers 0 for everything and 0 is the
+# opposite of the flag.
+_NO_NOTE_WARN = getattr(amy, "SYNTH_FLAGS_NO_NOTE_WARNINGS", 0) or 8
+
 # 0..16 are spoken for: AMY's default_synths sets up 0 (bleeper), 1 (Juno),
 # 2 (DX7) and 10 (GM drums), and amy_midi.c routes MIDI channel n straight
 # at synth n. Allocating from 17 keeps a plugged-in keyboard working.
@@ -772,6 +778,19 @@ class Synth(_Alloc):
                 self.patch = kw["patch"]
         reconf = ("patch" in kw or "patch_string" in kw
                   or "num_voices" in kw)
+        if reconf:
+            # Every synth this machine allocates skips amy's note on/off
+            # warnings (SYNTH_FLAGS_NO_NOTE_WARNINGS, shorepine/amy#1091):
+            # a sequencer joining the shared bar mid-cycle plays offs for
+            # ons that never fired BY DESIGN, and on device those prints
+            # land in the audio path through a 115200-baud UART — ~4 ms a
+            # line against the 5.8 ms block budget, an audible dropout
+            # each (BENCH.md 2026-08-12). OR'd rather than defaulted, and
+            # on every RECONFIGURE rather than only the first send,
+            # because a patch load rebuilds the instrument with flags
+            # reset to 0 (amy patches.c) — a flag sent once would vanish
+            # with the first sample change.
+            kw["synth_flags"] = kw.get("synth_flags", 0) | _NO_NOTE_WARN
         _send(synth=self.number, **kw)
         if self.bus is not None:
             if reconf:
