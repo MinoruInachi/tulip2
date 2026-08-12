@@ -653,3 +653,25 @@ markers). The unmatched-note-off spam is NOT one bug in pattern: the
 module and app write identical events; the spam is the mid-bar join and
 edit rewrites, both by design, which is why the printf itself is the
 thing to fix.
+
+### Correction, same day: the 1024-osc sweep is NOT the fixed cost
+
+Challenged from the bench ("are we actually sweeping 1024 oscillators at
+3 notes of polyphony?") and measured: yes the render loop iterates every
+slot, and no it is not expensive. Idle 0.121; +128 allocated-but-silent
+oscs 0.131; +256, 0.143; +512, 0.172 — about 0.0001 of load per
+ALLOCATED osc (~0.6 us a block), and the NULL slots cost less still: the
+synth[] pointer array is 4 KB contiguous, which PSRAM reads just fine.
+At a real session's ~100-150 allocated oscs the sweep is ~0.01 of load.
+Fix direction 1 above should read: the per-osc SYNTH STATE placement is
+the lever (the structs the audible path reads and writes), not the sweep
+— an active-osc list would buy little.
+
+The same measurement found something better: amy's hold_and_modify
+carries a leftover `if (osc == 999)` debug print, 280 chars to stderr
+per block for any audible osc numbered 999 — and synth.py hands raw
+oscs out top-down from 1023, so the second or third raw-osc app lands
+on it, plays a note, and the print alone trips the overload reset
+(measured: three sine oscs, load 1.9, "AMY: CPU overload ... resetting
+synth"). Deletion is shorepine/amy#1093; until it is in the pin, avoid
+parking anything audible on osc 999.
