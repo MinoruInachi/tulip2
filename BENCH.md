@@ -572,3 +572,84 @@ it before quoting it.**
   warning in CLAUDE.md). Put the whole loop inside one statement and
   carry a no-op control of the identical shape, so the loop's own 5 us an
   iteration is subtracted rather than attributed to the thing under test.
+
+## 2026-08-12: AMY crackle on the P4 is PSRAM contention, not render cost
+
+Reported from the bench as "crackle and slow down under just a few notes
+of polyphony, render_load 0.6, an S3 handled this fine". Measured on the
+TULIP_P4 (rev v0.1, 360 MHz, hex PSRAM at 200 MHz) over serial, with the
+auto-saved pattern track (15 notes over a 32-step loop, three Juno
+patches + one DX7, FX rack all zeros). The honest crackle meter
+throughout is `c_amy.blocks()` against the wall clock — 172.3 blocks/s
+is keeping up, anything less is audible — because `render_load` alone
+CANNOT see this failure: it reports render time of the blocks that ran,
+not the blocks that came late.
+
+```
+                                        blocks/s    render_load
+  track headless, 12 s                   172.3      p50 0.42 max 0.59
+  track + host loop + pattern app        155-176    max 0.44-0.69
+  track + 6 live notes on top            126-160    max 0.83-1.06
+  ...then amy's overload failsafe fires: engine silenced and reset
+  track headless + img.fill PSRAM loop   124-127    (was 172.3 alone)
+```
+
+The last row is the proof, and it needs no UI at all: the track alone is
+bit-perfect for as long as you watch, and a plain `img.fill()` loop into
+a 512x512 image (~26 MB/s of CPU PSRAM writes) takes 27% of the audio
+away. **CPU PSRAM traffic starves the render tasks.** Everything amy
+renders from lives in PSRAM on this port (`ram_caps_synth` et al in
+drivers/amy_p4.c), the DSI panel is already streaming the framebuffer
+out of the same PSRAM at ~74 MB/s continuously, and the render loop's
+osc sweep walks 1024 PSRAM-resident pointers per block per core. When
+the app on screen repaints (pattern's roll, any compose-heavy frame),
+its writes contend with render reads and blocks arrive late at loads
+nowhere near 1.0.
+
+The same measurement explains the whole report:
+
+- **"crackle at 0.6"** — underruns from bandwidth contention, invisible
+  to render_load by construction (above).
+- **"slow down"** — `amybench` ramp: Juno saturates at **28 voices with
+  the cores at ~50%/70%** (memory-bound, not CPU-bound; ~0.032 load per
+  Juno voice, 0.036 per DX7 voice, 0.118 idle). A few live notes on top
+  of the track pushed smoothed load past 0.98 for 250 ms and **amy's
+  overload failsafe silenced and reset the synth** (api.c) — which from
+  the bench reads as the machine giving up.
+- Aggravators, each measured firing: amy's `note off ... does not match
+  note on` fprintf lands in the AUDIO path and stderr is a blocking
+  115200-baud UART on this board (~4 ms a line against a 5.8 ms block
+  budget) — it fires when a transport joins mid-bar (downbeat() adopting
+  a standing anchor means the first partial cycle plays offs for ons
+  that never fired) and on every edit-while-playing rewrite; IDF's i2c
+  error log (3 lines per failed transaction) does the same from the CV
+  task, which scans the ADS1015 every audio block; and a pattern
+  edit-while-playing rewrite costs 37-238 ms of send-path time
+  (10 set_many adds + 54 clears, the 2026-07-28 add-cost numbers again).
+
+What was ruled out: the FX rack (all zeros in the track), the app's
+event writing (its wire strings are byte-identical to the beatexport
+module's, modulo synth numbers and phase), and the sequencer itself
+(headless playback is exact).
+
+Fix directions, in expected value order — none applied yet:
+1. Get amy's HOT state out of PSRAM, or shrink the sweep: an active-osc
+   list upstream (the 1024-pointer walk per block per core is pure
+   PSRAM latency), and/or internal-RAM placement for synth structs of
+   ALLOCATED oscs. This moves the saturation ceiling and the contention
+   sensitivity together.
+2. Silence the audio path's printfs on device: stderr through a
+   ring/no-op rather than the UART, or rate-limit amy-side. Cheap, and
+   worth ~4 ms a line inside the block budget.
+3. Gate the CV task's per-block I2C scan on CV actually being used, and
+   stop re-probing a chip that NACKs (the error log storm is itself
+   blocking UART traffic).
+4. Consider the failsafe: a synth-wide silence-and-reset at 0.98 is the
+   right last resort but reads as a crash; per-bus or per-synth
+   shedding would degrade instead of dying.
+
+Repro harness: scratchpad p4drive.py (serial, paste-mode with split
+markers). The unmatched-note-off spam is NOT one bug in pattern: the
+module and app write identical events; the spam is the mid-bar join and
+edit rewrites, both by design, which is why the printf itself is the
+thing to fix.
