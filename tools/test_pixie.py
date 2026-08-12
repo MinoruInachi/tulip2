@@ -1480,6 +1480,136 @@ check("discard throws the edits away and opens the blank",
       not app.sheet and app._read_px(1, 1)[3] == 0,
       app._read_px(1, 1))
 
+# ------------------------------------------------- the Hitboxes tab
+# The file's collision boxes: dragged out on the grid through
+# gestures() (drawing is POLLED — the pinch's rule, so the test hands
+# it the contact list), listed, nudged and deleted through the REAL
+# dispatch, and saved as the Hitboxes tEXt chunk anim.hitboxes reads
+# back. What a screenshot cannot show: the outlines live on the
+# overlay in SCREEN space — a box may hang past the frame, where flat
+# has no pixels to draw it in — and an empty list REMOVES the chunk,
+# so a picture with no boxes reads like one that never had any.
+HBIMG = surfer.image_new(8, 8, 1)
+HBIMG.fill(SCOL[1])
+app.adopt(HBIMG, "hb")
+app.path = DRAWER + "/hb.png"
+app.tabs.value = 3
+app.frame()                               # the tab change lands
+check("the Hitboxes tab starts empty",
+      app.hbs == [] and app.hb_sel is None, (app.hbs, app.hb_sel))
+app.zoom_to(pixie.MAX_CELL, pixie.BOX_X, pixie.BOX_Y)
+app.render()
+
+# A drag on the grid rubber-bands a box: (1,1) to (4,3) is 4x3 at 1,1.
+_tid[0] += 1
+_b = _tid[0]
+app.gestures([(_b,) + scr(1, 1)])
+app.gestures([(_b,) + scr(4, 3)])
+_hx = int((1 - app.vx) * app.cell) + 4    # on the box's top edge
+_hy = int((1 - app.vy) * app.cell)
+check("the rubber band shows mid-drag, on the overlay",
+      ov_alpha(_hx, _hy) == 255, ov_alpha(_hx, _hy))
+check("...and the ART is untouched under it",
+      app._read_px(1, 1) == exp565(SCOL[1]), app._read_px(1, 1))
+app.gestures([])
+app.frame()
+check("release banks the box, selected",
+      app.hbs == [[1, 1, 4, 3]] and app.hb_sel == 0, app.hbs)
+check("...listed", app.hb_shown == [0] and len(app.hb_row_ctl) == 1,
+      app.hb_shown)
+check("...and marked unsaved", app.dirty_doc)
+
+# Offsets are the UNROTATED frame's and may be NEGATIVE — a reach that
+# sticks out of the picture — so a drag past the frame's corner is a
+# legal box, not a clamped one.
+_tid[0] += 1
+_b = _tid[0]
+app.gestures([(_b,) + scr(-2, -1)])
+app.gestures([(_b,) + scr(0, 0)])
+app.gestures([])
+app.frame()
+check("a box may hang past the frame — negative offsets kept",
+      app.hbs[1] == [-2, -1, 3, 2] and app.hb_sel == 1, app.hbs)
+
+# A TAP on the grid selects the box under the finger.
+_tid[0] += 1
+_b = _tid[0]
+app.gestures([(_b,) + scr(2, 2)])
+app.gestures([])
+app.frame()
+check("a tap on the grid selects the box under it", app.hb_sel == 0,
+      app.hb_sel)
+
+# ...and a tap on a LIST row, through the real dispatch — a handler on
+# the row's background rect would look identical in a screenshot and
+# be dead under a finger.
+_r = [r for r in app.hb_row_ctl if r[0] == 1][0]
+tap(_r[1] + _r[3] // 2, _r[2] + _r[4] // 2)
+check("tapping a row selects that box", app.hb_sel == 1, app.hb_sel)
+
+# Nudge and resize, a pixel a tap, on the selected box.
+for _n in ("x+", "w+", "h-"):
+    _r = app.hb_ctl[_n]
+    tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("the buttons nudge and resize the selected box",
+      app.hbs[1] == [-1, -1, 4, 1], app.hbs[1])
+
+# SAVE writes the chunk — the whole point — and anim reads it back.
+app.save()
+with open(DRAWER + "/hb.png", "rb") as f:
+    hb_png = f.read()
+check("save writes the Hitboxes chunk anim reads back",
+      anim.hitboxes(hb_png) == [(1, 1, 4, 3), (-1, -1, 4, 1)],
+      anim.hitboxes(hb_png))
+check("...on a picture that is still an ordinary still",
+      anim.info(hb_png) is None)
+
+app.open_file(DRAWER + "/hb.png")
+check("re-opening the file loads them back",
+      app.hbs == [[1, 1, 4, 3], [-1, -1, 4, 1]] and app.hb_sel == 0,
+      app.hbs)
+app.render()
+_hx = int((1 - app.vx) * app.cell) + 4
+_hy = int((1 - app.vy) * app.cell)
+check("the outlines stand on the overlay at this zoom",
+      ov_alpha(_hx, _hy) == 255, ov_alpha(_hx, _hy))
+app.tabs.value = 1
+app.frame()
+check("leaving the tab takes them down", ov_alpha(_hx, _hy) == 0,
+      ov_alpha(_hx, _hy))
+app.tabs.value = 3
+app.frame()
+check("...and coming back puts them up", ov_alpha(_hx, _hy) == 255,
+      ov_alpha(_hx, _hy))
+
+# Delete both; an empty list REMOVES the chunk on the next save.
+_r = app.hb_ctl["delete"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("delete empties the list", app.hbs == [] and app.hb_sel is None,
+      app.hbs)
+app.save()
+with open(DRAWER + "/hb.png", "rb") as f:
+    hb_png = f.read()
+check("an empty list removes the chunk outright",
+      anim.hitboxes(hb_png) == [] and b"Hitboxes" not in hb_png)
+
+# The ceiling is surfer's own 32 — the 33rd is refused with a sentence,
+# not silently dropped.
+app.hbs = [[0, 0, 1, 1] for _ in range(pixie.MAX_HB)]
+app.hb_sel = 0
+app.hb_first = 0
+app.build_hb_rows()
+_tid[0] += 1
+_b = _tid[0]
+app.gestures([(_b,) + scr(5, 5)])
+app.gestures([(_b,) + scr(6, 6)])
+app.gestures([])
+app.frame()
+check("32 boxes is the ceiling — the 33rd is refused",
+      len(app.hbs) == pixie.MAX_HB and "ceiling" in app.note_text,
+      (len(app.hbs), app.note_text))
+
 # ---------------------------------------------------------------- teardown
 # The failure this guards against has NO traceback: a sprite outliving
 # its image draws from freed memory and MicroPython exits with status 0.

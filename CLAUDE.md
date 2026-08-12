@@ -1320,7 +1320,8 @@ atlas draws a result with `frames > 1` as a `surfer.filmstrip` at
 `ANIM_FPS`, so the grid shows a walk cycle walking.
 
 `pixie` is the pixel editor: a narrow left column under TABS — Edit
-FIRST AND DEFAULT, then Animation, then Canvas — and the zoomable grid,
+FIRST AND DEFAULT, then Animation, then Canvas, then Hitboxes — and the
+zoomable grid,
 most of the screen, on the right, with the zoom's +/- FLOATING on its
 bottom-right corner (where a thumb already is; a contact starting on
 them is excluded from the box's gesture ownership, or a tap on + would
@@ -3889,8 +3890,16 @@ splice), applied automatically by `art.node()` — so boxes drawn once in
 an editor collide in every app that draws the file, and a generated app
 collides right with no code. An empty list REMOVES the chunk: a picture
 with no boxes reads exactly like one that never had any. pixie's
-Hitboxes tab (drawing them over the zoomed grid, saving the chunk) is
-the deliberate next piece.
+Hitboxes tab is that editor now: a drag on the zoomed grid rubber-bands
+a box, the tab lists them (tap to select, buttons nudge and resize a
+pixel a tap, the window following the selection — the strip's rule),
+and Save writes the chunk. The boxes are per FILE — every cel shares
+them, sprite.hitboxes' contract — and the outlines ride the selection
+band's SCREEN-SPACE overlay rather than `flat`, because offsets may be
+negative or past the frame edge (a reach outside the picture) and flat
+has no pixels there to draw in. Capped at 32, surfer's own per-node
+ceiling. `make test-pixie` drags one out through `gestures()`, saves,
+and reads the chunk back off the disk.
 
 ## An app's picture
 

@@ -15,7 +15,8 @@ pinch the grid, one finger pans it.
 The left column is TABS — **Edit** first and DEFAULT, because pixie
 is an editor and the tab you land on should hold the tools; then
 **Animation**, the reference view with the Play and Cels buttons and
-the cel strip; then **Canvas**. **Edit** is the tool palette
+the cel strip; then **Canvas**; then **Hitboxes**, the file's
+collision boxes (its own section below). **Edit** is the tool palette
 — piskel's shape (pen, mirror pen, bucket, eraser, line, rectangle,
 ellipse, hand, dropper, lighten; pen sizes 1..4 drawn as squares of
 the selected ink; a colour picker and an ink pair with swap);
@@ -143,6 +144,22 @@ it showing what the grid is looking at, and a rect cannot be resized
 have to be destroyed and rebuilt on every frame of a drag. It is four
 `fill`s into the pane's own canvas instead, over one `blit` of the
 picture, and the node count does not move.
+
+## Hitboxes are the file's, drawn here
+
+The fourth tab edits the OTHER thing a picture can carry: its collision
+boxes, the `Hitboxes` tEXt chunk beside the `Animation` one (anim.py's
+format, applied by `art.node()` at runtime). They are per FILE — every
+cel shares them, sprite.hitboxes' own contract — and their offsets live
+in the unrotated frame, where negative and past-the-edge are LEGAL: a
+reach that sticks out of the picture. That legality is why the outlines
+ride the selection band's screen-space overlay rather than `flat`: flat
+only covers the frame's own pixels, and a box hanging past the edge
+would simply not draw in it. A drag on the grid rubber-bands a new box,
+a tap on the grid or on the list selects one, the tab's buttons nudge
+and resize it a pixel a tap, and Save writes the chunk — an empty list
+REMOVES it, so a picture with no boxes reads like one that never had
+any.
 """
 import binascii
 import json
@@ -229,6 +246,15 @@ BAKE_CELL = 10                    # at or above this the grid is baked
 # frames is an image no panel wants to hold.
 MAX_FRAMES = 24
 
+# The Hitboxes tab. HB_TAB is the strip index; MAX_HB is surfer's own
+# per-node ceiling (sprite.hitboxes holds at most 32), so a file this
+# writes never carries more than art.node() can apply.
+HB_TAB = 3
+MAX_HB = 32
+HB_ROW_H = 34            # a list row — full column width, so the touch
+HB_SHOW = 6              # target is the 328 px of the row, not its height
+HB_ROWS_Y = 46
+
 C_BG = surfer.rgb(18, 22, 30)
 C_TOP = surfer.rgb(38, 48, 66)
 C_VOID = surfer.rgb(12, 14, 20)   # the box, where the image is not
@@ -248,6 +274,12 @@ C_MARK = surfer.rgb(252, 211, 77)  # the viewport outline on the native pane
 C_CHK_A = surfer.rgb(150, 150, 158)
 C_CHK_B = surfer.rgb(108, 108, 118)
 C_SEL = surfer.rgb(64, 92, 148)   # the selected tool's plate
+# The hitbox outlines, as the overlay's ARGB bytes (little-endian BGRA).
+# Green for a box and the accent for the one the controls act on —
+# SOLID rather than marching, because the ants mean "about to act on
+# these pixels" and a hitbox is a fact about the file.
+HB_BOXB = b"\x40\xe0\x40\xff"
+HB_SELB = b"\x4d\xd3\xfc\xff"     # C_ACC's 252,211,77
 
 SERVER = "https://tulip5-assets.up.railway.app"
 
@@ -375,6 +407,19 @@ class Pixie(ui.App):
         self.cv_w = self.cv_h = None      # the Canvas tab's two fields
         self.cv_focus = None      # ...and which one the keys feed
         self.cv_ctl = {}          # Canvas controls, for a test's finger
+        # The Hitboxes tab: the file's collision boxes, [x, y, w, h]
+        # each — LISTS, because the buttons nudge them in place.
+        self.hbs = []
+        self.hb_sel = None        # which one the controls act on
+        self.hb_drag = None       # a box being dragged out on the grid
+        self.hb_first = 0         # first row the list window shows
+        self.hb_rows = []         # the list's nodes, torn down per build
+        self.hb_shown = []        # ...and which boxes, for a test
+        self.hb_row_ctl = []      # (i, x, y, w, h) per row, screen coords
+        self.hb_ctl = {}          # the tab's buttons, for a test's finger
+        self.hb_count = None      # the count line — a label is write-only
+        self._last_tab = 0        # the outlines follow the tab, and
+        # nothing else notices a tab change: frame() watches this
         self.play = None          # the filmstrip that previews it
         self.playing = False
         self.pending = None       # what a strip button asked for
@@ -446,15 +491,17 @@ class Pixie(ui.App):
         # EDIT FIRST AND DEFAULT: pixie is an editor, and the tab you
         # land on should hold the tools.
         self.tabs = surfer.tabs(TAB_X, TAB_Y, LEFT_W, TAB_H + PAGE_H,
-                                ("Edit", "Animation", "Canvas"), TAB_H,
-                                C_TOP, C_BG)
+                                ("Edit", "Animation", "Canvas", "Hitboxes"),
+                                TAB_H, C_TOP, C_BG)
         root.add(self.tabs)
         ep = self.epage = self.tabs.page(0)
         fp = self.fpage = self.tabs.page(1)
         cp_ = self.cpage = self.tabs.page(2)
+        hp = self.hpage = self.tabs.page(HB_TAB)
         fp.add(surfer.rect(0, 0, LEFT_W, PAGE_H, C_BG))
         ep.add(surfer.rect(0, 0, LEFT_W, PAGE_H, C_BG))
         cp_.add(surfer.rect(0, 0, LEFT_W, PAGE_H, C_BG))
+        hp.add(surfer.rect(0, 0, LEFT_W, PAGE_H, C_BG))
 
         # The native pane is one IMAGE — the picture and the rectangle
         # showing where the grid is looking, both baked into it, because
@@ -508,6 +555,7 @@ class Pixie(ui.App):
 
         self.build_tools()
         self.build_canvas()
+        self.build_hitboxes()
         # THE ANTS MARCH on an app timer: suspended backgrounded, dead
         # on quit, and only doing work while a selection is up.
         self.ui.every(120, self._ants_tick)
@@ -658,7 +706,8 @@ class Pixie(ui.App):
                     stem = stem[:-1]
                 base = (stem.rstrip("_-") or "anim") + ".png"
             self.path = base
-            self.adopt(surfer.image(data), base, info)
+            self.adopt(surfer.image(data), base, info,
+                       boxes=anim.hitboxes(data))
             self.say("%s — Save writes it to %s" % (self.name, base))
         except Exception as e:                            # noqa: BLE001
             self.say("could not decode it: %s" % e)
@@ -672,7 +721,8 @@ class Pixie(ui.App):
             self.say("could not open %s: %s" % (path, e))
             return False
         self.path = path
-        self.adopt(img, path.rsplit("/", 1)[-1], anim.info(data))
+        self.adopt(img, path.rsplit("/", 1)[-1], anim.info(data),
+                   boxes=anim.hitboxes(data))
         # Remembered, so quitting and coming back opens what you were
         # looking at — and REPLACING what atlas may have left there,
         # because the last thing opened is the answer to "what am I
@@ -680,14 +730,16 @@ class Pixie(ui.App):
         self.ui.save_data({"file": path})
         return True
 
-    def adopt(self, img, name, info=None):
+    def adopt(self, img, name, info=None, boxes=None):
         """Take a decoded picture and point everything at it.
 
         `info` is anim.info() of the bytes it came from — None for an
         ordinary sprite, and the frame count for an animated asset, which
         is the ONE thing that cannot be recovered from the pixels: a
         240x36 image is five 48x36 cels or one wide drawing, and only the
-        file says which.
+        file says which. `boxes` is anim.hitboxes() of the same bytes,
+        the file's other per-picture fact — read by whoever held the
+        bytes, because a decoded Image cannot answer for its chunks.
 
         SPRITES FIRST, THEN IMAGES. A sprite is an image plus a
         rectangle, so one left in the tree after its image is destroyed
@@ -729,6 +781,13 @@ class Pixie(ui.App):
         self.build_strip()
         self.dirty = True
         self._cv_fields()
+        # The HITBOXES are per FILE — every cel shares them — and lists,
+        # because the tab's buttons nudge them in place.
+        self.hbs = [list(b) for b in (boxes or [])][:MAX_HB]
+        self.hb_sel = 0 if self.hbs else None
+        self.hb_drag = None
+        self.hb_first = 0
+        self.build_hb_rows()
         # A HINT, never a behaviour: a wide picture whose width is an
         # exact multiple of its height is what a sprite sheet usually
         # looks like — Piskel exports one with no metadata anywhere —
@@ -1360,6 +1419,208 @@ class Pixie(ui.App):
             self._cel_map(lambda dx, dy: (dx, fh - 1 - dy))
         self.say("mirrored frame %d" % (self.cel + 1))
 
+    # ---- the Hitboxes tab: the file's collision boxes
+    def build_hitboxes(self):
+        """The Hitboxes page: the list, the steppers, and the nudge
+        buttons — all acting on the box the list has selected.
+
+        The boxes themselves are DRAWN on the grid (a one-finger drag
+        rubber-bands one, the Edit tab's bargain — the pinch still pans
+        and zooms), and they are per FILE: every cel shares them, which
+        is sprite.hitboxes' contract. Offsets live in the unrotated
+        frame and may be negative or past the frame's edge — a reach
+        that sticks out of the picture — which is why the outlines ride
+        the screen-space overlay and never flat."""
+        hp = self.hpage
+        hp.add(surfer.label("drag on the grid to draw a box", 6, 4,
+                            C_DIM, ui.FONT_SMALL))
+        self.hb_count = surfer.label("", 6, 24, C_TEXT, ui.FONT_SMALL)
+        hp.add(self.hb_count)
+        self.hb_ctl = {}
+
+        def btn(name, x, y, w, h, lbl, *want):
+            b = surfer.button(x, y, w, h, lbl)
+            b.callback = lambda _v, a=want: self.ask(*a)
+            hp.add(b)
+            self.hb_ctl[name] = (PAGE_OX + x, PAGE_OY + y, w, h)
+
+        # The steppers are the door to a row past the window — the
+        # strip's rule: a tap only reaches the rows drawn.
+        yb = HB_ROWS_Y + HB_SHOW * HB_ROW_H + 6
+        btn("prev", 4, yb, 100, 38, "prev", "hb_step", -1)
+        btn("next", 112, yb, 100, 38, "next", "hb_step", 1)
+        for k, (lbl, dx, dy) in enumerate((("x-", -1, 0), ("x+", 1, 0),
+                                           ("y-", 0, -1), ("y+", 0, 1))):
+            btn(lbl, 4 + k * 82, yb + 46, 78, 40, lbl, "hb_move", (dx, dy))
+        for k, (lbl, dw, dh) in enumerate((("w-", -1, 0), ("w+", 1, 0),
+                                           ("h-", 0, -1), ("h+", 0, 1))):
+            btn(lbl, 4 + k * 82, yb + 92, 78, 40, lbl, "hb_size", (dw, dh))
+        btn("delete", 4, yb + 138, 160, 40, "delete box", "hb_del")
+        self.build_hb_rows()
+
+    def build_hb_rows(self):
+        """The list, rebuilt whole on any change — a keystroke rate,
+        not a frame rate. Each row is a GROUP with the handler on the
+        group (the tappable-row rule), and the window FOLLOWS the
+        selection, the strip's rule, so the steppers reach every box."""
+        if self.hb_count is None:
+            return
+        for n in self.hb_rows:
+            (n.node if hasattr(n, "node") else n).destroy()
+        del self.hb_rows[:]
+        self.hb_row_ctl = []
+        self.hb_shown = []
+        n = len(self.hbs)
+        if self.art is None:
+            self.hb_count.set_text("open a picture first")
+        elif not n:
+            self.hb_count.set_text("no boxes - drag on the grid")
+        else:
+            self.hb_count.set_text("%d of %d boxes" % (n, MAX_HB))
+        if self.hb_sel is not None:
+            if self.hb_sel < self.hb_first:
+                self.hb_first = self.hb_sel
+            elif self.hb_sel >= self.hb_first + HB_SHOW:
+                self.hb_first = self.hb_sel - HB_SHOW + 1
+        self.hb_first = max(0, min(self.hb_first, max(0, n - HB_SHOW)))
+        rw, rh = LEFT_W - 8, HB_ROW_H - 2
+        for k in range(HB_SHOW):
+            i = self.hb_first + k
+            if i >= n:
+                break
+            b = self.hbs[i]
+            y = HB_ROWS_Y + k * HB_ROW_H
+            g = surfer.group(4, y)
+            g.set_clip(rw, rh)
+            g.add(surfer.rect(0, 0, rw, rh,
+                              C_SEL if i == self.hb_sel else C_PANE))
+            g.add(surfer.label("%d   at %d,%d   %dx%d"
+                               % (i + 1, b[0], b[1], b[2], b[3]),
+                               10, (rh - 17) // 2, C_TEXT, ui.FONT_SMALL))
+            down = [0, 0]
+
+            def _tap(phase, tx, ty, _i=i, _d=down):
+                if phase == surfer.TOUCH_DOWN:
+                    _d[0], _d[1] = tx, ty
+                elif phase == surfer.TOUCH_UP:
+                    ddx, ddy = tx - _d[0], ty - _d[1]
+                    if ddx * ddx + ddy * ddy < 36:
+                        # ASK: acting here rebuilds the very group the
+                        # dispatch is walking.
+                        self.ask("hb_sel", _i)
+            g.on_touch = _tap
+            self.hpage.add(g)
+            self.hb_rows.append(g)
+            self.hb_shown.append(i)
+            self.hb_row_ctl.append((i, PAGE_OX + 4, PAGE_OY + y, rw, rh))
+
+    def hb_active(self):
+        """Is a one-finger drag on the grid drawing a HITBOX right now?"""
+        return self.tabs.value == HB_TAB and self.art is not None
+
+    def _hb_at(self, x, y):
+        """Screen point -> frame pixel, UNCLAMPED — a hitbox may hang
+        past the picture (negative offsets are legal), so unlike
+        _cel_at this answers everywhere in the box."""
+        fx = self.vx + (x - BOX_X) / self.cell
+        fy = self.vy + (y - BOX_Y) / self.cell
+        return (int(math.floor(fx)), int(math.floor(fy)))
+
+    def hb_drag_to(self, x, y):
+        p = self._hb_at(x, y)
+        if self.hb_drag is None:
+            self.hb_drag = {"a": p, "b": p}
+        else:
+            self.hb_drag["b"] = p
+        self._band_render()       # the rubber band, on the overlay
+
+    def hb_drag_end(self):
+        """Release: a drag banks a new box; a TAP selects the box under
+        the finger instead, newest first — the topmost of a stack."""
+        d = self.hb_drag
+        self.hb_drag = None
+        if d is None:
+            return
+        ax, ay = d["a"]
+        bx, by = d["b"]
+        x0, y0 = min(ax, bx), min(ay, by)
+        w, h = abs(bx - ax) + 1, abs(by - ay) + 1
+        if w == 1 and h == 1:
+            for i in range(len(self.hbs) - 1, -1, -1):
+                hx, hy, hw, hh = self.hbs[i]
+                if hx <= x0 < hx + hw and hy <= y0 < hy + hh:
+                    self.hb_sel = i
+                    self.build_hb_rows()
+                    break
+            self._band_render()
+            return
+        if len(self.hbs) >= MAX_HB:
+            self.say("%d boxes is the ceiling" % MAX_HB)
+            self._band_render()
+            return
+        self.hbs.append([x0, y0, w, h])
+        self.hb_sel = len(self.hbs) - 1
+        self.dirty_doc = True
+        self.build_hb_rows()
+        self._band_render()
+
+    def hb_change(self, dx, dy, dw, dh):
+        """Nudge or resize the selected box, a pixel a tap. No clamp on
+        the position — outside the frame is legal — and a side never
+        goes under one."""
+        if self.hb_sel is None or self.hb_sel >= len(self.hbs):
+            self.say("no box selected - drag on the grid to draw one")
+            return
+        b = self.hbs[self.hb_sel]
+        b[0] += dx
+        b[1] += dy
+        b[2] = max(1, b[2] + dw)
+        b[3] = max(1, b[3] + dh)
+        self.dirty_doc = True
+        self.build_hb_rows()
+        self._band_render()
+
+    def hb_del(self):
+        if self.hb_sel is None or self.hb_sel >= len(self.hbs):
+            self.say("no box selected")
+            return
+        self.hbs.pop(self.hb_sel)
+        self.hb_sel = (min(self.hb_sel, len(self.hbs) - 1)
+                       if self.hbs else None)
+        self.dirty_doc = True
+        self.build_hb_rows()
+        self._band_render()
+
+    def _hb_outline(self, mv, stride, b, col):
+        """One box as a 2 px screen-space outline on the overlay,
+        clipped to the window — a box hanging past the picture still
+        shows the part that is on screen. Spans recorded like the
+        band's, so the next render clears exactly what this wrote."""
+        cell = self.cell
+        x0 = int((b[0] - self.vx) * cell)
+        y0 = int((b[1] - self.vy) * cell)
+        x1 = int((b[0] + b[2] - self.vx) * cell) - 1
+        y1 = int((b[1] + b[3] - self.vy) * cell) - 1
+        cx0, cx1 = max(0, x0), min(BOX_W - 1, x1)
+        cy0, cy1 = max(0, y0), min(BOX_H - 1, y1)
+        if cx1 < cx0 or cy1 < cy0:
+            return
+        span = (cx1 - cx0 + 1) * 4
+        row = col * (cx1 - cx0 + 1)
+        for yy in (y0, y0 + 1, y1 - 1, y1):
+            if not (cy0 <= yy <= cy1):
+                continue
+            o = yy * stride + cx0 * 4
+            mv[o:o + span] = row
+            self.ov_spans.append((o, span))
+        for xx in (x0, x0 + 1, x1 - 1, x1):
+            if not (cx0 <= xx <= cx1):
+                continue
+            for yy in range(cy0, cy1 + 1):
+                o = yy * stride + xx * 4
+                mv[o:o + 4] = col
+                self.ov_spans.append((o, 4))
+
     def editing(self):
         """Is a one-finger drag a BRUSH right now? Only on the Edit tab,
         with something open, with a tool that draws — `hand` keeps the
@@ -1769,6 +2030,23 @@ class Pixie(ui.App):
                 hline(by1 - 1)
                 vline(bx0)
                 vline(bx1 - 1)
+        # THE HITBOX OUTLINES, on the same overlay and only on their
+        # own tab — over the pixels they would be noise. Screen space
+        # because a box may hang PAST the frame (negative offsets are
+        # legal), which a band drawn in flat could never show: flat
+        # only covers the frame's own pixels.
+        if self.tabs.value == HB_TAB and self.flat is not None:
+            for i, b in enumerate(self.hbs):
+                self._hb_outline(mv, stride, b,
+                                 HB_SELB if i == self.hb_sel else HB_BOXB)
+            d = self.hb_drag
+            if d is not None:
+                ax, ay = d["a"]
+                bx2, by2 = d["b"]
+                self._hb_outline(mv, stride,
+                                 (min(ax, bx2), min(ay, by2),
+                                  abs(bx2 - ax) + 1, abs(by2 - ay) + 1),
+                                 HB_SELB)
         if had or self.ov_spans:
             self.ov.flush()
             self.ovsp.damage()
@@ -2060,6 +2338,9 @@ class Pixie(ui.App):
             meta = dict(self.meta)
             meta["frames"] = self.frames
             data = anim.tag(data, meta)
+        # The boxes ride every save; an empty list REMOVES the chunk, so
+        # a picture with no boxes reads like one that never had any.
+        data = anim.tag_hitboxes(data, [tuple(b) for b in self.hbs])
         with open(path, "wb") as f:
             f.write(data)
         fs.sync()
@@ -2689,6 +2970,11 @@ class Pixie(ui.App):
                 self._drop_sel()
                 self._band_render()
                 self._push_snap()
+            if self.hb_drag is not None:
+                # ...and a box in flight vanishes uncommitted, the
+                # shape tools' rule for a second finger.
+                self.hb_drag = None
+                self._band_render()
             (ax, ay), (bx, by) = mine[0], mine[1]
             dx, dy = bx - ax, by - ay
             d = (dx * dx + dy * dy) ** 0.5
@@ -2712,6 +2998,12 @@ class Pixie(ui.App):
             if self.editing():
                 self.g1 = None
                 self.stroke_to(x, y)
+            elif self.hb_active():
+                # ON THE HITBOXES TAB A FINGER DRAWS A BOX — the Edit
+                # tab's bargain: the pinch still pans and zooms, so
+                # nothing is lost, only defaulted differently.
+                self.g1 = None
+                self.hb_drag_to(x, y)
             else:
                 if self.g1 is not None:
                     self.pan(x - self.g1[0], y - self.g1[1])
@@ -2720,6 +3012,8 @@ class Pixie(ui.App):
             self.g1 = self.g2 = None
             if self.stroke is not None:
                 self.stroke_end()
+            if self.hb_drag is not None:
+                self.hb_drag_end()
 
     def scrolled(self, evs):
         """A wheel over the box zooms it, about the pointer.
@@ -2804,6 +3098,15 @@ class Pixie(ui.App):
                 self.pan(0, -(BOX_H // 10))
 
     def frame(self):
+        # THE OUTLINES FOLLOW THE TAB, and nothing else notices a tab
+        # change — the tabs widget owns the page switch and tells nobody.
+        # Entering the Hitboxes tab puts the boxes up; leaving takes
+        # them down and drops a box in flight.
+        if self.tabs.value != self._last_tab:
+            self._last_tab = self.tabs.value
+            self.hb_drag = None
+            self._band_render()
+            self.dirty = True
         # A strip button ASKS and this acts, one frame later: those
         # handlers run inside surfer's touch dispatch and every one of
         # them rebuilds the very group being walked. The launcher's rule,
@@ -2861,6 +3164,22 @@ class Pixie(ui.App):
                 self.cv_rot(arg)
             elif what == "cv_flip":
                 self.cv_flip(arg)
+            elif what == "hb_sel":
+                self.hb_sel = arg
+                self.build_hb_rows()
+                self._band_render()
+            elif what == "hb_step":
+                if self.hbs:
+                    cur = self.hb_sel if self.hb_sel is not None else 0
+                    self.hb_sel = max(0, min(len(self.hbs) - 1, cur + arg))
+                    self.build_hb_rows()
+                    self._band_render()
+            elif what == "hb_move":
+                self.hb_change(arg[0], arg[1], 0, 0)
+            elif what == "hb_size":
+                self.hb_change(0, 0, arg[0], arg[1])
+            elif what == "hb_del":
+                self.hb_del()
             elif what == "cv_focus":
                 self.cv_focus = arg
                 for ti in (self.cv_w, self.cv_h):
