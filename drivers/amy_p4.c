@@ -231,10 +231,23 @@ static void cv_read_task(void *arg)
                          + AMY_SAMPLE_RATE / 2) / AMY_SAMPLE_RATE;
     if (period == 0) period = 1;
     TickType_t last = xTaskGetTickCount();
+    /* A chip that answered the boot probe and then NACKs at runtime is a
+     * loose jumper or a probe false-positive, and this task must not
+     * spend the rest of the session failing at block rate on the shared
+     * shell bus: the config write is the canary (fail it and the scan is
+     * skipped whole), and a few consecutive failed scans disable CV-in
+     * for the session -- one printed line, task gone. cv_in() then
+     * raises "no CV", which is the honest answer. */
+    int bad_scans = 0;
     for (;;) {
         for (uint8_t ch = 0; ch < 2; ch++) {
-            ads1015_write(ADS1015_REG_CONFIG,
-                          ADS1015_CFG_BASE | (ADS1015_MUX_SINGLE0 | (ch << 12)));
+            if (ads1015_write(ADS1015_REG_CONFIG,
+                              ADS1015_CFG_BASE
+                              | (ADS1015_MUX_SINGLE0 | (ch << 12))) != ESP_OK) {
+                bad_scans++;
+                break;
+            }
+            bad_scans = 0;
             /* wait out the ~0.3 ms conversion; bounded so a missing ADC
              * can't wedge the task */
             for (int i = 0; i < 20; i++) {
@@ -246,6 +259,11 @@ static void cv_read_task(void *arg)
             /* map [min, max] -> [-5 V, +5 V] */
             cv_cached[ch] = (((float)(raw - min)) / (float)(max - min)) * 10.0f
                             - 5.0f;
+        }
+        if (bad_scans >= 4) {
+            printf("amy: CV ADC stopped answering, cv_in disabled\n");
+            cv_adc = false;
+            vTaskDelete(NULL);
         }
         xTaskDelayUntil(&last, period);
     }
