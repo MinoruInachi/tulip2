@@ -2117,6 +2117,25 @@ def alert_open():
     return _alert[0] is not None
 
 
+def chrome_grabbing():
+    """Is MACHINE CHROME intercepting the glass right now — the Apps
+    launcher, a file picker, or an alert?
+
+    This is the question a POLLED app must ask, and only a polled one.
+    `surfer.touches()` reports the raw finger from the HAL: it does not
+    know the launcher panel is drawn on top of the app, that a pick has
+    a scrim, or that dispatch already handed the tap to a bar button.
+    So an app that reads it (pixie, pattern, voices...) draws UNDER the
+    launcher a note nobody meant. A DISPATCHED app never sees this — the
+    chrome is a sibling above it and eats the touch on the way up — so
+    this exists for the poll alone. Drain the poll while it is true; do
+    not act on it. (The task bar strip itself is not chrome that grabs:
+    it sits below APP_H, so a tap on it is outside any app's own area to
+    begin with — this is about the modals the bar OPENS.)"""
+    return _popup[0] is not None or _pick[0] is not None \
+        or _alert[0] is not None
+
+
 def _ask_dismiss():
     _alert[2] = True
 

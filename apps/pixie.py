@@ -3221,7 +3221,10 @@ class Pixie(ui.App):
         # canvas the moment it closes. The Cels sheet is the same bargain:
         # its scrim swallows the DISPATCHED touches, but gestures() POLLS
         # the contact list and the wheel and would pan straight through it.
-        if not ui.pick_open() and not self.sheet:
+        # ui.chrome_grabbing() is that same bargain for the MACHINE's
+        # chrome — the Apps launcher, an alert — which a poll draws
+        # under exactly as it would the picker.
+        if not ui.chrome_grabbing() and not self.sheet:
             self.gestures(surfer.touches())
             self.scrolled(surfer.wheel())
             self.keys()

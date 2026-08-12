@@ -2167,7 +2167,14 @@ class Pattern(ui.App):
             # on while the roll is the page in front and no chooser is
             # over it; gest() with an empty list is how an in-flight
             # drag ends cleanly when the chooser opens mid-hold.
-            live = current[0] == "roll" and not chooser_up[0]
+            # The chooser is ours; the launcher, a pick or an alert are
+            # the MACHINE's chrome over us — and touches() reports the
+            # raw finger through all of them, so a tap on a launcher row
+            # would draw a note on the roll underneath. Drain (gest with
+            # an empty list ends any in-flight drag cleanly) rather than
+            # act while any of them owns the glass.
+            live = current[0] == "roll" and not chooser_up[0] \
+                and not ui.chrome_grabbing()
             evs = surfer.wheel()
             if live:
                 wheeled(evs)
