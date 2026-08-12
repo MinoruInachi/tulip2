@@ -671,6 +671,39 @@ def app_folder(name):
 _launching = [None]
 
 
+def _drop_user_modules():
+    """Drop from sys.modules every COMPANION module the user keeps in
+    their own directory, so a re-launch re-reads an edited one exactly
+    the way it already re-reads main.py.
+
+    Douglas's report: `import my_tune` at the top of an app, edit
+    my_tune.py, relaunch — and the second import hands back the copy
+    from the first run (Python caches every import in sys.modules), so
+    the edit is invisible. The machine already drops the app's ENTRY
+    module (main/assets, or the plain name) below; this closes the gap
+    for the modules that entry then imports.
+
+    Only the USER'S OWN files, decided by __file__: relative (found via
+    the cwd, which fs.setup() made the user directory) or under
+    fs.root(). The frozen environment — synth, ui, surfer, amy — has no
+    __file__ on device and web and lives outside root() on the desktop
+    (in the repo), so it is never touched, which is what MUST stay
+    cached: re-importing synth would reset the whole allocation
+    registry. A still-running app that holds one of these modules keeps
+    its object (the binding is not sys.modules); only the next import
+    re-reads."""
+    try:
+        import fs
+        root = fs.root()
+    except Exception:
+        return
+    for nm in list(sys.modules):
+        m = sys.modules.get(nm)
+        f = getattr(m, "__file__", None)
+        if f and (f[0] != "/" or f.startswith(root)):
+            del sys.modules[nm]
+
+
 def _launch(name):
     """Run an app's code: a folder's main.py, or a plain module.
 
@@ -679,7 +712,12 @@ def _launch(name):
     module called `main`, which is fine because only one is being
     imported at a time — the SCREEN each builds is what persists, and
     that is named after the app rather than after the module.
+
+    Every companion the app imports is dropped too (see
+    _drop_user_modules), so an edited `my_tune.py` beside the app is
+    re-read on relaunch the same way main.py is.
     """
+    _drop_user_modules()
     folder = app_folder(name)
     if folder is None:
         sys.modules.pop(name, None)
