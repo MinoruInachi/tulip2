@@ -863,7 +863,12 @@ AMY_WEB_SRC += $(AMY_DRUMS_C)
 # in the browser turned out to be. The desktop has always set it
 # (bindings/tulip5/micropython.mk); this build did not, and the two must
 # agree or a kit sounds different depending on where you opened it.
+# AMY_QUIET: amy's runtime diagnostics compiled out, the device build's
+# rule (micropython.cmake) — in a browser they land in the console from
+# inside the ScriptProcessorNode audio path, which runs on the MAIN
+# thread here. Fatal prints ignore the flag.
 AMY_WEB_CFLAGS := -std=gnu11 -Os -DNDEBUG -DAMY_WAVETABLE=1 -DGAMMA9001=1 \
+	-DAMY_QUIET=1 \
 	-I$(AMY)/src \
 	-Wno-macro-redefined -Wno-strict-aliasing -Wno-double-promotion \
 	-Wno-float-conversion -Wno-sign-compare -Wno-unused-parameter \
