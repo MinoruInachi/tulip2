@@ -746,7 +746,6 @@ class Synth(_Alloc):
         # Allocated here (not at first send) so volume() works on an
         # app that has not played a note yet.
         self.bus = _bus_for(self.tag)
-        self._bus_again = False
         if patch is not None:
             kw["patch"] = patch
         if kw:
@@ -758,22 +757,19 @@ class Synth(_Alloc):
         later still gets the voices it asked for and lands on its own
         bus.
 
-        ANY RECONFIGURE IS CHASED BY A STANDALONE bus MESSAGE, and that
-        is measured, not taste. amy routes audio by the OSC's bus, and
-        (re)loading a patch rebuilds the voices' oscs on bus 0: a bus
-        riding IN the setup message registers on the instrument but
-        never reaches freshly-built oscs (peak 0.185 through a
-        zeroed bus — amy 1.2.136), while `synth=n, bus=b` on its own
-        fans out per-osc BUS deltas and measures 0.000. So every send
-        that carries patch, patch_string or num_voices — a sample
-        change, a chooser pick, an import — is followed by one; without
-        it the first re-patch dropped the app onto shared bus 0, where
-        everybody's FX colour everybody (reported from the bench as
-        pattern's Juno chorus on gamma's drums)."""
+        A RE-PATCH KEEPS ITS BUS UPSTREAM NOW (shorepine/amy#1088, in
+        1.2.139): a patch load inherits the instrument's standing bus
+        and re-routes the rebuilt oscs, and the patch's own FX (a Juno
+        patch's chorus) land on that bus too — so the standalone bus
+        message this send used to chase every reconfigure with is gone.
+        The bus is stated ONCE, in the first configured send; amy keeps
+        it from there. The FLAGS are not so lucky — see below."""
         self._check()
         if not self.configured:
             self.configured = True
             kw["num_voices"] = self.polyphony
+            if self.bus is not None:
+                kw.setdefault("bus", self.bus)
             if "patch" in kw:
                 self.patch = kw["patch"]
         reconf = ("patch" in kw or "patch_string" in kw
@@ -788,21 +784,11 @@ class Synth(_Alloc):
             # each (BENCH.md 2026-08-12). OR'd rather than defaulted, and
             # on every RECONFIGURE rather than only the first send,
             # because a patch load rebuilds the instrument with flags
-            # reset to 0 (amy patches.c) — a flag sent once would vanish
-            # with the first sample change.
+            # reset to 0 (amy patches.c, unlike the bus it now inherits)
+            # — a flag sent once would vanish with the first sample
+            # change.
             kw["synth_flags"] = kw.get("synth_flags", 0) | _NO_NOTE_WARN
         _send(synth=self.number, **kw)
-        if self.bus is not None:
-            if reconf:
-                _send(synth=self.number, bus=self.bus)
-                # ...and once more with the NEXT send: in amy's first
-                # ~200ms an assert sent in the same breath as a voice
-                # rebuild can be lost (measured; every later one holds),
-                # and the next send is always comfortably later.
-                self._bus_again = True
-            elif self._bus_again:
-                self._bus_again = False
-                _send(synth=self.number, bus=self.bus)
 
     def all_off(self):
         """Note 0 velocity 0 is AMY's all-notes-off for an instrument."""
