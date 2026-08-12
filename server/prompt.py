@@ -171,7 +171,11 @@ Five hooks, all optional:
   wrong the moment the two nodes live in different groups, and a hidden
   or destroyed node still "collides" in your arithmetic while `hits()`
   already answers no. `apps/parallax.py` collides its ship this way:
-  `if self.ship.hits(saucer):` in `frame()`.
+  `if self.ship.hits(saucer):` in `frame()`. An INVISIBLE hitbox is a
+  clipped GROUP — `hb = surfer.group(x, y); hb.set_clip(w, h)` — which
+  draws nothing and collides as its box (the other node's ink still
+  counts). A fully transparent sprite never collides (no ink) and a
+  hidden node never collides, so neither of those is the way.
 
 # MicroPython, not CPython
 

@@ -806,6 +806,21 @@ Five rules that account for most surprises:
   takes no alpha. A translucent anything is pixels, not a node: draw it
   into an ARGB image and show that on a sprite — the recipe opens the
   Images section below.
+- **An INVISIBLE hitbox is a clipped GROUP.** `hits()` reads ink, so a
+  fully transparent sprite never collides — and `hidden` nodes never
+  collide either, so neither trick works. A group draws nothing at all
+  and collides as its clip box (the other node's ink still counts):
+
+  ```python
+  hb = surfer.group(x, y)
+  hb.set_clip(48, 48)          # the box hits() tests
+  parent.add(hb)               # rides a parent group like any child
+  if hb.hits(edible): ...
+  ```
+
+  For debugging, add a translucent poly-sprite INSIDE the group and
+  hide it for release — the group's collision does not change either
+  way.
 
 ---
 
