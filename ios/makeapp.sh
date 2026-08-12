@@ -62,6 +62,12 @@ cat > "$APP/Info.plist" <<'PLIST'
        tulip.py asks on first boot; c_amy.audio_in(True) is the ask. -->
   <key>NSMicrophoneUsageDescription</key>
   <string>Tulip uses the microphone for audio effect processing — filtering, delaying and granulating live sound through its synth.</string>
+  <!-- Apple's upload scanner (ITMS-90683) finds CoreBluetooth in the
+       binary — SDL2's hidapi joystick driver links it for BLE game
+       controllers — and wants a purpose string even though nothing
+       asks for Bluetooth unless a controller is paired. -->
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>Tulip uses Bluetooth to connect wireless game controllers and Bluetooth MIDI instruments.</string>
   <!-- Play AND record, so the mic does not force the whole machine into
        a recording-only session; mixWithOthers keeps other apps' audio
        alive alongside Tulip's. -->
