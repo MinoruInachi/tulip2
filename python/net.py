@@ -99,9 +99,12 @@ class Request:
         self._tls = None
         self._state = "dns"
         self._out = b""
-        self._buf = b""
+        self._buf = b""         # headers accumulate here, then body PARTS
+        self._parts = []        # body chunks; joined once at the end,
+        self._got = 0           # because += on a 9 MB bytes is O(n^2)
         self._hdr_done = False
         self._need = None       # Content-Length once the headers land
+        self._timeout_ms = timeout_ms or TIMEOUT_MS
         self._deadline = time.ticks_add(time.ticks_ms(),
                                         timeout_ms or TIMEOUT_MS)
         self._req_headers = headers or {}
@@ -137,7 +140,12 @@ class Request:
 
     @property
     def ok(self):
-        return self.status is not None and 200 <= self.status < 300
+        # error is checked FIRST: a request that got its 200 headers and
+        # then timed out mid-body has a status AND an error, and calling
+        # that ok is how a 9.5 MB download became a 3.7 KB file the
+        # world app expanded and reported as success.
+        return (self.error is None and self.status is not None
+                and 200 <= self.status < 300)
 
     def cancel(self):
         self._fail("cancelled")
@@ -370,7 +378,7 @@ def _start_web(r):
 def _pump(r):
     """Whatever will not block, then return. Never loops to completion."""
     if time.ticks_diff(time.ticks_ms(), r._deadline) > 0:
-        r._fail("timed out")
+        r._fail("timed out (%d bytes in)" % (r._got or len(r._buf)))
         return
 
     if r._state == "connect":
@@ -452,30 +460,49 @@ def _pump(r):
                 # b"" is EOF on a plain socket and AMBIGUOUS on TLS,
                 # where a record boundary can read as empty. With a
                 # Content-Length still unmet, believe the header and
-                # keep polling (the deadline bounds a real early close);
-                # this is what silently truncated a 9.5 MB body to its
-                # first 157 bytes, with status 200 and ok=True.
-                if r._need is not None and len(r._buf) < r._need:
+                # keep polling (the idle deadline bounds a real early
+                # close); this is what silently truncated a 9.5 MB body
+                # to its first 157 bytes, with status 200 and ok=True.
+                if r._need is not None and r._got < r._need:
                     return
-                _parse(r)
+                _assemble(r)
                 r._finish()
                 return
-            r._buf += chunk
-            if not r._hdr_done and b"\r\n\r\n" in r._buf:
-                _parse(r)
+            # PROGRESS RESETS THE CLOCK: the timeout is how long a
+            # transfer may STALL, not how long it may take — a slow
+            # device pulling a big file must not be cut off mid-body
+            # for the crime of being a slow device.
+            r._deadline = time.ticks_add(time.ticks_ms(), r._timeout_ms)
+            if r._hdr_done:
+                r._parts.append(chunk)
+                r._got += len(chunk)
+            else:
+                r._buf += chunk
+                if b"\r\n\r\n" in r._buf:
+                    _parse(r)
             # Content-Length met is the END: finish now rather than
             # waiting for a close some proxies never send.
             if (r._hdr_done and r._need is not None
-                    and len(r._buf) >= r._need):
-                r.data = r._buf[:r._need]
+                    and r._got >= r._need):
+                _assemble(r)
+                r.data = r.data[:r._need]
                 r._finish()
                 return
         return
 
 
+def _assemble(r):
+    """The body, joined once. Chunks are kept as a LIST because
+    `buf += chunk` re-copies the whole buffer per append — quadratic,
+    and on a 9.5 MB body that is minutes of PSRAM memcpy on a P4."""
+    if not r._hdr_done:
+        _parse(r)
+        return
+    r.data = b"".join(r._parts) if r._parts else b""
+
+
 def _parse(r):
     if r._hdr_done:
-        r.data = r._buf
         return
     if b"\r\n\r\n" not in r._buf:
         r.data = r._buf
@@ -495,7 +522,9 @@ def _parse(r):
     except ValueError:
         r._need = None          # no length: the close ends the body
     r._hdr_done = True
-    r._buf = rest
+    r._parts = [rest] if rest else []
+    r._got = len(rest)
+    r._buf = b""
     r.data = rest
 
 

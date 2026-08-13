@@ -568,11 +568,15 @@ def _member_ok(name):
 
 
 def _mkdirs(path):
-    made = ""
+    # An ABSOLUTE path keeps its leading slash: the old join dropped it,
+    # so `_mkdirs("/sd/breaks")` from a REPL standing in /sd/breaks
+    # quietly built sd/breaks INSIDE it — junk directories wherever the
+    # cwd happened to be, found on the bench.
+    made = "/" if path.startswith("/") else ""
     for part in path.split("/"):
         if not part:
             continue
-        made = made + "/" + part if made else part
+        made = made + part if made in ("", "/") else made + "/" + part
         try:
             os.mkdir(made)
         except OSError:
@@ -621,6 +625,9 @@ def untar(data, dest):
         typ = chr(head[156]) if head[156] else "0"
         off += BLOCK
         body = data[off:off + size]
+        if len(body) < size:
+            break       # a TRUNCATED archive: stop rather than write
+                        # half a file that looks whole in a listing
         off += size + ((-size) % BLOCK)
         if typ not in ("0", "\0"):
             continue                        # only regular files

@@ -51,10 +51,15 @@ DIR = "data"
 
 
 def dir():
-    """The folder, with a trailing slash. fs.setup() has chdir'd into the
-    user directory by boot, so this stays relative and stays right on a
-    device where root() is '/'."""
-    return DIR + "/"
+    """The folder, ANCHORED at the user root with a trailing slash.
+
+    It was relative ("data/"), on the argument that fs.setup() chdir'd
+    into the user directory at boot — true, and wrong the moment
+    anything moves the cwd: `cd("/sd/breaks")` at the prompt and the
+    next app that saved its settings quietly built a data/ folder on
+    the card. This machine has ONE working directory and pysh moves it;
+    a drawer with a fixed home must spell that home out."""
+    return fs.root() + DIR + "/"
 
 
 def path(app):
@@ -62,7 +67,7 @@ def path(app):
 
 
 def _ensure():
-    fs.mkdir(DIR)
+    fs.mkdir(fs.root() + DIR)
 
 
 def saveable(obj):
@@ -145,7 +150,7 @@ def forget(app):
 def apps():
     """Every app with something saved, alphabetically."""
     try:
-        names = os.listdir(DIR)
+        names = os.listdir(dir())
     except OSError:
         return []
     return sorted(n[:-3] for n in names if n.endswith(".py"))
