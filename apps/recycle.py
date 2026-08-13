@@ -240,6 +240,21 @@ class Recycle(ui.App):
             scr.add(b)
             x += bw + 6
 
+        # play/stop share one spot: a button's legend is baked when it
+        # is made, so the label change IS two buttons with one hidden —
+        # atlas's drawn-button reasoning, done with whole widgets
+        self.play_b = surfer.button(x, 10, 52, 28, "play")
+        self.play_b.callback = lambda _v: self._toggle_play()
+        scr.add(self.play_b)
+        self.stop_b = surfer.button(x, 10, 52, 28, "stop")
+        self.stop_b.callback = lambda _v: self._toggle_play()
+        scr.add(self.stop_b)
+        self.stop_b.node.hidden = True
+        x += 52 + 6
+        self.playing = False
+        self.play_i = -1        # last hit triggered
+        self.play_t0 = 0        # synth.ticks_ms() at sample 0
+
         self.status = surfer.label("", x + 6, 16, C_TEXT, ui.FONT_SMALL)
         scr.add(self.status)
 
@@ -247,6 +262,14 @@ class Recycle(ui.App):
         self.img = surfer.image_new(W, WAVE_H)
         self.spr = surfer.sprite(self.img, 0, WAVE_Y)
         scr.add(self.spr)
+
+        # the playhead is a moved RECT, never part of the image: the
+        # image redraw is a per-column Python loop and the playhead
+        # moves every frame. A rect cannot be resized (rally's note)
+        # but .x_pos is writable, which is all a playhead needs.
+        self.ph = surfer.rect(0, WAVE_Y, 2, WAVE_H, C_TEXT)
+        self.ph.hidden = True
+        scr.add(self.ph)
 
         # a clipped group over the pane carries the touch handler: a
         # group with set_clip is hittable, and the sprite under it
@@ -279,6 +302,7 @@ class Recycle(ui.App):
         except (OSError, ValueError) as e:
             self._say("%s: %s" % (name, e))
             return
+        self._stop_play()       # the hits it was walking are going away
         self._unload_all()
         self.smp, self.rate = smp, rate
         self.name = name[:-4]
@@ -322,6 +346,51 @@ class Recycle(ui.App):
         self._say("%s: hit %d/%d  (%.0f ms)"
                   % (self.name, i + 1, len(self.hits),
                      1000 * (b - a) / self.rate))
+
+    # ---- the transport ----------------------------------------------
+    def _toggle_play(self):
+        if self.playing:
+            self._stop_play()
+        elif len(self.smp):
+            self.playing = True
+            self.play_i = -1
+            self.play_t0 = synth.ticks_ms()
+            self.play_b.node.hidden = True
+            self.stop_b.node.hidden = False
+
+    def _stop_play(self):
+        self.playing = False
+        self.play_b.node.hidden = False
+        self.stop_b.node.hidden = True
+        self.ph.hidden = True
+
+    def _play_tick(self):
+        """Retrigger each hit as the clock reaches it. The clock is
+        synth.ticks_ms() — audio time, so the slices land where the
+        record put them — and a stalled frame fires the LATEST due hit
+        once rather than the backlog (the timers' no-burst rule: a
+        machine-gun of missed slices is worse than a dropped one)."""
+        pos = (synth.ticks_ms() - self.play_t0) * self.rate // 1000
+        if pos >= len(self.smp):
+            self._stop_play()
+            self._say("%s: done" % self.name)
+            return
+        nxt = self.play_i
+        while nxt + 1 < len(self.hits) and self.hits[nxt + 1] <= pos:
+            nxt += 1
+        if nxt != self.play_i:
+            self.play_i = nxt
+            self._play(nxt)
+        # one hit of lookahead, so the wire transfer for the NEXT
+        # slice happens while this one sounds instead of late
+        if self.play_i + 1 < len(self.hits):
+            self._ensure_loaded(self.play_i + 1)
+        x = (pos - self.view_s) * W // self.view_n if self.view_n else -1
+        if 0 <= x < W:
+            self.ph.x_pos = x
+            self.ph.hidden = False
+        else:
+            self.ph.hidden = True
 
     # ---- view -------------------------------------------------------
     def _fit(self):
@@ -486,6 +555,8 @@ class Recycle(ui.App):
         for (wx, wy, dx, dy) in surfer.wheel():
             if WAVE_Y <= wy <= WAVE_Y + WAVE_H and dy:
                 self._zoom(1.3 if dy < 0 else 1 / 1.3, wx)
+        if self.playing:
+            self._play_tick()
         if self.dirty:
             self._redraw()
         return True
@@ -495,6 +566,11 @@ class Recycle(ui.App):
         self.status.set_text(s[:44])
 
     def deactivate(self):
+        # an instrument, not a music box: the walk is driven from
+        # frame(), which stops here — but the CLOCK would not, and
+        # coming back to a break that silently skipped ahead reads as
+        # broken. Stop honestly instead.
+        self._stop_play()
         snd.mute()
 
     def activate(self):
