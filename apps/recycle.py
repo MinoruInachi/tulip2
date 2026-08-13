@@ -299,7 +299,9 @@ class Recycle(ui.App):
             8, HINT_Y, C_DIM, ui.FONT_SMALL))
 
         if not names:
-            self._say("no breaks/ folder in %s" % os.getcwd())
+            # the empty state is every fresh machine, so it says where
+            # breaks come from rather than only what is missing
+            self._say("no breaks yet - download 'breaks' from world")
         else:
             self._say("pick a break")
         self._redraw()
