@@ -7,11 +7,20 @@
     sd.info()                  # (bytes_total, bytes_free)
     sd.umount()
 
-**NOT MOUNTED AT BOOT, deliberately.** fs.setup() chdirs into the user's
-directory and puts it on sys.path; a card mounted there too would make
-`import foo` depend on what somebody left in a slot, and a card pulled
-while the cwd is inside it leaves the machine standing in a directory
-that no longer exists. So this is something you ask for.
+**MOUNTED AT BOOT NOW (2026-08-13), because the internal flash is
+small and the card is where big things live** — breaks, ROMs, whole
+apps downloaded from World. fs.setup() calls `boot()`, which mounts
+quietly if a card answers and stays silent if none does. What survives
+of the old caution is WHERE: the card is `/sd` and never the working
+directory, so the cwd can never stand on a pulled card, and `/sd` goes
+at the END of sys.path, so a name on the card can never shadow the
+frozen environment or the user's own drawer. `fs.roots()` is the
+data-folder twin of that path entry — anything that scans for content
+by convention (an app's folder, recycle's breaks/) walks it.
+
+On the desktop and web there is no slot; `TULIP_SD=/some/dir` makes
+that directory the card, which is what lets every one of the
+both-roots behaviours run headlessly.
 
 **THE CARD'S IO RAIL IS NOT THE SDMMC PERIPHERAL'S.** On the P4
 `SOC_SDMMC_IO_POWER_EXTERNAL` is 1 — an external supply powers the card,
@@ -39,7 +48,7 @@ put a UART TX on a card's data line. So 4 is the ceiling and 1 is the
 fallback for a marginal card or long wires.
 """
 import os
-import vfs
+import sys
 
 SLOT = 0            # the P4's IOMUX slot: CLK 43, CMD 44, D0-D3 39-42
 WIDTH = 4           # never 8 -- see the note above about MIDI on 46/47
@@ -48,6 +57,57 @@ MOUNT = "/sd"
 
 _card = None
 _rung = None      # (width, hz) that actually worked -- see rung()
+_path = None      # the ACTIVE mount point: /sd, or TULIP_SD's directory
+
+
+def path():
+    """The mounted card's directory, or None. This is the question to
+    ask — `MOUNT` is only where a real card goes, and on a desktop the
+    card is whatever TULIP_SD named."""
+    return _path
+
+
+def _pathify(p):
+    """Importability: the card and its lib/ go at the END of sys.path,
+    so nothing on a card can shadow the frozen environment or the
+    user's own drawer — running from the card is opt-in by name."""
+    for entry in (p, p + "/lib"):
+        if entry not in sys.path:
+            sys.path.append(entry)
+
+
+def _unpathify(p):
+    for entry in (p, p + "/lib"):
+        if entry in sys.path:
+            sys.path.remove(entry)
+
+
+def boot():
+    """fs.setup()'s call: mount if a card answers, silence if none.
+
+    Returns the mount point or None, and never raises — an empty slot
+    is the commonest state there is, not an error. `mount()` at the
+    prompt is where the real reason lives when a card that should work
+    does not."""
+    global _path
+    if _path is not None:
+        return _path
+    if sys.platform in ("linux", "darwin", "webassembly"):
+        # no slot here; TULIP_SD names a directory that plays the card
+        d = os.getenv("TULIP_SD") if hasattr(os, "getenv") else None
+        if d:
+            try:
+                os.stat(d)
+            except OSError:
+                return None
+            _path = d.rstrip("/")
+            _pathify(_path)
+            return _path
+        return None
+    try:
+        return mount()
+    except Exception:           # noqa: BLE001 -- empty slot, bad card
+        return None
 
 
 def rung():
@@ -74,7 +134,7 @@ def mount(path=MOUNT, width=WIDTH, freq=FREQ, fallback=True):
     `fallback=False` tries ONLY the width and freq asked for, which is how
     you find out whether the top rung actually works rather than letting
     the ladder paper over it."""
-    global _card, _rung
+    global _card, _rung, _path
     if _card is not None:
         return path
 
@@ -88,6 +148,7 @@ def mount(path=MOUNT, width=WIDTH, freq=FREQ, fallback=True):
         pass            # a build without the shim; the board may not need it
 
     import machine
+    import vfs
     # THE MOUNT IS PART OF THE ATTEMPT, not something that happens after
     # a successful one. A card CONSTRUCTS at 40 MHz and then fails to
     # READ at it -- SDCard() only negotiates, and the first actual block
@@ -111,6 +172,8 @@ def mount(path=MOUNT, width=WIDTH, freq=FREQ, fallback=True):
             vfs.mount(card, path)
             _card = card
             _rung = (w, f)
+            _path = path
+            _pathify(path)
             if (w, f) != (width, freq):
                 print("sd: fell back to %d-bit/%d Hz (asked %d-bit/%d)"
                       % (w, f, width, freq))
@@ -131,10 +194,13 @@ def mount(path=MOUNT, width=WIDTH, freq=FREQ, fallback=True):
 
 def umount(path=MOUNT):
     """Unmount and release the card. Safe to call when nothing is mounted."""
-    global _card, _rung
+    global _card, _rung, _path
+    _unpathify(path)
+    _path = None
     try:
+        import vfs
         vfs.umount(path)
-    except OSError:
+    except (ImportError, OSError):
         pass
     if _card is not None:
         try:
@@ -191,7 +257,7 @@ def buffer(n):
 
 
 def mounted():
-    return _card is not None
+    return _path is not None
 
 
 def info(path=MOUNT):

@@ -75,7 +75,8 @@ else:
 # has to change: the caps below are about a dead address, and a caller
 # passing a bigger number is a caller who knows the difference.
 TIMEOUT_MS = 15000
-CHUNK = 512                  # bytes to try per poll; a frame's worth
+CHUNK = 4096                 # bytes per read; recv drains a bounded LOOP
+                             # of these per poll, so this is not the rate
 
 _dns = {}                    # (host, port) -> sockaddr, for the session
 
@@ -100,6 +101,7 @@ class Request:
         self._out = b""
         self._buf = b""
         self._hdr_done = False
+        self._need = None       # Content-Length once the headers land
         self._deadline = time.ticks_add(time.ticks_ms(),
                                         timeout_ms or TIMEOUT_MS)
         self._req_headers = headers or {}
@@ -432,22 +434,42 @@ def _pump(r):
         return
 
     if r._state == "recv":
-        try:
-            chunk = sock.read(CHUNK)
-        except OSError as e:
-            if e.args[0] in (11, 35, -1, -2):
+        # Drain what is READY, not one chunk a frame: a single 512-byte
+        # read per poll capped every transfer at ~30 KB/s, which made a
+        # 9 MB World download a five-minute wait. Bounded, sshclient
+        # poll()'s rule — a firehose must not hold the frame loop.
+        for _ in range(64):
+            try:
+                chunk = sock.read(CHUNK)
+            except OSError as e:
+                if e.args[0] in (11, 35, -1, -2):
+                    return
+                r._fail("recv: %r" % (e,))
                 return
-            r._fail("recv: %r" % (e,))
-            return
-        if chunk is None:
-            return                     # non-blocking: nothing yet
-        if not chunk:
-            _parse(r)
-            r._finish()
-            return
-        r._buf += chunk
-        if not r._hdr_done and b"\r\n\r\n" in r._buf:
-            _parse(r)
+            if chunk is None:
+                return                 # non-blocking: nothing yet
+            if not chunk:
+                # b"" is EOF on a plain socket and AMBIGUOUS on TLS,
+                # where a record boundary can read as empty. With a
+                # Content-Length still unmet, believe the header and
+                # keep polling (the deadline bounds a real early close);
+                # this is what silently truncated a 9.5 MB body to its
+                # first 157 bytes, with status 200 and ok=True.
+                if r._need is not None and len(r._buf) < r._need:
+                    return
+                _parse(r)
+                r._finish()
+                return
+            r._buf += chunk
+            if not r._hdr_done and b"\r\n\r\n" in r._buf:
+                _parse(r)
+            # Content-Length met is the END: finish now rather than
+            # waiting for a close some proxies never send.
+            if (r._hdr_done and r._need is not None
+                    and len(r._buf) >= r._need):
+                r.data = r._buf[:r._need]
+                r._finish()
+                return
         return
 
 
@@ -468,6 +490,10 @@ def _parse(r):
         if ":" in line:
             k, v = line.split(":", 1)
             r.headers[k.strip().lower()] = v.strip()
+    try:
+        r._need = int(r.headers.get("content-length", ""))
+    except ValueError:
+        r._need = None          # no length: the close ends the body
     r._hdr_done = True
     r._buf = rest
     r.data = rest

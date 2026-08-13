@@ -288,25 +288,30 @@ def remove(item_id, done=None):
                        headers=_auth(), done=done)
 
 
-def save(r, name, kind="file", replace=False):
-    """Write a landed download to the current directory.
+def save(r, name, kind="file", replace=False, dest=None):
+    """Write a landed download — to the current directory, or under
+    `dest` (a directory: the world app passes the SD card here when its
+    toggle says so; internal flash is small and a card is where big
+    things belong).
 
     -> (ok, message). Refuses rather than clobbering unless `replace`,
     because the one thing a file board must never do is quietly replace
     something you made with something a stranger uploaded.
     """
     name = safe_name(name)
+    target = (dest.rstrip("/") + "/" + name) if dest else name
+    where = (" on " + dest.rstrip("/")) if dest else ""
     if kind == "folder":
-        if _exists(name) and not replace:
-            return False, "%s/ is already here" % name
-        n = untar(r.data, name)
-        return True, "expanded %s/ — %d file%s" % (name, n,
-                                                   "" if n == 1 else "s")
-    if _exists(name) and not replace:
-        return False, "%s is already here" % name
-    with open(name, "wb") as f:
+        if _exists(target) and not replace:
+            return False, "%s/ is already there" % name
+        n = untar(r.data, target)
+        return True, "expanded %s/%s — %d file%s" % (name, where, n,
+                                                     "" if n == 1 else "s")
+    if _exists(target) and not replace:
+        return False, "%s is already there" % name
+    with open(target, "wb") as f:
         f.write(r.data)
-    return True, "saved %s (%d bytes)" % (name, len(r.data))
+    return True, "saved %s%s (%d bytes)" % (name, where, len(r.data))
 
 
 # ----------------------------------------------------------------- kv

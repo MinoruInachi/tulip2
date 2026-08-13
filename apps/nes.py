@@ -198,14 +198,24 @@ TOUCH_BTNS = (                          # x, y, w, h, pad bit, legend
 BTN_BG = surfer.rgb(38, 42, 52)
 
 
-def roms(where="."):
-    """Every .nes in a directory, sorted. The launcher entry needs SOME cart
-    and the machine has one working directory (fs.setup chdirs into it at
-    boot), so that directory is where a ROM is looked for."""
-    try:
-        found = [f for f in os.listdir(where) if f.lower().endswith(".nes")]
-    except OSError:
-        return []
+def roms():
+    """Every .nes the machine can see, sorted: bare names from the user
+    directory (fs.setup chdirs there at boot, so they open as-is), full
+    paths from every other root — a mounted SD card, which is where a
+    ROM library belongs on a machine whose internal flash is small.
+    Both forms open with the same open(), and a saved cart in appdata
+    matches either."""
+    import fs
+    all_roots = fs.roots()
+    found = []
+    for i, r in enumerate(all_roots):
+        try:
+            names = os.listdir(r.rstrip("/") or "/")
+        except OSError:
+            continue
+        for f in names:
+            if f.lower().endswith(".nes"):
+                found.append(f if i == 0 else r + f)
     found.sort()
     return found
 

@@ -56,6 +56,25 @@ def root():
     return "/"                      # device: the vfs partition, already mounted
 
 
+def roots():
+    """Every drawer user content can live in, each with a trailing
+    slash: the user directory first, then a mounted SD card. THE one
+    list for anything that scans for files by convention — an app's
+    folder, recycle's breaks/, a ROM search. sys.path carries the same
+    fact for IMPORTS (sd.mount appends /sd there); this is its data
+    twin. Internal first, so a name that exists in both drawers means
+    the internal one."""
+    r = [root()]
+    try:
+        import sd
+        p = sd.path()
+        if p:
+            r.append(p if p.endswith("/") else p + "/")
+    except ImportError:
+        pass
+    return r
+
+
 def mount():
     """Web only: attach IndexedDB under root(). Returns at once — the
     initial load is async; ready() says when it has landed."""
@@ -183,4 +202,12 @@ def setup():
     for p in (r + "lib", r.rstrip("/") or "/"):
         if p not in sys.path:
             sys.path.append(p)
+    # ...and the card, if one answers — quietly, because an empty slot
+    # is the commonest state there is. sd.boot() puts /sd on sys.path
+    # AFTER the entries above, so the card can never shadow the drawer.
+    try:
+        import sd
+        sd.boot()
+    except Exception:           # noqa: BLE001 -- a card is optional
+        pass
     return r

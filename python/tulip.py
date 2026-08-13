@@ -1175,6 +1175,16 @@ def main():
         fs.setup()
     except Exception as e:      # a read-only or missing home is not fatal
         boot_notes.append("files: unavailable (%s)" % e)
+    # A mounted card is an EVENT worth one line — someone put it there —
+    # where an empty slot is the resting state and says nothing.
+    try:
+        import sd
+        if sd.path():
+            total, free = sd.info(sd.path())
+            boot_notes.append("sd: %s mounted, %d MB free"
+                              % (sd.path(), free // (1024 * 1024)))
+    except Exception:           # noqa: BLE001 -- the note must not cost a boot
+        pass
     import prefs
     prefs.load()
     ui.FONT_SMALL = prefs.get("font_small")

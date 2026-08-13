@@ -500,6 +500,22 @@ class World(ui.App):
         cl.callback = lambda _v: self._ask("close_detail")
         g.add(cl)
 
+        # WHERE it lands: internal flash is small on real Tulip
+        # hardware, so a mounted card gets a "to sd card" toggle beside
+        # the download buttons — the row where the decision applies.
+        # Absent entirely when there is no card, because a control that
+        # can only do nothing is worse than no control. Remembered
+        # through appdata: somebody with a card wants it every time.
+        self.dl_sd = None
+        if self._sd():
+            box = surfer.checkbox(x0 + 466, y0 + dh - 50)
+            box.value = bool(self.ui.load_data({}).get("dl_sd"))
+            box.callback = self._sd_toggled
+            g.add(box)
+            g.add(surfer.label("to sd card", x0 + 496, y0 + dh - 46,
+                               C_DIM, ui.FONT_SMALL))
+            self.dl_sd = box
+
         g.hidden = True
         self.detail = g
         self.detail_open = False
@@ -548,15 +564,21 @@ class World(ui.App):
         if it is None:
             return
         name = worldnet.safe_name(it["name"])
-        if not replace and self._exists(name):
+        dest = self._dest()
+        target = (dest.rstrip("/") + "/" + name) if dest else name
+        if not replace and self._exists(target):
             # The intent has to survive the question, or answering
             # "replace" downloads it and forgets you asked it to run.
             return self.ask_confirm(
-                "%s is already here. Replace it?" % _fit(name, 40),
+                "%s is already there. Replace it?" % _fit(name, 40),
                 lambda: self.do_download(True, run))
         self.dnote("downloading ..." if not run else "downloading, then run ...")
         self._dl_replace = replace
         self._dl_run = run
+        # captured NOW: the answer to "where" is the toggle as it stood
+        # when the download was asked for, not wherever it moves while
+        # the bytes are in the air
+        self._dl_dest = dest
         worldnet.fetch(self.detail_id, done=self._dl_landed)
 
     def _dl_landed(self, r):
@@ -567,7 +589,7 @@ class World(ui.App):
             return self.dnote("could not: %s" % worldnet.why(r))
         try:
             ok, msg = worldnet.save(r, it["name"], it["kind"],
-                                    self._dl_replace)
+                                    self._dl_replace, dest=self._dl_dest)
         except OSError as e:
             return self.dnote("could not write it: %s" % e)
         self.dnote(msg)
@@ -1206,6 +1228,28 @@ class World(ui.App):
             return True
         except OSError:
             return False
+
+    # ------------------------------------------------------------ sd
+    def _sd(self):
+        """The card's directory, or None. sd.path() covers the real
+        slot and the desktop's TULIP_SD stand-in alike."""
+        try:
+            import sd
+            return sd.path()
+        except ImportError:
+            return None
+
+    def _dest(self):
+        """Where a download lands: the card when the toggle says so,
+        else None for the working directory."""
+        if self.dl_sd is not None and self.dl_sd.value:
+            return self._sd()
+        return None
+
+    def _sd_toggled(self, v):
+        d = self.ui.load_data({})
+        d["dl_sd"] = bool(v)
+        self.ui.save_data(d)
 
 
 if __name__ == "__main__":

@@ -219,13 +219,23 @@ class Recycle(ui.App):
         self.rr = 0
 
         # ---- the top bar: one button per break, zoom, status -------
+        # breaks/ under EVERY root — the user directory and a mounted
+        # SD card (fs.roots(), internal first, so a name in both
+        # drawers means the internal one). The card is where big
+        # records belong; the internal flash is small on real hardware.
         x = 8
-        try:
-            names = sorted(f for f in os.listdir("breaks")
-                           if f.endswith(".wav"))
-        except OSError:
-            names = []
+        import fs
+        found = {}
+        for r in fs.roots():
+            try:
+                for f in sorted(os.listdir(r + "breaks")):
+                    if f.endswith(".wav") and f not in found:
+                        found[f] = r + "breaks/" + f
+            except OSError:
+                pass
+        names = sorted(found)
         self.break_names = names
+        self.break_paths = found
         for nm in names[:6]:
             label = nm[:-4][:9]
             bw = 10 * len(label) + 14
@@ -315,7 +325,8 @@ class Recycle(ui.App):
 
     def _do_load(self, name):
         try:
-            smp, rate = _load_wav("breaks/" + name)
+            smp, rate = _load_wav(self.break_paths.get(name,
+                                                       "breaks/" + name))
         except (OSError, ValueError) as e:
             self._say("%s: %s" % (name, e))
             return

@@ -75,7 +75,8 @@ module("wifi.py", base_path=PY)
 module("task.py", base_path=PY)
 module("net.py", base_path=PY)
 module("clock.py", base_path=PY)
-# the card slot, mounted on request at /sd -- never at boot, see sd.py
+# the card slot: mounted at /sd by fs.setup when a card answers, and
+# /sd rides the END of sys.path -- see sd.py for the whole stance
 module("sd.py", base_path=PY)
 # card speed, prints rather than presenting -- not a launcher app
 module("sdbench.py", base_path=APPS)
