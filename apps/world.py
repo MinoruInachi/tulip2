@@ -464,7 +464,10 @@ class World(ui.App):
         # Sized to what it HOLDS -- a name, a meta line, four lines of
         # description and one row of buttons -- not to the screen. The
         # old W-160 x 420 panel was mostly empty air.
-        x0, y0, dw, dh = (W - 600) // 2, 120, 600, 290
+        # 330 tall, not 290: the sd toggle has its own row above the
+        # buttons — its first placement shared the button row and sat
+        # exactly under `close`
+        x0, y0, dw, dh = (W - 600) // 2, 120, 600, 330
         g.add(surfer.rect(x0, y0, dw, dh, C_PANEL))
         g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BG))
         self.d_name = surfer.label("", x0 + 16, y0 + 14, C_INK, ui.FONT_BIG)
@@ -477,7 +480,7 @@ class World(ui.App):
                              ui.FONT_SMALL)
             g.add(l)
             self.d_desc.append(l)
-        self.d_note = surfer.label("", x0 + 16, y0 + dh - 86, C_OK,
+        self.d_note = surfer.label("", x0 + 16, y0 + dh - 120, C_OK,
                                    ui.FONT_SMALL)
         self.d_note_text = ""
         g.add(self.d_note)
@@ -501,19 +504,20 @@ class World(ui.App):
         g.add(cl)
 
         # WHERE it lands: internal flash is small on real Tulip
-        # hardware, so a mounted card gets a "to sd card" toggle beside
-        # the download buttons — the row where the decision applies.
-        # Absent entirely when there is no card, because a control that
-        # can only do nothing is worse than no control. Remembered
-        # through appdata: somebody with a card wants it every time.
+        # hardware, so a mounted card gets a "to sd card" toggle on its
+        # own row above the buttons — the button row is full, and the
+        # first placement put this exactly under `close`. Absent
+        # entirely when there is no card, because a control that can
+        # only do nothing is worse than no control. Remembered through
+        # appdata: somebody with a card wants it every time.
         self.dl_sd = None
         if self._sd():
-            box = surfer.checkbox(x0 + 466, y0 + dh - 50)
+            box = surfer.checkbox(x0 + 16, y0 + dh - 92)
             box.value = bool(self.ui.load_data({}).get("dl_sd"))
             box.callback = self._sd_toggled
             g.add(box)
-            g.add(surfer.label("to sd card", x0 + 496, y0 + dh - 46,
-                               C_DIM, ui.FONT_SMALL))
+            g.add(surfer.label("download to sd card", x0 + 52,
+                               y0 + dh - 88, C_DIM, ui.FONT_SMALL))
             self.dl_sd = box
 
         g.hidden = True
@@ -1255,4 +1259,7 @@ class World(ui.App):
 if __name__ == "__main__":
     surfer.init(ui.W, ui.H)
 
-World().present()
+# bound, not anonymous, so a test (or the REPL) can reach the running
+# instance — recycle's idiom
+app = World()
+app.present()
