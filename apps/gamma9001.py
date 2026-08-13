@@ -139,6 +139,63 @@ DEFAULT_KIT = [_find_sound(n) for n in _DEF_NAMES]
 chans = [snd.Synth(polyphony=1, patch_string=pcm_patch(SOUNDS[s][1]))
          for s in DEFAULT_KIT]
 
+# ---- KIT MODE (A/B prototype) --------------------------------------
+# The same eight channels played through ONE synth holding a GENERATED
+# drum kit: a patch string in exactly the shape of amy's kit 384 — per
+# channel an osc config (v<ch>w7p<preset>) and an `io` note-command
+# install mapping note KIT_NOTE0+ch to that channel's osc. Flip LIVE at
+# the prompt, mid-playback:
+#
+#     import gamma9001; gamma9001.use_kit(True)   # ...and (False) back
+#
+# Per-hit expression is unchanged — amy's kit path copies the incoming
+# event UNDER the drum's template, so vel/pan/filter land on that hit's
+# own osc — with two translations, both calibrated against the pinned
+# amy (BENCH.md):
+#   * Pit rides as freq = 440 * 2^(Pit/12). With the template carrying
+#     the sample's own root note, a per-hit freq multiplies against a
+#     440 Hz reference, so the knob is root-independent here.
+#   * vel crosses amy's MIDI detour as 7 bits scaled by the mapping's
+#     max, so an event carries vel/VEL_MAX against a mapping max of
+#     VEL_MAX — Vol's 1.2 ceiling times the 1.5 accent. Freq is stated
+#     on EVERY hit (like pan) because voice state is sticky: a param
+#     the next hit does not restate is a param it inherits.
+KIT_NOTE0 = 36                 # channel ch answers note KIT_NOTE0 + ch
+VEL_MAX = 1.8                  # Vol max 1.2 * accent 1.5
+kitsyn = None                  # allocated on first use_kit(True)
+
+
+def kit_string():
+    """The kit patch, generated from the channels' CURRENT samples."""
+    parts = []
+    for ch in range(NUM_CH):
+        _n, preset, root, _h = SOUNDS[state["channels"][ch]["sample"]]
+        parts.append("v%dw7p%dZ" % (ch, preset))
+        parts.append("io%d,0,0,%.2f,0,v%dn%dl%%vi%%iZZ"
+                     % (KIT_NOTE0 + ch, VEL_MAX, ch, root))
+    return "".join(parts)
+
+
+def use_kit(on):
+    """A/B: True plays the pattern through the one kit synth, False
+    through the eight per-channel instruments. Live — the events are
+    rewritten in place and the mode being left rings out its decays."""
+    global kitsyn
+    on = bool(on)
+    if on and kitsyn is None:
+        # flags 3 = NOTES_VIA_MIDI (the kit path) + IGNORE_NOTE_OFFS,
+        # kit 384's own header; synth.py ORs in the no-note-warn bit.
+        kitsyn = snd.Synth(polyphony=1, patch_string=kit_string(),
+                           synth_flags=3)
+    if state["kit"] == on:
+        return
+    state["kit"] = on
+    snd_pattern()
+    print("gamma9001: %s" % (
+        "KIT synth %d, notes %d..%d" % (kitsyn.number, KIT_NOTE0,
+                                        KIT_NOTE0 + NUM_CH - 1)
+        if on else "per-channel instruments"))
+
 # ---- the Koblo purple (amy/docs/gamma9001/style.css) ----
 C_BG = surfer.rgb(26, 18, 38)              # #1a1226
 C_ROW = [surfer.rgb(50, 37, 81), surfer.rgb(61, 47, 99)]   # #322551/#3d2f63
@@ -190,6 +247,7 @@ CH_KNOB_DEFS = [
 ]
 
 state = {
+    "kit": False,      # play through the ONE generated kit synth — use_kit()
     "bpm": 120, "shuffle": 0.0, "master": 1.0, "playing": False,
     "fx": {"reverb": 0.0, "liveness": 0.85, "chorus": 0.0, "echo": 0.0,
            "echoDelay": 250, "echoFb": 0.3, "echoSync": None,
@@ -229,14 +287,25 @@ def snd_step(ch, step):
     if step % 2 == 1:
         tick += int(TICK * 0.5 * state["shuffle"])
     cut = 2 ** c["Cut"]
-    # The sample is the channel's PATCH, so an event carries no wave and no
-    # preset — only how to strike it. `note` is still the sample's own root
-    # plus the Pit knob, which is why a channel that changes sample rewrites
-    # its steps: the root moved, even though the patch is what holds it.
-    kw = {"synth": chans[ch].number,
-          "note": root + int(round(c["Pit"])),
-          "vel": c["Vol"] * (1.5 if v == 2 else 1.0),
-          "pan": c["Pan"]}
+    vel = c["Vol"] * (1.5 if v == 2 else 1.0)
+    if state["kit"]:
+        # One synth, the note picks the channel's drum, and Pit rides as
+        # freq against the kit path's 440 Hz reference (see KIT MODE).
+        kw = {"synth": kitsyn.number,
+              "note": KIT_NOTE0 + ch,
+              "vel": min(1.0, vel / VEL_MAX),
+              "freq": 440.0 * 2 ** (int(round(c["Pit"])) / 12),
+              "pan": c["Pan"]}
+    else:
+        # The sample is the channel's PATCH, so an event carries no wave
+        # and no preset — only how to strike it. `note` is still the
+        # sample's own root plus the Pit knob, which is why a channel
+        # that changes sample rewrites its steps: the root moved, even
+        # though the patch is what holds it.
+        kw = {"synth": chans[ch].number,
+              "note": root + int(round(c["Pit"])),
+              "vel": vel,
+              "pan": c["Pan"]}
     if cut < 15800:
         kw["filter_type"] = amy.FILTER_LPF
         kw["filter_freq"] = int(cut)
@@ -261,14 +330,26 @@ def snd_sample(ch):
     c = state["channels"][ch]
     name, preset, root, _ = SOUNDS[c["sample"]]
     chans[ch].send(patch_string=pcm_patch(preset))
+    if kitsyn is not None:
+        # The kit synth mirrors the channels whenever it exists, so an
+        # A/B flip mid-session plays what the chooser now shows. A
+        # re-store REPLACES the slot and the note mappings (amy's
+        # midi_store_mapping frees the old one per code).
+        kitsyn.send(patch_string=kit_string(), synth_flags=3)
 
 
 def snd_preview(ch):
     """One immediate hit with the channel's current settings."""
     c = state["channels"][ch]
     name, preset, root, _ = SOUNDS[c["sample"]]
-    chans[ch].send(note=root + int(round(c["Pit"])),
-                   vel=c["Vol"], pan=c["Pan"])
+    if state["kit"]:
+        kitsyn.send(note=KIT_NOTE0 + ch,
+                    vel=min(1.0, c["Vol"] / VEL_MAX),
+                    freq=440.0 * 2 ** (int(round(c["Pit"])) / 12),
+                    pan=c["Pan"])
+    else:
+        chans[ch].send(note=root + int(round(c["Pit"])),
+                       vel=c["Vol"], pan=c["Pan"])
 
 
 # The FX rack and the volume knob are THIS APP'S BUS now (synth.Group
