@@ -510,6 +510,28 @@ static mp_obj_t c_amy_send_wire(mp_obj_t msg_in)
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_send_wire_obj, c_amy_send_wire);
 
+/* The SYSEX-MARKED wire path — amy's Python package sends a transfer's
+ * PAYLOAD chunks (load_sample_bytes, transfer_file) through this so
+ * base64 sample data can never be misread as a regular command. Same
+ * bounce buffer as send_wire, different entry point on amy's side.
+ * Without it memory-PCM loading raises NotImplementedError. */
+static mp_obj_t c_amy_send_wire_from_sysex(mp_obj_t msg_in)
+{
+    static char buf[4096];
+    size_t len;
+    const char *s = mp_obj_str_get_data(msg_in, &len);
+    if (!amy_running)
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("amy not running"));
+    if (len >= sizeof buf)
+        mp_raise_ValueError(MP_ERROR_TEXT("amy message too long"));
+    memcpy(buf, s, len);
+    buf[len] = 0;
+    amy_send_wire_from_sysex(buf);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_send_wire_from_sysex_obj,
+                                 c_amy_send_wire_from_sysex);
+
 /* c_amy.midi_bytes(b"...") — feed a MIDI message in as if it had arrived.
  *
  * amy_event_midi_message_received() is amy's own entry point for a
@@ -1140,6 +1162,8 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_c_amy)},
     {MP_ROM_QSTR(MP_QSTR_start), MP_ROM_PTR(&c_amy_start_obj)},
     {MP_ROM_QSTR(MP_QSTR_send_wire), MP_ROM_PTR(&c_amy_send_wire_obj)},
+    {MP_ROM_QSTR(MP_QSTR_send_wire_from_sysex),
+     MP_ROM_PTR(&c_amy_send_wire_from_sysex_obj)},
     {MP_ROM_QSTR(MP_QSTR_message), MP_ROM_PTR(&c_amy_message_obj)},
 #ifdef AMY_SEQPROF
     {MP_ROM_QSTR(MP_QSTR_seqprof), MP_ROM_PTR(&c_amy_seqprof_obj)},

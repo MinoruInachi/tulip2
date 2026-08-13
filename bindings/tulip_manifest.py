@@ -144,6 +144,10 @@ module("voices.py", base_path=APPS)
 module("voices_patches.py", base_path=GEN)
 # a four-channel pattern tracker, all of it on one textgrid
 module("tracker.py", base_path=APPS)
+# recycle: the 90s breakbeat slicer — waveform, auto-sliced hits, tap
+# to play each one out of AMY's memory PCM. Breaks come from the user
+# directory (breaks/*.wav), never frozen: they are somebody's records.
+module("recycle.py", base_path=APPS)
 # a four-voice piano-roll pattern sequencer: draw notes with a finger,
 # 32 8th-note steps in AMY's C sequencer, one slot per step
 module("pattern.py", base_path=APPS)
