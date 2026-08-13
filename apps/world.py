@@ -583,11 +583,12 @@ class World(ui.App):
         # when the download was asked for, not wherever it moves while
         # the bytes are in the air
         self._dl_dest = dest
-        worldnet.fetch(self.detail_id, done=self._dl_landed)
+        worldnet.fetch(self.detail_id, done=self._dl_landed, dest=dest)
 
     def _dl_landed(self, r):
         it = self._item(self.detail_id)
         if it is None:
+            worldnet._discard(r)    # nobody left to consume the temp
             return
         if not r.ok:
             return self.dnote("could not: %s" % worldnet.why(r))

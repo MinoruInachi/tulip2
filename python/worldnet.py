@@ -212,10 +212,18 @@ def mine(name, done=None):
                    headers=_auth(), done=done)
 
 
-def fetch(item_id, done=None):
-    """The raw bytes. `download()` is what you usually want."""
+def fetch(item_id, done=None, dest=None):
+    """The raw bytes — STREAMED TO DISK, never held. `dest` is the
+    directory the item will land in (None for the working directory);
+    the body goes to a temp file BESIDE it, so the eventual rename or
+    untar stays on one filesystem. In-memory assembly died on the
+    bench: a P4 pulled 9 MB of chunks in 20 s and then could not make
+    one 9.5 MB allocation to join them — the card the file is bound
+    for is exactly where a body that size belongs. net deletes the
+    temp on any failure; `save()` consumes it on success."""
+    tmp = (dest.rstrip("/") if dest else ".") + "/.wdl.part"
     return net.get("%s/api/world/item/%d/download" % (SERVER, int(item_id)),
-                   done=done, timeout_ms=SLOW_MS)
+                   done=done, timeout_ms=SLOW_MS, into=tmp)
 
 
 def upload(path, descr="", name=None, done=None):
@@ -301,17 +309,40 @@ def save(r, name, kind="file", replace=False, dest=None):
     name = safe_name(name)
     target = (dest.rstrip("/") + "/" + name) if dest else name
     where = (" on " + dest.rstrip("/")) if dest else ""
+    src = r.into if getattr(r, "into", None) else r.data
     if kind == "folder":
         if _exists(target) and not replace:
+            _discard(r)
             return False, "%s/ is already there" % name
-        n = untar(r.data, target)
+        n = untar(src, target)
+        _discard(r)
         return True, "expanded %s/%s — %d file%s" % (name, where, n,
                                                      "" if n == 1 else "s")
     if _exists(target) and not replace:
+        _discard(r)
         return False, "%s is already there" % name
+    if isinstance(src, str):
+        # streamed to a temp beside the target (fetch's doing): one
+        # RENAME, no second copy of a file that was too big to hold
+        try:
+            os.remove(target)       # FAT's rename refuses to overwrite
+        except OSError:
+            pass
+        os.rename(src, target)
+        return True, "saved %s%s" % (name, where)
     with open(target, "wb") as f:
-        f.write(r.data)
-    return True, "saved %s%s (%d bytes)" % (name, where, len(r.data))
+        f.write(src)
+    return True, "saved %s%s (%d bytes)" % (name, where, len(src))
+
+
+def _discard(r):
+    """Drop a download's temp file, if the body arrived as one."""
+    p = getattr(r, "into", None)
+    if p:
+        try:
+            os.remove(p)
+        except OSError:
+            pass
 
 
 # ----------------------------------------------------------------- kv
@@ -611,39 +642,65 @@ def untar(data, dest):
     """
     _mkdirs(dest)
     root = dest.rstrip("/").split("/")[-1]
+    # bytes or a PATH: a body too big to hold arrives as a temp file
+    # (net's `into`), and the members stream through an 8 KB buffer —
+    # the archive itself is never in memory on that route. Bytes go
+    # through BytesIO so both shapes share one loop.
+    if isinstance(data, str):
+        f = open(data, "rb")
+    else:
+        import io
+        f = io.BytesIO(data)
     n = 0
-    off = 0
-    while off + BLOCK <= len(data):
-        head = data[off:off + BLOCK]
-        if head[0] == 0:                    # the end-of-archive blocks
-            break
-        name = bytes(head[0:100]).split(b"\0")[0].decode()
-        try:
-            size = int(bytes(head[124:136]).split(b"\0")[0].strip() or b"0", 8)
-        except ValueError:
-            break                           # not an archive we can read
-        typ = chr(head[156]) if head[156] else "0"
-        off += BLOCK
-        body = data[off:off + size]
-        if len(body) < size:
-            break       # a TRUNCATED archive: stop rather than write
-                        # half a file that looks whole in a listing
-        off += size + ((-size) % BLOCK)
-        if typ not in ("0", "\0"):
-            continue                        # only regular files
-        if not _member_ok(name):
-            continue
-        # Rebuild the path from cleaned segments; never from the string.
-        parts = [p for p in name.split("/") if p not in ("", ".", "..")]
-        # the archive's own root, when it is the one we are expanding into
-        if len(parts) > 1 and parts[0] == root:
-            parts = parts[1:]
-        if not parts:
-            continue
-        full = dest + "/" + "/".join(parts)
-        if len(parts) > 1:
-            _mkdirs(dest + "/" + "/".join(parts[:-1]))
-        with open(full, "wb") as f:
-            f.write(body)
-        n += 1
+    try:
+        while True:
+            head = f.read(BLOCK)
+            if len(head) < BLOCK or head[0] == 0:
+                break                       # end-of-archive, or truncated
+            name = bytes(head[0:100]).split(b"\0")[0].decode()
+            try:
+                size = int(bytes(head[124:136]).split(b"\0")[0].strip()
+                           or b"0", 8)
+            except ValueError:
+                break                       # not an archive we can read
+            typ = chr(head[156]) if head[156] else "0"
+            keep = (typ in ("0", "\0")) and _member_ok(name)
+            parts = [p for p in name.split("/")
+                     if p not in ("", ".", "..")] if keep else []
+            if len(parts) > 1 and parts[0] == root:
+                parts = parts[1:]           # the archive's own root
+            out = full = None
+            if keep and parts:
+                full = dest + "/" + "/".join(parts)
+                if len(parts) > 1:
+                    _mkdirs(dest + "/" + "/".join(parts[:-1]))
+                out = open(full, "wb")
+            wrote = 0
+            short = False
+            left = size + ((-size) % BLOCK)
+            while left > 0:
+                b = f.read(min(left, 8192))
+                if not b:
+                    short = True
+                    break
+                if out is not None and wrote < size:
+                    take = min(len(b), size - wrote)
+                    out.write(b[:take] if take < len(b) else b)
+                    wrote += take
+                left -= len(b)
+            if out is not None:
+                out.close()
+                if short and wrote < size:
+                    # a TRUNCATED archive: take back the half-written
+                    # file rather than leaving one that lists whole
+                    try:
+                        os.remove(full)
+                    except OSError:
+                        pass
+                else:
+                    n += 1
+            if short:
+                break
+    finally:
+        f.close()
     return n

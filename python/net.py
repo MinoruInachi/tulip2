@@ -86,7 +86,7 @@ class Request:
     `then()` makes it a callback. Both faces, one object."""
 
     def __init__(self, method, url, headers=None, body=None, done=None,
-                 timeout_ms=None):
+                 timeout_ms=None, into=None):
         self.method = method
         self.url = url
         self.status = None
@@ -94,6 +94,15 @@ class Request:
         self.data = b""
         self.error = None
         self.finished = False
+        # `into` STREAMS the body to a file instead of holding it: the
+        # answer for a body bigger than the largest allocation a small
+        # machine can make — a P4 pulling 9.5 MB of breaks assembled
+        # 9 MB of chunks and then died joining them. On success .data
+        # is None and the file at .into is the body; on failure the
+        # partial file is deleted, because a torso that lists whole is
+        # the bug this whole path exists to prevent.
+        self.into = into
+        self._into_f = None
         self._then = [done] if done else []
         self._sock = None
         self._tls = None
@@ -170,6 +179,17 @@ class Request:
         if self.finished:
             return
         self.error = why
+        if self._into_f is not None:
+            try:
+                self._into_f.close()
+            except Exception:       # noqa: BLE001 -- teardown
+                pass
+            self._into_f = None
+            try:
+                import os
+                os.remove(self.into)     # never leave a partial file
+            except OSError:
+                pass
         self._finish()
 
     def _close(self):
@@ -474,29 +494,59 @@ def _pump(r):
             # for the crime of being a slow device.
             r._deadline = time.ticks_add(time.ticks_ms(), r._timeout_ms)
             if r._hdr_done:
-                r._parts.append(chunk)
-                r._got += len(chunk)
+                _body(r, chunk)
             else:
                 r._buf += chunk
                 if b"\r\n\r\n" in r._buf:
                     _parse(r)
+                    if r._hdr_done and r._parts:
+                        first, r._parts, r._got = r._parts[0], [], 0
+                        _body(r, first)
             # Content-Length met is the END: finish now rather than
             # waiting for a close some proxies never send.
             if (r._hdr_done and r._need is not None
                     and r._got >= r._need):
                 _assemble(r)
-                r.data = r.data[:r._need]
                 r._finish()
                 return
         return
 
 
+def _body(r, chunk):
+    """One arrived body chunk: to the `into` file, or onto the parts
+    list. Clamped to Content-Length either way, so a server that talks
+    past its own header cannot pad the body."""
+    if r._need is not None:
+        room = r._need - r._got
+        if room <= 0:
+            return
+        if len(chunk) > room:
+            chunk = chunk[:room]
+    if r.into is not None:
+        if r._into_f is None:
+            r._into_f = open(r.into, "wb")
+        r._into_f.write(chunk)
+    else:
+        r._parts.append(chunk)
+    r._got += len(chunk)
+
+
 def _assemble(r):
-    """The body, joined once. Chunks are kept as a LIST because
-    `buf += chunk` re-copies the whole buffer per append — quadratic,
-    and on a 9.5 MB body that is minutes of PSRAM memcpy on a P4."""
+    """The body, made final. Into a FILE it is a close (.data is None —
+    the bytes are on disk, which is the point); in memory the chunk
+    list is joined ONCE, because `buf += chunk` re-copies everything
+    per append — quadratic, minutes of PSRAM memcpy for 9.5 MB on a
+    P4."""
     if not r._hdr_done:
         _parse(r)
+        return
+    if r.into is not None:
+        if r._into_f is not None:
+            r._into_f.close()
+        elif r._got == 0:
+            open(r.into, "wb").close()      # an empty body is a real file
+        r._into_f = None
+        r.data = None
         return
     r.data = b"".join(r._parts) if r._parts else b""
 
@@ -529,15 +579,17 @@ def _parse(r):
 
 
 # ------------------------------------------------------------------ api
-def get(url, headers=None, done=None, timeout_ms=None):
+def get(url, headers=None, done=None, timeout_ms=None, into=None):
     """Start a GET. Returns AT ONCE — yield it inside a task, or pass
     `done`, or poll `.done()` yourself.
 
     `timeout_ms` overrides TIMEOUT_MS for this one request; see the note
-    there for when that is not optional.
+    there for when that is not optional. `into` streams the body to a
+    file — the only way a body bigger than the heap's largest
+    allocation lands at all.
     """
     return Request("GET", url, headers=headers, done=done,
-                   timeout_ms=timeout_ms)
+                   timeout_ms=timeout_ms, into=into)
 
 
 def post(url, body=None, headers=None, done=None, timeout_ms=None):
