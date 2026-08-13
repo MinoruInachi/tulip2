@@ -685,16 +685,28 @@ def _drop_user_modules():
     module (main/assets, or the plain name) below; this closes the gap
     for the modules that entry then imports.
 
-    Only the USER'S OWN files, decided by __file__: relative (found via
-    the cwd, which fs.setup() made the user directory) or under
-    fs.root(). The frozen environment — synth, ui, surfer, amy — has no
-    __file__ on device and web and lives outside root() on the desktop
-    (in the repo), so it is never touched, which is what MUST stay
-    cached: re-importing synth would reset the whole allocation
-    registry. A still-running app that holds one of these modules keeps
-    its object (the binding is not sys.modules); only the next import
-    re-reads."""
+    Only the USER'S OWN files, decided by __file__ AND BY THE DISK. The
+    path test alone is not enough, and it took the device down: a
+    FROZEN module carries a RELATIVE __file__ on this MicroPython
+    ('ui.py', 'synth.py' — measured on the P4, against this docstring's
+    own earlier claim that it had none), and fs.root() on device is
+    '/', so every launch dropped the entire frozen environment. The
+    launched app's `import ui` then re-executed ui.py into a SECOND
+    registry: the app presented itself (and started its sound) in the
+    new one while the host loop went on ticking the old one — reported
+    from the bench as "the screen is frozen once the audio starts", on
+    every target whose environment is frozen and on no other.
+
+    So a module is only dropped if its file actually EXISTS: a module
+    with no file behind it cannot have been edited, and dropping it
+    buys nothing and costs the registry — re-importing synth would
+    reset the whole allocation registry. The desktop is unchanged
+    either way (its environment lives in the repo, outside root, and a
+    real companion's file stats fine). A still-running app that holds
+    one of these modules keeps its object (the binding is not
+    sys.modules); only the next import re-reads."""
     try:
+        import os
         import fs
         root = fs.root()
     except Exception:
@@ -702,8 +714,13 @@ def _drop_user_modules():
     for nm in list(sys.modules):
         m = sys.modules.get(nm)
         f = getattr(m, "__file__", None)
-        if f and (f[0] != "/" or f.startswith(root)):
-            del sys.modules[nm]
+        if not f or (f[0] == "/" and not f.startswith(root)):
+            continue
+        try:
+            os.stat(f)
+        except OSError:
+            continue        # no file behind it — frozen, not editable
+        del sys.modules[nm]
 
 
 def _launch(name):
