@@ -336,13 +336,18 @@ def _bus_for(name):
         return None
     _buses[name] = b
     _busvols.setdefault(name, 1.0)
-    # A reused number may still carry the last holder's effects; clear
-    # them before anyone plays through it. Level 0 allocates nothing —
-    # amy's config_* only build delay lines when a level goes above 0.
-    if b in _bus_fx:
-        del _bus_fx[b]
-        _send_batch([dict(bus=b, reverb=[0]), dict(bus=b, chorus=[0]),
-                     dict(bus=b, echo=[0]), dict(bus=b, eq=[0, 0, 0])])
+    # Clear the number's effects UNCONDITIONALLY. Within a session a
+    # reused number may carry the last holder's rack (_bus_fx used to
+    # gate on that), and after a SOFT RESET amy — in C — still holds the
+    # dead session's, which the registry, rebuilt empty, cannot know
+    # about. reset() deliberately no longer sweeps buses 1..15 (touching
+    # one pins amy's per-block render sweep at that number for the whole
+    # session), so allocation is where a bus gets clean. Level 0
+    # allocates nothing — amy's config_* only build delay lines when a
+    # level goes above 0.
+    _bus_fx.pop(b, None)
+    _send_batch([dict(bus=b, reverb=[0]), dict(bus=b, chorus=[0]),
+                 dict(bus=b, echo=[0]), dict(bus=b, eq=[0, 0, 0])])
     _send(bus=b, volume=_MASTER[0] * _busvols[name])
     return b
 
@@ -1381,11 +1386,20 @@ def reset():
     _wire.send(reset=amy.RESET_SEQUENCER)
     for n in range(FIRST_SYNTH, _LIMITS["synths"]):
         _wire.send(synth=n, num_voices=0)
-    # Buses back to boot state — volume 1, effects off — because after a
-    # soft reset the registry above is empty while AMY, in C, still
-    # holds the last session's routing and reverbs. Level 0 allocates
-    # nothing, so this is 16 rounds of short messages and no RAM.
-    _send_batch(m for b in range(_LIMITS.get("buses", 16))
-                for m in (dict(bus=b, volume=1.0), dict(bus=b, reverb=[0]),
-                          dict(bus=b, chorus=[0]), dict(bus=b, echo=[0]),
-                          dict(bus=b, eq=[0, 0, 0])))
+    # ONLY BUS 0 is swept here, and the restraint is the point.
+    # Addressing a bus in amy permanently raises highest_bus, and the
+    # render path pays PER BLOCK for every bus 0..highest_bus — a bzero
+    # of each bus's mix buffer on each core, the dual-core merge, a
+    # chorus-mod hold_and_modify per bus, and the final mixdown's
+    # per-sample walk across all of them (amy.c amy_render /
+    # amy_fill_buffer). All of that is PSRAM traffic on the P4. This
+    # sweep used to run 0..15, so EVERY boot pinned the session's
+    # per-block render overhead at 16 buses before any app had run —
+    # measured as the constant idle load behind the pattern-app crackle.
+    # A dirty bus left over from a soft-reset session is instead cleaned
+    # when it is ALLOCATED (_bus_for clears unconditionally), and a bus
+    # nobody is handed costs nothing to leave dirty: nothing routes to
+    # it.
+    _send_batch([dict(bus=0, volume=1.0), dict(bus=0, reverb=[0]),
+                 dict(bus=0, chorus=[0]), dict(bus=0, echo=[0]),
+                 dict(bus=0, eq=[0, 0, 0])])

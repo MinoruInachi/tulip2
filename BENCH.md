@@ -675,3 +675,65 @@ on it, plays a note, and the print alone trips the overload reset
 (measured: three sine oscs, load 1.9, "AMY: CPU overload ... resetting
 synth"). Deletion is shorepine/amy#1093; until it is in the pin, avoid
 parking anything audible on osc 999.
+
+## 2026-08-12: the bus regression is the BOOT SWEEP — highest_bus pinned at 15
+
+Chased on the desktop with a wire trace (every `amy.send_raw` logged,
+timestamped, through a traced boot — scratchpad boot_trace.py). What a
+fresh tulip boot actually sends: `S4096Z` (reset sequencer), 47 ×
+`i<n>iv0Z` (synths 17..63 num_voices=0), then ONE batch addressing
+EVERY bus 0..15 — `V1y<b> h0y<b> k0y<b> M0y<b> x0,0,0y<b>` — which is
+synth.reset() putting "buses back to boot state". Its comment said
+"short messages and no RAM", and both true — but any bus-addressed
+event permanently raises amy's `highest_bus` (amy.c event_to_deltas;
+nothing ever lowers it short of a full restart), and the render path
+pays PER BLOCK for every bus 0..highest_bus:
+
+  - a bzero of each bus's mix buffer, per core (2 KB × 16 × 2 on P4)
+  - the dual-core merge, 16 × 512 sample adds
+  - `ensure_osc_allocd` + `hold_and_modify` on each bus's chorus-mod
+    osc, chorus level 0 or not
+  - the final mixdown's per-sample walk across all 16 buses
+    (256 × 2 × 16 MACs a block)
+
+All of it PSRAM traffic on the P4 (`ram_caps_fbl` is CAP_DEFAULT; 16
+buses × 2 cores × 3 KB ≈ 96 KB of block buffers against ~49 KB of free
+internal). So every boot since 7244b82 ran the whole session at
+16-bus render cost before any app had played a note — the constant
+idle load the PSRAM-contention entry above measured at 0.118.
+
+Measured offline on the mac (scratchpad bus_bench.c, amy objects, the
+captured pattern wires replayed, median of 10×500 blocks):
+
+```
+  idle   highest_bus=1    1.66 us/block
+  idle   highest_bus=15   3.02 us/block   (+1.36, 1.8x)
+  3 notes highest_bus=1  14.08 us/block
+  3 notes highest_bus=15 14.79 us/block
+```
+
+Small on a laptop with 100 GB/s of cache-backed DRAM; the identical
+walk on the P4 is latency-bound PSRAM, per block, forever. With
+`features.chorus=0` the mac delta barely moves (+1.45), so the mac
+share is the bzero/merge/mixdown loops; on the P4 the chorus-mod
+`hold_and_modify` (random struct access in PSRAM, 16× a block) will
+weigh far more.
+
+The fix, in synth.py: reset() sweeps ONLY bus 0, and _bus_for() clears
+a bus's FX unconditionally at allocation (was gated on _bus_fx, which
+a soft reset empties) — so a dead session's reverb is wiped the moment
+its number is re-handed, and a bus nobody holds is never addressed.
+Verified by re-trace: boot sends `y0` only, pattern runs the session
+at highest_bus=1. test-synth, test-gamma-export, test, lint green.
+
+The P4 confirmation to run: flash with the fix, `import bench`-style
+idle `render_load` before vs after — expect the 0.118 idle to drop
+and the 3-note pattern to stop grazing the 0.98 overload reset.
+
+Upstream (shorepine/amy) asks that fall out: highest_bus never comes
+back down (a session that once touched bus 15 pays for 16 buses for
+ever — track the highest bus with CONTENT instead, or let it decay);
+the per-bus chorus-mod hold_and_modify runs even at chorus level 0;
+and `instrument_number 255 is out of range 0..64 (get_num_voices)`
+prints to stderr on every patch_string load (an unset-synth sentinel
+reaching instrument_number_ok — stderr is a 4 ms UART line on device).
