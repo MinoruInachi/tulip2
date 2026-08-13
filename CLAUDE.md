@@ -2879,15 +2879,26 @@ Two things that measurement settled, both worth keeping:
   out-of-range failure says `instrument_number 64 is out of range
   0..64`.
 
-`adopt(10)` is therefore no longer the only way to play a kit — it is
-how you SHARE the machine's. That is still exactly right where it is
-used: `AMY_MIDI_CHANNEL_DRUMS` is the drum channel this machine has, so
-several columns of a tracker pointing at it is what several tracks on
-MIDI channel 10 have always meant. tracker's drum channels do that (and
-say so in the status line when a second one joins); parallax already
-did. What changes is that an app wanting its OWN kit — a second kit
-beside the machine's, or one it can re-patch without disturbing anybody
-— no longer has to fight for channel 10.
+**A KIT IS `synth.DrumSynth`, NOT a bare `Synth(patch=384)`** — and the
+reason is a flags clobber found from the prompt. A kit carries the
+flags that make it one INSIDE its patch string (`if3` — NOTES_VIA_MIDI
++ IGNORE_NOTE_OFFS), and amy applies an event's own `synth_flags`
+AFTER the patch load (`patches_grab_synth_tier` runs after
+`patches_load_patch` and `instrument_set_flags` overwrites). Since
+synth.py started stating the no-warn bit on every reconfigure, a bare
+`Synth(patch=384)` therefore loads the kit and then strips its flags:
+`note=50` plays as the FIRST drum pitched down — a sound that reads as
+a broken patch, not a bug. `DrumSynth(kit=n)` re-states the kit bits
+on every reconfigure (its own flags OR'd with the caller's), takes a
+kit index or a raw patch number alike (`384 + kit % 384`, 258 passing
+through), and `set_kit()` changes kits live. tracker's kit columns and
+parallax's song drums each hold their own now — kit columns are
+INDEPENDENT, two columns can hold different kits, and the old
+"sharing the kit with..." status line is gone with the sharing.
+Nothing adopts channel 10 any more; `adopt()` itself survives for
+sharing amy's standing synths, but which MIDI channel holds what —
+per-channel patches, which channel is drums — is UNSETTLED until the
+half-built voices app owns that wiring.
 
 **AND ONE SAMPLE CAN BE AN INSTRUMENT, which is what gamma9001 is now.**
 Take a kit apart and each drum in it is one PCM osc — `v0w7p<preset>Z`
@@ -3010,11 +3021,13 @@ their middles go when they get it.
 
 Other pieces:
 
-- `synth.adopt(10)` **shares** one of AMY's standing synths — parallax
-  and tracker both play the GM drum kit this way. Registered like anything else so
-  `report()` and `mute()` see it, but `release()` only lets go, and
-  `mute()` is all-notes-off *without* `synth_level=0`, because a level is
-  a persistent property of a synth we are only borrowing.
+- `synth.adopt(n)` **shares** one of AMY's standing synths. No app
+  adopts one today — tracker and parallax held channel 10 this way
+  until their kits became their own DrumSynths. Registered like
+  anything else so `report()` and `mute()` see it, but `release()`
+  only lets go, and `mute()` is all-notes-off *without*
+  `synth_level=0`, because a level is a persistent property of a synth
+  we are only borrowing.
 - `Synth(polyphony=n)` with **no patch** reserves the number and sends
   nothing, which is right — but it means AMY has never heard of that
   number, so an `all_off()` on it prints `synth 20 not defined`. Check
@@ -3054,10 +3067,11 @@ overlap; the switch cycle deletes 114 and writes back exactly 114.
 **Those osc numbers are gamma9001's OLD shape** and the paragraph is
 kept as it was last measured. It now holds eight SYNTHS (one per
 channel, each patched to its sample) and no oscs at all, so parallax's
-synths move up behind it — expected, not yet re-measured, and the
-reason the assertions in `test_synth.py` are about OVERLAP and pool
-bounds rather than about particular numbers. Re-run it and rewrite this
-paragraph with what it says.
+synths move up behind it — and parallax's drums are a fourth ALLOCATED
+synth now (a DrumSynth) rather than an adoption of 10. Expected, not
+yet re-measured, and the reason the assertions in `test_synth.py` are
+about OVERLAP and pool bounds rather than about particular numbers.
+Re-run it and rewrite this paragraph with what it says.
 
 **Pool sizes are identical on device and desktop** — 1024 oscs, 192
 voices, set in both `drivers/amy_p4.c` and `drivers/amy_desktop.c`
@@ -5883,7 +5897,8 @@ make test-tracker # headless: the tracker's keyboard (where `1` is a cut
                   # and where it is the digit 1), the slot budget, the
                   # transport, and the two rules it can break in
                   # silence -- backgrounded playback, and every kit
-                  # column landing on the shared drum channel
+                  # column holding its OWN DrumSynth (a bare patch=384
+                  # loses the kit flags and plays pitch, not drums)
 make test-settings # headless: the settings app's tabs -- the strip
                   # picks, and the page you are not looking at is really
                   # gone (a control on it cannot be tapped through)

@@ -81,33 +81,18 @@ several messages, and a row is up to four channels firing on one tick.
 That is a 4x saving on the slot budget above — four tags per row today,
 one if `synth.Seq` grows a way to write a whole row at once.
 
-A CHANNEL IS A `synth.Synth` — EXCEPT A DRUM CHANNEL, WHICH IS AMY'S.
+A CHANNEL IS A `synth.Synth` — AND A DRUM CHANNEL IS A `DrumSynth`.
 Patches 0..127 are the Juno-6, 128..255 the DX7 and 384.. the Gamma9001
-drum kits, and the last of those cannot be put on an allocated synth
-number at all. A kit is not really an instrument: it is a table of MIDI
-note commands, one per drum, and amy plays it by sending the note back
-through the MIDI interface to pick that table up (patches.c):
-
-    bytes[0] = 0x90 + (0x0F & (e->synth - 1));
-
-So the kit's notes arrive at MIDI channel `((n - 1) & 15) + 1`, and
-`amy_midi.c` routes channel *n* straight at synth *n* — which means a
-kit only lands back on itself for n in 1..16. synth.py allocates from
-17 up (0/1/2/10 are amy's defaults and 1..16 answer to a plugged-in
-keyboard), so a kit on the number this app would naturally be given
-plays somewhere else entirely: measured, a kit on synth 19 prints
-`synth 3 not defined` and makes no sound, and one on synth 17 prints
-NOTHING and quietly plays the default Juno instead — which is the worse
-of the two, because it sounds like a patch that came out wrong rather
-than like a bug.
-
-A drum channel therefore ADOPTS synth 10, `AMY_MIDI_CHANNEL_DRUMS`, the
-kit the machine sets up at boot and the one parallax borrows too. That
-is not a workaround, it is what the machine has: one drum channel, and
-several tracker columns pointing at it is exactly what several tracks on
-MIDI channel 10 have always meant — kick on one, hats on another,
-sharing a kit. Changing the kit on either changes it for both, and the
-status line says so when it happens.
+drum kits. A kit could not live on an allocated number for a long time —
+its notes route back through amy's MIDI machinery to pick up the
+note->drum table, and that path was capped at the 16 MIDI channels, so
+every kit column shared the machine's channel 10 and changing the kit
+on one changed it for all. amy passes the synth number through now
+(shorepine/amy#1073), and `synth.DrumSynth` holds a kit on this
+column's OWN number — stating the kit flags a bare `patch=` load would
+lose (see its docstring). So kit columns are independent: kick on one
+column and hats on another can hold different kits, and re-kitting one
+disturbs nobody.
 
 Melodic channels get 3 voices, which is what lets a note ring on under
 the one that follows instead of being cut off by it.
@@ -181,12 +166,6 @@ SPEED_MIN, SPEED_MAX = 3, 32
 
 POLY = 3                      # voices per melodic channel: enough to let
                               # a note ring under the one that follows it
-# AMY_MIDI_CHANNEL_DRUMS. A kit's notes go back out through MIDI to pick
-# up its note->sample table, so it only plays on a synth number that is
-# also a MIDI channel — see the header. This is the machine's one drum
-# channel, adopted rather than allocated.
-DRUM_SYNTH = 10
-
 # The banks, as the instrument picker offers them: (title, first, count).
 # 256..258 are AMY's odds and ends (a piano, amyboard's default, the MIDI
 # drum map) and are deliberately not on the menu — they are not a bank.
@@ -323,11 +302,10 @@ class Chan:
 
     TWO instruments, in fact, and which one is live depends on the bank
     the patch came from. A melodic patch plays on this channel's own
-    allocated synth; a drum kit plays on the machine's drum channel,
-    because that is the only place a kit works at all (see the header).
-    The melodic synth stays ALLOCATED either way — it is this column's
-    number for as long as the app is running, and giving it back on
-    every trip through the Drums bank would mean a different number
+    allocated synth; a drum kit plays on this channel's own DrumSynth
+    (see the header). Both stay ALLOCATED once made — each is this
+    column's number for as long as the app is running, and giving one
+    back on every trip through the banks would mean a different number
     coming back, for nothing."""
 
     def __init__(self, patch):
@@ -335,7 +313,7 @@ class Chan:
         # voices but no patch complains and builds no oscillators, so
         # num_voices rides out with the first real patch instead.
         self.melodic = snd.Synth(polyphony=POLY)
-        self.drums = None                # adopted on first kit
+        self.drums = None                # allocated on first kit
         self.patch = None
         self.muted = False
         self.set_patch(patch)
@@ -343,7 +321,7 @@ class Chan:
     def number(self):
         """The AMY synth a note on this channel should be aimed at."""
         if is_kit(self.patch):
-            return DRUM_SYNTH
+            return self.drums.number
         return self.melodic.number
 
     def _melodic_off(self):
@@ -366,30 +344,23 @@ class Chan:
         that picks an instrument and keeps it — but this one swaps banks
         under the user's finger, and a synth coming back from a spell as
         a drum channel has to be told its voices again. The kit is never
-        told: it is adopted, its patch string carries its own `iv1`, and
-        a num_voices we sent would be us reconfiguring a synth we are
-        only borrowing."""
+        told: its patch string carries its own `iv1`, so DrumSynth asks
+        for nothing."""
         was_kit = self.patch is not None and is_kit(self.patch)
         self.patch = p
         if is_kit(p):
             if self.drums is None:
-                self.drums = snd.adopt(DRUM_SYNTH)
+                self.drums = snd.DrumSynth(kit=p)
+            else:
+                self.drums.set_kit(p)
             self._melodic_off()          # whatever it was holding, let go
-            self.drums.send(patch=p)
         else:
             if was_kit:
-                # ...but do NOT silence the drum channel on the way out:
-                # another column may still be on it, and this one is not
-                # entitled to cut its tail off.
+                # ...but do NOT silence the kit on the way out: it is
+                # this column's own now and keeps its tail; the number
+                # stays held for the next trip through the Drums bank.
                 pass
             self.melodic.send(patch=p, num_voices=POLY)
-
-    def kit_shared_with(self, others):
-        """Which other columns are on the same drum channel."""
-        if not is_kit(self.patch):
-            return []
-        return [i for i, c in enumerate(others)
-                if c is not self and is_kit(c.patch)]
 
     def play(self, note, vel):
         target = self.drums if is_kit(self.patch) else self.melodic
@@ -743,16 +714,10 @@ def picker_close(keep):
     if not keep:
         chans[pk["chan"]].set_patch(pk["was"])
     else:
-        ch = chans[pk["chan"]]
-        shared = ch.kit_shared_with(chans)
-        # There is ONE drum channel on the machine, so a second column
-        # taking a kit joins the first rather than getting its own. That
-        # is what channel 10 has always meant and it is useful — but it
-        # is not what a picker looks like it is doing, so say it.
-        say("channel %d: %s%s"
-            % (pk["chan"] + 1, patch_name(pk["sel"]),
-               "  (sharing the kit with %s)"
-               % ", ".join(str(i + 1) for i in shared) if shared else ""))
+        # Every kit column holds its OWN DrumSynth now, so there is no
+        # "second column joins the first" to explain: the picker does
+        # exactly what it looks like it does.
+        say("channel %d: %s" % (pk["chan"] + 1, patch_name(pk["sel"])))
     state["pick"] = None
     state["mode"] = "pattern"
     dirty()

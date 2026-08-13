@@ -205,11 +205,17 @@ ok("appicon.node default", lambda: appicon.node("nosuch", 8, 8, default=True))
 # --- sound
 snd = synth.Group("apicheck")
 sy = snd.Synth(polyphony=2, patch=1)
+dr = snd.DrumSynth(kit=0)
 os_ = snd.Oscs(4)
 sq = snd.Seq(8)
 ok("Synth.send", lambda: sy.send(note=60, vel=1))
 ok("Synth.all_off", lambda: sy.all_off())
 ok("Synth.set_level", lambda: sy.set_level(0.8))
+ok("DrumSynth.send", lambda: dr.send(note=36, vel=1))
+ok("DrumSynth.set_kit", lambda: dr.set_kit(1))
+ok("DrumSynth fold", lambda: 1/0 if synth.DrumSynth._fold(384) != 384
+   or synth.DrumSynth._fold(0) != 384 or synth.DrumSynth._fold(1) != 385
+   or synth.DrumSynth._fold(258) != 258 else None)
 ok("Oscs.send", lambda: os_.send(0, wave=synth.amy.NOISE, freq=200))
 ok("Oscs.off", lambda: os_.off(0))
 ok("Oscs.all_off", lambda: os_.all_off())

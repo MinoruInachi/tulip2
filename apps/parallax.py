@@ -358,11 +358,12 @@ class Parallax(ui.App):
         bass = snd.Synth(polyphony=2, patch=1)            # Juno bass
         stab = snd.Synth(polyphony=4, patch=7)            # Juno stabs
 
-        # The GM drum kit is one of AMY's standing synths, set up at boot for
-        # the whole machine. adopt() borrows it: muted and silenced with the
-        # rest of this app's audio, but never freed, because channel 10 is
-        # where the next app to want drums will look too.
-        drum = snd.adopt(10)
+        # The song's kit is this app's OWN: a DrumSynth holding kit 0
+        # (TR-808) on an allocated number, so it rides parallax's bus,
+        # mutes with the rest of its audio on deactivate, and its
+        # voices really do go back on quit — none of which the old
+        # borrow of the machine's channel 10 could promise.
+        drum = snd.DrumSynth(kit=0)
 
         # 32-step loop (2 bars): bar A vamps Am, bar B walks F -> G with a
         # snare fill into the repeat.

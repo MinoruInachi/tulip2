@@ -1232,6 +1232,7 @@ import synth
 
 snd  = synth.Group("myapp")            # one app's holdings, under one name
 bass = snd.Synth(polyphony=2, patch=1) # an AMY instrument
+drums = snd.DrumSynth(kit=0)           # a drum KIT: the note picks the drum
 oscs = snd.Oscs(7)                     # raw oscillators
 song = snd.Seq(64)                     # sequencer slots
 
@@ -1249,6 +1250,9 @@ accumulates what each osc has been told, `Synth` restores its level.
 bass.send(note=60, vel=1)      # ...and every other amy keyword
 bass.all_off()
 bass.set_level(0.8)
+
+drums.send(note=36, vel=1)     # the kick; note picks the DRUM, not a pitch
+drums.set_kit(1)               # change kits live (index, or patch 384+)
 
 oscs.send(0, wave=synth.amy.NOISE, freq=200)
 oscs.off(0)
@@ -1285,13 +1289,14 @@ Rules that are easy to break and hard to notice:
 - **There is one tempo.** Read it with `synth.tempo()` and adopt it;
   do not re-assert your own on activate, or switching windows drags the
   tempo around.
-- **A drum kit is an ordinary patch** (384+, and 258) and goes on a
-  `Synth` of your own, as many as you like: `snd.Synth(polyphony=1,
-  patch=385)`. `polyphony` is inert there — the kit carries its own
-  voices. `synth.adopt(10)` is for SHARING the machine's kit, not a
-  requirement. (It was one until amy 1.2.133: kits route their notes
-  back through the synth's own number, and that was capped at the 16
-  MIDI channels.)
+- **A drum kit is a `DrumSynth`**, as many as you like, each on its own
+  number — NOT a bare `Synth(patch=384)`. A kit carries the flags that
+  make it one inside its patch string, and amy applies an event's own
+  `synth_flags` AFTER the patch load; `Synth`'s reconfigure always
+  states flags, so a bare `patch=` strips the kit's and its notes play
+  as PITCH on the first drum instead of picking drums. `DrumSynth`
+  re-states the kit bits on every reconfigure, and takes a kit index
+  or a raw patch number alike (`kit % 384`).
 - **With no AMY at all** every allocation still succeeds and every send
   is dropped, so an app has one code path instead of `if not SND` down
   every function. (Every target has AMY today, the browser included.)

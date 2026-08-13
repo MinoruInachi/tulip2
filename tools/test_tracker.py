@@ -111,25 +111,23 @@ eq("channel 4 is a drum kit", t.is_kit(t.chans[3].patch), True)
 eq("a melodic channel is polyphonic", t.chans[0].melodic.polyphony, t.POLY)
 
 
-def kit_lands_on_itself(n):
-    """amy re-routes a kit's notes to MIDI channel ((n-1) & 15) + 1 to
-    pick up the note->sample table (patches.c). Anywhere but 1..16 that
-    is a DIFFERENT synth: on 19 it prints `synth 3 not defined` and is
-    silent, and on 17 it says nothing at all and plays amy's default
-    Juno. That second one is why this is a test and not a comment."""
-    return ((n - 1) & 0x0F) + 1 == n
-
-
+# A kit column holds its OWN DrumSynth on an allocated number — the
+# class that states the kit flags a bare patch= load would strip (a
+# Synth's reconfigure sends synth_flags, and amy applies an event's
+# flags AFTER the patch load: note 50 then plays as a pitched-down
+# first drum instead of picking one). isinstance is the check that the
+# column went through it.
 for _i, _c in enumerate(t.chans):
     if t.is_kit(_c.patch):
-        check("channel %d's kit is on a synth a kit works on" % (_i + 1),
-              kit_lands_on_itself(_c.number()),
-              "synth %d re-routes to %d"
-              % (_c.number(), ((_c.number() - 1) & 0x0F) + 1))
-eq("...which is the machine's drum channel", t.chans[3].number(),
-   t.DRUM_SYNTH)
-check("a melodic channel is NOT on it",
-      t.chans[0].number() != t.DRUM_SYNTH, str(t.chans[0].number()))
+        check("channel %d's kit is a DrumSynth" % (_i + 1),
+              isinstance(_c.drums, synth.DrumSynth), str(_c.drums))
+        check("...on an allocated number, not a MIDI channel",
+              _c.number() >= synth.FIRST_SYNTH, str(_c.number()))
+eq("the kit patch folded into the bank", t.chans[3].drums.patch,
+   t.KIT_BASE)
+check("a melodic channel is on its own synth",
+      t.chans[0].number() != t.chans[3].number(),
+      str(t.chans[0].number()))
 
 # ---- 2. the layout adds up ----------------------------------------------
 check("the pattern block fits the grid", t.X0 + t.BLOCK <= t.COLS,
@@ -240,11 +238,13 @@ mel_num = t.chans[1].melodic.number
 special(surfer.KEY_ENTER)
 t.picker_set_bank(2)
 frame()
-eq("a kit sends that channel to the drum synth", t.chans[1].number(),
-   t.DRUM_SYNTH)
-check("...and two columns then share one kit",
-      t.chans[1].kit_shared_with(t.chans) == [3],
-      str(t.chans[1].kit_shared_with(t.chans)))
+check("a kit sends that channel to its own DrumSynth",
+      t.chans[1].number() == t.chans[1].drums.number
+      and t.chans[1].number() >= synth.FIRST_SYNTH,
+      str(t.chans[1].number()))
+check("...and two kit columns do NOT share a synth",
+      t.chans[1].number() != t.chans[3].number(),
+      "both on %d" % t.chans[1].number())
 t.picker_set_bank(0)
 frame()
 special(surfer.KEY_ENTER)

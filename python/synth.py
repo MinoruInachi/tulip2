@@ -14,13 +14,14 @@ instead.
     bass.send(note=36, vel=1, pan=0.1)
     bass.release()              # num_voices=0: the voices go back
 
-    (A DRUM KIT — patches 384+, and 258 — is an ordinary thing for a
-    Synth to hold, and several apps may each hold their own. It used
-    not to be: a kit plays its drums by routing the note back through
-    its own synth number, which amy capped at the 16 MIDI channels, so
-    an allocated synth (17+) landed on somebody else's kit or nowhere,
-    silently. Fixed in amy 1.2.133 — `adopt(10)` is now the way to
-    SHARE the machine's kit, not the only way to have one.)
+    (A DRUM KIT goes through DrumSynth, and several apps may each
+    hold their own:
+
+        drums = synth.DrumSynth(kit=0, tag="mygame")   # TR-808
+        drums.send(note=36, vel=1)                     # the kick
+
+    NOT a bare Synth(patch=384) — that loads the kit and then clobbers
+    the flags that make it one; see DrumSynth's docstring.)
 
 Three pools, because a real app needs all three:
 
@@ -163,9 +164,20 @@ else:
 # opposite of the flag.
 _NO_NOTE_WARN = getattr(amy, "SYNTH_FLAGS_NO_NOTE_WARNINGS", 0) or 8
 
-# 0..16 are spoken for: AMY's default_synths sets up 0 (bleeper), 1 (Juno),
-# 2 (DX7) and 10 (GM drums), and amy_midi.c routes MIDI channel n straight
+# The two bits that make a kit a kit (see DrumSynth): notes route
+# through the MIDI note-command table — the note picks the DRUM — and
+# note-offs are dropped so a drum rings out. Read off amy the same way.
+_KIT_FLAGS = ((getattr(amy, "SYNTH_FLAGS_NOTES_VIA_MIDI", 0) or 1)
+              | (getattr(amy, "SYNTH_FLAGS_IGNORE_NOTE_OFFS", 0) or 2))
+
+# Where amy's baked drum-kit bank starts: patch 384 is kit 0.
+FIRST_KIT = 384
+
+# 0..16 are spoken for: AMY's default_synths claims 0 (bleeper), 1
+# (Juno), 2 (DX7) and 10, and amy_midi.c routes MIDI channel n straight
 # at synth n. Allocating from 17 keeps a plugged-in keyboard working.
+# (What each CHANNEL should hold — per-channel patches, which one is
+# drums — is unsettled; the half-built voices app is meant to own it.)
 FIRST_SYNTH = 17
 
 # Fallbacks for a build with no AMY at all. limits() overwrites them
@@ -695,19 +707,19 @@ class Synth(_Alloc):
     Any other keyword (oscs_per_voice, patch_string, synth_flags, bus…)
     is passed to the setup message untouched.
 
-    The patch can come later, which is the shape a drum machine wants:
+    The patch can come later, which is the shape an instrument
+    chooser wants:
 
-        drums = synth.Synth(polyphony=1)
-        drums.send(patch=385)          # kit chosen once the UI knows one
+        pads = synth.Synth(polyphony=3)
+        pads.send(patch=1)             # chosen once the UI knows one
 
-    A DRUM KIT (384+, and 258) is held like any other patch, on any
-    allocated number — two apps, or two parts of one app, can each have
-    their own and change them without disturbing each other. `polyphony`
-    is INERT there: the kit patch carries its own voices, so three drums
-    at once sound with polyphony=1 (measured against amy 1.2.133, where
-    a num_voices sent beside a kit patch changed the render not at all).
-    Ask for 1 and let the kit decide. To share the MACHINE's kit instead
-    of holding one, `adopt(10)` — see Adopted below.
+    A DRUM KIT (384+, and 258) is NOT a bare `patch=` here — use
+    DrumSynth below. A kit carries its own synth_flags inside its
+    patch string, every reconfigure this class sends states
+    synth_flags (the no-warn bit), and amy applies an event's flags
+    AFTER the patch load — so a plain Synth(patch=384) loads the kit
+    and then strips the very flags that make it one, and note=50
+    plays as a pitched-down first drum instead of picking a drum.
 
     In that form the constructor only RESERVES the number and sends
     nothing — `num_voices` rides out with the first send instead. AMY
@@ -824,23 +836,77 @@ class Synth(_Alloc):
         return "<Synth %d x%d '%s'>" % (self.number, self.polyphony, self.tag)
 
 
+class DrumSynth(Synth):
+    """A drum KIT on its own synth: the NOTE picks the drum.
+
+        drums = synth.DrumSynth(kit=0, tag="mygame")   # kit 0: TR-808
+        drums.send(note=36, vel=1)                     # ...the kick
+        drums.set_kit(1)                               # TR-909, live
+
+    `kit` is an index into amy's baked kit bank — 0, 1, 2… — and a raw
+    patch number means the same thing: 384 folds back to kit 0
+    (`kit % 384`), so DrumSynth(kit=384) and DrumSynth(kit=0) are one
+    call. 258, amy's one kit-shaped patch outside the bank, passes
+    through as itself. There is no polyphony parameter because a kit
+    brings its own voices — the patch's preamble re-shapes the
+    instrument, so a num_voices asked for here would be inert anyway.
+
+    WHY A CLASS, not Synth(patch=384): a kit carries the flags that
+    make it one INSIDE its patch string (`if3` — NOTES_VIA_MIDI, so
+    the note picks a drum, and IGNORE_NOTE_OFFS, so it rings out),
+    and amy applies an event's own synth_flags AFTER the patch load.
+    Synth's reconfigure always states synth_flags (the no-warn bit),
+    which therefore OVERWRITES the kit's — and note=50 comes out as
+    the first drum pitched down instead of the drum at note 50. Every
+    reconfigure here states the kit bits too (send() below), so the
+    kit survives any patch change, the caller's own flags included."""
+
+    @staticmethod
+    def _fold(kit):
+        return kit if kit == 258 else FIRST_KIT + (kit % FIRST_KIT)
+
+    def __init__(self, kit=0, tag=None, **kw):
+        Synth.__init__(self, kw.pop("polyphony", 1),
+                       patch=self._fold(kit), tag=tag, **kw)
+
+    def send(self, **kw):
+        if (("patch" in kw or "patch_string" in kw or "num_voices" in kw)
+                and "synth_flags" not in kw):
+            kw["synth_flags"] = _KIT_FLAGS
+        Synth.send(self, **kw)
+
+    def set_kit(self, kit):
+        """Change kits live, with the constructor's fold: an index or a
+        raw patch number both land in the bank at 384."""
+        self.send(patch=self._fold(kit))
+
+    def __repr__(self):
+        return "<DrumSynth %d kit %s '%s'>" % (
+            self.number, self.patch, self.tag)
+
+
 class Adopted(Synth):
     """A synth this app did not create and must not free — one of AMY's
     default instruments, or a MIDI channel.
 
-        drums = synth.adopt(10, tag="mygame")    # the GM drum channel
+        juno = synth.adopt(1, tag="mygame")    # the boot Juno
 
     Sends, mutes and reports like a Synth, but release() only lets go:
-    no num_voices=0, because that kit belongs to the machine and the next
-    app to ask for channel 10 expects to find it there. Two apps may
+    no num_voices=0, because the synth belongs to the machine and the
+    next app to ask for it expects to find it there. Two apps may
     adopt the same number — sharing is the point — so unlike Synth this
     never refuses.
 
-    Sharing is also the whole of the choice: a kit will play perfectly
-    well on an allocated Synth now, so adopt one of these when you WANT
-    what everybody else has (channel 10 is set up at boot, so there is
-    no patch to send) or when several parts should move together. A
-    `patch=` sent here re-kits every app on that number."""
+    Sharing is also the whole of the choice: an app wanting a sound of
+    its OWN allocates a Synth (or DrumSynth); adopt one of these when
+    you want what everybody else has, or when several parts should
+    move together. A `patch=` sent here re-patches every app on that
+    number.
+
+    (How the MIDI channels map to instruments — per-channel patches,
+    which channel is drums — is UNSETTLED: voices is the half-built
+    app meant to own that wiring. Until it does, treat the channel
+    layout as amy's boot default and nothing more.)"""
 
     kind = "adopted"
 
@@ -1258,6 +1324,9 @@ class Group:
 
     def Synth(self, polyphony=1, patch=None, **kw):
         return Synth(polyphony, patch, tag=self.name, **kw)
+
+    def DrumSynth(self, kit=0, **kw):
+        return DrumSynth(kit, tag=self.name, **kw)
 
     def adopt(self, number):
         return Adopted(number, self.name)
