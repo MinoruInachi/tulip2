@@ -61,6 +61,8 @@ MAX_HITS = 512              # a breakbeat is ~10 hits/sec, so this is a
                             # only two crests in the whole track passed
 PRESET_BASE = 7000          # memorypcm preset numbers: 7000..7511
 MIN_VIEW = 1024             # deepest zoom, in samples across the pane
+VOL_MAX = 3.0               # the knob's top; the group's bus gain
+VOL_DEFAULT = 2.0
 
 C_BG = surfer.rgb(24, 22, 40)
 C_BG2 = surfer.rgb(34, 30, 56)      # alternate hit shading
@@ -255,6 +257,19 @@ class Recycle(ui.App):
         self.play_i = -1        # last hit triggered
         self.play_t0 = 0        # synth.ticks_ms() at sample 0
 
+        # volume is the GROUP's bus level (synth.py's per-app mixing),
+        # so it covers taps and the transport alike. 0..3x with the
+        # default at 2: these are somebody's records, mastered quiet
+        # next to a synth patch, and 1.0 was reported as pretty low.
+        k = surfer.knob(x, (BAR_H - 40) // 2, 40)
+        k.value = VOL_DEFAULT / VOL_MAX
+        k.callback = self._volume
+        k.color = C_WAVE        # the default chrome is dim on this bar
+                                # (tb303's tint-with-contrast lesson)
+        scr.add(k)
+        x += 40 + 6
+        snd.volume(VOL_DEFAULT)
+
         self.status = surfer.label("", x + 6, 16, C_TEXT, ui.FONT_SMALL)
         scr.add(self.status)
 
@@ -346,6 +361,11 @@ class Recycle(ui.App):
         self._say("%s: hit %d/%d  (%.0f ms)"
                   % (self.name, i + 1, len(self.hits),
                      1000 * (b - a) / self.rate))
+
+    def _volume(self, frac):
+        v = frac * VOL_MAX
+        snd.volume(v)
+        self._say("volume %d%%" % round(100 * frac))
 
     # ---- the transport ----------------------------------------------
     def _toggle_play(self):
