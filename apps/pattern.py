@@ -263,6 +263,8 @@ C_KEYB = surfer.rgb(38, 40, 52)
 C_KEYW_INK = surfer.rgb(40, 44, 58)
 C_LIST = surfer.rgb(23, 26, 38)
 C_MARK = surfer.rgb(110, 118, 150)
+C_SEL = surfer.rgb(255, 214, 64)             # selected-pattern ring — see
+                                             # gamma9001's C_SEL note
 C_PILL = surfer.rgb(24, 26, 36)
 C_PILL_ON = surfer.rgb(96, 104, 132)
 C_PILL_DIV = surfer.rgb(70, 76, 98)
@@ -1724,7 +1726,7 @@ class Pattern(ui.App):
             return x
 
         px = panel(8, 300, "pattern")
-        pat_mark = surfer.rect(px + 8, 38, 54, 32, C_MARK)
+        pat_mark = surfer.rect(px + 8, 38, 54, 32, C_SEL)
         page2.add(pat_mark)
 
         def select_pattern(idx):

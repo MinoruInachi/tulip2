@@ -154,6 +154,10 @@ C_PAD = [surfer.rgb(36, 26, 62),           # off  #241a3e
 C_PAD_BEAT = surfer.rgb(44, 32, 80)        # #2c2050
 C_PAD_PLAY = surfer.rgb(160, 140, 200)     # #a08cc8 playhead
 C_MARK = surfer.rgb(122, 107, 163)         # #7a6ba3
+C_SEL = surfer.rgb(255, 214, 64)           # #ffd640 — the SELECTED ring:
+# the mark rect sits 2px proud of its button on every side, so its
+# colour IS the outline, and the old panel-adjacent purple read as no
+# selection at all
 # Steps past the pattern's length: DIMMED, NOT CLEARED — the state keeps,
 # so lengthening again is non-destructive. A lit pad out there still
 # shows which of hit/accent it is holding, just quieter about it.
@@ -769,7 +773,7 @@ class Gamma9001(ui.App):
             return x
 
         px = panel(8, 300, "pattern")
-        pat_mark = surfer.rect(px + 8, 38, 54, 32, C_MARK)
+        pat_mark = surfer.rect(px + 8, 38, 54, 32, C_SEL)
         page2.add(pat_mark)
 
         def select_pattern(idx):
