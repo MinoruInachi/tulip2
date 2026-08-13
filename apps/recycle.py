@@ -55,8 +55,11 @@ HINT_Y = H - 20
 ENV_N = 256                 # samples per envelope window (5.8 ms)
 ENV_STRIDE = 4              # samples inspected per window: peaks survive
 MIN_GAP_MS = 40             # two hits closer than this are one hit
-MAX_HITS = 128
-PRESET_BASE = 7000          # memorypcm preset numbers: 7000..7127
+MAX_HITS = 512              # a breakbeat is ~10 hits/sec, so this is a
+                            # LONG-FILE number: 128 was 1.4/sec over the
+                            # 90 s Apache and the floor escalated until
+                            # only two crests in the whole track passed
+PRESET_BASE = 7000          # memorypcm preset numbers: 7000..7511
 MIN_VIEW = 1024             # deepest zoom, in samples across the pane
 
 C_BG = surfer.rgb(24, 22, 40)
@@ -152,7 +155,11 @@ def _find_hits(env, rate):
 
     If a long break yields more than MAX_HITS the floor is raised and
     the pass rerun — fewer, stronger hits, rather than a truncated list
-    whose tail is silently untappable."""
+    whose tail is silently untappable. GENTLY (x1.3): a x1.5 ladder
+    jumped the 90 s Apache from 281 hits straight to 2, right past every
+    useful floor in between. And the rise test is FLOOR-relative, not
+    peak-relative: on a long file with one loud crest, peak/16 was a
+    jump no hit in a quieter section could ever make."""
     nw = len(env)
     if nw == 0:
         return [0]
@@ -161,14 +168,15 @@ def _find_hits(env, rate):
         return [0]
     min_gap = max(2, (MIN_GAP_MS * rate) // (1000 * ENV_N))
     floor_k = 0.12
-    for _ in range(6):
+    for _ in range(8):
         floor = int(peak * floor_k)
+        jump = max(1, floor >> 2)
         hits = [0]
         last = 0
         prev = env[0]
         for i in range(1, nw):
             e = env[i]
-            if (e > floor and e > prev + (peak >> 4)
+            if (e > floor and e > prev + jump
                     and i - last >= min_gap):
                 # the rise crested here; the hit STARTS where the rise
                 # left the valley, so walk back down it
@@ -181,7 +189,7 @@ def _find_hits(env, rate):
             prev = e
         if len(hits) <= MAX_HITS:
             return hits
-        floor_k *= 1.5
+        floor_k *= 1.3
     return hits[:MAX_HITS]
 
 
