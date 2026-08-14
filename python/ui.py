@@ -595,7 +595,30 @@ def is_app(name):
         try:
             src = _code_only(f.read())
             found = "ui.UIScreen(" in src or "(ui.App)" in src
-        except (OSError, MemoryError):
+        except Exception as e:
+            # A FILE WE CANNOT READ IS NOT AN APP, and no failure of this
+            # read is worth taking the LAUNCHER down for — which is what
+            # a narrower catch did: `(OSError, MemoryError)` let
+            # `UnicodeError` straight through, so one file in the user's
+            # own directory whose bytes are not valid UTF-8 (a .py saved
+            # as latin-1, something binary wearing a .py, half a
+            # download) meant every tap on the Apps button ended in a
+            # traceback at the prompt. `run("pattern")` kept working the
+            # whole time, because start() imports and never scans — which
+            # is exactly what makes it read as a task bar bug rather than
+            # as a bad file.
+            #
+            # Fail toward NOT an app, _code_only's own safe direction:
+            # a file we are unsure about is one the launcher should leave
+            # alone rather than offer to run.
+            #
+            # And SAY WHICH FILE, once. The name is the whole diagnosis
+            # and nothing else in the machine will ever mention it; the
+            # cache below means this prints once a session, not once a
+            # tap. The exception's TYPE, not its str(): MicroPython's
+            # UnicodeError carries no message at all, so "(%s)" % e
+            # prints an empty pair of brackets and says nothing.
+            print("%s: not readable as source (%s)" % (name, type(e).__name__))
             found = False
         finally:
             f.close()
