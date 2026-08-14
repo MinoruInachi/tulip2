@@ -823,6 +823,25 @@ def read_app(name):
                 out[fn] = f.read() if fn == "main.py" else f.read(24000)
         except OSError:
             pass
+        except Exception as e:
+            # NOT UTF-8, AND IT MUST NOT TAKE THE SESSION DOWN. MicroPython's
+            # text-mode read() raises UnicodeError on bytes that are not
+            # valid UTF-8, and this catch named OSError alone — so one
+            # latin-1 .py in the folder threw out through reply(), submit()
+            # and the key handler and killed friend mid-sentence. Same shape
+            # as the launcher's is_app(), which had the same narrow catch
+            # for the same reason.
+            #
+            # It is SAID OUT LOUD rather than skipped quietly, and that is
+            # this function's own lesson: a companion module the model never
+            # sees is one it cannot call, and the whole reason read_app
+            # sends more than main.py is that silently withholding a file
+            # had it writing a drum machine from scratch. A file dropped
+            # for being unreadable is exactly that failure with no note on
+            # it — so the user gets told which file, and can fix or move
+            # it.
+            note("%s not sent (%s) - save it as UTF-8"
+                 % (fn, type(e).__name__))
     # WHAT ART IS THERE, BY NAME, and none of the bytes. A picture is a
     # file in the folder now, so this is a plain listing — it used to be
     # the manifest comments scraped back out of a generated assets.py,
@@ -1483,6 +1502,8 @@ def shipped_source(name):
                 return f.read()
         except OSError:
             continue
+        except Exception:
+            return None      # found it and cannot read it: not "no such app"
     return None
 
 
