@@ -2900,6 +2900,72 @@ sharing amy's standing synths, but which MIDI channel holds what —
 per-channel patches, which channel is drums — is UNSETTLED until the
 half-built voices app owns that wiring.
 
+**AND `DrumHitSynth` IS THAT SHAPE WITH A NAME ON IT.** The paragraph
+below describes the technique; the class is so that an app never has to
+know it. It came out of a real app on World — Douglas's `probably`,
+which wanted a sound per track, reached for a `DrumSynth`, and sent the
+SAMPLE INDEX where the note goes:
+
+```python
+clap = snd.DrumHitSynth("TR-808 Clap")   # by name, or by preset number
+clap.hit()                               # at the sample's own pitch
+clap.hit(vel=0.8, pan=-0.4, pitch=-5)    # semitones off the root
+clap.set_sample("909CLAP")               # live
+clap.note()                              # the note, for a Seq event
+```
+
+**A KIT AND A SAMPLE ANSWER DIFFERENT QUESTIONS, and the question is
+whether the NOTE picks the sound or the CHANNEL does.** A kit is one
+instrument played by note — right for a keyboard or a MIDI file. A drum
+machine is the other one: the channel picks the sound and the note, if
+it means anything, means pitch. **A kit cannot do the second job**, and
+not by omission: its note is spoken for, so a particular sample is not
+askable for, and the kits between them reach only 96 of the 155.
+
+That mistake is worth recording because it is silent and it reads as a
+broken patch. A sample index IS a legal note, so nothing errors — it
+plays a *different* drum, far below its root, and a sample below its
+root is resampled SLOWER, which is lower and longer *together*.
+Measured against his own backup, same kit: the GM open hat is 7350 Hz
+and 0.51 s, and note=10 (the 808 open hat's preset) is 416 Hz and rings
+past 4 s. Four octaves down and eight times as long — reported as
+drums that sound "low pitch" and "reverby", with no reverb anywhere in
+the app. Every pad also collapses onto much the same sound, and the
+long tails stack up: peaks 0.92–0.99 against 0.29–0.40.
+
+Three things the class exists to hold, none of which is obvious:
+
+- **The wire string is gone.** `patch_string="v0w7p3Z"` is amy's patch
+  language, and in an app it is a thing nobody can read, nobody can
+  lint and everybody copies. `_patch()` builds it from `amy.PCM` rather
+  than the 7 it equals — nothing in tulip5 writes an AMY number down.
+- **A SAMPLE HAS A ROOT AND IT IS NOT 60.** The library has **26
+  different roots**, from 35 to 90 — `Tight HiHat` is 42. `hit()` uses
+  the sample's own, so the default is the recording as it was made,
+  and `pitch` is an offset from it rather than an absolute note.
+- **An INT IS A PRESET, never a list index.** Both readings are
+  plausible and their ranges overlap, so one of them had to be wrong
+  loudly: a preset is amy's own number, it is what the catalogue
+  stores, and it is what an app that saved a choice will have saved. A
+  preset nothing has raises instead of landing on a neighbour. A STRING
+  matches case-insensitively — exactly first, then as a unique
+  substring, so `"clap"` finds one and `"hihat"` names the seven it
+  matched rather than guessing.
+
+**And the catalogue is READ, not copied.** `synth.drum_hits()`,
+`drum_hit_banks()` and `drum_hit_info()` are the chooser's data —
+Douglas's app carries 165 rows of `gamma_sounds.py` pasted into its own
+source, which is 165 rows that stop matching the build the first time
+amy's library changes. The table stays named `gamma_sounds` (the
+generator, the manifest and ui.py's `_DATA_TAILS` all know it) even
+though nothing about the data is gamma9001's; synth.py reads it
+lazily rather than keeping a second copy.
+
+`make test-synth` covers it at the WIRE level, which is where it earns
+its keep: that the patch is one PCM osc at the right preset, that
+`hit()` sends the sample's own root, that a repatch moves the root with
+it, and that all three bad lookups raise.
+
 **AND ONE SAMPLE CAN BE AN INSTRUMENT, which is what gamma9001 is now.**
 Take a kit apart and each drum in it is one PCM osc — `v0w7p<preset>Z`
 in the wire code a patch is written in — plus a note command pointing at

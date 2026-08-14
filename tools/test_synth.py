@@ -258,10 +258,76 @@ check("...and it is a clear of that slot",
       any("H0,0,%d" % chord.base in c for c in calls), str(calls))
 chord.release()
 
+# ---- DrumHitSynth: one sample as an instrument --------------------------
+# The thing worth checking is what goes ON THE WIRE, because that is
+# where this class earns its keep: an app should never write a patch
+# string, and must never have to know a sample's root note. The bug it
+# exists to prevent shipped in somebody's app on World -- a sample INDEX
+# sent where the note goes, which on a kit is a legal note and comes out
+# as a different drum four octaves down, low and ringing for seconds.
+print()
+del sent[:]
+del calls[:]
+
+hits = synth.drum_hits()
+banks = synth.drum_hit_banks()
+check("the catalogue is amy's whole library", len(hits) == 155, str(len(hits)))
+check("...grouped into banks", len(banks) == 9, str(len(banks)))
+check("...and a bank can be asked for on its own",
+      len(synth.drum_hits("Roland TR-808")) == 19,
+      str(len(synth.drum_hits("Roland TR-808"))))
+
+g = synth.Group("hits")
+clap = g.DrumHitSynth("TR-808 Clap")
+check("a sample is found BY NAME", clap.name == "TR-808 Clap", clap.name)
+check("...and carries its bank", clap.bank == "Roland TR-808", clap.bank)
+check("the patch is one PCM osc at that preset",
+      any("w7p3" in s for s in sent), str(sent))
+check("...built from amy.PCM, not a literal 7",
+      synth.DrumHitSynth._patch(3) == "v0w%dp3Z" % synth.amy.PCM)
+
+# THE ROOT IS THE POINT. Splash Cymbal's is 55, not 60 -- 26 different
+# roots are in this library and an app assuming one is wrong for most.
+del sent[:]
+splash = g.DrumHitSynth("Splash Cymbal")
+check("a sample knows its own root", splash.root == 55, str(splash.root))
+del sent[:]
+splash.hit()
+check("hit() plays AT that root", any("n55" in s for s in sent), str(sent))
+del sent[:]
+splash.hit(pitch=-7)
+check("...and pitch is semitones off it", any("n48" in s for s in sent),
+      str(sent))
+check("note() reports what hit() would send",
+      splash.note() == 55 and splash.note(-7) == 48)
+
+# An INT is a preset, never a list index -- both are plausible and they
+# overlap, so the one that is wrong has to be wrong loudly.
+check("an int is a PRESET", g.DrumHitSynth(329).name == "Splash Cymbal")
+
+del sent[:]
+splash.set_sample("TR-808 Cowbell")
+check("set_sample repatches", any("w7p8" in s for s in sent), str(sent))
+check("...and the root moves with it", splash.root == 60, str(splash.root))
+
+for bad, why in ((9999, "an unknown preset"), ("nonsense", "an unknown name"),
+                 ("hihat", "an ambiguous name")):
+    try:
+        g.DrumHitSynth(bad)
+        check("%s raises" % why, False, "no raise")
+    except ValueError:
+        check("%s raises" % why, True)
+
+# It must not collide with anything else the machine holds.
+nums = [s.number for s in (clap, splash)]
+check("its numbers come from the allocator",
+      all(n >= 17 for n in nums) and len(set(nums)) == 2, str(nums))
+g.release()
+
 print()
 if fails:
     print("FAIL (%d):" % len(fails))
     for f in fails:
         print("  " + f)
     sys.exit(1)
-print("OK — two apps, no collisions, symmetric switch")
+print("OK — two apps, no collisions, symmetric switch, DrumHitSynth")

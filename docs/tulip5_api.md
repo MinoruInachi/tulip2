@@ -1233,6 +1233,7 @@ import synth
 snd  = synth.Group("myapp")            # one app's holdings, under one name
 bass = snd.Synth(polyphony=2, patch=1) # an AMY instrument
 drums = snd.DrumSynth(kit=0)           # a drum KIT: the note picks the drum
+clap = snd.DrumHitSynth("TR-808 Clap") # ...or ONE sample, played by hit()
 oscs = snd.Oscs(7)                     # raw oscillators
 song = snd.Seq(64)                     # sequencer slots
 
@@ -1297,6 +1298,32 @@ Rules that are easy to break and hard to notice:
   as PITCH on the first drum instead of picking drums. `DrumSynth`
   re-states the kit bits on every reconfigure, and takes a kit index
   or a raw patch number alike (`kit % 384`).
+- **A drum MACHINE wants `DrumHitSynth`, not a kit**, and the question
+  that decides it is whether the NOTE picks the sound or the CHANNEL
+  does. A kit is one instrument played by note — right for a keyboard
+  or a MIDI file. A pad grid or a track-per-sound wants one sample per
+  channel, which is what this is:
+
+  ```python
+  clap = snd.DrumHitSynth("TR-808 Clap")   # by name, or by preset number
+  clap.hit()                               # at the sample's own pitch
+  clap.hit(vel=0.8, pan=-0.4, pitch=-5)    # pitch is semitones off root
+  clap.set_sample("909CLAP")               # live
+  clap.note()                              # the note, for a Seq event
+  ```
+
+  `synth.drum_hits()` is the catalogue an app draws its chooser from —
+  all 155 samples, or one bank's — with `synth.drum_hit_banks()` and
+  `synth.drum_hit_info(which)` beside it. Read those rather than
+  carrying a copy of the table.
+
+  A kit cannot do this job at all: its note is spoken for, so you can
+  never ask it for a particular sample, and the kits between them reach
+  only 96 of the 155. Sending a sample number as the note to a kit is
+  the classic mistake — it is a legal note, so it plays a *different*
+  drum, resampled far below its root: low and ringing for seconds. And
+  a sample's ROOT is not always 60 (there are 26 different ones here),
+  which is the other half of why this is a class and not a snippet.
 - **With no AMY at all** every allocation still succeeds and every send
   is dropped, so an app has one code path instead of `if not SND` down
   every function. (Every target has AMY today, the browser included.)

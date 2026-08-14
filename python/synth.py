@@ -14,14 +14,31 @@ instead.
     bass.send(note=36, vel=1, pan=0.1)
     bass.release()              # num_voices=0: the voices go back
 
-    (A DRUM KIT goes through DrumSynth, and several apps may each
-    hold their own:
+    (DRUMS come two ways, and which one you want is decided by ONE
+    question: does the note pick the sound, or does the channel?
 
+        # a KIT — one instrument, the NOTE picks the drum. Right for
+        # playing drums from a keyboard or a MIDI file.
         drums = synth.DrumSynth(kit=0, tag="mygame")   # TR-808
         drums.send(note=36, vel=1)                     # the kick
 
-    NOT a bare Synth(patch=384) — that loads the kit and then clobbers
-    the flags that make it one; see DrumSynth's docstring.)
+        # ONE SAMPLE as an instrument — the CHANNEL picks the sound.
+        # Right for a drum machine, a pad grid, a track per sound.
+        clap = synth.DrumHitSynth("TR-808 Clap", tag="mygame")
+        clap.hit()                                     # no note at all
+
+    A kit CANNOT do the second job: its note is spoken for, so you can
+    never ask it for a particular sample, and the kits between them
+    reach only 96 of the library's 155 sounds. Reaching for a kit and
+    then sending a sample number as the note is the classic version of
+    this mistake — every sound comes out as the same drum pitched into
+    the basement, low and four seconds long, because a sample played
+    below its root is resampled slower.
+
+    Neither is a bare Synth(patch=384) — that loads a kit and then
+    clobbers the flags that make it one — and neither is
+    patch_string="v0w7p3Z", which is a wire message and belongs in this
+    module rather than in an app.)
 
 Three pools, because a real app needs all three:
 
@@ -885,6 +902,192 @@ class DrumSynth(Synth):
             self.number, self.patch, self.tag)
 
 
+# ---- the sample catalogue, behind DrumHitSynth --------------------------
+#
+# `gamma_sounds` is generated from amy's own manifest and is frozen on
+# every target. The NAME is gamma9001's, because that app asked for it
+# first; the DATA is amy's whole baked percussion library and nothing
+# about it is gamma9001's, which is why this module reads it too rather
+# than keeping a second copy. Renaming the file would touch the
+# generator, the manifest and ui.py's _DATA_TAILS for no behaviour, so
+# it keeps its name and this comment explains it.
+_HITS = None          # [(name, preset, root, bank)] — headers resolved
+_HIT_BANKS = None
+
+
+def _hits():
+    global _HITS, _HIT_BANKS
+    if _HITS is None:
+        try:
+            from gamma_sounds import SOUNDS
+        except ImportError:
+            raise RuntimeError("no sample catalogue on this build "
+                               "(build/gen/gamma_sounds.py)")
+        flat, banks, bank = [], [], None
+        for name, preset, root, header in SOUNDS:
+            if name is None:                    # a bank header row
+                bank = header
+                if bank not in banks:
+                    banks.append(bank)
+            else:
+                flat.append((name, preset, root, bank))
+        _HITS, _HIT_BANKS = flat, tuple(banks)
+    return _HITS
+
+
+def drum_hit_banks():
+    """The names of amy's sample banks, in the catalogue's own order.
+
+    Nine, not ten: the library lists TR-808 twice and the two are
+    merged, since "all the 808 sounds" is what somebody picking one
+    means by the name."""
+    _hits()
+    return _HIT_BANKS
+
+
+def drum_hits(bank=None):
+    """Every sample name, or one bank's — the list a chooser draws.
+
+        for name in synth.drum_hits("Roland TR-808"):
+            ...
+
+    An app should read this rather than carrying its own copy of the
+    table: 155 rows pasted into a source file is 155 rows that stop
+    matching the build the first time amy's library changes."""
+    return tuple(n for n, _p, _r, b in _hits()
+                 if bank is None or b == bank)
+
+
+def drum_hit_info(which):
+    """(name, bank, preset, root) for one sample. `which` is a NAME or a
+    PRESET number — see DrumHitSynth for how each is matched."""
+    name, preset, root, bank = _find_hit(which)
+    return name, bank, preset, root
+
+
+def _find_hit(which):
+    """One row of the catalogue, from a name or a preset number.
+
+    AN INT IS A PRESET, never an index into the list. Both would be
+    plausible and they overlap, so one of them has to be wrong silently
+    — and a preset is the number that is actually stable: it is amy's
+    own, it is what the catalogue stores, and it is what an app that has
+    saved a choice will have saved. A list index is an artifact of the
+    order these happen to be in. A preset nothing has raises rather than
+    landing on a neighbour.
+
+    A STRING is matched case-insensitively: exactly first, then as a
+    unique substring, so "clap" finds "TR-808 Clap" and "hihat" — which
+    eleven of them contain — raises and says so instead of guessing."""
+    rows = _hits()
+    if isinstance(which, int):
+        for r in rows:
+            if r[1] == which:
+                return r
+        raise ValueError("no sample with preset %d — synth.drum_hits() "
+                         "lists them" % which)
+    want = str(which).lower()
+    for r in rows:
+        if r[0].lower() == want:
+            return r
+    hit = [r for r in rows if want in r[0].lower()]
+    if len(hit) == 1:
+        return hit[0]
+    if not hit:
+        raise ValueError("no sample called %r — synth.drum_hits() lists "
+                         "them" % which)
+    raise ValueError("%r matches %d samples (%s%s) — be more specific"
+                     % (which, len(hit), ", ".join(r[0] for r in hit[:4]),
+                        ", ..." if len(hit) > 4 else ""))
+
+
+class DrumHitSynth(Synth):
+    """ONE drum sound on its own synth, played without a note.
+
+        clap = snd.DrumHitSynth("TR-808 Clap")
+        clap.hit()                        # ...and that is the whole API
+        clap.hit(vel=0.8, pan=-0.4)
+        clap.hit(pitch=-5)                # five semitones down
+        clap.set_sample("TR-909 Clap")    # a different sound, live
+
+    THE OTHER HALF OF DrumSynth, and the difference is which question
+    you are asking. A KIT is one instrument whose NOTE picks the drum,
+    which is right for playing a kit from a keyboard or a MIDI file and
+    wrong for a drum machine: there the CHANNEL picks the sound and the
+    note, if it means anything, means pitch. Ask a kit for a particular
+    sample and you cannot — the note is spoken for — and the kits only
+    reach 96 of the library's 155 sounds anyway, with 27 of the 44
+    Percussion samples on no note at all.
+
+    So this is one sample as an instrument: gamma9001's eight channels
+    are eight of these, and any app with a sound per track wants the
+    same shape.
+
+    WHAT IT EXISTS TO STOP is an app writing `patch_string="v0w7p3Z"`.
+    That is a wire message — amy's own patch language — and the moment
+    it is in an app it is a thing nobody can read, nobody can check,
+    and everybody copies. Worse, it is only half the job: a sample has
+    a ROOT NOTE, the pitch its recording sits at, and the roots in this
+    library run from 35 to 90. Play one at a note that is not its root
+    and it is resampled — lower AND longer together, so a hi-hat four
+    octaves down is a four-second wash. `hit()` uses the sample's own
+    root, so the default is the sound as recorded.
+
+    `which` is a NAME or a PRESET number; `_find_hit` above has the
+    matching rules. `polyphony` is 1 because a repeated hit re-uses its
+    voice whatever it is (measured: four hits 60 ms apart render
+    identically at 1 and at 4) — raise it only if you play SEVERAL
+    PITCHES of this sample at once."""
+
+    def __init__(self, which, tag=None, polyphony=1, **kw):
+        name, preset, root, bank = _find_hit(which)
+        self.name, self.preset, self.root, self.bank = name, preset, root, bank
+        Synth.__init__(self, polyphony, tag=tag,
+                       patch_string=self._patch(preset), **kw)
+
+    @staticmethod
+    def _patch(preset):
+        """One PCM oscillator, which is what one drum out of a kit IS.
+
+        `amy.PCM` rather than the 7 it happens to equal: nothing in
+        tulip5 writes an AMY number down, and this module least of all."""
+        return "v0w%dp%dZ" % (amy.PCM, preset)
+
+    def hit(self, pitch=0, vel=1, **kw):
+        """Play it. `pitch` is semitones off the sample's own root, so 0
+        is the recording as it was made — see the class docstring for
+        why that default is the whole point."""
+        self.send(note=self.root + pitch, vel=vel, **kw)
+
+    def note(self, pitch=0):
+        """The note number `hit(pitch)` would send, for an app writing
+        its own sequencer events:
+
+            seq.set(step, {"synth": clap.number, "note": clap.note(),
+                           "vel": 1})
+
+        A CHANGE OF SAMPLE MOVES THIS, because the new sample has its
+        own root — so an app that sequences these has to rewrite its
+        events when the sound changes, which is exactly what gamma9001
+        does and for exactly this reason."""
+        return self.root + pitch
+
+    def set_sample(self, which):
+        """Swap the sound, keeping the synth, the bus and the level.
+
+        Events already scheduled for this synth survive it — an event
+        names the SYNTH, not the sound — but any that carry a note are
+        now aimed at the OLD root; see note()."""
+        name, preset, root, bank = _find_hit(which)
+        self.name, self.preset, self.root, self.bank = name, preset, root, bank
+        self.send(patch_string=self._patch(preset))
+
+    def __repr__(self):
+        return "<DrumHitSynth %d '%s' (%s, preset %d, root %d) '%s'>" % (
+            self.number, self.name, self.bank, self.preset, self.root,
+            self.tag)
+
+
 class Adopted(Synth):
     """A synth this app did not create and must not free — one of AMY's
     default instruments, or a MIDI channel.
@@ -1327,6 +1530,9 @@ class Group:
 
     def DrumSynth(self, kit=0, **kw):
         return DrumSynth(kit, tag=self.name, **kw)
+
+    def DrumHitSynth(self, which, **kw):
+        return DrumHitSynth(which, tag=self.name, **kw)
 
     def adopt(self, number):
         return Adopted(number, self.name)
