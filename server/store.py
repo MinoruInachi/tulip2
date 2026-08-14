@@ -74,10 +74,26 @@ CREATE TABLE IF NOT EXISTS gen (
                                         -- below is the OUTPUT, which is
                                         -- a different thing with a
                                         -- confusingly similar name
-    edits    TEXT                       -- the SEARCH/REPLACE blocks, when
+    edits    TEXT,                      -- the SEARCH/REPLACE blocks, when
                                         -- the answer was a CHANGE and not
                                         -- a rewrite. What the model sent,
                                         -- verbatim -- `code` is the result
+    answer   TEXT,                      -- THE MODEL'S LAST TURN, verbatim,
+                                        -- fences and prose and all. `code`
+                                        -- is what was DERIVED from it, and
+                                        -- keeping only that is how a
+                                        -- generation that came back short
+                                        -- became unanswerable after the
+                                        -- fact: the file was 628 lines of
+                                        -- an 873-line app and nothing
+                                        -- anywhere said whether the answer
+                                        -- was cut off or the model simply
+                                        -- stopped. Those are different
+                                        -- faults with different fixes
+    stop     TEXT                       -- ...and `stop_reason` is which.
+                                        -- end_turn = the model thought it
+                                        -- had finished; max_tokens = it
+                                        -- ran out of room
 );
 CREATE INDEX IF NOT EXISTS gen_ts ON gen(ts);
 CREATE INDEX IF NOT EXISTS gen_app ON gen(app);
@@ -127,7 +143,8 @@ def setup() -> None:
         # it. "duplicate column" is the expected answer on every boot
         # after the one that adds it, so it is not an error; anything
         # else is.
-        for col, decl in (("edits", "TEXT"), ("sent", "TEXT")):
+        for col, decl in (("edits", "TEXT"), ("sent", "TEXT"),
+                          ("answer", "TEXT"), ("stop", "TEXT")):
             try:
                 c.execute("ALTER TABLE gen ADD COLUMN %s %s" % (col, decl))
             except sqlite3.OperationalError as exc:
@@ -162,7 +179,7 @@ def boots() -> int:
 def add(**kw) -> int:
     cols = ("ts", "ip", "app", "request", "parent", "kind", "ok", "why",
             "code", "files", "assets", "note", "model", "secs", "tokens",
-            "edits", "sent")
+            "edits", "sent", "answer", "stop")
     row = {k: kw.get(k) for k in cols}
     row["ts"] = row["ts"] or int(time.time() * 1000)
     row["ok"] = 1 if row["ok"] else 0
@@ -244,6 +261,7 @@ def recent(limit: int = 50, admin: bool = False) -> list[dict]:
                 d["why"] = r["why"]
                 d["secs"] = r["secs"]
                 d["model"] = r["model"]
+                d["stop"] = _col(r, "stop")
                 d["tokens"] = json.loads(r["tokens"] or "{}")
             out.append(d)
         return out
@@ -270,6 +288,14 @@ def get(rid: int, admin: bool = False) -> dict | None:
         # and that context is most of what decides whether an answer was
         # any good. An older row simply has none.
         d["sent"] = _col(r, "sent")
+        # ...AND WHAT CAME BACK, verbatim. `code` and `files` are what
+        # was DERIVED from this, and a generation that comes back short
+        # cannot be read backwards through that derivation: whether the
+        # fence was left open says whether the answer was cut off or the
+        # model closed it and stopped, and only the answer itself has
+        # that in it. `stop` is the same question in one word.
+        d["answer"] = _col(r, "answer")
+        d["stop"] = _col(r, "stop")
         d["secs"] = r["secs"]
         d["tokens"] = json.loads(r["tokens"] or "{}")
         if admin:

@@ -862,10 +862,14 @@ def generate(request_text: str, app_name: str,
     # says an answer is INCOMPLETE, and nothing downstream can rederive
     # it — a file cut off partway through a class body compiles, and a
     # truncated edit list applies the edits that arrived. So it is
-    # consulted BEFORE the answer is judged rather than after, or a
-    # truncation that happens to land on a valid line is written out as
-    # a success. (What made this visible: a 873-line app came back at
-    # 628 lines, compiling, `ok`.)
+    # consulted BEFORE the answer is judged rather than after.
+    #
+    # NOTE this is NOT what produced the short file that prompted all of
+    # this: that one measured ~7,060 tokens against a 16,000 ceiling, so
+    # it was a model that stopped reprinting rather than one that ran out
+    # of room. The check is here because it is a hole regardless, and
+    # because it was a hole this cheap to close; the `.present()` check
+    # in validate() is what actually catches an abandoned reprint.
     if stop == "max_tokens":
         why = ("the answer was cut off before the end — it ran out of "
                "room%s. The app may be too big to rewrite in one go"
@@ -1127,6 +1131,15 @@ def generate(request_text: str, app_name: str,
             # to the client: an app that failed to parse is not something
             # to write into somebody's folder.
             "raw_code": code,
+            # THE ANSWER ITSELF, and how it ended. Everything else here is
+            # DERIVED from it, and when a generation comes back short the
+            # derivation is exactly what you cannot reason backwards
+            # through: a 628-line file out of an 873-line app looks the
+            # same whether the answer was cut off mid-fence or the model
+            # closed the fence and stopped. `stop` separates them in one
+            # word and neither was kept.
+            "answer": raw,
+            "stop": stop,
             "edits": edits_text(applied),
             "tokens": totals}
 
@@ -1565,7 +1578,8 @@ def do_generate(body: GenerateRequest, request: Request) -> dict:
                     secs=round(time.time() - started, 1),
                     tokens=result["tokens"],
                     edits=result.get("edits") or None,
-                    sent=result.get("sent"))
+                    sent=result.get("sent"),
+                    answer=result.get("answer"), stop=result.get("stop"))
 
     if not result["ok"]:
         raise HTTPException(status_code=422,
