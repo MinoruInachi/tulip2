@@ -251,6 +251,7 @@ HELP = ("make me an app that ...   what this is for",
         "/apps            what there is, yours and shipped",
         "/run             run what we just made  (it opens beside me)",
         "/fix             it crashed - hand me the traceback",
+        "/revert          put back what was there before my last write",
         "/edit            open the app's code in the editor",
         "/clear           empty the transcript  (^L does it too)",
         "/pwd             the drawer I am working in",
@@ -925,6 +926,116 @@ def _art_name_ok(fn):
             and ".." not in fn and not fn.startswith("."))
 
 
+# What a saved copy is called. Deliberately NOT a `.py`: `read_app` sends
+# every `.py` in the folder as a companion module and `folder_modules()`
+# lets the validator import one by name, so a `main.py.bak` — which ends
+# in `.bak` — is invisible to both. It is invisible to `ui.modules()` and
+# the launcher for the same reason.
+BAK = ".bak"
+
+
+def backup_app(name, files, binaries):
+    """Copy whatever is about to be OVERWRITTEN to `<file>.bak`.
+
+    **THE FILE IS WRITTEN BEFORE ANYTHING CHECKS IT, and that ordering
+    cannot be helped.** The server cannot tell whether an app runs, and
+    `smoke()` cannot run it until it is on disk — so by the time the
+    check says "it did not start", the version that DID start is
+    already gone. Reported from a Tulip as friend cutting the end off a
+    working app and then repairing the amputee, because the next
+    request sends the file on disk back up as the base.
+
+    So the copy is taken here, one call before `write_app`, and
+    `/revert` puts it back.
+
+    **BYTES, NOT TEXT.** A `.bak` is a byte-for-byte copy of whatever
+    was there, so it is read `"rb"` and written `"wb"` — a file that is
+    not valid UTF-8 is exactly the case that must survive being backed
+    up, and decoding it to copy it is how you lose it.
+
+    **ONLY WHAT EXISTS**, and nothing is ever deleted by the revert that
+    follows. A first generation has nothing to go back to, and the
+    honest answer there is to say so — inventing an empty file to
+    restore, or deleting what was written, are both worse than "this
+    app is new."
+
+    ONE LEVEL, overwritten each time. `ui.note_crash`'s rule: the
+    question anybody asks is "put back what you just did", and a stack
+    of these is an undo history nobody asked for.
+    """
+    # DERIVED FROM THE SAME PREDICATES the writers use, so the set backed
+    # up cannot drift from the set overwritten.
+    names = [fn for fn in (files or {}) if fn in FILES]
+    names += [fn for fn in (binaries or {}) if _art_name_ok(fn)]
+    saved = []
+    for fn in names:
+        p = "%s/%s/%s" % (state["root"], name, fn)
+        try:
+            with open(p, "rb") as f:
+                data = f.read()
+        except OSError:
+            continue              # not there yet: nothing to go back to
+        try:
+            with open(p + BAK, "wb") as f:
+                f.write(data)
+            saved.append(fn)
+        except OSError as e:
+            # A COPY THAT FAILS MUST NOT STOP THE WRITE. Losing the
+            # safety net is worse than not having one, but refusing to
+            # write the app somebody asked for because a spare copy
+            # would not fit is worse still — say so and carry on.
+            note("could not save a copy of %s: %s" % (fn, e))
+    return saved
+
+
+def _has_backup(name):
+    """Is there anything for `/revert` to put back? Cheap enough to ask
+    before offering it — an offer that cannot be kept is worse than no
+    offer (ui.repairable()'s rule)."""
+    try:
+        return any(fn.endswith(BAK)
+                   for fn in os.listdir("%s/%s" % (state["root"], name)))
+    except OSError:
+        return False
+
+
+def revert_app(name):
+    """Put the `.bak` copies back. -> the names restored.
+
+    The stem is checked against the same two predicates `backup_app`
+    used, so a stray `.bak` somebody dropped in the folder cannot be
+    used to write a file friend would never have written. Second lock
+    on the same door as `_art_name_ok`, and for its reason.
+    """
+    folder = "%s/%s" % (state["root"], name)
+    try:
+        here = os.listdir(folder)
+    except OSError:
+        return []
+    out = []
+    for bak in sorted(here):
+        if not bak.endswith(BAK):
+            continue
+        fn = bak[:-len(BAK)]
+        if fn not in FILES and not _art_name_ok(fn):
+            continue
+        try:
+            with open("%s/%s" % (folder, bak), "rb") as f:
+                data = f.read()
+            with open("%s/%s" % (folder, fn), "wb") as f:
+                f.write(data)
+        except OSError as e:
+            note("could not put %s back: %s" % (fn, e))
+            continue
+        out.append(fn)
+    if out:
+        fs.sync()                 # web's filesystem is not durable until this
+    # THE `.bak` STAYS. Reverting twice then restores the same bytes,
+    # which is a no-op rather than a second, different answer — and the
+    # next write takes a fresh copy over it anyway.
+    return out
+
+
 def reloaded(app, wrote):
     """Ask any open editor to re-read the files we just wrote."""
     try:
@@ -1325,6 +1436,11 @@ def landed(r):
     if not files:
         note("nothing came back")
         return
+    # A COPY FIRST, and this line has to be above the write rather than
+    # anywhere near the check that follows it: `smoke()` cannot run the
+    # app until it is on disk, so the working version is already gone by
+    # the time anything says the new one is broken. See backup_app.
+    backup_app(state["app"], files, d.get("binaries"))
     wrote = write_app(state["app"], files)
     # THE PICTURES, into the same folder. Their own field because `files`
     # is text and these are bytes -- see the server's `generate`. They go
@@ -1508,7 +1624,8 @@ def shipped_source(name):
 
 
 COMMANDS = ("/help", "/clear", "/pwd", "/quit", "/run", "/fix", "/apps",
-            "/open", "/new", "/copy", "/edit", "/ping", "/server", "/art")
+            "/open", "/new", "/copy", "/edit", "/ping", "/server", "/art",
+            "/revert")
 
 
 def command(src):
@@ -1586,6 +1703,33 @@ def command(src):
             # new app presents itself over the top of the group this
             # function is drawing into. The next frame does it.
             state["run"] = True
+    elif cmd == "/revert":
+        # UNDO THE LAST WRITE. The copy was taken one line before the
+        # write that replaced it (backup_app), so this is exact rather
+        # than a re-generation — asking the model to put it back is how
+        # you get a third version of the file, not the first one.
+        if not state["app"]:
+            note("open an app first - /open <name>")
+        else:
+            back = revert_app(state["app"])
+            if not back:
+                note("nothing to go back to - I have not written to %s "
+                     "yet, or this app is new." % state["app"])
+            else:
+                note("put back: %s" % ", ".join(back))
+                # ...AND TELL THE EDITOR, for the reason the write path
+                # tells it: a buffer still holding what friend wrote has
+                # a save button that would put it straight back.
+                for nm, what in reloaded(state["app"], back):
+                    note("%s: %s" % (nm, "reloaded" if what == "reloaded"
+                                     else "has unsaved changes - save or "
+                                          "reopen it to see the old "
+                                          "version"))
+                # THE RUNNING APP IS STILL THE BROKEN ONE. Reverting the
+                # file does not reach an app already imported, and
+                # `ui.start` drops it from sys.modules, so `/run` is
+                # what makes the revert visible.
+                note("`/run` restarts it with the old code.")
     elif cmd == "/fix":
         # THE TRACEBACK IS ALREADY IN HAND, wherever it came from: the
         # app broke on the way up (`/run` kept it in `broke`), or it
@@ -2125,6 +2269,16 @@ class Friend(ui.App):
                     except Exception as e:
                         note("it did not start: %s: %s"
                              % (type(e).__name__, e))
+                        # THE OTHER WAY OUT, said where it is needed.
+                        # ask_repair() below tries once on its own, and
+                        # a repair builds on the file that just failed —
+                        # which is right when the write was nearly good
+                        # and wrong when it replaced something working.
+                        # Only offered when there is actually a copy to
+                        # go back to.
+                        if _has_backup(state["app"]):
+                            note("`/revert` puts back what was there "
+                                 "before I wrote.")
                         ask_repair(traceback_of(e))
             if state["fixme"] is not None:
                 # `fix` at the prompt. The app named is what DIED, which
