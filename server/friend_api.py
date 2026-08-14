@@ -80,6 +80,24 @@ MODEL = os.getenv("FRIEND_MODEL", "claude-sonnet-5")
 # path does not stream. The real fix is not to rewrite the file at all —
 # see EDIT_MIN_LINES — and this is the backstop for the first
 # generation, which has nothing to edit.
+#
+# AND THIS NUMBER IS NOT WHAT IT WAS WHEN IT WAS WRITTEN. On this model
+# adaptive thinking is ON BY DEFAULT and its tokens come OUT OF THIS
+# BUDGET — measured on one reprint of an 873-line app, 11,443 of the
+# 16,000 went to thinking, leaving ~4,500 for a file that needs ~9,000.
+# So a request that fitted before the model moved under it can now stop
+# at `max_tokens` partway through, which is the hole the stop_reason
+# check in generate() exists to catch.
+#
+# RAISING IT IS NOT THE FIX, and that was measured too rather than
+# assumed: at 32,000 with streaming the same reprint stopped at
+# `end_turn` with 20,000 tokens unspent, and lowering `effort` to `low`
+# (228 thinking tokens) landed on the identical line. **Eight whole-file
+# reprints of that app produced eight incomplete files** — the model
+# stops reprinting around 628 of 873 lines whatever the budget. What
+# works is not reprinting: the same repair asked for as EDITS came back
+# complete and valid 3/3, in 256 characters. Hence `edits=want_edits` on
+# the re-ask below; the budget was never the lever.
 MAX_TOKENS = int(os.getenv("FRIEND_MAX_TOKENS", "16000"))
 # Over this many lines, an existing file is CHANGED rather than
 # rewritten. Under it, a whole-file rewrite is small enough that the
