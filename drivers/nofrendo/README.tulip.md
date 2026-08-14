@@ -18,11 +18,19 @@ License"), per the header on every file. That is *not* the MIT the
 RetroESP32-P4 wrapper repo declares — the wrapper's licence covers the wrapper,
 not this component.
 
-tulip5 has no LICENSE file of its own today. LGPL linked statically into a
-firmware image is the awkward case: it wants the recipient to be able to
-relink. Nothing here decides that question; it is flagged so that whoever does
-decide it knows this code is in the build. The `nes` app is the only thing that
-pulls it in, and it is one entry in `bindings/tulip_manifest.py`.
+**tulip5 itself is MIT** (see the LICENSE at the repo root), and that makes
+this the one component whose terms differ from the project's. LGPL linked
+statically into a firmware image is the awkward case: it wants the recipient
+to be able to relink — which for a flashed `.bin` means shipping the object
+files or an equivalent, not just the source. Nothing here decides that
+question; it is flagged so that whoever does decide it knows this code is in
+the build.
+
+The good news is that it is CONTAINED and easy to take back out: the `nes` app
+is the only thing that pulls it in, it is one entry in
+`bindings/tulip_manifest.py`, and the source list is a handful of lines in
+`micropython.cmake` and `bindings/tulip5/micropython.mk`. A build without the
+NES has no LGPL in it at all.
 
 ## What we changed
 
