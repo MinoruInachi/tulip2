@@ -510,6 +510,26 @@ def validate(code: str, also: set[str] | None = None) -> tuple[bool, str]:
         return False, ("it is neither a `class X(ui.App)` nor a "
                        "ui.UIScreen, so it is not a Tulip app and the "
                        "launcher will not list it")
+    # AN APP THAT IS NEVER STARTED IS AN UNFINISHED FILE, and this is the
+    # check that catches a TRUNCATION — which is the failure Python is
+    # least able to see. A file cut off partway through a class body is
+    # still perfectly good syntax: `compile()` above is happy with a
+    # method that ends on an assignment, so a rewrite that lost its last
+    # 245 lines validated, was written to somebody's Tulip as a success,
+    # and then went up as the base for the NEXT request — so the repair
+    # rounds after it were repairing an amputee, which is exactly how it
+    # was reported ("cutting off the end of my code, then fixing code
+    # with a bunch missing").
+    #
+    # `X().present()` is the last line of every app there is: measured
+    # against all 30 apps in this repo that the checks above accept, 30
+    # have it. It is also structurally the last thing in the file, so it
+    # is the one line a truncation is guaranteed to take.
+    if ".present()" not in code:
+        return False, ("it never starts the app — there is no "
+                       "`X().present()` at the end. If the answer was cut "
+                       "off before the end, send the file again as edits "
+                       "rather than as a whole rewrite")
     if host_loop(code):
         return False, ("it sits in `while surfer.tick()`. The host owns the "
                        "loop: build() builds and returns, and frame() is "
@@ -804,11 +824,22 @@ def generate(request_text: str, app_name: str,
         # assistant message prefill. The conversation must end with a
         # user message." So the same pressure goes in the user turn
         # instead, where it is a request rather than a suffix.
+        #
+        # AND IT ASKS FOR WHAT THE FIRST CALL ASKED FOR. This used to
+        # drop `edits=` on the floor, so the re-ask told the model to
+        # reprint the WHOLE file — for an app long enough to be on the
+        # edit protocol in the first place, which is to say every app
+        # where a reprint is most likely to run out of room. That is the
+        # call that produced the one truncation this was all found from:
+        # an 873-line app, asked for whole, came back at 628.
         messages = [{"role": "user",
-                     "content": prompt_mod.frame_request(request_text,
-                                                         app_name, files)
-                     + "\n\nWrite the file now, in one ```python block. "
-                       "Do not use any tools and do not explain."}]
+                     "content": prompt_mod.frame_request(
+                         request_text, app_name, files, edits=want_edits)
+                     + ("\n\nMake the change now, as SEARCH/REPLACE edit "
+                        "blocks. Do not use any tools and do not explain."
+                        if want_edits else
+                        "\n\nWrite the file now, in one ```python block. "
+                        "Do not use any tools and do not explain.")}]
         resp = call(False)
         raw = "".join(b.text for b in resp.content
                       if getattr(b, "type", "") == "text")
@@ -825,22 +856,26 @@ def generate(request_text: str, app_name: str,
         # An edit that would not apply is not "no code in the answer" —
         # say which block, so the retry below can be specific.
         ok, why = False, edit_why
+    # RAN OUT OF ROOM IS A FAILURE BY ITSELF, and it used to be only a
+    # nicer wording on a failure something else had already found. That
+    # is backwards: `stop_reason == "max_tokens"` is the one fact that
+    # says an answer is INCOMPLETE, and nothing downstream can rederive
+    # it — a file cut off partway through a class body compiles, and a
+    # truncated edit list applies the edits that arrived. So it is
+    # consulted BEFORE the answer is judged rather than after, or a
+    # truncation that happens to land on a valid line is written out as
+    # a success. (What made this visible: a 873-line app came back at
+    # 628 lines, compiling, `ok`.)
+    if stop == "max_tokens":
+        why = ("the answer was cut off before the end — it ran out of "
+               "room%s. The app may be too big to rewrite in one go"
+               % ("" if ok else ": %s" % why))
+        ok = False
     if not ok:
         # The two facts that tell a truncation from a model that wandered
         # off, and neither is visible from the 422 the caller gets.
         print("[friend] first pass not ok: %s (stop=%s, raw=%d chars, "
               "tail=%r)" % (why, stop, len(raw), raw[-120:]), flush=True)
-        # RAN OUT OF ROOM IS ITS OWN ANSWER. `stop_reason == "max_tokens"`
-        # means the answer was cut off mid-sentence, so "no code in the
-        # answer" describes the symptom and hides the cause — reported
-        # from a Tulip as a 133-second wait ending in an empty reply, for
-        # a 379-line app the model could not finish reprinting. It is
-        # still worth one retry (edits are far smaller than a rewrite,
-        # and that is what the retry asks for), but the person gets the
-        # true reason if that fails too.
-        if stop == "max_tokens":
-            why = ("the answer was too long to finish (%s). The app may be "
-                   "too big to rewrite in one go" % why)
 
     # ONE corrective retry, and it names the fault. A model that is told
     # "invalid" writes the same thing again; one told "it sits in `while
@@ -854,23 +889,55 @@ def generate(request_text: str, app_name: str,
         # the file exactly. It costs one extra call in the bad case and
         # saves most of an answer in the common one — and asking for
         # edits again would most likely reproduce the same near-miss.
-        messages.append({"role": "user", "content":
-                         ("Those edits could not be applied: %s\n"
-                          "Do not try to edit again. Output the COMPLETE "
-                          "file in one ```python block, with your change "
-                          "made, and nothing else." % edit_why)
-                         if edit_why else
-                         ("That will not run: %s. Output the corrected file "
-                          "and nothing else." % why)})
+        # ...EXCEPT WHEN WHAT FAILED WAS THE LENGTH. "Output the complete
+        # file" is the one instruction guaranteed to fail again the same
+        # way, so a retry after a truncation asks for EDITS instead —
+        # which is the whole reason the edit protocol exists, and is a
+        # few hundred tokens where the reprint was ten thousand.
+        if stop == "max_tokens" and base:
+            ask = ("That answer was cut off before the end — it was too "
+                   "long to finish. Do NOT reprint the file. Make the "
+                   "change as SEARCH/REPLACE edit blocks instead, "
+                   "touching only the lines that move.")
+        elif edit_why:
+            # THE WHOLE FILE IS THE FALLBACK, and this is the one failure
+            # mode the edit protocol adds: a SEARCH block that does not
+            # match the file exactly. It costs one extra call in the bad
+            # case and saves most of an answer in the common one — and
+            # asking for edits again would most likely reproduce the same
+            # near-miss.
+            ask = ("Those edits could not be applied: %s\n"
+                   "Do not try to edit again. Output the COMPLETE "
+                   "file in one ```python block, with your change "
+                   "made, and nothing else." % edit_why)
+        else:
+            ask = ("That will not run: %s. Output the corrected file "
+                   "and nothing else." % why)
+        messages.append({"role": "user", "content": ask})
+        want_edits2 = stop == "max_tokens" and bool(base)
         resp = call(False)
         raw = "".join(b.text for b in resp.content
                       if getattr(b, "type", "") == "text")
-        code2, manifest2, note2 = split_answer(raw)
+        if want_edits2:
+            code2, manifest2, note2, edit_why2 = resolve_answer(
+                raw, base, True)
+            if code2 and not edit_why2:
+                applied = parse_edits(raw)
+        else:
+            code2, manifest2, note2 = split_answer(raw)
         if code2:
-            applied = []      # the retry sent a whole file after all
+            if not want_edits2:
+                applied = []  # the retry sent a whole file after all
             code, note = code2, (note2 or note)
             manifest = manifest2 or manifest
         ok, why = validate(code, had)
+        stop = getattr(resp, "stop_reason", "")
+        # The retry can run out of room too, and a second silent
+        # truncation is worse than the first: this one would be written.
+        if stop == "max_tokens":
+            ok, why = False, ("the answer was cut off before the end, "
+                              "twice. This app is too big to change in "
+                              "one go — ask for a smaller change")
         if not ok:
             print("[friend] retry not ok either: %s (stop=%s, raw=%d)"
                   % (why, getattr(resp, "stop_reason", ""), len(raw)),
@@ -1033,6 +1100,16 @@ def generate(request_text: str, app_name: str,
         used = art["used"]
         if code:
             out_files["main.py"] = code + "\n"
+    # SAY HOW THE ANSWER ENDED, on the way OUT and not only when
+    # something went wrong. The log used to print a stop_reason only on
+    # the failing paths, so the one case worth catching — an answer that
+    # ran out of room and was accepted anyway — was the one case that
+    # left no trace at all, and reconstructing it meant reading the
+    # written file for a missing last line. One line per generation.
+    print("[friend] %s %s: stop=%s, %d lines out (%d in)"
+          % (app_name, "ok" if ok else "REFUSED", stop,
+             (code or "").count("\n") + 1 if code else 0,
+             base.count("\n") + 1 if base else 0), flush=True)
 
     # THE PICTURES RIDE IN THEIR OWN FIELD, base64'd. `files` is text and
     # has to stay text -- the client writes it with `open(p, "w")` and a
