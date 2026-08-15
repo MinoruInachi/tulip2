@@ -82,8 +82,41 @@ ROW_ICON = 26                  # the folder mark, inside a row
 ROWS_SHOWN = 8
 
 POLL_FRAMES = 90               # ~1.5 s between chat polls at 60 fps
-CHAT_COLS = 92
-CHAT_ROWS = 16
+
+# NARROW IS A SCREEN THIS APP CANNOT LAY OUT IN ONE ROW, and the number
+# is what the toolbar actually needs: two buttons, the search box, `go`,
+# and the sign-in door at the right. Under it the toolbar goes to two
+# rows and the list rows drop their right-hand columns. A phone held
+# upright is 402.
+NARROW = W < 640
+TOOL_ROWS = 2 if NARROW else 1
+TOOL_H = 42 * TOOL_ROWS          # what the toolbar takes off the list
+
+# THE CHAT GRID IS MEASURED, tracker's rule: a textgrid sizes its cell
+# from the house mono face, which is a PREFERENCE, and a hardcoded 92x16
+# is right for one screen and one font. mono16 gives 92 columns at 1024
+# and 37 on a phone.
+_cell = surfer.font(ui.FONT_MONO)
+CHAT_COLS = max(20, (W - 24) // max(1, _cell.cell_w))
+CHAT_ROWS = max(4, (PAGE_H - 80) // max(1, _cell.cell_h))
+
+
+def _panel(want_w, want_h):
+    """A centred modal box that FITS. Returns (x, y, w, h).
+
+    Every panel here used to be arithmetic on 1024 — `W - 400` wide,
+    `(W - 600) // 2` from the left — which on a 402-wide screen is a
+    box two pixels across and a field of NEGATIVE width. surfer refuses
+    to build one of those and the app died on the way up, taking the
+    launcher tap with it: `RuntimeError: node pool exhausted`, which is
+    what the binding says for any node it could not make.
+
+    The margin is 8 and the box never exceeds the screen, so the worst
+    case is a panel as wide as the machine rather than one nobody can
+    see."""
+    w = min(want_w, W - 16)
+    h = min(want_h, H - 16)
+    return (W - w) // 2, max(8, (H - h) // 3), w, h
 
 
 def _fit(s, n):
@@ -200,6 +233,11 @@ class World(ui.App):
     def _build_files(self, page):
         page.add(surfer.rect(0, 0, W, PAGE_H, C_BG))
 
+        # THE TOOLBAR IS ONE ROW OR TWO, decided by the room there is.
+        # Everything here used to sit at a written-down x — the search
+        # box at 278, `go` at 530, the sign-in door at W-116 — which on
+        # a phone put four controls in the space of two and drew the
+        # search field underneath the button that signs you out.
         up = surfer.button(10, 8, 100, 32, "upload")
         up.callback = lambda _v: self._ask("upload")
         page.add(up)
@@ -208,9 +246,21 @@ class World(ui.App):
         rf.callback = lambda _v: self._ask("refresh")
         page.add(rf)
 
-        page.add(surfer.label("search", 224, 15, C_DIM, ui.FONT_SMALL))
-        self.q = self._field(page, 278, 8, 248, submit="refresh")
-        go = surfer.button(530, 8, 70, 32, "go")
+        if NARROW:
+            # A row of its own, and the box takes what the `go` button
+            # leaves.
+            qy, qx, gw = 50, 10, 66
+            qw = W - qx - gw - 20
+            gx = W - gw - 10
+        else:
+            # Unchanged: the wide row has a named place for each of
+            # these, and the sign-in door sits at W-116 with the
+            # signed-in-as line before it. Deriving the box's width from
+            # W here put `go` underneath that door.
+            qy, qx, qw, gx, gw = 8, 278, 248, 530, 70
+            page.add(surfer.label("search", 224, 15, C_DIM, ui.FONT_SMALL))
+        self.q = self._field(page, qx, qy, qw, submit="refresh")
+        go = surfer.button(gx, qy, gw, 32, "go")
         go.callback = lambda _v: self._ask("refresh")
         page.add(go)
 
@@ -223,14 +273,22 @@ class World(ui.App):
         # rather than a dialog: signed out it reads "sign in" and goes
         # there (ui.world_login), signed in it reads "sign out" and does
         # it in place. The label IS the state, updated by _who().
-        self.who_l = surfer.label("", 620, 15, C_DIM, ui.FONT_SMALL)
+        # Between the buttons and the door on a narrow screen, where the
+        # `search` label is not.
+        self.who_l = surfer.label("", 216 if NARROW else 620, 15, C_DIM,
+                                  ui.FONT_SMALL)
         page.add(self.who_l)
         self.sign_b = surfer.button(W - 116, 8, 106, 32, "sign in")
         self.sign_b.callback = lambda _v: self._ask(
             "logout" if worldnet.signed_in() else "signin")
         page.add(self.sign_b)
 
-        self.list = surfer.scrollview(10, 50, W - 20, ROWS_SHOWN * ROW_H)
+        # AS MANY ROWS AS THERE IS ROOM FOR, under whichever toolbar
+        # this screen got. ROWS_SHOWN was the 1024x600 answer and is the
+        # ceiling now; a phone is taller and fits more.
+        ly = 8 + TOOL_H
+        rows = max(3, min(ROWS_SHOWN * 2, (PAGE_H - ly - 44) // ROW_H))
+        self.list = surfer.scrollview(10, ly, W - 20, rows * ROW_H)
         page.add(self.list)
 
         self.note_text = ""
@@ -280,21 +338,31 @@ class World(ui.App):
             if ic is not None:
                 row.add(ic)
                 nx = 8 + ROW_ICON + 8
-            row.add(surfer.label(_fit(it["name"], 30),
+            # THE RIGHT-HAND COLUMNS ARE THE FIRST THING A NARROW ROW
+            # LOSES. Size, age, owner and the download count sat at
+            # W-240 and W-160, which on a phone is on top of the name
+            # and the description — four columns of grey over the two
+            # things that say what the item IS. Size stays, because it
+            # is what decides whether you want it; the rest are in the
+            # detail panel a tap away.
+            wide = not NARROW
+            row.add(surfer.label(_fit(it["name"], 30 if wide else 20),
                                  nx, 5, C_INK, ui.FONT_SMALL))
-            row.add(surfer.label(_fit(it["descr"] or "-", 46),
+            row.add(surfer.label(_fit(it["descr"] or "-", 46 if wide else 24),
                                  nx, 25, C_DIM, ui.FONT_SMALL))
-            row.add(surfer.label(_size(it["bytes"]), W - 240, 5, C_DIM,
+            sx = W - 240 if wide else W - 108
+            row.add(surfer.label(_size(it["bytes"]), sx, 5, C_DIM,
                                  ui.FONT_SMALL))
-            row.add(surfer.label(_ago(it.get("ts", 0)), W - 240, 25, C_DIM,
+            row.add(surfer.label(_ago(it.get("ts", 0)), sx, 25, C_DIM,
                                  ui.FONT_SMALL))
-            row.add(surfer.label(_fit(it["owner"], 14), W - 160, 5, C_DIM,
-                                 ui.FONT_SMALL))
-            if it["gets"]:
-                row.add(surfer.label("%d get%s" % (it["gets"],
-                                                   "" if it["gets"] == 1
-                                                   else "s"),
-                                     W - 160, 25, C_DIM, ui.FONT_SMALL))
+            if wide:
+                row.add(surfer.label(_fit(it["owner"], 14), W - 160, 5,
+                                     C_DIM, ui.FONT_SMALL))
+                if it["gets"]:
+                    row.add(surfer.label("%d get%s"
+                                         % (it["gets"],
+                                            "" if it["gets"] == 1 else "s"),
+                                         W - 160, 25, C_DIM, ui.FONT_SMALL))
 
             # ON THE GROUP. A handler on the background rect leaves every
             # label above it dead and only the gaps tappable.
@@ -406,6 +474,13 @@ class World(ui.App):
         The handler is on the GROUP, so the whole plate is the target and
         not just the sliver either side of the caret.
         """
+        # A FLOOR, because surfer REFUSES a textinput of zero width or
+        # less and the binding reports that as `node pool exhausted` —
+        # so one panel laid out for a wider screen took the whole app
+        # down with an error about something else entirely. A field too
+        # narrow to type in is a bad layout; a field that cannot be
+        # built is a bad app.
+        w = max(48, w)
         g = surfer.group(x, y)
         g.set_clip(w, FIELD_H)
         bg = surfer.rect(0, 0, w, FIELD_H, C_FIELD)
@@ -467,7 +542,7 @@ class World(ui.App):
         # 330 tall, not 290: the sd toggle has its own row above the
         # buttons — its first placement shared the button row and sat
         # exactly under `close`
-        x0, y0, dw, dh = (W - 600) // 2, 120, 600, 330
+        x0, y0, dw, dh = _panel(600, 330)
         g.add(surfer.rect(x0, y0, dw, dh, C_PANEL))
         g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BG))
         self.d_name = surfer.label("", x0 + 16, y0 + 14, C_INK, ui.FONT_BIG)
@@ -697,8 +772,16 @@ class World(ui.App):
 
     def _who(self):
         me = worldnet.whoami()
-        self.who_l.set_text(("signed in as %s" % _fit(me, 16)) if me
-                            else "not signed in")
+        # THE NAME ALONE WHERE THERE IS NO ROOM FOR THE SENTENCE. On a
+        # narrow screen this label lives in the gap between `refresh`
+        # and the sign-out button, which is about eight characters — and
+        # "signed in as" spends all of them saying what the button next
+        # to it already says.
+        if me:
+            self.who_l.set_text(_fit(me, 8) if NARROW
+                                else "signed in as %s" % _fit(me, 16))
+        else:
+            self.who_l.set_text("" if NARROW else "not signed in")
         # The one button is the way in AND the way out; the label is the
         # only thing saying which it will do.
         self.sign_b.label = "sign out" if me else "sign in"
@@ -769,7 +852,7 @@ class World(ui.App):
         g = surfer.group(0, 0)
         g.set_clip(W, H)
         g.on_touch = lambda ph, x, y: None
-        x0, y0, dw, dh = 200, 90, W - 400, 330
+        x0, y0, dw, dh = _panel(624, 330)
         g.add(surfer.rect(x0, y0, dw, dh, C_PANEL))
         g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BG))
         g.add(surfer.label("about this upload", x0 + 16, y0 + 12, C_INK,
@@ -928,7 +1011,7 @@ class World(ui.App):
         g = surfer.group(0, 0)
         g.set_clip(W, H)
         g.on_touch = lambda ph, x, y: None
-        x0, y0, dw, dh = 260, 200, W - 520, 150
+        x0, y0, dw, dh = _panel(504, 150)
         g.add(surfer.rect(x0, y0, dw, dh, C_PANEL))
         g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BG))
         self.c_text = surfer.label("", x0 + 16, y0 + 20, C_INK, ui.FONT_SMALL)
