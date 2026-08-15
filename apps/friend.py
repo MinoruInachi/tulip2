@@ -824,12 +824,20 @@ def read_app(name):
     this — is the pizza-sprite lesson in code: "music is in beats.py"
     with the file never sent had the model writing its own drum machine
     from scratch, because it cannot call an API it has never seen.
-    main.py rides WHOLE (the edit protocol resolves against it as sent);
-    companions are context and go up truncated to the same 24000 chars
-    the server would show of them anyway. `assets.py` stays home — the
-    byte-literal art module of the old era is kilobytes of b'\\x89PNG'
-    with nothing in it to read, and main.py's own `import assets` is
-    what keeps that import allowed server-side.
+    `assets.py` stays home — the byte-literal art module of the old era
+    is kilobytes of b'\\x89PNG' with nothing in it to read, and main.py's
+    own `import assets` is what keeps that import allowed server-side.
+
+    **EVERY FILE GOES WHOLE.** Companions used to be cut at 24000, which
+    is a HALF-SEEN library — this function's own bug with a subtler
+    symptom, since a model that reads an API with no end calls a second
+    half it never saw or reinvents it. And the number was never about
+    source: it is the server's `reference.MAX_READ_CHARS`, the cap on
+    the model reading DOCS through a tool, copied onto a file that is
+    sent once. What bounds a request now is a refusal that names its
+    number — `MAX_FILE_CHARS` per file, `MAX_FOLDER_CHARS` over the
+    folder — because a person can act on "too big to send" and cannot
+    act on an app that came back short.
 
     **READ "rb" AND MEND**, so a byte that is not UTF-8 costs that
     character and not the file — which is what it used to cost, and the
@@ -839,9 +847,7 @@ def read_app(name):
     somebody was asking for one line of, each long enough that the proxy
     answered `upstream error` rather than the model. The mend is
     `ui.utf8_text`, shared with the launcher and the editor, and the
-    answer coming back whole is what REPAIRS the file on disk. The
-    ceiling on a companion is bytes now rather than characters, which is
-    the same number for source and cannot raise on the way to counting.
+    answer coming back whole is what REPAIRS the file on disk.
     """
     out = {}
     try:
@@ -853,7 +859,7 @@ def read_app(name):
             continue
         try:
             with open("%s/%s/%s" % (state["root"], name, fn), "rb") as f:
-                data = f.read() if fn == "main.py" else f.read(24000)
+                data = f.read()
         except OSError:
             continue
         except Exception as e:    # noqa: BLE001

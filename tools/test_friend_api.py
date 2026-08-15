@@ -456,26 +456,48 @@ check("...and the request asks for it only when told to",
       and "SEARCH" not in _prompt.frame_request("x", "a",
                                                 {"main.py": _BASE}))
 
-# MAIN.PY IS SHOWN WHOLE. This loop used to slice every file at 24000,
-# main.py included, while MAX_FILE_CHARS refused at 100000 -- so every
-# app between the two went in front of the model with its tail missing.
-# Edits survived it (they resolve against the full file); a WHOLE-FILE
-# answer, which the protocol invites whenever a change is too big to
-# edit, came back written from a view that stopped two thirds of the
-# way through. 873 lines is ~28k characters: an ordinary app.
+# NOTHING IS CUT. This loop used to slice every file at 24000 -- a
+# number that is reference.MAX_READ_CHARS, the cap on the model READING
+# DOCS through a tool, copied onto files that are sent once. main.py cut
+# is an app handed back short (MAX_FILE_CHARS' own comment); a companion
+# cut is a library with no end, so the model calls an API whose second
+# half it never saw. What bounds a request is a REFUSAL naming a number.
 _LONG = "import ui\n" + "".join("Z%04d = %d\n" % (i, i) for i in range(4000))
 check("a main.py past 24k characters is shown WHOLE, never cut",
       len(_LONG) > 24000
       and _LONG.rstrip()[-12:] in _prompt.frame_request("x", "a",
                                                         {"main.py": _LONG}),
       "%d chars" % len(_LONG))
-check("...and the cap it IS bounded by refuses rather than truncating",
-      friend_api.MAX_FILE_CHARS > 24000, str(friend_api.MAX_FILE_CHARS))
-# ...while a COMPANION is still capped, because it is context rather
-# than the file the answer resolves against.
-check("a companion past 24k is still cut",
-      _prompt.frame_request("x", "a", {"main.py": _BASE,
-                                       "big.py": _LONG}).count("Z3999") == 0)
+check("...and so is a COMPANION, which is a library, not a doc read",
+      "Z3999" in _prompt.frame_request("x", "a", {"main.py": _BASE,
+                                                  "big.py": _LONG}))
+check("...with reference.py's own read cap left exactly where it was",
+      reference.MAX_READ_CHARS == 24000, str(reference.MAX_READ_CHARS))
+
+
+def _refused(files):
+    """-> the refusal's detail, or "" if the folder is allowed."""
+    try:
+        friend_api.check_files(files)
+    except Exception as exc:                       # HTTPException
+        return getattr(exc, "detail", str(exc))
+    return ""
+
+
+# THE FOLDER HAS A TOTAL, which is the bound that was actually missing:
+# eight files each under the per-file cap is still 800k chars, about the
+# whole context. "Split the app into more files" is what the per-file
+# refusal tells somebody to do, so it cannot be the only check.
+_over = _refused({"main.py": "x" * 80000, "big.py": "y" * 80000})
+check("a folder over the total is REFUSED, not quietly cut", _over, "allowed")
+check("...naming both numbers, which is the part somebody can act on",
+      "160000" in _over and "150000" in _over, _over)
+check("...while a folder inside it goes through",
+      _refused({"main.py": _BASE, "beats.py": "z" * 60000}) == "",
+      _refused({"main.py": _BASE, "beats.py": "z" * 60000}))
+check("...and one big file is still refused on its own account",
+      "split the app" in _refused({"main.py": "x" * 120000}),
+      _refused({"main.py": "x" * 120000}))
 
 print("\n== a companion module in the folder is SEEN and CALLABLE")
 # "music is in beats.py" with beats.py never sent had the model writing

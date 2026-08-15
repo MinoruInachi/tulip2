@@ -139,6 +139,27 @@ MAX_REPAIR_CHARS = int(os.getenv("FRIEND_MAX_REPAIR_CHARS", "4000"))
 # corrupt app somebody gets back. 100k chars is ~25k tokens, small
 # against the model's context and far past any app friend has written.
 MAX_FILE_CHARS = int(os.getenv("FRIEND_MAX_FILE_CHARS", "100000"))
+# ...AND THE FOLDER HAS A TOTAL, which is the bound that was actually
+# missing. Eight files at the per-file cap is 800k chars — around 200k
+# tokens, the whole context — so "each file is under 100k" does not on
+# its own promise a request that can be answered at all.
+#
+# It exists because the per-file slice went away and something has to
+# hold the other end. What it REPLACES is a silent `[:24000]` on every
+# companion, and that number was never a decision about source: it is
+# `reference.MAX_READ_CHARS`, the cap on the model READING DOCS through
+# a tool, chosen for latency across four tool turns and then copied
+# here. reference.py's own comment says why that was the wrong thing to
+# copy — "the model never knows what it did not see, which is the worst
+# shape a truncation can have" — and a companion cut in half is that
+# exact bug with a subtler symptom: the model reads a library with no
+# end and then either calls an API whose second half it never saw or
+# reinvents it, which is what read_app exists to prevent.
+#
+# So one rule for everything a person sends: WHOLE, or REFUSED WITH A
+# NUMBER. 150k is ~40k tokens and friend's biggest app is rally at 39k,
+# so it is generous for anything real and far inside the context.
+MAX_FOLDER_CHARS = int(os.getenv("FRIEND_MAX_FOLDER_CHARS", "150000"))
 
 # Rate limits, per IP and overall, in a 24h window. This is somebody's
 # API bill: the global cap is the one that matters, because a per-IP cap
@@ -284,6 +305,43 @@ def edits_text(edits: list[tuple[str, str]]) -> str:
     """
     return "\n".join("<<<<<<< SEARCH\n%s\n=======\n%s\n>>>>>>> REPLACE"
                      % (find, put) for find, put in edits)
+
+
+def check_files(files: dict[str, str] | None) -> None:
+    """What the folder is allowed to be. Raises HTTPException, or not.
+
+    **EVERY LIMIT HERE REFUSES AND NAMES ITS NUMBER**, because nothing
+    downstream truncates any more and this is the only thing standing
+    between a folder and the model's context. That is the whole lesson
+    of `MAX_FILE_CHARS`: a person can act on "that is 168k against a
+    150k cap" and cannot act on an app that silently came back short.
+
+    Its own function so a test can call it — the alternative is a
+    request object, a body model and a live model call to find out
+    whether an oversized folder is refused.
+    """
+    if not files:
+        return
+    if len(files) > 8:
+        raise HTTPException(status_code=400, detail="Too many files")
+    for k, v in files.items():
+        if len(v or "") > MAX_FILE_CHARS:
+            raise HTTPException(
+                status_code=400,
+                detail="%s is too big to send (%d chars against a "
+                       "%d cap) - split the app into more files"
+                       % (k, len(v), MAX_FILE_CHARS))
+    # ...AND THE FOLDER AS A WHOLE, which is the bound that was missing.
+    # "Split the app into more files" is what the message above tells
+    # somebody to do, so the per-file cap can be satisfied by a folder
+    # that is still too big to answer — eight of them is 800k chars.
+    total = sum(len(v or "") for v in files.values())
+    if total > MAX_FOLDER_CHARS:
+        raise HTTPException(
+            status_code=400,
+            detail="that folder is %d characters against a %d cap - "
+                   "move what the app does not need out of it"
+                   % (total, MAX_FOLDER_CHARS))
 
 
 def resolve_answer(raw: str, base: str,
@@ -1505,16 +1563,7 @@ def do_generate(body: GenerateRequest, request: Request) -> dict:
                             detail="App names are lower case letters, "
                                    "digits and _")
     files = body.files
-    if files:
-        if len(files) > 8:
-            raise HTTPException(status_code=400, detail="Too many files")
-        for k, v in files.items():
-            if len(v or "") > MAX_FILE_CHARS:
-                raise HTTPException(
-                    status_code=400,
-                    detail="%s is too big to send (%d chars against a "
-                           "%d cap) - split the app into more files"
-                           % (k, len(v), MAX_FILE_CHARS))
+    check_files(files)
 
     if body.error:
         # ONE LINE, greppable, and printed as well as kept: Railway's log

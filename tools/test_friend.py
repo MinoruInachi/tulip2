@@ -478,8 +478,23 @@ check("...main.py still whole beside it",
       "UIScreen" in sent.get("main.py", ""))
 check("...and the old era's assets.py stays home",
       "assets.py" not in sent, str(list(sent)))
-os.remove(ROOT + "/ball/beats.py")
 os.remove(ROOT + "/ball/assets.py")
+
+# ...AND IT GOES WHOLE. A companion used to be cut at 24000, which is a
+# HALF-SEEN library: the model reads an API with no end and then calls a
+# second half it never saw, or reinvents it -- read_app's own bug with a
+# subtler symptom. The number was never about source either; it is the
+# server's reference.MAX_READ_CHARS, the cap on reading DOCS through a
+# tool. What bounds a request now is a refusal that names its number.
+with open(ROOT + "/ball/beats.py", "w") as _f:
+    _f.write('"""a companion beat"""\n')
+    _f.write("".join("Z%04d = %d\n" % (i, i) for i in range(3000)))
+_long = os.stat(ROOT + "/ball/beats.py")[6]
+sent = live.read_app("ball")
+check("a companion past 24k goes up WHOLE, never cut",
+      _long > 24000 and "Z2999" in sent.get("beats.py", ""),
+      "%d bytes, sent %d" % (_long, len(sent.get("beats.py", ""))))
+os.remove(ROOT + "/ball/beats.py")
 
 # ...BUT A COPY OF THE APP IS NOT A COMPANION. `main_backup.py` beside a
 # main.py is somebody's own undo, and sending it is worse than wasteful:

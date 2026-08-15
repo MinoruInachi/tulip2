@@ -914,10 +914,9 @@ the model never saw the API it was asked to call (`files_in: []` in the
 generation log, against a request that names the file) — and had it
 guessed `import beats` anyway, the validator would have refused it as a
 library this MicroPython has not got. Three locks now, one per layer:
-`read_app` sends EVERY `.py` in the folder — main.py whole, since the
-edit protocol resolves against it as sent; companions truncated to the
-24 KB the server would show of them anyway; the old era's byte-literal
-`assets.py` stays home, main.py's own import keeping it allowed —
+`read_app` sends EVERY `.py` in the folder — all of them WHOLE, see the
+next paragraph; the old era's byte-literal `assets.py` stays home,
+main.py's own import keeping it allowed —
 `frame_request` names them COMPANION MODULES importable by bare name (a
 folder holding modules and no main.py yet is "build main.py around
 them", the pizza-sprite lesson in code), and `folder_modules()` joins
@@ -926,6 +925,42 @@ beats.py was sent. WRITING is still main.py only — `FILES` is the write
 allowlist, so a confused answer cannot touch a companion — the model is
 told so, and a request to change a companion is answered in the note
 rather than by a file the client would silently drop.
+
+**NOTHING A PERSON SENDS IS EVER TRUNCATED — IT IS WHOLE, OR REFUSED
+WITH A NUMBER.** Both ends used to cut at 24000, and that number was
+never a decision about source at all: it is `reference.MAX_READ_CHARS`,
+the cap on the model READING DOCS through a tool, a latency budget
+across four tool turns ("the difference between a 13-second answer and
+a 100-second one"). It got copied onto files that are sent once, in the
+first message, where it buys nothing and costs everything —
+
+- **a cut `main.py` is an app handed back short.** `MAX_FILE_CHARS`
+  says what that does: the model reads a file with no end, and a
+  WHOLE-FILE answer — which the protocol invites whenever a change is
+  too big to edit, and which `resolve_answer` lets win — comes back
+  missing its tail, the final `.present()` included. Edits escaped it,
+  since they resolve against the full `files["main.py"]` rather than
+  against what was framed. That was half-fixed once: the REFUSAL
+  ceiling went to 100k and the slice stayed, so every app between the
+  two numbers still arrived chopped, and 873 lines is about 28k
+  characters.
+- **a cut companion is a library with no end**, which is `read_app`'s
+  own bug with a subtler symptom — the model calls an API whose second
+  half it never saw, or reinvents what it could not read. reference.py
+  already wrote the rule it was breaking: "the model never knows what
+  it did not see, which is the worst shape a truncation can have."
+
+So `friend_api.check_files` is the only bound, and every limit in it
+NAMES ITS NUMBER: `MAX_FILE_CHARS` (100k) per file, `MAX_FOLDER_CHARS`
+(150k, ~40k tokens — rally is the biggest app here at 39k) over the
+folder, and eight files. The folder total is the one that was actually
+missing: "split the app into more files" is what the per-file refusal
+tells you to do, so eight files each under the per-file cap is 800k
+characters and about the whole context. It is its own function so a
+test can call it — the alternative is a request object, a body model
+and a live model call to find out whether an oversized folder is
+refused. `reference.MAX_READ_CHARS` stays exactly where it was; it is
+right for what it was written for.
 
 **...AND A COMPANION THAT IS ITSELF AN APP IS A SPARE COPY, NOT A
 LIBRARY.** `main_backup.py` and `main_before.py` beside a main.py are

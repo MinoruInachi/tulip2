@@ -435,37 +435,33 @@ def frame_request(request: str, app: str, files: dict[str, str] | None,
         # now, so nothing is rewritten and the paragraph is gone: this is
         # a plain statement of what is there, so the model reuses a
         # picture instead of asking for a second copy of it.
-        # **MAIN.PY IS NEVER CUT, AND THAT IS THE HALF THAT WAS MISSED.**
-        # This loop used to slice EVERY file at 24000, main.py included,
-        # and `friend_api.MAX_FILE_CHARS` records what that does — "the
-        # model reads a file with no end ... the answer handed back is
-        # the person's app minus its last lines, the final `.present()`
-        # included". That commit raised the REFUSAL ceiling to 100k and
+        # **NOTHING HERE IS CUT.** This loop used to slice every file at
+        # 24000 — main.py included, which is what made it urgent:
+        # `friend_api.MAX_FILE_CHARS` records the result, "the model
+        # reads a file with no end ... the answer handed back is the
+        # person's app minus its last lines, the final `.present()`
+        # included". That fix raised the REFUSAL ceiling to 100k and
         # left this slice where it was, so every app between the two
-        # numbers still went in front of the model with its tail
-        # missing. 873 lines is about 28k characters: an ordinary app,
-        # not a pathological one.
+        # numbers still arrived with its tail missing; 873 lines is
+        # about 28k characters, an ordinary app.
         #
-        # Edits survived it, because `resolve_answer` applies them
-        # against the full `files["main.py"]` rather than against what
-        # was framed. A WHOLE-FILE answer did not, and the protocol
-        # invites one whenever the change is too big to edit — so the
-        # file came back written from a view that stopped two thirds of
-        # the way through, and when the cut lands on valid syntax
-        # nothing even fails to compile.
+        # The COMPANION half went the same way for the same reason. The
+        # number was never a decision about source at all — it is
+        # `reference.MAX_READ_CHARS`, the cap on the model READING DOCS
+        # through a tool, a latency budget across four tool turns, and
+        # it got copied onto files that are sent once in the first
+        # message. A companion cut in half is `read_app`'s own bug with
+        # a subtler symptom: the model reads a library with no end, and
+        # then calls an API whose second half it never saw or reinvents
+        # what it could not read.
         #
-        # So the cap belongs on COMPANIONS, which are context — the
-        # client already cuts them at 24000 bytes and this is the
-        # backstop — and never on the file the answer resolves against.
-        # main.py is bounded by MAX_FILE_CHARS, which REFUSES rather
-        # than truncating, and refusing is the whole point: a person can
-        # act on "too big to send", and cannot act on an app that came
-        # back short.
+        # What bounds this now is a REFUSAL a person can act on, per
+        # file and per folder: MAX_FILE_CHARS and MAX_FOLDER_CHARS. Both
+        # name their number in the message, because "too big" on its own
+        # is not something anybody can do anything about — and neither
+        # of them can hand back a corrupt app.
         for name, text in sorted(code.items()):
-            body = text or ""
-            if name != "main.py":
-                body = body[:24000]
-            out.append("<file name=\"%s\">\n%s\n</file>" % (name, body))
+            out.append("<file name=\"%s\">\n%s\n</file>" % (name, text or ""))
         others = sorted(n for n in code if n != "main.py")
         if others:
             first = others[0]
