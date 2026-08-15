@@ -226,6 +226,17 @@ static void place_bar(void)
      * only ever the strip itself. */
     CGFloat sh = screen.size.height;
     surf_host_chrome_q16 = sh > 0 ? (int)((h * 65536.0) / sh) : 0;
+    /* ...and the ISLAND at the other end, measured in the same breath
+     * and in the same coordinate space. surfer keeps that band clear
+     * when it fits the machine, which is the only thing that works
+     * with a KEYBOARD UP: there is no slack to centre with then, so a
+     * framebuffer merely asked for shorter still lands hard against
+     * the top of the screen and under the island — which is exactly
+     * how this was reported from a real phone. Re-measured on every
+     * re-place, so a rotation moves it; in landscape the island is at
+     * the side and this is 0. */
+    CGFloat safe_t = barWindow.safeAreaInsets.top;
+    surf_host_chrome_top_q16 = sh > 0 ? (int)((safe_t * 65536.0) / sh) : 0;
 }
 
 /* THE SCREEN, IN POINTS, AND BEFORE ANYTHING IS DRAWN ON IT.
@@ -293,23 +304,14 @@ void tulip_ios_screen(int *w, int *h)
 {
     CGRect b = UIScreen.mainScreen.bounds;
     UIEdgeInsets safe = safe_insets();
-    /* THE TOP INSET IS PAID TWICE, and that is surfer's centring rather
-     * than a mistake. `update_view` fits the framebuffer into what the
-     * host chrome leaves and CENTRES it, so the only way to buy
-     * clearance at the top is to leave slack — and slack is split. Ask
-     * for 62 points of island and you spend 62 at the bottom too,
-     * where it lands as a band above the key bar.
-     *
-     * The alternative is a top reservation in surfer to match the
-     * bottom one it already has (`surf_host_chrome_q16`), which would
-     * recover those points. That is a change to a library shared with
-     * other things and is not tulip5's to make on the way past.
-     *
-     * On an iPhone 16 Pro this lands the machine at 402x670 of a
-     * 402x874 screen, starting 62 points down — and 670 x 3 fits
-     * inside what is left with room to spare, so surfer's whole-
-     * multiple snap gives an exact 3x rather than the 2.876 the full
-     * height came out at. Crisp, and under the island. */
+    /* THE TOP INSET IS PAID ONCE, because surfer RESERVES that band
+     * now (`surf_host_chrome_top_q16`, set in place_bar). It used to be
+     * doubled: surfer centres what it fits, so clearance at the top had
+     * to be bought with slack and slack is split. That cost 62 points
+     * at the bottom for 62 at the top — and then did not work anyway on
+     * a real phone, because with the keyboard up the fit is against the
+     * short band above it, there is no slack at all, and the machine
+     * landed under the island regardless. */
     /* THE ORIENTATION AT LAUNCH IS THE MACHINE'S SHAPE. Held upright,
      * a phone boots a 402-wide Tulip; held sideways it boots an
      * 874-wide one. UIDevice is asked rather than the bounds, because
@@ -319,9 +321,10 @@ void tulip_ios_screen(int *w, int *h)
      * The insets move with it. In portrait the island is at the TOP and
      * the home indicator at the bottom; turn the phone and the island
      * is at one SIDE — which side depending on which way you turned —
-     * so its inset comes off the width, twice, and the machine is
-     * centred between them. That is the same doubling the portrait case
-     * pays and for the same reason: surfer centres what it fits. */
+     * so its inset comes off the WIDTH, twice, and the machine is
+     * centred between them. The top band has a reservation of its own
+     * and needs no such trick; a side one does, since surfer reserves
+     * nothing horizontally and centring is what clears both edges. */
     CGFloat lo = b.size.width < b.size.height ? b.size.width : b.size.height;
     CGFloat hi = b.size.width < b.size.height ? b.size.height : b.size.width;
     BOOL land = device_landscape(b.size.width > b.size.height);
@@ -341,7 +344,7 @@ void tulip_ios_screen(int *w, int *h)
         *h = (int)(lo - BAR_H - safe.bottom);
     } else {
         *w = (int)lo;
-        *h = (int)(hi - BAR_H - safe.bottom - 2 * safe.top);
+        *h = (int)(hi - BAR_H - safe.bottom - safe.top);
     }
     if (*h < 120 || *w < 120)   /* a screen this small is a wrong answer */
         *w = (int)b.size.width, *h = (int)b.size.height;

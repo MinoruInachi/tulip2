@@ -5752,7 +5752,25 @@ The pieces, and why each exists:
   on the simulator: two reboots in one process, three boots, no crash
   report.
 
-  **THE TOP INSET IS PAID TWICE**, and that is surfer's centring rather
+  **THE TOP INSET IS PAID ONCE, and it took a real phone to get there.**
+  surfer reserves the island's band now
+  (`surf_host_chrome_top_q16`, set beside the key bar's own fraction in
+  `place_bar` — measured in UIKit's coordinate space, and 0 in
+  landscape where the island is at the side instead). The machine is
+  402x732 upright.
+
+  It was doubled before: surfer CENTRES what it fits, so clearance at
+  the top had to be bought with slack, and slack is split — 62 points
+  of island cost 62 at the bottom. That was merely wasteful in the
+  simulator and **wrong on hardware**, which is what a photo from a
+  real iPhone showed: with the KEYBOARD UP the fit is against the short
+  band above it, there is no slack at all, and the machine landed hard
+  against the top of the screen with the second line of its banner
+  behind the pill. A band that has to be clear has to be RESERVED; the
+  old note is kept below because the reasoning is what made the
+  difference.
+
+  **THE TOP INSET WAS PAID TWICE**, and that was surfer's centring rather
   than a mistake: `update_view` fits the framebuffer into what the host
   chrome leaves and CENTRES it, so the only way to buy clearance at the
   top is to leave slack, and slack is split. 62 points of island costs
