@@ -218,7 +218,7 @@ app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUIL
 app-run: app
 	open "$(APP_DIR)"
 
-.PHONY: submodules mac run test test-edit test-vt bench-edit shots test-rally fontshow test-fontshow test-fontshow-glyphs test-back test-reload test-timer \
+.PHONY: submodules mac run test test-edit test-vt bench-edit shots test-rally fontshow test-fontshow test-fontshow-glyphs test-back test-reload test-timer test-ticks \
         web web-run \
         ios ios-sim ios-install ios-testflight \
         esp32-p4 esp32-p4-flash \
@@ -795,6 +795,20 @@ test-back: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 test-timer: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) $(abspath tools)/test_timer.py
+
+# synth.Ticks -- the musical-clock callback an app schedules from. What
+# it checks is what the app leaning on it cannot: that every tick handed
+# over is in the FUTURE (a handler writes events, and an event in the
+# past fires at once), that the windows tile the timeline exactly once
+# (a gap is a dropped beat, an overlap a doubled one, and neither shows
+# in anything but a ledger), and that a stall re-anchors instead of
+# replaying four bars at you. Plus the one thing no scenario test can
+# see: that it is polled from the HOST tick and not from ui.tick(),
+# which is the entire reason it exists rather than being four lines in
+# somebody's frame() -- read out of the source, test-edit's rule.
+test-ticks: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		$(MPY_RUN) $(abspath tools)/test_ticks.py
 
 # The glyph tab, driven: picking a face rebuilds the table, the table
 # matches Font.codepoints(), and a mono face really does carry CP437. A

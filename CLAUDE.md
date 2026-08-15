@@ -3491,6 +3491,82 @@ equal to the ceiling wrote one entry past the end of the table — is
 synth.py never emitted one anyway, since it allocates below `limits()`,
 but `amy.send(ticks="0,16,1024")` at the prompt did.
 
+### A callback on the musical clock
+
+`synth.Ticks` is for the app whose next note cannot be written down in
+advance — a probability, a generative rule, a line being improvised.
+`Seq` answers "play this pattern"; this answers "ask me what to play, in
+time, for ever".
+
+```python
+self.ticks = snd.Ticks(self.schedule, ahead=48)   # 48 PPQ: a quarter note
+
+def schedule(self, t0, t1):
+    """every tick in [t0, t1) is still in the FUTURE — write into it"""
+```
+
+**THERE IS NO C IN IT, and the obvious move is the wrong one.** amy
+offers `amy_external_sequencer_hook` and it fires per tick — from
+`sequencer_process_tick`, inside `sequencer_check_and_fill`, inside
+`amy_execute_deltas`, which is THE RENDER PATH. MicroPython is not
+reentrant, so nothing there may touch the VM: it would have to be a ring
+in C drained from the host tick, midi_q.h's shape. And having done that,
+what the drain knows is "the tick count is now N" — which is exactly what
+`seq_tick()` already returns, from the same counter, for free. **The hook
+cannot buy accuracy the VM cannot reach.** So this is Python, and the
+submodule, the three drivers and the QSTR rebuild are untouched.
+
+**WHAT IT DOES BUY is where it is polled**: tulip.py's HOST tick, beside
+midi and wifi and task, so it does not care which app is on screen. A
+backgrounded app's `frame()` stops and its music does not — and now
+neither does the code DECIDING that music. That is the one property an
+app cannot build for itself, and it is the whole reason this is in the
+machine rather than four lines in somebody's `frame()`.
+
+**THE ONE DISCIPLINE: A HANDLER SCHEDULES, IT DOES NOT SOUND.** It is
+called from the frame loop, so a `hit()` inside it lands with frame
+jitter and you have rebuilt a hand-rolled clock with a better counter
+behind it. It is handed a window that has NOT HAPPENED YET and is
+expected to write into it — `Seq.oneshot(i, tick)` — where being early
+by a frame or by ten costs nothing at all.
+
+Four decisions, each of which the test either forced or deleted:
+
+- **THE CATCH-UP POLICY IS THE FUTURE-CLAMP, and a cap for it is dead
+  code.** The first cut had a tunable "hand over at most N windows at
+  once"; `make test-ticks` showed it unreachable. `next` is always some
+  earlier `now + ahead`, so a stall longer than `ahead` has ALREADY
+  pushed it behind the playhead, where the never-schedule-into-the-past
+  clamp takes it. A stall therefore loses the ticks it slept through by
+  construction rather than by decision — which is what you want anyway.
+  A sequencer that catches up stutters.
+- **The window is CONTIGUOUS AND COVERED ONCE.** A slow frame hands over
+  a wider window in ONE call rather than a burst of per-tick callbacks,
+  because a handler that has to schedule a span wants the span. `fn(t0,
+  t1)` and not `fn(tick)` is what makes that expressible.
+- **`ahead` must exceed the write lead.** A lookahead shorter than
+  `_LEAD` is not a lookahead — the event lands at or behind the tick it
+  was written for — so the constructor raises rather than quietly
+  scheduling into the past.
+- **An exception drops the handler with one traceback**, midi.py's rule
+  and for midi.py's reason: it runs in the host tick, so throwing sixty
+  times a second buries the console and takes the frame. The app keeps
+  running; only its scheduler is gone. It is an `_Alloc`, so `report()`,
+  `mute()` (which pauses, and unmute RE-ANCHORS rather than covering the
+  gap — a paused app owes nothing) and `Group.release()` all work.
+
+**What it is worth is visible in `probably_seq`**, douglas's probability
+drum machine off World: it kept its own `time.ticks_ms()` clock, so it
+stopped dead when backgrounded, was on no tempo, and let its rows drift
+apart independently. Rewritten on `Ticks`, the dice are thrown a quarter
+note ahead into one-shots and **the bookkeeping disappears** — the
+version that used standing events had to track which cells were certain,
+which were coin flips, and which rows needed rewriting when a
+probability, a length or a sample changed; a lookahead means an edit
+applies a quarter note later with no invalidation at all. The slot budget
+goes with it: a tag per step per row is 600 of the machine's 1024 for a
+6x100 grid, and a ring of one-shots is **72**.
+
 ## `import tulip` is a name amy also wants
 
 amy's Python package resolves its C API at import with, in effect,
@@ -6442,6 +6518,19 @@ make test-taskbar # headless: the bar's slot layout at every app count,
                   # pages a dozen apps through it). Every number in the
                   # bar is derived now, and a derivation is only as good
                   # as the shapes it was tried on
+make test-ticks   # synth.Ticks, the musical-clock callback. It checks
+                  # what the app leaning on it cannot: that every tick
+                  # handed over is in the FUTURE (a handler writes
+                  # events, and an event in the past fires at once),
+                  # that the windows tile the timeline exactly once (a
+                  # gap is a dropped beat and an overlap a doubled one,
+                  # and neither shows in anything but a ledger), and
+                  # that a stall drops what it slept through instead of
+                  # replaying four bars at you. Plus the one thing no
+                  # scenario test can see: that it is polled from the
+                  # HOST tick and not from ui.tick(), which is the whole
+                  # reason it exists -- read out of the source, the way
+                  # test-edit checks pye's `yield from`
 make test-timer   # headless: the screen timers, through the real
                   # ui.tick() with the clock stubbed at ui._frame_dt.
                   # The check that matters is SUSPENSION -- a
@@ -6547,7 +6636,7 @@ make test-web     # ... in a REAL headless Chrome, driven over the
 `make test-emoji`, `make test-pick`, `make test-files`, `make test-ssh`,
 `make test-vt`,
 `make test-pixie`, `make test-anim`, `make test-api`, `make test-crash`,
-`make test-stdin`, `make test-nes`, `make test-timer`,
+`make test-stdin`, `make test-nes`, `make test-timer`, `make test-ticks`,
 `make test-gamma-export`
 and `make lint` must
 stay green (`test-nes` skips itself where there is no ROM).

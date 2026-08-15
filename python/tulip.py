@@ -1284,7 +1284,9 @@ def main():
         if vol is not None and vol != 1.0:
             synth.send(volume=vol)
     except ImportError:
-        pass
+        # bound explicitly, because _tick closes over this name: unbound
+        # is a NameError sixty times a second on a build with no AMY.
+        synth = None
 
     # Rejoin the saved network, if there is one. This RETURNS AT ONCE —
     # associating happens over the next few seconds in wifi.poll(), on
@@ -1420,6 +1422,14 @@ def main():
         # app's frame sees this frame's controller moves rather than
         # last frame's.
         midi.poll()
+        # ...and the machine's MUSICAL clock, for an app scheduling what
+        # it has not decided yet (synth.Ticks). It belongs HERE rather
+        # than in ui.tick() precisely so it outlives being switched away
+        # from: a music box's pattern keeps playing in C when its frame
+        # stops, and the code choosing that pattern has to keep running
+        # with it or the app goes quiet a bar after you look away.
+        if synth is not None:
+            synth.tick_poll()
         # ...and the radio, for the same reason and in the same shape:
         # associating plus DHCP takes SECONDS, and a wait here would
         # freeze the panel and every running app for the duration. This

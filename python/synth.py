@@ -1444,6 +1444,144 @@ class Seq(_Alloc):
                                       self.tag)
 
 
+# ------------------------------------------------------------- tick hooks
+#
+# A CALLBACK ON THE MACHINE'S MUSICAL CLOCK, for the app whose next note
+# cannot be written down in advance — a probability, a generative rule, a
+# line being improvised. `Seq` answers "play this pattern"; this answers
+# "ask me what to play, in time, for ever".
+#
+# WHY THERE IS NO C IN IT, since amy offers some and the obvious move is
+# to take it. `amy_external_sequencer_hook` exists (amy.h) and fires per
+# tick — from `sequencer_process_tick`, inside `sequencer_check_and_fill`,
+# inside `amy_execute_deltas`, which is THE RENDER PATH. MicroPython is
+# not reentrant, so nothing there may touch the VM: it would have to be a
+# ring in C drained from the host tick, midi_q.h's shape. And having done
+# that, what the drain knows is "the tick count is now N" — which is
+# exactly what `seq_tick()` already returns, for free, from the same
+# counter. The hook cannot buy accuracy that the poll has not got, because
+# the VM cannot run where the extra accuracy lives. So this is Python, and
+# the C submodule, the three drivers and the QSTR rebuild are all
+# untouched.
+#
+# WHAT IT DOES BUY, and it is the whole point: the poll runs in TULIP.PY'S
+# HOST TICK, beside midi and wifi and task — so it does not care which app
+# is on screen. A backgrounded app's `frame()` stops; its music does not,
+# and now neither does the code DECIDING that music. That is the property
+# an app cannot build for itself.
+#
+# THE ONE DISCIPLINE: A HANDLER SCHEDULES, IT DOES NOT SOUND. It is called
+# from the frame loop, so a `hit()` inside it lands with frame jitter and
+# you have rebuilt a hand-rolled clock with a better counter behind it.
+# The handler is therefore handed a WINDOW OF TICKS THAT HAS NOT HAPPENED
+# YET and is expected to write events into it — `Seq.oneshot(i, tick)` —
+# where being early by a frame or by ten costs precisely nothing.
+
+
+class Ticks(_Alloc):
+    """A handler called on the machine's musical clock, always AHEAD of
+    the playhead, to schedule what has not been decided yet.
+
+        def schedule(t0, t1):
+            # every tick in [t0, t1) is in the future. Write to it.
+            for t in range(t0, t1):
+                if t % 12 == 0 and random.random() < 0.5:
+                    seq.oneshot(next(ring), t, synth=n, note=36, vel=1)
+
+        ticks = snd.Ticks(schedule, ahead=48)
+
+    `ahead` is how far in front of the playhead the window runs, in
+    sequencer ticks (48 PPQ, so 48 is a quarter note). Bigger is safer
+    against a stalled frame and further from "live"; the window has to
+    outlast the worst frame the machine will have, and 48 ticks is half a
+    second at 120 BPM against a 17 ms frame.
+
+    The window is CONTIGUOUS AND COVERED EXACTLY ONCE: a slow frame hands
+    over a wider window in ONE call rather than a burst of ticks, so a
+    handler that has to schedule a span is given the span. The exception
+    is a stall long enough to push the window behind the playhead, and
+    there the ticks that went by are simply LOST — they are in the past,
+    and nothing can be scheduled into the past. A sequencer that catches
+    up stutters.
+
+    It only fires while the machine's transport is running, because
+    `seq_tick()` only advances then — so an app needs no separate check
+    for the clock being stopped, only for its own stop, which is what
+    mute() is. unmute() RE-ANCHORS rather than covering the gap it was
+    muted for: a paused app owes nothing.
+
+    An exception drops the handler with one traceback, midi.py's rule
+    and for midi.py's reason — it runs in the host tick, so throwing
+    sixty times a second would bury the console and take the frame with
+    it. The app keeps running; only its scheduler is gone."""
+
+    kind = "ticks"
+
+    def __init__(self, fn, ahead=48, tag=None):
+        # A lookahead shorter than the write lead is not a lookahead: the
+        # event would land at or behind the tick it was written for.
+        if ahead <= _LEAD:
+            raise ValueError("ahead must be more than %d ticks" % _LEAD)
+        self.fn = fn
+        self.ahead = int(ahead)
+        # The first tick this handler has NOT yet been asked about.
+        self.next = seq_tick() + _LEAD
+        _Alloc.__init__(self, tag)
+
+    def _poll(self):
+        if self.muted:
+            return
+        now = seq_tick()
+        target = now + self.ahead
+        if target <= self.next:
+            return
+        t0 = self.next
+        # NEVER HAND OVER A TICK THE PLAYHEAD HAS REACHED. In the steady
+        # state t0 is already a whole `ahead` in front and this does
+        # nothing; it bites on the first call and after a stall, which
+        # are exactly the two moments the window would otherwise open in
+        # the past — and amy fires a past event immediately, so that is a
+        # stutter rather than a note.
+        #
+        # AND THIS IS ALSO THE ENTIRE CATCH-UP POLICY, which is worth
+        # saying because the obvious version is a tunable cap on how much
+        # gets handed over at once, and that cap is unreachable: `next` is
+        # always some earlier `now + ahead`, so a stall of more than
+        # `ahead` ticks has already pushed it behind the playhead, where
+        # this clamp takes it. A stall therefore LOSES the ticks it slept
+        # through, by construction rather than by decision — which is the
+        # behaviour you want anyway. A sequencer that catches up stutters.
+        if t0 < now + _LEAD:
+            t0 = now + _LEAD
+        self.next = target
+        self.fn(t0, target)
+
+    def _unmute(self):
+        self.next = seq_tick() + _LEAD
+
+    def _release(self):
+        self.fn = None
+
+    def __repr__(self):
+        return "<Ticks ahead=%d '%s'%s>" % (self.ahead, self.tag,
+                                            " muted" if self.muted else "")
+
+
+def tick_poll():
+    """Drive every registered handler. Called once a frame from tulip's
+    HOST tick — never from an app's frame — which is what makes a
+    handler outlive being switched away from."""
+    for a in list(_owned):
+        if a.kind != "ticks" or not a.live:
+            continue
+        try:
+            a._poll()
+        except Exception as e:
+            a.release()
+            print("tick handler '%s' raised, dropped:" % a.tag)
+            sys.print_exception(e)
+
+
 # ------------------------------------------------------------------ groups
 class Group:
     """Everything one app owns, under one name.
@@ -1543,6 +1681,9 @@ class Group:
 
     def Seq(self, count):
         return Seq(count, self.name)
+
+    def Ticks(self, fn, ahead=48):
+        return Ticks(fn, ahead, self.name)
 
     def owned(self):
         return owned(self.name)
