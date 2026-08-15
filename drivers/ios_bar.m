@@ -350,13 +350,19 @@ void tulip_ios_screen(int *w, int *h)
         *w = (int)b.size.width, *h = (int)b.size.height;
 }
 
-/* Let go of the bar, because the WINDOW it lives in is about to go.
- * main_ios.c calls this between VM runs: surfer gives its display back
- * when the machine comes up at a different size, and the bar is a
- * subview of that window. Only the pointers are dropped — UIKit owns
- * the views and releases them with the window. */
+/* Take the bar down between VM runs, so the next one builds its own.
+ *
+ * IT MUST LEAVE THE VIEW HIERARCHY, not just be forgotten. This first
+ * dropped the pointers alone, on the reasoning that the window was
+ * about to be destroyed and would take its subviews with it — which
+ * was true only while a resize meant tearing the display down. surfer
+ * re-shapes in place now, the window SURVIVES, and a forgotten bar is
+ * a live one: after a rotate-and-reboot the machine came up with TWO
+ * key bars, the old one stranded wherever it last placed itself, with
+ * the reboot key still lit on it. */
 void tulip_ios_bar_forget(void)
 {
+    [bar removeFromSuperview];
     bar = nil;
     barWindow = nil;
 }
