@@ -1236,6 +1236,7 @@ drums = snd.DrumSynth(kit=0)           # a drum KIT: the note picks the drum
 clap = snd.DrumHitSynth("TR-808 Clap") # ...or ONE sample, played by hit()
 oscs = snd.Oscs(7)                     # raw oscillators
 song = snd.Seq(64)                     # sequencer slots
+tk   = snd.Ticks(schedule, ahead=48)   # ...ask me what to play, in time
 
 class Myapp(ui.App):
     def activate(self):     snd.unmute()
@@ -1324,6 +1325,44 @@ Rules that are easy to break and hard to notice:
   drum, resampled far below its root: low and ringing for seconds. And
   a sample's ROOT is not always 60 (there are 26 different ones here),
   which is the other half of why this is a class and not a snippet.
+- **A note you cannot write down in advance wants `Ticks`.** `Seq` plays
+  a pattern; this asks your app what to play, on the machine's clock,
+  for ever — the shape a probability, a generative rule or an improvised
+  line needs, because a sequencer tag either fires or it does not and
+  there is no randomness in it.
+
+  ```python
+  def schedule(t0, t1):
+      """every tick in [t0, t1) is still in the FUTURE — write into it"""
+      for t in range(t0, t1):
+          if t % 12 == 0 and random.random() < 0.5:
+              song.oneshot(next_slot(), t, synth=clap.number,
+                           note=clap.note(), vel=1)
+
+  tk = snd.Ticks(schedule, ahead=48)   # 48 PPQ, so 48 is a quarter note
+  tk.mute()                            # stop scheduling; unmute re-anchors
+  ```
+
+  **A handler SCHEDULES; it does not sound.** It is called from the
+  frame loop, so a `hit()` inside it lands with frame jitter and you
+  have hand-rolled a clock again. It is handed a window that has not
+  happened yet, and writes `Seq.oneshot()` into it — where being early
+  by a frame or by ten costs nothing at all.
+
+  `ahead` is your whole latency: an edit to the pattern lands that late,
+  so make it as short as the worst frame the machine will have and no
+  shorter. A quarter note is half a second at 120 BPM against a 17 ms
+  frame. Below `synth`'s write lead it raises rather than quietly
+  scheduling into the past.
+
+  Two things fall out of it. It is polled from tulip's **host** tick, so
+  it keeps running while your app is off screen — the code deciding the
+  music does not stop just because `frame()` did. And **nothing is
+  pre-written**, so nothing goes stale: change a probability, a pattern
+  length or a sample and it simply applies one window later, with no
+  invalidation to track. A stall longer than `ahead` drops the ticks it
+  slept through rather than replaying them; a sequencer that catches up
+  stutters.
 - **With no AMY at all** every allocation still succeeds and every send
   is dropped, so an app has one code path instead of `if not SND` down
   every function. (Every target has AMY today, the browser included.)

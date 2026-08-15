@@ -220,8 +220,18 @@ ok("Oscs.send", lambda: os_.send(0, wave=synth.amy.NOISE, freq=200))
 ok("Oscs.off", lambda: os_.off(0))
 ok("Oscs.all_off", lambda: os_.all_off())
 ok("Seq.set", lambda: sq.set(0, tick=0, period=16, note=36, vel=1))
+ok("Seq.oneshot", lambda: sq.oneshot(1, synth.seq_tick() + 48, note=36, vel=1))
 ok("Seq.clear", lambda: sq.clear(0))
 ok("Seq.clear_all", lambda: sq.clear_all())
+_win = []
+tk = snd.Ticks(lambda t0, t1: _win.append((t0, t1)), ahead=48)
+ok("Group.Ticks", lambda: tk)
+ok("Ticks window is in the future",
+   lambda: (synth.tick_poll(),
+            1 / 0 if _win and _win[0][0] <= synth.seq_tick() else None)[1])
+ok("Ticks.mute/unmute", lambda: (tk.mute(), tk.unmute()))
+ok("synth.tick_poll", lambda: synth.tick_poll())
+ok("Ticks.release", lambda: tk.release())
 ok("Group mute/unmute", lambda: (snd.mute(), snd.unmute()))
 ok("synth.send", lambda: synth.send(volume=1.0))
 ok("synth.tempo", lambda: synth.tempo())
