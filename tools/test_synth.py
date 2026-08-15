@@ -324,6 +324,42 @@ check("its numbers come from the allocator",
       all(n >= 17 for n in nums) and len(set(nums)) == 2, str(nums))
 g.release()
 
+# ---------------------------------------------------------------------
+# TWO COPIES OF A MULTI APP MUST NOT SHARE A TAG.
+#
+# `Group.release()` hands back everything in the registry under its
+# NAME, so two instances of a multi app — two `friend`s, which is a
+# thing the machine invites — both allocating under "friend" meant
+# quitting either one released the other's synths and freed the bus
+# they were sharing. It crashed the app that had done nothing, on its
+# next note: `ValueError: synth was released`.
+one = synth.Group("multi")
+two = synth.Group("multi")
+check("a second live group of the same name is numbered",
+      one.name == "multi" and two.name == "multi 2",
+      "%s / %s" % (one.name, two.name))
+s1 = one.Synth(polyphony=1, patch=1)
+s2 = two.Synth(polyphony=1, patch=1)
+check("...and they hold different buses", one.bus() != two.bus(),
+      "%s / %s" % (one.bus(), two.bus()))
+two.release()
+check("releasing one leaves the other ALIVE", s1.live and not s2.live,
+      "%s / %s" % (s1.live, s2.live))
+s1.send(note=60, vel=0.5)          # the send that used to raise
+check("...and still playable", True)
+
+# ...and the other rule still holds: a name goes FREE when its group
+# does, so an app that quits and restarts takes its own bus back rather
+# than leaking one per cycle.
+bus_before = one.bus()
+one.release()
+again = synth.Group("multi")
+again.Synth(polyphony=1, patch=1)
+check("a restart reuses its name and its bus",
+      again.name == "multi" and again.bus() == bus_before,
+      "%s bus %s (was %s)" % (again.name, again.bus(), bus_before))
+again.release()
+
 print()
 if fails:
     print("FAIL (%d):" % len(fails))

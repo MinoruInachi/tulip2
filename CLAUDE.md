@@ -3101,6 +3101,23 @@ Where the numbers come from, and why:
 | slots | **0+, contiguous** | 1024 (amy's default is 256; the drivers raise it) |
 | buses | **1..15, one per TAG** | 16 (amy's default is 4; the drivers raise it). Bus 0 is the machine's shared default — REPL sends, the default synths, a plugged-in MIDI keyboard, adopted synths. Keyed by NAME so an app restart reuses its bus instead of leaking one per cycle; lowest number first, because amy's per-block sweep runs 0 up to the highest bus ever touched. Pool dry: one printed complaint and the app plays through bus 0 |
 
+**A GROUP'S NAME IS AN IDENTITY, SO A SECOND LIVE ONE IS NUMBERED** —
+`friend`, `friend 2`, the way the task bar de-duplicates a second
+`edit`. `release_tag` hands back everything in the registry under a
+name, which is exactly right for one app quitting and catastrophic for
+the second copy of a MULTI one: two friends both allocated under
+"friend", so closing either released the OTHER's synths and freed the
+bus they were sharing. Reported from the desktop as a friend that was
+playing music dying with `ValueError: synth was released` the moment its
+twin in the next window was closed — a crash in the app that did
+nothing, caused by the one that went away.
+
+It is a LIVE-name check rather than a counter, which is what keeps the
+rule above working: a name goes free when its group is released, so an
+app that quits and restarts finds its own name and takes its own bus
+back instead of leaking one per cycle. Both halves are in
+`make test-synth`.
+
 **EVERY GROUP HOLDS A BUS, and per-app mixing hangs off it.** A Synth's
 config send carries `bus=` and an Oscs block is routed at allocation,
 so everything a tag plays lands on its own bus: `snd.volume(0.6)` is

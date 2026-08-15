@@ -1475,7 +1475,8 @@ class Group:
     draws is its own now, not a fight over one global reverb."""
 
     def __init__(self, name):
-        self.name = name
+        self.name = _unique_group(name)
+        _groups[self.name] = self
         self._fadeseq = None
 
     def bus(self):
@@ -1555,6 +1556,8 @@ class Group:
     def release(self):
         release_tag(self.name)
         self._fadeseq = None
+        if _groups.get(self.name) is self:
+            del _groups[self.name]
 
     def __repr__(self):
         return "<Group '%s' %d>" % (self.name, len(self.owned()))
@@ -1587,6 +1590,35 @@ def unmute_tag(name):
     """Put back exactly what mute_tag() took away — its activate hook."""
     for a in owned(name):
         a.unmute()
+
+
+# ------------------------------------------------------- group names
+#
+# A GROUP'S NAME IS AN IDENTITY, and a MULTI app hands out the same one
+# twice. `release_tag` gives back everything in the registry under a
+# name — which is exactly right for one app quitting, and catastrophic
+# for the second copy of a multi one: two `friend`s both allocate under
+# "friend", so quitting either released the OTHER'S synths and freed the
+# bus they were sharing. Reported from the desktop as a friend that was
+# playing music crashing with `ValueError: synth was released` the
+# moment its twin in the next window was closed — a crash in the app
+# that did nothing, caused by the one that went away.
+#
+# So a name in use gets a number, the way the task bar de-duplicates a
+# second `edit` to `edit 2`. It is a LIVE-name check and not a
+# once-ever counter, which is what keeps the other rule working: an app
+# that quits and restarts finds its name free again and takes its old
+# bus back (see _bus_for), rather than leaking one per cycle.
+_groups = {}            # live Group name -> the Group holding it
+
+
+def _unique_group(name):
+    if name not in _groups:
+        return name
+    n = 2
+    while "%s %d" % (name, n) in _groups:
+        n += 1
+    return "%s %d" % (name, n)
 
 
 def release_tag(name):
@@ -1650,6 +1682,7 @@ def reset():
         a.live = False
     del _owned[:]
     _default_tag[0] = None
+    _groups.clear()
     _buses.clear()
     _busvols.clear()
     _bus_fx.clear()
