@@ -5683,18 +5683,38 @@ The pieces, and why each exists:
 
 - **`c_ios.screen()`** is the viewport in UIKit POINTS, and ui.py asks
   for it before `surfer.init` — so the machine is sized to the phone
-  rather than the phone being letterboxed around a 1024x600 machine. It
-  runs before SDL has made its window, which is why it walks
-  `connectedScenes` for one UIKit already has (the launch screen's) and
-  falls back to `UIScreen.mainScreen.bounds`: the bounds are available
-  either way, the SAFE-AREA INSETS only from a window. What it subtracts
-  is what the machine will not get — the key bar, the home indicator,
-  the island — and that is not tidiness. surfer fits the framebuffer
-  into what is left and snaps to a whole multiple where it can, so
-  asking for the whole 402x874 of an iPhone lands on 2.72x, which is
-  nearest-neighbour: some rows of a glyph three pixels tall and some
-  four, on every letter. Asking for what is actually free lands on
-  exactly 3.
+  rather than the phone being letterboxed around a 1024x600 machine.
+  What it subtracts is what the machine will not get: the key bar, the
+  home indicator, and the island. That is not tidiness — surfer fits
+  the framebuffer into what is left and snaps to a whole multiple where
+  it can, so asking for the whole 402x874 of an iPhone lands on 2.876x,
+  which is nearest-neighbour: some rows of a glyph three pixels tall
+  and some four, on every letter on the screen. Asking for what is
+  actually free lands on exactly 3.
+
+  **THE SAFE AREA HAS TO BE ASKED FOR BEFORE THERE IS A WINDOW.**
+  `UIScreen` carries bounds and no insets, and at the moment this runs
+  the scene exists with **no windows in it** — measured on an iPhone 16
+  Pro, `scenes=1 wins=0`, so walking the scene's windows finds nothing
+  and every inset reads 0, which is exactly the answer that puts the
+  machine's first line under the Dynamic Island. So `safe_insets()`
+  MAKES one: a UIWindow on the scene with a root controller, shown, has
+  real insets the moment it is in the hierarchy (62/34 on that phone),
+  and hiding it again leaves SDL's own window to become key a moment
+  later. It is kept in a static rather than released — under ARC the
+  local would be the last reference, and a window that has been key is
+  not one to deallocate to save an allocation at boot.
+
+  **THE TOP INSET IS PAID TWICE**, and that is surfer's centring rather
+  than a mistake: `update_view` fits the framebuffer into what the host
+  chrome leaves and CENTRES it, so the only way to buy clearance at the
+  top is to leave slack, and slack is split. 62 points of island costs
+  62 at the bottom, where it lands as a band above the key bar. The
+  machine comes out 402x670 of a 402x874 screen, at an exact 3x. The
+  alternative is a top reservation in surfer to match the bottom one it
+  already has (`surf_host_chrome_q16`), which would recover those
+  points — a change to a shared library, and so not tulip5's to make on
+  the way past.
 
 What the port proved about the shared code: the machine runs unmodified
 — boot, REPL, task bar, AMY with sound, CoreMIDI, real multitouch into

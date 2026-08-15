@@ -213,22 +213,69 @@ static void place_bar(void)
  * and it lands on exactly 3, which is the difference between a crisp
  * machine and a slightly smeared one.
  */
-void tulip_ios_screen(int *w, int *h)
+/* THE SAFE AREA, BEFORE THERE IS A WINDOW TO ASK.
+ *
+ * `UIScreen` carries bounds and no insets, and at the moment this runs
+ * the scene exists with NO WINDOWS IN IT — measured on an iPhone 16
+ * Pro: `scenes=1 wins=0`, so a walk of the scene's windows finds
+ * nothing and every inset reads 0. That is exactly the answer that
+ * puts the machine's first line under the Dynamic Island.
+ *
+ * So make one. A UIWindow on the scene, given a root controller and
+ * shown, has real insets the moment it is in the hierarchy — the same
+ * measurement returns 62/34 — and hiding it again leaves SDL's own
+ * window to become key a moment later. It is kept in a static rather
+ * than released: under ARC the local would be the last reference, and
+ * a window that has been key is not something to deallocate out from
+ * under UIKit to save one allocation at boot. */
+static UIWindow *probeWindow;
+
+static UIEdgeInsets safe_insets(void)
 {
-    CGRect b = UIScreen.mainScreen.bounds;
-    UIEdgeInsets safe = UIEdgeInsetsZero;
     for (UIScene *s in UIApplication.sharedApplication.connectedScenes) {
         if (![s isKindOfClass:[UIWindowScene class]])
             continue;
         for (UIWindow *cand in ((UIWindowScene *)s).windows) {
-            if (cand.bounds.size.height > 0) {
-                b = cand.bounds;
-                safe = cand.safeAreaInsets;
-                break;
-            }
+            UIEdgeInsets in = cand.safeAreaInsets;
+            if (in.top > 0 || in.bottom > 0)
+                return in;              /* a real one, already up */
         }
+        if (!probeWindow) {
+            probeWindow = [[UIWindow alloc]
+                           initWithWindowScene:(UIWindowScene *)s];
+            probeWindow.frame = UIScreen.mainScreen.bounds;
+            probeWindow.rootViewController = [UIViewController new];
+            [probeWindow makeKeyAndVisible];
+        }
+        UIEdgeInsets in = probeWindow.safeAreaInsets;
+        probeWindow.hidden = YES;
+        return in;
     }
-    CGFloat used = BAR_H + safe.bottom + safe.top;
+    return UIEdgeInsetsZero;            /* no scene at all: assume none */
+}
+
+void tulip_ios_screen(int *w, int *h)
+{
+    CGRect b = UIScreen.mainScreen.bounds;
+    UIEdgeInsets safe = safe_insets();
+    /* THE TOP INSET IS PAID TWICE, and that is surfer's centring rather
+     * than a mistake. `update_view` fits the framebuffer into what the
+     * host chrome leaves and CENTRES it, so the only way to buy
+     * clearance at the top is to leave slack — and slack is split. Ask
+     * for 62 points of island and you spend 62 at the bottom too,
+     * where it lands as a band above the key bar.
+     *
+     * The alternative is a top reservation in surfer to match the
+     * bottom one it already has (`surf_host_chrome_q16`), which would
+     * recover those points. That is a change to a library shared with
+     * other things and is not tulip5's to make on the way past.
+     *
+     * On an iPhone 16 Pro this lands the machine at 402x670 of a
+     * 402x874 screen, starting 62 points down — and 670 x 3 fits
+     * inside what is left with room to spare, so surfer's whole-
+     * multiple snap gives an exact 3x rather than the 2.876 the full
+     * height came out at. Crisp, and under the island. */
+    CGFloat used = BAR_H + safe.bottom + 2 * safe.top;
     *w = (int)b.size.width;
     *h = (int)(b.size.height - used);
     if (*h < 120)               /* a screen this small is a wrong answer */

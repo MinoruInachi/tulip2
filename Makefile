@@ -385,7 +385,14 @@ run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUIL
 # ios/build.sh does the work (SDL2 from source, surfer compiled per
 # flavor, the two Objective-C prebuilds, the port, the bundle); these
 # targets supply the same generated assets `run` needs, because the
-# bundle carries the whole Python tree. Needs full Xcode. See
+# bundle carries the whole Python tree. Needs full Xcode (and
+# `xcode-select -s` pointing AT it, not at the Command Line Tools),
+# plus cmake and ninja — SDL2 is built from source per flavor and its
+# cmake generator is Ninja. A failed configure leaves a CMakeCache.txt
+# behind with CMAKE_MAKE_PROGRAM-NOTFOUND in it, and build.sh skips
+# configuring when that file exists: the next run then fails as
+# `permission denied` from cmake trying to exec the empty program name.
+# rm -rf build/ios/sdl2/build-{sim,dev} is the fix. See
 # CLAUDE.md's iOS section for the design and the two bugs the port
 # found (touches() mapping, MicroPython's libc-shadowing printf).
 IOS_ASSETS := $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) \
