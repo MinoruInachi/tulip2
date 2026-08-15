@@ -46,6 +46,32 @@ import surfer
 import appicon
 import ui
 
+# The bar's own face, which has to grow with it: ui12 in a 108px strip is
+# a caption on a billboard. The clock keeps FONT_MID at 1x because it is
+# the one thing here you read from across the room, and goes BIG with the
+# rest.
+FACE = ui.FONT_MID if ui.BAR_SCALE > 1 else ui.FONT_SMALL
+CLOCK_FACE = ui.FONT_BIG if ui.BAR_SCALE > 1 else ui.FONT_MID
+
+# EVERY DRAWN NUMBER BELOW IS IN 1x UNITS AND MULTIPLIED BY THIS, so the
+# mm reasoning in each comment stays readable at the size it was worked
+# out for. 1 on the 7", 2 on the 8.8" — where the same pixel count buys
+# fewer millimetres and the bar is transient enough to afford the room.
+# Scaling the numbers rather than the finished strip is what keeps the
+# hit boxes honest: a 1.5x bar has 1.5x targets, not a 1x bar stretched.
+#
+# _px() and not `n * _S`, because the scale is FRACTIONAL — 1.5 buys the
+# room a finger needs without spending a fifth of a 480-row screen on
+# chrome — and every one of these numbers ends up in a surfer call that
+# wants an int. Rounding once, here, also means two things sized from
+# the same constant cannot end up a pixel apart.
+_S = ui.BAR_SCALE
+
+
+def _px(n):
+    return int(n * _S + 0.5)
+
+
 # 6, not 7. The quit target grew from 18px to 40 (see CLOSE_HIT) and it
 # comes out of the label's room, which at 7 slots x 104 left 48px and
 # truncated `gamma9001` to `gamma.`. A name you cannot read is a button
@@ -59,18 +85,18 @@ SLOTS = 6                  # app buttons per PAGE; >> reaches the rest
 # app can be. ui.py refuses the thirteenth and says so; see ui.MAX_APPS.
 _page = [0]                # which page of slots is on screen
 _followed = [None]         # the app the page was last moved for
-PAGE_W = 52                # the >> button: 7.8 mm on the panel
+PAGE_W = _px(52)                # the >> button: 7.8 mm on the panel
 
 # Drawn heights. The HIT boxes are the full height of the bar (see
 # _button): a button that draws 40 tall in a 54 bar is still 8.1 mm to a
 # finger, and the 14px it does not draw into is margin nobody has to aim
 # around.
-BTN_H = 40
+BTN_H = _px(40)
 # One line of the chrome face, for the optional second line on a slot
 # (UIScreen.subtitle). 40 tall takes two 14s with 12 left over, which is
 # why the subtitle is affordable at all — it needs no more bar.
-LINE_H = 14
-PAD = 4                    # gap between buttons, and bar edge to button
+LINE_H = _px(14)
+PAD = _px(4)                  # gap between buttons, and bar edge to button
 # The most a slot gets; build() shrinks it to fit. It was 120, which is
 # what six of them plus the tray leave — and 120 minus the icon, the
 # close box and two margins is 31px of label, or `trac.` where the whole
@@ -79,8 +105,8 @@ PAD = 4                    # gap between buttons, and bar edge to button
 # each and their names whole, six still get ~122 and lean on the icon,
 # which is the case an icon is FOR. Windows 95 resized its task buttons
 # for exactly this reason.
-SLOT_W = 156
-CLOSE_W = 18               # the red x AS DRAWN (was a 12px glyph:
+SLOT_W = _px(156)
+CLOSE_W = _px(18)              # the red x AS DRAWN (was a 12px glyph:
                            # 1.8 mm of visible mark to aim at)
 # ...and what it answers to. 18x18 was 2.7 x 2.7 mm, about a seventh of a
 # fingertip, and quitting the wrong app is the most expensive mis-tap on
@@ -91,14 +117,14 @@ CLOSE_W = 18               # the red x AS DRAWN (was a 12px glyph:
 # button, so a hit finds it before the switch underneath — extend it past
 # the edge and tapping the left of app N+1 would quit app N, which is
 # exactly the mistake this is meant to stop making.
-CLOSE_HIT = 40
-ICON = 22                  # the wifi glyph
+CLOSE_HIT = _px(40)
+ICON = _px(22)                # the wifi glyph
 # The tray is MEASURED, not guessed: the glyph, the clock label at
 # whatever face the house is on, and one bezel either side. It was a flat
 # 132 chosen when there were two icons in it, and a fixed number here is
 # a number that goes wrong the moment the clock's font changes — which is
 # a PREFERENCE. ctrl_w() below asks the label how wide it is.
-ICON_PAD = 8
+ICON_PAD = _px(8)
 _ctrl_w = [0]
 
 # The two square buttons at the left: Apps (the tulip mark) and REPL (a
@@ -107,10 +133,61 @@ _ctrl_w = [0]
 # a mouse pointer and the two things you reach for most should not need
 # aiming. That extra margin is why the bar is 40 rather than the 34 it
 # was when everything on it was a text button.
-SQ = 40                    # drawn (was 32: 4.8 mm, too small to aim at)
-SQ_PAD = 8                 # dead space around it, still tappable -> 56 wide
-SQ_ICON = 24               # matches ICON in tools/gen_taskbar_icons.py
+SQ = _px(40)                  # drawn (was 32: 4.8 mm, too small to aim at)
+SQ_PAD = _px(8)                # dead space around it, still tappable -> 56 wide
+# NOT scaled: this is the BAKED art's own size (it matches ICON in
+# tools/gen_taskbar_icons.py), and a constant that describes a file on
+# disk cannot be multiplied to make the file bigger. Scaling it would
+# only have moved the centring — `d = (SQ - SQ_ICON) // 2` — and drawn a
+# 24px logo 12px up and left of where it belongs. The SPRITE is scaled
+# instead, which is what surfer's Q16 sprite scale is for; a logo baked
+# at 24 and shown at 48 is soft, and re-running the generator at 2x is
+# the fix if this bar survives the experiment.
+SQ_ICON = 24
 EDGE = 1                   # left edge of the first button's hit group
+
+# ---- autohide (ui.BAR_HIDE_MS, the 8.8" only) ------------------------
+#
+# The strip slides DOWN off the bottom and comes back on a two-finger
+# swipe up from the bottom edge. Four decisions, three of them forced:
+#
+# - TWO FINGERS, because one belongs to the app. The bar is overlaid on
+#   this panel, so the bottom band is the app's own screen and a
+#   one-finger swipe there is a scroll, a drag, or pixie painting. Two
+#   is rare enough to be unambiguous and is the gesture every phone has
+#   trained people to make at that edge anyway.
+# - POLLED FROM `surfer.touches()`, NOT a handler. A handler would have
+#   to live on a node, and a node over the bottom of the screen is
+#   exactly the floating chrome the bar exists to not be. touches() is
+#   a poll — reading it consumes nothing — so the app underneath still
+#   gets every contact it would have got. The cost of that is the one
+#   thing this cannot fix: the app SEES the swipe too. Two fingers
+#   makes that mostly harmless; pixie's pinch is the case where it is
+#   not, and the honest answer there is that this is an experiment.
+# - THE HANDLER TAKES THE CONTACT LIST rather than calling touches()
+#   itself, pixie's rule and for pixie's reason: `surfer.touches()`
+#   asks the HAL what is on the glass, so a test that pushes synthetic
+#   fingers through the dispatch would find it still reporting the
+#   mouse. `bar_gesture()` is a pure function of what it is handed.
+# - IT NEVER HIDES WHILE THE LAUNCHER IS OPEN, and any tap on the bar
+#   re-arms the timer. A menu that walks away mid-decision is worse
+#   than one that overstays.
+_SLIDE_MS = 180            # the slide itself; long enough to read as
+                           # motion, short enough not to be in the way
+# BOTH OF THESE WERE TOO MEAN AND IT WAS REPORTED AS "takes a few
+# tries". 40/60 at 1x meant a swipe had to begin inside the bottom 80 px
+# and travel 120 — a QUARTER of this screen's height — with both fingers
+# doing both. The travel is the part a hand gets wrong: you flick, you
+# do not stroke.
+_SWIPE_BAND = _px(90)      # how near the bottom a finger must START
+_SWIPE_MIN = _px(45)       # ...and how far up ONE of them must travel
+_slide = [0.0]             # 0.0 fully shown .. 1.0 fully hidden
+_want = [0.0]              # where it is heading
+_hide_at = [0]             # ticks_ms deadline, 0 = disarmed
+_last_ms = [0]
+_anchor = {}               # contact id -> the LOWEST y it has been at
+_armed = [False]           # two fingers were down in the band together
+_fired = [False]           # one show per gesture, not one per frame
 
 # Win95's own face colour, which is where "default light grey" comes from.
 DEFAULT_BG = (192, 192, 192)
@@ -368,7 +445,7 @@ def ctrl_w():
     ever gets: the digits in these faces are tabular."""
     if not _ctrl_w[0]:
         try:
-            probe = surfer.label("00:00", 0, 0, 0, ui.FONT_MID)
+            probe = surfer.label("00:00", 0, 0, 0, CLOCK_FACE)
             w = probe.w
             probe.destroy()
         except Exception:
@@ -447,6 +524,7 @@ def _tappable(node, on_tap, dismiss=True):
     def touch(phase, x, y):
         if phase == surfer.TOUCH_DOWN:
             down[0], down[1] = x, y
+            poke()          # you are using it; do not walk away
         elif phase == surfer.TOUCH_UP:
             dx, dy = x - down[0], y - down[1]
             if dx * dx + dy * dy < 64:
@@ -482,14 +560,16 @@ def _square(into, x, img, name, on_tap, sunken=False, dismiss=True,
         skin = _skin(SQ, sunken, h=SQ)
     g.add(surfer.sprite(skin, SQ_PAD, y))
     off = 1 if sunken else 0
-    d = (SQ - SQ_ICON) // 2
+    d = (SQ - _px(SQ_ICON)) // 2
     if img is not None:
         node = surfer.sprite(img, SQ_PAD + d + off, y + d + off)
+        if _S != 1:
+            node.scale = _S      # baked at SQ_ICON; shown at SQ_ICON * _S
     else:
         # no generated art: say which button it is rather than draw a
         # blank square you have to guess at
         node = surfer.label(name[:2], SQ_PAD + 7 + off, y + 9 + off,
-                            palette().text, ui.FONT_SMALL)
+                            palette().text, FACE)
         d = 7            # the label's own resting offset, for set_apps_down
     g.add(node)
     if own_skin:
@@ -572,16 +652,22 @@ def _button(into, x, y, w, text, on_tap, sunken=False, close=None,
     # leaves `gamma9001` elided to about half. Worth it, because the
     # icon is what you actually recognise the button by — the name was
     # already too short to read whole, which is what icons are FOR.
-    ind = 7
+    ind = _px(7)
     ico = appicon.node(app, 0, 0) if app else None
     if ico is not None:
-        ico.x_pos = 5 + off
-        ico.y_pos = y + (h - appicon.SIZE) // 2 + off
+        # appicon.SIZE is the BAKED size, not a layout choice — same rule
+        # as SQ_ICON above, so the sprite scales and the arithmetic uses
+        # what lands on the glass.
+        isz = _px(appicon.SIZE)
+        if _S != 1:
+            ico.scale = _S
+        ico.x_pos = _px(5) + off
+        ico.y_pos = y + (h - isz) // 2 + off
         g.add(ico)
-        ind = 5 + appicon.SIZE + 5
-    room = w - ind - 7 - (CLOSE_HIT if close else 0)
+        ind = _px(5) + isz + _px(5)
+    room = w - ind - _px(7) - (CLOSE_HIT if close else 0)
     ty = y + (5 if not sub else 2)
-    lb = surfer.label(text, ind + off, ty + off, p.text, ui.FONT_SMALL)
+    lb = surfer.label(text, ind + off, ty + off, p.text, FACE)
     g.add(lb)
     _elide(lb, text, room)
     if center:
@@ -596,7 +682,7 @@ def _button(into, x, y, w, text, on_tap, sunken=False, close=None,
         # caption, not two names, and the bevel has to stay readable as
         # one button rather than two stacked ones.
         sb = surfer.label(sub, ind + off, ty + LINE_H + off, p.dim,
-                          ui.FONT_SMALL)
+                          FACE)
         g.add(sb)
         _elide(sb, sub, room)
     _tappable(g, on_tap, dismiss)
@@ -629,6 +715,11 @@ def build():
         _build()
     except Exception as e:
         print("taskbar: %s" % e)
+    # A rebuild makes a NEW group at the strip's home position, so a bar
+    # that was hidden would pop back on screen every time an app started
+    # or a slot was retitled. Put it where the animation says it is.
+    _apply_slide()
+    poke()
 
 
 def _build():
@@ -846,8 +937,8 @@ def _controls(g):
     # thing in the bar you read from across the room, and the tray had
     # 60 px of gear in it doing nothing for legibility.
     text, sec = _now()
-    lb = surfer.label(text, ICON_PAD * 2 + ICON, (BTN_H - 22) // 2,
-                      p.text, ui.FONT_MID)
+    lb = surfer.label(text, ICON_PAD * 2 + ICON, (BTN_H - _px(22)) // 2,
+                      p.text, CLOCK_FACE)
     tray.add(lb)
     _clock[0] = [lb, text, _next_poll(sec)]
 
@@ -912,6 +1003,123 @@ def tick():
     if text != c[1]:
         c[1] = text
         c[0].set_text(text)
+
+
+def _apply_slide():
+    """Put the strip where the animation says. One node moves — the group
+    — and every button rides it, which is the whole reason the bar is a
+    group with its own origin rather than nodes at absolute y."""
+    if _bar[0] is None:
+        return
+    s = _slide[0]
+    e = s * s * (3.0 - 2.0 * s)      # smoothstep: linear looks mechanical
+    _bar[0].y_pos = _top[0] + int(e * ui.BAR_H + 0.5)
+
+
+def hidden():
+    """True when the strip is all the way off the bottom."""
+    return _slide[0] >= 1.0
+
+
+def show(arm=True):
+    """Bring the bar back, and start its clock ticking again."""
+    if not ui.BAR_HIDE_MS:
+        return
+    _want[0] = 0.0
+    if arm:
+        _hide_at[0] = time.ticks_add(time.ticks_ms(), ui.BAR_HIDE_MS)
+
+
+def hide():
+    if not ui.BAR_HIDE_MS:
+        return
+    _want[0] = 1.0
+    _hide_at[0] = 0
+
+
+def poke():
+    """Somebody touched the bar: it should not walk away mid-decision."""
+    if ui.BAR_HIDE_MS and _want[0] == 0.0:
+        _hide_at[0] = time.ticks_add(time.ticks_ms(), ui.BAR_HIDE_MS)
+
+
+def bar_gesture(contacts):
+    """Two fingers up from the bottom edge — True on the frame it lands.
+
+    Pure in its argument (see the note by _SWIPE_BAND): `contacts` is
+    what surfer.touches() reports, ((id, x, y), ...).
+
+    ARMING AND FIRING ARE SEPARATE, which is what makes it catchable.
+    The first version asked each finger to start low AND travel far, so
+    a flick where one finger led and the other trailed did nothing at
+    all, and there was no way to tell that from a gesture the machine
+    had simply missed. Now two fingers anywhere in the bottom band ARM
+    it, and after that any one of them travelling up far enough fires.
+
+    The anchor is each contact's LOWEST point rather than where it was
+    first seen: a finger that settles downward by a few pixels before it
+    pushes up was otherwise spending its travel budget on the settle."""
+    live = {}
+    for c in contacts:
+        cid, y = c[0], c[2]
+        a = _anchor.get(cid)
+        live[cid] = y if a is None or y > a else a
+    _anchor.clear()
+    _anchor.update(live)
+
+    if not live:                      # every finger up: start again
+        _armed[0] = False
+        _fired[0] = False
+        return False
+
+    if not _armed[0]:
+        low = 0
+        for cid in live:
+            if live[cid] >= ui.H - _SWIPE_BAND:
+                low += 1
+        if low >= 2:
+            _armed[0] = True
+
+    if _armed[0] and not _fired[0]:
+        for c in contacts:
+            if c[2] <= _anchor[c[0]] - _SWIPE_MIN:
+                _fired[0] = True
+                return True
+    return False
+
+
+def autohide_tick():
+    """The slide, the deadline and the gesture, once a frame.
+
+    Costs nothing at all on a panel that reserves its strip: the first
+    line returns before it reads a clock."""
+    if not ui.BAR_HIDE_MS:
+        return
+    if bar_gesture(surfer.touches()):
+        show()
+
+    now = time.ticks_ms()
+    dt = time.ticks_diff(now, _last_ms[0])
+    _last_ms[0] = now
+    # A stalled frame must not teleport the bar — the screen timers'
+    # clamp, for the same reason.
+    if dt < 0 or dt > 250:
+        dt = 16
+
+    if _hide_at[0] and time.ticks_diff(now, _hide_at[0]) >= 0:
+        # ...but not out from under an open menu.
+        if ui.launcher_open():
+            poke()
+        else:
+            hide()
+
+    if _slide[0] != _want[0]:
+        step = float(dt) / _SLIDE_MS
+        if _want[0] > _slide[0]:
+            _slide[0] = min(_want[0], _slide[0] + step)
+        else:
+            _slide[0] = max(_want[0], _slide[0] - step)
+        _apply_slide()
 
 
 def refresh_clock():

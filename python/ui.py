@@ -60,7 +60,43 @@ import surfer
 import appicon
 import art
 
-W, H = 1024, 600
+# MUST MATCH THE PANEL, and nothing checks it for you at boot.
+# `surfer.init(W, H)` is what sizes surfer's idea of the screen, and the
+# P4 port DELIBERATELY ignores the size it is passed — the panel is what
+# it is. So these two numbers disagreeing with the hardware is not a
+# layout bug, it is a memory bug: surfer composes W-wide rows into the
+# panel's stride, and 1024 into 480 writes 1088 bytes past the end of
+# every row. It boots, prints the banner, and dies a few seconds later
+# somewhere in the Python heap — see drivers/port_p4.c, which now says so
+# on the console rather than letting it happen quietly.
+# THE PANEL ANSWERS WHERE IT CAN; EVERYONE ELSE KEEPS THE DEFAULT.
+# This one file is the desktop, the browser, iOS and two different
+# device panels, so a screen size written down here is right for at most
+# one of them. `c_panel.size()` exists only on the board and reports the
+# SCREEN — what surfer composes — which on the 8.8" is the transpose of
+# the panel's own 480x1920 raster, because the P4 hal turns each dirty
+# rect on the way to the scanout (PANEL_ROT in drivers/port_p4.c).
+#
+# Getting this wrong is not a layout bug. surfer.init(W, H) sizes
+# surfer's idea of the screen while the framebuffer is the panel's, so a
+# disagreement composes W-wide rows into the wrong stride — it boots,
+# banners, and dies seconds later in the Python heap. drivers/port_p4.c
+# shouts about the mismatch on the console; this is how it stops
+# happening in the first place.
+W, H = 1024, 600        # the 7" EK79007, the desktop, web, iOS
+try:
+    import c_panel
+    W, H = c_panel.size()
+except Exception:
+    pass
+
+# A SCREEN SHAPE, not a screen. Apps that want to lay out differently on
+# the 8.8" bar-shaped panel ask this rather than testing for a
+# resolution — midicontrol is the first, and "1920x480" would be a fact
+# about one piece of hardware where "much wider than it is tall" is the
+# thing that actually changes a layout. 4.0 here against the 7"'s 1.71,
+# so 3 separates them with room eitherway.
+WIDE = W >= 3 * H
 
 # The task bar owns the bottom strip and is ALWAYS on screen, so an app's
 # screen is this tall. Apps should lay out against APP_H; anything drawn
@@ -72,8 +108,44 @@ W, H = 1024, 600
 # than the bar, so no amount of invisible margin fixes it. 54 buys 8.1 mm
 # and costs 14px of app height (546, 2.5%), which is the Windows 95 trade
 # this bar already made once — it went 34 -> 40 for the same reason.
-BAR_H = 54
-APP_H = H - BAR_H
+#
+# ...AND ON THE 8.8" IT IS TWICE THAT AND GETS OUT OF THE WAY. That
+# panel is 1920x480 over about 219 x 68 mm, so a pixel is 0.14 mm across
+# and 0.14 mm down — FINER than the 7"'s 0.15 — and the same 54 px that
+# bought 8.1 mm there buys 7.6 here, back under Google's floor. The
+# usual answer is to spend more pixels on the bar, and the usual answer
+# is wrong on this panel: 480 rows is all there is, and a bar big enough
+# to hit comfortably (108 px, 15.3 mm) is 22% of the machine.
+#
+# So it is big AND it is transient — the phone's bargain rather than
+# Windows 95's. APP_H is the WHOLE screen, the bar OVERLAYS the bottom
+# of it, and it slides away ten seconds after boot; two fingers swiped
+# up from the bottom edge bring it back.
+#
+# What that costs is exactly what the reserved strip was built to avoid:
+# chrome over a running app is a rectangle the app damages every frame
+# and the bar has to be repaired over the top of (surf_damage_above).
+# The trade is that it is only paid while the bar is SHOWN, which is a
+# few seconds at a time, and while it is hidden there is no chrome on
+# the screen at all — cheaper than the strip, not dearer. On a panel
+# with room to reserve, reserving is still right, which is why the 7"
+# is untouched.
+if WIDE:                            # the 8.8" strip, landscape
+    BAR_SCALE = 1.5                 # ...and everything IN it, or a tall
+                                    # strip is just small buttons with
+                                    # more air around them. 2 was tried
+                                    # first and was more bar than the
+                                    # 480 rows can spare.
+    BAR_H = int(54 * BAR_SCALE)
+    BAR_HIDE_MS = 10000             # 0 = always on screen
+else:
+    BAR_H = 54
+    BAR_SCALE = 1
+    BAR_HIDE_MS = 0
+
+# An overlaid bar gives the app the whole screen; a reserved one does
+# not. Apps lay out against this either way and need know nothing else.
+APP_H = H if BAR_HIDE_MS else H - BAR_H
 
 # What the host loop paces itself to when no app has asked for something
 # else. NOT a preference: surfer.frame_rate(0) means UNCAPPED, and with
@@ -1340,6 +1412,9 @@ def tick():
     """One frame for the active app. The host calls this; an app that
     returns False from frame() is asking to quit."""
     _bar().tick()
+    _bar().autohide_tick()   # the slide, its deadline, and the two-finger
+                             # swipe that summons it back. A no-op on a
+                             # panel whose strip is reserved.
     launcher_tick()
     alert_tick()
     pick_tick()
@@ -1926,11 +2001,23 @@ def _quit_current():
 # Styled from the TASK BAR's palette rather than a colour scheme of its
 # own (it used to be a purple panel on a grey bar), so a user who
 # recolours the bar recolours this with it.
-PANEL_W = 240
+# ...and the LAUNCHER scales with the bar it comes out of, or a 1.5x
+# strip opens a 1x menu and the thing you tap in the menu is smaller
+# than the thing you tapped to get there. Same _px rounding as the bar
+# (taskbar._px), one decimal place of scale, ints out.
+def _px(n):
+    return int(n * BAR_SCALE + 0.5)
+
+
+# The launcher's own face, up with everything else — a 12px name in a
+# 72px row is the same mismatch the bar had.
+ROW_FACE = FONT_MID if BAR_SCALE > 1 else FONT_SMALL
+
+PANEL_W = _px(240)
 # 48, not 28. 28px is 4.2 mm on the panel and the list is the one place
 # you pick from a column of near-identical targets, which is where a
 # too-small row stops being awkward and starts being wrong.
-ROW_H = 48
+ROW_H = _px(48)
 # How far a finger may wander and still count as a tap. Past this the
 # scrollview takes the gesture (STEAL_PX is 8 in surfer's input.c) and
 # synthesises an UP to the row, so without this check every scroll would
@@ -2161,17 +2248,23 @@ def _launch_row(parent, x, y, name, kind, p):
     # groups have pictures there now (headphones, a demo disc, a die, a
     # hammer), and one the atlas has not got — Yours — falls through to
     # the default folder, which for that row is the honest picture.
-    ico = appicon.node(name, 8, (ROW_H - appicon.SIZE) // 2, default=True)
-    ind = 10
+    # appicon.SIZE is the BAKED size — scaling it would only move the
+    # centring, so the SPRITE scales and the arithmetic uses what lands
+    # on the glass. Same rule as the bar's own icons.
+    isz = _px(appicon.SIZE)
+    ico = appicon.node(name, _px(8), (ROW_H - isz) // 2, default=True)
+    ind = _px(10)
     if ico is not None:
+        if BAR_SCALE != 1:
+            ico.scale = BAR_SCALE
         row.add(ico)
-        ind = 8 + appicon.SIZE + 10
-    row.add(surfer.label(name[:24], ind, (ROW_H - 12) // 2, p.text,
-                         FONT_SMALL))
+        ind = _px(8) + isz + _px(10)
+    row.add(surfer.label(name[:24], ind, (ROW_H - _px(12)) // 2, p.text,
+                         ROW_FACE))
     if kind == "folder":
         # Windows 95's arrow: the row says a cascade comes out of it.
-        row.add(surfer.label(">", PANEL_W - 32, (ROW_H - 12) // 2,
-                             p.text, FONT_SMALL))
+        row.add(surfer.label(">", PANEL_W - _px(32), (ROW_H - _px(12)) // 2,
+                             p.text, ROW_FACE))
         _tappable(row, ("folder", name), hl)
         return
     if scr is not None:

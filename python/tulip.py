@@ -16,7 +16,13 @@ import task
 import wifi
 import ui
 
-W, H = 1024, 600
+# FROM ui.py, NEVER A SECOND COPY. These two numbers were written down
+# here as well, and a screen size held in two places is one that drifts:
+# swapping the panel moved ui.W/ui.H and left this at 1024x600, so
+# surfer.init() was still told the old screen while the framebuffer was
+# the new one — which is not a layout bug but a heap smash (see the note
+# in ui.py). It is the same reason the fonts below come from there.
+W, H = ui.W, ui.H
 
 # tulip5's fonts live in ui.py — one place, since every app draws with
 # them (see the note there on why the AA ramp is usable now). The console

@@ -46,26 +46,125 @@
  *
  * Both boards are wired the same way. If a future board's stock pins
  * differ, override here — this is the only place they are named. */
-#define LCD_W            1024
-#define LCD_H            600
-#define PIN_BACKLIGHT    4     /* jumpered off 26: FS-USB D- */
-#define PIN_LCD_RST      5     /* jumpered off 27: FS-USB D+ */
-#define PIN_I2C_SDA      7
-#define PIN_I2C_SCL      8
+/* ---- WHICH PANEL ----------------------------------------------------
+ *
+ * Two panels, one connector, and they disagree about almost everything
+ * except the DSI lanes: the EK79007 wants vendor registers and two GPIOs
+ * (backlight and reset), the OTA7290B wants neither and is brought up
+ * entirely over the I2C the touch controller already uses.
+ *
+ * Flip TULIP_PANEL and reflash to swap. The board's DSI connector is a
+ * pin-for-pin copy of the Raspberry Pi 4B 15-pin DSI, so the Waveshare
+ * panel plugs in with a stock 22-to-15-pin FPC cable — the only wiring
+ * that is ours is 5V/GND to the panel's own power header, which needs
+ * >=0.43A and should NOT come off a USB-powered board's 5V rail. */
+#define PANEL_EK79007    0     /* the EV board's own 7", 1024x600 */
+#define PANEL_OTA7290B   1     /* Waveshare 8.8-DSI-TOUCH-A, 480x1920 */
+
+#ifndef TULIP_PANEL
+#define TULIP_PANEL      PANEL_OTA7290B
+#endif
+
+#define PIN_I2C_SDA      7     /* DSI FFC pin 12 (Pi's SDA0) */
+#define PIN_I2C_SCL      8     /* DSI FFC pin 11 (Pi's SCL0) */
 #define DSI_LANES        2
-#define DSI_LANE_MBPS    1000
 #define DSI_LDO_CHAN     3     /* LDO_VO3 feeds VDD_MIPI_DPHY */
 #define DSI_LDO_MV       2500
 #define GT911_ADDR       0x5D
-#define GT911_ADDR_ALT   0x14
+#define GT911_ADDR_ALT   0x14  /* ...and where the 8.8"'s GT9271 answers */
+
+#if TULIP_PANEL == PANEL_OTA7290B
+
+/* 630 x 1980 x 60.1Hz = 75MHz. Timings from waveshare/esp_lcd_ota7290b,
+ * which mainline Linux's panel driver agrees with on every number. */
+#define LCD_W            480
+#define LCD_H            1920
+#define DSI_LANE_MBPS    1300
+#define DPI_CLK_MHZ      75
+#define TIM_HPW          50
+#define TIM_HBP          50
+#define TIM_HFP          50
+#define TIM_VPW          20
+#define TIM_VBP          20
+#define TIM_VFP          20
+/* No GPIO at all: the backlight is a register on the panel's own I2C
+ * housekeeping chip and so is the reset. Both jumpers (4/5, moved off
+ * the FS-USB PHY pins for the EK79007) can come off the board. */
+#define PANEL_I2C_ADDR   0x45
+#define PANEL_REG_POWER  0x95
+#define PANEL_REG_BL     0x96
+/* The touch controller is not mounted 180 deg from the panel here. */
+#define TOUCH_FLIP       0
+
+/* LANDSCAPE ON A PORTRAIT PANEL. The 8.8" scans out 480x1920 and cannot
+ * be told otherwise — it is a video-mode panel with no frame memory to
+ * transpose, which is why even Waveshare's Raspberry Pi instructions
+ * reach for the compositor's `rotate=90` rather than a panel register.
+ * So surfer composes 1920x480 and its P4 hal turns each dirty rect on
+ * the way to the scanout (surf_hal_p4_cfg.rotation).
+ *
+ * 90 or 270 depending on which end of the strip is up; the picture and
+ * the finger have to agree, so PANEL_ROT is the ONE place either is
+ * decided. */
+#define PANEL_ROT        90
+#define SCREEN_W         LCD_H     /* what surfer composes, and what */
+#define SCREEN_H         LCD_W     /* ui.W/ui.H must say */
+
+#else  /* PANEL_EK79007 */
+
+#define LCD_W            1024
+#define LCD_H            600
+#define DSI_LANE_MBPS    1000
+#define DPI_CLK_MHZ      52
+#define TIM_HPW          10
+#define TIM_HBP          160
+#define TIM_HFP          160
+#define TIM_VPW          1
+#define TIM_VBP          23
+#define TIM_VFP          12
+#define PIN_BACKLIGHT    4     /* jumpered off 26: FS-USB D- */
+#define PIN_LCD_RST      5     /* jumpered off 27: FS-USB D+ */
+#define TOUCH_FLIP       1
+#define PANEL_ROT        0
+#define SCREEN_W         LCD_W
+#define SCREEN_H         LCD_H
+
+#endif
 #define GT911_REG_STATUS 0x814E
 #define GT911_REG_POINT  0x8150
 #define GT911_REG_TRACK  0x814F   /* track-id byte precedes each point */
 
 static struct {
     esp_lcd_panel_handle_t panel;
+    i2c_master_bus_handle_t bus;      /* controller 1: touch AND, on the
+                                       * 8.8", the panel's own housekeeping
+                                       * chip. Made once, because the second
+                                       * caller of i2c_new_master_bus gets
+                                       * nothing — i2c_shell.c's lesson, on
+                                       * the other controller. */
     i2c_master_dev_handle_t touch;
+#if TULIP_PANEL == PANEL_OTA7290B
+    i2c_master_dev_handle_t pmic;     /* 0x45: panel power + backlight */
+#endif
 } P;
+
+/* The display bus has to exist before display_init(), because on the
+ * 8.8" the panel is powered up over it — so this is no longer something
+ * touch_init() can own. */
+static esp_err_t disp_i2c_init(void)
+{
+    if (P.bus)
+        return ESP_OK;
+    i2c_master_bus_config_t bus_cfg = {
+        .i2c_port = 1,
+        .sda_io_num = PIN_I2C_SDA,
+        .scl_io_num = PIN_I2C_SCL,
+        .clk_source = I2C_CLK_SRC_DEFAULT,
+        .glitch_ignore_cnt = 7,
+        .flags.enable_internal_pullup = true,
+    };
+    return i2c_new_master_bus(&bus_cfg, &P.bus);
+}
 
 /* ---- EK79007 init: PAD_CONTROL for 2-lane, vendor registers, sleep-out
  * (sequence from espressif/esp_lcd_ek79007, Apache-2.0) ---- */
@@ -90,6 +189,11 @@ static struct {
  * If ledc refuses (a clock that cannot make this frequency at this
  * resolution), fall back to the plain on/off GPIO: a lit screen with no
  * dimming beats a dark one. */
+/* ...ALL OF WHICH IS THE EK79007's STORY. The 8.8" has no backlight pin:
+ * its brightness is one byte in a register (0x45:0x96, 0x00..0xFF), so
+ * there is no frequency to choose and nothing to sing. The gamma and the
+ * floor still apply — they are facts about eyes and about LED drivers,
+ * not about how the level gets there. */
 #define BL_TIMER      LEDC_TIMER_0
 #define BL_CHANNEL    LEDC_CHANNEL_0
 #define BL_MODE       LEDC_LOW_SPEED_MODE
@@ -105,10 +209,47 @@ static struct {
  * Reported off the bench ("0.1 makes it go off"), which is the only
  * place this could have come from: nothing about the pin, the timer or
  * the duty says where an LED driver gives up. */
+#if TULIP_PANEL == PANEL_OTA7290B
+/* UNMEASURED, unlike the 0.20 below — nothing here knows where this
+ * panel's LED driver gives up. Measure it on the bench and raise it. */
+#define BL_FLOOR      0.05f
+#else
 #define BL_FLOOR      0.20f
+#endif
 
 static bool bl_pwm;                  /* false = we fell back to on/off */
 static float bl_level = 1.0f;
+
+#if TULIP_PANEL == PANEL_OTA7290B
+
+/* register write: [reg, val], the shape waveshare's i2c_bus_write_bytes
+ * puts on the wire */
+static esp_err_t panel_i2c_write(uint8_t reg, uint8_t val)
+{
+    uint8_t frame[2] = {reg, val};
+    if (!P.pmic)
+        return ESP_ERR_INVALID_STATE;
+    return i2c_master_transmit(P.pmic, frame, 2, 100);
+}
+
+static void backlight_apply(void)
+{
+    float v = bl_level;
+    if (v > 0.0f && v < BL_FLOOR)
+        v = BL_FLOOR;
+    uint32_t duty = (uint32_t)(powf(v, 2.2f) * 255.0f + 0.5f);
+    if (duty > 255)
+        duty = 255;
+    panel_i2c_write(PANEL_REG_BL, (uint8_t)duty);
+}
+
+static void backlight_init(void)
+{
+    bl_pwm = true;                   /* a real 0..255 dimmer, over i2c */
+    backlight_apply();
+}
+
+#else  /* PANEL_EK79007 */
 
 static void backlight_apply(void)
 {
@@ -156,6 +297,8 @@ static void backlight_init(void)
     backlight_apply();
 }
 
+#endif
+
 /* 0.0 .. 1.0. Returns what was actually set (the floor may raise it). */
 float surfer_p4_backlight(float level)
 {
@@ -169,6 +312,57 @@ float surfer_p4_backlight(float level)
 }
 
 float surfer_p4_backlight_get(void) { return bl_level; }
+
+#if TULIP_PANEL == PANEL_OTA7290B
+
+/* THE PANEL IS POWERED UP OVER I2C, BEFORE ANY DSI EXISTS. 0x95 is the
+ * power/reset sequence (which is why this panel needs no reset pin) and
+ * 0x96 is the backlight — brought up dark and then lit, so the first
+ * thing anyone sees is not a frame of noise. Sequence and delays from
+ * waveshare/esp_lcd_ota7290b. */
+static esp_err_t ota7290b_power_on(void)
+{
+    ESP_RETURN_ON_ERROR(disp_i2c_init(), TAG, "i2c bus");
+    if (!P.pmic) {
+        i2c_device_config_t dev = {
+            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+            .device_address = PANEL_I2C_ADDR,
+            .scl_speed_hz = 100000,
+        };
+        ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(P.bus, &dev, &P.pmic),
+                            TAG, "panel 0x45");
+    }
+    ESP_RETURN_ON_ERROR(panel_i2c_write(PANEL_REG_POWER, 0x11), TAG, "pwr 1");
+    ESP_RETURN_ON_ERROR(panel_i2c_write(PANEL_REG_POWER, 0x17), TAG, "pwr 2");
+    ESP_RETURN_ON_ERROR(panel_i2c_write(PANEL_REG_BL, 0x00), TAG, "bl off");
+    vTaskDelay(pdMS_TO_TICKS(100));
+    ESP_RETURN_ON_ERROR(panel_i2c_write(PANEL_REG_BL, 0xFF), TAG, "bl on");
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    return ESP_OK;
+}
+
+/* ...and then the DSI half is three standard DCS commands. There is no
+ * vendor register block: unlike the EK79007, the lane count is not
+ * something this panel has to be told.
+ *
+ * Waveshare's driver reads the ID (0x04) first; we do not. A DSI read is
+ * the one call in that sequence that can fail on its own terms, and it
+ * tells us nothing we would act on. */
+static esp_err_t ota7290b_init_cmds(esp_lcd_panel_io_handle_t io)
+{
+    uint8_t madctl = 0x00;
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, 0x36, &madctl, 1), TAG,
+                        "madctl");
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, 0x11, NULL, 0), TAG,
+                        "sleep out");
+    vTaskDelay(pdMS_TO_TICKS(120));
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, 0x29, NULL, 0), TAG,
+                        "display on");
+    vTaskDelay(pdMS_TO_TICKS(20));
+    return ESP_OK;
+}
+
+#else  /* PANEL_EK79007 */
 
 static esp_err_t ek79007_init_cmds(esp_lcd_panel_io_handle_t io)
 {
@@ -187,8 +381,15 @@ static esp_err_t ek79007_init_cmds(esp_lcd_panel_io_handle_t io)
     return ESP_OK;
 }
 
+#endif
+
 static esp_err_t display_init(void)
 {
+#if TULIP_PANEL == PANEL_OTA7290B
+    /* i2c first: this panel is switched on before there is any DSI */
+    ESP_RETURN_ON_ERROR(ota7290b_power_on(), TAG, "panel power");
+#endif
+
     /* DSI PHY power */
     esp_ldo_channel_handle_t ldo = NULL;
     esp_ldo_channel_config_t ldo_cfg = {
@@ -224,6 +425,7 @@ static esp_err_t display_init(void)
     };
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_dbi(bus, &dbi_cfg, &io), TAG, "dbi");
 
+#if TULIP_PANEL == PANEL_EK79007
     /* hardware reset, active low */
     gpio_config_t rst = {
         .mode = GPIO_MODE_OUTPUT,
@@ -236,30 +438,38 @@ static esp_err_t display_init(void)
     vTaskDelay(pdMS_TO_TICKS(10));
     gpio_set_level(PIN_LCD_RST, 1);
     vTaskDelay(pdMS_TO_TICKS(120));
+#endif
 
-    /* DPI panel: EK79007 1024x600 60Hz timing, 3 fbs for the triple-buffer
-     * presentation (DESIGN.md §5.2) */
+    /* 3 fbs for the triple-buffer presentation (DESIGN.md §5.2). On the
+     * 8.8" that is 3 x 1.8MB of PSRAM against the 7"'s 3 x 1.2MB, and the
+     * scanout is 55.3Mpx/s against 37.1 — half as much again, on a board
+     * where AMY is already contending for PSRAM. If that shows up as
+     * crackle, DPI_CLK_MHZ 50 buys a third of it back at 40Hz. */
     esp_lcd_dpi_panel_config_t dpi_cfg = {
         .virtual_channel = 0,
         .dpi_clk_src = MIPI_DSI_DPI_CLK_SRC_DEFAULT,
-        .dpi_clock_freq_mhz = 52,
+        .dpi_clock_freq_mhz = DPI_CLK_MHZ,
         .pixel_format = LCD_COLOR_PIXEL_FORMAT_RGB565,
         .num_fbs = 3,
         .video_timing = {
             .h_size = LCD_W,
             .v_size = LCD_H,
-            .hsync_pulse_width = 10,
-            .hsync_back_porch = 160,
-            .hsync_front_porch = 160,
-            .vsync_pulse_width = 1,
-            .vsync_back_porch = 23,
-            .vsync_front_porch = 12,
+            .hsync_pulse_width = TIM_HPW,
+            .hsync_back_porch = TIM_HBP,
+            .hsync_front_porch = TIM_HFP,
+            .vsync_pulse_width = TIM_VPW,
+            .vsync_back_porch = TIM_VBP,
+            .vsync_front_porch = TIM_VFP,
         },
         .flags = {.use_dma2d = true},
     };
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_dpi(bus, &dpi_cfg, &P.panel), TAG, "dpi");
 
+#if TULIP_PANEL == PANEL_OTA7290B
+    ESP_RETURN_ON_ERROR(ota7290b_init_cmds(io), TAG, "panel cmds");
+#else
     ESP_RETURN_ON_ERROR(ek79007_init_cmds(io), TAG, "panel cmds");
+#endif
     ESP_RETURN_ON_ERROR(esp_lcd_panel_init(P.panel), TAG, "panel init");
 
     backlight_init();
@@ -282,26 +492,17 @@ static esp_err_t gt911_write0(uint16_t reg)
 
 static esp_err_t touch_init(void)
 {
-    i2c_master_bus_handle_t bus = NULL;
-    i2c_master_bus_config_t bus_cfg = {
-        .i2c_port = 1,
-        .sda_io_num = PIN_I2C_SDA,
-        .scl_io_num = PIN_I2C_SCL,
-        .clk_source = I2C_CLK_SRC_DEFAULT,
-        .glitch_ignore_cnt = 7,
-        .flags.enable_internal_pullup = true,
-    };
-    ESP_RETURN_ON_ERROR(i2c_new_master_bus(&bus_cfg, &bus), TAG, "i2c bus");
+    ESP_RETURN_ON_ERROR(disp_i2c_init(), TAG, "i2c bus");
 
     const uint16_t addrs[] = {GT911_ADDR, GT911_ADDR_ALT};
     for (size_t i = 0; i < 2; i++) {
-        if (i2c_master_probe(bus, addrs[i], 100) == ESP_OK) {
+        if (i2c_master_probe(P.bus, addrs[i], 100) == ESP_OK) {
             i2c_device_config_t dev_cfg = {
                 .dev_addr_length = I2C_ADDR_BIT_LEN_7,
                 .device_address = addrs[i],
                 .scl_speed_hz = 400000,
             };
-            ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(bus, &dev_cfg, &P.touch),
+            ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(P.bus, &dev_cfg, &P.touch),
                                 TAG, "gt911 dev");
             ESP_LOGI(TAG, "GT911 at 0x%02x", addrs[i]);
             return ESP_OK;
@@ -311,9 +512,52 @@ static esp_err_t touch_init(void)
     return ESP_ERR_NOT_FOUND;
 }
 
-/* multitouch: up to 5 contacts, GT911 track ids preserved so a UI can
- * follow individual fingers (surfer's touches() poll API). Each point
- * record is 8 bytes at 0x814F: id, x lo/hi, y lo/hi, size lo/hi, resv. */
+/* multitouch: Goodix track ids preserved so a UI can follow individual
+ * fingers (surfer's touches() poll API). Each point record is 8 bytes at
+ * 0x814F: id, x lo/hi, y lo/hi, size lo/hi, resv.
+ *
+ * TEN, NOT FIVE, AND THAT WAS A STACK SMASH WAITING FOR A PANEL. The
+ * scratch buffer was sized 5*8 while surfer asks for 8 contacts
+ * (modsurfer.c: surf_touch_points(pts, 8)) and the status register's low
+ * nibble is a COUNT — unreachable on the 7"'s GT911, which tops out at
+ * five, and reachable with a sixth finger on the 8.8"'s GT9271, which
+ * does ten. Size the buffer to what the register can say, not to what
+ * the panel we happened to have could produce. */
+#define MAX_CONTACTS 10
+
+/* PANEL COORDINATES IN, SCREEN COORDINATES OUT — the inverse of whatever
+ * the hal is doing to the picture, in one place, because a display and a
+ * touchscreen that disagree about which way is up is the single most
+ * confusing thing a machine can do.
+ *
+ * The hal rotates COUNTER-CLOCKWISE, so at 90 a screen point (sx, sy)
+ * is drawn at panel (sy, SCREEN_W-1-sx) — invert that and a panel point
+ * (px, py) is the screen point (SCREEN_W-1-py, px). */
+static void touch_map(int16_t px, int16_t py, int16_t *x, int16_t *y)
+{
+    if (px < 0) px = 0;
+    if (px >= LCD_W) px = LCD_W - 1;
+    if (py < 0) py = 0;
+    if (py >= LCD_H) py = LCD_H - 1;
+#if TOUCH_FLIP
+    px = (int16_t)(LCD_W - 1 - px);
+    py = (int16_t)(LCD_H - 1 - py);
+#endif
+#if PANEL_ROT == 90
+    *x = (int16_t)(SCREEN_W - 1 - py);
+    *y = px;
+#elif PANEL_ROT == 270
+    *x = py;
+    *y = (int16_t)(SCREEN_H - 1 - px);
+#elif PANEL_ROT == 180
+    *x = (int16_t)(SCREEN_W - 1 - px);
+    *y = (int16_t)(SCREEN_H - 1 - py);
+#else
+    *x = px;
+    *y = py;
+#endif
+}
+
 static int touch_poll_multi(surf_touch_pt *out, int max)
 {
     if (!P.touch)
@@ -325,21 +569,18 @@ static int touch_poll_multi(surf_touch_pt *out, int max)
         return -1;                    /* no fresh data yet */
     int n = status & 0x0f;
     if (n > max) n = max;
+    if (n > MAX_CONTACTS) n = MAX_CONTACTS;
     int wrote = 0;
     if (n > 0) {
-        uint8_t p[5 * 8];
+        uint8_t p[MAX_CONTACTS * 8];
         if (gt911_read(GT911_REG_TRACK, p, (uint16_t)(n * 8)) == ESP_OK) {
             for (int i = 0; i < n; i++) {
                 const uint8_t *r = p + i * 8;
                 int16_t rx = (int16_t)(r[1] | (r[2] << 8));
                 int16_t ry = (int16_t)(r[3] | (r[4] << 8));
-                if (rx < 0) rx = 0;
-                if (rx >= LCD_W) rx = LCD_W - 1;
-                if (ry < 0) ry = 0;
-                if (ry >= LCD_H) ry = LCD_H - 1;
-                /* same 180° mount flip as the single-point path */
-                out[wrote++] = (surf_touch_pt){
-                    (int16_t)(LCD_W - 1 - rx), (int16_t)(LCD_H - 1 - ry), r[0]};
+                int16_t sx, sy;
+                touch_map(rx, ry, &sx, &sy);
+                out[wrote++] = (surf_touch_pt){sx, sy, r[0]};
             }
         }
     }
@@ -352,7 +593,7 @@ static int touch_poll_multi(surf_touch_pt *out, int max)
  * would synthesize touch-ups between reports. Hold the last state. */
 static int touch_poll_multi_held(surf_touch_pt *out, int max)
 {
-    static surf_touch_pt last[5];
+    static surf_touch_pt last[MAX_CONTACTS];
     static int nlast;
     int n = touch_poll_multi(out, max);
     if (n < 0) {
@@ -361,7 +602,7 @@ static int touch_poll_multi_held(surf_touch_pt *out, int max)
             out[i] = last[i];
         return n;
     }
-    nlast = n > 5 ? 5 : n;
+    nlast = n > MAX_CONTACTS ? MAX_CONTACTS : n;
     for (int i = 0; i < nlast; i++)
         last[i] = out[i];
     return n;
@@ -386,12 +627,7 @@ static bool touch_poll(int16_t *x, int16_t *y)
              * must we */
             int16_t rx = (int16_t)(p[0] | (p[1] << 8));
             int16_t ry = (int16_t)(p[2] | (p[3] << 8));
-            if (rx < 0) rx = 0;
-            if (rx >= LCD_W) rx = LCD_W - 1;
-            if (ry < 0) ry = 0;
-            if (ry >= LCD_H) ry = LCD_H - 1;
-            *x = (int16_t)(LCD_W - 1 - rx);
-            *y = (int16_t)(LCD_H - 1 - ry);
+            touch_map(rx, ry, x, y);
             down = true;
         }
     }
@@ -403,7 +639,18 @@ static bool touch_poll(int16_t *x, int16_t *y)
 
 const surf_hal *surfer_port_init(int16_t w, int16_t h, bool single_buffer)
 {
-    (void)w; (void)h;  /* the panel is what it is */
+    /* THE PANEL IS WHAT IT IS — but say so, because the caller's size is
+     * not merely ignored: the binding hands ITS w/h to surf_init while
+     * the framebuffer here is the panel's, so a disagreement makes
+     * surfer compose w-wide rows into the panel's stride. 1024 into 480
+     * writes 1088 bytes past the end of every row and off the end of the
+     * buffer entirely near the bottom — which boots, banners, and then
+     * dies seconds later in the Python heap with a corrupted object.
+     * Cost an hour once; a printed line is the whole fix. */
+    if (w != SCREEN_W || h != SCREEN_H)
+        ESP_LOGE(TAG, "surfer.init(%d,%d) but the screen is %dx%d — "
+                      "fix ui.W/ui.H or this WILL corrupt memory",
+                 w, h, SCREEN_W, SCREEN_H);
     if (display_init() != ESP_OK)
         return NULL;
     touch_init();  /* soft-fail: keyboard-only still works */
@@ -417,8 +664,10 @@ const surf_hal *surfer_port_init(int16_t w, int16_t h, bool single_buffer)
     surf_hal_p4_cfg cfg = {
         .panel = P.panel,
         .scan_fbs = {fb0, fb1, fb2},
-        .w = LCD_W,
-        .h = LCD_H,
+        .w = SCREEN_W,          /* LOGICAL, not the panel's raster: at 90
+                                 * and 270 the hal turns it on the way out */
+        .h = SCREEN_H,
+        .rotation = PANEL_ROT,
         .touch_poll = touch_poll,
         .touch_poll_multi = touch_poll_multi_held,
         .single_buffer = single_buffer,
@@ -536,6 +785,24 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_panel_brightness_obj, 0, 1,
 static mp_obj_t c_panel_pwm(void) { return mp_obj_new_bool(bl_pwm); }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_pwm_obj, c_panel_pwm);
 
+/* c_panel.size() -> (w, h), THE SCREEN and not the panel's own raster:
+ * what surfer composes and what ui.W/ui.H must be.
+ *
+ * It is published because the alternative is Python writing the number
+ * down, and Python is on four targets while the panel is on one. A
+ * `W, H = 1920, 480` in ui.py is right for the board and wrong for the
+ * desktop, the browser and the phone the same file serves — and getting
+ * it wrong is not a layout bug here, it is the heap smash the guard in
+ * surfer_port_init exists to shout about. So the machine that KNOWS
+ * answers, and everyone else keeps the default. */
+static mp_obj_t c_panel_size(void)
+{
+    mp_obj_t t[2] = {MP_OBJ_NEW_SMALL_INT(SCREEN_W),
+                     MP_OBJ_NEW_SMALL_INT(SCREEN_H)};
+    return mp_obj_new_tuple(2, t);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_size_obj, c_panel_size);
+
 /* The dimmest level that still LIGHTS. Published rather than duplicated
  * in Python, because a slider that runs 0..1 against a floor of 0.2
  * spends its bottom fifth doing nothing — a dead zone reads as a broken
@@ -547,6 +814,7 @@ static const mp_rom_map_elem_t c_panel_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_c_panel)},
     {MP_ROM_QSTR(MP_QSTR_brightness), MP_ROM_PTR(&c_panel_brightness_obj)},
     {MP_ROM_QSTR(MP_QSTR_pwm), MP_ROM_PTR(&c_panel_pwm_obj)},
+    {MP_ROM_QSTR(MP_QSTR_size), MP_ROM_PTR(&c_panel_size_obj)},
     {MP_ROM_QSTR(MP_QSTR_floor), MP_ROM_PTR(&c_panel_floor_obj)},
 };
 static MP_DEFINE_CONST_DICT(c_panel_module_globals, c_panel_globals_table);

@@ -35,9 +35,30 @@ import ui
 
 W, H = ui.W, ui.APP_H
 
-N = 10                              # columns; 10 faders and 10 knobs
-MARGIN = 16
-PITCH = (W - 2 * MARGIN) // N       # 99 px of screen per column
+# ---- ONE APP, TWO SHAPES ---------------------------------------------
+#
+# `ui.WIDE` is a SCREEN SHAPE, not a screen: much wider than it is tall,
+# which today is the 8.8" bar panel at 1920x480 and tomorrow is whatever
+# else is. Testing that rather than a resolution is what keeps this from
+# becoming a list of known panels.
+#
+# On a normal Tulip — desktop, web, iOS, the 1024x600 device — nothing
+# below changes at all. On a bar panel the app becomes the thing that
+# shape is actually good for: SIXTEEN faders, each the full height of
+# the glass, and nothing else on screen. The knobs, the readouts, the
+# title and the two checkboxes all go, because 480 rows spent on a
+# header is a third of the fader travel — and travel is the whole point
+# of a fader.
+#
+# The knob BANK is still in `state` and still saved; it is only not
+# BUILT. That keeps the file format one thing across both shapes, so a
+# surface set up on a laptop still opens on the panel with its CCs
+# intact.
+WIDE = ui.WIDE
+
+N = 16 if WIDE else 10              # columns
+MARGIN = 12 if WIDE else 16
+PITCH = (W - 2 * MARGIN) // N       # 99 px of screen per column (118 wide)
 
 # The LCD face. A DESIGNED bitmap terminal font rather than the house
 # mono, which is a layout decision rather than a taste one: the column
@@ -91,6 +112,31 @@ Y_COLNUM = 504
 # only along its length — so what you see is a fader and what you hit is
 # a little wider still.
 SLIDER_W = 56
+
+if WIDE:
+    # THE WHOLE HEIGHT, and the numbers fall out of that: no header to
+    # sit under and no readout to leave room for, so the fader starts at
+    # the top edge and ends at the bottom one. 472 of 480 rows of travel
+    # against the 258 it gets on the 7", which is the point of doing
+    # this at all.
+    #
+    # The width is the column's, less a gutter: 118 px of pitch is a
+    # 96 px fader and 22 px of air, or 13 mm of grabbable width against
+    # the 8.4 mm the 7" manages. Nobody will report this one as hard to
+    # grab.
+    # The readout stays — it is the only way into the edit window, and a
+    # fader with no way to say which CC it is is a fader you have to
+    # remember. It keeps its own 92x48: that is already at the touch
+    # floor vertically (48 px is 6.8 mm here) and widening it would grow
+    # the axis that is not the problem.
+    #
+    # Everything under it is fader. 418 px of travel against the 258 the
+    # 7" gets, and the readout sits ABOVE the thing it names, which is
+    # the rule the two-row layout already follows.
+    Y_SLIDER_LCD = 4
+    Y_SLIDER = Y_SLIDER_LCD + LCD_H + 6
+    SLIDER_H = H - Y_SLIDER - 4
+    SLIDER_W = min(96, PITCH - 22)
 
 BG = surfer.rgb(14, 16, 21)
 CARD = surfer.rgb(24, 28, 36)
@@ -205,33 +251,40 @@ class Midicontrol(ui.App):
         cell = surfer.font(font).cell_w
 
         # ------------------------------------------------------------ header
-        scr.add(surfer.label("midi control", 20, 8, INK, ui.FONT_BIG))
+        # ...and on a bar panel there is no header. `status` is the one
+        # thing below that outlives it, so it becomes None and emit()
+        # checks — a dummy label would be a node held for the session to
+        # be written into and never read.
+        status = None
+        if not WIDE:
+            scr.add(surfer.label("midi control", 20, 8, INK, ui.FONT_BIG))
 
-        # A checkbox EACH, because they are two independent destinations and
-        # not two settings of one. The wire is on by default and the machine
-        # itself is off, which is the asymmetry the app is for: a control
-        # surface exists to reach something else, and playing the Tulip you
-        # are holding is the special case you ask for.
-        wire_box = surfer.checkbox(470, 14)
-        wire_box.value = state["to_midi"]
-        scr.add(wire_box)
-        scr.add(surfer.label("to MIDI out", 506, 18, INK, ui.FONT_MID))
+            # A checkbox EACH, because they are two independent
+            # destinations and not two settings of one. The wire is on by
+            # default and the machine itself is off, which is the
+            # asymmetry the app is for: a control surface exists to reach
+            # something else, and playing the Tulip you are holding is
+            # the special case you ask for.
+            wire_box = surfer.checkbox(470, 14)
+            wire_box.value = state["to_midi"]
+            scr.add(wire_box)
+            scr.add(surfer.label("to MIDI out", 506, 18, INK, ui.FONT_MID))
 
-        apps_box = surfer.checkbox(660, 14)
-        apps_box.value = state["to_apps"]
-        scr.add(apps_box)
-        scr.add(surfer.label("to Tulip apps", 696, 18, INK, ui.FONT_MID))
+            apps_box = surfer.checkbox(660, 14)
+            apps_box.value = state["to_apps"]
+            scr.add(apps_box)
+            scr.add(surfer.label("to Tulip apps", 696, 18, INK, ui.FONT_MID))
 
-        status = surfer.label("", 850, 18, ACC, ui.FONT_MID)
-        scr.add(status)
+            status = surfer.label("", 850, 18, ACC, ui.FONT_MID)
+            scr.add(status)
 
-        def toggled(key):
-            def fn(on):
-                state[key] = bool(on)
-                self.save()
-            return fn
-        wire_box.callback = toggled("to_midi")
-        apps_box.callback = toggled("to_apps")
+            def toggled(key):
+                def fn(on):
+                    state[key] = bool(on)
+                    self.save()
+                return fn
+            wire_box.callback = toggled("to_midi")
+            apps_box.callback = toggled("to_apps")
 
         # ------------------------------------------------------------ strips
         controls = []
@@ -304,16 +357,20 @@ class Midicontrol(ui.App):
             if state["to_apps"]:
                 midi.inject(data)
             state[c["store"]][c["i"]] = v01
-            status.set_text("cc%d ch%d = %d" % (c["cfg"]["cc"], c["cfg"]["chan"],
-                                                val))
+            if status is not None:
+                status.set_text("cc%d ch%d = %d" % (c["cfg"]["cc"],
+                                                    c["cfg"]["chan"], val))
             view["sent"].append((c["cfg"]["cc"], c["cfg"]["chan"], val))
             if len(view["sent"]) > 32:
                 del view["sent"][0]
 
+        KINDS = ((("slider", "sliders", "slider_v"),) if WIDE else
+                 (("slider", "sliders", "slider_v"),
+                  ("knob", "knobs", "knob_v")))
+
         def strip(i):
             x = MARGIN + i * PITCH
-            for kind, bank, store in (("slider", "sliders", "slider_v"),
-                                      ("knob", "knobs", "knob_v")):
+            for kind, bank, store in KINDS:
                 cfg = state[bank][i]
                 if kind == "slider":
                     w = surfer.slider(x + (PITCH - SLIDER_W) // 2, Y_SLIDER,
@@ -336,8 +393,10 @@ class Midicontrol(ui.App):
                 c["refresh"] = lambda c=c: refresh(c)
                 controls.append(c)
                 view["controls"].append(c)
-            scr.add(surfer.label("%d" % (i + 1), x + PITCH // 2 - cell // 2,
-                                 Y_COLNUM, DIM, font))
+            if not WIDE:
+                scr.add(surfer.label("%d" % (i + 1),
+                                     x + PITCH // 2 - cell // 2,
+                                     Y_COLNUM, DIM, font))
 
         for i in range(N):
             strip(i)
