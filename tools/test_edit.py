@@ -188,6 +188,45 @@ check("comment differs", cmt not in (kw, plain), True)
 check("colour is exact", kw, surfer.rgb(249, 38, 114))
 t.close()
 
+# ---- 2b2. TULIP: a file that is NOT UTF-8 still opens
+#
+# It is the one that most needs to. MicroPython's text read() raises
+# UnicodeError on a byte that is not part of a legal sequence, and
+# get_file caught only OSError -- so one latin-1 character off a desktop
+# editor meant the editor would not open the file, which is to say the
+# one tool that could fix the byte was the one tool that could not show
+# it to you.
+_t = vt.Terminal()
+_ed = tulip_pye.Editor(4, 50, edit._TulipIO(_t))
+with open(OUT + "/latin.py", "wb") as _f:
+    _f.write(b'a = 1\nb = "caf\xe9"\nc = 3\n')
+_ed.get_file(OUT + "/latin.py")
+check("a file with a byte that is not UTF-8 OPENS",
+      _ed.content, ["a = 1", 'b = "caf?"', "c = 3"])
+check("...and says so BEFORE anything is typed",
+      "not UTF-8" in _ed.message and "line 2" in _ed.message, True)
+check("...counting them, which is what ^S reports on the way out",
+      _ed.mended, 1)
+_ed.put_file(OUT + "/latin.py")
+check("...and a save really does put the ? on the disk",
+      open(OUT + "/latin.py", "rb").read(), b'a = 1\nb = "caf?"\nc = 3\n')
+
+# ...AND A CLEAN FILE ROUND-TRIPS BYTE FOR BYTE. readlines() gives no
+# final empty element for a file ending in a newline and split("\n")
+# does, while put_file writes "\n" after every line -- so the wrong
+# split grows the file by a blank line on every open-and-save, which is
+# invisible until somebody diffs a file they only ever opened.
+_CLEAN = b'import ui\n\nX = "caf\xc3\xa9 \xe2\x80\xa2"\n'
+with open(OUT + "/clean.py", "wb") as _f:
+    _f.write(_CLEAN)
+_ed.get_file(OUT + "/clean.py")
+check("a clean file is not mended", _ed.mended, 0)
+_ed.put_file(OUT + "/clean.py")
+_ed.put_file(OUT + "/clean.py")
+check("...and survives open-and-save byte for byte, twice",
+      open(OUT + "/clean.py", "rb").read(), _CLEAN)
+_t.close()
+
 # ---- 2c. TULIP: indent behaviour, driven through the editor itself
 _last = []                       # the Editor edit_session last drove
 

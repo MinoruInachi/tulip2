@@ -665,6 +665,45 @@ file the test exists to exclude. That keeps `dog.py`, the benchmarks (`bench`,
 the launcher while leaving them importable. Frozen modules have no source
 to read, so `FROZEN_APPS` names them.
 
+### A byte that is not UTF-8 is one character, not a lost file
+
+`ui.utf8_text(data)` -> `(text, bad, line)` is the machine's ONE answer,
+and it is in ui.py rather than in any of its three callers for
+`tb_text`'s reason: **friend** sends the file, **`is_app`** classifies
+it and **the editor** opens it, and three spellings of "mend it" is how
+they start disagreeing about what is in somebody's source. It walks the
+bytes and puts a `?` where a sequence is not legal — stricter than
+MicroPython's own `utf8_check`, so the result is valid by construction
+rather than by agreeing with one implementation — and returns the COUNT
+and the LINE, because MicroPython's UnicodeError carries no message at
+all and "save it as UTF-8" is not something anybody can act on without
+being told where to look. A sequence cut off at the END is dropped and
+not counted: a caller reading to a byte ceiling (friend truncates a
+companion at 24 KB) splits a character there as a matter of course.
+
+Each of the three used to answer by DROPPING THE FILE, and each failure
+looked like something else entirely:
+
+- **`is_app` took the app out of the launcher** — the UnicodeError hit
+  its catch, which fails toward "not an app" — while `run("probably")`
+  carried on working, since `start()` imports and never scans. That is
+  the exact shape that reads as a task bar bug rather than a bad file.
+  A byte the file cannot carry says nothing about whether the source
+  declares a UIScreen, so it gets no vote.
+- **The editor would not open it**, so the one tool that could fix the
+  byte was the one tool that could not show it to you. It says so on
+  the open — before anything is typed, since what is on screen is not
+  what is on disk — and again on the save that makes the `?` real,
+  because by then the line from the open has long since been replaced
+  and that is the moment the file stopped having those bytes in it.
+- **friend sent the request anyway**, without the source; see its
+  section.
+
+`import` never minded any of it — the lexer does not validate UTF-8, so
+the app ran the whole time with the byte sitting in a string as
+mojibake. Nothing that EXECUTES the file ever complained; only the
+things that READ it did.
+
 ### One manifest, and a lint that checks it
 
 **All three builds freeze one list**, `bindings/tulip_manifest.py` — the
@@ -887,6 +926,54 @@ beats.py was sent. WRITING is still main.py only — `FILES` is the write
 allowlist, so a confused answer cannot touch a companion — the model is
 told so, and a request to change a companion is answered in the note
 rather than by a file the client would silently drop.
+
+**...AND A COMPANION THAT IS ITSELF AN APP IS A SPARE COPY, NOT A
+LIBRARY.** `main_backup.py` and `main_before.py` beside a main.py are
+what somebody's own undo looks like, and sending them is worse than
+wasteful: `frame_request` names every companion as a module to IMPORT
+AND CALL, so three copies of one drum machine went up described as an
+API to build on, and `folder_modules()` would have let `import
+main_backup` past the validator. `_is_copy` is the launcher's own test
+through the same `ui._code_only`, so there is one predicate rather than
+a second to keep in step — and stripping docstrings first is what keeps
+a real library that shows `class Parallax(ui.App)` in its own docstring
+from being read as a copy, which is `is_app`'s lesson exactly.
+
+**ONE BYTE THAT IS NOT UTF-8 USED TO COST THE WHOLE APP**, and the shape
+of it is worth more than the fix. MicroPython's text-mode `read()`
+raises UnicodeError on bytes that are not valid UTF-8, so one latin-1
+character anywhere in an 873-line main.py — a curly quote off a desktop
+editor, a degree sign, half a paste — made the file unreadable, and
+`read_app` said so and sent the request ANYWAY. What the server then
+received was a change request with no source in it, which
+`frame_request` reads, correctly, as "the user is making a NEW app":
+reprint after reprint from scratch of the file he was asking for one
+line of, each long enough that the proxy answered `upstream error`
+rather than the model. Reported as two unrelated bugs — "it is still not
+updating the name of the drum on the track's display" and three files
+"not sent (UnicodeError)" — which are one bug seen from both ends, and
+the first of them names a symptom in an app friend never once saw.
+
+Two answers, at two levels:
+
+- **The file is read `"rb"` and MENDED** — `ui.utf8_text`, below, which
+  is the machine's one answer to this and not friend's. Since the
+  answer comes back whole and is written over the top, asking friend for
+  anything at all now REPAIRS the file.
+- **An app that EXISTS may never go up as a new one.** `submit()`
+  refuses when main.py is on the disk and missing from what it is about
+  to send. That is unreachable by the route above now, and it stays
+  because the invariant outlives its one cause — the price of finding
+  out the other way is a minute of the model's time, somebody's quota,
+  and their app overwritten by a stranger.
+
+**AND `import` NEVER MINDED**, which is what made the whole thing so
+quiet: MicroPython's lexer does not validate UTF-8, so the app RAN the
+entire time, with the bad byte sitting in a string as mojibake. Nothing
+that executes the file ever complained; only the things that READ it did
+— which is why this arrived as three unrelated reports about the app
+having vanished, the editor refusing to open it, and a drum name that
+would not update.
 
 **AN ANIMATED ASSET JUST WORKS, and neither end has to know.** If the
 path the model names is the leader of an animation group, `bake()` emits
@@ -3586,6 +3673,22 @@ against a `hash_buffer()` of 1 for `[""]` — so an untouched File > New
 showed the `*` and answered "yes" to every "is it dirty?" there is.
 Upstream merely asks `File changed! Quit (y/N/f)?` about a buffer nobody
 has typed in; here it would have raised a whole modal.
+
+Sixth: **a file that is not UTF-8 still opens.** `get_file` reads bytes
+and mends them through `ui.utf8_text` (its own section above, with what
+the other two callers were doing wrong), warning on the open and again
+on the save that makes the `?` real. Upstream's CPython branch already
+passes `errors="ignore"`; this is the MicroPython half of the same idea,
+where a text-mode read RAISES instead — and `get_file` caught only
+OSError, so it escaped into whoever opened the editor. Two details worth
+keeping: `ui` is imported INSIDE the function, because pye is a fork of
+an editor that runs under CPython with no Tulip around it and `ui` pulls
+in surfer; and the split is `readlines()`-shaped, dropping the final
+empty element for a file that ends in a newline — `put_file` writes
+`"\n"` after every line, so a plain `split("\n")` grows the file by one
+blank line on every open-and-save, which nobody notices until they diff
+a file they only ever looked at. `make test-edit` round-trips a clean
+file byte for byte, twice, for exactly that.
 
 `Editor.syntax = False` turns highlighting off. And note MicroPython's `str` has
 `isalpha`/`isdigit` but **not** `isalnum` — using it raised on every

@@ -481,6 +481,63 @@ check("...and the old era's assets.py stays home",
 os.remove(ROOT + "/ball/beats.py")
 os.remove(ROOT + "/ball/assets.py")
 
+# ...BUT A COPY OF THE APP IS NOT A COMPANION. `main_backup.py` beside a
+# main.py is somebody's own undo, and sending it is worse than wasteful:
+# the server names every companion as a MODULE TO IMPORT AND CALL, so a
+# second copy of the app goes up described as an API to build on.
+with open(ROOT + "/ball/main_backup.py", "w") as _f:
+    _f.write(open(ROOT + "/ball/main.py").read())
+with open(ROOT + "/ball/beats.py", "w") as _f:
+    # A REAL library that names ui.App IN ITS DOCSTRING is still a
+    # library -- _code_only strips those first, which is is_app's own
+    # lesson (synth.py's docstring shows `class Parallax(ui.App)`).
+    _f.write('"""a beat. Use it from a class Foo(ui.App)."""\nX = 1\n')
+sent = live.read_app("ball")
+check("a spare copy of the app is NOT sent as a companion",
+      "main_backup.py" not in sent, str(list(sent)))
+check("...while a real library still is", "beats.py" in sent, str(list(sent)))
+check("...and main.py is untouched by the rule",
+      "UIScreen" in sent.get("main.py", ""))
+os.remove(ROOT + "/ball/main_backup.py")
+os.remove(ROOT + "/ball/beats.py")
+
+# ONE BYTE THAT IS NOT UTF-8 COSTS THAT CHARACTER, NOT THE FILE. It used
+# to cost the file: MicroPython's text read() raises UnicodeError, so
+# main.py was NOT SENT and the server -- reading no source -- wrote a
+# whole new app over the top of the one somebody asked for one line of.
+_GOOD = open(ROOT + "/ball/main.py", "rb").read()
+with open(ROOT + "/ball/main.py", "wb") as _f:
+    _f.write(_GOOD + b'\nWHAT = "caf\xe9"\n')      # latin-1, on a known line
+_before = len(live.state["lines"])
+sent = live.read_app("ball")
+check("a file with a byte that is not UTF-8 is still SENT",
+      "UIScreen" in sent.get("main.py", ""), str(list(sent)))
+check("...with a ? where the byte was, and everything else kept",
+      'WHAT = "caf?"' in sent["main.py"], repr(sent.get("main.py", "")[-30:]))
+_said = " ".join(t for t, _f, _m in live.state["lines"][_before:])
+check("...and it says WHICH LINE, since UnicodeError carries no message",
+      "main.py" in _said and "line %d" % (_GOOD.count(b"\n") + 2) in _said,
+      _said)
+with open(ROOT + "/ball/main.py", "wb") as _f:
+    _f.write(_GOOD)
+
+# AN APP THAT EXISTS MAY NEVER GO UP AS A NEW ONE. Unreachable through
+# read_app now, which is why the stub: the invariant outlives its one
+# cause, and the price of finding out the other way is somebody's app
+# overwritten by a stranger.
+_real, live.read_app = live.read_app, lambda _n: {}
+try:
+    _before = len(live.state["lines"])
+    w.submit("show the drum name on the track")
+    check("a change to an app whose main.py could not be read is REFUSED",
+          live.state["busy"] is None, str(live.state["busy"]))
+    check("...and says why rather than failing at the far end",
+          any("could not read it" in t
+              for t, _f, _m in live.state["lines"][_before:]),
+          " ".join(t for t, _f, _m in live.state["lines"][_before:]))
+finally:
+    live.read_app = _real
+
 deliver(FakeReply({"files": {}, "note": "x"}))
 check("an empty reply says so rather than writing nothing",
       any("nothing came back" in t for t, _f, _m in live.state["lines"]))

@@ -14,6 +14,11 @@
 #     a line ending in ':' opens a block.
 #   * io_device.on_view(editor, top, total, height) after each redraw, so
 #     a host can drive a scrollbar. Upstream has no such hook.
+#   * a file that is not UTF-8 still OPENS — get_file reads bytes and
+#     mends them through ui.utf8_text, and says so on the open and again
+#     on the save that makes the `?` real. Upstream's CPython branch
+#     already passes errors="ignore"; this is the MicroPython half of
+#     the same idea, where a text-mode read raises instead.
 PYE_VERSION = " V2.79-tulip "
 
 # ---- TULIP: syntax highlighting -------------------------------------
@@ -302,6 +307,7 @@ class Editor:
         self.pin_top = False
         self.shown_top = None    # TULIP: see redraw()
         self.prompting = False   # TULIP: a line_edit prompt is open
+        self.mended = 0          # TULIP: bad bytes shown as ?; see get_file
         self.tab_size = tab_size
         self.changed = ""
         self.hash = 0
@@ -1412,6 +1418,21 @@ class Editor:
                 self.hash = self.hash_buffer()
                 self.changed = ""
                 self.is_dir = False
+                if self.mended:
+                    # TULIP: the write just made the `?` real. Said again
+                    # HERE because the line from get_file has long since
+                    # been replaced by whatever else the status bar had
+                    # to say, and this is the moment the file on disk
+                    # stopped having those bytes in it. Cleared after,
+                    # since the buffer and the file now agree — a second
+                    # save has nothing left to warn about.
+                    self.message = ("saved - {} byte{} that {} not UTF-8 "
+                                    "{} now ?".format(
+                                        self.mended,
+                                        "" if self.mended == 1 else "s",
+                                        "was" if self.mended == 1 else "were",
+                                        "is" if self.mended == 1 else "are"))
+                    self.mended = 0
         elif key == KEY_UNDO:
             self.undo_redo(self.undo, self.redo)
         elif key == KEY_REDO:
@@ -1526,9 +1547,54 @@ class Editor:
                     )
                     self.is_dir = True
                 else:
+                    # TULIP: A FILE THAT IS NOT UTF-8 STILL OPENS, and it
+                    # is the one that most needs to. MicroPython's text
+                    # read() raises UnicodeError on a byte that is not
+                    # part of a legal sequence, and that exception left
+                    # `get_file` through a catch naming only OSError — so
+                    # one latin-1 character off a desktop editor meant
+                    # the editor would not open the file, which is to say
+                    # the one tool that could have fixed the byte was the
+                    # one tool that could not show it to you.
+                    #
+                    # `ui.utf8_text` is the machine's single answer to
+                    # this (friend and the launcher are the other two
+                    # callers) and it is imported HERE rather than at the
+                    # top: pye is a fork of an editor that runs under
+                    # CPython with no Tulip around it, and `ui` pulls in
+                    # surfer. The CPython branch has always had its own
+                    # `errors="ignore"`, so this is the MicroPython half
+                    # of a thing upstream already does.
+                    self.mended = 0
                     if is_micropython:
-                        with open(fname) as f:
-                            self.content = f.readlines()
+                        with open(fname, "rb") as f:
+                            data = f.read()
+                        try:
+                            import ui
+                            text, self.mended, line = ui.utf8_text(data)
+                        except ImportError:
+                            text, line = data.decode(), 0
+                        # ...AND SPLIT LIKE readlines() DID. It returns
+                        # no final empty element for a file that ends in
+                        # a newline, while split does — and put_file
+                        # writes "\n" after every line, so keeping it
+                        # would grow the file by one blank line on every
+                        # open-and-save.
+                        self.content = text.split("\n")
+                        if self.content and self.content[-1] == "":
+                            self.content.pop()
+                        if self.mended:
+                            # SAY IT BEFORE THEY TYPE, not after they
+                            # save. What is on screen is not what is on
+                            # disk, and a save writes the `?` over
+                            # whatever those bytes were — which is
+                            # probably right, and is not a thing to do
+                            # to somebody's file without telling them.
+                            self.message = (
+                                "{} byte{} not UTF-8, shown as ? (line {}) "
+                                "- saving writes the ?".format(
+                                    self.mended,
+                                    "" if self.mended == 1 else "s", line))
                     else:
                         with open(fname, errors="ignore") as f:
                             self.content = f.readlines()

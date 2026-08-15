@@ -796,6 +796,26 @@ def folders():
     return out
 
 
+def _is_copy(text):
+    """Is this companion a spare copy of an app rather than a library?
+
+    `main_backup.py` and `main_before.py` beside a main.py are what
+    somebody's own undo looks like, and read_app used to send them —
+    which is worse than wasteful, because `frame_request` names every
+    companion as a MODULE TO IMPORT AND CALL: three copies of one drum
+    machine went up, described as an API to build on, and
+    `folder_modules()` would have let `import main_backup` past the
+    validator. A second app in the folder is a copy; the test is the
+    launcher's own, through the same `_code_only` so there is one
+    predicate rather than a second one to keep in step.
+    """
+    try:
+        src = ui._code_only(text)
+    except Exception:             # noqa: BLE001
+        return False
+    return "ui.UIScreen(" in src or "(ui.App)" in src
+
+
 def read_app(name):
     """What is in the folder now, to send as the thing to CHANGE.
 
@@ -810,6 +830,18 @@ def read_app(name):
     byte-literal art module of the old era is kilobytes of b'\\x89PNG'
     with nothing in it to read, and main.py's own `import assets` is
     what keeps that import allowed server-side.
+
+    **READ "rb" AND MEND**, so a byte that is not UTF-8 costs that
+    character and not the file — which is what it used to cost, and the
+    whole of it: unreadable meant NOT SENT, and a change request with no
+    source in it is one `frame_request` correctly reads as "the user is
+    making a NEW app". Reprint after reprint from scratch of the file
+    somebody was asking for one line of, each long enough that the proxy
+    answered `upstream error` rather than the model. The mend is
+    `ui.utf8_text`, shared with the launcher and the editor, and the
+    answer coming back whole is what REPAIRS the file on disk. The
+    ceiling on a companion is bytes now rather than characters, which is
+    the same number for source and cannot raise on the way to counting.
     """
     out = {}
     try:
@@ -820,29 +852,28 @@ def read_app(name):
         if not fn.endswith(".py") or fn == "assets.py":
             continue
         try:
-            with open("%s/%s/%s" % (state["root"], name, fn)) as f:
-                out[fn] = f.read() if fn == "main.py" else f.read(24000)
+            with open("%s/%s/%s" % (state["root"], name, fn), "rb") as f:
+                data = f.read() if fn == "main.py" else f.read(24000)
         except OSError:
-            pass
-        except Exception as e:
-            # NOT UTF-8, AND IT MUST NOT TAKE THE SESSION DOWN. MicroPython's
-            # text-mode read() raises UnicodeError on bytes that are not
-            # valid UTF-8, and this catch named OSError alone — so one
-            # latin-1 .py in the folder threw out through reply(), submit()
-            # and the key handler and killed friend mid-sentence. Same shape
-            # as the launcher's is_app(), which had the same narrow catch
-            # for the same reason.
-            #
-            # It is SAID OUT LOUD rather than skipped quietly, and that is
-            # this function's own lesson: a companion module the model never
-            # sees is one it cannot call, and the whole reason read_app
-            # sends more than main.py is that silently withholding a file
-            # had it writing a drum machine from scratch. A file dropped
-            # for being unreadable is exactly that failure with no note on
-            # it — so the user gets told which file, and can fix or move
-            # it.
-            note("%s not sent (%s) - save it as UTF-8"
-                 % (fn, type(e).__name__))
+            continue
+        except Exception as e:    # noqa: BLE001
+            # A READ THAT FAILS MUST NOT TAKE THE SESSION DOWN — it used
+            # to throw out through reply(), submit() and the key handler
+            # and kill friend mid-sentence. Nothing here decodes any
+            # more, so what is left is a real failure of the filesystem
+            # or a file too big for the heap; either way it is SAID OUT
+            # LOUD rather than skipped quietly, because a companion the
+            # model never sees is one it cannot call.
+            note("%s not sent (%s)" % (fn, type(e).__name__))
+            continue
+        text, bad, line = ui.utf8_text(data)
+        if bad:
+            note("%s: %d byte%s that %s not UTF-8, first on line %d - sent "
+                 "with ? there" % (fn, bad, "" if bad == 1 else "s",
+                                   "is" if bad == 1 else "are", line))
+        if fn != "main.py" and _is_copy(text):
+            continue              # somebody's own backup, not a library
+        out[fn] = text
     # WHAT ART IS THERE, BY NAME, and none of the bytes. A picture is a
     # file in the folder now, so this is a plain listing — it used to be
     # the manifest comments scraped back out of a generated assets.py,
@@ -1323,6 +1354,28 @@ def reply(text):
     # nothing in it" against "this client never told me". It assumed the
     # first and refused apps whose art was sitting on the disk.
     body["files"] = read_app(state["app"])
+    # ...AND AN APP THAT EXISTS MAY NEVER GO UP AS A NEW ONE. The server
+    # decides new-vs-modify from the CODE (`frame_request`), so a main.py
+    # that is on the disk and missing from this dict is not a smaller
+    # request — it is a different one, and the answer to it is a whole
+    # app written over the top of the one somebody asked for a change to.
+    # That is what a single non-UTF-8 byte used to buy (see `_utf8_text`,
+    # which is why this is now unreachable by that route); the guard
+    # stays because the invariant is worth more than the one cause of it,
+    # and a minute of the model's time and somebody's quota is the price
+    # of finding out the hard way.
+    if "main.py" not in body["files"]:
+        try:
+            os.stat("%s/%s/main.py" % (state["root"], state["app"]))
+        except OSError:
+            pass                  # genuinely a new app: nothing to lose
+        else:
+            note("there is a main.py in %s and I could not read it - I am "
+                 "not sending this, because a change to an app I cannot "
+                 "see comes back as a new one written over the top of it"
+                 % state["app"])
+            state["reqid"] = None
+            return
     # THINKING, and it dances. What was here said "writing it..." /
     # "changing it..." once and then sat still for the forty seconds that
     # follow, which reads as a machine that has stopped rather than one

@@ -553,6 +553,78 @@ FROZEN_APPS = ("amyboard", "atlas", "audioview", "editor", "files",
                "space", "ssh", "tb303", "textscale", "tracker", "voices",
                "widgets", "world")
 
+def utf8_text(data):
+    """Bytes as valid text. -> (text, bad bytes replaced, first line).
+
+    **THE MACHINE'S ONE ANSWER TO A FILE THAT IS NOT UTF-8**, and it is
+    here rather than in any of its three callers for `tb_text`'s reason:
+    friend sends the file, the launcher classifies it and the editor
+    opens it, and three spellings of "mend it" is how they start
+    disagreeing about what is in somebody's source.
+
+    MicroPython's text-mode `read()` runs `utf8_check` and raises
+    UnicodeError on a byte that is not part of a legal sequence — so one
+    latin-1 character off a desktop editor made a whole file unreadable,
+    and every reader here answered by dropping the file: friend sent a
+    change request with no source in it (and got a whole new app back
+    over the top), `is_app` took the app out of the launcher while
+    `run()` kept working, and the editor — the one tool that could have
+    fixed the byte — would not open it.
+
+    So the bytes are walked and anything illegal becomes `?`. The COUNT
+    and the LINE come back because MicroPython's UnicodeError carries no
+    message at all, and "save it as UTF-8" is not something anybody can
+    act on without being told where to look.
+
+    Stricter than `utf8_check`: overlongs and anything past U+10FFFF are
+    refused here too, so the result is valid by construction rather than
+    by agreeing with one implementation.
+
+    **A SEQUENCE CUT OFF AT THE END IS DROPPED, NOT COUNTED.** A caller
+    that reads to a byte ceiling (friend truncates a companion at 24 KB)
+    splits a multi-byte character there as a matter of course, and
+    reporting that would name a fault in a file that has none.
+    """
+    out = bytearray()
+    bad = 0
+    first = 0                     # 1-based line of the first bad byte
+    line = 1
+    i, n = 0, len(data)
+    while i < n:
+        c = data[i]
+        if c < 0x80:
+            out.append(c)
+            if c == 0x0a:
+                line += 1
+            i += 1
+            continue
+        if 0xc2 <= c <= 0xdf:
+            need = 1
+        elif 0xe0 <= c <= 0xef:
+            need = 2
+        elif 0xf0 <= c <= 0xf4:
+            need = 3
+        else:
+            need = 0
+        if need and i + need >= n:
+            break                 # cut off by the read: drop the tail
+        ok = need > 0
+        for k in range(1, need + 1):
+            if data[i + k] & 0xc0 != 0x80:
+                ok = False
+                break
+        if ok:
+            out.extend(data[i:i + need + 1])
+            i += need + 1
+        else:
+            out.append(0x3f)      # '?'
+            bad += 1
+            if not first:
+                first = line
+            i += 1
+    return bytes(out).decode(), bad, first
+
+
 _is_app_cache = {}
 
 
@@ -586,36 +658,51 @@ def is_app(name):
         if not p or p == ".frozen":
             continue
         try:
-            f = open(p + "/" + name + ".py")
+            f = open(p + "/" + name + ".py", "rb")
         except OSError:
             try:
-                f = open(p + "/" + name + "/main.py")   # a folder app
+                # a folder app
+                f = open(p + "/" + name + "/main.py", "rb")
             except OSError:
                 continue
         try:
-            src = _code_only(f.read())
+            # BYTES, AND MENDED — never a text-mode read. This is where
+            # a file that is not UTF-8 used to be DROPPED: the catch
+            # below took the UnicodeError and answered "not an app", so
+            # one latin-1 character in somebody's own main.py took their
+            # app out of the launcher while `run("probably")` carried on
+            # working — start() imports and never scans, which is
+            # exactly what makes it read as a task bar bug rather than
+            # as a bad file. A byte the file cannot carry says nothing
+            # about whether the source declares a UIScreen, so it is not
+            # allowed a vote: `utf8_text` puts a `?` there and the scan
+            # reads on.
+            #
+            # And SAY SO, once — the cache below means once a session
+            # rather than once a tap, and this is the only place in the
+            # machine that will ever mention the file at all unless the
+            # user happens to open it in friend.
+            src, bad, line = utf8_text(f.read())
+            if bad:
+                print("%s: %d byte%s that %s not UTF-8, first on line %d"
+                      % (name, bad, "" if bad == 1 else "s",
+                         "is" if bad == 1 else "are", line))
+            src = _code_only(src)
             found = "ui.UIScreen(" in src or "(ui.App)" in src
         except Exception as e:
-            # A FILE WE CANNOT READ IS NOT AN APP, and no failure of this
-            # read is worth taking the LAUNCHER down for — which is what
-            # a narrower catch did: `(OSError, MemoryError)` let
-            # `UnicodeError` straight through, so one file in the user's
-            # own directory whose bytes are not valid UTF-8 (a .py saved
-            # as latin-1, something binary wearing a .py, half a
-            # download) meant every tap on the Apps button ended in a
-            # traceback at the prompt. `run("pattern")` kept working the
-            # whole time, because start() imports and never scans — which
-            # is exactly what makes it read as a task bar bug rather than
-            # as a bad file.
+            # NO FAILURE OF THIS READ IS WORTH TAKING THE LAUNCHER DOWN
+            # FOR, which is what a narrower catch did: `(OSError,
+            # MemoryError)` let `UnicodeError` straight through, so a
+            # bad file meant every tap on the Apps button ended in a
+            # traceback at the prompt. Decoding cannot raise here any
+            # more, so what is left is a real filesystem failure or a
+            # file too big for the heap.
             #
             # Fail toward NOT an app, _code_only's own safe direction:
             # a file we are unsure about is one the launcher should leave
             # alone rather than offer to run.
             #
-            # And SAY WHICH FILE, once. The name is the whole diagnosis
-            # and nothing else in the machine will ever mention it; the
-            # cache below means this prints once a session, not once a
-            # tap. The exception's TYPE, not its str(): MicroPython's
+            # The exception's TYPE, not its str(): MicroPython's
             # UnicodeError carries no message at all, so "(%s)" % e
             # prints an empty pair of brackets and says nothing.
             print("%s: not readable as source (%s)" % (name, type(e).__name__))
