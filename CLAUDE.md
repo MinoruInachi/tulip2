@@ -5705,6 +5705,38 @@ The pieces, and why each exists:
   local would be the last reference, and a window that has been key is
   not one to deallocate to save an allocation at boot.
 
+  **THE ORIENTATION AT LAUNCH IS THE MACHINE'S SHAPE.** Held upright a
+  phone boots a 402-wide Tulip; held sideways, an 874-wide one. UIDevice
+  is asked rather than the bounds, because with no window yet there is
+  no interface orientation to read. The insets move with it: in portrait
+  the island is at the top, and turned it is at one SIDE, so its inset
+  comes off the WIDTH — subtracting `safe.top` there subtracts nothing
+  (UIKit reports top=0 in landscape) and the island sits on the machine,
+  which is what the first landscape boot did. Measured: 402x670 upright,
+  750x335 turned, both at an exact 3x.
+
+  **AND TURNING IT WHILE IT RUNS CAN DO NOTHING, so it says so.** The
+  framebuffer is allocated once and SDL locks the app to its aspect
+  (above), so a rotation is silently ignored — indistinguishable from a
+  machine that has hung. The key bar grows an orange **↻** when the
+  device is held the other way, and it goes again if you turn back.
+  Tapping it ENDS THE PROCESS, and that is the only reboot iOS has:
+  SDL deliberately does not exit when the machine's main returns ("we
+  don't actually exit to support applications that do setup in their
+  main function", SDL_uikitappdelegate.m), so returning leaves a live
+  app with a dead machine on the glass; and restarting the VM in place
+  cannot work either, because surfer's re-init REUSES the hal it
+  already has (modsurfer.c's `if (inited)` branch), so the framebuffer
+  would keep the shape it was allocated with and composing the new one
+  into it would write past its end. So the app closes and the next tap
+  of the icon boots it the other way up. `tulip.reboot()` is the same
+  call, and `c_ios.reboot_asked()` is polled in `_host_chrome_tick`
+  beside the pad button — a latch, for the pad button's reason.
+
+  Making that seamless is a surfer change: rebuild the hal when
+  `surfer.init` is called at a size the current one was not allocated
+  for. It would also let the machine follow a rotation live.
+
   **THE TOP INSET IS PAID TWICE**, and that is surfer's centring rather
   than a mistake: `update_view` fits the framebuffer into what the host
   chrome leaves and CENTRES it, so the only way to buy clearance at the

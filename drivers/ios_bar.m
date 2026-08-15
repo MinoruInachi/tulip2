@@ -40,8 +40,21 @@
  * iOS knowledge and this file needs no surfer changes. */
 int surf_host_chrome_q16 = 0;
 int surf_host_ctrl_latch = 0;
-/* ...and one of tulip5's own, polled from Python by c_ios. */
+/* ...and two of tulip5's own, polled from Python by c_ios. */
 int tulip_ios_pad_taps = 0;
+int tulip_ios_reboot_asked = 0;
+
+/* WHICH WAY UP THE MACHINE WAS BUILT. surfer's framebuffer is allocated
+ * once, at the size ui.py asked for, and every layout number in every
+ * app came from it — so the shape the machine booted in is the shape it
+ * is, and SDL agrees: with no SDL_HINT_ORIENTATIONS and a window that is
+ * not resizable, UIKit_GetSupportedOrientations derives the allowed
+ * orientations from the WINDOW'S OWN ASPECT (SDL_uikitwindow.m). A
+ * portrait framebuffer is therefore a portrait app, and turning the
+ * phone does nothing at all — which is right, and is also completely
+ * silent, which is not. The bar grows a reboot key when the device is
+ * held the other way, and that key is the whole answer to it. */
+static int bootLandscape = -1;
 
 /* SDL's own export: the keyboard frame's top, 0 when it is down. The
  * bar rides just above it. */
@@ -53,6 +66,7 @@ extern int SDL_tulip_kb_top_pt;
 
 enum {                       /* what a button does; tag on the UIButton */
     K_CTRL = 1, K_TAB, K_ESC, K_LEFT, K_RIGHT, K_UP, K_DOWN, K_KBD, K_PAD,
+    K_REBOOT,
 };
 
 @interface TulipBar : UIView
@@ -98,6 +112,7 @@ static void feed(surfer_key_kind kind, const char *text, bool ctrl)
     case K_DOWN:  feed(SURFER_KEY_DOWN, NULL, false);  break;
     case K_KBD:   surf_screen_keyboard(SDL_tulip_kb_top_pt > 0 ? 0 : 1); break;
     case K_PAD:   tulip_ios_pad_taps++; break;
+    case K_REBOOT: tulip_ios_reboot_asked = 1; break;
     }
     /* Ctrl applies to the LETTER after it, so any other key clears it —
      * except Ctrl itself, which returned above. */
@@ -145,7 +160,10 @@ static void layout_buttons(TulipBar *b)
     CGFloat w = b.bounds.size.width;
     CGFloat inset = b.safeAreaInsets.left, rinset = b.safeAreaInsets.right;
     CGFloat avail = w - inset - rinset - 2 * GAP;
-    NSArray<UIView *> *keys = b.subviews;
+    NSMutableArray<UIView *> *keys = [NSMutableArray array];
+    for (UIView *v in b.subviews)
+        if (!v.hidden)
+            [keys addObject:v];      /* the reboot key is usually not up */
     int n = (int)keys.count;
     if (n < 1 || avail <= 0)
         return;
@@ -167,6 +185,20 @@ static void layout_buttons(TulipBar *b)
         btn.frame = CGRectMake(x, y, bw, KEY_H);
         x += bw + GAP;
     }
+}
+
+/* Which way the DEVICE is being held, as against which way the machine
+ * was built. UIDevice answers even before there is a window, which is
+ * what tulip_ios_screen needs; face-up, face-down and unknown all
+ * report neither, so they leave the answer as it was. */
+static BOOL device_landscape(BOOL fallback)
+{
+    UIDeviceOrientation o = UIDevice.currentDevice.orientation;
+    if (UIDeviceOrientationIsLandscape(o))
+        return YES;
+    if (UIDeviceOrientationIsPortrait(o))
+        return NO;
+    return fallback;            /* flat on a table, or not yet known */
 }
 
 /* Where the bar sits: directly above the keyboard when one is up, on
@@ -275,11 +307,41 @@ void tulip_ios_screen(int *w, int *h)
      * inside what is left with room to spare, so surfer's whole-
      * multiple snap gives an exact 3x rather than the 2.876 the full
      * height came out at. Crisp, and under the island. */
-    CGFloat used = BAR_H + safe.bottom + 2 * safe.top;
-    *w = (int)b.size.width;
-    *h = (int)(b.size.height - used);
-    if (*h < 120)               /* a screen this small is a wrong answer */
-        *h = (int)b.size.height;
+    /* THE ORIENTATION AT LAUNCH IS THE MACHINE'S SHAPE. Held upright,
+     * a phone boots a 402-wide Tulip; held sideways it boots an
+     * 874-wide one. UIDevice is asked rather than the bounds, because
+     * with no window yet there is no interface orientation to read and
+     * the bounds are whatever iOS defaults to.
+     *
+     * The insets move with it. In portrait the island is at the TOP and
+     * the home indicator at the bottom; turn the phone and the island
+     * is at one SIDE — which side depending on which way you turned —
+     * so its inset comes off the width, twice, and the machine is
+     * centred between them. That is the same doubling the portrait case
+     * pays and for the same reason: surfer centres what it fits. */
+    CGFloat lo = b.size.width < b.size.height ? b.size.width : b.size.height;
+    CGFloat hi = b.size.width < b.size.height ? b.size.height : b.size.width;
+    BOOL land = device_landscape(b.size.width > b.size.height);
+    bootLandscape = land ? 1 : 0;
+    if (land) {
+        /* THE ISLAND MOVES TO THE SIDE, AND SO DOES ITS INSET. Turned,
+         * UIKit reports top=0 and left/right=62 — so subtracting
+         * safe.top here subtracts nothing and the island sits on the
+         * machine, which is what the first landscape boot did. It is
+         * the LARGER of the two sides, doubled: the island is only on
+         * one of them, but surfer centres what it fits, so clearing it
+         * costs the same on the other. */
+        CGFloat side = safe.left > safe.right ? safe.left : safe.right;
+        if (side <= 0)
+            side = safe.top;    /* insets not resolved: portrait's answer */
+        *w = (int)(hi - 2 * side);
+        *h = (int)(lo - BAR_H - safe.bottom);
+    } else {
+        *w = (int)lo;
+        *h = (int)(hi - BAR_H - safe.bottom - 2 * safe.top);
+    }
+    if (*h < 120 || *w < 120)   /* a screen this small is a wrong answer */
+        *w = (int)b.size.width, *h = (int)b.size.height;
 }
 
 void tulip_ios_bar_show(void)
@@ -310,6 +372,11 @@ void tulip_ios_bar_show(void)
     make_button(bar, @"→", K_RIGHT, 40);
     make_button(bar, @"⌨", K_KBD, 40);
     make_button(bar, @"pad", K_PAD, 40);
+    /* Hidden until the device is turned. It is the one key here that is
+     * not a keystroke, so it is coloured and it says a word. */
+    UIButton *rb = make_button(bar, @"↻", K_REBOOT, 40);
+    rb.backgroundColor = [UIColor systemOrangeColor];
+    rb.hidden = YES;
 
     [w addSubview:bar];
     place_bar();
@@ -344,5 +411,22 @@ void tulip_ios_bar_tick(void)
     if (surf_host_ctrl_latch != lit) {
         lit = surf_host_ctrl_latch;
         [bar syncCtrl];
+    }
+
+    /* THE REBOOT KEY, and it exists because the alternative is silence.
+     * Turning the phone does nothing — the framebuffer is the shape it
+     * booted and SDL locks the app to it — so without this the machine
+     * simply ignores you, which is indistinguishable from a machine
+     * that has hung. The key appears when the device is held the other
+     * way and goes again if you turn it back. */
+    static int shown = -1;
+    int want = bootLandscape >= 0 &&
+               device_landscape(bootLandscape) != (bootLandscape != 0);
+    if (want != shown) {
+        shown = want;
+        for (UIView *v in bar.subviews)
+            if (((UIButton *)v).tag == K_REBOOT)
+                v.hidden = !want;
+        layout_buttons(bar);
     }
 }

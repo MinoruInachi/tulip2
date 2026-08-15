@@ -325,6 +325,20 @@ def reboot():
         if web_reload is not None:
             web_reload()             # does not return; the page goes away
             return None
+        # iOS: ENDING THE PROCESS IS THE REBOOT, and the machine comes
+        # back on the next tap of the icon — laid out for however the
+        # phone is being held, since ui.py asks at boot and only at
+        # boot. Restarting the VM in place would not do it: surfer's
+        # re-init reuses the hal it already has, so the framebuffer
+        # would keep the shape it was allocated with. See c_ios.quit.
+        try:
+            import c_ios
+            ios_quit = getattr(c_ios, "quit", None)
+        except ImportError:
+            ios_quit = None
+        if ios_quit is not None:
+            ios_quit()               # does not return
+            return None
         return "not on this build - close the window instead"
     reset()                          # does not return
     return None                      # unreachable; keeps the shape honest

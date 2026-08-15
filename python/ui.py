@@ -2007,6 +2007,19 @@ def _host_chrome_tick():
         for _ in range(n & 1):   # an even number of presses is where it was
             vpad.toggle()
         _bar().build()           # the pad button's state lives in the bar
+    # ...and the reboot key, which the bar only shows once the device is
+    # being held the other way up. The machine is the shape it BOOTED —
+    # surfer's framebuffer is allocated once and SDL locks the app to
+    # its aspect — so turning the phone can do nothing by itself, and a
+    # machine that ignores you is indistinguishable from one that has
+    # hung. This is the way through.
+    #
+    # `sys.modules` and never `import tulip`: that name BOOTS a Tulip
+    # (see its own note), and this is the host we are already inside.
+    if getattr(c_ios, "reboot_asked", None) and c_ios.reboot_asked():
+        host = sys.modules.get("tulip")
+        if host is not None:
+            host.reboot()        # does not return
 
 
 def _front_bar():
