@@ -506,6 +506,8 @@ def modules():
         except OSError:
             continue                    # not a directory we can read
         for e in entries:
+            if hidden_name(e):
+                continue            # `._foo.py` is macOS, not a module
             if e.endswith(".py"):
                 n = e[:-3]
             else:
@@ -623,6 +625,38 @@ def utf8_text(data):
                 first = line
             i += 1
     return bytes(out).decode(), bad, first
+
+
+def hidden_name(name):
+    """Is this directory entry somebody's filesystem talking, not a file?
+
+    **A DOT FILE IS METADATA WEARING A SOURCE FILE'S NAME**, and macOS
+    makes the ones that hurt: copy a folder to anything without native
+    xattrs — a FAT card, a share, a zip somebody mailed you — and every
+    `main.py` gains an AppleDouble `._main.py` beside it, 163 bytes of
+    resource fork whose first eight are not UTF-8 and whose extension
+    says Python. `.DS_Store` rides along in the same folder.
+
+    It is here rather than in each caller for `utf8_text`'s reason: the
+    launcher lists a folder, friend SENDS one and the picker draws one,
+    and three spellings of "that is not a file" is how they start
+    disagreeing about what is in somebody's app. It answers on the NAME
+    alone — no stat, no read — because every caller is already walking a
+    listing and this has to be free.
+
+    The rule is the leading dot, not the `._` in particular. An
+    AppleDouble is only the case that was REPORTED (three of them in one
+    app folder, each named as an importable companion module in a
+    request to the model — see friend's read_app); `.DS_Store`,
+    `.gitignore` and whatever the next filesystem leaves behind are the
+    same statement, which is that the name begins with a dot precisely
+    so that tools do not treat it as content.
+
+    What does NOT use this is `files`, the file manager: showing you
+    everything on the disk is its whole job, and hiding the turd is not
+    much use when deleting it is why you opened the app.
+    """
+    return name.startswith(".")
 
 
 _is_app_cache = {}
@@ -2565,6 +2599,8 @@ def _pick_listing(st):
     ds, fs_ = [], []
     try:
         for e in os.listdir(cwd):
+            if hidden_name(e):
+                continue              # not a file anybody meant to pick
             if _pick_isdir("%s/%s" % (cwd.rstrip("/"), e)):
                 ds.append(e)
             else:

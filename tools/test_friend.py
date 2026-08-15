@@ -516,6 +516,35 @@ check("...and main.py is untouched by the rule",
 os.remove(ROOT + "/ball/main_backup.py")
 os.remove(ROOT + "/ball/beats.py")
 
+# ...AND NEITHER IS A DOT FILE. macOS writes an AppleDouble `._main.py`
+# beside main.py whenever a folder crosses a filesystem with no xattrs,
+# and it ends in .py -- so 163 bytes of resource fork went up as source,
+# named to the model as a module to import and call, and its first eight
+# bytes are not UTF-8, so every request also carried three lines
+# complaining about files nobody wrote. Reported from a real app folder
+# with three of them in it.
+_APPLEDOUBLE = b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X" + b"\x00" * 8
+with open(ROOT + "/ball/._main.py", "wb") as _f:
+    _f.write(_APPLEDOUBLE)
+with open(ROOT + "/ball/._ship.png", "wb") as _f:
+    _f.write(_APPLEDOUBLE)
+with open(ROOT + "/ball/ship.png", "wb") as _f:
+    _f.write(b"\x89PNG\r\n\x1a\n")
+_before = len(live.state["lines"])
+sent = live.read_app("ball")
+check("a macOS AppleDouble is NOT sent as a companion module",
+      "._main.py" not in sent, str(list(sent)))
+check("...and does not complain about bytes nobody wrote",
+      not any("UTF-8" in t for t, _f, _m in live.state["lines"][_before:]),
+      " ".join(t for t, _f, _m in live.state["lines"][_before:]))
+_art = live.art_files("ball")
+check("...nor is one listed as art the app already has",
+      "._ship.png" not in _art and "ship.png" in _art, str(_art))
+check("...while main.py is still sent", "main.py" in sent, str(list(sent)))
+os.remove(ROOT + "/ball/._main.py")
+os.remove(ROOT + "/ball/._ship.png")
+os.remove(ROOT + "/ball/ship.png")
+
 # ONE BYTE THAT IS NOT UTF-8 COSTS THAT CHARACTER, NOT THE FILE. It used
 # to cost the file: MicroPython's text read() raises UnicodeError, so
 # main.py was NOT SENT and the server -- reading no source -- wrote a

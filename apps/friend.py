@@ -857,6 +857,15 @@ def read_app(name):
     for fn in entries:
         if not fn.endswith(".py") or fn == "assets.py":
             continue
+        # A DOT FILE IS NOT A COMPANION MODULE. macOS leaves `._main.py`
+        # beside main.py the moment a folder crosses a filesystem with no
+        # xattrs, and it ends in .py, so it went up as source — 163 bytes
+        # of AppleDouble, named to the model as a module to import and
+        # call, and eight bytes of it are not UTF-8, so every request
+        # also carried three lines complaining about files nobody wrote.
+        # Reported exactly that way. ui.hidden_name is the one predicate.
+        if ui.hidden_name(fn):
+            continue
         try:
             with open("%s/%s/%s" % (state["root"], name, fn), "rb") as f:
                 data = f.read()
@@ -894,11 +903,15 @@ def read_app(name):
 
 
 def art_files(name):
-    """The app's own pictures: `<name>.png` in its folder, sorted."""
+    """The app's own pictures: `<name>.png` in its folder, sorted.
+
+    Dot files are not pictures — `._ship.png` is macOS's AppleDouble and
+    would be offered to the model as art it already has, which is a
+    picture it would then draw and `art.node` could not decode."""
     out = []
     try:
         for e in os.listdir("%s/%s" % (state["root"], name)):
-            if e.endswith(".png"):
+            if e.endswith(".png") and not ui.hidden_name(e):
                 out.append(e)
     except OSError:
         pass
@@ -959,8 +972,12 @@ def write_art(name, binaries):
 
 
 def _art_name_ok(fn):
+    # The leading-dot half is `ui.hidden_name` — the same statement the
+    # READ side makes about `._ship.png`, spelled once. The rest is path
+    # traversal: these are bytes off the network being written into
+    # somebody's filesystem.
     return (fn.endswith(".png") and "/" not in fn and "\\" not in fn
-            and ".." not in fn and not fn.startswith("."))
+            and ".." not in fn and not ui.hidden_name(fn))
 
 
 # What a saved copy is called. Deliberately NOT a `.py`: `read_app` sends

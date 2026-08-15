@@ -1010,6 +1010,45 @@ that executes the file ever complained; only the things that READ it did
 having vanished, the editor refusing to open it, and a drum name that
 would not update.
 
+**AND THEN THE MEND STARTED REPORTING FILES NOBODY WROTE**, which is the
+same machinery seen from the other end and is worth its own paragraph
+because the fix was right and the INPUT was not a file:
+
+```
+._main: 8 bytes that are not UTF-8, first on line 1
+._main_backup: 8 bytes that are not UTF-8, first on line 1
+._main_before: 8 bytes that are not UTF-8, first on line 1
+```
+
+Three complaints, per request, about source that does not exist.
+`._main.py` is macOS's **AppleDouble** — the resource fork written
+beside every file the moment a folder crosses a filesystem with no
+xattrs (a FAT card, a share, a zip somebody mailed you), 163 bytes
+beginning `00 05 16 07`, and named so that it ends in `.py`. So
+`read_app` sent it: eight bytes of a header mended to `?`, a complaint
+naming a file its owner has never seen, and — much the worse half —
+`frame_request` naming `._main` to the model as a COMPANION MODULE TO
+IMPORT AND CALL, with `folder_modules()` ready to let `import ._main`
+past the validator. Reported as friend being confusing, which it was.
+
+`ui.hidden_name(fn)` is the answer and it is one line, but it is in
+ui.py rather than in friend for `utf8_text`'s exact reason: the launcher
+lists a folder, friend SENDS one and `ui.pick` draws one, and three
+spellings of "that is not a file" is how they start disagreeing about
+what is in somebody's app. It answers on the NAME alone — no stat, no
+read — because every caller is already walking a listing.
+
+The rule is **the leading dot, not `._` in particular**. AppleDouble is
+only the case that was reported; `.DS_Store` rides in the same folder,
+and the next filesystem's litter will make the same statement, which is
+that a name begins with a dot precisely so tools do not treat it as
+content. `_art_name_ok` — the WRITE side, which already refused a
+leading dot — spells it through the same predicate now.
+
+**`files` is the exception and shows them**, because showing you
+everything on the disk is a file manager's whole job and hiding the turd
+is not much use when deleting it is why you opened the app.
+
 **AN ANIMATED ASSET JUST WORKS, and neither end has to know.** If the
 path the model names is the leader of an animation group, `bake()` emits
 the whole FILMSTRIP with its `Animation` chunk (the format `python/anim.py`
