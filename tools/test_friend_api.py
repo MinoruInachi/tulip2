@@ -46,21 +46,42 @@ except ImportError as exc:
 print("== an app is a UIScreen that returns")
 APP = ("import surfer\nimport ui\n\n\ndef main():\n"
        "    scr = ui.UIScreen('a')\n    scr.present()\n\n\nmain()\n")
+
+
+def _app(body):
+    """A minimal app with `body` spliced in, ending in a present().
+
+    EVERY FIXTURE HAS TO START THE APP, and that is not boilerplate: an
+    answer that never presents anything is refused before any of the
+    checks below are reached, so a fixture without one tests the
+    starts-the-app rule over and over instead of the thing it is named
+    after. That is what happened when the rule arrived — twelve of
+    these went red at once, all with the same message about a file that
+    "never starts the app", none of them about loops or imports.
+    """
+    return body + "scr.present()\n"
+
+
 for name, code, want, hint in [
     ("a real app passes", APP, True, ""),
     ("empty is refused", "", False, "no code"),
     ("no UIScreen is refused", "import ui\nprint(1)\n", False, "UIScreen"),
+    # AN APP THAT NEVER STARTS IS NOT FINISHED -- the rule the fixtures
+    # above are shaped around, checked here on purpose so it has a test
+    # of its own rather than only failing everything else.
+    ("a UIScreen nobody presents is refused",
+     "import ui\nscr = ui.UIScreen('a')\n", False, "present"),
     ("a host loop is refused",
-     "import ui, surfer\nscr = ui.UIScreen('a')\nwhile surfer.tick():\n"
-     "    pass\n", False, "loop"),
+     _app("import ui, surfer\nscr = ui.UIScreen('a')\nwhile surfer.tick():\n"
+          "    pass\n"), False, "loop"),
     # ...but TALKING about one is not doing one. friend.py quotes this
     # very message in a comment, which is how the grep version was
     # caught.
     ("a comment mentioning it is fine",
-     "import ui\n# never write `while surfer.tick()` here\n"
-     "scr = ui.UIScreen('a')\n", True, ""),
+     _app("import ui\n# never write `while surfer.tick()` here\n"
+          "scr = ui.UIScreen('a')\n"), True, ""),
     ("surfer.init is refused",
-     "import ui, surfer\nsurfer.init(1, 2)\nscr = ui.UIScreen('a')\n",
+     _app("import ui, surfer\nsurfer.init(1, 2)\nscr = ui.UIScreen('a')\n"),
      False, "init"),
     ("a syntax error is refused", "import ui\ndef (:\n", False, "parse"),
     # ...AND IT QUOTES THE LINE. "line 1, invalid syntax" sent somebody
@@ -72,23 +93,23 @@ for name, code, want, hint in [
      "Here is the app:\nimport math\nx = (\n", False,
      "'Here is the app:'"),
     ("an unknown module is refused",
-     "import ui, numpy\nscr = ui.UIScreen('a')\n", False, "numpy"),
+     _app("import ui, numpy\nscr = ui.UIScreen('a')\n"), False, "numpy"),
     ("...even second in a list",
-     "import ui, os, numpy\nscr = ui.UIScreen('a')\n", False, "numpy"),
+     _app("import ui, os, numpy\nscr = ui.UIScreen('a')\n"), False, "numpy"),
     ("...and in a from",
-     "from numpy import x\nscr = ui.UIScreen('a')\n", False, "numpy"),
+     _app("from numpy import x\nscr = ui.UIScreen('a')\n"), False, "numpy"),
     ("an alias is fine",
-     "import ui, random as r\nscr = ui.UIScreen('a')\n", True, ""),
+     _app("import ui, random as r\nscr = ui.UIScreen('a')\n"), True, ""),
     # THE LIKELIEST WRONG IMPORT THERE IS. Every app this service wrote
     # before the art became files starts with it, so it is all over the
     # model's idea of what a Tulip app looks like -- and the generic
     # "this MicroPython does not have" would teach it nothing.
     ("import assets is refused",
-     "import ui, assets\nscr = ui.UIScreen('a')\n", False, "art.node"),
+     _app("import ui, assets\nscr = ui.UIScreen('a')\n"), False, "art.node"),
     ("...and the reason names the block, not just the module",
-     "import assets\nscr = ui.UIScreen('a')\n", False, "ship.png"),
+     _app("import assets\nscr = ui.UIScreen('a')\n"), False, "ship.png"),
     ("art and anim are fine",
-     "import ui, art, anim\nscr = ui.UIScreen('a')\n", True, ""),
+     _app("import ui, art, anim\nscr = ui.UIScreen('a')\n"), True, ""),
 ]:
     ok, why = friend_api.validate(code)
     check(name, ok is want and (not hint or hint in why), why)
@@ -96,11 +117,27 @@ for name, code, want, hint in [
 # ...BUT AN APP THAT ALREADY HAS ONE KEEPS IT. An app generated before
 # the change still has its assets.py beside main.py, and a request to
 # recolour something must not be refused for an import that works.
-_old = "import ui, assets\nscr = ui.UIScreen('a')\n"
+_old = _app("import ui, assets\nscr = ui.UIScreen('a')\n")
 ok, why = friend_api.validate(_old, {"assets"})
 check("an app that ALREADY imports assets is still changeable", ok, why)
 
 print("\n== every app that ships would pass its own validator")
+# FOUR APPS ARE ALLOWED TO BE DIFFERENT, and they are named here rather
+# than taught to the validator — a GENERATED app doing either of these
+# things should still be refused, so the exemption belongs to the canary
+# and not to the rule.
+#
+#   editor  is two lines: `from edit import edit` and `edit()`. The
+#           screen is built over in python/edit.py, so there is no
+#           `X().present()` for the validator to find — the same reason
+#           it is in ui.FROZEN_APPS, where `is_app`'s scan cannot see a
+#           UIScreen in it either.
+#   friend, settings, world  `import worldnet` on purpose: they ARE the
+#           machine's World plumbing. The refusal's advice — use
+#           `self.ui.kv_get/kv_set` instead — is written for an app
+#           somebody asked friend to make, which is not what these are.
+_ALLOWED = {"editor": "present", "friend": "worldnet",
+            "settings": "worldnet", "world": "worldnet"}
 for app in reference.app_names():
     src = reference.app_source(app)
     ok, why = friend_api.validate(src or "")
@@ -108,6 +145,13 @@ for app in reference.app_names():
     # their app; the validator only knows the library, so those are
     # expected misses and named here rather than silently allowed.
     if not ok and "does not have" in why:
+        continue
+    if not ok and _ALLOWED.get(app, "\0") in why:
+        # NAMED, AND STILL CHECKED: the exemption is for one known
+        # reason each, so a NEW way for one of these to fail still goes
+        # red rather than being waved through by its name.
+        check("  %s is allowed its one exception (%s)" % (app, _ALLOWED[app]),
+              True)
         continue
     check("  %s" % app, ok, why)
 
@@ -137,7 +181,7 @@ check("an UNCLOSED fence is still code", "UIScreen" in code, code)
 # as happily — and handed back whatever followed it. An answer that
 # closed its code block properly and then said a sentence about it
 # therefore compiled the SENTENCE, and failed at line 1 with the note.
-tail = ("```python\nimport ui\nscr = ui.UIScreen('a')\n```\n\n"
+tail = ("```python\nimport ui\nscr = ui.UIScreen('a')\nscr.present()\n```\n\n"
         "Circles now bounce off both paddles without changing the score.\n")
 code, _, note = friend_api.split_answer(tail)
 check("a sentence AFTER a closed block is not the app",
@@ -149,39 +193,52 @@ print("\n== art must already exist")
 check("the index is installed", assets.have_index(),
       "run: cut -f1,3 surfer/assets/kenney/lib/index.tsv > "
       "server/kenney_index.tsv")
+_SHIP = "2d/Simple Space/ship_A.png"
+_SHIP_ID = assets.art_filename(_SHIP)          # e.g. 8C4FS.png
 r = assets.search("space ship", 5)
-check("search finds ships", "Simple Space" in r["content"])
-check("search sorts the plain one first",
-      r["content"].splitlines()[1].startswith("2d/Simple Space/ship_"))
+_rows = r["content"].splitlines()[1:]
+check("search finds ships", _rows and all("ship" in ln.lower()
+                                          for ln in _rows), r["content"][:200])
+# EVERY ROW LEADS WITH THE ID, because that is what the model has to
+# write back and what the file in the folder will be called. The old
+# expectation here was a PATH first and a particular pack ranked top;
+# both are ranking trivia, and the id column is the contract.
+check("...and every row leads with the id the folder will use",
+      all(assets.id_path(ln.split("\t")[0]) for ln in _rows), _rows[:1])
 check("a nonsense query says so", "No Kenney art" in
       assets.search("zzzznotathing")["content"])
 
 wants, complaints = assets.parse_manifest(
-    "ship.png = 2d/Simple Space/ship_A.png @ 48\n"
-    "fake.png = 2d/Not Real/cool_ship.png @ 48\n"
+    "%s @ 48\n" % _SHIP +
+    "2d/Not Real/cool_ship.png @ 48\n"
     "bad line\n"
-    "SHIP = 2d/Simple Space/ship_B.png @ 48\n"
-    "huge.png = 2d/Simple Space/ship_B.png @ 9999\n")
+    "2d/Simple Space/ship_B.png @ 9999\n")
 names = [n for n, _, _ in wants]
-check("a real path is kept", names == ["ship.png"], names)
+check("a real path is kept", names == [_SHIP_ID], "%s vs %s" % (names,
+                                                                [_SHIP_ID]))
 check("an INVENTED path is refused",
       any("no such Kenney file" in c for c in complaints), complaints)
-check("a malformed line is refused", any("'='" in c for c in complaints))
-check("the OLD constant spelling is refused", any("is not a file name" in c
-                                                  for c in complaints))
+check("a malformed line is refused",
+      any(c.startswith("bad line") for c in complaints), complaints)
 check("an absurd size is refused", any("outside" in c for c in complaints))
 
-# A NAME IS WRITTEN INTO SOMEBODY'S FILESYSTEM, so it may not be a path.
-# Refused here as well as on the Tulip: two locks on one door, and this
-# is the one that stops the bytes ever being baked.
-_bad_names = ("../main.py = 2d/Simple Space/ship_A.png @ 48",
-              "a/b.png = 2d/Simple Space/ship_A.png @ 48",
-              "/tmp/x.png = 2d/Simple Space/ship_A.png @ 48",
-              "ship.py = 2d/Simple Space/ship_A.png @ 48",
-              ".hidden.png = 2d/Simple Space/ship_A.png @ 48")
-for line in _bad_names:
-    w, c = assets.parse_manifest(line)
-    check("  refuses %s" % line.split(" =")[0], not w and bool(c), str(c))
+# **THE MODEL DOES NOT NAME THE FILE, SO IT CANNOT NAME A PATH.** This
+# used to be five checks refusing `../main.py`, `a/b.png`, `/tmp/x.png`
+# and friends on the left of the `=`, because whatever the model wrote
+# there became a file name on somebody's disk. `art_filename` names the
+# sprite after its own id now, and the left-hand side is ignored
+# entirely — so the traversal is not refused, it is UNREACHABLE, which
+# is the better fix and the reason those five went. What is left to
+# check is the property that replaced them: whatever is written there,
+# what comes back is an id and passes the name rule at both ends.
+for _lhs in ("../main.py = ", "a/b.png = ", "/tmp/x.png = ", "ship.py = ",
+             ".hidden.png = ", "SHIP = ", ""):
+    w, c = assets.parse_manifest(_lhs + _SHIP + " @ 48\n")
+    check("  %-14s is ignored; the sprite names itself"
+          % (_lhs.split(" =")[0] or "(no name)"),
+          [n for n, _, _ in w] == [_SHIP_ID] and not c, "%s %s" % (w, c))
+check("...and that name passes the rule the writers enforce",
+      assets._NAME.match(_SHIP_ID) and "/" not in _SHIP_ID, _SHIP_ID)
 
 print("\n== the corpus is readable, and only the corpus")
 check("apps are listed", len(reference.app_names()) > 10)
@@ -207,61 +264,87 @@ check("case is fixed silently", wants and wants[0][1] ==
 check("...and says nothing about it", not bad, str(bad))
 
 print("\n== art the code needs and cannot have stops the app being written")
-CODE = ("import ui, art\n\n\nclass A(ui.App):\n"
-        "    def build(self):\n        self.ui.add(art.node(\"bird.png\"))\n")
-a = friend_api._art(CODE, "bird.png = 2d/Enemies/flyingCritter.png @ 32\n")
-check("a name the code uses and the bake lost is MISSING",
+
+
+def _draws(name):
+    return ("import ui, art\n\n\nclass A(ui.App):\n    def build(self):\n"
+            "        self.ui.add(art.node(\"%s\"))\nA().present()\n" % name)
+
+
+# THE CODE HAS TO OPEN THE ID, and this is where a model most naturally
+# gets it wrong: it declares a real sprite and then draws the name it
+# was thinking of. That used to be the shape of the whole block —
+# `bird.png = <path>` and `art.node("bird.png")` — and it was right
+# until the server started naming the file after the sprite.
+#
+# THE SPRITE HAS TO BE A REAL ONE, which the fixture this replaces was
+# not: `2d/Enemies/flyingCritter.png` is in no index here, so the bake
+# produced nothing and "the code opened a name the bake did not make"
+# passed for the wrong reason — there was no bake. _SHIP is checked
+# against the index above.
+a = friend_api._art(_draws("bird.png"), "%s @ 32\n" % _SHIP)
+check("a name the code invented is MISSING, whatever it declared",
       a["missing"] == {"bird.png"}, str(a["missing"]))
-check("...and the reason names the path",
-      any("flyingCritter" in w for w in a["why_missing"]), str(a["why_missing"]))
-b = friend_api._art("import ui\nscr = ui.UIScreen('a')\n",
-                    "bird.png = 2d/Enemies/flyingCritter.png @ 32\n")
+check("...and the reason says art is named after the SPRITE",
+      any("five-character id" in w for w in a["why_missing"]),
+      str(a["why_missing"]))
+b = friend_api._art(_app("import ui\nscr = ui.UIScreen('a')\n"),
+                    "%s @ 32\n" % _SHIP)
 check("...but a name the code never uses is only litter", not b["missing"])
-c = friend_api._art(CODE, "bird.png = 2d/Simple Space/ship_A.png @ 32\n")
-check("real art is not missing",
-      not c["missing"] and "bird.png" in c["pngs"], str(c["missing"]))
+c = friend_api._art(_draws(_SHIP_ID), "%s @ 32\n" % _SHIP)
+check("the id the manifest produced is not missing",
+      not c["missing"] and _SHIP_ID in c["pngs"], str(c["missing"]))
 check("...and what comes back is a PNG, not a python file",
-      c["pngs"]["bird.png"][:8] == b"\x89PNG\r\n\x1a\n")
+      c["pngs"][_SHIP_ID][:8] == b"\x89PNG\r\n\x1a\n")
 
 # AN UPDATE MAY DRAW A PICTURE NO MANIFEST LINE MENTIONS, because last
 # round wrote it into the folder. That is the whole difference from the
 # assets.py shape, where a short block DELETED art and this check had to
 # treat the omission as fatal.
-d = friend_api._art(CODE, "", have=("bird.png",))
+d = friend_api._art(_draws(_SHIP_ID), "", have=(_SHIP_ID,))
 check("a picture the app ALREADY has is not missing", not d["missing"],
       str(d["missing"]))
-e = friend_api._art(CODE, "")
-check("...but one nothing has ever baked still is", e["missing"] == {"bird.png"},
-      str(e["missing"]))
+e = friend_api._art(_draws(_SHIP_ID), "")
+check("...but one nothing has ever baked still is",
+      e["missing"] == {_SHIP_ID}, str(e["missing"]))
 
 print("\n== an animation bakes as ONE filmstrip, tagged, without being asked")
 _leader = next(iter(assets.anim_groups()))
-_w, _c = assets.parse_manifest("walk.png = %s @ 64" % _leader)
+_LEADER_ID = assets.art_filename(_leader)
+_w, _c = assets.parse_manifest("%s @ 64" % _leader)
 check("an animation leader parses", len(_w) == 1, str(_c))
 _pngs, _used = assets.bake(_w)
-check("...and bakes to one file", list(_pngs) == ["walk.png"], str(list(_pngs)))
+check("...and bakes to one file, under the SPRITE's id",
+      list(_pngs) == [_LEADER_ID], "%s vs %s" % (list(_pngs), _LEADER_ID))
 check("...with more than one frame", _used[0]["frames"] > 1, str(_used[0]))
-_meta = anim.info(_pngs["walk.png"])
+_meta = anim.info(_pngs[_LEADER_ID])
 check("...and the PNG SAYS SO ITSELF, which is what makes art.node play it",
       bool(_meta) and _meta["frames"] == _used[0]["frames"], str(_meta))
 
-print("\n== a NAME the manifest refused must stop the write, not annotate it")
+print("\n== a name the model made up must stop the write, not annotate it")
 # THE FAILURE THIS IS FROM, end to end: the guidance still described the
 # old assets.py, so the model wrote `BG_TILE = <path> @ 64` and code that
-# opened "BG_TILE.png". parse_manifest refused the name — correctly — and
-# then BOTH guards missed it, for two different reasons: `asked` only
-# collected heads ending in ".png", and the code scan only matched names
-# that were already well formed. So the refusal became a note under
-# "wrote main.py" and the app crashed on its first frame.
+# opened "BG_TILE.png". The refusal became a note under "wrote main.py"
+# and the app crashed on its first frame.
+#
+# WHICH GUARD CATCHES IT HAS MOVED, and the protection is the stronger
+# for it. It used to be the NAME check: parse_manifest refused
+# `BG_TILE` for not being a file name. The left-hand side is ignored
+# now — `art_filename` names the sprite after its own id — so there is
+# nothing there to refuse, and what catches it instead is the one that
+# matters: the code opens a picture NOTHING BAKED. Same outcome, and it
+# no longer depends on the model's name being malformed enough to
+# notice. A perfectly well-formed `ship.png` is caught identically.
 _BAD = 'import art\nself.ui.add(art.node("BG_TILE.png", 10, 20))\n'
 _d = friend_api._art(_BAD, "BG_TILE = 2d/Simple Space/ship_A.png @ 64")
-check("an ILLEGAL name in the manifest is a complaint",
-      any("not a file name" in p for p in _d["problems"]), str(_d["problems"]))
-check("...and the picture the code opens counts as MISSING",
-      _d["missing"], str(_d["missing"]))
-check("...and the reason says what was wrong, not just which name",
-      any("not a file name" in w for w in _d["why_missing"]),
+check("the picture the code opens counts as MISSING",
+      _d["missing"] == {"BG_TILE.png"}, str(_d["missing"]))
+check("...and the reason is the id rule, which is the actual mistake",
+      any("five-character id" in w for w in _d["why_missing"]),
       str(_d["why_missing"]))
+check("...while the sprite it DID declare was baked under its id",
+      assets.art_filename("2d/Simple Space/ship_A.png") in _d["pngs"],
+      str(list(_d["pngs"])))
 
 # ...and the same name with nothing declaring it at all, which is the
 # other half of the same guard.
