@@ -325,19 +325,18 @@ def reboot():
         if web_reload is not None:
             web_reload()             # does not return; the page goes away
             return None
-        # iOS: ENDING THE PROCESS IS THE REBOOT, and the machine comes
-        # back on the next tap of the icon — laid out for however the
-        # phone is being held, since ui.py asks at boot and only at
-        # boot. Restarting the VM in place would not do it: surfer's
-        # re-init reuses the hal it already has, so the framebuffer
-        # would keep the shape it was allocated with. See c_ios.quit.
+        # iOS: A FRESH VM IS THE REBOOT. c_ios.reboot raises SystemExit,
+        # the machine unwinds out of `import tulip`, and the host loop
+        # in ios/main_ios.c starts another one — which re-imports every
+        # module, so every layout number is computed again from whatever
+        # the phone's orientation now is. See c_ios.reboot.
         try:
             import c_ios
-            ios_quit = getattr(c_ios, "quit", None)
+            ios_reboot = getattr(c_ios, "reboot", None)
         except ImportError:
-            ios_quit = None
-        if ios_quit is not None:
-            ios_quit()               # does not return
+            ios_reboot = None
+        if ios_reboot is not None:
+            ios_reboot()             # does not return
             return None
         return "not on this build - close the window instead"
     reset()                          # does not return

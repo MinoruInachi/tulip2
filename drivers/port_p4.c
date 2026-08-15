@@ -637,6 +637,19 @@ static bool touch_poll(int16_t *x, int16_t *y)
 
 /* ---- surfer_port ---- */
 
+/* NO, AND IT CANNOT BE ASKED. surfer only re-shapes the display when
+ * `surfer.init()` is called at a size the live one was not built at,
+ * and this port's size is the PANEL — c_panel.size() reports it and
+ * ui.py asks, so the answer is the same every boot and every soft
+ * reset. A DSI panel's raster is fixed at bring-up; there is nothing
+ * here that could honestly say yes. */
+bool surfer_port_resize(int16_t w, int16_t h)
+{
+    (void)w;
+    (void)h;
+    return false;
+}
+
 const surf_hal *surfer_port_init(int16_t w, int16_t h, bool single_buffer)
 {
     /* THE PANEL IS WHAT IT IS — but say so, because the caller's size is

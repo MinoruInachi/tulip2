@@ -43,6 +43,9 @@ int surf_host_ctrl_latch = 0;
 /* ...and two of tulip5's own, polled from Python by c_ios. */
 int tulip_ios_pad_taps = 0;
 int tulip_ios_reboot_asked = 0;
+/* ...and the one main_ios.c reads: the machine is going round again
+ * rather than going away. */
+int tulip_ios_rebooting = 0;
 
 /* WHICH WAY UP THE MACHINE WAS BUILT. surfer's framebuffer is allocated
  * once, at the size ui.py asked for, and every layout number in every
@@ -344,6 +347,17 @@ void tulip_ios_screen(int *w, int *h)
         *w = (int)b.size.width, *h = (int)b.size.height;
 }
 
+/* Let go of the bar, because the WINDOW it lives in is about to go.
+ * main_ios.c calls this between VM runs: surfer gives its display back
+ * when the machine comes up at a different size, and the bar is a
+ * subview of that window. Only the pointers are dropped — UIKit owns
+ * the views and releases them with the window. */
+void tulip_ios_bar_forget(void)
+{
+    bar = nil;
+    barWindow = nil;
+}
+
 void tulip_ios_bar_show(void)
 {
     if (bar)
@@ -360,6 +374,20 @@ void tulip_ios_bar_show(void)
     if (!w)
         return;                 /* SDL has not made its window yet */
     barWindow = w;
+    /* ASK UIKIT TO THINK AGAIN ABOUT WHICH WAY UP THIS APP GOES.
+     * SDL derives the allowed orientations from its window's aspect
+     * (SDL_uikitwindow.c) and the hal has just told the window a new
+     * one — but nothing asks a view controller to re-evaluate that on
+     * its own, so a machine that rebooted into landscape would sit
+     * locked to portrait until something else happened to trigger a
+     * rotation. This runs on the first frame after a boot, which is
+     * exactly when the answer has just changed. */
+    UIViewController *vc = w.rootViewController;
+    if ([vc respondsToSelector:
+            @selector(setNeedsUpdateOfSupportedInterfaceOrientations)])
+        [vc setNeedsUpdateOfSupportedInterfaceOrientations];
+    else
+        [UIViewController attemptRotationToDeviceOrientation];
     bar = [[TulipBar alloc] initWithFrame:CGRectZero];
     bar.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.96];
 

@@ -5720,22 +5720,37 @@ The pieces, and why each exists:
   (above), so a rotation is silently ignored — indistinguishable from a
   machine that has hung. The key bar grows an orange **↻** when the
   device is held the other way, and it goes again if you turn back.
-  Tapping it ENDS THE PROCESS, and that is the only reboot iOS has:
-  SDL deliberately does not exit when the machine's main returns ("we
-  don't actually exit to support applications that do setup in their
-  main function", SDL_uikitappdelegate.m), so returning leaves a live
-  app with a dead machine on the glass; and restarting the VM in place
-  cannot work either, because surfer's re-init REUSES the hal it
-  already has (modsurfer.c's `if (inited)` branch), so the framebuffer
-  would keep the shape it was allocated with and composing the new one
-  into it would write past its end. So the app closes and the next tap
-  of the icon boots it the other way up. `tulip.reboot()` is the same
-  call, and `c_ios.reboot_asked()` is polled in `_host_chrome_tick`
-  beside the pad button — a latch, for the pad button's reason.
+  Tapping it REBOOTS THE MACHINE IN PLACE — the app never goes away.
+  `c_ios.reboot` raises SystemExit, the machine unwinds out of `import
+  tulip`, `mp_ios_main` returns, and the loop in `ios/main_ios.c`
+  starts a FRESH VM. That is the whole mechanism, and it has to be a
+  fresh one: every layout number in the system (`ui.W`, the bar's
+  height, an app's own constants) was computed when its module was
+  imported, so re-laying-out means re-importing, which asks
+  `c_ios.screen()` again. `tulip.reboot()` is the same call, and
+  `c_ios.reboot_asked()` is polled in `_host_chrome_tick` beside the
+  pad button — a latch, for the pad button's reason.
 
-  Making that seamless is a surfer change: rebuild the hal when
-  `surfer.init` is called at a size the current one was not allocated
-  for. It would also let the machine follow a rotation live.
+  Nothing else restarts. AMY guards its own start and keeps playing;
+  surfer re-shapes its display rather than rebuilding it
+  (`surfer_port_resize`, which is what the submodule gained for this);
+  the key bar is dropped by hand between runs, because its view belongs
+  to the window. A LOOP rather than a return, because SDL deliberately
+  does not exit when the machine's main returns ("we don't actually
+  exit to support applications that do setup in their main function",
+  SDL_uikitappdelegate.m) — returning leaves a live app with a dead
+  machine on the glass, which is what a black screen after a fed REPL
+  turned out to be.
+
+  **THE FIRST VERSION TORE THE DISPLAY DOWN AND CRASHED ON THE SECOND
+  ROTATION.** Destroying the SDL window destroys its view controller,
+  and a keyboard notification then arrived at one that had gone:
+  `objc_retain` under `-[SDL_uikitviewcontroller updateKeyboard]`,
+  SIGSEGV inside UIKit, from an observer nothing in this repo can see.
+  Once was fine and twice was fatal, which is the shape of a teardown
+  race. surfer re-shapes in place now and the class is gone. Verified
+  on the simulator: two reboots in one process, three boots, no crash
+  report.
 
   **THE TOP INSET IS PAID TWICE**, and that is surfer's centring rather
   than a mistake: `update_view` fits the framebuffer into what the host

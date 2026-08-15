@@ -24,6 +24,11 @@
 
 int mp_ios_main(int argc, char **argv);
 
+/* drivers/ios_bar.m: the machine asked to come back the other way up,
+ * and the key bar's view belongs to a window that is about to go. */
+extern int tulip_ios_rebooting;
+void tulip_ios_bar_forget(void);
+
 /* ios_prefix.h routes ports/unix/modos.c's system() call here — the SDK
  * marks the real one __IOS_PROHIBITED. */
 int mp_ios_system(const char *cmd) {
@@ -67,9 +72,36 @@ static int tulip_main(int argc, char *argv[]) {
     static char *args[] = {
         "tulip", "-X", "heapsize=64m", "-c", "import tulip", NULL,
     };
-    int rc = mp_ios_main(5, args);
-    printf("tulip ios: mp_ios_main returned %d\n", rc);
-    return rc;
+    /* THE REBOOT IS THIS LOOP. A phone turned on its side wants the
+     * machine laid out the other way up, and every layout number in the
+     * system — ui.W, the bar's height, an app's own constants — was
+     * computed when its module was imported. So the honest way to
+     * relay it out is a FRESH VM: mp_ios_main returns when the machine
+     * raises SystemExit (c_ios.reboot), and going round again re-imports
+     * everything, which asks c_ios.screen() again and lands surfer.init
+     * on the new size.
+     *
+     * Nothing else restarts. AMY guards its own start and keeps
+     * playing; surfer gives its display back and makes a new one only
+     * because the size changed (modsurfer's re-init branch). The key
+     * bar is dropped by hand — its view belongs to the SDL window that
+     * is about to be destroyed.
+     *
+     * And it has to be a loop rather than a return, because SDL
+     * DELIBERATELY does not exit when this function returns ("we don't
+     * actually exit to support applications that do setup in their main
+     * function", SDL_uikitappdelegate.m) — returning leaves a live app
+     * with a dead machine on the glass. */
+    for (;;) {
+        int rc = mp_ios_main(5, args);
+        if (!tulip_ios_rebooting) {
+            printf("tulip ios: mp_ios_main returned %d\n", rc);
+            return rc;
+        }
+        tulip_ios_rebooting = 0;
+        tulip_ios_bar_forget();
+        printf("tulip ios: rebooting\n");
+    }
 }
 
 int main(int argc, char *argv[]) {

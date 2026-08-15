@@ -25,6 +25,7 @@ void tulip_ios_bar_tick(void);
 void tulip_ios_screen(int *w, int *h);
 extern int tulip_ios_pad_taps;
 extern int tulip_ios_reboot_asked;
+extern int tulip_ios_rebooting;
 
 static mp_obj_t c_ios_tick(void)
 {
@@ -74,24 +75,26 @@ static mp_obj_t c_ios_reboot_asked(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_ios_reboot_asked_obj, c_ios_reboot_asked);
 
-/* c_ios.quit() — end the process, which on iOS is the only reboot there
- * is. SDL DELIBERATELY does not exit when the machine's main returns
- * ("we don't actually exit to support applications that do setup in
- * their main function", SDL_uikitappdelegate.m), so returning leaves a
- * live app with a dead machine on the glass — which is what a black
- * screen after a fed REPL turned out to be. And restarting the VM in
- * place cannot work either: surfer's re-init reuses the hal it already
- * has (modsurfer.c's `if (inited)` branch), so the framebuffer would
- * keep the shape it was allocated with and composing the new one into
- * it would write past its end. Ending the process is what is left; iOS
- * puts the user on the home screen and the next tap boots the machine
- * the other way up. */
-static mp_obj_t c_ios_quit(void)
+/* c_ios.reboot() — come back up, the other way round.
+ *
+ * IT RAISES SystemExit RATHER THAN DOING ANYTHING, and that is the
+ * whole trick: the VM unwinds out of `import tulip`, mp_ios_main
+ * returns, and main_ios.c's loop starts a FRESH one — which re-imports
+ * every module, so every layout number in the system (ui.W, the bar's
+ * height, an app's own constants) is computed again from whatever
+ * c_ios.screen() now says. Half-measures do not work here: the app
+ * cannot exit (SDL deliberately does not, so returning leaves a live
+ * app with a dead machine on the glass) and the modules cannot be
+ * re-laid-out in place.
+ *
+ * The flag is what tells main_ios which of the two ends this is. */
+static mp_obj_t c_ios_reboot(void)
 {
-    exit(0);
+    tulip_ios_rebooting = 1;
+    mp_raise_type(&mp_type_SystemExit);
     return mp_const_none;       /* unreachable */
 }
-static MP_DEFINE_CONST_FUN_OBJ_0(c_ios_quit_obj, c_ios_quit);
+static MP_DEFINE_CONST_FUN_OBJ_0(c_ios_reboot_obj, c_ios_reboot);
 
 static const mp_rom_map_elem_t c_ios_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_c_ios)},
@@ -99,7 +102,7 @@ static const mp_rom_map_elem_t c_ios_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_screen), MP_ROM_PTR(&c_ios_screen_obj)},
     {MP_ROM_QSTR(MP_QSTR_pad_taps), MP_ROM_PTR(&c_ios_pad_taps_obj)},
     {MP_ROM_QSTR(MP_QSTR_reboot_asked), MP_ROM_PTR(&c_ios_reboot_asked_obj)},
-    {MP_ROM_QSTR(MP_QSTR_quit), MP_ROM_PTR(&c_ios_quit_obj)},
+    {MP_ROM_QSTR(MP_QSTR_reboot), MP_ROM_PTR(&c_ios_reboot_obj)},
 };
 static MP_DEFINE_CONST_DICT(c_ios_module_globals, c_ios_globals_table);
 
