@@ -456,6 +456,27 @@ check("...and the request asks for it only when told to",
       and "SEARCH" not in _prompt.frame_request("x", "a",
                                                 {"main.py": _BASE}))
 
+# MAIN.PY IS SHOWN WHOLE. This loop used to slice every file at 24000,
+# main.py included, while MAX_FILE_CHARS refused at 100000 -- so every
+# app between the two went in front of the model with its tail missing.
+# Edits survived it (they resolve against the full file); a WHOLE-FILE
+# answer, which the protocol invites whenever a change is too big to
+# edit, came back written from a view that stopped two thirds of the
+# way through. 873 lines is ~28k characters: an ordinary app.
+_LONG = "import ui\n" + "".join("Z%04d = %d\n" % (i, i) for i in range(4000))
+check("a main.py past 24k characters is shown WHOLE, never cut",
+      len(_LONG) > 24000
+      and _LONG.rstrip()[-12:] in _prompt.frame_request("x", "a",
+                                                        {"main.py": _LONG}),
+      "%d chars" % len(_LONG))
+check("...and the cap it IS bounded by refuses rather than truncating",
+      friend_api.MAX_FILE_CHARS > 24000, str(friend_api.MAX_FILE_CHARS))
+# ...while a COMPANION is still capped, because it is context rather
+# than the file the answer resolves against.
+check("a companion past 24k is still cut",
+      _prompt.frame_request("x", "a", {"main.py": _BASE,
+                                       "big.py": _LONG}).count("Z3999") == 0)
+
 print("\n== a companion module in the folder is SEEN and CALLABLE")
 # "music is in beats.py" with beats.py never sent had the model writing
 # its own drum machine from scratch, and `import beats` would have been
