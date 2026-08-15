@@ -60,92 +60,141 @@ import surfer
 import appicon
 import art
 
-# MUST MATCH THE PANEL, and nothing checks it for you at boot.
-# `surfer.init(W, H)` is what sizes surfer's idea of the screen, and the
-# P4 port DELIBERATELY ignores the size it is passed — the panel is what
-# it is. So these two numbers disagreeing with the hardware is not a
-# layout bug, it is a memory bug: surfer composes W-wide rows into the
-# panel's stride, and 1024 into 480 writes 1088 bytes past the end of
-# every row. It boots, prints the banner, and dies a few seconds later
-# somewhere in the Python heap — see drivers/port_p4.c, which now says so
-# on the console rather than letting it happen quietly.
-# THE PANEL ANSWERS WHERE IT CAN; EVERYONE ELSE KEEPS THE DEFAULT.
-# This one file is the desktop, the browser, iOS and two different
-# device panels, so a screen size written down here is right for at most
-# one of them. `c_panel.size()` exists only on the board and reports the
-# SCREEN — what surfer composes — which on the 8.8" is the transpose of
-# the panel's own 480x1920 raster, because the P4 hal turns each dirty
-# rect on the way to the scanout (PANEL_ROT in drivers/port_p4.c).
+# ---- the screen: ASK, never write one down ---------------------------
 #
-# Getting this wrong is not a layout bug. surfer.init(W, H) sizes
-# surfer's idea of the screen while the framebuffer is the panel's, so a
-# disagreement composes W-wide rows into the wrong stride — it boots,
-# banners, and dies seconds later in the Python heap. drivers/port_p4.c
-# shouts about the mismatch on the console; this is how it stops
-# happening in the first place.
-W, H = 1024, 600        # the 7" EK79007, the desktop, web, iOS
-try:
-    import c_panel
-    W, H = c_panel.size()
-except Exception:
-    pass
+# THE MACHINE ANSWERS; this file guesses only where nobody can. It is the
+# desktop, the browser, iOS, and two different device panels, so a screen
+# size written down here is right for at most one of them:
+#
+#   device   `c_panel.size()`  the panel that is actually plugged in
+#   iOS      `c_ios.screen()`  the viewport in UIKit points
+#   web      `c_web.screen()`  the viewport in CSS pixels
+#   desktop  the default below, or TULIP_SCREEN=402x874 to pretend
+#
+# Each reports THE SCREEN — what surfer composes — which on the 8.8" is
+# the transpose of the panel's own 480x1920 raster, because the P4 hal
+# turns each dirty rect on the way to the scanout (PANEL_ROT in
+# drivers/port_p4.c).
+#
+# Getting this wrong is not a layout bug, it is a MEMORY bug.
+# `surfer.init(W, H)` sizes surfer's idea of the screen while the
+# framebuffer is the panel's, so a disagreement composes W-wide rows into
+# the wrong stride — 1024 into 480 writes 1088 bytes past the end of
+# every row. It boots, banners, and dies seconds later somewhere in the
+# Python heap. drivers/port_p4.c shouts about the mismatch on the
+# console; asking is how it stops happening in the first place.
+#
+# The DPI rides along because a pixel is not a length. See SCALE below.
+_DEFAULT = (1024, 600, 169)     # the 7" EK79007, and what a desktop pretends
 
-# A SCREEN SHAPE, not a screen. Apps that want to lay out differently on
-# the 8.8" bar-shaped panel ask this rather than testing for a
-# resolution — midicontrol is the first, and "1920x480" would be a fact
-# about one piece of hardware where "much wider than it is tall" is the
-# thing that actually changes a layout. 4.0 here against the 7"'s 1.71,
-# so 3 separates them with room eitherway.
+
+def _ask_screen():
+    """(w, h, dpi) from whoever on this target actually knows."""
+    for mod, fn in (("c_panel", "size"), ("c_ios", "screen"),
+                    ("c_web", "screen")):
+        try:
+            got = getattr(__import__(mod), fn)()
+        except Exception:       # noqa: BLE001 — not this target, or too early
+            continue
+        if got and len(got) >= 2 and got[0] > 0 and got[1] > 0:
+            return (int(got[0]), int(got[1]),
+                    int(got[2]) if len(got) > 2 and got[2] else _DEFAULT[2])
+    # ...and the desktop, where the window is whatever we ask for and so
+    # is the one target that can PRETEND to be any of the others.
+    # TULIP_SCREEN=402x874 boots the machine an iPhone's shape without an
+    # iPhone, which is the only way most of this gets tested at all.
+    # os.getenv is unix-only (the esp32 port has no environment), and the
+    # loop above has already answered on every target that is not unix.
+    try:
+        w, h = os.getenv("TULIP_SCREEN").lower().split("x")
+        return int(w), int(h), int(os.getenv("TULIP_DPI") or _DEFAULT[2])
+    except Exception:           # noqa: BLE001 — unset, or not a size
+        return _DEFAULT
+
+
+W, H, DPI = _ask_screen()
+
+# ---- ...and what a pixel is WORTH ------------------------------------
+#
+# A PIXEL IS NOT A LENGTH, and every hit box in this machine is really a
+# statement about a fingertip: 6.9 mm is Apple's floor, 9.0 Google's, and
+# a fingertip patch is 8-10. Those are millimetres, so the pixel count
+# that satisfies them is a fact about the SCREEN — 54 px is 8.1 mm on the
+# 7" panel (169 dpi) and 6.1 on the 8.8" (224), which is under the floor
+# on a panel with FINER pixels. The bar used to answer that with a
+# hardcoded 1.5x for one panel; this is the same answer derived from the
+# thing that actually causes it.
+#
+# So chrome is sized in POINTS and multiplied by SCALE. A point is
+# 1/160 inch — Android's dp, near enough iOS's 1/163 that no target
+# needs to care — and SCALE is px per point:
+#
+#   7" 1024x600    169 dpi -> 1.06 -> 1.0     (unchanged)
+#   8.8" 1920x480  224 dpi -> 1.40 -> 1.5     (was a hardcoded hack)
+#   iPhone, web    points already -> 1.0
+#
+# QUANTISED TO A QUARTER, and that is not tidiness. Two things here are
+# baked pictures at a fixed size — the task bar's icons, an app's 32 px
+# icon — and a sprite scaled by 1.06 is a soft picture with a seam in it
+# for no visible gain, where 1.5 is a scale the eye reads as deliberate.
+# It also keeps `px()` from rounding two things sized off one constant to
+# a pixel apart. The quarter step lands the 8.8" on exactly the 1.5 that
+# was arrived at by eye, which is the check on the arithmetic.
+SCALE = max(1.0, int(DPI / 160.0 * 4 + 0.5) / 4.0)
+
+
+def px(n):
+    """Points -> pixels on this screen. Rounded once, here."""
+    return int(n * SCALE + 0.5)
+
+
+# The screen in POINTS: what a layout that wants to be about FINGERS
+# rather than about pixels should ask. Apps still draw in pixels — ui.W
+# and ui.H — and on every target but the 8.8" the two are the same number.
+W_PT, H_PT = int(W / SCALE), int(H / SCALE)
+
+# SCREEN SHAPES, not screens. An app that lays out differently on the
+# 8.8" bar or on a phone held upright asks these rather than testing for
+# a resolution: "1920x480" is a fact about one piece of hardware where
+# "much wider than it is tall" is the thing that actually changes a
+# layout. midicontrol was the first to want WIDE; the task bar is the
+# first to want TALL.
+#
+# 3 separates the 8.8"'s 4.0 from the 7"'s 1.71 with room either way.
+# TALL is just PORTRAIT and deliberately not a ratio to match: a phone
+# is 2.2 and an iPad 1.4, and both want the same answer — lay out down
+# the screen, and expect no room across it. Nothing decides a WIDTH from
+# this; the bar measures the room it actually has.
 WIDE = W >= 3 * H
+TALL = H > W
 
 # The task bar owns the bottom strip and is ALWAYS on screen, so an app's
 # screen is this tall. Apps should lay out against APP_H; anything drawn
 # below it is behind the bar. (W is unchanged — the bar is full width.)
-# 54, not 40. At the panel's 169 dpi a pixel is 0.15 mm, so a 40px bar
-# made every target in it 6.0 mm TALL at best — under Apple's 6.9 mm
-# floor and well under Google's 9.0, against a fingertip patch of 8-10.
-# Vertical is the binding constraint: nothing in the bar can be taller
-# than the bar, so no amount of invisible margin fixes it. 54 buys 8.1 mm
-# and costs 14px of app height (546, 2.5%), which is the Windows 95 trade
-# this bar already made once — it went 34 -> 40 for the same reason.
 #
-# ...AND ON THE 8.8" IT IS TWICE THAT AND GETS OUT OF THE WAY. That
-# panel is 1920x480 over about 219 x 68 mm, so a pixel is 0.14 mm across
-# and 0.14 mm down — FINER than the 7"'s 0.15 — and the same 54 px that
-# bought 8.1 mm there buys 7.6 here, back under Google's floor. The
-# usual answer is to spend more pixels on the bar, and the usual answer
-# is wrong on this panel: 480 rows is all there is, and a bar big enough
-# to hit comfortably (108 px, 15.3 mm) is 22% of the machine.
+# 54 POINTS, not 40 and not 54 pixels. At the 7" panel's 169 dpi a pixel
+# is 0.15 mm, so a 40px bar made every target in it 6.0 mm TALL at best —
+# under Apple's 6.9 mm floor and well under Google's 9.0, against a
+# fingertip patch of 8-10. Vertical is the binding constraint: nothing in
+# the bar can be taller than the bar, so no amount of invisible margin
+# fixes it. 54 pt buys 8.6 mm on any screen that reports its dpi
+# honestly, and costs 54 px of app height on the 7" (2.5%) — the Windows
+# 95 trade this bar already made once, going 34 -> 40 for this reason.
 #
-# So it is big AND it is transient — the phone's bargain rather than
-# Windows 95's. APP_H is the WHOLE screen, the bar OVERLAYS the bottom
-# of it, and it slides away ten seconds after boot; two fingers swiped
-# up from the bottom edge bring it back.
-#
-# What that costs is exactly what the reserved strip was built to avoid:
-# chrome over a running app is a rectangle the app damages every frame
-# and the bar has to be repaired over the top of (surf_damage_above).
-# The trade is that it is only paid while the bar is SHOWN, which is a
-# few seconds at a time, and while it is hidden there is no chrome on
-# the screen at all — cheaper than the strip, not dearer. On a panel
-# with room to reserve, reserving is still right, which is why the 7"
-# is untouched.
-if WIDE:                            # the 8.8" strip, landscape
-    BAR_SCALE = 1.5                 # ...and everything IN it, or a tall
-                                    # strip is just small buttons with
-                                    # more air around them. 2 was tried
-                                    # first and was more bar than the
-                                    # 480 rows can spare.
-    BAR_H = int(54 * BAR_SCALE)
-    BAR_HIDE_MS = 10000             # 0 = always on screen
-else:
-    BAR_H = 54
-    BAR_SCALE = 1
-    BAR_HIDE_MS = 0
+# It was a hardcoded 1.5x on the 8.8" and an auto-hide with it. The 1.5
+# is now what SCALE derives on its own; the auto-hide is gone. It bought
+# the strip's 81 rows back out of 480 by sliding the bar away ten seconds
+# after boot, and the price was a two-finger swipe to get it back — a
+# gesture the app underneath also sees, on the one panel whose apps are
+# most cramped. Always-on is what every other target does and what the
+# reserved strip was designed around; the 8.8" gets 399 rows and the same
+# machine as everywhere else.
+BAR_H = px(54)
 
-# An overlaid bar gives the app the whole screen; a reserved one does
-# not. Apps lay out against this either way and need know nothing else.
-APP_H = H if BAR_HIDE_MS else H - BAR_H
+# An app's screen. The bar is reserved rather than overlaid, on every
+# target, so this is simply what is left. Apps lay out against it and
+# need know nothing else.
+APP_H = H - BAR_H
 
 # What the host loop paces itself to when no app has asked for something
 # else. NOT a preference: surfer.frame_rate(0) means UNCAPPED, and with
@@ -1412,9 +1461,6 @@ def tick():
     """One frame for the active app. The host calls this; an app that
     returns False from frame() is asking to quit."""
     _bar().tick()
-    _bar().autohide_tick()   # the slide, its deadline, and the two-finger
-                             # swipe that summons it back. A no-op on a
-                             # panel whose strip is reserved.
     launcher_tick()
     alert_tick()
     pick_tick()
@@ -2001,17 +2047,15 @@ def _quit_current():
 # Styled from the TASK BAR's palette rather than a colour scheme of its
 # own (it used to be a purple panel on a grey bar), so a user who
 # recolours the bar recolours this with it.
-# ...and the LAUNCHER scales with the bar it comes out of, or a 1.5x
-# strip opens a 1x menu and the thing you tap in the menu is smaller
-# than the thing you tapped to get there. Same _px rounding as the bar
-# (taskbar._px), one decimal place of scale, ints out.
-def _px(n):
-    return int(n * BAR_SCALE + 0.5)
+# ...and the LAUNCHER is in POINTS like the bar it comes out of, or a
+# 1.5x strip opens a 1x menu and the thing you tap in the menu is
+# smaller than the thing you tapped to get there.
+_px = px
 
 
 # The launcher's own face, up with everything else — a 12px name in a
 # 72px row is the same mismatch the bar had.
-ROW_FACE = FONT_MID if BAR_SCALE > 1 else FONT_SMALL
+ROW_FACE = FONT_MID if SCALE > 1 else FONT_SMALL
 
 PANEL_W = _px(240)
 # 48, not 28. 28px is 4.2 mm on the panel and the list is the one place
@@ -2255,8 +2299,8 @@ def _launch_row(parent, x, y, name, kind, p):
     ico = appicon.node(name, _px(8), (ROW_H - isz) // 2, default=True)
     ind = _px(10)
     if ico is not None:
-        if BAR_SCALE != 1:
-            ico.scale = BAR_SCALE
+        if SCALE != 1:
+            ico.scale = SCALE
         row.add(ico)
         ind = _px(8) + isz + _px(10)
     row.add(surfer.label(name[:24], ind, (ROW_H - _px(12)) // 2, p.text,

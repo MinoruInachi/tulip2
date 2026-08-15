@@ -201,6 +201,26 @@ async function main() {
       .test(stamp), "the banner says which build this is", stamp);
     check(/\bweb\b/.test(stamp), "...and that it is the web build", stamp);
 
+    // ---- THE MACHINE IS THE SIZE OF THE VIEWPORT ---------------------
+    // The page measures the box and publishes __tulip_screen; ui.py asks
+    // for it (c_web.screen) while it is being imported, which is before
+    // surfer.init and so before there is any way to change the answer.
+    // Getting this wrong is invisible in a screenshot — a 1024x600
+    // machine scaled into a phone looks like a machine, just a small
+    // one — so the check is that the two NUMBERS agree, in both
+    // directions: the canvas the browser made, and the screen Python
+    // believes it has.
+    page.console.length = 0;
+    await page.py("import ui\nprint('SCREEN', ui.W, ui.H, ui.SCALE)");
+    await sleep(200);
+    const screen = page.console.find((l) => l.startsWith("SCREEN ")) || "";
+    const want = await page.eval(
+      `JSON.stringify([canvas.width, canvas.height])`);
+    const [cw, ch] = JSON.parse(want || "[0,0]");
+    check(screen.trim() === `SCREEN ${cw} ${ch} 1.0`,
+          "the machine is the size of the canvas the page made",
+          `${screen.trim()} | canvas ${cw}x${ch}`);
+
     const traceback = page.console.filter((l) => /Traceback|Error:/.test(l));
     check(traceback.length === 0, "no traceback during boot", traceback[0] || "");
     check(page.errors.length === 0, "no JS exception during boot", page.errors[0] || "");

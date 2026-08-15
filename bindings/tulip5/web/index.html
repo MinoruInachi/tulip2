@@ -48,6 +48,12 @@
     --sar: env(safe-area-inset-right, 0px);
     --hw: 44px;                      /* room kept for the hardware strip */
     --pad: 0px;                      /* room kept for the virtual pad */
+    /* The machine's own size in canvas pixels. fit_canvas() measures the
+       real one before the wasm loads and writes both; these two are what
+       the page looks like for the instant before that, and what it falls
+       back to if the measurement ever comes out nonsense. */
+    --cw: 1024;
+    --ch: 600;
   }
   html, body { margin: 0; background: #12141a; height: 100%; }
   body { display: flex; flex-direction: column; align-items: center;
@@ -70,23 +76,36 @@
      pixels, and unchecking the box gives them straight back. */
   body.pad { --pad: 168px;           /* d-pad 148 + 10 above and below */
              padding-bottom: calc(var(--sab) + var(--pad)); }
-  /* THE CANVAS IS ALWAYS 1024x600 OF PIXELS and is only ever SCALED to
-     fit — surfer renders one framebuffer at one size, and stretching it
-     in CSS keeps every layout number in the whole system true. The
-     smaller of "as wide as the viewport" and "as tall as it" is what
-     fits in both orientations without cropping either. Emscripten's SDL
-     scales pointer coordinates by the canvas rect, so taps still land
-     where they look. */
+  /* THE CANVAS IS THE VIEWPORT, MEASURED ONCE, and after that it is a
+     fixed number of pixels that is only ever SCALED to fit. It used to
+     be 1024x600 always, which made a phone a 1024x600 machine shrunk
+     to a third of its size — every layout number in the system true,
+     and none of them the right size for the screen it was on. Now the
+     page measures the box the machine gets (fit_canvas below), the
+     machine is BUILT that size, and one canvas pixel is one CSS pixel
+     — which is what makes a point a point here.
+
+     The aspect ratio comes from that measurement rather than being
+     written down, so ROTATING letterboxes instead of cropping: surfer
+     renders one framebuffer at one size for the life of the page, and
+     the min() below is what keeps it inside whatever the viewport
+     became. Emscripten's SDL scales pointer coordinates by the canvas
+     rect, so taps still land where they look.
+
+     `pixelated`, because at devicePixelRatio 3 an unscaled canvas is an
+     exact 3x and smoothing it is three pixels of blur on every stroke
+     of a bitmap font. */
   canvas { outline: none; display: block;
+           image-rendering: pixelated;
            width: min(calc(100vw - var(--sal) - var(--sar)),
                       calc((100vh - var(--hw) - var(--pad)
                             - var(--sat) - var(--sab))
-                           * 1024 / 600));
+                           * var(--cw) / var(--ch)));
            width: min(calc(100dvw - var(--sal) - var(--sar)),
                       calc((100dvh - var(--hw) - var(--pad)
                             - var(--sat) - var(--sab))
-                           * 1024 / 600));
-           height: auto; aspect-ratio: 1024 / 600;
+                           * var(--cw) / var(--ch)));
+           height: auto; aspect-ratio: var(--cw) / var(--ch);
            touch-action: none; }   /* no double-tap zoom over the machine */
   #status { position: fixed; top: 8px; left: 12px; color: #78808f;
             font: 13px system-ui; }
@@ -259,6 +278,48 @@
 
   const status = document.getElementById("status");
   const canvas = document.getElementById("canvas");
+
+  // ---- HOW BIG THE MACHINE IS ------------------------------------
+  //
+  // Measured HERE, before the wasm loads, because ui.py asks for it
+  // (c_web.screen) while it is being imported — which is before
+  // surfer.init and therefore before there is any way to change the
+  // answer. One canvas pixel is one CSS pixel, so a phone in portrait
+  // boots a 402-wide machine rather than a 1024-wide one scaled to a
+  // third of its size.
+  //
+  // WHAT IS SUBTRACTED IS WHAT THE MACHINE DOES NOT GET: the hardware
+  // strip, the virtual pad's band if it is up, and the safe-area
+  // insets — the same four numbers the canvas CSS reserves, read off
+  // the same custom properties so the two cannot disagree.
+  //
+  // ONCE. A resize or a rotate does NOT re-measure: surfer's
+  // framebuffer is allocated at init and every layout number in every
+  // running app came from it, so the honest response to a rotate is
+  // the letterbox the CSS already does. A phone that boots in portrait
+  // is a portrait machine until it is reloaded.
+  function fit_canvas() {
+    const cs = getComputedStyle(document.documentElement);
+    const num = (n) => parseFloat(cs.getPropertyValue(n)) || 0;
+    const w = Math.round(window.innerWidth - num("--sal") - num("--sar"));
+    const h = Math.round(window.innerHeight - num("--hw") - num("--pad")
+                         - num("--sat") - num("--sab"));
+    // A viewport nobody could use is a measurement gone wrong (a hidden
+    // tab reports 0), and booting a 0-wide machine is a crash rather
+    // than a small screen. Fall back to what every build did before.
+    if (!(w >= 240 && h >= 240))
+      return [1024, 600];
+    return [w, h];
+  }
+  const [SCREEN_W, SCREEN_H] = fit_canvas();
+  canvas.width = SCREEN_W;
+  canvas.height = SCREEN_H;
+  document.documentElement.style.setProperty("--cw", SCREEN_W);
+  document.documentElement.style.setProperty("--ch", SCREEN_H);
+  // What drivers/web_ui.c reads. An array rather than a call, so there
+  // is nothing to get wrong about when it is safe to ask.
+  globalThis.__tulip_screen = [SCREEN_W, SCREEN_H];
+
   const Module = await createMicroPythonModule({
     canvas,
     // emscripten's loader asks for the binary by its build-time name;

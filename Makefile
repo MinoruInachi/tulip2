@@ -651,9 +651,23 @@ test-pick: mac $(TASKBAR_ASSETS) $(EDITOR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) $(abspath tools/test_pick.py)
 
+# AT THREE SCREEN SHAPES, and that is the point of the loop rather than
+# thoroughness for its own sake: the bar's numbers are all derived now —
+# how many slots fit, how wide they are, how tall the strip is — and a
+# derivation is only as good as the shapes it was tried on. The 7" panel
+# (and the desktop, and a laptop browser), the 8.8" strip at 1.5 px per
+# point, and a phone held upright, where the bar fits ONE slot and pages
+# a dozen apps through it. TULIP_SCREEN is read in ui.py at import, so
+# each shape is its own process.
+TASKBAR_SHAPES := 1024x600:169 1920x480:224 402x874:163
+
 test-taskbar: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
-	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
-		$(MPY_RUN) $(abspath tools/test_taskbar.py)
+	@for shape in $(TASKBAR_SHAPES); do \
+		echo "---- $${shape%%:*} ----"; \
+		cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+			TULIP_SCREEN=$${shape%%:*} TULIP_DPI=$${shape##*:} \
+			$(MPY_RUN) $(abspath tools/test_taskbar.py) || exit 1; \
+	done
 
 # the file manager, headless, and it runs in a SCRATCH DIRECTORY because
 # it deletes things: fs.setup() chdirs into the user's real Tulip

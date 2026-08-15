@@ -141,6 +141,9 @@ endif        # ---- end of the desktop-only AMY block ----
 # prompt survives a reload. -lidbfs.js rides the variant's JSFLAGS.
 ifeq ($(SURFER_WEB),1)
 SRC_USERMOD_C += $(TULIP5_DIR)/drivers/fs_web.c
+# ...and the one thing about the SCREEN only the page can answer: how
+# big the canvas it made is. ui.py asks before surfer.init.
+SRC_USERMOD_C += $(TULIP5_DIR)/drivers/web_ui.c
 # Web MIDI, behind the same surface c_amy offers elsewhere, so midi.py
 # needs no branch above it. Independent of AMY on purpose: a browser can
 # have a controller plugged in with no audio engine built.

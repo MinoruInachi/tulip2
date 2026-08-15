@@ -1956,7 +1956,15 @@ def draw_header():
             grid.set_cells(LOGO_X + i, r, art[i:j], fg, bg)
             i = j
     grid.set_cells(TEXT_X, 1, TITLE[:COLS - TEXT_X], C_INK, C_BG)
-    put(TEXT_X, 2, BLURB[:COLS - TEXT_X], C_ORANGE, C_BG)
+    # THE TAGLINE GOES RATHER THAN GETS CUT. On a phone-shaped screen
+    # there are 40 columns and the logo has taken 21 of them, so
+    # `i can help you write tulip apps!` arrived as `i can help you
+    # write tuli` — which does not read as a screen too narrow for a
+    # joke, it reads as a program that has lost its footing. The title
+    # above says what this is; the tagline is what you can afford to
+    # lose, so it draws whole or not at all.
+    if dwidth(BLURB) <= COLS - TEXT_X:
+        put(TEXT_X, 2, BLURB, C_ORANGE, C_BG)
 
 
 def shorten(path, width):
@@ -2110,13 +2118,37 @@ def draw_caret():
         grid.set_cell(x, row, under, C_INK, C_BG)
 
 
-LEGEND = ("Enter send   PgUp/PgDn scroll   ^L clear   ^Q quit   "
+# In the order it is worth losing: the last item goes first. `Enter
+# send` is the one thing somebody who has never seen this app needs, and
+# `/help for more` is what they reach next; the rest are reminders.
+#
+# WRITTEN AS ITEMS BECAUSE THE SCREEN IS NOT ONE WIDTH ANY MORE. It was
+# a single string cut with `LEGEND[:COLS - MARGIN]`, which on a
+# 40-column phone screen cut mid-word AND ran under the `[live]` marker
+# drawn at the right of the same row — two truncations that read as one
+# corrupt line. Now the row takes whole items while they fit in what
+# the marker leaves.
+LEGEND = ("Enter send", "PgUp/PgDn scroll", "^L clear", "^Q quit",
           "/help for more")
+GAP = "   "
+
+
+def legend_for(room):
+    """As much of the legend as fits in `room` columns, whole items only."""
+    out = ""
+    for item in LEGEND:
+        nxt = item if not out else out + GAP + item
+        if len(nxt) > room:
+            break
+        out = nxt
+    return out
 
 
 def draw_status():
     grid.set_cells(0, R_STATUS, BLANK, C_DIM, C_BG)
-    grid.set_cells(MARGIN, R_STATUS, LEGEND[:COLS - MARGIN], C_DIM, C_BG)
+    tail_w = len("[live]") + len(GAP)
+    grid.set_cells(MARGIN, R_STATUS, legend_for(COLS - MARGIN * 2 - tail_w),
+                   C_DIM, C_BG)
     # ...and, on the right, whether you are looking at the live end of
     # the transcript. A scrolled-back chat that then says nothing when a
     # reply arrives is a bug report waiting to happen.

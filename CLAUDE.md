@@ -418,6 +418,123 @@ itself.
 
 Its one caller today is the twelve-app ceiling, below.
 
+## One machine, several screens
+
+There is no such thing as "the screen" any more. The same Python boots on
+a 7" 1024x600 panel, an 8.8" 1920x480 strip, a desktop window, a browser
+tab somebody has made any shape at all, and an iPhone held upright at
+402x874 — so **a screen size written down anywhere is right for at most
+one of them**, and every number that used to be a pixel count is now
+either measured or derived.
+
+**THE MACHINE ASKS AT BOOT.** `ui.py` walks a short list and takes the
+first answer, before `surfer.init` and therefore before anything is
+drawn:
+
+| | | |
+|---|---|---|
+| device | `c_panel.size()` | the panel that is plugged in, and on the 8.8" that is the TRANSPOSE of its 480x1920 raster — the P4 hal turns each dirty rect on the way to the scanout (`PANEL_ROT`) |
+| iOS | `c_ios.screen()` | the viewport in UIKit points, less the key bar and the safe areas |
+| web | `c_web.screen()` | the viewport in CSS pixels, measured by the page |
+| desktop | the default | 1024x600 — or `TULIP_SCREEN=402x874` to pretend |
+
+Getting it wrong is **not a layout bug, it is a memory bug**: surfer
+composes W-wide rows into the panel's stride, so 1024 into 480 writes
+1088 bytes past the end of every row, boots, banners, and dies seconds
+later somewhere in the Python heap. Asking is how that stops being
+possible in the first place.
+
+**AND A PIXEL IS NOT A LENGTH.** Every hit box in this machine is really
+a claim about a fingertip — 6.9 mm is Apple's floor, 9.0 Google's, a
+fingertip patch is 8-10 — and the pixel count that satisfies those is a
+fact about the SCREEN. 54 px is 8.1 mm on the 7" panel at 169 dpi and
+6.1 mm on the 8.8" at 224, which is UNDER the floor on the panel with
+the finer pixels. So chrome is sized in **points** and multiplied by
+`ui.SCALE`:
+
+```python
+ui.W, ui.H       the framebuffer, in pixels — what apps draw in
+ui.W_PT, ui.H_PT the same screen in points — what layout should think in
+ui.SCALE         pixels per point
+ui.px(54)        one and the other
+```
+
+A point is **1/160 inch** — Android's dp, near enough iOS's 1/163 that
+no target needs to care — and SCALE is **quantised to a quarter**. That
+is not tidiness: two things here are baked pictures at a fixed size (the
+bar's icons, an app's 32 px icon) and a sprite scaled by 1.06 is a soft
+picture with a seam in it for no visible gain. The quarter step lands
+the 8.8" on exactly the **1.5 that was arrived at by eye** when that
+panel was brought up, which is the check on the arithmetic:
+
+| | dpi | SCALE |
+|---|---|---|
+| 7" 1024x600, desktop, web, iPhone | 169 / 160 / 163 | **1.0** |
+| 8.8" 1920x480 | 224 | **1.5** |
+
+**THE 1.5 WAS A HACK AND SO WAS THE AUTO-HIDE.** The 8.8" first got a
+`BAR_SCALE = 1.5` written into an `if WIDE:` and, with it, a bar that
+slid off the bottom ten seconds after boot and came back on a two-finger
+swipe — the phone's bargain, bought because 81 rows of 480 is a sixth of
+the machine. The scale is now what SCALE derives on its own. The
+auto-hide is **gone**: the gesture was one the app underneath also saw
+(the bar polled `surfer.touches()` rather than owning a node, precisely
+so it would not steal contacts), on the panel whose apps are most
+cramped, and chrome over a running app is the repaired-every-frame
+rectangle the reserved strip exists to avoid. Every target reserves its
+strip now, the 8.8" included; it gets 399 rows and the same machine as
+everywhere else.
+
+**A SCREEN SHAPE IS NOT A SCREEN.** An app that wants to lay out
+differently asks `ui.WIDE` (the 8.8"'s 4:1, against the 7"'s 1.71 — 3
+separates them with room either way) or `ui.TALL` (simply portrait: a
+phone is 2.2 and an iPad 1.4, and both want the same answer). Neither
+decides a WIDTH — things that need one measure the room they actually
+have. midicontrol was the first to want WIDE; the task bar is the first
+to want TALL.
+
+**WHAT PORTRAIT COST, so far.** The REPL, the tracker and friend came
+out right with no work at all: a textgrid app computes its columns from
+the font's cell and the screen it is given, which is the whole reason
+that format keeps winning here. What needed fixing was everything that
+had a WIDTH written into it —
+
+- **the bar's six slots.** Six was a ceiling on a 1024-wide strip and
+  read as a constant; on a phone it drew six 56 px buttons with the
+  close box on top of the icon and the name elided to `f.`. Slots per
+  page is measured against `MIN_SLOT_W` now and the rest of the apps go
+  on another page, so a phone shows one readable slot and a pager. The
+  pager WRAPS (it always could) and says `<<` only when there are
+  exactly two pages, since with a dozen it only ever goes forward.
+- **`_elide` keeping a letter and a dot whatever it was given.** No room
+  is not one character: a slot that narrow has already said what it can
+  with the icon.
+- **friend's tagline and its status line.** `i can help you write tulip
+  apps!` arrived as `...write tuli`, and the legend was cut mid-word AND
+  drawn under the `[live]` marker at the other end of the same row. The
+  tagline now draws whole or not at all, and the legend takes whole
+  items while they fit.
+
+Still wrong on a phone and knowingly so: **files** puts two panels side
+by side, which is 20 columns each, and its row of operations runs off
+the edge. That wants one panel on a narrow screen, which is a redesign
+rather than a fix.
+
+**`make test-taskbar` runs at all three shapes** — 1024x600, 1920x480,
+402x874 — because a derivation is only as good as the shapes it was
+tried on, and every invariant the bar already had (nothing overlapping,
+nothing past the control area, every button inside the strip, the sunken
+one being the app on screen) is the same at all three. It found four
+things: an assertion that a cascade lands exactly on its folder's arrow
+(true only where there is room for it), a section that quit the apps a
+later section needed, and two taps at a hardcoded (700, 200) which is
+off the right-hand edge of a phone.
+
+**On the desktop, `TULIP_SCREEN=402x874` boots the machine an iPhone's
+shape** (with `TULIP_DPI` beside it), which is how all of the above was
+found without an iPhone. `os.getenv` is unix-only, which is fine — every
+other target has already answered by the time that line is reached.
+
 ## The task bar
 
 `taskbar.py` is a strip along the bottom that is **always there**:
@@ -440,10 +557,12 @@ passes the PHYSICAL `ui.H` to `surfer.init()`, which is the one place the
 bar's own rows have to exist. Anything drawn below APP_H is behind the
 bar. tulip.py sizes the console's rows the same way.
 
-**Everything in the bar is sized in MILLIMETRES, not pixels.** The panel
-is 1024x600 over 7 inches — 169 dpi, so a pixel is 0.15 mm — and the
-numbers that matter are Apple's 6.9 mm floor, Google's 9.0, and a
-fingertip patch of 8-10. At `BAR_H` 40 the close box measured 2.7 x
+**Everything in the bar is sized in POINTS, which is millimetres with
+the arithmetic done for you** — see "One machine, several screens" above
+for what a point is and where SCALE comes from. The 7" panel is 1024x600
+over 7 inches — 169 dpi, so a pixel is 0.15 mm — and the numbers that
+matter are Apple's 6.9 mm floor, Google's 9.0, and a fingertip patch of
+8-10. At `BAR_H` 40 the close box measured 2.7 x
 2.7 mm, about a seventh of a finger, and the two squares 6.3 x 6.0 —
 which was hard to hit ON HARDWARE even though it looks generous in the
 SDL window at 110 dpi. That is the trap: **the desktop window is always
@@ -5277,10 +5396,28 @@ poll() play it — feeding both would sound every injected note twice.
 in Tulip.** Without a viewport meta a phone lays the page out at 980px
 and then clips it: 1024 wide with nothing scrollable means the right
 edge and the task bar are simply gone, which is what the first mobile
-report was. The canvas is always 1024x600 of PIXELS and is only ever
-SCALED — `min(100vw, (100vh - 44px) * 1024/600)` is the smaller of "as
-wide as the viewport" and "as tall as it", so both orientations fit with
-letterboxing and every layout number in the system stays true.
+report was.
+
+**THE CANVAS IS THE VIEWPORT NOW, measured once before the wasm loads.**
+It used to be 1024x600 of pixels always, scaled to fit — every layout
+number in the system true, and none of them the right size for the
+screen they were on, so a phone ran a 1024x600 machine at a third of its
+size. `fit_canvas()` in index.html measures the box the machine gets
+(the viewport less the hardware strip, the virtual pad's band and the
+safe-area insets — the same four numbers the canvas CSS reserves, read
+off the same custom properties so the two cannot disagree), publishes it
+as `__tulip_screen`, and `drivers/web_ui.c` hands it to `ui.py` through
+`c_web.screen()`. One canvas pixel is one CSS pixel, which is what makes
+a point a point here.
+
+**ONCE, and a rotate letterboxes rather than re-measuring**: surfer's
+framebuffer is allocated at init and every layout number in every
+running app came from it, so a phone that boots in portrait is a
+portrait machine until it is reloaded. The CSS keeps the same
+`min(100vw, 100vh * cw/ch)` fit it always had, with the aspect now a
+custom property rather than 1024/600 — and `image-rendering: pixelated`,
+because at devicePixelRatio 3 an unscaled canvas is an exact 3x and
+smoothing it is three pixels of blur on every stroke of a bitmap font.
 `touch-action: none` stops a double tap zooming the machine you are
 trying to press, and the hardware strip hides itself under 480px of
 height — in landscape a phone has no room for chrome, and the machine is
@@ -5543,6 +5680,21 @@ The pieces, and why each exists:
   app with the shell's certificate, entitlements and embedded profile.
   Reinstalls MUST re-sign after every rebundle or devicectl refuses
   with "integrity could not be verified".
+
+- **`c_ios.screen()`** is the viewport in UIKit POINTS, and ui.py asks
+  for it before `surfer.init` — so the machine is sized to the phone
+  rather than the phone being letterboxed around a 1024x600 machine. It
+  runs before SDL has made its window, which is why it walks
+  `connectedScenes` for one UIKit already has (the launch screen's) and
+  falls back to `UIScreen.mainScreen.bounds`: the bounds are available
+  either way, the SAFE-AREA INSETS only from a window. What it subtracts
+  is what the machine will not get — the key bar, the home indicator,
+  the island — and that is not tidiness. surfer fits the framebuffer
+  into what is left and snaps to a whole multiple where it can, so
+  asking for the whole 402x874 of an iPhone lands on 2.72x, which is
+  nearest-neighbour: some rows of a glyph three pixels tall and some
+  four, on every letter. Asking for what is actually free lands on
+  exactly 3.
 
 What the port proved about the shared code: the machine runs unmodified
 — boot, REPL, task bar, AMY with sound, CoreMIDI, real multitouch into
@@ -6182,7 +6334,12 @@ make test-files   # the file manager, in a SCRATCH DIRECTORY because it
                   # was answered no
 make test-taskbar # headless: the bar's slot layout at every app count,
                   # which button is sunken, the close boxes, and that
-                  # the launcher dismisses on a tap anywhere else
+                  # the launcher dismisses on a tap anywhere else -- AT
+                  # THREE SCREEN SHAPES (1024x600, the 8.8" strip, and a
+                  # phone held upright, where the bar fits ONE slot and
+                  # pages a dozen apps through it). Every number in the
+                  # bar is derived now, and a derivation is only as good
+                  # as the shapes it was tried on
 make test-timer   # headless: the screen timers, through the real
                   # ui.tick() with the clock stubbed at ui._frame_dt.
                   # The check that matters is SUSPENSION -- a

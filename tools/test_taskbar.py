@@ -73,10 +73,16 @@ def tap(x, y):
 
 # ---- geometry, from no apps up to more than there are slots ---------------
 #
-# The bar PAGES now: six slots at a time, and the page follows the app on
-# screen — so opening the seventh app does not show seven buttons, it
-# shows page two with one. That is the shape these counts have to be
-# computed from rather than assumed.
+# The bar PAGES now: as many slots at a time as the strip has room for,
+# and the page follows the app on screen — so opening one past the page
+# does not show more buttons, it shows the next page with one. That is
+# the shape these counts have to be computed from rather than assumed.
+#
+# `per_page()` and never SLOTS, because SLOTS is only the CEILING. This
+# driver is run at three screen shapes (see the Makefile) — a 1024x600
+# panel, an 8.8" strip and a phone held upright — and on the last of
+# those the bar fits ONE slot. Every invariant below is the same at all
+# three; only the arithmetic moves.
 made = []
 for n in range(0, taskbar.SLOTS + 3):
     if n:
@@ -84,9 +90,10 @@ for n in range(0, taskbar.SLOTS + 3):
         s.present()
         made.append(s)
     bs = taskbar.layout()
-    pages = (n + taskbar.SLOTS - 1) // taskbar.SLOTS
-    on_page = n - taskbar.page() * taskbar.SLOTS
-    slots = max(0, min(taskbar.SLOTS, on_page))
+    per = taskbar.per_page()
+    pages = (n + per - 1) // per
+    on_page = n - taskbar.page() * per
+    slots = max(0, min(per, on_page))
     pager = 1 if pages > 1 else 0
     check("%d apps: Apps + REPL + %d slots%s"
           % (n, slots, " + pager" if pager else ""),
@@ -112,7 +119,8 @@ names = [nm for nm, _x, _y, _w, _h, _s, _c in taskbar.layout()]
 check("more apps than slots: the bar pages instead of dropping them",
       ">>" in names or "<<" in names, str(names))
 check("...and the page follows the app on screen",
-      taskbar.page() == 1 and made[-1].name in names, str(names))
+      taskbar.page() == (len(made) - 1) // taskbar.per_page()
+      and made[-1].name in names, str(names))
 
 made[0].present()               # back to page one, by switching
 names = [nm for nm, _x, _y, _w, _h, _s, _c in taskbar.layout()]
@@ -128,12 +136,27 @@ tap(pager[1] + pager[3] // 2, pager[2] + pager[4] // 2)
 names = [nm for nm, _x, _y, _w, _h, _s, _c in taskbar.layout()]
 check("tapping >> shows the next page", taskbar.page() == 1, str(names))
 check("...without switching apps", ui.current() is made[0])
-check("...and it says << now", "<<" in names, str(names))
+# The button says where it GOES. With two pages forward and back are the
+# same move, so it names the destination; with more it only ever goes
+# forward, and a "<<" there would be a lie about what tapping it does.
+pages = (len(made) + taskbar.per_page() - 1) // taskbar.per_page()
+check("...and it says which way it goes",
+      ("<<" in names) if pages == 2 else (">>" in names),
+      "%d pages: %s" % (pages, names))
+
+# ...and it WRAPS, which is the whole reason it may be one button: a
+# phone fits one slot, so a dozen apps is a dozen pages and every one of
+# them has to be reachable by tapping the same thing again.
+for _ in range(pages):
+    p2 = [b for b in taskbar.layout() if b[0] in (">>", "<<")][0]
+    tap(p2[1] + p2[3] // 2, p2[2] + p2[4] // 2)
+check("...and walking it all the way round comes home",
+      taskbar.page() == 1, "page %d of %d" % (taskbar.page(), pages))
 
 # ^Tab onto a page the bar is not showing has to bring the bar along, or
 # you are on an app with no button anywhere.
 made[0].present()
-for _ in range(taskbar.SLOTS + 1):
+for _ in range(taskbar.per_page() + 1):
     ui.current().switch()
 cur = ui.current()
 names = [nm for nm, _x, _y, _w, _h, _s, _c in taskbar.layout()]
@@ -178,9 +201,11 @@ check("...without registering it",
       "%d running" % (len(ui.apps()) - 1))
 check("...and it says so in a window too", ui.alert_open())
 names = [nm for nm, _x, _y, _w, _h, _s, _c in taskbar.layout()]
-check("...so the bar never grows a third page",
+# One pager, and never two: with a dozen apps and one slot a page there
+# are twelve pages, and the button that walks them is still one button.
+check("...so the bar never grows a second pager",
       names.count(">>") + names.count("<<") <= 1
-      and len(names) <= taskbar.SLOTS + 3, str(names))
+      and len(names) <= taskbar.per_page() + 3, str(names))
 
 # The tap does NOT destroy the modal from inside its own handler — that
 # is the task bar's rule and this is the same hazard — so it asks, and
@@ -196,7 +221,7 @@ check("quitting them all leaves room again", not ui.full(),
 # ...and the pager goes when it has nothing to page to. A control that
 # can only do nothing is worse than no control — and the page it was
 # showing has to come back with it, or the bar is left on an empty page.
-while len(ui.apps()) - 1 > taskbar.SLOTS:
+while len(ui.apps()) - 1 > taskbar.per_page():
     ui.apps()[-1].quit()
 names = [nm for nm, _x, _y, _w, _h, _s, _c in taskbar.layout()]
 check("one page's worth of apps: no pager",
@@ -208,7 +233,13 @@ check("...with every app on it", len(names) == len(ui.apps()) - 1 + 2,
 
 
 # ---- the sunken button is the app on screen -------------------------------
-for target in (repl, made[0], made[3]):
+#
+# WHICHEVER OF THEM ARE STILL RUNNING. The pager section above quits
+# apps down to one page's worth, and one page on a phone-shaped screen
+# is ONE app — so `made[3]` is a screen whose group was destroyed, and
+# presenting it raises rather than failing a check.
+alive = [s for s in made if s.running]
+for target in (repl, alive[0], alive[-1]):
     target.present()
     down = [nm for nm, _x, _y, _w, _h, s, _c in taskbar.layout() if s]
     want = "REPL" if target is repl else target.name
@@ -225,13 +256,19 @@ plain = [nm for nm, _x, _y, _w, _h, _s, c in taskbar.layout()
          if not c and nm not in (">>", "<<")]
 check("Apps and REPL have no close box", sorted(plain) == ["Apps", "REPL"],
       str(plain))
-check("every app slot has one", len(closeable) == taskbar.SLOTS,
+check("every app slot has one", len(closeable) == taskbar.per_page(),
       str(closeable))
 
 
 # ---- the close box quits ITS app, not the current one ---------------------
-repl.present()
-victim = made[1]
+#
+# ITS OWN, made here. It used to take one of the apps above, which works
+# right up until the screen is narrow enough that the pager section has
+# already quit all but one of them — and then the test is quitting the
+# app every check after it depends on.
+victim = ui.UIScreen("victim")
+victim.present()                   # so it is a slot on the bar...
+repl.present()                     # ...and then a backgrounded one
 name = victim.name
 before = len(ui.apps())
 victim.quit()                      # what the red x calls
@@ -268,6 +305,10 @@ check("...but a key pressed after it still arrives", got == ["x"], str(got))
 
 
 # ---- an exhausted pool must not break switching ---------------------------
+# A LIVE app that is not the one on screen, because present() on the
+# current screen returns early and would rebuild nothing.
+spare = ui.UIScreen("spare")
+repl.present()
 hog = []
 try:
     while True:
@@ -276,7 +317,7 @@ except Exception:
     pass
 ok, detail = True, ""
 try:
-    made[0].present()              # rebuilds the bar with no nodes to be had
+    spare.present()                # rebuilds the bar with no nodes to be had
 except Exception as e:
     ok, detail = False, str(e)
 check("a full node pool does not take down present()", ok, detail)
@@ -354,7 +395,10 @@ check("...and lines up with the tulip button", px == taskbar.apps_x(),
 
 # tapping anywhere outside puts it away: the app area, the bar, and the
 # tulip button itself (which toggles)
-tap(700, 200)
+# Somewhere in the app area that is not the panel — DERIVED, because
+# (700, 200) is off the right-hand edge of a phone-shaped screen and a
+# tap that lands nowhere closes nothing.
+tap(ui.W - 20, ui.APP_H // 3)
 check("a tap on the app area closes it", ui._popup[0] is None)
 reopen()
 tap(ui.W - 60, ui.APP_H + 20)
@@ -408,11 +452,16 @@ row_tap("Games")
 sub = ui.launcher_sub()
 check("tapping another folder switches the cascade",
       sub is not None and sub[0] == "Games" and "nes" in sub[2], str(sub))
-# Games is short and low enough that no clamp applies: the cascade's
-# top IS its folder row — the arrow it came out of.
+# The cascade comes out of its folder's ARROW, clamped to the screen —
+# and where there is room the clamp does nothing, so the two are one
+# rule rather than two. This used to assert the unclamped answer for
+# Games on the grounds that it is short and low enough, which is a fact
+# about a 1024x600 screen: on the 8.8" strip the whole machine is 399
+# rows and the clamp is what answers.
 _row_y = _py0 + 6 + _names.index("Games") * ui.ROW_H
-check("...coming out of its own arrow exactly",
-      sub[1][1] == _row_y, str((sub[1][1], _row_y)))
+_want = max(10, min(_row_y, ui.APP_H - sub[1][3]))
+check("...coming out of its own arrow, as far as the screen allows",
+      sub[1][1] == _want, str((sub[1][1], _want)))
 row_tap("Dev")
 sub = ui.launcher_sub()
 # READ OFF THE TABLE, never written down here. This said
@@ -431,7 +480,7 @@ row_tap("Games")                          # ...and stand Games back up,
 row_tap("Games")
 check("tapping it again folds it", ui.launcher_sub() is None)
 row_tap("Demos")
-tap(700, 200)
+tap(ui.W - 20, ui.APP_H // 3)
 check("a tap on the app area closes panel AND cascade",
       ui._popup[0] is None and ui.launcher_sub() is None)
 
@@ -458,7 +507,7 @@ finally:
 ui.close_launcher()
 
 # and a row for a RUNNING app switches to it rather than starting a second
-target = made[0]
+target = spare
 target_name = target.name
 reopen()
 row = [n for n, _k in ui.launcher_rows()]

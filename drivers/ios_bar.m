@@ -193,6 +193,48 @@ static void place_bar(void)
     surf_host_chrome_q16 = sh > 0 ? (int)((h * 65536.0) / sh) : 0;
 }
 
+/* THE SCREEN, IN POINTS, AND BEFORE ANYTHING IS DRAWN ON IT.
+ *
+ * `ui.py` asks this (through c_ios.screen) to size the machine itself,
+ * so it runs BEFORE surfer.init and therefore before SDL has made its
+ * window. UIKit has: the app is already up — main_ios.c hands to
+ * SDL_UIKitRunApp and MicroPython starts from its callback — so a
+ * window exists for the launch screen even though SDL's is not made
+ * yet. Its safe-area insets are the ones that matter, and UIScreen
+ * carries none, hence the walk before the fallback.
+ *
+ * WHAT IS SUBTRACTED IS WHAT THE MACHINE WILL NOT GET: this bar, the
+ * home indicator under it, and the island at the top. That is not
+ * tidiness — surfer FITS the framebuffer into what is left and scales
+ * by whole multiples where it can (hal_sdl's update_view). Ask for the
+ * whole 402x874 of an iPhone and the fit lands on 2.72x, which is
+ * nearest-neighbour: some rows of a glyph three pixels tall and some
+ * four, on every letter on the screen. Ask for what is actually free
+ * and it lands on exactly 3, which is the difference between a crisp
+ * machine and a slightly smeared one.
+ */
+void tulip_ios_screen(int *w, int *h)
+{
+    CGRect b = UIScreen.mainScreen.bounds;
+    UIEdgeInsets safe = UIEdgeInsetsZero;
+    for (UIScene *s in UIApplication.sharedApplication.connectedScenes) {
+        if (![s isKindOfClass:[UIWindowScene class]])
+            continue;
+        for (UIWindow *cand in ((UIWindowScene *)s).windows) {
+            if (cand.bounds.size.height > 0) {
+                b = cand.bounds;
+                safe = cand.safeAreaInsets;
+                break;
+            }
+        }
+    }
+    CGFloat used = BAR_H + safe.bottom + safe.top;
+    *w = (int)b.size.width;
+    *h = (int)(b.size.height - used);
+    if (*h < 120)               /* a screen this small is a wrong answer */
+        *h = (int)b.size.height;
+}
+
 void tulip_ios_bar_show(void)
 {
     if (bar)
