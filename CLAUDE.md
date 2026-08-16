@@ -6764,6 +6764,28 @@ house font cannot push it off again, and `world_field_y` reports where
 the fields landed because a test cannot ask a node where it is on the
 screen.
 
+**"7 THINGS UP HERE" IS A BUTTON, AND WHAT IT DOES IS A SEARCH.**
+Tapping it puts `from:appdriver` IN THE SEARCH BOX and runs it — not a
+filter the app is silently in. That distinction is the whole design: a
+query term is something you can READ, edit (`from:pokey drums`), clear
+and re-run, and the board goes on saying why it is showing what it is
+showing. A hidden filter mode is the same list with no way back out of
+it and nothing on screen admitting it is on. atlas made the same call
+about its size filters, which are terms in the box as well as sliders.
+
+`worldstore.parse_query` is the parser and it is its own function so a
+test can call it: `from:` is pulled out wherever it appears and
+whatever its case, the words either side stay words, `fromage` is a
+word, and TWO of them mean the LAST — two owners is always the empty
+set, so the alternative is a query that cannot match anything. The name
+is matched case-insensitively, the way sign-in and `/person/{name}`
+match one, because the name being tapped came off a card.
+
+The count is drawn in the name's own colour with a `>` on the end,
+because a line of grey type does not say it can be tapped — and a
+label's colour is baked when the node is made (rally's rule), so that
+had to be decided at build time rather than when the card opens.
+
 **A ROW'S OWNER COLUMN IS ITS OWN GROUP OVER THE ROW'S**, because a hit
 walks UP: the row's handler is that group's ancestor, so a tap that
 misses the name still opens the item and one that lands on it opens the

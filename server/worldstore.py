@@ -575,19 +575,56 @@ _ITEM_SQL = ("SELECT i.*, p.name AS owner_name FROM item i"
 _NEWEST = (" i.id IN (SELECT MAX(id) FROM item GROUP BY owner, name)")
 
 
+def parse_query(q: str) -> tuple[str, str]:
+    """-> (words, owner). `from:pokey` filters by WHO uploaded it.
+
+    A FILTER IN THE QUERY BOX, atlas's rule for the same reason: the
+    board's search is one text field, and "everything by this person" is
+    the second thing anybody wants from it — tapping their name on a
+    card is how you ask, and the box is then showing WHAT it asked so
+    the search is one you can read, edit and re-run rather than a mode
+    the app is silently in.
+
+    `from:` is stripped wherever it appears and whatever its case, and
+    the words either side of it stay words: `from:pokey drums` is that
+    person's drums. Only the LAST one counts if somebody types two —
+    two owners is always the empty set, so the alternative is a query
+    that cannot match anything, and quietly meaning the last is what
+    every search box does.
+    """
+    words, owner = [], ""
+    for tok in (q or "").split():
+        if len(tok) > 5 and tok[:5].lower() == "from:":
+            owner = tok[5:]
+        else:
+            words.append(tok)
+    return " ".join(words), owner
+
+
 def items(limit: int = 60, offset: int = 0, q: str = "") -> dict:
     c = _conn()
     try:
         args: list = []
         where = " WHERE" + _NEWEST
+        q, owner = parse_query(q)
+        if owner:
+            # Matched the way sign-in matches a name and the way
+            # `/person/{name}` looks one up — case-insensitively — so a
+            # name tapped off a card finds that person whatever case it
+            # was typed in. `p` is already joined by _ITEM_SQL, but the
+            # COUNT below is over `item` alone, so this goes through the
+            # person table by subquery rather than by the join.
+            where += (" AND i.owner IN (SELECT id FROM person"
+                      " WHERE lname=?)")
+            args.append(owner.strip().lower())
         if q:
             where += " AND (i.name LIKE ? OR i.descr LIKE ?)"
-            args = ["%" + q + "%", "%" + q + "%"]
+            args += ["%" + q + "%", "%" + q + "%"]
         total = c.execute("SELECT COUNT(*) FROM item i" + where,
                           args).fetchone()[0]
         rows = c.execute(
             _ITEM_SQL + where + " ORDER BY i.ts DESC LIMIT ? OFFSET ?",
-            args + [max(1, min(limit, 200)), max(0, offset)]).fetchall()
+            list(args) + [max(1, min(limit, 200)), max(0, offset)]).fetchall()
         return {"total": int(total),
                 "items": [_item_dict(r) for r in rows]}
     finally:

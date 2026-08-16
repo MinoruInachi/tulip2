@@ -267,6 +267,48 @@ with c:                                     # fires the startup hook
     check("...and it can be cleared again",
           c.get("/api/world/person/brian").json()["person"]["about"] == "")
 
+    # ---- `from:` in the search box --------------------------------------
+    #
+    # A FILTER IN THE QUERY, not a mode the app is silently in: tapping
+    # somebody's count on their card puts `from:pokey` in the box and
+    # runs it, so what you get is a search you can read, edit and clear.
+    _p = ws.parse_query
+    check("from: is pulled out of the words", _p("from:brian") == ("", "brian"))
+    check("...whatever its case", _p("FROM:Brian") == ("", "Brian"))
+    check("...leaving the words either side of it",
+          _p("drums from:brian loops") == ("drums loops", "brian"),
+          str(_p("drums from:brian loops")))
+    check("...and a bare word that merely starts with from is a word",
+          _p("fromage") == ("fromage", ""))
+    check("...and `from:` with nothing after it is not a filter",
+          _p("from:") == ("from:", ""), str(_p("from:")))
+    check("...and two of them mean the last, since two owners match none",
+          _p("from:a from:b") == ("", "b"), str(_p("from:a from:b")))
+
+    r = c.get("/api/world/files?q=from:brian")
+    _mine = r.json()["items"]
+    check("a from: search returns that person's things",
+          _mine and all(i["owner"] == "brian" for i in _mine),
+          str([i["owner"] for i in _mine[:4]]))
+    check("...and the total counts only those",
+          r.json()["total"] == len(_mine), str(r.json()["total"]))
+    check("...matched case-insensitively, as a tapped name is",
+          len(c.get("/api/world/files?q=from:BRIAN").json()["items"])
+          == len(_mine))
+    check("...and somebody with nothing up gets an empty list, not an error",
+          c.get("/api/world/files?q=from:nobody-at-all").json()["items"] == [])
+    # ...AND IT COMBINES, which is what makes it a term rather than a mode.
+    _one = _mine[0]["name"] if _mine else ""
+    if _one:
+        r = c.get("/api/world/files?q=from:brian %s" % _one)
+        check("...and words beside it still narrow the search",
+              all(i["owner"] == "brian" for i in r.json()["items"])
+              and any(i["name"] == _one for i in r.json()["items"]),
+              str([i["name"] for i in r.json()["items"]][:4]))
+        r = c.get("/api/world/files?q=from:shorty %s" % _one)
+        check("...so a name that owns nothing narrows it to nothing",
+              r.json()["items"] == [], str(r.json()["items"]))
+
     # ---- the app tag, and the picture of it running ---------------------
     #
     # An UPLOADER'S CLAIM, which is the whole reason it is only checked

@@ -1429,9 +1429,19 @@ class World(ui.App):
         g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BG))
         self.k_name = surfer.label("", x0 + 16, y0 + 14, C_WHO, ui.FONT_BIG)
         g.add(self.k_name)
-        self.k_meta = surfer.label("", x0 + 16, y0 + 54, C_DIM, ui.FONT_SMALL)
+        # THE COUNT IS A BUTTON: "7 things up here" is a question
+        # somebody is already asking by reading it, and the answer is a
+        # search this app can run. A GROUP with the handler on it, this
+        # file's rule everywhere — a handler on the label would be dead
+        # on the gaps between words and identical in a screenshot.
+        self.k_meta_g = surfer.group(x0 + 16, y0 + 48)
+        self.k_meta_g.set_clip(dw - 32, 26)
+        self.k_meta = surfer.label("", 0, 6, C_WHO, ui.FONT_SMALL)
         self.k_meta_text = ""
-        g.add(self.k_meta)
+        self.k_meta_g.add(self.k_meta)
+        self.k_meta_g.on_touch = lambda ph, _x, _y: (
+            self._ask("from") if ph == surfer.TOUCH_DOWN else None)
+        g.add(self.k_meta_g)
         # A `surfer.textarea` rather than a row of labels: a blurb is up
         # to 2048 characters, far more than any panel can show, so it
         # has to wrap AND scroll under a finger. The same widget settings
@@ -1490,6 +1500,12 @@ class World(ui.App):
         self.k_meta_text = "%d thing%s up here%s" % (
             n, "" if n == 1 else "s",
             ("  -  here since " + joined) if joined else "")
+        # ...and it is TAPPABLE, which a line of grey type does not say
+        # on its own. It is drawn in the name's own colour for that
+        # reason (a label's colour is baked at birth, so this one was
+        # made C_WHO), and the arrow is the rest of the sentence.
+        if n:
+            self.k_meta_text += "   >"
         self.k_meta.set_text(self.k_meta_text)
         self.k_about_text = d.get("about") or ""
         self.k_about.text = (self.k_about_text
@@ -1498,6 +1514,26 @@ class World(ui.App):
     def close_who(self):
         self.who.hidden = True
         self.who_open = False
+
+    def show_from(self):
+        """Everything this person put up — as a SEARCH, in the box.
+
+        `from:pokey` goes into the search field and the field is run,
+        rather than the list being filtered behind the app's back. That
+        is the whole reason it is a query term: what you get is a search
+        you can READ, edit (`from:pokey drums`), clear, or re-run, and
+        the board says why it is showing what it is showing. A hidden
+        filter mode is the same list with no way back out of it and
+        nothing on screen admitting it is on.
+        """
+        if not self.who_name:
+            return
+        self.close_who()
+        self.close_detail()
+        self.tabs.value = 0
+        self.q.text = "from:%s" % self.who_name
+        self._focus(self.q)
+        self.refresh()
 
     # ---------------------------------------------------------- confirm
     def _build_confirm(self):
@@ -1907,6 +1943,8 @@ class World(ui.App):
             self.open_who(arg)
         elif job == "close_who":
             self.close_who()
+        elif job == "from":
+            self.show_from()
         elif job == "deleted":
             # BOTH, from one job. The row is gone on the server, so the
             # panel showing it has to go and the list under it has to be

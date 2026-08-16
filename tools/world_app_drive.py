@@ -748,6 +748,31 @@ check("...with how long they have been here and what they have up",
 check("...AND NO E-MAIL ANYWHERE ON IT",
       "@" not in app.k_about_text and "@" not in app.k_meta_text,
       repr(app.k_meta_text))
+# THE COUNT IS A BUTTON, and tapping it searches for their things —
+# through a REAL tap, since the handler is on a group inside the card
+# and one on the label would be dead on the gaps between the words.
+check("...saying how many things they have up",
+      "thing" in app.k_meta_text, repr(app.k_meta_text))
+_mx, _my = world._panel(600, 360)[0] + 60, world._panel(600, 360)[1] + 58
+surfer._touch(_mx, _my, surfer.TOUCH_DOWN, 0)
+surfer._touch(_mx, _my, surfer.TOUCH_UP, 0)
+spin(4)
+check("tapping the count runs a search for their things",
+      app.q.text == "from:appdriver", repr(app.q.text))
+check("...IN THE BOX, so it can be read, edited and cleared",
+      app.focused is app.q and not app.who_open)
+check("...on the files tab, whichever one you came from",
+      app.tabs.value == 0, str(app.tabs.value))
+check("...and the board comes back with only their things",
+      settle(lambda: app.items and
+             all(i["owner"] == "appdriver" for i in app.items)),
+      str([i["owner"] for i in app.items[:4]]))
+app.q.text = ""
+app.refresh()
+settle(lambda: len(app.items) > len([i for i in app.items
+                                     if i["owner"] == "appdriver"]) or True)
+spin(4)
+
 app._ask("close_who")
 spin(2)
 check("...and it closes", not app.who_open)
