@@ -6622,6 +6622,22 @@ wrapped paragraph reads as several messages sharing a time) and is
 dropped entirely on a narrow screen, where those fifteen columns are
 the message.
 
+**THE THREE COLUMNS ARE THREE COLOURS** — dark purple for who said it,
+dark orange for how long ago, the body ink for what they said — which
+is what lets the eye find a name without reading one. Both are DARK
+because the transcript sits on this app's near-white paper and contrast
+against the page is the only thing separating a column from the prose
+beside it; a bright purple on white is decoration, a dark one is a
+column. It costs THREE `set_cells` calls a row rather than one, since
+that call takes a single colour for what it writes — still the
+console's shape and not vt.py's per-cell one, because nothing here
+keeps a shadow. The age's WIDTH is reported per line by `_chat_render`
+rather than re-derived by the draw, which would be guessing at where a
+right-aligned run starts. `make test-world` reads it out of the
+FRAMEBUFFER, because this is the one thing the app's own mirrors cannot
+answer: `chat_lines` is the same string whichever colour it was painted
+in.
+
 **AND IT SCROLLS BACK — four screens, and NOT through the grid's own
 ring.** `grid.scrollback()` is what the REPL uses and it is the wrong
 tool here for one reason: the ring holds rows that have already been

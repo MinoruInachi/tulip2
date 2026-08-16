@@ -74,6 +74,13 @@ C_PILL = surfer.rgb(22, 128, 62)
 C_PILL_INK = surfer.rgb(255, 255, 255)
 C_FIELD = surfer.rgb(255, 255, 255)
 C_FIELD_ON = surfer.rgb(214, 226, 252)   # a focused field, visibly so
+# THE CHAT'S THREE COLUMNS, so the eye can find a name and a time
+# without reading them. Both are DARK, because the transcript sits on
+# this app's near-white paper and the only thing that separates a
+# column from the prose beside it is contrast against the page — a
+# bright purple on white is decoration, a dark one is a column.
+C_WHO = surfer.rgb(96, 48, 140)     # dark purple: who said it
+C_AGE = surfer.rgb(176, 84, 16)     # dark orange: how long ago
 
 FIELD_H = 30
 
@@ -220,6 +227,7 @@ class World(ui.App):
         self.chat_req = None
         self.chat_msgs = []        # what was SAID; the lines are rendered
         self.chat_lines = []       # ...what was drawn, for the tests
+        self.chat_ages = []        # ...and how many columns the age took
         self.chat_scroll = 0       # rows back from live; 0 is the bottom
         self._drag_y = None
         self._drag_from = 0
@@ -1541,7 +1549,7 @@ class World(ui.App):
         work, on a poll that already went to the network — and it is the
         only way "3 minutes ago" can ever become "4 minutes ago".
         """
-        out = []
+        out, ages = [], []
         for m in self.chat_msgs:
             who = _fit(m["who"], 12)
             age = _ago(m.get("ts", 0)) if CHAT_AGE_W else ""
@@ -1567,13 +1575,25 @@ class World(ui.App):
                     if pad >= 1:
                         line = line + " " * pad + age
                 out.append(line)
+                # HOW MANY COLUMNS THE AGE TOOK, per line, so the draw
+                # can paint it its own colour. Reported rather than
+                # re-derived: the age is right-aligned and only on a
+                # first line, so anything downstream trying to find it
+                # again would be guessing at where it starts.
+                ages.append(len(age) if (first and age) else 0)
                 body = body[len(cut):].lstrip()
                 first = False
         # ...AND ONLY THE LAST FEW SCREENS OF IT. See CHAT_SCREENS.
-        return out[-(CHAT_ROWS * CHAT_SCREENS):]
+        keep = CHAT_ROWS * CHAT_SCREENS
+        return out[-keep:], ages[-keep:]
+
+    # The name column's width, and it is the ONE number the render and
+    # the draw have to agree on: `"%-13s %s"` writes it and the paint
+    # below colours it.
+    CHAT_NAME_W = 13
 
     def _draw_chat(self):
-        self.chat_lines = self._chat_render()
+        self.chat_lines, self.chat_ages = self._chat_render()
         # THE VIEW IS ROWS BACK FROM LIVE, the console's own model
         # (`grid.view()`), and clamped HERE rather than where it is set:
         # the list shrinks as old messages are dropped, so an offset
@@ -1584,13 +1604,25 @@ class World(ui.App):
         self.chat_scroll = back
         end = len(self.chat_lines) - back
         shown = self.chat_lines[max(0, end - CHAT_ROWS):end]
+        shown_ages = self.chat_ages[max(0, end - CHAT_ROWS):end]
+        nw = self.CHAT_NAME_W
         for y in range(CHAT_ROWS):
             line = shown[y] if y < len(shown) else ""
             # MicroPython's `str` has NO `ljust` -- the same family of gap
             # as the missing `isalnum` that once spun the editor until the
             # OOM killer arrived. Pad by hand.
             line = (line[:CHAT_COLS] + " " * CHAT_COLS)[:CHAT_COLS]
-            self.grid.set_cells(0, y, line, C_INK, C_BG)
+            # THREE RUNS, because `set_cells` takes ONE colour for what
+            # it writes: the name, the message, and the age. A row is
+            # still three binding calls rather than one per cell — the
+            # shape tulip's own console uses, and the reason vt.py could
+            # not (it keeps a per-cell shadow; this keeps none).
+            alen = shown_ages[y] if y < len(shown_ages) else 0
+            mid = CHAT_COLS - alen
+            self.grid.set_cells(0, y, line[:nw], C_WHO, C_BG)
+            self.grid.set_cells(nw, y, line[nw:mid], C_INK, C_BG)
+            if alen:
+                self.grid.set_cells(mid, y, line[mid:], C_AGE, C_BG)
 
     def _chat_drag(self, phase, _x, y):
         """A finger on the transcript scrolls it, one line per cell.

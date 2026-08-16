@@ -727,6 +727,50 @@ check("...and every line fits the grid",
 # the message arrived. That is the whole reason `chat_msgs` exists
 # beside `chat_lines`: the old code appended finished strings, so every
 # line in a room left open said "just now" for ever.
+# ---- THE THREE COLUMNS ARE THREE COLOURS ------------------------------
+#
+# Read out of the FRAMEBUFFER, because this is the one thing about a
+# textgrid that the app's own mirrors cannot answer: `chat_lines` is
+# the same string whichever colour it was painted, and `set_cells` takes
+# one colour per call — so a name drawn in the body's ink and a name
+# drawn in purple are identical everywhere except on the glass.
+app.tabs.value = 1
+spin(3)
+
+
+def _has(x0, x1, y0, y1, rgb, slack=24):
+    """Is anything in this box near that colour? RGB565 rounds, and the
+    face is antialiased, so an exact match would only ever find the
+    solid middle of a stroke."""
+    raw = surfer.fb_read(x0, y0, x1 - x0, y1 - y0)
+    for i in range(0, len(raw), 3):
+        if (abs(raw[i] - rgb[0]) <= slack and abs(raw[i + 1] - rgb[1]) <= slack
+                and abs(raw[i + 2] - rgb[2]) <= slack):
+            return True
+    return False
+
+
+_gx, _gy = 12, world.TAB_H + 10
+_cw, _ch = world._cell.cell_w, world._cell.cell_h
+_rows = _gy + _ch * min(6, world.CHAT_ROWS)
+check("the name column is drawn in its own colour",
+      _has(_gx, _gx + _cw * world.World.CHAT_NAME_W, _gy, _rows,
+           (96, 48, 140)))
+check("...and the age column in its own",
+      _has(_gx + _cw * (world.CHAT_COLS - world.CHAT_AGE_W),
+           _gx + _cw * world.CHAT_COLS, _gy, _rows, (176, 84, 16)))
+check("...while the message between them stays the body ink",
+      _has(_gx + _cw * world.World.CHAT_NAME_W,
+           _gx + _cw * (world.CHAT_COLS - world.CHAT_AGE_W), _gy, _rows,
+           (24, 28, 40)))
+# ...and the purple really is only in the name column.
+check("...and the name colour does not leak into the message",
+      not _has(_gx + _cw * (world.World.CHAT_NAME_W + 2),
+               _gx + _cw * (world.CHAT_COLS - world.CHAT_AGE_W), _gy, _rows,
+               (96, 48, 140), slack=10))
+app.tabs.value = 0
+spin(2)
+
 check("a message carries when it was said",
       any("ago" in l or "just now" in l for l in app.chat_lines),
       repr(app.chat_lines[-1:]))
