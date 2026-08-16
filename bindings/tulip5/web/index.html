@@ -48,10 +48,10 @@
     --sar: env(safe-area-inset-right, 0px);
     --hw: 44px;                      /* room kept for the hardware strip */
     --pad: 0px;                      /* room kept for the virtual pad */
-    /* The machine's own size in canvas pixels. fit_canvas() measures the
-       real one before the wasm loads and writes both; these two are what
-       the page looks like for the instant before that, and what it falls
-       back to if the measurement ever comes out nonsense. */
+    /* The machine's own size in canvas pixels — 1024x600, the same
+       screen every other build of this thing has. fit_canvas() writes
+       both before the wasm loads; under `?fit=1` it writes the viewport
+       instead. */
     --cw: 1024;
     --ch: 600;
   }
@@ -76,21 +76,23 @@
      pixels, and unchecking the box gives them straight back. */
   body.pad { --pad: 168px;           /* d-pad 148 + 10 above and below */
              padding-bottom: calc(var(--sab) + var(--pad)); }
-  /* THE CANVAS IS THE VIEWPORT, MEASURED ONCE, and after that it is a
-     fixed number of pixels that is only ever SCALED to fit. It used to
-     be 1024x600 always, which made a phone a 1024x600 machine shrunk
-     to a third of its size — every layout number in the system true,
-     and none of them the right size for the screen it was on. Now the
-     page measures the box the machine gets (fit_canvas below), the
-     machine is BUILT that size, and one canvas pixel is one CSS pixel
-     — which is what makes a point a point here.
+  /* THE CANVAS IS 1024x600 AND IS ONLY EVER SCALED TO FIT, which is
+     what every other build of this machine is and what a shared link
+     therefore looks like to whoever opens it. A phone runs a 1024x600
+     Tulip shrunk to its width — every layout number in the system true,
+     none of them the right SIZE for the screen it is on, and that is
+     the trade being made on purpose.
 
-     The aspect ratio comes from that measurement rather than being
+     `?fit=1` builds the machine at the viewport's own size instead (see
+     fit_canvas below), which is the other half of the trade: a
+     phone-shaped Tulip, laid out for a shape nobody designed for.
+
+     Either way the aspect ratio is whatever was measured rather than
      written down, so ROTATING letterboxes instead of cropping: surfer
      renders one framebuffer at one size for the life of the page, and
-     the min() below is what keeps it inside whatever the viewport
-     became. Emscripten's SDL scales pointer coordinates by the canvas
-     rect, so taps still land where they look.
+     the min() below keeps it inside whatever the viewport became.
+     Emscripten's SDL scales pointer coordinates by the canvas rect, so
+     taps still land where they look.
 
      `pixelated`, because at devicePixelRatio 3 an unscaled canvas is an
      exact 3x and smoothing it is three pixels of blur on every stroke
@@ -298,7 +300,26 @@
   // running app came from it, so the honest response to a rotate is
   // the letterbox the CSS already does. A phone that boots in portrait
   // is a portrait machine until it is reloaded.
+  // 1024x600 ALWAYS, scaled to fit, and that is the DEFAULT rather than
+  // the only answer.
+  //
+  // The page can measure the box the machine gets and build the machine
+  // that size — a phone then runs a phone-shaped Tulip instead of a
+  // 1024x600 one shrunk to a third — and all of that still works and is
+  // one query parameter away. What it costs is that the web build stops
+  // being ONE KNOWN SCREEN: every layout number in the machine is
+  // derived from `ui.W`/`ui.APP_H`, so a browser tab is then a shape
+  // nobody has laid anything out for, and a link somebody shares looks
+  // different to whoever opens it. The other four targets each have a
+  // screen with a datasheet; this is the one where the "screen" is
+  // whatever window happened to be open.
+  //
+  // `?fit=1` turns the measurement back on for anybody who wants their
+  // whole phone, the `?pad=1` and `?kbd=1` idiom this page already
+  // uses — so the two behaviours are a URL apart rather than a rebuild.
   function fit_canvas() {
+    if (!new URLSearchParams(location.search).has("fit"))
+      return [1024, 600];
     const cs = getComputedStyle(document.documentElement);
     const num = (n) => parseFloat(cs.getPropertyValue(n)) || 0;
     const w = Math.round(window.innerWidth - num("--sal") - num("--sar"));

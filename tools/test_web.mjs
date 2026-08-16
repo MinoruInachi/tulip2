@@ -220,6 +220,15 @@ async function main() {
     check(screen.trim() === `SCREEN ${cw} ${ch} 1.0`,
           "the machine is the size of the canvas the page made",
           `${screen.trim()} | canvas ${cw}x${ch}`);
+    // ...AND THAT SIZE IS 1024x600, the same screen every other build of
+    // this machine has. The page CAN measure the viewport and build the
+    // machine that shape — `?fit=1` — but the default is the known one,
+    // so a link somebody shares looks the same to whoever opens it. The
+    // check above only says the two agree; without this one they would
+    // agree at whatever size the headless window happened to be.
+    check(cw === 1024 && ch === 600,
+          "...and it is 1024x600 by default, whatever the window is",
+          `canvas ${cw}x${ch}`);
 
     const traceback = page.console.filter((l) => /Traceback|Error:/.test(l));
     check(traceback.length === 0, "no traceback during boot", traceback[0] || "");

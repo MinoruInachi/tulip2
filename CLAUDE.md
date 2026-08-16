@@ -5555,30 +5555,46 @@ and then clips it: 1024 wide with nothing scrollable means the right
 edge and the task bar are simply gone, which is what the first mobile
 report was.
 
-**THE CANVAS IS THE VIEWPORT NOW, measured once before the wasm loads.**
-It used to be 1024x600 of pixels always, scaled to fit — every layout
-number in the system true, and none of them the right size for the
-screen they were on, so a phone ran a 1024x600 machine at a third of its
-size. `fit_canvas()` in index.html measures the box the machine gets
-(the viewport less the hardware strip, the virtual pad's band and the
-safe-area insets — the same four numbers the canvas CSS reserves, read
-off the same custom properties so the two cannot disagree), publishes it
-as `__tulip_screen`, and `drivers/web_ui.c` hands it to `ui.py` through
-`c_web.screen()`. One canvas pixel is one CSS pixel, which is what makes
-a point a point here.
+**THE CANVAS IS 1024x600, SCALED TO FIT — the same screen every other
+build of this machine has.** A phone runs a 1024x600 Tulip shrunk to
+its width: every layout number in the system true, none of them the
+right SIZE for the screen it is on, and that is the trade being made on
+purpose. The alternative was tried and is still here, one query
+parameter away.
+
+**`?fit=1` MEASURES THE VIEWPORT AND BUILDS THE MACHINE THAT SIZE.**
+`fit_canvas()` in index.html takes the box the machine gets (the
+viewport less the hardware strip, the virtual pad's band and the safe
+areas — the same four numbers the canvas CSS reserves, read off the
+same custom properties so the two cannot disagree), publishes it as
+`__tulip_screen`, and `drivers/web_ui.c` hands it to `ui.py` through
+`c_web.screen()`. One canvas pixel is one CSS pixel there, which is
+what makes a point a point.
+
+What that costs, and why it is not the default: the web build stops
+being ONE KNOWN SCREEN. Every layout number in the machine derives from
+`ui.W`/`ui.APP_H`, so a browser tab becomes a shape nobody has laid
+anything out for, and a link somebody shares looks different to
+whoever opens it. The other four targets each have a screen with a
+datasheet; this is the one where the "screen" is whatever window
+happened to be open. `?fit=1` is the `?pad=1` / `?kbd=1` idiom this
+page already uses, so the two behaviours are a URL apart rather than a
+rebuild — and `make test-web` pins the DEFAULT at 1024x600, because the
+older check only said the canvas and Python agreed, which they would at
+any size the headless window happened to be.
 
 **ONCE, and a rotate letterboxes rather than re-measuring**: surfer's
 framebuffer is allocated at init and every layout number in every
-running app came from it, so a phone that boots in portrait is a
-portrait machine until it is reloaded. The CSS keeps the same
-`min(100vw, 100vh * cw/ch)` fit it always had, with the aspect now a
+running app came from it, so a phone that boots in portrait under
+`?fit=1` is a portrait machine until it is reloaded. The CSS keeps the
+same `min(100vw, 100vh * cw/ch)` fit either way, with the aspect a
 custom property rather than 1024/600 — and `image-rendering: pixelated`,
 because at devicePixelRatio 3 an unscaled canvas is an exact 3x and
 smoothing it is three pixels of blur on every stroke of a bitmap font.
 `touch-action: none` stops a double tap zooming the machine you are
 trying to press, and the hardware strip hides itself under 480px of
-height — in landscape a phone has no room for chrome, and the machine is
-what you came for.
+height — in landscape a phone has no room for chrome, and the machine
+is what you came for.
 
 **A PHONE GETS A VIRTUAL PAD**, because a machine you steer with
 `surfer.pad(0)` has no arrow keys there: a d-pad bottom-left and the
