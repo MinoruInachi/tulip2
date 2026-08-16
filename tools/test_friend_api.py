@@ -429,6 +429,51 @@ check("...and the detail carries what a turn COST",
       _got["secs"] == 13.0 and _got["tokens"]["out"] == 1027, str(_got.get("tokens")))
 check("...and so does the list the dashboard renders",
       (_store.recent(5, admin=True)[0].get("tokens") or {}).get("out") == 1027)
+
+# ---- WHO ASKED, and it is a TULIP WORLD account ------------------------
+#
+# friend has required a world sign-in since the gate went in, but that
+# gate is CLIENT-SIDE — it reads a pref on the device — so the service
+# had no idea who anybody was and the only handle on a person was an IP
+# that `prune` blanks after a month.
+check("an old row simply has no account on it", _got.get("who") is None)
+_r1 = _store.add(app="ball", request="a ball", kind="new", ok=True,
+                 ip="10.0.0.1", who="pokey", code="x=1", files={})
+_r2 = _store.add(app="ball", request="bouncier", kind="change", ok=True,
+                 ip="10.0.0.2", who="pokey", code="x=2", files={})
+check("a row records the account that asked",
+      _store.get(_r2, admin=True)["who"] == "pokey")
+# ADMIN-ONLY, beside the IP. A name on the board is public; what
+# somebody asked friend FOR is not, and the public view is a corpus
+# anybody can read.
+check("...and the PUBLIC view does not carry it",
+      "who" not in _store.get(_r2), str(sorted(_store.get(_r2))))
+check("...nor the public list", "who" not in _store.recent(5)[0],
+      str(sorted(_store.recent(5)[0])))
+check("...while the admin list does",
+      _store.recent(5, admin=True)[0].get("who") == "pokey")
+
+# THE LINEAGE FOLLOWS THE PERSON, NOT THE ROUTER: the two rows above are
+# the same account on two different networks, which used to be two
+# separate chains.
+check("an update chains to the same account's last one, across networks",
+      _store.latest_for("ball", "10.0.0.9", "pokey") == _r2,
+      str(_store.latest_for("ball", "10.0.0.9", "pokey")))
+check("...and somebody else on the same wire is their own chain",
+      _store.latest_for("ball", "10.0.0.9", "someone-else") is None)
+check("...while no account at all falls back to the IP, as it always did",
+      _store.latest_for("ball", "10.0.0.2") == _r2)
+check("the stats count accounts as well as ips",
+      _store.stats()["accounts"] >= 1, str(_store.stats()))
+
+# THE TOKEN RESOLVER FAILS ANONYMOUS, NEVER LOUDLY. World being slow or
+# down must not take friend down with it — a row logged without a name
+# is exactly what every row before this was.
+friend_api.WORLD_URL = "http://127.0.0.1:1"      # nothing is listening
+friend_api._world_seen.clear()
+check("an unresolvable token is anonymous rather than an error",
+      friend_api.world_name("whatever") == "")
+check("...and an absent one asks nobody", friend_api.world_name("") == "")
 if _old_db is None:
     os.environ.pop("FRIEND_DB", None)
 else:

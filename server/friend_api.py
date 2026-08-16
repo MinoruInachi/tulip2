@@ -30,8 +30,10 @@ import ast
 import base64
 import hmac
 import os
+import json
 import re
 import time
+import urllib.request
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
@@ -164,6 +166,33 @@ MAX_FOLDER_CHARS = int(os.getenv("FRIEND_MAX_FOLDER_CHARS", "150000"))
 # Rate limits, per IP and overall, in a 24h window. This is somebody's
 # API bill: the global cap is the one that matters, because a per-IP cap
 # alone stops one person and not a hundred.
+# WHO IS ASKING, resolved against TULIP WORLD.
+#
+# friend has required a world sign-in since the gate went in, and that
+# gate is entirely CLIENT-SIDE: it reads a pref on the device, and the
+# token never left the machine. So the requirement was a convention
+# rather than a fact, the log had no idea who anybody was, and the only
+# handle on a person was an IP that `prune` deliberately blanks after a
+# month.
+#
+# The client sends its token in `X-World-Token` — the header worldnet
+# already uses — and this asks the world service who that is. A NAME
+# comes back and goes in the row; the token is never stored, never
+# logged, and never leaves this function.
+WORLD_URL = os.getenv("WORLD_URL",
+                      "https://tulip-world-production.up.railway.app")
+# ...AND WHETHER A SIGN-IN IS REQUIRED, which is deliberately OFF.
+# Turning it on refuses every Tulip that has not updated, and the
+# client's own gate already stops the honest ones — so this is the
+# switch to flip once the fleet has caught up, not a default to impose
+# on somebody mid-generation.
+REQUIRE_WORLD = os.getenv("FRIEND_REQUIRE_WORLD", "") in ("1", "true", "yes")
+# How long a resolved token is believed. A generation is 20-70 seconds,
+# so one 100 ms lookup is nothing — but a cache keeps friend's traffic
+# off world's rate limiter, and five minutes is short enough that
+# signing out is felt.
+WORLD_CACHE_S = int(os.getenv("FRIEND_WORLD_CACHE_S", "300"))
+
 PER_IP_PER_DAY = int(os.getenv("FRIEND_PER_IP_PER_DAY", "40"))
 GLOBAL_PER_DAY = int(os.getenv("FRIEND_GLOBAL_PER_DAY", "600"))
 
@@ -194,7 +223,10 @@ app.add_middleware(
     allow_origins=["*"],
     allow_credentials=False,     # ...and with "*" it could not be True anyway
     allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type"],
+    # X-World-Token as well as Content-Type: a browser
+    # preflight refuses a header it was not told about, and the
+    # dashboard and any web Tulip both post from one.
+    allow_headers=["Content-Type", "X-World-Token"],
 )
 
 # In-memory rather than a database: one process, and a restart forgiving
@@ -218,6 +250,49 @@ def _need_admin(request: Request) -> None:
                             detail="No admin token configured")
     if not _admin(request):
         raise HTTPException(status_code=403, detail="Admin token required")
+
+
+_world_seen: dict[str, tuple[float, str]] = {}
+
+
+def world_name(token: str) -> str:
+    """The TULIP WORLD account a token belongs to, or "".
+
+    An HTTP hop to the other service rather than a shared database,
+    because they ARE other services: one volume each, one process each,
+    and world's `person` table is not this container's to open. The one
+    route that answers this is `/api/world/me`, which is gated on the
+    very token being offered — so friend learns a name and nothing else,
+    and cannot learn one without being handed the credential.
+
+    **A FAILURE IS ANONYMOUS, NOT AN ERROR.** World being slow or down
+    must not take friend down with it: an unresolved token means the row
+    is logged without a name, exactly as every row before this was. That
+    is also why the timeout is short — a generation is a minute of
+    somebody's time and none of it should be spent here.
+    """
+    if not token:
+        return ""
+    hit = _world_seen.get(token)
+    if hit and time.time() - hit[0] < WORLD_CACHE_S:
+        return hit[1]
+    name = ""
+    try:
+        req = urllib.request.Request(WORLD_URL + "/api/world/me",
+                                     headers={"X-World-Token": token})
+        with urllib.request.urlopen(req, timeout=6) as r:
+            name = (json.loads(r.read()).get("name") or "")[:120]
+    except Exception as exc:                       # noqa: BLE001
+        print("[friend] could not resolve a world token: %r" % (exc,))
+    # CACHED EVEN WHEN IT FAILED, and only for a moment. Without this a
+    # world outage becomes one six-second wait per request; with a long
+    # TTL a signed-in person would look anonymous for five minutes after
+    # a blip.
+    _world_seen[token] = (time.time() if name else time.time()
+                          - WORLD_CACHE_S + 20, name)
+    if len(_world_seen) > 2000:
+        _world_seen.clear()          # a session cache, not a database
+    return name
 
 
 def _client_ip(request: Request) -> str:
@@ -676,6 +751,30 @@ def wants_art(text: str) -> bool:
     return any(w in ART_WORDS for w in words)
 
 
+def draws_pictures(code: str, have: tuple = ()) -> bool:
+    """Does this code put a PICTURE on screen without an assets block?
+
+    The question `wants_art` is really asking is "did any pictures come
+    back", and an empty manifest is only a PROXY for it — a bad one,
+    because there are two perfectly good ways to draw a picture that
+    order nothing:
+
+    - `appicon`, which draws the icon of an app already on the machine.
+    - `art.node("ship.png")` for a picture the folder ALREADY holds,
+      which is `have` and is exactly what an update should do.
+
+    It cost a real generation. `bouncy` was asked for "actual tulip
+    icons... don't use external icons"; the answer used `appicon` and
+    was CORRECT, and because it ordered no art the forced round told it
+    "you drew shapes instead" and sent it off to search Kenney — so the
+    one thing the request forbade is what got written. `icon` is in
+    ART_WORDS, so the request tripped it three times over.
+    """
+    if "appicon" in imported(code):
+        return True
+    return any(n and n in code for n in have)
+
+
 def echoable(content):
     """An assistant turn, minus the blocks the API will not take back.
 
@@ -1023,22 +1122,80 @@ def generate(request_text: str, app_name: str,
                   % (why, getattr(resp, "stop_reason", ""), len(raw)),
                   flush=True)
 
+    # WHAT THE FOLDER ALREADY HOLDS, and this read the wrong half of the
+    # message for as long as it has existed. The client does not send a
+    # file per picture — it sends ONE entry, `assets`, whose VALUE is the
+    # names one per line (read_app in friend.py; the bytes are
+    # deliberately not sent). Iterating `files` yields its KEYS —
+    # `main.py`, `assets` — and neither ends in `.png`, so `have` was
+    # ALWAYS EMPTY and every picture an app already had looked invented.
+    #
+    # The cost was not a wrong note, it was three wasted turns: on every
+    # update `_art` called the existing art missing, and the retry told
+    # the model "these do not exist, the app cannot start" — so it went
+    # off to search and re-declare the art instead of doing the thing
+    # that was actually asked for. Reported as "I've tried 3 turns to get
+    # it to scale sprites", with `[friend] art missing for
+    # explosion1.png - asking again` in the log for each of them.
+    #
+    # prompt.py reads the same field CORRECTLY ("this app's folder
+    # already has these pictures"), so the two halves of one fact
+    # disagreed inside a single request.
+    #
+    # IT IS COMPUTED HERE, above the art round, because that round needs
+    # it too: an answer redrawing a picture the folder already has HAS
+    # come back with art, and the round exists for answers that have
+    # not. It is a fact about the REQUEST, not about any answer, so
+    # nothing below can move it.
+    have = tuple(n.strip() for n in
+                 (files or {}).get("assets", "").splitlines() if n.strip())
+    # ...and any key that IS a picture, so a client that sends them that
+    # way instead is not a silent regression.
+    have += tuple(n for n in (files or ()) if n.endswith(".png"))
+
     # ART WAS ASKED FOR AND NONE CAME BACK. One more round, with the
     # tools still on, saying so plainly — the same shape as the
     # corrective retry above and for the same reason: a model told
     # "wrong" repeats itself, and a model told WHAT was wrong fixes it.
-    if ok and not manifest.strip() and wants_art(request_text):
+    #
+    # ...EXCEPT THAT "NO ASSETS BLOCK" IS NOT "NO ART", and believing it
+    # was cost a correct answer. See `draws_pictures`: an answer drawing
+    # the machine's own app icons, or a picture this folder already
+    # holds, ordered nothing and is exactly right.
+    if (ok and not manifest.strip() and wants_art(request_text)
+            and not draws_pictures(code, have)):
         print("[friend] art was asked for and none came back - asking again",
               flush=True)
         messages.append({"role": "assistant",
                          "content": echoable(resp.content)})
+        # AN OFFER, NOT AN ORDER, and the difference is a whole
+        # generation. This used to assert "you drew shapes instead" —
+        # a thing this code cannot actually know, and which was FALSE
+        # for the answer that prompted the rewrite: `bouncy` was told
+        # "actual tulip icons... don't use external icons", answered
+        # correctly with `appicon`, and was ordered off to Kenney by a
+        # sentence that left it no way to say no. `draws_pictures`
+        # above now catches that case before the round fires; this
+        # names the escape hatch anyway, because the next way to draw a
+        # picture without ordering one is not one either of us has
+        # thought of yet.
+        #
+        # Saying no is free: the acceptance test below takes the new
+        # answer only when it carries a manifest, so repeating the file
+        # unchanged leaves the original standing.
         messages.append({"role": "user", "content":
-                         "The request asked for ART and you drew shapes "
-                         "instead. Call search_assets, pick real paths, "
-                         "and output the file again with an ```assets "
-                         "block. If a search genuinely returns nothing "
-                         "for something, use art for the parts it does "
-                         "find."})
+                         "The request mentioned pictures and this answer "
+                         "has no ```assets block. If that was deliberate "
+                         "— you drew the machine's own pictures with "
+                         "`appicon`, or files this folder already has, or "
+                         "the request asked you NOT to use library art — "
+                         "then it is right: say so in one line and output "
+                         "the file again unchanged, with no assets block. "
+                         "Otherwise you drew shapes where art was wanted: "
+                         "call search_assets, pick real paths, and output "
+                         "the file again with an ```assets block. If a "
+                         "search genuinely returns nothing for something, "
+                         "use art for the parts it does find."})
         resp = call(True)
         while getattr(resp, "stop_reason", "") == "tool_use":
             messages.append({"role": "assistant",
@@ -1074,30 +1231,9 @@ def generate(request_text: str, app_name: str,
     # has just worked out cannot start. So it gets the same treatment
     # every other fault here gets: name it, ask again, and refuse if the
     # second answer is no better.
-    # WHAT THE FOLDER ALREADY HOLDS, and this read the wrong half of the
-    # message for as long as it has existed. The client does not send a
-    # file per picture — it sends ONE entry, `assets`, whose VALUE is the
-    # names one per line (read_app in friend.py; the bytes are
-    # deliberately not sent). Iterating `files` yields its KEYS —
-    # `main.py`, `assets` — and neither ends in `.png`, so `have` was
-    # ALWAYS EMPTY and every picture an app already had looked invented.
-    #
-    # The cost was not a wrong note, it was three wasted turns: on every
-    # update `_art` called the existing art missing, and the retry told
-    # the model "these do not exist, the app cannot start" — so it went
-    # off to search and re-declare the art instead of doing the thing
-    # that was actually asked for. Reported as "I've tried 3 turns to get
-    # it to scale sprites", with `[friend] art missing for
-    # explosion1.png - asking again` in the log for each of them.
-    #
-    # prompt.py reads the same field CORRECTLY ("this app's folder
-    # already has these pictures"), so the two halves of one fact
-    # disagreed inside a single request.
-    have = tuple(n.strip() for n in
-                 (files or {}).get("assets", "").splitlines() if n.strip())
-    # ...and any key that IS a picture, so a client that sends them that
-    # way instead is not a silent regression.
-    have += tuple(n for n in (files or ()) if n.endswith(".png"))
+    # `have` — what the folder already holds — is computed above the art
+    # round, which needs it too; see the note there for what it is and
+    # for the three-wasted-turn bug that came of reading it wrongly.
     art = _art(code, manifest, have, listed=files is not None)
     if art["missing"]:
         print("[friend] art missing for %s - asking again"
@@ -1575,7 +1711,17 @@ def do_generate(body: GenerateRequest, request: Request) -> dict:
         print("[friend] broke: %s" % first, flush=True)
 
     ip = _client_ip(request)
-    mine, everyone = _count(ip)
+    # WHO, not just WHERE. friend requires a TULIP WORLD sign-in and the
+    # client now sends its token, so the quota follows the ACCOUNT where
+    # there is one: a household behind one router is several people, and
+    # one person on a phone and then on wifi is one. The IP is the
+    # fallback, and it is what every row before this had.
+    who = world_name(request.headers.get("x-world-token", ""))
+    if REQUIRE_WORLD and not who:
+        raise HTTPException(
+            status_code=401,
+            detail="Sign in to Tulip World first - settings, World tab.")
+    mine, everyone = _count(who or ip)
     if everyone >= GLOBAL_PER_DAY:
         raise HTTPException(status_code=429,
                             detail="Tulip Friend is busy - try later")
@@ -1583,7 +1729,7 @@ def do_generate(body: GenerateRequest, request: Request) -> dict:
         raise HTTPException(status_code=429,
                             detail="That is %d apps today. Try tomorrow."
                                    % PER_IP_PER_DAY)
-    _calls.append((time.time(), ip))
+    _calls.append((time.time(), who or ip))
     started = time.time()
     # WHAT KIND OF ASK THIS IS, which the app store cares about more than
     # the dashboard: a new app, a change to one, or the machine repairing
@@ -1591,7 +1737,7 @@ def do_generate(body: GenerateRequest, request: Request) -> dict:
     # folder's history be one lineage rather than eight near-identical
     # drafts.
     kind = "repair" if body.error else ("change" if files else "new")
-    parent = store.latest_for(name, ip) if files else None
+    parent = store.latest_for(name, ip, who) if files else None
 
     rid = (body.id or "")[:64]
     try:
@@ -1621,7 +1767,8 @@ def do_generate(body: GenerateRequest, request: Request) -> dict:
         except Exception:
             pass
         print("[friend] %s: %s" % (type(exc).__name__, exc), flush=True)
-        store.add(ip=ip, app=name, request=text, parent=parent, kind=kind,
+        store.add(ip=ip, who=who, app=name, request=text, parent=parent,
+                  kind=kind,
                   ok=False, why="%s: %s" % (type(exc).__name__, exc),
                   model=MODEL, secs=round(time.time() - started, 1))
         raise HTTPException(status_code=status,
@@ -1631,7 +1778,8 @@ def do_generate(body: GenerateRequest, request: Request) -> dict:
     # EVERY generation is a row, the failures included: what people ask
     # for and do not get is the more interesting half of "what is this
     # for".
-    rid = store.add(ip=ip, app=name, request=text, parent=parent, kind=kind,
+    rid = store.add(ip=ip, who=who, app=name, request=text, parent=parent,
+                    kind=kind,
                     ok=result["ok"], why=result["why"],
                     # THE CODE THAT FAILED IS KEPT TOO. It used to be
                     # stored only on success -- so the one row anybody

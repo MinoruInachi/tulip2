@@ -1333,9 +1333,28 @@ def reply(text):
     state["beat"] = 0
     music_start()
     state["sinceq"] = 0
+    # THE WORLD TOKEN RIDES ALONG, in the header worldnet already uses.
+    #
+    # The gate above is client-side and always was: it reads a pref on
+    # this machine, so "friend requires a sign-in" was a convention
+    # rather than a fact, and the service had no idea who anybody was —
+    # its only handle on a person was an IP it deliberately blanks after
+    # a month. Sending the token lets it ask TULIP WORLD who this is, so
+    # a request belongs to an ACCOUNT: the quota follows the person
+    # rather than the router, and the lineage of somebody's `ball`
+    # follows them from a hotspot to their own wifi.
+    #
+    # In a HEADER and never in the body: it is a credential, `_auth()`
+    # is where worldnet puts one, and the body is the thing this service
+    # logs verbatim.
+    import worldnet
+    _head = {"Content-Type": "application/json"}
+    _tok = worldnet.token()
+    if _tok:
+        _head["X-World-Token"] = _tok
     state["busy"] = net.post(SERVER + "/api/friend/generate",
                              body=json.dumps(body),
-                             headers={"Content-Type": "application/json"},
+                             headers=_head,
                              # WRITING AN APP IS NOT FETCHING A PAGE.
                              # Measured across a batch: 13 s at best, 41
                              # s mean, 100 s worst — against net.py's

@@ -1314,6 +1314,57 @@ editor's Quit button. `make test-friend` covers all of it — the keyboard
 through surfer's own queue, the wrap, the scroll clamps, a tap in the box,
 and that a quitted session starts again.
 
+**A FRIEND REQUEST BELONGS TO A TULIP WORLD ACCOUNT.** friend has
+required a sign-in since the gate went in, and that gate is ENTIRELY
+CLIENT-SIDE: it reads a pref on the device, the token never left the
+machine, and the service had no idea who anybody was — its only handle
+on a person was an IP that `prune` deliberately blanks after a month,
+and anything at all could post to `/api/friend/generate`.
+
+The client sends its token in `X-World-Token` (a HEADER, because it is
+a credential and the body is what this service logs verbatim), and
+friend asks WORLD who that is. Four things follow:
+
+- **It is an HTTP hop, not a shared database.** They are separate
+  services with a volume each; world's `person` table is not friend's
+  container to open. The one route that answers is `/api/world/me`,
+  gated on the very token being offered — so friend learns a name and
+  nothing else, and cannot learn one without being handed the
+  credential. The token is never stored and never logged.
+- **A failure is ANONYMOUS, not an error.** World being slow must not
+  take friend down: an unresolved token logs the row without a name,
+  exactly as every row before this did. Cached for five minutes so a
+  generation does not pay for a lookup, and a FAILURE is cached for
+  twenty seconds — long enough that an outage is not one six-second
+  wait per request, short enough that a blip does not make somebody
+  anonymous for five minutes.
+- **The quota and the LINEAGE follow the person.** `_count` keys on the
+  account where there is one: a household behind one router is several
+  people, and one person on a hotspot and then on their wifi is one.
+  `latest_for` likewise, so the chain of somebody's `ball` survives
+  changing networks — the IP is the fallback and was never a claim
+  about identity.
+- **`who` is ADMIN-ONLY on the way out**, beside the IP. A name on the
+  board is already public — it is on every file and every chat line —
+  but WHAT SOMEBODY ASKED FRIEND FOR is not, and `_public` is the
+  corpus view anybody can read.
+
+**REFUSING an anonymous request is a SWITCH, and it is off.**
+`FRIEND_REQUIRE_WORLD` turns the convention into a rule; leaving it off
+is what stops every Tulip that has not updated from breaking
+mid-generation, and the client's own gate already stops the honest
+ones. Flip it once the fleet has caught up.
+
+**THE SEAM BETWEEN THE TWO SERVICES HAS ITS OWN TEST**, and it needed
+one: they share this repo and nothing else — no schema, no import, no
+type — so renaming that route or its JSON key would log everybody as
+anonymous for ever with no error anywhere. Neither service's own tests
+can see it, since each is the half the other is missing. `make
+test-world`'s third stage registers against the live world service and
+asks friend's resolver who the token belongs to, signing out at the end
+because a cache that goes stale rather than being dropped is the other
+way this breaks quietly.
+
 `atlas` is 39,713 pieces of Kenney art, searched from the machine: type
 what you want, see it, save it into one of your app folders. The art is
 in surfer's repo and the searching is `asset_search`, the SECOND Railway

@@ -92,7 +92,56 @@ try:
                                 % os.path.join(
                                     ROOT, "tools/world_app_drive.py"),
                  SURF_SHOT=os.path.join(work, "world.ppm")))
-    sys.exit(r.returncode)
+    if r.returncode:
+        sys.exit(r.returncode)
+
+    # Stage three: THE SEAM BETWEEN THE TWO SERVICES.
+    #
+    # friend resolves a request's TULIP WORLD account by asking this
+    # service `/api/world/me` with the token the client sent. That is
+    # one HTTP hop between two processes that share nothing but this
+    # repo — no schema, no import, no type — so it is exactly the join
+    # that breaks silently: rename the route or the JSON key and friend
+    # simply logs everybody as anonymous for ever, with no error
+    # anywhere. Neither service's own tests can see it, since each one
+    # is the half the other is missing.
+    print("\n== friend can put a name to a world token")
+    sys.path.insert(0, os.path.join(ROOT, "server"))
+    fails = []
+
+    def check(what, ok, detail=""):
+        print("%-52s %s%s" % (what, "ok" if ok else "FAIL",
+                              "" if ok else "  " + detail))
+        if not ok:
+            fails.append(what)
+
+    import urllib.request as _u                        # noqa: E402
+    import json as _j                                  # noqa: E402
+    body = _j.dumps({"name": "seamtest", "password": "a-good-password"})
+    req = _u.Request("http://127.0.0.1:%d/api/world/register" % PORT,
+                     data=body.encode(),
+                     headers={"Content-Type": "application/json"})
+    tok = _j.loads(_u.urlopen(req, timeout=20).read())["token"]
+
+    import friend_api                                  # noqa: E402
+    friend_api.WORLD_URL = "http://127.0.0.1:%d" % PORT
+    friend_api._world_seen.clear()
+    check("a live token resolves to its account",
+          friend_api.world_name(tok) == "seamtest",
+          repr(friend_api.world_name(tok)))
+    friend_api._world_seen.clear()
+    check("...and a token that is not one resolves to nobody",
+          friend_api.world_name("not-a-real-token") == "")
+    # ...AND SIGNING OUT REALLY UNDOES IT, which is the half a cache can
+    # quietly break: the entry has to be dropped, not merely stale.
+    _u.urlopen(_u.Request("http://127.0.0.1:%d/api/world/logout" % PORT,
+                          data=b"", headers={"X-World-Token": tok}),
+               timeout=20)
+    friend_api._world_seen.clear()
+    check("...and a token that has been signed out is nobody again",
+          friend_api.world_name(tok) == "")
+    print()
+    sys.exit(1 if fails else 0)
 finally:
     srv.terminate()
     shutil.rmtree(store, ignore_errors=True)

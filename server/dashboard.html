@@ -27,6 +27,7 @@
   .kind { color: #7aa2ff; }
   .repair { color: #ffb454; }
   .ip { color: #5a6272; }
+  .who { color: #b08cff; white-space: nowrap; }
   pre { background: #0d0f14; border: 1px solid #262b36; border-radius: 6px;
         padding: 12px; overflow-x: auto; white-space: pre; margin: 6px 0 0; }
   .warn { background: #3a2a12; color: #ffb454; padding: 8px 18px; }
@@ -41,7 +42,7 @@
 <div id="warn"></div>
 <table><thead><tr>
   <th>when</th><th>app</th><th>kind</th><th>asked for</th>
-  <th>result</th><th>s</th><th>out</th><th>ip</th>
+  <th>result</th><th>s</th><th>out</th><th>who</th><th>ip</th>
 </tr></thead><tbody id="rows"></tbody></table>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -80,7 +81,9 @@ async function load() {
   if (stats) {
     $("stats").innerHTML = "<b>" + stats.total + "</b> generations · <b>"
       + stats.ok + "</b> ok · <b>" + stats.today + "</b> today · <b>"
-      + stats.people + "</b> people · mean <b>" + stats.mean_secs + "s</b>"
+      + stats.people + "</b> ips · <b>"
+      + (stats.accounts ?? 0) + "</b> accounts · mean <b>"
+      + stats.mean_secs + "s</b>"
       + (stats.durable ? "" : " · <span class=bad>EPHEMERAL STORE</span>");
   }
   $("rows").innerHTML = "";
@@ -100,6 +103,7 @@ async function load() {
            rewrite: a change to a 216-line app is ~1k either way it
            went, and ~6k if it was reprinted. -->
       <td class=s>${(r.tokens && r.tokens.out) ?? ""}</td>
+      <td class=who>${(r.who || "").replace(/</g, "&lt;")}</td>
       <td class=ip>${r.ip || ""}</td>`;
     // A NEW PAGE, not an inline disclosure. The old expansion was a
     // row inserted into this very table — which load() rebuilds every

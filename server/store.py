@@ -53,6 +53,13 @@ CREATE TABLE IF NOT EXISTS gen (
     id       INTEGER PRIMARY KEY AUTOINCREMENT,
     ts       INTEGER NOT NULL,           -- ms since epoch
     ip       TEXT,                       -- blanked after FRIEND_IP_DAYS
+    who      TEXT,                       -- the TULIP WORLD account that
+                                         -- asked, resolved from their
+                                         -- token by the world service.
+                                         -- ADMIN-ONLY on the way out,
+                                         -- like `ip`: a name on the
+                                         -- board is public, but "who
+                                         -- asked for what" is not
     app      TEXT NOT NULL,              -- the folder name asked for
     request  TEXT NOT NULL,              -- what the person typed
     parent   INTEGER,                    -- the row this one CHANGED
@@ -144,7 +151,8 @@ def setup() -> None:
         # after the one that adds it, so it is not an error; anything
         # else is.
         for col, decl in (("edits", "TEXT"), ("sent", "TEXT"),
-                          ("answer", "TEXT"), ("stop", "TEXT")):
+                          ("answer", "TEXT"), ("stop", "TEXT"),
+                          ("who", "TEXT")):
             try:
                 c.execute("ALTER TABLE gen ADD COLUMN %s %s" % (col, decl))
             except sqlite3.OperationalError as exc:
@@ -177,9 +185,9 @@ def boots() -> int:
 
 
 def add(**kw) -> int:
-    cols = ("ts", "ip", "app", "request", "parent", "kind", "ok", "why",
-            "code", "files", "assets", "note", "model", "secs", "tokens",
-            "edits", "sent", "answer", "stop")
+    cols = ("ts", "ip", "who", "app", "request", "parent", "kind", "ok",
+            "why", "code", "files", "assets", "note", "model", "secs",
+            "tokens", "edits", "sent", "answer", "stop")
     row = {k: kw.get(k) for k in cols}
     row["ts"] = row["ts"] or int(time.time() * 1000)
     row["ok"] = 1 if row["ok"] else 0
@@ -207,18 +215,27 @@ def add(**kw) -> int:
         c.close()
 
 
-def latest_for(app: str, ip: str) -> int | None:
+def latest_for(app: str, ip: str, who: str = "") -> int | None:
     """The row an update is an update OF.
 
-    Keyed by app AND ip, which is the only handle there is: there are no
-    accounts, and two people working on a folder called `ball` are two
-    lineages rather than one. Good enough to chain a session; not a
-    claim about identity.
+    **BY ACCOUNT WHERE THERE IS ONE, AND BY IP WHERE THERE IS NOT.**
+    There ARE accounts now — friend requires a TULIP WORLD sign-in, and
+    the request carries the token — so the lineage of somebody's `ball`
+    follows THEM: the same person on a phone hotspot and then on their
+    home wifi is one chain, and two people behind one router are two.
+    The IP was never a claim about identity and it is the fallback for
+    exactly that reason.
     """
     c = _conn()
     try:
-        r = c.execute("SELECT id FROM gen WHERE app=? AND ip=? AND ok=1 "
-                      "ORDER BY id DESC LIMIT 1", (app, ip)).fetchone()
+        if who:
+            r = c.execute(
+                "SELECT id FROM gen WHERE app=? AND who=? AND ok=1 "
+                "ORDER BY id DESC LIMIT 1", (app, who)).fetchone()
+        else:
+            r = c.execute(
+                "SELECT id FROM gen WHERE app=? AND ip=? AND ok=1 "
+                "ORDER BY id DESC LIMIT 1", (app, ip)).fetchone()
         return r["id"] if r else None
     finally:
         c.close()
@@ -258,6 +275,12 @@ def recent(limit: int = 50, admin: bool = False) -> list[dict]:
             d = _public(r)
             if admin:
                 d["ip"] = r["ip"]
+                # ADMIN-ONLY, beside the IP and for a related reason. A
+                # name on the board is already public — it is on every
+                # file and every chat line — but WHAT SOMEBODY ASKED
+                # FRIEND FOR is not, and `_public` is the corpus view
+                # that anybody can read.
+                d["who"] = _col(r, "who")
                 d["why"] = r["why"]
                 d["secs"] = r["secs"]
                 d["model"] = r["model"]
@@ -277,6 +300,8 @@ def get(rid: int, admin: bool = False) -> dict | None:
             return None
         d = _public(r)
         d["files"] = json.loads(r["files"] or "{}")
+        if admin:
+            d["who"] = _col(r, "who")
         # WHAT THE MODEL ACTUALLY SENT, when it sent a change rather
         # than a rewrite. Reading a 216-line file to find the two
         # lines that moved is not reviewing the answer, it is doing
@@ -340,12 +365,20 @@ def search(q: str, limit: int = 30) -> list[dict]:
 def stats() -> dict:
     c = _conn()
     try:
-        r = c.execute("SELECT COUNT(*) n, SUM(ok) ok, COUNT(DISTINCT ip) ips, "
+        r = c.execute("SELECT COUNT(*) n, SUM(ok) ok, COUNT(DISTINCT ip) ips,"
+                      " COUNT(DISTINCT who) whos, "
                       "AVG(secs) secs FROM gen").fetchone()
         day = c.execute("SELECT COUNT(*) n FROM gen WHERE ts > ?",
                         (int((time.time() - 86400) * 1000),)).fetchone()
         return {"total": r["n"] or 0, "ok": r["ok"] or 0,
-                "people": r["ips"] or 0, "mean_secs": round(r["secs"] or 0, 1),
+                # TWO COUNTS OF "PEOPLE", because they mean different
+                # things and one of them decays: `ips` is households
+                # minus whatever `prune` has already blanked, `accounts`
+                # is who actually signed in and does NOT decay. The old
+                # key keeps its name so the dashboard's fallback view
+                # goes on working.
+                "people": r["ips"] or 0, "accounts": r["whos"] or 0,
+                "mean_secs": round(r["secs"] or 0, 1),
                 "today": day["n"] or 0, "durable": durable(),
                 "boots": boots()}
     finally:
