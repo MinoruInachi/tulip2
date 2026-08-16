@@ -1065,6 +1065,94 @@ def cv_in(channel=0):
     return fn(channel)
 
 
+def screenshot(path=None, app=False, max_w=None, max_h=None, replace=False):
+    """Save a PNG of the screen. Returns the path it wrote.
+
+        tulip.screenshot()                 # -> "shot.png"
+        tulip.screenshot("level3.png")     # ...named
+        tulip.screenshot(app=True)         # without the task bar
+        tulip.screenshot(max_w=320)        # a thumbnail, scaled by the PPA
+
+    THE WHOLE SCREEN BY DEFAULT, task bar and all, because that is what
+    a person means by a screenshot — `app=True` is for the caller who
+    wants the app's own rectangle and nothing of the machine around it,
+    which is what TULIP WORLD photographs an upload with.
+
+    **IT DOES NOT CLOBBER.** With no name it walks `shot.png`,
+    `shot-1.png`, `shot-2.png` and takes the first free one, so pressing
+    it twice gives you two pictures rather than one; with a name it
+    REFUSES and says so unless `replace=True`. Losing the shot you took
+    a minute ago to the one you just took is the only way this can go
+    wrong, and it is silent.
+
+    It is on `tulip` rather than in an app because the screen belongs to
+    the machine — the same shelf as `reboot()` and `drops()`. The bare
+    word `shot` at the prompt is this with somewhere to print the
+    answer.
+
+    `fs.sync()` on the way out: on web the filesystem is IndexedDB and a
+    picture written one frame with the tab closed the next simply never
+    existed. appdata takes the same care with a few hundred bytes.
+    """
+    import appshot
+    import fs
+    import os
+    if path is None:
+        path, n = "shot.png", 0
+        while _there(path):
+            n += 1
+            path = "shot-%d.png" % n
+    elif _there(path) and not replace:
+        raise OSError("%s is already there — pass replace=True" % path)
+    png = appshot.capture(0, 0, ui.W, ui.APP_H if app else ui.H,
+                          max_w=max_w, max_h=max_h)
+    if png is None:
+        raise RuntimeError("nothing to photograph")
+    with open(path, "wb") as f:
+        f.write(png)
+    try:
+        fs.sync()
+    except Exception:                # noqa: BLE001 — a sync is best effort
+        pass
+    return path
+
+
+def _there(path):
+    import os
+    try:
+        os.stat(path)
+        return True
+    except OSError:
+        return False
+
+
+class _Shot:
+    """`shot` bare at the prompt — `reboot`'s idiom, for its reason.
+
+    A screenshot is a thing you take while looking at something, so
+    typing one word beats typing a call with empty brackets; and the
+    answer is a FILENAME, which needs somewhere to be printed or you
+    are left guessing where it went. `shot("name.png")` still works,
+    and so does everything `tulip.screenshot` takes.
+    """
+
+    def __init__(self, console):
+        self.c = console
+
+    def __repr__(self):
+        self.__call__()
+        return ""
+
+    def __call__(self, *a, **kw):
+        try:
+            p = screenshot(*a, **kw)
+        except Exception as e:       # noqa: BLE001 — an answer, not a crash
+            self.c.write("shot: %s\n" % e)
+            return
+        self.c.write("saved %s\n" % p)
+        return p
+
+
 def drops():
     """Take in whatever was dragged onto the window, and SAY SO.
 
@@ -1341,6 +1429,9 @@ def main():
     # nothing from the file shell, and a build without pysh should still
     # be able to restart the machine.
     ns["reboot"] = _Reboot(console)
+    # `shot` at the prompt — a PNG of the screen, into the working
+    # directory, saying where it went.
+    ns["shot"] = _Shot(console)
     # `run("gamma9001")` — start an app over, every time. See ui.run:
     # `import` only ever runs a module once, so it cannot restart a
     # quitted app or pick up an edit.

@@ -90,12 +90,20 @@ ROWS_SHOWN = 8
 
 PILL_W, PILL_H = 38, 18        # "app", and nothing longer will go in it
 
-# WHAT A SCREENSHOT ADDS TO THE DETAIL PANEL. The panel's bottom half —
-# the note, the sd toggle, the button row — is already laid out from
-# `y0 + dh`, so growing `dh` opens a band between the description block
-# and the note and moves nothing else. 180 keeps the tall panel inside a
-# 546-row app area with room to spare; 200 did not.
-SHOT_BAND = 180
+# WHAT A SCREENSHOT ASKS THE DETAIL PANEL FOR. The panel's bottom half —
+# the note, the sd toggle, the button row — is laid out from `y0 + dh`,
+# so growing `dh` opens a band between the description and the note and
+# moves nothing else.
+#
+# ASKED FOR, NOT TAKEN: `_panel` clamps to the screen, so the band is
+# MEASURED off the panel that was actually granted (`SHOT_TOP` to
+# `dh - SHOT_FOOT`) rather than assumed to be this number. A constant
+# band on a clamped panel draws the picture straight through the note
+# and the buttons under it, which is what the first cut did on a 546-row
+# app area.
+SHOT_BAND = 280
+SHOT_TOP = 140      # under a two-line description
+SHOT_FOOT = 126     # ...and clear of the note at dh - 120
 
 POLL_FRAMES = 90               # ~1.5 s between chat polls at 60 fps
 
@@ -379,13 +387,30 @@ class World(ui.App):
             # column rather than a tag trailing the name, or its
             # position would jitter down the list with every name
             # length and stop being something the eye can scan.
-            if self._row_tag(it):
-                row.add(surfer.rect(sx - PILL_W - 12,
-                                    (ROW_H - 4 - PILL_H) // 2,
-                                    PILL_W, PILL_H, C_PILL))
-                row.add(surfer.label(self._row_tag(it), sx - PILL_W - 4,
-                                     (ROW_H - 4 - PILL_H) // 2 + 3,
-                                     C_PILL_INK, ui.FONT_SMALL))
+            tag = self._row_tag(it)
+            if tag:
+                # MEASURED, BOTH WAYS. The word was placed by arithmetic
+                # — the plate's top plus 3 — and sat visibly low in it,
+                # because 3 is a guess about a face whose line height is
+                # a PREFERENCE. A label carries the size of its own text
+                # once built (`n.w`, `n.h`), so the plate is drawn round
+                # the word rather than the word dropped into the plate.
+                # This repo's own rule, learned on tb303's silkscreen
+                # and gamma9001's wordmark; the vertical half of it is
+                # new here.
+                #
+                # Built BEFORE the plate and added AFTER, because nodes
+                # draw in the order they were added and the plate would
+                # otherwise cover the word — atlas's caption bug.
+                lab = surfer.label(tag, 0, 0, C_PILL_INK, ui.FONT_SMALL)
+                pw = max(PILL_W, lab.w + 16)
+                ph = max(PILL_H, lab.h + 6)
+                px = sx - pw - 12
+                py = (ROW_H - 4 - ph) // 2
+                row.add(surfer.rect(px, py, pw, ph, C_PILL))
+                lab.x_pos = px + (pw - lab.w) // 2
+                lab.y_pos = py + (ph - lab.h) // 2
+                row.add(lab)
             row.add(surfer.label(_size(it["bytes"]), sx, 5, C_DIM,
                                  ui.FONT_SMALL))
             row.add(surfer.label(_ago(it.get("ts", 0)), sx, 25, C_DIM,
@@ -628,8 +653,13 @@ class World(ui.App):
         # which is the item's KIND as the panel states it.
         self.d_meta_text = ""
         g.add(self.d_meta)
+        # FEWER LINES WHEN THERE IS A PICTURE, because the two are
+        # competing for the same rows and the picture is the thing
+        # somebody opened this for. Four lines of description with no
+        # picture, two with — and the descriptions on this board are a
+        # phrase ("problabably", "a game"), so what is lost is slack.
         self.d_desc = []
-        for i in range(4):
+        for i in range(2 if with_shot else 4):
             l = surfer.label("", x0 + 16, y0 + 84 + i * 20, C_INK,
                              ui.FONT_SMALL)
             g.add(l)
@@ -642,8 +672,13 @@ class World(ui.App):
         # picture that came back bigger than expected from drawing over
         # the buttons: a sprite is scaled to fit, but the fit is
         # arithmetic and the clip is a guarantee.
-        self.d_shot_box = (x0 + 16, y0 + 184, dw - 32,
-                           SHOT_BAND if with_shot else 0)
+        # MEASURED OFF THE PANEL THAT WAS GRANTED, never off SHOT_BAND.
+        # `_panel` clamps to the screen, so on a 546-row app area the
+        # 610 asked for above comes back as 530 — and a band drawn at
+        # its full nominal height would run straight through the note
+        # and the buttons under it.
+        self.d_shot_box = (x0 + 16, y0 + SHOT_TOP, dw - 32,
+                           (dh - SHOT_TOP - SHOT_FOOT) if with_shot else 0)
         sg = surfer.group(self.d_shot_box[0], self.d_shot_box[1])
         sg.set_clip(max(1, self.d_shot_box[2]), max(1, self.d_shot_box[3]))
         g.add(sg)

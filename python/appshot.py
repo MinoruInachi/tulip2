@@ -17,35 +17,34 @@ the item — it never goes into the folder, and never into the tar, since
 a screenshot is something the board knows about the app rather than
 something the app ships.
 
-**THE CAPTURE IS `fb_read` -> AN IMAGE -> `write_png`, AND EACH LINK IS
-THE ONLY ONE THERE IS.** Worth writing down because the obvious route
-does not exist:
+**THE CAPTURE IS `surfer.fb_image()` THEN `write_png()`, AND BOTH ARE
+C.** It is worth recording what it was, because the shape of the wrong
+version is the useful part: surfer had no way to hand the framebuffer
+back as an Image, so the only route to a PNG was `fb_read` -> RGB888
+bytes -> **a per-pixel Python loop** repacking them to RGB565 ->
+`image_new` -> `write_png`. That worked and it cost **42 ms** for one
+1024x546 screen on a laptop, which on a P4 is seconds.
 
-- `surfer.screenshot(path)` writes a **PPM**, and only on desktop and
-  web. Neither half is any use here: the wire wants a PNG, and the
-  board is a thing a P4 uploads to.
-- `surfer.write_png` takes an **Image**, never the screen. So the
-  framebuffer has to become one.
-- and it cannot be encoded in Python instead. A PNG's IDAT is a zlib
-  stream, and this MicroPython has `binascii.crc32` and **no zlib
-  compressor** — `deflate` is built without `MICROPY_PY_DEFLATE_COMPRESS`,
-  so `DeflateIO` has no `write` at all. Stored deflate blocks would
-  dodge the compressor and still want an adler32 over every byte, which
-  is a Python loop over a quarter of a megabyte.
+There was never anything to convert. The framebuffer is RGB565 and so
+is an Image; it is a memcpy per row. `surfer.fb_image` is that, added
+for this and general on its own account — every port has it, it
+composes with `image_scale` for a thumbnail and with the buffer
+protocol for the bytes, and it is what makes `write_png(fb_image())` a
+PNG screenshot on a machine whose only previous answer was a
+desktop-and-web PPM. **Capture 0 ms, encode 19, 22 KB out.**
 
-So: `fb_read` gives RGB888, `image_new` gives an RGB565 image whose
-buffer is writable, and the resample between them is the one piece of
-per-pixel Python here. **It runs over the DESTINATION**, which is what
-makes it affordable: the cost is the thumbnail's pixels, not the
-screen's, so shrinking the answer shrinks the work. Measured on the
-desktop VM, 1024x546 down to 480x256: **18 ms**. A P4 is tens of times
-slower and this happens once, behind a button somebody pressed, on a
-frame that is already about to spend a second tarring the folder.
+Two doors that are still shut, so nobody re-tries them:
+`surfer.screenshot(path)` writes a PPM and only where the port
+implements one, and a PNG cannot be encoded in Python here at all — the
+IDAT is a zlib stream and this build has `binascii.crc32` and **no zlib
+compressor** (`deflate` is built without `MICROPY_PY_DEFLATE_COMPRESS`,
+so `DeflateIO` has no `write`; stored blocks would dodge the compressor
+and still want an adler32 over every byte).
 
-**AND IT NEVER UPSCALES.** A 190-wide phone screen is a 190-wide
-picture; blowing it up to the cap would be a soft, bigger file saying
-nothing the small one did not. atlas's rule — a size is a ceiling, not
-a target.
+**A SHOT IS THE WHOLE SCREEN AT ITS OWN SIZE** — see MAX_W below for why
+the thumbnail ceiling came off. It never upscales either: a 402-wide
+phone's screen is a 402-wide picture, since blowing one up is a softer,
+bigger file saying nothing the small one did not.
 """
 
 import sys
@@ -53,19 +52,24 @@ import sys
 import surfer
 import ui
 
-# THE THUMBNAIL'S CEILING, in both axes, and it has to be both.
+# NO CEILING: a screenshot is the WHOLE SCREEN, at the size the machine
+# actually drew it.
 #
-# One machine's app area is 1024x546 and another's is 190x678, and a
-# single "480 wide" bound turns the second into a 480x1712 monster while
-# leaving the first alone. Capped each way and scaled by whichever is
-# tighter, the phone comes back 190x320 and the panel 480x256 — and
-# neither is upscaled.
+# It was capped at 480x320 on the theory that a board wants a thumbnail,
+# and that was the wrong trade in both directions. The board has the
+# room — a full 1024x546 screen is **22 KB** of PNG, against 5-18 KB for
+# the capped one, on a service whose upload limit is 25 MB — and the
+# detail view that shows it can only ever scale DOWN, which is free and
+# sharp, whereas a capped capture can never be shown any bigger than it
+# was taken. Somebody looking at an app before downloading it wants to
+# read the screen, not squint at a stamp of it.
 #
-# 480 is what the detail view can actually show on a 1024 screen (the
-# panel is 700 and the picture shares it with the description), with
-# enough over that a bigger screen has something to work with.
-MAX_W = 480
-MAX_H = 320
+# `capture(max_w=, max_h=)` still takes a ceiling for a caller that
+# wants one; nothing here passes one. Both are scaled by whichever bound
+# is tighter and NEITHER EVER UPSCALES, which is what keeps a 402-wide
+# phone's screenshot a 402-wide picture.
+MAX_W = None
+MAX_H = None
 
 # HOW LONG TO RUN IT FOR. friend uses 30 because it is hunting a crash
 # and a first frame is where those live; this is hunting a PICTURE, and
@@ -73,41 +77,6 @@ MAX_H = 320
 # frames of settling on top. Every one of these composes, so they are
 # real frames of somebody's time — 8 is about an eighth of a second.
 FRAMES = 8
-
-
-_lo_first = []
-
-
-def le565():
-    """Does an RGB565 image want its low byte FIRST? Asked, never assumed.
-
-    An image's pixels are `uint16_t`, so the byte order is the machine's
-    and not the format's — and getting it backwards does not look
-    broken, it looks WRONG IN A PLAUSIBLE WAY: the first cut of this
-    module wrote the high byte first and produced a perfectly sharp,
-    perfectly composed screenshot of the app with **red and blue
-    swapped** and green nearly right, which reads as a palette bug
-    somewhere in surfer rather than as two bytes in the wrong order
-    here.
-
-    So it is PROBED, pixie's rule for exactly this (it probes ARGB8888
-    for BGRA the same way): fill one pixel with pure red — 0xF800, all
-    of it in the high byte — and see which end of the buffer it came
-    out. Every target here is little-endian today, which is precisely
-    why an assumption would survive until it did not.
-
-    Once per session; the image is destroyed, since Python dropping it
-    frees nothing.
-    """
-    if not _lo_first:
-        img = surfer.image_new(1, 1)
-        try:
-            img.fill(0xf800, 0, 0, 1, 1)
-            img.flush()
-            _lo_first.append(memoryview(img)[0] == 0x00)
-        finally:
-            img.destroy()
-    return _lo_first[0]
 
 
 def _isdir(path):
@@ -150,58 +119,59 @@ def looks_like_app(path):
 
 
 def capture(x=0, y=0, w=None, h=None, max_w=MAX_W, max_h=MAX_H):
-    """A region of the framebuffer as PNG bytes, scaled to fit.
+    """A region of the framebuffer as PNG bytes.
 
     Defaults to the whole APP AREA — `ui.APP_H`, not `ui.H`, because the
     rows under it are the task bar and a screenshot of somebody's app
     that includes the machine's own chrome is a screenshot of the wrong
     thing.
 
+    **IT IS TWO C CALLS NOW, AND IT USED TO BE A PER-PIXEL PYTHON
+    LOOP.** `surfer.fb_image` did not exist: the only way to a PNG was
+    `fb_read` -> RGB888 bytes -> repack every pixel to RGB565 in Python
+    -> `image_new` -> `write_png`, which measured **42 ms** for one
+    1024x546 screen on a laptop and would have been seconds of it on a
+    P4. The framebuffer is RGB565 and so is an Image, so there was
+    never anything to convert — it is a memcpy per row, and surfer does
+    it in **0 ms**. Encoding the PNG is 19. The endian probe that loop
+    needed went with it, because a memcpy cannot get the byte order
+    wrong.
+
+    `max_w`/`max_h` are a CEILING and default to none: a shot is the
+    whole screen at the size the machine drew it, and the panel that
+    shows it scales DOWN, which is free and sharp. A caller that wants
+    a thumbnail passes one and gets `surfer.image_scale`, which on the
+    device is the PPA rather than the CPU.
+
     **THE IMAGE IS DESTROYED BEFORE THIS RETURNS.** A surfer Image is
     not freed when Python drops it (only `destroy()` frees the pixels),
     so a capture per upload would leak a screenful at a time — atlas's
-    lesson, and the sprites-before-images ordering does not apply here
-    because nothing ever put this one in the tree.
+    lesson. Nothing ever put these in the tree, so the
+    sprites-before-images ordering does not apply.
     """
     w = ui.W if w is None else w
     h = ui.APP_H if h is None else h
     if w <= 0 or h <= 0:
         return None
-    # NEVER BIGGER THAN LIFE: 1.0 is in the min, so a small screen comes
-    # back at its own size rather than blown up to the cap.
-    k = min(1.0, float(max_w) / w, float(max_h) / h)
-    dw = max(1, int(w * k))
-    dh = max(1, int(h * k))
-
-    raw = surfer.fb_read(x, y, w, h)
-    img = surfer.image_new(dw, dh)          # RGB565, which is the fb's own
+    img = surfer.fb_image(x, y, w, h)
+    small = None
     try:
-        mv = memoryview(img)
-        stride = img.stride
-        row = bytearray(dw * 2)
-        srow = w * 3
-        # Which end each half of the pixel goes in — decided ONCE, out
-        # here, rather than branched per pixel. See le565().
-        lo, hi = (0, 1) if le565() else (1, 0)
-        for j in range(dh):
-            base = (j * h // dh) * srow
-            o = 0
-            for i in range(dw):
-                p = base + (i * w // dw) * 3
-                v = (((raw[p] & 0xf8) << 8) | ((raw[p + 1] & 0xfc) << 3)
-                     | (raw[p + 2] >> 3))
-                row[o + hi] = v >> 8
-                row[o + lo] = v & 0xff
-                o += 2
-            off = j * stride
-            mv[off:off + len(row)] = row
-        # The CPU wrote those bytes and on the P4 they sit in cache while
-        # the encoder reads memory. c_nes's rule, and the failure is the
-        # same shape: perfect on a laptop, torn on the panel.
-        img.flush()
+        # NEVER BIGGER THAN LIFE: 1.0 is in the min, so a small screen
+        # comes back at its own size rather than blown up to a cap.
+        k = 1.0
+        if max_w:
+            k = min(k, float(max_w) / w)
+        if max_h:
+            k = min(k, float(max_h) / h)
+        if k < 1.0:
+            small = surfer.image_new(max(1, int(w * k)), max(1, int(h * k)))
+            surfer.image_scale(small, img)
+            return surfer.write_png(small)
         return surfer.write_png(img)
     finally:
         img.destroy()
+        if small is not None:
+            small.destroy()
 
 
 def shoot(path, frames=FRAMES):

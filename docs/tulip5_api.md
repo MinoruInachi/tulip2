@@ -1387,6 +1387,57 @@ draws all four views from these.
 
 ---
 
+## Screenshots
+
+```python
+shot                        # at the prompt: a PNG of the screen, and
+                            # it says where it went -- "saved shot.png"
+shot("level3.png")          # ...named
+
+tulip.screenshot()          # the same thing as a call -> the path it wrote
+tulip.screenshot("a.png")   # named; REFUSES to overwrite
+tulip.screenshot("a.png", replace=True)
+tulip.screenshot(app=True)  # the app's rectangle, without the task bar
+tulip.screenshot(max_w=320) # scaled down to fit -- never up
+```
+
+The whole screen by default, because that is what a person means by a
+screenshot. With no name it takes the first free `shot.png`,
+`shot-1.png`, `shot-2.png`, so pressing it twice gives you two pictures;
+with a name it refuses to clobber unless you say `replace=True`.
+
+The bytes, without a file, are one level down:
+
+```python
+import appshot
+png = appshot.capture()                    # the app area -> PNG bytes
+png = appshot.capture(max_w=320)           # ...scaled to fit a box
+appshot.looks_like_app("myapp")            # a folder with a UIScreen in it?
+png, note = appshot.shoot("myapp")         # ...RUN it and photograph it
+```
+
+`shoot()` is what TULIP WORLD does to an upload: it starts the folder,
+runs `ui.smoke`'s few frames with the compositor on, and comes back with
+a picture — because the only way to know an app works is to run it, and
+the only way to know what it looks like is to look.
+
+Underneath, both are surfer's:
+
+```python
+img = surfer.fb_image()          # the framebuffer as an Image (a copy)
+img = surfer.fb_image(0, 0, 320, 240)      # ...a region
+open("s.png", "wb").write(surfer.write_png(img))
+img.destroy()                    # an Image is not freed when Python drops it
+```
+
+`fb_image` is a memcpy per row — the framebuffer is RGB565 and so is an
+Image — so the capture costs nothing and the PNG encode is the whole
+bill (19 ms for a 1024x546 screen, 22 KB out). `surfer.fb_read(x, y, w,
+h)` is still there and answers in RGB888 bytes, which is what a test
+comparing pixels wants.
+
+---
+
 ## Control voltage
 
 ```python

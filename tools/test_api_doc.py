@@ -37,6 +37,7 @@ os.chdir(_repo + "/build/apidata")
 
 import appdata
 import appicon
+import appshot
 import art
 import fs
 import midi
@@ -51,6 +52,21 @@ surfer.init(ui.W, ui.H)
 
 
 bad = []
+
+
+def _png(data):
+    """A PNG, or raise. `ok()` only sees exceptions, so an assertion in
+    here is the only way a check can say the ANSWER was wrong rather
+    than that the call did not throw."""
+    if not data or data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG: %r" % (data[:8] if data else data,))
+    return data
+
+
+def _bad(why):
+    raise ValueError(why)
+
+
 def ok(what, fn):
     try:
         fn()
@@ -202,6 +218,19 @@ ok("appicon.have", lambda: appicon.have("solitaire"))
 ok("appicon.node", lambda: appicon.node("solitaire", 8, 8))
 ok("appicon.node default", lambda: appicon.node("nosuch", 8, 8, default=True))
 
+# The screenshot path, end to end and for real: a PNG has to come out
+# with PNG's own first eight bytes on it, or every documented call above
+# "returns bytes" and none of them returns a picture.
+surfer.tick()
+ok("surfer.fb_image", lambda: surfer.fb_image().destroy())
+ok("surfer.fb_image region", lambda: surfer.fb_image(0, 0, 32, 24).destroy())
+ok("appshot.capture", lambda: _png(appshot.capture()))
+ok("appshot.capture scaled", lambda: _png(appshot.capture(max_w=64)))
+ok("appshot.looks_like_app", lambda: appshot.looks_like_app("nosuchfolder"))
+# ...and the one it must say NO to without running anything.
+ok("appshot.looks_like_app on a file",
+   lambda: appshot.looks_like_app("apicheck.py") and _bad("a file is an app"))
+
 # --- sound
 snd = synth.Group("apicheck")
 sy = snd.Synth(polyphony=2, patch=1)
@@ -332,8 +361,8 @@ try:
 except OSError as e:
     bad.append("cannot read %s (%r)" % (DOC, e))
 mods = {"surfer": surfer, "ui": ui, "synth": synth, "midi": midi,
-        "appdata": appdata, "art": art, "fs": fs, "prefs": prefs,
-        "task": task, "net": net, "wifi": wifi}
+        "appdata": appdata, "appshot": appshot, "art": art, "fs": fs,
+        "prefs": prefs, "task": task, "net": net, "wifi": wifi}
 # MicroPython's `re` is the minimal one and has no findall, so scan by
 # hand. Note str has isalpha and isdigit but NOT isalnum here.
 SKIP = ("py", "c", "h", "md")      # ...the doc talks about ui.py as a FILE

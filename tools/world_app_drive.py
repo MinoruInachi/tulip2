@@ -540,13 +540,22 @@ check("...leaving no app behind in the task bar",
 # task bar is not in it — and the scaling is a CEILING, so a picture
 # that already fits comes back at its own size rather than blown up.
 _img = surfer.image(_png)
-check("...sized to the ceiling, never past it",
-      _img.w <= appshot.MAX_W and _img.h <= appshot.MAX_H,
-      "%dx%d" % (_img.w, _img.h))
-check("...keeping the app area's shape, not the whole screen's",
-      abs(_img.w * ui.APP_H - _img.h * ui.W) <= max(ui.W, ui.APP_H),
-      "%dx%d of %dx%d" % (_img.w, _img.h, ui.W, ui.APP_H))
+check("...at the app area's OWN size, full res and no thumbnail",
+      (_img.w, _img.h) == (ui.W, ui.APP_H),
+      "%dx%d, wanted %dx%d" % (_img.w, _img.h, ui.W, ui.APP_H))
 _img.destroy()
+# ...and a caller that DOES want a thumbnail gets one, scaled down and
+# never up. The ceiling came off the default; it did not come off the
+# call.
+_small = surfer.image(appshot.capture(max_w=160, max_h=160))
+check("...while a ceiling still scales it down",
+      _small.w <= 160 and _small.h <= 160 and _small.w > 1,
+      "%dx%d" % (_small.w, _small.h))
+_small.destroy()
+_huge = surfer.image(appshot.capture(max_w=ui.W * 4, max_h=ui.APP_H * 4))
+check("...and a ceiling above life never blows it up",
+      (_huge.w, _huge.h) == (ui.W, ui.APP_H), "%dx%d" % (_huge.w, _huge.h))
+_huge.destroy()
 
 # AN APP THAT WILL NOT RUN IS STILL AN APP. The upload is what was
 # asked for and the picture was a bonus, so this reports a sentence and

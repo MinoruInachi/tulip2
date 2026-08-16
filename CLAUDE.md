@@ -6256,32 +6256,66 @@ frames, the app is genuinely on screen for an eighth of a second, and
 because `UIScreen.after` is this machine's TIMER; `make lint` said so
 first.
 
-**THE CAPTURE IS `fb_read` -> AN IMAGE -> `write_png`, AND THERE IS NO
-OTHER ROUTE.** Worth the paragraph because all three obvious ones are
-closed: `surfer.screenshot` writes a **PPM** and only on desktop and
-web, `surfer.write_png` takes an **Image** and never the screen, and a
-PNG cannot be encoded in Python here at all — the IDAT is a zlib
-stream and this build has `binascii.crc32` and **no zlib compressor**
-(`deflate` is built without `MICROPY_PY_DEFLATE_COMPRESS`, so
-`DeflateIO` has no `write`; stored blocks would dodge the compressor
-and still want an adler32 over a quarter of a megabyte of Python).
-What is left works: `fb_read` gives RGB888, `image_new` gives an
-RGB565 image whose buffer is writable, and the resample between them
-is the one per-pixel Python loop. **It runs over the DESTINATION**,
-which is what makes it affordable — the cost is the thumbnail's
-pixels, not the screen's. Measured on the desktop VM, 1024x546 down to
-480x256: **18 ms**, once, behind a button, on a frame already about to
-tar a folder.
+**THE CAPTURE IS `surfer.fb_image()` THEN `write_png()`, AND BOTH ARE
+C — but it was a per-pixel Python loop first, and the wrong version is
+the part worth keeping.** surfer had no way to hand the framebuffer
+back as an Image, so the only route to a PNG was `fb_read` -> RGB888
+bytes -> **repack every pixel to RGB565 in Python** -> `image_new` ->
+`write_png`: **42 ms** for one 1024x546 screen on a laptop, which on a
+P4 is seconds. There was never anything to convert. The framebuffer is
+RGB565 and so is an Image; it is a memcpy per row.
 
-**AND THE BYTE ORDER IS PROBED, NOT ASSUMED** — pixie's rule, for
-pixie's reason, and this earned it. An image's pixels are `uint16_t`,
-so RGB565 is native-endian; the first cut wrote the high byte first
-and produced a perfectly sharp, perfectly composed screenshot of the
-app **with red and blue swapped and green nearly right**, which reads
-as a palette bug somewhere in surfer rather than as two bytes in the
-wrong order here. `le565()` fills one pixel with 0xF800 and looks at
-which end it came out. Every target is little-endian today, which is
-precisely why an assumption would have survived until it did not.
+`surfer.fb_image(x, y, w, h)` is that memcpy, and it went into SURFER
+rather than being worked around here because it passes that boundary's
+own test outright: surfer's only screenshot was `screenshot(path)`, a
+**PPM** written **only where the port implements one** (desktop and
+web), and `write_png` took an Image and never the screen — so no
+surfer user on any target could photograph a screen to a PNG at all.
+It is a COPY, not a view: a view would alias memory the compositor
+writes on every damage, so the picture would change under whoever was
+encoding it, and freeing it would free the screen. **Capture 0 ms,
+encode 19, 22 KB out.** `fb_read` stays — RGB888 is what a test
+comparing pixels wants, and it needs no allocation to answer a
+four-pixel question.
+
+Still shut, so nobody re-tries them: a PNG cannot be encoded in Python
+here at all, because the IDAT is a zlib stream and this build has
+`binascii.crc32` and **no zlib compressor** (`deflate` is built without
+`MICROPY_PY_DEFLATE_COMPRESS`, so `DeflateIO` has no `write`; stored
+blocks would dodge the compressor and still want an adler32 over every
+byte).
+
+**A SHOT IS THE WHOLE SCREEN AT ITS OWN SIZE.** It was capped at
+480x320 on the theory that a board wants a thumbnail, and that was
+wrong in both directions: a full screen is 22 KB against 5-18 for the
+capped one, on a service whose upload limit is 25 MB — and the panel
+showing it can only ever scale DOWN, which is free and sharp, whereas
+a capped capture can never be shown any bigger than it was taken.
+`capture(max_w=, max_h=)` still takes a ceiling and hands it to
+`image_scale` (the PPA on device); nothing here passes one, and
+neither bound ever UPSCALES, so a 402-wide phone's screen is a
+402-wide picture.
+
+**THE ENDIAN PROBE WENT WITH THE LOOP, AND IS WORTH REMEMBERING
+ANYWAY.** An image's pixels are `uint16_t`, so RGB565 is
+native-endian; the Python version wrote the high byte first and
+produced a perfectly sharp, perfectly composed screenshot **with red
+and blue swapped and green nearly right**, which reads as a palette bug
+somewhere in surfer rather than as two bytes the wrong way round. A
+memcpy cannot get that wrong, which is one more reason the C answer is
+the right one.
+
+**AND IT IS A PUBLIC API NOW**, because a machine that can photograph
+an upload can photograph anything: `shot` bare at the prompt (the
+`reboot` idiom, and the answer is a FILENAME so it needs somewhere to
+be printed), `tulip.screenshot(path=None, app=False, max_w=, max_h=,
+replace=False)` as the call. The whole screen by default — that is what
+a person means by a screenshot — with `app=True` for the app's own
+rectangle, which is what World photographs an upload with. **It does
+not clobber**: with no name it walks `shot.png`, `shot-1.png`,
+`shot-2.png` to the first free one, and with a name it refuses unless
+told twice. `fs.sync()` on the way out, appdata's rule, since on web a
+picture written one frame with the tab closed the next never existed.
 
 Four things around it, each of which is a rule this repo already has:
 
@@ -6301,7 +6335,23 @@ Four things around it, each of which is a rule this repo already has:
   time; this one does not, and a single panel sized for a picture is a
   180-row hole in every row that is not an app, on a machine whose
   whole app area is 546 rows. The rebuild is legal because it happens
-  in `frame()`.
+  in `frame()`. The tall one shows TWO lines of description where the
+  short one shows four — the two are competing for the same rows and
+  the picture is what somebody opened this for, and a description on
+  this board is a phrase. **The band is MEASURED off the panel that
+  was granted**, never off the constant that was asked for: `_panel`
+  clamps to the screen, so the 610 requested comes back as 530 on a
+  546-row app area and a band drawn at its nominal height runs
+  straight through the note and the buttons under it.
+- **THE `app` PILL IS MEASURED, BOTH WAYS.** The word was placed by
+  arithmetic — the plate's top plus 3 — and sat visibly low in it,
+  because 3 is a guess about a face whose line height is a PREFERENCE.
+  A label carries the size of its own text once built (`n.w`, `n.h`),
+  so the plate is drawn ROUND the word instead. This repo's own rule,
+  learned on tb303's silkscreen and gamma9001's wordmark; the vertical
+  half of it is new. The label is built before the plate and added
+  after, because nodes draw in the order they were added — atlas's
+  caption bug.
 - **A SHOT IS ONE REQUEST, NOT A BATCH**, which is the opposite call
   from the icons and for the reason the icons' batch exists: a
   screenful of rows needs every icon at once or it fills in over ten
