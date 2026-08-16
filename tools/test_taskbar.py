@@ -382,6 +382,67 @@ listed = [n for n in ui.modules() if ui.is_app(n)]
 check("a library is not offered as an app", "synth" not in listed,
       "synth.py shows a class Parallax(ui.App) in its own docstring, and\n      is_app strips docstrings before looking")
 
+# ---- ONE LAUNCHER ENTRY PER APP FOLDER ---------------------------------
+#
+# `_launch` puts a folder app's directory on sys.path and never takes it
+# off — the app imports its companions lazily while it runs — and
+# `modules()` walks sys.path. So RUNNING a downloaded app used to turn
+# every `.py` beside its main.py into a launcher entry. plop_splat off
+# TULIP WORLD ships its author's own undo history (main_pre_gemini.py,
+# main_pre_classes.py, main_pre_cleanup.py), each a copy of main.py
+# declaring a UIScreen, so `is_app` said yes to all three: three apps
+# nobody wrote, in somebody's Yours folder. Reported as the app having
+# "uploaded a bunch of files", which is what it looks like from outside.
+import os as _os                                        # noqa: E402
+_scratch = "/tmp/tulip_taskbar_folder"
+for _d in (_scratch, _scratch + "/shippy"):
+    try:
+        _os.mkdir(_d)
+    except OSError:
+        pass
+for _f, _body in (("main.py", "import ui\nclass Shippy(ui.App):\n    pass\n"),
+                  ("main_pre_gemini.py",
+                   "import ui\nclass Shippy(ui.App):\n    pass\n"),
+                  ("shippy_beat.py", "TEMPO = 120\n")):
+    with open(_scratch + "/shippy/" + _f, "w") as _fh:
+        _fh.write(_body)
+if _scratch not in sys.path:
+    sys.path.append(_scratch)             # the DRAWER the folder is in
+ui._is_app_cache.clear()
+_before = [n for n in ui.modules() if ui.is_app(n)]
+check("a folder app in a drawer is listed", "shippy" in _before,
+      str([n for n in _before if "shippy" in n]))
+
+# ...and now RUN it, which is what put the folder on sys.path.
+sys.path.insert(0, _scratch + "/shippy")
+ui._launched_paths.add(_scratch + "/shippy")
+ui._is_app_cache.clear()
+_after = ui.modules()
+_apps = [n for n in _after if ui.is_app(n)]
+check("...and running it still leaves exactly ONE entry for it",
+      "shippy" in _apps and "main_pre_gemini" not in _apps,
+      str([n for n in _apps if "shippy" in n or n.startswith("main")]))
+check("...with its companion not offered as a module either",
+      "shippy_beat" not in _after,
+      str([n for n in _after if n.startswith("shippy")]))
+
+# THE DRAWER ITSELF MAY HOLD A main.py, and the obvious rule — "a
+# directory with a main.py in it is an app folder" — would then skip the
+# whole drawer. One real machine had a stray one; on the DEVICE the
+# drawer is `/`, where MicroPython's own boot main.py lives, so every
+# board would have listed nothing at all. Hence a RECORD of what
+# `_launch` added rather than a test of what a directory looks like.
+with open(_scratch + "/main.py", "w") as _fh:
+    _fh.write("# a stray, as a real drawer had\n")
+ui._is_app_cache.clear()
+check("...and a stray main.py in the drawer does not hide the drawer",
+      "shippy" in [n for n in ui.modules() if ui.is_app(n)],
+      str(ui.modules())[:120])
+sys.path.remove(_scratch)
+sys.path.remove(_scratch + "/shippy")
+ui._launched_paths.discard(_scratch + "/shippy")
+ui._is_app_cache.clear()
+
 # IT IS PART OF THE BAR, and both halves of that are geometry a
 # screenshot would show and no other check can: its foot is the strip's
 # first pixel (no app showing through the joint) and its left edge is the

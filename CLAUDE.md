@@ -771,6 +771,41 @@ actually left now), which button is sunken, the close boxes, and that a
 full node pool cannot break switching. surfer nodes cannot be walked from
 Python, so `taskbar.layout()` reports what the bar drew.
 
+**ONE LAUNCHER ENTRY PER APP FOLDER, and getting that wrong put three
+apps nobody wrote into somebody's drawer.** `_launch` puts a folder
+app's directory on `sys.path` and never takes it off — deliberately,
+since the app imports its companions lazily while it runs — and
+`modules()` walks `sys.path`. So the moment you RAN a downloaded app,
+every `.py` beside its main.py became a name in the list. plop_splat
+off TULIP WORLD ships its author's own undo history
+(`main_pre_gemini.py`, `main_pre_classes.py`, `main_pre_cleanup.py`),
+each a copy of main.py declaring a UIScreen, so `is_app` said yes to
+all three.
+
+Reported as the app having **"uploaded a bunch of files to my Yours
+folder"**, which is exactly what it looks like from outside and is not
+what happened: the files were always in the folder, and the LIST went
+and found them. Nothing was written anywhere.
+
+**`_launched_paths` is a RECORD, not a test, and that distinction is
+the whole fix.** The obvious rule — a directory holding a `main.py` is
+an app folder — was written first and is wrong twice over: it
+classifies the USER'S DRAWER as an app the moment somebody leaves a
+stray main.py in it, which one real machine had; and on the DEVICE the
+drawer is `/`, where MicroPython's own frozen boot main.py lives, so
+every board would have listed nothing at all. Measured on the reporting
+machine: the drawer's 16 apps vanished. `_launch` is the only thing
+that ever adds one of these entries, so `_launch` is what remembers,
+and the record dies with the session exactly as the `sys.path` entry
+does.
+
+What is left to scan is therefore the drawers apps actually live in —
+`fs.roots()`, the user directory and a mounted card, both put on
+`sys.path` by `fs.setup` — and the shipped directories. `make
+test-taskbar` holds all three halves: a folder app in a drawer is
+listed, running it does not multiply it, and a stray main.py in the
+drawer does not hide the drawer.
+
 `ui.modules()` is the scan (it also feeds the boot banner). **An app is
 one that follows the protocol**, decided by `is_app()` reading the source
 for `(ui.App)` or `ui.UIScreen(` — NOT by importing it, since importing

@@ -606,8 +606,45 @@ _NOT_MODULES = ("tulip", "repl", "main", "boot", "setup", "test_surfer",
 _DATA_TAILS = ("_assets", "_sounds", "_patches", "_font")
 
 
+# FOLDERS `_launch` PUT ON `sys.path`, so `modules()` can leave them
+# alone. Recorded rather than DETECTED, and the difference is not
+# academic: the obvious test — "a directory holding a main.py is an app
+# folder" — classifies the USER'S DRAWER as an app the moment somebody
+# leaves a stray main.py in it, which one real machine had; and on the
+# DEVICE the drawer is `/`, where MicroPython's own boot main.py lives,
+# so every board would have listed nothing at all. `_launch` is the only
+# thing that ever adds one of these, so `_launch` is what knows.
+_launched_paths = set()
+
+
 def modules():
-    """Sorted names the user can `import` from here."""
+    """Sorted names the user can `import` from here.
+
+    **AN APP FOLDER IS NEVER SCANNED, and that was a real bug on
+    somebody's machine.** `_launch` puts a folder app's directory on
+    `sys.path` and never takes it off — deliberately, since the app
+    imports its companions lazily while it runs — and this walked
+    `sys.path`. So the moment you RAN a downloaded app, every `.py`
+    beside its main.py became a name in this list: `plop_splat` shipped
+    with its author's own undo history (`main_pre_gemini.py`,
+    `main_pre_classes.py`, `main_pre_cleanup.py`), each one a copy of
+    main.py declaring a UIScreen, so `is_app` said yes to all three and
+    the launcher grew three apps nobody wrote. Reported as the app
+    having "uploaded a bunch of files to my Yours folder", which is
+    exactly what it looks like from outside and is not what happened:
+    the files were always in the folder, and the LIST went and found
+    them.
+
+    So a directory holding `main.py` contributes its own name and
+    NOTHING ELSE. That is the rule stated plainly — one launcher entry
+    per app folder, and only for a folder with a main.py in it — and it
+    holds however the folder got onto the path.
+
+    What is left to scan is therefore the drawers apps actually live in
+    (`fs.roots()`: the user directory and a mounted card, both on
+    `sys.path` from `fs.setup`) and the shipped directories, which is
+    the other half of the same rule.
+    """
     import os
     names = {}
     if sys.platform == "webassembly":
@@ -622,6 +659,12 @@ def modules():
             names[n] = True
     for p in sys.path:
         if not p or p == ".frozen":
+            continue
+        if p in _launched_paths:
+            # An APP, not a drawer. Its own name is listed by whichever
+            # entry CONTAINS it; what is inside it is the app's own
+            # business — companions, art, and whatever backups its
+            # author happened to ship.
             continue
         try:
             entries = os.listdir(p)
@@ -1059,6 +1102,12 @@ def _launch(name):
     if folder in sys.path:
         sys.path.remove(folder)
     sys.path.insert(0, folder)
+    # ...AND REMEMBERED AS AN APP, so `modules()` does not go looking
+    # for modules inside it. This entry never comes off `sys.path` (the
+    # app imports its companions lazily while it runs), so without this
+    # every `.py` beside a main.py became a launcher entry the moment
+    # the app was run — see modules().
+    _launched_paths.add(folder)
     # WHICH FOLDER IS RUNNING, for `art` to find the app's own pictures
     # in. sys.path alone is not enough: it accumulates every folder app
     # ever launched this session, so two apps that both ship a
