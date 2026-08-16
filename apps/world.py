@@ -1432,17 +1432,22 @@ class World(ui.App):
         self.k_meta = surfer.label("", x0 + 16, y0 + 54, C_DIM, ui.FONT_SMALL)
         self.k_meta_text = ""
         g.add(self.k_meta)
-        # A READ-ONLY TextBox rather than a row of labels: a blurb is up
+        # A `surfer.textarea` rather than a row of labels: a blurb is up
         # to 2048 characters, far more than any panel can show, so it
-        # has to wrap AND scroll under a finger. The same widget
-        # settings types it into — one wrap, one scroll, and no second
-        # opinion about where a long word breaks.
-        rows = max(4, (dh - 190) // max(1, _cell.cell_h))
-        cols = max(20, (dw - 32) // max(1, _cell.cell_w))
-        self.k_about = ui.TextBox(cols, rows, C_INK, C_BG, readonly=True)
-        self.k_about.node.x_pos = x0 + 16
-        self.k_about.node.y_pos = y0 + 84
-        g.add(self.k_about.node)
+        # has to wrap AND scroll under a finger. The same widget settings
+        # types it into — one wrap, one scroll, and no second opinion
+        # about where a long word breaks.
+        #
+        # READ-ONLY BY OMISSION, which is enough here and is why the
+        # widget has no flag for it: a textarea has no keyboard of its
+        # own (surfer's rule for every text node), so a field nothing
+        # feeds cannot be typed into. This app routes keys to its own
+        # fields by name and this one is not among them.
+        line_h = surfer.font(ui.FONT_SMALL).cell_h or 16
+        rows = max(3, (dh - 200) // line_h)
+        self.k_about = surfer.textarea(x0 + 16, y0 + 84, dw - 32, rows,
+                                       C_INK, ui.FONT_SMALL)
+        g.add(self.k_about)
         self.k_about_text = ""
         cl = surfer.button(x0 + dw - 116, y0 + dh - 56, 100, 38, "close")
         cl.callback = lambda _v: self._ask("close_who")

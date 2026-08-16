@@ -136,8 +136,13 @@ check("the password draws masked", sapp.w_pw.mask == "*",
 # which is why the tap goes through the real touch queue and the other
 # two fields are asserted EMPTY: a caret in the right box and text in
 # every box look identical to a test that only reads the tapped one.
+# ASKED, NOT COPIED. This carried its own `80` for the first field's y
+# and went on tapping there after the World tab was re-laid-out — which
+# does not fail as "the layout moved", it fails as "focus is broken",
+# because the tap lands on a DIFFERENT field and that field dutifully
+# takes the keys.
 fx = settings.TAB_X + 120 + 40                 # the username plate
-fy = settings.TAB_Y + settings.TAB_H + 80 + 15
+fy = settings.TAB_Y + settings.TAB_H + sapp.world_field_y[0] + 15
 tap(fx, fy)
 check("a tap focuses the field it landed on",
       sapp.focused is sapp.w_name, str(sapp.focused))

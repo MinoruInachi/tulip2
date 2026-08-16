@@ -6661,27 +6661,54 @@ truncated, the upload cap's lesson in prose — and cut CLIENT-side at
 `worldnet.MAX_ABOUT` too, so 3 KB of typing does not become a round
 trip that fails.
 
-**`ui.TextBox` IS THE FIELD, because surfer's `textinput` is ONE
-LINE** — its own binding says so. It is deliberately textinput-SHAPED
-(`focus`, `key`, `.text`), so it drops into settings' one-focused-field
-loop with no case of its own; that loop is not decoration, since
-surfer's focus flag only draws the caret and `key()` types regardless,
-which is how settings once typed every keystroke into all three of its
-World boxes at once. Lines are DERIVED on every draw and never stored,
-the chat's own lesson one shelf along: a stored line list has to be
-re-flowed on every edit and the caret found in it again.
+**`surfer.textarea` IS THE FIELD, and it is a REAL WIDGET because the
+hand-rolled one was nasty.** surfer's `textinput` is ONE LINE — its own
+binding says so — so the first cut of this was a textgrid with a caret
+painted into it by hand in Python: MONOSPACED by construction (a
+textgrid refuses a proportional face), re-wrapped in the host language
+on every keystroke, and a second opinion about where a word breaks. It
+came back from the bench as "a bit nasty" and it was.
 
-**IT SCROLLS BY DRAG AND HAS NO TAP-TO-PLACE-THE-CARET, and that is
-forced.** `on_touch` is handed SCREEN coordinates — `t->x`, `t->y`, the
-machine's own — while a node's `x_pos` is relative to its PARENT and
-Python cannot walk up to add the rest. A box inside a tabs page (which
-is where settings puts one) would therefore place the caret off by the
-page's origin, silently and only on some layouts. A drag needs no
-origin at all: it is deltas from where the finger went down. The same
-fact bit the chat's name column in the same hour — `_who_at` subtracts
-the grid's screen origin now — and a tap there has to be a release that
-went NOWHERE, under surfer's 8 px steal, or scrolling past a name opens
-that person's card.
+The widget is the SAME NODE as textinput with a wrap and a height, not a
+new node type — surfer's widget set stays small, and the parts that are
+hard (a UTF-8 buffer, a caret, a selection, insert/backspace/delete) are
+identical, so two copies of them agree right up until somebody fixes a
+bug in one. What multiline adds is where a caret IS, and that is
+arithmetic over `surf_tlayout`, the layout walker the label and the
+paint already use — which is what makes it proportional, kerned and
+emoji-capable for free, and what stops the caret ever disagreeing with
+the glyphs about where a line broke.
+
+- **`rows` is LINES, not pixels**, because a face is the host's
+  preference; ask for five and get five of whatever it turns out to be.
+  `lines` is what the TEXT takes wrapped, which is a different number
+  and is how anything asks "is there more than fits".
+- **Enter is a new line HERE and the caller's in a one-line field**,
+  where it has always meant `submit`. `key()` returning False for what
+  it did not consume is what lets both be true.
+- **A caret at the end of a line is ON that line.** A newline has no
+  glyph, so the layout walk steps straight over it — answering with the
+  glyph it FOUND put the caret a whole line ahead, and Down from there
+  skipped a line. Caught by surfer's own test, not by looking.
+- **No goal column**, deliberately: crossing a short line lands at that
+  line's width rather than coming back out where it started. A goal
+  column is remembered state on the node that every other movement has
+  to invalidate — worth it in a code editor, not in a five-line blurb.
+- **No read-only flag and none is needed**: a text node has no keyboard
+  of its own, so a field nothing feeds cannot be typed into. That is
+  what makes the world card's copy read-only.
+
+**AND THE WORLD TAB LOST ITS EXPLAINERS TO FIT.** Two paragraphs — what
+an account is for, and what `about` is for — cost 60 rows of a 434-row
+page, which is what pushed the buttons off the bottom the moment the
+blurb went in. A settings tab is a form somebody came here on purpose to
+fill in: the labels beside the fields already say what each one is, and
+`about you (public)` says the one thing that is not obvious, in the
+place somebody needs it — before they type, not after. Everything below
+the box is placed from the box's MEASURED height, so the next change of
+house font cannot push it off again, and `world_field_y` reports where
+the fields landed because a test cannot ask a node where it is on the
+screen.
 
 **A ROW'S OWNER COLUMN IS ITS OWN GROUP OVER THE ROW'S**, because a hit
 walks UP: the row's handler is that group's ancestor, so a tap that

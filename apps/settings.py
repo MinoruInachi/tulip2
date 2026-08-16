@@ -581,13 +581,23 @@ class Settings(ui.App):
                                  FONT_MID))
         self.w_who = surfer.label("", 260, 18, DIM, FONT_SMALL)
         world_p.add(self.w_who)
-        world_p.add(surfer.label(
-            "one account for the file board, the chat room and app "
-            "high scores. the e-mail is only for resetting a password.",
-            20, 44, DIM, FONT_SMALL))
 
+        # NO EXPLAINER PARAGRAPH. There were two — what an account is
+        # for, and what `about` is for — and between them they cost 60
+        # rows of a 434-row page, which is what pushed the buttons off
+        # the bottom once the blurb went in. A settings tab is a form
+        # somebody came here on purpose to fill in; the labels beside
+        # the fields already say what each one is, and "(public)" says
+        # the one thing that is not obvious.
+        # REPORTED, because a test cannot ask a node where it is on the
+        # screen — `y_pos` is relative to the tabs page and nothing in
+        # Python walks up to add the rest. taskbar.layout()'s contract,
+        # and the reason it exists: the tap test used to carry its own
+        # copy of this number and silently started tapping the wrong
+        # field the moment the page was re-laid-out.
         self.world_tis = []
-        wy = 80
+        wy = 48
+        self.world_field_y = []
         for key, label, mask in (("name", "username", None),
                                  ("pw", "password", "*"),
                                  ("email", "e-mail", None)):
@@ -595,57 +605,59 @@ class Settings(ui.App):
             ti = field_at(world_p, 120, wy, 500, mask=mask)
             setattr(self, "w_" + key, ti)
             self.world_tis.append(ti)
-            wy += 40
+            self.world_field_y.append(wy)
+            wy += 36
 
         self.w_mail = surfer.checkbox(120, wy)
         world_p.add(self.w_mail)
         world_p.add(surfer.label("send me the occasional tulip e-mail",
                                  156, wy + 2, DIM, FONT_SMALL))
-        wy += 36
+        wy += 38
 
         # ABOUT: THE PUBLIC HALF OF AN ACCOUNT, and the counterweight to
         # the e-mail two rows up. That address is private and stays
         # private — the server has one route that ever returns one and
         # it is gated on your own token — so this is where somebody puts
-        # what they DO want a stranger who tapped their name to read.
-        # An address included, if they want it known: theirs to write
-        # and theirs to delete.
-        #
-        # A `ui.TextBox`, because surfer's textinput is one line and a
-        # blurb is a paragraph. It is textinput-SHAPED (focus/key/.text)
-        # precisely so it drops into the field machinery above with no
-        # case of its own — see ui.TextBox.
-        world_p.add(surfer.label("about you", 20, wy + 6, DIM, FONT_SMALL))
-        world_p.add(surfer.label("...anyone who taps your name in tulip "
-                                 "world sees this", 120, wy - 12, DIM,
+        # what they DO want a stranger who tapped their name to read. An
+        # address included, if they want it known: theirs to write and
+        # theirs to delete. "(public)" is in the LABEL because that is
+        # the fact somebody needs before they type, not after.
+        world_p.add(surfer.label("about you (public)", 20, wy + 6, DIM,
                                  FONT_SMALL))
-        _abg = surfer.rect(120, wy, 500, 5 * 22 + 8, FIELD)
-        world_p.add(_abg)
-        self.w_about = ui.TextBox(46, 5, INK, FIELD, maxlen=ABOUT_MAX)
-        self.w_about.node.x_pos, self.w_about.node.y_pos = 126, wy + 4
-        world_p.add(self.w_about.node)
-        self.tis.append((self.w_about, _abg))
+        # `surfer.textarea` — a REAL multiline field, proportional and
+        # wrapped by the same layout walker every label uses. This was a
+        # textgrid with a caret painted into it by hand, which is
+        # monospaced by construction and re-wrapped in Python on every
+        # keystroke; it came back from the bench as "a bit nasty" and it
+        # was.
+        self.w_about = surfer.textarea(126, wy + 4, 488, 5, INK, FONT_SMALL)
+        # MEASURED, NOT ASSUMED: the box is five lines of whatever face
+        # this build's FONT_SMALL is, and a face is a PREFERENCE. Every
+        # row below is placed from what it turned out to be, which is
+        # what stops this page running off the bottom again the next
+        # time somebody changes the house font.
+        abh = self.w_about.h + 8
+        abg = surfer.rect(120, wy, 500, abh, FIELD)
+        world_p.add(abg)
+        world_p.add(self.w_about)
+        self.tis.append((self.w_about, abg))
         self.world_tis.append(self.w_about)
 
         def about_tap(phase, _x, _y):
             if phase == surfer.TOUCH_DOWN:
                 focus_field(self.w_about)
-        # ON THE PLATE ONLY. The box's grid has a touch handler of its
-        # own (a tap places the caret) and it runs first, so this
-        # catches the margins — the same split the one-line fields make.
-        _abg.on_touch = about_tap
-        wy += 5 * 22 + 20
-
-        sa = surfer.button(120, wy, 130, 30, "save about")
-        sa.callback = lambda _v: self._w_do_about()
-        world_p.add(sa)
-        wy += 44
+        # ON BOTH, the one-line fields' own split: the textarea has a C
+        # touch handler of its own (a tap places the caret) which runs
+        # first, so the plate only ever catches the margins.
+        self.w_about.on_touch = about_tap
+        abg.on_touch = about_tap
+        wy += abh + 10
 
         # Mirrored beside the node, the world app's rule: a surfer label
         # is write-only, so the sentence somebody actually reads has to
         # be kept where a test can read it too.
         self.w_note_text = ""
-        self.w_note = surfer.label("", 20, wy + 56, WARN, FONT_SMALL)
+        self.w_note = surfer.label("", 20, wy, WARN, FONT_SMALL)
         world_p.add(self.w_note)
 
         def wnote(s):
@@ -722,15 +734,22 @@ class Settings(ui.App):
         self.w_do_register, self.w_do_login, self.w_do_logout = (
             w_register, w_login, w_logout)
 
-        wb = surfer.button(120, wy + 4, 160, 34, "make an account")
+        wy += 26
+        wb = surfer.button(120, wy, 160, 34, "make an account")
         wb.callback = w_register
         world_p.add(wb)
-        wb2 = surfer.button(290, wy + 4, 110, 34, "sign in")
+        wb2 = surfer.button(290, wy, 110, 34, "sign in")
         wb2.callback = w_login
         world_p.add(wb2)
-        wb3 = surfer.button(410, wy + 4, 110, 34, "sign out")
+        wb3 = surfer.button(410, wy, 110, 34, "sign out")
         wb3.callback = w_logout
         world_p.add(wb3)
+        # `save about` on the SAME ROW as the rest, because it is the
+        # fourth thing you can do to an account and a button on a row of
+        # its own reads as belonging to whatever is above it.
+        wb4 = surfer.button(530, wy, 120, 34, "save about")
+        wb4.callback = lambda _v: self._w_do_about()
+        world_p.add(wb4)
         world_show()
 
         # ---------------------------------------------------------- taskbar

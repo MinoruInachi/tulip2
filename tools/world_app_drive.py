@@ -682,49 +682,39 @@ check("...and cancelling leaves it on the board",
 app._ask("close_detail")
 spin(2)
 
-# ---- ui.TextBox, the multiline field ------------------------------------
+# ---- surfer.textarea, the multiline field ------------------------------
 #
-# surfer's textinput is ONE LINE, so `about` needed a widget. It is
-# textinput-SHAPED (focus/key/.text) so settings' one-focused-field loop
-# needs no case for it — that loop is the reason this repo once typed
-# every keystroke into all three World boxes at once.
-_tb = ui.TextBox(20, 3, 0xffff, 0x0000, maxlen=24)
-_tb.focus(True)
-for _ch in "hello there world and more":
-    _tb.key((surfer.KEY_TEXT, _ch, False, False))
-check("a TextBox takes typing", _tb.text.startswith("hello there"),
-      repr(_tb.text))
-check("...and STOPS at its ceiling rather than truncating on save",
-      len(_tb.text) == 24, str(len(_tb.text)))
-check("...and says so when asked", _tb.full())
-_tb.key((surfer.KEY_BACKSPACE, "", False, False))
-check("backspace takes one off", len(_tb.text) == 23)
-_tb = ui.TextBox(20, 3, 0xffff, 0x0000)      # ...a roomier one
-_tb.text = "one two three four five six seven eight nine ten"
-_ls = _tb.lines()
-check("it WRAPS on words, never mid-word",
-      all(len(l[1]) <= 20 for l in _ls) and all(" " not in l[1][:1]
-                                                for l in _ls),
-      str([l[1] for l in _ls]))
-check("...and the wrap covers every character",
-      "".join(l[1] for l in _ls).replace(" ", "")
-      == _tb.text.replace(" ", ""), str([l[1] for l in _ls]))
-# A word longer than the box is BROKEN, not dropped: that word is a URL
-# and it is exactly what somebody wanted to read.
-_tb.text = "x" * 45
-check("...and a word wider than the box is broken, not lost",
-      len("".join(l[1] for l in _tb.lines())) == 45)
-_tb.text = "line one\nline two"
-check("a typed newline starts a line",
-      [l[1] for l in _tb.lines()] == ["line one", "line two"],
-      str([l[1] for l in _tb.lines()]))
-_ro = ui.TextBox(20, 3, 0xffff, 0x0000, readonly=True)
-_ro.text = "fixed"
-_ro.focus(True)
-_ro.key((surfer.KEY_TEXT, "z", False, False))
-_ro.key((surfer.KEY_BACKSPACE, "", False, False))
-check("a read-only box cannot be typed into", _ro.text == "fixed",
-      repr(_ro.text))
+# surfer's textinput is ONE LINE, so `about` needed a widget. This was a
+# textgrid with a caret painted into it by hand in Python — monospaced
+# by construction, re-wrapped on every keystroke, and a second opinion
+# about where a word breaks. The real one wraps with the same layout
+# walker every label uses, so it is proportional and kerned.
+_ta = surfer.textarea(0, 0, 200, 3, 0xffff, ui.FONT_SMALL)
+_ta.focus(True)
+for _ch in "hello there world":
+    _ta.key((surfer.KEY_TEXT, _ch, False, False))
+check("a textarea takes typing", _ta.text == "hello there world",
+      repr(_ta.text))
+check("...and it is five lines of the FACE, not of pixels",
+      _ta.rows == 3 and _ta.h > 0, "%d rows, %dpx" % (_ta.rows, _ta.h))
+_ta.key((surfer.KEY_BACKSPACE, "", False, False))
+check("backspace takes one off", _ta.text == "hello there worl")
+# ENTER IS A NEW LINE HERE AND THE CALLER'S IN A ONE-LINE FIELD, which
+# is the one behaviour a textarea cannot leave to its caller.
+_took = _ta.key((surfer.KEY_ENTER, "", False, False))
+check("enter starts a line in a textarea", _took and "\n" in _ta.text,
+      repr(_ta.text))
+_ti = surfer.textinput(0, 0, 200, 0xffff, ui.FONT_SMALL)
+check("...and is still the caller's in a one-line field",
+      _ti.key((surfer.KEY_ENTER, "", False, False)) is False)
+check("a one-line field says it has no rows", _ti.rows == 0)
+# IT WRAPS, and `lines` is what the TEXT takes rather than what the box
+# shows — which is how anything asks "is there more than fits".
+_ta.text = "one two three four five six seven eight nine ten eleven twelve"
+check("a long line wraps to more lines than one", _ta.lines > 1,
+      str(_ta.lines))
+check("...and a short one does not", surfer.textarea(
+    0, 0, 200, 3, 0xffff, ui.FONT_SMALL).lines == 1)
 
 # ---- ...AND WHO SOMEBODY IS ---------------------------------------------
 _r = worldnet.set_about("i make drum machines\nfind me at the bench")

@@ -1389,34 +1389,35 @@ draws all four views from these.
 
 ## A multiline text field
 
-surfer's `textinput` is ONE line. For a paragraph:
+`surfer.textinput` is ONE line. For a paragraph:
 
 ```python
-box = ui.TextBox(60, 5, INK, FIELD, maxlen=2048)
-page.add(box.node)                 # it is a textgrid underneath
+box = surfer.textarea(x, y, w, 5, INK, ui.FONT_SMALL)   # 5 LINES, not pixels
+page.add(box)
 
 box.focus(True)                    # draw the caret
 box.key(k)                         # ...and feed it from surfer.keys()
-box.text = "hello\nthere"           # set and read the whole thing
+box.text = "hello\nthere"          # set and read the whole thing
 box.text
-box.full()                         # at the ceiling?
-box.lines()                        # [(start, text)] as it wrapped
-
-ui.TextBox(60, 8, INK, BG, readonly=True)   # show a paragraph, no typing
+box.rows                           # what it SHOWS (0 = a one-line field)
+box.lines                          # what the TEXT takes, wrapped
+box.scroll_y                       # ...and where the window is; settable
 ```
 
-It is deliberately the same shape as a `textinput` — `focus`, `key`,
-`.text` — so it drops into an app's one-focused-field loop with no case
-of its own. It wraps on WORDS (a word wider than the box is broken, not
-dropped), a typed Enter starts a line, and it STOPS at `maxlen` rather
-than truncating later.
+Proportional, kerned and wrapped on words by the same layout the labels
+use, so a long word is broken rather than dropped and an emoji falls
+back exactly as it does anywhere else. `rows` is LINES of whatever face
+you give it, because a face is a preference — ask for five and you get
+five of them.
 
-A finger DRAGS it to scroll, one line per cell. There is no
-tap-to-place-the-caret: `on_touch` is handed SCREEN coordinates and a
-node cannot ask where it is on the screen (`x_pos` is relative to the
-parent), so a box inside a tab page would put the caret off by the
-page's origin. A drag needs no origin — it is deltas. The caret moves
-with the arrow keys.
+Enter inserts a newline here and is still the CALLER'S in a one-line
+field, where it has always meant `submit`: `key()` returns False for
+what it did not consume. Up and Down move by a wrapped line. A tap
+places the caret and a drag runs the selection, which the widget wires
+itself.
+
+There is no read-only flag and none is needed: a text node has no
+keyboard of its own, so a field nothing feeds cannot be typed into.
 
 ---
 

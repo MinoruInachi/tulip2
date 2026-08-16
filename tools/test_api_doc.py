@@ -218,6 +218,16 @@ ok("appicon.have", lambda: appicon.have("solitaire"))
 ok("appicon.node", lambda: appicon.node("solitaire", 8, 8))
 ok("appicon.node default", lambda: appicon.node("nosuch", 8, 8, default=True))
 
+# The multiline field, which is surfer's now rather than a textgrid with
+# a caret drawn into it by hand.
+_ta = surfer.textarea(0, 0, 200, 4, 0xffff, "ui12")
+ok("surfer.textarea", lambda: _ta.rows == 4 or _bad("rows"))
+ok("textarea.key", lambda: _ta.key((surfer.KEY_TEXT, "hi", False, False)))
+ok("textarea.text", lambda: _ta.text == "hi" or _bad(repr(_ta.text)))
+ok("textarea.lines", lambda: _ta.lines >= 1 or _bad("lines"))
+ok("textarea.focus", lambda: _ta.focus(True))
+ok("textarea.scroll_y", lambda: _ta.scroll_y == 0 or _bad("scroll"))
+
 # The screenshot path, end to end and for real: a PNG has to come out
 # with PNG's own first eight bytes on it, or every documented call above
 # "returns bytes" and none of them returns a picture.
