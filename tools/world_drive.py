@@ -168,6 +168,17 @@ def _slurp(path):
         return f.read()
 
 
+# A DOWNLOAD THAT FAILED LEAVES NO TORSO — on the socket path as much
+# as on the web one, and it did not: `_fail` cleaned up a torn
+# connection, but a 404 is a COMPLETE exchange, so the server's error
+# page was written to the caller's path and left there. `save` would
+# then rename it into place and hand somebody an "app" that is a page
+# of HTML saying Not Found.
+_r404 = wait(worldnet.fetch(999999))
+check("a download that 404s leaves no half-written file",
+      not _r404.ok and not worldnet._exists("./.wdl.part"),
+      "ok=%s" % _r404.ok)
+
 r = wait(worldnet.fetch(item_id))
 check("download the bytes back", r.ok and _slurp(r.into) == BLOB,
       worldnet.why(r) if not r.ok else "wrong bytes")

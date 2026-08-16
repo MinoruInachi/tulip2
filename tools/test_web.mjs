@@ -521,6 +521,67 @@ async function main() {
           "c_fs.reload exists, so reboot can restart the page",
           page.console.join(" | ").slice(0, 120));
 
+    // `into=` — THE BODY ON DISK, WHICH THIS TARGET DID NOT DO.
+    //
+    // net.py's web branch set `.data` and finished, so a request that
+    // asked for the body at a PATH reported success with no file there.
+    // `worldnet.save` then renamed a temp that was never created, and
+    // what a person saw was **"could not write it: 44"** — ENOENT, in
+    // emscripten's own errno numbering, naming neither the file nor the
+    // half of net.py that had skipped it. Every download from TULIP
+    // WORLD on the web build failed this way.
+    //
+    // Fetched SAME-ORIGIN, off the page that is already being served:
+    // it needs no service, it cannot be flaky, and the bytes are known.
+    // Only the contract is under test — `.data` is None and the file is
+    // the body — because that is the promise every `into` caller is
+    // written against.
+    page.console.length = 0;
+    await page.py(
+      "import net, os\n"
+      + "r = net.get('index.html', into='wt_into.html')\n"
+      + "def landed(x):\n"
+      + "    try:\n"
+      + "        n = os.stat('wt_into.html')[6]\n"
+      + "    except OSError as e:\n"
+      + "        print('INTO ERR', e); return\n"
+      + "    with open('wt_into.html') as f:\n"
+      + "        head = f.read(64)\n"
+      + "    print('INTO', x.ok, x.data is None, n > 0, 'html' in head.lower())\n"
+      + "r.then(landed)\n");
+    for (let i = 0; i < 60; i++) {
+      await sleep(100);
+      if (page.console.some((l) => l.trim().startsWith("INTO"))) break;
+    }
+    const into = (page.console.find((l) => l.trim().startsWith("INTO")) || "")
+                 .trim();
+    check(into === "INTO True True True True",
+          "a body asked for on DISK lands on disk, and .data is None",
+          into || page.console.join(" | ").slice(0, 160));
+
+    // ...AND A FAILED ONE LEAVES NO TORSO. A partial file that lists
+    // whole is the bug `into` exists to prevent, so the failure path
+    // has to remove it — on this branch as much as on the socket one.
+    page.console.length = 0;
+    await page.py(
+      "import net, os\n"
+      + "r2 = net.get('no-such-file-here.bin', into='wt_bad.bin')\n"
+      + "def landed2(x):\n"
+      + "    try:\n"
+      + "        os.stat('wt_bad.bin'); print('BAD left a file')\n"
+      + "    except OSError:\n"
+      + "        print('BAD clean', x.ok)\n"
+      + "r2.then(landed2)\n");
+    for (let i = 0; i < 60; i++) {
+      await sleep(100);
+      if (page.console.some((l) => l.trim().startsWith("BAD"))) break;
+    }
+    const bad404 = (page.console.find((l) => l.trim().startsWith("BAD")) || "")
+                   .trim();
+    check(bad404 === "BAD clean False",
+          "...and a request that failed leaves no half-written file",
+          bad404 || page.console.join(" | ").slice(0, 160));
+
     // DRAG AND DROP. Dispatched as a REAL drop event on the document
     // with a real File in a real DataTransfer, because everything this
     // can get wrong is in the wiring rather than in the write: a

@@ -397,6 +397,7 @@ def save(r, name, kind="file", replace=False, dest=None):
             return False, "%s/ is already there" % name
         n = untar(src, target)
         _discard(r)
+        _durable()
         return True, "expanded %s/%s — %d file%s" % (name, where, n,
                                                      "" if n == 1 else "s")
     if _exists(target) and not replace:
@@ -410,10 +411,29 @@ def save(r, name, kind="file", replace=False, dest=None):
         except OSError:
             pass
         os.rename(src, target)
+        _durable()
         return True, "saved %s%s" % (name, where)
     with open(target, "wb") as f:
         f.write(src)
+    _durable()
     return True, "saved %s%s (%d bytes)" % (name, where, len(src))
+
+
+def _durable():
+    """Make what was just written survive the tab being closed.
+
+    A no-op on a laptop and a real flush to IndexedDB in a browser,
+    where a folder written one frame and a tab closed the next simply
+    never existed. tulip.py syncs on a 120-frame divider anyway, so this
+    is about the two seconds in between — and downloading something and
+    then closing the tab is a perfectly ordinary way to end a session.
+    appdata.save takes the same care with a few hundred bytes.
+    """
+    try:
+        import fs
+        fs.sync()
+    except Exception:      # noqa: BLE001 — a sync is best effort
+        pass
 
 
 def _discard(r):

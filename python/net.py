@@ -167,6 +167,30 @@ class Request:
     def _finish(self):
         self.finished = True
         self._close()
+        # A BODY ASKED FOR ON DISK IS DELETED UNLESS THE REQUEST WORKED,
+        # and "worked" means `ok` rather than "the socket did not
+        # break". `_fail` has always cleaned up a torn connection; a 404
+        # went the other way — it is a perfectly complete HTTP exchange,
+        # so the SERVER'S ERROR PAGE was written to the caller's path
+        # and left there. What that looks like downstream is the exact
+        # bug `into` exists to prevent: `worldnet.save` renames it into
+        # place and somebody has an "app" that is a page of HTML saying
+        # Not Found.
+        #
+        # Here rather than in either transport, because both reach it
+        # and only one of them had the cleanup at all.
+        if self.into is not None and not self.ok:
+            if self._into_f is not None:
+                try:
+                    self._into_f.close()
+                except Exception:   # noqa: BLE001 -- teardown
+                    pass
+                self._into_f = None
+            try:
+                import os
+                os.remove(self.into)
+            except OSError:
+                pass
         cbs, self._then = self._then, []
         for fn in cbs:
             try:
@@ -366,10 +390,39 @@ def _start_web(r):
 
     def got_body(buf):
         try:
-            r.data = _as_bytes(buf)
+            data = _as_bytes(buf)
         except Exception as e:
             r._fail("body: %r" % (e,))
             return
+        # `into` MEANS THE SAME THING HERE AS ON A SOCKET, and it did
+        # not: this path set `.data` and finished, so a caller that
+        # asked for the body ON DISK got a request that claimed success
+        # with no file at the path it named. `worldnet.save` then
+        # renamed a temp that was never created — reported from the web
+        # build as **"could not write it: 44"**, which is ENOENT
+        # (emscripten renumbers errno; 44 is not Linux's ECHRNG) and
+        # names neither the file nor the half of net.py that skipped it.
+        #
+        # There is no streaming to be had — fetch hands over one
+        # arrayBuffer — so this is the CONTRACT rather than the saving:
+        # `.data` is None and the bytes are at `.into`, which is what
+        # every `into` caller is written against. The bytes are dropped
+        # as soon as they are written, so the peak is the one copy the
+        # browser already made plus the file, and on this target the
+        # file is memory too (MEMFS/IDBFS) — `into` buys a caller
+        # nothing here except working the same way it does everywhere
+        # else, which is the entire point of it.
+        if r.into is not None:
+            try:
+                with open(r.into, "wb") as f:
+                    f.write(data)
+            except OSError as e:
+                r._fail("could not write %s: %s" % (r.into, e))
+                return
+            data = None
+            r.data = None
+        else:
+            r.data = data
         r._finish()
 
     def got_head(resp):

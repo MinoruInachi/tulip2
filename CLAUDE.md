@@ -6573,6 +6573,44 @@ on a socket is a machine that has stopped. `download` refuses to
 overwrite and asks for `replace=True`: at a prompt there is nobody to
 ask, since a modal needs a frame loop and this is a REPL.
 
+**`into=` DID NOTHING ON WEB, AND EVERY DOWNLOAD FROM THE BOARD FAILED
+THERE.** `net.py`'s web branch set `.data` and finished — it never
+wrote the file — so a request that asked for the body AT A PATH
+reported success with nothing at that path. `worldnet.save` then
+renamed a temp that was never created, and what a person saw was
+**"could not write it: 44"**.
+
+Two things made that hard to read, and both are worth keeping:
+
+- **44 is ENOENT, not ECHRNG.** Emscripten renumbers errno — its table
+  is not Linux's — so an errno looked up in the obvious place says
+  "channel number out of range", which is nonsense here and sends you
+  looking at the wrong layer entirely.
+- **The message names neither the file nor the half of net.py that
+  skipped it.** It is `os.rename` complaining about a source that is
+  not there, three layers below the thing that asked.
+
+`into` on web buys a caller nothing — fetch hands over one arrayBuffer,
+so there is no streaming to be had, and on that target a file is memory
+anyway. It is implemented for the CONTRACT: `.data` is None and the
+bytes are at `.into`, which is what every `into` caller is written
+against, and half a promise kept is worse than none.
+
+**...AND A FAILED REQUEST NOW DELETES IT, WHICH IS NOT ONLY THE WEB.**
+`_fail` has always cleaned up a torn connection, but a **404 is a
+complete HTTP exchange** — so the SERVER'S ERROR PAGE was written to
+the caller's path and left there, on both transports, since streaming
+landed. Downstream that is precisely the bug `into` exists to prevent:
+`save` renames it into place and somebody has an "app" that is a page
+of HTML saying Not Found. The cleanup is in `_finish` now, which both
+paths reach, and the test is one per transport — `make test-world` for
+the socket, `make test-web` for fetch, because the two had different
+bugs in the same feature.
+
+**A download `fs.sync()`s.** Same care `appdata.save` takes: tulip.py
+flushes on a 120-frame divider, and downloading something and then
+closing the tab is an ordinary way to end a session.
+
 **`net.py` has `.text` and `.ok` as PROPERTIES and `.json` as a METHOD**,
 which cost a debugging round here — the attribute form hands back a bound
 object and the failure lands wherever you first treat it as a dict, not
