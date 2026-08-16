@@ -3555,6 +3555,19 @@ Four decisions, each of which the test either forced or deleted:
   `mute()` (which pauses, and unmute RE-ANCHORS rather than covering the
   gap — a paused app owes nothing) and `Group.release()` all work.
 
+**A LIVE HANDLER HOLDS THE SHARED BAR, and forgetting that was a real
+bug rather than a hypothetical.** `_seq_playing()` — what `downbeat()`
+asks before deciding it may restart the bar — used to mean "an unmuted
+Seq holding events", and a Ticks app holds NO events by construction:
+`oneshot` deliberately records nothing, since a replayed past one-shot
+fires immediately. So probably_seq was invisible to it. Playing alone,
+`downbeat()` re-anchored on every call; start gamma9001 over the top and
+gamma took a fresh bar while probably kept the old one, and the two were
+off each other's grid for good. **It looked right exactly half the
+time** — probably starting over gamma adopted gamma's anchor correctly,
+because gamma has events — which is what hid it. A live, unmuted Ticks
+counts as playing now.
+
 **What it is worth is visible in `probably_seq`**, douglas's probability
 drum machine off World: it kept its own `time.ticks_ms()` clock, so it
 stopped dead when backgrounded, was on no tempo, and let its rows drift

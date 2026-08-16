@@ -417,12 +417,30 @@ def downbeat():
 
 
 def _seq_playing():
-    """Is any sequenced music audible right now? An unmuted Seq block
-    holding events is the definition — every music app stops by muting
-    its block (the sequencer_run rule in send() above), so a muted
-    machine is one whose next start is entitled to restart the bar."""
+    """Is any sequenced music audible right now? Every music app stops by
+    muting (the sequencer_run rule in send() above), so a muted machine
+    is one whose next start is entitled to restart the bar.
+
+    TWO SHAPES COUNT, and the second is easy to miss. A Seq block holding
+    events is a pattern player — the obvious case. A live Ticks handler
+    is an app that DECIDES its notes a window at a time, and it holds the
+    bar just as hard even though its Seq is empty: `oneshot` deliberately
+    records nothing (a replayed past one-shot fires immediately), so a
+    generative app is invisible to an events-only test.
+
+    That was a real bug rather than a hypothetical. probably_seq is
+    entirely one-shots, so with it playing alone `downbeat()` re-anchored
+    on every call — start gamma9001 over the top and gamma took a fresh
+    bar while probably kept the old one, and the two were off each
+    other's grid for good. The other order worked, which is what made it
+    quiet: probably starting over gamma adopted gamma's anchor correctly,
+    so it looked right exactly half the time."""
     for a in _owned:
-        if a.kind == "seq" and not a.muted and a._events:
+        if a.muted:
+            continue
+        if a.kind == "seq" and a._events:
+            return True
+        if a.kind == "ticks":
             return True
     return False
 

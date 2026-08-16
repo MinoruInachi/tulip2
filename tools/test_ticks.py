@@ -178,6 +178,29 @@ check("the dropped one is not retried", bad.live is False and len(survivor) > n,
 good.release()
 
 
+# ---- 6b. a live handler HOLDS THE SHARED BAR --------------------------
+# An app driven by Ticks schedules one-shots, and `oneshot` records
+# nothing -- so an events-only "is anything playing" test cannot see it,
+# and `downbeat()` re-anchors under a generative app that is very much
+# playing. Start a pattern app over the top and it takes a fresh bar
+# while the generative one keeps the old: off each other's grid for good.
+# It looked right exactly half the time, which is what hid it.
+held = snd.Ticks(lambda t0, t1: None, ahead=AHEAD)
+h.mute()                       # leave `held` the only thing holding it
+anchor = synth.downbeat()
+tick(30)
+eq("a live handler holds the downbeat", synth.downbeat(), anchor)
+check("...even with no events anywhere",
+      not any(a.kind == "seq" and a._events for a in synth.owned()),
+      "something else was holding it")
+held.mute()
+tick(30)
+check("...and a muted one lets the bar restart",
+      synth.downbeat() != anchor, "still %d" % anchor)
+held.release()
+h.unmute()
+
+
 # ---- 7. release, and the group takes it with it ------------------------
 seen[:] = []
 snd.release()
