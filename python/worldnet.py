@@ -226,7 +226,24 @@ def fetch(item_id, done=None, dest=None):
                    done=done, timeout_ms=SLOW_MS, into=tmp)
 
 
-def upload(path, descr="", name=None, done=None):
+def shot_url(item_id):
+    return "%s/api/world/item/%d/shot" % (SERVER, int(item_id))
+
+
+def shot(item_id, done=None):
+    """The item's screenshot, raw PNG bytes in `r.data`.
+
+    ONE AT A TIME, unlike `icons()`. A screenful of rows needs every
+    icon at once or the list fills in over ten seconds; a shot is only
+    ever wanted for the item somebody has actually opened, and a page of
+    them would be a megabyte nobody asked for. So this is a plain GET of
+    the PNG rather than a base64 batch — no JSON, no decode, and
+    `surfer.image(r.data)` takes the body as it stands.
+    """
+    return net.get(shot_url(item_id), done=done, timeout_ms=SLOW_MS)
+
+
+def upload(path, descr="", name=None, done=None, is_app=False, shot=None):
     """Send a file or a whole folder. Returns the in-flight request.
 
     A folder is tarred HERE and sent as one blob — see the header. The
@@ -249,45 +266,75 @@ def upload(path, descr="", name=None, done=None):
     uploaded would be the one row without a picture until the next
     refresh. A failure there is reported by nobody and undoes nothing:
     the upload has already landed and is the thing that mattered.
+
+    **`is_app` AND `shot` ARE THE CALLER'S FINDINGS, NOT THIS
+    FUNCTION'S.** Working out whether a folder is an app means RUNNING
+    it (`appshot`), which needs a screen and a frame loop — and this
+    module is the protocol, driven from `tools/world_drive.py` with
+    neither. So the machinery stays with whoever has a machine and what
+    arrives here is an answer: a flag for the query string and a PNG for
+    a third request. `upload(path)` with neither still works and means
+    "I did not look", which is what the prompt did before any of this
+    and what an older caller does today.
     """
     kind = "folder" if _isdir(path) else "file"
     data = tar_dir(path) if kind == "folder" else _read(path)
     shown = name or path.rstrip("/").split("/")[-1]
     icon = _icon_bytes(path) if kind == "folder" else None
+    pic = shot if _png_ok(shot, MAX_SHOT) else None
 
     def landed(r):
         item_id = (_json(r) or {}).get("id") if r.ok else None
-        if icon is None or not item_id:
+        if not item_id:
             return done(r) if done else None
-        net.post("%s/api/world/item/%d/icon" % (SERVER, int(item_id)),
-                 body=icon, headers=_auth(), timeout_ms=SLOW_MS,
-                 done=lambda _ir: done(r) if done else None)
+        # ONE BLOB PER REQUEST, IN ORDER, AND THE CALLER'S `done` IS ON
+        # THE END OF THE CHAIN. Firing both extras at once would have
+        # two bodies in the air from a machine that had to be careful
+        # about holding one, and would race the caller's refresh — the
+        # row would appear with whichever landed first.
+        rest = [(u, b) for u, b in (("icon", icon), ("shot", pic))
+                if b is not None]
 
-    return net.post("%s/api/world/upload?name=%s&kind=%s&descr=%s"
-                    % (SERVER, _q(shown), kind, _q(descr)),
+        def next_one(_prev=None):
+            if not rest:
+                return done(r) if done else None
+            what, body = rest.pop(0)
+            net.post("%s/api/world/item/%d/%s" % (SERVER, int(item_id), what),
+                     body=body, headers=_auth(), timeout_ms=SLOW_MS,
+                     done=next_one)
+        next_one()
+
+    return net.post("%s/api/world/upload?name=%s&kind=%s&descr=%s&app=%d"
+                    % (SERVER, _q(shown), kind, _q(descr),
+                       1 if is_app else 0),
                     body=data, headers=_auth(), done=landed,
                     timeout_ms=SLOW_MS)
 
 
-# The server's own cap is 512 KB; this one is here so a 4 MB "icon"
-# fails at home rather than after being uploaded.
+# The server's own caps are 512 KB and 1 MB; these are here so a 4 MB
+# "icon" fails at home rather than after being uploaded.
 MAX_ICON = 512 * 1024
+MAX_SHOT = 1024 * 1024
+
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def _png_ok(data, cap):
+    """Is this a PNG small enough to send? The server's own two checks,
+    applied here as well — the magic bytes and the cap — because a 400
+    arriving a round trip later is a poor way to learn something both
+    ends can see. Magic rather than a name: the shot has no name at all,
+    and `icon.png` that is really a JPEG is a name that lies."""
+    return bool(data) and len(data) <= cap and data.startswith(PNG_MAGIC)
 
 
 def _icon_bytes(path):
-    """`<folder>/icon.png` if there is one, else None.
-
-    Checked by MAGIC as well as by name, the same test the server
-    applies: a file called icon.png that is a JPEG would otherwise be a
-    400 arriving a round trip later, for something knowable here.
-    """
+    """`<folder>/icon.png` if there is one, else None."""
     try:
         data = _read(path.rstrip("/") + "/icon.png")
     except OSError:
         return None
-    if len(data) > MAX_ICON or not data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return None
-    return data
+    return data if _png_ok(data, MAX_ICON) else None
 
 
 def remove(item_id, done=None):

@@ -213,6 +213,110 @@ with c:                                     # fires the startup hook
           bool(mine) and mine[0].get("icon") is True,
           str(mine[:1]))
 
+    # ---- the app tag, and the picture of it running ---------------------
+    #
+    # An UPLOADER'S CLAIM, which is the whole reason it is only checked
+    # for round-tripping here: the service never opens the archive (that
+    # is the zip-slip rule), so there is nothing on this side that could
+    # verify it. What a client depends on is that what it said is what
+    # comes back, and that an older client saying nothing means "no".
+    r = c.post("/api/world/upload?name=trippy&kind=folder&descr=a+game&app=1",
+               content=b"tar bytes", headers={"X-World-Token": TOK})
+    APP_ITEM = r.json()["id"]
+    check("an upload can say it is an app", r.json().get("app") is True,
+          str(r.json()))
+    r = c.get("/api/world/item/%d" % APP_ITEM)
+    check("...and the listing says so", r.json()["item"]["app"] is True)
+    check("...and says it has no picture yet",
+          r.json()["item"]["shot"] is False)
+    r = c.get("/api/world/item/%d" % ITEM)
+    check("an upload that said nothing is not an app",
+          r.json()["item"]["app"] is False)
+
+    SHOT = b"\x89PNG\r\n\x1a\n" + b"shot" * 60
+    r = c.post("/api/world/item/%d/shot" % APP_ITEM, content=SHOT,
+               headers={"X-World-Token": TOK})
+    check("a screenshot attaches", r.status_code == 200, str(r.status_code))
+    r = c.get("/api/world/item/%d/shot" % APP_ITEM)
+    check("...and comes back byte for byte",
+          r.status_code == 200 and r.content == SHOT)
+    check("...as a png, so a browser can show it",
+          r.headers.get("content-type") == "image/png")
+    r = c.get("/api/world/item/%d" % APP_ITEM)
+    check("...and the listing now says it has one",
+          r.json()["item"]["shot"] is True)
+    r = c.post("/api/world/item/%d/shot" % APP_ITEM, content=b"GIF89a nope",
+               headers={"X-World-Token": TOK})
+    check("a non-PNG screenshot is refused by its MAGIC",
+          r.status_code == 400, str(r.status_code))
+    r = c.post("/api/world/item/%d/shot" % APP_ITEM, content=SHOT,
+               headers={"X-World-Token": OTHER})
+    check("somebody else cannot attach a screenshot to my item",
+          r.status_code == 403, str(r.status_code))
+    r = c.post("/api/world/item/%d/shot" % APP_ITEM,
+               content=b"\x89PNG\r\n\x1a\n" + b"x" * world_api.MAX_SHOT,
+               headers={"X-World-Token": TOK})
+    check("an oversized screenshot is REFUSED, not truncated",
+          r.status_code == 413, str(r.status_code))
+    r = c.get("/api/world/item/%d/shot" % ITEM)
+    check("an item with no screenshot 404s rather than serving nothing",
+          r.status_code == 404, str(r.status_code))
+
+    # ---- the BACKFILL route ---------------------------------------------
+    #
+    # `tools/world_backfill.py`'s door: everything already on a board
+    # predates the flag, and the flag is set at INSERT, so the only other
+    # way to give an old row one is to re-upload it — which needs its
+    # OWNER's token, and a board is mostly other people's work.
+    #
+    # It is CLOSED WITHOUT A TOKEN, which is the direction a missing
+    # configuration has to fail in: this writes rows nobody signed in for.
+    r = c.post("/api/world/admin/tag/%d?app=1" % ITEM)
+    check("the backfill route is shut with no admin token",
+          r.status_code == 403, str(r.status_code))
+    world_api.ADMIN_TOKEN = "admin-secret-for-the-test"
+    ADM = {"X-Admin-Token": world_api.ADMIN_TOKEN}
+    r = c.post("/api/world/admin/tag/%d?app=1" % ITEM,
+               headers=dict(ADM, **{"X-Admin-Token": "wrong"}))
+    check("...and by a WRONG one", r.status_code == 403, str(r.status_code))
+    r = c.post("/api/world/admin/tag/%d?app=1" % ITEM, headers=ADM)
+    check("an existing item can be tagged after the fact",
+          r.status_code == 200 and r.json()["app"] is True, str(r.status_code))
+    r = c.get("/api/world/item/%d" % ITEM)
+    check("...and the board says so", r.json()["item"]["app"] is True)
+    check("...without having been given a picture it has not got",
+          r.json()["item"]["shot"] is False)
+    r = c.post("/api/world/admin/tag/%d?app=1" % ITEM, content=SHOT,
+               headers=ADM)
+    check("...and a picture can ride the same request",
+          r.status_code == 200 and r.json()["shot"] is True)
+    r = c.get("/api/world/item/%d/shot" % ITEM)
+    check("...landing where the board serves it from",
+          r.status_code == 200 and r.content == SHOT)
+    r = c.post("/api/world/admin/tag/%d?app=0" % ITEM, headers=ADM)
+    check("...and a tag can be taken off again",
+          r.status_code == 200
+          and c.get("/api/world/item/%d" % ITEM).json()["item"]["app"]
+          is False)
+    r = c.post("/api/world/admin/tag/999999?app=1", headers=ADM)
+    check("tagging an item that is not there is a 404",
+          r.status_code == 404, str(r.status_code))
+    r = c.post("/api/world/admin/tag/%d?app=1" % ITEM,
+               content=b"GIF89a nope", headers=ADM)
+    check("...and a non-PNG is still refused by its magic",
+          r.status_code == 400, str(r.status_code))
+    world_api.ADMIN_TOKEN = ""
+
+    # DELETING TAKES THE PICTURE WITH IT. A blob left behind with no row
+    # is a file nobody can see and nobody will ever collect, and the shot
+    # is the third one of these — it was easy to add to `delete_item` and
+    # would have been invisible if it had been missed.
+    shot_file = ws.shot_path(APP_ITEM)
+    check("the screenshot is on the disk", shot_file.exists())
+    c.delete("/api/world/item/%d" % APP_ITEM,
+             headers={"X-World-Token": TOK})
+    check("...and deleting the item deletes it too", not shot_file.exists())
+
     # ---- one name, one row ---------------------------------------------
     # A board is a list of things people MADE, not of every time they
     # pressed send. Uploading the same name twice used to put two on it,
@@ -480,6 +584,58 @@ with c:                                     # fires the startup hook
         _f.write("boots=not a number\n")
     check("a corrupt marker is treated as absent, not as an error",
           _vol.read(_d)["boots"] == 0 and _vol.note_boot(_d)["boots"] == 1)
+
+    # ---- the migration, against a store that PREDATES the columns -------
+    #
+    # THE ONE THING EVERY OTHER TEST HERE IS BLIND TO. `WORLD_DIR` above
+    # is a fresh directory, so `CREATE TABLE IF NOT EXISTS` runs in full
+    # and `is_app`/`has_shot` exist by construction — a store built by
+    # this build always has them, and a schema change that could not
+    # reach a LIVE volume would still pass everything above.
+    #
+    # What a deploy actually meets is a table that already exists, where
+    # the CREATE does nothing at all and the columns never appear. It
+    # comes up, lists the board, and 500s on the first row it reads.
+    import sqlite3 as _sq                              # noqa: E402
+    _old = os.path.join(TMP, "old.db")
+    _c = _sq.connect(_old)
+    _c.executescript("""
+        CREATE TABLE item (
+            id        INTEGER PRIMARY KEY AUTOINCREMENT,
+            owner     INTEGER NOT NULL,
+            name      TEXT NOT NULL,
+            kind      TEXT NOT NULL,
+            descr     TEXT,
+            bytes     INTEGER NOT NULL,
+            sha       TEXT NOT NULL,
+            has_image INTEGER NOT NULL DEFAULT 0,
+            ts        INTEGER NOT NULL,
+            gets      INTEGER NOT NULL DEFAULT 0);
+        INSERT INTO item (owner, name, kind, descr, bytes, sha, ts)
+             VALUES (1, 'older', 'folder', 'from before', 3, 'abc', 1);
+    """)
+    _c.commit()
+    _before = {r[1] for r in _c.execute("PRAGMA table_info(item)")}
+    check("an old store really is missing the columns",
+          "is_app" not in _before and "has_shot" not in _before)
+    ws._migrate(_c)
+    _c.commit()
+    _after = {r[1] for r in _c.execute("PRAGMA table_info(item)")}
+    check("...and the migration adds them",
+          "is_app" in _after and "has_shot" in _after, str(sorted(_after)))
+    _row = _c.execute("SELECT is_app, has_shot FROM item").fetchone()
+    check("...leaving every row that was already there a not-an-app",
+          tuple(_row) == (0, 0), str(tuple(_row)))
+    check("...and the row itself intact",
+          _c.execute("SELECT name, descr FROM item").fetchone()[1]
+          == "from before")
+    # Run on EVERY start, so the second one must be a no-op rather than
+    # a duplicate-column error taking the service down after one deploy.
+    ws._migrate(_c)
+    ws._migrate(_c)
+    check("...and running it again does nothing",
+          {r[1] for r in _c.execute("PRAGMA table_info(item)")} == _after)
+    _c.close()
 
 shutil.rmtree(TMP, ignore_errors=True)
 

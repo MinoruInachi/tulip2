@@ -575,7 +575,8 @@ def check_fonts():
 # taskbar and the baked `_assets` tables are all frozen too and are not
 # things to type at a prompt. FROZEN_APPS below is the narrower subset
 # that is an app — the launcher's list.
-FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon", "art",
+FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon",
+                  "appshot", "art",
                   "atlas",
                   "audioview", "beatexport", "clock", "editor", "files",
                   "fontshow", "forest",
@@ -842,8 +843,7 @@ def is_app(name):
                 print("%s: %d byte%s that %s not UTF-8, first on line %d"
                       % (name, bad, "" if bad == 1 else "s",
                          "is" if bad == 1 else "are", line))
-            src = _code_only(src)
-            found = "ui.UIScreen(" in src or "(ui.App)" in src
+            found = _declares_app(src)
         except Exception as e:
             # NO FAILURE OF THIS READ IS WORTH TAKING THE LAUNCHER DOWN
             # FOR, which is what a narrower catch did: `(OSError,
@@ -867,6 +867,31 @@ def is_app(name):
         break
     _is_app_cache[name] = found
     return found
+
+
+def _declares_app(src):
+    """Does this SOURCE follow the UIScreen protocol?
+
+    Split out of `is_app` because there are two ways to ask the
+    question and only one of them has a module name to ask with.
+    `is_app("gamma9001")` walks sys.path; **an upload asks about a
+    PATH** — a folder somebody picked, which may not be importable by
+    name at all — and `appshot.looks_like_app` is that caller. The
+    marker string is the whole decision, so it lives in one place
+    rather than in two that agree until somebody edits one:
+    `ui.utf8_text`'s rule, one layer down.
+
+    Either shape counts: a `ui.UIScreen(` call, or a class that
+    subclasses `ui.App` — which is what an app written today looks
+    like, and which never mentions UIScreen at all.
+
+    Comments and docstrings come out FIRST (see _code_only): synth.py's
+    own docstring shows `class Parallax(ui.App)` in an example, and a
+    library offered as something to run is worse than the scratch file
+    this test exists to exclude.
+    """
+    src = _code_only(src)
+    return "ui.UIScreen(" in src or "(ui.App)" in src
 
 
 def _code_only(src):
@@ -1076,6 +1101,107 @@ def _launch(name):
         raise
     finally:
         _launching[0] = None
+
+
+SMOKE_FRAMES = 8
+
+
+def smoke(name, frames=SMOKE_FRAMES, compose=False, watch=None, done=None):
+    """Start an app, run it for a few frames, and put it away again.
+
+    **NOTHING ELSE CAN TELL YOU WHETHER AN APP RUNS.** friend's server
+    checks that the code parses, that it declares a UIScreen and that it
+    imports nothing missing, and a `TypeError` on line 33 of `frame()`
+    sails past every one of those; `is_app` reads the source and never
+    executes a line of it. Running it is the only answer, so friend runs
+    what it has just written and **world runs what you are about to
+    upload** — the second caller is why this is here rather than in
+    friend, where it was. Two copies of a teardown this delicate is the
+    four-file-pickers mistake with somebody's task bar as the cost.
+
+    IT DRIVES THE FRAMES BY HAND, and that is the one unusual thing.
+    `tick()` only ever calls the CURRENT app's frame, so the moment the
+    app under test presents itself the CALLER is backgrounded and the
+    caller's own frame — the code doing the testing — stops being
+    called. They are called straight, inside the one frame that started
+    it.
+
+    **`compose` DECIDES WHETHER ANY OF IT REACHES THE GLASS**, and the
+    two callers want opposite answers. friend asks "does it throw", so
+    nothing composes in between and nothing flickers. appshot asks
+    "what does it LOOK like", and an app's frame writes nodes and
+    images while the framebuffer is `surfer.tick()`'s business — the
+    same trap `make test-nes` exists for, where a picture that never
+    composed is indistinguishable from an emulator that never ran. So
+    `compose=True` ticks between frames, the app is briefly and
+    honestly on screen, and `watch(scr)` is handed the LAST composed
+    frame, which is the only moment a screenshot means anything. It is
+    `watch` and not `after` because `UIScreen.after` is this module's
+    TIMER and a second meaning for that word here would be a trap
+    (`make lint` said so first).
+
+    `done()` runs after the sweep and BEFORE the caller is put back,
+    because presenting the caller fires its `activate` hook — friend's
+    reads `last_crash()` and would report the failure this call is
+    about to report itself.
+    """
+    home = current()
+    # WHAT WAS ALREADY THERE, so the teardown puts away everything the
+    # launch made and nothing it did not. A UIScreen registers itself
+    # when it is CONSTRUCTED, so "what the launch made" is not the same
+    # question as "what is on screen" — see the sweep.
+    before = list(apps())
+    try:
+        _launch(name)                # raises if it will not even build
+        scr = current()
+        # AN APP THAT BUILT AND NEVER PRESENTED LEAVES US AS THE CURRENT
+        # SCREEN, and that is not hypothetical — a main.py that forgets
+        # its final `.present()` does exactly this. Driving frames then
+        # means driving OUR OWN, from inside our own frame. Raising is
+        # what makes it a failure rather than a silent pass, and the
+        # message IS the fix.
+        if scr is home:
+            raise RuntimeError(
+                "it built but never showed itself - a folder app has to "
+                "end in `.present()`")
+        for i in range(frames):
+            if not scr.active or scr.frame_cb is None:
+                break
+            if scr.frame_cb(scr) is False:
+                break                # it asked to quit; that is not a crash
+            if compose:
+                surfer.tick()
+        if watch is not None:
+            watch(scr)
+    finally:
+        # PUT IT AWAY, WHATEVER HAPPENED. A check that leaves the app it
+        # was testing on screen is not a check, it is a launch — and one
+        # that leaves it in the task bar after a crash is a dead slot
+        # nothing else will ever collect.
+        #
+        # AND IT IS A SWEEP OF WHAT IS NEW, NOT OF WHAT IS IN FRONT.
+        # The one case this exists to catch is the app that never
+        # presented, where the current screen is the CALLER: quitting
+        # `current()` there quits the wrong app and leaves the right one
+        # registered for the rest of the session, so the next attempt
+        # de-duplicates to `boom 2`.
+        for dead in apps():
+            if dead in before or dead is home:
+                continue
+            try:
+                dead.quit()
+            except Exception:        # noqa: BLE001 — a quit hook may throw
+                pass
+        if done is not None:
+            try:
+                done()
+            except Exception:        # noqa: BLE001
+                pass
+        try:
+            if home is not None and current() is not home:
+                home.present()
+        except Exception:            # noqa: BLE001
+            pass
 
 
 class App:

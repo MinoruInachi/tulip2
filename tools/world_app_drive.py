@@ -480,6 +480,156 @@ check("...the newer one", _folders and _folders[0]["descr"] == "the second time"
       str(_folders[:1]))
 
 
+# ---- A REAL APP, REALLY RUN, REALLY PHOTOGRAPHED ------------------------
+#
+# The one test in the tree that closes this loop, and it has to be here:
+# `world_drive.py` has no screen (so nothing can be run or composed) and
+# `test_world_api.py` has no MicroPython at all. Everything below is the
+# difference between "the protocol carries a flag and a PNG" and "the
+# machine works out what somebody's folder IS".
+import appshot                                            # noqa: E402
+
+os.mkdir("shooter")
+with open("shooter/main.py", "w") as f:
+    f.write("import surfer, ui\n"
+            "\n"
+            "class Shooter(ui.App):\n"
+            "    def build(self):\n"
+            "        self.ui.add(surfer.rect(0, 0, ui.W, ui.APP_H,\n"
+            "                                surfer.rgb(20, 30, 90)))\n"
+            "        self.n = 0\n"
+            "\n"
+            "    def frame(self):\n"
+            "        self.n += 1\n"
+            "        return True\n"
+            "\n"
+            "Shooter().present()\n")
+# ...and a folder that is NOT one, to prove the predicate says no. A
+# `main.py` with no UIScreen in it is the honest negative — a folder
+# with no main.py at all is refused a step earlier and would pass this
+# for the wrong reason.
+os.mkdir("notapp")
+with open("notapp/main.py", "w") as f:
+    f.write("print('I am a script, not an app')\n")
+
+check("a folder with a UIScreen in it looks like an app",
+      appshot.looks_like_app("shooter"))
+check("...a folder whose main.py declares nothing does not",
+      not appshot.looks_like_app("notapp"))
+check("...and a plain FILE is not a folder app either",
+      not appshot.looks_like_app("wt_upload.bin")
+      if worldnet._exists("wt_upload.bin") else
+      not appshot.looks_like_app("shooter/main.py"))
+
+# RUNNING IT IS THE OTHER HALF, and what it must leave behind is
+# NOTHING. `ui.smoke` sweeps what the launch made — a UIScreen registers
+# itself when it is CONSTRUCTED, so an app that crashed halfway through
+# building has already taken a task-bar slot that nothing else will ever
+# collect.
+_before = list(ui.apps())
+_png, _note = appshot.shoot("shooter")
+check("running it comes back with a picture", _png is not None, _note)
+check("...which is a PNG", bool(_png) and _png[:8] == b"\x89PNG\r\n\x1a\n")
+check("...and world is back on screen afterwards",
+      ui.current() is app.ui, ui.current().name)
+check("...leaving no app behind in the task bar",
+      list(ui.apps()) == _before,
+      str([s.name for s in ui.apps()]))
+
+# THE CAPTURE IS THE APP AREA, NOT THE SCREEN. `ui.APP_H` rows, so the
+# task bar is not in it — and the scaling is a CEILING, so a picture
+# that already fits comes back at its own size rather than blown up.
+_img = surfer.image(_png)
+check("...sized to the ceiling, never past it",
+      _img.w <= appshot.MAX_W and _img.h <= appshot.MAX_H,
+      "%dx%d" % (_img.w, _img.h))
+check("...keeping the app area's shape, not the whole screen's",
+      abs(_img.w * ui.APP_H - _img.h * ui.W) <= max(ui.W, ui.APP_H),
+      "%dx%d of %dx%d" % (_img.w, _img.h, ui.W, ui.APP_H))
+_img.destroy()
+
+# AN APP THAT WILL NOT RUN IS STILL AN APP. The upload is what was
+# asked for and the picture was a bonus, so this reports a sentence and
+# never raises — and, just as important, leaves nothing running.
+os.mkdir("boom")
+with open("boom/main.py", "w") as f:
+    f.write("import ui\n"
+            "class Boom(ui.App):\n"
+            "    def build(self):\n"
+            "        raise ValueError('nope')\n"
+            "Boom().present()\n")
+check("a broken app still LOOKS like one", appshot.looks_like_app("boom"))
+_bp, _bnote = appshot.shoot("boom")
+check("...but running it gives no picture, and says why",
+      _bp is None and "did not run" in _bnote, repr(_bnote))
+check("...and it left nothing running either",
+      list(ui.apps()) == _before, str([s.name for s in ui.apps()]))
+
+# ---- ...and that is what the upload panel does on its own ---------------
+app._chose_upload("shooter")
+spin(2)
+check("the panel says the folder is an app", app.u_app)
+check("...and warns that it is about to be run",
+      "run once for a picture" in app.u_img_text, repr(app.u_img_text))
+app.u_desc.text = "a real app"
+app.do_send()
+spin(90)
+check("...and the send took a picture on the way out",
+      settle(lambda: app.u_shot is not None or app.todo == ("uploaded", None)
+             or not app.upload_open),
+      repr(app.u_note_text))
+app.refresh()
+settle(lambda: any(i["name"] == "shooter" for i in app.items))
+_shot_rows = [i for i in app.items if i["name"] == "shooter"]
+check("the app is on the board", bool(_shot_rows), str(len(app.items)))
+check("...tagged as an app", _shot_rows and _shot_rows[0]["app"] is True,
+      str(_shot_rows[:1]))
+check("...with a picture the board can serve",
+      _shot_rows and _shot_rows[0]["shot"] is True, str(_shot_rows[:1]))
+
+# THE PILL, asked of the app rather than of a screenshot: a surfer node
+# is write-only from Python, so the decision has to be reported or a
+# test can only prove that SOMETHING was added to the row.
+check("...and the row draws an `app` pill",
+      app._row_tag(_shot_rows[0]) == "app", repr(app._row_tag(_shot_rows[0])))
+_plain = [i for i in app.items if i["name"] == "app_folder"]
+check("...while an ordinary folder draws none",
+      _plain and app._row_tag(_plain[0]) is None,
+      repr(_plain and app._row_tag(_plain[0])))
+
+# ---- ...and the detail view shows it ------------------------------------
+_idx = [i["name"] for i in app.items].index("shooter")
+app._ask("detail", _idx)
+spin(3)
+check("the detail view opens on the app", app.detail_open)
+check("...in the TALLER panel, the one with room for a picture",
+      app.detail_has_shot)
+check("...saying `app` rather than `folder`",
+      app.d_meta_text.startswith("app"), repr(app.d_meta_text))
+check("...and it says it is fetching the picture rather than nothing",
+      app.detail_shot()[1].startswith("loading"), repr(app.detail_shot()))
+check("...and the picture arrives and is drawn",
+      settle(lambda: app.detail_shot()[0] == _shot_rows[0]["id"], 600),
+      repr(app.detail_shot()))
+app._ask("close_detail")
+spin(2)
+
+# ...AND AN ORDINARY ITEM GETS THE SHORT PANEL BACK. One panel sized for
+# a picture would be a 180-row hole in every row that is not an app, on
+# a machine whose whole app area is 546 rows — which is why this is
+# rebuilt rather than built once, and why the rebuild has to go BOTH
+# ways.
+_pidx = [i["name"] for i in app.items].index("app_folder")
+app._ask("detail", _pidx)
+spin(3)
+check("an ordinary item goes back to the short panel",
+      app.detail_open and not app.detail_has_shot)
+check("...with nothing in the picture area", app.detail_shot() == (None, ""),
+      repr(app.detail_shot()))
+app._ask("close_detail")
+spin(2)
+
+
 # ---- chat ---------------------------------------------------------------
 app.say_in.text = "hello from the app"
 app.do_say()

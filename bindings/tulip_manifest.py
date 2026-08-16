@@ -63,6 +63,11 @@ module("appicon.py", base_path=PY)
 # or not, which is what Tulip Friend writes instead of an assets.py.
 # It imports anim.py, frozen below.
 module("art.py", base_path=PY)
+# ...and what an app LOOKS LIKE running: is this folder an app, and a
+# PNG of it after a few frames. World uses it on the way out, so it is
+# in python/ rather than apps/ for worldnet's reason — the prompt's
+# `world.upload` reaches it too.
+module("appshot.py", base_path=PY)
 module("taskbar_assets.py", base_path=GEN)
 module("app_icons.py", base_path=GEN)
 module("pixie_icons.py", base_path=GEN)

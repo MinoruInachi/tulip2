@@ -1155,102 +1155,26 @@ def smoke(name, frames=SMOKE_FRAMES):
     it is running it, so friend runs it, on the frame after it writes
     it, before saying "wrote it and it starts".
 
-    IT DRIVES THE FRAMES BY HAND, and that is the one unusual thing
-    here. `ui.tick()` only ever calls the CURRENT app's frame, so the
-    moment this app presents itself friend is backgrounded and friend's
-    own frame — the code doing the testing — stops being called. The
-    frames are therefore called straight, inside the one friend frame
-    that started it. Nothing composes in between (CLAUDE.md's note on
-    tests that drive frame() by hand), which is right for this: the
-    question is "does it throw", not "what does it look like".
+    **THE RUNNER ITSELF IS `ui.smoke` NOW**, because world wants the
+    identical thing before an upload — start it, drive it, sweep away
+    everything the launch made — and this teardown is far too delicate
+    to keep two of. What is left here is the one piece that is friend's:
+    the news must not arrive TWICE. A launch that failed is recorded by
+    ui for the benefit of whoever was not watching, and friend WAS
+    watching — it is about to report the exception itself. Without
+    `_seen`, presenting friend fires its activate hook, which says "it
+    crashed while it was running" one line before "it did not start".
+    Hence `done=`, which ui runs after the sweep and before friend is
+    put back in front.
 
-    A FIRST FRAME IS WHERE THESE BREAK — the ones that read something
-    `build()` got wrong. Five is enough to get past them and few enough
-    that a heavy app costs one slow friend frame rather than a stall
-    anybody sees. Touch handlers are not exercised, since nobody is
-    touching it, so a crash that needs a finger still arrives the long
-    way round: the host's handler, and `ui.last_crash()`.
+    friend deliberately does NOT compose (`ui.smoke`'s `compose`
+    argument): the question here is "does it throw", not "what does it
+    look like", so nothing reaches the glass and nothing flickers.
+    Touch handlers are not exercised either, since nobody is touching
+    it — a crash that needs a finger still arrives the long way round,
+    through the host's handler and `ui.last_crash()`.
     """
-    home = ui.current()
-    # WHAT WAS ALREADY THERE, so the teardown below can put away
-    # everything the launch made and nothing it did not. A UIScreen
-    # registers itself when it is CONSTRUCTED (run_app's docstring), so
-    # "what the launch made" is not the same question as "what is on
-    # screen" — see the sweep.
-    before = list(ui.apps())
-    scr = None
-    try:
-        run_app(name)                # raises if it will not even build
-        scr = ui.current()
-        # AN APP THAT BUILT AND NEVER PRESENTED LEAVES US AS THE CURRENT
-        # SCREEN, and that is not hypothetical — a generated main.py
-        # that forgets its final `.present()` does exactly this.
-        # Driving frames then means driving OUR OWN, from inside our own
-        # frame. So the app under test is only ever a screen that is not
-        # us — and the teardown below finds the one that was made by
-        # what is NEW rather than by what is in front, which is how it
-        # gets put away on this path at all.
-        if scr is home:
-            # NOT A PASS — IT IS THE FAILURE THIS CHECK EXISTS FOR. This
-            # used to note() the complaint and RETURN, which the caller
-            # reads as success: friend printed "it built but never showed
-            # itself" and "...and it ran for 30 frames without breaking"
-            # one line apart, about an app that never appeared. Reported
-            # from a Tulip exactly that way.
-            #
-            # Raising sends it down the same path as any other failed
-            # start — reported once, and repaired — and the message IS
-            # the fix, which is what the model needs to see.
-            raise RuntimeError(
-                "it built but never showed itself - a folder app has to "
-                "end in `.present()`")
-        for _ in range(frames):
-            if not scr.active or scr.frame_cb is None:
-                break
-            if scr.frame_cb(scr) is False:
-                break                # it asked to quit; that is not a crash
-    finally:
-        # PUT IT AWAY, WHATEVER HAPPENED. A check that leaves the app it
-        # was testing on screen is not a check, it is a launch — and one
-        # that leaves it in the task bar after a crash is exactly the
-        # dead slot run_app's docstring is about.
-        #
-        # THE LAUNCH IS INSIDE THE try FOR THIS REASON: an app that
-        # presents itself and THEN throws is spared by run_app's own
-        # cleanup (which deliberately never quits `ui.current()`), so
-        # wrapping only the frame loop handed back a crashed app
-        # standing in front of friend.
-        #
-        # AND IT IS A SWEEP OF WHAT IS NEW, NOT OF WHAT IS ON SCREEN.
-        # This used to put away `ui.current()`, which is only the app
-        # under test when that app PRESENTED itself — and the one case
-        # the check exists to catch is the app that did not. There the
-        # current screen is friend, so nothing was quit and the screen
-        # `Boom()` had already registered by being constructed stayed in
-        # ui.running and in the task bar for the rest of the session: a
-        # dead slot, and the next attempt de-duplicated to `boom 2`.
-        # Exactly the disease run_app's docstring is about, arriving
-        # through the one door run_app cannot see, since from its side
-        # the launch RETURNED.
-        for dead in ui.apps():
-            if dead in before or dead is home:
-                continue
-            try:
-                dead.quit()
-            except Exception:        # noqa: BLE001 — a quit hook may throw
-                pass
-        # AND THE SAME NEWS MUST NOT ARRIVE TWICE. A launch that failed
-        # is recorded by ui for the benefit of whoever was not watching,
-        # and friend WAS watching — it is about to report the exception
-        # itself. Without this, presenting friend below fires its
-        # activate hook, which says "it crashed while it was running"
-        # one line before "it did not start".
-        _seen()
-        try:
-            if home is not None and ui.current() is not home:
-                home.present()
-        except Exception:            # noqa: BLE001
-            pass
+    ui.smoke(name, frames=frames, done=_seen)
 
 
 def _seen():

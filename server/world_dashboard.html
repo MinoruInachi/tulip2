@@ -133,19 +133,39 @@ function drawFiles(items) {
   for (const it of items) {
     const tr = t.insertRow();
     const ic = tr.insertCell();
+    // The icon is the item's identity; a SHOT is what it looks like
+    // running, so where there is one the mark becomes a link to it
+    // rather than a second column nobody needs the width for.
+    let mark;
     if (it.icon) {
       const img = el("img", "icon");
       img.src = "/api/world/item/" + it.id + "/icon";
       img.onerror = () => img.remove();
-      ic.appendChild(img);
+      mark = img;
     } else {
-      ic.appendChild(el("span", "dim", it.kind === "folder" ? "[+]" : "[ ]"));
+      mark = el("span", "dim", it.kind === "folder" ? "[+]" : "[ ]");
     }
+    if (it.shot) {
+      const sa = el("a");
+      sa.href = "/api/world/item/" + it.id + "/shot";
+      sa.title = "screenshot";
+      sa.appendChild(mark);
+      mark = sa;
+    }
+    ic.appendChild(mark);
     const name = tr.insertCell();
     const a = el("a", null, it.name);
     a.href = "/api/world/item/" + it.id + "/download";
     name.appendChild(a);
-    tr.insertCell().appendChild(el("span", "kind", it.kind));
+    // The `app` tag rides in the KIND cell rather than in a column of
+    // its own, so the header row and every `tr.cells[n]` below it stay
+    // where they are — a new column would renumber size and gets.
+    const kc = tr.insertCell();
+    kc.appendChild(el("span", "kind", it.kind));
+    if (it.app) {
+      kc.appendChild(document.createTextNode(" "));
+      kc.appendChild(el("span", "app", "app"));
+    }
     tr.insertCell().className = "num";
     tr.cells[3].textContent = size(it.bytes);
     tr.insertCell().appendChild(el("span", "who", it.owner));

@@ -44,6 +44,7 @@ dialog.
 import os
 import time
 
+import appshot
 import surfer
 import ui
 import worldnet
@@ -65,6 +66,12 @@ C_DIM = surfer.rgb(98, 106, 126)
 C_OK = surfer.rgb(22, 128, 62)
 C_WARN = surfer.rgb(186, 74, 40)
 C_TAB = surfer.rgb(176, 182, 196)
+# THE `app` PILL, and it has to be a RECT with a label on it: a label's
+# colour is baked when the node is made and `set_color` is a silent
+# no-op on one (rally's rule), so the tag's colour lives in the plate
+# and the word stays paper-white on top of it.
+C_PILL = surfer.rgb(22, 128, 62)
+C_PILL_INK = surfer.rgb(255, 255, 255)
 C_FIELD = surfer.rgb(255, 255, 255)
 C_FIELD_ON = surfer.rgb(214, 226, 252)   # a focused field, visibly so
 
@@ -80,6 +87,15 @@ PAGE_H = H - TAB_H - 4
 ROW_H = 46                     # 6.9 mm on the panel -- the touch floor
 ROW_ICON = 26                  # the folder mark, inside a row
 ROWS_SHOWN = 8
+
+PILL_W, PILL_H = 38, 18        # "app", and nothing longer will go in it
+
+# WHAT A SCREENSHOT ADDS TO THE DETAIL PANEL. The panel's bottom half —
+# the note, the sd toggle, the button row — is already laid out from
+# `y0 + dh`, so growing `dh` opens a band between the description block
+# and the note and moves nothing else. 180 keeps the tall panel inside a
+# 546-row app area with room to spare; 200 did not.
+SHOT_BAND = 180
 
 POLL_FRAMES = 90               # ~1.5 s between chat polls at 60 fps
 
@@ -192,6 +208,11 @@ class World(ui.App):
         self._dl_run = False
         self.icons = {}            # item id -> Image, from one batch call
         self.icons_req = None
+        self.shots = {}            # item id -> Image, one per opened detail
+        self.shot_req = None
+        self.shot_note = ""        # what the picture area is saying
+        self.u_app = False         # does the folder being sent look like one
+        self.u_shot = None         # ...and the PNG we took of it running
 
         self.ui.add(surfer.rect(0, 0, W, H, C_BG))
 
@@ -351,6 +372,20 @@ class World(ui.App):
             row.add(surfer.label(_fit(it["descr"] or "-", 46 if wide else 24),
                                  nx, 25, C_DIM, ui.FONT_SMALL))
             sx = W - 240 if wide else W - 108
+            # THE `app` PILL, immediately left of the size column, which
+            # is the one place free on BOTH shapes: the right-hand
+            # columns are what a narrow row drops, and the name and
+            # description are already cut to fit what is left. A fixed
+            # column rather than a tag trailing the name, or its
+            # position would jitter down the list with every name
+            # length and stop being something the eye can scan.
+            if self._row_tag(it):
+                row.add(surfer.rect(sx - PILL_W - 12,
+                                    (ROW_H - 4 - PILL_H) // 2,
+                                    PILL_W, PILL_H, C_PILL))
+                row.add(surfer.label(self._row_tag(it), sx - PILL_W - 4,
+                                     (ROW_H - 4 - PILL_H) // 2 + 3,
+                                     C_PILL_INK, ui.FONT_SMALL))
             row.add(surfer.label(_size(it["bytes"]), sx, 5, C_DIM,
                                  ui.FONT_SMALL))
             row.add(surfer.label(_ago(it.get("ts", 0)), sx, 25, C_DIM,
@@ -372,6 +407,27 @@ class World(ui.App):
             row.on_touch = pick
             self.list.add(row)
             self.rows.append(row)
+
+    def _row_tag(self, it):
+        """The pill's word for this row, or None for no pill.
+
+        Split out from the two nodes that draw it for `_icon_image`'s
+        reason: a surfer node is write-only from Python, so a test could
+        otherwise only assert that SOMETHING was added to the row.
+        `taskbar.layout()`'s contract, one app along.
+
+        One word today, and the shape is a word rather than a boolean
+        because the board is going to want to filter on this and
+        "apps / everything else" is not the last cut anybody will ask
+        for.
+        """
+        return "app" if it.get("app") else None
+
+    def detail_shot(self):
+        """What the detail panel's picture area is showing: `(item_id or
+        None, note)`. The band draws a picture, a "loading" line or a
+        failure, and all three are nodes nobody can read back."""
+        return self.d_shot_drawn, self.shot_note
 
     def _icon_image(self, it):
         """WHICH picture this row draws — the app's own if it has one.
@@ -532,7 +588,26 @@ class World(ui.App):
         return self.upload_open or ui.pick_open()
 
     # ----------------------------------------------------------- detail
-    def _build_detail(self):
+    def _build_detail(self, with_shot=False):
+        """The item panel, in one of its TWO heights.
+
+        **AN ITEM WITH A SCREENSHOT NEEDS A TALLER PANEL, AND ONE
+        WITHOUT MUST NOT HAVE IT.** Everything else here is built once
+        and shown (midicontrol's rule, and this file's own `_build_*`
+        habit), which works because those dialogs hold the same things
+        every time. This one does not: a folder app carries a picture of
+        itself running and a song carries nothing at all, and a single
+        panel sized for the picture is a 200-pixel hole in every row
+        that is not an app — on a machine where the whole app area is
+        546 rows.
+
+        So it is rebuilt when the SHAPE changes, and only then:
+        `open_detail` compares what it needs against what is up. That
+        is legal here for the same reason everything else in this file
+        is — a tap only ever sets `self.todo`, so the destroy happens in
+        `frame()` rather than inside the touch dispatch that is walking
+        the tree being freed.
+        """
         g = surfer.group(0, 0)
         g.set_clip(W, H)
         g.on_touch = lambda ph, x, y: None      # modal: swallow the misses
@@ -542,12 +617,16 @@ class World(ui.App):
         # 330 tall, not 290: the sd toggle has its own row above the
         # buttons — its first placement shared the button row and sat
         # exactly under `close`
-        x0, y0, dw, dh = _panel(600, 330)
+        x0, y0, dw, dh = _panel(640, 330 + (SHOT_BAND if with_shot else 0))
         g.add(surfer.rect(x0, y0, dw, dh, C_PANEL))
         g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BG))
         self.d_name = surfer.label("", x0 + 16, y0 + 14, C_INK, ui.FONT_BIG)
         g.add(self.d_name)
         self.d_meta = surfer.label("", x0 + 16, y0 + 54, C_DIM, ui.FONT_SMALL)
+        # Mirrored for the reason every line in this app is: a label is
+        # write-only from Python. This one leads with `app` or `folder`,
+        # which is the item's KIND as the panel states it.
+        self.d_meta_text = ""
         g.add(self.d_meta)
         self.d_desc = []
         for i in range(4):
@@ -555,6 +634,24 @@ class World(ui.App):
                              ui.FONT_SMALL)
             g.add(l)
             self.d_desc.append(l)
+        # THE PICTURE OF IT RUNNING, in the band the extra height made.
+        # A GROUP rather than a sprite kept in a field, because what
+        # goes in it changes three times per open — nothing, then a
+        # "loading" line, then the picture — and a group is the one
+        # thing here that can be emptied. Its own clip is what stops a
+        # picture that came back bigger than expected from drawing over
+        # the buttons: a sprite is scaled to fit, but the fit is
+        # arithmetic and the clip is a guarantee.
+        self.d_shot_box = (x0 + 16, y0 + 184, dw - 32,
+                           SHOT_BAND if with_shot else 0)
+        sg = surfer.group(self.d_shot_box[0], self.d_shot_box[1])
+        sg.set_clip(max(1, self.d_shot_box[2]), max(1, self.d_shot_box[3]))
+        g.add(sg)
+        self.d_shot = sg
+        self.d_shot_kids = []
+        self.d_shot_drawn = None    # the item id whose picture is up
+        self.detail_has_shot = with_shot
+
         self.d_note = surfer.label("", x0 + 16, y0 + dh - 120, C_OK,
                                    ui.FONT_SMALL)
         self.d_note_text = ""
@@ -604,13 +701,26 @@ class World(ui.App):
         if not 0 <= i < len(self.items):
             return
         it = self.items[i]
+        # THE PANEL'S SHAPE FIRST, because everything below writes into
+        # the nodes it makes. Only when the answer CHANGES: opening two
+        # apps in a row rebuilds nothing.
+        want = bool(it.get("shot"))
+        if want != self.detail_has_shot:
+            self.detail.destroy()
+            self._build_detail(with_shot=want)
         self.detail_id = it["id"]
         self.d_name.set_text(_fit(it["name"], 34))
         ago = _ago(it.get("ts", 0))
-        self.d_meta.set_text("%s  -  %s  -  by %s  -  %d download%s%s"
-                             % (it["kind"], _size(it["bytes"]), it["owner"],
-                                it["gets"], "" if it["gets"] == 1 else "s",
-                                ("  -  " + ago) if ago else ""))
+        # `app` goes FIRST in the meta line, where `kind` was, because it
+        # is the more useful of the two: "folder" says how it is stored
+        # and "app" says what it IS.
+        self.d_meta_text = ("%s  -  %s  -  by %s  -  %d download%s%s"
+                            % ("app" if it.get("app") else it["kind"],
+                               _size(it["bytes"]), it["owner"],
+                               it["gets"], "" if it["gets"] == 1 else "s",
+                               ("  -  " + ago) if ago else ""))
+        self.d_meta.set_text(self.d_meta_text)
+        self._show_shot(it)
         # Wrapped by hand into fixed labels: a description is prose and
         # the panel is a fixed height, so what does not fit is cut rather
         # than allowed to grow the dialog off the bottom of the screen.
@@ -634,6 +744,109 @@ class World(ui.App):
     def close_detail(self):
         self.detail.hidden = True
         self.detail_open = False
+
+    # ------------------------------------------------- the app's picture
+    # HOW MANY SCREENSHOTS TO KEEP. A surfer Image is not freed when
+    # Python drops it, so an unbounded cache is a leak with a nice name —
+    # and a shot is a real picture rather than a 26px mark, so the
+    # icons' "keep them all for the session" bargain does not carry
+    # over. Four is enough that going back to one you just looked at is
+    # instant, and the evicted one is DESTROYED, which is the half that
+    # makes it a cache instead of a slow leak.
+    SHOT_CACHE = 4
+
+    def _show_shot(self, it):
+        """Put the item's screenshot in the band, or say why there isn't one.
+
+        Three states and they arrive in this order: nothing (the item
+        has none), "loading" (it has one and it is in the air), and the
+        picture. The middle one has to exist — `net.py` does not block,
+        so an empty band and a band whose picture has not landed yet
+        look identical, and this app's whole idiom is to say which of
+        the two it is.
+        """
+        for n in self.d_shot_kids:
+            n.detach()
+        del self.d_shot_kids[:]
+        self.d_shot_drawn = None
+        self.shot_note = ""
+        if not it.get("shot") or not self.detail_has_shot:
+            return
+        img = self.shots.get(it["id"])
+        if img is None:
+            self.shot_note = "loading the picture ..."
+            self._add_shot_kid(surfer.label(self.shot_note, 0, 6, C_DIM,
+                                            ui.FONT_SMALL))
+            # ONE IN FLIGHT. Tapping down a list of apps starts a
+            # request per row otherwise, and the answers come back in
+            # whatever order the network felt like — the last to land
+            # wins the band, which may not be the row you are looking
+            # at. `_shot_landed` checks the id it was asked for anyway;
+            # this stops the requests being made at all.
+            if self.shot_req is not None:
+                self.shot_req.cancel()
+            want = it["id"]
+            self.shot_req = worldnet.shot(
+                want, done=lambda r, i=want: self._shot_landed(r, i))
+            return
+        self._draw_shot(it["id"], img)
+
+    def _add_shot_kid(self, n):
+        self.d_shot.add(n)
+        self.d_shot_kids.append(n)
+
+    def _draw_shot(self, item_id, img):
+        _bx, _by, bw, bh = self.d_shot_box
+        if not img.w or not img.h or bw <= 0 or bh <= 0:
+            return
+        # FIT, NEVER FILL, and never bigger than life. The capture was
+        # already scaled to a ceiling on the machine that took it
+        # (appshot.MAX_W/MAX_H), so on a wide screen this is usually 1.0
+        # and the picture is shown at the size it was made — which is
+        # the only size it is sharp at.
+        k = min(1.0, float(bw) / img.w, float(bh) / img.h)
+        sp = surfer.sprite(img, int((bw - img.w * k) // 2),
+                           int((bh - img.h * k) // 2))
+        if k != 1.0:
+            sp.scale = k
+        self._add_shot_kid(sp)
+        self.d_shot_drawn = item_id
+        self.shot_note = "picture"
+
+    def _shot_landed(self, r, item_id):
+        self.shot_req = None
+        if not r.ok:
+            # The item is still perfectly downloadable; only its picture
+            # is missing, so this is a line rather than an error.
+            if self.detail_id == item_id:
+                for n in self.d_shot_kids:
+                    n.detach()
+                del self.d_shot_kids[:]
+                self.shot_note = "no picture: %s" % worldnet.why(r)
+                self._add_shot_kid(surfer.label(_fit(self.shot_note, 60),
+                                                0, 6, C_DIM, ui.FONT_SMALL))
+            return
+        try:
+            img = surfer.image(r.data)
+        except Exception:      # noqa: BLE001 — a bad PNG costs one picture
+            return
+        # EVICT BEFORE INSERTING, and destroy what goes. An Image whose
+        # SPRITE is still in the tree draws from freed memory and exits
+        # with status 0 and no traceback anywhere, so the one currently
+        # on screen is never a candidate.
+        while len(self.shots) >= self.SHOT_CACHE:
+            for k in self.shots:
+                if k != self.d_shot_drawn:
+                    self.shots.pop(k).destroy()
+                    break
+            else:
+                break
+        self.shots[item_id] = img
+        if self.detail_id == item_id and self.detail_open:
+            for n in self.d_shot_kids:
+                n.detach()
+            del self.d_shot_kids[:]
+            self._draw_shot(item_id, img)
 
     # --------------------------------------------------------- download
     def do_download(self, replace=False, run=False):
@@ -872,6 +1085,12 @@ class World(ui.App):
         # a thing you can fix rather than a thing that went wrong.
         self.u_img = surfer.label("", x0 + 16, y0 + 146, C_DIM,
                                   ui.FONT_SMALL)
+        # MIRRORED, like every other line this app draws. A surfer label
+        # is write-only from Python, and this one now carries real news
+        # — "it will be run once for a picture" — so a test that could
+        # only check that SOMETHING was written would not be checking
+        # the sentence anybody reads.
+        self.u_img_text = ""
         g.add(self.u_img)
         self.u_note = surfer.label("", x0 + 16, y0 + 190, C_WARN,
                                    ui.FONT_SMALL)
@@ -909,11 +1128,19 @@ class World(ui.App):
         self.upload_path = path
         self.u_size, self.u_files = 0, 0
         self.u_weigh = path
+        # READ, NOT RUN, and that is why it is safe to do here. This
+        # reads one main.py and looks for the marker — the launcher's
+        # own test. RUNNING it is `do_send`'s job, on a frame somebody
+        # asked for, because starting an app takes over the screen and
+        # nobody pressed anything yet.
+        self.u_app = appshot.looks_like_app(path)
+        self.u_shot = None
         self.u_what.set_text("%s   (sizing ...)" % _fit(path, 44))
         # Say which of the two it will be BEFORE it is sent. Whether a
         # folder has an icon is knowable here and invisible afterwards,
         # and "no icon.png in it" is something you can go and fix.
-        self.u_img.set_text(self._icon_line(path))
+        self.u_img_text = self._icon_line(path)
+        self.u_img.set_text(self.u_img_text)
         self.unote("")
         self.upload.hidden = False
         self.upload_open = True
@@ -948,8 +1175,21 @@ class World(ui.App):
         return total, n
 
     def _icon_line(self, path):
+        """The one line under the description saying what will be sent.
+
+        **THE APP ANSWER WINS OVER THE ICON ONE**, because it is the
+        bigger news and there is one line. A folder with a main.py that
+        declares a UIScreen is going up TAGGED and is going to be RUN
+        first, and being told that before you press send is the whole
+        point of saying anything here — the run takes over the screen
+        for a moment, and a machine that does that unannounced looks
+        like it has gone wrong.
+        """
         if not worldnet._isdir(path):
             return "a file -- the board shows these with a page icon"
+        if self.u_app:
+            return ("a Tulip app -- it will be run once for a picture, "
+                    "then tagged `app` on the board")
         if worldnet._icon_bytes(path) is not None:
             return "icon.png found -- it will show on the board"
         return "no icon.png in it -- add one and it gets a picture"
@@ -988,12 +1228,31 @@ class World(ui.App):
                 # A LOOKUP THAT FAILED IS NOT A NO. It means we do not
                 # know, and the upload is the thing that was asked for —
                 # so it goes ahead and the server's own replace stands.
-                self._send_now()
+                #
+                # Through `todo` rather than straight: this is a net
+                # callback and `_send_now` may present an app.
+                self._ask("send_now")
         worldnet.mine(name, done=known)
 
     def _send_now(self):
         if not self.upload_path:
             return
+        # RUN IT, THEN SEND IT. This is the only moment the app can be
+        # photographed: it has to be on screen and composed, which means
+        # taking the screen away from this one for a few frames —
+        # legal here and nowhere else in the send path, because
+        # `frame()` is the one place in this file that may present.
+        #
+        # A FAILURE IS NOT A FAILED UPLOAD. `shoot` catches everything
+        # and answers with a sentence; the folder still goes, still
+        # tagged, because a broken app is an app and a board that
+        # quietly demoted it would hide the one thing worth telling
+        # somebody about it.
+        if self.u_app and self.u_shot is None:
+            self.unote("running it for a picture ...")
+            self.u_shot, note = appshot.shoot(self.upload_path)
+            if self.u_shot is None:
+                self.unote(note)
         self.unote("sending ...")
 
         def landed(r):
@@ -1002,7 +1261,8 @@ class World(ui.App):
             self._ask("uploaded")
         try:
             worldnet.upload(self.upload_path, self.u_desc.text or "",
-                            done=landed)
+                            done=landed, is_app=self.u_app,
+                            shot=self.u_shot)
         except OSError as e:
             self.unote("could not read it: %s" % e)
 
@@ -1257,12 +1517,25 @@ class World(ui.App):
         elif job == "close_upload":
             self.upload.hidden = True
             self.upload_open = False
+            self.u_app, self.u_shot = False, None
         elif job == "send":
             self.do_send()
+        elif job == "send_now":
+            # Its own job because the "is one of mine called this?"
+            # lookup answers from a NET CALLBACK, and `_send_now` runs
+            # the app to photograph it — which presents a screen over
+            # the one this app is drawing into. Same rule as
+            # `_dl_landed`'s deferred run, and the same reason.
+            self._send_now()
         elif job == "uploaded":
             self.upload.hidden = True
             self.upload_open = False
             self.upload_path = None
+            # ...AND THE PICTURE GOES WITH IT. `u_shot` is a whole PNG
+            # and holding one until the next upload is a screenful of
+            # heap kept for nothing; it also has to be cleared or the
+            # NEXT folder would be sent with this one's picture.
+            self.u_app, self.u_shot = False, None
             self.refresh()
         elif job == "confirm_yes":
             cb = self.confirm_cb

@@ -60,6 +60,14 @@ BLOBS = DIR / "blob"
 # the routes — says `icon`.
 ICONS = DIR / "image"
 
+# The app's own SCREENSHOT, which is a different thing from its icon and
+# is why it gets a directory rather than a second use of that one: an
+# icon is something the app SHIPS (`<app>/icon.png`, the one file the
+# launcher, the task bar and the board all read), and a shot is
+# something the BOARD took — the uploading Tulip ran the app for a few
+# frames and photographed it. Nothing in the folder, nothing in the tar.
+SHOTS = DIR / "shot"
+
 PBKDF2_ROUNDS = int(os.getenv("WORLD_PBKDF2_ROUNDS", "210000"))
 
 SCHEMA = """
@@ -92,6 +100,8 @@ CREATE TABLE IF NOT EXISTS item (
     bytes     INTEGER NOT NULL,
     sha       TEXT NOT NULL,              -- of the stored blob
     has_image INTEGER NOT NULL DEFAULT 0,
+    is_app    INTEGER NOT NULL DEFAULT 0, -- the uploader ran it and it ran
+    has_shot  INTEGER NOT NULL DEFAULT 0, -- ...and photographed it
     ts        INTEGER NOT NULL,
     gets      INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (owner) REFERENCES person(id)
@@ -135,9 +145,44 @@ def _conn() -> sqlite3.Connection:
 _BOOT: dict = {}
 
 
+# Columns added to `item` after the table already held live rows, in the
+# order they arrived. `CREATE TABLE IF NOT EXISTS` cannot add one — it
+# sees a table and does nothing at all — so a new column on a store that
+# is already on a volume needs this and only this.
+_ITEM_COLUMNS = (
+    ("is_app", "INTEGER NOT NULL DEFAULT 0"),
+    ("has_shot", "INTEGER NOT NULL DEFAULT 0"),
+)
+
+
+def _migrate(c: sqlite3.Connection) -> None:
+    """Add any `item` column this build knows about and the disk does not.
+
+    **THE SCHEMA IS RUN ON EVERY START AND CANNOT DO THIS.** Every
+    statement in it is `CREATE ... IF NOT EXISTS`, which is exactly right
+    for a table and silently useless for a column: the table exists, so
+    the whole statement is skipped and the new column never appears. A
+    deploy would then come up, list the board, and 500 on the first row
+    it read — which is the worst shape a migration bug has, because
+    every test against a FRESH store passes (there the CREATE runs in
+    full and the columns are there by definition).
+
+    Read the columns, add the missing ones, and be a no-op ever after.
+    ALTER TABLE ADD COLUMN with a constant default is the one alteration
+    sqlite does cheaply and without rewriting the table.
+    """
+    have = {r[1] for r in c.execute("PRAGMA table_info(item)")}
+    if not have:
+        return                     # a brand new store: SCHEMA just made it
+    for name, decl in _ITEM_COLUMNS:
+        if name not in have:
+            c.execute("ALTER TABLE item ADD COLUMN %s %s" % (name, decl))
+
+
 def setup() -> None:
     BLOBS.mkdir(parents=True, exist_ok=True)
     ICONS.mkdir(parents=True, exist_ok=True)
+    SHOTS.mkdir(parents=True, exist_ok=True)
     # COUNT THIS START, on the disk itself. See volume.py: `durable()`
     # below can only tell you the path is spelled like a volume, and a
     # volume that failed to mount leaves an ordinary directory at that
@@ -146,6 +191,7 @@ def setup() -> None:
     c = _conn()
     try:
         c.executescript(SCHEMA)
+        _migrate(c)
         c.commit()
     finally:
         c.close()
@@ -336,8 +382,12 @@ def icon_path(item_id: int) -> Path:
     return ICONS / str(int(item_id))
 
 
+def shot_path(item_id: int) -> Path:
+    return SHOTS / str(int(item_id))
+
+
 def add_item(owner: int, name: str, kind: str, descr: str,
-             data: bytes) -> int:
+             data: bytes, is_app: bool = False) -> int:
     """Write the bytes, then the row — in that order, deliberately.
 
     A row whose blob is missing is a listing entry that 404s on download;
@@ -359,7 +409,7 @@ def add_item(owner: int, name: str, kind: str, descr: str,
     """
     old = mine_named(owner, name)
     row_id = _reserve(owner, name, kind, descr, len(data),
-                      hashlib.sha256(data).hexdigest())
+                      hashlib.sha256(data).hexdigest(), is_app)
     blob_path(row_id).write_bytes(data)
     if old and old["id"] != row_id:
         if old["gets"]:
@@ -382,13 +432,14 @@ def _carry_gets(item_id: int, gets: int) -> None:
 
 
 def _reserve(owner: int, name: str, kind: str, descr: str,
-             size: int, sha: str) -> int:
+             size: int, sha: str, is_app: bool = False) -> int:
     c = _conn()
     try:
         cur = c.execute(
-            "INSERT INTO item (owner, name, kind, descr, bytes, sha, ts)"
-            " VALUES (?,?,?,?,?,?,?)",
-            (owner, name, kind, descr or "", size, sha,
+            "INSERT INTO item"
+            " (owner, name, kind, descr, bytes, sha, is_app, ts)"
+            " VALUES (?,?,?,?,?,?,?,?)",
+            (owner, name, kind, descr or "", size, sha, 1 if is_app else 0,
              int(time.time() * 1000)))
         c.commit()
         return int(cur.lastrowid)
@@ -406,10 +457,47 @@ def set_icon(item_id: int, data: bytes) -> None:
         c.close()
 
 
+def set_app(item_id: int, is_app: bool) -> None:
+    """Tag an item that already exists. The upload path sets this at
+    INSERT (`_reserve`) and that is the only way a new item gets it;
+    this is for the BACKFILL — every row uploaded before the column
+    existed, which cannot be re-sent without somebody's token and
+    should not have to be."""
+    c = _conn()
+    try:
+        c.execute("UPDATE item SET is_app=? WHERE id=?",
+                  (1 if is_app else 0, item_id))
+        c.commit()
+    finally:
+        c.close()
+
+
+def set_shot(item_id: int, data: bytes) -> None:
+    """The screenshot the uploading Tulip took. Same shape as set_icon
+    and deliberately a separate blob and a separate flag: an item can
+    have either, both or neither, and an app that will not run is
+    exactly the case with a tag and no picture."""
+    shot_path(item_id).write_bytes(data)
+    c = _conn()
+    try:
+        c.execute("UPDATE item SET has_shot=1 WHERE id=?", (item_id,))
+        c.commit()
+    finally:
+        c.close()
+
+
 def _item_dict(r: sqlite3.Row) -> dict:
+    # `app` is the UPLOADER'S CLAIM and the server cannot check it — it
+    # never unpacks the archive (see world_api's header), so whether
+    # there is a main.py in there declaring a UIScreen is not a question
+    # it can ask. That is fine, because this is a TAG and not a
+    # permission: the worst a liar achieves is a wrong pill on their own
+    # row. What a client MAY rely on is that it says what the machine
+    # that sent it found, which is `appshot.looks_like_app` plus a run.
     return {"id": int(r["id"]), "name": r["name"], "kind": r["kind"],
             "descr": r["descr"] or "", "bytes": int(r["bytes"]),
             "sha": r["sha"], "icon": bool(r["has_image"]),
+            "app": bool(r["is_app"]), "shot": bool(r["has_shot"]),
             "ts": int(r["ts"]), "gets": int(r["gets"]),
             "owner": r["owner_name"]}
 
@@ -512,7 +600,8 @@ def delete_item(item_id: int, owner: int) -> bool:
     finally:
         c.close()
     if gone:
-        for p in (blob_path(item_id), icon_path(item_id)):
+        for p in (blob_path(item_id), icon_path(item_id),
+                  shot_path(item_id)):
             try:
                 p.unlink()
             except OSError:

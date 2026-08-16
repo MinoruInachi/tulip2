@@ -149,14 +149,35 @@ check("the description survived unicode round trip",
       r.ok and worldnet._json(r)["item"]["descr"] == "a description with a caf\u00e9",
       worldnet._json(r)["item"]["descr"] if r.ok else "")
 
+# A DOWNLOAD IS A TEMP FILE ON DISK, NOT `r.data`, AND EACH SAVE
+# CONSUMES ONE.
+#
+# `fetch` streams to `r.into` (net.py's `into=`, for the P4 that pulled
+# 9 MB of chunks and then could not make one allocation to join them),
+# so on success `r.data` is None — and this block asserted on `r.data`
+# and then formatted `len(r.data)` into its own detail string, which
+# made it a TypeError on the passing path rather than a failure on the
+# failing one. Everything below it, the whole folder-and-icon half of
+# this file, had therefore not run since streaming landed.
+#
+# The re-fetches are the other half of the same fact: `save` RENAMES the
+# temp away, so one download answers exactly one save and reusing it
+# renames a file that is not there any more.
+def _slurp(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
 r = wait(worldnet.fetch(item_id))
-check("download the bytes back", r.ok and r.data == BLOB,
-      "%d bytes" % len(r.data))
+check("download the bytes back", r.ok and _slurp(r.into) == BLOB,
+      worldnet.why(r) if not r.ok else "wrong bytes")
 ok, msg = worldnet.save(r, "wt_saved.bin")
 check("save writes it to disk", ok and worldnet._exists("wt_saved.bin"), msg)
-ok, msg = worldnet.save(r, "wt_saved.bin")
+check("...with the bytes it downloaded", _slurp("wt_saved.bin") == BLOB)
+ok, msg = worldnet.save(wait(worldnet.fetch(item_id)), "wt_saved.bin")
 check("...and REFUSES to clobber without replace=", not ok, msg)
-ok, msg = worldnet.save(r, "wt_saved.bin", replace=True)
+ok, msg = worldnet.save(wait(worldnet.fetch(item_id)), "wt_saved.bin",
+                        replace=True)
 check("...and replaces when told to", ok, msg)
 
 # A FOLDER'S ICON RIDES WITH IT, and nobody is asked for one. The whole
@@ -208,6 +229,60 @@ ok, msg = worldnet.save(r, "wt_back", kind="folder")
 check("...and it expands on the way back", ok, msg)
 with open("wt_back/wt_src/one.txt", "rb") as f:
     check("...with a file inside it intact", f.read() == b"first file")
+
+# ---- AN APP GOES UP TAGGED, WITH A PICTURE OF ITSELF -------------------
+#
+# The PROTOCOL half only. Deciding a folder is an app and photographing
+# it means RUNNING it, which needs a screen and a frame loop — this
+# process has neither by design (it is worldnet on its own), so the
+# findings are handed in as an argument and the picture here is
+# synthetic. `tools/world_app_drive.py` is where a real app is really
+# run and really shot.
+#
+# THREE BODIES, ONE AFTER ANOTHER, AND THE CALLER'S `done` LAST. That
+# chain is the thing worth asserting: the tar, then icon.png, then the
+# shot, each its own request so neither end ever holds two — and the
+# callback meaning "all of it arrived", because the app refreshes its
+# board from there and a row that appears before its picture is a row
+# with no picture until the next refresh.
+SHOT = b"\x89PNG\r\n\x1a\n" + b"pretend a screenshot" * 8
+r = wait_done(lambda cb: worldnet.upload("wt_src", "an app", name="wt_app",
+                                         is_app=True, shot=SHOT, done=cb))
+check("upload a folder AS AN APP", r is not None and r.ok,
+      worldnet.why(r) if r is not None else "never landed")
+app_id = worldnet._json(r)["id"] if r is not None and r.ok else 0
+
+r = wait(worldnet.item(app_id))
+it = worldnet._json(r).get("item", {}) if r.ok else {}
+check("...and the board says it is an app", it.get("app") is True, str(it))
+check("...and that it has a picture", it.get("shot") is True, str(it))
+check("...and its icon.png rode along in the same chain",
+      it.get("icon") is True, str(it))
+
+r = wait(worldnet.shot(app_id))
+check("...and the picture comes back byte for byte",
+      r.ok and r.data == SHOT,
+      worldnet.why(r) if not r.ok else "%d bytes" % len(r.data or b""))
+
+# THE OLD SPELLING STILL MEANS "NOT AN APP". `upload(path, descr)` is
+# what the prompt did before any of this and what an older caller does
+# today, so it must not start tagging things by accident.
+r = wait_done(lambda cb: worldnet.upload("wt_src", "plain", name="wt_plain",
+                                         done=cb))
+r = wait(worldnet.item(worldnet._json(r)["id"]))
+check("an upload that did not look is not an app",
+      worldnet._json(r)["item"]["app"] is False)
+
+# A PICTURE THAT IS NOT A PNG NEVER LEAVES THE MACHINE. Both ends check
+# the magic; this one saves a round trip and, more to the point, stops
+# a 400 from the shot request being the thing that reports it.
+r = wait_done(lambda cb: worldnet.upload("wt_src", "bad shot", name="wt_bad",
+                                         is_app=True, shot=b"GIF89a nope",
+                                         done=cb))
+r = wait(worldnet.item(worldnet._json(r)["id"]))
+check("...and a non-PNG picture is dropped at home, upload unharmed",
+      r.ok and worldnet._json(r)["item"]["app"] is True
+      and worldnet._json(r)["item"]["shot"] is False)
 
 # chat
 r = wait(worldnet.say("hello from the driver"))

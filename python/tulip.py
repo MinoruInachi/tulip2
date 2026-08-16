@@ -706,10 +706,28 @@ class _World:
             worldnet.fetch(item_id, done=landed)
         worldnet.item(item_id, done=got_item)
 
-    def upload(self, path, descr=""):
+    def upload(self, path, descr="", shot=True):
+        """Put a file or a folder on the board.
+
+        A FOLDER THAT IS AN APP IS RUN ONCE ON THE WAY OUT, and tagged
+        `app` on the board with the picture that came back — the same
+        thing the app's upload panel does, because the two must not
+        disagree about what somebody's folder is. It flickers: the app
+        is genuinely on screen for a few frames, which is the honest
+        thing for "it is being run" to look like. `shot=False` skips it
+        for anybody who would rather it did not.
+        """
+        import appshot
         import worldnet
         if not worldnet.signed_in():
             return self._w("world: sign in first — world.login(name, pw)")
+        is_app = appshot.looks_like_app(path)
+        pic = None
+        if is_app and shot:
+            self._w("%s looks like an app — running it for a picture ..."
+                    % path)
+            pic, note = appshot.shoot(path)
+            self._w("  " + note)
         self._w("uploading %s ..." % path)
 
         def landed(r):
@@ -717,7 +735,7 @@ class _World:
             self._w("uploaded %s as #%s" % (d.get("name"), d.get("id"))
                     if r.ok else "world: %s" % worldnet.why(r))
         try:
-            worldnet.upload(path, descr, done=landed)
+            worldnet.upload(path, descr, done=landed, is_app=is_app, shot=pic)
         except OSError as e:
             self._w("world: %s: %s" % (path, e))
 

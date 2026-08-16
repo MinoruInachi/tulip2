@@ -86,6 +86,11 @@ MAX_UPLOAD = int(os.getenv("WORLD_MAX_UPLOAD", str(25 * 1024 * 1024)))
 # route here that could hold real memory, which is what MAX_ICON_BATCH
 # is for.
 MAX_ICON = int(os.getenv("WORLD_MAX_ICON", str(512 * 1024)))
+# A screenshot is a whole screen rather than a 32px mark, so it gets its
+# own ceiling — but not a large one: the client scales the capture to
+# fit a detail panel before it encodes anything (appshot.MAX_W/MAX_H),
+# so a shot arriving anywhere near this has not been through that path.
+MAX_SHOT = int(os.getenv("WORLD_MAX_SHOT", str(1024 * 1024)))
 MAX_ICON_BATCH = int(os.getenv("WORLD_MAX_ICON_BATCH", "120"))
 MAX_DESCR = int(os.getenv("WORLD_MAX_DESCR", "2000"))
 MAX_MSG = int(os.getenv("WORLD_MAX_MSG", "400"))
@@ -169,6 +174,17 @@ def _client_ip(request: Request) -> str:
     if fwd:
         return fwd.split(",")[0].strip()
     return request.client.host if request.client else "?"
+
+
+def _flag(s: str) -> bool:
+    """A query-string boolean, read forgivingly.
+
+    Metadata rides in the query string here (the header's rule), so a
+    flag arrives as text and there is no schema to coerce it. Absent is
+    false, which is what makes this additive: a client built before the
+    flag existed sends nothing and means no.
+    """
+    return str(s).strip().lower() in ("1", "true", "yes", "on")
 
 
 def _me(request: Request) -> dict:
@@ -279,7 +295,7 @@ def logout(request: Request) -> dict:
 
 @app.post("/api/world/upload")
 async def upload(request: Request, name: str = "", kind: str = "file",
-                 descr: str = "") -> dict:
+                 descr: str = "", app: str = "") -> dict:
     """Body IS the file. Metadata is in the query string — see the header.
 
     `folder` means the body is a tar of one; this service never unpacks
@@ -287,6 +303,14 @@ async def upload(request: Request, name: str = "", kind: str = "file",
     you get a zip-slip write outside the directory you meant. It is bytes
     in and the same bytes out, and the client that asked for it is the
     one that expands it, into a place it chose.
+
+    `app=1` says the uploading Tulip found a `main.py` declaring a
+    UIScreen and STARTED IT — a claim this service cannot check, for the
+    reason above: it does not open the archive, so there is nothing here
+    to read. It is a TAG on a board, not a permission on anything, so
+    the honest thing is to record what was said and let the pill be
+    wrong on a liar's own row. Anything absent or "0" is a no, so an
+    older client saying nothing at all means the same as a file.
     """
     who = _me(request)
     _rate("upload", _client_ip(request), LIMIT_UPLOAD)
@@ -303,8 +327,9 @@ async def upload(request: Request, name: str = "", kind: str = "file",
 
     safe = ws.safe_name(name)
     item_id = ws.add_item(who["id"], safe, kind, (descr or "")[:MAX_DESCR],
-                          data)
-    return {"ok": True, "id": item_id, "name": safe, "bytes": len(data)}
+                          data, is_app=_flag(app))
+    return {"ok": True, "id": item_id, "name": safe, "bytes": len(data),
+            "app": _flag(app)}
 
 
 @app.post("/api/world/admin/replace/{item_id}")
@@ -356,6 +381,86 @@ async def put_icon(item_id: int, request: Request) -> dict:
         raise HTTPException(status_code=400, detail="Icons are PNG.")
     ws.set_icon(item_id, data)
     return {"ok": True}
+
+
+@app.post("/api/world/admin/tag/{item_id}")
+async def admin_tag(item_id: int, request: Request, app: str = "") -> dict:
+    """Tag an EXISTING item, and optionally give it a screenshot.
+
+    The backfill route, and it needs to exist because the flag is set at
+    INSERT: everything uploaded before the column did not have one, and
+    the only other way to give it one is to re-upload it — which needs
+    the owner's token, and a board is mostly other people's work.
+
+    `tools/world_backfill.py` is the caller. It downloads each folder,
+    runs it on a real Tulip (only a Tulip can answer "is this an app",
+    because only a Tulip can start one), and posts the finding back
+    here. The body is the PNG, optional; the flag is in the query, the
+    upload route's own split.
+
+    ADMIN-GATED like `admin_replace` beside it, and for the same
+    reason — it writes to rows this caller does not own. With no
+    `WORLD_ADMIN_TOKEN` set in the environment the route is closed
+    outright rather than open, which is the direction a missing
+    configuration must fail in.
+    """
+    if not ADMIN_TOKEN or request.headers.get("x-admin-token",
+                                              "") != ADMIN_TOKEN:
+        raise HTTPException(status_code=403, detail="Admin token required")
+    it = ws.item(item_id)
+    if it is None:
+        raise HTTPException(status_code=404, detail="No such item.")
+    ws.set_app(item_id, _flag(app))
+    data = await request.body()
+    if data:
+        if len(data) > MAX_SHOT:
+            raise HTTPException(status_code=413, detail="Screenshot too big.")
+        if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise HTTPException(status_code=400, detail="Screenshots are PNG.")
+        ws.set_shot(item_id, data)
+    return {"ok": True, "id": item_id, "app": _flag(app),
+            "shot": bool(data)}
+
+
+@app.post("/api/world/item/{item_id}/shot")
+async def put_shot(item_id: int, request: Request) -> dict:
+    """The picture the uploading Tulip took of the app RUNNING.
+
+    Its own request for `put_icon`'s reason — neither end ever holds two
+    blobs at once — and a third one after it, so an app with an icon and
+    a shot sends three bodies and never joins them.
+
+    The same two checks as an icon and for the same reasons: a cap,
+    because this is bytes off the network landing on a volume; and the
+    PNG MAGIC rather than any name, because the byte prefix is the only
+    honest answer to "is this a PNG" and there is no name here at all.
+    """
+    who = _me(request)
+    it = ws.item(item_id)
+    if not it:
+        raise HTTPException(status_code=404, detail="No such item.")
+    if it["owner"] != who["name"]:
+        raise HTTPException(status_code=403, detail="Not yours.")
+    data = await request.body()
+    if len(data) > MAX_SHOT:
+        raise HTTPException(status_code=413, detail="Screenshot too big.")
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise HTTPException(status_code=400, detail="Screenshots are PNG.")
+    ws.set_shot(item_id, data)
+    return {"ok": True}
+
+
+@app.get("/api/world/item/{item_id}/shot")
+def get_shot(item_id: int) -> Response:
+    """One shot, raw. NOT a batch like `/icons`, and that is the whole
+    difference between the two: a screenful of rows needs every icon at
+    once or it fills in over ten seconds, and a shot is only ever wanted
+    for the ONE item somebody has opened. Sending a page of them would
+    be a megabyte nobody asked for."""
+    path = ws.shot_path(item_id)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="No screenshot.")
+    return Response(content=path.read_bytes(), media_type="image/png")
 
 
 @app.post("/api/world/icons")

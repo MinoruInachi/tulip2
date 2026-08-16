@@ -6220,6 +6220,127 @@ The on-disk directory is still `image/` and the column is still
 is a migration bought for nothing. Everything a reader touches — the
 functions, the JSON key, the routes — says `icon`.
 
+### An app goes up TAGGED, with a picture of itself running
+
+An upload is either an APP or it is not, and the board says which —
+a green `app` pill on the row, `app` where the detail panel used to say
+`folder`, and a screenshot of the thing running above the download
+button. Two columns carry it (`is_app`, `has_shot`), the flag rides the
+upload's query string and the picture is a third request beside
+`icon.png`.
+
+**ONLY A TULIP CAN ANSWER THE QUESTION, AND THE ANSWER IS TO RUN IT.**
+The server cannot: it never opens the archive, which is the zip-slip
+rule and not a gap to close. `ui.is_app` cannot either, not really —
+it reads the source for `ui.UIScreen(` and a folder that declares one
+and then dies in `build()` passes. That is friend's whole `smoke()`
+lesson (`TypeError` on line 33 sails past every static check), so
+world does what friend does: it starts the folder, drives a few
+frames, and photographs the result. `python/appshot.py` is that, in
+two halves — `looks_like_app(path)` reads one `main.py` and is cheap,
+`shoot(path)` runs it and is not.
+
+**`ui.smoke` IS THE RUNNER AND IT MOVED OUT OF FRIEND**, because a
+second copy of that teardown is somebody's task bar. What it has to
+get right is all in friend's section above: sweep what the LAUNCH made
+rather than what is in front (a UIScreen registers itself when it is
+constructed, so an app that never presented is registered and
+invisible), raise on the app that built and never showed, and put the
+caller back afterwards. One thing is new — **`compose`**. friend asks
+"does it throw" and ticks nothing, so nothing flickers; world asks
+"what does it LOOK like", and a frame that never composed is
+`make test-nes`'s exact trap, where a picture nothing drew and an
+emulator that never ran read the same. So the shot path ticks between
+frames, the app is genuinely on screen for an eighth of a second, and
+`watch(scr)` gets the last composed one. It is `watch` and not `after`
+because `UIScreen.after` is this machine's TIMER; `make lint` said so
+first.
+
+**THE CAPTURE IS `fb_read` -> AN IMAGE -> `write_png`, AND THERE IS NO
+OTHER ROUTE.** Worth the paragraph because all three obvious ones are
+closed: `surfer.screenshot` writes a **PPM** and only on desktop and
+web, `surfer.write_png` takes an **Image** and never the screen, and a
+PNG cannot be encoded in Python here at all — the IDAT is a zlib
+stream and this build has `binascii.crc32` and **no zlib compressor**
+(`deflate` is built without `MICROPY_PY_DEFLATE_COMPRESS`, so
+`DeflateIO` has no `write`; stored blocks would dodge the compressor
+and still want an adler32 over a quarter of a megabyte of Python).
+What is left works: `fb_read` gives RGB888, `image_new` gives an
+RGB565 image whose buffer is writable, and the resample between them
+is the one per-pixel Python loop. **It runs over the DESTINATION**,
+which is what makes it affordable — the cost is the thumbnail's
+pixels, not the screen's. Measured on the desktop VM, 1024x546 down to
+480x256: **18 ms**, once, behind a button, on a frame already about to
+tar a folder.
+
+**AND THE BYTE ORDER IS PROBED, NOT ASSUMED** — pixie's rule, for
+pixie's reason, and this earned it. An image's pixels are `uint16_t`,
+so RGB565 is native-endian; the first cut wrote the high byte first
+and produced a perfectly sharp, perfectly composed screenshot of the
+app **with red and blue swapped and green nearly right**, which reads
+as a palette bug somewhere in surfer rather than as two bytes in the
+wrong order here. `le565()` fills one pixel with 0xF800 and looks at
+which end it came out. Every target is little-endian today, which is
+precisely why an assumption would have survived until it did not.
+
+Four things around it, each of which is a rule this repo already has:
+
+- **A TAP ASKS AND `frame()` ACTS, and here that is load-bearing
+  twice.** Running the app presents a screen over the one world is
+  drawing into, so it may only happen from `frame()` — and the
+  "have I already got one called this?" lookup answers from a NET
+  CALLBACK, which is why `_send_now` is reached through a `send_now`
+  job rather than called from there. Same rule as `_dl_landed`'s
+  deferred run.
+- **A BROKEN APP IS STILL AN APP.** `shoot` catches everything and
+  answers with a sentence; the folder goes up tagged, with no picture.
+  Demoting it would hide the one thing worth telling anybody about it.
+- **THE DETAIL PANEL HAS TWO HEIGHTS AND IS REBUILT BETWEEN THEM.**
+  Everything else in that app is built once and shown (midicontrol's
+  rule), which works because those dialogs hold the same things every
+  time; this one does not, and a single panel sized for a picture is a
+  180-row hole in every row that is not an app, on a machine whose
+  whole app area is 546 rows. The rebuild is legal because it happens
+  in `frame()`.
+- **A SHOT IS ONE REQUEST, NOT A BATCH**, which is the opposite call
+  from the icons and for the reason the icons' batch exists: a
+  screenful of rows needs every icon at once or it fills in over ten
+  seconds, and a shot is only ever wanted for the ONE item somebody
+  opened. Four are cached, and the evicted one is DESTROYED — an Image
+  is not freed when Python drops it, and the one currently on screen is
+  never a candidate, since a sprite outliving its image exits with
+  status 0 and no traceback anywhere.
+
+**A NEW COLUMN ON A LIVE VOLUME NEEDS `_migrate`, AND THE SCHEMA
+CANNOT DO IT.** `SCHEMA` is `executescript`'d on every start and every
+statement in it is `CREATE ... IF NOT EXISTS` — right for a table and
+silently useless for a column: the table exists, the statement is
+skipped, the column never appears, and the deploy comes up and 500s on
+the first row it lists. **Every test against a fresh store passes**,
+because there the CREATE runs in full. So `_migrate` reads
+`PRAGMA table_info` and adds what is missing, `make test-world-api`
+builds a deliberately OLD table and migrates it, and the second run is
+asserted to be a no-op.
+
+### ...and the board that was already there
+
+`tools/world_backfill.py` fills in the sixteen folders uploaded before
+any of this existed. It is the same loop with the network in it:
+download each folder, expand it, run the lot **on ONE booted Tulip**,
+and post each finding through `POST /api/world/admin/tag/{id}` — admin
+gated like `admin_replace` beside it, because it writes rows this
+caller does not own, and closed outright when no `WORLD_ADMIN_TOKEN`
+is set.
+
+One machine for all of them rather than one per item, and not only for
+the boots: running sixteen apps in one session is what proves
+`ui.smoke`'s sweep, since without it item sixteen would start behind
+fifteen dead task-bar slots. **It never writes without `--apply`** —
+this rewrites a live board holding other people's work, and "what
+would happen" is the question anybody asks first. Measured on the real
+board: **15 of 16 folders are apps and all 15 gave a picture**; the
+sixteenth is `breaks`, 9.5 MB of samples, correctly left alone.
+
 **THE BLOB IS NEVER NAMED BY THE UPLOADER.** A payload lives at
 `WORLD_DIR/blob/<id>`, an integer the store assigned; the typed name is
 a column. That is the whole answer to path traversal, and it is worth
