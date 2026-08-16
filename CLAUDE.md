@@ -6584,6 +6584,57 @@ knowing before writing the next app:
   `print` in there is the ON-GLASS console, so a test that reports with
   it reports into a window nobody is capturing; `sys.stdout.write`.
 
+**A CONFIRM SAYS WHAT ITS BUTTONS DO, AND ONE OF THEM DID NOT.**
+`ask_confirm` takes the pair (`yes=`/`no=`), and the DELETE call site
+never passed one — so it inherited the default, which is the OVERWRITE
+pair, and asked "Take probably off the board? This cannot be undone."
+over buttons reading `replace` and `keep`. Reported from a Tulip
+alongside the other half: **"What is the 'Board'? My tulip board or the
+bulletin board?"** — a fair question on a machine that IS a board, in
+an app whose own name for itself is TULIP WORLD.
+
+Both are the same fault seen twice: a destructive dialog that does not
+name what it destroys or what the answers mean. It reads `Delete X from
+TULIP WORLD? It goes for everybody, and this cannot be undone.` over
+`delete` / `cancel` now, and the upload's replace question lost its
+`keep` too — you are half way through sending something, and "keep"
+names the copy already up there rather than the act you are in the
+middle of.
+
+**THAT NEEDED TWO LINES, and one was a CEILING ON WHAT COULD BE
+ASKED.** The question was a single label cut at 60 characters, so a
+confirm could not afford to name the thing AND say what would happen —
+which is precisely why "the board" was doing all the work. `c_lines` is
+two labels with the text wrapped on whole words, and `c_lines_text`
+mirrors what was DRAWN against `c_text_text`'s what-was-asked, so a
+question that outgrows the panel fails in `make test-world` rather than
+on somebody's Tulip.
+
+**THE ROOM SAYS HOW LONG AGO, AND KEEPS SAYING IT.** The chat kept
+RENDERED LINES — each message wrapped into strings the moment it
+arrived — which is why it could not carry a time at all: an age
+rendered once is an age frozen for ever, so a room left open would read
+`just now` against every line in it. `chat_msgs` holds the messages and
+`_chat_render` builds the lines on every draw, which happens on every
+poll, so the ages tick. `_ago` grew a seconds branch for it; the age is
+right-aligned on a message's FIRST line only (an age repeated down a
+wrapped paragraph reads as several messages sharing a time) and is
+dropped entirely on a narrow screen, where those fifteen columns are
+the message.
+
+**AND IT SCROLLS BACK — four screens, and NOT through the grid's own
+ring.** `grid.scrollback()` is what the REPL uses and it is the wrong
+tool here for one reason: the ring holds rows that have already been
+WRITTEN, and a row that has scrolled off cannot be rewritten, so every
+age in the history would freeze at the moment it was drawn. Keeping the
+messages and re-rendering the window costs one list of strings and buys
+a transcript whose times stay true. The drag is the editor's contract —
+one line per cell of travel, truncating toward ZERO rather than by
+`//`, or 50 px is 4 lines one way and 5 the other. Saying something
+snaps to live (the console's rule: typing jumps to the bottom);
+scrolling back while OTHER people talk holds its place, which is what
+the unread badge is for.
+
 **CHAT DEDUPES BY ID, NOT BY ARRIVAL.** `since` is applied by the server
 when a request is SENT, so two polls that overlap are both told about the
 same message — and sending a line starts one poll while the periodic one

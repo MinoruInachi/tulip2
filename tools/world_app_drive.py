@@ -465,6 +465,8 @@ check("uploading a name I already have ASKS first",
       settle(lambda: app.confirm_open), "no confirm")
 check("...and says what it will replace",
       "replace your app_folder" in app.c_text_text, repr(app.c_text_text))
+check("...over buttons that say what they DO",
+      app.c_labels == ("replace", "cancel"), str(app.c_labels))
 check("...and has NOT sent anything yet", app.pending is None,
       str(app.pending))
 app._ask("confirm_yes")
@@ -639,6 +641,47 @@ app._ask("close_detail")
 spin(2)
 
 
+# ---- DELETE ASKS IN THE RIGHT WORDS -------------------------------------
+#
+# Reported from a Tulip, and it is two faults in one dialog: the
+# question said "off the board" — on a machine that IS a board — and
+# the buttons said `replace` and `keep`, because this call site was the
+# one that never passed a pair and inherited the OVERWRITE default.
+# `replace` is not an answer to "delete this?".
+#
+# Asserted on the app's own mirrors, since a surfer label and a button
+# legend are both write-only from Python.
+_didx = [i["name"] for i in app.items].index("shooter")
+app._ask("detail", _didx)
+spin(3)
+app._ask("delete")
+spin(3)
+check("delete asks before it destroys", app.confirm_open)
+check("...naming TULIP WORLD rather than 'the board'",
+      "TULIP WORLD" in app.c_text_text and "the board" not in app.c_text_text,
+      repr(app.c_text_text))
+check("...saying it goes for everybody, not just this Tulip",
+      "everybody" in app.c_text_text, repr(app.c_text_text))
+check("...over buttons that are answers to THAT question",
+      app.c_labels == ("delete", "cancel"), str(app.c_labels))
+# THE WHOLE QUESTION HAS TO FIT, which is why there are two lines now:
+# it was ONE label cut at 60 characters, and that was a ceiling on what
+# a confirm could afford to say. Compared against what was ASKED, so a
+# question that grows past the panel fails here rather than on a Tulip.
+check("...and the whole question reached the screen, not just line one",
+      " ".join(app.c_lines_text).split() == app.c_text_text.split(),
+      repr(app.c_lines_text))
+# ...and `cancel` really cancels: the item is still there afterwards.
+app._ask("confirm_no")
+spin(4)
+_before_del = len(app.items)
+app.refresh()
+settle(lambda: app.items)
+check("...and cancelling leaves it on the board",
+      any(i["name"] == "shooter" for i in app.items), str(_before_del))
+app._ask("close_detail")
+spin(2)
+
 # ---- chat ---------------------------------------------------------------
 app.say_in.text = "hello from the app"
 app.do_say()
@@ -676,6 +719,79 @@ check("a long line WRAPS rather than running off the grid",
 check("...and every line fits the grid",
       all(len(l) <= world.CHAT_COLS for l in app.chat_lines),
       str(max(len(l) for l in app.chat_lines)))
+
+# ---- THE ROOM SAYS HOW LONG AGO, AND KEEPS SAYING IT ------------------
+#
+# The age is the one thing on a chat line that changes when nothing
+# else does, so it is RENDERED ON EVERY DRAW rather than kept from when
+# the message arrived. That is the whole reason `chat_msgs` exists
+# beside `chat_lines`: the old code appended finished strings, so every
+# line in a room left open said "just now" for ever.
+check("a message carries when it was said",
+      any("ago" in l or "just now" in l for l in app.chat_lines),
+      repr(app.chat_lines[-1:]))
+# Wind ONE message's timestamp back an hour and redraw: the line has to
+# follow. Reading a real clock would mean sleeping for a minute.
+_msg = app.chat_msgs[-1]
+_msg["ts"] = _msg["ts"] - 3600 * 1000
+app._draw_chat()
+check("...and the age is recomputed, not frozen when it arrived",
+      any("hour" in l for l in app.chat_lines), repr(app.chat_lines[-1:]))
+_msg["ts"] = _msg["ts"] + 3600 * 1000
+app._draw_chat()
+
+# ---- ...AND IT SCROLLS BACK ------------------------------------------
+for _i in range(world.CHAT_ROWS * 2):
+    app.chat_msgs.append({"id": 90000 + _i, "who": "filler",
+                          "text": "line %d" % _i, "ts": 0})
+app._draw_chat()
+_live = list(app.chat_lines[-world.CHAT_ROWS:])
+check("there is more room than screen now",
+      len(app.chat_lines) > world.CHAT_ROWS, str(len(app.chat_lines)))
+# THROUGH A REAL DRAG on the grid, not by setting the offset: the
+# handler is on the textgrid node and a scroll nobody's finger can
+# reach looks identical in a screenshot.
+# ON THE CHAT TAB, or the grid is on a hidden page and no finger can
+# reach it — which is exactly what a scroll handler nobody can touch
+# looks like, and it passed every assertion above.
+app.tabs.value = 1
+spin(3)
+_gy = world.TAB_H + 10 + world.CHAT_ROWS * world._cell.cell_h // 2
+surfer._touch(300, _gy, surfer.TOUCH_DOWN, 0)
+surfer._touch(300, _gy + world._cell.cell_h * 5, surfer.TOUCH_MOVE, 0)
+surfer._touch(300, _gy + world._cell.cell_h * 5, surfer.TOUCH_UP, 0)
+spin(3)
+check("a drag DOWN on the transcript looks back", app.chat_scroll == 5,
+      str(app.chat_scroll))
+check("...and the window really moved", app.chat_lines[-world.CHAT_ROWS:]
+      == _live and app._drag_y is None)
+# ...and it cannot be dragged past the top, however far the finger goes.
+# 200 cells, not 9999: a surfer coordinate is an int16, so `cell_h *
+# 9999` is 220,000 and wraps NEGATIVE — the drag then goes the other
+# way and the test failed reporting a scroll of 0, which looks exactly
+# like a clamp that clamped to the wrong end.
+_far = world._cell.cell_h * 200
+surfer._touch(300, _gy, surfer.TOUCH_DOWN, 0)
+surfer._touch(300, _gy + _far, surfer.TOUCH_MOVE, 0)
+surfer._touch(300, _gy + _far, surfer.TOUCH_UP, 0)
+spin(3)
+check("...and it stops at the oldest line it has",
+      app.chat_scroll == len(app.chat_lines) - world.CHAT_ROWS,
+      "%d of %d" % (app.chat_scroll, len(app.chat_lines)))
+# SAYING SOMETHING SNAPS TO LIVE — the console's rule.
+app.say_in.text = "back to the bottom"
+app.do_say()
+check("...and saying something snaps back to live", app.chat_scroll == 0,
+      str(app.chat_scroll))
+# THE ROOM IS BOUNDED. Four screens, not the whole history.
+for _i in range(world.CHAT_ROWS * 8):
+    app.chat_msgs.append({"id": 91000 + _i, "who": "filler",
+                          "text": "flood %d" % _i, "ts": 0})
+app._draw_chat()
+check("...and it keeps about four screens, not everything",
+      len(app.chat_lines) == world.CHAT_ROWS * world.CHAT_SCREENS,
+      "%d lines, %d rows a screen"
+      % (len(app.chat_lines), world.CHAT_ROWS))
 
 # ---- kv, through the APP'S OWN SURFACE ----------------------------------
 # `self.ui.kv_set` / `kv_get` are the whole game-facing API: the app name

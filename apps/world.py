@@ -107,6 +107,7 @@ SHOT_FOOT = 126     # ...and clear of the note at dh - 120
 
 POLL_FRAMES = 90               # ~1.5 s between chat polls at 60 fps
 
+
 # NARROW IS A SCREEN THIS APP CANNOT LAY OUT IN ONE ROW, and the number
 # is what the toolbar actually needs: two buttons, the search box, `go`,
 # and the sign-in door at the right. Under it the toolbar goes to two
@@ -115,6 +116,17 @@ POLL_FRAMES = 90               # ~1.5 s between chat polls at 60 fps
 NARROW = W < 640
 TOOL_ROWS = 2 if NARROW else 1
 TOOL_H = 42 * TOOL_ROWS          # what the toolbar takes off the list
+
+# HOW FAR BACK THE ROOM GOES, in screenfuls. The REPL keeps ten; a chat
+# is a conversation rather than a log and four is what you scroll back
+# through to catch up, so the rest is memory spent on something nobody
+# reads.
+CHAT_SCREENS = 4
+# The age column, on the right of a message's FIRST line. It costs the
+# text those columns, which is why a narrow screen does not have one —
+# the same call the list rows make about owner and download count, and
+# for the same reason: on a phone that space is the message.
+CHAT_AGE_W = 0 if NARROW else 15
 
 # THE CHAT GRID IS MEASURED, tracker's rule: a textgrid sizes its cell
 # from the house mono face, which is a PREFERENCE, and a hardcoded 92x16
@@ -179,10 +191,13 @@ def _ago(ts_ms):
     s = int(time.time()) + _EPOCH_OFF - ts_ms // 1000
     if s < 0:
         s = 0
-    if s < 60:
+    if s < 5:
         return "just now"
+    if s < 60:
+        return "%d seconds ago" % s
     if s < 3600:
-        return "%d min ago" % (s // 60)
+        n = s // 60
+        return "%d minute%s ago" % (n, "" if n == 1 else "s")
     if s < 86400:
         n = s // 3600
         return "%d hour%s ago" % (n, "" if n == 1 else "s")
@@ -203,7 +218,11 @@ class World(ui.App):
         self.pending = None        # an in-flight request we are showing
         self.chat_last = 0
         self.chat_req = None
-        self.chat_lines = []
+        self.chat_msgs = []        # what was SAID; the lines are rendered
+        self.chat_lines = []       # ...what was drawn, for the tests
+        self.chat_scroll = 0       # rows back from live; 0 is the bottom
+        self._drag_y = None
+        self._drag_from = 0
         self.unread = 0            # messages landed while chat was not up
         self.tick = 0
         self.pick_dirs_ok = True
@@ -986,8 +1005,25 @@ class World(ui.App):
         it = self._item(self.detail_id)
         if it is None:
             return
-        self.ask_confirm("Take %s off the board? This cannot be undone."
-                         % _fit(it["name"], 34), self._really_delete)
+        # NAMED, NOT "THE BOARD". Reported from a Tulip: "What is the
+        # 'Board'? My tulip board or the bulletin board?" — and it is a
+        # fair question on a machine that IS a board, in an app whose
+        # own word for itself is TULIP WORLD. It also says WHOSE copy
+        # goes, which is the fact that makes this irreversible: this is
+        # a public place and deleting takes it away from everybody, not
+        # off this Tulip.
+        #
+        # ...AND THE BUTTONS SAY WHAT THEY DO. This call did not pass a
+        # pair, so it inherited `ask_confirm`'s default — the OVERWRITE
+        # pair — and asked "Take probably off the board? This cannot be
+        # undone." over buttons reading `replace` and `keep`. Reported
+        # in the same breath, and rightly: `replace` is not one of the
+        # answers to that question, and a wrong verb on a destructive
+        # button is the worst place in the app to have one.
+        self.ask_confirm("Delete %s from TULIP WORLD? It goes for "
+                         "everybody, and this cannot be undone."
+                         % _fit(it["name"], 34), self._really_delete,
+                         yes="delete", no="cancel")
 
     def _really_delete(self):
         if self.detail_id is None:
@@ -1221,12 +1257,12 @@ class World(ui.App):
         like it has gone wrong.
         """
         if not worldnet._isdir(path):
-            return "a file -- the board shows these with a page icon"
+            return "a file -- TULIP WORLD shows these with a page icon"
         if self.u_app:
             return ("a Tulip app -- it will be run once for a picture, "
-                    "then tagged `app` on the board")
+                    "then tagged `app` on TULIP WORLD")
         if worldnet._icon_bytes(path) is not None:
-            return "icon.png found -- it will show on the board"
+            return "icon.png found -- it will show on TULIP WORLD"
         return "no icon.png in it -- add one and it gets a picture"
 
     def do_send(self):
@@ -1256,9 +1292,15 @@ class World(ui.App):
             it = (worldnet._json(r) or {}).get("item") if r.ok else None
             if it:
                 self.unote("")
-                self.ask_confirm("this will replace your %s (%s)"
+                # `cancel`, not the default `keep`: you are half way
+                # through sending something, and "keep" names the copy
+                # already up there rather than the act you are in the
+                # middle of — which is the same fault the delete
+                # dialog had, one button along.
+                self.ask_confirm("This will replace your %s (%s) on "
+                                 "TULIP WORLD."
                                  % (it["name"], _size(it["bytes"])),
-                                 self._send_now)
+                                 self._send_now, no="cancel")
             else:
                 # A LOOKUP THAT FAILED IS NOT A NO. It means we do not
                 # know, and the upload is the thing that was asked for —
@@ -1306,11 +1348,23 @@ class World(ui.App):
         g = surfer.group(0, 0)
         g.set_clip(W, H)
         g.on_touch = lambda ph, x, y: None
-        x0, y0, dw, dh = _panel(504, 150)
+        x0, y0, dw, dh = _panel(504, 176)
         g.add(surfer.rect(x0, y0, dw, dh, C_PANEL))
         g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BG))
-        self.c_text = surfer.label("", x0 + 16, y0 + 20, C_INK, ui.FONT_SMALL)
-        g.add(self.c_text)
+        # TWO LINES, because one was a CEILING ON WHAT COULD BE ASKED.
+        # The question was a single label cut at 60 characters, so a
+        # confirm could not afford to name the thing it was about AND
+        # say what would happen — and the one that most needed both was
+        # the delete, which got "Take x off the board?" and left "the
+        # board" doing the whole job of saying that this is a public
+        # place and everybody loses it.
+        self.c_lines = []
+        for i in range(2):
+            l = surfer.label("", x0 + 16, y0 + 20 + i * 22, C_INK,
+                             ui.FONT_SMALL)
+            g.add(l)
+            self.c_lines.append(l)
+        self.c_text = self.c_lines[0]      # the first line, for `set_text`
         self.c_yes = surfer.button(x0 + 16, y0 + dh - 54, 120, 38, "replace")
         self.c_yes.callback = lambda _v: self._ask("confirm_yes")
         g.add(self.c_yes)
@@ -1321,6 +1375,7 @@ class World(ui.App):
         self.confirm = g
         self.confirm_open = False
         self.c_labels = ("replace", "keep")
+        self.c_lines_text = ["", ""]
         self.ui.add(g)
 
     def ask_confirm(self, text, cb, yes="replace", no="keep"):
@@ -1330,7 +1385,29 @@ class World(ui.App):
         # the thing about to be replaced, which is the whole point of
         # asking.
         self.c_text_text = text
-        self.c_text.set_text(_fit(text, 60))
+        # Wrapped by hand into the fixed lines, `open_detail`'s way and
+        # for its reason: the panel is a fixed height, so what does not
+        # fit is cut rather than allowed to grow the dialog off the
+        # screen. Whole words — a question broken mid-word reads as a
+        # machine that has run out of something.
+        words, lines, cur = text.split(), [], ""
+        for wd in words:
+            if len(cur) + len(wd) + 1 > 56:
+                lines.append(cur)
+                cur = wd
+            else:
+                cur = (cur + " " + wd) if cur else wd
+        if cur:
+            lines.append(cur)
+        # ...and MIRRORED, so a test can ask whether the whole question
+        # reached the screen. Cut at the last line rather than wrapped
+        # on for ever, and `c_lines_text` is what was actually drawn
+        # against `c_text_text`'s what-was-asked — the gap between the
+        # two IS the truncation.
+        self.c_lines_text = [lines[j] if j < len(lines) else ""
+                             for j in range(len(self.c_lines))]
+        for j, l in enumerate(self.c_lines):
+            l.set_text(_fit(self.c_lines_text[j], 58))
         # The BUTTONS say what the two answers do, per question: the
         # overwrite pair reads replace/keep, the sign-in offer sure/nah.
         # Set every call, or a custom pair lingers into the next confirm.
@@ -1366,6 +1443,7 @@ class World(ui.App):
         self.grid = surfer.textgrid(CHAT_COLS, CHAT_ROWS, C_INK, C_BG,
                                     ui.FONT_MONO)
         self.grid.x_pos, self.grid.y_pos = 12, 10
+        self.grid.on_touch = self._chat_drag
         page.add(self.grid)
         self.say_in = self._field(page, 8, PAGE_H - 56, W - 132,
                                   submit="say")
@@ -1377,6 +1455,12 @@ class World(ui.App):
         text = self.say_in.text or ""
         if not text.strip():
             return
+        # SAYING SOMETHING SNAPS TO THE BOTTOM, which is the console's
+        # rule (typing there jumps to live) and the only one that makes
+        # sense: your own line is about to arrive and reading history
+        # is not what you were doing. Scrolling back while OTHER people
+        # talk holds its place — that is what the unread badge is for.
+        self.chat_scroll = 0
         if not worldnet.signed_in():
             # The line stays in the box: coming back signed in should
             # find the message where it was left, not gone.
@@ -1423,23 +1507,16 @@ class World(ui.App):
                 # they would never be shown.
                 self.chat_last = m["id"]
                 fresh += 1
-                who = _fit(m["who"], 12)
-                # Wrapped to the grid, with the continuation indented under
-                # the name -- a chat line that runs off the right edge is
-                # the one thing a fixed grid must not do.
-                body = m["text"]
-                first = True
-                while body:
-                    room = CHAT_COLS - 15
-                    cut = body[:room]
-                    if len(body) > room and " " in cut:
-                        cut = cut[:cut.rindex(" ")]
-                    self.chat_lines.append(
-                        ("%-13s %s" % (who, cut)) if first
-                        else ("%13s %s" % ("", cut)))
-                    body = body[len(cut):].lstrip()
-                    first = False
-            self.chat_lines = self.chat_lines[-200:]
+                # THE MESSAGE IS KEPT, NOT THE LINE IT DREW. This used
+                # to wrap each message into display strings here and
+                # append those, which is why the room could not say how
+                # long ago anything was said: an age rendered once is an
+                # age frozen for ever, so a chat left open would read
+                # "just now" against every line in it. Rendering moved
+                # to `_chat_render`, which runs on every draw — and a
+                # draw happens on every poll, so the ages tick.
+                self.chat_msgs.append(m)
+            self.chat_msgs = self.chat_msgs[-200:]
         else:
             # Nothing new: the room's own high-water mark is safe to adopt
             # and keeps `since` honest if messages were pruned.
@@ -1455,8 +1532,58 @@ class World(ui.App):
                             % (self.unread, "" if self.unread == 1 else "s"))
         self._draw_chat()
 
+    def _chat_render(self):
+        """The room as display lines, ages and all, computed NOW.
+
+        Every line is built on every draw rather than kept from when the
+        message arrived, because the age is the part that changes when
+        nothing else does. It is cheap — a few dozen messages of string
+        work, on a poll that already went to the network — and it is the
+        only way "3 minutes ago" can ever become "4 minutes ago".
+        """
+        out = []
+        for m in self.chat_msgs:
+            who = _fit(m["who"], 12)
+            age = _ago(m.get("ts", 0)) if CHAT_AGE_W else ""
+            body = m["text"]
+            first = True
+            # The body wraps to what is left after the name column and
+            # the age column, with the continuation indented under the
+            # name — a chat line that runs off the right edge is the one
+            # thing a fixed grid must not do.
+            room = max(8, CHAT_COLS - 15 - CHAT_AGE_W)
+            while body:
+                cut = body[:room]
+                if len(body) > room and " " in cut:
+                    cut = cut[:cut.rindex(" ")]
+                line = (("%-13s %s" % (who, cut)) if first
+                        else ("%13s %s" % ("", cut)))
+                if first and age:
+                    # RIGHT-ALIGNED, and only on the message's own first
+                    # line: an age repeated down a wrapped paragraph
+                    # reads as several messages that happen to share a
+                    # time.
+                    pad = CHAT_COLS - len(line) - len(age)
+                    if pad >= 1:
+                        line = line + " " * pad + age
+                out.append(line)
+                body = body[len(cut):].lstrip()
+                first = False
+        # ...AND ONLY THE LAST FEW SCREENS OF IT. See CHAT_SCREENS.
+        return out[-(CHAT_ROWS * CHAT_SCREENS):]
+
     def _draw_chat(self):
-        shown = self.chat_lines[-CHAT_ROWS:]
+        self.chat_lines = self._chat_render()
+        # THE VIEW IS ROWS BACK FROM LIVE, the console's own model
+        # (`grid.view()`), and clamped HERE rather than where it is set:
+        # the list shrinks as old messages are dropped, so an offset
+        # that was legal when the finger let go can be past the end a
+        # minute later.
+        back = max(0, min(self.chat_scroll,
+                          max(0, len(self.chat_lines) - CHAT_ROWS)))
+        self.chat_scroll = back
+        end = len(self.chat_lines) - back
+        shown = self.chat_lines[max(0, end - CHAT_ROWS):end]
         for y in range(CHAT_ROWS):
             line = shown[y] if y < len(shown) else ""
             # MicroPython's `str` has NO `ljust` -- the same family of gap
@@ -1464,6 +1591,36 @@ class World(ui.App):
             # OOM killer arrived. Pad by hand.
             line = (line[:CHAT_COLS] + " " * CHAT_COLS)[:CHAT_COLS]
             self.grid.set_cells(0, y, line, C_INK, C_BG)
+
+    def _chat_drag(self, phase, _x, y):
+        """A finger on the transcript scrolls it, one line per cell.
+
+        **NOT the grid's own scrollback ring**, which is what the REPL
+        uses, and the reason is the ages: the ring holds rows that have
+        already been WRITTEN, and a row that scrolled off cannot be
+        rewritten — so every age in the history would be frozen at the
+        moment it was drawn. Keeping the messages and re-rendering the
+        window costs one list of strings and buys a transcript whose
+        times stay true however long you leave it open.
+
+        One line per cell of travel is the contract every other
+        full-window scroll on this machine honours (the editor's drag
+        says so in as many words), and the travel truncates toward ZERO
+        rather than by `//`, or 50 px is 4 lines one way and 5 the
+        other — an asymmetry a finger feels and cannot name.
+        """
+        if phase == surfer.TOUCH_DOWN:
+            self._drag_y = y
+            self._drag_from = self.chat_scroll
+            return
+        if self._drag_y is None:
+            return
+        dy = y - self._drag_y
+        step = int(dy / _cell.cell_h) if dy >= 0 else -int(-dy / _cell.cell_h)
+        self.chat_scroll = max(0, self._drag_from + step)
+        self._draw_chat()
+        if phase == surfer.TOUCH_UP:
+            self._drag_y = None
 
     # ------------------------------------------------------------ hooks
     def _ask(self, what, arg=None):
