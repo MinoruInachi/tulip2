@@ -123,7 +123,8 @@ def why(r):
 
 # -------------------------------------------------------------- signing in
 
-def register(name, password, email="", mail_ok=False, done=None):
+def register(name, password, email="", mail_ok=False,
+             about="", done=None):
     """Make an account. On success the token is saved before `done` runs,
     so a callback can go straight on to use it."""
     def landed(r):
@@ -135,7 +136,8 @@ def register(name, password, email="", mail_ok=False, done=None):
     import json
     return net.post(SERVER + "/api/world/register",
                     body=json.dumps({"name": name, "password": password,
-                                     "email": email, "mail_ok": mail_ok}),
+                                     "email": email, "mail_ok": mail_ok,
+                                     "about": about}),
                     headers={"Content-Type": "application/json"},
                     done=landed, timeout_ms=SLOW_MS)
 
@@ -210,6 +212,38 @@ def mine(name, done=None):
     uploads, so it can offer to replace rather than duplicate."""
     return net.get("%s/api/world/mine?name=%s" % (SERVER, _q(name)),
                    headers=_auth(), done=done)
+
+
+MAX_ABOUT = 2048
+
+
+def me(done=None):
+    """My own account — name, e-mail, about. Token-gated, and the ONLY
+    route that ever answers with an e-mail: it is going to the person it
+    belongs to. Everything public about anybody comes from `person()`."""
+    return net.get(SERVER + "/api/world/me", headers=_auth(), done=done)
+
+
+def set_about(text, done=None):
+    """Rewrite my public blurb. The whole thing every time — the last
+    write wins, which is the only rule anybody can reason about for a
+    field one person edits in one box.
+
+    In the BODY, not the query string, unlike every other piece of
+    metadata this client sends: it is a paragraph with newlines in it,
+    and 2 KB percent-encoded is a URL proxies and logs start cutting.
+    """
+    return net.post(SERVER + "/api/world/about",
+                    body=(text or "")[:MAX_ABOUT], headers=_auth(),
+                    done=done, timeout_ms=SLOW_MS)
+
+
+def person(name, done=None):
+    """Who somebody is, publicly: name, about, when they joined, how
+    many things they have put up. NEVER an e-mail — the server names
+    its columns rather than handing back the row, so this cannot start
+    carrying one by accident."""
+    return net.get("%s/api/world/person/%s" % (SERVER, _q(name)), done=done)
 
 
 def fetch(item_id, done=None, dest=None):

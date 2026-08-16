@@ -284,6 +284,35 @@ check("...and a non-PNG picture is dropped at home, upload unharmed",
       r.ok and worldnet._json(r)["item"]["app"] is True
       and worldnet._json(r)["item"]["shot"] is False)
 
+# ---- ABOUT: the public half of an account -----------------------------
+r = wait(worldnet.set_about("i make drum machines\nand tiny games"))
+check("about saves", r.ok, worldnet.why(r) if not r.ok else "")
+r = wait(worldnet.me())
+check("...and my own account hands it back",
+      r.ok and worldnet._json(r).get("about", "").startswith("i make"),
+      str(worldnet._json(r)))
+check("...with my e-mail, which is mine to see",
+      "email" in (worldnet._json(r) or {}))
+
+r = wait(worldnet.person("driver"))
+who = (worldnet._json(r) or {}).get("person") or {}
+check("looking somebody up works signed in or out", r.ok, worldnet.why(r))
+check("...and carries the blurb, newlines and all",
+      who.get("about") == "i make drum machines\nand tiny games", str(who))
+check("...AND NO E-MAIL", "email" not in who, str(sorted(who)))
+r = wait(worldnet.person("nobody-at-all"))
+check("...and an unknown name is not ok rather than empty", not r.ok)
+# CLIENT-SIDE CAP, so 3 KB of typing does not become a round trip that
+# fails: worldnet slices to MAX_ABOUT, which is the server's own number.
+r = wait(worldnet.set_about("y" * (worldnet.MAX_ABOUT + 500)))
+check("an over-long about is cut at home, not refused abroad", r.ok,
+      worldnet.why(r))
+r = wait(worldnet.person("driver"))
+check("...to exactly the ceiling",
+      len(worldnet._json(r)["person"]["about"]) == worldnet.MAX_ABOUT,
+      str(len(worldnet._json(r)["person"]["about"])))
+wait(worldnet.set_about("i make drum machines"))
+
 # chat
 r = wait(worldnet.say("hello from the driver"))
 check("say a thing", r.ok, worldnet.why(r) if not r.ok else "")

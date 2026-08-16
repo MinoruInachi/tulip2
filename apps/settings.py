@@ -45,6 +45,12 @@ import wifi
 import synth
 import ui
 
+# The blurb's ceiling, and it is the SERVER's — a field that let you
+# type past what the service will take is a save that fails after the
+# typing. worldnet carries the number so both ends read one.
+import worldnet as _wn
+ABOUT_MAX = _wn.MAX_ABOUT
+
 # The screen an app gets. NOT the panel: the task bar owns the bottom
 # ui.BAR_H of it permanently, and anything drawn below APP_H is behind
 # it. surfer.init() below still takes the physical ui.H.
@@ -595,7 +601,45 @@ class Settings(ui.App):
         world_p.add(self.w_mail)
         world_p.add(surfer.label("send me the occasional tulip e-mail",
                                  156, wy + 2, DIM, FONT_SMALL))
-        wy += 40
+        wy += 36
+
+        # ABOUT: THE PUBLIC HALF OF AN ACCOUNT, and the counterweight to
+        # the e-mail two rows up. That address is private and stays
+        # private — the server has one route that ever returns one and
+        # it is gated on your own token — so this is where somebody puts
+        # what they DO want a stranger who tapped their name to read.
+        # An address included, if they want it known: theirs to write
+        # and theirs to delete.
+        #
+        # A `ui.TextBox`, because surfer's textinput is one line and a
+        # blurb is a paragraph. It is textinput-SHAPED (focus/key/.text)
+        # precisely so it drops into the field machinery above with no
+        # case of its own — see ui.TextBox.
+        world_p.add(surfer.label("about you", 20, wy + 6, DIM, FONT_SMALL))
+        world_p.add(surfer.label("...anyone who taps your name in tulip "
+                                 "world sees this", 120, wy - 12, DIM,
+                                 FONT_SMALL))
+        _abg = surfer.rect(120, wy, 500, 5 * 22 + 8, FIELD)
+        world_p.add(_abg)
+        self.w_about = ui.TextBox(46, 5, INK, FIELD, maxlen=ABOUT_MAX)
+        self.w_about.node.x_pos, self.w_about.node.y_pos = 126, wy + 4
+        world_p.add(self.w_about.node)
+        self.tis.append((self.w_about, _abg))
+        self.world_tis.append(self.w_about)
+
+        def about_tap(phase, _x, _y):
+            if phase == surfer.TOUCH_DOWN:
+                focus_field(self.w_about)
+        # ON THE PLATE ONLY. The box's grid has a touch handler of its
+        # own (a tap places the caret) and it runs first, so this
+        # catches the margins — the same split the one-line fields make.
+        _abg.on_touch = about_tap
+        wy += 5 * 22 + 20
+
+        sa = surfer.button(120, wy, 130, 30, "save about")
+        sa.callback = lambda _v: self._w_do_about()
+        world_p.add(sa)
+        wy += 44
 
         # Mirrored beside the node, the world app's rule: a surfer label
         # is write-only, so the sentence somebody actually reads has to
@@ -608,10 +652,34 @@ class Settings(ui.App):
             self.w_note_text = s
             self.w_note.set_text(s[:80])
 
+        def w_about_landed(r):
+            wnote("saved" if r.ok else worldnet.why(r))
+
+        def w_do_about(_v=None):
+            if not worldnet.signed_in():
+                return wnote("sign in first, then this is yours to edit")
+            wnote("saving ...")
+            worldnet.set_about(self.w_about.text, done=w_about_landed)
+        self._w_do_about = w_do_about
+
         def world_show():
             me = worldnet.whoami()
             self.w_who.set_text(("signed in as %s" % me) if me
                                 else "not signed in")
+            # PREFILLED FROM THE SERVER, never from a local copy. The
+            # blurb is not a pref — it lives on the account, so a second
+            # Tulip signing in to the same account has to see what was
+            # written on the first. Fired on every show, which is what
+            # `ui.world_login()` and the tab's own activate both reach.
+            if me:
+                worldnet.me(done=_about_landed)
+            else:
+                self.w_about.text = ""
+
+        def _about_landed(r):
+            d = worldnet._json(r) or {}
+            if r.ok:
+                self.w_about.text = d.get("about") or ""
 
         self._world_show = world_show
 
@@ -633,7 +701,8 @@ class Settings(ui.App):
                              "8 characters")
             wnote("making the account ...")
             worldnet.register(n, p, self.w_email.text or "",
-                              bool(self.w_mail.value), done=w_landed)
+                              bool(self.w_mail.value),
+                              about=self.w_about.text, done=w_landed)
 
         def w_login(_v):
             wnote("signing in ...")

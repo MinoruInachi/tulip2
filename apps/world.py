@@ -97,6 +97,12 @@ ROWS_SHOWN = 8
 
 PILL_W, PILL_H = 38, 18        # "app", and nothing longer will go in it
 
+# HOW STILL A FINGER HAS TO BE FOR A RELEASE TO COUNT AS A TAP. Under
+# surfer's own 8 px steal, deliberately — the launcher's lesson: a
+# gesture the scrollview has already taken must never also read as a
+# tap, or scrolling past a name opens that person's card.
+TAP_SLOP = 6
+
 # WHAT A SCREENSHOT ASKS THE DETAIL PANEL FOR. The panel's bottom half —
 # the note, the sd toggle, the button row — is laid out from `y0 + dh`,
 # so growing `dh` opens a band between the description and the note and
@@ -228,8 +234,12 @@ class World(ui.App):
         self.chat_msgs = []        # what was SAID; the lines are rendered
         self.chat_lines = []       # ...what was drawn, for the tests
         self.chat_ages = []        # ...and how many columns the age took
+        self.chat_whos = []        # ...and whose name each line carries
+        self.who_open = False      # the who-is-this popup
+        self.who_name = ""
         self.chat_scroll = 0       # rows back from live; 0 is the bottom
         self._drag_y = None
+        self._drag_x = 0
         self._drag_from = 0
         self.unread = 0            # messages landed while chat was not up
         self.tick = 0
@@ -281,6 +291,7 @@ class World(ui.App):
         self._build_detail()
         self._build_confirm()
         self._build_upload()
+        self._build_who()
 
         self._who()
         self.refresh()
@@ -406,7 +417,14 @@ class World(ui.App):
                                  nx, 5, C_INK, ui.FONT_SMALL))
             row.add(surfer.label(_fit(it["descr"] or "-", 46 if wide else 24),
                                  nx, 25, C_DIM, ui.FONT_SMALL))
-            sx = W - 240 if wide else W - 108
+            # W-300, NOT W-240: the age used to be "just now" and is
+            # "13 minutes ago" since the room learned to say seconds and
+            # minutes, which is 90 px of type where 50 was budgeted. It
+            # ran straight into the owner column beside it — two greys
+            # overlapping, reported by the eye rather than by any test,
+            # since both labels drew perfectly and simply sat on each
+            # other.
+            sx = W - 300 if wide else W - 108
             # THE `app` PILL, immediately left of the size column, which
             # is the one place free on BOTH shapes: the right-hand
             # columns are what a narrow row drops, and the name and
@@ -443,13 +461,36 @@ class World(ui.App):
             row.add(surfer.label(_ago(it.get("ts", 0)), sx, 25, C_DIM,
                                  ui.FONT_SMALL))
             if wide:
-                row.add(surfer.label(_fit(it["owner"], 14), W - 160, 5,
-                                     C_DIM, ui.FONT_SMALL))
+                # THE OWNER'S NAME IS ITS OWN BUTTON — a GROUP with the
+                # handler on it, added over the row's, because a hit
+                # walks UP from the topmost node: the row's own handler
+                # is this group's ancestor, so a tap that misses the
+                # name still opens the item. That is the rally badge's
+                # arrangement and the settings font list's rule, and it
+                # is what makes "tap a name" work without stealing the
+                # row.
+                # THE WHOLE COLUMN IS THE TARGET, both of its lines.
+                # It was the name's own 20 rows, which is 3 mm on the
+                # panel — under every thumb guideline there is, and the
+                # test tapped the middle of the row and missed it
+                # entirely. The download count lives inside it now, so
+                # what you can hit is the column rather than one line
+                # of type: the task bar's rule.
+                og = surfer.group(W - 164, 0)
+                og.set_clip(120, ROW_H - 4)
+                og.add(surfer.label(_fit(it["owner"], 14), 4, 5, C_WHO,
+                                    ui.FONT_SMALL))
                 if it["gets"]:
-                    row.add(surfer.label("%d get%s"
-                                         % (it["gets"],
-                                            "" if it["gets"] == 1 else "s"),
-                                         W - 160, 25, C_DIM, ui.FONT_SMALL))
+                    og.add(surfer.label("%d get%s"
+                                        % (it["gets"],
+                                           "" if it["gets"] == 1 else "s"),
+                                        4, 25, C_DIM, ui.FONT_SMALL))
+
+                def whotap(phase, _x, _y, who=it["owner"]):
+                    if phase == surfer.TOUCH_DOWN:
+                        self._ask("who", who)
+                og.on_touch = whotap
+                row.add(og)
 
             # ON THE GROUP. A handler on the background rect leaves every
             # label above it dead and only the gaps tappable.
@@ -687,7 +728,7 @@ class World(ui.App):
         # phrase ("problabably", "a game"), so what is lost is slack.
         self.d_desc = []
         for i in range(2 if with_shot else 4):
-            l = surfer.label("", x0 + 16, y0 + 84 + i * 20, C_INK,
+            l = surfer.label("", x0 + 16, y0 + 100 + i * 20, C_INK,
                              ui.FONT_SMALL)
             g.add(l)
             self.d_desc.append(l)
@@ -736,6 +777,21 @@ class World(ui.App):
         cl = surfer.button(x0 + dw - 116, y0 + dh - 56, 100, 38, "close")
         cl.callback = lambda _v: self._ask("close_detail")
         g.add(cl)
+        # ...AND THE OWNER'S NAME HERE TOO, in its own colour and its
+        # own hit box. The meta line is ONE label — a name inside a
+        # sentence cannot be hit-tested — so this is a second, coloured
+        # copy sitting after it, which is also the only way the name can
+        # be a different colour at all: a label's colour is baked when
+        # the node is made (rally's rule).
+        self.d_by = surfer.group(x0 + 16, y0 + 74)
+        self.d_by.set_clip(220, 22)
+        self.d_by_label = surfer.label("", 0, 3, C_WHO, ui.FONT_SMALL)
+        self.d_by.add(self.d_by_label)
+        self.d_by.on_touch = lambda ph, _x, _y: (
+            self._ask("who", self.d_by_name) if ph == surfer.TOUCH_DOWN
+            else None)
+        self.d_by_name = ""
+        g.add(self.d_by)
 
         # WHERE it lands: internal flash is small on real Tulip
         # hardware, so a mounted card gets a "to sd card" toggle on its
@@ -776,12 +832,14 @@ class World(ui.App):
         # `app` goes FIRST in the meta line, where `kind` was, because it
         # is the more useful of the two: "folder" says how it is stored
         # and "app" says what it IS.
-        self.d_meta_text = ("%s  -  %s  -  by %s  -  %d download%s%s"
+        self.d_meta_text = ("%s  -  %s  -  %d download%s%s"
                             % ("app" if it.get("app") else it["kind"],
-                               _size(it["bytes"]), it["owner"],
+                               _size(it["bytes"]),
                                it["gets"], "" if it["gets"] == 1 else "s",
                                ("  -  " + ago) if ago else ""))
         self.d_meta.set_text(self.d_meta_text)
+        self.d_by_name = it["owner"]
+        self.d_by_label.set_text("by %s" % _fit(it["owner"], 20))
         self._show_shot(it)
         # Wrapped by hand into fixed labels: a description is prose and
         # the panel is a fixed height, so what does not fit is cut rather
@@ -1351,6 +1409,91 @@ class World(ui.App):
         except OSError as e:
             self.unote("could not read it: %s" % e)
 
+    # ------------------------------------------------------- who is this
+    def _build_who(self):
+        """The card behind a tapped name: who they are, and the sentence
+        they wrote about themselves.
+
+        **NEVER AN E-MAIL.** The server has exactly one route that
+        returns one and it is gated on your own token; this reads
+        `/person/{name}`, which names its columns rather than handing
+        back a row, so it cannot start carrying one by accident.
+        Somebody who wants their address known puts it in `about` —
+        theirs to write and theirs to delete.
+        """
+        g = surfer.group(0, 0)
+        g.set_clip(W, H)
+        g.on_touch = lambda ph, x, y: None
+        x0, y0, dw, dh = _panel(600, 360)
+        g.add(surfer.rect(x0, y0, dw, dh, C_PANEL))
+        g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BG))
+        self.k_name = surfer.label("", x0 + 16, y0 + 14, C_WHO, ui.FONT_BIG)
+        g.add(self.k_name)
+        self.k_meta = surfer.label("", x0 + 16, y0 + 54, C_DIM, ui.FONT_SMALL)
+        self.k_meta_text = ""
+        g.add(self.k_meta)
+        # A READ-ONLY TextBox rather than a row of labels: a blurb is up
+        # to 2048 characters, far more than any panel can show, so it
+        # has to wrap AND scroll under a finger. The same widget
+        # settings types it into — one wrap, one scroll, and no second
+        # opinion about where a long word breaks.
+        rows = max(4, (dh - 190) // max(1, _cell.cell_h))
+        cols = max(20, (dw - 32) // max(1, _cell.cell_w))
+        self.k_about = ui.TextBox(cols, rows, C_INK, C_BG, readonly=True)
+        self.k_about.node.x_pos = x0 + 16
+        self.k_about.node.y_pos = y0 + 84
+        g.add(self.k_about.node)
+        self.k_about_text = ""
+        cl = surfer.button(x0 + dw - 116, y0 + dh - 56, 100, 38, "close")
+        cl.callback = lambda _v: self._ask("close_who")
+        g.add(cl)
+        g.hidden = True
+        self.who = g
+        self.ui.add(g)
+
+    def open_who(self, name):
+        if not name:
+            return
+        self.who_name = name
+        self.k_name.set_text(_fit(name, 28))
+        self.k_meta_text = "looking ..."
+        self.k_meta.set_text(self.k_meta_text)
+        self.k_about.text = ""
+        self.k_about_text = ""
+        # ON TOP OF WHATEVER ASKED IT — a name is tappable from the
+        # detail panel too, so this is re-added rather than merely
+        # unhidden: nodes draw in the order they were ADDED and `hidden`
+        # does not change that. The confirm learned this one the hard
+        # way, coming up behind the dialog that asked for it.
+        self.who.detach()
+        self.ui.add(self.who)
+        self.who.hidden = False
+        self.who_open = True
+        worldnet.person(name, done=lambda r, n=name: self._who_landed(r, n))
+
+    def _who_landed(self, r, name):
+        if self.who_name != name or not self.who_open:
+            return                    # they tapped somebody else meanwhile
+        d = (worldnet._json(r) or {}).get("person") if r.ok else None
+        if not d:
+            self.k_meta_text = ("no such person" if r.ok
+                                else worldnet.why(r))
+            self.k_meta.set_text(self.k_meta_text)
+            return
+        joined = _ago(d.get("since", 0))
+        n = d.get("items", 0)
+        self.k_meta_text = "%d thing%s up here%s" % (
+            n, "" if n == 1 else "s",
+            ("  -  here since " + joined) if joined else "")
+        self.k_meta.set_text(self.k_meta_text)
+        self.k_about_text = d.get("about") or ""
+        self.k_about.text = (self.k_about_text
+                             or "(they have not written anything here yet)")
+
+    def close_who(self):
+        self.who.hidden = True
+        self.who_open = False
+
     # ---------------------------------------------------------- confirm
     def _build_confirm(self):
         g = surfer.group(0, 0)
@@ -1549,7 +1692,7 @@ class World(ui.App):
         work, on a poll that already went to the network — and it is the
         only way "3 minutes ago" can ever become "4 minutes ago".
         """
-        out, ages = [], []
+        out, ages, whos = [], [], []
         for m in self.chat_msgs:
             who = _fit(m["who"], 12)
             age = _ago(m.get("ts", 0)) if CHAT_AGE_W else ""
@@ -1581,11 +1724,19 @@ class World(ui.App):
                 # first line, so anything downstream trying to find it
                 # again would be guessing at where it starts.
                 ages.append(len(age) if (first and age) else 0)
+                # WHOSE LINE THIS IS, on every row of the message and
+                # not only its first: the name column is blank on a
+                # continuation, but a finger landing there is still
+                # pointing at that person, and a tap that works on one
+                # row of a wrapped message and not the next is the kind
+                # of dead patch nobody reports as a bug — they just
+                # decide it does not work.
+                whos.append(m["who"])
                 body = body[len(cut):].lstrip()
                 first = False
         # ...AND ONLY THE LAST FEW SCREENS OF IT. See CHAT_SCREENS.
         keep = CHAT_ROWS * CHAT_SCREENS
-        return out[-keep:], ages[-keep:]
+        return out[-keep:], ages[-keep:], whos[-keep:]
 
     # The name column's width, and it is the ONE number the render and
     # the draw have to agree on: `"%-13s %s"` writes it and the paint
@@ -1593,7 +1744,7 @@ class World(ui.App):
     CHAT_NAME_W = 13
 
     def _draw_chat(self):
-        self.chat_lines, self.chat_ages = self._chat_render()
+        self.chat_lines, self.chat_ages, self.chat_whos = self._chat_render()
         # THE VIEW IS ROWS BACK FROM LIVE, the console's own model
         # (`grid.view()`), and clamped HERE rather than where it is set:
         # the list shrinks as old messages are dropped, so an offset
@@ -1624,7 +1775,7 @@ class World(ui.App):
             if alen:
                 self.grid.set_cells(mid, y, line[mid:], C_AGE, C_BG)
 
-    def _chat_drag(self, phase, _x, y):
+    def _chat_drag(self, phase, x, y):
         """A finger on the transcript scrolls it, one line per cell.
 
         **NOT the grid's own scrollback ring**, which is what the REPL
@@ -1643,6 +1794,7 @@ class World(ui.App):
         """
         if phase == surfer.TOUCH_DOWN:
             self._drag_y = y
+            self._drag_x = x
             self._drag_from = self.chat_scroll
             return
         if self._drag_y is None:
@@ -1652,7 +1804,39 @@ class World(ui.App):
         self.chat_scroll = max(0, self._drag_from + step)
         self._draw_chat()
         if phase == surfer.TOUCH_UP:
+            # A TAP IN THE NAME COLUMN ASKS WHO THAT IS, and a tap is a
+            # release that went nowhere — the editor's own rule, and the
+            # reason it is measured rather than assumed: this handler is
+            # already a scroll, so "tap" has to mean "not that".
+            moved = abs(y - self._drag_y) + abs(x - self._drag_x)
             self._drag_y = None
+            # SCREEN COORDINATES, so the grid's own origin comes off
+            # first. `on_touch` is handed the touch's x/y as the machine
+            # sees them — `x_pos` is relative to the PARENT and nothing
+            # in Python can walk up to add the rest — so a handler that
+            # treated them as node-local would read the name column at
+            # whatever x the page happens to start at.
+            gx, gy = 12, PAGE_Y + 10
+            if (moved <= TAP_SLOP
+                    and x - gx < _cell.cell_w * self.CHAT_NAME_W):
+                self._ask("who", self._who_at(y - gy))
+
+    def _who_at(self, y):
+        """Whose message is drawn at this height, or None.
+
+        Reported off the same window `_draw_chat` painted, rather than
+        recomputed: the view moves, the list is trimmed, and a second
+        piece of arithmetic that agreed with the first only most of the
+        time would open a stranger's card once in a while."""
+        row = int(y) // max(1, _cell.cell_h)
+        if not 0 <= row < CHAT_ROWS:
+            return None
+        back = self.chat_scroll
+        end = len(self.chat_lines) - back
+        i = max(0, end - CHAT_ROWS) + row
+        if 0 <= i < len(self.chat_whos) and i < end:
+            return self.chat_whos[i]
+        return None
 
     # ------------------------------------------------------------ hooks
     def _ask(self, what, arg=None):
@@ -1714,6 +1898,10 @@ class World(ui.App):
             self.open_detail(arg)
         elif job == "close_detail":
             self.close_detail()
+        elif job == "who":
+            self.open_who(arg)
+        elif job == "close_who":
+            self.close_who()
         elif job == "deleted":
             # BOTH, from one job. The row is gone on the server, so the
             # panel showing it has to go and the list under it has to be

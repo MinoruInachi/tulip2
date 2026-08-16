@@ -78,7 +78,12 @@ CREATE TABLE IF NOT EXISTS person (
     salt      BLOB NOT NULL,
     pw        BLOB NOT NULL,
     rounds    INTEGER NOT NULL,           -- per row, so the cost can rise
-    email     TEXT,                       -- optional, for resets
+    email     TEXT,                       -- optional, for resets. PRIVATE:
+                                          -- it never leaves this table
+                                          -- except to its own owner
+    about     TEXT,                       -- what they want everyone to
+                                          -- see. The PUBLIC half, and
+                                          -- the reason email is not
     mail_ok   INTEGER NOT NULL DEFAULT 0, -- optional, opt-IN
     ts        INTEGER NOT NULL
 );
@@ -149,14 +154,19 @@ _BOOT: dict = {}
 # order they arrived. `CREATE TABLE IF NOT EXISTS` cannot add one — it
 # sees a table and does nothing at all — so a new column on a store that
 # is already on a volume needs this and only this.
-_ITEM_COLUMNS = (
-    ("is_app", "INTEGER NOT NULL DEFAULT 0"),
-    ("has_shot", "INTEGER NOT NULL DEFAULT 0"),
-)
+_ADDED_COLUMNS = {
+    "item": (
+        ("is_app", "INTEGER NOT NULL DEFAULT 0"),
+        ("has_shot", "INTEGER NOT NULL DEFAULT 0"),
+    ),
+    "person": (
+        ("about", "TEXT"),
+    ),
+}
 
 
 def _migrate(c: sqlite3.Connection) -> None:
-    """Add any `item` column this build knows about and the disk does not.
+    """Add any column this build knows about and the disk does not.
 
     **THE SCHEMA IS RUN ON EVERY START AND CANNOT DO THIS.** Every
     statement in it is `CREATE ... IF NOT EXISTS`, which is exactly right
@@ -171,12 +181,14 @@ def _migrate(c: sqlite3.Connection) -> None:
     ALTER TABLE ADD COLUMN with a constant default is the one alteration
     sqlite does cheaply and without rewriting the table.
     """
-    have = {r[1] for r in c.execute("PRAGMA table_info(item)")}
-    if not have:
-        return                     # a brand new store: SCHEMA just made it
-    for name, decl in _ITEM_COLUMNS:
-        if name not in have:
-            c.execute("ALTER TABLE item ADD COLUMN %s %s" % (name, decl))
+    for table, cols in _ADDED_COLUMNS.items():
+        have = {r[1] for r in c.execute("PRAGMA table_info(%s)" % table)}
+        if not have:
+            continue               # a brand new store: SCHEMA just made it
+        for name, decl in cols:
+            if name not in have:
+                c.execute("ALTER TABLE %s ADD COLUMN %s %s"
+                          % (table, name, decl))
 
 
 def setup() -> None:
@@ -280,7 +292,7 @@ def name_taken(name: str) -> bool:
 
 
 def register(name: str, password: str, email: str = "",
-             mail_ok: bool = False) -> tuple[int, str]:
+             mail_ok: bool = False, about: str = "") -> tuple[int, str]:
     """-> (person id, a fresh token). Raises ValueError if the name is taken.
 
     The UNIQUE index on `lname` is what actually enforces uniqueness, not
@@ -296,10 +308,11 @@ def register(name: str, password: str, email: str = "",
         try:
             cur = c.execute(
                 "INSERT INTO person (name, lname, salt, pw, rounds, email,"
-                " mail_ok, ts) VALUES (?,?,?,?,?,?,?,?)",
+                " mail_ok, about, ts) VALUES (?,?,?,?,?,?,?,?,?)",
                 (name, name.lower(), salt,
                  _hash_pw(password, salt, PBKDF2_ROUNDS), PBKDF2_ROUNDS,
                  email.strip() or None, 1 if mail_ok else 0,
+                 (about or "").strip() or None,
                  int(time.time() * 1000)))
         except sqlite3.IntegrityError:
             raise ValueError("that name is taken")
@@ -349,7 +362,8 @@ def whoami(token: str) -> dict | None:
     c = _conn()
     try:
         r = c.execute(
-            "SELECT p.id, p.name, p.email, p.mail_ok, p.ts FROM token t"
+            "SELECT p.id, p.name, p.email, p.mail_ok, p.about, p.ts"
+            " FROM token t"
             " JOIN person p ON p.id = t.person WHERE t.hash=?",
             (_tok_hash(token),)).fetchone()
         if not r:
@@ -358,7 +372,45 @@ def whoami(token: str) -> dict | None:
                   (int(time.time() * 1000), _tok_hash(token)))
         c.commit()
         return {"id": int(r["id"]), "name": r["name"], "email": r["email"],
-                "mail_ok": bool(r["mail_ok"]), "since": int(r["ts"])}
+                "mail_ok": bool(r["mail_ok"]), "about": r["about"] or "",
+                "since": int(r["ts"])}
+    finally:
+        c.close()
+
+
+def set_about(person_id: int, about: str) -> None:
+    c = _conn()
+    try:
+        c.execute("UPDATE person SET about=? WHERE id=?",
+                  ((about or "").strip() or None, person_id))
+        c.commit()
+    finally:
+        c.close()
+
+
+def person(name: str) -> dict | None:
+    """THE PUBLIC VIEW OF SOMEBODY, and the whole point of it is what is
+    NOT here.
+
+    No e-mail, ever — not to another signed-in user, not to an admin
+    route, not by accident through a `SELECT *`. That is why this
+    function exists at all rather than callers reaching for the row:
+    the columns are NAMED, so a field added to `person` tomorrow is
+    private until somebody deliberately adds it here. An address that
+    wants sharing goes in `about`, which its owner wrote and can
+    delete.
+    """
+    c = _conn()
+    try:
+        r = c.execute(
+            "SELECT p.name, p.about, p.ts,"
+            " (SELECT COUNT(*) FROM item i WHERE i.owner = p.id) AS items"
+            " FROM person p WHERE p.lname=?",
+            (name.strip().lower(),)).fetchone()
+        if not r:
+            return None
+        return {"name": r["name"], "about": r["about"] or "",
+                "since": int(r["ts"]), "items": int(r["items"])}
     finally:
         c.close()
 

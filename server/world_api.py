@@ -95,6 +95,10 @@ MAX_ICON_BATCH = int(os.getenv("WORLD_MAX_ICON_BATCH", "120"))
 MAX_DESCR = int(os.getenv("WORLD_MAX_DESCR", "2000"))
 MAX_MSG = int(os.getenv("WORLD_MAX_MSG", "400"))
 MAX_NAME = 120
+# The public blurb on an account. Prose somebody types once, so the
+# ceiling is generous and the field is TEXT this server never parses —
+# the blobs' posture, applied to a paragraph.
+MAX_ABOUT = int(os.getenv("WORLD_MAX_ABOUT", "2048"))
 # The per-app key/value drawer. A value is a high-score table, not a
 # save file — 16 KB of JSON is hundreds of entries — and the key ceiling
 # is what stops one app being free storage a row at a time. Both refuse
@@ -222,6 +226,7 @@ class Registration(BaseModel):
     name: str
     password: str
     email: str = ""
+    about: str = ""
     mail_ok: bool = False
 
 
@@ -257,7 +262,8 @@ def register(body: Registration, request: Request) -> dict:
                             detail="That name is taken. Pick another.")
     try:
         pid, token = ws.register(name, body.password, body.email,
-                                 body.mail_ok)
+                                 body.mail_ok,
+                                 about=(body.about or "")[:MAX_ABOUT])
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"ok": True, "name": name, "token": token, "id": pid}
@@ -281,8 +287,56 @@ def login(body: Login, request: Request) -> dict:
 @app.get("/api/world/me")
 def me(request: Request) -> dict:
     who = _me(request)
-    return {"ok": True, **{k: who[k] for k in ("name", "email", "mail_ok",
-                                               "since")}}
+    # THE ONLY PLACE AN E-MAIL IS EVER RETURNED, and it goes to the
+    # person it belongs to — this route is `_me`, gated on their own
+    # token. Everything public about somebody comes out of
+    # `/person/{name}`, which names its columns for exactly this reason.
+    return {"ok": True, **{k: who[k] for k in ("name", "email", "about",
+                                               "mail_ok", "since")}}
+
+
+@app.post("/api/world/about")
+async def set_about(request: Request, text: str = "") -> dict:
+    """Rewrite my own blurb. Takes the whole thing every time —
+    `kv_set`'s contract, and for its reason: the last write winning is
+    the only rule anybody can reason about for a field one person edits
+    in one box.
+
+    The text rides in the BODY rather than the query string, unlike
+    every other piece of metadata here: this one is a paragraph with
+    newlines in it, and a 2 KB percent-encoded query is a URL that
+    proxies and logs start truncating. REFUSED over the cap rather
+    than truncated — a blurb silently losing its last sentence is the
+    upload cap's lesson in prose.
+    """
+    who = _me(request)
+    _rate("about", _client_ip(request), LIMIT_CHAT)
+    body = (await request.body()).decode("utf-8", "replace") if not text \
+        else text
+    if len(body) > MAX_ABOUT:
+        raise HTTPException(status_code=413,
+                            detail="About is %d characters at most."
+                                   % MAX_ABOUT)
+    ws.set_about(who["id"], body)
+    return {"ok": True, "about": body.strip()}
+
+
+@app.get("/api/world/person/{name}")
+def person(name: str) -> dict:
+    """WHO SOMEBODY IS, publicly. Open, like the board and the room —
+    a name on a file and a name in the chat are already public, so
+    what this adds is the sentence they wrote about themselves.
+
+    **NO E-MAIL, EVER.** `worldstore.person` names its columns rather
+    than selecting the row, so a field added to `person` tomorrow is
+    private until somebody deliberately publishes it here. Somebody
+    who wants their address known puts it in `about`, which they wrote
+    and can delete.
+    """
+    who = ws.person((name or "")[:MAX_NAME])
+    if who is None:
+        raise HTTPException(status_code=404, detail="No such person.")
+    return {"ok": True, "person": who}
 
 
 @app.post("/api/world/logout")

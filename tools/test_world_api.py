@@ -213,6 +213,60 @@ with c:                                     # fires the startup hook
           bool(mine) and mine[0].get("icon") is True,
           str(mine[:1]))
 
+    # ---- ABOUT: the public half of an account ---------------------------
+    #
+    # THE WHOLE POINT IS WHAT IS NOT HERE. An e-mail is returned by ONE
+    # route — `/me`, gated on your own token — and by nothing else, which
+    # is why `worldstore.person` names its columns instead of handing
+    # back the row: a field added to `person` tomorrow is private until
+    # somebody deliberately publishes it.
+    r = c.post("/api/world/about", content="hello, I make drum machines",
+               headers={"X-World-Token": TOK})
+    check("about saves", r.status_code == 200, str(r.status_code))
+    r = c.get("/api/world/me", headers={"X-World-Token": TOK})
+    check("...and my own account hands it back",
+          r.json()["about"] == "hello, I make drum machines", str(r.json()))
+    check("...along with my e-mail, which is MINE to see",
+          "email" in r.json())
+
+    r = c.get("/api/world/person/brian")
+    p = r.json()["person"]
+    check("anybody can look somebody up", r.status_code == 200, str(p))
+    check("...and gets the blurb", p["about"] == "hello, I make drum machines")
+    check("...AND NO E-MAIL, EVER", "email" not in p, str(sorted(p)))
+    check("...nor anything else from the row",
+          sorted(p) == ["about", "items", "name", "since"], str(sorted(p)))
+    check("...and it counts what they have put up", p["items"] >= 1, str(p))
+    # The name is matched the way sign-in matches it — a person tapped
+    # in the chat is whatever case they typed.
+    r = c.get("/api/world/person/BRIAN")
+    check("...found whatever case the name was tapped in",
+          r.status_code == 200 and r.json()["person"]["name"] == "brian")
+    r = c.get("/api/world/person/nobody-at-all")
+    check("...and somebody who is not there is a 404",
+          r.status_code == 404, str(r.status_code))
+
+    r = c.post("/api/world/about", content="x" * (world_api.MAX_ABOUT + 1),
+               headers={"X-World-Token": TOK})
+    check("an oversized about is REFUSED, not truncated",
+          r.status_code == 413, str(r.status_code))
+    r = c.get("/api/world/person/brian")
+    check("...and the old one survived the refusal",
+          r.json()["person"]["about"] == "hello, I make drum machines")
+    r = c.post("/api/world/about", content="anything")
+    check("...and a stranger cannot write mine", r.status_code == 401,
+          str(r.status_code))
+    # A newline is the whole reason this rides in the BODY rather than
+    # the query string, so it had better survive.
+    r = c.post("/api/world/about", content="line one\nline two",
+               headers={"X-World-Token": TOK})
+    check("a multiline about round-trips",
+          c.get("/api/world/person/brian").json()["person"]["about"]
+          == "line one\nline two")
+    r = c.post("/api/world/about", content="", headers={"X-World-Token": TOK})
+    check("...and it can be cleared again",
+          c.get("/api/world/person/brian").json()["person"]["about"] == "")
+
     # ---- the app tag, and the picture of it running ---------------------
     #
     # An UPLOADER'S CLAIM, which is the whole reason it is only checked
@@ -623,6 +677,22 @@ with c:                                     # fires the startup hook
     _after = {r[1] for r in _c.execute("PRAGMA table_info(item)")}
     check("...and the migration adds them",
           "is_app" in _after and "has_shot" in _after, str(sorted(_after)))
+    # ...and the PERSON table's own added column, which is the one a
+    # live board really has to survive: every account on it predates
+    # `about`.
+    _c.executescript("""
+        CREATE TABLE person (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+            lname TEXT NOT NULL UNIQUE, salt BLOB NOT NULL, pw BLOB NOT NULL,
+            rounds INTEGER NOT NULL, email TEXT,
+            mail_ok INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL);
+        INSERT INTO person (name, lname, salt, pw, rounds, email, ts)
+             VALUES ('old', 'old', x'00', x'00', 1, 'o@example.com', 1);
+    """)
+    _c.commit()
+    check("an old account really is missing `about`",
+          "about" not in {r[1] for r in _c.execute(
+              "PRAGMA table_info(person)")})
     _row = _c.execute("SELECT is_app, has_shot FROM item").fetchone()
     check("...leaving every row that was already there a not-an-app",
           tuple(_row) == (0, 0), str(tuple(_row)))
@@ -635,6 +705,11 @@ with c:                                     # fires the startup hook
     ws._migrate(_c)
     check("...and running it again does nothing",
           {r[1] for r in _c.execute("PRAGMA table_info(item)")} == _after)
+    check("...and the person table gained `about` too",
+          "about" in {r[1] for r in _c.execute("PRAGMA table_info(person)")})
+    check("...leaving the account that was already there intact, blurbless",
+          tuple(_c.execute("SELECT name, email, about FROM person")
+                .fetchone()) == ("old", "o@example.com", None))
     _c.close()
 
 shutil.rmtree(TMP, ignore_errors=True)

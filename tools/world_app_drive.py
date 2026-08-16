@@ -682,6 +682,118 @@ check("...and cancelling leaves it on the board",
 app._ask("close_detail")
 spin(2)
 
+# ---- ui.TextBox, the multiline field ------------------------------------
+#
+# surfer's textinput is ONE LINE, so `about` needed a widget. It is
+# textinput-SHAPED (focus/key/.text) so settings' one-focused-field loop
+# needs no case for it — that loop is the reason this repo once typed
+# every keystroke into all three World boxes at once.
+_tb = ui.TextBox(20, 3, 0xffff, 0x0000, maxlen=24)
+_tb.focus(True)
+for _ch in "hello there world and more":
+    _tb.key((surfer.KEY_TEXT, _ch, False, False))
+check("a TextBox takes typing", _tb.text.startswith("hello there"),
+      repr(_tb.text))
+check("...and STOPS at its ceiling rather than truncating on save",
+      len(_tb.text) == 24, str(len(_tb.text)))
+check("...and says so when asked", _tb.full())
+_tb.key((surfer.KEY_BACKSPACE, "", False, False))
+check("backspace takes one off", len(_tb.text) == 23)
+_tb = ui.TextBox(20, 3, 0xffff, 0x0000)      # ...a roomier one
+_tb.text = "one two three four five six seven eight nine ten"
+_ls = _tb.lines()
+check("it WRAPS on words, never mid-word",
+      all(len(l[1]) <= 20 for l in _ls) and all(" " not in l[1][:1]
+                                                for l in _ls),
+      str([l[1] for l in _ls]))
+check("...and the wrap covers every character",
+      "".join(l[1] for l in _ls).replace(" ", "")
+      == _tb.text.replace(" ", ""), str([l[1] for l in _ls]))
+# A word longer than the box is BROKEN, not dropped: that word is a URL
+# and it is exactly what somebody wanted to read.
+_tb.text = "x" * 45
+check("...and a word wider than the box is broken, not lost",
+      len("".join(l[1] for l in _tb.lines())) == 45)
+_tb.text = "line one\nline two"
+check("a typed newline starts a line",
+      [l[1] for l in _tb.lines()] == ["line one", "line two"],
+      str([l[1] for l in _tb.lines()]))
+_ro = ui.TextBox(20, 3, 0xffff, 0x0000, readonly=True)
+_ro.text = "fixed"
+_ro.focus(True)
+_ro.key((surfer.KEY_TEXT, "z", False, False))
+_ro.key((surfer.KEY_BACKSPACE, "", False, False))
+check("a read-only box cannot be typed into", _ro.text == "fixed",
+      repr(_ro.text))
+
+# ---- ...AND WHO SOMEBODY IS ---------------------------------------------
+_r = worldnet.set_about("i make drum machines\nfind me at the bench")
+settle(lambda: _r.done())
+check("the account takes a blurb", _r.ok, worldnet.why(_r))
+
+# THROUGH A REAL TAP on the owner's name in a row — its own group over
+# the row's, since a hit walks UP and the row's handler is its ancestor.
+# A handler on the label would look identical in a screenshot and be
+# dead everywhere but the letters.
+app.tabs.value = 0
+spin(3)
+app.refresh()
+settle(lambda: app.items)
+surfer._touch(world.W - 120, world.TAB_H + 50 + world.ROW_H // 2,
+              surfer.TOUCH_DOWN, 0)
+surfer._touch(world.W - 120, world.TAB_H + 50 + world.ROW_H // 2,
+              surfer.TOUCH_UP, 0)
+spin(4)
+check("tapping an owner's name opens their card", app.who_open,
+      str(app.todo))
+check("...naming them", app.who_name == "appdriver", app.who_name)
+check("...and it does NOT open the item, which the row's own tap does",
+      not app.detail_open)
+check("...and the blurb arrives",
+      settle(lambda: "drum machines" in app.k_about_text),
+      repr(app.k_about_text))
+check("...with how long they have been here and what they have up",
+      "thing" in app.k_meta_text, repr(app.k_meta_text))
+# THE ONE THING THIS CARD MUST NEVER SHOW.
+check("...AND NO E-MAIL ANYWHERE ON IT",
+      "@" not in app.k_about_text and "@" not in app.k_meta_text,
+      repr(app.k_meta_text))
+app._ask("close_who")
+spin(2)
+check("...and it closes", not app.who_open)
+
+# ...and from the CHAT, where the name is a column of a textgrid and the
+# same handler is already a scroll — so a tap has to be a release that
+# went nowhere, or scrolling past a name opens that person's card.
+app.tabs.value = 1
+spin(3)
+app.chat_scroll = 0
+app._draw_chat()
+_who_row = 0
+for _r2 in range(min(world.CHAT_ROWS, len(app.chat_lines))):
+    if app.chat_whos[max(0, len(app.chat_lines) - world.CHAT_ROWS) + _r2]:
+        _who_row = _r2
+        break
+_ty = world.TAB_H + 10 + _who_row * world._cell.cell_h + 2
+surfer._touch(20, _ty, surfer.TOUCH_DOWN, 0)
+surfer._touch(20, _ty, surfer.TOUCH_UP, 0)
+spin(4)
+check("tapping a name in the chat opens the same card", app.who_open,
+      str(app.todo))
+app._ask("close_who")
+spin(2)
+# ...while a DRAG over the same name scrolls and opens nothing.
+surfer._touch(20, _ty, surfer.TOUCH_DOWN, 0)
+surfer._touch(20, _ty + world._cell.cell_h * 3, surfer.TOUCH_MOVE, 0)
+surfer._touch(20, _ty + world._cell.cell_h * 3, surfer.TOUCH_UP, 0)
+spin(4)
+check("...but a DRAG over a name scrolls instead of opening it",
+      not app.who_open, str(app.who_name))
+app.chat_scroll = 0
+app._draw_chat()
+app.tabs.value = 0
+spin(2)
+
 # ---- chat ---------------------------------------------------------------
 app.say_in.text = "hello from the app"
 app.do_say()

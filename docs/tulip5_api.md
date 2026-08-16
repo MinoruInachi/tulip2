@@ -1387,6 +1387,39 @@ draws all four views from these.
 
 ---
 
+## A multiline text field
+
+surfer's `textinput` is ONE line. For a paragraph:
+
+```python
+box = ui.TextBox(60, 5, INK, FIELD, maxlen=2048)
+page.add(box.node)                 # it is a textgrid underneath
+
+box.focus(True)                    # draw the caret
+box.key(k)                         # ...and feed it from surfer.keys()
+box.text = "hello\nthere"           # set and read the whole thing
+box.text
+box.full()                         # at the ceiling?
+box.lines()                        # [(start, text)] as it wrapped
+
+ui.TextBox(60, 8, INK, BG, readonly=True)   # show a paragraph, no typing
+```
+
+It is deliberately the same shape as a `textinput` — `focus`, `key`,
+`.text` — so it drops into an app's one-focused-field loop with no case
+of its own. It wraps on WORDS (a word wider than the box is broken, not
+dropped), a typed Enter starts a line, and it STOPS at `maxlen` rather
+than truncating later.
+
+A finger DRAGS it to scroll, one line per cell. There is no
+tap-to-place-the-caret: `on_touch` is handed SCREEN coordinates and a
+node cannot ask where it is on the screen (`x_pos` is relative to the
+parent), so a box inside a tab page would put the caret off by the
+page's origin. A drag needs no origin — it is deltas. The caret moves
+with the arrow keys.
+
+---
+
 ## Screenshots
 
 ```python

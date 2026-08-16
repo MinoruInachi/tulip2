@@ -6584,6 +6584,63 @@ knowing before writing the next app:
   `print` in there is the ON-GLASS console, so a test that reports with
   it reports into a window nobody is capturing; `sys.stdout.write`.
 
+**AN ACCOUNT HAS A PUBLIC HALF, AND IT EXISTS BECAUSE THE E-MAIL IS
+PRIVATE.** `about` is up to 2048 characters somebody writes about
+themselves; tapping their name anywhere in the app — a chat line, a
+file row's owner column, the detail panel's `by` line — opens a card
+with the name, how long they have been here, how many things they have
+up, and that paragraph.
+
+**NO E-MAIL, EVER, AND THE SHAPE OF THE CODE IS THE GUARANTEE.**
+`worldstore.person()` NAMES its columns instead of handing back the
+row, so a field added to `person` tomorrow is private until somebody
+deliberately publishes it here. Exactly one route ever returns an
+address — `/api/world/me`, gated on your own token — and somebody who
+wants theirs known puts it in `about`, which they wrote and can
+delete. `make test-world-api` asserts the public dict is exactly
+`{about, items, name, since}` rather than merely that `email` is
+absent, because the failure to catch is a NEW field arriving, not the
+old one coming back.
+
+**IT RIDES IN THE BODY, NOT THE QUERY STRING**, which is the one place
+this service breaks its own rule that metadata goes in the URL: a
+blurb is a paragraph with newlines in it, and 2 KB percent-encoded is
+a URL proxies and logs start cutting. Refused over the cap rather than
+truncated, the upload cap's lesson in prose — and cut CLIENT-side at
+`worldnet.MAX_ABOUT` too, so 3 KB of typing does not become a round
+trip that fails.
+
+**`ui.TextBox` IS THE FIELD, because surfer's `textinput` is ONE
+LINE** — its own binding says so. It is deliberately textinput-SHAPED
+(`focus`, `key`, `.text`), so it drops into settings' one-focused-field
+loop with no case of its own; that loop is not decoration, since
+surfer's focus flag only draws the caret and `key()` types regardless,
+which is how settings once typed every keystroke into all three of its
+World boxes at once. Lines are DERIVED on every draw and never stored,
+the chat's own lesson one shelf along: a stored line list has to be
+re-flowed on every edit and the caret found in it again.
+
+**IT SCROLLS BY DRAG AND HAS NO TAP-TO-PLACE-THE-CARET, and that is
+forced.** `on_touch` is handed SCREEN coordinates — `t->x`, `t->y`, the
+machine's own — while a node's `x_pos` is relative to its PARENT and
+Python cannot walk up to add the rest. A box inside a tabs page (which
+is where settings puts one) would therefore place the caret off by the
+page's origin, silently and only on some layouts. A drag needs no
+origin at all: it is deltas from where the finger went down. The same
+fact bit the chat's name column in the same hour — `_who_at` subtracts
+the grid's screen origin now — and a tap there has to be a release that
+went NOWHERE, under surfer's 8 px steal, or scrolling past a name opens
+that person's card.
+
+**A ROW'S OWNER COLUMN IS ITS OWN GROUP OVER THE ROW'S**, because a hit
+walks UP: the row's handler is that group's ancestor, so a tap that
+misses the name still opens the item and one that lands on it opens the
+person. Its first cut was the name's own 20 rows — 3 mm on the panel,
+under every thumb guideline there is, and the test tapped the middle of
+the row and missed it entirely. It is the full row height now with the
+download count inside it, the task bar's rule about hit boxes being
+bigger than what they draw.
+
 **A CONFIRM SAYS WHAT ITS BUTTONS DO, AND ONE OF THEM DID NOT.**
 `ask_confirm` takes the pair (`yes=`/`no=`), and the DELETE call site
 never passed one — so it inherited the default, which is the OVERWRITE
