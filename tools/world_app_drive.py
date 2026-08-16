@@ -1030,6 +1030,69 @@ check("settings signs the machine in",
       settle(lambda: worldnet.whoami() == "appdriver"), worldnet.whoami())
 check("...and says so", s.w_note_text == "", repr(s.w_note_text))
 
+# ---- ...AND THE BLURB IS THERE WHEN THE TAB IS ------------------------
+# The account already has one (set through worldnet far above). It lives
+# on the ACCOUNT rather than in prefs — so a second Tulip signing in has
+# to see what was written on the first — which means the box is filled
+# from the server and cannot be filled from anything local.
+check("signing in fills the about box from the server",
+      settle(lambda: "drum machines" in (s.w_about.text or "")),
+      repr(s.w_about.text))
+s.w_about.text = "wiped locally"
+s._world_show()
+check("...and showing the tab again re-reads it",
+      settle(lambda: "drum machines" in (s.w_about.text or "")),
+      repr(s.w_about.text))
+
+# ...AND THE CASE A PERSON ACTUALLY MEETS: already signed in from a
+# previous session (the token is a PREF and survives a reboot), open
+# settings, look at the tab. Nothing signs in here — the app is built
+# fresh with the token already on disk, which is what a page load is.
+s.ui.quit()
+spin(4)
+ui.start("settings")
+spin(4)
+s2 = ui.current().owner
+check("a settings opened while ALREADY signed in knows who I am",
+      "appdriver" in (s2.w_who_text or ""), repr(s2.w_who_text))
+check("...and its about box fills itself from the server",
+      settle(lambda: "drum machines" in (s2.w_about.text or "")),
+      repr(s2.w_about.text))
+
+# ---- THE TAB IS WHAT LOADS, NOT ONLY THE APP ---------------------------
+# `activate` fires when the APP is presented; tapping through to World
+# inside a settings that was already up fired nothing, so the box held
+# whatever it had when the app was last presented. That is why the bug
+# read as "sometimes empty" — on a fresh open activate had just run.
+s2.tabs.value = 0                       # away to Fonts...
+spin(3)
+s2.w_about.text = "wiped while looking elsewhere"
+s2.tabs.value = settings_mod.PAGE_INDEX["world"]      # ...and back
+check("moving TO the World tab re-reads the account",
+      settle(lambda: "drum machines" in (s2.w_about.text or "")),
+      repr(s2.w_about.text))
+
+# ...AND A REQUEST THAT FAILS SAYS SO. `signed in as X` is read from a
+# PREF, so it is true about this machine's memory and says nothing about
+# whether the token still works — and a silent failure under it is an
+# empty box that cannot be told from an empty blurb.
+_tok = worldnet.token()
+import prefs as _prefs                                # noqa: E402
+_prefs.set("world_token", "not-a-real-token-any-more")
+s2.tabs.value = 0
+spin(3)
+s2.tabs.value = settings_mod.PAGE_INDEX["world"]
+check("a stale token is reported rather than shown as an empty blurb",
+      settle(lambda: "could not read your account" in (s2.w_note_text or "")),
+      repr(s2.w_note_text))
+check("...and it does not throw away what was in the box",
+      s2.w_about.text != "", repr(s2.w_about.text))
+_prefs.set("world_token", _tok)
+s2.tabs.value = 0
+spin(3)
+s2.tabs.value = settings_mod.PAGE_INDEX["world"]
+settle(lambda: "drum machines" in (s2.w_about.text or ""))
+
 ui.start("world")
 spin(3)
 check("back in world, signed in and the message survived",

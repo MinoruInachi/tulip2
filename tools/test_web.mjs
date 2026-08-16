@@ -34,6 +34,14 @@ import { fileURLToPath } from "node:url";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const WEB = join(ROOT, "build", "web");
 const PORT = 8123;
+const WORLD_PORT = 8232;
+const WORLD_DIR = "/tmp/tulip_world_webtest";
+// The venv, not the system python: uvicorn and fastapi live there
+// (see FRIEND_VENV in the Makefile), and `python3 -m uvicorn` simply
+// exits — which looks from the page like "Failed to fetch", i.e. like a
+// bug in the build rather than a service that never started.
+const PY = process.env.WORLD_TEST_PY
+           || join(ROOT, ".venv-friend", "bin", "python");
 const CDP_PORT = 9223;
 
 const CHROME = [
@@ -590,6 +598,105 @@ async function main() {
     check(bad404 === "BAD clean False",
           "...and a request that failed leaves no half-written file",
           bad404 || page.console.join(" | ").slice(0, 160));
+
+    // ---- TULIP WORLD FROM A BROWSER --------------------------------
+    //
+    // The web build talks to the board with `fetch`, and its token
+    // rides in a header — which is a request no other target makes the
+    // same way (a preflight, a cross-origin policy, a different
+    // net.py branch entirely). A local service on another port is
+    // cross-origin from this page, which is exactly the shape the real
+    // one has.
+    let world = null;
+    try {
+      world = spawn(PY, ["-m", "uvicorn", "world_api:app", "--host",
+                         "127.0.0.1", "--port", String(WORLD_PORT)],
+                    { cwd: join(ROOT, "server"),
+                      env: { ...process.env, WORLD_DIR: WORLD_DIR,
+                             WORLD_PBKDF2_ROUNDS: "1000" },
+                      stdio: "ignore" });
+      let up = false;
+      for (let i = 0; i < 80; i++) {
+        try {
+          await fetch(`http://127.0.0.1:${WORLD_PORT}/health`);
+          up = true;
+          break;
+        } catch { await sleep(250); }
+      }
+      // A SERVICE THAT NEVER CAME UP MUST NOT LOOK LIKE A BROKEN BUILD.
+      // Every check below then fails with "Failed to fetch", which is
+      // what the browser says for a refused connection AND for a real
+      // CORS fault — so without this the harness reports three
+      // confident failures about code that is fine.
+      if (!up) { try { world.kill(); } catch {} world = null; }
+    } catch { world = null; }
+    if (world) {
+      page.console.length = 0;
+      await page.py(
+        "import worldnet, net\n"
+        + `worldnet.SERVER = 'http://127.0.0.1:${WORLD_PORT}'\n`
+        + "worldnet.register('webby', 'a-good-password')\n");
+      // The register lands through the page's own rAF loop; nothing
+      // here may tick by hand (this build's audio is on the main
+      // thread — see the NES section).
+      for (let i = 0; i < 60; i++) {
+        await sleep(100);
+        const who = await page.eval(
+          `Module.ccall("surfer_web_run","null",["string"],` +
+          `["import worldnet;print('WHO', worldnet.whoami())"]), 1`);
+        if (page.console.some((l) => /^WHO webby/.test(l.trim()))) break;
+      }
+      check(page.console.some((l) => /^WHO webby/.test(l.trim())),
+            "the browser can sign in to TULIP WORLD",
+            page.console.slice(-3).join(" | ").slice(0, 160));
+
+      // A TOKEN-GATED REQUEST, which is the one this build had never
+      // made: `about` is written and read back through the header.
+      page.console.length = 0;
+      await page.py(
+        "import worldnet\n"
+        + "worldnet.set_about('made in a browser')\n");
+      await sleep(1500);
+      page.console.length = 0;
+      await page.py(
+        "import worldnet\n"
+        + "def gm(r):\n"
+        + "    print('ME', r.ok, (worldnet._json(r) or {}).get('about'))\n"
+        + "worldnet.me(done=gm)\n");
+      for (let i = 0; i < 60; i++) {
+        await sleep(100);
+        if (page.console.some((l) => l.trim().startsWith("ME "))) break;
+      }
+      const me = (page.console.find((l) => l.trim().startsWith("ME ")) || "")
+                 .trim();
+      check(me === "ME True made in a browser",
+            "...and a token-gated GET works from fetch, header and all",
+            me || page.console.join(" | ").slice(0, 160));
+
+      // ...AND SETTINGS FILLS ITS BOX FROM IT. This is the report:
+      // "I load the page, go to settings -> world, I am logged in and
+      // the about box is empty."
+      page.console.length = 0;
+      await page.py(
+        "import ui\nui.start('settings')\n");
+      for (let i = 0; i < 80; i++) {
+        await sleep(100);
+        await page.py(
+          "import ui\ns = ui.current().owner\n"
+          + "print('ABOUT', repr(getattr(s, 'w_about', None) and "
+          + "s.w_about.text))\n");
+        const l = page.console.filter((x) => x.trim().startsWith("ABOUT "));
+        if (l.length && /made in a browser/.test(l[l.length - 1])) break;
+      }
+      const about = (page.console.filter((l) => l.trim().startsWith("ABOUT "))
+                     .pop() || "").trim();
+      check(/made in a browser/.test(about),
+            "settings' World tab fills the about box on a page load",
+            about || page.console.join(" | ").slice(0, 200));
+      world.kill();
+    } else {
+      console.log("  --   no world service (skipping the board checks)");
+    }
 
     // DRAG AND DROP. Dispatched as a REAL drop event on the document
     // with a real File in a real DataTransfer, because everything this

@@ -6750,6 +6750,41 @@ truncated, the upload cap's lesson in prose — and cut CLIENT-side at
 `worldnet.MAX_ABOUT` too, so 3 KB of typing does not become a round
 trip that fails.
 
+**THE TAB IS WHAT SOMEBODY OPENS, AND `activate` IS NOT IT.** Reported
+from the web build as "I load the page, go to settings -> world, I am
+logged in and the about box is empty". `activate` fires when the APP is
+presented; tapping through to World inside a settings that was already
+up fires nothing, so the account line and the box held whatever they had
+when the app was last presented. On a FRESH open it works, because
+activate had just run — which is what made the report hard to pin down
+and is the shape of half-working worth naming. `frame()` edge-triggers
+on the tab BECOMING World now, one comparison a frame rather than a
+request a frame.
+
+**AND A FAILED `/me` SAID NOTHING AT ALL**, which is the other half of
+the same report. `signed in as X` is read from a PREF — true about this
+machine's memory, and silent about whether the token still works. So a
+stale token 401s, the callback returned without a word, and an empty box
+is indistinguishable from an empty blurb. It says so now, and it does
+NOT clear the box: what is in there may be something somebody is
+halfway through typing, and throwing that away because a request failed
+is the worse of the two mistakes.
+
+**`make test-web` DRIVES THE BOARD FROM A BROWSER NOW**, because this
+was the first bug where the report was "on web" and every desktop test
+passed. The web build talks to the service with `fetch` and its token
+rides in a header — a preflight, a cross-origin policy, a different
+`net.py` branch — so a local world service on another port is started
+beside the page and the whole trip is made for real: sign in, a
+token-gated GET, and settings filling its box on a page load.
+
+The first run of it reported three confident failures about code that
+was fine, because `python3 -m uvicorn` is not the venv and the service
+never started — and a refused connection and a real CORS fault are the
+SAME "Failed to fetch" from inside a page. It uses `.venv-friend`'s
+python and skips the whole block when nothing comes up, rather than
+blaming the build for a service that was never there.
+
 **`surfer.textarea` IS THE FIELD, and it is a REAL WIDGET because the
 hand-rolled one was nasty.** surfer's `textinput` is ONE LINE — its own
 binding says so — so the first cut of this was a textgrid with a caret

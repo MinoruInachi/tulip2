@@ -580,6 +580,7 @@ class Settings(ui.App):
         world_p.add(surfer.label("tulip world account", 20, 14, ACC,
                                  FONT_MID))
         self.w_who = surfer.label("", 260, 18, DIM, FONT_SMALL)
+        self.w_who_text = ""
         world_p.add(self.w_who)
 
         # NO EXPLAINER PARAGRAPH. There were two — what an account is
@@ -676,8 +677,9 @@ class Settings(ui.App):
 
         def world_show():
             me = worldnet.whoami()
-            self.w_who.set_text(("signed in as %s" % me) if me
-                                else "not signed in")
+            self.w_who_text = ("signed in as %s" % me) if me \
+                else "not signed in"
+            self.w_who.set_text(self.w_who_text)
             # PREFILLED FROM THE SERVER, never from a local copy. The
             # blurb is not a pref — it lives on the account, so a second
             # Tulip signing in to the same account has to see what was
@@ -692,8 +694,23 @@ class Settings(ui.App):
             d = worldnet._json(r) or {}
             if r.ok:
                 self.w_about.text = d.get("about") or ""
+                return
+            # A FAILURE HERE USED TO SAY NOTHING AT ALL, and that is the
+            # shape of the bug reported from the web build: "I am logged
+            # in and the about box is empty". `signed in as X` is read
+            # from a PREF, so it is true about this machine's memory and
+            # says nothing about whether the token still works — and if
+            # it does not, `/me` 401s, this returned silently, and an
+            # empty box is indistinguishable from an empty blurb.
+            #
+            # It does not clear the box: whatever is in it may be
+            # something the person is halfway through typing, and
+            # throwing that away because a request failed is the worse
+            # of the two mistakes.
+            wnote("could not read your account: %s" % worldnet.why(r))
 
         self._world_show = world_show
+        self._tab_was = -1          # so the first frame on World loads it
 
         def w_landed(r):
             if r.ok:
@@ -946,6 +963,22 @@ class Settings(ui.App):
 
     def frame(self):
         self._goto_asked()
+        # THE TAB IS WHAT SOMEBODY OPENS, and `activate` is not it.
+        # activate fires when the APP is presented; tapping through to
+        # World inside a settings that was already up fires nothing, so
+        # the account line and the about box were whatever they had been
+        # when the app was last presented. Reported as "go to settings
+        # -> world and the about box is empty" — which on a fresh open
+        # it is not, because there activate had just run, and that is
+        # exactly the kind of half-working that makes a bug hard to
+        # describe.
+        #
+        # Edge-triggered on the tab BECOMING the world one, so it is one
+        # comparison a frame and not a request a frame.
+        if self.tabs.value != self._tab_was:
+            self._tab_was = self.tabs.value
+            if self._tab_was == PAGE_INDEX["world"]:
+                self._world_show()
         # THE FOCUSED FIELD ALONE gets the keyboard. `ti.key()` types
         # whether or not the caret is drawn — focus is a display flag,
         # not a filter — so feeding every field here is how one
