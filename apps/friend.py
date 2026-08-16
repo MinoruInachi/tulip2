@@ -1265,6 +1265,23 @@ def reply(text):
     if state["app"] is None:
         note("pick something to work on first: `new <name>`")
         return
+    # NOTHING GOES TO THE SERVER WITHOUT A LIVE SIGN-IN, and the check is
+    # HERE because this is the one place every request passes through.
+    # Checking it in submit() alone was not enough twice over:
+    #
+    # - `ask_repair` calls this DIRECTLY (the automatic crash repair, and
+    #   `/fix`), so a request nobody typed skipped the gate entirely.
+    # - the gate itself was a cached FLAG. Sign out while friend is open
+    #   and `state["gated"]` stays False, because activate only ever
+    #   turned it OFF — so friend went on working after a logout and the
+    #   server logged the generation against no account at all. Reported
+    #   from a Tulip exactly that way.
+    #
+    # A flag is a fact about the last time somebody looked; `_gate_ok()`
+    # is a fact about now, and it costs a pref read.
+    if not _gate_ok():
+        gate_show()
+        return
     state["reqid"] = "%s-%d-%d" % (state["app"], synth.ticks_ms(),
                                    state["asked"])
     state["asked"] += 1
@@ -1592,6 +1609,9 @@ def open_app(name, copy_from=None):
             # every app, since they are frozen into the firmware. The
             # server has the same commit, so ask it and finish in the
             # callback.
+            if not _gate_ok():
+                gate_show()
+                return
             note("fetching %s ..." % copy_from)
             net.get("%s/api/friend/apps/%s" % (SERVER, copy_from),
                     timeout_ms=30000,
@@ -1688,6 +1708,8 @@ def command(src):
         # pasted straight into the next sentence.
         if not arg:
             note("/art <words> - e.g. /art space ship, /art tree, /art coin")
+        elif not _gate_ok():
+            gate_show()
         else:
             note("looking for %r ..." % arg)
             net.get("%s/api/friend/art?q=%s&limit=12"
@@ -1814,6 +1836,16 @@ def submit(text):
             add(THEM, GATE_MSG, C_ORANGE, C_ORANGE)
             blank()
             return
+    elif not _gate_ok():
+        # SIGNED OUT SINCE THIS SESSION STARTED — from settings, or from
+        # `world.logout()` at the prompt without friend ever leaving the
+        # screen, which no activate hook can see. `reply()` refuses this
+        # too and is the actual guarantee; refusing HERE is what keeps
+        # the older rule true: a line typed while gated never reaches
+        # `say_you`, so the refusal cannot be mistaken for a request
+        # that was sent.
+        gate_show()
+        return
     state["hist"].append(text)
     state["hist_i"] = len(state["hist"])
     state["sent"] += 1
@@ -2385,9 +2417,16 @@ class Friend(ui.App):
     # died while it was away.
     def activate(self):
         crash_notice()
+        # THE GATE GOES BOTH WAYS, and it only went one for a long time.
         # Back from settings with the account sorted: say so, by name.
-        if state["gated"] and _gate_ok():
-            ungate_greet()
+        # Back from settings having signed OUT: gate again — that is the
+        # same trip in the other direction and it was silently missing,
+        # so friend stayed open for business with no account behind it.
+        if state["gated"]:
+            if _gate_ok():
+                ungate_greet()
+        elif not _gate_ok():
+            gate_show()
         # A REQUEST STILL IN FLIGHT gets its music back, where it left
         # off. deactivate stopped it because the thing you were waiting
         # for was not on screen — and now it is again, so the same

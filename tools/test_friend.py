@@ -969,6 +969,38 @@ check("coming back signed in greets by name",
       not st["gated"] and "Hey tester" in alltext(),
       alltext()[-120:])
 
+# SIGNING OUT WHILE FRIEND IS OPEN, which is the half that was missing
+# and the way this actually broke. The block above signs out and then
+# calls `gate_show()` BY HAND, so it only ever proved that a gate which
+# is already up stays up — the question of who puts it up was never
+# asked. Nobody did: `activate` only ever turned the gate OFF, so a
+# session that started signed in stayed open for business for ever, and
+# the server logged the generation against no account at all.
+prefs.set("world_token", "")
+repl.present()
+w.ui.present()                     # the trip to settings and back
+check("signing out while friend is open gates it again", st["gated"])
+
+_gates = alltext().count("Tap here")
+type_line("make me a game")
+check("a line typed after signing out never leaves the machine",
+      st["busy"] is None and "make me a game" not in alltext()
+      and alltext().count("Tap here") == _gates + 1)
+
+# ...AND THE FLAG IS NOT THE GUARANTEE. `reply()` is reached directly by
+# `ask_repair` — the automatic crash repair and `/fix` — which never
+# goes near submit() or the gate, so a request nobody typed could still
+# be sent. It is also the only thing that can catch `world.logout()` at
+# the prompt, where friend never leaves the screen and no activate hook
+# ever runs. So the check is at the send, on the LIVE answer, and a
+# stale False here must not be enough.
+st["gated"] = False
+st["app"] = "ball"
+live.reply("It does not run. Fix this and change nothing else: boom")
+check("reply refuses without a live sign-in, whatever the flag says",
+      st["busy"] is None and st["gated"])
+
+prefs.set("world_token", "tok")     # leave the machine as it was found
 
 print("OK" if not fails else "FAIL: %d" % len(fails))
 sys.exit(1 if fails else 0)
