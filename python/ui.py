@@ -2081,11 +2081,32 @@ class UIScreen:
         deactivate rather than after — it has to, since a refused quit
         must not leave the app hidden — and that is safe because every
         quit hook in the tree is already self-sufficient (parallax's
-        calls its own deactivate first, and deactivate is idempotent)."""
+        calls its own deactivate first, and deactivate is idempotent).
+
+        **A REFUSAL IS `False`; AN EXCEPTION IS NOT ONE.** The hook is
+        netted for activate's and deactivate's reason and one worse:
+        an app that throws out of `closing` was UNCLOSABLE. The
+        teardown stopped on the way out — before `running.pop`, before
+        `_order.remove`, before the group was destroyed — so the app
+        kept its slot on the bar, and the red x ran the same broken
+        hook again, and again. Reported exactly that way: a generated
+        app died in `frame()` with a missing attribute, the crash
+        handler's own `scr.quit()` hit `AttributeError: no attribute
+        'snd'` in `closing`, and what the machine was left holding was
+        a dead app nobody could remove.
+
+        A hook that throws has said nothing about whether the app
+        wants to stay; it has only proved it is broken, and a broken
+        app must still be closable. So it is printed, recorded for
+        `fix`, and the teardown carries on."""
         if not self.running:
             return
-        if self.quit_cb is not None and self.quit_cb(self) is False:
-            return
+        if self.quit_cb is not None:
+            try:
+                if self.quit_cb(self) is False:
+                    return
+            except Exception as e:            # noqa: BLE001
+                self._hook_crashed("closing", e)
         self.deactivate()
         self.running = False
         # Timers die WITH the screen, deadened one by one so a handle

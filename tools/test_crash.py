@@ -113,11 +113,45 @@ def _check():
         # shape reported: a generated app whose build() died before
         # `self.snd` existed, throwing AttributeError out of its own
         # deactivate during the crash handler's cleanup.
-        scr = ui.UIScreen("hooky", frame=_boom, deactivate=_boom_deact)
+        # ...AND ITS QUIT HOOK THROWS TOO, which is one crash frame for
+        # two nets and has to be, since the run exits at the first frame
+        # past the tenth that finds the REPL current and every crash
+        # spends one. It is also the reported app exactly: face_ball died
+        # in frame() with an attribute it had never set, and `closing`
+        # then released `self.snd`, which it had never set either.
+        scr = ui.UIScreen("hooky", frame=_boom, deactivate=_boom_deact,
+                          quit=_boom_quit)
         _s["hooky"] = scr
         scr.present()
     elif step == 4:
         _gone("hooky", _s["hooky"], "hook")
+        # A QUIT HOOK THAT THROWS IS NOT A REFUSAL — only False is that
+        # — and it used to stop the teardown where it stood: before
+        # running.pop, before _order.remove, before the group was freed.
+        # So the crash handler's own scr.quit() gave up half way and the
+        # app KEPT ITS SLOT, where the red x ran the same broken hook
+        # again, and again. THE BAR IS THE REPORT, so the bar is what is
+        # asked: nodes cannot be walked from Python, and taskbar.layout()
+        # is the only thing that can tell a slot that is gone from one
+        # merely off the page.
+        import taskbar
+        if any(b[0] == "hooky" for b in taskbar.layout()):
+            _fail("quit hook: hooky still has a slot on the task bar")
+        # ...AND THE RED X ITSELF, which is the same ui.quit() with no
+        # crash in front of it — the path somebody takes to close an app
+        # that has not thrown yet. No frame() here, so it costs the
+        # budget above nothing.
+        scr = ui.UIScreen("quitty", quit=_boom_quit)
+        _s["quitty"] = scr
+        scr.present()
+        scr.quit()
+        if "quitty" in ui.running or scr.running:
+            _fail("red x: a throwing closing hook kept the app alive")
+        if any(b[0] == "quitty" for b in taskbar.layout()):
+            _fail("red x: quitty still has a slot on the task bar")
+        # ...and it is really dead rather than refusing: quitting a
+        # screen that has already gone is a no-op, not another crash.
+        scr.quit()
         # ^C AND THE APP THAT CLAIMS IT. The drivers schedule the VM
         # interrupt for every ctrl-C (the runaway-loop rescue), and the
         # host loop re-injects it as a KEY for a screen that set
@@ -161,6 +195,12 @@ def _boom_touch(_phase, _x, _y):
 
 
 def _boom_deact(_scr):
+    raise AttributeError("'FaceBall' object has no attribute 'snd'")
+
+
+def _boom_quit(_scr):
+    # The reported one, word for word: an app that crashed in frame()
+    # before `self.snd` was ever set, releasing it in `closing`.
     raise AttributeError("'FaceBall' object has no attribute 'snd'")
 
 

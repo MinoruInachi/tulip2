@@ -63,15 +63,25 @@ check("...and we land somewhere alive", ui.current() in ui.apps(),
 # and `/run`, and walker2 runs. Restarting friend does not help, because
 # sys.path belongs to the machine and outlives the app that changed it.
 import os                                             # noqa: E402
+# MICROPYTHON'S `os` HAS NEITHER `path` NOR `makedirs`, and this file
+# runs under the real VM — `os.path.join` raised AttributeError on the
+# import line, so every check below it had been dead for as long as it
+# was written that way, with the target simply failing. Paths are
+# joined with a slash (fs.py's and pysh's idiom) and directories are
+# made one level at a time, which is all `mkdir` will do.
 ROOT = "/tmp/tulip_launch_test"
-ran = os.path.join(ROOT, "ran.txt")
+ran = ROOT + "/ran.txt"
+try:
+    os.mkdir(ROOT)
+except OSError:
+    pass
 for name in ("first", "second"):
-    d = os.path.join(ROOT, name)
+    d = ROOT + "/" + name
     try:
-        os.makedirs(d)
+        os.mkdir(d)
     except OSError:
         pass
-    with open(os.path.join(d, "main.py"), "w") as f:
+    with open(d + "/main.py", "w") as f:
         # It records WHICH folder's main.py executed, which is the only
         # thing that can tell these apart from the outside.
         f.write("open(%r, 'w').write(%r)\n" % (ran, name))

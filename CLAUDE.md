@@ -177,6 +177,34 @@ goes straight through. It does mean the quit hook runs BEFORE
 `deactivate` rather than after; see the editor's section for why that is
 forced and why it is safe.
 
+**A REFUSAL IS `False`; AN EXCEPTION IS NOT ONE, AND THE DIFFERENCE WAS
+AN APP NOBODY COULD CLOSE.** `activate` and `deactivate` have been
+netted for a while — a hook that throws must not stop the screen
+arriving or leaving — and the QUIT hook was the one that never was. It
+threw from the middle of `quit()`: before `running.pop`, before
+`_order.remove`, before the group was freed. So the app kept its slot on
+the bar, and the red x ran the same broken hook again, and again.
+
+Reported end to end, and every step of it is this file's own machinery
+working exactly as written: a generated app died in `frame()` with an
+attribute it had never set; the host's crash handler blamed it, printed
+the traceback and called `scr.quit()`; `closing` released `self.snd`,
+which `build()` had never got as far as setting; the handler's own net
+caught THAT and stopped the cascade — and what the machine was left
+holding was a dead app on the task bar whose x threw the same
+AttributeError every time it was pressed. Two of the three tracebacks
+the user saw were the x, and both were headed with the name of an
+INNOCENT app, because the blame heuristic names the app on screen and
+by then that was friend.
+
+A hook that throws has said nothing about whether the app wants to stay
+— it has only proved it is broken, and **a broken app must still be
+closable**. So `closing` is netted like the other two: printed, recorded
+for `fix`, and the teardown carries on. `make test-crash` covers both
+routes (the crash handler's quit, and the red x with no crash in front
+of it) and asserts against `taskbar.layout()`, since the bar is what was
+reported and a slot is the only place this shows.
+
 Backgrounded apps are **fully suspended**: hidden, and `frame` stops
 being called, so a game's loop sleeps with no code of its own. Anything
 in C carries on — AMY keeps sequencing, so gamma9001 still plays while
@@ -4332,7 +4360,9 @@ text:
     runs BEFORE `deactivate` (it has to: a refused quit must not leave
     the app hidden), which is safe because every quit hook in the tree
     is already self-sufficient — parallax's calls its own deactivate,
-    and deactivate is idempotent.
+    and deactivate is idempotent. `False` is the ONLY refusal: a hook
+    that RAISES is netted and the teardown finishes, or a broken app
+    keeps a task-bar slot nobody can clear (the app model's section).
   - **The Quit button does not call `quit()`.** It runs inside surfer's
     touch dispatch, from a button living in the very group `quit()`
     destroys — the task bar's "never destroy the node whose handler is
