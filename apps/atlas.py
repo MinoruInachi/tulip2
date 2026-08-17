@@ -94,6 +94,12 @@ FILTERS_H = 38           # the size-slider row, under the title bar
 PAD = 12
 TILE = 48                # the CEILING the server scales down to, not a
                          # target: anything smaller arrives at its own size
+# ...and TILE IS THE GRID'S NUMBER, nobody else's. Save asks for the
+# sprite's own size instead, bounded by this — `assets.MAX_SIZE`, the
+# service's own ceiling, above which it downscales whatever it is asked.
+# Saving at TILE was the grid's tile size leaking into somebody's app
+# folder: a 50x50 sprite arrived there resampled to 48x48.
+SRC_MAX = 256
 CELL_W, CELL_H = 132, 96      # one result: art, name, size
 ART_H = 54               # the art band inside a cell
 
@@ -830,6 +836,10 @@ class Atlas(ui.App):
         say("loading %s at %dx%d..." % (h["name"], h["w"], h["h"]))
         state["busy"] = net.post(
             SERVER + "/api/assets/pngs",
+            # TRIMMED, deliberately — this is the DISPLAY, which is what
+            # the trim was decided for, and the caption below says so
+            # when it happened. Save and Edit ask for the untrimmed file
+            # instead; see save() and pixie's fetch().
             body=json.dumps({"paths": [h["path"]], "size": want}),
             headers={"Content-Type": "application/json"},
             done=lambda r: self.zoomed(r, h), timeout_ms=25000)
@@ -995,6 +1005,7 @@ class Atlas(ui.App):
         # RE-FETCH THE BYTES rather than reading them back off the Image:
         # surfer hands out no pixel reader, and the app wants the PNG the
         # server made, not a re-encode of a decoded one.
+        want = min(max(h["w"], h["h"]), SRC_MAX)
         state["busy"] = net.post(
             SERVER + "/api/assets/pngs",
             # `anim` MATCHES THE SEARCH, and it did not. The grid asks
@@ -1007,11 +1018,32 @@ class Atlas(ui.App):
             # (python/anim.py), and `art.node()` reads that chunk and
             # returns a playing filmstrip, so the saved file works as an
             # animation with nothing else to do.
-            body=json.dumps({"paths": [h["path"]], "size": TILE,
-                             "anim": True}),
+            #
+            # `trim` IS OFF HERE, and `size` IS THE SPRITE'S OWN — both
+            # for the same reason the bytes are re-fetched at all: what
+            # this writes is a FILE. Trimming and downscaling are both
+            # DISPLAY decisions, made so a screenful of mixed sheet art
+            # reads evenly at 48 px a tile, and this call inherited the
+            # grid's numbers wholesale: a 50x50 sprite went into
+            # somebody's app folder as a 48x48 with its padding gone,
+            # having been resampled for no reason anybody asked for.
+            # A ceiling is not a target — anything under it now arrives
+            # untouched, so what lands on the disk is the size atlas
+            # printed under the picture.
+            body=json.dumps({"paths": [h["path"]], "size": want,
+                             "anim": True, "trim": False}),
             headers={"Content-Type": "application/json"},
             done=lambda r: self.saved(r, h), timeout_ms=20000)
-        say("saving %s..." % (h.get("id") or h["name"]))
+        # SAY THE SIZE, because the whole point of the two flags above is
+        # that it is the sprite's own — and on the one sprite in the
+        # library too big for the service, say that instead of printing a
+        # number the file will not have.
+        if max(h["w"], h["h"]) <= SRC_MAX:
+            say("saving %s at %dx%d..." % (h.get("id") or h["name"],
+                                           h["w"], h["h"]))
+        else:
+            say("saving %s, capped to %d px..."
+                % (h.get("id") or h["name"], SRC_MAX))
 
     def saved(self, r, h):
         state["busy"] = None

@@ -1547,6 +1547,45 @@ scaled and tells you it did not fit. A scaled one gets a `+` badge that
 opens a light box at full size; the caption says `trimmed to 64x74 of
 ink` or `bigger than the screen`, whichever is true.
 
+**...AND BOTH OF THOSE ARE DISPLAY DECISIONS, WHICH IS NOT WHAT SAVE
+AND EDIT ARE DOING.** The trim and the 48 px tile were decided for a
+GRID — so padded sheet art does not read as smaller than its neighbour,
+and so a screenful bakes at its final size — and the two callers that
+write a FILE inherited the grid's numbers wholesale. Reported from the
+bench in one sentence: search 5THAN, the lightbox says 50x50, save it,
+open it in pixie, and **the canvas says 48x48**.
+
+Two faults with one shape, and neither said a word:
+
+- **`size` was `TILE`**, the grid's own 48. A ceiling is not a target
+  everywhere else on this service; here it was somebody's app folder
+  getting a resampled 48x48 of a 50x50 sprite that never needed
+  touching. Save asks for the sprite's own size now, bounded by
+  `SRC_MAX` (256, `assets.MAX_SIZE`), and says the size it is writing.
+- **`trim` was on**, so the file lost its padding too. That padding is
+  frequently the only thing holding a SET in register — four rotations
+  of an isometric prop, tiles that abut — and Kenney records the offset
+  nowhere else, which is the whole reason `anim.py` has to recompute
+  registration at bake time. A consumer cannot put it back.
+
+So `/api/assets/pngs` and `/api/assets/png` take **`trim`** (default
+true), and the callers split on what they are making: the grid and the
+inspector ask for a PICTURE and keep the trim, while atlas's Save and
+pixie's `fetch` ask for a FILE and turn it off. **`/health` reports the
+flags it understands**, and that field is not ceremony: pydantic drops
+a body field it has never heard of, so a pixie asking `trim: false` of
+a server built before the flag existed is handed a trimmed sprite with
+a 200 — indistinguishable from a client that never sent it, and
+reported exactly that way once ("I click edit and it opens as
+84x100"), against a client that was already correct. **Both halves of
+this ship together or the client half does nothing**, silently. It is
+the still path only — an animation's frames are trimmed and then RE-REGISTERED on a
+common canvas, so the registered canvas IS the alignment and there is
+no untrimmed strip to ask for. **The crop did not go away; it moved to
+where it can be seen** — pixie's Canvas tab has a `trim to ink` button,
+which is the same operation as a thing you chose, with the new size
+printed and the option of not doing it.
+
 **LOADING WAS 95% WAITING, and it is measured.** 28 sprites on a cold
 cache took 5.12 s, of which 4.89 s was sequential fetches from
 raw.githubusercontent at 174 ms each; decode and downscale were 0.24 s
@@ -1717,7 +1756,30 @@ buttons — `resize` keeps the picture CENTRED, cropping evenly when the
 box shrinks and padding transparent ground all round when it grows, by
 row slices over the overlap; `scale + resize` stretches the pixels to
 the new box, nearest-neighbour (whole pixels, no blur — pixel art's
-own resample), per cel so the strip's alignment holds. Rotate and mirror act on THE FRAME YOU ARE ON — what an
+own resample), per cel so the strip's alignment holds. **`trim to ink`
+is the third one in that column**, and it is where the asset service's
+trim went when the editor stopped inheriting it (atlas's section, above):
+the crop is a decision about somebody's document, so it belongs where it
+can be seen, refused and read off the fields afterwards rather than
+happening silently in a bake on the way here. The box is the UNION over
+every cel — trimming each to its own ink is exactly the registration
+loss the whole change is about, and a strip's cels must agree about
+their size anyway. A row of all-zero bytes is rejected wholesale
+before the per-pixel alpha walk — in padded sheet art most rows are,
+and that test is one C call.
+
+**THE HITBOXES FOLLOW THE PIXELS through all three**, and each moves
+them differently because each moves the picture differently: `resize`
+shifts by the ground it centred the drawing in, `scale + resize`
+stretches by the same factor the pixels did (never below a side of 1 —
+hb_change's rule, or a box scaled down far enough vanishes), and
+`trim` shifts by the padding it took off. A box is in the CEL's own
+coordinates, so an operation that moves the drawing and leaves the
+boxes standing is a box that has stopped naming anything — and it is
+wrong by a knowable amount every time, not occasionally. Rotate and
+mirror are the exception and leave them alone, deliberately: those act
+on ONE cel and the boxes belong to the FILE, so there is no answer
+that would be right for the other cels. Rotate and mirror act on THE FRAME YOU ARE ON — what an
 animation wants: one cel of a walk cycle turned, not the lot — and are
 therefore IN PLACE, about the cel's centre, since a per-frame rotate
 cannot swap a cel's dimensions out from under its neighbours: corners
@@ -1730,13 +1792,33 @@ the exact TRANSPOSE — a 128x64 becomes a 64x128 with every pixel kept,
 and the fields follow. An animation's cels must share one size, so
 there the turn stays in place and the overhang crops; reshaping the
 whole strip is what the width and height fields are for.
-Quarter turns are exact; **the DESTRUCTIVE group (45, -45) is
-nearest-neighbour and says so in its name**. No blur — whole pixels
-move to their closest bin — but the rotated lattice sits at root-2
-pitch against the grid, so pixels drop and double, hand-placed stairs
-become machine-placed jags, and two 45s do NOT make a clean 90
+Quarter turns are exact; **the DESTRUCTIVE group (45, -45, and a typed
+angle) is nearest-neighbour and says so in its name**. No blur — whole
+pixels move to their closest bin — but the rotated lattice sits at
+root-2 pitch against the grid, so pixels drop and double, hand-placed
+stairs become machine-placed jags, and two 45s do NOT make a clean 90
 (measured: 12 ink pixels -> 10 across a double turn). A one-shot
-effect you clean up by hand, offered as exactly that. On this tab the
+effect you clean up by hand, offered as exactly that.
+
+**ANY ANGLE IS A FIELD IN THAT ROW** — `-180..180`, floats included,
+Enter or `turn` commits — and it is in the DESTRUCTIVE row rather than
+beside the quarter turns because that is what an arbitrary angle is.
+Three decisions:
+
+- **A right angle typed is the BUTTON's answer, not a worse one.**
+  `cv_rot` normalises to `[0, 360)` before it chooses a path, so `90`
+  and `-90` from the field reach the exact transpose, and `-45` and
+  `315` are one turn. A field offering a lossy 90 next to a button
+  offering a lossless one is two answers of different quality for the
+  same number.
+- **The RANGE is the typed one, not the normalised one**, and out of
+  range is REFUSED rather than wrapped: somebody thinks in "a bit
+  anticlockwise" as readily as clockwise, `350` typed for `-10` is a
+  fair mistake, and a field that silently reinterprets what you typed
+  is worse than one that says what it takes.
+- **Enter commits the field you are IN.** It always meant `resize`,
+  which from the rotate row would reshape the document — a long way
+  from what was asked, and not something undo keeps. On this tab the
 keyboard feeds the focused field, not the zoom keys — a `4` that
 zoomed the grid while you typed a width would be the tracker's
 column-overloading bug without the tracker's excuse.

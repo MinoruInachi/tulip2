@@ -22,9 +22,11 @@ ellipse, hand, dropper, lighten; pen sizes 1..4 drawn as squares of
 the selected ink; a colour picker and an ink pair with swap);
 **Canvas** is the document's shape — width and height apply to EVERY
 frame (a strip whose cels disagree about their size is not a strip),
-while rotate and mirror act on the frame you are ON, in place, which
-is what an animation wants; the destructive group (45, -45) is
-nearest-neighbour and says so in its name.
+and so does `trim to ink`, which crops the transparent edges away by
+the UNION box over every cel, while rotate and mirror act on the
+frame you are ON, in place, which is what an animation wants; the
+destructive group (45, -45) is nearest-neighbour and says so in its
+name.
 On the Edit tab a one-finger drag IS the tool — `hand` gives it back
 to panning, and the two-finger pinch still zooms either way. Drawing
 is per-pixel
@@ -281,7 +283,12 @@ C_SEL = surfer.rgb(64, 92, 148)   # the selected tool's plate
 HB_BOXB = b"\x40\xe0\x40\xff"
 HB_SELB = b"\x4d\xd3\xfc\xff"     # C_ACC's 252,211,77
 
-SERVER = "https://tulip5-assets.up.railway.app"
+# THE SAME SERVICE ATLAS USES, and it has to be spelled the same: this
+# is only the FALLBACK — a handover carries `server` — but the URL it
+# held answered 404 `Application not found`, so the fallback was a dead
+# address nobody could have noticed, since every real handover overrode
+# it. atlas.SERVER is not imported because importing atlas presents it.
+SERVER = "https://asset-search-production-a7df.up.railway.app"
 
 # What surfer.image() can decode. Everything else is listed in the dialog
 # — you should be able to see the file is there — and is inert, the
@@ -298,6 +305,14 @@ def is_image(name):
         if ext == e:
             return True
     return False
+
+
+def _deg(d):
+    """An angle for a status line. `%g` because the free-rotate field
+    takes floats and the three buttons do not: 315 stays 315 rather
+    than becoming 315.0, and 22.5 keeps the half nobody typed by
+    accident."""
+    return "%g" % d
 
 
 def check_size(img):
@@ -405,6 +420,7 @@ class Pixie(ui.App):
         self.icon_sprites = []    # ...and who is drawing from it
         self.anim_ctl = {}        # Play/Cels rects, for a test's finger
         self.cv_w = self.cv_h = None      # the Canvas tab's two fields
+        self.cv_ang = None                # ...and the free-rotate angle
         self.cv_focus = None      # ...and which one the keys feed
         self.cv_ctl = {}          # Canvas controls, for a test's finger
         # The Hitboxes tab: the file's collision boxes, [x, y, w, h]
@@ -656,7 +672,21 @@ class Pixie(ui.App):
         friend baking art into a generated app wants a sprite from the
         same path — and without it here, tapping Edit on a walk cycle in
         atlas opened the editor on frame one and nothing else, which is
-        exactly how it was reported."""
+        exactly how it was reported.
+
+        **`trim` IS OFF, and an editor is the one caller it was never
+        for.** The service trims transparent padding by default so a
+        grid of sheet art reads evenly — atlas's inspector says
+        `(trimmed of transparent padding)` when it did — and that is a
+        decision about a picture on a screen. Here it decided the shape
+        of somebody's DOCUMENT: Edit on a 128x128 sprite opened an
+        84x100 canvas, with no margin to paint into, and Save then
+        wrote a different-shaped file from the one atlas had shown. The
+        padding is often information rather than waste — it is what
+        holds a set of tiles or four rotations of a prop in register,
+        and nothing anywhere else records that offset. The `trim to
+        ink` button on the Canvas tab is the same crop made HERE, where
+        it is a thing you chose to do and can see."""
         server = hand.get("server") or SERVER
         want = max(int(hand.get("w") or 0), int(hand.get("h") or 0)) or 64
         self.name = hand.get("name") or hand.get("path")
@@ -665,7 +695,7 @@ class Pixie(ui.App):
             self.busy = net.post(
                 server + "/api/assets/pngs",
                 body=json.dumps({"paths": [hand["path"]], "size": want,
-                                 "anim": True}),
+                                 "anim": True, "trim": False}),
                 headers={"Content-Type": "application/json"},
                 done=lambda r: self.landed(r, hand["path"]),
                 timeout_ms=25000)
@@ -1210,13 +1240,25 @@ class Pixie(ui.App):
         sc.callback = lambda _v: self.ask("cv_resize", 1)
         cp_.add(sc)
         self.cv_ctl["scale"] = (PAGE_OX + 176, PAGE_OY + 50, 148, 34)
-        cp_.add(surfer.label("rotate this frame", 6, 108, C_DIM,
+        # TRIM sits with the other two because it is the same KIND of
+        # thing — a new width and height for every cel — and the fields
+        # above it are where the answer shows up afterwards. It is a
+        # button rather than something the asset service did on the way
+        # here: the crop is a decision about the document, so it belongs
+        # where it can be seen, refused and taken back.
+        cp_.add(surfer.label("crop the empty edges", 6, 100, C_DIM,
+                             ui.FONT_SMALL))
+        tr = surfer.button(176, 92, 148, 34, "trim to ink")
+        tr.callback = lambda _v: self.ask("cv_trim")
+        cp_.add(tr)
+        self.cv_ctl["trim"] = (PAGE_OX + 176, PAGE_OY + 92, 148, 34)
+        cp_.add(surfer.label("rotate this frame", 6, 150, C_DIM,
                              ui.FONT_SMALL))
         for k, deg in enumerate((90, 180, 270)):
-            b = surfer.button(6 + k * 82, 130, 76, 40, str(deg))
+            b = surfer.button(6 + k * 82, 172, 76, 40, str(deg))
             b.callback = lambda _v, d=deg: self.ask("cv_rot", d)
             cp_.add(b)
-            self.cv_ctl[str(deg)] = (PAGE_OX + 6 + k * 82, PAGE_OY + 130,
+            self.cv_ctl[str(deg)] = (PAGE_OX + 6 + k * 82, PAGE_OY + 172,
                                      76, 40)
         # THE DESTRUCTIVE GROUP, and the name is the documentation: a
         # 45-degree turn of a raster is nearest-neighbour — no blur,
@@ -1224,26 +1266,47 @@ class Pixie(ui.App):
         # pitch against the grid), and two 45s do not make a clean 90.
         # A one-shot effect you clean up by hand, not an operation you
         # round-trip.
-        cp_.add(surfer.label("destructive rotate", 6, 184, C_DIM,
-                             ui.FONT_SMALL))
+        cp_.add(surfer.label("destructive rotate - any angle", 6, 226,
+                             C_DIM, ui.FONT_SMALL))
         for k, (lbl, deg) in enumerate((("45", 45), ("-45", -45))):
-            b = surfer.button(6 + k * 82, 206, 76, 40, lbl)
+            b = surfer.button(6 + k * 82, 248, 76, 40, lbl)
             b.callback = lambda _v, d=deg: self.ask("cv_rot", d)
             cp_.add(b)
-            self.cv_ctl[lbl] = (PAGE_OX + 6 + k * 82, PAGE_OY + 206,
+            self.cv_ctl[lbl] = (PAGE_OX + 6 + k * 82, PAGE_OY + 248,
                                 76, 40)
-        cp_.add(surfer.label("mirror this frame", 6, 260, C_DIM,
+        # ...AND ANY OTHER ANGLE, typed. It sits in the DESTRUCTIVE row
+        # rather than beside the quarter turns because that is what it
+        # is: everything off a right angle is nearest-neighbour, and a
+        # field that let you type 90 next to a button marked 90 would
+        # have two answers of different quality for one number. This
+        # one routes a right angle to the exact path itself, so typing
+        # 90 is the 90 BUTTON rather than a worse version of it.
+        cp_.add(surfer.rect(170, 248, 72, 40, C_VOID))
+        ang = surfer.textinput(176, 257, 60, C_TEXT, ui.FONT_SMALL)
+        cp_.add(ang)
+        self.cv_ang = ang
+        self.cv_ctl["angle"] = (PAGE_OX + 170, PAGE_OY + 248, 72, 40)
+
+        def ang_tap(phase, _x, _y, _ti=ang):
+            if phase == surfer.TOUCH_UP:
+                self.ask("cv_focus", _ti)
+        ang.on_touch = ang_tap           # the binding CHAINS after the caret
+        fb = surfer.button(246, 248, 78, 40, "turn")
+        fb.callback = lambda _v: self.ask("cv_free")
+        cp_.add(fb)
+        self.cv_ctl["turn"] = (PAGE_OX + 246, PAGE_OY + 248, 78, 40)
+        cp_.add(surfer.label("mirror this frame", 6, 302, C_DIM,
                              ui.FONT_SMALL))
         for k, (lbl, ax) in enumerate((("flip h", "h"), ("flip v", "v"))):
-            b = surfer.button(6 + k * 130, 282, 124, 40, lbl)
+            b = surfer.button(6 + k * 130, 324, 124, 40, lbl)
             b.callback = lambda _v, ax=ax: self.ask("cv_flip", ax)
             cp_.add(b)
-            self.cv_ctl[lbl] = (PAGE_OX + 6 + k * 130, PAGE_OY + 282,
+            self.cv_ctl[lbl] = (PAGE_OX + 6 + k * 130, PAGE_OY + 324,
                                 124, 40)
-        cp_.add(surfer.label("resize changes every frame - the rest",
-                             6, 336, C_DIM, ui.FONT_SMALL))
-        cp_.add(surfer.label("act on the frame you are standing on",
-                             6, 356, C_DIM, ui.FONT_SMALL))
+        cp_.add(surfer.label("resize and trim change every frame - the",
+                             6, 378, C_DIM, ui.FONT_SMALL))
+        cp_.add(surfer.label("rest act on the frame you stand on",
+                             6, 398, C_DIM, ui.FONT_SMALL))
         self._cv_fields()
 
     def _cv_fields(self):
@@ -1322,11 +1385,130 @@ class Pixie(ui.App):
                                 + (c * self.fw + sx0) * 4)
                         drow = y * new.stride + (c * nw + dx0) * 4
                         nmv[drow:drow + span] = omv[srow:srow + span]
+        # THE BOXES FOLLOW THE PIXELS, and both paths move them
+        # differently because both move the picture differently. A
+        # hitbox is in the cel's own coordinates, so an op that shifts
+        # or stretches the drawing and leaves the boxes standing is a
+        # box that has stopped naming anything — out by the ground a
+        # centred resize added on one side, or by the whole stretch
+        # factor on the other. A side never goes under one, hb_change's
+        # rule, or a box scaled down far enough disappears.
+        if scale:
+            for b in self.hbs:
+                b[0] = b[0] * nw // self.fw
+                b[1] = b[1] * nh // self.fh
+                b[2] = max(1, b[2] * nw // self.fw)
+                b[3] = max(1, b[3] * nh // self.fh)
+        else:
+            ox, oy = (nw - self.fw) // 2, (nh - self.fh) // 2
+            for b in self.hbs:
+                b[0] += ox
+                b[1] += oy
         n = self.frames
         self._replace_art(new, nw, nh)
+        self.build_hb_rows()
         self.say("%s %d frame%s to %dx%d"
                  % ("scaled" if scale else "resized",
                     n, "" if n == 1 else "s", nw, nh))
+
+    def _ink_box(self):
+        """The bounding box of the ink over EVERY cel, in cel
+        coordinates -> (x0, y0, x1, y1) inclusive, or None when nothing
+        anywhere is opaque.
+
+        THE UNION, and that is forced rather than chosen: a strip's cels
+        must agree about their size, so trimming each to its own ink
+        would throw away exactly the registration the shared canvas
+        exists to hold — which is the same thing the asset service's
+        trim does to a SET of sprites, and the reason pixie now asks it
+        not to (see fetch()).
+
+        A row is rejected WHOLESALE first: a row of all-zero bytes
+        cannot hold ink, and in padded sheet art most rows are. That
+        test is one C call; only a row with a nonzero byte anywhere in
+        it pays the per-pixel alpha walk, which is Python and is priced
+        as a button press, not a frame path (_cel_map's rule)."""
+        mv = self.amv
+        stride = self.art.stride
+        wide = self.fw * 4
+        x0, y0 = self.fw, self.fh
+        x1 = y1 = -1
+        for c in range(self.frames):
+            base = c * wide
+            for y in range(self.fh):
+                o = y * stride + base
+                row = bytes(mv[o:o + wide])
+                if not row.strip(b"\x00"):
+                    continue
+                lo = -1
+                for x in range(self.fw):
+                    if row[x * 4 + 3]:
+                        lo = x
+                        break
+                if lo < 0:                  # colour under zero alpha
+                    continue
+                hi = lo
+                for x in range(self.fw - 1, lo, -1):
+                    if row[x * 4 + 3]:
+                        hi = x
+                        break
+                if lo < x0:
+                    x0 = lo
+                if hi > x1:
+                    x1 = hi
+                if y < y0:
+                    y0 = y
+                if y > y1:
+                    y1 = y
+        return None if x1 < 0 else (x0, y0, x1, y1)
+
+    def cv_trim(self):
+        """Crop every cel to the ink — the padding gone, deliberately
+        and here.
+
+        This is the crop the asset service used to do on the way to the
+        editor, made a BUTTON instead: a picture arrives as its author
+        drew it, and cropping it is then a thing you chose, can see the
+        new size of, and can leave undone. The padding is often the
+        only thing holding a set of tiles or a prop's four rotations in
+        register, and no consumer can put it back.
+
+        It changes the shape of the document, so it is every cel, and
+        the undo stack goes with it — `_replace_art`'s rule: a snapshot
+        of a 128-wide cel means nothing once the cels are 84 wide."""
+        if self.art is None:
+            return
+        box = self._ink_box()
+        if box is None:
+            self.say("nothing in it to trim to")
+            return
+        x0, y0, x1, y1 = box
+        nw, nh = x1 - x0 + 1, y1 - y0 + 1
+        if (nw, nh) == (self.fw, self.fh):
+            self.say("no empty edges - nothing to trim")
+            return
+        new = surfer.image_new(nw * self.frames, nh, 1)
+        nmv = memoryview(new)
+        omv = self.amv
+        span = nw * 4
+        for c in range(self.frames):
+            for y in range(nh):
+                srow = ((y0 + y) * self.art.stride
+                        + (c * self.fw + x0) * 4)
+                drow = y * new.stride + c * nw * 4
+                nmv[drow:drow + span] = omv[srow:srow + span]
+        # THE BOXES RIDE THE CROP. A hitbox is in the cel's own
+        # coordinates, so moving the origin and leaving them behind
+        # puts every one of them out by exactly the padding that was
+        # removed — a guaranteed wrong answer rather than a small one.
+        for b in self.hbs:
+            b[0] -= x0
+            b[1] -= y0
+        n, ow, oh = self.frames, self.fw, self.fh
+        self._replace_art(new, nw, nh)
+        self.build_hb_rows()
+        self.say("trimmed %d frame%s from %dx%d to %dx%d"
+                 % (n, "" if n == 1 else "s", ow, oh, nw, nh))
 
     def _cel_map(self, inv):
         """THIS cel through `inv(dx, dy) -> (sx, sy) or None`, in
@@ -1378,7 +1560,17 @@ class Pixie(ui.App):
         return inv
 
     def cv_rot(self, deg):
+        """A turn of THIS frame, by any angle — the three buttons send
+        their own, the `turn` field sends whatever was typed.
+
+        NORMALISED FIRST, so -45 and 315 are one turn and a right angle
+        typed into the free field lands on the exact path below rather
+        than on a nearest-neighbour version of the same number."""
         if self.art is None:
+            return
+        deg = deg % 360
+        if not deg:
+            self.say("0 degrees is no turn at all")
             return
         # ONE FRAME, QUARTER TURN: nothing constrains the canvas, so a
         # 128x64 becomes a 64x128 with every pixel kept — the exact
@@ -1402,12 +1594,38 @@ class Pixie(ui.App):
                     d = dy * new.stride + dx * 4
                     nmv[d:d + 4] = omv[o:o + 4]
             self._replace_art(new, fh, fw)
-            self.say("rotated %d degrees - now %dx%d"
-                     % (deg, self.fw, self.fh))
+            self.say("rotated %s degrees - now %dx%d"
+                     % (_deg(deg), self.fw, self.fh))
             return
         self._cel_map(self._rot_inv(deg))
-        self.say("rotated frame %d by %d degrees"
-                 % (self.cel + 1, deg % 360))
+        self.say("rotated frame %d by %s degrees"
+                 % (self.cel + 1, _deg(deg)))
+
+    def cv_free(self):
+        """The typed angle. -180..180, floats included.
+
+        The RANGE IS THE TYPED ONE, not the normalised one: somebody
+        thinking of a turn thinks in "a bit anticlockwise" as readily
+        as clockwise, and 350 typed when -10 was meant is a fair
+        mistake to make. It is refused rather than wrapped, because a
+        field that silently reinterprets what you typed is worse than
+        one that says what it takes — and cv_rot normalises after,
+        where nobody is reading it."""
+        if self.art is None or self.cv_ang is None:
+            return
+        s = self.cv_ang.text.strip()
+        if not s:
+            self.say("type an angle first - -180 to 180")
+            return
+        try:
+            deg = float(s)
+        except ValueError:
+            self.say("%s is not an angle" % s[:12])
+            return
+        if not (-180.0 <= deg <= 180.0):
+            self.say("-180 to 180 degrees")
+            return
+        self.cv_rot(deg)
 
     def cv_flip(self, axis):
         if self.art is None:
@@ -3051,7 +3269,14 @@ class Pixie(ui.App):
         if self.tabs.value == 2:
             for k in surfer.keys():
                 if k[0] == surfer.KEY_ENTER:
-                    self.ask("cv_resize")
+                    # ENTER COMMITS THE FIELD YOU ARE IN, which now
+                    # means two different operations: the size pair
+                    # resizes, the angle turns. Enter that always
+                    # resized would reshape the document from the
+                    # rotate row, which is a long way from what was
+                    # asked and is not one of the things undo keeps.
+                    self.ask("cv_free" if self.cv_focus is self.cv_ang
+                             and self.cv_ang is not None else "cv_resize")
                 elif self.cv_focus is not None:
                     self.cv_focus.key(k)
             return
@@ -3160,6 +3385,10 @@ class Pixie(ui.App):
                 self._redot()
             elif what == "cv_resize":
                 self.cv_resize(bool(arg))
+            elif what == "cv_trim":
+                self.cv_trim()
+            elif what == "cv_free":
+                self.cv_free()
             elif what == "cv_rot":
                 self.cv_rot(arg)
             elif what == "cv_flip":
@@ -3182,7 +3411,7 @@ class Pixie(ui.App):
                 self.hb_del()
             elif what == "cv_focus":
                 self.cv_focus = arg
-                for ti in (self.cv_w, self.cv_h):
+                for ti in (self.cv_w, self.cv_h, self.cv_ang):
                     if ti is not None:
                         ti.focus(ti is arg)
             elif what == "new":

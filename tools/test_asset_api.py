@@ -151,6 +151,34 @@ if online:
     check("...and names the one it does not, rather than failing the batch",
           d["missing"] == ["2d/nope/missing.png"], str(d["missing"]))
 
+    # ---- the trim is a DISPLAY decision, and a caller may decline it --
+    # Trimming exists so padded sheet art does not read as smaller than
+    # its neighbour in a GRID. The two callers that write a FILE —
+    # atlas's Save, and pixie — want the picture as its author drew it,
+    # because the padding is often what holds a set of tiles or a prop's
+    # four rotations in register and nothing else anywhere records that.
+    # tileGoo is this repo's own worked example: 64x100 in the index.
+    PAD = "2d/Block Pack/tileGoo.png"
+    trimmed = c.post("/api/assets/pngs",
+                     json={"paths": [PAD], "size": 128}).json()["dims"][PAD]
+    whole = c.post("/api/assets/pngs",
+                   json={"paths": [PAD], "size": 128,
+                         "trim": False}).json()["dims"][PAD]
+    check("trim is still what a caller gets by default",
+          trimmed[1] < 100, str(trimmed))
+    check("trim=false delivers the file's own shape",
+          whole[:2] == [64, 100], str(whole))
+    # The bug this pair exists to catch is the one that was reported: a
+    # 50x50 sprite saved into an app folder as a 48x48. A ceiling is not
+    # a target, so asking for the sprite's own size must scale nothing.
+    check("...and neither was scaled, at a ceiling neither reaches",
+          trimmed[2] == 0 and whole[2] == 0, "%s %s" % (trimmed, whole))
+    r = c.get("/api/assets/png",
+              params={"path": PAD, "size": 128, "trim": "false"})
+    check("the single-sprite route takes the flag too",
+          r.status_code == 200 and r.content[:4] == b"\x89PNG",
+          str(r.status_code))
+
 # ---- a filter that can stand ALONE --------------------------------------
 # `parse_filters` claims `animated`, so a search for it leaves no terms —
 # and the endpoint's "say what to look for" guard was written when every

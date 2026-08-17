@@ -26,7 +26,10 @@ three things that are this server's business.
 **Downscaled here, at the size the caller asked for**, because the
 compositor's rule is bake at final size: a sprite scaled at runtime costs
 a transformed blit for ever. The same trim-then-fit as the app icons, so
-sheet art with padding does not come out smaller than its neighbour.
+sheet art with padding does not come out smaller than its neighbour —
+unless the caller says `trim=false`, which is how the two callers that
+hand somebody a FILE rather than a picture on a screen (atlas's Save,
+and pixie) get the art as its author drew it. See `_png`.
 
 THE BATCH ENDPOINT IS THE ONE THE DEVICE USES. A search returns thirty
 sprites and thirty round trips over a phone hotspot is a UI that fills in
@@ -85,7 +88,17 @@ def health() -> dict:
             # shipped without them answers every path search exactly as
             # it did before and simply never finds a pizza, which is a
             # failure with no symptom until somebody looks for one.
-            "labels": len(assets.labels())}
+            "labels": len(assets.labels()),
+            # ...and `trim`, which is the WORST of this family so far,
+            # because the client's half is what fails silently. Pydantic
+            # ignores a field it has never heard of, so a pixie asking
+            # `trim: false` of a server built before the flag existed is
+            # answered a trimmed sprite with a 200 — indistinguishable
+            # from a client that never sent it, and reported exactly
+            # that way ("I click edit and it opens as 84x100"). One
+            # field, so `/health` says whether the flag is understood
+            # before anybody debugs the app.
+            "flags": ["anim", "trim"]}
 
 
 @app.get("/api/assets/search")
@@ -121,7 +134,7 @@ def _paths() -> set[str]:
     return _path_set
 
 
-def _png(path: str, size: int, animate: bool = False):
+def _png(path: str, size: int, animate: bool = False, trim: bool = True):
     """One sprite -> (png bytes, w, h, was_scaled). Raises on a bad path.
 
     THE FLAG IS REPORTED, NOT INFERRED, and that is not tidiness. A
@@ -130,6 +143,22 @@ def _png(path: str, size: int, animate: bool = False):
     64x100 in the index and 64x74 of actual ink, so a caller inferring
     "scaled" from those numbers marks an untouched sprite as scaled and
     tells the user it did not fit. Only this function knows.
+
+    **`trim` IS FOR THE CALLERS THAT PRODUCE A FILE.** Trimming was
+    decided for the two that DRAW: a grid where sheet art in a padded
+    box comes out visibly smaller than its neighbour, and friend's
+    generated apps, where `art.node()` positions by top-left and the
+    padding is an offset the code has to guess around. The editor and
+    the Save button are neither — they hand somebody a FILE, and the
+    file should be the picture as its author drew it. `trim=false` is
+    how they say so.
+
+    It is the still path only, and that is not an omission: an
+    animation's frames are trimmed and then RE-REGISTERED on a common
+    canvas by `bake_strip`, because Kenney trims to the ink and nothing
+    anywhere records how the frames line up (python/anim.py). That
+    registered canvas IS the alignment, so there is no untrimmed strip
+    to ask for.
 
     SIZE IS A CEILING, NOT A TARGET. A 16x16 icon asked for at 48 used to
     come back as a 48x48 upscale, because `fit` scales to the square it
@@ -162,7 +191,8 @@ def _png(path: str, size: int, animate: bool = False):
         return png, fw, fh, False, n
     data = assets.fetch(path)
     w, h, rgba = assets.decode_png(data, path)
-    w, h, rgba = assets.trim(rgba, w, h)
+    if trim:
+        w, h, rgba = assets.trim(rgba, w, h)
     if w <= size and h <= size:
         return assets.write_png(w, h, rgba), w, h, False, 0
     if w >= h:
@@ -175,8 +205,10 @@ def _png(path: str, size: int, animate: bool = False):
 
 @app.get("/api/assets/png")
 def png(path: str, size: int = DEFAULT_SIZE,
-        anim: bool = False) -> Response:
-    return Response(content=_png(path, _size(size), anim)[0],
+        anim: bool = False, trim: bool = True) -> Response:
+    # `trim` is part of the URL, so the immutable cache below stays
+    # honest: the two answers are two resources, not one served twice.
+    return Response(content=_png(path, _size(size), anim, trim)[0],
                     media_type="image/png",
                     headers={"Cache-Control": "public, max-age=31536000, "
                                               "immutable"})
@@ -186,6 +218,7 @@ class PngsRequest(BaseModel):
     paths: list[str]
     size: int = DEFAULT_SIZE
     anim: bool = False       # animations come back as one filmstrip
+    trim: bool = True        # ...and a FILE keeps its padding: see _png
 
 
 @app.post("/api/assets/pngs")
@@ -215,7 +248,7 @@ def pngs(body: PngsRequest) -> dict:
     # three waves.
     out, dims, missing = {}, {}, []
     with cf.ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
-        futures = {pool.submit(_png, p, size, body.anim): p
+        futures = {pool.submit(_png, p, size, body.anim, body.trim): p
                    for p in want}
         for fut in cf.as_completed(futures):
             p = futures[fut]

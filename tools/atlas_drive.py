@@ -284,8 +284,21 @@ check("...and the message names the file and how to draw it",
       atlas.state["msg"])
 with open("ball/" + first, "rb") as f:
     _b = f.read()
+_saved = surfer.image(_b)
 check("the saved bytes are a real PNG surfer can load",
-      _b[:4] == b"\x89PNG" and surfer.image(_b) is not None, repr(_b[:8]))
+      _b[:4] == b"\x89PNG" and _saved is not None, repr(_b[:8]))
+# ...AT THE SPRITE'S OWN SIZE, which is the thing this call kept getting
+# from the GRID instead of from the sprite. Save used to ask for the
+# tile size (48) with the display's trim left on, so a 50x50 sprite
+# landed in somebody's app folder as a 48x48 with its padding gone —
+# resampled for nobody, and with the alignment that holds a SET together
+# thrown away. A ceiling is not a target: under it, nothing is touched.
+if _saved is not None and h0.get("frames", 1) == 1 \
+        and max(h0["w"], h0["h"]) <= atlas.SRC_MAX:
+    check("...at the sprite's own size, neither trimmed nor resampled",
+          (_saved.w, _saved.h) == (h0["w"], h0["h"]),
+          "%dx%d against the index's %dx%d"
+          % (_saved.w, _saved.h, h0["w"], h0["h"]))
 
 # a second save ADDS A FILE; it can neither replace nor delete the first,
 # which is the whole reason this is not a generated module any more.

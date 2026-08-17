@@ -1245,6 +1245,12 @@ check("the Canvas fields tell the document's truth",
       app.cv_w.text == "4" and app.cv_h.text == "6",
       (app.cv_w.text, app.cv_h.text))
 
+# A box round the marker, to be carried by everything below: a hitbox
+# is in cel coordinates, so an op that moves or stretches the picture
+# and leaves the box standing is a box that names nothing.
+app.hbs = [[1, 2, 2, 2]]
+app.hb_sel = 0
+
 # Resize by TYPING — the field is fed through the real key path, and
 # Enter commits.
 _f = app.cv_ctl["width"]
@@ -1266,6 +1272,10 @@ check("...keeping the picture CENTRED",
 check("...with new transparent ground both sides",
       app._read_px(0, 0)[3] == 0 and app._read_px(5, 0)[3] == 0,
       (app._read_px(0, 0), app._read_px(5, 0)))
+# 4->6 wide added one column each side, so the box rides one right —
+# the same one pixel the marker moved. Height did not change.
+check("...and the hitboxes ride the centring",
+      app.hbs == [[2, 2, 2, 2]], str(app.hbs))
 app.goto(1)
 check("...in the second frame too",
       app._read_px(1, 0) == exp565(SCOL[1]) and app._read_px(5, 0)[3] == 0,
@@ -1311,6 +1321,59 @@ check("scale + resize stretches every frame",
       (app.fw, app.fh))
 check("...and the marker scales with it",
       app._read_px(1, 1) == BLACK, app._read_px(1, 1))
+# ...and so does the box: 6x6 halved puts (2,2,2,2) at (1,1,1,1).
+check("...and the hitboxes stretch by the same factor",
+      app.hbs == [[1, 1, 1, 1]], str(app.hbs))
+
+# TRIM TO INK — the crop the asset service used to do on the way here,
+# made a button. The box is the UNION over every cel, because a strip's
+# cels must agree about their size: trimming each to its own ink is
+# exactly the registration loss the whole feature exists to avoid.
+#
+# Two cels of 8x8 with ink in DIFFERENT places, so the union is a real
+# union rather than one cel's box: cel 0 holds x2..5 y1..4, cel 1 holds
+# x5..6 y5..6, so the answer is x2..6 by y1..6 — 5x6, origin (2, 1).
+CVT = surfer.image_new(8 * 2, 8, 1)
+CVT.fill(SCOL[0], 2, 1, 4, 4)             # cel 0, inset
+CVT.fill(SCOL[1], 8 + 5, 5, 2, 2)         # cel 1, somewhere else entirely
+app.adopt(CVT, "cvt", {"frames": 2, "fps": 5})
+app.hbs = [[2, 1, 4, 4]]                  # a box drawn round cel 0's ink
+app.hb_sel = 0
+app.tabs.value = 2
+app.frame()
+_r = app.cv_ctl["trim"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("trim crops every cel to the UNION box",
+      (app.fw, app.fh, app.frames) == (5, 6, 2),
+      (app.fw, app.fh, app.frames))
+check("...and the fields say the new shape",
+      (app.cv_w.text, app.cv_h.text) == ("5", "6"),
+      (app.cv_w.text, app.cv_h.text))
+# cel 0's ink started at (2,1) and the origin moved there, so it is at
+# (0,0) now — and (4,0), which was the padding at x6, is empty ground.
+check("...with the ink moved to the new origin",
+      app._read_px(0, 0) == exp565(SCOL[0]), app._read_px(0, 0))
+check("...and the cropped edge really is transparent",
+      app._read_px(4, 0)[3] == 0, app._read_px(4, 0))
+app.goto(1)
+check("...the OTHER cel keeping its own place in the box",
+      app._read_px(3, 4) == exp565(SCOL[1])
+      and app._read_px(0, 0)[3] == 0, app._read_px(3, 4))
+app.goto(0)
+# The boxes are in cel coordinates, so an origin that moves without
+# them puts every one out by exactly the padding that was removed.
+check("...and the hitboxes ride the crop", app.hbs == [[0, 0, 4, 4]],
+      str(app.hbs))
+check("...everything marked unsaved, undo dropped", app.dirty_doc
+      and not app.undo_stack, len(app.undo_stack))
+# Trimming what has no padding must say so rather than quietly
+# rebuilding the document — a no-op that clears the undo stack is worse
+# than no button at all.
+app._put_px(0, 0, (0, 0, 0, 255))
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("a second trim finds nothing and says so",
+      (app.fw, app.fh) == (5, 6) and "nothing to trim" in app.note_text,
+      "%s %r" % ((app.fw, app.fh), app.note_text))
 
 # The DESTRUCTIVE rotate: 45 by nearest-neighbour, in place. A 9x9
 # with the centre marked and one arm three up: the centre survives any
@@ -1332,6 +1395,102 @@ check("...moves the arm off its old spot",
       app._read_px(4, 1) != BLACK, app._read_px(4, 1))
 check("...to the diagonal, where 45 degrees puts it",
       app._read_px(6, 2) == BLACK, app._read_px(6, 2))
+
+
+# ...AND ANY ANGLE, TYPED. The field must reach the SAME code as the
+# button, so the check is that a fresh 9x9 typed `45` lands the arm on
+# the same (6,2) the button just did — a second implementation would
+# have to be wrong in exactly the same way to pass this.
+def type_angle(s):
+    _f = app.cv_ctl["angle"]
+    tap(_f[0] + _f[2] // 2, _f[1] + _f[3] // 2)
+    for _ in range(10):
+        feed(surfer.KEY_BACKSPACE)
+    for _ch in s:
+        feed(surfer.KEY_TEXT, _ch)
+    app.frame()
+
+
+def turn():
+    _r = app.cv_ctl["turn"]
+    tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+
+
+def fresh9():
+    _i = surfer.image_new(9, 9, 1)
+    _i.fill(SCOL[2])
+    app.adopt(_i, "cvf")
+    app._put_px(4, 4, (0, 0, 0, 255))
+    app._put_px(4, 1, (0, 0, 0, 255))
+    app._edited()
+
+
+# A REFUSAL MUST NOT TOUCH THE ART. Both of them run before anything
+# valid does, so a silent turn would show up as a marker off its spot.
+fresh9()
+type_angle("abc")
+turn()
+check("a typed angle that is not a number is refused",
+      app._read_px(4, 1) == BLACK and "not an angle" in app.note_text,
+      app.note_text)
+type_angle("200")
+turn()
+check("...and one past 180 says the range rather than wrapping",
+      app._read_px(4, 1) == BLACK and "-180 to 180" in app.note_text,
+      app.note_text)
+type_angle("0")
+turn()
+check("...and 0 is no turn at all", app._read_px(4, 1) == BLACK
+      and "no turn" in app.note_text, app.note_text)
+type_angle("45")
+turn()
+check("a typed 45 lands where the 45 BUTTON landed",
+      app._read_px(6, 2) == BLACK and app._read_px(4, 4) == BLACK,
+      app._read_px(6, 2))
+# A FLOAT IS THE POINT OF THE FIELD — and the message must not print it
+# as an int, or 22.5 and 22 read identically after the fact.
+fresh9()
+type_angle("22.5")
+turn()
+check("a fractional angle turns, and says the fraction",
+      "22.5 degrees" in app.note_text and (app.fw, app.fh) == (9, 9),
+      app.note_text)
+# A RIGHT ANGLE TYPED IS THE EXACT PATH, not a nearest-neighbour
+# version of it: cv_rot normalises first, so the field cannot offer a
+# worse 90 than the button next to it. The exact path is the one that
+# reports the new canvas size.
+fresh9()
+type_angle("-90")
+turn()
+check("a typed right angle takes the LOSSLESS path",
+      "now 9x9" in app.note_text, app.note_text)
+check("...and -90 is the 270 turn, put where the transpose says",
+      app._read_px(1, 4) == BLACK, app._read_px(1, 4))
+# ENTER COMMITS THE FIELD YOU ARE IN. In the angle box that is a turn;
+# an Enter that always resized would reshape the document from the
+# rotate row.
+fresh9()
+type_angle("180")
+feed(surfer.KEY_ENTER)
+app.frame()
+app.frame()
+check("Enter in the angle box turns instead of resizing",
+      (app.fw, app.fh) == (9, 9) and "rotated" in app.note_text,
+      "%s %r" % ((app.fw, app.fh), app.note_text))
+check("...180 putting the arm opposite the centre",
+      app._read_px(4, 7) == BLACK, app._read_px(4, 7))
+# ...and the SIZE fields still resize, which is the half a focus bug
+# would break silently.
+_f = app.cv_ctl["width"]
+tap(_f[0] + _f[2] // 2, _f[1] + _f[3] // 2)
+for _ in range(6):
+    feed(surfer.KEY_BACKSPACE)
+feed(surfer.KEY_TEXT, "7")
+feed(surfer.KEY_ENTER)
+app.frame()
+app.frame()
+check("...while Enter in the width box still resizes", app.fw == 7,
+      (app.fw, app.fh))
 
 # A SINGLE frame has no strip to agree with, so a quarter turn is the
 # exact transpose: a 4x6 becomes a 6x4 with every pixel kept — the
