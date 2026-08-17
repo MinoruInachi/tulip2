@@ -43,10 +43,44 @@ surfer.init(ui.W, ui.H)
 ui.UIScreen("host").present()
 
 DRAWER = "/tmp/tulip_pixie_test"
+
+
+def _wipe(d):
+    """A FRESH DRAWER EVERY RUN, and it was not one.
+
+    Every fixture this file writes stayed there for the next run, so
+    the Files dialog's listing depended on how many times the test had
+    been run before — and the row a tap lands on with it. It survived
+    only because nothing had pushed the listing past the window the
+    picker draws; adding ONE more fixture did, and `ship.png` scrolled
+    off the bottom. What that looks like from the outside is four
+    unrelated failures in the dialog's own checks, on a change that
+    never went near it.
+
+    MicroPython has no `os.walk` and `remove` refuses a directory, so
+    the failure IS the recursion.
+    """
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return
+    for n in names:
+        p = d + "/" + n
+        try:
+            os.remove(p)
+        except OSError:
+            _wipe(p)
+            try:
+                os.rmdir(p)
+            except OSError:
+                pass
+
+
 try:
     os.mkdir(DRAWER)
 except OSError:
     pass
+_wipe(DRAWER)
 # A real PNG on disk, so the Files half opens something surfer decoded
 # rather than something this test built.
 SRC = "assets/kenney/playerShip1_blue.png"
@@ -1561,9 +1595,9 @@ check("...the turn having happened", app._read_px(6, 2) == BLACK
       and app._read_px(4, 1) != BLACK, app._read_px(6, 2))
 # THROUGH THE REAL TOUCH QUEUE: a handler on the plate's rect instead
 # of the group leaves the word dead and looks identical in a picture.
-_b = app.note_ctl["Revert"]
+_b = app.note_ctl["Undo Rotate"]
 tap(_b[0] + _b[2] // 2, _b[1] + _b[3] // 2)
-check("Revert puts the pixels back where they were",
+check("Undo Rotate puts the pixels back where they were",
       app._read_px(4, 1) == BLACK and app._read_px(6, 2) != BLACK,
       app._read_px(4, 1))
 check("...and says so, with the offer spent", "reverted" in app.note_text
@@ -1707,6 +1741,50 @@ tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
 check("discard throws the edits away and opens the blank",
       not app.sheet and app._read_px(1, 1)[3] == 0,
       app._read_px(1, 1))
+
+# ------------------------------------------------- Revert
+# The top bar's red one: everything since the last save, gone. It is
+# the only control in that bar that can only LOSE work, so the whole
+# feature is the question in front of it — and the question has to be
+# answerable by a finger, which means the buttons are tapped through
+# the real queue rather than called.
+REV = DRAWER + "/revert.png"
+_ri = surfer.image_new(6, 6, 1)
+_ri.fill(SCOL[3])
+with open(REV, "wb") as f:
+    f.write(surfer.write_png(_ri))
+_ri.destroy()
+app.open_file(REV)
+_saved = app._read_px(2, 2)
+app._put_px(2, 2, (0, 0, 0, 255))         # an edit worth losing
+app._edited()
+_b = app.bar_ctl["Revert"]
+tap(_b[0] + _b[2] // 2, _b[1] + _b[3] // 2)
+check("Revert asks before it acts", bool(app.sheet)
+      and "revert" in app.sheet_ctl, list(app.sheet_ctl))
+_r = app.sheet_ctl["cancel"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("...and cancel keeps every edit",
+      not app.sheet and app._read_px(2, 2) == BLACK, app._read_px(2, 2))
+# ...THROUGH THE REAL DISPATCH, because the yes button is DRAWN — a
+# handler on its rect rather than its group leaves the word dead and
+# looks identical in a picture.
+tap(_b[0] + _b[2] // 2, _b[1] + _b[3] // 2)
+_r = app.sheet_ctl["revert"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("...and revert puts the FILE back",
+      not app.sheet and app._read_px(2, 2) == _saved,
+      (app._read_px(2, 2), _saved))
+check("...leaving nothing unsaved and nothing to undo",
+      not app.dirty_doc and not app.undo_stack,
+      (app.dirty_doc, len(app.undo_stack)))
+# A PICTURE WITH NO FILE IS TOLD, not asked: a dialog whose yes can do
+# nothing is worse than the sentence saying why.
+app.new_doc()
+tap(_b[0] + _b[2] // 2, _b[1] + _b[3] // 2)
+check("Revert on an unsaved picture says so instead of asking",
+      not app.sheet and "nothing saved yet" in app.note_text,
+      app.note_text)
 
 # ------------------------------------------------- the Hitboxes tab
 # The file's collision boxes: dragged out on the grid through

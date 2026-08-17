@@ -432,6 +432,7 @@ class Pixie(ui.App):
         self.cv_ang = None                # ...and the free-rotate angle
         self.note_undo = None      # (doc_gen, fn) while Revert is offered
         self.note_ctl = {}         # the plate's buttons, for a test's finger
+        self.bar_ctl = {}          # ...and the top bar's drawn one
         self.note_x = self.note_rev = None
         # WHETHER THE TWO BUTTONS ARE UP. `hidden` is write-only on a
         # node, so what was drawn is remembered rather than read back —
@@ -516,8 +517,15 @@ class Pixie(ui.App):
         sa = surfer.button(294, 6, 96, 32, "Save as")
         sa.callback = lambda _v: self.ask("saveas")
         root.add(sa)
+        # REVERT IS RED AND IT IS LAST, after the three that WRITE. It
+        # throws away everything since the last save, so it is drawn
+        # rather than a surfer button (whose style is baked art and has
+        # no colour) and it asks before it acts — the only control in
+        # this bar that can lose work rather than keep it.
+        self._flat_btn(root, 398, 6, 96, 32, "Revert", C_WARN, "revert",
+                       ctl=self.bar_ctl)
 
-        self.head = surfer.label("pixie", 410, 12, C_TEXT, ui.FONT_MID)
+        self.head = surfer.label("pixie", 506, 12, C_TEXT, ui.FONT_MID)
         root.add(self.head)
 
         # THE LEFT COLUMN IS TABS — Animation, Edit, Canvas. The widget
@@ -645,8 +653,12 @@ class Pixie(ui.App):
         pw = BOX_W - 24
         self.note_x = self._note_btn(pw - NOTE_BTN - 3, "x", NOTE_BTN,
                                      C_PANE, "note_dismiss")
+        # "Undo Rotate" rather than "Revert", because the top bar has a
+        # Revert and it means something much bigger — the whole file,
+        # back to its last save. Two red buttons on one screen must not
+        # both be called the same thing.
         self.note_rev = self._note_btn(pw - NOTE_BTN - 7 - NOTE_REV_W,
-                                       "Revert", NOTE_REV_W, C_WARN,
+                                       "Undo Rotate", NOTE_REV_W, C_WARN,
                                        "note_revert")
         self.note_g.hidden = True
         root.add(self.note_g)
@@ -670,17 +682,21 @@ class Pixie(ui.App):
         self.say("Files... to open a picture, or pick one in atlas",
                  hold=True)
 
-    def _note_btn(self, x, lbl, w, col, ask):
-        """One button on the status plate: a GROUP with the handler on
-        the group, never a rect with a label stacked over it — a hit
-        walks UP, so the letters would be dead and it looks identical
-        in a screenshot. surfer's own button takes no colour (its style
-        is baked art), and Revert has to be red, so it is drawn."""
-        g = surfer.group(x, (NOTE_H - NOTE_BTN) // 2)
-        g.set_clip(w, NOTE_BTN)
-        g.add(surfer.rect(0, 0, w, NOTE_BTN, col))
-        t = surfer.label(lbl, 0, (NOTE_BTN - 17) // 2, C_TEXT,
-                         ui.FONT_SMALL)
+    def _flat_btn(self, host, x, y, w, h, lbl, col, ask,
+                  ctl=None, ox=0, oy=0):
+        """A DRAWN button: a GROUP with the handler on the group, never
+        a rect with a label stacked over it — a hit walks UP, so the
+        letters would be dead and it looks identical in a screenshot.
+
+        surfer's own button bakes its style, so anything that has to be
+        a particular COLOUR has to be drawn; both of this app's red ones
+        are. `ox`/`oy` are the host's screen origin, because a control
+        rect is reported for a test's finger and a group's coordinates
+        are its parent's."""
+        g = surfer.group(x, y)
+        g.set_clip(w, h)
+        g.add(surfer.rect(0, 0, w, h, col))
+        t = surfer.label(lbl, 0, (h - 17) // 2, C_TEXT, ui.FONT_SMALL)
         t.x_pos = (w - t.w) // 2
         g.add(t)
 
@@ -688,11 +704,18 @@ class Pixie(ui.App):
             if phase == surfer.TOUCH_UP:
                 self.ask(ask)
         g.on_touch = touch
+        host.add(g)
+        if ctl is not None:
+            ctl[lbl] = (ox + x, oy + y, w, h)
+        return g
+
+    def _note_btn(self, x, lbl, w, col, ask):
+        """One of the status plate's two, hidden until an op offers it."""
+        g = self._flat_btn(self.note_g, x, (NOTE_H - NOTE_BTN) // 2,
+                           w, NOTE_BTN, lbl, col, ask,
+                           ctl=self.note_ctl, ox=BOX_X + 12,
+                           oy=BOX_Y + 12)
         g.hidden = True
-        self.note_g.add(g)
-        self.note_ctl[lbl] = (BOX_X + 12 + x,
-                              BOX_Y + 12 + (NOTE_H - NOTE_BTN) // 2,
-                              w, NOTE_BTN)
         return g
 
     def say(self, s, hold=False, revert=None):
@@ -2960,6 +2983,68 @@ class Pixie(ui.App):
         self.ui.add(panel)
         self.sheet = [scrim, panel]
 
+    def open_revertconfirm(self):
+        """Are you sure? — asked where the answer can be TAPPED, the
+        editor's quit dialog's reasoning and New's.
+
+        This is the one control in the bar that can only lose work, and
+        it loses ALL of it since the last save — not a stroke, not a
+        turn, the document. Nothing on this machine undoes that
+        afterwards, so the question is the whole feature."""
+        if self.sheet:
+            return
+        pw, ph = 460, 140
+        px = (W - pw) // 2
+        py = max(BAR_H + 8, (H - ph) // 2)
+        scrim = surfer.group(0, 0)
+        scrim.set_clip(W, H)
+
+        def scrim_touch(phase, _x, _y):
+            if phase == surfer.TOUCH_UP:
+                self.ask("sheet_off")
+        scrim.on_touch = scrim_touch
+        self.ui.add(scrim)
+        panel = surfer.group(px, py)
+        panel.add(surfer.rect(0, 0, pw, ph, C_GRID))
+        panel.add(surfer.rect(2, 2, pw - 4, ph - 4, C_TOP))
+        panel.add(surfer.label("Are you sure?", 14, 12, C_TEXT,
+                               ui.FONT_MID))
+        panel.add(surfer.label("This will revert to your last save.",
+                               14, 44, C_DIM, ui.FONT_SMALL))
+        # THE FILE IS NAMED, because "your last save" is a promise about
+        # a particular one and the bar's title is the only other place
+        # it appears.
+        panel.add(surfer.label(self.path or "", 14, 66, C_DIM,
+                               ui.FONT_SMALL))
+        cn = surfer.button(14, ph - 52, 140, 40, "cancel")
+        cn.callback = lambda _v: self.ask("sheet_off")
+        panel.add(cn)
+        self.sheet_ctl["cancel"] = (px + 14, py + ph - 52, 140, 40)
+        # ...and the one that acts is RED here too, the same red as the
+        # button that opened it: a confirm whose yes looks like its no
+        # is a confirm nobody reads.
+        self._flat_btn(panel, pw - 154, ph - 52, 140, 40, "revert",
+                       C_WARN, "revert_go", ctl=self.sheet_ctl,
+                       ox=px, oy=py)
+        self.ui.add(panel)
+        self.sheet = [scrim, panel]
+
+    def revert_doc(self):
+        """Back to what is on the disk. Everything since is gone.
+
+        `open_file` is the whole implementation, and that is the point:
+        reverting IS opening it again, so the frame count, the hitboxes
+        and the Animation chunk all come back off the file rather than
+        being unwound from what is in memory."""
+        p = self.path
+        if not p:
+            return
+        if self.open_file(p):
+            self.dirty_doc = False
+            self._undo_clear()
+            self.say("reverted to the last save of %s"
+                     % p.rsplit("/", 1)[-1])
+
     def _sas_say(self, s):
         self.sas_note_text = s
         if self.sas_note is not None:
@@ -3557,6 +3642,21 @@ class Pixie(ui.App):
                     # A blank has no file to save into: hand the person
                     # to Save As instead, and New is one tap away after.
                     self.open_saveas()
+            elif what == "revert":
+                # NOTHING TO REVERT TO is said rather than asked. A
+                # dialog whose yes cannot do anything is worse than the
+                # sentence explaining why — and a picture that has never
+                # been saved (a blank, or one atlas handed over) has no
+                # file behind it at all.
+                if not self.path:
+                    self.say("nothing saved yet - Save as gives it a file")
+                elif self.art is None:
+                    self.say("nothing open")
+                else:
+                    self.open_revertconfirm()
+            elif what == "revert_go":
+                self.close_sheet()
+                self.revert_doc()
             elif what == "saveas":
                 self.open_saveas()
             elif what == "saveas_go":

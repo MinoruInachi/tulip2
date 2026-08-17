@@ -1759,9 +1759,27 @@ most of the screen, on the right, with the zoom's +/- FLOATING on its
 bottom-right corner (where a thumb already is; a contact starting on
 them is excluded from the box's gesture ownership, or a tap on + would
 also paint). The top bar is file operations only — New, Files, Save,
-Save as; New opens a blank 32x32 behind an unsaved-changes
+Save as, Revert; New opens a blank 32x32 behind an unsaved-changes
 confirmation (cancel / discard / save + new) when there is work to
-lose, and straight through when there is not. The
+lose, and straight through when there is not.
+
+**REVERT IS RED, IT IS LAST, AND IT ASKS.** It is the only control in
+that bar that can only LOSE work — everything since the last save, not
+a stroke and not a turn but the document — and nothing on this machine
+undoes it afterwards, so the question in front of it (`Are you sure?
+This will revert to your last save.`, over cancel and a red revert) is
+the whole feature rather than politeness. Three things follow. It is
+DRAWN, like the plate's `Undo Rotate`, because surfer's button bakes
+its style and has no colour — and a drawn button is a GROUP with the
+handler on the group, never a rect with a label stacked over it. Its
+YES is red as well, the same red as the button that opened it: a
+confirm whose yes looks like its no is a confirm nobody reads. And a
+picture with NO FILE — a blank, or one atlas handed over — is TOLD
+rather than asked, because a dialog whose yes can do nothing is worse
+than the sentence saying why. The implementation is `open_file(path)`
+and nothing else, which is the point: reverting IS opening it again,
+so the frame count, the hitboxes and the Animation chunk all come back
+off the file rather than being unwound from memory. The
 **Animation** tab is the reference view (the WHOLE picture, at its own
 size where it fits the pane and scaled DOWN where it does not, because
 a pane that clips lies about how much picture there is: the bird
@@ -1849,8 +1867,11 @@ Three decisions:
   from what was asked, and not something undo keeps.
 
 **AND A DESTRUCTIVE TURN CARRIES ITS OWN WAY BACK, ON THE PLATE.** The
-status plate now takes an `X` and a red `Revert` (`say(..., revert=fn)`),
-and the rotate is its one caller. Four things it had to get right:
+status plate now takes an `X` and a red `Undo Rotate` (`say(...,
+revert=fn)`), and the rotate is its one caller. It is named for what it
+undoes rather than "Revert", because the top bar has a `Revert` and that
+one means the whole FILE — two red buttons on one screen may not share a
+word. Four things it had to get right:
 
 - **THE STROKE STACK CANNOT SERVE HERE.** `_cel_map` rebuilds the strip
   through `_replace_art`, which CLEARS the undo stack — correctly, since
