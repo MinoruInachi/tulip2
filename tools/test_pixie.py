@@ -1535,6 +1535,75 @@ check("a held message stays up", app.note_text == "held guidance",
       app.note_text)
 app.unsay()
 
+# ---- ...and a DESTRUCTIVE op offers its own way back ----------------
+# The stroke undo stack cannot serve here: _cel_map rebuilds the strip
+# and _replace_art clears the stack, so by the time the message is on
+# screen there is nothing in it to pop. The plate carries the op's own
+# snapshot, and it must not time out — an offer that expires while you
+# are looking at what it did is not an offer.
+fresh9()
+app.tabs.value = 2
+app.frame()
+_r = app.cv_ctl["45"]
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("a destructive rotate offers Revert", app.note_undo is not None
+      and app.note_acts,
+      app.note_text)
+check("...and the undo stack really is empty, so this is the only way",
+      not app.undo_stack, len(app.undo_stack))
+ui._frame_dt = lambda: 400
+for _ in range(12):                       # 4.8 s of app time
+    ui.tick()
+ui._frame_dt = _dt
+check("...and the offer does NOT time out", app.note_undo is not None
+      and app.note_text != "", app.note_text)
+check("...the turn having happened", app._read_px(6, 2) == BLACK
+      and app._read_px(4, 1) != BLACK, app._read_px(6, 2))
+# THROUGH THE REAL TOUCH QUEUE: a handler on the plate's rect instead
+# of the group leaves the word dead and looks identical in a picture.
+_b = app.note_ctl["Revert"]
+tap(_b[0] + _b[2] // 2, _b[1] + _b[3] // 2)
+check("Revert puts the pixels back where they were",
+      app._read_px(4, 1) == BLACK and app._read_px(6, 2) != BLACK,
+      app._read_px(4, 1))
+check("...and says so, with the offer spent", "reverted" in app.note_text
+      and app.note_undo is None and not app.note_acts, app.note_text)
+
+# X DISMISSES WITHOUT REVERTING — the two buttons are not two spellings
+# of the same thing, which is the failure a screenshot cannot show.
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+_b = app.note_ctl["x"]
+tap(_b[0] + _b[2] // 2, _b[1] + _b[3] // 2)
+check("X takes the plate down and KEEPS the turn",
+      app.note_text == "" and app.note_undo is None
+      and app._read_px(6, 2) == BLACK, app._read_px(6, 2))
+
+# An ordinary message wears neither button.
+app.say("just a sentence")
+check("a plain message offers nothing to press", app.note_undo is None
+      and not app.note_acts, app.note_text)
+
+# ...AND A REVERT BELONGS TO ITS DOCUMENT. Opening another picture of
+# the SAME shape and then pressing Revert would paste the old drawing
+# into the new one, and the cel-size check cannot see it — 9x9 is 9x9.
+# So the offer is WITHDRAWN when a picture is adopted.
+fresh9()
+tap(_r[0] + _r[2] // 2, _r[1] + _r[3] // 2)
+check("...offered on the first picture", app.note_undo is not None)
+fresh9()                                  # a second 9x9, same dimensions
+check("opening another picture withdraws the offer",
+      app.note_undo is None and not app.note_acts, app.note_text)
+# ...and the stamp behind it, which is the guard for a path nobody has
+# thought of: a stale offer restored by hand is refused rather than
+# pasting one picture into another.
+app.note_undo = (app.doc_gen - 1, lambda: True)
+app.note_revert()
+check("...and a stale one is refused even if it is pressed",
+      "different picture" in app.note_text, app.note_text)
+app.unsay()
+app.tabs.value = 1
+app.frame()
+
 # ------------------------------------------------- art.image_anim
 # The same job from CODE: a bare sheet the CALLER slices, for an app
 # that ships one rather than a person looking at one. A filmstrip walks

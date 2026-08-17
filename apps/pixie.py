@@ -231,7 +231,15 @@ CV_MAX = 512             # a side, in pixels; frames multiply the width
 # for a button that saves a drawing.
 UNDO_MAX = 12
 
-NOTE_H = 34              # the status plate over the grid box
+# The status plate over the grid box. 48 rather than 34 because it can
+# now carry BUTTONS — a destructive op offers Revert there — and nothing
+# in this machine puts a control under 40 px on purpose: 42 is 6.3 mm on
+# the 169 dpi panel, the editor dialog's row and rally's badge. A plate
+# that changed height with its contents would mean two of them, since a
+# rect cannot be resized.
+NOTE_H = 48
+NOTE_BTN = 42            # the X and the Revert, inside it
+NOTE_REV_W = 104
 NOTE_MS = 3500           # ...and how long a timed message stays up
 
 # A cell you can hit. The panel is 1024x600 over 7 inches — 169 dpi, so a
@@ -276,6 +284,7 @@ C_MARK = surfer.rgb(252, 211, 77)  # the viewport outline on the native pane
 C_CHK_A = surfer.rgb(150, 150, 158)
 C_CHK_B = surfer.rgb(108, 108, 118)
 C_SEL = surfer.rgb(64, 92, 148)   # the selected tool's plate
+C_WARN = surfer.rgb(198, 64, 64)  # Revert: the one button that undoes
 # The hitbox outlines, as the overlay's ARGB bytes (little-endian BGRA).
 # Green for a box and the accent for the one the controls act on —
 # SOLID rather than marching, because the ants mean "about to act on
@@ -421,6 +430,17 @@ class Pixie(ui.App):
         self.anim_ctl = {}        # Play/Cels rects, for a test's finger
         self.cv_w = self.cv_h = None      # the Canvas tab's two fields
         self.cv_ang = None                # ...and the free-rotate angle
+        self.note_undo = None      # (doc_gen, fn) while Revert is offered
+        self.note_ctl = {}         # the plate's buttons, for a test's finger
+        self.note_x = self.note_rev = None
+        # WHETHER THE TWO BUTTONS ARE UP. `hidden` is write-only on a
+        # node, so what was drawn is remembered rather than read back —
+        # taskbar.layout()'s answer to the same problem.
+        self.note_acts = False
+        # WHICH PICTURE IS OPEN, as a number. A pending Revert holds
+        # pixels belonging to ONE document, and the shape check alone
+        # cannot tell a 64x64 from another 64x64.
+        self.doc_gen = 0
         self.cv_focus = None      # ...and which one the keys feed
         self.cv_ctl = {}          # Canvas controls, for a test's finger
         # The Hitboxes tab: the file's collision boxes, [x, y, w, h]
@@ -617,6 +637,17 @@ class Pixie(ui.App):
         self.note = surfer.label("", 10, (NOTE_H - 22) // 2, C_TEXT,
                                  ui.FONT_MID)
         self.note_g.add(self.note)
+        # ...AND A DESTRUCTIVE OP GETS TWO BUTTONS ON IT. They are built
+        # once and hidden (midicontrol's rule — `hidden` is write-only,
+        # so what is up is remembered rather than read back), because a
+        # plate rebuilt per message is node churn on something that
+        # appears on every save.
+        pw = BOX_W - 24
+        self.note_x = self._note_btn(pw - NOTE_BTN - 3, "x", NOTE_BTN,
+                                     C_PANE, "note_dismiss")
+        self.note_rev = self._note_btn(pw - NOTE_BTN - 7 - NOTE_REV_W,
+                                       "Revert", NOTE_REV_W, C_WARN,
+                                       "note_revert")
         self.note_g.hidden = True
         root.add(self.note_g)
 
@@ -639,18 +670,59 @@ class Pixie(ui.App):
         self.say("Files... to open a picture, or pick one in atlas",
                  hold=True)
 
-    def say(self, s, hold=False):
+    def _note_btn(self, x, lbl, w, col, ask):
+        """One button on the status plate: a GROUP with the handler on
+        the group, never a rect with a label stacked over it — a hit
+        walks UP, so the letters would be dead and it looks identical
+        in a screenshot. surfer's own button takes no colour (its style
+        is baked art), and Revert has to be red, so it is drawn."""
+        g = surfer.group(x, (NOTE_H - NOTE_BTN) // 2)
+        g.set_clip(w, NOTE_BTN)
+        g.add(surfer.rect(0, 0, w, NOTE_BTN, col))
+        t = surfer.label(lbl, 0, (NOTE_BTN - 17) // 2, C_TEXT,
+                         ui.FONT_SMALL)
+        t.x_pos = (w - t.w) // 2
+        g.add(t)
+
+        def touch(phase, _tx, _ty):
+            if phase == surfer.TOUCH_UP:
+                self.ask(ask)
+        g.on_touch = touch
+        g.hidden = True
+        self.note_g.add(g)
+        self.note_ctl[lbl] = (BOX_X + 12 + x,
+                              BOX_Y + 12 + (NOTE_H - NOTE_BTN) // 2,
+                              w, NOTE_BTN)
+        return g
+
+    def say(self, s, hold=False, revert=None):
         """A sentence on the plate. Timed by default; `hold=True` for a
         message that IS the screen's guidance (an empty pixie's "Files...
         to open", a fetch in flight) and goes away only when something
-        replaces it."""
+        replaces it.
+
+        **`revert` IS AN OFFER, AND AN OFFER MAY NOT TIME OUT.** Pass a
+        callable and the plate holds until it is answered, wearing an X
+        and a red Revert. That is what a DESTRUCTIVE op needs and the
+        four-second timer cannot give: a 45-degree turn drops and
+        doubles pixels, `_replace_art` clears the undo stack under it,
+        and by the time you have looked at the result the sentence
+        telling you what happened has gone.
+
+        It is stamped with the DOCUMENT it belongs to, because the
+        pixels it would put back are this picture's: opening another
+        one of the same shape and then tapping Revert would otherwise
+        paste the old drawing into the new."""
         self.note_text = s
         self.note.set_text(s)
         self.note_g.hidden = False
+        self.note_undo = (self.doc_gen, revert) if revert else None
+        self.note_acts = revert is not None
+        self.note_x.hidden = self.note_rev.hidden = revert is None
         if self.note_t is not None:
             self.note_t.cancel()
             self.note_t = None
-        if not hold:
+        if not hold and revert is None:
             self.note_t = self.ui.after(NOTE_MS, self.unsay)
 
     def unsay(self):
@@ -658,7 +730,24 @@ class Pixie(ui.App):
             self.note_t.cancel()
             self.note_t = None
         self.note_g.hidden = True
+        self.note_x.hidden = self.note_rev.hidden = True
+        self.note_acts = False
+        self.note_undo = None
         self.note_text = ""
+
+    def note_revert(self):
+        """The plate's red button. It is the OP's own undo, not the
+        stroke stack's — a whole-document rebuild clears that stack, so
+        by the time this is offered there is nothing in it to pop."""
+        u = self.note_undo
+        if u is None:
+            return
+        gen, fn = u
+        self.note_undo = None
+        if gen != self.doc_gen or not fn():
+            self.say("that was a different picture - nothing reverted")
+            return
+        self.say("reverted")
 
     def fetch(self, hand):
         """Pull the sprite atlas handed us out of the asset service.
@@ -776,6 +865,14 @@ class Pixie(ui.App):
         draws from freed memory — and MicroPython exits with status 0 and
         no traceback anywhere."""
         self.drop_art()
+        # A NEW PICTURE, so an offer on the plate is about a document
+        # that is no longer open: it is WITHDRAWN here rather than left
+        # to the stamp check in note_revert, which stays as the guard
+        # for a path nobody has thought of. Leaving it up would offer to
+        # put one picture's pixels into another of the same shape.
+        self.doc_gen += 1
+        if self.note_undo is not None:
+            self.unsay()
         # THE DOCUMENT IS ALWAYS ARGB, converted at the door: the Edit
         # tab writes pixels with alpha, and one uniform format beats a
         # format test in every drawing call. blit converts (probed).
@@ -1597,9 +1694,18 @@ class Pixie(ui.App):
             self.say("rotated %s degrees - now %dx%d"
                      % (_deg(deg), self.fw, self.fh))
             return
+        # THE SNAPSHOT COMES FIRST, and it is the only way back. This
+        # is the lossy path — 45 degrees drops and doubles pixels, and
+        # two of them do not make a clean 90 — and `_cel_map` rebuilds
+        # the whole strip, which CLEARS the stroke undo stack. So the
+        # plate carries the op's own undo, held until it is answered.
+        # One cel, not the strip: the turn is in place, so nothing
+        # outside this cel moved.
+        snap = self._snap_cel()
         self._cel_map(self._rot_inv(deg))
         self.say("rotated frame %d by %s degrees"
-                 % (self.cel + 1, _deg(deg)))
+                 % (self.cel + 1, _deg(deg)),
+                 revert=lambda: self._restore_cel(snap))
 
     def cv_free(self):
         """The typed angle. -180..180, floats included.
@@ -2027,13 +2133,18 @@ class Pixie(ui.App):
         self.snap = None
         self.touched = False
 
-    def undo(self):
-        if self.art is None or not self.undo_stack:
-            self.say("nothing to undo")
-            return
-        cel, dims, px = self.undo_stack.pop()
-        if dims != (self.fw, self.fh) or cel >= self.frames:
-            return               # unreachable while _undo_clear holds
+    def _restore_cel(self, snap):
+        """Put a `_snap_cel` back. -> False if it cannot be, which is
+        the whole guard: a snapshot names a cel and a cel size, and the
+        document may have been reshaped since.
+
+        ONE restore, shared by the stroke stack's undo and by the
+        plate's Revert, because two of these agree exactly until
+        somebody fixes a bug in one of them."""
+        cel, dims, px = snap
+        if self.art is None or dims != (self.fw, self.fh) \
+                or cel >= self.frames:
+            return False
         # Stand on the cel being restored, or an undo of a stroke made
         # two cels ago changes pixels nobody is looking at.
         self.cel = cel
@@ -2049,6 +2160,14 @@ class Pixie(ui.App):
         self.reflatten()
         self.build_strip()
         self.dirty = True
+        return True
+
+    def undo(self):
+        if self.art is None or not self.undo_stack:
+            self.say("nothing to undo")
+            return
+        if not self._restore_cel(self.undo_stack.pop()):
+            return               # unreachable while _undo_clear holds
         self.say("undone - %d more" % len(self.undo_stack))
 
     def _cel_at(self, x, y):
@@ -3389,6 +3508,10 @@ class Pixie(ui.App):
                 self.cv_trim()
             elif what == "cv_free":
                 self.cv_free()
+            elif what == "note_revert":
+                self.note_revert()
+            elif what == "note_dismiss":
+                self.unsay()
             elif what == "cv_rot":
                 self.cv_rot(arg)
             elif what == "cv_flip":

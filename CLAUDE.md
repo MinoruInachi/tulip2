@@ -1818,7 +1818,39 @@ Three decisions:
   is worse than one that says what it takes.
 - **Enter commits the field you are IN.** It always meant `resize`,
   which from the rotate row would reshape the document — a long way
-  from what was asked, and not something undo keeps. On this tab the
+  from what was asked, and not something undo keeps.
+
+**AND A DESTRUCTIVE TURN CARRIES ITS OWN WAY BACK, ON THE PLATE.** The
+status plate now takes an `X` and a red `Revert` (`say(..., revert=fn)`),
+and the rotate is its one caller. Four things it had to get right:
+
+- **THE STROKE STACK CANNOT SERVE HERE.** `_cel_map` rebuilds the strip
+  through `_replace_art`, which CLEARS the undo stack — correctly, since
+  a snapshot of a cel means nothing once the document is reshaped — so
+  by the time the message is on screen there is nothing to pop. The
+  plate carries the op's own `_snap_cel`, one CEL rather than the strip,
+  because the turn is in place and nothing outside it moved.
+- **AN OFFER MAY NOT TIME OUT.** Every other message on that plate hides
+  itself after `NOTE_MS`; an offer that expires while you are still
+  looking at what it did is not an offer. It holds until the X or the
+  Revert answers it.
+- **AN OFFER BELONGS TO ITS DOCUMENT.** It is stamped with a `doc_gen`
+  and `adopt` withdraws it, because 9x9 is 9x9: the cel-size check that
+  guards undo cannot tell one picture from another of the same shape,
+  and the failure would be one drawing's pixels pasted into another's.
+- **The buttons are DRAWN, and are a GROUP with the handler on the
+  group.** surfer's own button bakes its style, so it has no red; and a
+  handler on the rect with the word stacked over it leaves the word
+  dead and looks identical in a screenshot — the settings-font-list bug,
+  which is the easiest mistake in this repo to make twice. The plate
+  went 34 px to 48 to hold them at 42 (6.3 mm, the editor dialog's row),
+  since a plate that changed height with its contents would have to be
+  two plates: a rect cannot be resized.
+
+`_restore_cel` is shared by the plate's Revert and by `undo`, because
+two restores agree exactly until somebody fixes a bug in one of them.
+`note_acts` reports whether the buttons are up, `hidden` being
+write-only on a node — `taskbar.layout()`'s answer again. On this tab the
 keyboard feeds the focused field, not the zoom keys — a `4` that
 zoomed the grid while you typed a width would be the tracker's
 column-overloading bug without the tracker's excuse.
