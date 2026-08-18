@@ -238,6 +238,29 @@ app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUIL
 	install_name_tool -change "$$SDL" \
 	    "@executable_path/../Frameworks/$${SDL##*/}" \
 	    "$(APP_DIR)/Contents/MacOS/micropython"
+	@# ...AND THE SDL3 UNDERNEATH IT, when the SDL2 is really
+	@# sdl2-compat -- which is what brew's `sdl2` installs now: an SDL2
+	@# API over SDL3 that it DLOPENS at runtime, trying
+	@# @loader_path/libSDL3.dylib first (read out of the shim's own
+	@# string table). Bundling the shim without the SDL3 under it ships
+	@# an app that dies with "Failed loading SDL3 library." on any
+	@# machine without brew's sdl3 -- reported from the first
+	@# downloaded CI build, which ran fine on the runner that built it.
+	@# The test is the shim's own strings, so a machine whose sdl2 is
+	@# still CLASSIC bundles nothing extra; needing SDL3 and finding
+	@# none is the hard stop the missing-shim case already earns.
+	SDL=$$(otool -L $(MPY_UNIX) | awk '/libSDL2/ {print $$1; exit}'); \
+	if strings -a "$(APP_DIR)/Contents/Frameworks/$${SDL##*/}" \
+	        | grep -q 'libSDL3'; then \
+	    SDL3="$$(brew --prefix sdl3 2>/dev/null)/lib/libSDL3.0.dylib"; \
+	    if [ ! -f "$$SDL3" ]; then \
+	        echo "this SDL2 is sdl2-compat and needs libSDL3," \
+	             "which brew has not got - cannot bundle"; \
+	        exit 1; \
+	    fi; \
+	    cp "$$SDL3" "$(APP_DIR)/Contents/Frameworks/libSDL3.dylib"; \
+	    chmod u+w "$(APP_DIR)/Contents/Frameworks/libSDL3.dylib"; \
+	fi
 	codesign --force --sign - --timestamp=none \
 	    "$(APP_DIR)/Contents/MacOS/micropython" 2>/dev/null || true
 	codesign --force --deep --sign - --timestamp=none "$(APP_DIR)" \
