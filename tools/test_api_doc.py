@@ -278,6 +278,30 @@ ok("synth.adopt", lambda: synth.adopt(10))
 ok("synth.report", lambda: synth.report())
 ok("ticks/seq_tick", lambda: (synth.ticks_ms(), synth.seq_tick()))
 ok("live/limits", lambda: (synth.live(), synth.limits()))
+# Scheduling a SOUND EFFECT. soon() is checked for the property the doc
+# promises rather than a value: strictly ahead of the clock, because an
+# event written AT the current tick is silently dropped.
+ok("synth.soon", lambda: 1 / 0 if synth.soon() <= synth.seq_tick()
+   else None)
+ok("synth.soon offset", lambda: 1 / 0
+   if synth.soon(9) - synth.soon() != 9 else None)
+ok("synth.ms_ticks", lambda: 1 / 0 if synth.ms_ticks(45) < 1 else None)
+ok("synth.patch", lambda: 1 / 0
+   if synth.patch(dict(osc=0, wave=synth.amy.PCM, preset=3)) != "v0w7p3Z"
+   else None)
+# ...and the effect the doc shows, built and played through the group.
+# SENT IMMEDIATELY here, not scheduled: `snd.release()` below happens a
+# few lines later and long before a `soon()` tick would come round, so
+# scheduled events would fire at a synth that no longer exists and amy
+# would print `synth 19 not defined` four times into a passing test.
+# The SCHEDULED form has its own coverage in make test-synth, which
+# drives the clock rather than racing it.
+_coin = synth.Synth(polyphony=1, tag=snd.name,
+                    patch_string=synth.patch(
+                        dict(osc=0, wave=synth.amy.PULSE),
+                        dict(osc=0, bp0="0,1,40,0.6,90,0")))
+ok("a sound effect plays", lambda: (_coin.send(note=83, vel=0.6),
+                                    _coin.send(note=83, vel=0)))
 ok("Group.release", lambda: snd.release())
 
 # --- midi

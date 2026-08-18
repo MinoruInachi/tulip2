@@ -420,6 +420,71 @@ t2.quit()
 check("...and the second quit takes the rest", not t2.hit.live)
 stray.release()
 
+# ---- scheduling a SOUND: soon(), ms_ticks(), patch() --------------------
+# The three bits of boilerplate every app that schedules an effect was
+# writing by hand. What each is FOR is in synth.py; what the test can
+# see is that they agree with what the app would have typed.
+#
+# soon() is the one that costs a note when it is missing: an event
+# written AT the current tick never fires (amy plays an OVERDUE tick
+# immediately, but the tick you are standing on is spent), so this must
+# be strictly ahead of the clock, and its offset must be exact.
+_now = synth.seq_tick()
+check("soon() is ahead of the clock", synth.soon() > _now,
+      "%d vs %d" % (synth.soon(), _now))
+check("...by the same lead the rest of the module clamps to",
+      synth.soon() - synth.seq_tick() == synth._LEAD,
+      synth.soon() - synth.seq_tick())
+check("...and an offset is exact, so two events keep their gap",
+      synth.soon(9) - synth.soon() == 9, synth.soon(9) - synth.soon())
+
+# ms_ticks is MUSICAL, which is the thing to know about for an effect:
+# the same milliseconds are more ticks at a faster tempo.
+_was = synth.tempo()
+synth.tempo(108)
+_slow = synth.ms_ticks(45)
+synth.tempo(216)
+_fast = synth.ms_ticks(45)
+synth.tempo(_was)
+check("ms_ticks follows the tempo", _fast > _slow,
+      "%d at 108, %d at 216" % (_slow, _fast))
+check("...and never rounds a real duration to nothing",
+      synth.ms_ticks(1) >= 1, synth.ms_ticks(1))
+
+# patch() exists so an app never contains a wire string. The check that
+# matters is that it is the SAME string the hand-written one was --
+# a builder that quietly differs is worse than the format string it
+# replaced, because the sound changes and nothing errors.
+check("patch() builds what the format string built",
+      synth.patch(dict(osc=0, wave=synth.amy.PCM, preset=3)) == "v0w7p3Z",
+      synth.patch(dict(osc=0, wave=synth.amy.PCM, preset=3)))
+check("...and joins several messages, which is what a patch IS",
+      synth.patch(dict(osc=0, wave=synth.amy.PULSE),
+                  dict(osc=0, bp0="0,1,60,0")) == "v0w1Zv0A0,1,60,0Z",
+      synth.patch(dict(osc=0, wave=synth.amy.PULSE),
+                  dict(osc=0, bp0="0,1,60,0")))
+check("...and no patch at all is an empty string, not an argument",
+      synth.patch() == "")
+
+# ...and the whole thing end to end, which is what somebody asked for:
+# a coin, as a Synth subclass with its own scheduled gesture.
+coin_g = synth.Group("coin")
+coin = synth.Synth(polyphony=1, tag=coin_g.name,
+                   patch_string=synth.patch(dict(osc=0,
+                                                 wave=synth.amy.PULSE)))
+del sent[:]
+_t = synth.soon()
+coin.send(note=83, vel=0.6, ticks=_t)
+coin.send(note=88, vel=0.6, ticks=_t + synth.ms_ticks(45))
+_sch = [m for m in sent if m.startswith("H")]
+check("a two-note effect writes two scheduled events", len(_sch) == 2,
+      str(_sch))
+check("...both aimed at its own synth",
+      all("i%d" % coin.number in m for m in _sch), str(_sch))
+check("...at two different ticks, in order",
+      _sch[0].split("n")[0] != _sch[1].split("n")[0], str(_sch))
+coin_g.release()
+
 print()
 if fails:
     print("FAIL (%d):" % len(fails))

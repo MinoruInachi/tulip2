@@ -239,20 +239,27 @@ def send(**kw):
     ever send 0; the C sequencer with no events costs nothing.
 
     `reset=RESET_TIMEBASE` restarts the bar for everyone — and NOTHING
-    HERE SHOULD SEND IT ANY MORE, a start button included. Beyond being
-    machine-wide, it is a THREAD RACE once AMY has been up more than a
-    couple of seconds: amy_reset_sysclock() runs in the wire parse on
-    the CALLING thread, zeroing total_blocks / total_samples /
-    sequencer_tick_count while the render thread may be inside
-    sequencer_check_and_fill doing unguarded read-modify-write on
-    next_amy_tick_us (amy's own sequencer.c comment names the hazard).
-    Measured on the desktop: with live sequencer events, a reset sent at
-    ~4 s of uptime smears the pattern into a continuous roll for a
-    second or more, severity varying run to run — it is a race. "The
-    bar starts now" is done by PHASE instead: write every event at
+    HERE SHOULD SEND IT ANY MORE, a start button included.
+
+    THE REASON CHANGED UNDER THIS RULE AND THE RULE DID NOT. It used to
+    be a THREAD RACE as well as a machine-wide act:
+    amy_reset_sysclock() ran in the wire parse on the CALLING thread,
+    zeroing the clocks while the render thread was inside
+    sequencer_check_and_fill, and a reset sent at ~4 s of uptime smeared
+    a live pattern into a continuous roll for a second or more,
+    severity varying run to run. That is FIXED upstream
+    (shorepine/amy#1081, in 1.2.146): the reset travels as an ordinary
+    event and the counters restart at the next audio block boundary, so
+    it cannot race the render thread and queued events keep their
+    relative timing across it.
+
+    What survives the fix is the part that was never about threads: the
+    bar is SHARED. Rewinding it is right for the app that asked and
+    wrong for every other app on the clock, which is why "the bar
+    starts now" is done by PHASE instead — write every event at
     tick + (seq_tick() + 2) and subtract the same phase from the
     playhead, which is what gamma9001, its exported modules and the
-    tracker all do. A render-thread-safe reset is an amy fix, upstream.
+    tracker all do.
 
     `volume` IS NOT MACHINE-WIDE IN AMY ANY MORE — since buses landed
     (amy 1.2.131) it is the addressed BUS's mixdown level, bus 0 when
@@ -391,6 +398,82 @@ _LEAD = 2       # ticks of headroom so a write lands before its first fire
 _anchor = [None]
 
 
+def patch(*msgs):
+    """A patch string built from amy KEYWORDS, never typed out.
+
+        pulse = synth.patch(dict(osc=0, wave=amy.PULSE),
+                            dict(osc=0, bp0="0,1,60,0"))
+        Synth(polyphony=1, patch_string=pulse)
+
+    A patch is a list of amy commands that set up one or more
+    oscillators, and on the wire it is those messages concatenated —
+    `v0w1Z`. That string is the thing an app should never contain:
+    `w1` is a magic number for PULSE, `p3` for a sample, and the day
+    amy renumbers a wave every hand-written patch in every app is
+    quietly a different sound. `amy.message()` already formats one
+    message from keywords; this joins them, which is the only part
+    that was missing.
+
+    Built ONCE, at construction or on a sample change — `amy.message()`
+    costs ~550 us on the P4X (it slices the keyword map twice per
+    argument and every number allocates on a PSRAM heap), which is
+    nothing on a button press and would be real per note.
+
+    With no amy package at all this answers "" rather than raising:
+    nothing is being sent on that build anyway, and a screen must
+    still build. See _NoAmy."""
+    if _wire is None:
+        return ""
+    return "".join(_wire.message(**m) for m in msgs)
+
+
+def soon(offset=0):
+    """The earliest tick a write can safely land on, plus `offset`.
+
+    **SCHEDULING AT THE CURRENT TICK IS SILENTLY DROPPED**, which is
+    the whole reason this exists. amy plays an OVERDUE absolute tick
+    immediately rather than dropping it — but the tick you are
+    standing on is not overdue, it is spent, and an event written
+    there never fires. Measured, rendering offline, on a two-note
+    effect whose second note was four ticks after the first:
+
+        seq_tick() + 0  ->  the FIRST NOTE IS GONE, only the second
+        seq_tick() + 1  ->  both
+        seq_tick() + 2  ->  both, with a tick of margin
+
+    So every app that schedules anything was writing `seq_tick() +
+    _LEAD` by hand — six places in this module alone — and getting it
+    wrong costs a note with no error anywhere. This is that
+    arithmetic, named.
+
+    IT IS NOT CALLED `next_seq_tick`, because +1 is the answer that
+    barely works and the name would be a lie the day the margin
+    changes. What a caller wants is not "the next tick", it is "the
+    soonest tick I am allowed to write" — `ui.soon()`'s sense of the
+    word, one module over. The margin is `_LEAD`, the same number
+    downbeat(), Ticks and Seq already clamp to, because two answers to
+    one question is how they start disagreeing.
+
+    WHY A MARGIN AT ALL, given +1 measured fine: that measurement was
+    an offline render, where no time passes between reading the clock
+    and the event landing. On a live machine the tick advances as
+    AUDIO renders, on another thread, while the caller is still
+    formatting its message — 58 us of laptop for a four-event effect
+    against an 11.6 ms tick, but a PSRAM heap, a GC pass or a slow
+    frame can all straddle a boundary, and landing one tick late is
+    exactly the case above. One tick of margin costs 11.6 ms nobody
+    can hear.
+
+        t = synth.soon()
+        s.send(note=83, vel=1, ticks=t)
+        s.send(note=88, vel=1, ticks=t + synth.ms_ticks(45))
+
+    Read the clock ONCE and add to it, rather than calling this twice:
+    two calls can land either side of a tick and reorder the events.
+    """
+    return seq_tick() + _LEAD + offset
+
+
 def downbeat():
     """The machine's shared downbeat: the absolute tick every music
     app's step 0 anchors to.
@@ -412,7 +495,7 @@ def downbeat():
     does not care, and a playhead computed as
     (seq_tick() - phase) % loop reads correctly either way."""
     if _anchor[0] is None or not _seq_playing():
-        _anchor[0] = seq_tick() + _LEAD
+        _anchor[0] = soon()
     return _anchor[0]
 
 
@@ -445,11 +528,20 @@ def _seq_playing():
     return False
 
 
-def _ms_ticks(ms):
+def ms_ticks(ms):
     """Milliseconds as sequencer ticks at the current tempo (48 PPQ).
-    Musical time on purpose: a fade scheduled in ticks stays glued to
-    the pattern it is fading."""
+
+    MUSICAL TIME ON PURPOSE, and for a fade that is the point: one
+    scheduled in ticks stays glued to the pattern it is fading. For a
+    SOUND EFFECT it is the thing to know about — a coin whose two
+    bleeps are 4 ticks apart is 46 ms apart at 108 BPM and 25 ms apart
+    at 200, so an effect that should always sound the same asks in
+    milliseconds HERE, at the moment it plays, rather than storing a
+    tick count somebody chose at one tempo."""
     return max(1, int(ms * _TEMPO[0] * 48.0 / 60000.0 + 0.5))
+
+
+_ms_ticks = ms_ticks         # the old private name, for anything holding it
 
 
 def ticks_ms():
@@ -1149,9 +1241,12 @@ class DrumHitSynth(Synth):
     def _patch(preset):
         """One PCM oscillator, which is what one drum out of a kit IS.
 
-        `amy.PCM` rather than the 7 it happens to equal: nothing in
-        tulip5 writes an AMY number down, and this module least of all."""
-        return "v0w%dp%dZ" % (amy.PCM, preset)
+        Through `patch()` rather than a format string: `amy.PCM`
+        rather than the 7 it happens to equal was always the rule, and
+        the wire codes around it (`v`, `w`, `p`) are the same kind of
+        magic one layer down. Nothing in tulip5 writes an AMY number
+        down, and this module least of all."""
+        return patch(dict(osc=0, wave=amy.PCM, preset=preset))
 
     def hit(self, pitch=0, vel=1, **kw):
         """Play it. `pitch` is semitones off the sample's own root, so 0
@@ -1625,7 +1720,7 @@ class Ticks(_Alloc):
         self.fn = fn
         self.ahead = int(ahead)
         # The first tick this handler has NOT yet been asked about.
-        self.next = seq_tick() + _LEAD
+        self.next = soon()
         _Alloc.__init__(self, tag)
 
     def _poll(self):
@@ -1657,7 +1752,7 @@ class Ticks(_Alloc):
         self.fn(t0, target)
 
     def _unmute(self):
-        self.next = seq_tick() + _LEAD
+        self.next = soon()
 
     def _release(self):
         self.fn = None

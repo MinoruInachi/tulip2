@@ -3250,8 +3250,9 @@ Two things follow for anything on the clock, and both were bugs first:
   the other way: `synth.tempo()` reads what the machine is on and the
   app ADOPTS it, so both readouts tell the truth. Only turning that
   app's tempo knob changes it. `RESET_TIMEBASE` restarts the bar for
-  everyone AND races the render thread once AMY has been up a few
-  seconds (see synth.send's docstring), so nothing sends it any more —
+  everyone, so nothing sends it any more (it USED to race the render
+  thread as well; that half is fixed upstream in 1.2.146 and the rule
+  outlived its second reason — see synth.send's docstring) —
   a start button writes its events at `synth.downbeat() + step * TICK`
   and subtracts that phase from its playhead, which is what gamma9001,
   pattern, tb303, the tracker and every exported beat do. downbeat()
@@ -3527,8 +3528,9 @@ Three things the class exists to hold, none of which is obvious:
 
 - **The wire string is gone.** `patch_string="v0w7p3Z"` is amy's patch
   language, and in an app it is a thing nobody can read, nobody can
-  lint and everybody copies. `_patch()` builds it from `amy.PCM` rather
-  than the 7 it equals — nothing in tulip5 writes an AMY number down.
+  lint and everybody copies. `_patch()` builds it through
+  `synth.patch()` — nothing in tulip5 writes an AMY number down, and
+  `w7` for PCM is exactly that with the wire codes on top.
 - **A SAMPLE HAS A ROOT AND IT IS NOT 60.** The library has **26
   different roots**, from 35 to 90 — `Tight HiHat` is 42. `hit()` uses
   the sample's own, so the default is the recording as it was made,
@@ -3557,10 +3559,11 @@ its keep: that the patch is one PCM osc at the right preset, that
 it, and that all three bad lookups raise.
 
 **AND ONE SAMPLE CAN BE AN INSTRUMENT, which is what gamma9001 is now.**
-Take a kit apart and each drum in it is one PCM osc — `v0w7p<preset>Z`
-in the wire code a patch is written in — plus a note command pointing at
-it. `Synth` takes `patch_string`, so that first half on its own is a
-perfectly good patch: `snd.Synth(polyphony=1, patch_string="v0w7p3Z")`
+Take a kit apart and each drum in it is one PCM osc — plus a note
+command pointing at it. `Synth` takes `patch_string`, so that first half
+on its own is a perfectly good patch:
+`snd.Synth(polyphony=1, patch_string=synth.patch(dict(osc=0,
+wave=amy.PCM, preset=3)))`
 is an instrument whose sound IS the 808 clap, played with `note=root +
 whatever`, and `pan`, `filter_freq` and `resonance` still ride the note
 event. gamma9001's eight channels are eight of these.
@@ -3640,13 +3643,16 @@ writes:
   it, and `start(tempo=False)` is the opt-out for a game that adopts
   the machine's clock instead.
 - **`start()` PHASE-SHIFTS onto the running clock and never sends
-  `RESET_TIMEBASE`.** The reset rewinds every clock amy has from the
-  calling thread while the render thread reads them, and once the
-  machine has been up a few seconds it smears the pattern into a
+  `RESET_TIMEBASE`.** The reset used to rewind every clock amy has
+  from the calling thread while the render thread read them, and once
+  the machine had been up a few seconds it smeared the pattern into a
   continuous roll for a second or more — reported from the bench as
   "an oscillating tone instead of the beat", and it looked like a
   which-folder bug because the two sessions differed only in seconds
-  of uptime (typing `cd(...)` first was the whole difference). So the
+  of uptime (typing `cd(...)` first was the whole difference). THAT
+  RACE IS FIXED (1.2.146), and the rule stands on its other leg: the
+  bar is shared, so rewinding it is right for the app that asked and
+  wrong for everyone else still playing. So the
   events are written at `tick + _phase` where `_phase` is
   `synth.downbeat()` at start: alone that is "the bar starts now" (two
   ticks of lead), beside music already playing it adopts the standing
@@ -3674,6 +3680,62 @@ beats.py travels through World whole.
 beside the app — the new API and the downbeat adoption included.
 tracker and tb303 want the same button eventually; beatexport is where
 their middles go when they get it.
+
+### Scheduling a sound, without the boilerplate
+
+Three calls, and they exist because every app that wanted a sound
+EFFECT — a coin, a laser, a door — was writing the same three pieces of
+arithmetic by hand:
+
+```python
+class Coin(synth.Synth):                 # DrumHitSynth's shape exactly
+    def __init__(self, tag=None):
+        super().__init__(polyphony=1, tag=tag,
+                         patch_string=synth.patch(dict(osc=0,
+                                                       wave=amy.PULSE)))
+
+    def play(self, vel=0.6, gap_ms=45):
+        t = synth.soon()
+        self.send(note=83, vel=vel, ticks=t)
+        self.send(note=88, vel=vel, ticks=t + synth.ms_ticks(gap_ms))
+```
+
+- **`synth.soon(offset=0)` — the earliest tick a write can land on.**
+  `ticks=` is ABSOLUTE; there is no relative form, so relative-to-now
+  was `seq_tick() + _LEAD` written out at every call site, six of them
+  in synth.py alone. **An event written AT the current tick is silently
+  dropped** — amy plays an OVERDUE tick immediately, but the tick you
+  are standing on is spent — so getting this wrong costs a note with no
+  error anywhere. Measured offline, on a two-note effect whose second
+  note is four ticks after the first: `+0` loses the FIRST note and
+  plays only the second, `+1` plays both, `+2` plays both with a tick
+  of margin. It is not `next_seq_tick()`, because `+1` is the answer
+  that barely works and the name would be a lie the day the margin
+  moves; and the margin is `_LEAD`, the number downbeat(), Ticks and
+  Seq already clamp to, because two answers to one question is how they
+  start disagreeing. **Read the clock ONCE and add to it** — two calls
+  can land either side of a tick and reorder the events.
+- **`synth.ms_ticks(ms)` is public now.** Ticks are MUSICAL: 48 PPQ at
+  108 BPM is 86.4 a second, so four of them is 46 ms at 108 and 25 ms
+  at 200. Right for a fade, which should stay glued to the pattern it
+  is fading, and a trap for an effect, which should sound the same
+  whatever the game's tempo is doing — so an effect asks in
+  milliseconds at the moment it plays rather than storing a tick count
+  somebody chose at one tempo.
+- **`synth.patch(*msgs)` builds a patch from KEYWORDS.** `amy.message()`
+  already formats one message; this joins them, which is the only part
+  that was missing. An app should never contain `"v0w1Z"` — `w1` is a
+  magic number for PULSE and the day amy renumbers a wave every
+  hand-written patch is quietly a different sound. Built once, at
+  construction or on a sample change: `amy.message()` is ~550 us on the
+  P4X, nothing on a button press and real per note.
+
+**A FIRE-AND-FORGET EFFECT NEEDS NO TAG, so it costs no sequencer
+slot.** Omitting `tag` puts the event in amy's anonymous pool: it still
+fires, it is just not cancellable. That is what an effect wants —
+a `Seq` block would spend a slot per bleep out of the machine's 1024
+and need a ring to reuse them. Reach for `Seq.oneshot` only when the
+sound has to be cancellable.
 
 Other pieces:
 

@@ -1273,6 +1273,8 @@ synth.tempo(120)               # ...only a tempo control should set it
 synth.adopt(10)                # share one of AMY's standing synths
 synth.report()                 # who holds what
 synth.ticks_ms(), synth.seq_tick()
+synth.soon(), synth.ms_ticks(45)     # scheduling a sound — see below
+synth.patch(dict(osc=0, wave=synth.amy.PULSE))
 synth.live(), synth.limits()
 ```
 
@@ -1363,6 +1365,79 @@ Rules that are easy to break and hard to notice:
   invalidation to track. A stall longer than `ahead` drops the ticks it
   slept through rather than replaying them; a sequencer that catches up
   stutters.
+- **A SOUND EFFECT is a `Synth` subclass with a `play()`** — a coin, a
+  laser, a door. `DrumHitSynth` is the same shape one step further on.
+
+  ```python
+  snd = synth.Group("coingame")        # module level, above the class
+
+  class Coin(synth.Synth):
+      def __init__(self):
+          super().__init__(polyphony=1, tag=snd.name,
+                           patch_string=synth.patch(
+                               dict(osc=0, wave=synth.amy.PULSE),
+                               dict(osc=0, bp0="0,1,40,0.6,90,0")))
+
+      def play(self, vel=0.6, gap_ms=45, tail_ms=170):
+          t = synth.soon()                       # read the clock ONCE
+          gap, tail = synth.ms_ticks(gap_ms), synth.ms_ticks(tail_ms)
+          self.send(note=83, vel=vel, ticks=t)
+          self.send(note=83, vel=0,   ticks=t + gap)
+          self.send(note=88, vel=vel, ticks=t + gap)
+          self.send(note=88, vel=0,   ticks=t + gap + tail)
+  ```
+
+  `play()` writes four future events into the C sequencer and returns.
+  It needs no frame of its own to finish, so the bleeps land 45 ms apart
+  whether your next frame is 16 ms away or 200.
+
+  **`ticks=` is ABSOLUTE, and an event written AT the current tick is
+  silently dropped.** There is no relative form: `synth.soon()` is
+  "the soonest tick I may write", the clock plus the machine's write
+  lead. Scheduling at `seq_tick()` itself loses the note with no error
+  anywhere — amy plays an *overdue* tick immediately, but the tick you
+  are standing on is spent. Read the clock once and offset from it;
+  two `soon()` calls can land either side of a tick and reorder your
+  events.
+
+  **`synth.ms_ticks(ms)` because ticks are MUSICAL.** 48 PPQ at 108 BPM
+  is 86.4 ticks a second, so four ticks is 46 ms at 108 and 25 ms at
+  200 — right for a fade that should stay glued to its pattern, wrong
+  for an effect that should sound the same whatever the tempo is doing.
+  Ask in milliseconds at the moment it plays.
+
+  **`synth.patch(*msgs)` so an app never contains a wire string.**
+  `"v0w1Z"` is a patch, and `w1` is a magic number for PULSE — the day
+  amy renumbers a wave, every hand-written patch is quietly a different
+  sound. It is built once, at construction.
+
+  **No tag, so no sequencer slot.** An event with no tag goes in amy's
+  anonymous pool: it fires, it is just not cancellable — which is what
+  fire-and-forget wants. A `Seq` block would spend a slot per bleep out
+  of the machine's 1024 and need a ring to reuse them. Use
+  `Seq.oneshot` only when the sound must be cancellable.
+
+- **Trigger an effect on the state EDGE, not on the condition.** This is
+  the bug every game writes once:
+
+  ```python
+  def frame(self):
+      for i, (cx, cy) in enumerate(COINS):
+          if self.taken[i]:
+              continue                  # <- the guard IS the edge
+          if self.overlapping(cx, cy):
+              self.taken[i] = True      # flips exactly once
+              self.score += 1
+              self.coin.play()
+      return True
+  ```
+
+  Without the flag, standing on the coin plays it every frame — twelve
+  coin sounds in 200 ms. It does not look wrong in code; it sounds like
+  a machine gun. When the condition cannot carry a flag (a button held,
+  a wall being touched), `self.ui.cooldown("coin", 150)` is the same
+  guard as a timer.
+
 - **With no AMY at all** every allocation still succeeds and every send
   is dropped, so an app has one code path instead of `if not SND` down
   every function. (Every target has AMY today, the browser included.)
