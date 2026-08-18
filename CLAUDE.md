@@ -6168,13 +6168,22 @@ not. Asset names are version-less (`tulip5-esp32-p4x.zip`,
 `releases/latest/download/<asset>` is a fixed URL per target;
 `latest.json` is the OTA manifest — version, commit, per-target
 sha256/size — and is what a future settings "check for updates" reads.
-Two caveats it documents itself: while the repo is PRIVATE the asset
-URLs need auth (the manifest becomes a real OTA origin when the repo
-opens, or via a mirror onto the public Vercel origin), and the mac zip
-is AD-HOC signed — a *downloaded* ad-hoc .app is quarantined outright,
-so in-app mac upgrade waits on Developer ID + notarization
-(tulipcc's `macos/package.sh` is the model; notarytool can reuse the
-ASC_* secrets testflight.yml already holds).
+Because the repo is PRIVATE (release assets need auth), the publish
+job also MIRRORS the newest set to a second Vercel project,
+`tulip5-firmware` — same account secrets as web.yml, deliberately not
+its PROJECT_ID, since a Vercel deploy is an immutable snapshot and
+deploying firmware "into" the web project would replace the site.
+Everything on the mirror is `no-store`: the names are stable and the
+bytes change under them, which is the stale-wasm bug's shape with a
+firmware image on the end. The release keeps history; the mirror is
+only ever latest, which is the only set an upgrade wants. Mac signing
+is GATED ON SECRETS: with `MACOS_CERT_P12` + `MACOS_CERT_PASSWORD`
+set, the job re-signs the bundle inside-out with Developer ID +
+hardened runtime (one entitlement, unsigned-executable-memory, for
+MicroPython's native emitter), notarizes through testflight.yml's
+ASC_* key, staples, and only then cuts the shipping zip; without them
+it ships ad-hoc, which runs where it was built and NOT as a download —
+Gatekeeper quarantines a downloaded ad-hoc .app outright.
 
 `make test-web` is the check, and it is a REAL browser: headless Chrome
 driven over the DevTools protocol by node, no npm install (node ships a

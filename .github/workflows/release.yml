@@ -4,13 +4,16 @@
 # The web deploy's reasoning, machine-wide: what anybody can flash,
 # install or upgrade to should be whatever main is, not whatever was
 # last on somebody's laptop. The release is what the OTA manifest
-# points at — `latest.json` rides in it, so once this repo is public,
-#   .../releases/latest/download/latest.json
-# is the one fixed URL a Tulip's "check for updates" ever needs. (While
-# the repo is PRIVATE, release assets need auth to fetch: the artifacts
-# are for people with access, and the manifest URL becomes real the day
-# the repo opens — or gets mirrored onto the Vercel origin, which is
-# already public.)
+# points at — `latest.json` rides in it, and because this repo is
+# PRIVATE (release assets need auth to fetch), the LATEST set is also
+# MIRRORED to a second Vercel project, `tulip5-firmware`: a public,
+# device-reachable origin whose
+#   https://<project domain>/latest.json
+# is the one fixed URL a Tulip's "check for updates" ever needs. The
+# GitHub Release keeps the history; the mirror is only ever the newest
+# set, which is the only one an upgrade wants. The day the repo goes
+# public, releases/latest/download/latest.json works too and the
+# mirror becomes a redundancy rather than a requirement.
 #
 # THREE JOBS. `firmware` is two boards in two containers, because the
 # two boards are two toolchains and the images are NOT interchangeable
@@ -24,14 +27,17 @@
 # the release off the build_info the artifacts carry, and writes the
 # manifest.
 #
-# NOT SIGNED FOR DISTRIBUTION YET: the .app in the release is ad-hoc
-# signed, which runs where it was built and NOT as a download —
-# Gatekeeper quarantines a downloaded ad-hoc app outright. In-app mac
-# upgrade therefore waits on a Developer ID certificate + notarization
-# step here (tulipcc's macos/package.sh is the model; notarytool can
-# reuse the ASC_* secrets testflight.yml already holds). Until then the
-# mac zip serves people who will `xattr -d com.apple.quarantine` or
-# right-click-open, i.e. us.
+# THE MAC SIGNING IS GATED ON SECRETS, and until they exist the zip is
+# ad-hoc — which runs where it was built and NOT as a download, since
+# Gatekeeper quarantines a downloaded ad-hoc app outright; it serves
+# people who will right-click-open, i.e. us. The moment two secrets
+# appear the same push produces a Developer ID-signed, notarized,
+# stapled app with nothing else changing:
+#   MACOS_CERT_P12       base64 of a Developer ID Application .p12
+#                        (only the Apple account HOLDER can mint one)
+#   MACOS_CERT_PASSWORD  the .p12's export password
+# Notarization reuses testflight.yml's ASC_KEY_ID / ASC_ISSUER_ID /
+# ASC_KEY_P8 — notarytool takes the same App Store Connect API key.
 name: release
 
 on:
@@ -144,6 +150,16 @@ jobs:
 
   macos:
     runs-on: macos-14
+    # Secrets land in job-level env so the steps' `if` can see them —
+    # web.yml's rule: the `secrets` context is not reliably available in
+    # a step-level condition, and a step that silently never runs is
+    # worse than one that fails.
+    env:
+      MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+      MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -162,9 +178,70 @@ jobs:
       - name: build the .app
         run: make app
 
+      - name: sign for distribution
+        # Replaces `make app`'s ad-hoc signature with a Developer ID
+        # one, inside-out — the bundled SDL2 dylib, then the
+        # micropython binary, then the bundle — because --deep is
+        # deprecated and signs in the wrong order anyway. Hardened
+        # runtime (--options runtime) is a notarization REQUIREMENT,
+        # and the one entitlement is for MicroPython's native emitter:
+        # @micropython.native compiles into memory the hardened runtime
+        # would otherwise refuse to execute.
+        if: ${{ env.MACOS_CERT_P12 != '' }}
+        run: |
+          echo "$MACOS_CERT_P12" | base64 -d > /tmp/cert.p12
+          security create-keychain -p ci build.keychain
+          security default-keychain -s build.keychain
+          security unlock-keychain -p ci build.keychain
+          security import /tmp/cert.p12 -k build.keychain \
+            -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          rm /tmp/cert.p12
+          security set-key-partition-list -S apple-tool:,apple: -s -k ci \
+            build.keychain >/dev/null
+          ID=$(security find-identity -v -p codesigning build.keychain \
+            | awk -F'"' '/Developer ID Application/{print $2; exit}')
+          test -n "$ID" || { echo "no Developer ID identity in the p12"; \
+            exit 1; }
+          cat > /tmp/ent.plist <<'ENT'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+            <true/>
+          </dict></plist>
+          ENT
+          APP="build/Tulip 5.app"
+          for f in "$APP/Contents/Frameworks/"*.dylib; do
+            codesign --force --options runtime --timestamp -s "$ID" "$f"
+          done
+          codesign --force --options runtime --timestamp \
+            --entitlements /tmp/ent.plist -s "$ID" \
+            "$APP/Contents/MacOS/micropython"
+          codesign --force --options runtime --timestamp \
+            --entitlements /tmp/ent.plist -s "$ID" "$APP"
+          codesign --verify --strict --verbose=2 "$APP"
+
+      - name: notarize and staple
+        # notarytool takes the same App Store Connect API key testflight
+        # authenticates with. The staple goes on the .app AFTER Apple
+        # answers, which is why the shipping zip is made below, last —
+        # a zip cut before the staple carries an app that needs the
+        # network to prove itself on first launch.
+        if: ${{ env.MACOS_CERT_P12 != '' && env.ASC_KEY_P8 != '' }}
+        run: |
+          echo "$ASC_KEY_P8" > /tmp/asc.p8
+          ditto -c -k --keepParent "build/Tulip 5.app" /tmp/notarize.zip
+          xcrun notarytool submit /tmp/notarize.zip \
+            --key /tmp/asc.p8 --key-id "$ASC_KEY_ID" \
+            --issuer "$ASC_ISSUER_ID" --wait
+          rm /tmp/asc.p8 /tmp/notarize.zip
+          xcrun stapler staple "build/Tulip 5.app"
+
       - name: zip
         # ditto, not zip: it keeps the resource forks and the code
-        # signature, which a plain zip of a .app quietly strips.
+        # signature, which a plain zip of a .app quietly strips. Cut
+        # AFTER signing and stapling, so what ships is what was
+        # notarized.
         run: ditto -c -k --keepParent "build/Tulip 5.app" tulip5-macos.zip
 
       - name: keep the build
@@ -182,6 +259,13 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
+      # web.yml's own secrets, reused: same Vercel account, DIFFERENT
+      # project — deliberately NOT VERCEL_PROJECT_ID, which names the
+      # web machine's project and a deploy is an immutable snapshot, so
+      # deploying firmware "into" it would replace the site with a
+      # folder of zips. The firmware project is linked by NAME below.
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -256,3 +340,30 @@ jobs:
           gh release upload "$V" -R "$GITHUB_REPOSITORY" --clobber \
             tulip5-esp32-p4.zip tulip5-esp32-p4x.zip tulip5-macos.zip \
             drums.bin latest.json
+
+      - name: mirror the latest set to vercel
+        # The public, device-reachable copy — see the header. Only the
+        # NEWEST set: each deploy replaces the last, the release above
+        # keeps the history. Everything is served no-store, because the
+        # asset names are stable and the bytes change under them — an
+        # immutably-cached latest.json is the stale-wasm bug with a
+        # firmware image on the end of it. `vercel link --project` by
+        # name (after an idempotent `project add`) is what keeps this
+        # off web.yml's project without needing a second PROJECT_ID
+        # secret.
+        if: ${{ env.VERCEL_TOKEN != '' }}
+        run: |
+          npm i -g vercel@latest
+          cd artifacts
+          mkdir mirror
+          cp latest.json tulip5-esp32-p4.zip tulip5-esp32-p4x.zip \
+             tulip5-macos.zip drums.bin mirror/
+          printf '%s\n' \
+            '{"headers": [{"source": "/(.*)",' \
+            '  "headers": [{"key": "Cache-Control",' \
+            '               "value": "no-store"}]}]}' \
+            > mirror/vercel.json
+          cd mirror
+          vercel project add tulip5-firmware 2>/dev/null || true
+          vercel link --yes --project tulip5-firmware
+          vercel deploy --prod --yes
