@@ -189,8 +189,11 @@ $(EDITOR_ASSETS): tools/gen_editor_icons.py
 APP_DIR := build/Tulip 5.app
 ICONSET := build/gen/tulip5.iconset
 ICNS := build/gen/tulip5.icns
-SDL_DYLIB := $(shell otool -L $(MPY_UNIX) 2>/dev/null | \
-                awk '/libSDL2/ {print $$1; exit}')
+# (SDL_DYLIB used to be resolved here with a parse-time := — which on a
+# CLEAN build reads a binary the `mac` prerequisite has not built yet,
+# so the bundling silently skipped on every CI build and every first
+# build anywhere, shipping an .app that needs the build machine's brew.
+# It is resolved inside the app recipe now, after the binary exists.)
 
 $(ICNS): tools/gen_icon.py
 	@mkdir -p build/gen
@@ -221,13 +224,20 @@ app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUIL
 	   -exec rm -rf {} + 2>/dev/null || true
 	@# SDL2 comes from homebrew; carry it so the .app runs on a machine
 	@# that has never heard of brew, and point the binary at our copy.
-	if [ -n "$(SDL_DYLIB)" ] && [ -f "$(SDL_DYLIB)" ]; then \
-	    cp "$(SDL_DYLIB)" "$(APP_DIR)/Contents/Frameworks/"; \
-	    chmod u+w "$(APP_DIR)/Contents/Frameworks/$(notdir $(SDL_DYLIB))"; \
-	    install_name_tool -change "$(SDL_DYLIB)" \
-	        "@executable_path/../Frameworks/$(notdir $(SDL_DYLIB))" \
-	        "$(APP_DIR)/Contents/MacOS/micropython"; \
-	fi
+	@# Resolved AT RECIPE TIME (see the note at the old SDL_DYLIB :=),
+	@# and a binary with no libSDL2 is a hard stop rather than a skip:
+	@# an .app without its SDL2 runs only where brew is, which is the
+	@# broken artifact CI shipped before this was loud.
+	SDL=$$(otool -L $(MPY_UNIX) | awk '/libSDL2/ {print $$1; exit}'); \
+	if [ -z "$$SDL" ] || [ ! -f "$$SDL" ]; then \
+	    echo "no libSDL2 dylib found via $(MPY_UNIX) - cannot bundle"; \
+	    exit 1; \
+	fi; \
+	cp "$$SDL" "$(APP_DIR)/Contents/Frameworks/"; \
+	chmod u+w "$(APP_DIR)/Contents/Frameworks/$${SDL##*/}"; \
+	install_name_tool -change "$$SDL" \
+	    "@executable_path/../Frameworks/$${SDL##*/}" \
+	    "$(APP_DIR)/Contents/MacOS/micropython"
 	codesign --force --sign - --timestamp=none \
 	    "$(APP_DIR)/Contents/MacOS/micropython" 2>/dev/null || true
 	codesign --force --deep --sign - --timestamp=none "$(APP_DIR)" \
