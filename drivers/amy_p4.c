@@ -775,8 +775,28 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_limits_obj, c_amy_limits);
 
 static mp_obj_t c_amy_get_synth_commands(size_t n_args, const mp_obj_t *args)
 {
-    (void)n_args; (void)args;
-    return mp_obj_new_list(0, NULL);   /* patch capture: not wired yet */
+    /* WHAT AMY ACTUALLY HOLDS for a synth, including its BUS's effects --
+     * the only way to answer "is anything adding chorus?" on the machine
+     * rather than by reading our own record of what we sent. It was a stub
+     * returning [] ("not wired yet"), so `amy.get_synth_commands()` worked
+     * under CPython amy and answered '' on every Tulip.
+     *
+     * yield_synth_commands is an ITERATOR: it fills the buffer with one
+     * command and hands back a state to pass in next time, NULL at the end
+     * (amy-example.c's own loop). The last line is the bus: `y<bus>` then
+     * its rack, with `k<level>` the chorus. */
+    uint8_t synth = (uint8_t)mp_obj_get_int(args[0]);
+    bool fx = (n_args > 1) ? mp_obj_is_true(args[1]) : true;
+    mp_obj_t list = mp_obj_new_list(0, NULL);
+    char s[MAX_MESSAGE_LEN];
+    void *state = NULL;
+    do {
+        s[0] = 0;
+        state = yield_synth_commands(synth, s, MAX_MESSAGE_LEN, fx, state);
+        if (s[0])
+            mp_obj_list_append(list, mp_obj_new_str(s, strlen(s)));
+    } while (state != NULL);
+    return list;
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_get_synth_commands_obj, 1, 2,
                                            c_amy_get_synth_commands);

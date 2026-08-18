@@ -286,6 +286,15 @@ ok("synth.soon", lambda: 1 / 0 if synth.soon() <= synth.seq_tick()
 ok("synth.soon offset", lambda: 1 / 0
    if synth.soon(9) - synth.soon() != 9 else None)
 ok("synth.ms_ticks", lambda: 1 / 0 if synth.ms_ticks(45) < 1 else None)
+# reading a bus back off AMY. A rendered block has to have happened for
+# the value to be current (amy applies messages at render time), so this
+# checks the SHAPE rather than a level -- the level is what make
+# test-synth asserts, where the clock is driven.
+ok("synth.amy_state", lambda: 1 / 0
+   if not isinstance(synth.amy_state(sy.number), list) else None)
+ok("synth.bus_line", lambda: 1 / 0
+   if not isinstance(synth.bus_line(sy.number), str) else None)
+ok("synth.fx_level", lambda: synth.fx_level(sy.number))
 ok("synth.patch", lambda: 1 / 0
    if synth.patch(dict(osc=0, wave=synth.amy.PCM, preset=3)) != "v0w7p3Z"
    else None)

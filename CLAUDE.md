@@ -3697,6 +3697,73 @@ beside the app — the new API and the downbeat adoption included.
 tracker and tb303 want the same button eventually; beatexport is where
 their middles go when they get it.
 
+### A PATCH LOAD PUTS ITS OWN EFFECTS ON THE GROUP'S BUS
+
+**Every Group holds one bus, `_bus_for` clears that bus's rack the
+moment it is allocated — and a PATCH LOAD afterwards puts the patch's
+effects back.** Juno patch 0 carries chorus at level 1, so an app that
+loads it has chorus on everything else sharing that bus: its drum hits,
+its coin, its raw oscillators.
+
+Reported from World twice, and dismissed by me twice, which is the part
+worth recording. face_ball has
+
+```python
+snd = synth.Group("face_ball")
+snd.fx(chorus=[0])                  # at IMPORT
+...
+self.theme = snd.Synth(polyphony=1, patch=0)     # in build(), LATER
+```
+
+and the author's own comments read `# this has no effect!` on the first
+line and `# this werks!` on the same call made from inside a sound
+constructed later. Both observations were exactly right and the reason
+is ORDER: the `fx` runs before the patch, and the patch undoes it; the
+later call runs after. Read back off amy: a bus with a plain sine on it
+answers `k0`, the same bus with a `Synth(patch=0)` beside it answers
+`k1`, and clearing it after the patch answers `k0` again.
+
+**THE FIX IS TWO GROUPS, not an ordering rule.** A Group is one bus, so
+a second Group is a second bus:
+
+```python
+snd = synth.Group("face_ball")          # theme, hat: patched instruments
+sfx = synth.Group("face_ball sfx")      # slimes, coin, drums: dry
+```
+
+The Juno keeps the chorus its patch asks for, everything else stays
+dry, and nothing depends on what was called when. Buses are 1..15, so a
+couple per app costs nothing, and **both are swept at quit whether or
+not `closing()` releases them** — the sweep is by the app that
+allocated them (`release_app`, stamped by the host), not by group name.
+Verified: an app that released only one still left `buses 0/15`.
+
+Clearing the rack after the patches works too and is blunt — it also
+strips the Juno's chorus, which is part of how that patch is meant to
+sound.
+
+**AND YOU CAN NOW ASK AMY RATHER THAN ASSUMING.** `c_amy.get_synth_commands`
+was a STUB on every target — `return mp_obj_new_list(0, NULL); /* patch
+capture: not wired yet */` — so `amy.get_synth_commands()` worked under
+CPython amy and answered `''` on every Tulip, which is why an argument
+about whether anything was adding chorus could not be settled on the
+machine. It is wired to amy's own `yield_synth_commands` iterator now
+(desktop and P4; **web still has no such binding**, where these answer
+empty and `fx_level` is None).
+
+```python
+synth.amy_state(n)    # every command amy holds for a synth
+synth.bus_line(n)     # 'y1V1x0,0,0M0,500,,0,0k0,320,0.5,0.5h0,...'
+synth.fx_level(n)     # 0.0 / 1.0 -- chorus; 'h' reverb, 'M' echo
+```
+
+**A READ NEEDS A RENDERED BLOCK FIRST**, and that is what made this take
+so long: amy applies messages through its delta queue at render time, so
+reading the bus in the same breath as configuring it returns the state
+BEFORE the change. I read it that way, saw `k0`, and concluded twice that
+no chorus was being added. A test that does not let the system act
+confirms whatever you already believed.
+
 ### Scheduling a sound, without the boilerplate
 
 Three calls, and they exist because every app that wanted a sound

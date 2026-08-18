@@ -427,6 +427,60 @@ def patch(*msgs):
     return "".join(_wire.message(**m) for m in msgs)
 
 
+def amy_state(number):
+    """Every command AMY holds for one synth, as the wire strings it
+    would send to rebuild it -> a list, empty where it cannot be read.
+
+    THE LAST LINE IS THE BUS, which is the one worth having: `y<bus>`
+    then that bus's rack, with `k<level>` the chorus, `h` reverb, `M`
+    echo, `x` EQ. It is AMY's own answer rather than our record of what
+    we sent, which is the difference between checking and assuming —
+    and it is what settles an argument about whether something is
+    adding an effect nobody asked for.
+
+    It was unreadable on a Tulip until the C binding behind it stopped
+    being a stub: `amy.get_synth_commands()` worked under CPython amy
+    and answered '' on every device."""
+    if _wire is None:
+        return []
+    try:
+        return list(_wire._get_synth_commands(int(number), True))
+    except Exception:                                 # noqa: BLE001
+        return []
+
+
+def bus_line(number):
+    """Just the bus line from amy_state() — `y1V1...k0,...` — or ''."""
+    for line in reversed(amy_state(number)):
+        if line[:1] == "y":
+            return line
+    return ""
+
+
+def fx_level(number, code="k"):
+    """The level AMY currently has for one effect on a synth's BUS:
+    `k` chorus (the default), `h` reverb, `M` echo. -> float, or None
+    when the bus cannot be read.
+
+    Reading the LEVEL rather than the whole line because that is the
+    question anybody actually asks — is this effect on? — and because
+    a caller comparing wire strings would have to know that `k0` and
+    `k0,320,0.5,0.5` mean the same thing."""
+    line = bus_line(number)
+    if not line:
+        return None
+    i = line.find(code, 1)
+    if i < 0:
+        return None
+    j = i + 1
+    while j < len(line) and (line[j].isdigit() or line[j] == "."):
+        j += 1
+    try:
+        return float(line[i + 1:j])
+    except ValueError:
+        return None
+
+
 def soon(offset=0):
     """The earliest tick a write can safely land on, plus `offset`.
 

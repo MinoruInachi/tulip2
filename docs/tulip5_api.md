@@ -1275,6 +1275,7 @@ synth.report()                 # who holds what
 synth.ticks_ms(), synth.seq_tick()
 synth.soon(), synth.ms_ticks(45)     # scheduling a sound — see below
 synth.patch(dict(osc=0, wave=synth.amy.PULSE))
+synth.amy_state(17), synth.bus_line(17), synth.fx_level(17)
 synth.live(), synth.limits()
 ```
 
@@ -1437,6 +1438,42 @@ Rules that are easy to break and hard to notice:
   a machine gun. When the condition cannot carry a flag (a button held,
   a wall being touched), `self.ui.cooldown("coin", 150)` is the same
   guard as a timer.
+
+- **A PATCH LOAD PUTS ITS OWN EFFECTS ON YOUR GROUP'S BUS.** A Group
+  holds one bus and that bus is cleared when it is allocated — but a
+  patch brings its own rack with it, and Juno patch 0 carries chorus at
+  level 1. Load it and everything else on that bus is chorused too: your
+  drum hits, your bleeps, your raw oscillators.
+
+  **The fix is a second Group**, not an ordering rule:
+
+  ```python
+  snd = synth.Group("mygame")          # patched instruments
+  sfx = synth.Group("mygame sfx")      # bleeps and raw oscs: dry
+
+  theme = snd.Synth(polyphony=1, patch=0)     # keeps its chorus
+  coin  = Coin(tag=sfx.name)                  # stays dry
+  ```
+
+  A Group is one bus, so two Groups is two buses (1..15 are available).
+  Both are swept at quit whether or not `closing()` releases them —
+  the sweep is by the app that allocated them, not by group name.
+  Clearing the rack after the patches works too, and is blunt: it also
+  strips the chorus the Juno patch is supposed to have.
+
+- **Ask AMY what is on a bus rather than trusting your own record:**
+
+  ```python
+  synth.fx_level(theme.number)         # 1.0 -- the Juno's chorus
+  synth.fx_level(coin.number)          # 0.0 -- the dry bus
+  synth.bus_line(coin.number)          # 'y2V1x0,0,0M0,...k0,320,0.5,0.5...'
+  ```
+
+  `fx_level` reads chorus by default; `'h'` is reverb and `'M'` echo.
+  **Give it a rendered block first** — amy applies messages through its
+  delta queue at render time, so reading straight after configuring
+  returns the state before the change. On web these answer empty and
+  None: there is no binding for it there yet.
 
 - **With no AMY at all** every allocation still succeeds and every send
   is dropped, so an app has one code path instead of `if not SND` down
