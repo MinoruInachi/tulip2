@@ -270,13 +270,23 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
-      # web.yml's own secrets, reused: same Vercel account, DIFFERENT
-      # project — deliberately NOT VERCEL_PROJECT_ID, which names the
-      # web machine's project and a deploy is an immutable snapshot, so
-      # deploying firmware "into" it would replace the site with a
-      # folder of zips. The firmware project is linked by NAME below.
+      # web.yml's own token and org, but the FIRMWARE project's id —
+      # never web.yml's VERCEL_PROJECT_ID: a Vercel deploy is an
+      # immutable snapshot, so deploying firmware "into" the web
+      # project would replace the site with a folder of zips. The id
+      # (VERCEL_FIRMWARE_PROJECT_ID, project tulip5-firmware, created
+      # once by hand) is what makes this web.yml's exact code path:
+      # with ORG+PROJECT in the environment the CLI touches nothing
+      # else, where resolving a project by NAME made it look the token
+      # OWNER up first — and this token is team-scoped, so /user
+      # answers 404 ("User not found") however the scope flag is
+      # spelled. Two runs proved that; the id skips the question.
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
       VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      # Under its own name at JOB level, because a step's `if` cannot
+      # see that step's own env block; the mirror step maps it onto
+      # VERCEL_PROJECT_ID, the name the CLI reads.
+      VERCEL_FIRMWARE_PROJECT_ID: ${{ secrets.VERCEL_FIRMWARE_PROJECT_ID }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -358,11 +368,10 @@ jobs:
         # keeps the history. Everything is served no-store, because the
         # asset names are stable and the bytes change under them — an
         # immutably-cached latest.json is the stale-wasm bug with a
-        # firmware image on the end of it. `vercel link --project` by
-        # name (after an idempotent `project add`) is what keeps this
-        # off web.yml's project without needing a second PROJECT_ID
-        # secret.
-        if: ${{ env.VERCEL_TOKEN != '' }}
+        # firmware image on the end of it.
+        if: ${{ env.VERCEL_TOKEN != '' && env.VERCEL_FIRMWARE_PROJECT_ID != '' }}
+        env:
+          VERCEL_PROJECT_ID: ${{ env.VERCEL_FIRMWARE_PROJECT_ID }}
         run: |
           npm i -g vercel@latest
           cd artifacts
@@ -375,12 +384,4 @@ jobs:
             '               "value": "no-store"}]}]}' \
             > mirror/vercel.json
           cd mirror
-          # --scope on every call: web.yml never needs it because its
-          # VERCEL_PROJECT_ID short-circuits account resolution, but
-          # these resolve by NAME, and a team token asked to guess its
-          # account answers "User not found".
-          vercel project add tulip5-firmware \
-            --scope "$VERCEL_ORG_ID" 2>/dev/null || true
-          vercel link --yes --project tulip5-firmware \
-            --scope "$VERCEL_ORG_ID"
-          vercel deploy --prod --yes --scope "$VERCEL_ORG_ID"
+          vercel deploy --prod --yes
