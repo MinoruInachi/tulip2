@@ -53,16 +53,31 @@
  * (backlight and reset), the OTA7290B wants neither and is brought up
  * entirely over the I2C the touch controller already uses.
  *
- * Flip TULIP_PANEL and reflash to swap. The board's DSI connector is a
+ * Pick one with PANEL= and reflash to swap. The board's DSI connector is a
  * pin-for-pin copy of the Raspberry Pi 4B 15-pin DSI, so the Waveshare
  * panel plugs in with a stock 22-to-15-pin FPC cable — the only wiring
  * that is ours is 5V/GND to the panel's own power header, which needs
  * >=0.43A and should NOT come off a USB-powered board's 5V rail. */
-#define PANEL_EK79007    0     /* the EV board's own 7", 1024x600 */
-#define PANEL_OTA7290B   1     /* Waveshare 8.8-DSI-TOUCH-A, 480x1920 */
+#define TULIP_NORMAL     0     /* the EV board's own 7", 1024x600  (EK79007) */
+#define TULIP_WIDE       1     /* Waveshare 8.8-DSI-TOUCH-A, 480x1920 (OTA7290B) */
+
+/* WHICH ONE IS A BUILD ARGUMENT: `make esp32-p4 PANEL=normal`, which
+ * writes build/gen/tulip_panel.h. A generated HEADER rather than a -D
+ * because a compile definition threaded through cmake is read at
+ * CONFIGURE time and cached, so changing it would relink the previous
+ * panel's binary in silence -- and this is the one define in the tree
+ * where being wrong is a MEMORY bug rather than a layout one (see
+ * tools/gen_panel.py). __has_include so the file still compiles in an
+ * IDE, or any build that never ran the generator, falling back to the
+ * default below. */
+#if defined(__has_include)
+#if __has_include("tulip_panel.h")
+#include "tulip_panel.h"
+#endif
+#endif
 
 #ifndef TULIP_PANEL
-#define TULIP_PANEL      PANEL_OTA7290B
+#define TULIP_PANEL      TULIP_WIDE
 #endif
 
 #define PIN_I2C_SDA      7     /* DSI FFC pin 12 (Pi's SDA0) */
@@ -73,7 +88,7 @@
 #define GT911_ADDR       0x5D
 #define GT911_ADDR_ALT   0x14  /* ...and where the 8.8"'s GT9271 answers */
 
-#if TULIP_PANEL == PANEL_OTA7290B
+#if TULIP_PANEL == TULIP_WIDE
 
 /* 630 x 1980 x 60.1Hz = 75MHz. Timings from waveshare/esp_lcd_ota7290b,
  * which mainline Linux's panel driver agrees with on every number. */
@@ -110,7 +125,7 @@
 #define SCREEN_W         LCD_H     /* what surfer composes, and what */
 #define SCREEN_H         LCD_W     /* ui.W/ui.H must say */
 
-#else  /* PANEL_EK79007 */
+#else  /* TULIP_NORMAL */
 
 #define LCD_W            1024
 #define LCD_H            600
@@ -143,7 +158,7 @@ static struct {
                                        * nothing — i2c_shell.c's lesson, on
                                        * the other controller. */
     i2c_master_dev_handle_t touch;
-#if TULIP_PANEL == PANEL_OTA7290B
+#if TULIP_PANEL == TULIP_WIDE
     i2c_master_dev_handle_t pmic;     /* 0x45: panel power + backlight */
 #endif
 } P;
@@ -209,7 +224,7 @@ static esp_err_t disp_i2c_init(void)
  * Reported off the bench ("0.1 makes it go off"), which is the only
  * place this could have come from: nothing about the pin, the timer or
  * the duty says where an LED driver gives up. */
-#if TULIP_PANEL == PANEL_OTA7290B
+#if TULIP_PANEL == TULIP_WIDE
 /* UNMEASURED, unlike the 0.20 below — nothing here knows where this
  * panel's LED driver gives up. Measure it on the bench and raise it. */
 #define BL_FLOOR      0.05f
@@ -220,7 +235,7 @@ static esp_err_t disp_i2c_init(void)
 static bool bl_pwm;                  /* false = we fell back to on/off */
 static float bl_level = 1.0f;
 
-#if TULIP_PANEL == PANEL_OTA7290B
+#if TULIP_PANEL == TULIP_WIDE
 
 /* register write: [reg, val], the shape waveshare's i2c_bus_write_bytes
  * puts on the wire */
@@ -249,7 +264,7 @@ static void backlight_init(void)
     backlight_apply();
 }
 
-#else  /* PANEL_EK79007 */
+#else  /* TULIP_NORMAL */
 
 static void backlight_apply(void)
 {
@@ -313,7 +328,7 @@ float surfer_p4_backlight(float level)
 
 float surfer_p4_backlight_get(void) { return bl_level; }
 
-#if TULIP_PANEL == PANEL_OTA7290B
+#if TULIP_PANEL == TULIP_WIDE
 
 /* THE PANEL IS POWERED UP OVER I2C, BEFORE ANY DSI EXISTS. 0x95 is the
  * power/reset sequence (which is why this panel needs no reset pin) and
@@ -362,7 +377,7 @@ static esp_err_t ota7290b_init_cmds(esp_lcd_panel_io_handle_t io)
     return ESP_OK;
 }
 
-#else  /* PANEL_EK79007 */
+#else  /* TULIP_NORMAL */
 
 static esp_err_t ek79007_init_cmds(esp_lcd_panel_io_handle_t io)
 {
@@ -385,7 +400,7 @@ static esp_err_t ek79007_init_cmds(esp_lcd_panel_io_handle_t io)
 
 static esp_err_t display_init(void)
 {
-#if TULIP_PANEL == PANEL_OTA7290B
+#if TULIP_PANEL == TULIP_WIDE
     /* i2c first: this panel is switched on before there is any DSI */
     ESP_RETURN_ON_ERROR(ota7290b_power_on(), TAG, "panel power");
 #endif
@@ -425,7 +440,7 @@ static esp_err_t display_init(void)
     };
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_dbi(bus, &dbi_cfg, &io), TAG, "dbi");
 
-#if TULIP_PANEL == PANEL_EK79007
+#if TULIP_PANEL == TULIP_NORMAL
     /* hardware reset, active low */
     gpio_config_t rst = {
         .mode = GPIO_MODE_OUTPUT,
@@ -465,7 +480,7 @@ static esp_err_t display_init(void)
     };
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_dpi(bus, &dpi_cfg, &P.panel), TAG, "dpi");
 
-#if TULIP_PANEL == PANEL_OTA7290B
+#if TULIP_PANEL == TULIP_WIDE
     ESP_RETURN_ON_ERROR(ota7290b_init_cmds(io), TAG, "panel cmds");
 #else
     ESP_RETURN_ON_ERROR(ek79007_init_cmds(io), TAG, "panel cmds");

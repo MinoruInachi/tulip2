@@ -95,8 +95,27 @@ esp32-p4 esp32-p4-flash: BUILD_LABEL := TULIP_P4
 esp32-p4x esp32-p4x-flash: BUILD_LABEL := TULIP_P4X
 
 BUILD_INFO := build/gen/build_info.py
+
+# ---- WHICH DISPLAY the device build is for --------------------------
+# `make esp32-p4 PANEL=normal`, `make esp32-p4-flash PANEL=normal PORT=..`
+#
+#   wide    8.8" 1920x480 (Waveshare, OTA7290B)   -- the default
+#   normal  7"  1024x600  (the EV board's own, EK79007)
+#
+# It is a generated HEADER rather than a -D because MicroPython's build
+# does not rebuild for a flag change: a cmake definition is read at
+# configure time and cached, so a changed PANEL would relink the
+# previous panel's binary in silence. Getting this wrong is a memory
+# bug, not a layout one -- see tools/gen_panel.py, which also refuses a
+# name it does not recognise rather than falling back to the default.
+PANEL ?= wide
+PANEL_H := build/gen/tulip_panel.h
+
 .PHONY: FORCE
 FORCE:
+$(PANEL_H): FORCE
+	@mkdir -p build/gen
+	@python3 tools/gen_panel.py $@ "$(PANEL)"
 $(BUILD_INFO): FORCE
 	@mkdir -p build/gen
 	@python3 tools/gen_build_info.py $@ "$(BUILD_LABEL)"
@@ -1065,11 +1084,11 @@ define device_build
 		USER_C_MODULES=$(abspath micropython.cmake) $(1)"
 endef
 
-esp32-p4: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
+esp32-p4: $(PANEL_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4-flash PORT=...)"
 
-esp32-p4-flash:
+esp32-p4-flash: $(PANEL_H) $(BUILD_INFO)
 	@touch $(SERIAL_PAUSE); sleep 1
 	$(call device_build,PORT=$(PORT) deploy)
 	@rm -f $(SERIAL_PAUSE)
@@ -1077,13 +1096,13 @@ esp32-p4-flash:
 # rev v3.1 silicon: same sources, different board def + IDF
 esp32-p4x: BOARD := TULIP_P4X
 esp32-p4x: IDF_EXPORT := $(IDF_V3X)
-esp32-p4x: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
+esp32-p4x: $(PANEL_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4x-flash PORT=...)"
 
 esp32-p4x-flash: BOARD := TULIP_P4X
 esp32-p4x-flash: IDF_EXPORT := $(IDF_V3X)
-esp32-p4x-flash:
+esp32-p4x-flash: $(PANEL_H) $(BUILD_INFO)
 	@touch $(SERIAL_PAUSE); sleep 1
 	$(call device_build,PORT=$(PORT) deploy)
 	@rm -f $(SERIAL_PAUSE)

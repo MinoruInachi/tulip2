@@ -155,6 +155,7 @@ target_include_directories(usermod_surfer INTERFACE
     ${SURFER_DIR}/src/core
     ${SURFER_DIR}/src/hal/p4
     ${SURFER_DIR}/build/gen
+    ${TULIP_DIR}/build/gen        # tulip_panel.h: the PANEL= choice
     ${SURFER_DIR}/tools
     ${DRIVERS_DIR}
     ${DRIVERS_DIR}/nofrendo/include
