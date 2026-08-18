@@ -369,6 +369,12 @@ jobs:
             '               "value": "no-store"}]}]}' \
             > mirror/vercel.json
           cd mirror
-          vercel project add tulip5-firmware 2>/dev/null || true
-          vercel link --yes --project tulip5-firmware
-          vercel deploy --prod --yes
+          # --scope on every call: web.yml never needs it because its
+          # VERCEL_PROJECT_ID short-circuits account resolution, but
+          # these resolve by NAME, and a team token asked to guess its
+          # account answers "User not found".
+          vercel project add tulip5-firmware \
+            --scope "$VERCEL_ORG_ID" 2>/dev/null || true
+          vercel link --yes --project tulip5-firmware \
+            --scope "$VERCEL_ORG_ID"
+          vercel deploy --prod --yes --scope "$VERCEL_ORG_ID"
