@@ -1208,7 +1208,7 @@ profile = None
 def build_line():
     """THE WHOLE BANNER, in one line, the same on every target:
 
-        Welcome to Tulip 5 🌷 build 2026-08-10 16:52 a1b5d5c desktop
+        Welcome to Tulip 5 🌷 20260818-3 build 2026-08-18 10:53 6987c65 desktop
 
     It was four lines and a module list, and a boot that says six things
     is a boot nobody reads -- the one fact worth having on screen every
@@ -1234,6 +1234,11 @@ def build_line():
     except ImportError:
         bits.append("build unknown")
         return " ".join(bits)
+    # VERSION leads -- YYYYMMDD-N, the name OTA and TULIP WORLD compare;
+    # getattr because a build_info frozen before the field existed is
+    # exactly the machine an upgrade prompt most needs to reach.
+    if getattr(build_info, "VERSION", None):
+        bits.append(build_info.VERSION)
     bits.append("build " + build_info.BUILD)
     if build_info.COMMIT:
         # the `+` a dirty tree earns is part of COMMIT, so this reads

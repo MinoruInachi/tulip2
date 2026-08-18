@@ -6299,7 +6299,7 @@ fully drivable headless (`simctl install/launch`, screenshots,
 **THE BANNER IS ONE LINE**, on every target, and it is the whole boot:
 
 ```
-Welcome to Tulip 5 🌷 build 2026-08-10 16:52 a1b5d5c+ web
+Welcome to Tulip 5 🌷 20260818-3 build 2026-08-18 10:53 a1b5d5c+ web
 ```
 
 It was four lines and a module list — the resolution, the build, an AMY
@@ -6331,18 +6331,26 @@ The one thing still on stdout and not the glass is the desktop's
 `stdin:` hint, which is deliberate — nobody discovers that feature by
 staring at the window.
 
-`tools/gen_build_info.py` writes `build/gen/build_info.py` (BUILD,
-COMMIT, BRANCH, TARGET) and the shared manifest freezes it, so the two
+`tools/gen_build_info.py` writes `build/gen/build_info.py` (VERSION,
+BUILD, COMMIT, BRANCH, TARGET) and the shared manifest freezes it, so the two
 targets that most need it are covered: **a flashed board and a deployed
 page look exactly like their predecessors**, and the stamp is the only
 thing that says otherwise. The desktop reads it off `sys.path` like any
 other generated module.
 
-- **Two fields, because one is misleading alone.** BUILD is when the
-  binary was made — what "did my flash take?" and "is the tab serving
-  the new wasm?" actually ask. COMMIT is what it was made FROM, with a
-  `+` for a dirty tree, which is the difference between a version
-  somebody else can check out and one only you have.
+- **Three fields, because any one is misleading alone.** VERSION is the
+  release NAME — `YYYYMMDD-N`, the commit's UTC day plus which
+  first-parent commit of that day it is, 0-based — derived from the
+  COMMIT and not from the build event, so rebuilding the same commit
+  anywhere gives the same version, which is what lets an OTA manifest
+  and TULIP WORLD's `built_on` tag name one. Readable where a sha is
+  not, and ORDERABLE: compare the two halves as integers, never the
+  string (`20260818-10` sorts before `20260818-2` as text). BUILD is
+  when the binary was made — what "did my flash take?" and "is the tab
+  serving the new wasm?" actually ask. COMMIT is what it was made FROM,
+  with a `+` for a dirty tree (VERSION wears it too), which is the
+  difference between a version somebody else can check out and one only
+  you have.
 - **It goes to stdout AND the glass**, and each has a reader the other
   has not: stdout is the serial console on the board (so a flash is
   confirmable before the panel is even up) and `console.log` in a
