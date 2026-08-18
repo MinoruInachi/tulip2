@@ -14,6 +14,10 @@
 #   time       the zone is device-only (clock.py); where the host owns it
 #              the row says so and offers nothing
 #   wifi       device only: the fields are what wifi.start() reads at boot
+#   update     asks the firmware mirror what is newest (python/update.py
+#              is the protocol) and offers whatever THIS machine can do
+#              about it: web reloads, a mac .app downloads and swaps
+#              itself, a board is handed the zip URL for a USB flash
 #
 # Save writes the file. Nothing is written until you do.
 #
@@ -44,6 +48,7 @@ import clock
 import wifi
 import synth
 import ui
+import update
 
 # The blurb's ceiling, and it is the SERVER's — a field that let you
 # type past what the service will take is a save that fails after the
@@ -75,13 +80,14 @@ REBOOT_ARM = 240      # frames the reboot button stays armed (~4s at 60)
 TAB_X, TAB_Y = 16, 60
 TAB_W, TAB_H = W - 2 * TAB_X, 40
 PAGE_W, PAGE_H = TAB_W, H - TAB_Y - TAB_H - 12
-TABS = ("Fonts", "Colours", "Synth", "WiFi & Time", "World", "Taskbar")
+TABS = ("Fonts", "Colours", "Synth", "WiFi & Time", "World", "Taskbar",
+        "Update")
 
 # What `ui.open_settings(page)` may name — the words a CALLER uses, so
 # they are short and stable rather than the tab's display string, which
 # is a wording choice this table exists to insulate against.
 PAGE_INDEX = {"fonts": 0, "colours": 1, "synth": 2, "wifi": 3, "time": 3,
-              "world": 4, "taskbar": 5}
+              "world": 4, "taskbar": 5, "update": 6}
 
 # the four font slots, in the order they are shown
 SLOTS = (("font_small", "labels"), ("font_mid", "body"),
@@ -118,8 +124,8 @@ class Settings(ui.App):
                            PANEL, TAB_DIM)
         root.add(tabs)
         (fonts_p, colour_p, synth_p, net_p, world_p,
-         tb_p) = (tabs.page(i) for i in range(6))
-        for p in (fonts_p, colour_p, synth_p, net_p, world_p, tb_p):
+         tb_p, upd_p) = (tabs.page(i) for i in range(7))
+        for p in (fonts_p, colour_p, synth_p, net_p, world_p, tb_p, upd_p):
             p.add(surfer.rect(0, 0, PAGE_W, PAGE_H, PANEL))
 
         # ------------------------------------------------------- text fields
@@ -868,6 +874,168 @@ class Settings(ui.App):
 
         tb_redraw()
 
+        # ----------------------------------------------------------- update
+        #
+        # Whether a newer Tulip exists, and this machine's way of taking
+        # it. The PROTOCOL is python/update.py (one GET of the firmware
+        # mirror's latest.json, ui.version_tuple both sides); this page
+        # is only the asking and the showing, and what the action button
+        # DOES depends on the machine: web reloads (a reload IS the
+        # upgrade there — armed like reboot, since it loses the same
+        # things), a mac running from the .app downloads the notarized
+        # zip with a progress bar and swaps itself, and everything else
+        # is told the honest sentence instead (a checkout git-pulls, a
+        # board flashes over USB, an iPhone waits on TestFlight).
+        UP_X = 24
+        upd_p.add(surfer.label("this tulip", UP_X, 22, DIM, FONT_SMALL))
+        upd_p.add(surfer.label(update.build_line(), UP_X, 44, INK, FONT_MID))
+        upd_chk = surfer.button(UP_X, 90, 210, 38, "check for updates")
+        upd_p.add(upd_chk)
+        upd_act = surfer.button(UP_X + 230, 90, 310, 38, "")
+        upd_act.node.hidden = True
+        upd_p.add(upd_act)
+        upd_note = surfer.label("checks %s" % update.ORIGIN, UP_X, 150,
+                                DIM, FONT_SMALL)
+        upd_p.add(upd_note)
+        # THE PROGRESS BAR IS ONE IMAGE, REPAINTED — a rect cannot be
+        # resized (rally's note) and this changes at percent rate, not
+        # frame rate. gamma9001's capsule, straightened out.
+        UPD_BAR_W, UPD_BAR_H = 500, 14
+        upd_bar = surfer.image_new(UPD_BAR_W, UPD_BAR_H, 0)
+        upd_bar.fill(FIELD, 0, 0, UPD_BAR_W, UPD_BAR_H)
+        # In the PAGE group, so the tabs widget hides it with the page —
+        # a bar on root would ride over every other tab.
+        upd_bar_sp = surfer.sprite(upd_bar, UP_X, 180)
+        upd_bar_sp.hidden = True
+        upd_p.add(upd_bar_sp)
+        upd = {"man": None, "req": None, "latest": "", "pct": -1, "armed": 0}
+
+        def unote(s):
+            self.upd_note_text = s
+            upd_note.set_text(s[:110])
+
+        def upd_bar_show(on):
+            upd_bar_sp.hidden = not on
+            self.upd_bar_on = on
+
+        def upd_checked(info):
+            man = info["manifest"]
+            upd["man"] = man
+            upd["latest"] = info["latest"]
+            upd_act.node.hidden = True
+            self.upd_action = None
+            if not info["ok"]:
+                unote("could not check: %s" % info["error"])
+                return
+            if not info["newer"]:
+                if not ui.version_tuple(info["mine"]):
+                    unote("unstamped dev build - the mirror has %s"
+                          % info["latest"])
+                else:
+                    unote("up to date (%s)" % info["mine"])
+                return
+            base = "%s is available - you have %s" % (info["latest"],
+                                                      info["mine"])
+            # WHAT THE BUTTON OFFERS IS WHAT THIS MACHINE CAN DO, and a
+            # machine that can only be told a sentence gets the sentence
+            # with no button — a control that can only do nothing is
+            # worse than no control (the bar's own rule).
+            if sys.platform == "webassembly":
+                self.upd_action = "reload"
+                upd_act.label = "reload into %s" % info["latest"]
+                upd_act.node.hidden = False
+                unote(base)
+            elif sys.platform == "darwin" and update.app_dir():
+                self.upd_action = "install"
+                upd_act.label = "download and install (restarts)"
+                upd_act.node.hidden = False
+                unote(base)
+            elif sys.platform == "darwin":
+                unote(base + " - this is a checkout: git pull && make run")
+            elif update.zip_url(man):
+                unote(base + " - flash over USB: %s"
+                      % update.zip_url(man))
+            else:
+                unote(base)
+
+        def upd_check(_v=None):
+            if upd["req"] is not None:
+                return                       # a download is in flight
+            unote("checking ...")
+            update.check(upd_checked)
+        upd_chk.callback = upd_check
+
+        def upd_landed(r):
+            upd["req"] = None
+            if not r.ok:
+                upd_bar_show(False)
+                unote("download failed: %s" % (r.error or r.status))
+                upd_act.node.hidden = False
+                return
+            unote("verifying and installing %s ..." % upd["latest"])
+            # Does not return when it works: it stages the swap script
+            # and raises SystemExit, which passes the crash handler's
+            # net (Exception, deliberately) and unwinds the process —
+            # the script is waiting for exactly that.
+            err = update.install_macos(upd["man"])
+            upd_bar_show(False)
+            unote(err)
+            upd_act.node.hidden = False
+
+        def upd_act_cb(_v=None):
+            if upd["man"] is None or upd["req"] is not None:
+                return
+            if self.upd_action == "reload":
+                # reboot's own two-tap, for reboot's reason: a reload
+                # loses the REPL, every app and anything unsaved.
+                if not upd["armed"]:
+                    upd["armed"] = REBOOT_ARM
+                    upd_act.label = "sure? unsaved work is lost"
+                    return
+                upd["armed"] = 0
+                host = sys.modules.get("tulip")
+                if host is None:
+                    unote("reload: only from tulip")
+                    return
+                msg = host.reboot()      # does not come back on web
+                unote("reload: %s" % msg)
+            elif self.upd_action == "install":
+                upd_act.node.hidden = True
+                upd["pct"] = -1
+                upd_bar_show(True)
+                upd_bar.fill(FIELD, 0, 0, UPD_BAR_W, UPD_BAR_H)
+                upd_bar_sp.damage()
+                unote("downloading %s ..." % upd["latest"])
+                upd["req"] = update.download(upd["man"], upd_landed)
+        upd_act.callback = upd_act_cb
+
+        def upd_frame():
+            r = upd["req"]
+            if r is not None and not r.finished:
+                got, total = r.progress()
+                pct = (got * 100 // total) if total else -1
+                if pct != upd["pct"]:
+                    upd["pct"] = pct
+                    if total:
+                        upd_bar.fill(FIELD, 0, 0, UPD_BAR_W, UPD_BAR_H)
+                        upd_bar.fill(ACC, 0, 0,
+                                     UPD_BAR_W * got // total, UPD_BAR_H)
+                        upd_bar_sp.damage()
+                        unote("downloading %s   %d%%  (%d of %d KB)"
+                              % (upd["latest"], pct, got // 1024,
+                                 total // 1024))
+            if upd["armed"]:
+                upd["armed"] -= 1
+                if not upd["armed"]:
+                    upd_act.label = "reload into %s" % upd["latest"]
+
+        self.upd_frame = upd_frame
+        self.upd = upd
+        self.upd_note_text = ""
+        self.upd_action = None
+        self.upd_bar_on = False
+        self.upd_checked = upd_checked   # a test's way in, net-free
+
         # ----------------------------------------------------------- reboot
         #
         # Two taps, not one: a hard reset loses the REPL, every running app
@@ -939,7 +1107,7 @@ class Settings(ui.App):
         # same answer taskbar.layout() gives to the same problem.
         self.ui.view = {"tabs": tabs, "names": TABS,
                         "pages": (fonts_p, colour_p, synth_p, net_p,
-                                  world_p, tb_p)}
+                                  world_p, tb_p, upd_p)}
         # A caller may have asked for a particular page BEFORE this app
         # existed — ui.world_login() from a game that has never seen
         # settings running. activate() below covers the ask that arrives
@@ -987,6 +1155,7 @@ class Settings(ui.App):
             if self.focused is not None:
                 self.focused.key(k)
         self.wifi_frame()
+        self.upd_frame()
         if self.reboot_armed[0]:
             self.reboot_armed[0] -= 1
             if not self.reboot_armed[0]:

@@ -22,6 +22,12 @@ lib="$res/lib"
 MICROPYPATH=".frozen:$lib/amy:$lib/python:$lib/apps:$lib/gen:$lib/examples"
 export MICROPYPATH
 
+# Which bundle this process came out of, for settings' Update tab: the
+# in-app upgrade swaps THIS directory, and its absence is how update.py
+# tells a `make run` checkout (git updates that) from the .app.
+TULIP_APP_DIR="$(cd "$here/../.." && pwd)"
+export TULIP_APP_DIR
+
 # `-c 'import tulip'`, not the path to tulip.py: run as a SCRIPT the file
 # is __main__ and the name `tulip` stays free, so amy's C-API resolver
 # (which does `import tulip` looking for tulipcc's C module) re-executes

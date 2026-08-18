@@ -248,6 +248,39 @@ check("reboot arms rather than firing", ui.current() is scr)
 tap(ui.W - 380 + 55, 14 + 16)
 check("...and the app is still up afterwards", ui.current() is scr)
 
+# ---- the update tab --------------------------------------------------
+#
+# Through the NET-FREE seam: `upd_checked` is exactly what check()'s
+# callback feeds, so the test hands it manifests instead of reaching a
+# server from somebody's train (test-clock's rule). What is asserted is
+# the app's own mirrors, a surfer label being write-only from Python.
+app = ui.current().owner
+MAN = {"version": "20991231-0",
+       "targets": {"macos": {"file": "tulip5-macos.zip", "sha256": "x",
+                             "bytes": 1}}}
+
+app.upd_checked({"ok": False, "newer": False, "latest": "", "mine": "",
+                 "manifest": None, "error": "timeout"})
+check("a failed check says why", "could not check" in app.upd_note_text,
+      repr(app.upd_note_text))
+app.upd_checked({"ok": True, "error": None, "latest": "20260818-4",
+                 "mine": "20260818-4", "newer": False, "manifest": MAN})
+check("up to date says so", "up to date" in app.upd_note_text,
+      repr(app.upd_note_text))
+check("...and offers no button", app.upd_action is None)
+app.upd_checked({"ok": True, "error": None, "latest": "20991231-0",
+                 "mine": "", "newer": False, "manifest": MAN})
+check("an unstamped checkout is told, not warned",
+      "dev build" in app.upd_note_text, repr(app.upd_note_text))
+app.upd_checked({"ok": True, "error": None, "latest": "20991231-0",
+                 "mine": "20200101-0", "newer": True, "manifest": MAN})
+# On this desktop test there is no TULIP_APP_DIR, so the honest answer
+# is the checkout sentence — a control that can only do nothing is worse
+# than no control, and the mirrors say which branch fired.
+check("newer on a checkout gets the git-pull sentence",
+      "checkout" in app.upd_note_text, repr(app.upd_note_text))
+check("...with no action button", app.upd_action is None)
+
 if not had_file:
     try:
         os.remove(prefs.path())

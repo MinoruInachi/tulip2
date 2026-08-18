@@ -588,7 +588,7 @@ FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon",
                   "shaders", "solitaire",
                   "sd", "sdbench", "space", "ssh", "sshclient", "sshcrypt",
                   "synth", "task",
-                  "tb303", "textscale", "tracker",
+                  "tb303", "textscale", "tracker", "update",
                   "voices", "vpad", "widgets", "wifi", "world", "worldnet")
 # ...plus these on the DEVICE only, and they are the only three that
 # differ: two benchmarks and a frame profiler, all of which measure a

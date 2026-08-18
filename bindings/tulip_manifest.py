@@ -231,5 +231,9 @@ module("widgets.py", base_path=APPS)
 module("world.py", base_path=APPS)
 module("worldnet.py", base_path=PY)
 
+# ...and whether a newer Tulip exists: settings' Update tab reads the
+# firmware mirror through this.
+module("update.py", base_path=PY)
+
 # No font modules anywhere: every face is a surfer built-in compiled
 # into the binary and reached by name (surfer.fonts() lists them).
