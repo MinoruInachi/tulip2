@@ -1,0 +1,258 @@
+# Build every installable target on push to main, and publish the set
+# as a GitHub Release named by build_info's VERSION.
+#
+# The web deploy's reasoning, machine-wide: what anybody can flash,
+# install or upgrade to should be whatever main is, not whatever was
+# last on somebody's laptop. The release is what the OTA manifest
+# points at — `latest.json` rides in it, so once this repo is public,
+#   .../releases/latest/download/latest.json
+# is the one fixed URL a Tulip's "check for updates" ever needs. (While
+# the repo is PRIVATE, release assets need auth to fetch: the artifacts
+# are for people with access, and the manifest URL becomes real the day
+# the repo opens — or gets mirrored onto the Vercel origin, which is
+# already public.)
+#
+# THREE JOBS. `firmware` is two boards in two containers, because the
+# two boards are two toolchains and the images are NOT interchangeable
+# (CLAUDE.md, "Two P4 boards"): espressif/idf:v5.5.1 for the P4 and
+# v5.5.3 for the P4X, the same IDFs `make esp32-p4-idf` puts under
+# ~/esp — IDF_V1X/IDF_V3X point the Makefile at the container's
+# export.sh instead. PANEL=normal on both for now; the panel is a build
+# argument precisely so that is one line to matrix over later. `macos`
+# is `make app` on a real mac runner — the .app with its icon, the
+# bundled SDL2, the ad-hoc signature. `publish` gathers the lot, names
+# the release off the build_info the artifacts carry, and writes the
+# manifest.
+#
+# NOT SIGNED FOR DISTRIBUTION YET: the .app in the release is ad-hoc
+# signed, which runs where it was built and NOT as a download —
+# Gatekeeper quarantines a downloaded ad-hoc app outright. In-app mac
+# upgrade therefore waits on a Developer ID certificate + notarization
+# step here (tulipcc's macos/package.sh is the model; notarytool can
+# reuse the ASC_* secrets testflight.yml already holds). Until then the
+# mac zip serves people who will `xattr -d com.apple.quarantine` or
+# right-click-open, i.e. us.
+name: release
+
+on:
+  push:
+    branches: [main]
+    # The web deploy's filter plus the device halves: the boards, the C
+    # drivers, the cmake that joins them, and the mac bundle's pieces.
+    paths:
+      - "python/**"
+      - "apps/**"
+      - "boards/**"
+      - "drivers/**"
+      - "bindings/**"
+      - "macos/**"
+      - "tools/**"
+      - "micropython.cmake"
+      - "Makefile"
+      - "surfer"
+      - "amy"
+      - "micropython"
+      - ".github/workflows/release.yml"
+  workflow_dispatch: {}       # ...and a button, for a submodule bump
+
+concurrency:
+  # A second push while the first is building should win, web.yml's
+  # rule — the newer commit is the one anybody wants to upgrade to.
+  group: release
+  cancel-in-progress: true
+
+permissions:
+  contents: write             # `gh release` needs it; everything else reads
+
+jobs:
+  firmware:
+    strategy:
+      fail-fast: false        # one board's failure is not the other's
+      matrix:
+        include:
+          - target: esp32-p4
+            board: TULIP_P4
+            idf: espressif/idf:v5.5.1
+          - target: esp32-p4x
+            board: TULIP_P4X
+            idf: espressif/idf:v5.5.3
+    runs-on: ubuntu-latest
+    container: ${{ matrix.idf }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # ONE level only — surfer, amy, micropython. Recursive would
+          # pull micropython's 26 board-family submodules (767 MB, see
+          # "Never clone recursively"); the esp32 port's own
+          # `submodules` target below fetches the three it reads.
+          submodules: true
+
+      - name: host deps for the generators
+        # surfer's gen bakes the fonts on the HOST: freetype is what
+        # makes the AA faces hinted (without it they bake fuzzy and the
+        # firmware SHIPS them fuzzy), sdl2 just quiets sdl2-config.
+        run: |
+          apt-get update -q
+          apt-get install -qy libfreetype-dev libsdl2-dev
+          # checkout ran as a different uid than this shell; every git
+          # call after this (build_info's stamp, submodule updates)
+          # refuses a repo it does not own without the blessing.
+          git config --global --add safe.directory '*'
+
+      - name: micropython's own submodules
+        # berkeley-db, micropython-lib, mbedtls — the three the esp32
+        # port reads (tools/bootstrap.sh has the reasoning).
+        run: |
+          make -C micropython/ports/esp32 submodules \
+            BOARD=${{ matrix.board }} \
+            BOARD_DIR=$GITHUB_WORKSPACE/boards/${{ matrix.board }}
+
+      - name: build
+        # The container's IDF is at $IDF_PATH (set by the image); the
+        # Makefile sources an export.sh, so both knobs point there and
+        # the target picks the one it wants.
+        run: |
+          make ${{ matrix.target }} PANEL=normal \
+            IDF_V1X=$IDF_PATH/export.sh IDF_V3X=$IDF_PATH/export.sh
+
+      - name: drums.bin
+        # The gamma9001 drum banks, flashed separately into the `drums`
+        # partition — a full board setup is four binaries, so the
+        # artifact carries them together. Absolute, because the
+        # Makefile names this target through $(abspath amy) and make
+        # matches target paths literally.
+        run: make "$(pwd)/amy/build/drums.bin"
+
+      - name: gather
+        run: |
+          BUILD_DIR=micropython/ports/esp32/build-${{ matrix.board }}
+          mkdir -p out
+          cp $BUILD_DIR/bootloader/bootloader.bin out/
+          cp $BUILD_DIR/partition_table/partition-table.bin out/
+          cp $BUILD_DIR/micropython.bin out/
+          cp $BUILD_DIR/flasher_args.json out/ || true
+          cp amy/build/drums.bin out/
+          cp build/gen/build_info.py out/
+          ls -la out/
+
+      - name: keep the build
+        uses: actions/upload-artifact@v4
+        with:
+          name: tulip5-${{ matrix.target }}
+          path: out/
+          retention-days: 30
+
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: host deps
+        # The Makefile's own documented needs: SDL2 (bundled into the
+        # .app afterwards), freetype for hinted font bakes, pkg-config
+        # to find both.
+        run: brew install sdl2 freetype pkg-config
+
+      - name: micropython's own submodules
+        # The unix port's three: micropython-lib, berkeley-db, mbedtls.
+        run: make -C micropython/ports/unix submodules
+
+      - name: build the .app
+        run: make app
+
+      - name: zip
+        # ditto, not zip: it keeps the resource forks and the code
+        # signature, which a plain zip of a .app quietly strips.
+        run: ditto -c -k --keepParent "build/Tulip 5.app" tulip5-macos.zip
+
+      - name: keep the build
+        uses: actions/upload-artifact@v4
+        with:
+          name: tulip5-macos
+          path: tulip5-macos.zip
+          retention-days: 30
+
+  publish:
+    # Only from main — workflow_dispatch on a branch still builds and
+    # keeps artifacts, it just does not name a release after them.
+    if: github.ref == 'refs/heads/main'
+    needs: [firmware, macos]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: name the release
+        # The VERSION is read off the build_info the firmware carries,
+        # not recomputed here — one stamper, and the release is named
+        # by what the binaries SAY they are, which cannot drift from
+        # what they are.
+        id: ver
+        run: |
+          VERSION=$(sed -n "s/^VERSION = '\(.*\)'$/\1/p" \
+            artifacts/tulip5-esp32-p4x/build_info.py)
+          test -n "$VERSION" || { echo "no VERSION in build_info"; exit 1; }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "release: v$VERSION"
+
+      - name: package
+        # Stable, version-less asset names, so /releases/latest/download/
+        # is a fixed URL per target; the version lives in the manifest
+        # and in the zips' own build_info. drums.bin also ships alone —
+        # it changes maybe yearly and is 4 MB nobody should re-download
+        # inside a firmware zip they only wanted the drums from.
+        run: |
+          cd artifacts
+          for t in esp32-p4 esp32-p4x; do
+            (cd tulip5-$t && zip -qr ../tulip5-$t.zip .)
+          done
+          cp tulip5-esp32-p4x/drums.bin drums.bin
+          mv tulip5-macos/tulip5-macos.zip .
+
+      - name: manifest
+        run: |
+          cd artifacts
+          VERSION="${{ steps.ver.outputs.version }}"
+          COMMIT=$(sed -n "s/^COMMIT = '\(.*\)'$/\1/p" \
+            tulip5-esp32-p4x/build_info.py)
+          sha() { sha256sum "$1" | cut -d' ' -f1; }
+          size() { stat -c%s "$1"; }
+          entry() {
+            printf '    "%s": {"file": "%s", "sha256": "%s", "bytes": %s}' \
+              "$1" "$2" "$(sha "$2")" "$(size "$2")"
+          }
+          {
+            printf '{\n'
+            printf '  "version": "%s",\n' "$VERSION"
+            printf '  "commit": "%s",\n' "$COMMIT"
+            printf '  "targets": {\n'
+            entry esp32-p4 tulip5-esp32-p4.zip; printf ',\n'
+            entry esp32-p4x tulip5-esp32-p4x.zip; printf ',\n'
+            entry macos tulip5-macos.zip; printf '\n'
+            printf '  },\n'
+            printf '  "drums": {"file": "drums.bin", "sha256": "%s", "bytes": %s}\n' \
+              "$(sha drums.bin)" "$(size drums.bin)"
+            printf '}\n'
+          } > latest.json
+          cat latest.json
+          python3 -c "import json; json.load(open('latest.json'))"
+
+      - name: release
+        # One release per VERSION. A rebuild of the same commit lands on
+        # the same tag and REPLACES its assets (--clobber), which is
+        # right: same commit, same version, newest bytes win.
+        run: |
+          cd artifacts
+          V="v${{ steps.ver.outputs.version }}"
+          gh release view "$V" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$V" -R "$GITHUB_REPOSITORY" \
+              --title "tulip5 $V" \
+              --notes "Built from ${{ github.sha }} on merge to main."
+          gh release upload "$V" -R "$GITHUB_REPOSITORY" --clobber \
+            tulip5-esp32-p4.zip tulip5-esp32-p4x.zip tulip5-macos.zip \
+            drums.bin latest.json

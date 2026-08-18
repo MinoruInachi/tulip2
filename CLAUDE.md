@@ -6089,6 +6089,26 @@ needs no SharedArrayBuffer, which is what those headers exist to
 unlock. The only ones that matter are the wasm's content type and an
 immutable cache on it: 8 MB that changes only when this repo does.
 
+**...AND A PUSH TO MAIN IS ALSO THE RELEASE.** `release.yml` builds
+both boards (each in its own espressif/idf container — v5.5.1 for the
+P4, v5.5.3 for the P4X, the two-toolchains rule honored by container
+image; `PANEL=normal` for now) and the mac .app (`make app` on a mac
+runner), then publishes the set as a GitHub Release tagged
+`v<VERSION>` — named off the build_info the binaries CARRY, not
+recomputed, so the release cannot claim a version its contents are
+not. Asset names are version-less (`tulip5-esp32-p4x.zip`,
+`tulip5-macos.zip`, `drums.bin`, `latest.json`) so
+`releases/latest/download/<asset>` is a fixed URL per target;
+`latest.json` is the OTA manifest — version, commit, per-target
+sha256/size — and is what a future settings "check for updates" reads.
+Two caveats it documents itself: while the repo is PRIVATE the asset
+URLs need auth (the manifest becomes a real OTA origin when the repo
+opens, or via a mirror onto the public Vercel origin), and the mac zip
+is AD-HOC signed — a *downloaded* ad-hoc .app is quarantined outright,
+so in-app mac upgrade waits on Developer ID + notarization
+(tulipcc's `macos/package.sh` is the model; notarytool can reuse the
+ASC_* secrets testflight.yml already holds).
+
 `make test-web` is the check, and it is a REAL browser: headless Chrome
 driven over the DevTools protocol by node, no npm install (node ships a
 WebSocket client and an http server). It boots the page, asserts the
