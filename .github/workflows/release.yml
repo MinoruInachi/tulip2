@@ -92,6 +92,11 @@ jobs:
           # "Never clone recursively"); the esp32 port's own
           # `submodules` target below fetches the three it reads.
           submodules: true
+          # FULL history: VERSION counts the day's commits, and a
+          # depth-1 checkout counts one grafted commit — the first
+          # release named itself -0. The stamper refuses a shallow
+          # clone now, so forgetting this fails loud instead of lying.
+          fetch-depth: 0
 
       - name: host deps for the generators
         # surfer's gen bakes the fonts on the HOST: freetype is what
@@ -169,6 +174,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: true
+          fetch-depth: 0        # the stamper refuses a shallow clone
 
       - name: host deps
         # The Makefile's own documented needs: SDL2 (bundled into the

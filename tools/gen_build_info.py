@@ -53,6 +53,14 @@ def _version():
     commits it brought. `rev-list --since` compares committer dates,
     which is the same clock %cI reports.
     """
+    # A SHALLOW CLONE CANNOT COUNT THE DAY, so it gets no version
+    # rather than a wrong one: the first CI run checked out at depth 1,
+    # rev-list saw a single grafted commit, and the release published
+    # itself as `-0`. None is loud downstream — the publish job refuses
+    # a build_info with no VERSION — where a fabricated 0 looked
+    # exactly like a real first-build-of-the-day.
+    if _git("rev-parse", "--is-shallow-repository") == "true":
+        return None
     iso = _git("show", "-s", "--format=%cI", "HEAD")
     if not iso:
         return None
@@ -84,10 +92,18 @@ def main(dst, target=""):
     commit = _git("rev-parse", "--short", "HEAD")
     version = _version()
     if commit is not None:
-        # --quiet exits non-zero when there ARE changes, which is the
-        # test; anything unexpected leaves the flag off rather than
-        # claiming a clean tree.
-        if _git("diff", "--quiet", "HEAD") is None:
+        # `status --porcelain`, NOT `diff --quiet`: the exit-code test
+        # lied in CI (a fresh checkout's unrefreshed index reads as
+        # changes) and its submodule semantics move between git
+        # versions — the first release stamped itself `+` on a clean
+        # checkout. status refreshes the index itself, and the two
+        # flags pin what dirty MEANS: tracked changes and moved
+        # submodule pins count, untracked litter inside a submodule
+        # (a build dir, a copied partitions CSV) does not — that is
+        # build machinery, not a version nobody else can check out.
+        dirt = _git("status", "--porcelain", "--untracked-files=no",
+                    "--ignore-submodules=dirty")
+        if dirt is None or dirt != "":
             commit += "+"
             if version is not None:
                 version += "+"
