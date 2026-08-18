@@ -107,11 +107,16 @@ jobs:
 
       - name: micropython's own submodules
         # berkeley-db, micropython-lib, mbedtls — the three the esp32
-        # port reads (tools/bootstrap.sh has the reasoning).
+        # port reads (tools/bootstrap.sh has the reasoning). Sourcing
+        # export.sh is not optional even here: the port's `submodules`
+        # target shells out to idf.py, which the container keeps off
+        # PATH until the environment is sourced — its entrypoint does
+        # that, and GitHub bypasses the entrypoint for step shells.
         run: |
-          make -C micropython/ports/esp32 submodules \
-            BOARD=${{ matrix.board }} \
-            BOARD_DIR=$GITHUB_WORKSPACE/boards/${{ matrix.board }}
+          bash -c "source $IDF_PATH/export.sh >/dev/null 2>&1 && \
+            make -C micropython/ports/esp32 submodules \
+              BOARD=${{ matrix.board }} \
+              BOARD_DIR=$GITHUB_WORKSPACE/boards/${{ matrix.board }}"
 
       - name: build
         # The container's IDF is at $IDF_PATH (set by the image); the
