@@ -156,6 +156,29 @@ class Request:
         return (self.error is None and self.status is not None
                 and 200 <= self.status < 300)
 
+    def progress(self):
+        """`(bytes received, total or None)` — a progress bar's two
+        numbers, live while the body streams, polled from `frame()`
+        like everything else about a request.
+
+        Total is the server's Content-Length and None where it never
+        said one (chunked, or a close-delimited body) — which a bar
+        must draw as activity rather than as a fraction of nothing.
+        Received counts BODY bytes only, so got == total at the end is
+        a fact and not a coincidence of header sizes. On WEB the body
+        arrives as one arrayBuffer — fetch has no streaming here — so
+        the answer jumps from nothing to everything at the end; the
+        SHAPE is the same and a caller cannot tell the targets apart,
+        which is this module's whole contract.
+        """
+        total = self._need
+        if total is None:
+            try:
+                total = int(self.headers.get("content-length", ""))
+            except ValueError:
+                total = None
+        return (self._got, total)
+
     def cancel(self):
         self._fail("cancelled")
 
@@ -412,6 +435,11 @@ def _start_web(r):
         # file is memory too (MEMFS/IDBFS) — `into` buys a caller
         # nothing here except working the same way it does everywhere
         # else, which is the entire point of it.
+        # progress() reads _got on every target; here the body arrived
+        # whole, so this is the one assignment that makes "got == total
+        # at the end" true on web the way streaming makes it true on a
+        # socket.
+        r._got = len(data)
         if r.into is not None:
             try:
                 with open(r.into, "wb") as f:
