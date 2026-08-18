@@ -46,6 +46,19 @@ def mkdir(path):
 def root():
     """This target's user directory, with a trailing slash."""
     if sys.platform in ("linux", "darwin"):
+        # TULIP_HOME RELOCATES THE WHOLE DRAWER, which is what a
+        # HEADLESS TEST needs and could not have. appdata is anchored
+        # HERE rather than at the cwd — deliberately, see appdata.dir()
+        # — so a test that chdirs somewhere disposable and then boots an
+        # app still reads, and WRITES, the user's real saved work.
+        # test-gamma-export was loading somebody's actual gamma9001 song
+        # instead of the starter beat it asserts against, failing five
+        # checks for it, and autosaving over the song on the way out.
+        # Unix only, like the HOME below it: every other target has one
+        # drawer and no environment to read.
+        alt = os.getenv("TULIP_HOME")
+        if alt:
+            return alt if alt.endswith("/") else alt + "/"
         home = os.getenv("HOME") or "."
         base = home + "/.local/share"
         if not exists(base):

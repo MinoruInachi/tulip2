@@ -2339,6 +2339,22 @@ either order. pixie is MULTI now, so the tap opens a FRESH pixie that
 reads the file in its `build` — one already holding a picture keeps it,
 in its own slot, and nobody's work is displaced by opening a second.
 
+**A HEADLESS TEST NEEDS ITS OWN DRAWER, AND A SCRATCH CWD IS NOT ONE.**
+`TULIP_HOME` relocates `fs.root()` on the desktop, which is the only
+thing that works: **appdata is anchored at the ROOT, not the cwd**
+(deliberately — `appdata.dir()`'s own docstring), so a test that
+chdirs somewhere disposable and then boots an app still reads and
+WRITES the user's real saved work. `make test-gamma-export` was doing
+exactly that: gamma9001 autoloads its song from `data/`, so the test
+got somebody's ACTUAL saved pattern instead of the starter beat it
+asserts against — five failures, none of them about the code — and
+autosaved over that song on the way out. It reads as a regression in
+whatever you last touched, which is how it survived: the first run
+after autosave landed passed, and every run since had been failing
+against the file the previous run wrote. The target wipes
+`build/gexport_home` and points `TULIP_HOME` at it. Every other test
+that boots an app with settings wants the same treatment.
+
 `make test-files` runs in a SCRATCH DIRECTORY, because the app deletes
 things and `fs.setup()` has chdir'd into the user's real Tulip directory
 — the world app's driver wrote among somebody's actual songs for a while

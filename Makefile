@@ -620,7 +620,9 @@ test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK)
 # name field a test assigns to passes on an app nobody can type into.
 .PHONY: test-gamma-export
 test-gamma-export: mac $(GAMMA_SOUNDS) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
+	@rm -rf $(abspath build/gexport_home)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		TULIP_HOME="$(abspath build/gexport_home)" \
 		$(MPY_RUN) $(abspath tools/test_gamma_export.py)
 
 # The task bar, headless: slot layout at every app count, which button is
