@@ -316,7 +316,8 @@ with c:                                     # fires the startup hook
     # is the zip-slip rule), so there is nothing on this side that could
     # verify it. What a client depends on is that what it said is what
     # comes back, and that an older client saying nothing means "no".
-    r = c.post("/api/world/upload?name=trippy&kind=folder&descr=a+game&app=1",
+    r = c.post("/api/world/upload?name=trippy&kind=folder&descr=a+game&app=1"
+               "&built_on=20260818-3",
                content=b"tar bytes", headers={"X-World-Token": TOK})
     APP_ITEM = r.json()["id"]
     check("an upload can say it is an app", r.json().get("app") is True,
@@ -325,9 +326,23 @@ with c:                                     # fires the startup hook
     check("...and the listing says so", r.json()["item"]["app"] is True)
     check("...and says it has no picture yet",
           r.json()["item"]["shot"] is False)
+    check("...and carries the sender's version",
+          r.json()["item"]["built_on"] == "20260818-3",
+          str(r.json()["item"].get("built_on")))
     r = c.get("/api/world/item/%d" % ITEM)
     check("an upload that said nothing is not an app",
           r.json()["item"]["app"] is False)
+    check("...and its built_on is the empty string, not an absence",
+          r.json()["item"].get("built_on") == "",
+          str(r.json()["item"].get("built_on")))
+    # The cap is a refusal of nonsense, not of the field: a 200-char
+    # "version" is stored truncated rather than 500ing or growing rows.
+    r = c.post("/api/world/upload?name=verbose&kind=file&built_on=" + "9" * 200,
+               content=b"x", headers={"X-World-Token": TOK})
+    check("a runaway built_on is capped, and the upload still lands",
+          r.status_code == 200 and len(
+              c.get("/api/world/item/%d" % r.json()["id"])
+              .json()["item"]["built_on"]) <= 20)
 
     SHOT = b"\x89PNG\r\n\x1a\n" + b"shot" * 60
     r = c.post("/api/world/item/%d/shot" % APP_ITEM, content=SHOT,
@@ -713,12 +728,14 @@ with c:                                     # fires the startup hook
     _c.commit()
     _before = {r[1] for r in _c.execute("PRAGMA table_info(item)")}
     check("an old store really is missing the columns",
-          "is_app" not in _before and "has_shot" not in _before)
+          "is_app" not in _before and "has_shot" not in _before
+          and "built_on" not in _before)
     ws._migrate(_c)
     _c.commit()
     _after = {r[1] for r in _c.execute("PRAGMA table_info(item)")}
     check("...and the migration adds them",
-          "is_app" in _after and "has_shot" in _after, str(sorted(_after)))
+          "is_app" in _after and "has_shot" in _after
+          and "built_on" in _after, str(sorted(_after)))
     # ...and the PERSON table's own added column, which is the one a
     # live board really has to survive: every account on it predates
     # `about`.

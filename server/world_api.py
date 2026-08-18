@@ -349,7 +349,8 @@ def logout(request: Request) -> dict:
 
 @app.post("/api/world/upload")
 async def upload(request: Request, name: str = "", kind: str = "file",
-                 descr: str = "", app: str = "") -> dict:
+                 descr: str = "", app: str = "",
+                 built_on: str = "") -> dict:
     """Body IS the file. Metadata is in the query string — see the header.
 
     `folder` means the body is a tar of one; this service never unpacks
@@ -365,6 +366,14 @@ async def upload(request: Request, name: str = "", kind: str = "file",
     the honest thing is to record what was said and let the pill be
     wrong on a liar's own row. Anything absent or "0" is a no, so an
     older client saying nothing at all means the same as a file.
+
+    `built_on` is the sender's tulip VERSION (build_info's YYYYMMDD-N),
+    the same posture as `app`: recorded, never checked, absent means
+    "an older client" and stays "". What it buys is the other
+    direction's warning — a reader on older firmware can see an item
+    was made on a newer Tulip and be offered the upgrade, instead of
+    discovering it as an AttributeError in somebody else's app. Capped
+    because it is a version string, not a message board.
     """
     who = _me(request)
     _rate("upload", _client_ip(request), LIMIT_UPLOAD)
@@ -381,7 +390,8 @@ async def upload(request: Request, name: str = "", kind: str = "file",
 
     safe = ws.safe_name(name)
     item_id = ws.add_item(who["id"], safe, kind, (descr or "")[:MAX_DESCR],
-                          data, is_app=_flag(app))
+                          data, is_app=_flag(app),
+                          built_on=(built_on or "").strip()[:20])
     return {"ok": True, "id": item_id, "name": safe, "bytes": len(data),
             "app": _flag(app)}
 

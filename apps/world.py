@@ -759,6 +759,19 @@ class World(ui.App):
                                    ui.FONT_SMALL)
         self.d_note_text = ""
         g.add(self.d_note)
+        # MADE ON A NEWER TULIP THAN THIS ONE — the `built_on` tag
+        # against this build's own VERSION, ui.version_tuple both
+        # sides. Its own label above the note rather than a dnote(),
+        # because the note is green and gets overwritten by the first
+        # download status, and this is a warning that should stand
+        # while you decide. Absent tags stay silent (version_tuple's
+        # contract): a board full of warnings about old uploads is
+        # noise, and a wrong warning teaches people to ignore the
+        # real one.
+        self.d_newer = surfer.label("", x0 + 16, y0 + dh - 140, C_WARN,
+                                    ui.FONT_SMALL)
+        self.d_newer_text = ""
+        g.add(self.d_newer)
 
         dl = surfer.button(x0 + 16, y0 + dh - 56, 130, 38, "download")
         dl.callback = lambda _v: self._ask("download")
@@ -857,6 +870,15 @@ class World(ui.App):
         for j, l in enumerate(self.d_desc):
             l.set_text(lines[j] if j < len(lines) else "")
         self.d_del.node.hidden = it["owner"] != worldnet.whoami()
+        # Strictly newer, both sides parseable, or nothing. Comparing
+        # tuples, never the strings — ui.version_tuple's whole point.
+        mine = ui.version_tuple(worldnet.built_on())
+        theirs = ui.version_tuple(it.get("built_on"))
+        self.d_newer_text = (
+            "made on a newer Tulip - yours may be out of date"
+            if mine is not None and theirs is not None and theirs > mine
+            else "")
+        self.d_newer.set_text(self.d_newer_text)
         self.dnote("")
         self.detail.hidden = False
         self.detail_open = True

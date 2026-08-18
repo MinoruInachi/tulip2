@@ -6626,6 +6626,25 @@ button. Two columns carry it (`is_app`, `has_shot`), the flag rides the
 upload's query string and the picture is a third request beside
 `icon.png`.
 
+**...AND STAMPED WITH THE TULIP THAT SENT IT.** `built_on` is a third
+column in the same posture as `is_app` — recorded, never checked,
+absent means an older client and stays `""` — carrying the sender's
+`build_info.VERSION` (`YYYYMMDD-N`, the build-stamp section above). The
+detail panel compares it against this machine's own through
+`ui.version_tuple` — the ONE parser of that format, because the string
+must never be compared directly (`20260818-10` sorts before
+`20260818-2` as text) — and an item strictly newer gets one orange line
+over the buttons: `made on a newer Tulip - yours may be out of date`.
+A WARNING, never a gate: an app built on newer firmware usually does
+not use the new API, so refusing the download would be wrong far more
+often than right. Both silences are contractual — a machine with no
+version of its own (a checkout that never built) and an item with no
+tag both say nothing, because a board full of warnings about old
+uploads is noise and a wrong warning teaches people to ignore the real
+one. `worldnet.built_on()` is where the client reads its version, via
+getattr, since a build_info frozen before the field existed is exactly
+the machine the warning most needs to reach.
+
 **ONLY A TULIP CAN ANSWER THE QUESTION, AND THE ANSWER IS TO RUN IT.**
 The server cannot: it never opens the archive, which is the zip-slip
 rule and not a gap to close. `ui.is_app` cannot either, not really —

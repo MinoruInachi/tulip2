@@ -640,6 +640,50 @@ check("...with nothing in the picture area", app.detail_shot() == (None, ""),
 app._ask("close_detail")
 spin(2)
 
+# ---- "made on a newer Tulip" ------------------------------------------
+# The warning compares the item's built_on against THIS machine's
+# VERSION, and this machine — a headless driver in a checkout — has no
+# build_info at all, which is itself one of the cases: with no version
+# of its own the panel must say nothing whatever the item claims. The
+# other cases are driven by standing in for built_on(), because a test
+# that waits for a real newer firmware to exist is not a test.
+_real_built_on = worldnet.built_on
+check("a driver machine has no version and says so quietly",
+      _real_built_on() == "")
+app.open_detail(_pidx)
+check("...so no warning, even against a tagged item", app.d_newer_text == "")
+app.close_detail()
+try:
+    worldnet.built_on = lambda: "20260101-0"
+    app.items[_pidx]["built_on"] = "20991231-0"
+    app.open_detail(_pidx)
+    check("an item made on a newer Tulip warns",
+          "newer" in app.d_newer_text, repr(app.d_newer_text))
+    app.close_detail()
+    app.items[_pidx]["built_on"] = "20250101-0"
+    app.open_detail(_pidx)
+    check("...an older one does not", app.d_newer_text == "",
+          repr(app.d_newer_text))
+    app.close_detail()
+    # The two-digit trap the tuple compare exists for: as STRINGS,
+    # "20260101-10" < "20260101-2", and the warning would go missing on
+    # every tenth build of a day.
+    worldnet.built_on = lambda: "20260101-2"
+    app.items[_pidx]["built_on"] = "20260101-10"
+    app.open_detail(_pidx)
+    check("...and build ten of a day is newer than build two",
+          "newer" in app.d_newer_text, repr(app.d_newer_text))
+    app.close_detail()
+    app.items[_pidx]["built_on"] = ""
+    app.open_detail(_pidx)
+    check("...and an untagged item stays silent", app.d_newer_text == "",
+          repr(app.d_newer_text))
+    app.close_detail()
+finally:
+    worldnet.built_on = _real_built_on
+    app.items[_pidx]["built_on"] = ""
+spin(2)
+
 
 # ---- DELETE ASKS IN THE RIGHT WORDS -------------------------------------
 #

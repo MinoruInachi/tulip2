@@ -316,6 +316,7 @@ def upload(path, descr="", name=None, done=None, is_app=False, shot=None):
     shown = name or path.rstrip("/").split("/")[-1]
     icon = _icon_bytes(path) if kind == "folder" else None
     pic = shot if _png_ok(shot, MAX_SHOT) else None
+    built = built_on()
 
     def landed(r):
         item_id = (_json(r) or {}).get("id") if r.ok else None
@@ -339,10 +340,29 @@ def upload(path, descr="", name=None, done=None, is_app=False, shot=None):
         next_one()
 
     return net.post("%s/api/world/upload?name=%s&kind=%s&descr=%s&app=%d"
+                    "&built_on=%s"
                     % (SERVER, _q(shown), kind, _q(descr),
-                       1 if is_app else 0),
+                       1 if is_app else 0, _q(built)),
                     body=data, headers=_auth(), done=landed,
                     timeout_ms=SLOW_MS)
+
+
+def built_on():
+    """This machine's VERSION for the upload tag, or "".
+
+    build_info is a GENERATED module — frozen on device and web, on
+    sys.path from build/gen on the desktop — and a checkout that never
+    ran a build has not got one, which includes the headless drivers
+    that import this module. An upload from such a machine says nothing,
+    exactly like a client from before the field. The `+` a dirty tree
+    earns rides along: a dev build's uploads should not claim a version
+    everybody has.
+    """
+    try:
+        import build_info
+        return getattr(build_info, "VERSION", None) or ""
+    except ImportError:
+        return ""
 
 
 # The server's own caps are 512 KB and 1 MB; these are here so a 4 MB

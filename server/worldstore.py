@@ -107,6 +107,7 @@ CREATE TABLE IF NOT EXISTS item (
     has_image INTEGER NOT NULL DEFAULT 0,
     is_app    INTEGER NOT NULL DEFAULT 0, -- the uploader ran it and it ran
     has_shot  INTEGER NOT NULL DEFAULT 0, -- ...and photographed it
+    built_on  TEXT,                       -- the sender's tulip VERSION (YYYYMMDD-N)
     ts        INTEGER NOT NULL,
     gets      INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (owner) REFERENCES person(id)
@@ -158,6 +159,7 @@ _ADDED_COLUMNS = {
     "item": (
         ("is_app", "INTEGER NOT NULL DEFAULT 0"),
         ("has_shot", "INTEGER NOT NULL DEFAULT 0"),
+        ("built_on", "TEXT"),
     ),
     "person": (
         ("about", "TEXT"),
@@ -439,7 +441,8 @@ def shot_path(item_id: int) -> Path:
 
 
 def add_item(owner: int, name: str, kind: str, descr: str,
-             data: bytes, is_app: bool = False) -> int:
+             data: bytes, is_app: bool = False,
+             built_on: str = "") -> int:
     """Write the bytes, then the row — in that order, deliberately.
 
     A row whose blob is missing is a listing entry that 404s on download;
@@ -461,7 +464,7 @@ def add_item(owner: int, name: str, kind: str, descr: str,
     """
     old = mine_named(owner, name)
     row_id = _reserve(owner, name, kind, descr, len(data),
-                      hashlib.sha256(data).hexdigest(), is_app)
+                      hashlib.sha256(data).hexdigest(), is_app, built_on)
     blob_path(row_id).write_bytes(data)
     if old and old["id"] != row_id:
         if old["gets"]:
@@ -484,14 +487,16 @@ def _carry_gets(item_id: int, gets: int) -> None:
 
 
 def _reserve(owner: int, name: str, kind: str, descr: str,
-             size: int, sha: str, is_app: bool = False) -> int:
+             size: int, sha: str, is_app: bool = False,
+             built_on: str = "") -> int:
     c = _conn()
     try:
         cur = c.execute(
             "INSERT INTO item"
-            " (owner, name, kind, descr, bytes, sha, is_app, ts)"
-            " VALUES (?,?,?,?,?,?,?,?)",
+            " (owner, name, kind, descr, bytes, sha, is_app, built_on, ts)"
+            " VALUES (?,?,?,?,?,?,?,?,?)",
             (owner, name, kind, descr or "", size, sha, 1 if is_app else 0,
+             built_on or "",
              int(time.time() * 1000)))
         c.commit()
         return int(cur.lastrowid)
@@ -550,6 +555,13 @@ def _item_dict(r: sqlite3.Row) -> dict:
             "descr": r["descr"] or "", "bytes": int(r["bytes"]),
             "sha": r["sha"], "icon": bool(r["has_image"]),
             "app": bool(r["is_app"]), "shot": bool(r["has_shot"]),
+            # the tulip VERSION the sender was running (YYYYMMDD-N), ""
+            # where the sender never said -- every row from before the
+            # column, and every client from before the field. A reader
+            # compares it against its own build_info.VERSION to say
+            # "made on a newer Tulip"; "" must stay silent, since a
+            # board full of warnings about old uploads is noise.
+            "built_on": r["built_on"] or "",
             "ts": int(r["ts"]), "gets": int(r["gets"]),
             "owner": r["owner_name"]}
 

@@ -824,6 +824,34 @@ def hidden_name(name):
     return name.startswith(".")
 
 
+def version_tuple(v):
+    """`'20260818-3'` -> `(20260818, 3)`, or None for anything else.
+
+    build_info.VERSION's format, made comparable. THE STRING MUST NEVER
+    BE COMPARED DIRECTLY — `20260818-10` sorts before `20260818-2` as
+    text — so this is the one place the format is parsed, for the
+    `utf8_text` reason: the world app compares an item's `built_on`
+    against this machine today, settings' update check compares a
+    manifest against it next, and two parsers is how they start
+    disagreeing about which build is newer.
+
+    A trailing `+` (a dirty tree's build) is stripped before parsing:
+    for ORDERING, a dev build of a commit is that commit. None for ""
+    and for anything unparseable, and callers must treat None as "say
+    nothing" — an old item with no tag, a hand-edited pref, a future
+    format this build has never heard of. A wrong warning teaches
+    people to ignore the real one.
+    """
+    if not v:
+        return None
+    if v.endswith("+"):
+        v = v[:-1]
+    parts = v.split("-")
+    if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit():
+        return None
+    return (int(parts[0]), int(parts[1]))
+
+
 _is_app_cache = {}
 
 
