@@ -1005,6 +1005,14 @@ def app_folder(name):
 # claim as its name — see the note in _launch.
 _launching = [None]
 
+# The synth-owner placeholder a launch allocates under until a screen
+# exists to be named — a key no screen can ever collide with, since a
+# screen's name comes from a folder or a class. The first screen the
+# launch builds adopts everything stamped with it (see UIScreen.__init__)
+# and `_owning` is the consume-once flag saying one is pending.
+_OWNING = "\x00launching"
+_owning = [False]
+
 
 def _drop_user_modules():
     """Drop from sys.modules every COMPANION module the user keeps in
@@ -1070,6 +1078,32 @@ def _launch(name):
     re-read on relaunch the same way main.py is.
     """
     _drop_user_modules()
+    # EVERYTHING THE IMPORT ALLOCATES IS OWNED — stamped with a
+    # placeholder the first screen built during the launch adopts
+    # (UIScreen.__init__), because module-level allocation before any
+    # screen exists is the documented normal shape (`snd =
+    # synth.Group(...)` above the class). The sweep in the finally is
+    # for a launch that ends with nothing having claimed its audio — a
+    # module that allocated and never presented, or an import that
+    # crashed before its screen was made. No quit is ever coming for
+    # those, so this is the only place they can be handed back.
+    # (A build that crashes AFTER its screen exists is the other case,
+    # and needs nothing here: the screen adopted the allocations when
+    # it was constructed, so quitting its dead task-bar slot sweeps
+    # them — see synth.release_app.)
+    import synth
+    _owning[0] = True
+    prev = synth.owner(_OWNING)
+    try:
+        _launch_import(name)
+    finally:
+        _owning[0] = False
+        synth.owner(prev)
+        synth.release_app(_OWNING)
+
+
+def _launch_import(name):
+    """The import half of _launch, under its owner scope."""
     folder = app_folder(name)
     if folder is None:
         sys.modules.pop(name, None)
@@ -1213,13 +1247,22 @@ def smoke(name, frames=SMOKE_FRAMES, compose=False, watch=None, done=None):
             raise RuntimeError(
                 "it built but never showed itself - a folder app has to "
                 "end in `.present()`")
-        for i in range(frames):
-            if not scr.active or scr.frame_cb is None:
-                break
-            if scr.frame_cb(scr) is False:
-                break                # it asked to quit; that is not a crash
-            if compose:
-                surfer.tick()
+        # The frames are driven by hand, so tick()'s owner scope never
+        # sees them: without this, what the app under test allocates in
+        # a frame would be stamped with the CALLER — friend — and
+        # outlive the sweep below by friend's whole session.
+        import synth
+        prev = synth.owner(scr.name)
+        try:
+            for i in range(frames):
+                if not scr.active or scr.frame_cb is None:
+                    break
+                if scr.frame_cb(scr) is False:
+                    break            # it asked to quit; that is not a crash
+                if compose:
+                    surfer.tick()
+        finally:
+            synth.owner(prev)
         if watch is not None:
             watch(scr)
     finally:
@@ -1322,7 +1365,18 @@ class App:
         # The screen points back, so anything holding one — the task
         # bar, a test, ui.current() — can reach the app that owns it.
         self.ui.owner = self
-        self.build()
+        # build() runs under the screen's name, so what it allocates is
+        # the machine's to sweep at quit — for `Myapp().present()` typed
+        # at the prompt as much as for a launch, where the launch scope
+        # already set the same name and this is a harmless re-set.
+        # (`self.ui.owner` above is the unrelated app-object backref;
+        # synth's owner is a NAME. See synth.owner().)
+        import synth
+        prev = synth.owner(self.ui.name)
+        try:
+            self.build()
+        finally:
+            synth.owner(prev)
 
     # ---- hooks. Override what you need; the rest cost nothing. ----
     def build(self):
@@ -1659,10 +1713,20 @@ def tick():
     # backgrounded app's timers are as suspended as its frame().
     dt = _frame_dt()
     if scr is not None and scr.active:
-        _run_timers(scr, dt)
-    if scr is not None and scr.active and scr.frame_cb is not None:
-        if scr.frame_cb(scr) is False:
-            scr.quit()
+        # Timers and the frame are the app's code, so they run under
+        # its name: a synth allocated mid-game is stamped and swept at
+        # quit like one from build(). See synth.owner(). (The active
+        # re-check between them is the old second `if` — a timer
+        # callback can quit the screen.)
+        import synth
+        prev = synth.owner(scr.name)
+        try:
+            _run_timers(scr, dt)
+            if scr.active and scr.frame_cb is not None:
+                if scr.frame_cb(scr) is False:
+                    scr.quit()
+        finally:
+            synth.owner(prev)
 
 
 def run_standalone():
@@ -1842,6 +1906,20 @@ class UIScreen:
         # SHOWING is the app's business and the bar's job is to draw it.
         # Set it and call `retitle()`; nothing else looks at it.
         self.subtitle = ""
+        # ADOPT THE LAUNCH'S AUDIO. Everything allocated since _launch
+        # started — a module-level Group, the docstring's own shape —
+        # was stamped with a placeholder, and this screen takes it over
+        # under its BAR name, which is unique among live screens where
+        # the app's name is not ("face_ball 2"): sweeping by the shared
+        # name on quit would silence the instance that did nothing,
+        # _unique_group's lesson one layer down. Consume-once,
+        # _launching's rule — a main.py that builds a second screen
+        # owns naming its audio itself. From here to the end of the
+        # launch, allocations are stamped with this screen directly.
+        if _owning[0]:
+            _owning[0] = False
+            import synth
+            synth.owner(self.name, retag=_OWNING)
         # BEFORE anything is allocated: a refusal that has already made
         # a surfer group has leaked one, and the node pool is 4096 for
         # the whole machine.
@@ -2031,11 +2109,19 @@ class UIScreen:
         if self.activate_cb is not None:
             # Netted for deactivate's reason: an activate hook that
             # throws must not stop the screen it belongs to from
-            # ARRIVING — the switch has already happened.
+            # ARRIVING — the switch has already happened. And run under
+            # this screen's own name: parallax REBUILDS its song tags
+            # in activate, and present() is called from quit() — so
+            # without the scope those would be stamped with whatever
+            # app was dying when this one arrived.
+            import synth
+            prev = synth.owner(self.name)
             try:
                 self.activate_cb(self)
             except Exception as e:            # noqa: BLE001
                 self._hook_crashed("activate", e)
+            finally:
+                synth.owner(prev)
         return self
 
     def _hook_crashed(self, hook, e):
@@ -2061,10 +2147,14 @@ class UIScreen:
         self.active = False
         self.group.hidden = True
         if self.deactivate_cb is not None:
+            import synth
+            prev = synth.owner(self.name)
             try:
                 self.deactivate_cb(self)
             except Exception as e:            # noqa: BLE001
                 self._hook_crashed("deactivate", e)
+            finally:
+                synth.owner(prev)
 
     def quit(self):
         """Gone for good: hooks run, nodes freed, slot released.
@@ -2102,11 +2192,15 @@ class UIScreen:
         if not self.running:
             return
         if self.quit_cb is not None:
+            import synth
+            prev = synth.owner(self.name)
             try:
                 if self.quit_cb(self) is False:
                     return
             except Exception as e:            # noqa: BLE001
                 self._hook_crashed("closing", e)
+            finally:
+                synth.owner(prev)
         self.deactivate()
         self.running = False
         # Timers die WITH the screen, deadened one by one so a handle
@@ -2118,6 +2212,22 @@ class UIScreen:
             t.active = False
         del self._timers[:]
         self._cooldowns.clear()
+        # THE MACHINE TAKES BACK WHAT THE APP FORGOT. Everything this
+        # app allocated — stamped by the host wherever its code ran —
+        # goes back now, however it was tagged: a Group the closing
+        # hook never released, and the bare `synth.DrumHitSynth(n)`
+        # that no Group's release could ever reach (face_ball's leak:
+        # two untagged synths and a bus outliving every quit, visible
+        # only in synth.report()). A well-written app's own release()
+        # has already run in the hook above, so this finds nothing.
+        # AFTER the hook — a refused quit must sweep nothing — and
+        # netted, because a broken sweep must not make an app
+        # unclosable: the closing hook's own lesson.
+        try:
+            import synth
+            synth.release_app(self.name)
+        except Exception as e:                # noqa: BLE001
+            sys.print_exception(e)
         running.pop(self.name, None)
         if self in _order:
             _order.remove(self)

@@ -470,6 +470,8 @@ def seq_tick():
 # ---------------------------------------------------------------- registry
 _owned = []             # every live Alloc, in allocation order
 _default_tag = [None]
+_owner = [None]         # the app whose code is running now — the HOST's
+                        # slot, set through owner(); never an app's
 
 
 def tag(name):
@@ -487,6 +489,85 @@ def _tag_of(t):
     # "untagged" rather than None so report() reads, and so a stray
     # allocation made at the REPL can still be swept up by name.
     return _default_tag[0] or "untagged"
+
+
+# ------------------------------------------------------------- ownership
+#
+# WHO GETS SWEPT WHEN THE APP QUITS, and it is a second column because
+# the first one belongs to the app. The TAG above is the app's own
+# label — it chooses it, `report()` prints it, `Group.release()` frees
+# by it — and an app that tags nothing lands under "untagged", which no
+# Group's release can ever reach. That is exactly how face_ball leaked:
+# two bare `synth.DrumHitSynth(n)` beside a Group it released
+# faithfully, and every quit left two synths, two voices and the
+# untagged bus standing.
+#
+# The OWNER is the MACHINE's column: the host stamps every allocation
+# with whichever app's code was running when it was made — build, a
+# frame, a timer, a touch handler, a Ticks callback — and
+# `UIScreen.quit` sweeps by it after the closing hook has run. It is
+# the crash handler's blame rule applied to allocation: attribute the
+# work to the app whose code is running, because that heuristic is the
+# only one the host can apply without the app's cooperation, and an
+# app's cooperation is exactly what cannot be assumed here.
+#
+# The key is the screen's BAR name ("face_ball 2"), never the app's
+# ("face_ball"), for _unique_group's reason one layer up: a multi app
+# runs twice, and sweeping by the shared name would silence the
+# instance that did nothing. An allocation made at the PROMPT has no
+# owner and is never swept — the REPL never quits, and an experiment
+# typed at it is nobody's to take away.
+def owner(name, retag=None):
+    """HOST ONLY: name the app whose code is about to run.
+
+    Returns the previous owner, so a caller scopes-and-restores around
+    exactly the code that belongs to the app. `retag=` rewrites
+    everything already stamped with that key onto the new name — how a
+    screen adopts what its module allocated at import time, before the
+    screen existed to be named."""
+    prev = _owner[0]
+    _owner[0] = name
+    if retag is not None:
+        for a in _owned:
+            if a.owner == retag:
+                a.owner = name
+        for g in _groups.values():
+            if g.owner == retag:
+                g.owner = name
+    return prev
+
+
+def release_app(name):
+    """HOST ONLY: everything one app allocated, however it tagged it.
+
+    `UIScreen.quit` calls this after the closing hook, so a well-written
+    app's own `snd.release()` has already emptied it and this finds
+    nothing. It exists for the app that did not — and it returns how
+    many allocations it found still live, so a test can tell the two
+    apart."""
+    if not name:
+        return 0
+    n = 0
+    # Groups first: Group.release frees the group's bus with it and
+    # takes the name out of the live-name table.
+    for g in [g for g in _groups.values() if g.owner == name]:
+        n += len(owned(g.name))
+        g.release()
+    # Then the strays — untagged, or tagged by hand with no Group.
+    left = [a for a in _owned if a.owner == name]
+    hit = []
+    for a in left:
+        if a.tag not in hit:
+            hit.append(a.tag)
+        a.release()
+        n += 1
+    # A stray's bus goes back only when NOTHING else lives under its
+    # tag: "untagged" is shared, and an experiment at the prompt may be
+    # holding the same bus.
+    for t in hit:
+        if not owned(t):
+            _bus_free(t)
+    return n
 
 
 def wire(*msgs):
@@ -682,6 +763,7 @@ class _Alloc:
 
     def __init__(self, tag=None):
         self.tag = _tag_of(tag)
+        self.owner = _owner[0]   # the app whose code made this; see owner()
         self.muted = False
         self.live = True
         _owned.append(self)
@@ -1592,12 +1674,19 @@ def tick_poll():
     for a in list(_owned):
         if a.kind != "ticks" or not a.live:
             continue
+        # The handler is APP code running from the host's tick, so it
+        # runs under its own owner — what it allocates is the machine's
+        # to sweep when its app quits, same as a frame's allocations.
+        prev = _owner[0]
+        _owner[0] = a.owner
         try:
             a._poll()
         except Exception as e:
             a.release()
             print("tick handler '%s' raised, dropped:" % a.tag)
             sys.print_exception(e)
+        finally:
+            _owner[0] = prev
 
 
 # ------------------------------------------------------------------ groups
@@ -1632,6 +1721,7 @@ class Group:
 
     def __init__(self, name):
         self.name = _unique_group(name)
+        self.owner = _owner[0]   # the app whose code made this; see owner()
         _groups[self.name] = self
         self._fadeseq = None
 
@@ -1841,6 +1931,7 @@ def reset():
         a.live = False
     del _owned[:]
     _default_tag[0] = None
+    _owner[0] = None
     _groups.clear()
     _buses.clear()
     _busvols.clear()

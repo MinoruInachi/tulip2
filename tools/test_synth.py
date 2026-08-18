@@ -360,10 +360,71 @@ check("a restart reuses its name and its bus",
       "%s bus %s (was %s)" % (again.name, again.bus(), bus_before))
 again.release()
 
+# ---- quit sweeps what the app forgot ------------------------------------
+#
+# face_ball's leak: a Group it released faithfully in closing, and two
+# bare `synth.DrumHitSynth(n)` beside it that no Group.release could
+# ever reach -- "untagged" in report(), two synths and a bus standing
+# after every quit. The host stamps every allocation with the app whose
+# code made it (synth.owner) and UIScreen.quit sweeps by that stamp, so
+# a badly written app cleans up exactly like a good one. The checks
+# here are the two halves a name-based sweep gets wrong: the bare
+# allocation is taken WITH the app, and the prompt's own experiments
+# and the other instance of a multi app are NOT.
+
+stray = synth.Synth(polyphony=1, patch=1)   # the PROMPT's: no owner,
+                                            # must survive every sweep
+base = synth.in_use()
+
+
+class Leaker(ui.App):
+    def build(self):
+        self.snd = synth.Group("leaker")
+        self.a = self.snd.Synth(polyphony=1, patch=1)
+        self.b = synth.Synth(polyphony=1, patch=1)   # bare: face_ball's bug
+    # deliberately NO closing hook
+
+
+lk = Leaker()
+lk.present()
+check("leaker allocated a group and a bare synth",
+      len(synth.owned("leaker")) == 1 and lk.b.tag != "leaker",
+      "%s / bare tag %s" % (synth.owned("leaker"), lk.b.tag))
+check("...both stamped with the SCREEN's name",
+      lk.a.owner == "leaker" and lk.b.owner == "leaker",
+      "%s / %s" % (lk.a.owner, lk.b.owner))
+lk.quit()
+check("quit sweeps the group AND the bare synth",
+      not lk.a.live and not lk.b.live,
+      "%s / %s" % (lk.a.live, lk.b.live))
+check("...back to exactly the baseline", synth.in_use() == base,
+      "%s vs %s" % (synth.in_use(), base))
+check("...and the prompt's own synth survives it", stray.live)
+
+
+class Twice(ui.App):
+    def build(self):
+        self.hit = synth.Synth(polyphony=1, patch=1)   # bare on purpose
+
+
+t1 = Twice()
+t2 = Twice()
+check("two instances get two owners",
+      t1.hit.owner == "twice" and t2.hit.owner == "twice 2",
+      "%s / %s" % (t1.hit.owner, t2.hit.owner))
+t1.quit()
+check("quitting one leaves the other's synth ALIVE",
+      not t1.hit.live and t2.hit.live,
+      "%s / %s" % (t1.hit.live, t2.hit.live))
+t2.quit()
+check("...and the second quit takes the rest", not t2.hit.live)
+stray.release()
+
 print()
 if fails:
     print("FAIL (%d):" % len(fails))
     for f in fails:
         print("  " + f)
     sys.exit(1)
-print("OK — two apps, no collisions, symmetric switch, DrumHitSynth")
+print("OK — two apps, no collisions, symmetric switch, DrumHitSynth, "
+      "quit sweep")

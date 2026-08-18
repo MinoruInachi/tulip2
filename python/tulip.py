@@ -1522,7 +1522,22 @@ def main():
         # total. Splitting them is the whole point.
         prof = profile
         t0 = time.ticks_us() if prof else 0
-        if not surfer.tick():
+        # TOUCH HANDLERS RUN IN HERE, dispatched from C, and they are
+        # app code: the blame-is-the-app-on-screen rule, applied to
+        # allocation. A synth made inside one is stamped with the app
+        # on screen, so `UIScreen.quit` can sweep it — see
+        # synth.owner(). Two dict writes a frame; the chrome's own
+        # handlers never allocate, so the blunt attribution costs
+        # nothing.
+        scr = ui.current()
+        owning = synth is not None and scr is not None
+        prev = synth.owner(scr.name) if owning else None
+        try:
+            alive = surfer.tick()
+        finally:
+            if owning:
+                synth.owner(prev)
+        if not alive:
             return False
         t1 = time.ticks_us() if prof else 0
         console.sync_bar()

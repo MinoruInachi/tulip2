@@ -3367,6 +3367,50 @@ app that quits and restarts finds its own name and takes its own bus
 back instead of leaking one per cycle. Both halves are in
 `make test-synth`.
 
+**AND QUIT NOW SWEEPS WHAT THE APP FORGOT.** `closing: snd.release()`
+is still how an app should be written — and the machine no longer
+depends on every app being written that way. face_ball off World is
+what forced it: a Group released faithfully in `closing`, and beside it
+two bare `synth.DrumHitSynth(n)` that landed under "untagged" — which
+no `Group.release()` can ever reach — so every quit left two synths,
+two voices and a bus standing in `report()`. The TAG is the app's own
+label and the app can get it wrong, so the sweep needed a column the
+app cannot touch: every allocation (and every Group) carries an
+**OWNER**, stamped by the HOST with whichever app's code was running
+when it was made — the crash handler's blame-the-app-on-screen rule,
+applied to allocation. `synth.owner(name)` is the context setter and it
+is HOST ONLY; the host holds it everywhere app code runs: `_launch`'s
+import (under a placeholder the first screen built ADOPTS, because a
+module-level `snd = synth.Group(...)` above the class is the documented
+shape and happens before any screen exists — and a launch that ends
+with nothing claiming its audio is swept in the launch's own finally,
+since no quit is ever coming for it), `build()` (`App.__init__`), the
+frame and timers (`ui.tick`), touch dispatch (`surfer.tick`, scoped
+from tulip's tick), the activate/deactivate/closing hooks, `smoke()`'s
+hand-driven frames (which tick()'s scope never sees), and a `Ticks`
+handler (`tick_poll` runs each under its own owner). `UIScreen.quit`
+then calls `synth.release_app(scr.name)` — AFTER the closing hook,
+because a refused quit must sweep nothing, and netted, because a broken
+sweep must not make an app unclosable, the closing hook's own lesson.
+Three edges that are the design rather than caution:
+
+- **The key is the BAR name, never the app's.** Two face_balls are
+  "face_ball" and "face_ball 2", and sweeping the shared name would
+  silence the instance that did nothing — `_unique_group`'s lesson,
+  enforced one layer up.
+- **The PROMPT owns nothing and is never swept.** The REPL never quits,
+  and an experiment typed at it is nobody's to take away;
+  `release_tag("untagged")` is still the by-hand broom.
+- **A stray's bus goes back only when nothing else lives under its
+  tag**, because "untagged" is shared and the prompt may be holding the
+  same bus.
+
+`make test-synth` drives the leaker shape — a group never released plus
+a bare synth beside it, quit through the real `UIScreen.quit` — and the
+two halves a name-based sweep gets wrong: the prompt's own synth
+surviving the sweep, and the second instance of a twice-running app
+keeping its sound when the first one quits.
+
 **EVERY GROUP HOLDS A BUS, and per-app mixing hangs off it.** A Synth's
 config send carries `bus=` and an Oscs block is routed at allocation,
 so everything a tag plays lands on its own bus: `snd.volume(0.6)` is
@@ -7318,6 +7362,8 @@ make test-fontshow # ... headless, one screenshot per page
 make app          # a real .app: build/Tulip 5.app (make app-run opens it)
 make esp32-p4     # TULIP_P4  board: chip rev v1.x, IDF v5.5.1, 360 MHz
 make esp32-p4x    # TULIP_P4X board: chip rev v3.1, IDF v5.5.3, 400 MHz
+                  # ...and PANEL=wide (default) or PANEL=normal picks the
+                  # display; see "Which display" below
 make web          # tulip mode in a canvas (needs emscripten); tulip5's
                   # own variant, bindings/tulip5/web/
 make web-run      # ... served on :8000
@@ -7394,6 +7440,52 @@ bezier petals and emits an `.iconset` that `iconutil` turns into
 `.icns` — so it can be re-cut at any size and restyled by editing three
 colours, and it diffs like code. Stdlib only, with its own scanline
 filler, because there is no PIL on the build machines.
+
+## Which display — `PANEL=wide` / `PANEL=normal`
+
+Two panels share one connector, and which one a build is for is a
+BUILD ARGUMENT rather than an edit somebody has to remember:
+
+| | | |
+|---|---|---|
+| `PANEL=wide` | **the default** | 8.8" 1920x480, Waveshare 8.8-DSI-TOUCH-A (OTA7290B) |
+| `PANEL=normal` | | 7" 1024x600, the EV board's own (EK79007) |
+
+```bash
+make esp32-p4 PANEL=normal
+make esp32-p4-flash PANEL=normal PORT=/dev/cu.usbserial-...
+```
+
+It was `#define TULIP_PANEL` in `drivers/port_p4.c` and nothing in the
+build ever set it, so switching panels meant editing the driver — which
+is exactly the kind of thing that gets left flipped, on the one define
+in this tree where being wrong is a **memory** bug rather than a layout
+one (surfer composes W-wide rows into the panel's stride, so 1024 into
+480 writes 1088 bytes past the end of every row, boots, and dies
+seconds later somewhere in the Python heap).
+
+Three decisions, and the first is the one worth carrying:
+
+- **It is a GENERATED HEADER, not a `-D`.** MicroPython's build does
+  not rebuild for a flag change — a cmake definition is read at
+  CONFIGURE time and cached, so `PANEL=normal` after a wide build would
+  relink the previous panel's binary and say nothing. That is the same
+  trap the QSTR note and the sdkconfig note already record, and the
+  stakes here are higher. `build/gen/tulip_panel.h` is a real file
+  dependency: ninja sees it move and rebuilds the driver.
+- **Written only when it CHANGES.** The rule is a FORCE prerequisite so
+  it re-evaluates every invocation, and rewriting an identical header
+  would rebuild port_p4.c and relink on every single build.
+- **A name nobody recognises is REFUSED**, not defaulted. The point of
+  a knob is that the choice is visible, and a typo that silently kept
+  the default is indistinguishable from the flag not being read — the
+  failure the whole thing exists to prevent. `tools/gen_panel.py` holds
+  the vocabulary, so a third panel is one line there and one `#if` in
+  the driver.
+
+The constants are `TULIP_WIDE` and `TULIP_NORMAL` — named for the SHAPE
+of the thing on the desk, since that is what somebody picking a build
+knows; the controller part numbers stay in the comments beside them.
 
 ## Two P4 boards, two toolchains — images are NOT interchangeable
 
