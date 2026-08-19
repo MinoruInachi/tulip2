@@ -314,7 +314,42 @@ self.ui.soon(fn)                  # next frame — the deferral idiom, named
 self.ui.every(1000, fn)           # until fn returns False, or .cancel()
 if self.ui.cooldown("hit", 300):  # True arms the lockout and means go
     self.bounce(a, b)
+self.ui.now()                     # seconds of APP time since it started
 ```
+
+**`now()` IS THERE BECAUSE `time.time()` IS A TRAP ON A BOARD, AND A
+SILENT ONE.** MicroPython on the device has SINGLE-precision floats, so
+at epoch scale (1.75e9) the gap between two representable values is
+about **82 seconds** — and the obvious way to time anything:
+
+```python
+self.next = time.time() + 9.4          # stores NO offset at all
+if time.time() >= self.next: ...       # true on the very next frame
+```
+
+fires every frame for ever. Measured on this build: offsets of 1, 9.4,
+12 and 60 seconds all store as **0.0**, and 200 stores as 256. It works
+PERFECTLY on the desktop, whose unix port has double precision, so an
+app is written and tested on a laptop and is broken on every board with
+no error anywhere. That is not hypothetical: it arrived as face_ball off
+TULIP WORLD throwing all of its balls out at once, and cost a day to
+find because every layer downstream looked wrong first.
+
+Counting from the APP's own start is the fix — the number stays in the
+seconds, where single precision still holds milliseconds. `now()` is
+advanced by the same `dt` as the timers, one line above them in
+`tick()`, so the two can never disagree about how long half a second is,
+and it FREEZES with them while the app is backgrounded. That is the
+point rather than a limitation: a game that spent a minute behind the
+REPL comes back to the gap it left, not to a minute of owed spawns.
+
+The other two clocks, for the two questions this one refuses:
+**`tulip.ticks_ms()`** (and `tulip.seconds()`) is the MACHINE's — it
+keeps running while an app is away, and it ACCUMULATES rather than
+handing back `time.ticks_ms()` raw, which wraps about every twelve days
+and is the second trap underneath the first. **`clock.local()`** is the
+wall clock, the only one that can say what time it actually is, and the
+only one allowed to jump when NTP lands.
 
 **APP TIME, and that is the whole design.** They are advanced in
 `ui.tick()` for the CURRENT screen only, so a backgrounded app's timers

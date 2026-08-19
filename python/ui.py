@@ -1749,6 +1749,10 @@ def tick():
         import synth
         prev = synth.owner(scr.name)
         try:
+            # APP TIME, advanced with the timers and by the same dt, so
+            # `now()` and `after()` can never disagree about how long
+            # half a second is. See UIScreen.now().
+            scr._age += dt
             _run_timers(scr, dt)
             if scr.active and scr.frame_cb is not None:
                 if scr.frame_cb(scr) is False:
@@ -1971,6 +1975,7 @@ class UIScreen:
         self.running = True
         self._timers = []        # this screen's Timers; see after()
         self._cooldowns = {}     # name -> Timer; see cooldown()
+        self._age = 0            # ms of APP TIME so far; see now()
         running[name] = self
         _order.append(self)
 
@@ -2041,6 +2046,44 @@ class UIScreen:
     #
     # Milliseconds, matching task.after(500) — one unit machine-wide,
     # because two `after`s that disagree about what 0.5 means is a trap.
+
+    def now(self):
+        """Seconds of APP TIME since this app started, as a float.
+
+        **REACH FOR THIS WHEREVER YOU WOULD HAVE WRITTEN
+        `time.time()`**, because on a board that one is a trap and a
+        silent one: MicroPython there has SINGLE-precision floats, so
+        at epoch scale (1.75e9) the gap between representable values is
+        about 82 SECONDS and
+
+            self.next = time.time() + 9.4      # stores NO offset
+            if time.time() >= self.next: ...   # true on the next frame
+
+        fires every frame for ever. Measured on this build: offsets of
+        1, 9.4, 12 and 60 seconds all store as 0.0. It works perfectly
+        on the desktop, whose unix port has double precision, so the
+        app is written on a laptop and is broken on every board with no
+        error anywhere — which is how it arrived, as a game off TULIP
+        WORLD throwing all of its balls out at once.
+
+        Counting from the app's own start rather than from 1970 is what
+        fixes it: the number stays in the seconds, where single
+        precision still holds milliseconds.
+
+            if self.ui.now() >= self.next_spawn:
+                self.spawn()
+                self.next_spawn = self.ui.now() + 9.4
+
+        **It is the SAME CLOCK `after()` and `every()` run on**, dt for
+        dt, so the two can never disagree about how long half a second
+        is — and it stops while the app is backgrounded, exactly as
+        they do. That is the point rather than a limitation: a game
+        that spent a minute behind the REPL should come back to the
+        gap it left, not to a minute of spawns it owes. For time that
+        keeps running while you are away, `tulip.ticks_ms()` is the
+        machine's clock; for what time it actually is, `clock.local()`.
+        """
+        return self._age / 1000.0
 
     def after(self, ms, fn, *args):
         """Call fn(*args) once, `ms` of app time from now. Returns a

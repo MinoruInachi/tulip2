@@ -1153,6 +1153,68 @@ class _Shot:
         return p
 
 
+# The machine's own clock, in the shape an app should reach for.
+# [accumulated ms, the raw ticks_ms it was last brought up to]
+_MS = [0, 0]
+
+
+def ticks_ms():
+    """Milliseconds since boot: monotonic, and it does NOT wrap.
+
+    **THIS EXISTS BECAUSE `time.time()` IS A TRAP HERE AND A SILENT
+    ONE.** MicroPython on the device is built with SINGLE-precision
+    floats, so at epoch scale (1.75e9) the gap between two
+    representable values is about 82 SECONDS — and an app timing
+    anything the obvious way:
+
+        self.next = time.time() + 9.4          # WRONG on a board
+        if time.time() >= self.next: ...
+
+    stores no offset at all. The `+ 9.4` rounds straight back to where
+    it started, the test is true on the very next frame, and whatever
+    it guarded fires EVERY frame for ever. Measured on this build:
+    offsets of 1, 9.4, 12 and 60 seconds all store as 0.0, and 200
+    stores as 256.
+
+    And it works PERFECTLY on the desktop, whose unix port has double
+    precision — which is what makes it nasty rather than merely wrong.
+    An app is written and tested on a laptop and is broken on every
+    board, with no error anywhere. It arrived as a game off TULIP WORLD
+    that threw all of its balls out at once.
+
+    `time.ticks_ms()` is MicroPython's own answer and is immune, being
+    small integers — but it WRAPS, so a bare `ticks_ms() + 500` tested
+    with `>=` is wrong about every twelve days and `time.ticks_diff` is
+    what you are meant to reach for instead. That is a second thing to
+    remember, so this does the remembering: the count ACCUMULATES and
+    never wraps, which makes `+` and `>=` mean what they look like.
+
+        self.next = tulip.ticks_ms() + 9400
+        if tulip.ticks_ms() >= self.next: ...
+
+    Brought up to date on every call, so anything using it stays right;
+    only a caller that asks twice more than twelve days apart, and
+    never in between, could miss a wrap.
+    """
+    now = time.ticks_ms()
+    _MS[0] += time.ticks_diff(now, _MS[1])
+    _MS[1] = now
+    return _MS[0]
+
+
+def seconds():
+    """`ticks_ms()` in seconds, as a float — the drop-in anywhere an app
+    would have reached for `time.time()` to measure an INTERVAL. Small
+    enough that single precision keeps milliseconds, where epoch
+    seconds kept nothing at all.
+
+    What time is it, and what is today, are a different question and
+    this cannot answer them: that is `clock.local()`, which is a wall
+    clock and is allowed to jump when NTP lands. This one only ever
+    goes forward, which is what an interval needs."""
+    return ticks_ms() / 1000.0
+
+
 def drops():
     """Take in whatever was dragged onto the window, and SAY SO.
 
