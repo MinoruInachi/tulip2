@@ -63,6 +63,19 @@ DEFAULTS = {
     # worldnet did exactly that and signing in looked like it worked.
     "world_token": "",
     "world_name": "",
+    # WHICH AUDIO DEVICE and WHICH MIDI PORT, on the mac desktop — the
+    # Devices menu in the menu bar (python/audiodev.py, which is where
+    # the sentinels below are explained). By NAME, never by the index
+    # amy actually takes: an index is a fact about what was plugged in
+    # when it was asked, so a saved 3 means "whatever is third today"
+    # and a machine would come back with its synth on the wrong output.
+    # "" is the first row of each menu — the system default, or every
+    # port — and audio_in is None because OFF is a real state there and
+    # not a device.
+    "audio_out": "",
+    "audio_in": None,
+    "midi_in": "",
+    "midi_out": "",
     # WHERE EVERY SHIPPED APP FILES in the launcher — None means the
     # built-in table (ui.LAUNCHER_GROUPS), a dict {folder: [names]}
     # (folder "Root" = the root panel) is the user's own arrangement,

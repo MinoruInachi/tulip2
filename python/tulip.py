@@ -1208,7 +1208,15 @@ profile = None
 def build_line():
     """THE WHOLE BANNER, in one line, the same on every target:
 
-        Welcome to Tulip 5 🌷 20260818-3 build 2026-08-18 10:53 6987c65 desktop
+        Welcome to Tulip 5 🌷 20260818-18 TULIP_P4
+
+    The VERSION carries the date now, so the build timestamp and the
+    sha came off the line: three spellings of "which build" is a boot
+    nobody reads, and the one that is readable AND orderable won.
+    settings' Update tab still shows all four fields for whoever wants
+    the detail. A build with no VERSION — no git, a shallow clone —
+    falls back to the old `build <stamp> <sha>` form, because a machine
+    must still name itself somehow.
 
     It was four lines and a module list, and a boot that says six things
     is a boot nobody reads -- the one fact worth having on screen every
@@ -1234,16 +1242,16 @@ def build_line():
     except ImportError:
         bits.append("build unknown")
         return " ".join(bits)
-    # VERSION leads -- YYYYMMDD-N, the name OTA and TULIP WORLD compare;
-    # getattr because a build_info frozen before the field existed is
-    # exactly the machine an upgrade prompt most needs to reach.
+    # VERSION is the name -- YYYYMMDD-N, what OTA and TULIP WORLD
+    # compare, wearing its own `+` when the tree was dirty; getattr
+    # because a build_info frozen before the field existed is exactly
+    # the machine an upgrade prompt most needs to reach.
     if getattr(build_info, "VERSION", None):
         bits.append(build_info.VERSION)
-    bits.append("build " + build_info.BUILD)
-    if build_info.COMMIT:
-        # the `+` a dirty tree earns is part of COMMIT, so this reads
-        # `e193f6f+` -- a version nobody else can check out
-        bits.append(build_info.COMMIT)
+    else:
+        bits.append("build " + build_info.BUILD)
+        if build_info.COMMIT:
+            bits.append(build_info.COMMIT)
     if build_info.TARGET:
         bits.append(build_info.TARGET)
     return " ".join(bits)
@@ -1381,6 +1389,26 @@ def main():
         _audio_in_at_boot(c_amy)
     except ImportError:
         pass
+
+    # WHICH device and WHICH port, where that is a question at all — the
+    # mac menu bar's Devices menu. install() joins the bar SDL made a
+    # moment ago (surfer.init at the top of main); apply_saved() resolves
+    # the names the prefs remember against what is plugged in right now.
+    # Both no-op everywhere else by asking whether the binding is there
+    # rather than by naming a platform. Netted, because a machine that
+    # will not boot because it could not find a microphone is a worse
+    # machine than one with the wrong output selected.
+    # Bound explicitly, because _tick closes over this name: unbound is
+    # a NameError sixty times a second on a build with no menu — the
+    # same trap `synth` below already carries a note about.
+    audiodev = None
+    try:
+        import audiodev as _audiodev
+        _audiodev.apply_saved()
+        _audiodev.install()
+        audiodev = _audiodev
+    except Exception as e:
+        print("devices: %s" % e)
 
     # The AMY resource allocator (python/synth.py). reset() here is what
     # makes a SOFT RESET clean: Ctrl-D throws away every Python object,
@@ -1585,6 +1613,13 @@ def main():
         # _Stdin for why it is metered rather than shovelled in.
         if host_keys is not None:
             host_keys.tick()
+        # ...and the mac menu bar, whose Devices menu can only LATCH a
+        # choice: its action fires inside SDL's pump, which is inside
+        # the surfer.tick() above, so acting there would tear the audio
+        # device down from the middle of a frame. Same shape as every
+        # poll here — take what is there, never wait for what is not.
+        if audiodev is not None:
+            audiodev.poll()
         t2 = time.ticks_us() if prof else 0
         ui.tick()                    # the active app's frame, if any
         if prof:

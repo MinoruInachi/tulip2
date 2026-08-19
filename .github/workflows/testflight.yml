@@ -59,6 +59,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0   # the stamper refuses a shallow clone
           # ONE level — surfer, amy, micropython — never recursive:
           # micropython carries 26 nested submodules for boards nobody
           # here builds (767 MB, and renesas/fsp broke the first run of

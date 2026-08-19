@@ -6397,7 +6397,7 @@ fully drivable headless (`simctl install/launch`, screenshots,
 **THE BANNER IS ONE LINE**, on every target, and it is the whole boot:
 
 ```
-Welcome to Tulip 5 🌷 20260818-3 build 2026-08-18 10:53 a1b5d5c+ web
+Welcome to Tulip 5 🌷 20260818-18 web
 ```
 
 It was four lines and a module list — the resolution, the build, an AMY
@@ -6405,7 +6405,14 @@ hint, the wifi, where the files are, and every module on the path — and
 a boot that says six things is a boot nobody reads. The one fact worth
 having on screen every single time is WHICH BUILD THIS IS; the rest
 either never changes, is reachable at the prompt (`ui.modules()`,
-`pysh.ls`, `pysh.pwd`), or was a hint rather than a fact.
+`pysh.ls`, `pysh.pwd`), or was a hint rather than a fact. The VERSION
+carries the date, so the build timestamp and the sha came off the line
+too — settings' Update tab shows all four fields for whoever wants the
+detail, and a build with NO version (no git, a shallow clone) falls
+back to the old `build <stamp> <sha>` form, because a machine must
+still name itself. Every CI checkout is `fetch-depth: 0` for exactly
+this: the stamper refuses a shallow clone, and a deploy that cannot
+name its own version is the `-0` release bug's shape.
 
 **What survives is the EXCEPTIONS.** A boot note prints only when
 something went wrong — a home directory that could not be made, an AMY
@@ -7475,6 +7482,17 @@ make test-ticks   # synth.Ticks, the musical-clock callback. It checks
                   # HOST tick and not from ui.tick(), which is the whole
                   # reason it exists -- read out of the source, the way
                   # test-edit checks pye's `yield from`
+make test-devices # the mac Devices menu, and the half of it that is not
+                  # AppKit: a device remembered by NAME rather than by
+                  # the index amy takes (an index is "whatever is third
+                  # today", so a machine would come back with its synth
+                  # on the wrong output and look correct doing it), a
+                  # saved device that is not here today falling back
+                  # WITHOUT being forgotten, and picking an input being
+                  # two changes in one device rebuild. It opens a
+                  # window: without one install() has nothing to join
+                  # and the menu half reports itself as "not a mac
+                  # build", which is a test passing on a broken feature
 make test-timer   # headless: the screen timers, through the real
                   # ui.tick() with the clock stubbed at ui._frame_dt.
                   # The check that matters is SUSPENSION -- a
@@ -7583,7 +7601,7 @@ make test-web     # ... in a REAL headless Chrome, driven over the
 `make test-vt`,
 `make test-pixie`, `make test-anim`, `make test-api`, `make test-crash`,
 `make test-stdin`, `make test-nes`, `make test-timer`, `make test-ticks`,
-`make test-gamma-export`
+`make test-gamma-export`, `make test-devices`
 and `make lint` must
 stay green (`test-nes` skips itself where there is no ROM).
 `make test-web` too, on a machine with a browser and emscripten — it
@@ -7602,6 +7620,190 @@ this; the only check is a flash. When touching code that runs before
 `Console` exists, look for the desktop-only call.
 Device-only work uses `make esp32-p4-flash PORT=/dev/...` (or
 `esp32-p4x-flash`).
+
+## The Devices menu — which audio device, which MIDI port
+
+`make run` and the .app grow a **Devices** menu in the mac menu bar:
+four submenus (Audio Output, Audio Input, MIDI In, MIDI Out), each a
+list of what is on the desk with a checkmark on the one in use.
+`drivers/mac_menu.m` draws it, `python/audiodev.py` decides what a
+choice means, and the two halves know almost nothing about each other.
+
+**IT IS NATIVE CHROME AND NOT A TULIP APP, and that is the same call
+the web build already made.** The page under the canvas has these very
+four controls, for the reason its section gives — *the page reads the
+browser, and Tulip is changed through its own API*. Choosing a device
+is the HOST's business: on the web the host is a browser and the
+control is a `<select>`; here the host is macOS and the control is an
+NSMenu. Putting it in settings' tabs instead would have made it the one
+tab that is blank on four of the five targets.
+
+**A CLICK MAY ONLY LATCH.** A menu action fires inside SDL's event
+pump, which is inside `surfer.tick()`, which is inside the host's
+frame — so acting there tears the audio device down from the middle of
+a frame that is halfway through composing a screen. It is the
+launcher's "a tap ASKS and `frame()` acts" rule arriving from a
+direction that has nothing to do with touch, and `audiodev.poll()` sits
+in tulip.py's tick beside midi, wifi and net in exactly the shape they
+all have.
+
+**A DEVICE IS REMEMBERED BY NAME, NEVER BY THE NUMBER AMY TAKES.**
+`config.playback_device_id` is an INDEX into miniaudio's enumeration,
+and that enumeration is a fact about what is plugged in at the moment
+it is asked: unplug one interface and everything after it moves up a
+number. A saved 3 is not a promise, it is "whatever is third today", so
+a machine would come back tomorrow with its synth on the wrong output
+and look completely correct doing it. The four prefs keys
+(`audio_out`, `audio_in`, `midi_in`, `midi_out` — in DEFAULTS, or
+`save()` would not write them) hold the name somebody chose.
+
+**AND WHAT IS MISSING IS NOT FORGOTTEN.** A saved name nothing answers
+to falls back to the system default for the session, says so once, and
+STAYS IN THE PREFS — so plugging the interface back in and restarting
+puts the machine where it was. Clearing it would mean an interface left
+at the office costs you the setting.
+
+The sentinels are not all the same, because the questions are not: `""`
+is the first row of each menu (the system default, or every port), and
+**`audio_in` is `None` for OFF, because off is a real state and not a
+device**. Opening a capture device is what raises the microphone
+permission dialog — and on the .app, what needs
+`NSMicrophoneUsageDescription` in the Info.plist, without which macOS
+does not refuse the open, it TERMINATES the process. So picking an
+input is two changes at once (which device, and that input is on at
+all) and goes through ONE `c_amy.audio_device(out, in, on)` call:
+miniaudio decides playback-vs-duplex when the device is CREATED, so
+each part would otherwise be its own teardown and rebuild — two audible
+gaps for one click.
+
+**THE CHECKMARK IS READ FROM AMY, NOT REMEMBERED.** Every open asks
+`amy_global.config` and `amy_midi_port_selected()` what is actually in
+use, so there is one answer to "which one is on" and the menu cannot
+drift out of step with the machine — `hidden` being write-only on a
+surfer node is the same lesson one layer up. The lists are rebuilt on
+open too (`menuNeedsUpdate:`), so a keyboard plugged in while Tulip is
+running is in the menu the next time it is pulled down, with no polling
+anywhere.
+
+**Two build facts, each of which fails silently if forgotten.** The
+Objective-C is an archive (`build/libmac_menu.a`, AppKit linked)
+because MP's rules compile `.c` only — `libamy_macos_midi.a`'s trick —
+and the MicroPython module is a SEPARATE `drivers/mac_menu.c` compiled
+as a usermod source, for `drivers/nes.c`'s reason: **the QSTR scan only
+walks sources**, so a `MP_REGISTER_MODULE` inside the archive would
+compile, link, and leave `import c_macmenu` failing with nothing
+anywhere to say why. `drivers/mac_menu.h` is the seam.
+
+**WHAT THE MENU DREW IS REPORTABLE**, `taskbar.layout()`'s contract for
+`taskbar.layout()`'s reason: an NSMenu cannot be walked from Python, so
+a test that recomputed the rows would only ever agree with itself.
+`c_macmenu.rows(kind)` runs the delegate's own rebuild and reads the
+real items back, checkmarks included, and `c_macmenu.pick(kind, index)`
+puts a choice in the very latch a click sets. `-[NSMenu update]` was
+the obvious way to force that rebuild and is the WRONG one — it
+validates items, while `menuNeedsUpdate:` is only sent when a menu is
+about to be DISPLAYED, so through that door every submenu reported
+empty while the real ones populated perfectly.
+
+`make test-devices` drives all of it, in its own drawer
+(`TULIP_HOME`) because it writes prefs — `make test-gamma-export`'s
+lesson. It opens a WINDOW, because without one `install()` has nothing
+to join and the menu half quietly reports itself as "not a mac build",
+which is the exact shape of a test that passes on a broken feature.
+
+**ON LINUX THERE IS SELECTION BUT NO MENU**, and that is the honest
+split rather than an oversight. Everything under the menu works there —
+`c_amy.midi_ports()`, `audiodev.choose()`, the prefs, `apply_saved()` at
+boot — because none of it is mac-specific; what is missing is only the
+chrome, since a Linux desktop has no one menu bar to hang it off. So a
+Linux Tulip picks its MIDI port from the prompt
+(`audiodev.choose(audiodev.MIDI_IN, 2)` after `audiodev.lists()`), and
+it sticks. `libasound2-dev` is what the Linux desktop build wants for it, and it is
+**detected rather than required** — `bindings/tulip5/micropython.mk`
+compile-tests the header exactly as amy's own Makefile does, and without
+it `AMY_ALSA` is unset, `linux_midi.c` is an empty translation unit and
+amy keeps the no-op `run_midi` it always had there. That optionality was
+learned the hard way: making it mandatory took out **eleven of amy's
+twelve CI jobs**, because runners and containers have no libasound and
+had built amy perfectly well for years.
+
+### What this cost amy
+
+Three commits, and the first two are surface amy did not have:
+
+- **`amy_audio_device_count/name`.** `config.playback_device_id` is an
+  index and `amy_print_devices()` writing the list to stderr was the
+  only way to see it — fine for a command line, no use to a menu. Same
+  order, so a host can list, pick, and store the index straight into
+  the config.
+- **`amy_midi_port_count/name/selected/select`.** amy listened to every
+  CoreMIDI source and sent to every destination, which is the right
+  default and is still what -1 means. The index is resolved ONCE, when
+  it is chosen, into CoreMIDI's persistent unique id, and everything
+  afterwards asks for that — an index is only true until the next thing
+  is plugged in, and a selection that quietly becomes a DIFFERENT
+  device is worse than one that goes away. `-2` comes back for a port
+  that was chosen and is not on the desk, which is not the same as -1.
+  Two things fell out: ONE input port with every source connected and
+  tagged (a port per source gave the callback nothing to tell them
+  apart by), and reconnection on `kMIDIMsgSetupChanged` — a keyboard
+  plugged in after startup was a source nothing was ever connected to,
+  invisible while amy took every port and the first thing anybody would
+  try with a list in front of them.
+- **A guard on the client.** `MIDIGetNumberOfSources()` in a process
+  that has never made a MIDI client does not answer, it **BLOCKS** —
+  `midi_out()` has carried a guard against exactly this for the same
+  reason. The port functions are the first thing a host calls, often
+  before `amy_start()`, and without the guard the answer to "what ports
+  are there" was a hung machine with no output and no error. Found the
+  hard way; with it, no client means no ports, which is also true.
+- **Linux MIDI, over ALSA raw MIDI** — amy had none at all
+  (`amy_midi.c` said so in a commented-out `fprintf`), so shorepine/amy
+  PR #563 (A. Doinel's contribution) is folded in and carries the same
+  four calls.
+
+  **A PLATFORM FILE IN AMY GUARDS ITS WHOLE CONTENTS**, and forgetting
+  that is what broke CI: the Arduino builds compile every `.c` in
+  `src/` whatever the target is, so an unguarded `linux_midi.c` handed
+  `<poll.h>` to the Pico, the Teensy and the ESP32-S3. Emscripten was
+  the same story one header along — **emcc defines `__linux__`** — so
+  the platform macro cannot be the guard. `libminiaudio-audio.c` and
+  `macos_midi.m` both wrap themselves; this one now does too, on
+  `AMY_ALSA`.
+
+  **-1 CANNOT MEAN THE SAME THING ON THE TWO DESKTOPS.** macOS can hold
+  every source and destination open at once, so there -1 is "all of
+  them". ALSA raw MIDI is one handle per device and there is no
+  listening to everything, so on Linux -1 is the **virtual port**: amy
+  appears in the MIDI graph under its own name and anything may connect
+  to it with `aconnect`. That is the Linux idiom for "no particular
+  device", it is what a soft synth does, and it is what #563 did before
+  there was a choice at all — which is why it stays its own code path,
+  a single duplex `snd_rawmidi_open(..., "virtual", ...)`, the exact
+  call anybody has actually run.
+
+  A selection is pinned by NAME, because ALSA has no equivalent of
+  CoreMIDI's unique id: `hw:1,0,0` is a position in a list, so plugging
+  a second interface in makes yesterday's string somebody else's
+  device. The string is kept only as a hint and the name is what is
+  matched — the same guarantee, arrived at differently.
+
+  **The read thread owns the handles**, and a selection only says what
+  is WANTED: `snd_rawmidi_read` blocking in one thread while
+  `snd_rawmidi_close` runs in another is the shape that crashes rarely
+  and unreproducibly. It polls the descriptors ALSA hands out with a
+  100 ms timeout rather than #563's tight read-and-`usleep` loop, which
+  is also what lets a selection change and a quit take effect at all —
+  a blocking read on an idle keyboard waits forever.
+
+  Three things fixed on the way in, each of which would have bitten
+  quietly: `midi_out` did not call `midi_out_external_hook`, which
+  `amy_midi.h` requires of every implementation and macOS does, so
+  amy's external output hook would simply never have fired on Linux; it
+  wrote to the tx handle with no NULL check, so a `midi.send()` before
+  `run_midi()` was a crash rather than a dropped message (macOS guards
+  the same thing); and a port that would not open called `exit(1)`,
+  taking down the host application over a missing cable.
 
 ## The mac .app
 

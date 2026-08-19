@@ -103,11 +103,39 @@ AMY_SRC := \
 	cv_trigger.c \
 	libminiaudio-audio.c
 
+# MIDI's HOST layer is per-platform and is not in that list: macOS is
+# amy/src/macos_midi.m, pre-built into an archive below because MP's
+# rules compile .c only, and linux is ALSA raw MIDI in a plain .c. amy's
+# own amy_midi.c stubs neither any more -- it declares them extern -- so
+# leaving this out is an undefined run_midi at link rather than a build
+# with no MIDI in it. libasound is the one dependency it adds:
+#   apt install libasound2-dev
+# ...and it is DETECTED, not assumed, exactly as amy's own Makefile does
+# it: a Linux box with no libasound2-dev built this before and must go on
+# building it. Without the header, AMY_ALSA is unset, linux_midi.c is an
+# empty translation unit and amy_midi.c keeps its own no-op run_midi.
+ifeq ($(shell uname -s),Linux)
+TULIP5_HAVE_ALSA := $(shell echo 'int main(){return 0;}' | $(CC) -x c - -include alsa/asoundlib.h -lasound -o /dev/null >/dev/null 2>&1 && echo 1)
+ifeq ($(TULIP5_HAVE_ALSA),1)
+AMY_SRC += linux_midi.c
+CFLAGS_USERMOD += -DAMY_ALSA
+TULIP5_ALSA_LIB := -lasound
+endif
+endif
+
 ifneq ($(SURFER_WEB),1)
 SRC_USERMOD_C += $(addprefix $(AMY_DIR)/src/, $(AMY_SRC))
 
 # tulip5's c_amy for this target (drivers/amy_p4.c is the device one)
 SRC_USERMOD_C += $(TULIP5_DIR)/drivers/amy_desktop.c
+
+# c_macmenu — the Devices menu's MicroPython module. A SOURCE, not part
+# of the archive its Objective-C half is in: the QSTR scan only walks
+# sources, and a MP_REGISTER_MODULE inside the archive would link and
+# then leave `import c_macmenu` failing with nothing to say why. The
+# file is entirely inside `#if defined(MACOS)`, so it is an empty
+# translation unit on linux rather than a target branch here.
+SRC_USERMOD_C += $(TULIP5_DIR)/drivers/mac_menu.c
 
 # The Gamma 9001 drum banks. Presets 256+ resolve out of a raw int16 blob
 # the platform hands amy at boot; the device mmaps it from a flash
@@ -194,10 +222,14 @@ endif
 ifeq ($(SURFER_WEB),1)
 # nothing: emscripten has no CoreAudio, and no amy to drive it
 else ifeq ($(shell uname -s),Darwin)
+# libmac_menu.a is the Devices menu (drivers/mac_menu.m) — an archive for
+# libamy_macos_midi.a's reason, MP's rules compiling .c only. AppKit is
+# what an NSMenu needs, and it is the only thing in this build that does.
 LDFLAGS_USERMOD += $(TULIP5_DIR)/build/libamy_macos_midi.a \
+	$(TULIP5_DIR)/build/libmac_menu.a \
 	-framework AudioUnit -framework AudioToolbox -framework CoreAudio \
 	-framework CoreMIDI -framework CoreFoundation -framework CoreGraphics \
-	-framework Foundation
+	-framework Foundation -framework AppKit
 else
-LDFLAGS_USERMOD += -ldl
+LDFLAGS_USERMOD += -ldl $(TULIP5_ALSA_LIB)
 endif

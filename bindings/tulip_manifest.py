@@ -110,6 +110,12 @@ module("prefs.py", base_path=PY)
 # everywhere: tulip.py imports it at boot and an import it cannot
 # resolve is a dead boot — the same reason wifi.py ships to the browser.
 module("panel.py", base_path=PY)
+# which audio device and which MIDI port — the mac Devices menu's other
+# half. Frozen everywhere for panel.py's reason: tulip.py imports it at
+# boot, and it is written to ask whether the binding is there rather than
+# to branch on a platform name, so on a board or in a browser it is a
+# poll that does nothing.
+module("audiodev.py", base_path=PY)
 
 # ------------------------------------------------------------------------ the apps
 # the launcher entry point for the editor: `editor` in the Apps list.

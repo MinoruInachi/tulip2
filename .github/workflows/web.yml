@@ -52,6 +52,11 @@ jobs:
           # credentials — but they ARE the build, so a shallow checkout
           # without them produces nothing.
           submodules: recursive
+          # FULL history: the banner's VERSION counts the day's
+          # commits and the stamper refuses a shallow clone (the -0
+          # release bug), so depth-1 here deployed a page that could
+          # not name its own version.
+          fetch-depth: 0
 
       - uses: mymindstorm/setup-emsdk@v14
         with:

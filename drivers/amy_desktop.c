@@ -29,6 +29,7 @@
 #include "py/runtime.h"
 
 #include "amy.h"
+#include "amy_midi.h"
 
 static bool amy_running;
 
@@ -189,6 +190,129 @@ static mp_obj_t c_amy_audio_in(size_t n_args, const mp_obj_t *args)
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_audio_in_obj, 0, 1,
                                            c_amy_audio_in);
+
+/* ---- WHICH DEVICE, for a host with somewhere to put the question ----
+ *
+ * amy picks the system default at start (-1), which is what "it should
+ * just work" means on a laptop whose output moves between speakers,
+ * headphones and whatever HDMI thing got plugged in. These are for the
+ * times it is wrong: an interface you want the synth on, a mic that is
+ * not the built-in one.
+ *
+ * The LIST is amy's (amy_audio_device_name, over miniaudio's own
+ * enumeration) rather than ours, because the index a caller picks has to
+ * be an index into the very list amy will use — one enumeration, one
+ * order, no chance of the two disagreeing. Same for the MIDI ports
+ * below.
+ *
+ * Nothing here decides POLICY: what is remembered between boots, and
+ * what a name means when the device it named is unplugged, is
+ * python/audiodev.py's. This is the wire. */
+
+#define DEV_NAME_MAX 256
+
+static mp_obj_t names_for(uint32_t (*count)(uint8_t),
+                          uint32_t (*name)(uint8_t, uint32_t, char *, uint32_t),
+                          uint8_t dir)
+{
+    uint32_t n = count(dir);
+    mp_obj_t list = mp_obj_new_list(0, NULL);
+    char buf[DEV_NAME_MAX];
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t len = name(dir, i, buf, sizeof(buf));
+        /* A device with no readable name still occupies its index, so it
+         * gets a row rather than being skipped — dropping it would slide
+         * every device after it onto the wrong number. */
+        mp_obj_list_append(list, mp_obj_new_str(buf, len));
+    }
+    return list;
+}
+
+/* c_amy.audio_devices() -> ([output names], [input names]) */
+static mp_obj_t c_amy_audio_devices(void)
+{
+    mp_obj_t t[2] = {
+        names_for(amy_audio_device_count, amy_audio_device_name, AMY_AUDIO_DEVICE_OUT),
+        names_for(amy_audio_device_count, amy_audio_device_name, AMY_AUDIO_DEVICE_IN),
+    };
+    return mp_obj_new_tuple(2, t);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_audio_devices_obj, c_amy_audio_devices);
+
+/* c_amy.audio_device() -> (out_id, in_id, input_on); -1 is the system
+ * default. With three arguments, sets all three in ONE device rebuild —
+ * which is the reason it is one call and not three: picking an input
+ * device is a capture id AND switching input on, and rebuilding the
+ * device twice for one menu click is an audible gap for no reason. */
+static mp_obj_t c_amy_audio_device(size_t n_args, const mp_obj_t *args)
+{
+    if (n_args == 3) {
+        int p = mp_obj_get_int(args[0]);
+        int c = mp_obj_get_int(args[1]);
+        bool on = mp_obj_is_true(args[2]);
+        /* CLAMP RATHER THAN TRUST. miniaudio_init() calls exit(1) on an
+         * id past the end of the list — so a device unplugged between
+         * the menu being drawn and this call would take the whole
+         * machine down, with no traceback and nothing saved. */
+        if (p >= (int)amy_audio_device_count(AMY_AUDIO_DEVICE_OUT)) p = -1;
+        if (c >= (int)amy_audio_device_count(AMY_AUDIO_DEVICE_IN)) c = -1;
+        if (p < -1) p = -1;
+        if (c < -1) c = -1;
+        amy_global.config.playback_device_id = (int8_t)p;
+        amy_global.config.capture_device_id = (int8_t)c;
+        audio_in_on = on;
+        if (amy_running) {
+            amy_global.config.features.audio_in = on ? 1 : 0;
+            miniaudio_deinit();
+            miniaudio_start();
+        }
+    }
+    mp_obj_t t[3] = {
+        mp_obj_new_int(amy_global.config.playback_device_id),
+        mp_obj_new_int(amy_global.config.capture_device_id),
+        mp_obj_new_bool(audio_in_on),
+    };
+    return mp_obj_new_tuple(3, t);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_audio_device_obj, 0, 3,
+                                           c_amy_audio_device);
+
+/* c_amy.midi_ports() -> ([in names], [out names])
+ *
+ * Empty everywhere but macOS: amy's CoreMIDI layer is the only one with
+ * ports to choose between, and the rest answer "no ports" rather than
+ * being absent so this needs no target branch. */
+static mp_obj_t c_amy_midi_ports(void)
+{
+    mp_obj_t t[2] = {
+        names_for(amy_midi_port_count, amy_midi_port_name, AMY_MIDI_PORT_IN),
+        names_for(amy_midi_port_count, amy_midi_port_name, AMY_MIDI_PORT_OUT),
+    };
+    return mp_obj_new_tuple(2, t);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_midi_ports_obj, c_amy_midi_ports);
+
+/* c_amy.midi_port() -> (in, out), or midi_port(in, out) to choose.
+ *
+ * -1 is EVERY port, which is amy's default and what a keyboard plugged
+ * into a machine nobody has configured depends on. -2 comes back for a
+ * port that was chosen and is not on the desk right now — which is not
+ * the same as -1, and a caller that flattens the two would report a
+ * missing interface as "all of them". */
+static mp_obj_t c_amy_midi_port(size_t n_args, const mp_obj_t *args)
+{
+    if (n_args == 2) {
+        amy_midi_port_select(AMY_MIDI_PORT_IN, mp_obj_get_int(args[0]));
+        amy_midi_port_select(AMY_MIDI_PORT_OUT, mp_obj_get_int(args[1]));
+    }
+    mp_obj_t t[2] = {
+        mp_obj_new_int(amy_midi_port_selected(AMY_MIDI_PORT_IN)),
+        mp_obj_new_int(amy_midi_port_selected(AMY_MIDI_PORT_OUT)),
+    };
+    return mp_obj_new_tuple(2, t);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_midi_port_obj, 0, 2,
+                                           c_amy_midi_port);
 
 static mp_obj_t c_amy_send_wire(mp_obj_t msg_in)
 {
@@ -438,6 +562,10 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_send_wire_from_sysex),
      MP_ROM_PTR(&c_amy_send_wire_from_sysex_obj)},
     {MP_ROM_QSTR(MP_QSTR_audio_in), MP_ROM_PTR(&c_amy_audio_in_obj)},
+    {MP_ROM_QSTR(MP_QSTR_audio_devices), MP_ROM_PTR(&c_amy_audio_devices_obj)},
+    {MP_ROM_QSTR(MP_QSTR_audio_device), MP_ROM_PTR(&c_amy_audio_device_obj)},
+    {MP_ROM_QSTR(MP_QSTR_midi_ports), MP_ROM_PTR(&c_amy_midi_ports_obj)},
+    {MP_ROM_QSTR(MP_QSTR_midi_port), MP_ROM_PTR(&c_amy_midi_port_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_in), MP_ROM_PTR(&c_amy_midi_in_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_bytes), MP_ROM_PTR(&c_amy_midi_bytes_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_out), MP_ROM_PTR(&c_amy_midi_out_obj)},

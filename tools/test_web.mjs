@@ -202,11 +202,16 @@ async function main() {
     // one before it, so the stamp is the only way to tell a live update
     // from a cache serving yesterday's wasm -- which is a bug this repo
     // has already had once (the fixed wasm filename, before web_stamp).
-    // ONE LINE NOW, banner and stamp together:
-    //   Welcome to Tulip 5 🌷 build 2026-08-10 16:52 a1b5d5c web
-    const stamp = page.console.find((l) => /\bbuild \d{4}-/.test(l)) || "";
-    check(/^Welcome to Tulip 5 .* build \d{4}-\d{2}-\d{2} \d{2}:\d{2}\b/
-      .test(stamp), "the banner says which build this is", stamp);
+    // ONE LINE NOW, banner and stamp together -- the VERSION carries
+    // the date, so the build timestamp and sha are gone from it:
+    //   Welcome to Tulip 5 🌷 20260818-18 web
+    // (a versionless build -- no git, a shallow clone -- falls back to
+    // the old `build <stamp>` form, and a DEPLOY must never be one:
+    // that is the -0 release bug's shape, so this asserts the version.)
+    const stamp = page.console.find((l) => /^Welcome to Tulip 5\b/.test(l))
+      || "";
+    check(/^Welcome to Tulip 5 .* \d{8}-\d+\+?\b/
+      .test(stamp), "the banner says which version this is", stamp);
     check(/\bweb\b/.test(stamp), "...and that it is the web build", stamp);
 
     // ---- THE MACHINE IS THE SIZE OF THE VIEWPORT ---------------------

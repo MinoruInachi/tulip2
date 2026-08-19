@@ -270,7 +270,7 @@ app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUIL
 app-run: app
 	open "$(APP_DIR)"
 
-.PHONY: submodules mac run test test-edit test-vt bench-edit shots test-rally fontshow test-fontshow test-fontshow-glyphs test-back test-reload test-timer test-ticks \
+.PHONY: submodules mac run test test-edit test-vt bench-edit shots test-rally fontshow test-fontshow test-fontshow-glyphs test-back test-reload test-timer test-ticks test-devices \
         web web-run \
         ios ios-sim ios-install ios-testflight \
         esp32-p4 esp32-p4-flash \
@@ -390,6 +390,17 @@ $(AMY_MIDI_LIB): $(AMY)/src/macos_midi.m
 	@mkdir -p build
 	clang -c -O2 -DMACOS -I$(AMY)/src -o build/amy_macos_midi.o $<
 	ar rcs $@ build/amy_macos_midi.o
+
+# ...and tulip5's own Objective-C file, the Devices menu in the mac menu
+# bar (drivers/mac_menu.m), on the same terms and for the same reason.
+# Its MicroPython module is drivers/mac_menu.c and is a usermod SOURCE:
+# the QSTR scan only walks .c and would never see this archive. See
+# drivers/mac_menu.h for the seam between the two.
+MAC_MENU_LIB := build/libmac_menu.a
+$(MAC_MENU_LIB): drivers/mac_menu.m drivers/mac_menu.h
+	@mkdir -p build
+	clang -c -O2 -DMACOS -Idrivers -I$(AMY)/src -o build/mac_menu.o $<
+	ar rcs $@ build/mac_menu.o
 endif
 
 # the Gamma 9001 drum banks as C data (3.7 MB), linked into the desktop
@@ -405,7 +416,7 @@ $(AMY_DRUMS_C): $(AMY)/sounds/gamma9001/manifest.json
 # target still works standalone — it just has no AMY in it.
 # MP only knows libsurfer.a as a linker flag, not a dependency, so drop
 # the binary to force a relink when the lib changes.
-mac: $(AMY_MIDI_LIB) $(AMY_DRUMS_C) $(BUILD_INFO)
+mac: $(AMY_MIDI_LIB) $(MAC_MENU_LIB) $(AMY_DRUMS_C) $(BUILD_INFO)
 	$(call drop_stale_qstrs,$(MPY)/ports/unix/build-standard)
 	$(MAKE) -C $(MPY)/mpy-cross
 	$(MAKE) -C $(SURFER) gen build/libsurfer.a
@@ -846,6 +857,20 @@ test-back: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 # quit), driven through the real ui.tick() with the clock stubbed at the
 # documented seam -- the suspension claim is the whole design and is
 # exactly what a screenshot cannot show.
+# Which audio device and which MIDI port -- the mac Devices menu's other
+# half (python/audiodev.py). The menu itself is AppKit's and cannot be
+# pulled down headlessly, so the seam is c_macmenu.pick(), which sets the
+# very latch a real click sets; everything below that runs for real.
+#
+# ITS OWN DRAWER, because it writes prefs and the real ones are somebody's
+# actual settings -- make test-gamma-export was autosaving over a real
+# song for a while before that was noticed.
+test-devices: mac
+	rm -rf build/devices_home && mkdir -p build/devices_home
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		TULIP_HOME=$(abspath build/devices_home) \
+		$(MPY_RUN) $(abspath tools)/test_devices.py
+
 test-timer: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) $(abspath tools)/test_timer.py

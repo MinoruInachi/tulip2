@@ -36,6 +36,14 @@
     <true/>
     <key>NSHumanReadableCopyright</key>
     <string>Tulip 5</string>
+    <!-- The Devices menu can pick an audio INPUT, and picking one opens
+         a capture device. Without this key macOS does not refuse that —
+         it TERMINATES the process, so the failure is a Tulip that
+         vanishes the moment somebody chooses a microphone, with nothing
+         on screen to say why. Input stays off until it is asked for
+         (python/audiodev.py), so nothing is opened unprompted. -->
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Tulip can use audio input as a sound source, for filtering, delay and sampling.</string>
     <!-- The user filesystem lives in ~/.local/share/tulipcc2 (fs.py), but
          a file dropped on the app or opened from elsewhere can be
          anywhere the user keeps things. -->
