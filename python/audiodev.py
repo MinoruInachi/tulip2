@@ -77,12 +77,32 @@ def _amy():
     return c_amy if hasattr(c_amy, "audio_devices") else None
 
 
+# LATCHED, and the latch is the entire point: a SUCCESSFUL import is
+# remembered in sys.modules and costs a dict hit ever after, but a
+# FAILED one is remembered NOWHERE — it re-walks sys.path on every
+# call, which on a board is a filesystem probe per entry, and then
+# raises. `poll()` is called from the host tick, so on every target
+# WITHOUT this module (the device, web, linux) that was a failed import
+# sixty times a second.
+#
+# What that cost, measured on the P4: the machine crawled, the REPL
+# dropped characters as you typed, and app timers fired in bursts
+# because each frame advanced them by a huge dt. It was INVISIBLE on
+# the mac, where the import succeeds on the first frame and is a dict
+# hit for the rest of the session — the "worked on the laptop" split
+# this repo keeps paying for. appicon's rule, arrived at the hard way:
+# cache the MISS too.
+_MENU = []          # [] = not asked yet; [None] = not here; [module] = here
+
+
 def _menu():
-    try:
-        import c_macmenu
-    except ImportError:
-        return None
-    return c_macmenu
+    if not _MENU:
+        try:
+            import c_macmenu
+            _MENU.append(c_macmenu)
+        except ImportError:
+            _MENU.append(None)
+    return _MENU[0]
 
 
 def lists():
