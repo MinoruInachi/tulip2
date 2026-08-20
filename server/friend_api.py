@@ -29,10 +29,12 @@ from __future__ import annotations
 import ast
 import base64
 import hmac
+import io
 import os
 import json
 import re
 import time
+import tokenize
 import urllib.request
 from typing import Any
 
@@ -1356,6 +1358,98 @@ def generate(request_text: str, app_name: str,
             "tokens": totals}
 
 
+def _blank(lines: list[str], start: tuple, end: tuple) -> None:
+    """Space out the span `start`..`end` of `lines`, newlines kept.
+
+    Blanking rather than deleting, so every row and column after it is
+    where it was: `_art` reports names and the caller quotes them, and a
+    line number that has quietly moved is worse than no line number.
+    """
+    (r1, c1), (r2, c2) = start, end
+    for r in range(r1, r2 + 1):
+        line = lines[r - 1]
+        a = c1 if r == r1 else 0
+        b = c2 if r == r2 else len(line)
+        lines[r - 1] = line[:a] + "".join(
+            "\n" if ch == "\n" else " " for ch in line[a:b]) + line[b:]
+
+
+def _code_only(src: str) -> str:
+    """`src` with # comments and docstrings spaced out.
+
+    **A COMMENTED-OUT LINE IS NOT SOMETHING THE APP DRAWS**, and this
+    function exists because a dead one refused two whole generations of
+    somebody's app. `face_ball` carried
+
+        #slime.set_image(art.image("slime_dead.png"))
+
+    left behind from debugging, against a folder holding
+    `slime_pink_dead.png` and `slime_green_dead.png` and no such file as
+    `slime_dead.png` — because there never was one. `_art` read the file
+    as text, so the dead line counted as art the app opens, `ok` went
+    False and NOTHING WAS WRITTEN: two requests about a splash-screen
+    button, refused with a lecture about how art files are named. It
+    came right by accident, when the corrective round talked the model
+    into deleting the comment.
+
+    A docstring is the same trap with a wider mouth — a file whose notes
+    at the top mention a picture it used to use would refuse itself for
+    ever, and this app's notes are exactly that shape.
+
+    `ui._code_only` is the same predicate on the machine, where `is_app`
+    needs it for `synth.py`'s docstring showing `class Parallax(ui.App)`
+    in an example. It is not shared: that one is MicroPython's, splits on
+    quote runs by parity, and says so — this side is CPython with a
+    tokenizer in the stdlib, and the failure directions are opposite.
+    There a mis-strip declines to launch something; here it refuses to
+    write somebody's app.
+
+    ONLY COMMENTS AND DOCSTRINGS COME OUT. Every other string stays,
+    because a name in a string is precisely what the caller is looking
+    for — `art.node("ship.png")` is the shape of the whole question.
+
+    A file that will not TOKENIZE will not compile either, so `validate`
+    has already refused it for the reason that matters; "" is then the
+    honest answer, and it says nothing about the art rather than sending
+    the model to fix names in a file whose real fault is a syntax error.
+    """
+    text = src if src.endswith("\n") else src + "\n"
+    try:
+        toks = list(tokenize.generate_tokens(io.StringIO(text).readline))
+    except (tokenize.TokenError, SyntaxError, IndentationError, ValueError):
+        return ""
+    lines = text.splitlines(True)
+    drop = []
+    # THE FIRST TOKEN OF A LOGICAL LINE is what makes a string a
+    # docstring, so `fresh` tracks that and nothing else: a bare string
+    # standing alone as a statement is documentation wherever it appears,
+    # which is more than Python's own rule (module, class and function
+    # heads) and is the right reading here — nothing DRAWS a string it
+    # throws away.
+    fresh = True
+    for i, tok in enumerate(toks):
+        if tok.type == tokenize.COMMENT:
+            drop.append(tok)
+            continue
+        if tok.type in (tokenize.NEWLINE, tokenize.NL):
+            fresh = True
+            continue
+        if tok.type in (tokenize.INDENT, tokenize.DEDENT,
+                        tokenize.ENCODING):
+            continue
+        if tok.type == tokenize.STRING and fresh:
+            nxt = next((t for t in toks[i + 1:]
+                        if t.type != tokenize.COMMENT), None)
+            if nxt is not None and nxt.type in (tokenize.NEWLINE,
+                                                tokenize.NL,
+                                                tokenize.ENDMARKER):
+                drop.append(tok)
+        fresh = False
+    for tok in drop:
+        _blank(lines, tok.start, tok.end)
+    return "".join(lines)
+
+
 def _art(code: str, manifest: str, have: tuple = (),
          listed: bool = True) -> dict:
     """Bake a manifest, and say which pictures the CODE will miss.
@@ -1378,6 +1472,10 @@ def _art(code: str, manifest: str, have: tuple = (),
     """
     out: dict[str, Any] = {"pngs": {}, "used": [], "problems": [],
                            "missing": set(), "why_missing": []}
+    # WHAT THE APP ACTUALLY DRAWS, which is not the same as what is in
+    # the file: both scans below read this and never `code`. See
+    # `_code_only` for the commented-out line that refused an app twice.
+    body = _code_only(code)
     # NO EARLY RETURN ON AN EMPTY MANIFEST. It used to bail here, which
     # skipped the "does the code open a picture nothing has?" check
     # below — and an answer with NO assets block whose code nonetheless
@@ -1417,8 +1515,9 @@ def _art(code: str, manifest: str, have: tuple = (),
     got = {n for n, _p, _s in wants}
     for name in sorted(asked - got):
         # ONLY IF THE CODE USES IT. A manifest line for a picture the app
-        # never draws is litter, not a crash.
-        if name in code:
+        # never draws is litter, not a crash -- and neither is one only a
+        # comment mentions, which is why this reads `body`.
+        if name in body:
             out["missing"].add(name)
             # THE REASON, and it has to be found by SEARCHING rather than
             # by prefix: parse_manifest writes a name-shaped complaint as
@@ -1463,7 +1562,7 @@ def _art(code: str, manifest: str, have: tuple = (),
     # something is worse than one that lets a wrong name through, which
     # the smoke check catches by RUNNING the app a moment later.
     for name in sorted(set(re.findall(r"""["']([A-Za-z0-9_.-]+\.png)["']""",
-                                      code))):
+                                      body))):
         if not listed:
             break
         if name not in got and name not in have:

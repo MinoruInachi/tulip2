@@ -379,6 +379,59 @@ _h = friend_api._art(_CODE, "", have=())
 check("...while one nothing has still is",
       "explosion1.png" in _h["missing"], str(_h["missing"]))
 
+print("\n== a line that is COMMENTED OUT is not art the app draws")
+# THE FAILURE THIS IS FROM, end to end. `face_ball` carried one line of
+# somebody's own debugging —
+#
+#     #slime.set_image(art.image("slime_dead.png"))
+#
+# — against a folder holding `slime_pink_dead.png` and
+# `slime_green_dead.png` and no such file as `slime_dead.png`, because
+# there never was one. This scan read the file as TEXT, so a dead line
+# counted as a picture the app opens: `ok` went False, NOTHING WAS
+# WRITTEN, and two requests about a splash-screen button came back
+# refused with a lecture about how art files are named. It came right by
+# accident, when the corrective round talked the model into deleting the
+# comment.
+_DEAD = ('import art\n'
+         '#slime.set_image(art.image("slime_dead.png"))\n'
+         'self.ui.add(art.node("slime_pink.png", 10, 20))\n')
+_i = friend_api._art(_DEAD, "", have=("slime_pink.png",))
+check("a picture only a COMMENT names is not missing art",
+      not _i["missing"], str(_i["missing"]))
+# ...and a docstring is the same trap with a wider mouth: this app's own
+# notes-to-self live in a triple-quoted block at the top of the file.
+_DOC = ('"""notes: slime_dead.png used to be here"""\n'
+        'import art\n'
+        'self.ui.add(art.node("slime_pink.png", 10, 20))\n')
+_j = friend_api._art(_DOC, "", have=("slime_pink.png",))
+check("...nor one a docstring mentions", not _j["missing"],
+      str(_j["missing"]))
+# THE NEGATIVE, or both checks above would pass on a version that has
+# stopped looking at the code at all. Same file, same name, one `#` less.
+_k = friend_api._art(_DEAD.replace("#slime", "slime"), "",
+                     have=("slime_pink.png",))
+check("...while the same line UNCOMMENTED still is",
+      "slime_dead.png" in _k["missing"], str(_k["missing"]))
+
+# The strip itself: only comments and docstrings come out, every other
+# string stays -- a name in a string is the whole question -- and the
+# rows do not move, since `_art` reports names a person then goes and
+# looks for.
+_STRIP = friend_api._code_only(_DEAD)
+check("_code_only keeps the live art string",
+      'art.node("slime_pink.png"' in _STRIP, _STRIP)
+check("...drops the dead one", "slime_dead" not in _STRIP, _STRIP)
+check("...and leaves every line where it was",
+      len(_STRIP.splitlines()) == len(_DEAD.splitlines()),
+      "%d vs %d" % (len(_STRIP.splitlines()), len(_DEAD.splitlines())))
+# A file that will not tokenize will not compile either, so `validate`
+# has already refused it with the reason that matters. Saying nothing
+# about its art beats sending the model to fix names in a file whose
+# real fault is a syntax error.
+check("code that does not tokenize strips to nothing",
+      friend_api._code_only('art.node("ship.png"\nclass (') == "")
+
 print("\n== what the model SENT is kept, not just what came out")
 # The dashboard showed the whole 216-line file for a turn that changed
 # two lines, because the whole file was all the store held. `code` is
