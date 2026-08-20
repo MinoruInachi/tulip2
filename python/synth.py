@@ -524,6 +524,40 @@ def soon(offset=0):
 
     Read the clock ONCE and add to it, rather than calling this twice:
     two calls can land either side of a tick and reorder the events.
+
+    **AND A SCHEDULED EVENT CANNOT BE TAKEN BACK, SO THE SYNTH HAS TO
+    OUTLIVE ITS OWN TAIL.** Omitting `tag` is what makes an effect cost
+    no sequencer slot — the event goes into amy's anonymous pool, which
+    is fire-and-forget by construction and has nothing to cancel it by.
+    So `release()` on a synth whose last `ticks=` has not fired yet
+    leaves that event pointing at a number amy no longer has, and it
+    arrives to find nothing there:
+
+        synth 22 not defined (get_flags)          x3
+        synth 22 not defined (voice_for_event)
+        synth 22 not defined (noteon_delay)
+
+    Five lines per orphaned event, because a note reads all three off
+    the instrument. Reported from a World app that allocated a coin
+    sound PER BALL: the effect's tail landed 215 ms out and the ball
+    was destroyed on a 200 ms timer, so every coin it ever played
+    orphaned its own note-off by fifteen milliseconds.
+
+    On a laptop that is noise — the sound already played, and the lost
+    note-off would have stopped a synth that is gone anyway. **On the
+    device it is an audible dropout**, for `_NO_NOTE_WARN`'s reason one
+    section down: those prints leave through a 115200 UART from inside
+    the audio path, ~4 ms a line against a 5.8 ms block.
+
+    Two ways out, and the first is nearly always the right one. **A
+    sound effect is not a per-object resource** — it is an instrument
+    the APP owns and anything can play, which also stops an
+    allocate/release cycle per object; a repeated note-on reuses its
+    voice, so two callers overlapping choke each other exactly the way
+    one instrument should. Where an effect really does belong to one
+    object, delay the release past the tail
+    (`self.ui.after(400, snd.release)`) rather than shortening the
+    sound.
     """
     return seq_tick() + _LEAD + offset
 
@@ -929,7 +963,13 @@ class _Alloc:
             self._unmute()
 
     def release(self):
-        """Give the numbers back. Idempotent — quit paths run twice."""
+        """Give the numbers back. Idempotent — quit paths run twice.
+
+        **NOT WHILE A SCHEDULED EVENT IS STILL IN FLIGHT.** A synth's
+        release un-defines it in amy (`num_voices=0`), and an event
+        written with `ticks=` cannot be retracted — see `soon()` for
+        the whole story and for what it prints five times when it
+        lands on a number that has gone."""
         if not self.live:
             return
         self._release()

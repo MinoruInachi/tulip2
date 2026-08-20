@@ -3855,6 +3855,32 @@ a `Seq` block would spend a slot per bleep out of the machine's 1024
 and need a ring to reuse them. Reach for `Seq.oneshot` only when the
 sound has to be cancellable.
 
+**...WHICH MEANS THE SYNTH HAS TO OUTLIVE ITS OWN TAIL, and forgetting
+that is the second thing a World app has taught this module.** Not
+cancellable cuts both ways: `release()` un-defines the synth in amy
+(`num_voices=0`), so an event already written for a later tick arrives
+to find nothing there and prints five lines — `get_flags` three times,
+`voice_for_event`, `noteon_delay` — because a note reads all three off
+the instrument. face_ball allocated a coin sound PER BALL, whose last
+`ticks=` landed 215 ms out, and destroyed the ball on a 200 ms timer:
+every coin it played orphaned its own note-off by fifteen milliseconds.
+
+On a laptop that is noise; the sound had already played and the lost
+note-off would have stopped a synth that is gone anyway. **On the
+device it is an audible dropout**, `_NO_NOTE_WARN`'s own reason — the
+prints leave through a 115200 UART from inside the audio path, ~4 ms a
+line against a 5.8 ms block — and the flag cannot save you here,
+because reading it is one of the three things that fails.
+
+The fix is almost never a longer-lived allocation, it is **one fewer**:
+a sound effect is not a per-object resource, it is an instrument the
+APP owns and anything plays, which also stops an allocate/release cycle
+per object. `polyphony=1` is right for it — a repeated note-on reuses
+its voice, so two callers overlapping choke each other exactly the way
+one instrument should. Where an effect really does belong to one
+object, delay the release past the tail (`self.ui.after(400,
+snd.release)`) rather than shortening the sound.
+
 Other pieces:
 
 - `synth.adopt(n)` **shares** one of AMY's standing synths. No app
