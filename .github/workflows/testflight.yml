@@ -111,4 +111,4 @@ jobs:
         with:
           name: tulip5-ios
           path: build/ios/app-dev/
-          retention-days: 14
+          retention-days: 2

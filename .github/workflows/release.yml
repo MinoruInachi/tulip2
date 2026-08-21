@@ -156,7 +156,7 @@ jobs:
         with:
           name: tulip5-${{ matrix.target }}
           path: out/
-          retention-days: 30
+          retention-days: 2
 
   macos:
     runs-on: macos-14
@@ -260,7 +260,7 @@ jobs:
         with:
           name: tulip5-macos
           path: tulip5-macos.zip
-          retention-days: 30
+          retention-days: 2
 
   publish:
     # Only from main — workflow_dispatch on a branch still builds and

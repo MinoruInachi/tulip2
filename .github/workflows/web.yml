@@ -99,4 +99,4 @@ jobs:
         with:
           name: tulip5-web
           path: build/web/
-          retention-days: 14
+          retention-days: 2
