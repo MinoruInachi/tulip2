@@ -942,6 +942,43 @@ def write_app(name, files):
     return wrote
 
 
+def copy_folder(src_dir, name):
+    """Copy a whole app folder into `name`. -> the names written.
+
+    BYTES, NOT TEXT, for `_snapshot`'s reason: a folder holds pictures,
+    and a PNG through a text-mode read is a UnicodeError on some targets
+    and silent corruption on the rest. It also means a main.py with a
+    stray latin-1 byte in it copies exactly rather than being mended —
+    which is right here, because this is a COPY and not an edit.
+
+    Dot files are skipped (`ui.hidden_name`): AppleDouble's `._main.py`
+    rides along in any folder that has crossed a filesystem without
+    xattrs, and copying somebody's resource forks into a new app is how
+    `._main` ends up being offered to the model as a companion module.
+    """
+    dst = "%s/%s" % (state["root"], name)
+    try:
+        os.mkdir(dst)
+    except OSError:
+        pass
+    if state["root"] not in sys.path:
+        sys.path.insert(0, state["root"])
+    wrote = []
+    for fn in os.listdir(src_dir):
+        if ui.hidden_name(fn):
+            continue
+        try:
+            with open("%s/%s" % (src_dir, fn), "rb") as f:
+                data = f.read()
+        except OSError:
+            continue              # a subdirectory, or unreadable: skip it
+        with open("%s/%s" % (dst, fn), "wb") as f:
+            f.write(data)
+        wrote.append(fn)
+    fs.sync()                     # web's filesystem is not durable until this
+    return sorted(wrote)
+
+
 def write_art(name, binaries):
     """The app's pictures, base64'd by the server. -> the names written.
 
@@ -1603,8 +1640,31 @@ def open_app(name, copy_from=None):
         note("a name is letters, digits and _, starting with a letter")
         return
     if copy_from is not None:
-        src = shipped_source(copy_from)
-        if src is None:
+        # A FOLDER APP IS COPIED WHOLE, and this case did not exist.
+        # `shipped_source` looks for `<name>.py` on sys.path, which is
+        # what a SHIPPED app is — and every app somebody downloads from
+        # World, and every app friend itself writes, is a FOLDER
+        # (`<name>/main.py`). So `copy fades` searched for a `fades.py`
+        # nobody has, fell through to the server, and answered "there is
+        # no app named fades" about an app `/apps` was listing two lines
+        # above. Reported exactly that way.
+        #
+        # AND MAIN.PY ALONE IS NOT THE COPY. The folder is the app: take
+        # only its source and `art.node("parrot.png")` raises on the
+        # first frame of the thing you just made. Every file goes, bytes
+        # for bytes, so a picture survives being copied.
+        src_dir = ui.app_folder(copy_from)
+        if src_dir:
+            wrote = copy_folder(src_dir, name)
+            if not wrote:
+                note("%s is empty - nothing to copy" % copy_from)
+                return
+            note("copied %s into %s/ (%s) - it is yours to change"
+                 % (copy_from, name, ", ".join(wrote)))
+            src = None            # done; fall through to the common tail
+        else:
+            src = shipped_source(copy_from)
+        if src_dir is None and src is None:
             # Not on this machine's filesystem — which on the device is
             # every app, since they are frozen into the firmware. The
             # server has the same commit, so ask it and finish in the
@@ -1617,8 +1677,10 @@ def open_app(name, copy_from=None):
                     timeout_ms=30000,
                     done=lambda r: copied(r, name, copy_from))
             return
-        write_app(name, {"main.py": src})
-        note("copied %s into %s/ - it is yours to change" % (copy_from, name))
+        if src is not None:
+            write_app(name, {"main.py": src})
+            note("copied %s into %s/ - it is yours to change"
+                 % (copy_from, name))
     was = state["app"]
     state["app"] = name
     # A NEW FOLDER IS A CLEAN SLATE, including the repair latch: a
