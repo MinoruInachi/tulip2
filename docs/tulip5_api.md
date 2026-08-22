@@ -942,7 +942,49 @@ sp.scale = 2.0                         # uniform, 1/16..16
 sp.rot = 90                            # quarter turns only
 sp.tint = surfer.rgb(255, 0, 0)        # A8 images only
 sp.mirror_x = True
+
+sp.opacity = 0.4                       # 0.0 gone .. 1.0 solid
+sp.fade_out(300)                       # ...or over 300 ms
+sp.fade_in(300)
+sp.fade_to(0.4, 200)
+sp.fade_cancel()
+sp.fading                              # is a fade running (read-only)
 ```
+
+**FADING IS `opacity`, AND IT IS NOT `beatexport`'s `fade_out`.** That
+one ramps a BEAT's volume; this one is a picture's alpha. They are
+unrelated and searching the corpus for "fade" finds both, so check which
+object you have in your hand.
+
+`opacity` multiplies everything the node draws, and `fade_out(ms)` &co
+tween it from surfer's own tick — so an app writes one line and never
+holds a clock, and the fade finishes rather than freezing when the app
+is backgrounded. Writing `opacity` directly CANCELS a running fade,
+which is what makes grabbing a slider mid-tween do what it looks like.
+
+**IT IS THE NODES THAT DRAW A PICTURE**: sprite, filmstrip, ninepatch,
+layer and label. A **group cannot fade and RAISES** — fading a group
+needs an offscreen render target, and blending each child separately
+gets the overlaps wrong, so fade the children. A rect and a textgrid
+cannot either; they are solid fills with no opacity. Reads are lenient
+and answer 1.0 on anything.
+
+It is VISUAL ONLY — hit testing and `overlaps()` ignore it, so a fade
+cannot change what a finger does halfway through. `hidden` is still what
+takes a node out of both. And it multiplies the art's OWN alpha rather
+than tinting: a multicolour sprite keeps its colours all the way down.
+
+```python
+sp.opacity = 0.5                 # a real sprite stays itself, half there
+title.fade_in(400)               # a label fades: its glyphs are blends
+enemy.fade_out(250)              # ...and dead things leave politely
+```
+
+Do not pre-bake alpha-scaled copies of an image to fade it. It was
+measured against `opacity` on a 128x128 sprite over the same scene —
+8.396 ms/frame against 8.335, i.e. no difference — for 704 KB of extra
+image memory, because both are non-opaque and take the identical
+compositor path.
 
 **A NODE'S POSITION IS AN INTEGER.** `n.x_pos = 3.7` raises `TypeError:
 can't convert float to int` — and animation code naturally carries a

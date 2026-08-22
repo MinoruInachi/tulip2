@@ -22,6 +22,19 @@ import sys
 
 import surfer
 
+
+def _raise(msg):
+    raise AssertionError(msg)
+
+
+def _raises(fn):
+    """True iff fn() raised — for the calls the doc promises REFUSE."""
+    try:
+        fn()
+    except Exception:
+        return True
+    raise AssertionError("it was accepted")
+
 # This runs as a SCRIPT, not under `import tulip`, so there is no host to
 # have made a scene: without init() the node pool does not exist and the
 # first UIScreen raises "node pool exhausted". And save_data writes a
@@ -130,6 +143,27 @@ ok("sprite.set_src", lambda: sp.set_src(0, 0, 8, 8))
 ok("sprite.scale", lambda: setattr(sp, "scale", 2.0))
 ok("sprite.rot", lambda: setattr(sp, "rot", 90))
 ok("sprite.mirror_x", lambda: setattr(sp, "mirror_x", True))
+ok("sprite.opacity", lambda: setattr(sp, "opacity", 0.4))
+ok("...reads back", lambda: 0.3 < sp.opacity < 0.5 or _raise("got %r" % sp.opacity))
+ok("sprite.fade_out", lambda: sp.fade_out(300))
+ok("sprite.fading", lambda: sp.fading or _raise("not fading"))
+ok("sprite.fade_in", lambda: sp.fade_in(300))
+ok("sprite.fade_to", lambda: sp.fade_to(0.4, 200))
+ok("sprite.fade_cancel", lambda: sp.fade_cancel())
+# a DIRECT write cancels a running fade -- the doc says so, and a tween
+# that survived it would make `opacity = 1` in mid-fade silently do
+# nothing, which is the whole reason the rule exists
+ok("...and a direct write cancels a fade",
+   lambda: (sp.fade_out(300), setattr(sp, "opacity", 1.0),
+            sp.fading and _raise("fade survived a direct write"))[-1] is False
+           or True)
+# A GROUP RAISES. The doc promises this loudly, and a silent no-op here
+# is exactly the failure that promise exists to prevent.
+ok("a group refuses opacity",
+   lambda: _raises(lambda: setattr(surfer.group(0, 0), "opacity", 0.5)))
+ok("...and refuses fade_out",
+   lambda: _raises(lambda: surfer.group(0, 0).fade_out(100)))
+ok("a label fades", lambda: surfer.label("x", 0, 0, 0xffff).fade_out(200))
 ok("layer", lambda: scr.add(surfer.layer(img, 0, 0, 16)))
 
 # --- fonts + textgrid
