@@ -39,6 +39,16 @@ if not os.path.exists(mpy):
 store = tempfile.mkdtemp(prefix="tulip_world_e2e_", dir="/tmp")
 work = tempfile.mkdtemp(prefix="tulip_world_run_", dir="/tmp")
 
+# THE DRIVERS SIGN IN, AND SIGNING IN WRITES prefs. `worldnet._remember`
+# (and `logout`) call `prefs.save()`, which is anchored at `fs.root()` —
+# so a scratch CWD does NOT protect the real settings file the way it
+# once did, and a run without this resets the machine's wifi, fonts,
+# colours and World token to defaults. `world_drive` keeps its own
+# in-memory copy of the token and puts it back, which restores the VALUE
+# and cannot un-write the FILE. TULIP_HOME is the thing that can.
+home = os.path.join(work, "home")
+os.makedirs(home, exist_ok=True)
+
 srv = subprocess.Popen(
     [PY_, "-m", "uvicorn", "world_api:app", "--host", "127.0.0.1",
      "--port", str(PORT)],
@@ -65,7 +75,8 @@ try:
     r = subprocess.run(
         [mpy, "-X", "heapsize=64m",
          os.path.join(ROOT, "tools/world_drive.py"), str(PORT)],
-        cwd=work, env=dict(os.environ, MICROPYPATH=mp_path))
+        cwd=work, env=dict(os.environ, MICROPYPATH=mp_path,
+                           TULIP_HOME=home))
     if r.returncode:
         sys.exit(r.returncode)
 
@@ -78,6 +89,7 @@ try:
         [mpy, "-X", "heapsize=64m", "-c", "import tulip"],
         cwd=os.path.join(ROOT, "surfer"),
         env=dict(os.environ, MICROPYPATH=mp_path + ":" + work,
+                 TULIP_HOME=home,
                  # The port rides in the ENVIRONMENT, not in argv:
                  # MicroPython's built-in `sys` is immutable, so
                  # `sys.argv = [...]` raises rather than being ignored.

@@ -2374,6 +2374,31 @@ either order. pixie is MULTI now, so the tap opens a FRESH pixie that
 reads the file in its `build` — one already holding a picture keeps it,
 in its own slot, and nobody's work is displaced by opening a second.
 
+**...AND THE SAME RULE NOW BINDS `prefs`.** `prefs.path()` was a bare
+relative name, so `prefs.save()` followed the working directory: at boot
+that is the user drawer and it was right, and it stopped being right the
+moment anything moved the cwd. Reported from a real machine as a TULIP
+WORLD token that would not stick — sign in, press save, and the whole
+settings file lands in `<root>/data/` because that is where the cwd
+happened to be. The next boot reads `<root>/tulip_settings.py`, gets the
+OLD contents, and the app cheerfully says `signed in as bwhitman`
+(that line is a pref, and it had been saved too) while every request
+401s. Nothing complains at any layer: `save()` catches its own errors,
+and writing to the wrong directory is not an error.
+
+It is anchored at `fs.root()` now, appdata's rule for appdata's reason —
+and **anchoring it made every test that presses SAVE a hazard**, which
+is the same trap arriving from the other side. `test-settings` and the
+world drivers used to write a throwaway file into their scratch cwd;
+the moment prefs followed the root instead, they wrote the DEFAULTS over
+the real one — wifi ssid and password, fonts, colours, launcher groups
+and the World token, all reset, silently, on a `make test-settings`.
+Both take `TULIP_HOME` now. `world_drive` additionally keeps its own
+copy of the token and puts it back, which restores the VALUE and cannot
+un-write the FILE; only the sandbox can. **Anything that calls
+`prefs.save()` — directly, through a save button, or through
+`worldnet._remember` on a login — needs its own drawer.**
+
 **A HEADLESS TEST NEEDS ITS OWN DRAWER, AND A SCRATCH CWD IS NOT ONE.**
 `TULIP_HOME` relocates `fs.root()` on the desktop, which is the only
 thing that works: **appdata is anchored at the ROOT, not the cwd**

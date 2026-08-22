@@ -17,6 +17,7 @@ import sys
 
 import surfer
 
+import fs
 import prefs
 import ui
 
@@ -286,6 +287,58 @@ if not had_file:
         os.remove(prefs.path())
     except OSError:
         pass
+
+# ---------------------------------------------------------------- prefs path
+#
+# THE SETTINGS FILE IS ANCHORED AT fs.root(), NOT AT THE CWD, and this
+# is here because the failure is silent at every layer. `prefs.FILE` was
+# a bare relative name, so a save made while the working directory had
+# moved — `cd("data")` at the prompt is enough — wrote a COMPLETE
+# settings file into the wrong directory. The next boot read the right
+# path and got the OLD contents, `save()` swallows its own errors, and
+# writing to the wrong place is not an error anyway. Reported from a
+# real machine as a TULIP WORLD token that would not stick: the app said
+# "signed in as bwhitman" (that line is a pref, and it had been saved
+# too) while every request 401'd.
+_home = fs.root()
+check("prefs.path() is absolute", prefs.path().startswith("/"), prefs.path())
+check("prefs.path() sits in the user drawer",
+      prefs.path() == _home + prefs.FILE, prefs.path())
+
+_where = os.getcwd()
+_sub = _home + "data"
+for _d in (_home.rstrip("/"), _sub):     # TULIP_HOME may not exist yet
+    try:
+        os.mkdir(_d)
+    except OSError:
+        pass
+try:
+    os.chdir(_sub)
+    check("...and does not follow a chdir", prefs.path() == _home + prefs.FILE,
+          prefs.path())
+    _had = True
+    try:
+        os.stat(prefs.path())
+    except OSError:
+        _had = False
+    prefs.save()
+    _stray = _sub + "/" + prefs.FILE
+    _left = True
+    try:
+        os.stat(_stray)
+    except OSError:
+        _left = False
+    check("a save from another directory leaves no stray file", not _left,
+          _stray)
+    if _left:
+        os.remove(_stray)
+    if not _had:
+        try:
+            os.remove(prefs.path())
+        except OSError:
+            pass
+finally:
+    os.chdir(_where)
 
 print()
 if fails:

@@ -682,8 +682,16 @@ test-gamma-export: mac $(GAMMA_SOUNDS) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICO
 # the strip picks, and — the half a screenshot cannot show — the page you
 # are not looking at is really gone, so a control on it cannot be tapped
 # through the one in front.
+# IT NEEDS ITS OWN DRAWER, because it presses SAVE. prefs is anchored at
+# fs.root() (appdata's rule, and the reason a settings save survives a
+# cd) -- so without TULIP_HOME this test writes the DEFAULTS over the
+# real settings file: wifi ssid and password, fonts, colours, launcher
+# groups and the World token, all reset, silently. Exactly the trap
+# test-gamma-export records, arriving through prefs instead of appdata.
 test-settings: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
+	@rm -rf $(abspath build/settings_home)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		TULIP_HOME="$(abspath build/settings_home)" \
 		$(MPY_RUN) $(abspath tools/test_settings.py)
 .PHONY: test-settings
 

@@ -102,10 +102,36 @@ def all():
 
 
 def path():
-    """Where the file lives. fs.setup() has chdir'd into the user
-    directory by the time anything calls this, so the bare name is right
-    — and stays right on a device where root() is '/'."""
-    return FILE
+    """Where the file lives — ABSOLUTE, anchored at `fs.root()`.
+
+    It used to return the bare name, on the reasoning that `fs.setup()`
+    has chdir'd into the user directory by the time anything calls this.
+    That is true at BOOT and stops being true the moment anything moves
+    the working directory, which is an ordinary thing to do — `cd("x")`
+    at the prompt is one line of pysh.
+
+    What that cost, reported from a real machine: sign in to TULIP
+    WORLD, press save, and the token is written to
+    `<root>/data/tulip_settings.py` because the cwd was `data/`. The
+    next boot reads `<root>/tulip_settings.py`, which still holds the
+    OLD token — so the app says "signed in as bwhitman" (that line is a
+    pref, and it was saved too) while every request 401s. Nothing
+    anywhere reports a problem: `save()` catches its own errors, and a
+    write to the wrong directory is not an error at all.
+
+    ANCHORING IT IS THE FIX, and it is the same rule `appdata` already
+    follows for the same reason (appdata.dir()'s own note: anchored at
+    the ROOT, not the cwd, so a test that chdirs somewhere disposable
+    still finds the real drawer). `fs` is imported HERE rather than at
+    module scope because this module is read at boot before the console
+    exists and holds itself to importing nothing; the fallback keeps a
+    build with no `fs` on the path working exactly as it did.
+    """
+    try:
+        import fs
+        return fs.root() + FILE
+    except Exception:
+        return FILE
 
 
 def load():
@@ -114,7 +140,7 @@ def load():
     let you fix it is the thing that would not come up."""
     _loaded[0] = True
     try:
-        f = open(FILE)
+        f = open(path())
     except OSError:
         return False
     try:
@@ -125,7 +151,7 @@ def load():
     try:
         exec(src, ns)
     except Exception as e:
-        print("settings: %s is broken (%s); using defaults" % (FILE, e))
+        print("settings: %s is broken (%s); using defaults" % (path(), e))
         return False
     for k in DEFAULTS:
         up = k.upper()
@@ -150,9 +176,9 @@ def save():
         v = _v.get(k, DEFAULTS[k])
         lines.append("%s = %r" % (k.upper(), v))
     try:
-        f = open(FILE, "w")
+        f = open(path(), "w")
     except OSError as e:
-        print("settings: cannot write %s (%s)" % (FILE, e))
+        print("settings: cannot write %s (%s)" % (path(), e))
         return False
     try:
         f.write("\n".join(lines) + "\n")
