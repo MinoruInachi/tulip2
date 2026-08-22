@@ -6979,6 +6979,54 @@ because there the CREATE runs in full. So `_migrate` reads
 builds a deliberately OLD table and migrates it, and the second run is
 asserted to be a no-op.
 
+### The operator can upload AS somebody
+
+`POST /api/world/admin/upload` + `worldnet.upload_as(owner, path, ...,
+admin_token=)`. `admin_replace` beside it can repair an item that is
+already on the board and cannot create one, so the operator could fix
+somebody's upload but never seed, restore or migrate it — this is that
+missing verb, with `upload`'s own body-is-the-file,
+metadata-in-the-query split so the two cannot drift about what a folder
+or an app flag means.
+
+**IT IS THE WAY TO PUT ANYTHING ON THE BOARD FROM HERE**, and the point
+worth carrying is that a USER token is then never needed: the admin key
+posts as any existing owner, so a session token that is stale, missing
+or belongs to somebody else is not a blocker for an upload. It is
+`WORLD_ADMIN_TOKEN` in `.env` (and in the Railway environment);
+`WORLD_TOKEN` in `tulip_settings.py` is a different credential
+entirely — a person's session, only needed by things acting AS them:
+friend's sign-in gate, the world app's chat and upload buttons,
+`kv_set`, `/api/world/me`.
+
+Two things it will not do, and both are the design rather than caution:
+
+- **IT CANNOT INVENT A PERSON.** `person_id` answers None for a name
+  nobody registered and the route turns that into a 404 rather than
+  creating the account. Attributing to a REAL person is the operator
+  acting for a user; attributing to an invented one is manufacturing
+  one, and a board where posting can conjure a name is a board where a
+  name means nothing.
+- **IT CANNOT POST UNTRACEABLY.** `by_admin` goes on the row, because
+  an item under somebody's name posted by somebody else is otherwise
+  indistinguishable from one they wrote, for ever, including to them.
+  It is deliberately NOT in the public view — the whole point of the
+  route is that the item belongs to the owner, and a badge would undo
+  that — but it is in the route's answer and on the row, so the
+  operator can always find out what they posted. Nothing enforces
+  anything on it; it is a fact, kept.
+
+`icon` and `shot` take the admin token too, since an upload with no way
+to carry a picture is half a verb — rather than a second pair of routes
+duplicating the cap and the PNG magic check. The three admin gates are
+one `_is_admin` now, because a gate spelled out per route is a gate
+somebody forgets to spell.
+
+The token is an ARGUMENT to `upload_as` and never a pref: `world_token`
+is the machine's own credential and belongs beside the wifi password;
+the admin key belongs to a deploy and must not be written to a user's
+disk by a client that happens to have been handed it.
+
 ### ...and the board that was already there
 
 `tools/world_backfill.py` fills in the sixteen folders uploaded before
