@@ -951,6 +951,43 @@ sp.fade_cancel()
 sp.fading                              # is a fade running (read-only)
 ```
 
+**ANY OF THOSE FOUR PROPERTIES TWEENS**, not just opacity:
+
+```python
+sp.tween("x_pos", 300, 1000, ease="out")   # to 300 over a second
+sp.tween("scale", 2.0, 400, ease="in_out")
+sp.tween("opacity", 0.0, 300)              # what fade_out is
+sp.tween("y_pos", 40, 600, start=200)      # start= overrides where it begins
+sp.tween_cancel("x_pos")                   # or tween_cancel() for all
+sp.tweening("x_pos")                       # or tweening() for any
+```
+
+`prop` is a STRING and has to be: `sp.tween(sp.x_pos, ...)` is the
+spelling everybody tries first and it hands over the integer 40, not the
+slot it came from — Python cannot pass one by reference. `to` is in the
+property's own units (pixels, 0..1, a multiplier). `ease` is `linear`
+(default), `in`, `out` or `in_out`.
+
+**SEVERAL RUN AT ONCE ON ONE NODE** — a dying enemy drifts up and fades,
+which is two tweens — and a direct write cancels only that property's
+tween, so moving something does not stop it fading. A group has a
+position and no opacity or scale, so it can tween the first and RAISES
+on the others. There is no `"rot"`: quarter turns are all the hardware
+does, so a smooth rotate would be a four-frame flip-book, and asking
+raises with that sentence.
+
+**A VALUE NO NODE CARRIES** — your own angle, a volume, a colour
+channel — uses the app's tween instead, which runs in Python on the
+screen's timers and freezes with the app:
+
+```python
+self.ui.tween(0, 360, 1000, lambda v: setattr(self, "angle", v))
+```
+
+Node properties in C (no Python per frame, keeps running while
+backgrounded), everything else in Python. Both land exactly on the end
+value; neither needs anything in `frame()`.
+
 **FADING IS `opacity`, AND IT IS NOT `beatexport`'s `fade_out`.** That
 one ramps a BEAT's volume; this one is a picture's alpha. They are
 unrelated and searching the corpus for "fade" finds both, so check which

@@ -1603,6 +1603,14 @@ _DT_MAX = 500
 _dt_anchor = [None]
 
 
+def _frame_ms():
+    """One frame in ms, for a Python tween's step. The timers already
+    measure app time in ms, so a tween that asked for 1 ms would fire
+    once a frame anyway — naming it says so and keeps the arithmetic
+    honest if the frame rate ever becomes a preference."""
+    return 16
+
+
 def _frame_dt():
     now = time.ticks_ms()
     last = _dt_anchor[0]
@@ -2114,6 +2122,59 @@ class UIScreen:
         t = Timer(ms, fn, args, ms)
         self._timers.append(t)
         return t
+
+    def tween(self, a, b, ms, fn, ease="linear"):
+        """Walk a number from `a` to `b` over `ms`, calling fn(v) with
+        each step. Returns the Timer, so `.cancel()` stops it.
+
+        **THIS IS THE ONE FOR VALUES A NODE HAS NOT GOT** — a game's own
+        angle, a volume, a camera offset, a colour channel. Anything
+        that IS a node property (`x_pos`, `y_pos`, `opacity`, `scale`)
+        should use `node.tween(...)` instead, which runs in C: no Python
+        per frame, and it keeps going while the app is backgrounded.
+        This one is Python on the app's own timers, so it costs a call a
+        frame and FREEZES with the app — which is right for gameplay and
+        wrong for chrome, the same split `after`/`every` already make
+        against task.py.
+
+        It lands EXACTLY on `b`, and that is worth stating because the
+        obvious loop does not: stepping by a computed delta accumulates
+        float error and stops a hair short, which for an opacity is
+        invisible and for a position is a sprite that never quite
+        arrives. The last call is `fn(b)` with the endpoint itself.
+        """
+        t = ("linear", "in", "out", "in_out")
+        if ease not in t:
+            raise ValueError("ease is 'linear', 'in', 'out' or 'in_out'")
+        t0 = self.now()
+        step = _frame_ms()
+
+        def walk():
+            # PROGRESS COMES FROM THE CLOCK, not from counting firings.
+            # `every` re-anchors on a late repeat rather than replaying
+            # the backlog (its own rule, and the right one) — so adding a
+            # fixed step per call makes a tween run SLOWER than it was
+            # asked for exactly when frames are slow, which is when
+            # anything is moving. now() is app time and freezes with the
+            # app, so the two agree about what a second is.
+            el = (self.now() - t0) * 1000.0
+            if el >= ms:
+                fn(b)                 # the ENDPOINT, not a computed near-miss
+                return False
+            p = el / float(ms)
+            if ease == "in":
+                p = p * p
+            elif ease == "out":
+                p = 1.0 - (1.0 - p) * (1.0 - p)
+            elif ease == "in_out":
+                p = 2 * p * p if p < 0.5 else 1.0 - 2 * (1.0 - p) * (1.0 - p)
+            fn(a + (b - a) * p)
+            return True
+
+        if ms <= 0:
+            fn(b)
+            return None
+        return self.every(step, walk)
 
     def cooldown(self, name, ms):
         """Am I allowed to do this again yet? True arms the named

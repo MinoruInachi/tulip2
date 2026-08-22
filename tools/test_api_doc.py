@@ -164,6 +164,23 @@ ok("a group refuses opacity",
 ok("...and refuses fade_out",
    lambda: _raises(lambda: surfer.group(0, 0).fade_out(100)))
 ok("a label fades", lambda: surfer.label("x", 0, 0, 0xffff).fade_out(200))
+ok("sprite.tween x_pos", lambda: sp.tween("x_pos", 40, 200))
+# 3.0, not 2.0: the doc set .scale = 2.0 above, and a tween whose
+# from == to correctly lands at once and takes no slot
+ok("sprite.tween scale + ease", lambda: sp.tween("scale", 3.0, 200, ease="out"))
+ok("sprite.tween start=", lambda: sp.tween("y_pos", 9, 200, start=3))
+ok("...several at once on one node",
+   lambda: sp.tweening("x_pos") and sp.tweening("scale")
+           or _raise("a second tween replaced the first"))
+ok("sprite.tweening", lambda: sp.tweening())
+ok("sprite.tween_cancel one", lambda: sp.tween_cancel("x_pos"))
+ok("sprite.tween_cancel all", lambda: sp.tween_cancel())
+ok("a group tweens a position", lambda: surfer.group(0, 0).tween("x_pos", 5, 10))
+ok("...and refuses scale",
+   lambda: _raises(lambda: surfer.group(0, 0).tween("scale", 2.0, 10)))
+ok("rot cannot tween", lambda: _raises(lambda: sp.tween("rot", 90, 100)))
+ok("an unknown ease is refused",
+   lambda: _raises(lambda: sp.tween("x_pos", 1, 10, ease="bouncy")))
 ok("layer", lambda: scr.add(surfer.layer(img, 0, 0, 16)))
 
 # --- fonts + textgrid
