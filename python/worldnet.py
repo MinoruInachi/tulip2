@@ -277,6 +277,19 @@ def shot(item_id, done=None):
     return net.get(shot_url(item_id), done=done, timeout_ms=SLOW_MS)
 
 
+def _payload(path, name=None):
+    """What goes on the wire for a file or a folder: (bytes, kind, name,
+    icon). ONE implementation, because `upload` and `upload_as` differ
+    only in who they are attributed to and which credential opens the
+    door — everything about what a folder IS has to be the same, or the
+    two start disagreeing about whether an icon rides along."""
+    kind = "folder" if _isdir(path) else "file"
+    data = tar_dir(path) if kind == "folder" else _read(path)
+    shown = name or path.rstrip("/").split("/")[-1]
+    icon = _icon_bytes(path) if kind == "folder" else None
+    return data, kind, shown, icon
+
+
 def upload(path, descr="", name=None, done=None, is_app=False, shot=None):
     """Send a file or a whole folder. Returns the in-flight request.
 
@@ -311,10 +324,7 @@ def upload(path, descr="", name=None, done=None, is_app=False, shot=None):
     "I did not look", which is what the prompt did before any of this
     and what an older caller does today.
     """
-    kind = "folder" if _isdir(path) else "file"
-    data = tar_dir(path) if kind == "folder" else _read(path)
-    shown = name or path.rstrip("/").split("/")[-1]
-    icon = _icon_bytes(path) if kind == "folder" else None
+    data, kind, shown, icon = _payload(path, name)
     pic = shot if _png_ok(shot, MAX_SHOT) else None
     built = built_on()
 
@@ -345,6 +355,60 @@ def upload(path, descr="", name=None, done=None, is_app=False, shot=None):
                        1 if is_app else 0, _q(built)),
                     body=data, headers=_auth(), done=landed,
                     timeout_ms=SLOW_MS)
+
+
+def upload_as(owner, path, descr="", name=None, done=None, is_app=False,
+              shot=None, admin_token=""):
+    """Upload on somebody's behalf, with the OPERATOR's key.
+
+    The whole of `upload` except who it is attributed to and which
+    credential opens the door: `X-Admin-Token` instead of the signed-in
+    person's, and an `owner` the server resolves to a real account. This
+    is the operator seeding, restoring or migrating a board — the verb
+    `admin_replace` was missing, since that one can only repair a row
+    that already exists.
+
+    THE SERVER REFUSES AN OWNER NOBODY HAS REGISTERED (404) rather than
+    creating the account, and marks the row `by_admin` so what the
+    operator posted can always be found again. Neither is negotiable
+    here: this call cannot invent a person and cannot post untraceably,
+    which is what keeps "upload as anyone" an operator tool rather than
+    a way to put words in somebody's mouth.
+
+    The token is an ARGUMENT and never a pref. `world_token` is this
+    machine's own credential and belongs in the settings file beside the
+    wifi password; the admin key belongs to a deploy, lives in its
+    environment, and must not be written to a user's disk by a client
+    that happens to have been handed it.
+    """
+    if not admin_token:
+        raise ValueError("upload_as needs the admin token")
+    data, kind, shown, icon = _payload(path, name)
+    hdr = {"X-Admin-Token": admin_token}
+
+    def landed(r):
+        item_id = (_json(r) or {}).get("id") if r.ok else None
+        if not item_id:
+            return done(r) if done else None
+        rest = [(u, b) for u, b in (("icon", icon),
+                                    ("shot", _png_ok(shot, MAX_SHOT)
+                                     and shot or None))
+                if b is not None]
+
+        def next_one(_prev=None):
+            if not rest:
+                return done(r) if done else None
+            what, body = rest.pop(0)
+            net.post("%s/api/world/item/%d/%s" % (SERVER, int(item_id), what),
+                     body=body, headers=hdr, timeout_ms=SLOW_MS,
+                     done=next_one)
+        next_one()
+
+    return net.post("%s/api/world/admin/upload?owner=%s&name=%s&kind=%s"
+                    "&descr=%s&app=%d&built_on=%s"
+                    % (SERVER, _q(owner), _q(shown), kind, _q(descr),
+                       1 if is_app else 0, _q(built_on())),
+                    body=data, headers=hdr, done=landed, timeout_ms=SLOW_MS)
 
 
 def built_on():

@@ -191,6 +191,20 @@ def _flag(s: str) -> bool:
     return str(s).strip().lower() in ("1", "true", "yes", "on")
 
 
+def _is_admin(request: Request) -> bool:
+    """Is this the operator? ONE implementation, because three routes ask
+    and a gate that is spelled out per route is a gate somebody forgets
+    to spell. Unset `WORLD_ADMIN_TOKEN` means False for everybody — a
+    deploy that never set it has not grown a door."""
+    return bool(ADMIN_TOKEN) and \
+        request.headers.get("x-admin-token", "") == ADMIN_TOKEN
+
+
+def _admin(request: Request) -> None:
+    if not _is_admin(request):
+        raise HTTPException(status_code=403, detail="Admin token required")
+
+
 def _me(request: Request) -> dict:
     """The signed-in person, or 401. Every writing route goes through this."""
     who = ws.whoami(request.headers.get("x-world-token", ""))
@@ -396,6 +410,65 @@ async def upload(request: Request, name: str = "", kind: str = "file",
             "app": _flag(app)}
 
 
+@app.post("/api/world/admin/upload")
+async def admin_upload(request: Request, owner: str = "", name: str = "",
+                       kind: str = "file", descr: str = "", app: str = "",
+                       built_on: str = "") -> dict:
+    """Upload AS somebody, for the operator. The body is the file and the
+    metadata is in the query string — `upload`'s own split, deliberately,
+    so the two cannot drift about what a folder or an app flag means.
+
+    WHY IT EXISTS: `admin_replace` beside it can repair an item that is
+    already on the board and cannot create one, so the operator could
+    fix somebody's upload but not seed, migrate or restore it. Backfills,
+    moving a board between deploys, and putting back something a person
+    lost are all the same missing verb.
+
+    **THE OWNER MUST ALREADY EXIST**, and that is the one hard refusal
+    here. `person_id` answers None for a name nobody has registered, and
+    this route turns that into a 404 rather than creating the account —
+    a board where posting can invent a person is a board where a name
+    means nothing. Attributing to a REAL person is the operator acting
+    for a user; attributing to an invented one is manufacturing a user.
+
+    **AND IT IS RECORDED.** `by_admin` goes on the row, because an item
+    posted under somebody's name by somebody else is otherwise
+    indistinguishable from one they wrote, for ever, including to them.
+    It is NOT in the public view — the whole point of the route is that
+    the item belongs to the owner, and a badge saying otherwise would
+    undo that — but it is in `item()` for the admin views and in the
+    answer here, so the operator can always find out what they posted.
+    Nothing enforces anything on it; it is a fact, kept.
+
+    Everything else is `upload`'s: same kind check, same size cap, same
+    `safe_name`, same `add_item` (so the newest-of-a-name replace works
+    identically), and no rate limit, since the operator is not the
+    thing that limit is aimed at.
+    """
+    _admin(request)
+    if kind not in ("file", "folder"):
+        raise HTTPException(status_code=400, detail="kind is file or folder.")
+    who = ws.person_id(owner)
+    if who is None:
+        raise HTTPException(status_code=404,
+                            detail="No such person: %s" % (owner or "(none)"))
+    data = await request.body()
+    if not data:
+        raise HTTPException(status_code=400, detail="Nothing was uploaded.")
+    if len(data) > MAX_UPLOAD:
+        raise HTTPException(
+            status_code=413,
+            detail="Too big - %d MB is the limit." % (MAX_UPLOAD // 1048576))
+
+    safe = ws.safe_name(name)
+    item_id = ws.add_item(who, safe, kind, (descr or "")[:MAX_DESCR], data,
+                          is_app=_flag(app),
+                          built_on=(built_on or "").strip()[:20],
+                          by_admin=True)
+    return {"ok": True, "id": item_id, "name": safe, "owner": owner,
+            "bytes": len(data), "app": _flag(app), "by_admin": True}
+
+
 @app.post("/api/world/admin/replace/{item_id}")
 async def admin_replace(item_id: int, request: Request,
                         descr: str = "") -> dict:
@@ -405,9 +478,7 @@ async def admin_replace(item_id: int, request: Request,
     (newest wins, download count carried), so this cannot drift from
     what a real re-upload does. The body is the file, `descr` optional;
     absent it the item keeps the description it had."""
-    if not ADMIN_TOKEN or request.headers.get("x-admin-token",
-                                              "") != ADMIN_TOKEN:
-        raise HTTPException(status_code=403, detail="Admin token required")
+    _admin(request)
     it = ws.item(item_id)
     if it is None:
         raise HTTPException(status_code=404, detail="No such item.")
@@ -430,12 +501,15 @@ async def put_icon(item_id: int, request: Request) -> dict:
     """The item's `icon.png`. Its own request so neither end holds two
     blobs, and sent by the client without asking anybody — see the
     header."""
-    who = _me(request)
     it = ws.item(item_id)
     if not it:
         raise HTTPException(status_code=404, detail="No such item.")
-    if it["owner"] != who["name"]:
-        raise HTTPException(status_code=403, detail="Not yours.")
+    # the operator may post a picture for an item they do not own -- an
+    # admin upload has no other way to get one, and the alternative is a
+    # second pair of routes duplicating the cap and the magic check
+    if not _is_admin(request):
+        if it["owner"] != _me(request)["name"]:
+            raise HTTPException(status_code=403, detail="Not yours.")
     data = await request.body()
     if len(data) > MAX_ICON:
         raise HTTPException(status_code=413, detail="Icon too big.")
@@ -468,9 +542,7 @@ async def admin_tag(item_id: int, request: Request, app: str = "") -> dict:
     outright rather than open, which is the direction a missing
     configuration must fail in.
     """
-    if not ADMIN_TOKEN or request.headers.get("x-admin-token",
-                                              "") != ADMIN_TOKEN:
-        raise HTTPException(status_code=403, detail="Admin token required")
+    _admin(request)
     it = ws.item(item_id)
     if it is None:
         raise HTTPException(status_code=404, detail="No such item.")
@@ -499,12 +571,15 @@ async def put_shot(item_id: int, request: Request) -> dict:
     PNG MAGIC rather than any name, because the byte prefix is the only
     honest answer to "is this a PNG" and there is no name here at all.
     """
-    who = _me(request)
     it = ws.item(item_id)
     if not it:
         raise HTTPException(status_code=404, detail="No such item.")
-    if it["owner"] != who["name"]:
-        raise HTTPException(status_code=403, detail="Not yours.")
+    # the operator may post a picture for an item they do not own -- an
+    # admin upload has no other way to get one, and the alternative is a
+    # second pair of routes duplicating the cap and the magic check
+    if not _is_admin(request):
+        if it["owner"] != _me(request)["name"]:
+            raise HTTPException(status_code=403, detail="Not yours.")
     data = await request.body()
     if len(data) > MAX_SHOT:
         raise HTTPException(status_code=413, detail="Screenshot too big.")

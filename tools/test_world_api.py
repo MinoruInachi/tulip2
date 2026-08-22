@@ -416,7 +416,76 @@ with c:                                     # fires the startup hook
                content=b"GIF89a nope", headers=ADM)
     check("...and a non-PNG is still refused by its magic",
           r.status_code == 400, str(r.status_code))
+
+    # ---- upload AS somebody -------------------------------------------
+    #
+    # `admin_replace` can repair a row that exists and cannot make one,
+    # so the operator could fix somebody's upload but never seed, restore
+    # or migrate it. This is that missing verb, and the two things worth
+    # pinning are the refusal and the record: it may not INVENT a person,
+    # and what it posts is marked as posted by the operator.
+    r = c.post("/api/world/admin/upload?owner=%s&name=seeded&kind=file"
+               "&descr=put+back+for+them&app=1" % "brian", content=b"hello",
+               headers=ADM)
+    check("the operator can upload as an existing person",
+          r.status_code == 200 and r.json()["owner"] == "brian",
+          str(r.status_code) + " " + r.text[:120])
+    SEEDED = r.json()["id"]
+    check("...and it is recorded as theirs",
+          c.get("/api/world/item/%d" % SEEDED).json()["item"]["owner"] == "brian")
+    check("...with the description and the app flag it was given",
+          c.get("/api/world/item/%d" % SEEDED).json()["item"]["app"] is True)
+    check("...and the bytes come back",
+          c.get("/api/world/item/%d/download" % SEEDED).content == b"hello")
+    check("...marked by_admin on the row, for the operator to audit",
+          r.json()["by_admin"] is True)
+    check("...and NOT in the public view, or the attribution it just made "
+          "would be undone by a badge",
+          "by_admin" not in c.get("/api/world/item/%d" % SEEDED).json()["item"])
+
+    # A PERSON WHO DOES NOT EXIST IS A 404, NEVER A NEW ACCOUNT. A board
+    # where posting can conjure a name is a board where a name means
+    # nothing, so this is the one hard refusal on the route.
+    r = c.post("/api/world/admin/upload?owner=nobody-at-all&name=x",
+               content=b"hi", headers=ADM)
+    check("...but it cannot invent a person", r.status_code == 404,
+          str(r.status_code))
+    r = c.post("/api/world/admin/upload?owner=%s&name=x&kind=sideways" % "brian",
+               content=b"hi", headers=ADM)
+    check("...and the kind check is the ordinary upload's",
+          r.status_code == 400, str(r.status_code))
+    r = c.post("/api/world/admin/upload?owner=%s&name=x" % "brian",
+               content=b"", headers=ADM)
+    check("...and an empty body is refused the same way",
+          r.status_code == 400, str(r.status_code))
+    r = c.post("/api/world/admin/upload?owner=%s&name=x" % "brian",
+               content=b"hi")
+    check("...and the whole route is shut without the admin token",
+          r.status_code == 403, str(r.status_code))
+
+    # An admin upload with no way to carry a picture would be half a
+    # verb, so icon and shot take the admin token too -- rather than a
+    # second pair of routes duplicating the cap and the magic check.
+    r = c.post("/api/world/item/%d/icon" % SEEDED, content=SHOT, headers=ADM)
+    check("the operator can put an icon on an item they do not own",
+          r.status_code == 200, str(r.status_code))
+    r = c.post("/api/world/item/%d/shot" % SEEDED, content=SHOT, headers=ADM)
+    check("...and a screenshot", r.status_code == 200, str(r.status_code))
+    r = c.post("/api/world/item/%d/icon" % SEEDED, content=b"GIF89a nope",
+               headers=ADM)
+    check("...with the same magic check as an owner gets",
+          r.status_code == 400, str(r.status_code))
+
+    r = c.delete("/api/world/item/%d" % SEEDED,
+                 headers={"X-World-Token": TOK})
+    check("...and the owner can delete what was posted for them",
+          r.status_code == 200, str(r.status_code))
+
     world_api.ADMIN_TOKEN = ""
+    r = c.post("/api/world/admin/upload?owner=%s&name=y" % "brian",
+               content=b"hi", headers=ADM)
+    check("...and with no token configured the door is not there at all",
+          r.status_code == 403, str(r.status_code))
 
     # DELETING TAKES THE PICTURE WITH IT. A blob left behind with no row
     # is a file nobody can see and nobody will ever collect, and the shot

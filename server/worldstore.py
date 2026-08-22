@@ -108,6 +108,7 @@ CREATE TABLE IF NOT EXISTS item (
     is_app    INTEGER NOT NULL DEFAULT 0, -- the uploader ran it and it ran
     has_shot  INTEGER NOT NULL DEFAULT 0, -- ...and photographed it
     built_on  TEXT,                       -- the sender's tulip VERSION (YYYYMMDD-N)
+    by_admin  INTEGER NOT NULL DEFAULT 0, -- posted FOR this owner by the operator
     ts        INTEGER NOT NULL,
     gets      INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (owner) REFERENCES person(id)
@@ -160,6 +161,7 @@ _ADDED_COLUMNS = {
         ("is_app", "INTEGER NOT NULL DEFAULT 0"),
         ("has_shot", "INTEGER NOT NULL DEFAULT 0"),
         ("built_on", "TEXT"),
+        ("by_admin", "INTEGER NOT NULL DEFAULT 0"),
     ),
     "person": (
         ("about", "TEXT"),
@@ -442,7 +444,7 @@ def shot_path(item_id: int) -> Path:
 
 def add_item(owner: int, name: str, kind: str, descr: str,
              data: bytes, is_app: bool = False,
-             built_on: str = "") -> int:
+             built_on: str = "", by_admin: bool = False) -> int:
     """Write the bytes, then the row — in that order, deliberately.
 
     A row whose blob is missing is a listing entry that 404s on download;
@@ -464,7 +466,8 @@ def add_item(owner: int, name: str, kind: str, descr: str,
     """
     old = mine_named(owner, name)
     row_id = _reserve(owner, name, kind, descr, len(data),
-                      hashlib.sha256(data).hexdigest(), is_app, built_on)
+                      hashlib.sha256(data).hexdigest(), is_app, built_on,
+                      by_admin)
     blob_path(row_id).write_bytes(data)
     if old and old["id"] != row_id:
         if old["gets"]:
@@ -488,15 +491,16 @@ def _carry_gets(item_id: int, gets: int) -> None:
 
 def _reserve(owner: int, name: str, kind: str, descr: str,
              size: int, sha: str, is_app: bool = False,
-             built_on: str = "") -> int:
+             built_on: str = "", by_admin: bool = False) -> int:
     c = _conn()
     try:
         cur = c.execute(
             "INSERT INTO item"
-            " (owner, name, kind, descr, bytes, sha, is_app, built_on, ts)"
-            " VALUES (?,?,?,?,?,?,?,?,?)",
+            " (owner, name, kind, descr, bytes, sha, is_app, built_on,"
+            "  by_admin, ts)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
             (owner, name, kind, descr or "", size, sha, 1 if is_app else 0,
-             built_on or "",
+             built_on or "", 1 if by_admin else 0,
              int(time.time() * 1000)))
         c.commit()
         return int(cur.lastrowid)
@@ -665,6 +669,26 @@ def item(item_id: int) -> dict | None:
     try:
         r = c.execute(_ITEM_SQL + " WHERE i.id=?", (item_id,)).fetchone()
         return _item_dict(r) if r else None
+    finally:
+        c.close()
+
+
+def person_id(name: str) -> int | None:
+    """A person's numeric id from their NAME, for the admin upload.
+
+    Case-insensitive, matching how sign-in matches a name — the operator
+    types what they see on the board, and the board shows whatever case
+    the account was registered in. Returns None for somebody who does
+    not exist, which the caller must turn into a refusal: posting on
+    behalf of a person who has never registered would INVENT an
+    attribution, and nothing on this board should be able to do that."""
+    if not name:
+        return None
+    c = _conn()
+    try:
+        r = c.execute("SELECT id FROM person WHERE lower(name)=lower(?)",
+                      (name.strip(),)).fetchone()
+        return int(r["id"]) if r else None
     finally:
         c.close()
 
