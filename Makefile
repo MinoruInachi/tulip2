@@ -128,6 +128,16 @@ $(NES_FALLBACK): assets/chase/Chase.nes tools/gen_nes_fallback.py
 	@mkdir -p build/gen
 	python3 tools/gen_nes_fallback.py $< $@
 
+# The tweens demo's four animals (Kenney CC0, vendored in assets/tweens
+# with the provenance — they came through the asset service, so they are
+# not the library's bytes), baked into one byte-literal module.
+TWEENS_ASSETS := build/gen/tweens_assets.py
+$(TWEENS_ASSETS): tools/gen_tweens_assets.py assets/tweens/bear.png \
+		assets/tweens/duck.png assets/tweens/frog.png \
+		assets/tweens/parrot.png
+	@mkdir -p build/gen
+	python3 tools/gen_tweens_assets.py assets/tweens $@
+
 # Solitaire: Kenney's playing cards (CC0, in surfer's sprite library)
 # downscaled and packed into ONE atlas PNG. Stdlib only — there is no PIL
 # on the build machines, so the tool carries its own PNG codec.
@@ -201,7 +211,7 @@ $(ICNS): tools/gen_icon.py
 	iconutil -c icns "$(ICONSET)" -o $@
 
 .PHONY: app app-run test-fonts-missing
-app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(ICNS)
+app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(ICNS)
 	rm -rf "$(APP_DIR)"
 	mkdir -p "$(APP_DIR)/Contents/MacOS" \
 	         "$(APP_DIR)/Contents/Resources/lib" \
@@ -437,7 +447,7 @@ mac: $(AMY_MIDI_LIB) $(MAC_MENU_LIB) $(AMY_DRUMS_C) $(BUILD_INFO)
 # tulipcc's C module) — as a script this file is __main__, the name is
 # free, and that import RE-EXECUTES it, booting a second Tulip on top of
 # the first. Importing it by name is also what device and web do.
-run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
+run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) -c 'import tulip'
 
@@ -458,7 +468,7 @@ run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUIL
 # rm -rf build/ios/sdl2/build-{sim,dev} is the fix. See
 # CLAUDE.md's iOS section for the design and the two bugs the port
 # found (touches() mapping, MicroPython's libc-shadowing printf).
-IOS_ASSETS := $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) \
+IOS_ASSETS := $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) \
 	$(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) \
 	$(PIXIE_ICONS) $(EDITOR_ASSETS)
 
@@ -501,7 +511,7 @@ ios-testflight: ios
 # half-built UI on the glass, and the file was non-empty, so this target
 # went green while the drum machine was dead. tulip.py mirrors every
 # traceback to stdout, so fail on that too.
-test: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
+test: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
 	@mkdir -p build
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'import gamma9001\n' \
@@ -624,7 +634,7 @@ test-fonts-missing: mac
 # Every app's picture, for the README gallery. One process per app; the
 # list comes from ui.FROZEN_APPS so the gallery cannot drift from what the
 # launcher offers.
-shots: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
+shots: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
 	TULIP_PATH="$(TULIP_PATH)" python3 tools/shoot_apps.py $(APPS)
 
 test-edit: mac $(EDITOR_ASSETS)
@@ -653,7 +663,7 @@ bench-edit: mac $(EDITOR_ASSETS)
 # cycle, which is where the audio teardown/rebuild pair has to be
 # symmetric. Captures the real wire messages.
 .PHONY: test-synth
-test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
+test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) $(abspath tools/test_synth.py)
 
@@ -1054,7 +1064,7 @@ build/nesweb/%.o: %.c
 $(NES_WEB_LIB): $(NES_WEB_OBJ)
 	emar rcs $@ $(NES_WEB_OBJ)
 
-web: $(AMY_DRUMS_C) $(AMY_WEB_LIB) $(NES_WEB_LIB) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
+web: $(AMY_DRUMS_C) $(AMY_WEB_LIB) $(NES_WEB_LIB) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
 	$(call drop_stale_qstrs,$(MPY)/ports/webassembly/build-web)
 	$(MAKE) -C $(SURFER) build/libsurfer-web.a
 	$(MAKE) -C $(MPY)/ports/webassembly \
@@ -1152,7 +1162,7 @@ define device_build
 		USER_C_MODULES=$(abspath micropython.cmake) $(1)"
 endef
 
-esp32-p4: $(PANEL_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
+esp32-p4: $(PANEL_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4-flash PORT=...)"
 
@@ -1164,7 +1174,7 @@ esp32-p4-flash: $(PANEL_H) $(BUILD_INFO)
 # rev v3.1 silicon: same sources, different board def + IDF
 esp32-p4x: BOARD := TULIP_P4X
 esp32-p4x: IDF_EXPORT := $(IDF_V3X)
-esp32-p4x: $(PANEL_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
+esp32-p4x: $(PANEL_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4x-flash PORT=...)"
 

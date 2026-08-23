@@ -214,6 +214,12 @@ module("card_assets.py", base_path=GEN)
 # the sprite demo (Kenney CC0 art)
 module("space.py", base_path=APPS)
 module("space_assets.py", base_path=EX)
+# node.tween() demonstrated: four eases racing, drift+fade on one node,
+# a pulsing scale, and ui.tween for a value no node carries. The four
+# animals (Kenney CC0, assets/tweens) are baked by
+# tools/gen_tweens_assets.py
+module("tweens.py", base_path=APPS)
+module("tweens_assets.py", base_path=GEN)
 # the parallax game — TULIP5's copy, which plays music and sfx through
 # AMY; surfer keeps a silent compositor-demo version
 module("parallax.py", base_path=APPS)

@@ -262,6 +262,8 @@ PICKS = [
                              ">_ — see draw_terminal above for why"),
     ("tb303",       G % 68,  "a small blue box with a screen and buttons"),
     ("tracker",     G % 88,  "a tape reel: a pattern, running"),
+    ("tweens",      "2d/Animal Pack/Round (outline)/parrot.png",
+                             "the parrot that runs the demo's ease races"),
     ("voices",      G % 83,  "a microphone — voices"),
     ("widgets",     G % 86,  "a pointer: the app is every control there is"),
     ("world",       G % 162, "a compass: the world, navigated"),
