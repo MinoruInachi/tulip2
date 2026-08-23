@@ -642,18 +642,24 @@ spin(2)
 
 # ---- "made on a newer Tulip" ------------------------------------------
 # The warning compares the item's built_on against THIS machine's
-# VERSION, and this machine — a headless driver in a checkout — has no
-# build_info at all, which is itself one of the cases: with no version
-# of its own the panel must say nothing whatever the item claims. The
-# other cases are driven by standing in for built_on(), because a test
-# that waits for a real newer firmware to exist is not a test.
+# VERSION. EVERY case here is driven by standing in for built_on() — a
+# test that waits for a real newer firmware to exist is not a test, and
+# the no-version machine stopped being this driver's own state the day
+# `make mac` grew $(BUILD_INFO): build/gen is on this driver's path, so
+# a built checkout HAS a version, and asserting it hasn't failed on
+# every tree that had ever built.
 _real_built_on = worldnet.built_on
-check("a driver machine has no version and says so quietly",
-      _real_built_on() == "")
-app.open_detail(_pidx)
-check("...so no warning, even against a tagged item", app.d_newer_text == "")
-app.close_detail()
 try:
+    # A machine with no version of its own must say NOTHING, whatever
+    # the item claims — a wrong warning teaches people to ignore the
+    # real one.
+    worldnet.built_on = lambda: ""
+    app.items[_pidx]["built_on"] = "20991231-0"
+    app.open_detail(_pidx)
+    check("a machine with no version warns about nothing, "
+          "whatever the item claims",
+          app.d_newer_text == "", repr(app.d_newer_text))
+    app.close_detail()
     worldnet.built_on = lambda: "20260101-0"
     app.items[_pidx]["built_on"] = "20991231-0"
     app.open_detail(_pidx)
