@@ -7259,9 +7259,58 @@ round trip, a deliberately hostile archive, a unicode description
 surviving the query string, the overwrite refusal, and a token that stops
 working the moment you sign out.
 
-`apps/world.py` is the screen: two tabs, files and chat. It is only the
-drawing — the protocol is worldnet's, which is why the prompt works with
-the app never opened.
+`apps/world.py` is the screen: three tabs — files, chat, and
+leaderboard (the games tab, in the code's own names). It
+is only the drawing — the protocol is worldnet's, which is why the
+prompt works with the app never opened.
+
+**EACH TAB'S PAGE HAS ITS OWN PAPER** — files the house grey, chat a
+light blue, games a light green, all at C_BG's luminance since the ink
+and rows on top were picked against it. And each TAB wears its page's
+own two colours, set once at build: surfer's tabs widget keeps its
+tinted image copies PER TAB now (`tabs.set_face(i, c)` /
+`set_dim(i, c)`, added for this — see surfer's CLAUDE.md), so the
+bright face is the tab's own page background and the join rule holds
+on every page with nothing chasing the selection, while the dim face
+is a darker shade of the same colour — the ~2/9 drop C_BG takes to
+C_TAB — so an unselected tab still names its page while clearly
+reading "not this one". An earlier cut made the ONE shared face colour
+follow the selection through the widget's callback plus a frame edge
+(`tabs.value = n` fires no callback); the per-tab tints deleted all of
+it.
+
+**THE GAMES TAB IS THE LEADERBOARD APP FOLDED IN**, and what it lists
+is every app keeping a `high_scores` key on the kv drawer that is
+still up on the board — or built in: a two-column list of cells, each
+an icon, the name, when the last score landed and the top three
+scores. Two requests — `worldnet.kv_all` (the dashboard's public
+route) and the board listing at the server's full 200-row clamp — and
+the list is the score shelves cut against the board, recomputed as
+either lands: the kv order is the server's own (newest-write-first, so
+keeping only the score rows IS "last score received first", no clock
+arithmetic anywhere), and the board cut is because a kv row OUTLIVES
+its item — the server deletes nothing on the shelf, so a game taken
+off TULIP WORLD kept a slot full of scores nobody could download or
+run, reported exactly that way. The exception is `GAMES_BUILTIN`, read
+off the launcher's own Games folder rather than retyped (solitaire,
+rally, parallax, nes): never on the board, on every Tulip, and a game
+added to that policy table joins the tab with no edit in world. (The
+leaderboard app instead hardcoded six games and paid a kv_get per game
+per visit.) Tapping a cell opens a modal:
+the game's own chat — the `comments` key beside its scores, the
+leaderboard app's exact shape so nothing already posted is orphaned,
+read-modify-write with the last writer winning the list — plus
+download and run. Run starts the game where this Tulip has it (the
+launcher's own `ui.start`, with `_runnable` widened to shipped apps —
+a games tab full of rally and solitaire is where `app_folder`-or-`.py`
+stops being enough) and downloads it first where only the board does.
+A cell's icon is the app's OWN first (`appicon` — the shipped atlas or
+a downloaded folder's icon.png), then its board icon, then the generic
+folder; the board listing rides beside the kv fetch and either landing
+without the other still draws. The tab is index 2 because chat has
+been 1 since the app was two tabs and the tests tap it by value; it
+refreshes on the tab EDGE (and on activate when already in front),
+which is fetch-on-entry, the leaderboard's own activate rule.
 
 **A TAP ASKS; `frame()` ACTS.** Every handler sets `self.todo` and
 returns. Opening the detail view, closing a dialog, starting a download

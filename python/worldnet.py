@@ -583,6 +583,37 @@ def kv_get(app, key, done=None):
                    % (SERVER, _q(app), _q(key)), done=landed)
 
 
+def kv_all(limit=200, done=None):
+    """Every key on the shelf, newest write first: `done(rows, err)`,
+    rows a list of `{app, k, value, who, ts}` dicts, err None or a
+    short sentence — NOT_CONNECTED when the machine is knowably
+    offline, before any socket is touched (kv_get's contract).
+
+    The games tab's one question — which apps keep a `high_scores`
+    table, what is in each, and WHEN it was last written — answered in
+    one request rather than a kv_get per game, and already in the order
+    the tab draws (`ts` is stamped by the server on every write, so
+    newest-first IS "last score received first" once the caller keeps
+    only the score rows). Public like the reads it aggregates; the
+    dashboard's route, reused rather than a second enumeration."""
+    if _offline():
+        if done:
+            done(None, NOT_CONNECTED)
+        return None
+
+    def landed(r):
+        if not done:
+            return
+        if not r.ok:
+            return done(None, NOT_CONNECTED if r.error else why(r))
+        d = _json(r)
+        if not isinstance(d, dict):
+            return done(None, "bad answer")
+        done(d.get("kv") or [], None)
+    return net.get("%s/api/world/kv/all?limit=%d" % (SERVER, int(limit)),
+                   done=landed)
+
+
 def kv_set(app, key, value, done=None):
     """Write one value: `done(err)`, err None on success. Needs a signed
     -in machine (that is what "log in to save your high score" means),

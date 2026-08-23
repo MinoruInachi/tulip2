@@ -1,10 +1,39 @@
-"""world -- TULIP WORLD: the file board and the room.
+"""world -- TULIP WORLD: the file board, the games, and the room.
 
-Two tabs. **Files** is what people have uploaded; tapping one opens a
-detail view with the description and a Download button. **Chat** is one
-room, a textgrid, polled. `python/worldnet.py` is the protocol and this
-file is only the drawing — which is why `world.files()` and
+Three tabs. **Files** is what people have uploaded; tapping one opens a
+detail view with the description and a Download button. **Leaderboard**
+(the games tab, everywhere in the code) is
+every app keeping a `high_scores` shelf on the kv drawer that is still
+up on the board — or built into the machine — the
+leaderboard app folded in as a tab, because a board of games IS this
+board's business and a second app meant a second place to sign in, a
+second chat idiom and a hardcoded list of games. **Chat** is one room,
+a textgrid, polled. `python/worldnet.py` is the protocol and this file
+is only the drawing — which is why `world.files()` and
 `world.download(3)` work at the prompt with this app never opened.
+
+**THE GAMES LIST IS THE SCORE SHELVES INTERSECTED WITH THE BOARD.**
+`worldnet.kv_all` is the dashboard's public route: every kv key with
+the `ts` the server stamped on its last write, newest first. Keeping
+only the `high_scores` rows keeps that order, and the ts of a game's
+score table IS "when the last score arrived" — so active games sort to
+the top with no clock arithmetic here and no new route there. But a kv
+row OUTLIVES its board item by design (the server deletes nothing on
+the shelf), so the board listing fetched beside it is the other half
+of the answer: only games still ON the board are shown — or BUILT IN
+(GAMES_BUILTIN, read off the launcher's own Games folder), which are
+never on the board and on every Tulip — or a deleted game keeps a slot
+full of scores nobody can download, run, or see the point of, which is
+exactly how it was reported. The old leaderboard app instead carried a
+hardcoded tuple of six games and a kv_get per game per visit.
+
+**A GAME'S CHAT IS ITS `comments` KEY**, the leaderboard app's shape
+kept intact so nothing already written is orphaned: a list of
+`{who, text, ts}`, oldest first, capped at COMMENT_MAX, read-modify-
+write with the last writer winning the whole list — a hobby board's
+race, priced in lost comments and not in corruption. It is per-game
+where the chat tab's room is machine-wide, which is why it lives in the
+game's modal rather than being a fourth tab.
 
 **EVERY ROW HAS A PICTURE, AND AN APP'S OWN ONE WINS.** A folder that
 uploaded an `icon.png` shows it; everything else gets the machine's
@@ -44,6 +73,7 @@ dialog.
 import os
 import time
 
+import appicon
 import appshot
 import surfer
 import ui
@@ -66,6 +96,27 @@ C_DIM = surfer.rgb(98, 106, 126)
 C_OK = surfer.rgb(22, 128, 62)
 C_WARN = surfer.rgb(186, 74, 40)
 C_TAB = surfer.rgb(176, 182, 196)
+# EACH TAB'S PAGE HAS ITS OWN PAPER now — files keeps the house grey,
+# the room is a light blue, the games a light green — so which third of
+# the app you are in reads from the whole screen and not only from the
+# strip. All three sit at the same luminance as C_BG, because the ink,
+# the rows and the fields on top of them were picked against that.
+#
+# AND SO DOES EACH TAB, both states, set per tab at build
+# (`tabs.set_face(i, c)` / `set_dim(i, c)` — surfer grew the per-tab
+# pair for exactly this): the bright face is the tab's own page
+# background, so tab and page join seamlessly on every page without
+# anything following the selection around; the dim face is a darker
+# shade OF THE SAME COLOUR — the same ~2/9 drop C_BG takes to C_TAB —
+# so an unselected tab still says which page it opens while clearly
+# saying "not this one", the two-OBVIOUS-shades lesson the strip was
+# built on.
+C_BG_CHAT = surfer.rgb(214, 228, 246)    # the room
+C_BG_GAMES = surfer.rgb(214, 240, 220)   # the games
+PAGE_BG = (C_BG, C_BG_CHAT, C_BG_GAMES)  # indexed by tab: files, chat, games
+PAGE_DIM = (C_TAB,
+            surfer.rgb(160, 178, 200),   # the room's blue, dimmed
+            surfer.rgb(160, 190, 172))   # the games' green, dimmed
 # THE `app` PILL, and it has to be a RECT with a label on it: a label's
 # colour is baked when the node is made and `set_color` is a silent
 # no-op on one (rally's rule), so the tag's colour lives in the plate
@@ -148,6 +199,39 @@ CHAT_AGE_W = 0 if NARROW else 15
 _cell = surfer.font(ui.FONT_MONO)
 CHAT_COLS = max(20, (W - 24) // max(1, _cell.cell_w))
 CHAT_ROWS = max(4, (PAGE_H - 80) // max(1, _cell.cell_h))
+
+# THE GAMES TAB IS THE THIRD, not the middle, and that is an address
+# rather than a ranking: the chat tab has been index 1 since the app was
+# two tabs, `frame()` reads that number for the unread badge and the
+# test driver taps it by value — so the new tab takes the new index and
+# nothing that already worked has to move.
+TAB_CHAT = 1
+TAB_GAMES = 2
+
+# The games list: two columns of game cells (one on a phone, where two
+# would be 190 px each and the score table would not fit its own line),
+# each cell an icon, the name, when the last score landed, and the top
+# GAME_TOP scores. The cell's height is DERIVED from the mono face the
+# score lines are drawn in — a preference, not a number — plus the
+# 44 px icon-and-name band and a little ground.
+GAME_COLS = 1 if NARROW else 2
+GAME_TOP = 3
+GAME_ROW_H = 44 + GAME_TOP * _cell.cell_h + 10
+GAME_ICON = 32                 # appicon's own size; drawn as baked
+
+# The per-game chat, the leaderboard app's shelf shape verbatim so
+# comments already posted survive the move: key `comments` beside
+# `high_scores` on the game's own kv drawer.
+SCORES_KEY = "high_scores"
+COMMENT_KEY = "comments"
+COMMENT_MAX = 30
+GM_CROW = 20                   # a comment row's pitch, FONT_SMALL + air
+
+# THE BUILT-IN GAMES SHOW BESIDE THE BOARD'S — solitaire, rally,
+# parallax, the NES — read off the launcher's own Games folder rather
+# than retyped here, the colour-words rule: a game added to that policy
+# table joins this tab with no edit in this file.
+GAMES_BUILTIN = dict(ui.LAUNCHER_GROUPS).get("Games", ())
 
 
 def _panel(want_w, want_h):
@@ -258,6 +342,21 @@ class World(ui.App):
         self.shot_note = ""        # what the picture area is saying
         self.u_app = False         # does the folder being sent look like one
         self.u_shot = None         # ...and the PNG we took of it running
+        # --- the games tab
+        self.games = []            # [{app, ts, scores, top}], freshest first
+        self.games_all = []        # ...every score shelf, before the board cut
+        self.game_rows = []        # the cells drawn
+        self.games_req = None      # the kv_all in flight, one at a time
+        self.board_req = None      # ...and the board listing beside it
+        self.game_board = {}       # board item name -> item, for download/run
+        self._on_games = False     # the tab edge, for refresh-on-entry
+        # --- the game modal
+        self.game_open = False
+        self.game_app = None       # which game the modal is showing
+        self.game_item = None      # ...and its board item, or None
+        self.game_comments = []    # the list last read off the kv shelf
+        self._g_dl_run = False     # run it once the download lands
+        self._g_dl_replace = False
 
         self.ui.add(surfer.rect(0, 0, W, H, C_BG))
 
@@ -279,19 +378,32 @@ class World(ui.App):
         # Image, so that is a fact rather than a number to tune.
         # The last two args are the legend colours — surfer's defaults
         # are white-on-dark and vanish on this light face.
+        # The strip says "leaderboard" — what the page IS — while the
+        # code keeps saying games (TAB_GAMES, refresh_games, ...): the
+        # label is for a person choosing a tab, the names are addresses.
         tabs = surfer.tabs(0, 0, W, H - 4,
-                           (_tab("folder", "files"), _tab("speech", "chat")),
+                           (_tab("folder", "files"), _tab("speech", "chat"),
+                            _tab("trophy", "leaderboard")),
                            TAB_H, C_BG, C_TAB, C_DIM, C_INK)
         self.ui.add(tabs)
         self.tabs = tabs
-        files_p, chat_p = tabs.page(0), tabs.page(1)
+        # EACH TAB IN ITS PAGE'S OWN TWO COLOURS, once, here — see
+        # PAGE_BG/PAGE_DIM. Nothing follows the selection: the widget
+        # already swaps each tab between its own bright and dim faces.
+        for i in range(len(PAGE_BG)):
+            tabs.set_face(i, PAGE_BG[i])
+            tabs.set_dim(i, PAGE_DIM[i])
+        files_p, chat_p = tabs.page(0), tabs.page(TAB_CHAT)
+        games_p = tabs.page(TAB_GAMES)
 
         self._build_files(files_p)
         self._build_chat(chat_p)
+        self._build_games(games_p)
         self._build_detail()
         self._build_confirm()
         self._build_upload()
         self._build_who()
+        self._build_game()
 
         self._who()
         self.refresh()
@@ -676,9 +788,11 @@ class World(ui.App):
         of what is open — the same reason every status line is mirrored."""
         if ti is self.u_desc:
             return not self.upload_open
+        if ti is self.gm_in:
+            return not self.game_open
         # ui.pick answers for itself now — it is the machine's modal
         # rather than one of this app's dialogs.
-        return self.upload_open or ui.pick_open()
+        return self.upload_open or self.game_open or ui.pick_open()
 
     # ----------------------------------------------------------- detail
     def _build_detail(self, with_shot=False):
@@ -1036,8 +1150,10 @@ class World(ui.App):
             self._dl_run = False
             self.todo = ("run", worldnet.safe_name(it["name"]))
 
-    def do_run(self, name):
-        """Start what was just downloaded, by name.
+    def do_run(self, name, report=None):
+        """Start what was just downloaded, by name. `report` is where
+        the outcome is written — the detail panel's line by default, the
+        game modal's when the run came from there.
 
         `ui.start` is the launcher's own route: it focuses an app that is
         already running and imports one that is not, which is exactly
@@ -1052,14 +1168,15 @@ class World(ui.App):
         button will actually meet: somebody tapping it on a song, a ROM
         or a folder of pictures, and getting no app and no complaint.
         """
-        if ui.app_folder(name) is None and not self._exists(name + ".py"):
-            return self.dnote("downloaded - but %s is not an app, so there "
-                              "is nothing to run" % _fit(name, 30))
+        report = report or self.dnote
+        if not self._runnable(name):
+            return report("downloaded - but %s is not an app, so there "
+                          "is nothing to run" % _fit(name, 30))
         try:
             ui.start(name)
         except Exception as e:
-            self.dnote("downloaded, but it will not run: %s: %s"
-                       % (type(e).__name__, e))
+            report("downloaded, but it will not run: %s: %s"
+                   % (type(e).__name__, e))
 
     # ----------------------------------------------------------- delete
     def do_delete(self):
@@ -1653,8 +1770,8 @@ class World(ui.App):
 
     # ------------------------------------------------------------- chat
     def _build_chat(self, page):
-        page.add(surfer.rect(0, 0, W, PAGE_H, C_BG))
-        self.grid = surfer.textgrid(CHAT_COLS, CHAT_ROWS, C_INK, C_BG,
+        page.add(surfer.rect(0, 0, W, PAGE_H, C_BG_CHAT))
+        self.grid = surfer.textgrid(CHAT_COLS, CHAT_ROWS, C_INK, C_BG_CHAT,
                                     ui.FONT_MONO)
         self.grid.x_pos, self.grid.y_pos = 12, 10
         self.grid.on_touch = self._chat_drag
@@ -1740,7 +1857,7 @@ class World(ui.App):
         # tab or another app. Cleared by frame() the moment the chat tab
         # is actually looked at, which is the only honest meaning of
         # "read".
-        if fresh and not first_fill and self.tabs.value != 1:
+        if fresh and not first_fill and self.tabs.value != TAB_CHAT:
             self.unread += fresh
             self.ui.retitle("%d new message%s"
                             % (self.unread, "" if self.unread == 1 else "s"))
@@ -1833,10 +1950,10 @@ class World(ui.App):
             # not (it keeps a per-cell shadow; this keeps none).
             alen = shown_ages[y] if y < len(shown_ages) else 0
             mid = CHAT_COLS - alen
-            self.grid.set_cells(0, y, line[:nw], C_WHO, C_BG)
-            self.grid.set_cells(nw, y, line[nw:mid], C_INK, C_BG)
+            self.grid.set_cells(0, y, line[:nw], C_WHO, C_BG_CHAT)
+            self.grid.set_cells(nw, y, line[nw:mid], C_INK, C_BG_CHAT)
             if alen:
-                self.grid.set_cells(mid, y, line[mid:], C_AGE, C_BG)
+                self.grid.set_cells(mid, y, line[mid:], C_AGE, C_BG_CHAT)
 
     def _chat_drag(self, phase, x, y):
         """A finger on the transcript scrolls it, one line per cell.
@@ -1900,6 +2017,445 @@ class World(ui.App):
         if 0 <= i < len(self.chat_whos) and i < end:
             return self.chat_whos[i]
         return None
+
+    # ------------------------------------------------------------ games
+    def _build_games(self, page):
+        page.add(surfer.rect(0, 0, W, PAGE_H, C_BG_GAMES))
+        # No header line: the tab already says leaderboard, and the row
+        # the sentence took is another half-cell of games.
+        self.game_list = surfer.scrollview(10, 8, W - 20, PAGE_H - 8 - 32)
+        page.add(self.game_list)
+        self.g_note_text = ""
+        self.g_note = surfer.label("", 10, PAGE_H - 26, C_DIM, ui.FONT_SMALL)
+        page.add(self.g_note)
+
+    def gnote(self, s):
+        self.g_note_text = s
+        self.g_note.set_text(_fit(s, 96))
+
+    def refresh_games(self):
+        """The list, in TWO requests: the kv shelf (which games, what
+        scores, what order) and the board (which of them can be
+        downloaded, and their icons). Either landing without the other
+        still draws — the kv answer is the list, the board only makes
+        it richer — so neither waits on the other."""
+        if self.games_req is not None and not self.games_req.done():
+            return
+        self.gnote("looking ...")
+        self.games_req = worldnet.kv_all(done=self._games_landed)
+        if self.board_req is None or self.board_req.done():
+            # THE WHOLE BOARD, not the default first page: this listing
+            # decides which games exist at all now, and a game on page
+            # two of a 60-row page would silently vanish from the tab.
+            # 200 is the server's own clamp (worldstore.items).
+            self.board_req = worldnet.files(q="", limit=200,
+                                            done=self._board_landed)
+
+    def _games_landed(self, rows, err):
+        self.games_req = None
+        if err:
+            return self.gnote("could not reach TULIP WORLD (%s)" % err)
+        games = []
+        for row in rows:
+            # ONLY THE SCORE ROWS, in the order they arrived: kv_all is
+            # newest-write-first over every key, so the surviving rows
+            # are already "last score received first" — the whole reason
+            # the tab needs no sort of its own.
+            if row.get("k") != SCORES_KEY:
+                continue
+            v = row.get("value")
+            scores = v if isinstance(v, dict) else {}
+            # The machine-wide schema is name -> best score; anything a
+            # bug wrote (a string, a nested dict) costs that entry and
+            # not the row.
+            pairs = [(nm, sc) for nm, sc in scores.items()
+                     if isinstance(sc, (int, float))]
+            pairs.sort(key=lambda p: -p[1])
+            games.append({"app": row.get("app", ""), "ts": row.get("ts", 0),
+                          "scores": scores, "top": pairs[:GAME_TOP]})
+        self.games_all = games
+        self._games_ready()
+
+    def _board_landed(self, r):
+        """The board listing, kept as a name -> item map. It is how a
+        game cell finds its icon, how the modal's download and run
+        buttons find something to fetch — and, since the list is the kv
+        rows INTERSECTED with it, the thing that decides which games
+        show at all. So a failure here is the LIST failing, and says
+        so, where it used to quietly cost only the extras."""
+        self.board_req = None
+        d = worldnet._json(r) or {}
+        if not r.ok:
+            return self.gnote("could not reach TULIP WORLD (%s)"
+                              % worldnet.why(r))
+        self.game_board = {}
+        for it in (d.get("items") or []):
+            # first of a name wins; the board replaces same-name uploads
+            # per owner, so two of a name is two owners and either icon
+            # is as right as this client can decide
+            self.game_board.setdefault(it["name"], it)
+        self._games_ready()
+        self._fetch_game_icons()
+
+    def _games_ready(self):
+        """The list, recomputed: the score shelves cut to games that
+        are ON THE BOARD or BUILT IN. A kv row outlives its board item
+        by design — the server deletes nothing on the shelf — so a game
+        taken off TULIP WORLD kept its slot here, scores for a thing
+        nobody could download, run, or see the point of; reported
+        exactly that way after deleting one. The built-ins
+        (GAMES_BUILTIN) are the other legitimate scorekeepers: never on
+        the board, on every Tulip.
+
+        Runs after EITHER request lands and filters with whatever both
+        have said so far — the two are in the air together — and the
+        note only settles once neither is; until then the "looking ..."
+        stands rather than a count about to change."""
+        self.games = [g for g in self.games_all
+                      if g["app"] in self.game_board
+                      or g["app"] in GAMES_BUILTIN]
+        self._fill_games()
+        if ((self.games_req is not None and not self.games_req.done())
+                or (self.board_req is not None and not self.board_req.done())):
+            return
+        # NO COUNT LINE — a list is its own count. The note only says
+        # what the list cannot: looking, failing, and empty.
+        self.gnote("" if self.games else "no games keeping scores yet")
+
+    def _fetch_game_icons(self):
+        """Board icons for games with no LOCAL picture, one batch —
+        `_fetch_icons`'s rule, into the same `self.icons` cache (one id
+        space, one leak discipline)."""
+        want = []
+        for g in self.games:
+            it = self.game_board.get(g["app"])
+            if (it is not None and it.get("icon")
+                    and it["id"] not in self.icons
+                    and not appicon.have(g["app"])):
+                want.append(it["id"])
+        if not want:
+            return
+        worldnet.icons(want, done=self._game_icons_landed)
+
+    def _game_icons_landed(self, r):
+        import binascii
+        got = ((worldnet._json(r) or {}).get("icons") or {}) if r.ok else {}
+        for k, b64 in got.items():
+            try:
+                self.icons[int(k)] = surfer.image(binascii.a2b_base64(b64))
+            except Exception:
+                pass          # a bad icon costs that cell its picture
+        if got:
+            self._fill_games()
+
+    def _game_icon(self, app, x, y):
+        """The game's picture, in order: the app's own icon on THIS
+        machine (`appicon` — shipped atlas or a downloaded folder's
+        icon.png, which also covers games the board has never heard
+        of), then its board icon, then the machine's generic folder.
+        Split from the fill for `_icon_image`'s reason: a sprite cannot
+        be asked what it is showing."""
+        sp = appicon.node(app, x, y)
+        if sp is not None:
+            return sp
+        it = self.game_board.get(app)
+        img = self.icons.get(it["id"]) if it is not None else None
+        if img is None:
+            img, _page = ui.file_icons()
+        if img is None:
+            return None
+        sp = surfer.sprite(img, x, y)
+        if img.w and img.w != GAME_ICON:
+            sp.scale = float(GAME_ICON) / img.w
+        return sp
+
+    def _fill_games(self):
+        for n in self.game_rows:
+            n.detach()
+        del self.game_rows[:]
+        cw = (W - 20 - 8 * (GAME_COLS - 1)) // GAME_COLS
+        for i, g in enumerate(self.games):
+            col, rw = i % GAME_COLS, i // GAME_COLS
+            cell = surfer.group(col * (cw + 8), rw * GAME_ROW_H)
+            cell.set_clip(cw, GAME_ROW_H - 6)
+            cell.add(surfer.rect(0, 0, cw, GAME_ROW_H - 6,
+                                 C_ROW if (rw + col) % 2 else C_ROW2))
+            ic = self._game_icon(g["app"], 10, 6)
+            if ic is not None:
+                cell.add(ic)
+            cell.add(surfer.label(_fit(g["app"], 22), 52, 4, C_INK,
+                                  ui.FONT_MID))
+            age = _ago(g["ts"])
+            if age:
+                cell.add(surfer.label("last score " + age, 52, 26, C_DIM,
+                                      ui.FONT_SMALL))
+            y = 44
+            if not g["top"]:
+                cell.add(surfer.label("no scores yet -- be the first",
+                                      20, y + 2, C_DIM, ui.FONT_SMALL))
+            for j, (nm, sc) in enumerate(g["top"]):
+                # THE MONO FACE, the leaderboard app's own lesson: the
+                # hand-spaced columns only land in columns under a face
+                # whose cells agree.
+                cell.add(surfer.label("%2d. %-12s %8d"
+                                      % (j + 1, _fit(nm, 12), int(sc)),
+                                      20, y, C_INK, ui.FONT_MONO))
+                y += _cell.cell_h
+
+            # ON THE GROUP — this file's rule everywhere.
+            def pick(phase, _x, _y, i=i):
+                if phase == surfer.TOUCH_DOWN:
+                    self._ask("game", i)
+            cell.on_touch = pick
+            self.game_list.add(cell)
+            self.game_rows.append(cell)
+
+    # ------------------------------------------------------- game modal
+    def _build_game(self):
+        """The tap-a-game panel: the per-game chat, and the two ways to
+        have the game — download, and run. Built once and shown,
+        midicontrol's rule; what changes per open is text, the icon and
+        the transcript, all of which can be emptied."""
+        g = surfer.group(0, 0)
+        g.set_clip(W, H)
+        g.on_touch = lambda ph, x, y: None      # modal: swallow the misses
+        x0, y0, dw, dh = _panel(640, 440)
+        g.add(surfer.rect(x0, y0, dw, dh, C_PANEL))
+        g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BG))
+        self.gm_root = g
+        self.gm_box = (x0, y0, dw, dh)
+        self.gm_icon = None        # the title icon, swapped per open
+        self.gm_name = surfer.label("", x0 + 60, y0 + 14, C_INK, ui.FONT_BIG)
+        g.add(self.gm_name)
+        self.gm_name_text = ""
+        self.gm_meta = surfer.label("", x0 + 60, y0 + 48, C_DIM,
+                                    ui.FONT_SMALL)
+        self.gm_meta_text = ""
+        g.add(self.gm_meta)
+        # THE TRANSCRIPT: a scrollview of labels, newest first — the
+        # fresh comment is the one you came to read, and a modal has no
+        # room for the room's whole textgrid machinery. The status label
+        # sits UNDER the (transparent) scrollview, so "loading" and "no
+        # comments yet" show exactly while there are no rows to cover
+        # them.
+        self.gm_cnote = surfer.label("", x0 + 16, y0 + 78, C_DIM,
+                                     ui.FONT_SMALL)
+        self.gm_cnote_text = ""
+        g.add(self.gm_cnote)
+        self.gm_chat_w = dw - 32
+        self.gm_list = surfer.scrollview(x0 + 16, y0 + 76, dw - 32,
+                                         dh - 204)
+        g.add(self.gm_list)
+        self.gm_rows = []
+        self.gm_lines = []         # "who: text", what was drawn, for tests
+        fy = y0 + dh - 120
+        self.gm_in = self._field(g, x0 + 12, fy, dw - 24 - 104,
+                                 submit="game_post")
+        post = surfer.button(x0 + dw - 104, fy, 92, FIELD_H, "post")
+        post.callback = lambda _v: self._ask("game_post")
+        g.add(post)
+        self.gm_note = surfer.label("", x0 + 16, y0 + dh - 78, C_OK,
+                                    ui.FONT_SMALL)
+        self.gm_note_text = ""
+        g.add(self.gm_note)
+        dl = surfer.button(x0 + 16, y0 + dh - 56, 130, 38, "download")
+        dl.callback = lambda _v: self._ask("game_download")
+        g.add(dl)
+        run = surfer.button(x0 + 156, y0 + dh - 56, 100, 38, "run")
+        run.callback = lambda _v: self._ask("game_run")
+        g.add(run)
+        cl = surfer.button(x0 + dw - 116, y0 + dh - 56, 100, 38, "close")
+        cl.callback = lambda _v: self._ask("close_game")
+        g.add(cl)
+        g.hidden = True
+        self.game = g
+        self.ui.add(g)
+
+    def gmnote(self, s):
+        self.gm_note_text = s
+        self.gm_note.set_text(_fit(s, 60))
+
+    def _gm_cnote_set(self, s):
+        self.gm_cnote_text = s
+        self.gm_cnote.set_text(_fit(s, 60))
+
+    def open_game(self, i):
+        if not 0 <= i < len(self.games):
+            return
+        g = self.games[i]
+        app = g["app"]
+        self.game_app = app
+        self.game_item = self.game_board.get(app)
+        self.gm_name_text = app
+        self.gm_name.set_text(_fit(app, 24))
+        age = _ago(g["ts"])
+        self.gm_meta_text = ("last score " + age) if age else ""
+        self.gm_meta.set_text(self.gm_meta_text)
+        # the title icon: swapped, not accumulated
+        if self.gm_icon is not None:
+            self.gm_icon.detach()
+        self.gm_icon = self._game_icon(app, self.gm_box[0] + 16,
+                                       self.gm_box[1] + 14)
+        if self.gm_icon is not None:
+            self.gm_root.add(self.gm_icon)
+        # NO CLAIM ABOUT THE BOARD HERE: the listing may still be in the
+        # air, and "not on the board" said a beat too early is the wrong
+        # kind of wrong. The download and run buttons check when pressed
+        # and say so then.
+        self.gmnote("")
+        self.game_comments = []
+        self._fill_game_chat()
+        self._gm_cnote_set("loading comments ...")
+        # ON TOP OF WHATEVER ASKED IT — the who card's rule.
+        self.game.detach()
+        self.ui.add(self.game)
+        self.game.hidden = False
+        self.game_open = True
+        self._focus(self.gm_in)
+        worldnet.kv_get(app, COMMENT_KEY,
+                        lambda v, e, a=app: self._game_comments_landed(
+                            v, e, a))
+
+    def close_game(self):
+        self.game.hidden = True
+        self.game_open = False
+
+    def _game_comments_landed(self, value, err, app):
+        if self.game_app != app or not self.game_open:
+            return                # they tapped another game meanwhile
+        if err:
+            return self._gm_cnote_set("comments: %s" % err)
+        self.game_comments = value if isinstance(value, list) else []
+        self._fill_game_chat()
+
+    def _fill_game_chat(self):
+        for n in self.gm_rows:
+            n.detach()
+        del self.gm_rows[:]
+        del self.gm_lines[:]
+        got = self.game_comments
+        if not got:
+            if self.game_open:
+                self._gm_cnote_set("no comments yet -- say something")
+            return
+        self._gm_cnote_set("")
+        for i, c in enumerate(reversed(got)):
+            who = _fit(c.get("who", "?"), 12)
+            text = str(c.get("text", ""))
+            y = i * GM_CROW + 2
+            # TWO LABELS, because a label has one colour (rally's rule)
+            # and the name should read as the chat tab's name column
+            # does. The text starts where the name MEASURED to, and is
+            # cut to the pixels left at ~7 px a SMALL glyph — the same
+            # guess open_detail's wrap makes.
+            wl = surfer.label(who, 4, y, C_WHO, ui.FONT_SMALL)
+            self.gm_list.add(wl)
+            self.gm_rows.append(wl)
+            left = max(8, (self.gm_chat_w - wl.w - 20) // 7)
+            tl = surfer.label(_fit(text, left), 4 + wl.w + 10, y, C_INK,
+                              ui.FONT_SMALL)
+            self.gm_list.add(tl)
+            self.gm_rows.append(tl)
+            self.gm_lines.append("%s: %s" % (who, text))
+
+    def do_game_post(self):
+        app = self.game_app
+        text = (self.gm_in.text or "").strip()
+        if not app or not text:
+            return
+        if not worldnet.signed_in():
+            # The line stays in the box — the chat tab's rule: coming
+            # back signed in should find the comment where it was left.
+            return self.offer_login("comment")
+        me = worldnet.whoami()
+        self._gm_cnote_set("posting ...")
+
+        def wrote(err, a=app):
+            if self.game_app != a or not self.game_open:
+                return
+            if err:
+                return self._gm_cnote_set("could not post: %s" % err)
+            self.gm_in.text = ""
+            worldnet.kv_get(a, COMMENT_KEY,
+                            lambda v, e, a=a: self._game_comments_landed(
+                                v, e, a))
+
+        def landed(value, err, a=app):
+            # read-modify-write against the freshest list, not the one
+            # on screen — somebody else may have posted since we looked.
+            # Last writer wins the whole list; see the header.
+            got = value if isinstance(value, list) else []
+            got.append({"who": me, "text": text[:200],
+                        "ts": int((time.time() + _EPOCH_OFF) * 1000)})
+            worldnet.kv_set(a, COMMENT_KEY, got[-COMMENT_MAX:], wrote)
+        worldnet.kv_get(app, COMMENT_KEY, landed)
+
+    def _game_download(self, replace=False, run=False):
+        # RESOLVED AT PRESS TIME, not at open: the board listing lands
+        # on its own schedule, and a modal opened a beat before it
+        # should not remember the gap.
+        it = self.game_item = self.game_board.get(self.game_app)
+        if it is None:
+            # a built-in has nothing to fetch and that is not a fault
+            if self.game_app in GAMES_BUILTIN:
+                return self.gmnote("built into every Tulip - "
+                                   "nothing to download")
+            return self.gmnote("%s is not on TULIP WORLD's board"
+                               % _fit(self.game_app, 24))
+        name = worldnet.safe_name(it["name"])
+        if not replace and self._exists(name):
+            if run:
+                # already here — running it is what was asked for
+                return self.do_run(name, report=self.gmnote)
+            return self.ask_confirm(
+                "%s is already there. Replace it?" % _fit(name, 40),
+                lambda: self._game_download(True, False))
+        self.gmnote("downloading ..." if not run
+                    else "downloading, then run ...")
+        self._g_dl_replace = replace
+        self._g_dl_run = run
+        worldnet.fetch(it["id"],
+                       done=lambda r, it=it: self._game_dl_landed(r, it))
+
+    def _game_dl_landed(self, r, it):
+        if not r.ok:
+            return self.gmnote("could not: %s" % worldnet.why(r))
+        try:
+            ok, msg = worldnet.save(r, it["name"], it["kind"],
+                                    self._g_dl_replace)
+        except OSError as e:
+            return self.gmnote("could not write it: %s" % e)
+        self.gmnote(msg)
+        # RUN ON THE NEXT FRAME, never from here — `_dl_landed`'s rule.
+        if ok and self._g_dl_run:
+            self._g_dl_run = False
+            self.todo = ("game_run_named", worldnet.safe_name(it["name"]))
+
+    def do_game_run(self):
+        """The modal's run button: start it if this Tulip has it, fetch
+        it first if only the board does."""
+        app = self.game_app
+        if not app:
+            return
+        if self._runnable(app):
+            return self.do_run(app, report=self.gmnote)
+        if self.game_board.get(app) is not None:
+            return self._game_download(run=True)
+        self.gmnote("%s is not on this Tulip or the board"
+                    % _fit(app, 24))
+
+    def _runnable(self, name):
+        """Would `ui.start(name)` find an app? A folder or a loose .py
+        in the drawer, or a shipped/frozen module the launcher lists —
+        the last is what `do_run`'s own check misses, and a games tab
+        full of shipped games (rally, solitaire) is exactly where it
+        matters."""
+        if ui.app_folder(name) is not None or self._exists(name + ".py"):
+            return True
+        try:
+            return name in ui.modules()
+        except Exception:
+            return False
 
     # ------------------------------------------------------------ hooks
     def _ask(self, what, arg=None):
@@ -2029,6 +2585,20 @@ class World(ui.App):
             self.do_say()
         elif job == "poll_chat":
             self.poll_chat()
+        elif job == "game":
+            self.open_game(arg)
+        elif job == "close_game":
+            self.close_game()
+        elif job == "game_post":
+            self.do_game_post()
+        elif job == "game_download":
+            self._game_download()
+        elif job == "game_run":
+            self.do_game_run()
+        elif job == "game_run_named":
+            # a download-then-run landing — `_game_dl_landed` may not
+            # present from a net callback, so the run is a frame job
+            self.do_run(arg, report=self.gmnote)
 
         # The room, on its own cadence. ANCHORED to a counter rather than
         # to a clock, so a slow frame does not turn into a burst of polls.
@@ -2038,14 +2608,27 @@ class World(ui.App):
         # Looking at the chat tab IS reading it: the badge comes down.
         # frame() only runs while this app is on screen, so the check is
         # exactly "the room is in front of the person".
-        if self.unread and self.tabs.value == 1:
+        if self.unread and self.tabs.value == TAB_CHAT:
             self.unread = 0
             self.ui.retitle("")
+        # ARRIVING ON THE GAMES TAB REFRESHES IT — the edge, not the
+        # state, or this would be a request per frame. Fetch-on-entry is
+        # the leaderboard app's own activate rule: a score somebody set
+        # while you were off playing should be here when you look.
+        on_games = self.tabs.value == TAB_GAMES
+        if on_games and not self._on_games:
+            self.refresh_games()
+        self._on_games = on_games
         return True
 
     def activate(self):
         self._who()
         self.poll_chat()
+        # Coming BACK with the games tab already in front: the frame's
+        # edge trigger cannot fire (the tab never changed), and a score
+        # somebody set while you were off playing is the whole point.
+        if self.tabs.value == TAB_GAMES:
+            self.refresh_games()
 
     # ------------------------------------------------------------ small
     def _item(self, item_id):
