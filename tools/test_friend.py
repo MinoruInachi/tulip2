@@ -452,6 +452,56 @@ check("a picture named like a path is not written", _bad == [],
       str(_bad))
 check("...and really did not land", "escaped.png" not in os.listdir(ROOT))
 
+# ---- art a turn moves OFF is pruned --------------------------------
+# Generation 671: an app's smiley PNGs were swapped for real emoji, the
+# PNGs stayed in the folder because nothing in the protocol deletes a
+# file, and the NEXT request advertised them back to the model as art
+# the folder already has — which swapped them straight back in. The rule
+# is the TRANSITION: pruned iff the main.py this answer replaced drew it
+# and nothing in the folder draws it now — and only an id-shaped name,
+# which the library can always re-supply.
+check("an asset id is exact, not a heuristic",
+      live._asset_id("Z35B6") and not live._asset_id("SHIPS")
+      and not live._asset_id("icon"))
+_PNG = b"\x89PNG\r\n\x1a\n"
+for _n in ("Z35B6.png", "Q86GH.png", "M7NX6.png"):
+    with open(ROOT + "/ball/" + _n, "wb") as _f:
+        _f.write(_PNG)
+with open(ROOT + "/ball/beats.py", "w") as _f:
+    _f.write('"""a beat"""\nHIT = "Q86GH.png"\n')
+_OLD = ('import ui, art\nscr = ui.UIScreen("ball")\n'
+        'a = art.node("Z35B6.png", 0, 0)\n'
+        'b = art.node("Q86GH.png", 0, 0)\n'
+        'c = art.node("ship.png", 0, 0)\n')
+with open(ROOT + "/ball/main.py", "w") as _f:
+    _f.write(_OLD)
+deliver(FakeReply({"files": {"main.py": "import ui\n"
+                             "scr = ui.UIScreen('ball')\n"
+                             "# emoji as characters now\n"},
+                   "note": "emoji", "assets": [], "problems": []}))
+_here = os.listdir(ROOT + "/ball")
+check("art the answer stopped drawing is pruned",
+      "Z35B6.png" not in _here, str(_here))
+check("...to .bak, not gone", "Z35B6.png" + live.BAK in _here)
+check("...and it says so", any("removed Z35B6.png" in t
+                               for t, _f, _m in live.state["lines"]))
+check("...while one a COMPANION still draws is kept",
+      "Q86GH.png" in _here, str(_here))
+check("...one no code ever drew — saved for later — is kept",
+      "M7NX6.png" in _here, str(_here))
+check("...and a hand-named file is never touched, id or no id",
+      "ship.png" in _here, str(_here))
+live.revert_app("ball")
+check("/revert puts the pruned picture back beside the main.py "
+      "that drew it",
+      "Z35B6.png" in os.listdir(ROOT + "/ball")
+      and 'Z35B6.png' in open(ROOT + "/ball/main.py").read())
+for _n in ("Z35B6.png", "Z35B6.png" + live.BAK, "Q86GH.png",
+           "M7NX6.png", "beats.py"):
+    os.remove(ROOT + "/ball/" + _n)
+with open(ROOT + "/ball/main.py", "w") as _f:
+    _f.write("import ui, art\nscr = ui.UIScreen('ball')\n")
+
 sent = live.read_app("ball")
 check("an existing app is read back to be CHANGED",
       "UIScreen" in sent.get("main.py", ""), sent)

@@ -399,7 +399,30 @@ def frame_request(request: str, app: str, files: dict[str, str] | None,
     code = {n: t for n, t in (files or {}).items()
             if n != "assets" and (t or "").strip()}
     art = (files or {}).get("assets")
-    if art:
+    # A PICTURE NOTHING DRAWS IS NOT A REQUEST, and telling the model
+    # otherwise resurrected art a turn had deliberately moved off. The
+    # folder listing used to go out as one block under **USE THESE** —
+    # "if the request mentions pictures at all it means these ones" —
+    # which is exactly right for art somebody saved out of atlas on
+    # purpose and exactly wrong for the leftovers of an earlier version:
+    # an app whose smiley PNGs were swapped for real emoji still had the
+    # PNGs in the folder, so "more variety in the emojis" was answered by
+    # swapping the files back in (generation 671, the report that found
+    # this). The split is on the CODE: a name no source file mentions
+    # goes in its own block that says leftovers are leftovers. A fresh
+    # folder with no code keeps the old behaviour whole — nothing there
+    # can be a leftover, and the saved-a-pizza case is the block's whole
+    # reason to exist.
+    idle = ""
+    if art and code:
+        names = [n.strip() for n in art.splitlines() if n.strip()]
+        body = "\n".join(code.values())
+        drawn = [n for n in names if n in body]
+        if len(drawn) != len(names):
+            idle = "\n".join(n for n in names if n not in body)
+            art = "\n".join(drawn)
+
+    def _described(listing: str) -> str:
         # WHAT EACH ONE IS, not just that it exists. `PBHC4.png` names a
         # picture the model has never seen and cannot guess at, so the
         # server fills in the label and the size from the index it
@@ -408,9 +431,12 @@ def frame_request(request: str, app: str, files: dict[str, str] | None,
         # being named after its id.
         try:
             import assets as _assets
-            art = _assets.describe_art(art)
+            return _assets.describe_art(listing)
         except Exception:            # noqa: BLE001
-            pass                     # the bare listing is still useful
+            return listing           # the bare listing is still useful
+
+    art = _described(art) if art else art
+    idle = _described(idle) if idle else idle
     if code:
         if "main.py" in code:
             out.append("The user is working on an app called `%s`. Modify "
@@ -502,6 +528,16 @@ def frame_request(request: str, app: str, files: dict[str, str] | None,
                    "something none of these can be, and then ADD to them "
                    "rather than replacing them."
                    % art)
+    if idle:
+        out.append("THESE PICTURES ARE ALSO IN THE FOLDER, AND NOTHING "
+                   "IN THE CODE DRAWS THEM:\n%s\n"
+                   "Usually that means an earlier version drew them and "
+                   "the app has MOVED ON — they are leftovers, not a "
+                   "request. Do not swap them back in for something the "
+                   "code now does on purpose: if the code draws emoji as "
+                   "CHARACTERS, \"more variety\" means more characters, "
+                   "not these files. Use one only when the request "
+                   "plainly asks for a picture it answers." % idle)
     out.append("<request>\n%s\n</request>" % request.strip())
     out.append(EDIT_PROTOCOL if edits
                else "Output the file, and nothing else.")

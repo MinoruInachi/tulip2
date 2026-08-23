@@ -715,6 +715,36 @@ ok, why = friend_api.validate(_uses, friend_api.folder_modules(None))
 check("...and is still refused when no such file was sent",
       not ok and "beats" in why, why)
 
+print("\n== a picture nothing draws is a LEFTOVER, not a request")
+# Generation 671: an app whose smiley PNGs had been swapped for real
+# emoji still held the PNGs, and the one USE-THESE block told the model
+# "if the request mentions pictures at all it means these ones" — so
+# "more variety in the emojis" swapped the files back in. The listing
+# splits on the CODE now: what it draws keeps USE THESE, what it does
+# not gets a block saying leave them alone.
+_drawn = _BASE.replace("self.speed = 2.0",
+                       'self.ship = art.node("A6LFU.png", 0, 0)')
+_fr3 = _prompt.frame_request("more variety", "invaders",
+                             {"main.py": _drawn,
+                              "assets": "A6LFU.png\nZ35B6.png"})
+_use_blk = _fr3.split("ALREADY HAS THESE PICTURES")[-1] \
+               .split("NOTHING IN THE CODE")[0]
+check("art the code draws stays under USE THESE",
+      "USE THESE" in _fr3 and "A6LFU.png" in _use_blk
+      and "Z35B6.png" not in _use_blk, _fr3[-900:])
+check("...and art nothing draws is named a leftover",
+      "NOTHING IN THE CODE DRAWS THEM" in _fr3
+      and "Z35B6.png" in _fr3.split("NOTHING IN THE CODE")[1],
+      _fr3[-900:])
+check("...which the one-block framing never said",
+      "leftovers" in _fr3)
+_fr4 = _prompt.frame_request("make the pizza bounce", "pizza",
+                             {"assets": "PBHC4.png"})
+check("a fresh folder's art is still USE THESE whole — nothing there "
+      "can be a leftover",
+      "USE THESE" in _fr4 and "NOTHING IN THE CODE" not in _fr4,
+      _fr4[-400:])
+
 print("\n== what the server says back is DRAWN ON A TULIP")
 # EVERY `detail=` here lands in friend's transcript, which is a
 # TEXTGRID in a mono face — and the mono faces carry Latin-1 and no

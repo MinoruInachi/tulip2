@@ -1123,6 +1123,38 @@ one now takes `have` — the names the client says are already in the
 folder — because on an update the code may quite correctly draw a
 picture no line of this round's manifest mentions.
 
+**AND ART A TURN MOVES OFF IS PRUNED, because a leftover reads as a
+request.** Nothing in the protocol deletes a file, so an app whose
+smiley PNGs were swapped for real emoji characters still held the PNGs
+— and the next request advertised them to the model under **USE THESE**
+("if the request mentions pictures at all it means these ones"), each
+described by the index as a smiley. "More variety in the emojis" was
+therefore answered by swapping the files back in: generation 671 undid
+670, reported from the bench as friend resurrecting assets it had been
+asked to drop. Two halves, one per layer:
+
+- **The client prunes on the TRANSITION** (`prune_art`, from
+  `landed()`): a picture goes iff the main.py this answer replaced drew
+  it and nothing in the folder draws it now — both sides through
+  `ui._code_only`, companions counted on the keep side, and any failure
+  to read a file prunes nothing. Only an id-shaped name is ever touched
+  (`_asset_id`, tools/assetid's alphabet spelled client-side — exact,
+  every id carries a digit by construction), because an id names a
+  picture the library can always re-supply, where `ship.png` might be
+  the only copy of something somebody drew. Art saved out of atlas for
+  later is referenced by no code and never qualifies. It goes to
+  `.bak`, not away, so `/revert` — which already restores
+  `<art>.png.bak` by the same predicates — puts the picture back beside
+  the main.py that drew it; the transcript names each one removed.
+- **The server's framing splits on the CODE** (`frame_request`):
+  pictures the code draws keep USE THESE, and pictures nothing draws go
+  in their own block that names them leftovers — "if the code draws
+  emoji as CHARACTERS, 'more variety' means more characters, not these
+  files." That half is what covers a folder that is ALREADY stale,
+  since the prune only fires on the turn that makes the change; a
+  fresh folder with no code keeps the old framing whole, because the
+  saved-a-pizza case is that block's whole reason to exist.
+
 **A COMPANION MODULE IN THE FOLDER IS SENT, SEEN AND IMPORTABLE.** "make
 an animation using the beats — music is in beats.py" came back as a
 main.py with its own drum machine written from scratch, because friend

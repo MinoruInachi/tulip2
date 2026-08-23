@@ -1017,6 +1017,87 @@ def _art_name_ok(fn):
             and ".." not in fn and not ui.hidden_name(fn))
 
 
+# tools/assetid's alphabet: digits 2-9 and A-Z without I or O, five
+# characters, and EVERY id carries a digit by construction — which is
+# what makes this test exact rather than a heuristic. It is spelled here
+# a second time because the client cannot import a build tool, and it is
+# the safety catch on the prune below: an id names a picture the library
+# can always hand back, so deleting one loses nothing, where `ship.png`
+# might be the only copy of something somebody drew.
+_ID_ALPHA = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+
+
+def _asset_id(s):
+    if len(s) != 5:
+        return False
+    up = s.upper()
+    ok = True
+    digit = False
+    for c in up:
+        if c not in _ID_ALPHA:
+            ok = False
+        if c.isdigit():
+            digit = True
+    return ok and digit
+
+
+def prune_art(name, old_main, wrote):
+    """Downloaded art this turn moved OFF goes to `.bak`. -> the names.
+
+    A generation that swaps `Z35B6.png` for real emoji leaves the PNG in
+    the folder, because nothing in the protocol deletes a file — and the
+    NEXT request then advertises it back to the model as art the folder
+    already has, described as a smiley, under a framing that says USE
+    THESE. That is how generation 671 un-did 670: the model was told the
+    leftovers were the point of the app. Once a turn has deliberately
+    stopped drawing a picture, the picture goes.
+
+    The rule is the TRANSITION, not bare disuse: a file is pruned only
+    when the main.py this answer replaced drew it and nothing in the
+    folder draws it now. Art somebody saved out of atlas for later is
+    referenced by no code and is never touched; `icon.png` and any
+    hand-named file are never touched either, because only an id-shaped
+    name (`_asset_id`) is a picture the library can re-supply.
+
+    It is a rename to `.bak`, not a delete, so `/revert` — which already
+    restores every `<art>.png.bak` by the same predicates — puts the
+    picture back beside the main.py that drew it.
+    """
+    if not old_main:
+        return []
+    folder = "%s/%s" % (state["root"], name)
+    try:
+        old_code = ui._code_only(old_main)
+        # What the folder's code references NOW: the new main.py plus
+        # every companion. A failure to read any of them prunes nothing —
+        # a companion we could not read might be the thing drawing it.
+        new_code = []
+        for e in os.listdir(folder):
+            if e.endswith(".py") and not ui.hidden_name(e):
+                with open("%s/%s" % (folder, e)) as f:
+                    new_code.append(ui._code_only(f.read()))
+        new_code = "\n".join(new_code)
+    except Exception:
+        return []
+    out = []
+    for fn in art_files(name):
+        if fn in wrote or not _asset_id(fn[:-4]):
+            continue
+        if fn in old_code and fn not in new_code:
+            try:
+                with open("%s/%s" % (folder, fn), "rb") as f:
+                    data = f.read()
+                with open("%s/%s%s" % (folder, fn, BAK), "wb") as f:
+                    f.write(data)
+                os.remove("%s/%s" % (folder, fn))
+            except OSError:
+                continue
+            out.append(fn)
+    if out:
+        fs.sync()
+    return out
+
+
 # What a saved copy is called. Deliberately NOT a `.py`: `read_app` sends
 # every `.py` in the folder as a companion module and `folder_modules()`
 # lets the validator import one by name, so a `main.py.bak` — which ends
@@ -1509,6 +1590,17 @@ def landed(r):
     if not files:
         note("nothing came back")
         return
+    # WHAT THE OLD main.py DREW, read before the write takes it away:
+    # prune_art compares it against what the folder draws afterwards, and
+    # the difference is the art this answer deliberately moved off. Any
+    # trouble reading it (a bad byte, no file yet) means no pruning,
+    # which is the safe direction.
+    old_main = ""
+    try:
+        with open("%s/%s/main.py" % (state["root"], state["app"])) as f:
+            old_main = f.read()
+    except Exception:
+        pass
     # A COPY FIRST, and this line has to be above the write rather than
     # anywhere near the check that follows it: `smoke()` cannot run the
     # app until it is on disk, so the working version is already gone by
@@ -1520,6 +1612,13 @@ def landed(r):
     # in BEFORE the editor is told and before the note below, so `/run`
     # on the next line finds a folder that is complete.
     wrote += write_art(state["app"], d.get("binaries"))
+    # ...AND THE ONES THIS ANSWER STOPPED DRAWING GO. Left in place they
+    # are advertised to the model on every later turn as art the folder
+    # already has, which is how a swapped-out picture comes back
+    # uninvited. See prune_art for the rule and its safety catches.
+    for fn in prune_art(state["app"], old_main, wrote):
+        note("removed %s - nothing draws it now (/revert puts it back)"
+             % fn)
     # ...AND TELL THE EDITOR. Open a file in the editor, ask friend to
     # change it, and without this the editor is still showing what it
     # read before — with a save button that would put the old version
