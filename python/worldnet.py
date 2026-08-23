@@ -277,6 +277,41 @@ def shot(item_id, done=None):
     return net.get(shot_url(item_id), done=done, timeout_ms=SLOW_MS)
 
 
+def bad_name(name):
+    """Why a NEW item may not wear this name — a sentence, or None.
+
+    The server refuses it too (its `_upload_name`, the authority); this
+    is the fail-fast half, MAX_ABOUT's lesson: a 6 MB folder tarred and
+    shipped over a hotspot to be refused by a query-string check is a
+    round trip the client could have skipped. It is also what the world
+    app asks BEFORE the confirm and the screenshot run, so a doomed
+    upload dies before the screen is taken away for its picture.
+
+    Spaces only, matching the server exactly: an app's item name is
+    also its kv high-score shelf, and the shelf's charset has no space
+    in it — so a spaced name is a game whose scores never land and the
+    games tab never lists, which failed silently at game over on
+    somebody ELSE's machine."""
+    if " " in (name or ""):
+        return "no spaces in a name - use - or _ instead"
+    return None
+
+
+class _Refused:
+    """A request that never left: the client-side refusal, shaped like
+    a landed net response so every caller's `r.ok` / `why(r)` path
+    reads it unchanged — the world app's `unote(why(r))` line included.
+    """
+    ok = False
+    status = 0
+
+    def __init__(self, error):
+        self.error = error
+
+    def json(self):
+        return None
+
+
 def _payload(path, name=None):
     """What goes on the wire for a file or a folder: (bytes, kind, name,
     icon). ONE implementation, because `upload` and `upload_as` differ
@@ -335,6 +370,11 @@ def upload(path, descr="", name=None, done=None, is_app=False, shot=None):
     "I did not look", which is what the prompt did before any of this
     and what an older caller does today.
     """
+    bad = bad_name(name or path.rstrip("/").split("/")[-1])
+    if bad:
+        if done:
+            done(_Refused(bad))
+        return None
     data, kind, shown, icon = _payload(path, name)
     pic = shot if _png_ok(shot, MAX_SHOT) else None
     built = built_on()
@@ -394,6 +434,11 @@ def upload_as(owner, path, descr="", name=None, done=None, is_app=False,
     """
     if not admin_token:
         raise ValueError("upload_as needs the admin token")
+    bad = bad_name(name or path.rstrip("/").split("/")[-1])
+    if bad:
+        if done:
+            done(_Refused(bad))
+        return None
     data, kind, shown, icon = _payload(path, name)
     hdr = {"X-Admin-Token": admin_token}
 

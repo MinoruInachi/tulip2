@@ -107,6 +107,33 @@ MAX_ABOUT = int(os.getenv("WORLD_MAX_ABOUT", "2048"))
 MAX_KV = int(os.getenv("WORLD_MAX_KV", str(16 * 1024)))
 MAX_KV_KEYS = int(os.getenv("WORLD_MAX_KV_KEYS", "64"))
 
+NO_SPACES = ("No spaces in a name - use - or _ instead. (An app's name "
+             "is also its high-score shelf, and a shelf name takes "
+             "letters, digits and _-. only.)")
+
+
+def _upload_name(name: str) -> str:
+    """The name a NEW item may wear: safe_name's strip, then ONE
+    refusal — no spaces.
+
+    The reason is the kv drawer: an app's item name is also its
+    high-score shelf, and `_KV_OK` has no space in it, so a spaced name
+    is a game whose scores can never land and which the games tab can
+    never list. That failed SILENTLY — the upload worked, the download
+    worked, the game ran, and only the shelf 400'd, at game over, on
+    somebody else's machine. Refusing at the door with a sentence is
+    the one place everybody sees it.
+
+    CREATION ONLY, deliberately: rows that already wear a space keep
+    working — lookups (`mine_named`) and download filenames still go
+    through bare `safe_name`, because refusing to FIND an old row would
+    strand it."""
+    safe = ws.safe_name(name)
+    if " " in safe:
+        raise HTTPException(status_code=400, detail=NO_SPACES)
+    return safe
+
+
 # Per-IP, per-hour. Uploads are the expensive one (disk somebody pays
 # for); chat is chatty by nature and cheap, so it gets a lot more room.
 LIMIT_UPLOAD = int(os.getenv("WORLD_LIMIT_UPLOAD", "40"))
@@ -402,7 +429,7 @@ async def upload(request: Request, name: str = "", kind: str = "file",
             status_code=413,
             detail="Too big - %d MB is the limit." % (MAX_UPLOAD // 1048576))
 
-    safe = ws.safe_name(name)
+    safe = _upload_name(name)
     item_id = ws.add_item(who["id"], safe, kind, (descr or "")[:MAX_DESCR],
                           data, is_app=_flag(app),
                           built_on=(built_on or "").strip()[:20])
@@ -460,7 +487,7 @@ async def admin_upload(request: Request, owner: str = "", name: str = "",
             status_code=413,
             detail="Too big - %d MB is the limit." % (MAX_UPLOAD // 1048576))
 
-    safe = ws.safe_name(name)
+    safe = _upload_name(name)
     item_id = ws.add_item(who, safe, kind, (descr or "")[:MAX_DESCR], data,
                           is_app=_flag(app),
                           built_on=(built_on or "").strip()[:20],

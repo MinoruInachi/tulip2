@@ -240,7 +240,18 @@ def wait_done(start, secs=30):
 r = wait_done(lambda cb: worldnet.upload("wt_src", "a folder", done=cb))
 check("upload a folder as a tar", r is not None and r.ok,
       worldnet.why(r) if r is not None else "never landed")
+
 folder_id = worldnet._json(r)["id"] if r is not None and r.ok else 0
+
+# A SPACED NAME NEVER LEAVES THE MACHINE: worldnet mirrors the server's
+# refusal (bad_name) so the folder is not tarred and shipped to be
+# bounced by a query-string check — and the answer is SHAPED like a
+# landed response, so why() and every caller's r.ok read it unchanged.
+r = wait_done(lambda cb: worldnet.upload("wt_src", "spaced",
+                                         name="wt src", done=cb))
+check("a spaced name is refused on THIS machine, before the wire",
+      r is not None and not r.ok and "spaces" in worldnet.why(r),
+      worldnet.why(r) if r is not None else "never landed")
 
 r = wait(worldnet.item(folder_id))
 check("...and its icon.png went with it, unasked",

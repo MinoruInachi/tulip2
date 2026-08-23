@@ -642,12 +642,11 @@ spin(2)
 
 # ---- "made on a newer Tulip" ------------------------------------------
 # The warning compares the item's built_on against THIS machine's
-# VERSION. EVERY case here is driven by standing in for built_on() — a
-# test that waits for a real newer firmware to exist is not a test, and
-# the no-version machine stopped being this driver's own state the day
-# `make mac` grew $(BUILD_INFO): build/gen is on this driver's path, so
-# a built checkout HAS a version, and asserting it hasn't failed on
-# every tree that had ever built.
+# VERSION, and this machine — a headless driver in a checkout — has no
+# build_info at all, which is itself one of the cases: with no version
+# of its own the panel must say nothing whatever the item claims. The
+# other cases are driven by standing in for built_on(), because a test
+# that waits for a real newer firmware to exist is not a test.
 _real_built_on = worldnet.built_on
 try:
     # A machine with no version of its own must say NOTHING, whatever

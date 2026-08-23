@@ -1491,6 +1491,14 @@ class World(ui.App):
         # on screen is not the same as a name you do not have, and
         # guessing wrong here replaces somebody's work without asking.
         name = self.upload_path.rstrip("/").split("/")[-1]
+        # ...and refused before the round trip, the confirm and the
+        # screenshot run — worldnet.upload would refuse it anyway
+        # (bad_name, mirroring the server), but by then the machine has
+        # asked the board, put up a dialog and taken the screen away to
+        # photograph an app whose upload was doomed at the name.
+        bad = worldnet.bad_name(name)
+        if bad:
+            return self.unote("%s - rename the folder first" % bad)
         self.unote("checking ...")
 
         def known(r):

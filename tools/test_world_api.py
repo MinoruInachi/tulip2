@@ -138,6 +138,19 @@ with c:                                     # fires the startup hook
           r.status_code == 200 and r.json()["name"] == "untitled",
           r.json().get("name", ""))
 
+    # A SPACED NAME IS REFUSED AT THE DOOR, with the reason. An item's
+    # name is also its kv high-score shelf and the shelf charset has no
+    # space in it, so "WIP tower defense" was a game whose scores
+    # 400'd silently at game over — on somebody ELSE's machine. The
+    # refusal has to say so, or it reads as a server being fussy.
+    r = c.post("/api/world/upload?name=my%20cool%20game&kind=folder",
+               content=b"x", headers={"X-World-Token": TOK})
+    check("a name with a space is refused, not stored",
+          r.status_code == 400, str(r.status_code))
+    check("...and the refusal names the kv shelf as the reason",
+          "high-score" in r.json().get("detail", ""),
+          r.json().get("detail", ""))
+
     r = c.post("/api/world/upload?name=x&kind=sideways", content=b"x",
                headers={"X-World-Token": TOK})
     check("an unknown kind is refused", r.status_code == 400,
@@ -454,6 +467,10 @@ with c:                                     # fires the startup hook
                content=b"hi", headers=ADM)
     check("...and the kind check is the ordinary upload's",
           r.status_code == 400, str(r.status_code))
+    r = c.post("/api/world/admin/upload?owner=%s&name=spaced%%20out" % "brian",
+               content=b"hi", headers=ADM)
+    check("...and the no-spaces rule is the ordinary upload's too",
+          r.status_code == 400, str(r.status_code))
     r = c.post("/api/world/admin/upload?owner=%s&name=x" % "brian",
                content=b"", headers=ADM)
     check("...and an empty body is refused the same way",
@@ -563,14 +580,15 @@ with c:                                     # fires the startup hook
     # ---- listing -------------------------------------------------------
     r = c.get("/api/world/files")
     lst = r.json()
-    # FIVE, and every number in that is load-bearing. Three from the
-    # uploads above (the nameless one got a fallback name and counts; the
-    # oversized and the empty were refused and must not) plus the two
-    # `twice` rows, which are two people's, not two of anybody's — the
-    # THIRD upload of that name replaced the first rather than adding to
-    # it. A listing that grew to six would mean either a refusal landed
-    # or the replace did not.
-    check("the listing has exactly the accepted uploads", lst["total"] == 5,
+    # SIX, and every number in that is load-bearing. Four from the
+    # uploads above (demo.bin, the nameless one's fallback, the
+    # sanitized traversal name, and built_on's `verbose`; the oversized,
+    # the empty and the SPACED names were refused and must not count)
+    # plus the two `twice` rows, which are two people's, not two of
+    # anybody's — the THIRD upload of that name replaced the first
+    # rather than adding to it. A listing that grew would mean a
+    # refusal landed; one that shrank, a replace that deleted.
+    check("the listing has exactly the accepted uploads", lst["total"] == 6,
           str(lst["total"]))
     check("the listing is newest first",
           lst["items"][0]["ts"] >= lst["items"][-1]["ts"])
