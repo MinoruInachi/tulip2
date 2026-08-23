@@ -490,8 +490,16 @@ class World(ui.App):
         self._fetch_icons()
 
     def _fill_rows(self):
+        # DESTROY, not detach: a detached node keeps its slot in the
+        # machine's 4096-node pool, and this runs on EVERY listing
+        # refresh — a session of browsing leaked a screenful of row
+        # groups per refresh until the pool ran dry (reported as
+        # "node pool exhausted" opening a detail panel, hours later
+        # and nowhere near the leak). destroy() frees the subtree;
+        # legal here because a net callback runs in the host tick,
+        # never inside surfer's touch dispatch.
         for n in self.rows:
-            n.detach()
+            n.destroy()
         del self.rows[:]
         for i, it in enumerate(self.items):
             row = surfer.group(0, i * ROW_H)
@@ -1022,7 +1030,7 @@ class World(ui.App):
         the two it is.
         """
         for n in self.d_shot_kids:
-            n.detach()
+            n.destroy()             # freed, not parked: _fill_rows' rule
         del self.d_shot_kids[:]
         self.d_shot_drawn = None
         self.shot_note = ""
@@ -1076,7 +1084,7 @@ class World(ui.App):
             # is missing, so this is a line rather than an error.
             if self.detail_id == item_id:
                 for n in self.d_shot_kids:
-                    n.detach()
+                    n.destroy()
                 del self.d_shot_kids[:]
                 self.shot_note = "no picture: %s" % worldnet.why(r)
                 self._add_shot_kid(surfer.label(_fit(self.shot_note, 60),
@@ -1100,7 +1108,7 @@ class World(ui.App):
         self.shots[item_id] = img
         if self.detail_id == item_id and self.detail_open:
             for n in self.d_shot_kids:
-                n.detach()
+                n.destroy()
             del self.d_shot_kids[:]
             self._draw_shot(item_id, img)
 
@@ -2179,7 +2187,7 @@ class World(ui.App):
 
     def _fill_games(self):
         for n in self.game_rows:
-            n.detach()
+            n.destroy()             # freed, not parked: _fill_rows' rule
         del self.game_rows[:]
         cw = (W - 20 - 8 * (GAME_COLS - 1)) // GAME_COLS
         for i, g in enumerate(self.games):
@@ -2301,7 +2309,8 @@ class World(ui.App):
         self.gm_meta.set_text(self.gm_meta_text)
         # the title icon: swapped, not accumulated
         if self.gm_icon is not None:
-            self.gm_icon.detach()
+            self.gm_icon.destroy()      # the sprite only; the image is
+            #                             the icon cache's and lives on
         self.gm_icon = self._game_icon(app, self.gm_box[0] + 16,
                                        self.gm_box[1] + 14)
         if self.gm_icon is not None:
@@ -2338,7 +2347,7 @@ class World(ui.App):
 
     def _fill_game_chat(self):
         for n in self.gm_rows:
-            n.detach()
+            n.destroy()             # freed, not parked: _fill_rows' rule
         del self.gm_rows[:]
         del self.gm_lines[:]
         got = self.game_comments
