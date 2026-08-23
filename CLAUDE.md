@@ -4198,6 +4198,22 @@ against 4.8-7.8 with no bar. It now has none, and the console's is behind
 you can see where you are. A bounded list you cannot eyeball — the sound
 chooser's 155 rows — is what a bar is for.
 
+## A bare word at the prompt opens the machine's front doors
+
+`friend`, `world`, `edit` / `editor`, `pixie`, `atlas`, `settings`,
+`files`, `voices` — each starts its app with no brackets, `reboot`'s
+idiom throughout (a `__repr__` that acts and answers ""). Three carry a
+richer object because they always did: `friend("dir")` cds first,
+`world` holds the board's verbs (`world.files()`, `world.download(3)`),
+and `edit("x.py")` opens a file — a FOLDER argument opening its
+main.py. The other five are one `_Launch` class in tulip.py: a CALL is
+the same as the word so `pixie()` is not punished with a repr,
+`settings("world")` opens that tab (ui.open_settings — the door a
+game's "log in to save your high score!" names), and an argument to
+any of the rest is refused with a sentence rather than silently
+dropped, because `pixie("pic.png")` plausibly means something and
+starting the app as if nothing was asked would teach that it worked.
+
 ## Tab at the prompt completes a name
 
 `surfer.la` + Tab types the rest of it, and `surfer.` + Tab lists all 88
@@ -4305,6 +4321,16 @@ robert-hh's Micropython-Editor (MIT) — forked, not vendored, because it is
 expected to diverge; every change is marked `TULIP` in the body. `edit()`
 with no argument gives an empty buffer that asks for a name on save.
 Commands are pye's: Ctrl-S save, Ctrl-Q quit, Ctrl-F find, Ctrl-Z undo.
+
+**AT THE PROMPT the word is enough**: `edit` bare opens a blank editor
+(`reboot`'s idiom — an editor is a thing you reach for, and empty
+brackets are typing for no answer), `editor` is the same word for
+whoever thinks of the app's name, and a FOLDER argument opens its
+`main.py`, since an app is a folder here and `edit("bouncy")` says what
+it means — one with no main.py is told, not guessed at. The prompt
+binding (`_Edit` in tulip.py) also stops answering every open with
+`<UIScreen object at ...>`: the screen is not handed back there, and
+code that wants it imports `edit.edit`, which still returns it.
 
 **None of them worked from a USB keyboard on the device**, and that is
 worth its own line because of how long it hid. `drivers/usb_input.c`

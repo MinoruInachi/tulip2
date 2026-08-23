@@ -1153,6 +1153,104 @@ class _Shot:
         return p
 
 
+class _Edit:
+    """`edit` — or `editor` — bare at the prompt: a blank editor.
+    `reboot`'s idiom, because an editor is a thing you reach for and
+    `edit()` with empty brackets is typing for no answer.
+
+    Called, it takes what the edit module takes — `edit("x.py")`, and
+    `editor("x.py")` is the same word for whoever thinks of the app —
+    plus one prompt courtesy: a FOLDER opens its `main.py`, because an
+    app is a folder on this machine and `edit("bouncy")` says what it
+    means. A folder with no main.py is TOLD, not guessed at — opening
+    an arbitrary file out of somebody's folder would be a guess.
+
+    The screen is deliberately not handed back: the prompt prints an
+    expression's value, so the old binding answered every open with
+    `<UIScreen object at ...>` — the mess this cleans up. Code that
+    wants the screen imports `edit.edit`, which still returns it.
+    """
+
+    def __init__(self, console):
+        self.c = console
+
+    def __repr__(self):
+        self.__call__()
+        return ""
+
+    def __call__(self, *names, **kw):
+        try:
+            from edit import edit as _open
+        except ImportError:
+            self.c.write("edit: tulip-pye is not in this build\n")
+            return
+        args = []
+        for n in names:
+            n = str(n)
+            if self._isdir(n):
+                main = n.rstrip("/") + "/main.py"
+                if not self._isfile(main):
+                    self.c.write("edit: %s/ has no main.py - name a file"
+                                 " in it\n" % n.rstrip("/"))
+                    return
+                n = main
+            args.append(n)
+        try:
+            _open(*args, **kw)
+        except Exception as e:   # noqa: BLE001 — an answer, not a crash
+            self.c.write("edit: %s\n" % e)
+
+    def _isdir(self, p):
+        import os
+        try:
+            return bool(os.stat(p)[0] & 0x4000)
+        except OSError:
+            return False
+
+    def _isfile(self, p):
+        import os
+        try:
+            return not (os.stat(p)[0] & 0x4000)
+        except OSError:
+            return False
+
+
+class _Launch:
+    """`pixie` bare at the prompt starts pixie — and `atlas`, `files`,
+    `voices` and `settings` the same, reboot's idiom applied to the
+    machine's own front doors. `friend`, `world` and `edit` each carry a
+    richer object here (a working directory, the board's verbs, a
+    filename); these five just start, and a CALL is the same as the
+    word, so a habit of typing `pixie()` is not punished with a repr.
+
+    `settings("world")` opens that tab — ui.open_settings, the same door
+    a game's "log in to save your high score!" goes through. An argument
+    to any of the others is refused with a sentence rather than silently
+    dropped: `pixie("pic.png")` plausibly means something, and starting
+    the app as if nothing was asked would teach that it worked.
+    """
+
+    def __init__(self, name, console):
+        self.name = name
+        self.c = console
+
+    def __repr__(self):
+        self.__call__()
+        return ""
+
+    def __call__(self, *a):
+        try:
+            if a and self.name == "settings":
+                ui.open_settings(a[0])
+            elif a:
+                self.c.write("%s: takes nothing - just the word\n"
+                             % self.name)
+            else:
+                ui.start(self.name)
+        except Exception as e:   # noqa: BLE001 — an answer, not a crash
+            self.c.write("%s: %s\n" % (self.name, e))
+
+
 # The machine's own clock, in the shape an app should reach for.
 # [accumulated ms, the raw ticks_ms it was last brought up to]
 _MS = [0, 0]
@@ -1533,12 +1631,10 @@ def main():
     ns["run"] = ui.run
     ns["midi"] = midi
 
-    # the editor: edit("file.py"), or edit() for an empty buffer
-    try:
-        from edit import edit
-        ns["edit"] = edit
-    except ImportError:
-        pass
+    # the editor: `edit` bare for a blank one, edit("file.py") for a
+    # file, edit("folder") for its main.py — and `editor` is the same
+    # word for whoever thinks of the app's name. See _Edit.
+    ns["edit"] = ns["editor"] = _Edit(console)
 
     # `friend` bare at the prompt — the code-writing helper, at the
     # drawer you are standing in.
@@ -1549,6 +1645,10 @@ def main():
     # type it.
     ns["fix"] = _Fix(console)
     ns["world"] = _World(console)
+    # ...and the rest of the machine's front doors, each a bare word.
+    # See _Launch; settings also takes a tab name.
+    for _app in ("pixie", "atlas", "settings", "files", "voices"):
+        ns[_app] = _Launch(_app, console)
 
     import os
 
