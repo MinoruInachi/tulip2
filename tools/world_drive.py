@@ -113,6 +113,27 @@ n2 = worldnet.untar(blob, "wt_other")
 check("a root that is not the destination is kept",
       worldnet._exists("wt_other/wt_src/sub/two.bin"), str(n2))
 
+# AN UPLOAD NAMED DIFFERENTLY FROM ITS FOLDER, the strip's blind spot:
+# untar compares the archive's root against the DESTINATION, and save()
+# names the destination after the ITEM — so a tar rooted at the folder's
+# own basename only lines up while the two names agree. `_payload` roots
+# the archive at the shown name for exactly this; rooted at the basename,
+# `towers` uploaded as "WIP tower defense" came back as
+# `WIP tower defense/towers/main.py`, the dead-app nesting again.
+data2, kind2, shown2, _icon2 = worldnet._payload("wt_src",
+                                                 name="WIP tower defense")
+check("a renamed upload is still a folder", kind2 == "folder", kind2)
+dest2 = "wt_dl2/" + worldnet.safe_name(shown2)
+worldnet._mkdirs("wt_dl2")
+n3 = worldnet.untar(data2, dest2)
+check("a renamed upload expands to the same file count", n3 == 2, str(n3))
+check("...flat, with its files at the top",
+      worldnet._exists(dest2 + "/one.txt")
+      and worldnet._exists(dest2 + "/sub/two.bin"))
+check("...NOT nested under the folder's old basename",
+      not worldnet._exists(dest2 + "/wt_src"),
+      dest2 + "/wt_src exists")
+
 # a hostile archive: a member that climbs out
 evil = bytearray()
 evil += worldnet._header("ok.txt", 4)

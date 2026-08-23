@@ -282,10 +282,21 @@ def _payload(path, name=None):
     icon). ONE implementation, because `upload` and `upload_as` differ
     only in who they are attributed to and which credential opens the
     door — everything about what a folder IS has to be the same, or the
-    two start disagreeing about whether an icon rides along."""
+    two start disagreeing about whether an icon rides along.
+
+    THE ARCHIVE IS ROOTED AT THE SHOWN NAME, never the folder's own
+    basename. `untar` strips a leading segment equal to its DESTINATION,
+    and `save()` names the destination after the ITEM — so an archive
+    rooted at the basename only lines up while the two names agree, and
+    a folder `towers` uploaded as "WIP tower defense" expanded to
+    `WIP tower defense/towers/main.py`: the exact dead-app nesting the
+    strip was added to fix, back through the other door. Through
+    `safe_name` because that is what save() will actually call the
+    folder on the way back down."""
     kind = "folder" if _isdir(path) else "file"
-    data = tar_dir(path) if kind == "folder" else _read(path)
     shown = name or path.rstrip("/").split("/")[-1]
+    data = (tar_dir(path, root=safe_name(shown)) if kind == "folder"
+            else _read(path))
     icon = _icon_bytes(path) if kind == "folder" else None
     return data, kind, shown, icon
 
@@ -773,10 +784,15 @@ def _octal_chksum(h):
     return ("%06o" % total).encode() + b"\0 "
 
 
-def tar_dir(path):
-    """A whole directory as one ustar archive, in memory."""
+def tar_dir(path, root=None):
+    """A whole directory as one ustar archive, in memory.
+
+    `root` is the member prefix — every entry lands under `root/`, the
+    folder's own basename when nothing is passed. `_payload` passes the
+    item's shown name instead; see its docstring for why the two must
+    not disagree."""
     path = path.rstrip("/")
-    base = path.split("/")[-1]
+    base = root or path.split("/")[-1]
     out = bytearray()
     for rel, full in _walk(path):
         data = _read(full)
@@ -839,10 +855,16 @@ def untar(data, dest):
 
     **A LEADING SEGMENT THAT IS ALREADY `dest` IS DROPPED**, and without
     that the whole file board hands back apps that cannot start.
-    `tar_dir` roots every archive at the folder's OWN name — `trippy/`
-    for `trippy` — and `save()` then expands it under a destination
-    named after the item, so the two prefixes stacked up and a download
-    landed at `trippy/trippy/main.py`.
+    `tar_dir` roots every archive at a name — the folder's own, until
+    `_payload` learned to pass the item's — and `save()` then expands it
+    under a destination named after the item, so the two prefixes
+    stacked up and a download landed at `trippy/trippy/main.py`.
+
+    The comparison is against the destination's LAST SEGMENT, which is
+    the item's name — which is why `_payload` roots the archive at the
+    shown name too: rooted at the folder's basename, an upload made
+    under any other name missed this strip and nested one level deep
+    again, the same dead app by the other door.
 
     Nothing complained. `ui.app_folder` looks for `trippy/main.py`,
     found none, and fell through to `__import__("trippy")` on a
