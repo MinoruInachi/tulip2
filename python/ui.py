@@ -583,6 +583,7 @@ FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon",
                   "friend", "gamma9001", "midi", "midicontrol", "midimon",
                   "music", "nes", "net", "padtest", "paint", "parallax",
                   "pattern",
+                  "pipes",
                   "pixie", "prefs", "pulse", "rally", "recycle",
                   "servers", "settings",
                   "shaders", "solitaire",
@@ -713,7 +714,8 @@ def modules():
 FROZEN_APPS = ("amyboard", "atlas", "audioview", "editor", "files",
                "fontshow", "forest", "friend", "gamma9001",
                "midicontrol", "midimon", "nes", "padtest", "paint",
-               "parallax", "pattern", "pixie", "pulse", "rally", "recycle",
+               "parallax", "pattern", "pipes", "pixie", "pulse", "rally",
+               "recycle",
                "settings",
                "shaders",
                "solitaire",
@@ -2581,7 +2583,7 @@ LAUNCHER_GROUPS = (
                "voices")),
     ("Demos", ("fontshow", "forest", "padtest", "paint", "pulse",
                "shaders", "space", "textscale", "tweens", "widgets")),
-    ("Games", ("solitaire", "rally", "parallax", "nes")),
+    ("Games", ("solitaire", "rally", "pipes", "parallax", "nes")),
     # friend is deliberately NOT in Dev: writing an app by asking for
     # one is the machine's front door, not a developer tool, so it sits
     # on the root panel with settings and world.

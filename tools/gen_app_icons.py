@@ -244,6 +244,9 @@ PICKS = [
     ("midimon",     G % 38,  "a clipboard — a log of what arrived"),
     ("padtest",     G % 81,  "a gamepad"),
     ("paint",       G % 31,  "a palette"),
+    ("pipes",       "2d/Puzzle Pack 2/Pipes/Green/pipeGreen_01.png",
+                             "a green pipe elbow, out of the game's own "
+                             "pack — green so it reads on the grey bar"),
     ("pixie",       G % 27,  "a paintbrush, and the ORANGE one — editor "
                              "carries the marker and paint the palette"),
     ("parallax",    "2d/Space Shooter Remastered/playerShip1_blue.png",

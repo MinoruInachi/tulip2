@@ -211,6 +211,10 @@ module("shaders.py", base_path=APPS)
 # Klondike and Golf, with Kenney's deck baked into one atlas
 module("solitaire.py", base_path=APPS)
 module("card_assets.py", base_path=GEN)
+# Pipe Dream, with Kenney's Puzzle Pack 2 pipes baked into one atlas
+# (tools/gen_pipes.py: empty/filled shapes, start stubs, water head)
+module("pipes.py", base_path=APPS)
+module("pipes_assets.py", base_path=GEN)
 # the sprite demo (Kenney CC0 art)
 module("space.py", base_path=APPS)
 module("space_assets.py", base_path=EX)
