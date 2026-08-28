@@ -6365,6 +6365,30 @@ twice — "redefinition of enumerator", the failure this note already
 records. A full rebuild is ~9s for web now that both targets use every
 core, and it only fires when a driver header actually moved.
 
+**AND THE PRE-BUILT ARCHIVES HAVE THE SAME DISEASE ONE LAYER DOWN,
+which built a machine that crashed at boot on one laptop and nowhere
+else.** `build/amyweb` and `build/nesweb` are compiled by hand-rolled
+emcc rules outside every dependency tracker, and those rules named only
+the `.c` — so an amy submodule bump recompiled exactly the files git
+rewrote, and a file untouched upstream (`filters.c`) kept an object
+compiled against the OLD `amy.h`. One field added mid-struct
+(`amy_config_t` grew `ram_caps_oscs` in 1.2.145) shifts every later
+offset in `amy_global`, so the fresh `bus_reset` called the stale
+`filters_init`, which read `amy_global.bus` at the old offset —
+`amy_start` died with "memory access out of bounds", after the banner
+(printed before anything that can fail) and before `status` cleared, so
+`make test-web` said "never booted" over a console whose last line was
+the banner. CI deploys were fine, because a fresh checkout has no stale
+objects to mix — which is exactly what made it read as a harness bug.
+The object rules carry the headers as prerequisites now
+(`AMY_WEB_HDRS` / `NES_WEB_HDRS`); a checkout poisoned BEFORE the fix
+stays poisoned, since the stale objects are newer than the headers —
+`rm -rf build/amyweb build/libamy_web.a` once. Diagnosed with
+`JSFLAGS += --profiling-funcs` in the web variant, which keeps the wasm
+name section so a browser stack names C functions instead of
+`wasm-function[1164]` — worth remembering before the next black-box
+wasm crash.
+
 ## The iOS app
 
 `make ios-sim` and `make ios` build Tulip 5 as a real iPad/iPhone app —

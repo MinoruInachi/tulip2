@@ -1016,10 +1016,22 @@ AMY_WEB_CFLAGS := -std=gnu11 -Os -DNDEBUG -DAMY_WAVETABLE=1 -DGAMMA9001=1 \
 # One RULE per object rather than a shell loop, so -j applies: this is
 # twenty-odd translation units and drums_bin.c alone is 17 MB of C.
 # vpath is what lets one pattern rule serve both amy/src and amy/build.
+#
+# THE OBJECTS DEPEND ON THE HEADERS, and forgetting that built a machine
+# that crashed at boot on one laptop and nowhere else. A submodule bump
+# rewrites only the .c files that CHANGED, so a file untouched upstream
+# (filters.c) kept its old object — compiled against the old amy.h. One
+# field added mid-struct upstream (amy_config_t grew ram_caps_oscs in
+# 1.2.145) shifts every later offset in amy_global, so the stale
+# filters_init read amy_global.bus at the old offset and amy_start died
+# with "memory access out of bounds" — a MIXED-LAYOUT archive, invisible
+# to a clean checkout (CI deploys were fine) and blamed on the browser.
+# Any header moving rebuilds every object, which -j prices at seconds.
+AMY_WEB_HDRS := $(wildcard $(AMY)/src/*.h)
 AMY_WEB_OBJ := $(addprefix build/amyweb/,$(notdir $(AMY_WEB_SRC:.c=.o)))
 vpath %.c $(AMY)/src $(AMY)/build
 
-build/amyweb/%.o: %.c
+build/amyweb/%.o: %.c $(AMY_WEB_HDRS)
 	@mkdir -p build/amyweb
 	@echo "  EMCC $(<F)"
 	@emcc $(AMY_WEB_CFLAGS) -c $< -o $@
@@ -1053,6 +1065,10 @@ NES_WEB_CFLAGS := -std=gnu11 -Os -DNDEBUG \
 # above, and this is 58 translation units. vpath is what lets one pattern rule
 # serve five source directories; every basename across them is unique, which
 # is what makes notdir safe here.
+# The same header rule as amy's archive above, for the same stale-object
+# reason: nofrendo's headers all live in include/, and nes_host.c is the
+# one member that reaches into drivers/ (nes_host.h).
+NES_WEB_HDRS := $(wildcard drivers/nofrendo/include/*.h) drivers/nes_host.h
 NES_WEB_OBJ := $(addprefix build/nesweb/,$(notdir $(NES_WEB_SRC:.c=.o)))
 # `drivers` is deliberately NOT on this vpath. drivers/nes.c and
 # drivers/nofrendo/nes/nes.c share a basename, so a vpath that saw both would
@@ -1062,12 +1078,12 @@ NES_WEB_OBJ := $(addprefix build/nesweb/,$(notdir $(NES_WEB_SRC:.c=.o)))
 vpath %.c drivers/nofrendo drivers/nofrendo/cpu drivers/nofrendo/nes \
 	drivers/nofrendo/mappers drivers/nofrendo/sndhrdw
 
-build/nesweb/nes_host.o: drivers/nes_host.c
+build/nesweb/nes_host.o: drivers/nes_host.c $(NES_WEB_HDRS)
 	@mkdir -p build/nesweb
 	@echo "  EMCC nes_host.c"
 	@emcc $(NES_WEB_CFLAGS) -c $< -o $@
 
-build/nesweb/%.o: %.c
+build/nesweb/%.o: %.c $(NES_WEB_HDRS)
 	@mkdir -p build/nesweb
 	@echo "  EMCC $(<F)"
 	@emcc $(NES_WEB_CFLAGS) -c $< -o $@

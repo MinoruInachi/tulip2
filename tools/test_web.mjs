@@ -27,7 +27,7 @@
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { accessSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -187,7 +187,15 @@ async function main() {
       ).catch(() => false);
     }
     check(booted, "the page boots Tulip");
-    if (!booted) throw new Error("never booted: " + page.console.slice(-10).join(" | "));
+    // A boot that dies in C throws a JS RuntimeError out of the page's
+    // own boot() — captured in page.errors and nowhere else. Printing
+    // only the console here once cost a whole diagnosis: the banner
+    // prints EARLY (before anything that can fail), so a console that
+    // ends with the banner reads as "booted fine, detection raced" when
+    // the truth was `amy_start` faulting two lines later.
+    if (!booted) throw new Error("never booted: "
+      + page.console.slice(-10).join(" | ")
+      + (page.errors.length ? "\nJS exceptions:\n" + page.errors.join("\n") : ""));
 
     // The banner is what proves the boot went all the way through
     // fs.setup() and prefs.load(); it is printed to the console.
@@ -418,7 +426,10 @@ async function main() {
       "import nes, c_nes, c_amy, ui, surfer",
       "app = nes.Nes()",
       "app.present()",
-      "print('ARMED', c_nes.audio_osc(app.oscs.osc(0)))",
+      // Any n >= 0 arms; the raw osc number stopped meaning anything
+      // when Oscs moved inside a synth (the web hook recognises the
+      // EXT osc by its wave) -- this is the same call _set_audio makes.
+      "print('ARMED', c_nes.audio_osc(0))",
       "print('MODE', app.audio_mode)",
       "_b0 = c_amy.blocks()",
       "_t0 = c_nes.audio_taken()",
@@ -614,6 +625,11 @@ async function main() {
     // one has.
     let world = null;
     try {
+      // A FRESH STORE EVERY RUN, test-world-api's own discipline: the
+      // register below is of a fixed name, so a store surviving from the
+      // last run answers it "name taken" and all three checks fail on a
+      // build that is fine.
+      await rm(WORLD_DIR, { recursive: true, force: true });
       world = spawn(PY, ["-m", "uvicorn", "world_api:app", "--host",
                          "127.0.0.1", "--port", String(WORLD_PORT)],
                     { cwd: join(ROOT, "server"),
