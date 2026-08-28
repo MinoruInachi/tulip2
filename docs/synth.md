@@ -266,7 +266,7 @@ dies in.
 
 | name | value | notes |
 |---|---|---|
-| `synth.amy` | amy module, or `_NoAmy` | how apps name constants (`synth.amy.PCM`) without importing amy themselves |
+| `synth.amy` | the amy module | how apps name constants (`synth.amy.PCM`) without importing amy themselves |
 | `FIRST_SYNTH` | 17 | 0/1/2/10 are AMY's defaults; 1..16 are MIDI channels — allocating from 17 keeps a plugged-in keyboard working |
 | `FIRST_KIT` | 384 | where amy's baked drum-kit bank starts |
 
