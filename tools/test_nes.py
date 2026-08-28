@@ -496,15 +496,20 @@ def main():
     ui.release_frame_rate()
 
     say("== zoom ==")
-    at2 = (app.spr.x_pos, app.spr.y_pos)
-    app.zoom = 1
-    app._place()
-    if (app.spr.x_pos, app.spr.y_pos) == at2:
-        _fail("zoom did not move the sprite")
-    if app.spr.scale != 1.0:
-        _fail("zoom did not reach the sprite's scale")
+    # The app now BOOTS at 1x (ZOOM_DEFAULT), so the move worth asserting is
+    # up to 2x and back -- the old version zoomed 2 -> 1 and went stale the
+    # day the default changed, failing on a _place() that was correct.
+    at1 = (app.spr.x_pos, app.spr.y_pos)
     app.zoom = 2
     app._place()
+    if (app.spr.x_pos, app.spr.y_pos) == at1:
+        _fail("zoom did not move the sprite")
+    if app.spr.scale != 2.0:
+        _fail("zoom did not reach the sprite's scale")
+    app.zoom = 1
+    app._place()
+    if (app.spr.x_pos, app.spr.y_pos) != at1:
+        _fail("zooming back did not restore the sprite")
     say("   ok -- 2x and 1x place differently")
 
     say("== quitting gives it back ==")
