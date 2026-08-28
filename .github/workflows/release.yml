@@ -223,12 +223,22 @@ jobs:
           security delete-keychain "$KC" 2>/dev/null || true
           echo "$MACOS_CERT_P12" | base64 -d > "$RUNNER_TEMP/cert.p12"
           security create-keychain -p ci "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
           security unlock-keychain -p ci "$KC"
           security import "$RUNNER_TEMP/cert.p12" -k "$KC" \
             -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
           rm "$RUNNER_TEMP/cert.p12"
           security set-key-partition-list -S apple-tool:,apple: -s -k ci \
             "$KC" >/dev/null
+          # codesign takes the CERTIFICATE from --keychain but resolves
+          # its PRIVATE KEY through the user search list — off the list
+          # the sign dies errSecInternalComponent (first run on the
+          # mini did). Prepend, keep the original to restore in the
+          # cleanup step, and never touch the default.
+          security list-keychains -d user | tr -d '" ' \
+            > "$RUNNER_TEMP/keychains.orig"
+          security list-keychains -d user -s "$KC" \
+            $(cat "$RUNNER_TEMP/keychains.orig")
           # The HASH, not the name: the mini's own login keychain holds
           # the same Developer ID identity, so signing by name is
           # "ambiguous" across keychains. The SHA-1 fingerprint names
@@ -259,9 +269,14 @@ jobs:
 
       - name: drop the keychain
         # always(): a failed sign must not leave a credentialed
-        # keychain sitting on the mini.
+        # keychain on the mini's search list — or on its disk.
         if: ${{ always() && env.MACOS_CERT_P12 != '' }}
-        run: security delete-keychain "$RUNNER_TEMP/release.keychain-db" 2>/dev/null || true
+        run: |
+          if [ -s "$RUNNER_TEMP/keychains.orig" ]; then
+            security list-keychains -d user -s \
+              $(cat "$RUNNER_TEMP/keychains.orig")
+          fi
+          security delete-keychain "$RUNNER_TEMP/release.keychain-db" 2>/dev/null || true
 
       - name: notarize and staple
         # notarytool takes the same App Store Connect API key testflight
