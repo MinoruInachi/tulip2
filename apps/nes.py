@@ -903,11 +903,13 @@ class Nes(ui.App):
         self.audio_mode = mode
         for m, led in self._audio_leds.items():
             led.value = 1.0 if m == mode else 0.12
-        # Tell c_nes which oscillator direct audio rides on -- the web
-        # build's trigger is per-oscillator and cannot guess the number
-        # (nes_audio.h). -1 while the simulation is up, so only one of the
-        # two is ever feeding the mixer.
-        c_nes.audio_osc(self.oscs.osc(0) if mode == "direct" else -1)
+        # Arm or disarm c_nes's direct path. The web build's trigger is
+        # per-oscillator and finds ours by its AUDIO_EXT0 wave
+        # (nes_audio.h) -- synth.py no longer hands out raw osc numbers,
+        # so there is no number to pass, only armed (0) or not (-1).
+        # -1 while the simulation is up, so only one of the two is ever
+        # feeding the mixer.
+        c_nes.audio_osc(0 if mode == "direct" else -1)
 
         if mode == "amy":
             self.oscs.send(0, vel=0)

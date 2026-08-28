@@ -3455,7 +3455,7 @@ Where the numbers come from, and why:
 | | range | why |
 |---|---|---|
 | synths | **17+** | 0/1/2/10 are AMY's `default_synths`, and `amy_midi.c` routes MIDI channel *n* straight at synth *n* — an allocator handing out 5 would answer to a plugged-in keyboard. This is also why `voices.py` (which IS a MIDI-channel keyboard) needs no port |
-| oscs | **top-down** | AMY's voice allocator scans up from `AMY_OSCS/2` and from 0 (patches.c), so raw oscs are safest at the far end. Best-effort only: AMY does not know an osc is spoken for and will still hand out a busy one when the pool is dry |
+| oscs | **amy's own** | nothing hands out a raw osc number any more: an `Oscs(n)` block is an AMY synth underneath (`num_voices=1, oscs_per_voice=n`, no patch — amy's documented reserve-without-configuring shape) and a send is `synth=N, osc=i`, i relative to the voice. amy places the physical oscs itself, so its allocator and synth.py cannot disagree about who owns one — the old top-down carve of the pool's far end was a bet, not a contract |
 | slots | **0+, contiguous** | 1024 (amy's default is 256; the drivers raise it) |
 | buses | **1..15, one per TAG** | 16 (amy's default is 4; the drivers raise it). Bus 0 is the machine's shared default — REPL sends, the default synths, a plugged-in MIDI keyboard, adopted synths. Keyed by NAME so an app restart reuses its bus instead of leaking one per cycle; lowest number first, because amy's per-block sweep runs 0 up to the highest bus ever touched. Pool dry: one printed complaint and the app plays through bus 0 |
 
@@ -3966,13 +3966,13 @@ Other pieces:
   gamma9001's drum hits were the case it was written for, and they are
   eight Synths now (below) — but it is what a PCM one-shot run wants and
   it is the half of Oscs that a standing voice like tb303's is not.
-- **With no AMY at all** every allocation still succeeds and every send
-  is dropped, so an app has ONE code path instead of `if not SND: return`
-  down every function. `synth.amy` is amy's constants when there are any
-  and a zero-returning stand-in when there are not, so an app can name
-  `amy.PCM` without importing a package the build does not ship. (No
-  target is in that state today — web has AMY now too — but the path is
-  what makes a headless test and a stripped build possible.)
+- **Every user of synth has an AMY now, and the no-AMY degradation path
+  is GONE** — every target ships the binding, and a machine that
+  allocates happily while silently making no sound was a worse failure
+  than the ImportError that now says so. `synth.live()` survives as an
+  always-True shim because shipped apps and World downloads still call
+  it as a gate (`SND = synth.live()`), and `synth.amy` is still how an
+  app names `amy.PCM` without importing amy itself.
 - `synth.report()` prints who holds what. `synth.reset()` runs at boot,
   which is what makes a SOFT RESET clean: Ctrl-D throws away every Python
   object, so the registry comes back empty while AMY — in C — still holds
@@ -3982,6 +3982,9 @@ Measured with both apps up (`make test-synth`): gamma9001 slots 0..127
 and oscs 1016..1023, parallax synths 17/18/19 + adopted 10, slots
 128..241 (114, the same count as before) and oscs 1009..1015. No
 overlap; the switch cycle deletes 114 and writes back exactly 114.
+(Those OSC NUMBERS describe the old top-down carve and cannot recur —
+an Oscs block sits on a synth number now and amy places its oscs — but
+the overlap and symmetry properties are unchanged and still asserted.)
 
 **Those osc numbers are gamma9001's OLD shape** and the paragraph is
 kept as it was last measured. It now holds eight SYNTHS (one per

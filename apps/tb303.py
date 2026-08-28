@@ -210,13 +210,14 @@ def snd_step(st):
     note = s[0] + state["transpose"]
     ph = state["phase"]        # step 0 is on the machine's shared downbeat
     seq.set(st * 2, tick=ph + st * TICK, period=LOOP,
-            osc=voice.osc(0), note=note, vel=1.0 if s[1] else 0.55,
+            synth=voice.number, osc=0, note=note,
+            vel=1.0 if s[1] else 0.55,
             portamento=SLIDE_MS if sliding_in else 0)
     if hold:
         seq.clear(st * 2 + 1)
     else:
         seq.set(st * 2 + 1, tick=ph + st * TICK + GATE, period=LOOP,
-                osc=voice.osc(0), vel=0)
+                synth=voice.number, osc=0, vel=0)
 
 
 def snd_pattern():

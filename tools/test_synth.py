@@ -100,7 +100,7 @@ def spans(kind):
     return out
 
 
-for kind in ("seq", "oscs"):
+for kind in ("seq",):
     by_tag = spans(kind)
     names = sorted(by_tag.keys())
     clash = []
@@ -112,7 +112,11 @@ for kind in ("seq", "oscs"):
                                             sorted(both)[:8]))
     check("no %s overlap between apps" % kind, not clash, "; ".join(clash))
 
-nums = [a.number for a in synth.owned() if a.kind == "synth"]
+# An Oscs block is a synth underneath now (num_voices=1,
+# oscs_per_voice=count), so "no two apps share an oscillator" IS "no two
+# holders share a synth number" -- amy places the oscs inside each
+# voice, and it cannot collide with itself.
+nums = [a.number for a in synth.owned() if a.kind in ("synth", "oscs")]
 check("no synth number handed out twice", len(nums) == len(set(nums)),
       str(nums))
 check("allocated synths clear of MIDI channels 1..16",
@@ -120,9 +124,10 @@ check("allocated synths clear of MIDI channels 1..16",
 
 lim = synth.limits()
 oscs = [o for o in synth.owned() if o.kind == "oscs"]
-check("every osc inside the pool",
-      all(o.base >= 0 and o.base + o.count <= lim["oscs"] for o in oscs),
-      "%s pool=%d" % ([(o.base, o.count) for o in oscs], lim["oscs"]))
+check("every Oscs block on a real synth number, count inside the pool",
+      all(synth.FIRST_SYNTH <= o.number < lim["synths"]
+          and 1 <= o.count <= lim["oscs"] for o in oscs),
+      "%s pool=%d" % ([(o.number, o.count) for o in oscs], lim["oscs"]))
 
 # ---- 1b. each app on a BUS of its own -----------------------------------
 gb, pb = synth.bus_of("gamma9001"), synth.bus_of("parallax")
@@ -201,12 +206,14 @@ check("...and its filter shape, and the new cutoff",
 del sent[:]
 before_all = len(synth.owned())
 # Count what parallax actually holds rather than hardcoding it: an app is
-# free to change its instrument list (the laser stopped being a Synth and
-# became a raw osc), and a fixed number here fails for that rather than
-# for anything being wrong. An adopted synth is NOT freed — it belongs to
+# free to change its instrument list, and a fixed number here fails for
+# that rather than for anything being wrong. An Oscs block counts too --
+# it is a synth underneath now, and release hands its voice back with
+# the same num_voices=0. An adopted synth is NOT freed — it belongs to
 # the machine — so it does not count.
 want_freed = len([a for a in synth.owned("parallax")
-                  if a.kind == "synth" and not isinstance(a, synth.Adopted)])
+                  if a.kind in ("synth", "oscs")
+                  and not isinstance(a, synth.Adopted)])
 [s for s in ui.apps() if s.name == "parallax"][0].quit()
 check("parallax holds nothing after quit", not synth.owned("parallax"),
       str(synth.owned("parallax")))

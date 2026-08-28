@@ -43,7 +43,8 @@ instead.
 Three pools, because a real app needs all three:
 
     Synth(polyphony=n)   an AMY instrument — notes, patches, polyphony
-    Oscs(n)              raw oscillators — PCM one-shots, noise beds
+    Oscs(n)              n oscillators inside one private AMY synth —
+                         PCM one-shots, noise beds, per-frame voices
     Seq(n)               sequencer slots ("tags") — a pattern in C
 
 Each takes a `tag`: a label, normally the app's name. A Group is that
@@ -91,26 +92,31 @@ WHERE THE NUMBERS COME FROM
 
     synths   17.. -- 0, 1, 2 and 10 are AMY's default synths, and 1..16
                      are the MIDI channels, so an allocator that handed
-                     out 5 would answer to a MIDI keyboard.
-    oscs     top-down -- AMY gives a synth's voices oscs from the middle
-                     and the bottom (patches.c scans from AMY_OSCS/2 and
-                     from 0), so raw oscs are safest at the far end.
-                     Best-effort only: AMY does not know an osc is
-                     spoken for, and will still hand out a busy one when
-                     the pool is full.
+                     out 5 would answer to a MIDI keyboard. An Oscs block
+                     takes a number out of this pool too — it IS a synth
+                     underneath, one voice of `count` oscillators.
+    oscs     amy's -- NOTHING HERE HANDS OUT A RAW OSC NUMBER ANY MORE.
+                     Every oscillator on the machine belongs to some
+                     synth's voice, amy places it, and an app addresses
+                     `synth=n, osc=i` with i relative to the voice. The
+                     old top-down carve of the pool's far end was a bet
+                     that amy's own allocator would never reach it — a
+                     bet, not a contract, and it is gone.
     slots    0.. -- contiguous blocks.
 
 The ceilings are the running AMY's, read once from `c_amy.limits()`.
 tulip5 sizes the pools the same on device and desktop (1024 oscs, 192
 voices) so that an app allocating here behaves the same in both places —
-amy's own defaults are 250/64, which is how parallax's hardcoded osc 900
-was fine on the P4 and off the end of the pool on a mac. The voice count
-is sized to the osc pool (a voice costs oscs_per_voice oscs, so 1024
-oscs run dry around 204 Juno voices), not to any limit of amy's.
+amy's own defaults are 250/64. The voice count is sized to the osc pool
+(a voice costs oscs_per_voice oscs, so 1024 oscs run dry around 204 Juno
+voices), not to any limit of amy's.
 
-WITH NO AMY (web, or a desktop build without c_amy) every allocation
-still succeeds and every send is dropped, so an app has one code path
-rather than `if not SND: return` down every function.
+EVERY USER OF THIS MODULE HAS AN AMY. The old no-AMY degradation path —
+allocations succeed, sends dropped — is gone: no target ships without
+the binding any more, and a machine that silently makes no sound is a
+worse failure than an import error that says so. `live()` survives as an
+always-True shim because shipped apps (and World downloads) still call
+it as a gate.
 """
 
 import sys
@@ -145,40 +151,25 @@ _tulip_claimed = "tulip" in sys.modules
 if not _tulip_claimed:
     sys.modules["tulip"] = _NotTulipcc()
 try:
+    # Every target ships these. A build where they are missing is a
+    # build error, and raising here — with the real ImportError under
+    # it — beats a machine that allocates happily and never sounds,
+    # which is what the old degradation path amounted to.
     import c_amy
     import amy
-    _live = bool(c_amy.start())
-except (ImportError, AttributeError):
-    c_amy = None
-    amy = None
-    _live = False
 finally:
     if not _tulip_claimed:
         del sys.modules["tulip"]
 
-
-class _NoAmy:
-    """Stand-in so an app can name a wave (`synth.amy.PCM`) on a build
-    that has no amy package at all — the web one. Nothing is being sent
-    there anyway, so the value never has to be right; it only has to
-    exist instead of raising halfway through building a screen."""
-
-    def __getattr__(self, name):
-        return 0
-
+c_amy.start()
 
 # amy's constants, reachable from an app that must not `import amy`
 # itself: synth.amy.PCM, synth.amy.SINE, synth.amy.FILTER_LPF...
-if amy is None:
-    amy = _NoAmy()
-    _wire = None
-else:
-    _wire = amy
+_wire = amy
 
 # The don't-print-note-warnings bit every Synth here sends (see
 # Synth.send). Read off amy where it has the name, with the number as
-# the fallback because _NoAmy answers 0 for everything and 0 is the
-# opposite of the flag.
+# the fallback for an amy that predates the constant.
 _NO_NOTE_WARN = getattr(amy, "SYNTH_FLAGS_NO_NOTE_WARNINGS", 0) or 8
 
 # The two bits that make a kit a kit (see DrumSynth): notes route
@@ -197,24 +188,26 @@ FIRST_KIT = 384
 # drums — is unsettled; the half-built voices app is meant to own it.)
 FIRST_SYNTH = 17
 
-# Fallbacks for a build with no AMY at all. limits() overwrites them
-# from the running machine, so these only have to match what the drivers
-# ask for — see drivers/amy_desktop.c. `pcm` is the size of the ROM
-# sample bank amy was BAKED with rather than a config field: 24 with
-# -DGAMMA9001 (the TR-808 set plus five wavetables), 16 without, and a
-# build that got the wrong one plays gamma9001's kit as wavetable data.
+# Fallbacks for firmware whose c_amy predates limits(). These only have
+# to match what the drivers ask for — see drivers/amy_desktop.c. `pcm`
+# is the size of the ROM sample bank amy was BAKED with rather than a
+# config field: 24 with -DGAMMA9001 (the TR-808 set plus five
+# wavetables), 16 without, and a build that got the wrong one plays
+# gamma9001's kit as wavetable data.
 _LIMITS = {"oscs": 1024, "voices": 192, "synths": 64, "slots": 1024,
            "buses": 16, "pcm": 24}
-if _live:
-    try:
-        _LIMITS = c_amy.limits()
-    except AttributeError:
-        pass            # older firmware: the defaults above are amy's own
+try:
+    _LIMITS = c_amy.limits()
+except AttributeError:
+    pass                # older firmware: the defaults above are amy's own
 
 
 def live():
-    """Is there an AMY to talk to? Allocation works either way."""
-    return _live
+    """Always True now — every build ships AMY, and importing this module
+    on one that does not is an ImportError rather than a silent machine.
+    Kept because shipped apps and World downloads still call it as a
+    gate (`SND = synth.live()`)."""
+    return True
 
 
 def limits():
@@ -227,7 +220,7 @@ def send(**kw):
     """An AMY message that belongs to nobody: tempo, volume, reverb,
     sequencer_run, reset. These really are machine-wide — there is one
     tempo and one reverb — so they are not allocated, just passed
-    through, and dropped when there is no AMY to hear them.
+    through.
 
     Two of them are sharper than they look, because tulip5 runs several
     apps at once and they are meant to play TOGETHER:
@@ -417,13 +410,7 @@ def patch(*msgs):
     Built ONCE, at construction or on a sample change — `amy.message()`
     costs ~550 us on the P4X (it slices the keyword map twice per
     argument and every number allocates on a PSRAM heap), which is
-    nothing on a button press and would be real per note.
-
-    With no amy package at all this answers "" rather than raising:
-    nothing is being sent on that build anyway, and a screen must
-    still build. See _NoAmy."""
-    if _wire is None:
-        return ""
+    nothing on a button press and would be real per note."""
     return "".join(_wire.message(**m) for m in msgs)
 
 
@@ -441,8 +428,6 @@ def amy_state(number):
     It was unreadable on a Tulip until the C binding behind it stopped
     being a stub: `amy.get_synth_commands()` worked under CPython amy
     and answered '' on every device."""
-    if _wire is None:
-        return []
     try:
         return list(_wire._get_synth_commands(int(number), True))
     except Exception:                                 # noqa: BLE001
@@ -484,39 +469,31 @@ def fx_level(number, code="k"):
 def soon(offset=0):
     """The earliest tick a write can safely land on, plus `offset`.
 
-    **SCHEDULING AT THE CURRENT TICK IS SILENTLY DROPPED**, which is
-    the whole reason this exists. amy plays an OVERDUE absolute tick
-    immediately rather than dropping it — but the tick you are
-    standing on is not overdue, it is spent, and an event written
-    there never fires. Measured, rendering offline, on a two-note
-    effect whose second note was four ticks after the first:
+    A tick at or behind the playhead is NOT dropped any more — since
+    amy #1036 ("past-ticks-play-now", in the pinned amy) a due or
+    overdue one-off plays IMMEDIATELY instead of being silently lost,
+    which is what un-broke the arpeggiator case that motivated this
+    function's first draft. What the margin buys now is that the event
+    fires AT THE TICK YOU MEANT rather than "right now, a little late":
+    an effect whose second note rides `t + ms_ticks(45)` keeps its
+    45 ms only if `t` itself is still in the future when the write
+    lands.
 
-        seq_tick() + 0  ->  the FIRST NOTE IS GONE, only the second
-        seq_tick() + 1  ->  both
-        seq_tick() + 2  ->  both, with a tick of margin
+    So every app that schedules anything writes `soon()` instead of
+    `seq_tick()` by hand. IT IS NOT CALLED `next_seq_tick`, because
+    what a caller wants is not "the next tick", it is "the soonest
+    tick I am allowed to write" — `ui.soon()`'s sense of the word, one
+    module over. The margin is `_LEAD`, the same number downbeat(),
+    Ticks and Seq already clamp to, because two answers to one
+    question is how they start disagreeing.
 
-    So every app that schedules anything was writing `seq_tick() +
-    _LEAD` by hand — six places in this module alone — and getting it
-    wrong costs a note with no error anywhere. This is that
-    arithmetic, named.
-
-    IT IS NOT CALLED `next_seq_tick`, because +1 is the answer that
-    barely works and the name would be a lie the day the margin
-    changes. What a caller wants is not "the next tick", it is "the
-    soonest tick I am allowed to write" — `ui.soon()`'s sense of the
-    word, one module over. The margin is `_LEAD`, the same number
-    downbeat(), Ticks and Seq already clamp to, because two answers to
-    one question is how they start disagreeing.
-
-    WHY A MARGIN AT ALL, given +1 measured fine: that measurement was
-    an offline render, where no time passes between reading the clock
-    and the event landing. On a live machine the tick advances as
-    AUDIO renders, on another thread, while the caller is still
-    formatting its message — 58 us of laptop for a four-event effect
-    against an 11.6 ms tick, but a PSRAM heap, a GC pass or a slow
-    frame can all straddle a boundary, and landing one tick late is
-    exactly the case above. One tick of margin costs 11.6 ms nobody
-    can hear.
+    WHY A MARGIN AT ALL: the tick advances as AUDIO renders, on
+    another thread, while the caller is still formatting its message —
+    58 us of laptop for a four-event effect against an 11.6 ms tick,
+    but a PSRAM heap, a GC pass or a slow frame can all straddle a
+    boundary, and an event that lands behind the playhead plays early
+    (immediately) instead of on its tick. One tick of margin costs
+    11.6 ms nobody can hear.
 
         t = synth.soon()
         s.send(note=83, vel=1, ticks=t)
@@ -636,15 +613,13 @@ def ticks_ms():
     """AMY's millisecond clock — a time base that advances as audio is
     rendered rather than as frames go by. NOT a way to schedule anything:
     amy dropped `time=` in 1.2.111 and the sequencer's `ticks=` is the
-    only scheduling primitive there is now (see Seq). 0 with no AMY, so
-    a caller reading it as a clock needs a fallback."""
-    return c_amy.ticks_ms() if _live else 0
+    only scheduling primitive there is now (see Seq)."""
+    return c_amy.ticks_ms()
 
 
 def seq_tick():
-    """The C sequencer's current tick (48 PPQ) — where a playhead goes.
-    0 with no AMY, so a UI has to have its own fallback clock."""
-    return c_amy.seq_tick() if _live else 0
+    """The C sequencer's current tick (48 PPQ) — where a playhead goes."""
+    return c_amy.seq_tick()
 
 
 # ---------------------------------------------------------------- registry
@@ -761,18 +736,14 @@ def wire(*msgs):
     writing a second copy of AMY's grammar and keeping it in step.
 
     Batched, so N of them cost one call and not N (worth about 2x on the
-    P4X — the note on _send_raw_batch has the measurement), and dropped
-    when there is no AMY, like every other send here, so an app has one
-    code path."""
+    P4X — the note on _send_raw_batch has the measurement)."""
     _send_raw_batch(msgs)
 
 
 def _send(**kw):
-    """Every wire message this module sends goes through here, so a build
-    with no AMY is a build where allocation still works and nothing
-    makes a sound."""
-    if _live:
-        _wire.send(**kw)
+    """Every keyword message this module sends goes through here — one
+    funnel, so the tuple coercion in _message() covers all of it."""
+    _wire.send(**kw)
 
 
 # A wire message is self-terminating (amy.message() returns "...Z"), so N
@@ -879,12 +850,23 @@ def _schedules(m):
 #
 # INSTALLED OVER amy.message BELOW, so this is not just synth.py's fast
 # path: every amy.send() anywhere on the machine goes through it.
-_fast_message = getattr(c_amy, "message", None) if _live else None
-_py_message = _wire.message if _live else None
+_fast_message = getattr(c_amy, "message", None)
+_py_message = _wire.message
 
 
 def _message(**kw):
-    """Build one wire message, in C where that is exact."""
+    """Build one wire message, in C where that is exact.
+
+    A TUPLE IS COERCED TO A LIST FIRST, for every list-shaped argument
+    (`ticks`, `reverb`, `eq`...): amy's Python encoder str()s a tuple
+    whole — parens and all — and the parser then reads garbage, with no
+    error at either end. That is amy's bug to fix properly
+    (shorepine/amy), but this function is the one funnel every message
+    on the machine passes through, so coercing here closes the trap for
+    every caller today."""
+    for k in kw:
+        if isinstance(kw[k], tuple):
+            kw[k] = list(kw[k])
     if _fast_message is not None:
         m = _fast_message(**kw)
         if m is not None:
@@ -895,8 +877,7 @@ def _message(**kw):
 # The install. _py_message was captured FIRST and the fallback goes to it
 # by name, not through amy.message -- otherwise the fallback would find
 # this function again and recurse until the stack ran out.
-if _live:
-    _wire.message = _message
+_wire.message = _message
 
 
 def _send_raw_batch(wires):
@@ -908,8 +889,6 @@ def _send_raw_batch(wires):
     the check lives here rather than at the four call sites because
     getting it wrong is silent. Callers that never schedule — wire(),
     _send_batch — pay one string compare a message for that."""
-    if not _live:
-        return
     buf, n = [], 0
     for m in wires:
         if m is None:
@@ -931,8 +910,6 @@ def _send_raw_batch(wires):
 
 def _send_batch(msgs):
     """Send an iterable of amy kwargs dicts in as few calls as possible."""
-    if not _live:
-        return
     _send_raw_batch(_message(**kw) for kw in msgs)
 
 
@@ -990,13 +967,27 @@ class _Alloc:
 
 # ------------------------------------------------------------------ synths
 def _synths_in_use():
-    """number -> holder, for both allocated and adopted synths: the
-    allocator must step over an adopted one too."""
+    """number -> holder, for everything occupying a synth number: the
+    allocator must step over an adopted one, and over an Oscs block —
+    which is a synth underneath (one voice of `count` oscillators)."""
     used = {}
     for a in _owned:
-        if a.kind in ("synth", "adopted"):
+        if a.kind in ("synth", "adopted", "oscs"):
             used[a.number] = a
     return used
+
+
+def _free_synth_number(used):
+    """The lowest free synth number, or MemoryError with the pool dry.
+    One walk shared by Synth and Oscs, because two copies of an
+    allocation rule is how they start disagreeing."""
+    number = FIRST_SYNTH
+    while number in used:
+        number += 1
+    if number >= _LIMITS["synths"]:
+        raise MemoryError("no free AMY synth (%d in use, max %d)"
+                          % (len(used), _LIMITS["synths"]))
+    return number
 
 
 class Synth(_Alloc):
@@ -1047,12 +1038,7 @@ class Synth(_Alloc):
             raise ValueError("polyphony must be 1..32")
         used = _synths_in_use()
         if number is None:
-            number = FIRST_SYNTH
-            while number in used:
-                number += 1
-            if number >= _LIMITS["synths"]:
-                raise MemoryError("no free AMY synth (%d in use, max %d)"
-                                  % (len(used), _LIMITS["synths"]))
+            number = _free_synth_number(used)
         elif number in used:
             raise ValueError("synth %d is held by '%s'"
                              % (number, used[number].tag))
@@ -1437,109 +1423,116 @@ def adopt(number, tag=None):
 
 
 # -------------------------------------------------------------------- oscs
-def _osc_blocks():
-    return [a for a in _owned if a.kind == "oscs"]
-
-
 class Oscs(_Alloc):
-    """A contiguous run of `count` raw oscillators.
+    """`count` oscillators inside ONE private AMY synth.
 
         o = synth.Oscs(8, tag="gamma9001")
         o.send(3, wave=amy.PCM, preset=19, note=60, vel=0.8)
-        o.osc(3)            # the AMY number, for a ticks= message
         o.off(3)
         o.release()
 
-    Indices are 0..count-1; the AMY numbers behind them are none of the
-    app's business.
+    Indices are 0..count-1 and they are RELATIVE — an app never sees a
+    machine-wide oscillator number, because there is nothing safe to do
+    with one. Underneath this is an ordinary AMY synth (`num_voices=1,
+    oscs_per_voice=count`, no patch — amy reserves the oscs without
+    configuring them, patches.c's own documented shape), and a send is
+    `amy.send(synth=self.number, osc=i, ...)`: amy resolves the voice's
+    base osc itself, so its allocator and this module can never disagree
+    about who owns an oscillator. That replaces the old scheme, which
+    carved raw numbers off the top of the pool and HOPED amy's voice
+    allocator never climbed that high — a bet, not a contract.
+
+    A sequencer event aimed at one of these carries the same address:
+    `seq.set(i, synth=o.number, osc=3, note=60, vel=1)` — tb303's
+    pattern is written exactly that way.
 
     What each index has been told is remembered and ACCUMULATED, because
-    a raw osc is a standing thing that messages nudge — parallax's engine
-    is one `wave=NOISE, freq, filter_type, resonance` at startup and then
-    `filter_freq, vel` every frame. So mute() can silence the whole run
-    and unmute() rebuild it from the merged state. off() forgets, so a
-    voice that stopped for a reason stays stopped.
+    an osc here is a standing thing that messages nudge — parallax's
+    engine is one `wave=NOISE, freq, filter_type, resonance` at startup
+    and then `filter_freq, vel` every frame. So mute() can silence the
+    whole run and unmute() rebuild it from the merged state. off()
+    forgets, so a voice that stopped for a reason stays stopped. (amy
+    can also answer the cumulated state itself now that the oscs live
+    in a synth — `yield_synth_commands`, what amy_state() reads — but
+    the record stays HERE: the web build has no binding for that read,
+    and off()'s deliberate forgetting is a fact about intent that a
+    state dump cannot carry.)
 
     oneshot=True for a run that RETRIGGERS instead — a PCM one-shot,
     where each send is a drum being struck. Nothing is remembered and
     unmute() stays quiet, rather than playing one phantom hit of
-    whatever was last tapped. (This was gamma9001's shape; its channels
-    are Synths patched to their samples now, which is the better answer
-    when a sound is a THING an instrument holds rather than a message.
-    An osc is still right for a voice you nudge per frame.)"""
+    whatever was last tapped."""
 
     kind = "oscs"
 
     def __init__(self, count, tag=None, oneshot=False):
-        top = _LIMITS["oscs"]
-        # AMY's voice allocator scans up from AMY_OSCS/2 and from 0, so
-        # the top of the pool is the last place it looks. Walk our own
-        # blocks downward, stepping below any this one would overlap.
-        base = top - count
-        for blk in sorted(_osc_blocks(), key=lambda b: -b.base):
-            if base < blk.base + blk.count and base + count > blk.base:
-                base = blk.base - count
-        if base < 0:
-            raise MemoryError("no room for %d oscs (pool is %d)" % (count, top))
-        self.base = base
+        if count < 1 or count > _LIMITS["oscs"]:
+            raise ValueError("count must be 1..%d" % _LIMITS["oscs"])
+        self.number = _free_synth_number(_synths_in_use())
         self.count = count
         self.oneshot = oneshot
         self._last = {}
         _Alloc.__init__(self, tag)
-        # Route every osc onto the tag's bus, once, at allocation: bus
-        # is a persistent per-osc property, so it survives mute/unmute
-        # without riding in _last.
         self.bus = _bus_for(self.tag)
+        # One config send makes it real: a voice of `count` blank oscs,
+        # on the tag's bus, with the no-warn bit — a note-off for a note
+        # that never played is this class's normal traffic (off() on an
+        # idle index), and on device those prints are audible dropouts.
+        kw = dict(num_voices=1, oscs_per_voice=count,
+                  synth_flags=_NO_NOTE_WARN)
         if self.bus is not None:
-            _send_batch(dict(osc=self.base + i, bus=self.bus)
-                        for i in range(count))
+            kw["bus"] = self.bus
+        _send(synth=self.number, **kw)
 
-    def osc(self, i):
-        """The AMY oscillator number for index i."""
+    def _index(self, i):
         if i < 0 or i >= self.count:
             raise IndexError("osc %d of %d" % (i, self.count))
-        return self.base + i
+        return i
 
     def send(self, i, **kw):
         self._check()
+        self._index(i)
         if not self.oneshot:
             held = self._last.get(i)
             self._last[i] = dict(held, **kw) if held else dict(kw)
         if not self.muted:
-            _send(osc=self.osc(i), **kw)
+            _send(synth=self.number, osc=i, **kw)
 
     def off(self, i):
         """Silence one index and forget it: velocity 0 starts a release,
         WAVE_OFF stops a resonant filter humming on after it."""
         self._check()
         self._last.pop(i, None)
-        self._off(self.osc(i))
+        self._off(self._index(i))
 
     def all_off(self):
         self._check()
         self._last = {}
-        for o in range(self.base, self.base + self.count):
-            self._off(o)
+        for i in range(self.count):
+            self._off(i)
 
-    def _off(self, o):
-        if _live:
-            _wire.send(osc=o, vel=0, wave=amy.WAVE_OFF)
+    def _off(self, i):
+        _send(synth=self.number, osc=i, vel=0, wave=amy.WAVE_OFF)
 
     def _mute(self):
-        for o in range(self.base, self.base + self.count):
-            self._off(o)
+        for i in range(self.count):
+            self._off(i)
 
     def _unmute(self):
         for i, kw in self._last.items():
-            _send(osc=self.osc(i), **kw)
+            _send(synth=self.number, osc=i, **kw)
 
     def _release(self):
-        for o in range(self.base, self.base + self.count):
-            self._off(o)
+        # Silence first, then num_voices=0 — which hands the voice AND
+        # every osc in it back to amy in one message, the same way
+        # Synth._release does. The old per-osc sweep is what this was
+        # before the oscs had a synth to belong to.
+        for i in range(self.count):
+            self._off(i)
+        _send(synth=self.number, num_voices=0)
 
     def __repr__(self):
-        return "<Oscs %d..%d '%s'>" % (self.base, self.base + self.count - 1,
-                                       self.tag)
+        return "<Oscs %d x%d '%s'>" % (self.number, self.count, self.tag)
 
 
 # --------------------------------------------------------- sequencer slots
@@ -1587,8 +1580,8 @@ class Seq(_Alloc):
         # put the one-off cost in the first mute() -- which for a game is
         # the first death frame, i.e. exactly the frame this cache exists
         # to protect. Construction is not in anyone's frame.
-        self._clears = ([_message(ticks=[0, 0, t])
-                         for t in range(base, base + count)] if _live else [])
+        self._clears = [_message(ticks=[0, 0, t])
+                        for t in range(base, base + count)]
         _Alloc.__init__(self, tag)
 
     def slot(self, i):
@@ -1689,8 +1682,6 @@ class Seq(_Alloc):
         class hands out is one an app expects to be able to rewrite and to
         delete on mute(), so the tag is never left off.
         """
-        if not _live:
-            return None
         head = dict(msgs[0])
         head["ticks"] = [tick % period if period else tick, period,
                          self.slot(i)]
@@ -2072,10 +2063,13 @@ def in_use():
     """How much of each pool is spoken for: (used, total) per kind.
 
     Adopted synths are counted under 'adopted' and not against the
-    allocatable range — they were already there."""
-    synths = len([a for a in _owned if a.kind == "synth"])
+    allocatable range — they were already there. An Oscs block counts
+    against 'synths' (it holds one of those numbers) and 'voices' (one),
+    as well as reporting its oscillators."""
+    synths = len([a for a in _owned if a.kind in ("synth", "oscs")])
     adopted = len([a for a in _owned if a.kind == "adopted"])
-    voices = sum(a.polyphony for a in _owned if a.kind == "synth")
+    voices = (sum(a.polyphony for a in _owned if a.kind == "synth")
+              + len([a for a in _owned if a.kind == "oscs"]))
     oscs = sum(a.count for a in _owned if a.kind == "oscs")
     slots = sum(a.count for a in _owned if a.kind == "seq")
     return {"synths": (synths, _LIMITS["synths"] - FIRST_SYNTH),
@@ -2089,7 +2083,6 @@ def in_use():
 def report():
     """Print who holds what. `import synth; synth.report()` at the REPL."""
     u = in_use()
-    print("AMY: %s" % ("running" if _live else "not running"))
     print("  synths %d/%d   voices %d/%d   oscs %d/%d   slots %d/%d"
           "   buses %d/%d"
           % (u["synths"][0], u["synths"][1], u["voices"][0], u["voices"][1],
@@ -2128,8 +2121,6 @@ def reset():
     _bus_warned[0] = False
     _MASTER[0] = 1.0
     _anchor[0] = None
-    if not _live:
-        return
     _wire.send(reset=amy.RESET_SEQUENCER)
     for n in range(FIRST_SYNTH, _LIMITS["synths"]):
         _wire.send(synth=n, num_voices=0)

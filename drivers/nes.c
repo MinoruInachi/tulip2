@@ -299,13 +299,15 @@ static mp_obj_t c_nes_audio_level(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_nes_audio_level_obj, c_nes_audio_level);
 
-/* c_nes.audio_osc(n) -- which AMY oscillator direct audio rides on, -1 for
- * none. synth.py hands the number out and this file must never guess one.
+/* c_nes.audio_osc(n) -- ARM direct audio (any n >= 0) or disarm it (-1).
+ * It used to carry a machine-wide oscillator number, but synth.py no
+ * longer hands raw osc numbers out; the web render hook recognises the
+ * direct-audio oscillator by its AUDIO_EXT0 wave instead (nes_audio.h).
  *
- * Only the WEB path reads it (the render hook is per-oscillator; see
- * nes_audio.h), but the call exists on every target so the app has one
- * thing to call and the platforms cannot drift. Returns whether that path
- * is armed, which is the only way a test can see it from Python. */
+ * Only the WEB path reads the latch (the render hook is per-oscillator;
+ * see nes_audio.h), but the call exists on every target so the app has
+ * one thing to call and the platforms cannot drift. Returns whether that
+ * path is armed, which is the only way a test can see it from Python. */
 /* c_nes.audio_taken() -- samples the CONSUMER has taken, free-running.
  *
  * The only honest "is direct audio actually playing" from Python, and it

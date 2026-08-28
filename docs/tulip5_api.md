@@ -1313,7 +1313,7 @@ snd  = synth.Group("myapp")            # one app's holdings, under one name
 bass = snd.Synth(polyphony=2, patch=1) # an AMY instrument
 drums = snd.DrumSynth(kit=0)           # a drum KIT: the note picks the drum
 clap = snd.DrumHitSynth("TR-808 Clap") # ...or ONE sample, played by hit()
-oscs = snd.Oscs(7)                     # raw oscillators
+oscs = snd.Oscs(7)                     # 7 oscs inside one private synth
 song = snd.Seq(64)                     # sequencer slots
 tk   = snd.Ticks(schedule, ahead=48)   # ...ask me what to play, in time
 

@@ -167,27 +167,36 @@ static void nes_aud_block_done(void)
 
 /* ---- consumer: the WEB trigger -------------------------------------- */
 
-/* Which oscillator carries direct audio, told to us by the app (it is
- * synth.py that hands the number out, and nothing in C may guess it).
- * 0xffff is "nobody" -- what the AMY-simulation mode sets, so the two
- * modes cannot both be feeding the mixer. */
+/* Whether direct audio is ARMED (any value >= 0 from the app) or off
+ * (0xffff, what the AMY-simulation mode sets so the two modes cannot
+ * both feed the mixer). It used to hold a machine-wide oscillator
+ * NUMBER, matched against the render hook's argument -- but synth.py no
+ * longer hands raw osc numbers out (every osc lives inside some synth's
+ * voice and amy places it), so the render hook now recognises its
+ * oscillator by WAVE instead: an osc playing AUDIO_EXT0 reads amy's
+ * one global external-input buffer by definition (oscillators.c), so
+ * "the EXT0 osc" and "our osc" are the same thing on this machine. */
 static uint16_t nes_aud_osc = 0xffff;
 
 #ifdef __EMSCRIPTEN__
 static uint8_t (*nes_aud_prev_render)(uint16_t, SAMPLE *, uint16_t);
 
-/* One block of the NES straight into that oscillator's buffer.
+/* One block of the NES straight into the EXT0 oscillator's buffer.
  *
  * Runs on the audio thread like nes_aud_fill, under the same rules: no VM,
  * no allocation, no lock. An empty ring writes SILENCE for the same reason
  * -- the buffer is whatever render_osc_wave left in it otherwise, and a
  * backgrounded app is meant to fall quiet rather than repeat a block.
  *
+ * `synth[osc]` can be NULL for an osc amy reserved but never configured
+ * (patches.c allocates lazily), so the NULL check is not paranoia.
+ *
  * Returns 0 ALWAYS, including for oscillators that are not ours: 0 means
  * "not handled", which is what makes amy mix the buffer normally. */
 static uint8_t nes_aud_render(uint16_t osc, SAMPLE *buf, uint16_t len)
 {
-    if (osc != nes_aud_osc)
+    if (nes_aud_osc == 0xffff || osc >= AMY_OSCS
+        || synth[osc] == NULL || synth[osc]->wave != AUDIO_EXT0)
         return nes_aud_prev_render ? nes_aud_prev_render(osc, buf, len) : 0;
 
     nes_aud_demand += len;              /* asked for, had it or not */
@@ -230,9 +239,11 @@ static void nes_aud_install(void)
 }
 
 /* Which oscillator direct audio rides on, or -1 for none. The app calls
- * this because synth.py owns the number; the C side must never guess one
- * (CLAUDE.md, "who owns which AMY number"). Setting it to -1 is how the
- * AMY-simulation mode makes sure only one of the two is feeding the mixer.
+ * this to ARM the path (any value >= 0 -- the number itself stopped
+ * meaning anything when synth.py stopped handing out raw osc numbers;
+ * the web render hook matches by wave now, see nes_aud_render). Setting
+ * it to -1 is how the AMY-simulation mode makes sure only one of the
+ * two is feeding the mixer.
  *
  * Kept on every target even though only web reads it, so the app has ONE
  * thing to call and cannot get the platforms out of step. */
@@ -432,8 +443,8 @@ static int nes_aud_frames_due_wall(uint32_t now_us)
  *
  * It is permanent ON WEB IN SIMULATION MODE, which is how it was reported --
  * noise that never stops, and only in a browser. The consumer there is
- * nes_aud_render, gated on `osc == nes_aud_osc`, and simulation mode sets
- * that to -1 (0xffff) so it matches no oscillator: nothing drains the ring,
+ * nes_aud_render, gated on the armed latch and the EXT0 wave, and
+ * simulation mode disarms it (-1): nothing drains the ring,
  * so it fills in NES_AUD_RING / 735 frames -- about eleven, a fifth of a
  * second -- and the APU stops there and then. The stall detector does not
  * save it: that hands PACING to the wall clock, which keeps the console
