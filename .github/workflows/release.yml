@@ -159,7 +159,14 @@ jobs:
           retention-days: 2
 
   macos:
-    runs-on: macos-14
+    # SELF-HOSTED, testflight.yml's runner and testflight.yml's
+    # arithmetic: GitHub's macOS runners are billed at 10x, which made
+    # this ~2-minute job the single most expensive thing in the
+    # workflow — it is what blew through the org's Actions budget in
+    # August 2026. The mini builds it for nothing, and if the mini is
+    # offline the run queues until it is back, which for a release
+    # artifact is the right failure mode.
+    runs-on: [self-hosted, macmini]
     # Secrets land in job-level env so the steps' `if` can see them —
     # web.yml's rule: the `secrets` context is not reliably available in
     # a step-level condition, and a step that silently never runs is
@@ -176,11 +183,16 @@ jobs:
           submodules: true
           fetch-depth: 0        # the stamper refuses a shallow clone
 
-      - name: host deps
-        # The Makefile's own documented needs: SDL2 (bundled into the
-        # .app afterwards), freetype for hinted font bakes, pkg-config
-        # to find both.
-        run: brew install sdl2 freetype pkg-config
+      - name: the machine has what the build needs
+        # CHECKS, not installs — testflight.yml's rule for the same
+        # machine: this is somebody's own Mac, and CI has no business
+        # brew-installing onto it. The Makefile's documented needs:
+        # SDL2 (bundled into the .app afterwards), freetype for hinted
+        # font bakes, pkg-config to find both.
+        run: |
+          command -v pkg-config >/dev/null || { echo "pkg-config missing: brew install pkg-config"; exit 1; }
+          pkg-config --exists sdl2 || { echo "SDL2 missing: brew install sdl2"; exit 1; }
+          pkg-config --exists freetype2 || { echo "freetype missing: brew install freetype"; exit 1; }
 
       - name: micropython's own submodules
         # The unix port's three: micropython-lib, berkeley-db, mbedtls.
@@ -198,18 +210,26 @@ jobs:
         # and the one entitlement is for MicroPython's native emitter:
         # @micropython.native compiles into memory the hardened runtime
         # would otherwise refuse to execute.
+        # A PRIVATE keychain in RUNNER_TEMP, never the default: this
+        # runs on the mini now, a persistent machine somebody also
+        # uses, so `security default-keychain -s` would hijack real
+        # keychain state and a fixed-name keychain would already exist
+        # on the second run. codesign takes --keychain, so the default
+        # is never touched; the cleanup step below deletes it whatever
+        # happened.
         if: ${{ env.MACOS_CERT_P12 != '' }}
         run: |
-          echo "$MACOS_CERT_P12" | base64 -d > /tmp/cert.p12
-          security create-keychain -p ci build.keychain
-          security default-keychain -s build.keychain
-          security unlock-keychain -p ci build.keychain
-          security import /tmp/cert.p12 -k build.keychain \
+          KC="$RUNNER_TEMP/release.keychain-db"
+          security delete-keychain "$KC" 2>/dev/null || true
+          echo "$MACOS_CERT_P12" | base64 -d > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p ci "$KC"
+          security unlock-keychain -p ci "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KC" \
             -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
-          rm /tmp/cert.p12
+          rm "$RUNNER_TEMP/cert.p12"
           security set-key-partition-list -S apple-tool:,apple: -s -k ci \
-            build.keychain >/dev/null
-          ID=$(security find-identity -v -p codesigning build.keychain \
+            "$KC" >/dev/null
+          ID=$(security find-identity -v -p codesigning "$KC" \
             | awk -F'"' '/Developer ID Application/{print $2; exit}')
           test -n "$ID" || { echo "no Developer ID identity in the p12"; \
             exit 1; }
@@ -223,14 +243,21 @@ jobs:
           ENT
           APP="build/Tulip 5.app"
           for f in "$APP/Contents/Frameworks/"*.dylib; do
-            codesign --force --options runtime --timestamp -s "$ID" "$f"
+            codesign --force --options runtime --timestamp \
+              --keychain "$KC" -s "$ID" "$f"
           done
           codesign --force --options runtime --timestamp \
-            --entitlements /tmp/ent.plist -s "$ID" \
+            --entitlements /tmp/ent.plist --keychain "$KC" -s "$ID" \
             "$APP/Contents/MacOS/micropython"
           codesign --force --options runtime --timestamp \
-            --entitlements /tmp/ent.plist -s "$ID" "$APP"
+            --entitlements /tmp/ent.plist --keychain "$KC" -s "$ID" "$APP"
           codesign --verify --strict --verbose=2 "$APP"
+
+      - name: drop the keychain
+        # always(): a failed sign must not leave a credentialed
+        # keychain sitting on the mini.
+        if: ${{ always() && env.MACOS_CERT_P12 != '' }}
+        run: security delete-keychain "$RUNNER_TEMP/release.keychain-db" 2>/dev/null || true
 
       - name: notarize and staple
         # notarytool takes the same App Store Connect API key testflight
