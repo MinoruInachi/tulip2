@@ -229,8 +229,12 @@ jobs:
           rm "$RUNNER_TEMP/cert.p12"
           security set-key-partition-list -S apple-tool:,apple: -s -k ci \
             "$KC" >/dev/null
+          # The HASH, not the name: the mini's own login keychain holds
+          # the same Developer ID identity, so signing by name is
+          # "ambiguous" across keychains. The SHA-1 fingerprint names
+          # exactly one certificate wherever copies of it live.
           ID=$(security find-identity -v -p codesigning "$KC" \
-            | awk -F'"' '/Developer ID Application/{print $2; exit}')
+            | awk '/Developer ID Application/{print $2; exit}')
           test -n "$ID" || { echo "no Developer ID identity in the p12"; \
             exit 1; }
           cat > /tmp/ent.plist <<'ENT'
