@@ -8256,7 +8256,22 @@ pure library plus tulip5's own hardware drivers in `drivers/`:
   so the pad's poll interleaving with AMY's CV writes is safe.
   Controller 1 belongs to the GT911 touch and is not on offer.
 - `drivers/port_p4.c` — DSI panel + GT911 i2c touch + USB bringup;
-  implements surfer's host/hal port interface.
+  implements surfer's host/hal port interface. It also publishes
+  **`c_panel.ppa()`** — surfer's 2D-engine health counters (timeouts,
+  errors, skipped, the one-way `ppa_dead` latch, and the fbcpy pair) —
+  plus `ppa_wedge()`/`ppa_last()`, the geometry of the op that wedged
+  and the op most recently submitted. All zero on a healthy machine.
+  This is how a FROZEN PICTURE is told apart from a dead machine over
+  serial, and how the odd-width SRM wedge was found: face_ball off
+  World froze the screen within a second of its first ball — music,
+  input and ^Q all running on, a slice of stale frame left behind —
+  because a ball moving 3 px a frame makes an odd-width damage rect
+  every frame, and the P4's SRM engine wedges on odd-width blocks: an
+  op IDF's driver accepts and the hardware never completes. The FIX is
+  surfer's (`surf_dirty_add` even-aligns every damage rect; surfer's
+  CLAUDE.md has the story); the counters stay because the next wedge
+  class will also look exactly like a hang in whatever app is on
+  screen.
 
 **The boundary rule (now enforced):** surfer is a UI library with an
 abstract input-feed API and holds NO usb/i2c/HID/board code; tulip5 owns

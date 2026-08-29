@@ -838,12 +838,57 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_size_obj, c_panel_size);
 static mp_obj_t c_panel_floor(void) { return mp_obj_new_float(BL_FLOOR); }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_floor_obj, c_panel_floor);
 
+/* c_panel.ppa() -> (timeouts, errors, skipped, dead, fbcpy_timeouts,
+ * fbcpy_dead) — surfer's own 2D-engine health counters (hal_p4.h). All
+ * zero / False on a healthy machine; `dead` latched means the PPA took
+ * a wedge and the picture is frozen while the VM runs on. Published so
+ * a frozen screen can be told apart from a dead machine FROM SERIAL,
+ * which is the whole way this board is debugged. */
+static mp_obj_t c_panel_ppa(void)
+{
+    mp_obj_t t[6] = {
+        mp_obj_new_int_from_uint(surf_hal_p4_ppa_timeouts),
+        mp_obj_new_int_from_uint(surf_hal_p4_ppa_errors),
+        mp_obj_new_int_from_uint(surf_hal_p4_ppa_skipped),
+        mp_obj_new_bool(surf_hal_p4_ppa_dead),
+        mp_obj_new_int_from_uint(surf_hal_p4_fbcpy_timeouts),
+        mp_obj_new_bool(surf_hal_p4_fbcpy_dead),
+    };
+    return mp_obj_new_tuple(6, t);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_ppa_obj, c_panel_ppa);
+
+/* c_panel.ppa_wedge() -> 14-tuple: the op that wedged the engine
+ * (surfer's snapshot; all zero until a timeout fires). Layout is
+ * hal_p4.c's op_note comment. c_panel.ppa_last() is the same for the
+ * most recent op submitted, wedge or not. */
+static mp_obj_t ppa_arr(const uint32_t *a)
+{
+    mp_obj_t t[14];
+    for (int i = 0; i < 14; i++)
+        t[i] = mp_obj_new_int_from_uint(a[i]);
+    return mp_obj_new_tuple(14, t);
+}
+static mp_obj_t c_panel_ppa_wedge(void)
+{
+    return ppa_arr(surf_hal_p4_wedge_op);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_ppa_wedge_obj, c_panel_ppa_wedge);
+static mp_obj_t c_panel_ppa_lastop(void)
+{
+    return ppa_arr(surf_hal_p4_last_op);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_ppa_lastop_obj, c_panel_ppa_lastop);
+
 static const mp_rom_map_elem_t c_panel_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_c_panel)},
     {MP_ROM_QSTR(MP_QSTR_brightness), MP_ROM_PTR(&c_panel_brightness_obj)},
     {MP_ROM_QSTR(MP_QSTR_pwm), MP_ROM_PTR(&c_panel_pwm_obj)},
     {MP_ROM_QSTR(MP_QSTR_size), MP_ROM_PTR(&c_panel_size_obj)},
     {MP_ROM_QSTR(MP_QSTR_floor), MP_ROM_PTR(&c_panel_floor_obj)},
+    {MP_ROM_QSTR(MP_QSTR_ppa), MP_ROM_PTR(&c_panel_ppa_obj)},
+    {MP_ROM_QSTR(MP_QSTR_ppa_wedge), MP_ROM_PTR(&c_panel_ppa_wedge_obj)},
+    {MP_ROM_QSTR(MP_QSTR_ppa_last), MP_ROM_PTR(&c_panel_ppa_lastop_obj)},
 };
 static MP_DEFINE_CONST_DICT(c_panel_module_globals, c_panel_globals_table);
 
