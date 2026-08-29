@@ -2060,7 +2060,7 @@ def main():
             # its own loop can eat re-injected keys for ever, but it
             # cannot eat this.
             if last_int and time.ticks_diff(now, last_int) < 1500:
-                console.write("^C -> serial REPL (import tulip to return)\n")
+                console.write("^C -> serial REPL (Ctrl-D reboots back into tulip)\n")
                 break
             last_int = now
             # AN APP MAY CLAIM SINGLE ^C (`wants_interrupt` on its
