@@ -4269,13 +4269,50 @@ room for somebody typing at the window on the same frame) go in per
 tick. A sentence lands in a few frames; a very long paste types itself
 in visibly, which is the honest thing for it to look like.
 
+**AND THE DEVICE GETS IT TOO — the serial port is tulip4's full second
+terminal again.** This was desktop-only for a long time, on the
+argument that on the device `sys.stdin` is the serial console
+MicroPython's own REPL reads, and taking it would take away the one way
+in when the panel is not working. That argument dissolved once the
+machinery around it was looked at straight: while tulip's loop runs
+there IS no serial prompt to take (the REPL is blocked inside `import
+tulip`), the way in is double-^C — which lives BELOW stdin, the driver
+turning ^C into the VM interrupt before any buffering, so `_Stdin`
+never even sees one — and the moment that bail stops the loop, the
+polling stops with it and the serial REPL is exactly what it always
+was. Verified on the P4X end to end: `1+1` typed over the wire answers
+`2`, and ^C^C still bails.
+
+A serial terminal SENDS differently from the desktop's canonical tty,
+so the pump speaks both: Enter arrives as `\r` (not `\n`), backspace as
+`\x7f`, arrows and friends as escape sequences that can split across
+reads — a partial sequence is held for the next tick, and a lone ESC
+somebody actually pressed becomes `KEY_ESC` after two quiet ticks
+rather than waiting forever. A complete sequence nothing maps is
+consumed and dropped, vt.py's unmapped-chord lesson from the other
+direction: the alternative types `[5~` into somebody's document.
+
+**The OTHER direction is the Console's SERIAL MIRROR** — device-only,
+switched on right after the boot banner (which stdout already carried,
+so nothing is said twice): everything the console draws goes back out
+`sys.stdout`, so a serial terminal shows the whole session — the
+prompt, the echo of keys typed on the USB keyboard, every result. The
+edited input line is re-rendered the terminal way (`\r ESC[K` + the
+line, cursor parked with a forward-CSI) on every keystroke, and
+`commit_input` writes the finished line before the newline, so the
+serial side reads as a clean transcript. The explicit stdout prints
+that used to be the only serial voice (the crash handler's traceback,
+the Repl's exception mirror) are guarded on `console.mirror`, or the
+device would say each of them twice. The desktop keeps the mirror OFF
+and those prints ON, because `make test` reads stdout and that
+contract predates all of this.
+
 Two guards, and both are load-bearing:
 
-- **DESKTOP ONLY**, on `sys.platform`. On the device `sys.stdin` is the
-  serial console that MicroPython's own REPL reads, and registering it
-  would take away the serial prompt — the one way in when the panel is
-  not working. `select` exists there, so the try/except is NOT the
-  guard; the platform check is.
+- **A PLATFORM LIST, still** — linux, darwin, esp32: the ports where
+  `sys.stdin` is a real stream someone can type into. `select` exists
+  everywhere here, so the try/except is NOT the guard; the platform
+  check is.
 - **EOF TURNS IT OFF FOR GOOD.** A closed or exhausted stdin polls
   readable for ever and reads `""`, so without the latch this is a hot
   loop on every frame for the rest of the session — and that is the
@@ -4286,9 +4323,10 @@ same shape they all have: take what is there, never wait for what is
 not. `TULIP_STDIN=0` turns it off, which is what the test uses so the
 real one does not compete with `SURF_REPL_FEED`.
 
-The line-buffering is the terminal's, not ours: a tty in canonical mode
-hands over a line at a time, so a paste with no trailing newline waits
-for Enter. That is the right behaviour — you can edit it first.
+On the desktop the line-buffering is the terminal's, not ours: a tty in
+canonical mode hands over a line at a time, so a paste with no trailing
+newline waits for Enter — you can edit it first. The device's serial
+stdin is raw and char-by-char, which is the whole point there.
 
 **A CLIPBOARD IN THE SDL WINDOW IS THE OTHER HALF AND IS NOT THIS.**
 cmd-V would be a surfer change (`SDL_GetClipboardText` in its SDL hal),

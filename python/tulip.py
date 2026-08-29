@@ -156,6 +156,22 @@ class Console:
             self._synced = (-1, -1)
         self.row = 0
         self.col = 0
+        # THE SERIAL MIRROR — tulip4's other half. Off until boot turns
+        # it on (device only): everything this console draws goes back
+        # out sys.stdout too, so a serial terminal shows the session —
+        # the prompt, the echo of keys typed on the USB keyboard, and
+        # every result — while _Stdin carries the other direction. Off
+        # on the desktop on purpose: make test reads stdout, and the
+        # explicit stdout prints (banner, tracebacks) are that
+        # contract's own mirror there.
+        self.mirror = False
+
+    def _mir(self, s):
+        if self.mirror:
+            try:
+                sys.stdout.write(s)
+            except Exception:      # noqa: BLE001 — a mirror may not throw
+                self.mirror = False
 
     def present(self):
         """Bring the console back to the front — grid AND bar, in that
@@ -203,6 +219,7 @@ class Console:
         terminal cannot use it for exactly that reason — see vt.py's
         _span, where a batched write measured slower because the shadow
         still has to be recorded on this side."""
+        self._mir(s.replace("\n", "\r\n"))
         i, n = 0, len(s)
         wide = self._wide
         while i < n:
@@ -252,9 +269,14 @@ class Console:
         if ccol < self.cols:
             under = text[ccol] if ccol < len(text) else " "
             self.grid.set_cell(ccol, self.row, under, self.bg, self.fg)
+        # the serial side renders the edited line the terminal way:
+        # rewrite it in place, then park the cursor where the grid's is
+        self._mir("\r\x1b[K" + text + "\r\x1b[%dC" % ccol
+                  if ccol else "\r\x1b[K" + text + "\r")
 
     def clear(self):
         """Blank the console. `clear` at the prompt goes through _Clear."""
+        self._mir("\x1b[2J\x1b[H")
         blank = " " * self.cols
         for r in range(self.rows):
             self.grid.set_row(r, blank)
@@ -263,6 +285,7 @@ class Console:
 
     def commit_input(self, prompt, line):
         self.grid.set_row(self.row, prompt + line)
+        self._mir("\r\x1b[K" + prompt + line + "\r\n")
         self._newline()
 
 
@@ -445,13 +468,33 @@ class _Stdin:
     per tick. A sentence lands in a few frames; a very long paste types
     itself in visibly, which is the honest thing for it to look like.
 
+    **THE DEVICE GETS IT TOO NOW — the serial terminal is tulip4's
+    second keyboard again.** This used to be desktop-only, on the
+    argument that on the device `sys.stdin` is the serial console
+    MicroPython's own REPL reads, and taking it here would take away
+    the one way in when the panel is not working. That argument is
+    answered by the machinery around it: while tulip's loop runs there
+    IS no serial prompt (the REPL is blocked inside `import tulip`), so
+    nothing is being taken away; the way in is double-^C, which lives
+    BELOW stdin (the driver turns ^C into the VM interrupt before any
+    buffering, so this class never even sees one); and the moment that
+    bail stops the loop, this stops being polled and the serial REPL is
+    exactly what it always was. Paired with Console's serial MIRROR,
+    the port is a full second terminal: what you type here lands in the
+    app on screen, what the console draws comes back out.
+
+    A serial terminal differs from the desktop's canonical tty in what
+    it SENDS, so the pump speaks both: Enter arrives as \\r (not \\n),
+    backspace as \\x7f, and the arrows as ESC [ A..D — the desktop's
+    line-buffered stdin produces none of those, so the extra cases cost
+    it nothing.
+
     Two guards, and both matter:
 
-    - **DESKTOP ONLY.** On the device `sys.stdin` is the serial console
-      that MicroPython's own REPL reads, and registering it here would
-      take the serial prompt away — the one way in when the panel is
-      not working. `select` exists there, so the try/except is not the
-      guard; the platform check is.
+    - **A PLATFORM LIST, still.** linux, darwin, esp32 — the ports
+      where `sys.stdin` is a real stream someone can type into. `select`
+      exists everywhere here, so the try/except is not the guard; the
+      platform check is.
     - **EOF TURNS IT OFF FOR GOOD.** A closed or exhausted stdin polls
       readable for ever and reads "", so without this it is a hot loop
       on every frame for the rest of the session. That is the state
@@ -469,8 +512,9 @@ class _Stdin:
     def __init__(self, stream=None):
         self.pending = ""
         self.poll = None
+        self.esc_stall = 0
         self.stream = stream if stream is not None else sys.stdin
-        if sys.platform not in ("linux", "darwin"):
+        if sys.platform not in ("linux", "darwin", "esp32"):
             return
         try:
             import select
@@ -500,30 +544,99 @@ class _Stdin:
                 return
             self.pending += ch
 
-    def _pump(self):
-        """Up to PER_FRAME characters into the key queue, as typing.
+    # What a serial terminal's special keys look like on the wire. CSI
+    # finals for the navigation set, plus the vt-number '~' forms and
+    # SS3 ('O') application-mode arrows some terminals send.
+    _CSI = {"A": "KEY_UP", "B": "KEY_DOWN", "C": "KEY_RIGHT",
+            "D": "KEY_LEFT", "H": "KEY_HOME", "F": "KEY_END"}
+    _TILDE = {"1": "KEY_HOME", "3": "KEY_DELETE", "4": "KEY_END",
+              "5": "KEY_PGUP", "6": "KEY_PGDN", "7": "KEY_HOME",
+              "8": "KEY_END"}
 
-        ONE slice a frame, not one a character: `pending` is the whole
-        paste, and taking it apart a character at a time copies the
-        remainder every time, which is quadratic in the size of the
-        thing somebody pasted.
+    def _pump(self, grew):
+        """Up to PER_FRAME key events into the queue, as typing.
+
+        The pump SCANS rather than slicing blind, because a serial
+        terminal's Enter is \\r, its backspace \\x7f, and its arrows are
+        multi-byte escape sequences that may split across reads — a
+        partial sequence at the tail is HELD for the next tick. `grew`
+        says whether the drain just added bytes: a lone ESC someone
+        actually pressed is an escape sequence that never grows, and
+        two quiet ticks is how it stops waiting and becomes KEY_ESC.
         """
-        if not self.pending:
+        s = self.pending
+        if not s:
             return
-        chunk = self.pending[:self.PER_FRAME]
-        self.pending = self.pending[self.PER_FRAME:]
-        for ch in chunk:
-            if ch == "\r":
-                continue                  # \r\n is one Enter, not two
-            if ch == "\n":
+        i, emitted, n = 0, 0, len(s)
+        while i < n and emitted < self.PER_FRAME:
+            ch = s[i]
+            if ch == "\x1b":
+                kind, used = self._esc(s, i)
+                if used == 0:            # incomplete: wait, or give up
+                    if grew:
+                        self.esc_stall = 0
+                        break
+                    self.esc_stall += 1
+                    if self.esc_stall < 2:
+                        break
+                    kind, used = "KEY_ESC", 1
+                self.esc_stall = 0
+                if kind:
+                    surfer._key(getattr(surfer, kind), "", False)
+                    emitted += 1
+                i += used
+            elif ch == "\r":
                 surfer._key(surfer.KEY_ENTER, "", False)
+                emitted += 1
+                i += 1
+                if i < n and s[i] == "\n":
+                    i += 1               # \r\n is one Enter, not two
+            elif ch == "\n":
+                surfer._key(surfer.KEY_ENTER, "", False)
+                emitted += 1
+                i += 1
+            elif ch in ("\x7f", "\x08"):
+                surfer._key(surfer.KEY_BACKSPACE, "", False)
+                emitted += 1
+                i += 1
             else:
                 surfer._key(surfer.KEY_TEXT, ch, False)
+                emitted += 1
+                i += 1
+        self.pending = s[i:]
+
+    def _esc(self, s, i):
+        """Decode one escape sequence at s[i]. Returns (kind, used);
+        used == 0 means incomplete — hold the tail for the next tick.
+        A complete sequence nothing maps is consumed and dropped, which
+        beats typing its tail into somebody's document (vt.py's
+        unmapped-chord lesson, from the other direction)."""
+        n = len(s)
+        if i + 1 >= n:
+            return None, 0
+        lead = s[i + 1]
+        if lead == "O":                          # SS3 arrows
+            if i + 2 >= n:
+                return None, 0
+            return self._CSI.get(s[i + 2]), 3
+        if lead != "[":
+            return "KEY_ESC", 1                  # ESC then ordinary text
+        j = i + 2
+        while j < n and not ("@" <= s[j] <= "~"):
+            j += 1                               # parameter bytes
+        if j >= n:
+            return None, 0
+        fin = s[j]
+        used = j - i + 1
+        if fin == "~":
+            return self._TILDE.get(s[i + 2:j].split(";")[0]), used
+        return self._CSI.get(fin), used
 
     def tick(self):
         """One frame's worth. Whatever will not block, and return."""
+        had = len(self.pending)
         self._drain()
-        self._pump()
+        self._pump(len(self.pending) > had)
 
 
 class _Fix:
@@ -818,7 +931,8 @@ class Repl:
             sys.print_exception(e, buf)
             tb = buf.getvalue()
             self.c.write("^C interrupted at:\n" + tb)
-            print("^C interrupted at:\n" + tb, end="")
+            if not self.c.mirror:      # the mirror already carried it
+                print("^C interrupted at:\n" + tb, end="")
             self.c.present()
         except Exception as e:
             # sys.print_exception needs a native stream on the unix port
@@ -826,7 +940,8 @@ class Repl:
             sys.print_exception(e, buf)
             tb = buf.getvalue()
             self.c.write(tb)
-            print(tb, end="")
+            if not self.c.mirror:      # the mirror already carried it
+                print(tb, end="")
             # Re-front the console, exactly as the ^C path does. An app
             # that throws PART WAY through building its scene leaves that
             # scene parented and covering the console — the traceback
@@ -1530,6 +1645,11 @@ def main():
     repl_screen = ui.UIScreen("repl")
     console = Console(cols, rows, parent=repl_screen.group)
     console.write(build_line() + "\n")
+    # THE SERIAL MIRROR GOES ON HERE, banner already delivered both
+    # ways (stdout got its own print above, the glass the write above),
+    # so nothing is said twice. Device only — the desktop's stdout is
+    # make test's to read, and its explicit prints are that mirror.
+    console.mirror = sys.platform == "esp32"
 
     # UI layer sits in front of the console text, tulip-style
     screen = UIScreen()
@@ -1855,7 +1975,8 @@ def main():
         state["last_crash"] = tb if who is None else None
         state["repeats"] = 0
         console.write(head + tb)
-        print(head + tb, end="")
+        if not console.mirror:         # the mirror already carried it
+            print(head + tb, end="")
         # WHAT DIED, WHERE SOMETHING ELSE CAN READ IT. The traceback has
         # been printed and the screen is about to go back to the prompt,
         # and until now that was the end of it — the app that WROTE the
