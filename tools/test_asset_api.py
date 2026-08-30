@@ -106,8 +106,14 @@ check("...which claims the right number",
       or "twelve" in _desc,
       _desc[_desc.find("words are") - 30:_desc.find("words are") + 10])
 
-check("an empty query is refused", c.get("/api/assets/search",
-                                         params={"q": ""}).status_code == 400)
+# AN EMPTY QUERY IS A BROWSE — the whole library, paged. It was a 400
+# until the 3d mode answered its own empty search with all 75 models
+# and the sprites refusing beside that was two rules for one box.
+_all = c.get("/api/assets/search", params={"q": ""})
+check("an empty query browses the whole library",
+      _all.status_code == 200
+      and _all.json()["total"] > 30000 and _all.json()["hits"],
+      str(_all.status_code))
 
 # ---- the index is the allowlist ---------------------------------------
 # Without this, `path` is a URL fragment somebody else chooses.
@@ -193,15 +199,17 @@ check("`animated` alone is a search, not an empty query",
 check("...and every hit really is one",
       all(h.get("frames", 0) > 1 for h in r.json()["hits"]),
       str([h.get("frames") for h in r.json()["hits"][:5]]))
-# ...but a SIZE alone still is not. "everything, but small" is not a
-# search, and the guard is still doing its job for the case it was
-# written for.
+# ...and a SIZE alone is a browse now too. "everything, but small" was
+# refused as not-a-search back when a refusal existed at all; with the
+# empty query browsing the whole library (the 3d mode's rule, adopted),
+# a size alone is the browse NARROWED, which is exactly what somebody
+# dragging a slider with an empty box means.
 r = c.get("/api/assets/search", params={"q": "maxw=32"})
-check("a size filter alone is still refused", r.status_code == 400,
-      str(r.status_code))
-r = c.get("/api/assets/search", params={"q": ""})
-check("...and so is nothing at all", r.status_code == 400,
-      str(r.status_code))
+check("a size filter alone browses, narrowed",
+      r.status_code == 200 and r.json()["hits"]
+      and all(h["w"] <= 32 for h in r.json()["hits"])
+      and r.json()["total"] < 39713,
+      "%s %s" % (r.status_code, r.json().get("total")))
 
 
 

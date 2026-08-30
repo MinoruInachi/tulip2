@@ -126,15 +126,16 @@ def search(q: str = "", limit: int = 30, offset: int = 0,
                 "shown": len(hits), "offset": max(0, int(offset or 0))}
     if not assets.have_index():
         raise HTTPException(status_code=503, detail="no asset index here")
-    # NOTHING TO SEARCH FOR IS A 400 — but `animated` IS something to
-    # search for. This guard was written when every filter was a SIZE,
-    # and a size alone genuinely means nothing ("everything, but small"),
-    # so "no terms" and "no query" were the same sentence. `animated` is
-    # not: it names 177 specific sprites out of 39,713, and asking for
-    # all of them is exactly what somebody ticking the box with an empty
-    # search field means. It refused them with "say what to look for".
-    if not terms and not _f.get("anim"):
-        raise HTTPException(status_code=400, detail="say what to look for")
+    # AN EMPTY QUERY IS A BROWSE, and this route no longer refuses one.
+    # The 400 was written when every filter was a SIZE — a size alone
+    # genuinely meant nothing — then `animated` punched the first hole
+    # (177 specific sprites IS something to ask for), and the 3d mode
+    # settled it: atlas answers an empty 3d search with the whole model
+    # library, and the sprites answering "say what to look for" beside
+    # that was two rules for one box. Paging bounds the answer per
+    # request, and the scan is the same full pass every query already
+    # makes. The MODEL-facing text tool (assets.search) keeps its own
+    # refusal — forty of 39,713 tells a model nothing.
     hits, total, filters = assets.find(q, limit, offset)
     return {"hits": hits, "total": total, "filters": filters,
             "shown": len(hits), "offset": max(0, int(offset or 0))}

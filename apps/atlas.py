@@ -392,12 +392,10 @@ def search(q, off=0):
     if state["busy"] is not None:
         return
     q = (q or "").strip()
-    if not q and state["mode"] != "3d":
-        # 75 models is a library you can BROWSE, so an empty 3d search
-        # lists them all — the anim checkbox's argument. 39,713 sprites
-        # is not, so 2d still asks for a word.
-        say("type something to look for", C_WARN)
-        return
+    # AN EMPTY SEARCH BROWSES, in both modes. The 3d library had this
+    # from the start (75 models is a shelf you look along) and the
+    # sprites refused with "type something" beside it — two rules for
+    # one box, and the server's 400 went with it.
     clear_results()
     state["q"], state["off"] = q, max(0, off)
     say("searching...", C_DIM)
@@ -590,7 +588,9 @@ class Atlas(ui.App):
         root.add(self.box)
         self.q = surfer.textinput(108, 13, 164, C_TEXT, UI)
         root.add(self.q)
-        self.q.text = "space ship"
+        # BLANK, not a canned "space ship": the box is yours, and an
+        # empty Search is a real answer now — it browses the whole
+        # library, either mode.
         # FOCUSED, or there is no caret. A textinput draws text and a
         # caret and nothing else, and the caret is gated on the focus
         # flag — so an unfocused field looks like a label and types like
@@ -870,8 +870,10 @@ class Atlas(ui.App):
             else:
                 picked.append(name)
             state["dirty"] = True
-            if state["q"] or self.q.text.strip():
-                search(self.query())
+            # unconditionally now: with an empty box a chip is still a
+            # complete query ("everything green"), and an empty box with
+            # no chips browses — both real searches since the 400 went
+            search(self.query())
         return hit
 
     def toggle_mode(self):
@@ -904,7 +906,8 @@ class Atlas(ui.App):
         if self.lb_open:
             self.close_zoom()
         say("3d models: Search with an empty box lists all 75"
-            if three else "sprites: type what you want and Search")
+            if three else
+            "sprites: type what you want — an empty Search browses all")
         state["dirty"] = True
 
     def want(self, what):
@@ -968,8 +971,6 @@ class Atlas(ui.App):
         if state["busy"] is not None:
             return
         per = PER_PAGE_3D if state["mode"] == "3d" else PER_PAGE
-        if not state["q"] and state["mode"] != "3d":
-            return
         off = state["off"] + d * per
         if off < 0 or off >= state["total"]:
             return
