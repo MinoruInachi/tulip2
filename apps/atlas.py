@@ -11,10 +11,11 @@ the saving.
 Kenney's starter-kit .glb models, served stripped to what surfer.mesh()
 reads with the kit's colormap EMBEDDED — one self-contained file. The
 tiles are rendered HERE, by the machine's own mesh rasterizer, because
-the machine has one and the server does not: a page arrives as bytes,
-each model is rendered once into its 48px tile at a fixed
-three-quarter view and the mesh destroyed, so browsing costs twelve
-renders a page and nothing per frame. The bytes stay in hand — Save
+the machine has one and the server does not: a page arrives as bytes —
+CHUNKED, ten models a request, since 28 at once is up to a megabyte of
+base64 in one body — each model rendered once into its 48px tile at a
+fixed three-quarter view and the mesh destroyed, so browsing costs a
+page's renders once and nothing per frame. The bytes stay in hand — Save
 writes them straight to the folder (`coin.glb`, drawn with
 `art.mesh("coin.glb")`) and the `+` inspector spins the model live off
 the same copy, no second fetch anywhere. The 2D-only filters (colour,
@@ -212,16 +213,25 @@ state = {
     "q": "",             # the query the current page belongs to
     "off": 0,            # first result on screen
     "total": 0,
+    "glb_left": [],      # model paths still to fetch, GLB_CHUNK a time
+    "glb_got": 0,        # ...and how many have landed this page
+    "glb_miss": 0,
     "msg": "",
     "msg_fg": C_DIM,
     "busy": None,        # in-flight net.Request
     "dirty": True,
 }
 
-# A 3D page is TWELVE, not twenty-eight: a model is 10-100 KB against a
-# sprite's ~2, and every one costs a mesh build and a render on arrival.
-# The same grid draws them — the later cells just stay empty.
-PER_PAGE_3D = 12
+# A 3D page fills the same 28-cell grid as the sprites — and the fetch
+# is CHUNKED, ten models a request, which is what makes that affordable:
+# a model is 10-100 KB against a sprite's ~2, so one 28-model batch is
+# up to a megabyte of base64 the device would have to hold and parse in
+# a single breath. Ten at a time keeps the worst body a few hundred KB,
+# the tiles fill in as each chunk lands (the grid already redraws as
+# images arrive), and every request stays under the service's own batch
+# cap — so the page grew without the server changing at all.
+PER_PAGE_3D = 28
+GLB_CHUNK = 10
 TILT3D, YAW3D = 22.0, -35.0    # the tile's fixed three-quarter view
 ZOOM3D = 200                   # the inspector's render target; scale x2
 
@@ -370,6 +380,9 @@ def clear_results():
     state["imgs"] = {}
     state["dims"] = {}
     state["glbs"] = {}        # plain bytes; nothing to destroy
+    state["glb_left"] = []    # a chunk chain in flight stops here
+    state["glb_got"] = 0
+    state["glb_miss"] = 0
     state["fresh"] = True     # redraw(): rebuild the sprites and badges
     state["hits"] = []
     state["sel"] = None
@@ -476,36 +489,66 @@ def found3d(r):
         return
     state["hits"] = hits
     state["total"] = d.get("total", len(hits))
-    say("%d-%d of %d — fetching models..."
-        % (state["off"] + 1, state["off"] + len(hits), state["total"]), C_DIM)
+    state["glb_left"] = [h["path"] for h in hits]
+    state["glb_got"] = 0
+    state["glb_miss"] = 0
+    next_glbs()
+
+
+def next_glbs():
+    """Fire the next chunk, or declare the page done.
+
+    Called from `found3d` and from `got_glbs` — chaining a request out
+    of the previous one's callback is the icon-then-upload shape world
+    already uses, and it is what keeps `busy` honest: the page is in
+    flight until the LAST chunk lands, so a second search cannot tear
+    the grid out from under a fetch.
+    """
+    left = state["glb_left"]
+    chunk, state["glb_left"] = left[:GLB_CHUNK], left[GLB_CHUNK:]
+    if not chunk:
+        state["busy"] = None
+        miss = state["glb_miss"]
+        say("%d-%d of %d%s — tap one, then Save"
+            % (state["off"] + 1, state["off"] + state["glb_got"],
+               state["total"],
+               ", %d unavailable" % miss if miss else ""), C_OK)
+        return
+    say("%d-%d of %d — fetching models (%d/%d)..."
+        % (state["off"] + 1, state["off"] + len(state["hits"]),
+           state["total"], state["glb_got"], len(state["hits"])), C_DIM)
     state["busy"] = net.post(
         SERVER + "/api/assets/glbs",
-        body=json.dumps({"paths": [h["path"] for h in hits]}),
+        body=json.dumps({"paths": chunk}),
         headers={"Content-Type": "application/json"},
         done=got_glbs, timeout_ms=60000)
 
 
 def got_glbs(r):
-    """The models landed: keep the BYTES, render each into its tile.
+    """A chunk landed: keep the BYTES, render each into its tile, and
+    chain the next chunk.
 
     The tile is rendered HERE, on the machine, because the machine has
     the renderer — the server never rasterises a model. One render per
     model per page at a fixed three-quarter view, the mesh destroyed
     the moment its tile is baked (the BYTES stay, for Save and the
-    inspector), so a page costs twelve renders once and nothing per
-    frame — the grid's bake-at-final-size rule with the baking local.
+    inspector), so a page costs its renders once and nothing per frame
+    — the grid's bake-at-final-size rule with the baking local. The
+    grid redraws as images arrive, so the page fills in chunk by chunk
+    rather than all at once at the end.
     """
     state["busy"] = None
     if not r.ok:
+        state["glb_left"] = []
         say("could not fetch the models: %s"
             % (r.error or "status %s" % r.status), C_WARN)
         return
     try:
         d = r.json() or {}
     except Exception:          # noqa: BLE001
+        state["glb_left"] = []
         say("the models came back unreadable", C_WARN)
         return
-    got = 0
     for path, b64 in (d.get("glbs") or {}).items():
         try:
             data = binascii.a2b_base64(b64)
@@ -519,13 +562,11 @@ def got_glbs(r):
             state["glbs"][path] = data
             state["imgs"][path] = img
             state["dims"][path] = [TILE, TILE, 0, 0]
-            got += 1
+            state["glb_got"] += 1
         except Exception:      # noqa: BLE001 — one bad model, not a page
-            pass
-    miss = len(d.get("missing") or [])
-    say("%d-%d of %d%s — tap one, then Save"
-        % (state["off"] + 1, state["off"] + got, state["total"],
-           ", %d unavailable" % miss if miss else ""), C_OK)
+            state["glb_miss"] += 1
+    state["glb_miss"] += len(d.get("missing") or [])
+    next_glbs()
 
 
 def say(msg, fg=C_DIM):

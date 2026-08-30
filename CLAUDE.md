@@ -1740,10 +1740,14 @@ and the batch `/api/assets/glbs`). Four decisions, each load-bearing:
   the separate-texture render. `surfer.mesh(bytes)` takes no second
   argument; `art.mesh("coin.glb")` is the app-side line.
 - **THE TILES ARE RENDERED ON THE MACHINE**, because the machine has
-  the rasterizer and the server does not: a page of models arrives as
-  bytes (12 a page, not 28 — a model is 10-100 KB against a sprite's
-  ~2), each is rendered ONCE into its 48px tile at a fixed
-  three-quarter view and the mesh destroyed. The BYTES stay in hand:
+  the rasterizer and the server does not: a full 28-cell page of models
+  arrives as bytes — CHUNKED, ten a request, because a model is
+  10-100 KB against a sprite's ~2 and one 28-model batch is up to a
+  megabyte of base64 held and parsed in a single breath; the chain
+  keeps `busy` set until the last chunk so a second search cannot tear
+  the grid mid-fetch, and the tiles fill in as chunks land. Each model
+  is rendered ONCE into its 48px tile at a fixed three-quarter view and
+  the mesh destroyed. The BYTES stay in hand:
   Save writes them straight to the folder and the `+` inspector spins
   the model live off the same copy — no second fetch anywhere, which is
   the opposite of the 2D flow and right because here the grid already
