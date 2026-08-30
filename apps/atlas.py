@@ -169,6 +169,8 @@ SW_X = 416               # ...to the right of the search box
 
 PG_W, PG_H = 38, 34      # a paging button
 ZOOM_SRC = 128           # the inspector's source sprite, capped to fit
+ZBOX = 40                # the + badge's HIT box: 6.0 mm on the panel
+ZPLATE = 22              # ...and the plate it draws, inset in the corner
 
 # The save dialog. ROW HEIGHT FIRST, panel second — the editor's Files
 # dialog learned this: at fifteen rows they were 20px, which is 3.0 mm on
@@ -679,10 +681,25 @@ class Atlas(ui.App):
             # The badge is a CHILD OF THE CELL and drawn last, so a tap
             # finds it before the cell's own handler on the way up —
             # rally's rule for its play/discard marks.
-            zg = surfer.group(CELL_W - 6 - 20, ART_H - 8)
-            zg.set_clip(18, 18)
-            zg.add(surfer.rect(0, 0, 18, 18, C_ZOOM))
-            zg.add(surfer.label("+", 6, 1, C_BG, UI))
+            #
+            # WHAT YOU HIT IS BIGGER THAN WHAT YOU SEE — the task bar's
+            # rule, learned here the task bar's way. The badge drew and
+            # HIT 18px, which is 2.7 mm on the 169 dpi panel: a seventh
+            # of a finger, reported from the bench as a button that
+            # cannot be pressed, while under a mouse in the SDL window
+            # it felt fine — the exact trap CLAUDE.md warns chrome
+            # about. The hit group is ZBOX (40px, 6.0 mm — the editor
+            # dialog's row) filling the cell's top-right corner, with
+            # the plate drawn inset; the art band only ever reaches
+            # x=87 in a 126px cell, so the group covers art by at most
+            # a pixel and costs the select tap nothing.
+            zg = surfer.group(CELL_W - 6 - ZBOX, 0)
+            zg.set_clip(ZBOX, ZBOX)
+            zg.add(surfer.rect(ZBOX - ZPLATE - 2, 4, ZPLATE, ZPLATE,
+                               C_ZOOM))
+            zplus = surfer.label("+", 0, 6, C_BG, UI)
+            zplus.x_pos = ZBOX - ZPLATE - 2 + (ZPLATE - zplus.w) // 2
+            zg.add(zplus)
             zg.on_touch = self.zoomer(i)
             zg.hidden = True
             nm = surfer.label("", 4, CELL_H - 34, C_TEXT, UI)
@@ -1021,10 +1038,18 @@ class Atlas(ui.App):
                 "lab": lab}
 
     def zoomer(self, i):
-        """The badge on cell i: open the inspector on that sprite."""
+        """The badge on cell i ASKS; `frame()` opens the inspector.
+
+        Deferred like Save and Edit, and for the 3D branch it is
+        load-bearing rather than hygiene: open_zoom3 builds sprites and
+        re-fronts the lightbox where the 2D path only starts a net
+        request (its node work happens in the callback, outside
+        dispatch) — so acting here would rearrange the tree the touch
+        dispatch is still walking. The launcher's rule.
+        """
         def hit(phase, x, y):
             if phase == surfer.TOUCH_UP and i < len(state["hits"]):
-                self.open_zoom(state["hits"][i])
+                self.pending = ("zoom", i)
         return hit
 
     def open_zoom(self, h):
@@ -1367,13 +1392,20 @@ class Atlas(ui.App):
         # than absent, the button's own rule.
         self.set_live(self.edit_b, live and not sel3d)
         self.set_live(self.save_b, live)
+        # THE PAGE SIZE FOLLOWS THE MODE. A 3D page is twelve, and this
+        # read PER_PAGE unconditionally — so in 3d the label claimed
+        # "1-28 of 75" over twelve tiles, and `>` went dead at offset 60
+        # with a page still to go (60+28 is past 75; 60+12 is not).
+        # page() already stepped by the right number; the display and
+        # the liveness were the halves left behind.
+        per = PER_PAGE_3D if state["mode"] == "3d" else PER_PAGE
         self.set_live(self.prev_p, state["off"] > 0)
         self.set_live(self.next_p,
-                      state["off"] + PER_PAGE < state["total"])
+                      state["off"] + per < state["total"])
         if state["total"]:
             self.pglabel.set_text(
                 "%d-%d of %d" % (state["off"] + 1,
-                                 min(state["off"] + PER_PAGE,
+                                 min(state["off"] + per,
                                      state["total"]), state["total"]))
         else:
             self.pglabel.set_text("")
@@ -1478,6 +1510,9 @@ class Atlas(ui.App):
                 self.open_folders()
             elif what == "edit":
                 self.to_pixie()
+            elif isinstance(what, tuple) and what[0] == "zoom":
+                if what[1] < len(state["hits"]):
+                    self.open_zoom(state["hits"][what[1]])
         if self.lb_open:
             if self.lb_3d:
                 self.step_spin()
