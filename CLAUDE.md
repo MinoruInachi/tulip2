@@ -1495,7 +1495,8 @@ asks friend's resolver who the token belongs to, signing out at the end
 because a cache that goes stale rather than being dropped is the other
 way this breaks quietly.
 
-`atlas` is 39,713 pieces of Kenney art, searched from the machine: type
+`atlas` is the whole Kenney library — 48,192 sprites and 4,812 3D
+models — searched from the machine: type
 what you want, see it, save it into one of your app folders. The art is
 in surfer's repo and the searching is `asset_search`, the SECOND Railway
 service (server/asset_api.py, railway-assets.json).
@@ -1723,21 +1724,32 @@ the thing worth proving is that the bytes the server bakes are bytes
 
 ### atlas is TWO libraries, and the `2d/3d` toggle in the search row picks
 
-**75 Kenney 3D models beside the 39,713 sprites** — the starter-kit
-.glb sets (MIT, five kits: platformer, city, fps, arena, racing),
-indexed by `tools/gen_kenney3d_index.py` at PINNED COMMITS
-(`server/kenney3d_kits.tsv` + `kenney3d_index.tsv`) and served by the
-same asset service (`kind=3d` on `/api/assets/search`, `/api/assets/glb`
-and the batch `/api/assets/glbs`). Four decisions, each load-bearing:
+**4,812 Kenney 3D models beside the 48,192 sprites**, and BOTH are the
+FULL library now: **shorepine/kenney** is the whole kenney.nl dump in a
+repo of its own, built by that repo's `tools/build_tree.py` and served
+at a PINNED COMMIT (`assets.KENNEY_REF`). It replaced the culled copy
+vendored inside surfer — 39,713 sprites under a 20 KB ceiling, no 3D —
+and the path scheme is identical for every file that copy had, which is
+what carried all the ids (path hashes) and 38k vision labels across
+unchanged. The library reaches a Tulip ONLY through atlas and friend;
+tulip5's own build-time bakes (cards, icons, pipes) read
+`assets/kenney-picks/`, ~900 files vendored small so CI needs no
+network and no 300 MB clone. `tools/gen_kenney3d_index.py` indexes a
+LOCAL checkout (`build/kenney-repo`); `kind=3d` on
+`/api/assets/search`, `/api/assets/glb` and the batch `/glbs` serve it.
+Four decisions, each load-bearing:
 
-- **A MODEL IS ONE SELF-CONTAINED FILE.** The kits reference an
-  external `Textures/colormap.png` (a UnityGLTF habit), and two models
-  from two kits saved into one app folder would fight over that name —
-  the loser silently wearing the winner's palette. So the server strips
-  each model to what `surfer.mesh()` reads (`tools/glbtools.py`, shared
-  with gen_lowpoly — half the bytes) and EMBEDS the kit's colormap as a
-  bufferView, which mesh.c decodes natively. Verified byte-identical to
-  the separate-texture render. `surfer.mesh(bytes)` takes no second
+- **A MODEL IS ONE SELF-CONTAINED FILE.** The kits reference external
+  textures (a UnityGLTF habit), and two models from two kits saved into
+  one app folder would fight over one `colormap.png` name — the loser
+  silently wearing the winner's palette. So the server strips each
+  model to what `surfer.mesh()` reads (`tools/glbtools.py`, shared with
+  gen_lowpoly — half the bytes) and EMBEDS every texture the model's
+  OWN image URIs name, as bufferViews mesh.c decodes natively. Reading
+  the URIs off the model is what admits all three styles the kits use:
+  none (the vertex-coloured Nature Kit), one shared colormap (most),
+  per-model textures (Retro Urban, Blocky Characters) — all three
+  verified rendering coloured. `surfer.mesh(bytes)` takes no second
   argument; `art.mesh("coin.glb")` is the app-side line.
 - **THE TILES ARE RENDERED ON THE MACHINE**, because the machine has
   the rasterizer and the server does not: a full 28-cell page of models

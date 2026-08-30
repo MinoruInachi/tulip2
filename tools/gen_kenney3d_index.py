@@ -1,116 +1,83 @@
-"""Index Kenney's 3D starter-kit models for the asset service.
+"""Index the Kenney 3D models for the asset service.
 
-The 2D library is 39,713 PNGs in surfer's repo; the 3D corpus is the
-handful of Kenney *starter kits* on GitHub (MIT — the same repos the
-lowpoly demo's three models came from, see assets/lowpoly/README.md),
-each a `models/` folder of low-poly .glb sharing one palette colormap.
-This walks each kit at a PINNED COMMIT, downloads every model once,
-strips it to what surfer.mesh() reads and embeds the kit's colormap
-(tools/glbtools.py), and records what a search needs to answer:
+    python3 tools/gen_kenney3d_index.py [path-to-kenney-repo-checkout]
 
-    server/kenney3d_kits.tsv    kit  repo  ref  dir  tex
+The corpus is shorepine/kenney's `3d/` tree — every kit's .glb with the
+textures it references beside it — built from the full kenney.nl dump
+by that repo's own tools/build_tree.py. This walks a LOCAL checkout
+(default build/kenney-repo), strips each model to what surfer.mesh()
+reads with its textures embedded (tools/glbtools.py — the exact bytes
+the service will serve), and records what a search needs:
+
     server/kenney3d_index.tsv   path  tris  bytes  kit
 
-`path` is the virtual `3d/<kit>/<file>` the service and atlas speak;
-`bytes` is the stripped+embedded size — what a client actually
-downloads. The ref is the commit sha of the kit's default branch AT
-GENERATION TIME, so the same request always fetches the same model —
-the 2D index's pinned-ref rule.
+`path` is `3d/<kit>/<file>.glb`, repo-relative — the service fetches
+raw.githubusercontent at a pinned commit with the path verbatim, and
+resolves each model's own image URIs against its kit folder, exactly
+as this measures them. `bytes` is the stripped+embedded size a client
+actually downloads.
 
-Run with no arguments from the repo root; it rewrites both TSVs.
-Adding a kit is one line in KITS and a re-run.
+This replaced a five-kit GitHub-API walker (the starter kits were the
+only kits on GitHub before the library had a repo of its own); the
+index grew 75 -> ~4,800 models without the service changing shape.
 """
-import json
 import os
 import sys
-import urllib.parse
-import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from glbtools import read_glb, strip_glb, tri_count   # noqa: E402
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SERVER = os.path.join(HERE, "..", "server")
-CACHE = os.path.join(HERE, "..", "build", "kenney3d_cache")
-
-# (short name, repo). The models dir and colormap are FOUND, not typed:
-# the kits disagree about layout (Basic-Scene keeps its models four
-# folders deep) and a walked tree cannot go stale the way a typed path
-# does. All are MIT-licensed Kenney starter kits.
-KITS = (
-    ("platformer", "Starter-Kit-3D-Platformer"),
-    ("city",       "Starter-Kit-City-Builder"),
-    ("fps",        "Starter-Kit-FPS"),
-    ("arena",      "Starter-Kit-Basic-Scene"),
-    ("racing",     "Starter-Kit-Racing"),
-)
-
-API = "https://api.github.com/repos/KenneyNL/%s"
-RAW = "https://raw.githubusercontent.com/KenneyNL/%s/%s/%s"
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SERVER = os.path.join(HERE, "server")
 
 
-def get(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "tulip5-gen"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return r.read()
-
-
-def fetch_raw(repo, ref, path):
-    os.makedirs(CACHE, exist_ok=True)
-    key = ("%s_%s_%s" % (repo, ref[:8], path)).replace("/", "_")
-    cached = os.path.join(CACHE, key)
-    if os.path.isfile(cached):
-        with open(cached, "rb") as f:
-            return f.read()
-    data = get(RAW % (repo, ref, urllib.parse.quote(path)))
-    with open(cached, "wb") as f:
-        f.write(data)
-    return data
-
-
-def main():
-    kits_rows, index_rows = [], []
-    for kit, repo in KITS:
-        head = json.loads(get(API % repo + "/commits/HEAD"))["sha"]
-        tree = json.loads(get(API % repo + "/git/trees/%s?recursive=1"
-                              % head))["tree"]
-        glbs = sorted(t["path"] for t in tree if t["path"].endswith(".glb"))
-        texs = [t["path"] for t in tree
-                if t["path"].endswith("colormap.png")]
-        if not glbs or not texs:
-            sys.exit("%s: %d models, %d colormaps — cannot index"
-                     % (repo, len(glbs), len(texs)))
-        tex_path = texs[0]
-        mdir = os.path.dirname(glbs[0])
-        tex = fetch_raw(repo, head, tex_path)
-        kits_rows.append((kit, repo, head, mdir, tex_path))
-        print("%s (%s @ %s): %d models" % (kit, repo, head[:8], len(glbs)))
-        for p in glbs:
-            if os.path.dirname(p) != mdir:
-                print("  skipping %s (outside %s)" % (p, mdir))
+def main(repo):
+    root = os.path.join(repo, "3d")
+    if not os.path.isdir(root):
+        sys.exit("no 3d/ under %s — clone shorepine/kenney (or run its "
+                 "tools/build_tree.py) first" % repo)
+    rows = []
+    for kit in sorted(os.listdir(root)):
+        kdir = os.path.join(root, kit)
+        if not os.path.isdir(kdir):
+            continue
+        n = 0
+        for f in sorted(os.listdir(kdir)):
+            if not f.endswith(".glb"):
                 continue
-            raw = fetch_raw(repo, head, p)
-            packed = strip_glb(raw, embed_png=tex)
-            js, bin = read_glb(packed)
-            assert js["meshes"] and bin, p
-            tris = tri_count(js)
-            fn = os.path.basename(p)
-            index_rows.append(("3d/%s/%s" % (kit, fn), tris, len(packed),
-                               kit))
-            print("  %-28s %5d tris %6d bytes" % (fn, tris, len(packed)))
-
-    with open(os.path.join(SERVER, "kenney3d_kits.tsv"), "w") as f:
-        f.write("# generated by tools/gen_kenney3d_index.py -- do not edit\n")
-        f.write("kit\trepo\tref\tdir\ttex\n")
-        for r in kits_rows:
-            f.write("\t".join(r) + "\n")
-    with open(os.path.join(SERVER, "kenney3d_index.tsv"), "w") as f:
+            with open(os.path.join(kdir, f), "rb") as fh:
+                raw = fh.read()
+            js, _bin = read_glb(raw)
+            # the model says which textures it needs; missing files are
+            # SKIPPED rather than fatal — a face whose texture cannot be
+            # embedded keeps its base colour, mesh.c's own rule
+            uris = {}
+            for im in js.get("images", ()):
+                uri = im.get("uri")
+                if not uri or uri in uris:
+                    continue
+                tp = os.path.join(kdir, *uri.split("/"))
+                if os.path.isfile(tp):
+                    with open(tp, "rb") as th:
+                        uris[uri] = th.read()
+                else:
+                    print("  %s/%s: no %s beside it" % (kit, f, uri))
+            packed = strip_glb(raw, embed_uris=uris)
+            js2, bin2 = read_glb(packed)
+            assert js2["meshes"] and bin2, f
+            rows.append(("3d/%s/%s" % (kit, f), tri_count(js2),
+                         len(packed), kit))
+            n += 1
+        print("%-24s %4d models" % (kit, n))
+    with open(os.path.join(SERVER, "kenney3d_index.tsv"), "w",
+              encoding="utf-8") as f:
         f.write("# generated by tools/gen_kenney3d_index.py -- do not edit\n")
         f.write("path\ttris\tbytes\tkit\n")
-        for p, t, b, k in index_rows:
+        for p, t, b, k in rows:
             f.write("%s\t%d\t%d\t%s\n" % (p, t, b, k))
-    print("-> %d models across %d kits" % (len(index_rows), len(kits_rows)))
+    print("-> %d models" % len(rows))
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1] if len(sys.argv) > 1
+         else os.path.join(HERE, "build", "kenney-repo"))

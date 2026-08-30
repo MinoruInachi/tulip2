@@ -62,9 +62,19 @@ def tri_count(js):
     return n
 
 
-def strip_glb(data, embed_png=None):
+def strip_glb(data, embed_png=None, embed_uris=None):
     """Repack keeping only the accessors surfer.mesh reads; optionally
-    embed a texture (see the module header)."""
+    embed textures (see the module header).
+
+    `embed_png` maps EVERY image at one PNG — right for the starter
+    kits, whose models all reference one shared colormap. `embed_uris`
+    is the general form: {uri: png bytes}, each image resolved by the
+    uri it names — which is what the multi-texture kits (Retro Urban,
+    Blocky Characters) need, where two models from one kit reference
+    two different files. An image already embedded (bufferView, no uri)
+    is CARRIED THROUGH: its bytes are copied into the new binary chunk,
+    because the strip rebuilds the bufferView table and a stale index
+    into the old one would decode garbage."""
     js, bin = read_glb(data)
 
     keep = []                      # old accessor indices, in first-use order
@@ -113,27 +123,54 @@ def strip_glb(data, embed_png=None):
                 prim["indices"] = remap[prim["indices"]]
 
     js["accessors"] = new_acc
-    js["bufferViews"] = new_bv
+    orig_bv = js["bufferViews"]        # the embed block reads these for
+    js["bufferViews"] = new_bv         # images that were already embedded
     for k in ("extensionsUsed", "extensionsRequired", "samplers"):
         js.pop(k, None)
     for tex in js.get("textures", ()):
         tex.pop("sampler", None)
 
-    if embed_png is not None and js.get("images"):
-        # The PNG becomes one more bufferView and EVERY image entry
-        # points at it: Kenney's kits reference a single shared colormap,
-        # so collapsing the list to one set of bytes changes nothing a
-        # sampler could see. mesh.c decodes a bufferView image before it
-        # ever considers the caller-supplied fallback.
-        while len(out) % 4:
-            out.append(0)
-        start = len(out)
-        out += embed_png
-        new_bv.append({"buffer": 0, "byteOffset": start,
-                       "byteLength": len(embed_png)})
-        js["images"] = [{"bufferView": len(new_bv) - 1,
-                         "mimeType": "image/png"}
-                        for _ in js["images"]]
+    if js.get("images") and (embed_png is not None or embed_uris
+                             or any("bufferView" in im
+                                    for im in js["images"])):
+        placed = {}                    # bytes we already wrote, by key
+
+        def _bv_of(key, blob):
+            if key in placed:
+                return placed[key]
+            while len(out) % 4:
+                out.append(0)
+            start = len(out)
+            out.extend(blob)
+            new_bv.append({"buffer": 0, "byteOffset": start,
+                           "byteLength": len(blob)})
+            placed[key] = len(new_bv) - 1
+            return placed[key]
+
+        new_images = []
+        for im in js["images"]:
+            uri = im.get("uri")
+            blob = None
+            if uri is not None and embed_uris and uri in embed_uris:
+                blob = embed_uris[uri]
+                key = ("uri", uri)
+            elif uri is not None and embed_png is not None:
+                blob = embed_png
+                key = ("png",)
+            elif "bufferView" in im:
+                # already embedded: carry the bytes across, because the
+                # bufferView table was just rebuilt under it
+                obv = orig_bv[im["bufferView"]]
+                o = obv.get("byteOffset", 0)
+                blob = bin[o:o + obv.get("byteLength", 0)]
+                key = ("bv", im["bufferView"])
+            if blob is not None:
+                new_images.append({"bufferView": _bv_of(key, blob),
+                                   "mimeType": im.get("mimeType",
+                                                      "image/png")})
+            else:
+                new_images.append(im)  # an unresolvable uri stays one
+        js["images"] = new_images
 
     js["buffers"] = [{"byteLength": len(out)}]
 

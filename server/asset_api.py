@@ -19,7 +19,8 @@ is in the repo either way.
 
 WHY BYTES AND NOT A URL. The client is a Tulip. It has no browser, no
 image loader and 6 MiB of filesystem; what `surfer.image()` takes is PNG
-bytes. And the art lives in surfer's repo at a pinned ref, so the client
+bytes. And the art lives in the shorepine/kenney repo at a pinned
+commit, so the client
 would otherwise need to know that ref, that layout and how to downscale —
 three things that are this server's business.
 
@@ -77,7 +78,7 @@ def health() -> dict:
     before, with nothing anywhere to say which build was talking. A field
     that moves when the code moves is the cheapest possible answer.
     """
-    return {"ok": True, "index": len(assets._load()), "ref": assets.SURFER_REF,
+    return {"ok": True, "index": len(assets._load()), "ref": assets.KENNEY_REF,
             "colors": sorted(assets.color_words()),
             # ...and for the same reason: an index WITHOUT the id column
             # answers every search exactly as it did before and simply
@@ -135,7 +136,7 @@ def search(q: str = "", limit: int = 30, offset: int = 0,
     # that was two rules for one box. Paging bounds the answer per
     # request, and the scan is the same full pass every query already
     # makes. The MODEL-facing text tool (assets.search) keeps its own
-    # refusal — forty of 39,713 tells a model nothing.
+    # refusal — forty of 48,192 tells a model nothing.
     hits, total, filters = assets.find(q, limit, offset)
     return {"hits": hits, "total": total, "filters": filters,
             "shown": len(hits), "offset": max(0, int(offset or 0))}

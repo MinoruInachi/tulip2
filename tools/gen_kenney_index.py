@@ -1,6 +1,6 @@
 """Build server/kenney_index.tsv: path, size, and DOMINANT COLOUR.
 
-    python3 tools/gen_kenney_index.py [surfer/assets/kenney/lib]
+    python3 tools/gen_kenney_index.py [path-to-kenney-repo-checkout]
 
 The first two columns are a `cut` of surfer's own index. The third is
 this file's reason to exist: a colour word per sprite, so `green grass
@@ -32,7 +32,7 @@ import pnglite                                          # noqa: E402
 import assetid                                          # noqa: E402
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LIB = os.path.join(HERE, "surfer", "assets", "kenney", "lib")
+LIB = os.path.join(HERE, "build", "kenney-repo")
 OUT = os.path.join(HERE, "server", "kenney_index.tsv")
 OUT_ANIM = os.path.join(HERE, "server", "kenney_anim.tsv")
 

@@ -208,7 +208,7 @@ r = c.get("/api/assets/search", params={"q": "maxw=32"})
 check("a size filter alone browses, narrowed",
       r.status_code == 200 and r.json()["hits"]
       and all(h["w"] <= 32 for h in r.json()["hits"])
-      and r.json()["total"] < 39713,
+      and r.json()["total"] < _all.json()["total"],
       "%s %s" % (r.status_code, r.json().get("total")))
 
 
@@ -526,29 +526,29 @@ check("a 2d search never returns a model",
               ["hits"]))
 check("a model path nobody indexed is a 404",
       c.get("/api/assets/glb",
-            params={"path": "3d/platformer/nope.glb"}).status_code == 404)
-w, bad = assets.parse_manifest("3d/platformer/coin.glb")
+            params={"path": "3d/mini-dungeon/nope.glb"}).status_code == 404)
+w, bad = assets.parse_manifest("3d/mini-dungeon/coin.glb")
 check("a manifest line names a model with no size",
-      w == [("coin.glb", "3d/platformer/coin.glb", 0)] and not bad,
+      w == [("coin.glb", "3d/mini-dungeon/coin.glb", 0)] and not bad,
       "%s %s" % (w, bad))
-_w2, bad2 = assets.parse_manifest("3d/platformer/nope.glb")
+_w2, bad2 = assets.parse_manifest("3d/mini-dungeon/nope.glb")
 check("...and an invented model is refused with the rule",
       not _w2 and bad2 and "3d" in bad2[0], str(bad2))
 try:
     glb = c.get("/api/assets/glb",
-                params={"path": "3d/platformer/coin.glb"})
+                params={"path": "3d/mini-dungeon/coin.glb"})
     check("a served model is a real self-contained glb",
           glb.status_code == 200 and glb.content[:4] == b"glTF"
           and b"image/png" in glb.content[:2048],
           str(glb.status_code))
     b = c.post("/api/assets/glbs",
-               json={"paths": ["3d/platformer/coin.glb",
-                               "3d/platformer/nope.glb"]}).json()
+               json={"paths": ["3d/mini-dungeon/coin.glb",
+                               "3d/mini-dungeon/nope.glb"]}).json()
     check("one bad path does not blank the batch",
-          "3d/platformer/coin.glb" in b["glbs"]
-          and b["missing"] == ["3d/platformer/nope.glb"], str(b["missing"]))
+          "3d/mini-dungeon/coin.glb" in b["glbs"]
+          and b["missing"] == ["3d/mini-dungeon/nope.glb"], str(b["missing"]))
     check("...and tris ride beside the bytes",
-          b["tris"].get("3d/platformer/coin.glb", 0) > 0, str(b.get("tris")))
+          b["tris"].get("3d/mini-dungeon/coin.glb", 0) > 0, str(b.get("tris")))
 except Exception as e:                              # noqa: BLE001
     print("model bytes half skipped (offline?): %s" % e)
 

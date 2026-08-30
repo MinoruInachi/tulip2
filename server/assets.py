@@ -6,21 +6,24 @@ INDEX of the real library and names paths out of it; anything it names
 that is not in the index is refused before a byte is fetched. There is
 no path by which "a spaceship called cool_ship.png" becomes a file.
 
-WHY THE SERVER AND NOT THE DEVICE. The library is **182 MB** across
-39,721 files, and the index alone is 4.4 MB. The device's whole user
-filesystem is 6 MiB, the web build is one wasm anyone has to download,
-and 4.4 MB of paths is more than any prompt should carry. So: a trimmed
+WHY THE SERVER AND NOT THE DEVICE. The library is ~250 MB across
+53,004 files (48,192 images and 4,812 glTF models), and the index alone
+is megabytes. The device's whole user filesystem is 6 MiB, the web
+build is one wasm anyone has to download, and megabytes of paths is
+more than any prompt should carry. So: a trimmed
 index lives here (paths and sizes, ~2 MB, and the path IS the
 description — `2d/Generic Items/Colored/genericItem_color_051.png`
 reads perfectly well to a model), the bytes are fetched on demand, and
 what goes back to the machine is only the handful of pictures the app
 actually uses.
 
-FETCHED, NOT VENDORED. surfer is public, so the PNGs come from
+FETCHED, NOT VENDORED. The library has a public repo of its own now
+(shorepine/kenney — the FULL kenney.nl dump, replacing the culled copy
+that used to live inside surfer), so the bytes come from
 raw.githubusercontent at bake time and are cached on disk. That keeps
-the deploy small — 182 MB of art in a Railway image to serve a 40 KB
+the deploy small — 250 MB of art in a Railway image to serve a 40 KB
 app would be absurd — at the cost of a network call the first time a
-given sprite is used. A pinned ref rather than a branch, so the same
+given file is used. A pinned COMMIT rather than a branch, so the same
 request always bakes the same picture.
 
 WHAT COMES BACK is a Python module, which is what every other baked
@@ -67,11 +70,23 @@ INDEX = HERE / "kenney_index.tsv"
 ANIM = HERE / "kenney_anim.tsv"
 CACHE = Path(os.getenv("FRIEND_ASSET_CACHE", "/tmp/tulip_friend_assets"))
 
-# A pinned ref, not a branch: the same request has to bake the same
-# picture next month, and `main` does not promise that.
-SURFER_REF = os.getenv("FRIEND_SURFER_REF", "main")
-RAW = ("https://raw.githubusercontent.com/shorepine/surfer/%s/"
-       "assets/kenney/lib/" % SURFER_REF)
+# THE LIBRARY HAS ITS OWN REPO NOW — shorepine/kenney, the FULL Kenney
+# dump (48,192 images, 4,812 glTF models across 49 kits), built by that
+# repo's tools/build_tree.py. It replaced a culled copy vendored inside
+# surfer (39,713 sprites under a 20 KB ceiling, and no 3D at all); the
+# path scheme is identical for every file the old copy had, which is
+# what carried all the ids and vision labels across unchanged.
+#
+# PINNED TO A COMMIT, not a branch — actually pinned now, where the old
+# default was `main` with a comment wishing otherwise: the same request
+# has to bake the same picture next month, and a library repo that
+# reorganizes must not silently change what an app that named a path
+# gets back. Bump the SHA deliberately, with the index regenerated in
+# the same commit.
+KENNEY_REF = os.getenv("FRIEND_KENNEY_REF",
+                       "3694c6879e487c108f55677be7dd2ca75b07cc3b")
+RAW = ("https://raw.githubusercontent.com/shorepine/kenney/%s/"
+       % KENNEY_REF)
 
 MAX_HITS = 40
 MAX_ASSETS = 12          # per app: this is a small-app generator
@@ -219,20 +234,22 @@ def have_index() -> bool:
 
 # ------------------------------------------------------------- 3D models
 #
-# THE SECOND LIBRARY: Kenney's starter-kit .glb models (MIT), 75 of them
-# across five kits, indexed by tools/gen_kenney3d_index.py at PINNED
-# COMMITS the way the sprites are pinned to a surfer ref. Small enough
-# that the whole index is a screenful, and served STRIPPED AND
-# SELF-CONTAINED: only the accessors surfer.mesh() reads survive
-# (glbtools.strip_glb — half the bytes), and the kit's colormap is
-# EMBEDDED in the binary chunk, so a model is ONE file that renders with
-# `surfer.mesh(bytes)` and no second argument. Two models from two kits
-# in one app folder would otherwise fight over one `colormap.png` name,
-# and the loser would silently wear the winner's palette.
-KITS3D = HERE / "kenney3d_kits.tsv"
+# THE SECOND LIBRARY: Kenney's 3D kits — 4,812 .glb across 49 kits
+# (CC0), the whole of shorepine/kenney's `3d/` tree, indexed by
+# tools/gen_kenney3d_index.py against a local checkout. Served STRIPPED
+# AND SELF-CONTAINED: only the accessors surfer.mesh() reads survive
+# (glbtools.strip_glb — half the bytes), and every texture the model's
+# own image URIs name is EMBEDDED in the binary chunk, so a model is
+# ONE file that renders with `surfer.mesh(bytes)` and no second
+# argument. Two models from two kits in one app folder would otherwise
+# fight over one `colormap.png` name, and the loser would silently wear
+# the winner's palette. Reading the URIs off the model rather than
+# assuming a colormap is what admits all three texture styles the kits
+# actually use: none (the vertex-coloured Nature Kit), one shared
+# colormap (most), and per-model textures (Retro Urban, Blocky
+# Characters).
 INDEX3D = HERE / "kenney3d_index.tsv"
 
-_kits3d: dict | None = None
 _models: list | None = None          # (path, tris, bytes, kit)
 
 
@@ -248,14 +265,6 @@ def _rows_of(p: Path, width: int):
                         "path", "kit"):
                     out.append(tuple(parts[:width]))
     return out
-
-
-def _kits() -> dict:
-    global _kits3d
-    if _kits3d is None:
-        _kits3d = {k: (repo, ref, mdir, tex)
-                   for k, repo, ref, mdir, tex in _rows_of(KITS3D, 5)}
-    return _kits3d
 
 
 def models_load() -> list:
@@ -318,24 +327,38 @@ def fetch_model(path: str) -> bytes:
     """One model, stripped and self-contained, cached. Raises KeyError
     on a path the index has not got — the index is the allowlist, the
     sprites' own rule, and the only thing that ever reaches the network
-    is a path from a file we shipped."""
+    is a path from a file we shipped.
+
+    THE MODEL SAYS WHICH TEXTURES IT NEEDS: its own image URIs, resolved
+    against its kit folder (the repo lays kits out so "Textures/x.png"
+    beside a model IS at `3d/<kit>/Textures/x.png`), each fetched and
+    embedded. A texture that cannot be fetched is skipped rather than
+    fatal — the face keeps its base colour, mesh.c's own rule — so one
+    missing PNG costs a flat-coloured model and not a 500."""
     if not model_exists(path):
         raise KeyError(path)
     key = "glb_" + re.sub(r"[^A-Za-z0-9._-]", "_", path)
     cached = CACHE / key
     if cached.is_file():
         return cached.read_bytes()
-    _3d, kit, fn = path.split("/", 2)
-    repo, ref, mdir, tex_path = _kits()[kit]
-    base = "https://raw.githubusercontent.com/KenneyNL/%s/%s/" % (repo, ref)
-    with urllib.request.urlopen(
-            base + urllib.parse.quote("%s/%s" % (mdir, fn)),
-            timeout=FETCH_TIMEOUT) as r:
-        raw = r.read()
-    with urllib.request.urlopen(base + urllib.parse.quote(tex_path),
+    with urllib.request.urlopen(RAW + urllib.parse.quote(path),
                                 timeout=FETCH_TIMEOUT) as r:
-        tex = r.read()
-    data = glbtools.strip_glb(raw, embed_png=tex)
+        raw = r.read()
+    js, _bin = glbtools.read_glb(raw)
+    base = path.rsplit("/", 1)[0]
+    uris: dict[str, bytes] = {}
+    for im in js.get("images", ()):
+        uri = im.get("uri")
+        if not uri or uri in uris:
+            continue
+        try:
+            with urllib.request.urlopen(
+                    RAW + urllib.parse.quote("%s/%s" % (base, uri)),
+                    timeout=FETCH_TIMEOUT) as r:
+                uris[uri] = r.read()
+        except Exception:      # noqa: BLE001 — flat colour beats a 500
+            pass
+    data = glbtools.strip_glb(raw, embed_uris=uris)
     try:
         # write-then-rename, fetch()'s rule: the batch endpoint fetches
         # in parallel and a half-written cache file is a truncated model.
@@ -525,7 +548,7 @@ def find(query: str, limit: int = MAX_HITS,
             continue
         # ...AND ONLY THE ANIMATIONS, when asked. `an` is a frame COUNT
         # on a leader and "" on an ordinary sprite, so this is the whole
-        # test: 177 of them out of 39,713, which is a filter worth a
+        # test: 182 of them out of 48,192, which is a filter worth a
         # checkbox rather than a query nobody would guess.
         if f.get("anim") and not an:
             continue
@@ -636,11 +659,10 @@ def search(query: str, limit: int = MAX_HITS) -> dict:
     if _f.get("kind") == "3d":
         mhits, mtotal = find_models(query, limit)
         if not mhits:
-            return {"content": "No 3D model matches %r. There are 75 "
-                               "low-poly models (coins, characters, "
-                               "buildings, trees, vehicles, weapons, "
-                               "track pieces); try a simpler word, or "
-                               "`3d` alone to list them all." % query}
+            return {"content": "No 3D model matches %r. There are 4,812 "
+                               "low-poly models (castles, dungeons, "
+                               "nature, food, vehicles, weapons, whole "
+                               "city kits); try a simpler word." % query}
         lines = ["%d 3D models%s:" % (mtotal,
                                       "" if mtotal <= len(mhits) else
                                       " (showing %d)" % len(mhits))]
@@ -1052,7 +1074,7 @@ you invent is refused by the server, not silently missing.
 **SEARCH BEFORE YOU DRAW.** If the request names a THING — a guy, a
 ship, a tree, a coin, a car, a monster — or says sprite, art, picture,
 image or "from assets", call search_assets FIRST and use what it
-returns. There are 39,721 sprites and it is very unlikely there is
+returns. There are 48,192 sprites and it is very unlikely there is
 nothing. Drawing it out of circles and rectangles is the FALLBACK for
 when the search genuinely comes back empty, not the default: somebody
 who asks for a sprite and gets a stick figure made of shapes did not get
@@ -1133,12 +1155,13 @@ ONE line here and three scales, and the code is the same either way:
 You do not have to know which kind you got, and must not ask for the
 same path twice to get two sizes of it.
 
-3D MODELS: there is a second, much smaller library — 75 low-poly glTF
-models from Kenney's starter kits (characters, coins, buildings, trees,
-vehicles, weapons, track pieces). Search it by putting `3d` in the
-query: `search_assets("3d coin")`, `search_assets("3d")` for the whole
-list. Only use it when the request ASKS for 3D — "a spinning 3D coin",
-"a 3d model" — a request for a sprite means the 2D library.
+3D MODELS: there is a second library — 4,812 low-poly glTF models
+across 49 Kenney kits (castles, dungeons, nature, food, furniture,
+space stations, vehicles, weapons, whole city kits). Search it by
+putting `3d` in the query: `search_assets("3d coin")`,
+`search_assets("3d castle tower")`. Only use it when the request ASKS
+for 3D — "a spinning 3D coin", "a 3d model" — a request for a sprite
+means the 2D library.
 
 A model goes in the assets block by its full path, NO size (it is not
 pixels):
@@ -1177,7 +1200,7 @@ sprite: it has no .png, `art.node` cannot open it, and pixel size lines
 
 TOOL = {
     "name": "search_assets",
-    "description": ("Search Kenney's CC0 art library (39,721 sprites) by "
+    "description": ("Search Kenney's CC0 art library (48,192 sprites) by "
                     "words in the file path, which is also its description "
                     "— 'space ship', 'tree', 'coin', 'ui arrow'. Returns "
                     "ID, path and pixel size. These are the ONLY images "
@@ -1220,11 +1243,12 @@ TOOL = {
                     "rather than downscaling a 512px sprite to 16 and "
                     "getting mush.\n"
                     "3D MODELS: put `3d` in the query to search the "
-                    "second library instead — 75 low-poly glTF models "
-                    "(characters, coins, buildings, trees, vehicles). "
-                    "'3d coin', '3d character', or '3d' alone for all of "
-                    "them. Only when the request asks for 3D; a sprite "
-                    "request means the 2D library."),
+                    "second library instead — 4,812 low-poly glTF "
+                    "models across 49 kits (castles, dungeons, nature, "
+                    "food, space stations, vehicles, weapons). "
+                    "'3d coin', '3d castle tower', '3d tree'. Only when "
+                    "the request asks for 3D; a sprite request means "
+                    "the 2D library."),
     "input_schema": {
         "type": "object",
         "properties": {

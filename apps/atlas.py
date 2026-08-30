@@ -1,4 +1,5 @@
-"""atlas — 39,713 pieces of Kenney art, searched from the machine.
+"""atlas — the whole Kenney library, searched from the machine:
+48,192 sprites and 4,812 3D models.
 
     import atlas
 
@@ -7,8 +8,8 @@ art lives in surfer's repo and the searching lives on the asset_search
 service (server/asset_api.py); this end does the typing, the drawing and
 the saving.
 
-**...AND 75 3D MODELS, behind the `2d/3d` toggle in the search row.**
-Kenney's starter-kit .glb models, served stripped to what surfer.mesh()
+**...AND 4,812 3D MODELS, behind the `2d/3d` toggle in the search
+row.** Kenney's kits' .glb models, served stripped to what surfer.mesh()
 reads with the kit's colormap EMBEDDED — one self-contained file. The
 tiles are rendered HERE, by the machine's own mesh rasterizer, because
 the machine has one and the server does not: a page arrives as bytes —

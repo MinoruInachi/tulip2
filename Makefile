@@ -152,7 +152,7 @@ $(TWEENS_ASSETS): tools/gen_tweens_assets.py assets/tweens/bear.png \
 # downscaled and packed into ONE atlas PNG. Stdlib only — there is no PIL
 # on the build machines, so the tool carries its own PNG codec.
 CARD_ASSETS := build/gen/card_assets.py
-CARDS_DIR := $(SURFER)/assets/kenney/lib/2d/Boardgame Pack/Cards
+CARDS_DIR := assets/kenney-picks/2d/Boardgame Pack/Cards
 $(CARD_ASSETS): tools/gen_cards.py
 	@mkdir -p build/gen
 	python3 tools/gen_cards.py "$(CARDS_DIR)" > $@
@@ -163,7 +163,7 @@ $(CARD_ASSETS): tools/gen_cards.py
 # ONE atlas: empty row, filled row, the four composed start stubs and
 # the water-head particle. Same stdlib-only rule as the cards.
 PIPES_ASSETS := build/gen/pipes_assets.py
-PIPES_DIR := $(SURFER)/assets/kenney/lib/2d/Puzzle Pack 2
+PIPES_DIR := assets/kenney-picks/2d/Puzzle Pack 2
 $(PIPES_ASSETS): tools/gen_pipes.py tools/pnglite.py
 	@mkdir -p build/gen
 	python3 tools/gen_pipes.py "$(PIPES_DIR)" > $@
@@ -175,7 +175,7 @@ $(PIPES_ASSETS): tools/gen_pipes.py tools/pnglite.py
 TASKBAR_ASSETS := build/gen/taskbar_assets.py
 $(TASKBAR_ASSETS): tools/gen_taskbar_icons.py assets/tulip_logo.png
 	@mkdir -p build/gen
-	python3 tools/gen_taskbar_icons.py "$(SURFER)/assets/kenney/lib" > $@
+	python3 tools/gen_taskbar_icons.py assets/kenney-picks > $@
 
 # amy's keyword map as a C table, for c_amy.message(). Generated from
 # amy's own _KW_MAP_LIST so a fourth hand-copy cannot drift -- see
@@ -191,7 +191,7 @@ $(AMY_KWMAP): tools/gen_amy_kwmap.py amy/amy/__init__.py
 APP_ICONS := build/gen/app_icons.py
 $(APP_ICONS): tools/gen_app_icons.py tools/pnglite.py
 	@mkdir -p build/gen
-	python3 tools/gen_app_icons.py "$(SURFER)/assets/kenney/lib" > $@
+	python3 tools/gen_app_icons.py assets/kenney-picks > $@
 
 # pixie's Edit-palette tool icons: piskel's own art (assets/piskel,
 # Apache-2.0), one 46px cell per tool in one atlas.
@@ -205,7 +205,7 @@ $(PIXIE_ICONS): tools/gen_pixie_icons.py tools/pnglite.py \
 EDITOR_ASSETS := build/gen/editor_assets.py
 $(EDITOR_ASSETS): tools/gen_editor_icons.py
 	@mkdir -p build/gen
-	python3 tools/gen_editor_icons.py "$(SURFER)/assets/kenney/lib" > $@
+	python3 tools/gen_editor_icons.py assets/kenney-picks > $@
 
 # ---- the mac .app ----------------------------------------------------
 #
@@ -1350,7 +1350,7 @@ $(FRIEND_VENV)/bin/uvicorn: server/requirements.txt
 # silently break atlas's colour search and the animation dedup.
 friend-refresh:
 	@mkdir -p server/refdocs/amy
-	python3 tools/gen_kenney_index.py "$(SURFER)/assets/kenney/lib"
+	python3 tools/gen_kenney_index.py build/kenney-repo
 	cp amy/docs/*.md server/refdocs/amy/
 	python3 tools/fetch_amyboard_sketches.py
 

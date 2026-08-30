@@ -324,7 +324,7 @@ def main():
     print("# image plus a set_src rectangle, so this is one decode and one")
     print("# compositor object for the lot. python/appicon.py reads it.")
     print("#")
-    print("# Art: Kenney (CC0), from surfer/assets/kenney/lib. TEMPORARY —")
+    print("# Art: Kenney (CC0), from assets/kenney-picks. TEMPORARY —")
     print("# stand-ins picked to read at 32px on the bar's light grey.")
     for name, art, why in PICKS:
         print("#   %-12s %s" % (name, why))
