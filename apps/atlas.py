@@ -1190,7 +1190,8 @@ class Atlas(ui.App):
         self.pane3["g"].add(sp)
         self.pane3["lab"].detach()          # the caption stays on top
         self.pane3["g"].add(self.pane3["lab"])
-        self.z3 = {"mesh": m, "img": img, "spr": sp, "angle": 0.0}
+        self.z3 = {"mesh": m, "img": img, "spr": sp, "angle": 0.0,
+                   "tilt": 20.0, "drag": None, "shown": None}
         self.lb_3d = True
         for p in [self.orig, self.bounce] + self.panes:
             p["g"].hidden = True
@@ -1199,7 +1200,7 @@ class Atlas(ui.App):
                              % (h["name"], h.get("tris", 0),
                                 h.get("kit", "?")))
         self.lb_detail.set_text(h["path"][:52])
-        self.lb_detail2.set_text("%d KB, texture embedded"
+        self.lb_detail2.set_text("%d KB, texture embedded - drag to spin"
                                  % (len(data) // 1024))
         self.lb.hidden = False
         self.lb_open = True
@@ -1207,15 +1208,44 @@ class Atlas(ui.App):
         surfer.screen().add(self.lb)       # above the grid
         say("")
 
-    def step_spin(self):
+    def step_spin(self, pts=None):
         """One frame of the inspector's turntable — the render happens
-        HERE, on the app's own frame, the lowpoly app's contract."""
+        HERE, on the app's own frame, the lowpoly app's contract.
+
+        A DRAG STEERS IT, lowpoly's own gesture: sideways spins, up and
+        down tilts (clamped so it cannot go over the pole), and the
+        turntable resumes when the finger lifts. The contacts are
+        POLLED, so no scrim can eat them — and taken as an ARGUMENT
+        (pixie's rule: a gesture handler takes the contact list),
+        because `surfer.touches()` asks the HAL what is on the glass
+        and a test cannot put a synthetic finger there.
+
+        A frame where nothing moved renders nothing: a held-still
+        finger would otherwise redraw an identical picture at frame
+        rate, which on the device is milliseconds for no pixels.
+        """
         z = self.z3
         if z is None:
             return
-        z["angle"] += 2.0
+        if pts is None:
+            pts = surfer.touches()
+        if pts:
+            t = pts[0]
+            d = z["drag"]
+            if d and d[0] == t[0]:
+                z["angle"] += (t[1] - d[1]) * 0.5
+                z["tilt"] = max(-80.0, min(80.0,
+                                z["tilt"] + (t[2] - d[2]) * 0.3))
+            z["drag"] = (t[0], t[1], t[2])
+        else:
+            z["drag"] = None
+            z["angle"] += 2.0
+        now = (z["angle"], z["tilt"])
+        if z["shown"] == now:
+            return
+        z["shown"] = now
         z["img"].fill(C_BG)
-        z["mesh"].render(z["img"], 20.0, z["angle"], 0, ZOOM3D * 0.46,
+        z["mesh"].render(z["img"], z["tilt"], z["angle"], 0, ZOOM3D * 0.46,
                          ZOOM3D / 2, ZOOM3D / 2, True)
         z["img"].flush()
         z["spr"].damage()
