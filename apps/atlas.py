@@ -7,6 +7,20 @@ art lives in surfer's repo and the searching lives on the asset_search
 service (server/asset_api.py); this end does the typing, the drawing and
 the saving.
 
+**...AND 75 3D MODELS, behind the `2d/3d` toggle in the search row.**
+Kenney's starter-kit .glb models, served stripped to what surfer.mesh()
+reads with the kit's colormap EMBEDDED — one self-contained file. The
+tiles are rendered HERE, by the machine's own mesh rasterizer, because
+the machine has one and the server does not: a page arrives as bytes,
+each model is rendered once into its 48px tile at a fixed
+three-quarter view and the mesh destroyed, so browsing costs twelve
+renders a page and nothing per frame. The bytes stay in hand — Save
+writes them straight to the folder (`coin.glb`, drawn with
+`art.mesh("coin.glb")`) and the `+` inspector spins the model live off
+the same copy, no second fetch anywhere. The 2D-only filters (colour,
+pixel size, anim) hide with the mode, and Edit goes dead: pixie edits
+pixels, and a model has none to hand it.
+
 SIZE FILTERS ARE PART OF THE QUERY, not four more fields to tab through:
 `grass maxw=32`, `ship min=16 max=64`. One box does the whole job, which
 is what a machine with a touchscreen and maybe a keyboard wants.
@@ -184,6 +198,9 @@ def ring_for(rgb):
 state = {
     "hits": [],          # [{path,w,h,name}] from the last search
     "imgs": {},          # path -> surfer.Image, destroyed on the next search
+    "glbs": {},          # path -> model BYTES (3d mode) — save and the
+                         # inspector read these, so no second fetch
+    "mode": "2d",        # which library the box searches — the toggle
     "sel": None,         # index into hits
     "dest": None,        # the folder saves go to, chosen in the dialog
     "colors": [],        # chosen SWATCHES names — an OR, see the docstring
@@ -198,6 +215,13 @@ state = {
     "busy": None,        # in-flight net.Request
     "dirty": True,
 }
+
+# A 3D page is TWELVE, not twenty-eight: a model is 10-100 KB against a
+# sprite's ~2, and every one costs a mesh build and a render on arrival.
+# The same grid draws them — the later cells just stay empty.
+PER_PAGE_3D = 12
+TILT3D, YAW3D = 22.0, -35.0    # the tile's fixed three-quarter view
+ZOOM3D = 200                   # the inspector's render target; scale x2
 
 
 # ------------------------------------------------------------- the drawer
@@ -247,6 +271,31 @@ def save_to(app, hit, png):
     except OSError as e:
         return "could not write %s: %s" % (dest, e), C_WARN
     return "saved %s to %s   art.node(\"%s\", x, y)" % (name, app, name), C_OK
+
+
+def save_model_to(app, hit, data):
+    """Write one 3D model into the app folder as `<stem>.glb`.
+
+    The bytes are the ones the grid already fetched — stripped to what
+    surfer.mesh reads, with the kit's colormap EMBEDDED, so this one
+    file is the whole model and `art.mesh("coin.glb")` needs no texture
+    beside it. The stem rather than an id, because this library is 75
+    descriptive names and not thirty-one files called tile_0106.
+    """
+    name = "%s.glb" % hit["name"]
+    dest = "%s/%s" % (app, name)
+    try:
+        os.stat(dest)
+        return "%s is already in %s" % (name, app), C_WARN
+    except OSError:
+        pass
+    try:
+        with open(dest, "wb") as f:
+            f.write(data)
+        fs.sync()              # web's filesystem is not durable until this
+    except OSError as e:
+        return "could not write %s: %s" % (dest, e), C_WARN
+    return "saved %s to %s   art.mesh(\"%s\")" % (name, app, name), C_OK
 
 
 # ------------------------------------------------------------- searching
@@ -318,6 +367,7 @@ def clear_results():
             pass
     state["imgs"] = {}
     state["dims"] = {}
+    state["glbs"] = {}        # plain bytes; nothing to destroy
     state["fresh"] = True     # redraw(): rebuild the sprites and badges
     state["hits"] = []
     state["sel"] = None
@@ -327,12 +377,21 @@ def search(q, off=0):
     if state["busy"] is not None:
         return
     q = (q or "").strip()
-    if not q:
+    if not q and state["mode"] != "3d":
+        # 75 models is a library you can BROWSE, so an empty 3d search
+        # lists them all — the anim checkbox's argument. 39,713 sprites
+        # is not, so 2d still asks for a word.
         say("type something to look for", C_WARN)
         return
     clear_results()
     state["q"], state["off"] = q, max(0, off)
     say("searching...", C_DIM)
+    if state["mode"] == "3d":
+        state["busy"] = net.get(
+            "%s/api/assets/search?q=%s&kind=3d&limit=%d&offset=%d"
+            % (SERVER, quote(q), PER_PAGE_3D, state["off"]),
+            done=found3d, timeout_ms=20000)
+        return
     state["busy"] = net.get(
         "%s/api/assets/search?q=%s&limit=%d&offset=%d"
         % (SERVER, quote(q), PER_PAGE, state["off"]),
@@ -398,6 +457,75 @@ def drew(r):
            ", %d unavailable" % miss if miss else ""), C_OK)
 
 
+def found3d(r):
+    state["busy"] = None
+    if not r.ok:
+        say("search failed: %s" % (r.error or "status %s" % r.status), C_WARN)
+        return
+    try:
+        d = r.json() or {}
+    except Exception:          # noqa: BLE001
+        say("the server said something I could not read", C_WARN)
+        return
+    hits = d.get("hits") or []
+    if not hits:
+        say("no model matches — try coin, character, tree, truck, "
+            "or an empty search for all 75", C_WARN)
+        return
+    state["hits"] = hits
+    state["total"] = d.get("total", len(hits))
+    say("%d-%d of %d — fetching models..."
+        % (state["off"] + 1, state["off"] + len(hits), state["total"]), C_DIM)
+    state["busy"] = net.post(
+        SERVER + "/api/assets/glbs",
+        body=json.dumps({"paths": [h["path"] for h in hits]}),
+        headers={"Content-Type": "application/json"},
+        done=got_glbs, timeout_ms=60000)
+
+
+def got_glbs(r):
+    """The models landed: keep the BYTES, render each into its tile.
+
+    The tile is rendered HERE, on the machine, because the machine has
+    the renderer — the server never rasterises a model. One render per
+    model per page at a fixed three-quarter view, the mesh destroyed
+    the moment its tile is baked (the BYTES stay, for Save and the
+    inspector), so a page costs twelve renders once and nothing per
+    frame — the grid's bake-at-final-size rule with the baking local.
+    """
+    state["busy"] = None
+    if not r.ok:
+        say("could not fetch the models: %s"
+            % (r.error or "status %s" % r.status), C_WARN)
+        return
+    try:
+        d = r.json() or {}
+    except Exception:          # noqa: BLE001
+        say("the models came back unreadable", C_WARN)
+        return
+    got = 0
+    for path, b64 in (d.get("glbs") or {}).items():
+        try:
+            data = binascii.a2b_base64(b64)
+            m = surfer.mesh(data)
+            img = surfer.image_new(TILE, TILE, 0, True)
+            img.fill(C_BG)
+            m.render(img, TILT3D, YAW3D, 0, TILE * 0.46,
+                     TILE / 2, TILE / 2, True)
+            img.flush()
+            m.destroy()
+            state["glbs"][path] = data
+            state["imgs"][path] = img
+            state["dims"][path] = [TILE, TILE, 0, 0]
+            got += 1
+        except Exception:      # noqa: BLE001 — one bad model, not a page
+            pass
+    miss = len(d.get("missing") or [])
+    say("%d-%d of %d%s — tap one, then Save"
+        % (state["off"] + 1, state["off"] + got, state["total"],
+           ", %d unavailable" % miss if miss else ""), C_OK)
+
+
 def say(msg, fg=C_DIM):
     state["msg"], state["msg_fg"] = msg, fg
     state["dirty"] = True
@@ -412,10 +540,12 @@ class Atlas(ui.App):
         root.add(surfer.label("Atlas", 16, 10, C_TEXT, ui.FONT_BIG))
 
         # NARROWER than it was, because the twelve colour chips have to
-        # sit beside it and a search is usually two words.
-        self.box = surfer.rect(100, 8, 220, 28, C_PANEL)
+        # sit beside it and a search is usually two words — and narrower
+        # again for the 2d/3d toggle, which lives IN the search row
+        # because it changes what the box means.
+        self.box = surfer.rect(100, 8, 180, 28, C_PANEL)
         root.add(self.box)
-        self.q = surfer.textinput(108, 13, 204, C_TEXT, UI)
+        self.q = surfer.textinput(108, 13, 164, C_TEXT, UI)
         root.add(self.q)
         self.q.text = "space ship"
         # FOCUSED, or there is no caret. A textinput draws text and a
@@ -425,7 +555,15 @@ class Atlas(ui.App):
         # the life of the app rather than being handed it by a tap.
         self.q.focus(True)
 
-        go = surfer.button(328, 8, 64, 28, "Search")
+        # WHICH LIBRARY: the sprites or the glTF models. One flat
+        # button whose label IS the state, flipped by a tap — always
+        # live, and its two labels get set_text'd on the flip (a label's
+        # TEXT can change; only its colour cannot).
+        self.mode_b = self.flat(root, 286, 8, 44, 28, "2d",
+                                self.toggle_mode, UI)
+        self.set_live(self.mode_b, True)
+
+        go = surfer.button(336, 8, 56, 28, "Search")
         go.callback = lambda _v: search(self.query())
         root.add(go)
 
@@ -452,7 +590,7 @@ class Atlas(ui.App):
             g.on_touch = self.chipper(name)
             root.add(g)
             self.chips.append({"name": name, "plate": plate, "ring": ring,
-                               "on": ring_for(rgb)})
+                               "on": ring_for(rgb), "g": g})
 
         # Edit and Save, where the folder-cycling button used to be. Both
         # act on the SELECTED sprite, so both are dead until there is
@@ -475,10 +613,13 @@ class Atlas(ui.App):
         # min of 0 or a max of 0 both mean "do not bound this".
         self.sliders = {}
         self.slabels = {}
+        self.f2d = []            # every 2D-only filter node, for the toggle
         sx = PAD
         for key, cap in (("minw", "min w"), ("maxw", "max w"),
                          ("minh", "min h"), ("maxh", "max h")):
-            root.add(surfer.label(cap, sx, TOP + 8, C_DIM, UI))
+            cl = surfer.label(cap, sx, TOP + 8, C_DIM, UI)
+            root.add(cl)
+            self.f2d.append(cl)
             # 24 IS THE FLOOR, not a taste: surf_slider_new refuses a
             # horizontal slider shorter than its own cap, and the cap is
             # 24 tall. 22 raises `slider create failed` at build time.
@@ -489,6 +630,7 @@ class Atlas(ui.App):
             self.slabels[key] = surfer.label("any", sx + 178, TOP + 8,
                                              C_TEXT, UI)
             root.add(self.slabels[key])
+            self.f2d.append(self.slabels[key])
             sx += 232
 
         # ...AND THE ONE FILTER THAT IS NOT A NUMBER. 177 animations out
@@ -511,12 +653,14 @@ class Atlas(ui.App):
         # whole reason for the control.
         self.anim_cb.callback = lambda _v: search(self.query())
         root.add(self.anim_cb)
+        anim_l = surfer.label("anim", sx + 34, TOP + 8, C_DIM, UI)
+        self.f2d.append(anim_l)
         # `anim`, not `animated`: the four slider columns leave about
         # 84px at the end of the row and the longer word ran off it.
         # Both spellings are the same filter server-side (_ANIM_WORDS),
         # so the term this appends is unchanged and only the legend is
         # shorter.
-        root.add(surfer.label("anim", sx + 34, TOP + 8, C_DIM, UI))
+        root.add(anim_l)
 
         self.dot = surfer.rect(PAD, TOP + FILTERS_H + 8, 6, 6, C_DIM)
         root.add(self.dot)
@@ -672,6 +816,39 @@ class Atlas(ui.App):
                 search(self.query())
         return hit
 
+    def toggle_mode(self):
+        self.set_mode("3d" if state["mode"] == "2d" else "2d")
+
+    def set_mode(self, m):
+        """Swap libraries. The 2D-only filters HIDE rather than grey:
+        colour, pixel size and animation are statements about sprites,
+        and a row of controls that cannot mean anything is worse than
+        the room they take. (Hiding moves nothing — the grid is below
+        the filter row either way, so nothing lands under a finger.)"""
+        if state["mode"] == m or state["busy"] is not None:
+            return
+        state["mode"] = m
+        clear_results()
+        state["q"], state["total"], state["off"] = "", 0, 0
+        three = m == "3d"
+        for c in self.chips:
+            c["g"].hidden = three
+        for sl in self.sliders.values():
+            sl.node.hidden = three
+        self.anim_cb.node.hidden = three
+        for n in self.f2d:
+            n.hidden = three
+        # the toggle's label IS the state; both copies say the mode and
+        # re-centre by measuring, the house rule
+        for lab in (self.mode_b["on"], self.mode_b["off"]):
+            lab.set_text(m)
+            lab.x_pos = (44 - lab.w) // 2
+        if self.lb_open:
+            self.close_zoom()
+        say("3d models: Search with an empty box lists all 75"
+            if three else "sprites: type what you want and Search")
+        state["dirty"] = True
+
     def want(self, what):
         """A toolbar button asks; `frame()` acts.
 
@@ -700,10 +877,19 @@ class Atlas(ui.App):
                         # what somebody reads out to friend. The path is
                         # still here — it is what the manifest gets —
                         # but it is not the part a person retypes.
-                        say("%s   %s%dx%d   %s"
-                            % (h.get("id") or "?",
-                               h["label"] + "   " if h.get("label") else "",
-                               h["w"], h["h"], h["path"]))
+                        if h.get("kind") == "3d":
+                            # ...and for a model the PATH is the line:
+                            # it is what friend's assets block takes,
+                            # and what "use 3d/platformer/coin.glb"
+                            # reads off this screen.
+                            say("%s   %d tris   %s"
+                                % (h["name"], h.get("tris", 0), h["path"]))
+                        else:
+                            say("%s   %s%dx%d   %s"
+                                % (h.get("id") or "?",
+                                   h["label"] + "   "
+                                   if h.get("label") else "",
+                                   h["w"], h["h"], h["path"]))
                 self._down = None
         return hit
 
@@ -721,9 +907,12 @@ class Atlas(ui.App):
         """Move a screenful. The QUERY that produced this page is reused,
         not whatever is in the box now — retyping and then pressing `>`
         should not page through a search you can no longer see."""
-        if state["busy"] is not None or not state["q"]:
+        if state["busy"] is not None:
             return
-        off = state["off"] + d * PER_PAGE
+        per = PER_PAGE_3D if state["mode"] == "3d" else PER_PAGE
+        if not state["q"] and state["mode"] != "3d":
+            return
+        off = state["off"] + d * per
         if off < 0 or off >= state["total"]:
             return
         search(state["q"], off)
@@ -735,7 +924,13 @@ class Atlas(ui.App):
         so the query stays the single description of what was searched —
         the same bargain the sliders already made, and what keeps `>`
         able to re-run a page without knowing about any of this.
+
+        In 3d mode the box alone is the query: colours, pixel sizes and
+        the anim flag are statements about sprites, and their controls
+        are hidden with them.
         """
+        if state["mode"] == "3d":
+            return self.q.text.strip()
         return " ".join(p for p in (self.q.text, " ".join(state["colors"]),
                                     self.size_terms()) if p.strip()).strip()
 
@@ -794,6 +989,14 @@ class Atlas(ui.App):
         self.lb.add(self.lb_detail2)
         self.bx = self.by = 8
         self.bvx, self.bvy = 3, 2
+        # THE 3D PANE: one big box the model spins in, LIVE — a row of
+        # stills cannot tell you whether a model reads, the cel strip's
+        # own argument. It shares the lightbox with the 2D panes and the
+        # open puts up whichever set the selection is; scale panes and
+        # mirrors mean nothing on a thing you can simply turn.
+        self.pane3 = self.pane(300, 54, 424, 476, "")
+        self.z3 = None      # {"mesh","img","spr","angle"} while open
+        self.lb_3d = False
         self.lb.hidden = True
         self.lb_open = False
         root.add(self.lb)
@@ -826,6 +1029,9 @@ class Atlas(ui.App):
 
     def open_zoom(self, h):
         if state["busy"] is not None:
+            return
+        if h.get("kind") == "3d":
+            self.open_zoom3(h)
             return
         # ONE FETCH FEEDS EVERY PANE, capped so the biggest scale is still
         # a picture rather than a wall of pixels. A sprite can be 2048 px
@@ -900,6 +1106,10 @@ class Atlas(ui.App):
             say("that one did not come back", C_WARN)
             return
         self.drop_zoom()
+        self.drop_zoom3()
+        for p in [self.orig, self.bounce] + self.panes:
+            p["g"].hidden = False
+        self.pane3["g"].hidden = True
         self.lb_img = surfer.image(binascii.a2b_base64(b64))
         self.put(self.orig, self.lb_img, dw, dh)
         for i, s in enumerate(SCALES):
@@ -929,6 +1139,72 @@ class Atlas(ui.App):
         self.lb.detach()
         surfer.screen().add(self.lb)       # above the grid
         say("")
+
+    def open_zoom3(self, h):
+        """The 3D inspector: no fetch — the page's bytes are in hand.
+
+        Renders at ZOOM3D and lets the sprite's scale double it, the
+        machine's own rule: the render is the cost and the scale is
+        free, so the big picture is bought at the small picture's price.
+        """
+        data = state["glbs"].get(h["path"])
+        if data is None:
+            say("that one did not arrive", C_WARN)
+            return
+        self.drop_zoom()
+        self.drop_zoom3()
+        try:
+            m = surfer.mesh(data)
+            img = surfer.image_new(ZOOM3D, ZOOM3D, 0, True)
+        except Exception as e:             # noqa: BLE001
+            say("could not load it: %s" % e, C_WARN)
+            return
+        sp = surfer.sprite(img, (self.pane3["w"] - ZOOM3D * 2) // 2,
+                           (self.pane3["art"] - ZOOM3D * 2) // 2)
+        sp.scale = 2.0
+        self.pane3["g"].add(sp)
+        self.pane3["lab"].detach()          # the caption stays on top
+        self.pane3["g"].add(self.pane3["lab"])
+        self.z3 = {"mesh": m, "img": img, "spr": sp, "angle": 0.0}
+        self.lb_3d = True
+        for p in [self.orig, self.bounce] + self.panes:
+            p["g"].hidden = True
+        self.pane3["g"].hidden = False
+        self.lb_cap.set_text("%s   %d tris   %s kit"
+                             % (h["name"], h.get("tris", 0),
+                                h.get("kit", "?")))
+        self.lb_detail.set_text(h["path"][:52])
+        self.lb_detail2.set_text("%d KB, texture embedded"
+                                 % (len(data) // 1024))
+        self.lb.hidden = False
+        self.lb_open = True
+        self.lb.detach()
+        surfer.screen().add(self.lb)       # above the grid
+        say("")
+
+    def step_spin(self):
+        """One frame of the inspector's turntable — the render happens
+        HERE, on the app's own frame, the lowpoly app's contract."""
+        z = self.z3
+        if z is None:
+            return
+        z["angle"] += 2.0
+        z["img"].fill(C_BG)
+        z["mesh"].render(z["img"], 20.0, z["angle"], 0, ZOOM3D * 0.46,
+                         ZOOM3D / 2, ZOOM3D / 2, True)
+        z["img"].flush()
+        z["spr"].damage()
+
+    def drop_zoom3(self):
+        """Sprite, then image, then mesh — the order everything here
+        dies in, because a node outliving its image draws freed memory."""
+        z = self.z3
+        if z is not None:
+            z["spr"].destroy()
+            z["img"].destroy()
+            z["mesh"].destroy()
+            self.z3 = None
+        self.lb_3d = False
 
     def step_bounce(self):
         """One frame of the bouncing sprite. Position only — nothing is
@@ -966,6 +1242,9 @@ class Atlas(ui.App):
     def close_zoom(self):
         self.lb.hidden = True
         self.lb_open = False
+        # the turntable's render runs per frame while it is up, so
+        # closing frees it rather than leaving a hidden model spinning
+        self.drop_zoom3()
 
     # ------------------------------------------------- the save dialog
     def open_folders(self):
@@ -998,6 +1277,17 @@ class Atlas(ui.App):
             say("no folder chosen", C_WARN)
             return
         h = state["hits"][i]
+        if h.get("kind") == "3d":
+            # NO FETCH: the grid already holds the model's whole bytes —
+            # they are what the tile was rendered from — and the file
+            # the server would send is those exact bytes.
+            data = state["glbs"].get(h["path"])
+            if data is None:
+                say("that one did not arrive", C_WARN)
+                return
+            msg, fg = save_model_to(state["dest"], h, data)
+            say(msg, fg)
+            return
         img = state["imgs"].get(h["path"])
         if img is None:
             say("that one did not arrive", C_WARN)
@@ -1071,7 +1361,11 @@ class Atlas(ui.App):
         # one. Paging is dead at the ends. Both through the same helper.
         live = (state["sel"] is not None
                 and state["sel"] < len(state["hits"]))
-        self.set_live(self.edit_b, live)
+        sel3d = (live and
+                 state["hits"][state["sel"]].get("kind") == "3d")
+        # pixie edits PIXELS; a model has none to hand it. Dead rather
+        # than absent, the button's own rule.
+        self.set_live(self.edit_b, live and not sel3d)
         self.set_live(self.save_b, live)
         self.set_live(self.prev_p, state["off"] > 0)
         self.set_live(self.next_p,
@@ -1106,11 +1400,19 @@ class Atlas(ui.App):
             c["g"].hidden = False
             c["bg"].set_color(C_SEL if state["sel"] == i else C_PANEL)
             c["nm"].set_text(h["name"][:16])
-            c["cid"].set_text(h.get("id") or "")
-            if h.get("frames"):
-                c["sz"].set_text("%dx%d  %df" % (h["w"], h["h"], h["frames"]))
+            if h.get("kind") == "3d":
+                # a model's numbers are its cost, not its pixels — and
+                # the kit takes the id's slot, since it is the half of
+                # the path the stem does not say
+                c["cid"].set_text(h.get("kit") or "")
+                c["sz"].set_text("%d tris" % h.get("tris", 0))
             else:
-                c["sz"].set_text("%dx%d" % (h["w"], h["h"]))
+                c["cid"].set_text(h.get("id") or "")
+                if h.get("frames"):
+                    c["sz"].set_text("%dx%d  %df"
+                                     % (h["w"], h["h"], h["frames"]))
+                else:
+                    c["sz"].set_text("%dx%d" % (h["w"], h["h"]))
             img = state["imgs"].get(h["path"])
             if img is not None and c["sprite"] is None:
                 # AT ITS OWN SIZE, centred in the cell. The server sends
@@ -1177,7 +1479,10 @@ class Atlas(ui.App):
             elif what == "edit":
                 self.to_pixie()
         if self.lb_open:
-            self.step_bounce()
+            if self.lb_3d:
+                self.step_spin()
+            else:
+                self.step_bounce()
         if state["dirty"] or state["imgs"]:
             state["dirty"] = False
             self.redraw()
@@ -1208,6 +1513,7 @@ class Atlas(ui.App):
     def closing(self):
         clear_results()
         self.drop_zoom()
+        self.drop_zoom3()
         _view[0] = None
 
 

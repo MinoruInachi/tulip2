@@ -1512,6 +1512,11 @@ def _art(code: str, manifest: str, have: tuple = (),
         ref = line.split("@")[0].strip().strip("\"'")
         if assets.assetid.looks_like_id(ref):
             asked.add("%s.png" % assets.assetid.normalise(ref))
+        elif ref.lower().endswith(".glb"):
+            # A MODEL LINE'S INTENT IS ITS STEM: the file the folder
+            # gets is the model's own basename, so a line that failed
+            # (no such model) still says which name the code will open.
+            asked.add(ref.rsplit("/", 1)[-1])
     got = {n for n, _p, _s in wants}
     for name in sorted(asked - got):
         # ONLY IF THE CODE USES IT. A manifest line for a picture the app
@@ -1587,6 +1592,20 @@ def _art(code: str, manifest: str, have: tuple = (),
                 out["why_missing"].append(
                     "%s: the code opens %s but nothing lists it, and the "
                     "app has no such file" % (name, name))
+    # ...AND THE SAME SCAN FOR MODELS. `art.mesh("coin.glb")` is the one
+    # spelling, and a model the code loads that no assets line lists and
+    # the folder has not got is the first frame's OSError. Matched on
+    # the STRING, the .png scan's rule — any name, not a legal one.
+    for name in sorted(set(re.findall(r"""["']([A-Za-z0-9_.-]+\.glb)["']""",
+                                      body))):
+        if not listed:
+            break
+        if name not in got and name not in have:
+            out["missing"].add(name)
+            out["why_missing"].append(
+                "%s: the code loads %s but nothing lists it — put the "
+                "model's full path (3d/<kit>/%s) on its own line in the "
+                "assets block, no size" % (name, name, name))
     if wants:
         try:
             out["pngs"], out["used"] = assets.bake(wants)

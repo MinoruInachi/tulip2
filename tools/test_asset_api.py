@@ -493,6 +493,57 @@ check("...while a well-formed id gets the plain answer",
       "nothing lists it" in _w, _w[:90])
 
 
+# ---- the 3D models -----------------------------------------------------
+# The SECOND library: 75 starter-kit .glb, searched by the same box.
+check("the model index is loaded", len(assets.models_load()) >= 50,
+      str(len(assets.models_load())))
+d = c.get("/api/assets/search", params={"q": "coin", "kind": "3d"}).json()
+check("kind=3d searches the models",
+      d["hits"] and all(h["path"].endswith(".glb") for h in d["hits"]),
+      str([h["path"] for h in d["hits"]][:3]))
+check("...exact stem ranks first", d["hits"][0]["name"] == "coin",
+      d["hits"][0]["name"])
+check("...and a hit carries what a client draws and prints",
+      set(d["hits"][0]) >= {"path", "name", "tris", "kit", "kind"},
+      str(d["hits"][0]))
+d2 = c.get("/api/assets/search", params={"q": "3d coin"}).json()
+check("a `3d` typed in the query means the same thing",
+      [h["path"] for h in d2["hits"]] == [h["path"] for h in d["hits"]])
+alld = c.get("/api/assets/search", params={"q": "", "kind": "3d"}).json()
+check("an empty 3d search lists the whole library",
+      alld["total"] == len(assets.models_load()), str(alld["total"]))
+check("a 2d search never returns a model",
+      not any(h["path"].endswith(".glb") for h in
+              c.get("/api/assets/search", params={"q": "coin"}).json()
+              ["hits"]))
+check("a model path nobody indexed is a 404",
+      c.get("/api/assets/glb",
+            params={"path": "3d/platformer/nope.glb"}).status_code == 404)
+w, bad = assets.parse_manifest("3d/platformer/coin.glb")
+check("a manifest line names a model with no size",
+      w == [("coin.glb", "3d/platformer/coin.glb", 0)] and not bad,
+      "%s %s" % (w, bad))
+_w2, bad2 = assets.parse_manifest("3d/platformer/nope.glb")
+check("...and an invented model is refused with the rule",
+      not _w2 and bad2 and "3d" in bad2[0], str(bad2))
+try:
+    glb = c.get("/api/assets/glb",
+                params={"path": "3d/platformer/coin.glb"})
+    check("a served model is a real self-contained glb",
+          glb.status_code == 200 and glb.content[:4] == b"glTF"
+          and b"image/png" in glb.content[:2048],
+          str(glb.status_code))
+    b = c.post("/api/assets/glbs",
+               json={"paths": ["3d/platformer/coin.glb",
+                               "3d/platformer/nope.glb"]}).json()
+    check("one bad path does not blank the batch",
+          "3d/platformer/coin.glb" in b["glbs"]
+          and b["missing"] == ["3d/platformer/nope.glb"], str(b["missing"]))
+    check("...and tris ride beside the bytes",
+          b["tris"].get("3d/platformer/coin.glb", 0) > 0, str(b.get("tris")))
+except Exception as e:                              # noqa: BLE001
+    print("model bytes half skipped (offline?): %s" % e)
+
 # THE VERDICT GOES LAST, and it used to go in the middle — so every
 # check appended below it (the `animated` filter, the exact-NAME rule,
 # the ids, the labels) printed FAIL and then exited 0 anyway. A test

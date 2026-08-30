@@ -903,7 +903,11 @@ def read_app(name):
 
 
 def art_files(name):
-    """The app's own pictures: `<name>.png` in its folder, sorted.
+    """The app's own art: `<name>.png` and `<name>.glb` in its folder,
+    sorted. A model is art the same way a picture is — the server's
+    "code opens X but nothing has it" check reads this list, so a model
+    the folder already holds must be in it or an update that draws it
+    is refused over a file sitting right there.
 
     Dot files are not pictures — `._ship.png` is macOS's AppleDouble and
     would be offered to the model as art it already has, which is a
@@ -911,7 +915,8 @@ def art_files(name):
     out = []
     try:
         for e in os.listdir("%s/%s" % (state["root"], name)):
-            if e.endswith(".png") and not ui.hidden_name(e):
+            if ((e.endswith(".png") or e.endswith(".glb"))
+                    and not ui.hidden_name(e)):
                 out.append(e)
     except OSError:
         pass
@@ -1012,8 +1017,11 @@ def _art_name_ok(fn):
     # The leading-dot half is `ui.hidden_name` — the same statement the
     # READ side makes about `._ship.png`, spelled once. The rest is path
     # traversal: these are bytes off the network being written into
-    # somebody's filesystem.
-    return (fn.endswith(".png") and "/" not in fn and "\\" not in fn
+    # somebody's filesystem. `.glb` rides the same door: a 3D model is
+    # one self-contained file the server bakes exactly as it bakes a
+    # PNG, and `art.mesh()` is the line that opens it.
+    return ((fn.endswith(".png") or fn.endswith(".glb"))
+            and "/" not in fn and "\\" not in fn
             and ".." not in fn and not ui.hidden_name(fn))
 
 

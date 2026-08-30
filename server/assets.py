@@ -53,6 +53,10 @@ from pnglite import (decode_png, downscale, trim, fit,   # noqa: E402
 # Two implementations of "what is this sprite called" is how an ID stops
 # meaning one picture.
 import assetid                                           # noqa: E402
+# ...and the GLB SURGERY, shared with tools/gen_lowpoly.py: the stripped
+# shape this serves and the shape the demo app freezes must be one
+# implementation or they stop being one format.
+import glbtools                                          # noqa: E402
 # ...and the ANIMATION FORMAT, from python/, for the same reason: the
 # device reads and writes the same filmstrips this bakes, and two
 # implementations of one file format is how they stop being one format.
@@ -213,6 +217,147 @@ def have_index() -> bool:
     return bool(_load())
 
 
+# ------------------------------------------------------------- 3D models
+#
+# THE SECOND LIBRARY: Kenney's starter-kit .glb models (MIT), 75 of them
+# across five kits, indexed by tools/gen_kenney3d_index.py at PINNED
+# COMMITS the way the sprites are pinned to a surfer ref. Small enough
+# that the whole index is a screenful, and served STRIPPED AND
+# SELF-CONTAINED: only the accessors surfer.mesh() reads survive
+# (glbtools.strip_glb — half the bytes), and the kit's colormap is
+# EMBEDDED in the binary chunk, so a model is ONE file that renders with
+# `surfer.mesh(bytes)` and no second argument. Two models from two kits
+# in one app folder would otherwise fight over one `colormap.png` name,
+# and the loser would silently wear the winner's palette.
+KITS3D = HERE / "kenney3d_kits.tsv"
+INDEX3D = HERE / "kenney3d_index.tsv"
+
+_kits3d: dict | None = None
+_models: list | None = None          # (path, tris, bytes, kit)
+
+
+def _rows_of(p: Path, width: int):
+    out = []
+    if p.is_file():
+        with p.open(encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("#"):
+                    continue
+                parts = line.rstrip("\n").split("\t")
+                if len(parts) >= width and parts[0] and parts[0] not in (
+                        "path", "kit"):
+                    out.append(tuple(parts[:width]))
+    return out
+
+
+def _kits() -> dict:
+    global _kits3d
+    if _kits3d is None:
+        _kits3d = {k: (repo, ref, mdir, tex)
+                   for k, repo, ref, mdir, tex in _rows_of(KITS3D, 5)}
+    return _kits3d
+
+
+def models_load() -> list:
+    global _models
+    if _models is None:
+        _models = [(p, int(t), int(b), k)
+                   for p, t, b, k in _rows_of(INDEX3D, 4)]
+    return _models
+
+
+def have_models() -> bool:
+    return bool(models_load())
+
+
+def model_exists(path: str) -> bool:
+    return any(p == path for p, _t, _b, _k in models_load())
+
+
+def model_same_but_case(path: str) -> str | None:
+    low = (path or "").lower()
+    for p, _t, _b, _k in models_load():
+        if p.lower() == low:
+            return p
+    return None
+
+
+def _model_hit(row) -> dict:
+    p, tris, nbytes, kit = row
+    return {"path": p, "name": p.rsplit("/", 1)[-1][:-4], "tris": tris,
+            "bytes": nbytes, "kit": kit, "kind": "3d"}
+
+
+def find_models(query: str, limit: int = MAX_HITS,
+                offset: int = 0) -> tuple[list[dict], int]:
+    """Search the model index: every term in the path, `3d` claimed by
+    parse_filters and so never ANDed. Size/colour/anim filters are about
+    pixels and mean nothing here; they are ignored rather than refused,
+    so a query built by atlas's sliders still answers.
+
+    Sorted exact-stem-first then shortest path — the 2D ranking's rule,
+    for its reason: after browsing atlas somebody NAMES a model, and
+    `coin` should put `coin.glb` above `block-coin.glb`.
+    """
+    terms, _f = parse_filters(query)
+    hits = []
+    want = {t.lower() for t in terms}
+    for row in models_load():
+        low = row[0].lower()
+        if all(t in low for t in terms):
+            hits.append(_model_hit(row))
+    hits.sort(key=lambda h: (0 if h["name"].lower() in want else 1,
+                             len(h["path"]), h["path"]))
+    total = len(hits)
+    n = max(1, min(limit, MAX_HITS))
+    off = max(0, min(int(offset or 0), total))
+    return hits[off:off + n], total
+
+
+def fetch_model(path: str) -> bytes:
+    """One model, stripped and self-contained, cached. Raises KeyError
+    on a path the index has not got — the index is the allowlist, the
+    sprites' own rule, and the only thing that ever reaches the network
+    is a path from a file we shipped."""
+    if not model_exists(path):
+        raise KeyError(path)
+    key = "glb_" + re.sub(r"[^A-Za-z0-9._-]", "_", path)
+    cached = CACHE / key
+    if cached.is_file():
+        return cached.read_bytes()
+    _3d, kit, fn = path.split("/", 2)
+    repo, ref, mdir, tex_path = _kits()[kit]
+    base = "https://raw.githubusercontent.com/KenneyNL/%s/%s/" % (repo, ref)
+    with urllib.request.urlopen(
+            base + urllib.parse.quote("%s/%s" % (mdir, fn)),
+            timeout=FETCH_TIMEOUT) as r:
+        raw = r.read()
+    with urllib.request.urlopen(base + urllib.parse.quote(tex_path),
+                                timeout=FETCH_TIMEOUT) as r:
+        tex = r.read()
+    data = glbtools.strip_glb(raw, embed_png=tex)
+    try:
+        # write-then-rename, fetch()'s rule: the batch endpoint fetches
+        # in parallel and a half-written cache file is a truncated model.
+        CACHE.mkdir(parents=True, exist_ok=True)
+        tmp = CACHE / (key + ".%d.tmp" % os.getpid())
+        tmp.write_bytes(data)
+        os.replace(tmp, cached)
+    except OSError:
+        pass
+    return data
+
+
+def model_filename(path: str) -> str:
+    """What an app folder calls a model: its own stem, `coin.glb`.
+
+    NOT an id: the 2D ids exist because thirty-one files share a name,
+    and this library is 75 descriptive stems where a collision across
+    kits is rare enough to see coming (find_models shows both). The stem
+    is what somebody reads in atlas and what the code opens."""
+    return path.rsplit("/", 1)[-1]
+
+
 # Size filters, written inline in the query the way somebody would say
 # them: `grass maxw=32`, `ship min=16 max=64`. Parsed OUT of the terms so
 # one text box does the whole job — which is what the device wants, and
@@ -228,6 +373,12 @@ _FILTER = re.compile(r"^(min|max)(w|h)?=(\d+)$")
 # from the other direction.
 _ANIM_WORDS = ("animated", "anim")
 
+# ...and `3d` is the same bargain again: it picks WHICH LIBRARY, the
+# sprites or the glTF models, so it can never be a word ANDed against a
+# sprite path. `2d` is claimed with it so the pair is symmetrical — a
+# query that says `2d` means the sprites it would have meant anyway.
+_KIND_WORDS = {"3d": "3d", "model": "3d", "models": "3d", "2d": "2d"}
+
 
 def parse_filters(query: str) -> tuple[list[str], dict]:
     """-> (search terms, {minw, maxw, minh, maxh, anim}). Unknown words
@@ -238,6 +389,9 @@ def parse_filters(query: str) -> tuple[list[str], dict]:
             continue
         if t in _ANIM_WORDS:
             f["anim"] = 1
+            continue
+        if t in _KIND_WORDS:
+            f["kind"] = _KIND_WORDS[t]
             continue
         m = _FILTER.match(t)
         if not m:
@@ -476,6 +630,23 @@ def search(query: str, limit: int = MAX_HITS) -> dict:
         return {"content": "The asset index is not installed on this server.",
                 "is_error": True}
     terms, _f = parse_filters(query)
+    # THE `3d` TERM PICKS THE OTHER LIBRARY. Same tool, same box — the
+    # model says `3d coin` the way a person types it into atlas, and a
+    # sprite search never sees the word (parse_filters claimed it).
+    if _f.get("kind") == "3d":
+        mhits, mtotal = find_models(query, limit)
+        if not mhits:
+            return {"content": "No 3D model matches %r. There are 75 "
+                               "low-poly models (coins, characters, "
+                               "buildings, trees, vehicles, weapons, "
+                               "track pieces); try a simpler word, or "
+                               "`3d` alone to list them all." % query}
+        lines = ["%d 3D models%s:" % (mtotal,
+                                      "" if mtotal <= len(mhits) else
+                                      " (showing %d)" % len(mhits))]
+        lines += ["%s\t%d tris\t%s kit" % (h["path"], h["tris"], h["kit"])
+                  for h in mhits]
+        return {"content": "\n".join(lines)}
     if not terms:
         return {"content": "Give something to search for.", "is_error": True}
     hits3, total, f = find(query, limit)
@@ -734,6 +905,28 @@ def parse_manifest(text: str) -> tuple[list[tuple[str, str, int]], list[str]]:
         if not ref:
             bad.append("no sprite named in %r" % raw.strip()[:80])
             continue
+        # A LINE ENDING `.glb` NAMES A 3D MODEL, and a size on it means
+        # nothing — a model is served whole and rendered at whatever
+        # radius the code asks for — so the size is ignored rather than
+        # bounds-checked. The file the folder gets is the model's own
+        # stem (`coin.glb`), which is what atlas prints and the code
+        # opens.
+        if ref.lower().endswith(".glb"):
+            mpath = ref if model_exists(ref) else model_same_but_case(ref)
+            if not mpath:
+                bad.append("%s: there is no such 3D model — search with a "
+                           "`3d` term and copy the path exactly" % ref)
+                continue
+            name = model_filename(mpath)
+            if name in seen:
+                continue
+            seen.add(name)
+            wants.append((name, mpath, 0))
+            if len(wants) >= MAX_ASSETS:
+                bad.append("more than %d assets asked for; the rest were "
+                           "dropped" % MAX_ASSETS)
+                break
+            continue
         if not (4 <= size <= MAX_SIZE):
             bad.append("%s: size %d is outside 4..%d" % (ref, size, MAX_SIZE))
             continue
@@ -820,6 +1013,17 @@ def bake(wants: list[tuple[str, str, int]]) -> tuple[dict[str, bytes],
     groups = anim_groups()
     for name, path, size in wants:
         rec = {"name": name, "path": path, "size": size, "frames": 1}
+        # A MODEL IS SERVED WHOLE — stripped, colormap embedded, one
+        # self-contained file the code opens with `art.mesh(name)`.
+        if name.endswith(".glb"):
+            data = fetch_model(path)
+            rec["kind"] = "3d"
+            rec["tris"] = next((t for p, t, _b, _k in models_load()
+                                if p == path), 0)
+            out[name] = data
+            rec["bytes"] = len(data)
+            used.append(rec)
+            continue
         if path in groups:
             png, fw, fh, n = bake_strip(path, size)
             rec["frames"] = n
@@ -928,6 +1132,47 @@ ONE line here and three scales, and the code is the same either way:
 
 You do not have to know which kind you got, and must not ask for the
 same path twice to get two sizes of it.
+
+3D MODELS: there is a second, much smaller library — 75 low-poly glTF
+models from Kenney's starter kits (characters, coins, buildings, trees,
+vehicles, weapons, track pieces). Search it by putting `3d` in the
+query: `search_assets("3d coin")`, `search_assets("3d")` for the whole
+list. Only use it when the request ASKS for 3D — "a spinning 3D coin",
+"a 3d model" — a request for a sprite means the 2D library.
+
+A model goes in the assets block by its full path, NO size (it is not
+pixels):
+
+    3d/platformer/coin.glb
+
+The file lands as its own stem (`coin.glb`) and the code draws it by
+rendering into an Image each frame — `art.mesh` loads it, the texture
+is already inside the file:
+
+    import art, surfer
+
+    def build(self):
+        self.coin = art.mesh("coin.glb")            # loaded once, cached
+        self.cimg = surfer.image_new(96, 96, 0, True)
+        self.cspr = surfer.sprite(self.cimg, 200, 100)
+        self.ui.add(self.cspr)
+        self.angle = 0.0
+
+    def frame(self):
+        self.angle += 3.0
+        self.cimg.fill(BG)                          # its background colour
+        self.coin.render(self.cimg, 18.0, self.angle, 0, 44.0)
+        self.cimg.flush()
+        self.cspr.damage()
+        return True
+
+render(img, tilt, spin, roll, radius_px) — degrees, radius about 0.46 of
+the image size. RENDER SMALL AND SCALE THE SPRITE (`self.cspr.scale = 2`)
+rather than rendering big: cost is per rendered pixel, the sprite's
+scale is free. One or two small models a frame is cheap; do not render
+more than three per frame or bigger than ~160px each. A model is NOT a
+sprite: it has no .png, `art.node` cannot open it, and pixel size lines
+(`@ 48`) mean nothing on its manifest line.
 """
 
 TOOL = {
@@ -973,7 +1218,13 @@ TOOL = {
                     "bound one. Reach for them when the art has to fit "
                     "something — a 16x16 tile grid, a row of small icons — "
                     "rather than downscaling a 512px sprite to 16 and "
-                    "getting mush."),
+                    "getting mush.\n"
+                    "3D MODELS: put `3d` in the query to search the "
+                    "second library instead — 75 low-poly glTF models "
+                    "(characters, coins, buildings, trees, vehicles). "
+                    "'3d coin', '3d character', or '3d' alone for all of "
+                    "them. Only when the request asks for 3D; a sprite "
+                    "request means the 2D library."),
     "input_schema": {
         "type": "object",
         "properties": {

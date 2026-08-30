@@ -98,16 +98,34 @@ def health() -> dict:
             # that way ("I click edit and it opens as 84x100"). One
             # field, so `/health` says whether the flag is understood
             # before anybody debugs the app.
-            "flags": ["anim", "trim"]}
+            #
+            # `models` and the `3d` flag are the same family: a deploy
+            # without the model index answers every 2D search perfectly
+            # and atlas's 3d toggle finds nothing, with no symptom
+            # anywhere else.
+            "models": len(assets.models_load()),
+            "flags": ["anim", "trim", "3d"]}
 
 
 @app.get("/api/assets/search")
-def search(q: str = "", limit: int = 30, offset: int = 0) -> dict:
+def search(q: str = "", limit: int = 30, offset: int = 0,
+           kind: str = "2d") -> dict:
     """Words that must all appear in the path, plus size filters written
-    inline (`grass maxw=32`, `ship min=16 max=64`)."""
+    inline (`grass maxw=32`, `ship min=16 max=64`).
+
+    `kind=3d` searches the MODEL index instead — atlas's toggle — and a
+    `3d` typed in the query means the same thing, so the box stays the
+    whole truth about what was searched whichever way it was said.
+    """
+    terms, _f = assets.parse_filters(q)
+    if kind == "3d" or _f.get("kind") == "3d":
+        if not assets.have_models():
+            raise HTTPException(status_code=503, detail="no model index here")
+        hits, total = assets.find_models(q, limit, offset)
+        return {"hits": hits, "total": total, "filters": {"kind": "3d"},
+                "shown": len(hits), "offset": max(0, int(offset or 0))}
     if not assets.have_index():
         raise HTTPException(status_code=503, detail="no asset index here")
-    terms, _f = assets.parse_filters(q)
     # NOTHING TO SEARCH FOR IS A 400 — but `animated` IS something to
     # search for. This guard was written when every filter was a SIZE,
     # and a size alone genuinely means nothing ("everything, but small"),
@@ -267,3 +285,50 @@ def pngs(body: PngsRequest) -> dict:
     ordered = {p: out[p] for p in want if p in out}
     return {"pngs": ordered, "dims": {p: dims[p] for p in ordered},
             "missing": [p for p in want if p in missing], "size": size}
+
+
+# ------------------------------------------------------------- 3D models
+
+MAX_MODELS = 16          # per batch: a 3D page, and each is 10-100 KB
+
+
+@app.get("/api/assets/glb")
+def glb(path: str) -> Response:
+    """One model, stripped and self-contained (colormap embedded) — the
+    bytes `surfer.mesh()` takes with no second argument. The index is
+    the allowlist, `_png`'s rule."""
+    try:
+        data = assets.fetch_model(path)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="not in the index")
+    return Response(content=data, media_type="model/gltf-binary",
+                    headers={"Cache-Control": "public, max-age=31536000, "
+                                              "immutable"})
+
+
+class GlbsRequest(BaseModel):
+    paths: list[str]
+
+
+@app.post("/api/assets/glbs")
+def glbs(body: GlbsRequest) -> dict:
+    """A page of models in one request, base64'd — the sprite batch's
+    shape for the sprite batch's reason (one wait, not sixteen), with
+    `tris` beside each so the client can print the cost without parsing
+    glTF. A path that fails lands in `missing` and the rest still come."""
+    want = [p for p in (body.paths or [])][:MAX_MODELS]
+    if not want:
+        raise HTTPException(status_code=400, detail="no paths")
+    tris = {p: t for p, t, _b, _k in assets.models_load()}
+    out, missing = {}, []
+    with cf.ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
+        futures = {pool.submit(assets.fetch_model, p): p for p in want}
+        for fut in cf.as_completed(futures):
+            p = futures[fut]
+            try:
+                out[p] = base64.b64encode(fut.result()).decode("ascii")
+            except Exception:   # noqa: BLE001 — one bad path, not a batch
+                missing.append(p)
+    ordered = {p: out[p] for p in want if p in out}
+    return {"glbs": ordered, "tris": {p: tris.get(p, 0) for p in ordered},
+            "missing": [p for p in want if p in missing]}

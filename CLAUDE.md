@@ -1721,6 +1721,55 @@ the app against it — a real search, a real fetch, a real save — because
 the thing worth proving is that the bytes the server bakes are bytes
 `surfer.image()` accepts.
 
+### atlas is TWO libraries, and the `2d/3d` toggle in the search row picks
+
+**75 Kenney 3D models beside the 39,713 sprites** — the starter-kit
+.glb sets (MIT, five kits: platformer, city, fps, arena, racing),
+indexed by `tools/gen_kenney3d_index.py` at PINNED COMMITS
+(`server/kenney3d_kits.tsv` + `kenney3d_index.tsv`) and served by the
+same asset service (`kind=3d` on `/api/assets/search`, `/api/assets/glb`
+and the batch `/api/assets/glbs`). Four decisions, each load-bearing:
+
+- **A MODEL IS ONE SELF-CONTAINED FILE.** The kits reference an
+  external `Textures/colormap.png` (a UnityGLTF habit), and two models
+  from two kits saved into one app folder would fight over that name —
+  the loser silently wearing the winner's palette. So the server strips
+  each model to what `surfer.mesh()` reads (`tools/glbtools.py`, shared
+  with gen_lowpoly — half the bytes) and EMBEDS the kit's colormap as a
+  bufferView, which mesh.c decodes natively. Verified byte-identical to
+  the separate-texture render. `surfer.mesh(bytes)` takes no second
+  argument; `art.mesh("coin.glb")` is the app-side line.
+- **THE TILES ARE RENDERED ON THE MACHINE**, because the machine has
+  the rasterizer and the server does not: a page of models arrives as
+  bytes (12 a page, not 28 — a model is 10-100 KB against a sprite's
+  ~2), each is rendered ONCE into its 48px tile at a fixed
+  three-quarter view and the mesh destroyed. The BYTES stay in hand:
+  Save writes them straight to the folder and the `+` inspector spins
+  the model live off the same copy — no second fetch anywhere, which is
+  the opposite of the 2D flow and right because here the grid already
+  holds the exact file.
+- **The 2D-only filters HIDE with the mode** (colour chips, size
+  sliders, anim — statements about pixels), Edit goes dead (pixie edits
+  pixels; a model has none to hand it), and a cell prints `252 tris`
+  and the kit where a sprite prints `18x18` and its id. The save name
+  is the model's own STEM (`coin.glb`), not an id: this library is 75
+  descriptive names, not thirty-one files called tile_0106.
+- **friend gets the same door**: `3d` is a CLAIMED query word
+  (`_KIND_WORDS`, the `animated` bargain), so `search_assets("3d
+  coin")` searches models; a manifest line is the model's full path
+  with NO size (`3d/platformer/coin.glb`), baked by `fetch_model` into
+  the app folder; `_art` scans code for `.glb` strings the way it scans
+  `.png`; and the client's `_art_name_ok` and `art_files` both speak
+  `.glb`, so the bytes are written and an update sees what the folder
+  holds. The GUIDANCE carries the render recipe (the lowpoly app's:
+  render small in `frame()`, one flush, damage, sprite scale) and says
+  3D is only for requests that ASK for it.
+
+`art.mesh(name)` in python/art.py loads and caches by the images' own
+rules — resolved path, sig-checked, superseded handles never destroyed,
+`forget()` the way back. `make test-asset-api` covers the index, the
+routes, the allowlist and the manifest line.
+
 ## An animated sprite is ONE PNG
 
 `python/anim.py` is the format, and the whole of it is: **the frames laid

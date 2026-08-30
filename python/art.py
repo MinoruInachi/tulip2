@@ -214,6 +214,55 @@ def node(name, x=0, y=0):
     return sp
 
 
+_meshes = {}                     # path -> (Mesh, (size, mtime))
+
+
+def mesh(name):
+    """The `surfer.Mesh` for one of the app's 3D models (`coin.glb`),
+    loaded once and cached.
+
+    There is NO texture argument, and that is the file's doing rather
+    than a limitation: atlas and friend save models with the kit's
+    colormap EMBEDDED in the .glb's binary chunk, so one file is the
+    whole model and `surfer.mesh(bytes)` needs nothing else. (A model
+    somebody exported with an external texture still loads; its faces
+    wear their base colours.)
+
+    Cached like the images and by the images' rules — keyed by the
+    RESOLVED path, sig-checked so a file replaced on disk decodes
+    fresh, superseded handles deliberately not destroyed (an app may
+    still be rendering with one, and `render` on a destroyed mesh
+    raises). `forget(name)` is the way back.
+
+    Drawing one is a render into an Image on the app's own frame —
+    the lowpoly app is the reference:
+
+        self.m = art.mesh("coin.glb")
+        self.img = surfer.image_new(96, 96, 0, True)
+        self.spr = surfer.sprite(self.img, x, y)
+        # ...and per frame:
+        self.img.fill(BG)
+        self.m.render(self.img, tilt, spin, 0, 44.0)
+        self.img.flush()
+        self.spr.damage()
+    """
+    p = _folder(name)
+    if p is None:
+        raise OSError("no %s in this app's folder" % name)
+    sig = _sig(p)
+    got = _meshes.get(p)
+    if got is not None and got[1] == sig:
+        return got[0]
+    f = open(p, "rb")
+    try:
+        data = f.read()
+    finally:
+        f.close()
+    m = surfer.mesh(data)
+    _meshes[p] = (m, sig)
+    return m
+
+
 def image_anim(name, fw, fh=None, fps=10, x=0, y=0):
     """A sprite SHEET played from code, for a file that does not say.
 
@@ -253,6 +302,19 @@ def forget(name=None):
                 if k == p or k == name or k.endswith("/" + name)]
     for k in keys:
         got = _imgs.pop(k, None)
+        if got is not None:
+            try:
+                got[0].destroy()
+            except Exception:
+                pass
+    if name is None:
+        mkeys = list(_meshes)
+    else:
+        p = _folder(name)
+        mkeys = [k for k in _meshes
+                 if k == p or k == name or k.endswith("/" + name)]
+    for k in mkeys:
+        got = _meshes.pop(k, None)
         if got is not None:
             try:
                 got[0].destroy()
