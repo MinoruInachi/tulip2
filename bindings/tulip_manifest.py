@@ -203,6 +203,11 @@ module("rally.py", base_path=APPS)
 # with no .nes of its own still boots something on every target.
 module("nes.py", base_path=APPS)
 module("nes_fallback.py", base_path=GEN)
+# spinning low-poly glTF models through surfer.mesh — the models are
+# REAL .glb bytes (Kenney starter-kit art, MIT, assets/lowpoly),
+# repacked by tools/gen_lowpoly.py to only what the loader reads
+module("lowpoly.py", base_path=APPS)
+module("lowpoly_models.py", base_path=GEN)
 # the procedural drawing demos, in one window: generators (noise,
 # perlin, plasma, gradients, SDFs, the fire) and filters (blur,
 # bloom, crt, grade, sobel, feedback). C is drivers/shade.c and

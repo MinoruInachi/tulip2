@@ -95,6 +95,7 @@ target_sources(usermod_surfer INTERFACE
     ${SURFER_DIR}/src/core/node.c
     ${SURFER_DIR}/src/core/image.c
     ${SURFER_DIR}/src/core/shape.c
+    ${SURFER_DIR}/src/core/mesh.c
     ${SURFER_DIR}/src/core/pad.c
     ${SURFER_DIR}/src/core/keys.c
     ${SURFER_DIR}/src/core/compose.c

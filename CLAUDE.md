@@ -6846,6 +6846,41 @@ A third, learned by the removal: **whoever shows the strips owns hiding
 them on every path out** — a demo switch, a resolution change, the quit —
 or the main sprite stays hidden under a stack of frozen bands.
 
+## lowpoly — spinning glTF models, and where 3D rendering lives
+
+`lowpoly` is three Kenney models (a coin, the platformer robot, a city
+building — MIT, vendored in `assets/lowpoly/` with provenance) spinning
+on their own lazy Susans: drag spins and tilts them, `+`/`-` rescales,
+`c` toggles backface culling, and the status line reports what a frame
+of rendering measured. The renderer is **`surfer.mesh()`** — a real
+.glb loader and z-buffered flat-shading rasterizer in surfer's C core
+(its CLAUDE.md has the design: per-face colors sampled from the palette
+texture at load, depth affine in screen space, the doubleSided story) —
+because "draw a small 3D model into an Image" passes the boundary test
+outright: nothing about it is Tulip.
+
+What is TULIP5's is the economy the app demonstrates, and it is the
+NES's exactly: each model renders SMALL (160x160, `image_new` with
+`fast=True`) on the app's own frame, one `img.flush()` after the last
+write, `spr.damage()`, and the SPRITE's scale does the enlarging — the
+PPA's SRM on the device, so `+`/`-` changes how big a model is on
+screen without changing what a frame costs. Measured on the desktop:
+~35 µs per model per render with culling on, 2.2x with it off; all
+three models and their fills are ~0.2 ms a frame. The usual 30-60x
+device multiplier prices the P4X around a few ms — the app's own
+readout is the honest number, per machine.
+
+**The models ship as REAL .glb bytes**, not a pre-parsed table:
+`tools/gen_lowpoly.py` bakes `assets/lowpoly/*.glb` into
+`build/gen/lowpoly_models.py`, stripping only the accessors the loader
+never reads (NORMAL and TANGENT — surfer computes face normals from
+the triangles), which halves the payload while keeping the demo honest
+— the app loads its art through the same `surfer.mesh(glb, tex)` call
+a user's own model goes through. The two kits' colormap.png turned out
+to be the IDENTICAL file (verified by hash), so one copy serves all
+three models. `_DATA_TAILS` grew `"_models"` so the baked table stays
+out of the launcher, the way `_assets` and `_sounds` always have.
+
 ## TULIP WORLD
 
 `world` is the BBS: a board of files and folders people share, and one
@@ -7820,6 +7855,13 @@ make test-anim    # headless: the animated-asset FORMAT -- an ordinary
                   # argument for this container), the frame size is
                   # derived rather than stored, re-tagging replaces
                   # rather than appends, and the alignment arithmetic
+make test-mesh    # surfer.mesh + the lowpoly demo: the binding's
+                  # contract against a GLB built in the test, the BAKED
+                  # models loading and spinning (a generator bug hands
+                  # the loader plausible bytes surfer's own C suite
+                  # never sees), and the app reaching the composed
+                  # FRAMEBUFFER -- a forgotten damage() is a black
+                  # sprite and a green test everywhere short of it
 make test-pixie   # headless: which SOURCE PIXEL landed in which cell,
                   # read back out of pixie's own canvas and out of the
                   # framebuffer -- its two draw paths are two separate
@@ -7913,7 +7955,8 @@ make test-web     # ... in a REAL headless Chrome, driven over the
 `make test-friend`, `make test-midicontrol`, `make test-clock`,
 `make test-emoji`, `make test-pick`, `make test-files`, `make test-ssh`,
 `make test-vt`,
-`make test-pixie`, `make test-anim`, `make test-api`, `make test-crash`,
+`make test-pixie`, `make test-anim`, `make test-mesh`, `make test-api`,
+`make test-crash`,
 `make test-stdin`, `make test-nes`, `make test-timer`, `make test-ticks`,
 `make test-gamma-export`, `make test-devices`
 and `make lint` must

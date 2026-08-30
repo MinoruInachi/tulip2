@@ -580,7 +580,7 @@ FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon",
                   "atlas",
                   "audioview", "beatexport", "clock", "editor", "files",
                   "fontshow", "forest",
-                  "friend", "gamma9001", "midi", "midicontrol", "midimon",
+                  "friend", "gamma9001", "lowpoly", "midi", "midicontrol", "midimon",
                   "music", "nes", "net", "padtest", "paint", "parallax",
                   "pattern",
                   "pipes",
@@ -604,7 +604,7 @@ _NOT_MODULES = ("tulip", "repl", "main", "boot", "setup", "test_surfer",
                 "task", "net", "clock", "amyoled", "amyworld",
                 "patches",            # a data table, like voices_patches
                 "prefs", "taskbar")   # plumbing
-_DATA_TAILS = ("_assets", "_sounds", "_patches", "_font")
+_DATA_TAILS = ("_assets", "_sounds", "_patches", "_font", "_models")
 
 
 # FOLDERS `_launch` PUT ON `sys.path`, so `modules()` can leave them
@@ -712,7 +712,7 @@ def modules():
 # python/edit.py. This list is the escape hatch for a module the scan
 # cannot judge, which is exactly that case.
 FROZEN_APPS = ("amyboard", "atlas", "audioview", "editor", "files",
-               "fontshow", "forest", "friend", "gamma9001",
+               "fontshow", "forest", "friend", "gamma9001", "lowpoly",
                "midicontrol", "midimon", "nes", "padtest", "paint",
                "parallax", "pattern", "pipes", "pixie", "pulse", "rally",
                "recycle",
@@ -2581,8 +2581,9 @@ LAUNCHER_GROUPS = (
     ("Music", ("amyboard", "audioview", "gamma9001", "midicontrol",
                "midimon", "pattern", "recycle", "tb303", "tracker",
                "voices")),
-    ("Demos", ("fontshow", "forest", "padtest", "paint", "pulse",
-               "shaders", "space", "textscale", "tweens", "widgets")),
+    ("Demos", ("fontshow", "forest", "lowpoly", "padtest", "paint",
+               "pulse", "shaders", "space", "textscale", "tweens",
+               "widgets")),
     ("Games", ("solitaire", "rally", "pipes", "parallax", "nes")),
     # friend is deliberately NOT in Dev: writing an app by asking for
     # one is the machine's front door, not a developer tool, so it sits
