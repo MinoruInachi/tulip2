@@ -182,16 +182,51 @@ class Isostage(ui.App):
             self.place(th)
 
     def reorder(self):
-        """Nodes draw in add order — the only occlusion lever there is.
-        Called when the camera turns or the runner crosses a cell."""
+        """The FULL re-sort: every sprite re-added in depth order and
+        damaged. Nodes draw in add order — the only occlusion lever
+        there is — and this costs a whole-scene compose (~50 ms on the
+        P4X), so it is reserved for the one event that changes every
+        depth at once: a camera step. A cell crossing takes
+        reslot_guy() instead, and zoom takes neither — order is
+        zoom-invariant."""
         for th in self.things:
             th["spr"].detach()
-        for th in sorted(self.things,
-                         key=lambda t: (t["depth"], t["gz"])):
+        self.order = sorted(self.things,
+                            key=lambda t: (t["depth"], t["gz"]))
+        for th in self.order:
             self.ui.group.add(th["spr"])
             th["spr"].damage()
         # the counter stays on top — nodes draw in add order, atlas's
         # caption rule
+        self.status.detach()
+        self.ui.group.add(self.status)
+
+    def reslot_guy(self):
+        """Move ONLY the runner to its new depth slot.
+
+        The statics' relative order cannot change while the camera
+        stands still, so re-adding the tail after the runner's new slot
+        in its existing order leaves every one of those sprites drawing
+        IDENTICAL pixels — which is why only the runner is damaged.
+        This is what a cell crossing costs now, instead of the full
+        reorder's whole-scene compose: ~30 detach/add calls and one
+        sprite's region."""
+        order = self.order
+        g = self.guy
+        order.remove(g)
+        key = (g["depth"], g["gz"])
+        j = 0
+        while j < len(order) and (order[j]["depth"],
+                                  order[j]["gz"]) <= key:
+            j += 1
+        g["spr"].detach()
+        for th in order[j:]:
+            th["spr"].detach()
+        self.ui.group.add(g["spr"])
+        for th in order[j:]:
+            self.ui.group.add(th["spr"])
+        order.insert(j, g)
+        g["spr"].damage()
         self.status.detach()
         self.ui.group.add(self.status)
 
@@ -310,9 +345,13 @@ class Isostage(ui.App):
             zoomed = True
         if turned:
             self.bake_statics()
-        if turned or zoomed:
             self.relayout()
             self.reorder()
+        elif zoomed:
+            # zoom changes every position and no ORDER: a relayout is
+            # enough, and the full reorder here was a whole-scene
+            # compose per wheel notch
+            self.relayout()
 
     # ---------------------------------------------------------- frame
     def frame(self):
@@ -325,19 +364,30 @@ class Isostage(ui.App):
         self.t += dt
         self.gestures(surfer.touches(), surfer.wheel())
         self.step_guy(dt)
-        t0 = time.ticks_us()
-        self.spin_frame()
-        self.r_us += time.ticks_diff(time.ticks_us(), t0)
+        # THE SHARED IMAGES ANIMATE AT 30 Hz — every other frame. The
+        # renders halve, and so does the animated compose, which is the
+        # term that explodes with zoom: a damaged sprite costs its
+        # on-screen AREA as a transformed blit, so zoom squares it, and
+        # at zoom 2 the spinning set alone was brushing the P4's
+        # transformed-pixel ceiling. The runner still MOVES every frame
+        # (a sprite move damages itself); only its picture updates at
+        # the half rate, which a spin cannot show anyway.
+        self.parity = not getattr(self, "parity", False)
+        if self.parity:
+            t0 = time.ticks_us()
+            self.spin_frame()
+            self.r_us += time.ticks_diff(time.ticks_us(), t0)
         g = self.guy
         self.place(g)
         cell = (int(g["gx"] + 0.5), int(g["gy"] + 0.5), int(g["gz"]))
         if cell != self.guy_cell:
             self.guy_cell = cell
-            self.reorder()
-        for th in self.things:
-            if th["kind"] in ("coin", "heart", "star", "guy"):
-                if not th["taken"]:
-                    th["spr"].damage()
+            self.reslot_guy()
+        if self.parity:
+            for th in self.things:
+                if th["kind"] in ("coin", "heart", "star", "guy"):
+                    if not th["taken"]:
+                        th["spr"].damage()
         if self.t - self.said >= 0.5 and self.f_n:
             self.said = self.t
             self.status.set_text(
