@@ -312,7 +312,7 @@ class Isostage(ui.App):
             d = math.sqrt((a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2) or 1.0
             if (self.pinch and self.pinch[0] == a[0]
                     and self.pinch[1] == b[0]):
-                nz = max(0.4, min(2.5, self.pinch[3] * d / self.pinch[2]))
+                nz = max(0.4, min(2.0, self.pinch[3] * d / self.pinch[2]))
                 if nz != self.zoom:
                     self.zoom = nz
                     zoomed = True
@@ -340,7 +340,7 @@ class Isostage(ui.App):
         for _x, _y, _dx, dy in wheel:
             if not dy:
                 continue
-            self.zoom = max(0.4, min(2.5, self.zoom * (1.1 if dy > 0
+            self.zoom = max(0.4, min(2.0, self.zoom * (1.1 if dy > 0
                                                        else 1 / 1.1)))
             zoomed = True
         if turned:
@@ -364,15 +364,19 @@ class Isostage(ui.App):
         self.t += dt
         self.gestures(surfer.touches(), surfer.wheel())
         self.step_guy(dt)
-        # THE SHARED IMAGES ANIMATE AT 30 Hz — every other frame. The
-        # renders halve, and so does the animated compose, which is the
-        # term that explodes with zoom: a damaged sprite costs its
-        # on-screen AREA as a transformed blit, so zoom squares it, and
-        # at zoom 2 the spinning set alone was brushing the P4's
-        # transformed-pixel ceiling. The runner still MOVES every frame
-        # (a sprite move damages itself); only its picture updates at
-        # the half rate, which a spin cannot show anyway.
-        self.parity = not getattr(self, "parity", False)
+        # THE SHARED IMAGES ANIMATE AT A RATE THE ZOOM CAN AFFORD:
+        # 30 Hz at zoom 1, stepping down to 15 as it grows. A damaged
+        # sprite costs its on-screen AREA, repainted through EVERY
+        # overlapping layer as a transformed blit — measured on the
+        # P4X, zoom 2 with the set animating at 30 Hz was 73 ms a
+        # frame, almost none of it the renders — so the damage RATE is
+        # the one lever the app holds, and a big slow coin reads
+        # exactly like a small fast one. The runner still MOVES every
+        # frame; only the pictures update on the beat.
+        period = 2 if self.zoom <= 1.25 else (3 if self.zoom <= 1.7
+                                              else 4)
+        self.phase = (getattr(self, "phase", 0) + 1) % period
+        self.parity = self.phase == 0
         if self.parity:
             t0 = time.ticks_us()
             self.spin_frame()
