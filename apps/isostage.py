@@ -356,11 +356,19 @@ class Isostage(ui.App):
     # ---------------------------------------------------------- frame
     def frame(self):
         now_us = time.ticks_us()
-        if self.last_us is not None:
-            self.f_us += time.ticks_diff(now_us, self.last_us)
-            self.f_n += 1
-        self.last_us = now_us
         dt = 1.0 / 60
+        if self.last_us is not None:
+            step = time.ticks_diff(now_us, self.last_us)
+            self.f_us += step
+            self.f_n += 1
+            # REAL time, not a frame count: the runner covers cells per
+            # SECOND and the coins spin degrees per SECOND, so a frame
+            # that took 33 ms advances the world 33 ms — the stage
+            # plays at one speed whatever the fps is doing. Clamped
+            # (ui._frame_dt's rule) so a stalled frame is a hiccup,
+            # not a teleport.
+            dt = min(0.25, step / 1e6)
+        self.last_us = now_us
         self.t += dt
         self.gestures(surfer.touches(), surfer.wheel())
         self.step_guy(dt)
