@@ -15,13 +15,17 @@
 # public, releases/latest/download/latest.json works too and the
 # mirror becomes a redundancy rather than a requirement.
 #
-# THREE JOBS. `firmware` is two boards in two containers, because the
-# two boards are two toolchains and the images are NOT interchangeable
-# (CLAUDE.md, "Two P4 boards"): espressif/idf:v5.5.1 for the P4 and
-# v5.5.3 for the P4X, the same IDFs `make esp32-p4-idf` puts under
-# ~/esp — IDF_V1X/IDF_V3X point the Makefile at the container's
-# export.sh instead. PANEL=normal on both for now; the panel is a build
-# argument precisely so that is one line to matrix over later. `macos`
+# THREE JOBS. `firmware` is two boards on the SELF-HOSTED mac —
+# they used to run in espressif/idf containers on ubuntu-latest,
+# which was near-free right up until the org's Actions budget ran
+# out (August 2026, again) and every hosted job was refused. The
+# runner's machine carries both toolchains natively, because the two
+# boards are two toolchains and the trees are NOT interchangeable
+# (CLAUDE.md, "Two P4 boards"): ~/esp/esp-idf-v5.5.1 for the P4 and
+# v5.5.3 for the P4X — exactly the Makefile's IDF_V1X/IDF_V3X
+# defaults, so the build step needs no override. PANEL=normal on
+# both for now; the panel is a build argument precisely so that is
+# one line to matrix over later. `macos`
 # is `make app` on a real mac runner — the .app with its icon, the
 # bundled SDL2, the ad-hoc signature. `publish` gathers the lot, names
 # the release off the build_info the artifacts carry, and writes the
@@ -78,12 +82,14 @@ jobs:
         include:
           - target: esp32-p4
             board: TULIP_P4
-            idf: espressif/idf:v5.5.1
+            idf_export: $HOME/esp/esp-idf-v5.5.1/export.sh
           - target: esp32-p4x
             board: TULIP_P4X
-            idf: espressif/idf:v5.5.3
-    runs-on: ubuntu-latest
-    container: ${{ matrix.idf }}
+            idf_export: $HOME/esp/esp-idf-v5.5.3/export.sh
+    # One runner, so the two boards build in sequence rather than in
+    # parallel — a few extra minutes against a job that was refused
+    # outright on the metered runners.
+    runs-on: [self-hosted, macmini]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -98,38 +104,57 @@ jobs:
           # clone now, so forgetting this fails loud instead of lying.
           fetch-depth: 0
 
-      - name: host deps for the generators
-        # surfer's gen bakes the fonts on the HOST: freetype is what
-        # makes the AA faces hinted (without it they bake fuzzy and the
-        # firmware SHIPS them fuzzy), sdl2 just quiets sdl2-config.
+      - name: the machine has what the build needs
+        # CHECKS, not installs — the self-hosted rule: this is
+        # somebody's own Mac, and a missing tool should say so readably
+        # and be put there by a human. surfer's gen bakes the fonts on
+        # the HOST: freetype is what makes the AA faces hinted (without
+        # it they bake fuzzy and the firmware SHIPS them fuzzy), sdl2
+        # just quiets sdl2-config; the IDF tree is the toolchain
+        # itself, `make esp32-p4-idf`'s layout.
         run: |
-          apt-get update -q
-          apt-get install -qy libfreetype-dev libsdl2-dev
-          # checkout ran as a different uid than this shell; every git
-          # call after this (build_info's stamp, submodule updates)
-          # refuses a repo it does not own without the blessing.
-          git config --global --add safe.directory '*'
+          command -v pkg-config >/dev/null || { echo "pkg-config missing: brew install pkg-config"; exit 1; }
+          pkg-config --exists freetype2 || { echo "freetype missing: brew install freetype"; exit 1; }
+          pkg-config --exists sdl2 || { echo "SDL2 missing: brew install sdl2"; exit 1; }
+          test -f ${{ matrix.idf_export }} || { echo "IDF missing at ${{ matrix.idf_export }} — clone + install.sh esp32p4 (CLAUDE.md, Two P4 boards)"; exit 1; }
+
+      - name: a stale sdkconfig cannot win
+        # The containers got a fresh workspace every run; a self-hosted
+        # runner's _work persists, and IDF only reads sdkconfig
+        # DEFAULTS into a fresh build dir — a cached build-*/sdkconfig
+        # silently outvotes an edited fragment for ever (CLAUDE.md:
+        # "sdkconfig defaults only apply to a FRESH build dir", the
+        # trap that once invalidated a whole bisect). Checkout stamps
+        # fresh mtimes only on files it changed, so "a config fragment
+        # newer than the generated sdkconfig" is exactly the case that
+        # needs the rebuild.
+        run: |
+          B=micropython/ports/esp32/build-${{ matrix.board }}
+          # all of boards/, not the matrix board's dir: TULIP_P4X reads
+          # TULIP_P4's sdkconfig.surfer (one source of truth, CLAUDE.md)
+          if [ -f "$B/sdkconfig" ] && [ -n "$(find boards -name 'sdkconfig*' -newer "$B/sdkconfig" 2>/dev/null)" ]; then
+            echo "config fragment changed — dropping $B for a clean configure"
+            rm -rf "$B"
+          fi
 
       - name: micropython's own submodules
         # berkeley-db, micropython-lib, mbedtls — the three the esp32
         # port reads (tools/bootstrap.sh has the reasoning). Sourcing
         # export.sh is not optional even here: the port's `submodules`
-        # target shells out to idf.py, which the container keeps off
-        # PATH until the environment is sourced — its entrypoint does
-        # that, and GitHub bypasses the entrypoint for step shells.
+        # target shells out to idf.py, which lives off PATH until the
+        # IDF environment is sourced.
         run: |
-          bash -c "source $IDF_PATH/export.sh >/dev/null 2>&1 && \
+          bash -c "source ${{ matrix.idf_export }} >/dev/null 2>&1 && \
             make -C micropython/ports/esp32 submodules \
               BOARD=${{ matrix.board }} \
               BOARD_DIR=$GITHUB_WORKSPACE/boards/${{ matrix.board }}"
 
       - name: build
-        # The container's IDF is at $IDF_PATH (set by the image); the
-        # Makefile sources an export.sh, so both knobs point there and
-        # the target picks the one it wants.
+        # No IDF override: the Makefile's IDF_V1X/IDF_V3X defaults are
+        # exactly where the runner's machine keeps the two trees, and
+        # each target already picks its own.
         run: |
-          make ${{ matrix.target }} PANEL=normal \
-            IDF_V1X=$IDF_PATH/export.sh IDF_V3X=$IDF_PATH/export.sh
+          make ${{ matrix.target }} PANEL=normal
 
       - name: drums.bin
         # The gamma9001 drum banks, flashed separately into the `drums`
