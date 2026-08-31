@@ -49,3 +49,12 @@ CONFIG_FREERTOS_HZ=250
 # knob that older Tulip used no longer exists here.
 CONFIG_USB_HOST_HUBS_SUPPORTED=y
 CONFIG_USB_HOST_HUB_MULTI_LEVEL=y
+
+# THE PANIC HANDLER PRINTS TO THE PRIMARY CONSOLE, and the primary was
+# UART0 — pins nothing on either bench is wired to — so every Guru
+# Meditation this machine has ever had went out into the air while the
+# USB port (the secondary console, and the one every human and harness
+# actually reads) showed a silent SW_CPU_RESET. Found chasing the
+# first-boot-after-flash mesh crash, which printed a full backtrace
+# nobody could see. USB-Serial-JTAG is the primary now.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
