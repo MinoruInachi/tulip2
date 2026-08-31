@@ -43,15 +43,14 @@ concurrency:
 
 jobs:
   build:
-    # SELF-HOSTED: the Mac mini on the bench. GitHub's macOS runners
-    # bill included minutes at 10x (a five-minute build charged fifty
-    # against the month's 2,000 — the whole allowance in ~40 pushes)
-    # and metered macOS minutes cost 10x Linux's; the mini builds
-    # faster and costs nothing. If the mini is offline the run QUEUES
-    # until it is back, which for a TestFlight build is the right
-    # failure mode. The web deploy stays on GitHub's Ubuntu runners,
-    # which are near-free.
-    runs-on: [self-hosted, macmini]
+    # SELF-HOSTED: curious, the mac studio (it was the bench's mac
+    # mini first). GitHub's macOS runners bill included minutes at 10x
+    # (a five-minute build charged fifty against the month's 2,000 —
+    # the whole allowance in ~40 pushes) and metered macOS minutes
+    # cost 10x Linux's; our own mac builds faster and costs nothing.
+    # If the runner is offline the run QUEUES until it is back, which
+    # for a TestFlight build is the right failure mode.
+    runs-on: [self-hosted, curious]
     env:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}

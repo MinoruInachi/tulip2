@@ -89,7 +89,7 @@ jobs:
     # One runner, so the two boards build in sequence rather than in
     # parallel — a few extra minutes against a job that was refused
     # outright on the metered runners.
-    runs-on: [self-hosted, macmini]
+    runs-on: [self-hosted, curious]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -188,10 +188,10 @@ jobs:
     # arithmetic: GitHub's macOS runners are billed at 10x, which made
     # this ~2-minute job the single most expensive thing in the
     # workflow — it is what blew through the org's Actions budget in
-    # August 2026. The mini builds it for nothing, and if the mini is
-    # offline the run queues until it is back, which for a release
-    # artifact is the right failure mode.
-    runs-on: [self-hosted, macmini]
+    # August 2026. The runner's own mac builds it for nothing, and if
+    # the runner is offline the run queues until it is back, which for
+    # a release artifact is the right failure mode.
+    runs-on: [self-hosted, curious]
     # Secrets land in job-level env so the steps' `if` can see them —
     # web.yml's rule: the `secrets` context is not reliably available in
     # a step-level condition, and a step that silently never runs is
@@ -236,7 +236,7 @@ jobs:
         # @micropython.native compiles into memory the hardened runtime
         # would otherwise refuse to execute.
         # A PRIVATE keychain in RUNNER_TEMP, never the default: this
-        # runs on the mini now, a persistent machine somebody also
+        # runs on a self-hosted mac, a persistent machine somebody also
         # uses, so `security default-keychain -s` would hijack real
         # keychain state and a fixed-name keychain would already exist
         # on the second run. codesign takes --keychain, so the default
@@ -257,15 +257,15 @@ jobs:
             "$KC" >/dev/null
           # codesign takes the CERTIFICATE from --keychain but resolves
           # its PRIVATE KEY through the user search list — off the list
-          # the sign dies errSecInternalComponent (first run on the
-          # mini did). Prepend, keep the original to restore in the
+          # the sign dies errSecInternalComponent (the first
+          # self-hosted run did). Prepend, keep the original to restore in the
           # cleanup step, and never touch the default.
           security list-keychains -d user | tr -d '" ' \
             > "$RUNNER_TEMP/keychains.orig"
           security list-keychains -d user -s "$KC" \
             $(cat "$RUNNER_TEMP/keychains.orig")
-          # The HASH, not the name: the mini's own login keychain holds
-          # the same Developer ID identity, so signing by name is
+          # The HASH, not the name: the runner mac's own login keychain
+          # holds the same Developer ID identity, so signing by name is
           # "ambiguous" across keychains. The SHA-1 fingerprint names
           # exactly one certificate wherever copies of it live.
           ID=$(security find-identity -v -p codesigning "$KC" \
@@ -294,7 +294,7 @@ jobs:
 
       - name: drop the keychain
         # always(): a failed sign must not leave a credentialed
-        # keychain on the mini's search list — or on its disk.
+        # keychain on the runner mac's search list — or on its disk.
         if: ${{ always() && env.MACOS_CERT_P12 != '' }}
         run: |
           if [ -s "$RUNNER_TEMP/keychains.orig" ]; then
@@ -342,7 +342,7 @@ jobs:
     # in this workflow, refused outright once the org's budget was
     # spent. gh and the vercel CLI are on the machine (brew gh, npm
     # vercel); the sha/size helpers below are spelled the macOS way.
-    runs-on: [self-hosted, macmini]
+    runs-on: [self-hosted, curious]
     env:
       GH_TOKEN: ${{ github.token }}
       # web.yml's own token and org, but the FIRMWARE project's id —

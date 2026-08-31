@@ -45,7 +45,7 @@ jobs:
     # version the dev mac builds and tests with), never brew's: brew
     # drifts, and a silently newer emcc changing the public wasm is
     # the stale-wasm bug's shape with a toolchain on the end of it.
-    runs-on: [self-hosted, macmini]
+    runs-on: [self-hosted, curious]
     # At JOB level so the deploy step's `if` can see it: the `secrets`
     # context is not reliably available in a step-level condition, and a
     # step that silently never runs is worse than one that fails.

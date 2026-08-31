@@ -6432,14 +6432,16 @@ unlock. The only ones that matter are the wasm's content type and an
 immutable cache on it: 8 MB that changes only when this repo does.
 
 **...AND A PUSH TO MAIN IS ALSO THE RELEASE.** `release.yml` builds
-both boards (each in its own espressif/idf container — v5.5.1 for the
-P4, v5.5.3 for the P4X, the two-toolchains rule honored by container
-image; `PANEL=normal` for now) and the mac .app (`make app` on the
-bench's mac mini — testflight.yml's `[self-hosted, macmini]` runner,
-because GitHub's hosted macOS runners bill at 10x and that one job is
+both boards (on the self-hosted runner, sourcing the machine's own
+~/esp/esp-idf-v5.5.1 / v5.5.3 — the two-toolchains rule, and exactly
+the Makefile's IDF_V1X/IDF_V3X defaults; `PANEL=normal` for now) and
+the mac .app (`make app` on the same runner —
+`[self-hosted, curious]`, the mac studio; it was the bench's mac mini
+until the budget ran out — because GitHub's hosted macOS runners bill
+at 10x and that one job is
 what ran the org's Actions budget out in August 2026; its signing
 step therefore uses a private keychain in RUNNER_TEMP, signs by the
-identity's SHA-1 fingerprint since the mini's own login keychain
+identity's SHA-1 fingerprint since the runner mac's own login keychain
 holds the same Developer ID, and joins/leaves the user search list —
 off the list, codesign cannot reach the private key headless and
 dies errSecInternalComponent), then publishes the set as a GitHub
