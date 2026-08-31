@@ -55,7 +55,11 @@ REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 from pnglite import read_png, write_png, downscale       # noqa: E402
 
-LIB = os.path.join(REPO, "surfer", "assets", "kenney", "lib")
+# The library moved out of surfer to its own repo (shorepine/kenney);
+# a local checkout lives at build/kenney-repo — the same tree the index
+# generators read. --lib overrides, which is also how the 3D tile pass
+# points at rendered model tiles.
+LIB = os.path.join(REPO, "build", "kenney-repo")
 INDEX = os.path.join(REPO, "server", "kenney_index.tsv")
 
 # GZIPPED, BECAUSE THIS FILE IS COMMITTED. Full coverage is 39,262 rows
@@ -370,7 +374,25 @@ def main():
                     help="fold every label file into one gzip stream and "
                          "stop. Run this after a run finishes, before "
                          "committing.")
+    ap.add_argument("--lib", help="root the sprite paths resolve under "
+                                  "(default: build/kenney-repo)")
+    ap.add_argument("--index", help="worklist tsv (default: the sprite "
+                                    "index). The 3D pass hands a tiny "
+                                    "index of rendered model tiles here.")
+    ap.add_argument("--models", action="store_true",
+                    help="the pictures are RENDERS OF 3D MODELS, not "
+                         "pixel art — reword the prompt so the answers "
+                         "describe the object, not the render")
     a = ap.parse_args()
+    global LIB, INDEX, PROMPT
+    if a.lib:
+        LIB = a.lib
+    if a.index:
+        INDEX = a.index
+    if a.models:
+        PROMPT = PROMPT.replace(
+            "pieces of pixel art from a game asset library",
+            "renders of low-poly 3D game models from an asset library")
     if a.compact:
         compact()
         return

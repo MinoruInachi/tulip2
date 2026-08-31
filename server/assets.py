@@ -293,8 +293,14 @@ def model_same_but_case(path: str) -> str | None:
 
 def _model_hit(row) -> dict:
     p, tris, nbytes, kit = row
-    return {"path": p, "name": p.rsplit("/", 1)[-1][:-4], "tris": tris,
-            "bytes": nbytes, "kit": kit, "kind": "3d"}
+    hit = {"path": p, "name": p.rsplit("/", 1)[-1][:-4], "tris": tris,
+           "bytes": nbytes, "kit": kit, "kind": "3d"}
+    # models ride the same vision-label file as the sprites, keyed by
+    # their own 3d/ path — the pass labels a locally-rendered tile
+    lab = _label_name(p)
+    if lab:
+        hit["label"] = lab
+    return hit
 
 
 def find_models(query: str, limit: int = MAX_HITS,
@@ -311,11 +317,20 @@ def find_models(query: str, limit: int = MAX_HITS,
     terms, _f = parse_filters(query)
     hits = []
     want = {t.lower() for t in terms}
+    lmap = labels()
     for row in models_load():
+        # A TERM MATCHES THE PATH OR THE LABEL — the sprites' rule, and
+        # the reason the vision pass ran over rendered model tiles:
+        # `3d/weapon/blasterB.glb` says nothing that `orange sci-fi
+        # rifle` does.
         low = row[0].lower()
-        if all(t in low for t in terms):
+        lab = lmap.get(row[0], "")
+        if all(t in low or t in lab for t in terms):
             hits.append(_model_hit(row))
     hits.sort(key=lambda h: (0 if h["name"].lower() in want else 1,
+                             1 if not (want and all(
+                                 w in (h.get("label") or "").lower()
+                                 for w in want)) else 0,
                              len(h["path"]), h["path"]))
     total = len(hits)
     n = max(1, min(limit, MAX_HITS))
@@ -666,7 +681,9 @@ def search(query: str, limit: int = MAX_HITS) -> dict:
         lines = ["%d 3D models%s:" % (mtotal,
                                       "" if mtotal <= len(mhits) else
                                       " (showing %d)" % len(mhits))]
-        lines += ["%s\t%d tris\t%s kit" % (h["path"], h["tris"], h["kit"])
+        lines += ["%s\t%d tris\t%s kit%s"
+                  % (h["path"], h["tris"], h["kit"],
+                     "\t" + h["label"] if h.get("label") else "")
                   for h in mhits]
         return {"content": "\n".join(lines)}
     if not terms:
