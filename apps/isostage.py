@@ -28,6 +28,7 @@
 # second finger cancels the rotate-drag rather than steering it, and
 # the wheel is the trackpad's pinch.
 import math
+import time
 
 import surfer
 
@@ -144,6 +145,17 @@ class Isostage(ui.App):
         self.face = 315.0        # render yaw, kept while standing
         self.t = 0.0
         self.guy_cell = None
+        # the fps counter, lowpoly's shape: whole host frames edge to
+        # edge, and the mesh renders inside them, said twice a second
+        self.status = surfer.label("", 10, H - ui.px(22),
+                                   surfer.rgb(235, 240, 250),
+                                   ui.FONT_SMALL)
+        self.ui.add(self.status)
+        self.f_us = 0
+        self.f_n = 0
+        self.r_us = 0
+        self.last_us = None
+        self.said = -1.0
         self.relayout()
         self.reorder()
         self.spin_frame()
@@ -178,6 +190,10 @@ class Isostage(ui.App):
                          key=lambda t: (t["depth"], t["gz"])):
             self.ui.group.add(th["spr"])
             th["spr"].damage()
+        # the counter stays on top — nodes draw in add order, atlas's
+        # caption rule
+        self.status.detach()
+        self.ui.group.add(self.status)
 
     def bake_statics(self):
         for name, (fn, px, radius) in STATICS.items():
@@ -300,11 +316,18 @@ class Isostage(ui.App):
 
     # ---------------------------------------------------------- frame
     def frame(self):
+        now_us = time.ticks_us()
+        if self.last_us is not None:
+            self.f_us += time.ticks_diff(now_us, self.last_us)
+            self.f_n += 1
+        self.last_us = now_us
         dt = 1.0 / 60
         self.t += dt
         self.gestures(surfer.touches(), surfer.wheel())
         self.step_guy(dt)
+        t0 = time.ticks_us()
         self.spin_frame()
+        self.r_us += time.ticks_diff(time.ticks_us(), t0)
         g = self.guy
         self.place(g)
         cell = (int(g["gx"] + 0.5), int(g["gy"] + 0.5), int(g["gz"]))
@@ -315,6 +338,13 @@ class Isostage(ui.App):
             if th["kind"] in ("coin", "heart", "star", "guy"):
                 if not th["taken"]:
                     th["spr"].damage()
+        if self.t - self.said >= 0.5 and self.f_n:
+            self.said = self.t
+            self.status.set_text(
+                "%.1f fps - renders %.1f ms - drag spins, pinch zooms"
+                % (1e6 * self.f_n / self.f_us,
+                   self.r_us / self.f_n / 1000.0))
+            self.f_us = self.f_n = self.r_us = 0
         return True
 
     def closing(self):
