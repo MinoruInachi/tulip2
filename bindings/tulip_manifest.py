@@ -208,6 +208,11 @@ module("nes_fallback.py", base_path=GEN)
 # repacked by tools/gen_lowpoly.py to only what the loader reads
 module("lowpoly.py", base_path=APPS)
 module("lowpoly_models.py", base_path=GEN)
+# the isometric platformer diorama: twelve Platformer Kit models
+# (CC0, assets/isostage — the asset service's own stripped bytes),
+# baked by tools/gen_isostage.py
+module("isostage.py", base_path=APPS)
+module("isostage_models.py", base_path=GEN)
 # the procedural drawing demos, in one window: generators (noise,
 # perlin, plasma, gradients, SDFs, the fire) and filters (blur,
 # bloom, crt, grade, sobel, feedback). C is drivers/shade.c and

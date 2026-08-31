@@ -132,6 +132,14 @@ $(NES_FALLBACK): assets/chase/Chase.nes tools/gen_nes_fallback.py
 # assets/lowpoly with provenance), repacked to only what surfer.mesh
 # reads — still real .glb bytes, about half the size.
 LOWPOLY_MODELS := build/gen/lowpoly_models.py
+# The isostage demo's twelve Platformer Kit models (CC0, vendored in
+# assets/isostage with provenance) — already stripped+embedded, so the
+# generator only bakes bytes to a module.
+ISOSTAGE_MODELS := build/gen/isostage_models.py
+$(ISOSTAGE_MODELS): tools/gen_isostage.py $(wildcard assets/isostage/*.glb)
+	@mkdir -p build/gen
+	python3 tools/gen_isostage.py assets/isostage $@
+
 $(LOWPOLY_MODELS): tools/gen_lowpoly.py assets/lowpoly/coin.glb \
 		assets/lowpoly/character.glb assets/lowpoly/building-small-a.glb \
 		assets/lowpoly/colormap.png
@@ -232,7 +240,7 @@ $(ICNS): tools/gen_icon.py
 	iconutil -c icns "$(ICONSET)" -o $@
 
 .PHONY: app app-run test-fonts-missing
-app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(ICNS)
+app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(ICNS)
 	rm -rf "$(APP_DIR)"
 	mkdir -p "$(APP_DIR)/Contents/MacOS" \
 	         "$(APP_DIR)/Contents/Resources/lib" \
@@ -468,7 +476,7 @@ mac: $(AMY_MIDI_LIB) $(MAC_MENU_LIB) $(AMY_DRUMS_C) $(BUILD_INFO)
 # tulipcc's C module) — as a script this file is __main__, the name is
 # free, and that import RE-EXECUTES it, booting a second Tulip on top of
 # the first. Importing it by name is also what device and web do.
-run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
+run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) -c 'import tulip'
 
@@ -489,7 +497,7 @@ run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEE
 # rm -rf build/ios/sdl2/build-{sim,dev} is the fix. See
 # CLAUDE.md's iOS section for the design and the two bugs the port
 # found (touches() mapping, MicroPython's libc-shadowing printf).
-IOS_ASSETS := $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) \
+IOS_ASSETS := $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) \
 	$(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) \
 	$(PIXIE_ICONS) $(EDITOR_ASSETS)
 
@@ -532,7 +540,7 @@ ios-testflight: ios
 # half-built UI on the glass, and the file was non-empty, so this target
 # went green while the drum machine was dead. tulip.py mirrors every
 # traceback to stdout, so fail on that too.
-test: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
+test: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
 	@mkdir -p build
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'import gamma9001\n' \
@@ -655,7 +663,7 @@ test-fonts-missing: mac
 # Every app's picture, for the README gallery. One process per app; the
 # list comes from ui.FROZEN_APPS so the gallery cannot drift from what the
 # launcher offers.
-shots: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
+shots: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
 	TULIP_PATH="$(TULIP_PATH)" python3 tools/shoot_apps.py $(APPS)
 
 test-edit: mac $(EDITOR_ASSETS)
@@ -684,7 +692,7 @@ bench-edit: mac $(EDITOR_ASSETS)
 # cycle, which is where the audio teardown/rebuild pair has to be
 # symmetric. Captures the real wire messages.
 .PHONY: test-synth
-test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
+test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) $(abspath tools/test_synth.py)
 
@@ -825,7 +833,7 @@ test-anim: mac
 # built in the test, the BAKED models loading and spinning, and the app
 # reaching the composed FRAMEBUFFER — a forgotten damage() is a black
 # sprite and a green test everywhere short of it.
-test-mesh: mac $(LOWPOLY_MODELS) $(TASKBAR_ASSETS) $(APP_ICONS)
+test-mesh: mac $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(TASKBAR_ASSETS) $(APP_ICONS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) $(abspath tools/test_mesh.py)
 .PHONY: test-mesh
@@ -1110,7 +1118,7 @@ build/nesweb/%.o: %.c $(NES_WEB_HDRS)
 $(NES_WEB_LIB): $(NES_WEB_OBJ)
 	emar rcs $@ $(NES_WEB_OBJ)
 
-web: $(AMY_DRUMS_C) $(AMY_WEB_LIB) $(NES_WEB_LIB) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
+web: $(AMY_DRUMS_C) $(AMY_WEB_LIB) $(NES_WEB_LIB) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
 	$(call drop_stale_qstrs,$(MPY)/ports/webassembly/build-web)
 	$(MAKE) -C $(SURFER) build/libsurfer-web.a
 	$(MAKE) -C $(MPY)/ports/webassembly \
@@ -1208,7 +1216,7 @@ define device_build
 		USER_C_MODULES=$(abspath micropython.cmake) $(1)"
 endef
 
-esp32-p4: $(PANEL_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
+esp32-p4: $(PANEL_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4-flash PORT=...)"
 
@@ -1220,7 +1228,7 @@ esp32-p4-flash: $(PANEL_H) $(BUILD_INFO)
 # rev v3.1 silicon: same sources, different board def + IDF
 esp32-p4x: BOARD := TULIP_P4X
 esp32-p4x: IDF_EXPORT := $(IDF_V3X)
-esp32-p4x: $(PANEL_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
+esp32-p4x: $(PANEL_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4x-flash PORT=...)"
 
