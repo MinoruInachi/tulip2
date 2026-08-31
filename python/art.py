@@ -217,7 +217,130 @@ def node(name, x=0, y=0):
 _meshes = {}                     # path -> (Mesh, (size, mtime))
 
 
-def mesh(name):
+_ORDER = [None]                  # (r_off, g_off, b_off, a_off), probed once
+
+
+def _argb_offsets():
+    if _ORDER[0] is None:
+        img = surfer.image_new(1, 1, 1, False)
+        img.fill(surfer.rgb(255, 0, 0))
+        red = bytes(memoryview(img))
+        img2 = surfer.image_new(1, 1, 1, False)
+        img2.fill(surfer.rgb(0, 255, 0))
+        grn = bytes(memoryview(img2))
+        img.destroy()
+        img2.destroy()
+        r = max(range(4), key=lambda i: red[i] if red[i] != 0xff or
+                grn[i] != 0xff else -1)
+        # R is the byte that is high in red and low in green; A is high
+        # in both; G high only in green; B low in both.
+        r = next(i for i in range(4) if red[i] >= 0xf8 and grn[i] == 0)
+        g = next(i for i in range(4) if red[i] == 0 and grn[i] >= 0xf8)
+        a = next(i for i in range(4) if red[i] == 0xff and grn[i] == 0xff)
+        b = next(i for i in range(4) if i not in (r, g, a))
+        _ORDER[0] = (r, g, b, a)
+    return _ORDER[0]
+
+
+def _repaint_png(png, fn):
+    """PNG bytes -> PNG bytes with fn(r, g, b) applied to every pixel.
+    All surfer primitives — decode, buffer write, re-encode — so it runs
+    on every target; the per-pixel walk is Python, so a big texture
+    costs real time on the device (a 512px colormap is a few seconds).
+    Done once, at load."""
+    img = surfer.image(png)
+    mv = memoryview(img)
+    ro, go, bo, _ao = _argb_offsets()
+    seen = {}
+    n = img.h * img.stride
+    for base in range(0, n, 4):
+        key = (mv[base + ro] << 16) | (mv[base + go] << 8) | mv[base + bo]
+        got = seen.get(key)
+        if got is None:
+            nr, ng, nb = fn(key >> 16, (key >> 8) & 0xff, key & 0xff)
+            got = (nr & 0xff, ng & 0xff, nb & 0xff)
+            seen[key] = got
+        mv[base + ro], mv[base + go], mv[base + bo] = got
+    img.flush()
+    out = surfer.write_png(img)
+    img.destroy()
+    return out
+
+
+def _recolor_glb(data, fn):
+    """A .glb with fn applied to its embedded textures AND its
+    materials' baseColorFactor — the two places mesh.c takes colour
+    from at load (a face is factor x texture-at-centroid). Pure byte
+    surgery plus surfer's own codecs; the repainted PNG is APPENDED to
+    the binary chunk and the image re-pointed, dup-frame's
+    build-the-new-before-dropping-the-old shape."""
+    import json
+    import struct
+    magic, ver, _total = struct.unpack_from("<III", data, 0)
+    if magic != 0x46546C67 or ver != 2:
+        raise ValueError("not a glTF 2 .glb")
+    off, js, bin_ = 12, None, b""
+    while off + 8 <= len(data):
+        clen, ctype = struct.unpack_from("<II", data, off)
+        chunk = data[off + 8:off + 8 + clen]
+        if ctype == 0x4E4F534A:
+            js = json.loads(chunk)
+        elif ctype == 0x004E4942:
+            bin_ = chunk
+        off += 8 + clen
+    out = bytearray(bin_)
+    bvs = js.get("bufferViews", [])
+    for im in js.get("images", ()):
+        bv = im.get("bufferView")
+        if bv is None or bv >= len(bvs):
+            continue
+        o = bvs[bv].get("byteOffset", 0)
+        length = bvs[bv].get("byteLength", 0)
+        png2 = _repaint_png(bytes(out[o:o + length]), fn)
+        while len(out) % 4:
+            out.append(0)
+        start = len(out)
+        out += png2
+        bvs.append({"buffer": 0, "byteOffset": start,
+                    "byteLength": len(png2)})
+        im["bufferView"] = len(bvs) - 1
+    for mat in js.get("materials", ()):
+        pbr = mat.get("pbrMetallicRoughness")
+        if pbr and "baseColorFactor" in pbr:
+            c = pbr["baseColorFactor"]
+            nr, ng, nb = fn(int(c[0] * 255), int(c[1] * 255),
+                            int(c[2] * 255))
+            pbr["baseColorFactor"] = [nr / 255, ng / 255, nb / 255,
+                                      c[3] if len(c) > 3 else 1.0]
+    if js.get("buffers"):
+        js["buffers"][0]["byteLength"] = len(out)
+    jb = json.dumps(js).encode()
+    jb += b" " * ((4 - len(jb) % 4) % 4)
+    while len(out) % 4:
+        out.append(0)
+    total = 12 + 8 + len(jb) + 8 + len(out)
+    return (struct.pack("<III", 0x46546C67, 2, total) +
+            struct.pack("<II", len(jb), 0x4E4F534A) + jb +
+            struct.pack("<II", len(out), 0x004E4942) + bytes(out))
+
+
+def palette_fn(mapping, tolerance=24):
+    """{(r,g,b): (r,g,b)} -> a recolor function: 'this colour becomes
+    that one', matched within `tolerance` per channel — how you say
+    'the red kit, but green' against a hand-painted palette whose reds
+    are several nearby reds. Everything unmatched passes through."""
+    entries = [(k, v) for k, v in mapping.items()]
+
+    def fn(r, g, b):
+        for (fr, fg, fb), to in entries:
+            if (abs(r - fr) <= tolerance and abs(g - fg) <= tolerance
+                    and abs(b - fb) <= tolerance):
+                return to
+        return (r, g, b)
+    return fn
+
+
+def mesh(name, recolor=None, palette=None, tolerance=24, key=None):
     """The `surfer.Mesh` for one of the app's 3D models (`coin.glb`),
     loaded once and cached.
 
@@ -257,17 +380,27 @@ def mesh(name):
     p = _folder(name)
     if p is None:
         raise OSError("no %s in this app's folder" % name)
+    if palette is not None and recolor is None:
+        recolor = palette_fn(palette, tolerance)
     sig = _sig(p)
-    got = _meshes.get(p)
-    if got is not None and got[1] == sig:
-        return got[0]
+    # a recoloured mesh caches only under a caller-chosen key: two
+    # different functions are two different meshes, and a function's
+    # identity is not a stable cache key
+    ck = p if recolor is None else (p + "::" + key if key else None)
+    if ck is not None:
+        got = _meshes.get(ck)
+        if got is not None and got[1] == sig:
+            return got[0]
     f = open(p, "rb")
     try:
         data = f.read()
     finally:
         f.close()
+    if recolor is not None:
+        data = _recolor_glb(data, recolor)
     m = surfer.mesh(data)
-    _meshes[p] = (m, sig)
+    if ck is not None:
+        _meshes[ck] = (m, sig)
     return m
 
 
