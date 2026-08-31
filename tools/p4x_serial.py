@@ -34,10 +34,26 @@ Rules this file exists to remember, each paid for in bench time:
   back with wedged=True — a KeyboardInterrupt traceback names a Python
   wedge; silence means C.
 """
+import shutil
 import subprocess
 import sys
 import time
 import glob
+
+
+def esptool_cmd():
+    """esptool, wherever this machine keeps it: the espressif venv
+    FIRST — `shutil.which` on this bench finds a pyenv SHIM that then
+    exits 127 at exec time ("command exists in these Python versions:
+    tulipcc"), so a which() hit is not proof of an executable. The
+    venv python -m esptool is what every flash already runs, so it is
+    the one path known to work; the bare name is the fallback for a
+    machine with no espressif install at all."""
+    import glob as _g
+    for py in sorted(_g.glob(_os.path.expanduser(
+            "~/.espressif/python_env/*/bin/python")), reverse=True):
+        return [py, "-m", "esptool"]
+    return ["esptool.py"]
 
 
 import os as _os
@@ -127,11 +143,18 @@ class Board:
         return buf
 
     def _bail_once(self):
-        """double-^C; True if a >>> answered."""
+        """double-^C; True if a >>> answered.
+
+        The ^B first EXITS RAW REPL: a previous session that ended
+        inside raw mode (every `raw()` leaves the board there) answers
+        ^C with a bare `>`, which this probe does not recognise — so a
+        new Board() attaching to a raw-parked board burned all four
+        esptool recovery rounds on a machine that was fine. Harmless
+        at the friendly prompt and in tulip's loop."""
         self.s.write(b"\x03")
         self.s.flush()
         time.sleep(0.4)
-        self.s.write(b"\x03\r\n")
+        self.s.write(b"\x02\x03\r\n")
         self.s.flush()
         return b">>>" in self._drain(1.5)
 
@@ -149,8 +172,8 @@ class Board:
                 pass
             time.sleep(2.5)
             r = subprocess.run(
-                ["esptool.py", "--port", self.port, "--after",
-                 "hard_reset", "read_mac"],
+                esptool_cmd() + ["--port", self.port, "--after",
+                                 "hard_reset", "read_mac"],
                 capture_output=True, timeout=90)
             self.log("esptool rc", r.returncode)
             time.sleep(2)
@@ -180,8 +203,8 @@ class Board:
         except Exception:
             pass
         time.sleep(2.5)
-        r = subprocess.run(["esptool.py", "--port", self.port, "--after",
-                            "hard_reset", "read_mac"],
+        r = subprocess.run(esptool_cmd() + ["--port", self.port, "--after",
+                                        "hard_reset", "read_mac"],
                            capture_output=True, timeout=90)
         self.log("hard reset esptool rc", r.returncode)
         time.sleep(14)
