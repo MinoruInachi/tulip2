@@ -1,42 +1,68 @@
-"""Index the Kenney 3D models for the asset service.
+"""Index the 3D models for the asset service.
 
     python3 tools/gen_kenney3d_index.py [path-to-kenney-repo-checkout]
 
-The corpus is shorepine/kenney's `3d/` tree — every kit's .glb with the
-textures it references beside it — built from the full kenney.nl dump
-by that repo's own tools/build_tree.py. This walks a LOCAL checkout
-(default build/kenney-repo), strips each model to what surfer.mesh()
-reads with its textures embedded (tools/glbtools.py — the exact bytes
-the service will serve), and records what a search needs:
+TWO SOURCES, ONE INDEX. The kenney COLLECTION is shorepine/kenney's
+`3d/` tree (every kit's .glb with its textures beside it), walked from
+a LOCAL checkout (default build/kenney-repo) and stripped exactly as
+the service will strip it at serve time. Everything under
+`server/collections/<name>/` is a LOCAL collection — models the service
+serves from its own disk rather than fetching (bigball is the first:
+1,703 everyday objects with embedded textures, private on purpose —
+their provenance is a commercial game, so they never go in the public
+repo; tulip5 is private and the deploy image carries them). Local
+collections are stored ALREADY STRIPPED, so their bytes here are their
+served bytes verbatim.
 
-    server/kenney3d_index.tsv   path  tris  bytes  kit
+    server/kenney3d_index.tsv   path  tris  bytes  kit  coll  id
 
-`path` is `3d/<kit>/<file>.glb`, repo-relative — the service fetches
-raw.githubusercontent at a pinned commit with the path verbatim, and
-resolves each model's own image URIs against its kit folder, exactly
-as this measures them. `bytes` is the stripped+embedded size a client
-actually downloads.
-
-This replaced a five-kit GitHub-API walker (the starter kits were the
-only kits on GitHub before the library had a repo of its own); the
-index grew 75 -> ~4,800 models without the service changing shape.
+**EVERY MODEL GETS AN ID, from the same well as the sprites** —
+tools/assetid, a hash of the path, probed for collisions against the
+ENTIRE library (all 48,192 sprite ids are handed in as taken), so
+"use 7WK2P" names exactly one asset whichever library it lives in.
+Existing ids are kept across rebuilds, the sprites' own rule: an id
+somebody wrote down must never start meaning a different model.
 """
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from glbtools import read_glb, strip_glb, tri_count   # noqa: E402
+import assetid                                        # noqa: E402
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVER = os.path.join(HERE, "server")
+OUT = os.path.join(SERVER, "kenney3d_index.tsv")
+COLLECTIONS = os.path.join(SERVER, "collections")
 
 
-def main(repo):
+def existing_ids():
+    """{path: id} for every id already in circulation — the current 3D
+    index's, plus EVERY sprite id, so a fresh model can never take one."""
+    taken = {}
+    if os.path.isfile(OUT):
+        with open(OUT, encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("#"):
+                    continue
+                p = line.rstrip("\n").split("\t")
+                if len(p) >= 6 and p[0] != "path" and p[5]:
+                    taken[p[0]] = p[5]
+    idx2d = os.path.join(SERVER, "kenney_index.tsv")
+    if os.path.isfile(idx2d):
+        with open(idx2d, encoding="utf-8") as f:
+            for line in f:
+                p = line.rstrip("\n").split("\t")
+                if len(p) >= 5 and p[0] != "path" and p[4]:
+                    taken[p[0]] = p[4]
+    return taken
+
+
+def kenney_rows(repo):
     root = os.path.join(repo, "3d")
     if not os.path.isdir(root):
-        sys.exit("no 3d/ under %s — clone shorepine/kenney (or run its "
-                 "tools/build_tree.py) first" % repo)
-    rows = []
+        print("no 3d/ under %s — kenney collection skipped" % repo)
+        return
     for kit in sorted(os.listdir(root)):
         kdir = os.path.join(root, kit)
         if not os.path.isdir(kdir):
@@ -48,9 +74,6 @@ def main(repo):
             with open(os.path.join(kdir, f), "rb") as fh:
                 raw = fh.read()
             js, _bin = read_glb(raw)
-            # the model says which textures it needs; missing files are
-            # SKIPPED rather than fatal — a face whose texture cannot be
-            # embedded keeps its base colour, mesh.c's own rule
             uris = {}
             for im in js.get("images", ()):
                 uri = im.get("uri")
@@ -65,17 +88,48 @@ def main(repo):
             packed = strip_glb(raw, embed_uris=uris)
             js2, bin2 = read_glb(packed)
             assert js2["meshes"] and bin2, f
-            rows.append(("3d/%s/%s" % (kit, f), tri_count(js2),
-                         len(packed), kit))
+            yield ("3d/%s/%s" % (kit, f), tri_count(js2), len(packed),
+                   kit, "kenney")
             n += 1
         print("%-24s %4d models" % (kit, n))
-    with open(os.path.join(SERVER, "kenney3d_index.tsv"), "w",
-              encoding="utf-8") as f:
+
+
+def local_rows():
+    if not os.path.isdir(COLLECTIONS):
+        return
+    for coll in sorted(os.listdir(COLLECTIONS)):
+        cdir = os.path.join(COLLECTIONS, coll)
+        if not os.path.isdir(cdir):
+            continue
+        n = 0
+        for f in sorted(os.listdir(cdir)):
+            if not f.endswith(".glb"):
+                continue
+            with open(os.path.join(cdir, f), "rb") as fh:
+                data = fh.read()          # stored stripped; measure as-is
+            js, b = read_glb(data)
+            assert js["meshes"] and b, f
+            yield ("3d/%s/%s" % (coll, f), tri_count(js), len(data),
+                   coll, coll)
+            n += 1
+        print("%-24s %4d models (local collection)" % (coll, n))
+
+
+def main(repo):
+    rows = list(kenney_rows(repo)) + list(local_rows())
+    if not rows:
+        sys.exit("nothing to index")
+    dupes = len(rows) - len({r[0] for r in rows})
+    assert not dupes, "%d duplicate paths" % dupes
+    taken = existing_ids()
+    ids = assetid.assign([r[0] for r in rows], taken)
+    with open(OUT, "w", encoding="utf-8") as f:
         f.write("# generated by tools/gen_kenney3d_index.py -- do not edit\n")
-        f.write("path\ttris\tbytes\tkit\n")
-        for p, t, b, k in rows:
-            f.write("%s\t%d\t%d\t%s\n" % (p, t, b, k))
-    print("-> %d models" % len(rows))
+        f.write("path\ttris\tbytes\tkit\tcoll\tid\n")
+        for p, t, b, k, c in rows:
+            f.write("%s\t%d\t%d\t%s\t%s\t%s\n" % (p, t, b, k, c, ids[p]))
+    print("-> %d models, %d collections"
+          % (len(rows), len({r[4] for r in rows})))
 
 
 if __name__ == "__main__":

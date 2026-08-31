@@ -940,12 +940,13 @@ class Atlas(ui.App):
                         # still here — it is what the manifest gets —
                         # but it is not the part a person retypes.
                         if h.get("kind") == "3d":
-                            # ...and for a model the PATH is the line:
-                            # it is what friend's assets block takes,
-                            # and what "use 3d/platformer/coin.glb"
-                            # reads off this screen.
-                            say("%s   %d tris   %s"
-                                % (h["name"], h.get("tris", 0), h["path"]))
+                            # the ID leads, 2D's rule: it is what
+                            # somebody reads out to friend, and it
+                            # resolves to this exact model.
+                            say("%s   %s   %d tris   %s kit   %s"
+                                % (h.get("id") or "?", h["name"],
+                                   h.get("tris", 0), h.get("kit", "?"),
+                                   h["path"]))
                         else:
                             say("%s   %s%dx%d   %s"
                                 % (h.get("id") or "?",
@@ -1239,9 +1240,9 @@ class Atlas(ui.App):
         for p in [self.orig, self.bounce] + self.panes:
             p["g"].hidden = True
         self.pane3["g"].hidden = False
-        self.lb_cap.set_text("%s   %d tris   %s kit"
-                             % (h["name"], h.get("tris", 0),
-                                h.get("kit", "?")))
+        self.lb_cap.set_text("%s   %s   %d tris   %s kit"
+                             % (h.get("id") or "?", h["name"],
+                                h.get("tris", 0), h.get("kit", "?")))
         self.lb_detail.set_text(h["path"][:52])
         self.lb_detail2.set_text("%d KB, texture embedded - drag to spin"
                                  % (len(data) // 1024))
@@ -1507,9 +1508,12 @@ class Atlas(ui.App):
             c["nm"].set_text(h["name"][:16])
             if h.get("kind") == "3d":
                 # a model's numbers are its cost, not its pixels — and
-                # the kit takes the id's slot, since it is the half of
-                # the path the stem does not say
-                c["cid"].set_text(h.get("kit") or "")
+                # the ID is in the same green slot the sprites print
+                # theirs in: models draw from the same id well now, and
+                # it is the one string in this cell somebody TYPES. The
+                # kit still shows in the tap's status line and the
+                # inspector.
+                c["cid"].set_text(h.get("id") or h.get("kit") or "")
                 c["sz"].set_text("%d tris" % h.get("tris", 0))
             else:
                 c["cid"].set_text(h.get("id") or "")

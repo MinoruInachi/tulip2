@@ -321,7 +321,7 @@ def glbs(body: GlbsRequest) -> dict:
     want = [p for p in (body.paths or [])][:MAX_MODELS]
     if not want:
         raise HTTPException(status_code=400, detail="no paths")
-    tris = {p: t for p, t, _b, _k in assets.models_load()}
+    tris = {p: t for p, t, *_r in assets.models_load()}
     out, missing = {}, []
     with cf.ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
         futures = {pool.submit(assets.fetch_model, p): p for p in want}

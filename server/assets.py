@@ -250,7 +250,7 @@ def have_index() -> bool:
 # Characters).
 INDEX3D = HERE / "kenney3d_index.tsv"
 
-_models: list | None = None          # (path, tris, bytes, kit)
+_models: list | None = None          # (path, tris, bytes, kit, coll, id)
 
 
 def _rows_of(p: Path, width: int):
@@ -270,9 +270,35 @@ def _rows_of(p: Path, width: int):
 def models_load() -> list:
     global _models
     if _models is None:
-        _models = [(p, int(t), int(b), k)
-                   for p, t, b, k in _rows_of(INDEX3D, 4)]
+        rows = []
+        if INDEX3D.is_file():
+            with INDEX3D.open(encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("#"):
+                        continue
+                    p = line.rstrip("\n").split("\t")
+                    if len(p) < 4 or not p[0] or p[0] == "path":
+                        continue
+                    # tolerate the pre-collection 4-column index: coll
+                    # defaults to kenney (everything then WAS), id none
+                    rows.append((p[0], int(p[1]), int(p[2]), p[3],
+                                 p[4] if len(p) > 4 else "kenney",
+                                 p[5] if len(p) > 5 else ""))
+        _models = rows
     return _models
+
+
+_model_by_id: dict | None = None
+
+
+def model_id_path(code: str) -> str | None:
+    """The one model this id names, or None — the sprites' own column,
+    drawn from the same well (assetid probes against the whole library,
+    so no model id can ever collide with a sprite id)."""
+    global _model_by_id
+    if _model_by_id is None:
+        _model_by_id = {i: p for p, _t, _b, _k, _c, i in models_load() if i}
+    return _model_by_id.get(assetid.normalise(code))
 
 
 def have_models() -> bool:
@@ -280,21 +306,22 @@ def have_models() -> bool:
 
 
 def model_exists(path: str) -> bool:
-    return any(p == path for p, _t, _b, _k in models_load())
+    return any(p == path for p, *_r in models_load())
 
 
 def model_same_but_case(path: str) -> str | None:
     low = (path or "").lower()
-    for p, _t, _b, _k in models_load():
+    for p, *_r in models_load():
         if p.lower() == low:
             return p
     return None
 
 
 def _model_hit(row) -> dict:
-    p, tris, nbytes, kit = row
+    p, tris, nbytes, kit, coll, mid = row
     hit = {"path": p, "name": p.rsplit("/", 1)[-1][:-4], "tris": tris,
-           "bytes": nbytes, "kit": kit, "kind": "3d"}
+           "bytes": nbytes, "kit": kit, "coll": coll, "id": mid,
+           "kind": "3d"}
     # models ride the same vision-label file as the sprites, keyed by
     # their own 3d/ path — the pass labels a locally-rendered tile
     lab = _label_name(p)
@@ -315,17 +342,25 @@ def find_models(query: str, limit: int = MAX_HITS,
     `coin` should put `coin.glb` above `block-coin.glb`.
     """
     terms, _f = parse_filters(query)
+    # AN ID IS AN ANSWER, NOT A QUERY — the sprites' rule, verbatim.
+    for t in terms:
+        if assetid.looks_like_id(t):
+            p = model_id_path(t)
+            if p:
+                return [_model_hit(r) for r in models_load()
+                        if r[0] == p], 1
+            return [], 0
     hits = []
     want = {t.lower() for t in terms}
     lmap = labels()
     for row in models_load():
-        # A TERM MATCHES THE PATH OR THE LABEL — the sprites' rule, and
-        # the reason the vision pass ran over rendered model tiles:
-        # `3d/weapon/blasterB.glb` says nothing that `orange sci-fi
-        # rifle` does.
+        # A TERM MATCHES THE PATH, THE LABEL, **OR THE COLLECTION** —
+        # the sprites' rule plus the collections column: `bigball
+        # spatula` narrows to the collection, and `kenney tree` works
+        # even though no kenney path contains the word.
         low = row[0].lower()
         lab = lmap.get(row[0], "")
-        if all(t in low or t in lab for t in terms):
+        if all(t in low or t in lab or t == row[4] for t in terms):
             hits.append(_model_hit(row))
     hits.sort(key=lambda h: (0 if h["name"].lower() in want else 1,
                              1 if not (want and all(
@@ -352,6 +387,16 @@ def fetch_model(path: str) -> bytes:
     missing PNG costs a flat-coloured model and not a 500."""
     if not model_exists(path):
         raise KeyError(path)
+    # A LOCAL COLLECTION IS SERVED FROM THE DEPLOY'S OWN DISK — stored
+    # already stripped, so this read IS the served bytes. bigball is why
+    # the branch exists: its provenance is a commercial game, so it
+    # never goes in the public repo the kenney collection fetches from;
+    # this repo is private and the image carries the 23 MB.
+    parts = path.split("/")
+    if len(parts) == 3:
+        local = HERE / "collections" / parts[1] / parts[2]
+        if local.is_file():
+            return local.read_bytes()
     key = "glb_" + re.sub(r"[^A-Za-z0-9._-]", "_", path)
     cached = CACHE / key
     if cached.is_file():
@@ -681,13 +726,28 @@ def search(query: str, limit: int = MAX_HITS) -> dict:
         lines = ["%d 3D models%s:" % (mtotal,
                                       "" if mtotal <= len(mhits) else
                                       " (showing %d)" % len(mhits))]
-        lines += ["%s\t%d tris\t%s kit%s"
-                  % (h["path"], h["tris"], h["kit"],
+        lines += ["%s\t%s\t%d tris\t%s kit%s"
+                  % (h.get("id") or "?", h["path"], h["tris"], h["kit"],
                      "\t" + h["label"] if h.get("label") else "")
                   for h in mhits]
         return {"content": "\n".join(lines)}
     if not terms:
         return {"content": "Give something to search for.", "is_error": True}
+    # AN ID THAT NAMES A MODEL answers the model even without a `3d`
+    # term — ids span both libraries and the person reading one off
+    # atlas does not know which side it lives on.
+    for t_ in terms:
+        if assetid.looks_like_id(t_) and not id_path(t_):
+            mp_ = model_id_path(t_)
+            if mp_:
+                h = next(_model_hit(r) for r in models_load()
+                         if r[0] == mp_)
+                return {"content": "1 3D model:\n%s\t%s\t%d tris\t%s "
+                                   "kit%s"
+                                   % (h["id"], h["path"], h["tris"],
+                                      h["kit"],
+                                      "\t" + h["label"]
+                                      if h.get("label") else "")}
     hits3, total, f = find(query, limit)
     # THE ID GOES FIRST ON THE LINE, because it is the column that
     # answers the question the path cannot: which of the 31 files called
@@ -977,7 +1037,22 @@ def parse_manifest(text: str) -> tuple[list[tuple[str, str, int]], list[str]]:
             if assetid.looks_like_id(path):
                 by_id = id_path(path)
                 if not by_id:
-                    bad.append("%s: there is no sprite with that id" % ref)
+                    # ...or a MODEL's id: the column spans both
+                    # libraries, so "use 5KT6H" resolves wherever the
+                    # asset lives.
+                    m = model_id_path(path)
+                    if m:
+                        name = model_filename(m)
+                        if name in seen:
+                            continue
+                        seen.add(name)
+                        wants.append((name, m, 0))
+                        if len(wants) >= MAX_ASSETS:
+                            bad.append("more than %d assets asked for; "
+                                       "the rest were dropped" % MAX_ASSETS)
+                            break
+                        continue
+                    bad.append("%s: there is no asset with that id" % ref)
                     continue
                 path = by_id
             else:
@@ -1057,7 +1132,7 @@ def bake(wants: list[tuple[str, str, int]]) -> tuple[dict[str, bytes],
         if name.endswith(".glb"):
             data = fetch_model(path)
             rec["kind"] = "3d"
-            rec["tris"] = next((t for p, t, _b, _k in models_load()
+            rec["tris"] = next((t for p, t, *_r in models_load()
                                 if p == path), 0)
             out[name] = data
             rec["bytes"] = len(data)
@@ -1172,13 +1247,16 @@ ONE line here and three scales, and the code is the same either way:
 You do not have to know which kind you got, and must not ask for the
 same path twice to get two sizes of it.
 
-3D MODELS: there is a second library — 4,812 low-poly glTF models
-across 49 Kenney kits (castles, dungeons, nature, food, furniture,
-space stations, vehicles, weapons, whole city kits). Search it by
-putting `3d` in the query: `search_assets("3d coin")`,
-`search_assets("3d castle tower")`. Only use it when the request ASKS
-for 3D — "a spinning 3D coin", "a 3d model" — a request for a sprite
-means the 2D library.
+3D MODELS: there is a second library — 6,515 low-poly glTF models in
+two COLLECTIONS: kenney's 49 kits (castles, dungeons, nature, food,
+space stations, vehicles, weapons, city kits) and bigball, 1,703
+everyday objects (spatulas, phones, food, furniture, street junk).
+Search it by putting `3d` in the query — `search_assets("3d coin")`,
+`search_assets("3d spatula")` — and a collection name is a search term
+(`3d bigball food`). Every model has a five-character id like the
+sprites do, printed by atlas and by this search; an id in an assets
+block or a search resolves to its model. Only use 3D when the request
+ASKS for it — a request for a sprite means the 2D library.
 
 A model goes in the assets block by its full path, NO size (it is not
 pixels):
@@ -1270,12 +1348,15 @@ TOOL = {
                     "rather than downscaling a 512px sprite to 16 and "
                     "getting mush.\n"
                     "3D MODELS: put `3d` in the query to search the "
-                    "second library instead — 4,812 low-poly glTF "
-                    "models across 49 kits (castles, dungeons, nature, "
-                    "food, space stations, vehicles, weapons). "
-                    "'3d coin', '3d castle tower', '3d tree'. Only when "
-                    "the request asks for 3D; a sprite request means "
-                    "the 2D library."),
+                    "second library instead — 6,515 low-poly glTF "
+                    "models: kenney's 49 kits (castles, dungeons, "
+                    "nature, food, vehicles, weapons) plus the bigball "
+                    "collection, 1,703 everyday objects. '3d coin', "
+                    "'3d spatula', '3d bigball food' — a collection "
+                    "name is a search term, and every model has a "
+                    "five-character id exactly like the sprites. Only "
+                    "when the request asks for 3D; a sprite request "
+                    "means the 2D library."),
     "input_schema": {
         "type": "object",
         "properties": {
