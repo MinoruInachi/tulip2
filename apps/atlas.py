@@ -394,7 +394,7 @@ def search(q, off=0):
         return
     q = (q or "").strip()
     # AN EMPTY SEARCH BROWSES, in both modes. The 3d library had this
-    # from the start (75 models is a shelf you look along) and the
+    # from the start (a model library is a shelf you look along) and the
     # sprites refused with "type something" beside it — two rules for
     # one box, and the server's 400 went with it.
     clear_results()
@@ -483,8 +483,8 @@ def found3d(r):
         return
     hits = d.get("hits") or []
     if not hits:
-        say("no model matches — try coin, character, tree, truck, "
-            "or an empty search for all 75", C_WARN)
+        say("no model matches — try a simpler word, or an empty "
+            "Search to browse everything", C_WARN)
         return
     state["hits"] = hits
     state["total"] = d.get("total", len(hits))
@@ -906,9 +906,11 @@ class Atlas(ui.App):
             lab.x_pos = (44 - lab.w) // 2
         if self.lb_open:
             self.close_zoom()
-        say("3d models: Search with an empty box lists all 75"
-            if three else
-            "sprites: type what you want — an empty Search browses all")
+        # no hint sentence: the toggle's label says which library, and
+        # an empty Search browsing everything is true in both modes —
+        # a message that mostly restated that carried a count that went
+        # stale the first time the library grew
+        say("")
         state["dirty"] = True
 
     def want(self, what):
