@@ -234,17 +234,25 @@ def mesh(name):
     still be rendering with one, and `render` on a destroyed mesh
     raises). `forget(name)` is the way back.
 
-    Drawing one is a render into an Image on the app's own frame —
-    the lowpoly app is the reference:
+    Drawing one is a render into an Image on the app's own frame — and
+    over a scene the target must be ARGB, cleared TRANSPARENT through
+    the buffer, or the model arrives inside a solid square (fill always
+    writes full alpha, even on ARGB — pixie's lesson, that bytes are
+    the only way to write "transparent here"):
 
         self.m = art.mesh("coin.glb")
-        self.img = surfer.image_new(96, 96, 0, True)
+        self.img = surfer.image_new(96, 96, 1, True)   # 1 = ARGB
+        self.clear = bytes(len(memoryview(self.img)))
         self.spr = surfer.sprite(self.img, x, y)
         # ...and per frame:
-        self.img.fill(BG)
+        memoryview(self.img)[:] = self.clear
         self.m.render(self.img, tilt, spin, 0, 44.0)
         self.img.flush()
         self.spr.damage()
+
+    An opaque RGB565 target filled with the app's own background (the
+    lowpoly demo, atlas's tiles) is the cheaper form and right exactly
+    when the square cannot be seen.
     """
     p = _folder(name)
     if p is None:

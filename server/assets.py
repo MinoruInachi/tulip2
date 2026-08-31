@@ -1183,31 +1183,41 @@ means the 2D library.
 A model goes in the assets block by its full path, NO size (it is not
 pixels):
 
-    3d/platformer/coin.glb
+    3d/food/pizza.glb
 
-The file lands as its own stem (`coin.glb`) and the code draws it by
-rendering into an Image each frame — `art.mesh` loads it, the texture
-is already inside the file:
+The file lands as its own stem (`pizza.glb`) and the code draws it by
+rendering into a TRANSPARENT image each frame — `art.mesh` loads it,
+the texture is already inside the file:
 
     import art, surfer
 
     def build(self):
-        self.coin = art.mesh("coin.glb")            # loaded once, cached
-        self.cimg = surfer.image_new(96, 96, 0, True)
-        self.cspr = surfer.sprite(self.cimg, 200, 100)
-        self.ui.add(self.cspr)
+        self.pizza = art.mesh("pizza.glb")          # loaded once, cached
+        S = 96
+        self.pimg = surfer.image_new(S, S, 1, True)   # 1 = ARGB: has alpha
+        self.pclear = bytes(len(memoryview(self.pimg)))
+        self.pspr = surfer.sprite(self.pimg, 200, 100)
+        self.ui.add(self.pspr)
         self.angle = 0.0
 
     def frame(self):
         self.angle += 3.0
-        self.cimg.fill(BG)                          # its background colour
-        self.coin.render(self.cimg, 18.0, self.angle, 0, 44.0)
-        self.cimg.flush()
-        self.cspr.damage()
+        memoryview(self.pimg)[:] = self.pclear      # transparent clear
+        self.pizza.render(self.pimg, 18.0, self.angle, 0, 44.0)
+        self.pimg.flush()
+        self.pspr.damage()
         return True
 
+**THE TARGET MUST BE ARGB AND CLEARED THROUGH THE memoryview, exactly
+as above.** `image_new(..., 0, ...)` is opaque RGB565 and `img.fill(c)`
+always writes FULL alpha even on ARGB — either one puts the model
+inside a solid coloured SQUARE that covers whatever the sprite sits
+over, which on any scene with a background looks broken. The zeroed
+buffer is the only transparent clear there is; keep the `bytes` from
+build() and reassign it each frame (one memcpy, cheap).
+
 render(img, tilt, spin, roll, radius_px) — degrees, radius about 0.46 of
-the image size. RENDER SMALL AND SCALE THE SPRITE (`self.cspr.scale = 2`)
+the image size. RENDER SMALL AND SCALE THE SPRITE (`self.pspr.scale = 2`)
 rather than rendering big: cost is per rendered pixel, the sprite's
 scale is free. One or two small models a frame is cheap; do not render
 more than three per frame or bigger than ~160px each. A model is NOT a

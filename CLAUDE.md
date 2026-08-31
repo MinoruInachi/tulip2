@@ -1777,9 +1777,15 @@ Four decisions, each load-bearing:
   the app folder; `_art` scans code for `.glb` strings the way it scans
   `.png`; and the client's `_art_name_ok` and `art_files` both speak
   `.glb`, so the bytes are written and an update sees what the folder
-  holds. The GUIDANCE carries the render recipe (the lowpoly app's:
-  render small in `frame()`, one flush, damage, sprite scale) and says
-  3D is only for requests that ASK for it.
+  holds. The GUIDANCE carries the render recipe — render small in
+  `frame()`, one flush, damage, sprite scale, and **into an ARGB target
+  cleared TRANSPARENT through the memoryview**: `fill` writes full
+  alpha even on ARGB, so the lowpoly demo's opaque-RGB565-plus-
+  background-fill form puts the model in a solid square the moment the
+  sprite sits over a scene (reported as a "red mask" around friend's
+  rotating pizza — the fill was only ever invisible where it matched
+  the app's background). It also says 3D is only for requests that ASK
+  for it.
 
 `art.mesh(name)` in python/art.py loads and caches by the images' own
 rules — resolved path, sig-checked, superseded handles never destroyed,
