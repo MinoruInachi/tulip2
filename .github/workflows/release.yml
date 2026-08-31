@@ -338,7 +338,11 @@ jobs:
     # keeps artifacts, it just does not name a release after them.
     if: github.ref == 'refs/heads/main'
     needs: [firmware, macos]
-    runs-on: ubuntu-latest
+    # SELF-HOSTED like everything above it — the last metered minutes
+    # in this workflow, refused outright once the org's budget was
+    # spent. gh and the vercel CLI are on the machine (brew gh, npm
+    # vercel); the sha/size helpers below are spelled the macOS way.
+    runs-on: [self-hosted, macmini]
     env:
       GH_TOKEN: ${{ github.token }}
       # web.yml's own token and org, but the FIRMWARE project's id —
@@ -396,8 +400,10 @@ jobs:
           VERSION="${{ steps.ver.outputs.version }}"
           COMMIT=$(sed -n "s/^COMMIT = '\(.*\)'$/\1/p" \
             tulip5-esp32-p4x/build_info.py)
-          sha() { sha256sum "$1" | cut -d' ' -f1; }
-          size() { stat -c%s "$1"; }
+          # shasum/-f%z, not sha256sum/-c%s: this runs on the mac
+          # runner now, whose stat and hash tools spell it BSD's way.
+          sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
+          size() { stat -f%z "$1"; }
           entry() {
             printf '    "%s": {"file": "%s", "sha256": "%s", "bytes": %s}' \
               "$1" "$2" "$(sha "$2")" "$(size "$2")"
@@ -444,7 +450,6 @@ jobs:
         env:
           VERCEL_PROJECT_ID: ${{ env.VERCEL_FIRMWARE_PROJECT_ID }}
         run: |
-          npm i -g vercel@latest
           cd artifacts
           mkdir mirror
           cp latest.json tulip5-esp32-p4.zip tulip5-esp32-p4x.zip \

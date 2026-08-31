@@ -37,7 +37,15 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # SELF-HOSTED, the release/testflight runner and their arithmetic
+    # taken to its end: with the mac and esp jobs already there, this
+    # was the last metered job in the repo, and the org's budget being
+    # spent (August 2026) refused it outright. The emscripten is a
+    # PINNED emsdk on the machine (~/emsdk, activated at 4.0.22 — the
+    # version the dev mac builds and tests with), never brew's: brew
+    # drifts, and a silently newer emcc changing the public wasm is
+    # the stale-wasm bug's shape with a toolchain on the end of it.
+    runs-on: [self-hosted, macmini]
     # At JOB level so the deploy step's `if` can see it: the `secrets`
     # context is not reliably available in a step-level condition, and a
     # step that silently never runs is worse than one that fails.
@@ -48,20 +56,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # surfer, amy and micropython are all public, so no extra
-          # credentials — but they ARE the build, so a shallow checkout
-          # without them produces nothing.
-          submodules: recursive
+          # ONE level — surfer, amy, micropython (all public, no extra
+          # credentials, and they ARE the build). It was `recursive`,
+          # which a throwaway hosted VM could afford; on a persistent
+          # runner that is micropython's 26 board-family submodules
+          # (767 MB — "Never clone recursively") parked in _work for
+          # ever. The webassembly port's own `submodules` step below
+          # fetches the little it actually reads.
+          submodules: true
           # FULL history: the banner's VERSION counts the day's
           # commits and the stamper refuses a shallow clone (the -0
           # release bug), so depth-1 here deployed a page that could
           # not name its own version.
           fetch-depth: 0
 
-      - uses: mymindstorm/setup-emsdk@v14
-        with:
-          version: 4.0.0
-          actions-cache-folder: emsdk-cache
+      - name: the machine has what the build needs
+        # CHECKS, not installs — the self-hosted rule: this is
+        # somebody's own Mac, and a missing tool should say so readably
+        # and be put there by a human.
+        run: |
+          test -f "$HOME/emsdk/emsdk_env.sh" || { echo "emsdk missing: clone emscripten-core/emsdk to ~/emsdk, ./emsdk install 4.0.22 && ./emsdk activate 4.0.22"; exit 1; }
+          command -v vercel >/dev/null || { echo "vercel CLI missing: npm install -g vercel"; exit 1; }
 
       - name: micropython's own submodules
         # `make submodules` also builds the unix port's, which the web
@@ -69,7 +84,12 @@ jobs:
         run: make -C micropython/ports/webassembly submodules || true
 
       - name: build
-        run: make web
+        # Each step is a fresh shell, so the pinned emsdk is sourced
+        # here rather than counted on from the environment — the IDF
+        # export.sh pattern, one toolchain over.
+        run: |
+          source "$HOME/emsdk/emsdk_env.sh" >/dev/null 2>&1
+          make web
 
       - name: what got built
         run: |
@@ -83,7 +103,6 @@ jobs:
         # one, so this step simply does not run there.
         if: ${{ env.VERCEL_TOKEN != '' }}
         run: |
-          npm i -g vercel@latest
           cd build/web
           # The CLI reads VERCEL_TOKEN from the environment, so the token
           # never goes on a command line — and its `--token` argument
