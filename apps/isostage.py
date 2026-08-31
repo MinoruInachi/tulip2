@@ -373,12 +373,12 @@ class Isostage(ui.App):
         # the one lever the app holds, and a big slow coin reads
         # exactly like a small fast one. The runner still MOVES every
         # frame; only the pictures update on the beat.
-        # bands MEASURED on the P4X, and the middle one was wrong by
-        # feel and by number: zoom 1.5 at 20 Hz was 46 ms a frame while
-        # zoom 2.0 at 15 Hz was 33 — the area grows faster than the
-        # band stepped down. 15 Hz starts at 1.4 now.
-        period = 2 if self.zoom <= 1.25 else (3 if self.zoom <= 1.4
-                                              else 4)
+        # TWO bands, measured on the P4X twice over: the middle 20 Hz
+        # band lost to the 15 Hz one at every zoom it covered (1.3 at
+        # 20 Hz was slower than 1.5 at 15) — the animated area grows
+        # faster than a one-step rate drop pays for. 30 Hz up close,
+        # 15 Hz zoomed, nothing between.
+        period = 2 if self.zoom <= 1.25 else 4
         self.phase = (getattr(self, "phase", 0) + 1) % period
         self.parity = self.phase == 0
         if self.parity:
