@@ -122,6 +122,15 @@ jobs:
           # 3.14, empty site-packages) took both firmware jobs down
           python3 -c 'import numpy' || { echo "numpy missing: brew install numpy (and brew link numpy if import still fails)"; exit 1; }
           test -f ${{ matrix.idf_export }} || { echo "IDF missing at ${{ matrix.idf_export }} — clone + install.sh esp32p4 (CLAUDE.md, Two P4 boards)"; exit 1; }
+          # ...and the file existing is not the env working: export.sh
+          # looks for a virtualenv keyed by the CURRENT python3 version
+          # (~/.espressif/python_env/idf5.5_pyX.Y_env), prints an ERROR
+          # a muffled source swallows, and still returns 0 — so a brew
+          # python bump left idf.py off PATH and the submodules step
+          # dying as a bare exit 2. Ask for idf.py, the thing actually
+          # needed, and name the fix.
+          bash -c "source ${{ matrix.idf_export }} >/dev/null 2>&1; command -v idf.py >/dev/null" \
+            || { echo "IDF env broken for the current python3: re-run install.sh esp32p4 in $(dirname ${{ matrix.idf_export }})"; exit 1; }
 
       - name: a stale sdkconfig cannot win
         # The containers got a fresh workspace every run; a self-hosted
