@@ -79,6 +79,23 @@ CELEBRATE = 1.6              # seconds of spinning at the flag
 FACE = 270.0                 # yaw trim so the runner faces its travel
 
 
+def _zkey(th):
+    """The painter's key: depth PLUS height, then height.
+
+    Depth alone was the bug: the floor block one row nearer the runner
+    has the larger depth, so its top face drew AFTER the runner and
+    over the runner's lower half — from three of the eight camera
+    quadrants the character stood in a hole in the grass, whole from
+    the others. A thing standing ON a block is above every neighbouring
+    top face at that level, so a unit of height has to buy a unit of
+    depth: the classic iso rule (x + y + z on a 45-degree grid), with
+    the depth axis already turned to the camera. A nearer block that is
+    ALSO taller still wins, which is what a hill in front of the runner
+    wants; the tiebreak keeps a column stacking bottom-up when the yaw
+    lands on 0 or 90 and depths tie exactly."""
+    return (th["depth"] + th["gz"], th["gz"])
+
+
 class Isostage(ui.App):
     def build(self):
         self.ui.add(surfer.rect(0, 0, W, H, SKY))
@@ -191,8 +208,7 @@ class Isostage(ui.App):
         zoom-invariant."""
         for th in self.things:
             th["spr"].detach()
-        self.order = sorted(self.things,
-                            key=lambda t: (t["depth"], t["gz"]))
+        self.order = sorted(self.things, key=_zkey)
         for th in self.order:
             self.ui.group.add(th["spr"])
             th["spr"].damage()
@@ -214,10 +230,9 @@ class Isostage(ui.App):
         order = self.order
         g = self.guy
         order.remove(g)
-        key = (g["depth"], g["gz"])
+        key = _zkey(g)
         j = 0
-        while j < len(order) and (order[j]["depth"],
-                                  order[j]["gz"]) <= key:
+        while j < len(order) and _zkey(order[j]) <= key:
             j += 1
         g["spr"].detach()
         for th in order[j:]:
