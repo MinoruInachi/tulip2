@@ -55,8 +55,9 @@ try:
         [mpy, os.path.join(ROOT, "tools/atlas_drive.py"), str(PORT)],
         cwd=os.path.join(ROOT, "surfer"),
         env=dict(os.environ, MICROPYPATH=":".join(
-            [".frozen", ROOT + "/python", ROOT + "/apps",
-             ROOT + "/build/gen", ROOT + "/surfer/bindings/surfer"])))
+            [".frozen", ROOT + "/amy", ROOT + "/python", ROOT + "/apps",
+             ROOT + "/build/gen", ROOT + "/surfer/bindings/surfer",
+             ROOT + "/surfer/bindings/surfer/examples"])))
     sys.exit(r.returncode)
 finally:
     srv.terminate()
