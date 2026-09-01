@@ -24,14 +24,26 @@
 # drew. Perspective is honored twice: position through pw, and the
 # SPRITE's scale carries pw too, so a car on the near straight is
 # honestly bigger than one by the grandstands.
+import io
 import math
 import time
 
+import deflate
 import surfer
 
 import ui
 
 import track_models
+
+
+def _glb(name):
+    """A model's real .glb bytes: the generator stores them DEFLATED,
+    because 448 KB of raw models is what overflowed the P4X's app
+    partition by 20 KB — the flash pays 125 KB and this inflates at
+    build time only."""
+    return deflate.DeflateIO(io.BytesIO(track_models.MODELS[name]),
+                             deflate.ZLIB).read()
+
 
 W, H = ui.W, ui.APP_H
 GRASS = surfer.rgb(96, 150, 80)
@@ -124,7 +136,7 @@ class Track(ui.App):
         # the bake: whole stadium, one render, then the mesh goes
         self.bg = surfer.image_new(W, H, 0, True)
         self.bg.fill(GRASS)
-        tm = surfer.mesh(track_models.MODELS["track"])
+        tm = surfer.mesh(_glb("track"))
         tm.render(self.bg, TILT, 0, 0, self.S, self.CX, self.CY, True)
         self.bg.flush()
         tm.destroy()
@@ -139,7 +151,7 @@ class Track(ui.App):
             spr = surfer.sprite(img, 0, 0)
             self.ui.add(spr)
             self.cars.append({
-                "mesh": surfer.mesh(track_models.MODELS[name]),
+                "mesh": surfer.mesh(_glb(name)),
                 "img": img, "zero": bytes(len(memoryview(img))),
                 "spr": spr, "speed": speed, "lane": lane,
                 "phase": phase,

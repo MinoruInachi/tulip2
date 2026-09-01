@@ -14,7 +14,16 @@ pieces share their mesh and their texture, so forty placements cost
 one copy of the geometry and ONE copy of the kit's colormap
 (deduped by content below).
 
-The cars pass through as-is. META carries what the app cannot ask
+Every blob is stored zlib-DEFLATED, because the flash said so: the
+raw payload was 448 KB and the P4X's app partition refused the image
+by 20 KB (`Error: app partition is too small ... overflow 0x4e40`).
+glb geometry compresses to ~27%, MicroPython carries the decompressor
+on every target (only the COMPRESSOR is absent — the PNG encoder's
+note), so the app inflates through deflate.DeflateIO at build time
+and the flash pays 125 KB for what RAM briefly holds at 448.
+
+The cars otherwise pass through as-is. META carries what the app
+cannot ask
 surfer for: each model's bbox center and radius, computed EXACTLY the
 way mesh.c normalizes (bbox center, max vertex distance), so the app
 can project world points onto the track render and put a car's wheels
@@ -27,6 +36,7 @@ import math
 import os
 import struct
 import sys
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import glbtools  # noqa: E402
@@ -333,7 +343,7 @@ def main(src, dst):
              "# Kenney (kenney.nl) Racing Kit + Car Kit models, CC0;",
              "# see assets/track/README.md for provenance.", "",
              "MODELS = {"]
-    lines.append('    "track": %r,' % track)
+    lines.append('    "track": %r,' % zlib.compress(track, 9))
     meta = {"track": {"ctr": tuple(round(v, 6) for v in tctr),
                       "rad": round(trad, 6),
                       "lo": tuple(round(v, 6) for v in tlo),
@@ -344,7 +354,7 @@ def main(src, dst):
         data = open(os.path.join(src, name + ".glb"), "rb").read()
         js, bin = glbtools.read_glb(data)
         lo, hi, ctr, rad = _bbox(_verts(js, bin))
-        lines.append('    "%s": %r,' % (name, data))
+        lines.append('    "%s": %r,' % (name, zlib.compress(data, 9)))
         meta[name] = {"ctr": tuple(round(v, 6) for v in ctr),
                       "rad": round(rad, 6),
                       "lo": tuple(round(v, 6) for v in lo),
@@ -356,7 +366,8 @@ def main(src, dst):
     lines.append("")
     with open(dst, "w") as f:
         f.write("\n".join(lines))
-    print("  -> %s (%d model bytes, track %d)" % (dst, total, len(track)))
+    print("  -> %s (%d model bytes raw, track %d; stored deflated)"
+          % (dst, total, len(track)))
 
 
 if __name__ == "__main__":

@@ -34,8 +34,9 @@ scr = ui.current()
 check("track presents", scr is not None and scr.name == "track")
 app = scr.owner                 # the App behind the UIScreen
 
-# the merged circuit is one real glb the loader accepts
-m = surfer.mesh(track_models.MODELS["track"])
+# the merged circuit is one real glb the loader accepts — through
+# the DEFLATE the generator stores it under
+m = surfer.mesh(track._glb("track"))
 check("circuit loads (%d tris)" % m.tris, m.tris > 800)
 m.destroy()
 
