@@ -6988,8 +6988,28 @@ out of the launcher, the way `_assets` and `_sounds` always have.
 
 `track` is a full-screen stadium circuit (Kenney Racing Kit) with four
 Car Kit vehicles — the race car, truck, suv and van, atlas ids D23JE,
-WWC7U, 67DAK, 28JYE — lapping it, turning in 3D through every corner.
-An animation today; the cars are shaped to be handed controllers.
+WWC7U, 67DAK, 28JYE — turning in 3D through every corner. **The red
+car is yours**: pad 0 drives it — dpad steers, A is the throttle, B
+brakes and, from a stop, backs up — and on a desktop the keyboard IS
+pad 0 (arrows + space/Z and X), surfer's own merge, so nothing here
+knows where the input came from. The other three run the racing line.
+
+**The physics is tuned for feel, not fact**, three pieces: the
+throttle is an exponential approach to the surface's top speed (strong
+off the line, tapering at the top — how a motor reads); grip is two
+velocities in the CAR's frame — steering rotates the frame, the old
+velocity picks up a lateral slide component, and grip eats it, tight
+on tarmac and loose on the lawn; and the grass is a speed limit plus
+drag rather than a wall, Super Off Road's own bargain — the shortcut
+is allowed and it is slower. On-road-or-not is ONE rect-distance
+(`surface()`): the centerline is exactly the locus `dist(p,
+[2,8]x[2,4]) == R`, because the corner arcs are circles about that
+rectangle's corners and the straights run R off its sides — the
+layout's own geometry, asked directly instead of tracked. The player's
+top speed (2.7 cells/s) clears the AI's ~2, so the race is winnable;
+`make test-track` drives the pad for real (`set_dpad`/`set_buttons`,
+test_edit's feed) — throttle, steering, braking, and the lawn measured
+slower than the road from the same standing start.
 
 **THE WHOLE STADIUM IS ONE MESH RENDER, and the generator is where the
 track is built.** surfer.mesh renders with a real perspective

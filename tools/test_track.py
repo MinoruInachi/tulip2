@@ -52,19 +52,73 @@ on = all(lo[0] <= track.path(track.LAP * i / 200.0)[0] <= hi[0] and
          for i in range(200))
 check("the centerline stays inside the stadium", on)
 
-# drive some frames: every car moves, and the pixels move with them
+# drive some frames: the AI cars move on their own, the player sits
+# on the grid until told otherwise
 ui.tick()
 surfer.tick()
-before_s = [c["s"] for c in app.cars]
-before_px = [(c["spr"].x_pos, c["spr"].y_pos) for c in app.cars]
+ai = [c for c in app.cars if c is not app.player]
+before_s = [c["s"] for c in ai]
+before_px = [(c["spr"].x_pos, c["spr"].y_pos) for c in ai]
+px0 = (app.player["x"], app.player["zw"])
 for _ in range(90):
     ui.tick()
     surfer.tick()
-after_s = [c["s"] for c in app.cars]
-after_px = [(c["spr"].x_pos, c["spr"].y_pos) for c in app.cars]
-check("every car advances", all(a > b for a, b in zip(after_s, before_s)))
-check("every sprite moved", all(a != b for a, b in
-                                zip(after_px, before_px)))
+after_s = [c["s"] for c in ai]
+after_px = [(c["spr"].x_pos, c["spr"].y_pos) for c in ai]
+check("every AI car advances", all(a > b for a, b in
+                                   zip(after_s, before_s)))
+check("every AI sprite moved", all(a != b for a, b in
+                                   zip(after_px, before_px)))
+check("the player waits for the pad",
+      app.player["vp"] == 0.0 and
+      (app.player["x"], app.player["zw"]) == px0)
+
+# ---- the pad drives the red car, through the same feed a gamepad
+# writes (test_edit's set_dpad, the web vpad's set_buttons)
+pad = surfer.pad(0)
+pad.set_buttons(surfer.BTN_A)
+for _ in range(60):
+    ui.tick()
+    surfer.tick()
+v_gas = app.player["vp"]
+check("A accelerates", v_gas > 0.05, str(v_gas))
+check("...and the car moved", (app.player["x"], app.player["zw"]) != px0)
+hd0 = app.player["hd"]
+pad.set_dpad(surfer.DPAD_RIGHT)
+for _ in range(40):
+    ui.tick()
+    surfer.tick()
+check("steering turns the car", app.player["hd"] > hd0,
+      "%.3f -> %.3f" % (hd0, app.player["hd"]))
+pad.set_dpad(0)
+pad.set_buttons(surfer.BTN_B)
+v_before = app.player["vp"]
+for _ in range(40):
+    ui.tick()
+    surfer.tick()
+check("B slows it", app.player["vp"] < v_before,
+      "%.2f -> %.2f" % (v_before, app.player["vp"]))
+pad.set_buttons(0)
+# the lawn is slower than the road: same throttle time from rest,
+# measured on each surface
+app.player["x"], app.player["zw"] = 5.0, 5.5    # mid start straight
+app.player["hd"] = 0.0
+app.player["vp"] = app.player["vl"] = 0.0
+pad.set_buttons(surfer.BTN_A)
+for _ in range(50):
+    ui.tick()
+    surfer.tick()
+v_road = app.player["vp"]
+app.player["x"], app.player["zw"] = 5.0, 3.0    # the infield lawn
+app.player["hd"] = 0.0
+app.player["vp"] = app.player["vl"] = 0.0
+for _ in range(50):
+    ui.tick()
+    surfer.tick()
+v_grass = app.player["vp"]
+pad.set_buttons(0)
+check("the lawn is slower than the road", 0 < v_grass < v_road,
+      "%.2f vs %.2f" % (v_grass, v_road))
 
 # the cars sit on the SCREEN the projection promised: every sprite's
 # center inside the app area, with margin for the biggest car

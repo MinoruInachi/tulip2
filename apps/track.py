@@ -1,8 +1,10 @@
 # track — Super Off Road in a diorama: a full-screen stadium circuit
 # out of the Kenney Racing Kit, four Car Kit vehicles (the race car,
 # the truck, the suv, the van — atlas ids D23JE, WWC7U, 67DAK, 28JYE)
-# lapping it, turning in 3D through every corner. An animation today;
-# the cars are built to be handed controllers.
+# lapping it, turning in 3D through every corner. The RED CAR IS
+# YOURS: pad 0 drives it (dpad steers, A is the throttle, B brakes and
+# backs up — and the keyboard IS pad 0 on a desktop, arrows + space/Z
+# and X, surfer's own merge). The other three run the racing line.
 #
 # THE WHOLE STADIUM IS ONE MESH RENDER, and that is the app's load-
 # bearing decision. surfer.mesh renders with a real perspective
@@ -57,6 +59,26 @@ YAW_TRIM = 90.0            # heading 0 (screen east) -> render yaw
 TURN_STEP = 3.0            # degrees of heading a re-render is worth
 CAR_PX = 96
 R = 1.5                    # corner centerline radius, cells
+
+# ---- the player's physics, tuned for feel not fact ----
+# The throttle is an exponential approach to the surface's top speed
+# (strong off the line, tapering at the top — how a motor reads), the
+# grip model is two velocities in the CAR's frame (forward and slide:
+# steering rotates the frame, the old velocity picks up a lateral
+# component, and grip eats it — tight on tarmac, loose on the lawn),
+# and the grass is a speed limit plus drag rather than a wall, Super
+# Off Road's own bargain: the shortcut is allowed and it is slower.
+ROAD_HALF = 0.55           # centerline to painted edge, cells
+ACCEL = 2.3                # throttle authority, cells/s^2
+VMAX_ROAD = 2.7            # cells/s — the AI cruises ~2, so you can win
+VMAX_GRASS = 1.0
+VREV = 0.9                 # reverse, cells/s
+COAST = 0.45               # engine braking + rolling drag, cells/s^2
+BRAKE = 3.4                # cells/s^2
+GRASS_DRAG = 1.6           # /s, on top of the grass's low ceiling
+STEER = 3.3                # rad/s at speed; a parked car cannot turn
+GRIP_ROAD = 7.0            # /s decay of the slide component
+GRIP_GRASS = 2.4
 
 # per car: base speed (cells/s), lane offset (cells, + is track-left),
 # and the phase of a slow speed swell so the field trades places
@@ -116,6 +138,18 @@ def path(s):
     return x0, z0, math.atan2(z1 - z0, x1 - x0)
 
 
+def surface(x, z):
+    """Signed distance from the track's CENTERLINE — one rect-distance,
+    because the centerline is exactly the locus dist(p, [2,8]x[2,4])
+    == R: the corner arcs are circles about that rectangle's corners
+    and the straights run R off its sides, which is what the layout
+    put on the ground. Negative is the infield side; |d| <= ROAD_HALF
+    is tarmac."""
+    dx = max(2.0 - x, 0.0, x - 8.0)
+    dz = max(2.0 - z, 0.0, z - 4.0)
+    return math.sqrt(dx * dx + dz * dz) - R
+
+
 class Track(ui.App):
     def build(self):
         meta = track_models.META["track"]
@@ -153,7 +187,7 @@ class Track(ui.App):
             img = surfer.image_new(CAR_PX, CAR_PX, 1, True)
             spr = surfer.sprite(img, 0, 0)
             self.ui.add(spr)
-            self.cars.append({
+            c = {
                 "mesh": surfer.mesh(_glb(name)),
                 "img": img, "zero": bytes(len(memoryview(img))),
                 "spr": spr, "speed": speed, "lane": lane,
@@ -167,7 +201,16 @@ class Track(ui.App):
                 # bbox center, which sits this far above the ground
                 "lift": (cm["ctr"][1] - cm["lo"][1]) * (CL / length),
                 "yaw": None, "z": 0.0,
-            })
+            }
+            if name == "race":
+                # the player: free state on its grid slot, engine off
+                x, z, hd = path(c["s"])
+                c["x"] = x + lane * -math.sin(hd)
+                c["zw"] = z + lane * math.cos(hd)
+                c["hd"] = hd
+                c["vp"] = c["vl"] = 0.0
+                self.player = c
+            self.cars.append(c)
 
         self.status = surfer.label("", 10, H - ui.px(22),
                                    surfer.rgb(235, 240, 250),
@@ -194,6 +237,59 @@ class Track(ui.App):
         ux, uy, pw = self._unit(wx, wy, wz)
         return self.CX + ux * self.S, self.CY + uy * self.S, pw
 
+    def drive(self, c, dt):
+        """One player step off pad 0. Returns (x, z, heading)."""
+        p = surfer.pad(0)
+        steer = (1 if p.right else 0) - (1 if p.left else 0)
+        gas = p.a or p.up
+        brake = p.b or p.down
+        road = abs(surface(c["x"], c["zw"])) <= ROAD_HALF
+        vmax = VMAX_ROAD if road else VMAX_GRASS
+        grip = GRIP_ROAD if road else GRIP_GRASS
+        vp, vl = c["vp"], c["vl"]
+        if gas:
+            vp += ACCEL * max(0.0, 1.0 - vp / vmax) * dt
+        elif brake:
+            if vp > 0.12:
+                vp = max(0.0, vp - BRAKE * dt)
+            else:
+                # from a stop, the brake is reverse — its own gentle
+                # exponential, so backing off the grass feels driven
+                vp -= ACCEL * 0.5 * max(0.0, 1.0 + vp / VREV) * dt
+        else:
+            drag = (COAST + 0.4 * abs(vp)) * dt
+            if vp > 0:
+                vp = max(0.0, vp - drag)
+            else:
+                vp = min(0.0, vp + drag)
+        if not road and vp > 0:
+            vp = max(0.0, vp - vp * GRASS_DRAG * dt)   # the lawn grabs
+        if steer and (vp or vl):
+            # no turning a parked car; reversing steers mirrored, the
+            # way wheels do
+            d = (STEER * min(1.0, abs(vp) / 0.7) * dt * steer *
+                 (1 if vp >= 0 else -1))
+            c["hd"] += d
+            # rotating the car rotates the FRAME: the old velocity
+            # picks up a slide component...
+            vp, vl = vp + vl * d, vl - vp * d
+        vl *= max(0.0, 1.0 - grip * dt)   # ...and the grip eats it
+        ch, sh = math.cos(c["hd"]), math.sin(c["hd"])
+        c["x"] += (ch * vp - sh * vl) * dt
+        c["zw"] += (sh * vp + ch * vl) * dt
+        # the stadium's edge is the end of the world: stop, not bounce
+        if not 0.3 <= c["x"] <= 9.7:
+            c["x"] = min(9.7, max(0.3, c["x"]))
+            vp *= 0.2
+            vl = 0.0
+        if not 0.2 <= c["zw"] <= 5.8:
+            c["zw"] = min(5.8, max(0.2, c["zw"]))
+            vp *= 0.2
+            vl = 0.0
+        c["vp"], c["vl"] = vp, vl
+        c["s"] = 0.0                      # unused for the player
+        return c["x"], c["zw"], c["hd"]
+
     def frame(self):
         now_us = time.ticks_us()
         dt = 1.0 / 60
@@ -206,16 +302,20 @@ class Track(ui.App):
         self.t += dt
 
         for c in self.cars:
-            # the swell: each car surges and eases on its own phase,
-            # so the field spreads, bunches and trades places
-            c["s"] += dt * c["speed"] * (
-                1.0 + 0.22 * math.sin(self.t * 0.31 + c["phase"]))
-            x, z, hd = path(c["s"])
-            # lane: offset left of travel, plus a little wander
-            off = c["lane"] + 0.045 * math.sin(
-                self.t * 1.7 + c["phase"] * 2.1)
-            x += off * -math.sin(hd)
-            z += off * math.cos(hd)
+            if c is self.player:
+                x, z, hd = self.drive(c, dt)
+            else:
+                # the swell: each car surges and eases on its own
+                # phase, so the field spreads, bunches and trades
+                # places
+                c["s"] += dt * c["speed"] * (
+                    1.0 + 0.22 * math.sin(self.t * 0.31 + c["phase"]))
+                x, z, hd = path(c["s"])
+                # lane: offset left of travel, plus a little wander
+                off = c["lane"] + 0.045 * math.sin(
+                    self.t * 1.7 + c["phase"] * 2.1)
+                x += off * -math.sin(hd)
+                z += off * math.cos(hd)
             sx, sy, pw = self.project(x, c["lift"], z)
             yaw = YAW_TRIM - math.degrees(hd)
             # a re-render is only owed when the heading has visibly
@@ -248,8 +348,9 @@ class Track(ui.App):
 
         if self.t - self.said >= 0.5 and self.f_n:
             self.said = self.t
-            self.status.set_text("%.1f fps - four laps of nothing to do"
-                                 % (1e6 * self.f_n / self.f_us))
+            self.status.set_text(
+                "the RED car is yours: dpad steers, A gas, B brake"
+                " - %.1f fps" % (1e6 * self.f_n / self.f_us))
             self.f_us = self.f_n = 0
         return True
 
