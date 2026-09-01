@@ -47,6 +47,7 @@ phone's screen is a 402-wide picture, since blowing one up is a softer,
 bigger file saying nothing the small one did not.
 """
 
+import os
 import sys
 
 import surfer
@@ -174,6 +175,21 @@ def capture(x=0, y=0, w=None, h=None, max_w=MAX_W, max_h=MAX_H):
             small.destroy()
 
 
+def _same_folder(a, b):
+    """Are these two paths the same main.py? By IDENTITY where the
+    filesystem gives one (edit.reload's lesson: on macOS /tmp is a
+    symlink and two spellings of one folder compare unequal as
+    strings), by string where it does not (FAT has no inodes)."""
+    try:
+        sa = os.stat(a + "/main.py")
+        sb = os.stat(b + "/main.py")
+    except OSError:
+        return False
+    if sa[1] and sb[1]:
+        return sa[1] == sb[1] and sa[2] == sb[2]
+    return a.rstrip("/") == b.rstrip("/")
+
+
 def shoot(path, frames=FRAMES):
     """Run the folder at `path` briefly and photograph it.
 
@@ -188,9 +204,18 @@ def shoot(path, frames=FRAMES):
     is that a folder in the working directory with the same name WINS
     (`app_folder` checks the cwd first). In practice the picker starts
     in the user's drawer, which is the cwd, so the two are the same
-    folder — and if they are not, the one that runs is the one `run()`
-    would have run, which is the honest answer to "does this work on
-    this machine".
+    folder.
+
+    **AND WHEN THEY ARE NOT, THERE IS NO PICTURE.** This used to run
+    whichever one won and photograph that, on the argument that it was
+    what `run()` would have run — and that put a screenshot on the
+    board of an app the board did not have. face_ball went up from a
+    copy without its help screen while the author's live folder at the
+    top of the drawer had one; the tar was the copy, the shot was the
+    live one, and whoever downloaded it went looking for a screen that
+    was never in the file. A picture of the wrong folder is worse than
+    none, so the folder that would run is resolved FIRST and compared
+    to the one being sent, and a mismatch is a note instead of a shot.
 
     A CRASH IS NOT AN ERROR HERE. The upload is what was asked for; the
     picture was a bonus. So everything is caught, the note says the app
@@ -203,6 +228,12 @@ def shoot(path, frames=FRAMES):
     parent = path[:-(len(name) + 1)] or "/"
     if parent not in sys.path:
         sys.path.insert(0, parent)
+    runs = ui.app_folder(name)
+    if runs is None:
+        return None, "no picture - %s has no main.py to run" % name
+    if not _same_folder(runs, path):
+        return None, ("no picture - another %s is in the way (%s)"
+                      % (name, runs))
 
     got = []
 
