@@ -6984,6 +6984,54 @@ to be the IDENTICAL file (verified by hash), so one copy serves all
 three models. `_DATA_TAILS` grew `"_models"` so the baked table stays
 out of the launcher, the way `_assets` and `_sounds` always have.
 
+## track — Super Off Road in a diorama
+
+`track` is a full-screen stadium circuit (Kenney Racing Kit) with four
+Car Kit vehicles — the race car, truck, suv and van, atlas ids D23JE,
+WWC7U, 67DAK, 28JYE — lapping it, turning in 3D through every corner.
+An animation today; the cars are shaped to be handed controllers.
+
+**THE WHOLE STADIUM IS ONE MESH RENDER, and the generator is where the
+track is built.** surfer.mesh renders with a real perspective
+(MESH_CAM), so road tiles rendered separately each get their own
+vanishing point and the edge lines shear at every seam — measured, pw
+runs 0.84..1.24 across one tile at this tilt, which is a 20% mismatch
+at every joint. `tools/gen_track.py` therefore assembles the circuit —
+every road piece, grandstand and tree, vendored stripped in
+`assets/track/` — into ONE .glb of glTF nodes placed on the kit's own
+1-unit lattice (repeated pieces share their mesh, and the kit's
+colormap is deduped by CONTENT to one copy: forty placements, 65 KB),
+and the app bakes it in a single render into a full-screen background
+image at build. One projection, no seams, and the per-frame cost of
+the entire stage is nothing. Placement translations are computed
+NUMERICALLY off each piece's decoded bbox — rotate the corners, take
+the min — because sign conventions are exactly the thing to get wrong
+once per corner piece.
+
+**The cars are the only live pixels**: four small ARGB images
+re-rendered only when a car's HEADING has turned `TURN_STEP` degrees —
+a straightaway costs sprite moves and no renders, and the corners are
+where the 3D happens. They are placed by the same projection
+arithmetic mesh.c uses, reproduced in the app from the generator's
+META (bbox center + radius computed exactly the way the loader
+normalizes — the numbers surfer cannot be asked for), so a car's
+wheels sit on the road the bake drew; perspective is honored twice,
+position through pw and the sprite's `.scale` carrying pw, so a car on
+the near straight is honestly bigger than one by the grandstands. The
+centerline is straights plus quarter arcs (R=1.5 about the corner
+blocks' inner corners — the same geometry the layout put on the
+ground), parameterized by arclength; each car has a lane offset, a
+lane wander, and a slow speed swell on its own phase so the field
+spreads, bunches and trades places. Decor is all far-side or infield
+BY CONSTRUCTION, so cars drawn over the baked background is the
+correct painter's order everywhere; among themselves the four sprites
+re-add in z order only when the order actually changes.
+
+`make test-track` covers what a screenshot cannot: the lap closing,
+the centerline staying inside the stadium, every car advancing AND its
+pixels reaching the framebuffer (test-nes's damage trap), the
+straightaway re-render economy, and a clean quit.
+
 ## TULIP WORLD
 
 `world` is the BBS: a board of files and folders people share, and one
@@ -7958,6 +8006,9 @@ make test-anim    # headless: the animated-asset FORMAT -- an ordinary
                   # argument for this container), the frame size is
                   # derived rather than stored, re-tagging replaces
                   # rather than appends, and the alignment arithmetic
+make test-track   # the track demo: the lap closes, the cars advance
+                  # and their pixels reach the FRAMEBUFFER, a
+                  # straightaway costs no re-render, quit tears down
 make test-mesh    # surfer.mesh + the lowpoly demo: the binding's
                   # contract against a GLB built in the test, the BAKED
                   # models loading and spinning (a generator bug hands
@@ -8058,7 +8109,8 @@ make test-web     # ... in a REAL headless Chrome, driven over the
 `make test-friend`, `make test-midicontrol`, `make test-clock`,
 `make test-emoji`, `make test-pick`, `make test-files`, `make test-ssh`,
 `make test-vt`,
-`make test-pixie`, `make test-anim`, `make test-mesh`, `make test-api`,
+`make test-pixie`, `make test-anim`, `make test-mesh`, `make test-track`,
+`make test-api`,
 `make test-crash`,
 `make test-stdin`, `make test-nes`, `make test-timer`, `make test-ticks`,
 `make test-gamma-export`, `make test-devices`

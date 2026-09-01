@@ -213,6 +213,11 @@ module("lowpoly_models.py", base_path=GEN)
 # baked by tools/gen_isostage.py
 module("isostage.py", base_path=APPS)
 module("isostage_models.py", base_path=GEN)
+# ...and the track demo's stadium: the Racing Kit circuit merged to one
+# .glb plus the four Car Kit vehicles (CC0, assets/track), baked by
+# tools/gen_track.py
+module("track.py", base_path=APPS)
+module("track_models.py", base_path=GEN)
 # the procedural drawing demos, in one window: generators (noise,
 # perlin, plasma, gradients, SDFs, the fire) and filters (blur,
 # bloom, crt, grade, sobel, feedback). C is drivers/shade.c and

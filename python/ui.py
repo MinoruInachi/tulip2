@@ -590,7 +590,7 @@ FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon",
                   "shaders", "solitaire",
                   "sd", "sdbench", "space", "ssh", "sshclient", "sshcrypt",
                   "synth", "task",
-                  "tb303", "textscale", "tracker", "tweens", "update",
+                  "tb303", "textscale", "track", "tracker", "tweens", "update",
                   "voices", "vpad", "widgets", "wifi", "world", "worldnet")
 # ...plus these on the DEVICE only, and they are the only three that
 # differ: two benchmarks and a frame profiler, all of which measure a
@@ -721,7 +721,8 @@ FROZEN_APPS = ("amyboard", "atlas", "audioview", "editor", "files",
                "settings",
                "shaders",
                "solitaire",
-               "space", "ssh", "tb303", "textscale", "tracker", "tweens",
+               "space", "ssh", "tb303", "textscale", "track", "tracker",
+               "tweens",
                "voices", "widgets", "world")
 
 def utf8_text(data):
@@ -2585,7 +2586,7 @@ LAUNCHER_GROUPS = (
                "voices")),
     ("Demos", ("fontshow", "forest", "isostage", "lowpoly",
                "padtest", "paint",
-               "pulse", "shaders", "space", "textscale", "tweens",
+               "pulse", "shaders", "space", "textscale", "track", "tweens",
                "widgets")),
     ("Games", ("solitaire", "rally", "pipes", "parallax", "nes")),
     # friend is deliberately NOT in Dev: writing an app by asking for
