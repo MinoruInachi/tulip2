@@ -65,3 +65,54 @@ USB/UART, battery port, GPIO header, and sd card slot.
     to **16.2k**
 * Remove the MIDI GND thing:
   https://github.com/shorepine/tulipcc/issues/1198
+
+## Addendum (Sept 2026): buffer the external I2C jack with a TCA4307
+
+Add a **TI TCA4307** hot-swap I2C buffer between the internal I2C bus
+and the board's external I2C jack (the CrowPanel jack we're keeping).
+Datasheet: https://www.ti.com/product/TCA4307
+
+### Why
+
+Field failure on AMYboard 1: users chain Grove/Qwiic accessories off
+the jack, and nearly every accessory board ships its own 10k pull-up
+pair. Three accessories in parallel with the on-board 5.1k pull-ups
+drops the effective pull-up to ~2.5k, and weak open-drain devices —
+the SH1107 OLED is the known worst case — can no longer sink enough
+current to make a valid logic low. Symptom: encoders still enumerate,
+the OLED disappears from the bus. Scope-verified (SDA low level rises
+out of spec), and verified fixed by an inline TCA4307 breakout: every
+accessory combination that previously failed works behind the buffer.
+
+The buffer splits the bus into two segments, each with its own drive
+budget: internal devices never see the external loading, and external
+devices get the buffer's strong drivers instead of each other's.
+
+### Implementation
+
+* **IN side** (SDAIN/SCLIN): internal I2C bus, keeping the existing
+  internal pull-ups.
+* **OUT side** (SDAOUT/SCLOUT): the external I2C jack, with its own
+  **4.7k pull-up pair to 3.3V** on the jack side of the buffer (the
+  TCA4307 requires pull-ups on both sides). This orientation matters —
+  follow the datasheet's system-side/connector-side convention.
+* **EN**: route to a spare P4 GPIO with a pull-up to 3.3V (so it
+  defaults enabled). Lets firmware disconnect and reset a stuck or
+  shorted external bus without touching internal devices. Tie high if
+  no GPIO is available.
+* **READY** (open-drain): route to a spare GPIO if one is free — lets
+  firmware report whether the external segment is up (useful for our
+  I2C diagnostics). Otherwise leave NC.
+* 3.3V supply; tiny package (VSSOP-8/SOT), ~$1 part.
+
+### Notes
+
+* The buffered side regenerates lows with a small static offset
+  (~0.4–0.5V, still within I2C VIL). This is normal for this buffer
+  family; the one constraint is **do not cascade a second offset-type
+  buffer** in series on the same segment.
+* The TCA4307 also gives us stuck-bus auto-disconnect and hot-swap
+  glitch protection for free, which is exactly what a user-facing jack
+  should have.
+* Internal-only I2C devices (codec, CV DAC, ADC, touch) stay on the
+  IN side, unbuffered — no change to their section of the schematic.
