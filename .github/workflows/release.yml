@@ -116,6 +116,11 @@ jobs:
           command -v pkg-config >/dev/null || { echo "pkg-config missing: brew install pkg-config"; exit 1; }
           pkg-config --exists freetype2 || { echo "freetype missing: brew install freetype"; exit 1; }
           pkg-config --exists sdl2 || { echo "SDL2 missing: brew install sdl2"; exit 1; }
+          # drums.bin's generator (python3 -m amy.headers) needs numpy,
+          # and without this line its absence is a bare exit-2 out of
+          # make — which is exactly how a brew python bump (3.13 ->
+          # 3.14, empty site-packages) took both firmware jobs down
+          python3 -c 'import numpy' || { echo "numpy missing: brew install numpy (and brew link numpy if import still fails)"; exit 1; }
           test -f ${{ matrix.idf_export }} || { echo "IDF missing at ${{ matrix.idf_export }} — clone + install.sh esp32p4 (CLAUDE.md, Two P4 boards)"; exit 1; }
 
       - name: a stale sdkconfig cannot win
@@ -218,6 +223,9 @@ jobs:
           command -v pkg-config >/dev/null || { echo "pkg-config missing: brew install pkg-config"; exit 1; }
           pkg-config --exists sdl2 || { echo "SDL2 missing: brew install sdl2"; exit 1; }
           pkg-config --exists freetype2 || { echo "freetype missing: brew install freetype"; exit 1; }
+          # make mac links amy's generated drums_bin.c; the generator
+          # needs numpy — the firmware preflight's line, same reason
+          python3 -c 'import numpy' || { echo "numpy missing: brew install numpy (and brew link numpy if import still fails)"; exit 1; }
 
       - name: micropython's own submodules
         # The unix port's three: micropython-lib, berkeley-db, mbedtls.

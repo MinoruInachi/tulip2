@@ -81,7 +81,10 @@ jobs:
             command -v $t >/dev/null || { echo "$t missing: brew install $t"; exit 1; }
           done
           pkg-config --exists freetype2 || { echo "freetype missing: brew install freetype"; exit 1; }
-          python3 -c 'import numpy' || { echo "numpy missing: pip3 install numpy"; exit 1; }
+          # brew, not pip3: brew's python is PEP 668 externally-managed,
+          # so a bare pip3 install refuses — learned when a brew python
+          # bump (3.13 -> 3.14) emptied site-packages under this check
+          python3 -c 'import numpy' || { echo "numpy missing: brew install numpy (and brew link numpy if import still fails)"; exit 1; }
 
       - name: micropython's own submodules
         # micropython-lib (the frozen manifest), berkeley-db, mbedtls —
