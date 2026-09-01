@@ -1751,6 +1751,19 @@ Four decisions, each load-bearing:
   per-model textures (Retro Urban, Blocky Characters) — all three
   verified rendering coloured. `surfer.mesh(bytes)` takes no second
   argument; `art.mesh("coin.glb")` is the app-side line.
+  **atlas loads its models TEXTURED** (`surfer.mesh(data, None, True)`,
+  tiles and inspector both; `art.mesh(name, textured=True)` for an
+  app): surfer's default flat load samples the texture ONCE per face at
+  the UV centroid — exact for Kenney's palette kits, and exactly wrong
+  for bigball's painted models, whose eyes and kanji are texels inside
+  a face and shipped rendering as faceless clay (reported from the
+  bench against a web viewer of the same files). The flag keeps the
+  texture resident and samples per pixel; a Kenney model looks the
+  same either way, so atlas does not have to know which library a
+  model came from. The same report's "brighter over there" was
+  surfer's lighting multiplying sRGB bytes raw — fixed in surfer with
+  a gamma-lifted light factor, no tulip5 code involved; see surfer's
+  CLAUDE.md.
 - **THE TILES ARE RENDERED ON THE MACHINE**, because the machine has
   the rasterizer and the server does not: a full 28-cell page of models
   arrives as bytes — CHUNKED, ten a request, because a model is

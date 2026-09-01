@@ -340,7 +340,8 @@ def palette_fn(mapping, tolerance=24):
     return fn
 
 
-def mesh(name, recolor=None, palette=None, tolerance=24, key=None):
+def mesh(name, recolor=None, palette=None, tolerance=24, key=None,
+         textured=False):
     """The `surfer.Mesh` for one of the app's 3D models (`coin.glb`),
     loaded once and cached.
 
@@ -376,6 +377,13 @@ def mesh(name, recolor=None, palette=None, tolerance=24, key=None):
     An opaque RGB565 target filled with the app's own background (the
     lowpoly demo, atlas's tiles) is the cheaper form and right exactly
     when the square cannot be seen.
+
+    `textured=True` samples the model's texture per PIXEL instead of
+    once per face — for painted models (bigball's everyday objects)
+    whose detail lives inside a face, where the flat load collapses
+    every face to one color. It keeps the texture in memory for the
+    mesh's lifetime and renders slower; a palette-textured Kenney
+    model looks the same either way.
     """
     p = _folder(name)
     if p is None:
@@ -387,6 +395,10 @@ def mesh(name, recolor=None, palette=None, tolerance=24, key=None):
     # different functions are two different meshes, and a function's
     # identity is not a stable cache key
     ck = p if recolor is None else (p + "::" + key if key else None)
+    # textured is a different mesh (it holds its textures and samples
+    # per pixel), so it may not share the flat load's cache slot
+    if ck is not None and textured:
+        ck += "::textured"
     if ck is not None:
         got = _meshes.get(ck)
         if got is not None and got[1] == sig:
@@ -398,7 +410,7 @@ def mesh(name, recolor=None, palette=None, tolerance=24, key=None):
         f.close()
     if recolor is not None:
         data = _recolor_glb(data, recolor)
-    m = surfer.mesh(data)
+    m = surfer.mesh(data, None, textured)
     if ck is not None:
         _meshes[ck] = (m, sig)
     return m

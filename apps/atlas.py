@@ -551,7 +551,9 @@ def got_glbs(r):
     for path, b64 in (d.get("glbs") or {}).items():
         try:
             data = binascii.a2b_base64(b64)
-            m = surfer.mesh(data)
+            # textured: bigball's painted detail lives inside faces,
+            # and a one-shot tile render can afford the per-pixel path
+            m = surfer.mesh(data, None, True)
             img = surfer.image_new(TILE, TILE, 0, True)
             img.fill(C_BG)
             m.render(img, TILT3D, YAW3D, 0, TILE * 0.46,
@@ -1225,7 +1227,7 @@ class Atlas(ui.App):
         self.drop_zoom()
         self.drop_zoom3()
         try:
-            m = surfer.mesh(data)
+            m = surfer.mesh(data, None, True)   # textured, like the tiles
             img = surfer.image_new(ZOOM3D, ZOOM3D, 0, True)
         except Exception as e:             # noqa: BLE001
             say("could not load it: %s" % e, C_WARN)

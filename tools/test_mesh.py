@@ -127,6 +127,24 @@ for name, glb, tex in lowpoly_models.MODELS:
                 cols.add(v)
     check("%s wears the colormap" % name, len(cols) > 8, str(len(cols)))
     mm.destroy()
+
+# ---- textured=True: the third argument reaches the loader ----
+# a palette-textured model renders under it too (a face with one flat
+# texture region samples the same either way), and per-pixel sampling
+# can only produce MORE distinct colors, never fewer
+name, glb, tex = lowpoly_models.MODELS[0]
+mt = surfer.mesh(glb, tex, True)
+check("%s loads textured" % name, mt.tris > 100)
+img.fill(0)
+mt.render(img, 20, 30, 0, 28)
+tcols = set()
+for y in range(0, 64, 2):
+    for x in range(0, 64, 2):
+        v = px(img, x, y)
+        if v:
+            tcols.add(v)
+check("%s draws textured" % name, len(tcols) > 8, str(len(tcols)))
+mt.destroy()
 img.destroy()
 
 # ---- the app, composed for real ----
