@@ -50,7 +50,10 @@ GRASS = surfer.rgb(96, 150, 80)
 TILT = 38.0
 CAM = 3.0                  # mesh.c's MESH_CAM, part of the projection
 CL = 0.62                  # a car's length in track cells
-YAW_TRIM = 270.0           # heading 0 (screen east) -> render yaw
+YAW_TRIM = 90.0            # heading 0 (screen east) -> render yaw
+# (calibrated off the VAN, whose cab cannot be misread — the race
+# car's rear wing fooled the first pass and the field lapped in
+# reverse)
 TURN_STEP = 3.0            # degrees of heading a re-render is worth
 CAR_PX = 96
 R = 1.5                    # corner centerline radius, cells

@@ -7027,6 +7027,23 @@ BY CONSTRUCTION, so cars drawn over the baked background is the
 correct painter's order everywhere; among themselves the four sprites
 re-add in z order only when the order actually changes.
 
+**The liveries are baked in the generator** — red race car, yellow
+truck, green suv, blue van — through the recolor API's GENERAL form: a
+function of (r, g, b), art._recolor_glb's own contract, of which
+`art.mesh(name, palette={...})`'s exact-swatch dict is one special
+case. Two lessons paid for: exact-pair mapping MISSES here, because a
+car body is a few LARGE faces over several nearby swatches (the
+face-count census reads as all tires), so each livery claims a hue
+FAMILY — dominant channel plus a saturation floor that leaves window
+glass and the grays alone — scaled by source brightness NORMALIZED to
+the kit's body-swatch level (~190), not to white, or every livery
+lands a third dark. And it is bake-time, not `art.mesh(palette=)` at
+runtime, because _repaint_png's own docstring prices a 512px colormap
+at a few seconds on the device — four cars of that is a launch nobody
+waits for. YAW_TRIM was calibrated off the VAN, whose cab cannot be
+misread — the race car's rear wing fooled the first pass and the
+field lapped in reverse.
+
 `make test-track` covers what a screenshot cannot: the lap closing,
 the centerline staying inside the stadium, every car advancing AND its
 pixels reaching the framebuffer (test-nes's damage trap), the

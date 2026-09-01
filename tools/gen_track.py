@@ -40,6 +40,7 @@ import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import glbtools  # noqa: E402
+from pnglite import decode_png, write_png  # noqa: E402
 
 CELL = 1.0                     # the racing kit's lattice, world units
 
@@ -96,6 +97,92 @@ _ring()
 _decor()
 
 CARS = ("race", "truck", "suv", "van")
+
+# ---- player liveries: the recolor API's general form — a function
+# of (r, g, b), art._recolor_glb's own contract (art.palette_fn's
+# exact-swatch dict is just one way to build one) — applied at BAKE
+# time, because the runtime form (art.mesh(name, palette={...}))
+# repaints through _repaint_png at a few seconds per 512px texture ON
+# THE DEVICE, and four cars of that is a launch nobody waits for.
+# Exact-pair mapping was tried first and MISSED: a car body is a few
+# LARGE faces over several nearby swatches (the census that found this
+# is in the app's history), so each livery claims a HUE FAMILY —
+# dominant channel plus a saturation floor that leaves window glass
+# (141,147,177-ish, saturation 36) and every gray alone — and scales
+# the target by the source's brightness, so the kit's own shading
+# survives the repaint.
+
+def _family(dom, target):
+    """dominant-channel test + saturation floor -> target scaled by
+    the source pixel's brightness. dom: 0=r, 1=g, 2=b."""
+    tr, tg, tb = target
+
+    def fn(r, g, b):
+        c = (r, g, b)
+        rest = [c[i] for i in range(3) if i != dom]
+        if c[dom] > max(rest) + 18 and max(c) - min(c) > 40:
+            # normalize against the kit's body-swatch brightness (~190)
+            # rather than white, or every livery lands ~35% dark —
+            # the truck's first yellow was olive
+            v = min(1.0, c[dom] / 190.0)
+            return (min(255, int(tr * v + 0.5)),
+                    min(255, int(tg * v + 0.5)),
+                    min(255, int(tb * v + 0.5)))
+        return c
+    return fn
+
+
+LIVERY = {
+    "race": _family(0, (255, 46, 40)),     # oranges + reds -> red
+    "truck": _family(1, (255, 205, 42)),   # greens -> yellow
+    "suv": _family(1, (74, 240, 86)),      # greens -> brighter green
+    "van": _family(2, (72, 132, 255)),     # blues -> brighter blue
+}
+
+
+def _relivery(data, mapping):
+    """A car .glb with its livery applied: every embedded texture
+    repainted through the mapping fn (memoized per colour — a colormap
+    is flat swatches) and the baseColorFactor mapped too,
+    art._recolor_glb to the letter, in CPython with pnglite's
+    codecs."""
+    fn = mapping
+    js, bin = glbtools.read_glb(data)
+    blob = bytearray(bin)
+    bvs = js.get("bufferViews", [])
+    for im in js.get("images", ()):
+        bv = im.get("bufferView")
+        if bv is None:
+            continue
+        o = bvs[bv].get("byteOffset", 0)
+        ln = bvs[bv].get("byteLength", 0)
+        w, h, px = decode_png(bytes(blob[o:o + ln]))
+        out = bytearray(px)
+        seen = {}
+        for i in range(0, len(out), 4):
+            key = (out[i], out[i + 1], out[i + 2])
+            got = seen.get(key)
+            if got is None:
+                got = seen[key] = fn(*key)
+            out[i], out[i + 1], out[i + 2] = got
+        png2 = write_png(w, h, bytes(out))
+        while len(blob) % 4:
+            blob.append(0)
+        bvs.append({"buffer": 0, "byteOffset": len(blob),
+                    "byteLength": len(png2)})
+        blob += png2
+        im["bufferView"] = len(bvs) - 1
+    for mat in js.get("materials", ()):
+        pbr = mat.get("pbrMetallicRoughness")
+        if pbr and "baseColorFactor" in pbr:
+            c = pbr["baseColorFactor"]
+            nr, ng, nb = fn(int(c[0] * 255), int(c[1] * 255),
+                            int(c[2] * 255))
+            pbr["baseColorFactor"] = [nr / 255, ng / 255, nb / 255,
+                                      c[3] if len(c) > 3 else 1.0]
+    if js.get("buffers"):
+        js["buffers"][0]["byteLength"] = len(blob)
+    return pack(js, bytes(blob))
 
 
 # ---- exact bbox: decode POSITION through the node transforms, the
@@ -352,6 +439,7 @@ def main(src, dst):
     total = len(track)
     for name in CARS:
         data = open(os.path.join(src, name + ".glb"), "rb").read()
+        data = _relivery(data, LIVERY[name])
         js, bin = glbtools.read_glb(data)
         lo, hi, ctr, rad = _bbox(_verts(js, bin))
         lines.append('    "%s": %r,' % (name, zlib.compress(data, 9)))
