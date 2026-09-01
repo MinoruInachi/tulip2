@@ -1014,6 +1014,15 @@ class Atlas(ui.App):
         the image, because a sprite is an image plus a rectangle and the
         image is the only part that differs between two sprites here.
         """
+        # IT LIVES IN THE APP'S OWN GROUP, and it used to be re-added to
+        # the ROOT screen on open ("above the grid"). Nodes draw in add
+        # order, so re-adding it last in this group is above the grid
+        # just the same -- and a node on the root belongs to nobody:
+        # deactivate hides the app's group and quit destroys it, and
+        # the inspector was in neither. Close atlas with a model open
+        # and its scrim, caption and X stayed composed over the next
+        # app for the rest of the session -- reported as face_ball
+        # starting on atlas's inspector.
         self.lb = surfer.group(0, 0)
         self.lb.set_clip(W, H)          # a group is hittable only with one
         # A SCRIM THAT SWALLOWS THE TAP, or the grid underneath takes it
@@ -1210,7 +1219,7 @@ class Atlas(ui.App):
         self.lb.hidden = False
         self.lb_open = True
         self.lb.detach()
-        surfer.screen().add(self.lb)       # above the grid
+        self.ui.group.add(self.lb)         # above the grid, IN the app
         say("")
 
     def open_zoom3(self, h):
@@ -1253,7 +1262,7 @@ class Atlas(ui.App):
         self.lb.hidden = False
         self.lb_open = True
         self.lb.detach()
-        surfer.screen().add(self.lb)       # above the grid
+        self.ui.group.add(self.lb)         # above the grid, IN the app
         say("")
 
     def step_spin(self, pts=None):
