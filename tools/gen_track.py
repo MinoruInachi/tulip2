@@ -1,7 +1,7 @@
 """Bake assets/track/*.glb into build/gen/track_models.py.
 
 What ships is the four Car Kit vehicles in their player liveries and
-two pieces of Racing Kit dressing (a small tree, the checkered flag),
+two pieces of Racing Kit dressing (the large tree, the checkered flag),
 each a real .glb the app inflates and hands to surfer.mesh. THE
 CIRCUIT IS NOT HERE ANY MORE: it used to be assembled in this file
 out of road tiles on the kit's lattice and baked as one mesh, and the
@@ -38,7 +38,7 @@ import glbtools  # noqa: E402
 from pnglite import decode_png, write_png  # noqa: E402
 
 CARS = ("race", "truck", "suv", "van")
-DECOR = ("treeSmall", "flagCheckers")
+DECOR = ("treeLarge", "flagCheckers")
 
 # ---- player liveries: the recolor API's general form — a function
 # of (r, g, b), art._recolor_glb's own contract (art.palette_fn's

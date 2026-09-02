@@ -37,7 +37,7 @@ app = scr.owner                 # the App behind the UIScreen
 
 # the dressing is real glb the loader accepts — through the DEFLATE
 # the generator stores it under
-for name in ("treeSmall", "flagCheckers"):
+for name in ("treeLarge", "flagCheckers"):
     m = surfer.mesh(track._glb(name))
     check("%s loads (%d tris)" % (name, m.tris), m.tris > 0)
     m.destroy()
@@ -62,6 +62,14 @@ for k, (name, way) in enumerate(track.TRACKS):
           % name, closes and inside and on,
           "closes %s inside %s on %s" % (closes, inside, on))
 app.set_track(0)
+
+# the dressing is sprites, not bake: every tree's base is on the lawn,
+# and one stands nearer the viewer than the grid, so a car at the
+# line sorts BEHIND it (the order is what puts a car behind a trunk)
+trees = app.props[:-1]
+check("trees stand on the lawn",
+      len(trees) > 3 and not any(app.on_road(t["x"], t["z"])
+                                 for t in trees))
 
 # the cars are the size the stadium build drew them
 check("a car is CAR_LEN_PX long at pw 1",

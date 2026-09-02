@@ -37,6 +37,15 @@
 # than one at the far edge. Their size on screen is HELD at what the
 # stadium build drew — CAR_LEN_PX — whatever the world's cell comes
 # out at, so a bigger track does not mean smaller cars.
+#
+# THE TREES ARE SPRITES TOO, NOT PART OF THE BAKE — because a tree in
+# the background is a tree every car drives in front of, whichever
+# side of it the car is on. They ride the same painter's sort as the
+# cars, by z, so a car passing behind a trunk goes behind it. Three
+# renders of the kit's large tree at three yaws are shared by every
+# tree on the lawn (the sprite's scale carries its pw), so nine trees
+# cost three images and no per-frame work: a still sprite is repainted
+# only where a car's damage passes under it.
 import io
 import math
 import time
@@ -84,7 +93,10 @@ DS = 0.05                  # centerline sample pitch, cells
 SUB = 10                   # spline samples per waypoint span
 MASK_PX = 16               # the road mask's resolution, px per cell
 TREES = 9
-TREE_CLEAR = 1.05          # a tree stands this far off the centerline
+TREE_CLEAR = 0.85          # a tree's base stands this far off the
+                           # centerline: just off the kerb
+TREE_SCALE = 1.15          # the kit's large tree, a little fuller
+TREE_YAWS = (0, 40, 80)    # three renders shared by every tree
 
 # ---- the player's physics, tuned for feel not fact ----
 # The throttle is an exponential approach to the surface's top speed
@@ -247,7 +259,23 @@ class Track(ui.App):
         self.mask = surfer.image_new(int(GW * MASK_PX), int(GD * MASK_PX))
         self.mask_mv = memoryview(self.mask)
         self.decor = {n: surfer.mesh(_glb(n)) for n in
-                      ("treeSmall", "flagCheckers")}
+                      ("treeLarge", "flagCheckers")}
+        # the shared dressing images, rendered ONCE at pw 1: a tree at
+        # each of TREE_YAWS, and the flag
+        self.dimgs = {}
+        for name, yaws, scale in (("treeLarge", TREE_YAWS, TREE_SCALE),
+                                  ("flagCheckers", (0,), 1.0)):
+            m = track_models.META[name]
+            r = m["rad"] * self.px_cell * scale
+            px = int(2 * r) + 6
+            for yaw in yaws:
+                img = surfer.image_new(px, px, 1, True)
+                memoryview(img)[:] = bytes(len(memoryview(img)))
+                self.decor[name].render(img, TILT, yaw, 0, r,
+                                        px / 2, px / 2, True)
+                img.flush()
+                self.dimgs[(name, yaw)] = img
+        self.props = []
 
         self.cars = []
         for name, speed, lane, phase in CARS:
@@ -379,9 +407,10 @@ class Track(ui.App):
         pR = [self.project(x, 0.0, z)[:2] for x, z in R]
         self.bg.poly(pL + pR[::-1], ASPHALT)
         self._start_line()
-        self._dress(k)
         self.bg.flush()
         self.bg_spr.damage()
+        self._dress(k)
+        self.order = None
         self.btn_label.set_text("track %s of %d  >" % (name, len(TRACKS)))
         # the field: two by two behind the line
         for i, c in enumerate(self.cars):
@@ -412,10 +441,13 @@ class Track(ui.App):
                 self.bg.poly(pts, WHITE if (k + r) % 2 else BLACK)
 
     def _dress(self, k):
-        """Trees on the lawn, far from the road, and the flag by the
-        line — rendered into the bake far-to-near so nearer ones
-        overdraw. A tree stays TREE_CLEAR off the centerline so a car
-        never drives behind a canopy that was baked in front of it."""
+        """Trees on the lawn just off the kerb, and the flag by the
+        line — as SPRITES in self.props, so the painter's sort below
+        can put a car behind a trunk. A tree stays TREE_CLEAR off the
+        centerline so its base is never on the road."""
+        for pr in self.props:
+            pr["spr"].destroy()
+        self.props = []
         step = 4
         cx = self.xs[::step]
         cz = self.zs[::step]
@@ -441,20 +473,30 @@ class Track(ui.App):
                     break
             if len(spots) >= TREES:
                 break
-        spots.sort(key=lambda p: p[1])
         for i, (x, z) in enumerate(spots):
-            self._place("treeSmall", x, z, (i * 47) % 360)
+            self._place("treeLarge", TREE_YAWS[i % len(TREE_YAWS)],
+                        TREE_SCALE, x, z)
         # the flag beside the line, off the road's left edge
         lx, lz = self._edges(0)[0]
         nx_, nz_ = -math.sin(self.hs[0]), math.cos(self.hs[0])
-        self._place("flagCheckers", lx + 0.35 * nx_, lz + 0.35 * nz_, 0)
+        self._place("flagCheckers", 0, 1.0,
+                    lx + 0.35 * nx_, lz + 0.35 * nz_)
 
-    def _place(self, name, x, z, yaw):
+    def _place(self, name, yaw, scale, x, z):
+        """One dressing sprite at world (x, z), its base on the
+        ground: the image holds the model's bbox center, which sits
+        lift above the base, and the sprite's scale is its pw."""
         m = track_models.META[name]
-        lift = m["ctr"][1] - m["lo"][1]
+        img = self.dimgs[(name, yaw)]
+        lift = (m["ctr"][1] - m["lo"][1]) * scale
         sx, sy, pw = self.project(x, lift, z)
-        self.decor[name].render(self.bg, TILT, yaw, 0,
-                                m["rad"] * self.px_cell * pw, sx, sy, True)
+        spr = surfer.sprite(img, 0, 0)
+        spr.scale = pw
+        half = img.w * pw / 2
+        spr.x_pos = int(sx - half)
+        spr.y_pos = int(sy - half)
+        self.ui.add(spr)
+        self.props.append({"spr": spr, "z": z, "x": x})
 
     # ------------------------------------------------------ driving
     def drive(self, c, dt):
@@ -561,15 +603,18 @@ class Track(ui.App):
             spr.y_pos = int(sy - half)
             spr.damage()
             c["z"] = z
-        # painter's order among the cars: nearer z draws later. Four
-        # sprites, so the re-add on an order CHANGE costs nothing
-        # worth avoiding (the background never moves)
-        order = tuple(sorted(range(4), key=lambda i: self.cars[i]["z"]))
+        # painter's order among the cars AND the dressing: nearer z
+        # draws later, so a car behind a tree is behind it. A dozen
+        # sprites, so the re-add on an order CHANGE costs nothing worth
+        # avoiding (the background never moves)
+        things = self.cars + self.props
+        order = tuple(sorted(range(len(things)),
+                             key=lambda i: things[i]["z"]))
         if order != self.order:
             self.order = order
             for i in order:
-                self.cars[i]["spr"].detach()
-                self.ui.group.add(self.cars[i]["spr"])
+                things[i]["spr"].detach()
+                self.ui.group.add(things[i]["spr"])
             for n in (self.status, self.btn):
                 n.detach()
                 self.ui.group.add(n)
@@ -588,10 +633,14 @@ class Track(ui.App):
         # that never draws freed memory (lowpoly's rule)
         for c in self.cars:
             c["spr"].detach()
+        for pr in self.props:
+            pr["spr"].destroy()
         self.bg_spr.detach()
         for c in self.cars:
             c["img"].destroy()
             c["mesh"].destroy()
+        for img in self.dimgs.values():
+            img.destroy()
         for m in self.decor.values():
             m.destroy()
         self.bg.destroy()
