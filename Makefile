@@ -140,11 +140,10 @@ $(ISOSTAGE_MODELS): tools/gen_isostage.py $(wildcard assets/isostage/*.glb)
 	@mkdir -p build/gen
 	python3 tools/gen_isostage.py assets/isostage $@
 
-# The track demo's circuit (Racing Kit) and its four Car Kit vehicles
-# (CC0, vendored in assets/track with provenance). The generator does
-# more than bake bytes: it assembles the whole stadium into ONE .glb of
-# placed nodes, so the app renders the circuit in a single seamless
-# perspective — see tools/gen_track.py.
+# The track demo's four Car Kit vehicles in their liveries, plus a
+# tree and a flag from the Racing Kit (CC0, vendored in assets/track
+# with provenance). The circuits themselves are waypoint lists in the
+# app, drawn as a projected ribbon — see apps/track.py.
 TRACK_MODELS := build/gen/track_models.py
 $(TRACK_MODELS): tools/gen_track.py $(wildcard assets/track/*.glb)
 	@mkdir -p build/gen

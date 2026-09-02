@@ -1,12 +1,13 @@
 """Headless test of the track demo — `make test-track`.
 
-What a screenshot cannot show, in the order it would fail: that the
-generator's projection META really matches the loader (a car placed by
-arithmetic that disagrees with mesh.c's normalization parks on the
-grass and looks plausible doing it), that the animation reaches the
-FRAMEBUFFER (test-nes's trap — an app can move sprites it forgot to
-damage and pass every position check), that a lap actually closes, and
-that quitting tears down without drawing freed memory.
+What a screenshot cannot show, in the order it would fail: that every
+track's centerline is ON the road its own mask drew (the ribbon and
+the mask are the same points through two transforms, and a car placed
+by arithmetic the mask disagrees with parks on the lawn and looks
+plausible doing it), that the animation reaches the FRAMEBUFFER
+(test-nes's trap — an app can move sprites it forgot to damage and
+pass every position check), that a lap closes, that the track button
+rebakes, and that quitting tears down without drawing freed memory.
 """
 import sys
 import time
@@ -34,23 +35,37 @@ scr = ui.current()
 check("track presents", scr is not None and scr.name == "track")
 app = scr.owner                 # the App behind the UIScreen
 
-# the merged circuit is one real glb the loader accepts — through
-# the DEFLATE the generator stores it under
-m = surfer.mesh(track._glb("track"))
-check("circuit loads (%d tris)" % m.tris, m.tris > 800)
-m.destroy()
+# the dressing is real glb the loader accepts — through the DEFLATE
+# the generator stores it under
+for name in ("treeSmall", "flagCheckers"):
+    m = surfer.mesh(track._glb(name))
+    check("%s loads (%d tris)" % (name, m.tris), m.tris > 0)
+    m.destroy()
 
-# the path is a closed loop: end lands on start, headings included
-x0, z0, h0 = track.path(0.0)
-x1, z1, h1 = track.path(track.LAP)
-check("a lap closes", abs(x0 - x1) < 1e-6 and abs(z0 - z1) < 1e-6)
+# every track: a closed lap, inside the lawn, and its own mask says
+# the whole centerline is tarmac (the ribbon and the mask cannot
+# disagree, since they are one point list — but the mask's resolution
+# and the fill's edges could)
+for k, (name, way) in enumerate(track.TRACKS):
+    app.set_track(k)
+    x0, z0, h0 = app.path(0.0)
+    x1, z1, h1 = app.path(app.lap)
+    closes = abs(x0 - x1) < 1e-6 and abs(z0 - z1) < 1e-6
+    inside = on = True
+    for i in range(240):
+        x, z, _h = app.path(app.lap * i / 240.0)
+        if not (0 <= x <= track.GW and 0 <= z <= track.GD):
+            inside = False
+        if not app.on_road(x, z):
+            on = False
+    check("track %s: lap closes, stays on the lawn, centerline is road"
+          % name, closes and inside and on,
+          "closes %s inside %s on %s" % (closes, inside, on))
+app.set_track(0)
 
-# a full lap of samples stays inside the stadium and on the road ring
-lo, hi = track_models.META["track"]["lo"], track_models.META["track"]["hi"]
-on = all(lo[0] <= track.path(track.LAP * i / 200.0)[0] <= hi[0] and
-         lo[2] <= track.path(track.LAP * i / 200.0)[1] <= hi[2]
-         for i in range(200))
-check("the centerline stays inside the stadium", on)
+# the cars are the size the stadium build drew them
+check("a car is CAR_LEN_PX long at pw 1",
+      abs(app.cl * app.px_cell - track.CAR_LEN_PX) < 0.01)
 
 # drive some frames: the AI cars move on their own, the player sits
 # on the grid until told otherwise
@@ -99,29 +114,44 @@ for _ in range(40):
 check("B slows it", app.player["vp"] < v_before,
       "%.2f -> %.2f" % (v_before, app.player["vp"]))
 pad.set_buttons(0)
+
 # the lawn is slower than the road: same throttle time from rest,
-# measured on each surface
-app.player["x"], app.player["zw"] = 5.0, 5.5    # mid start straight
-app.player["hd"] = 0.0
-app.player["vp"] = app.player["vl"] = 0.0
-pad.set_buttons(surfer.BTN_A)
-for _ in range(50):
-    ui.tick()
-    surfer.tick()
-v_road = app.player["vp"]
-app.player["x"], app.player["zw"] = 5.0, 3.0    # the infield lawn
-app.player["hd"] = 0.0
-app.player["vp"] = app.player["vl"] = 0.0
-for _ in range(50):
-    ui.tick()
-    surfer.tick()
-v_grass = app.player["vp"]
-pad.set_buttons(0)
+# measured on each surface. The road point is the start line; the
+# lawn point is found by asking the mask, since every track keeps its
+# grass somewhere different
+rx, rz, rh = app.path(0.6)
+gx = gz = None
+for iz in range(2, 16):
+    for ix in range(2, 20):
+        x, z = ix * 0.5, iz * 0.5
+        if not any(app.on_road(x + dx, z + dz)
+                   for dx in (-0.6, 0.0, 0.6) for dz in (-0.6, 0.0, 0.6)):
+            gx, gz = x, z
+            break
+    if gx is not None:
+        break
+check("the mask has lawn on it", gx is not None)
+
+
+def _run(x, z, hd):
+    app.player["x"], app.player["zw"] = x, z
+    app.player["hd"] = hd
+    app.player["vp"] = app.player["vl"] = 0.0
+    pad.set_buttons(surfer.BTN_A)
+    for _ in range(50):
+        ui.tick()
+        surfer.tick()
+    pad.set_buttons(0)
+    return app.player["vp"]
+
+
+v_road = _run(rx, rz, rh)
+v_grass = _run(gx, gz, rh)
 check("the lawn is slower than the road", 0 < v_grass < v_road,
       "%.2f vs %.2f" % (v_grass, v_road))
 
 # the cars sit on the SCREEN the projection promised: every sprite's
-# center inside the app area, with margin for the biggest car
+# center inside the app area
 ok = True
 for c in app.cars:
     cx = c["spr"].x_pos + track.CAR_PX * c["spr"].scale / 2
@@ -130,12 +160,14 @@ for c in app.cars:
         ok = False
 check("every car is on screen", ok)
 
-# ...and the animation reached the glass: a band across the near
+# ...and the animation reached the glass: a band across the start
 # straight — where the grid start guarantees cars — is not the band it
 # was 90 frames ago. Sprite positions alone cannot prove this
 # (test-nes's lesson: moving a sprite you forgot to damage looks
 # identical from the API)
-y = max(0, int(app.project(5.0, 0.15, 5.5)[1]) - 10)
+app.set_track(0)
+sx, sz, _h = app.path(app.lap - 0.5)
+y = max(0, int(app.project(sx, 0.15, sz)[1]) - 10)
 fb1 = surfer.fb_read(0, y, ui.W, 20)
 for _ in range(30):
     ui.tick()
@@ -143,18 +175,42 @@ for _ in range(30):
 fb2 = surfer.fb_read(0, y, ui.W, 20)
 check("the animation reaches the framebuffer", fb1 != fb2)
 
-# a heading change re-renders, a straightaway does not: park one car
-# mid-straight and step it a hair — its yaw must hold
-c = app.cars[0]
-c["s"] = 1.0                     # mid bottom straight
+# a heading change re-renders, a straightaway does not: find a
+# stretch where the heading holds, park a car there and step it
+c = app.cars[1]
+flat = None
+for i in range(0, app.n - 6):
+    if abs(app.hs[i + 5] - app.hs[i]) < 0.004:
+        flat = i * track.DS
+        break
+check("track 1 has a straight", flat is not None)
+c["s"] = flat
 for _ in range(3):
     ui.tick()
     surfer.tick()
 yaw_a = c["yaw"]
-c["s"] = 1.2
+c["s"] = flat + 0.2
 ui.tick()
 surfer.tick()
 check("a straightaway costs no re-render", c["yaw"] == yaw_a)
+
+# the track button: a tap on it (through surfer's own touch queue)
+# rebakes the background and puts the field back on the grid
+fb1 = surfer.fb_read(0, ui.APP_H // 2, ui.W, 4)
+bx = ui.W - ui.px(150) - 8 + 20
+by = 6 + 10
+surfer._touch(bx, by, surfer.TOUCH_DOWN, 0)
+surfer.tick()
+surfer._touch(bx, by, surfer.TOUCH_UP, 0)
+ui.tick()
+surfer.tick()
+check("the button steps to track 2", app.track == 1)
+fb2 = surfer.fb_read(0, ui.APP_H // 2, ui.W, 4)
+check("...and the road was redrawn", fb1 != fb2)
+surfer._key(surfer.KEY_TEXT, "t", False, False)
+ui.tick()
+surfer.tick()
+check("t steps to track 3", app.track == 2)
 
 # quit: everything torn down, nothing left running
 scr.quit()
