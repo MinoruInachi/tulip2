@@ -5551,6 +5551,78 @@ never runs and its widgets get no touches, so a control surface nobody is
 touching is already quiet. Nothing is sustaining that would have to be
 stopped.
 
+## nodes — a touch node editor, the seed of a max/pd
+
+`nodes` is a PALETTE of generators down the left, a CANVAS on the right
+that pans with a finger and zooms with a pinch (a wheel, or `+`/`-`, on
+a laptop), nodes dragged out of the palette onto it, PATCH CORDS
+rubber-banded from an output port to an input port, and a tap on a
+node opening an INSPECTOR of surfer knobs over it. Four generators
+today — an AMY oscillator (freq, wave, amp), audio in (L+R out), audio
+out (L+R in) and a mixer4 (four stereo channels, a volume and a pan
+knob each) — and **every source that reaches `audio out` through the
+cords actually sounds**: an Oscs block per source, `vel` scaled by the
+mixer channel's volume and `pan` by its pan, re-sent whenever a knob or
+a cord changes (parallax's engine re-sends `vel` per frame, so a
+standing osc nudged by `vel` is an established shape here). A source
+whose path is broken gets `all_off()`. The patch saves through appdata
+on every structural change and at quit, so it is where you left it.
+
+It is Python on top of surfer's API and nothing in surfer changed,
+because surfer's widget set is closed by rule and a node editor fails
+its boundary test today: the parts that are hard are gestures and a
+graph, and both are ordinary Python. Five decisions, each of which is
+a rule this file already has:
+
+- **A node is ONE baked image behind a sprite, one face per KIND.**
+  Title bar, port dots and port names are baked once
+  (`text_image` + `circle` into a 565 Image) and shared by every node of
+  that kind; the sprite's `.scale` IS the zoom — the compositor's own
+  transform, so zooming costs the app no redraw. The sprite sits in a
+  GROUP clipped to its scaled size with the handler on the group, so a
+  hit does not depend on how the hal measures a scaled sprite.
+  `make test-nodes` taps a zoomed node past its unscaled edge for that.
+- **The cords live in the PAPER.** The canvas background is an Image
+  and every cord is a bezier drawn into it; a node that moves marks the
+  paper dirty and `frame()` redraws it ONCE, however many moves the
+  frame carried. So the cords follow a dragged node at frame rate and a
+  held drag costs one fill and a few beziers a frame, never one per
+  touch event. The bezier always LEAVES an output to the right and
+  ENTERS an input from the left (control points pushed out by half the
+  span, 40 world units at least), so a cord patched backwards still
+  reads as a cord and not a straight line through both boxes.
+- **A port drag is answered on UP by arithmetic**, not by a node under
+  the finger: every input port is a known point in world space and the
+  nearest within a fingertip (`px(18)`) takes the cord — atlas's rule
+  that what you hit is bigger than the 6-px dot you see. An input that
+  already holds a cord dragged off PICKS IT UP (it dangles from its
+  source until dropped), so a cord is deleted by dropping it on
+  nothing; there is no tap-a-bezier hit test, and there does not need
+  to be one.
+- **A tap ASKS and `frame()` ACTS**, the launcher's rule five times
+  over: the palette ghost, the inspector, node deletion and raising a
+  node to the top all destroy nodes, and a handler runs from inside the
+  dispatch that is walking them. Raising is detach + re-add and DROPS
+  SURFER'S CAPTURE on the node (solitaire's lesson), so it is deferred
+  to the UP rather than done on the DOWN where it reads naturally.
+- **The pinch is POLLED** (`surfer.touches()`, pixie's rule — dispatch
+  only ever sees contact 0), and a second finger cancels whatever drag
+  contact 0 was in the middle of; a laptop, whose trackpad cannot
+  pinch, gets the wheel about the pointer and the two floating buttons.
+
+The inspector's widgets are surfer's — knob, selector, textinput,
+button — and their callbacks only write PARAMS and readouts (a label
+cannot change colour and a knob cannot say `440.0`, so freq is a knob
+AND a field, Enter committing the field and the knob following it).
+The scrim and panel are SIBLINGS, midicontrol's shape: a tap on the
+panel that misses a button dies there instead of closing the sheet.
+`delete` is a DRAWN red button, a group with the handler on the group.
+
+Not here yet, deliberately: more node types, video, a run/stop
+transport, saving a named patch file, and node types in surfer — if a
+node graph ever wants a C-side widget it will be after the gestures
+have settled in Python, not before.
+
 ## amyboard's World page — running somebody else's sketch
 
 `apps/amyboard.py` is the AMYboard panel; its THIRD page is the board.
@@ -8088,6 +8160,13 @@ make test-api     # every call docs/tulip5_api.md documents, actually
                   # checked to exist. A doc whose examples do not run is
                   # a doc you stop trusting; it found two plausible-
                   # looking wrong signatures on its first pass
+make test-nodes   # the node editor, through surfer's real touch queue:
+                  # a generator dragged out of the palette landing as a
+                  # node, a cord rubber-banded port to port, that cord
+                  # FOLLOWING the node it is patched to (read out of the
+                  # paper's own pixels after a drag), the inspector's knob
+                  # and field writing a param, and AMY hearing the osc
+                  # only while a path reaches audio out
 make test-midicontrol # headless: appdata's round trip and its three
                   # failure modes, that saved data is keyed by app and
                   # not by bar name, and what a screenshot of a control
@@ -8147,6 +8226,7 @@ make test-web     # ... in a REAL headless Chrome, driven over the
 `make test-emoji`, `make test-pick`, `make test-files`, `make test-ssh`,
 `make test-vt`,
 `make test-pixie`, `make test-anim`, `make test-mesh`, `make test-track`,
+`make test-nodes`,
 `make test-api`,
 `make test-crash`,
 `make test-stdin`, `make test-nes`, `make test-timer`, `make test-ticks`,

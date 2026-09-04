@@ -775,6 +775,20 @@ test-emoji: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 # question and calling the handler assumes the answer — a handler on the
 # row's background rect leaves the name and icon dead and looks
 # identical in a screenshot, which is how two apps shipped it.
+# nodes -- the node editor. What a screenshot cannot show: a generator
+# dragged out of the palette landing as a node, a cord rubber-banded from
+# an output to an input through surfer's real touch queue, that cord
+# FOLLOWING the node it is patched to when the node is dragged (read out
+# of the paper's own pixels), a tap opening the inspector and its knob
+# writing a param, and the audio graph reaching AMY only along a path
+# that ends at audio out.
+test-nodes: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+	@rm -rf $(abspath build/nodes_home)
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		TULIP_HOME="$(abspath build/nodes_home)" \
+		$(MPY_RUN) $(abspath tools/test_nodes.py)
+.PHONY: test-nodes
+
 test-pick: mac $(TASKBAR_ASSETS) $(EDITOR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) $(abspath tools/test_pick.py)

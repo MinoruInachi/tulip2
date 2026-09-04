@@ -150,6 +150,9 @@ module("amyworld.py", base_path=PY)
 module("patches.py", base_path=PY)
 module("music.py", base_path=PY)
 module("midimon.py", base_path=APPS)
+# nodes: the touch node editor -- generators on a pannable canvas,
+# patch cords between them, an inspector of knobs per node
+module("nodes.py", base_path=APPS)
 # Voices: multitouch piano + patch browser. tracker needs
 # voices_patches too, for its instrument picker's names.
 module("voices.py", base_path=APPS)
