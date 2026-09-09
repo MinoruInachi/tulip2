@@ -74,11 +74,20 @@
  * the P4X with SMB, the host frame is p50 15.8 ms, p90 23.7 and MAX 31.2:
  * emulating one NES frame is 7.9 ms on its own and compose takes the rest
  * of the vsync period, so a tenth of all frames were longer than the whole
- * ring. Eight blocks is 46 ms, past that maximum, and still an eighth of
+ * ring. 2048 samples is 46 ms, past that maximum, and still a quarter of
  * the ring. The cost is latency between a jump and its sound, which on an
  * emulator nobody can pick out; the cost of the old number was a hole in
- * the audio every tenth frame. */
-#define NES_AUD_TARGET (8 * AMY_BLOCK_SIZE)
+ * the audio every tenth frame.
+ *
+ * IN SAMPLES, NOT BLOCKS. It was written `8 * AMY_BLOCK_SIZE`, which
+ * named the 46 ms only while a block was 256 samples: the build's block
+ * is 128 now (BLOCK_SIZE_BITS=7), and a target that halved with it --
+ * 23 ms, under that p90 -- would have put the hole back for one frame in
+ * ten with nothing in this file having changed. A depth is a TIME. */
+#define NES_AUD_TARGET 2048
+#if NES_AUD_TARGET % AMY_BLOCK_SIZE
+#error "nes_audio: the ring target must be a whole number of AMY blocks"
+#endif
 
 static int16_t          nes_aud_ring[NES_AUD_RING];
 static volatile uint32_t nes_aud_w;      /* producer only */
@@ -318,8 +327,9 @@ static void nes_aud_stop(void)
  * With no audio there is no such clock, so the caller falls back to wall time
  * (see nes_aud_frames_due_wall).
  *
- * The fractional accumulator is what makes it smooth: a video frame is 2.87
- * AMY blocks, so the answer alternates 0/1/1/2 rather than being a clean 1,
+ * The fractional accumulator is what makes it smooth: a video frame is a
+ * non-integer number of AMY blocks (2.87 at 256 samples, 5.7 at 128), so
+ * the answer alternates 0/1/1/2 rather than being a clean 1,
  * and rounding each call instead of carrying the remainder would jitter the
  * console by a frame either way for ever. */
 static int nes_aud_frames_due_wall(uint32_t now_us);
@@ -360,8 +370,10 @@ static int nes_aud_frames_due(uint32_t now_us)
     } else {
         /* SMOOTH THE RATE, because the raw measurement is quantised to
          * whole AMY blocks and the console can see the quantisation.
-         * 2.87 blocks fall inside a host frame, so `consumed` alternates
-         * 512 and 768 -- and an NTSC cart, which wants a steady one frame
+         * A non-integer count of blocks falls inside a host frame (2.87
+         * at the 256-sample block this was measured with; 5.7 at the
+         * 128 the build has now), so `consumed` alternates 512 and 768
+         * -- and an NTSC cart, which wants a steady one frame
          * per host frame on this panel, instead ran two on 36 of 300 and
          * none on 37. The average was right and the MOTION was not, which
          * is judder by another name.

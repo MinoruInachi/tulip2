@@ -158,7 +158,17 @@ SRC_USERMOD_C += $(AMY_DIR)/build/drums_bin.c
 # of the host's. That host layer is amy/src/macos_midi.m (CoreMIDI), and
 # without the define the link fails on run_midi/stop_midi — amy_midi.c
 # has branches for esp32/pico/teensy/linux and none for a mac.
-CFLAGS_USERMOD += -I$(AMY_DIR)/src -DAMY_WAVETABLE=1 -DGAMMA9001=1
+#
+# BLOCK_SIZE_BITS=7 is a 128-SAMPLE BLOCK (amy #1152: the block is chosen
+# in bits, since amy's per-block ramps are shifts and not divides). It is
+# one of the three numbers -- with the osc/voice pools and the sequencer
+# ceiling -- that every target has to agree on, and for the same reason:
+# a block is a latency and a scheduling granularity an app can hear.
+# The device (micropython.cmake) and the web archive (tulip5's Makefile)
+# say 7 too; drivers/audio_tap.h and drivers/nes_audio.h are sized in
+# SAMPLES rather than blocks so that they do not halve with it.
+CFLAGS_USERMOD += -I$(AMY_DIR)/src -DAMY_WAVETABLE=1 -DGAMMA9001=1 \
+	-DBLOCK_SIZE_BITS=7
 ifeq ($(shell uname -s),Darwin)
 CFLAGS_USERMOD += -DMACOS
 endif
@@ -207,8 +217,13 @@ SRC_USERMOD_C += $(TULIP5_DIR)/drivers/amy_web.c
 # GAMMA9001 in step with the archive's own flags (tulip5's Makefile) and
 # with the desktop above: it picks WHICH ROM bank amy bakes, and a build
 # where half the flags say TR-808 and half say amy's tiny set is a build
-# whose drum kit depends on which file a symbol came from.
-CFLAGS_USERMOD += -I$(AMY_DIR)/src -DAMY_WAVETABLE=1 -DGAMMA9001=1
+# whose drum kit depends on which file a symbol came from. And
+# BLOCK_SIZE_BITS for a worse version of the same split: amy_web.c and
+# audio_tap.h size their buffers off AMY_BLOCK_SIZE, and a c_amy built
+# for a different block than the archive it links against reads amy's
+# out block short or long with no error anywhere.
+CFLAGS_USERMOD += -I$(AMY_DIR)/src -DAMY_WAVETABLE=1 -DGAMMA9001=1 \
+	-DBLOCK_SIZE_BITS=7
 LDFLAGS_USERMOD += $(TULIP5_DIR)/build/libamy_web.a
 endif
 

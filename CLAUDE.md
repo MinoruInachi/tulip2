@@ -3279,7 +3279,7 @@ plus a control loop, and three things in it are load-bearing:
   rewrite, not a cold 114 KB write.
 - **An empty ring writes SILENCE, not the last block again.** AUDIO_EXT
   re-reads that buffer every block, so a producer that stops without the
-  consumer being told repeats 256 samples for ever — a buzz, not a pause.
+  consumer being told repeats one block for ever — a buzz, not a pause.
   Backgrounding is exactly that case: `frame()` stops being called.
 - **The block-done hook is CHAINED**, because `audio_tap.h` is already in
   that slot and dropping it would silently kill every level meter in the
@@ -4058,7 +4058,7 @@ On a laptop that is noise; the sound had already played and the lost
 note-off would have stopped a synth that is gone anyway. **On the
 device it is an audible dropout**, `_NO_NOTE_WARN`'s own reason — the
 prints leave through a 115200 UART from inside the audio path, ~4 ms a
-line against a 5.8 ms block — and the flag cannot save you here,
+line against a block under 3 ms long — and the flag cannot save you here,
 because reading it is one of the three things that fails.
 
 The fix is almost never a longer-lived allocation, it is **one fewer**:
@@ -4140,6 +4140,60 @@ dry around 204 Juno voices. (It was capped at 255 by amy's `uint8_t`
 65535 and the number here is purely a tuning choice.)
 `c_amy.limits()` reports the running values; synth.py reads it once.
 
+### The block is 128 samples, and it is chosen in BITS by the build
+
+`BLOCK_SIZE_BITS=7` — amy's compile-time knob since 1.2.164
+(shorepine/amy#1152: the block is a power of two because amy's per-block
+amplitude and pan ramps are SHIFTS, so the host names the exponent, not
+the count). Left alone amy is 8, a 256-sample block, which is what every
+number in this file was measured against until 2026-09-09. It is
+**one flag at four places**, and all four must agree for the pools'
+reason — an app has to get the same latency in a tab as on a laptop as
+on the board:
+
+| | |
+|---|---|
+| desktop | `bindings/tulip5/micropython.mk`, beside GAMMA9001 |
+| device | `micropython.cmake`, in the INTERFACE definitions |
+| web ARCHIVE | `AMY_WEB_CFLAGS` in the Makefile |
+| web c_amy | the web branch of `micropython.mk` — `amy_web.c` and `audio_tap.h` size buffers off `AMY_BLOCK_SIZE`, so a usermod built for a different block than the archive it links reads `amy_out_block` short or long, silently |
+
+A block is 2.9 ms at 44100 now, 344 of them a second. What that costs
+and what it moved, each of which was an assumption somewhere:
+
+- **`c_amy.limits()["block"]` reports it**, on all three drivers, and
+  is the only honest answer: the frozen `amy` package carries a
+  GENERATED `constants.py` that says `AMY_BLOCK_SIZE=256` whatever the
+  build was given, and `amy.render()` counts blocks with it. synth.py
+  writes the reported value over that constant at import. Anything in
+  Python that turns `c_amy.blocks()` into time asks `limits()`;
+  audioview divided by a literal 256 and would have scrolled ten
+  seconds of audio across the pane in five.
+- **The audio tap is a 256-sample WINDOW, not a block.** `TAP_N` was
+  `AMY_BLOCK_SIZE`, the same number right up until it was not: a scope
+  with half the points, a spectrum with twice the bin width, and
+  audioview asking `scope(256)` and drawing 128 answers across half the
+  pane. The window is the DISPLAY's number, so it is fixed and the block
+  slides through it — a memmove per block on the audio thread. On web,
+  where no hook fires and each accessor grabs for itself, a grab that
+  APPENDS has to be deduplicated per block or three accessors in a
+  frame stack the same block three times; `amy_sysclock()` is the tell.
+- **The NES ring target is 2048 SAMPLES**, where it was
+  `8 * AMY_BLOCK_SIZE`: a depth chosen against a 31 ms worst frame that
+  halved to 23 ms with the block would have put the hole back for one
+  frame in ten with nothing in that file changed. A depth is a time.
+- **The P4's CV scan** paces on `AMY_BLOCK_SIZE` ticks; at 250 Hz that
+  rounds to the one-tick floor it already clamps to, so it scans every
+  4 ms rather than every block. Fine — CV is not audio.
+- **UNMEASURED ON THE GLASS, and both directions are risks.** The
+  FreeRTOS tick table above was taken at 256; at 128 a 250 Hz tick
+  (4 ms) is LONGER than the block, the relation that clicked at 100 Hz.
+  amy's render is notification-driven and its one tick-paced path is
+  the past-overload `vTaskDelay(1)`, so it is probably fine, but the
+  mechanism of that cliff was never found. And a smaller block is twice
+  the per-block fixed cost — on the P4, whose render is PSRAM-bound,
+  that is worth a `render_load` look before believing the desktop.
+
 ### The sequencer ceiling is tulip5's to set
 
 `max_sequencer_tags` is a config field the host fills in, and amy's own
@@ -4161,8 +4215,9 @@ synth.py packs `Seq` blocks from the BOTTOM, so the mark tracked what was
 actually allocated; and the worst case was bounded by the CATCH-UP BURST
 (`sequencer_check_and_fill` drains every elapsed tick in one call inside
 the render path, so at 240 BPM that is 192 ticks x 1024 entries ~= 2 ms,
-inside a 5.8 ms audio block — at 4096 it is ~8 ms, longer than a block,
-which is where it would have started clicking).
+inside what was then a 5.8 ms audio block — at 4096 it is ~8 ms, longer
+than a block, which is where it would have started clicking; the block is
+2.9 ms now, see below, which is one more reason the sweep had to go).
 
 **The anonymous pool is what made that urgent.** 1.2.111's `ticks=` made
 `tag` optional, and an untagged entry goes into a pool of 256 PAST the
@@ -5902,9 +5957,9 @@ that needs no cooperation from the render path:
 | `c_amy.blocks()` | blocks rendered — a real time base, not frames |
 
 **The render hook is only for the PEAKS**, and that is the one thing a
-poll cannot do: amy renders 172 blocks a second and a frame loop looks
-60 times, so a waveform sampled at frame rate misses two blocks in three
-and every transient in them. `amy_external_block_done_hook` accumulates
+poll cannot do: amy renders 344 blocks a second (128 samples each) and
+a frame loop looks 60 times, so a waveform sampled at frame rate misses
+five blocks in six and every transient in them. `amy_external_block_done_hook` accumulates
 a peak per channel between reads. It runs on the audio thread, so it
 does arithmetic on a static buffer and nothing else — midi_q.h's
 bargain. On WEB it never runs at all (amy's `__EMSCRIPTEN__` branch
@@ -8779,9 +8834,13 @@ upstream (shorepine/amy#960 floors it at one tick; the obvious patch is
 also wrong — `pdMS_TO_TICKS(1)` is `(1*100)/1000 == 0` at 100 Hz too).
 
 But 1 kHz costs ~2 ms on EVERY frame, and 100 Hz breaks the AUDIO: a tick
-is then 10 ms against a 5.8 ms AMY block, so anything pacing on ticks
-misses every block — ear-verified as clicking, pitched-down output.
-Measured on the P4X, tick rate the only variable:
+is then 10 ms against what was then a 5.8 ms AMY block, so anything
+pacing on ticks misses every block — ear-verified as clicking,
+pitched-down output. Measured on the P4X, tick rate the only variable,
+AT THE 256-SAMPLE BLOCK OF THE TIME (the block is 128 now, 2.9 ms, and
+a 250 Hz tick is 4 ms — the same "tick longer than a block" relation
+that failed at 100 Hz, so this table wants re-taking on the glass; see
+"The block is 128 samples" under synth.py):
 
 | | 1000 Hz | 250 Hz | 100 Hz | BENCH.md |
 |---|---|---|---|---|

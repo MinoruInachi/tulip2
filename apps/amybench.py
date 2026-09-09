@@ -10,7 +10,9 @@
 # ~22 Juno voices while the cores sat half idle).
 #
 # The load number is amy_get_render_load(): render time of the last
-# audio block over the block budget (256 samples @ 44100 = 5.8 ms).
+# audio block over the block budget (128 samples @ 44100 = 2.9 ms; the
+# block is BLOCK_SIZE_BITS in the build, and c_amy.limits()["block"]
+# reports what this firmware got).
 # 1.00 means the renderer no longer keeps up. AMY's overload failsafe
 # (reset at sustained >= 0.98) is disabled during the ramp, restored
 # after. Device-only: needs c_amy.

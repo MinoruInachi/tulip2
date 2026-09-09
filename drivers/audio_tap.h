@@ -40,9 +40,25 @@
 #include "py/obj.h"
 #include "py/runtime.h"
 
-#define TAP_N (AMY_BLOCK_SIZE)          /* samples per channel per block */
+/* THE TAP IS A 256-SAMPLE WINDOW, NOT A BLOCK. It used to be one block
+ * (`TAP_N (AMY_BLOCK_SIZE)`), which was the same number right up until
+ * the block went to 128 (BLOCK_SIZE_BITS=7, the build): a scope with
+ * half the points, a 64-bin spectrum with twice the bin width, and
+ * audioview asking scope(256) and drawing 128 answers across half its
+ * pane. The window is the display's number -- 5.8 ms is what a trace
+ * reads as, 128 bins is what 64 columns average down from -- so it is
+ * fixed here and the block slides through it: the newest block lands at
+ * the end and the rest shifts up (a kilobyte memmove per block, on the
+ * audio thread, beside the 512 compares already there). A block bigger
+ * than the window is refused at compile time rather than truncated. */
+#define TAP_N 256                       /* samples per channel in the window */
+#if AMY_BLOCK_SIZE > TAP_N || (TAP_N % AMY_BLOCK_SIZE) != 0
+#error "audio_tap: the tap window must be a whole number of AMY blocks"
+#endif
+#define TAP_KEEP ((TAP_N - AMY_BLOCK_SIZE) * AMY_NCHANS) /* int16s that survive a grab */
 
 static int16_t tap_buf[TAP_N * AMY_NCHANS];
+static uint32_t tap_grab_ms;            /* amy_sysclock() at the last grab */
 /* WHICH BLOCK we look at: 0 = what amy rendered, 1 = what came IN.
  * amy keeps both — amy_out_block is the mix on its way to the DAC,
  * amy_in_block is the ADC's, where the build has audio in at all. The
@@ -54,17 +70,23 @@ static volatile uint32_t tap_blocks;    /* hook-seen blocks; diagnostics */
 static volatile bool tap_hooked;        /* has the hook ever fired? */
 static void (*tap_prev_hook)(void);
 
-/* Copy the block amy last filled, and fold its peaks in. Cheap enough to
- * call from either side: 1 KB and 512 compares. */
+/* Append the block amy last filled to the window, and fold its peaks in.
+ * Cheap enough to call from either side: a memmove, a block's memcpy
+ * and one compare per sample of the block. */
 static void tap_grab(void)
 {
     const int16_t *src = tap_src ? amy_in_block : amy_out_block;
     if (src == NULL)
         return;
-    memcpy(tap_buf, src, sizeof tap_buf);
+    int16_t *tail = tap_buf + TAP_KEEP;
+    if (TAP_KEEP)
+        memmove(tap_buf, tap_buf + AMY_BLOCK_SIZE * AMY_NCHANS,
+                TAP_KEEP * sizeof(int16_t));
+    memcpy(tail, src, AMY_BLOCK_SIZE * AMY_NCHANS * sizeof(int16_t));
+    tap_grab_ms = amy_sysclock();
     uint32_t pl = 0, pr = 0;
-    for (int i = 0; i < TAP_N; i++) {
-        int32_t l = tap_buf[i * 2], r = tap_buf[i * 2 + 1];
+    for (int i = 0; i < AMY_BLOCK_SIZE; i++) {
+        int32_t l = tail[i * 2], r = tail[i * 2 + 1];
         if (l < 0) l = -l;
         if (r < 0) r = -r;
         if ((uint32_t)l > pl) pl = (uint32_t)l;
@@ -88,10 +110,14 @@ static void tap_block_done(void)
  * block ago; grabbing it again per accessor was measured at 2.17 ms a
  * call ON THE PANEL — copying a kilobyte out of PSRAM and walking it,
  * three times a frame, for data that was already here. On web the hook
- * never fires, so there it still has to. */
+ * never fires, so there it still has to -- ONCE PER BLOCK: now that a
+ * grab APPENDS, three accessors in one frame would otherwise stack the
+ * same block three times into the window, and amy's clock is the one
+ * thing that says whether a new block exists. It advances 2-3 ms a
+ * block at 44100/128, so equal means "the same block". */
 static void tap_refresh(void)
 {
-    if (!tap_hooked)
+    if (!tap_hooked && (tap_blocks == 0 || amy_sysclock() != tap_grab_ms))
         tap_grab();
 }
 
@@ -107,7 +133,8 @@ static void audio_tap_install(void)
 
 /* ---- the FFT ---------------------------------------------------------
  *
- * Radix-2, in place, 256 points, computed here rather than in Python for
+ * Radix-2, in place, TAP_N (256) points -- the window, not the block --
+ * computed here rather than in Python for
  * the obvious reason: it is 2048 butterflies and MicroPython would spend
  * the whole frame on it. The window is Hann — a rectangular window on a
  * signal that does not fit the block exactly smears every partial across

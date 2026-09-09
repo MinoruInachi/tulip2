@@ -518,7 +518,7 @@ def main():
         _fail("the cart is still running after quit")
     # A quit that leaves the last AMY block looping is a BUZZ, not a pause --
     # AUDIO_EXT re-reads amy_external_in_block every block, so a producer that
-    # stops without the consumer being told would repeat 256 samples forever.
+    # stops without the consumer being told would repeat one block forever.
     #
     # Settle FIRST, then measure. Oscs.release() sends vel=0, which starts a
     # release envelope, so the window straight after a quit legitimately still

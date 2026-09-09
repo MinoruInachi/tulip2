@@ -14,9 +14,9 @@ interleaved block it last filled, and `drivers/audio_tap.h` reads it:
     c_amy.blocks()      -> blocks rendered, a real time base
 
 The peak is the one that needs the render hook rather than a poll: amy
-renders 172 blocks a second and a frame loop looks 60 times, so a
-waveform sampled at frame rate misses two blocks in three and every
-transient in them. The FFT is in C for the blunter reason — 2048
+renders 344 blocks a second (128 samples each -- the build's
+BLOCK_SIZE_BITS) and a frame loop looks 60 times, so a waveform sampled
+at frame rate misses five blocks in six and every transient in them. The FFT is in C for the blunter reason — 2048
 butterflies is not something MicroPython should be asked to do 60 times
 a second.
 
@@ -81,7 +81,14 @@ PANE_Y = (TAB_H + 6, TAB_H + 6 + (H - TAB_H - 12) // 2 + 2)
 PANE_H = (H - TAB_H - 12) // 2
 MID = PANE_H // 2              # the zero line, in every view that has one
 
-POINTS = 256                   # scope points per channel: one per block sample
+# THE BLOCK IS ASKED FOR, NEVER WRITTEN DOWN: it is a build flag
+# (BLOCK_SIZE_BITS, 128 samples on every tulip5 target) and the timeline
+# views turn c_amy.blocks() into pixels through it -- a literal 256 here
+# scrolled ten seconds of audio across the pane in five.
+BLOCK = c_amy.limits().get("block", 256) if c_amy else 256
+POINTS = 256                   # scope points per channel: one per sample of
+                               # the tap's 256-sample WINDOW (two blocks now
+                               # that a block is 128; audio_tap.h)
 BINS = 64                      # spectrum bars
 # The spectrogram gets its own, finer, count: it is drawing ROWS of a
 # picture rather than bars you read individually, and 64 of them over a
@@ -470,13 +477,14 @@ class Audioview(ui.App):
                 return True
         # HOW FAR THE TIMELINE MOVES is counted in BLOCKS, not frames: a
         # frame loop that drops to 40 fps must not make ten seconds of
-        # audio into fifteen seconds of picture. 172 blocks a second and
-        # W pixels for SECONDS of them gives pixels-per-block; the
+        # audio into fifteen seconds of picture. c_amy.blocks() counts
+        # the COMPILED block (344 a second at 128 samples), and W pixels
+        # for SECONDS of them gives pixels-per-block; the
         # accumulator carries the fraction.
         blocks = c_amy.blocks()
         d = blocks - self.blocks
         self.blocks = blocks
-        per_block = W / (SECONDS * 44100.0 / 256.0)
+        per_block = W / (SECONDS * 44100.0 / BLOCK)
         self.acc += d * per_block
         adv = int(self.acc)
         if adv > W // 4:                 # came back from another app
@@ -528,8 +536,8 @@ class Audioview(ui.App):
                     self.every -= 1
                 elif self.detail < 1.0:
                     self.detail = min(1.0, self.detail * 1.05)
-        # blocks per second, smoothed: 172 is the number to expect at
-        # 44.1 kHz with a 256-sample block, and anything less means the
+        # blocks per second, smoothed: 344 is the number to expect at
+        # 44.1 kHz with the 128-sample block (172 at 256), and less means the
         # render is not keeping up — which is worth seeing on a screen
         # that exists to show what the audio is doing.
         # ...summed over the window, not sampled from the last frame:

@@ -1080,7 +1080,12 @@ AMY_WEB_SRC += $(AMY_DRUMS_C)
 # in the browser turned out to be. The desktop has always set it
 # (bindings/tulip5/micropython.mk); this build did not, and the two must
 # agree or a kit sounds different depending on where you opened it.
+# ...and -DBLOCK_SIZE_BITS=7 -- the 128-sample block -- for the identical
+# reason one flag along: the c_amy usermod (bindings/tulip5/micropython.mk)
+# includes the same amy.h, and the two must not disagree about how long
+# amy_out_block is.
 AMY_WEB_CFLAGS := -std=gnu11 -Os -DNDEBUG -DAMY_WAVETABLE=1 -DGAMMA9001=1 \
+	-DBLOCK_SIZE_BITS=7 \
 	-I$(AMY)/src \
 	-Wno-macro-redefined -Wno-strict-aliasing -Wno-double-promotion \
 	-Wno-float-conversion -Wno-sign-compare -Wno-unused-parameter \

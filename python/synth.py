@@ -195,11 +195,24 @@ FIRST_SYNTH = 17
 # wavetables), 16 without, and a build that got the wrong one plays
 # gamma9001's kit as wavetable data.
 _LIMITS = {"oscs": 1024, "voices": 192, "synths": 64, "slots": 1024,
-           "buses": 16, "pcm": 24}
+           "buses": 16, "pcm": 24, "block": 256}
 try:
     _LIMITS = c_amy.limits()
 except AttributeError:
     pass                # older firmware: the defaults above are amy's own
+
+# THE BLOCK IS A BUILD FLAG, AND AMY'S OWN PYTHON DOES NOT KNOW IT. Every
+# tulip5 target compiles amy with BLOCK_SIZE_BITS=7 -- a 128-sample block,
+# 2.9 ms at 44100 -- but the frozen `amy` package carries a GENERATED
+# constants.py that says AMY_BLOCK_SIZE=256 whatever the build was given,
+# and amy.render() and amy.test count blocks with it. So the running C's
+# answer (limits()["block"], reported by every driver) is written over the
+# constant here, once, at import; `block` in the fallback above is what a
+# firmware too old to report one was built with.
+try:
+    amy.AMY_BLOCK_SIZE = _LIMITS.get("block", 256)
+except (AttributeError, TypeError):
+    pass
 
 
 def live():
@@ -524,7 +537,7 @@ def soon(offset=0):
     note-off would have stopped a synth that is gone anyway. **On the
     device it is an audible dropout**, for `_NO_NOTE_WARN`'s reason one
     section down: those prints leave through a 115200 UART from inside
-    the audio path, ~4 ms a line against a 5.8 ms block.
+    the audio path, ~4 ms a line against a block under 3 ms long.
 
     Two ways out, and the first is nearly always the right one. **A
     sound effect is not a per-object resource** — it is an instrument
@@ -1086,7 +1099,7 @@ class Synth(_Alloc):
             # a sequencer joining the shared bar mid-cycle plays offs for
             # ons that never fired BY DESIGN, and on device those prints
             # land in the audio path through a 115200-baud UART — ~4 ms a
-            # line against the 5.8 ms block budget, an audible dropout
+            # line against a block budget under 3 ms, an audible dropout
             # each (BENCH.md 2026-08-12). OR'd rather than defaulted, and
             # on every RECONFIGURE rather than only the first send,
             # because a patch load rebuilds the instrument with flags

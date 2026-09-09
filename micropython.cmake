@@ -86,6 +86,10 @@ target_compile_definitions(usermod_surfer INTERFACE
     # Gamma9001 drum banks: gates the gamma PCM preset range in amy
     # (256+ from the mmapped drums partition; the TR-808 kit is baked)
     GAMMA9001=1
+    # A 128-sample block, chosen in BITS (amy #1152). Must agree with the
+    # desktop (bindings/tulip5/micropython.mk) and the web archive
+    # (tulip5's Makefile); see the note beside the desktop one.
+    BLOCK_SIZE_BITS=7
 )
 
 target_sources(usermod_surfer INTERFACE
