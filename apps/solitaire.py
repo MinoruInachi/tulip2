@@ -62,8 +62,23 @@ P_TAB = 6                              # 6..12
 # going anywhere near a pixel.
 piles = [[] for _ in range(13)]        # stock, waste, 4 foundations, 7 columns
 down = [0] * 7                         # face-down count per tableau column
-undo = []                              # (n_cards, src, dst, flipped)
-stats = {"moves": 0, "deals": 0, "draw": 3, "won": False, "game": "klondike"}
+undo = []                              # (n_cards, src, dst, flipped, fan)
+stats = {"moves": 0, "deals": 0, "draw": 3, "won": False, "game": "klondike",
+         "fan": 0}
+
+# THE WASTE FANS THE PACKET, NOT THE LAST THREE CARDS. `fan` is how many
+# of the waste's top cards came off the stock in the most recent deal and
+# are still there: a deal of three fans three, playing one of them fans
+# two, and a two-card packet at the end of a pass fans TWO. It used to fan
+# `col[-3:]` whatever had happened, which is a screen that lies about the
+# one thing a draw-3 player is counting — where the packets fall. A short
+# packet drew as three with a card from the previous packet fanned beside
+# it, playing the top of a fan spread the two under it out with a third,
+# and draw-1 fanned three as well. Reported as "I have played fifty games
+# and won two" by somebody who could not say what was wrong, and then as
+# "you should end up with just two cards before you cycle" — which the
+# deal did, and the screen never showed. Windows Solitaire shows the
+# current packet and collapses it as it is played, and so does this now.
 
 # GOLF, the other game these same piles can play:
 #
@@ -83,6 +98,19 @@ GOLF_COLS, GOLF_ROWS = 7, 5
 
 def golf():
     return stats["game"] == "golf"
+
+
+def waste_fan():
+    """How many waste cards are fanned: the current packet, at least one
+    card while there is one (the packet played out shows what is under it,
+    as a single). In golf the waste is the foundation and only its top
+    matters."""
+    n = len(piles[P_WASTE])
+    if not n:
+        return 0
+    if golf():
+        return 1
+    return max(1, min(stats["fan"], n))
 
 
 # The screen is derived state: the piles above are the game, and one
@@ -330,7 +358,7 @@ class Solitaire(ui.App):
                     # the last three sit fanned, the way a real deal of three
                     # leaves them, so you can see what you turned over. In
                     # golf this pile IS the foundation: only its top matters.
-                    vis = col[-1:] if golf() else col[-3:]
+                    vis = col[-waste_fan():] if col else []
                     for i, c in enumerate(col):
                         sprites[c].hidden = c not in vis
                         if c in vis:
@@ -500,9 +528,14 @@ class Solitaire(ui.App):
 
         # ------------------------------------------------------------ moves
         def do_move(src, dst, n=1, record=True):
+            fan_was = stats["fan"]
             cards = piles[src][-n:]
             del piles[src][-n:]
             piles[dst].extend(cards)
+            if src == P_WASTE and not golf():
+                # the packet shrinks by the card played; played out, the
+                # card under it shows as a single
+                stats["fan"] = max(stats["fan"] - 1, 1)
             flipped = False
             if src >= P_TAB:
                 d = down[src - P_TAB]
@@ -510,7 +543,7 @@ class Solitaire(ui.App):
                     down[src - P_TAB] = d - 1
                     flipped = True
             if record:
-                undo.append((n, src, dst, flipped))
+                undo.append((n, src, dst, flipped, fan_was))
                 stats["moves"] += 1
             relayout()
             click(64 if dst >= P_TAB else 90)
@@ -519,12 +552,30 @@ class Solitaire(ui.App):
         def undo_move(_v=None):
             if not undo:
                 return
-            n, src, dst, flipped = undo.pop()
+            n, src, dst, flipped, fan_was = undo.pop()
             if flipped:
                 down[src - P_TAB] += 1
-            cards = piles[dst][-n:]
-            del piles[dst][-n:]
-            piles[src].extend(cards)
+            if src == P_STOCK and dst == P_WASTE:
+                # A DEAL GOES BACK THE WAY IT CAME. The packet was reversed
+                # on the way onto the waste, so it is reversed again on the
+                # way back, or the stock's order is corrupted for the rest
+                # of the game and redealing surfaces a DIFFERENT card. And
+                # a recycle is the marker n == 0: the whole stock was the
+                # waste, top for bottom — which the general case below
+                # read as "move no cards" and undid nothing.
+                if n == 0:
+                    piles[P_WASTE].extend(reversed(piles[P_STOCK]))
+                    del piles[P_STOCK][:]
+                    stats["deals"] -= 1
+                else:
+                    cards = piles[P_WASTE][-n:]
+                    del piles[P_WASTE][-n:]
+                    piles[P_STOCK].extend(reversed(cards))
+            else:
+                cards = piles[dst][-n:]
+                del piles[dst][-n:]
+                piles[src].extend(cards)
+            stats["fan"] = fan_was
             stats["moves"] += 1
             banner.hidden = banner_bg.hidden = True
             wins_lbl.hidden = True
@@ -542,7 +593,8 @@ class Solitaire(ui.App):
                 del piles[P_STOCK][-n:]
                 cards.reverse()            # turned over as a packet
                 piles[P_WASTE].extend(cards)
-                undo.append((n, P_STOCK, P_WASTE, False))
+                undo.append((n, P_STOCK, P_WASTE, False, stats["fan"]))
+                stats["fan"] = n           # this packet is what is fanned
                 stats["moves"] += 1
                 if golf():
                     relayout()
@@ -552,7 +604,9 @@ class Solitaire(ui.App):
             elif piles[P_WASTE] and not golf():
                 piles[P_STOCK].extend(reversed(piles[P_WASTE]))
                 del piles[P_WASTE][:]
-                undo.append((0, P_STOCK, P_WASTE, False))   # marker: a recycle
+                # marker: a recycle. Undo reads n == 0 as "the whole pile"
+                undo.append((0, P_STOCK, P_WASTE, False, stats["fan"]))
+                stats["fan"] = 0
                 stats["deals"] += 1
             relayout()
             click(96, 0.2)
@@ -613,7 +667,7 @@ class Solitaire(ui.App):
                         piles[P_TAB + i].append(deck.pop())
                 piles[P_STOCK].extend(deck)
             del undo[:]
-            stats["moves"] = stats["deals"] = 0
+            stats["moves"] = stats["deals"] = stats["fan"] = 0
             stats["won"] = False
             banner.hidden = banner_bg.hidden = True
             wins_lbl.hidden = True
@@ -703,7 +757,7 @@ class Solitaire(ui.App):
                 # showing only to tell you what went by, and every solitaire
                 # ever written lets you grab the pile rather than aim at it
                 wx = pile_x(P_WASTE)
-                span = (min(3, len(waste)) - 1) * 20 + CARD_W
+                span = (waste_fan() - 1) * 20 + CARD_W
                 if wx <= x < wx + span:
                     return P_WASTE, len(waste) - 1
             for p in (P_STOCK, P_FOUND, P_FOUND + 1, P_FOUND + 2, P_FOUND + 3):
@@ -793,6 +847,12 @@ class Solitaire(ui.App):
         _view["piles"] = piles
         _view["win"] = start_cascade
         _view["app"] = self
+        # the moves, for a headless test: the rules are module-level but
+        # these close over the sprites, so this is the only way at them
+        _view["deal"] = deal
+        _view["undo"] = undo_move
+        _view["move"] = do_move
+        _view["new_game"] = new_game
         new_game()
 
     def frame(self):

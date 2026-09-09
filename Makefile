@@ -604,6 +604,25 @@ test-rally-ui: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 		echo "FAIL: it raised —"; cat build/rally_ui.log; exit 1; fi
 	@echo "OK → the badges, and the three ways out"
 
+# Solitaire's stock and waste, off the FRAMEBUFFER: a deal of three fans
+# three, the short packet at the end of a pass fans TWO (it used to fan
+# the last three cards whatever had happened, which is a table that lies
+# about where the packets fall), recycling restores the stock's order,
+# and undo of a deal and of a recycle put things back the way they were.
+# Plus the shuffle, chi-squared under the interpreter the app runs on.
+.PHONY: test-solitaire
+test-solitaire: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(CARD_ASSETS)
+	@mkdir -p build
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		SURF_REPL_FEED=$$'exec(open("$(abspath tools/test_solitaire.py)").read())\n' \
+		SURF_SHOT=$(abspath build)/solitaire.ppm \
+		$(MPY_RUN) -c 'import tulip' 2>&1 | tee $(abspath build)/solitaire.log
+	@grep -q "SOLITAIRE OK" build/solitaire.log || { \
+		echo "FAIL: —"; cat build/solitaire.log; exit 1; }
+	@if grep -q Traceback build/solitaire.log; then \
+		echo "FAIL: it raised —"; cat build/solitaire.log; exit 1; fi
+	@echo "OK → the packet, the pass and the undo"
+
 # The NES, in the machine: that a frame reaches the FRAMEBUFFER (a missing
 # spr.damage() is a black window and a green test), that the picture moves,
 # that START reaches the cart, that no cart is a message rather than a

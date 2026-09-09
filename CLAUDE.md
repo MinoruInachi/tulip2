@@ -2857,6 +2857,37 @@ single thing the compositor tracks, and moving a card is a reparent
 rather than any drawing. The tool carries its own PNG codec because there
 is no PIL on the build machines.
 
+**THE WASTE FANS THE PACKET, NOT THE LAST THREE CARDS.** `stats["fan"]`
+is how many of the waste's top cards came off the stock in the most
+recent deal and are still there; `waste_fan()` is what the layout draws
+and what the hit test spans. It used to fan `col[-3:]` whatever had
+happened, which is a table that lies about the one thing a draw-3 player
+is counting — where the packets fall: a two-card packet at the end of a
+pass drew as three with a card of the previous packet fanned beside it,
+playing the top of a fan spread the two under it out with a third, and
+draw-1 fanned three as well. Reported from the bench as "I have played
+fifty games and won two" by somebody who could not say what was wrong,
+and then as "when the remaining cards are not a multiple of three you
+should end up with just two cards before you cycle" — which the DEAL did,
+and the screen never once showed. The shuffle was the first suspect and
+is not it: the app's own Fisher-Yates chi-squares clean under the real
+MicroPython, and the deal, the packet order and the recycle order are
+all the standard rules. Windows Solitaire shows the current packet and
+collapses it as it is played; so does this now.
+
+**AND UNDO HAD TWO BUGS IN THE SAME PILE**, found reading the code for
+the first one. Undoing a deal put the packet back onto the stock the way
+it lay on the waste — REVERSED, so the stock's order was corrupted for
+the rest of the game and redealing surfaced a different card. And a
+recycle's undo marker records zero cards, which the general case read as
+"move nothing" and undid nothing. Both go through the stock branch of
+`undo_move` now: a deal reverses again on the way back, a recycle turns
+the whole stock back over. The undo tuple carries the fan count too, so
+a fan is restored with the cards. `make test-solitaire` holds all of it
+off the FRAMEBUFFER — the third fan slot is felt after a short packet —
+because a screen that draws a plausible table is exactly what a check on
+the lists cannot see.
+
 Its input taught two things about surfer's dispatch, and both are why the
 whole table is driven by ONE handler on the app's group:
 
@@ -8026,6 +8057,11 @@ make test-rally   # headless: 40 whole games of Rally 1000, both sides
 make test-rally-ui # ... and its HAND, driven by real taps: the two marks
                   # on a picked-up card, the three ways out of it, and a
                   # Coup Fourre offer left standing while the Pilot waits
+make test-solitaire # headless: the stock and the waste, off the
+                  # framebuffer -- a deal fans three, the short packet at
+                  # the end of a pass fans TWO, recycling restores the
+                  # stock's order, undo of a deal and of a recycle put it
+                  # back -- plus the shuffle chi-squared under the real VM
 make test-tracker # headless: the tracker's keyboard (where `1` is a cut
                   # and where it is the digit 1), the slot budget, the
                   # transport, and the two rules it can break in
@@ -8221,7 +8257,8 @@ make test-web     # ... in a REAL headless Chrome, driven over the
 ```
 
 `make test`, `make test-synth`, `make test-edit`, `make test-rally`,
-`make test-rally-ui`, `make test-taskbar`, `make test-tracker`,
+`make test-rally-ui`, `make test-solitaire`, `make test-taskbar`,
+`make test-tracker`,
 `make test-friend`, `make test-midicontrol`, `make test-clock`,
 `make test-emoji`, `make test-pick`, `make test-files`, `make test-ssh`,
 `make test-vt`,
