@@ -134,7 +134,8 @@ target_sources(usermod_surfer INTERFACE
     ${SURFER_DIR}/src/hal/p4/hal_p4.c
     # ---- tulip5: the hardware drivers (device bringup + input) ----
     ${DRIVERS_DIR}/port_p4.c
-    ${DRIVERS_DIR}/usb_input.c
+    ${DRIVERS_DIR}/usb_input.c    # the FS OTG port as a HOST (keyboard, pad)
+    ${DRIVERS_DIR}/usb_gadget.c   # the HS OTG port as a DEVICE (CDC/MIDI/audio)
     ${DRIVERS_DIR}/i2c_shell.c    # shared bus: AMY's CV chips + the pad
     ${DRIVERS_DIR}/qwstpad.c
     ${DRIVERS_DIR}/sdcard_p4.c    # the card slot's power rail -- see the file
@@ -180,3 +181,23 @@ target_link_libraries(usermod_surfer INTERFACE
 )
 
 target_link_libraries(usermod INTERFACE usermod_surfer)
+
+# ---- the USB gadget's configuration has to reach the tinyusb LIBRARY ----
+# The MicroPython port compiles espressif__tinyusb against its own
+# shared/tinyusb/tusb_config.h, which is first on the library's private
+# include path and empty for this build (MICROPY_HW_ENABLE_USBDEV is 0)
+# -- but it begins with `#include "py/mpconfig.h"`, and that reaches
+# boards/TULIP_P4/mpconfigboard.h, which includes drivers/usb_gadget_cfg.h,
+# which includes build/gen/tulip_usb.h. So the library only needs those
+# two directories on its path to compile its class drivers in or out on
+# the same CFG_TUD_* the driver and MicroPython see. This runs before the
+# port's own tinyusb block (usermod.cmake is included first), which is
+# fine: the component target already exists by the time either runs.
+# See usb_gadget_cfg.h for why the config lives where it does.
+idf_build_get_property(tulip_components BUILD_COMPONENTS)
+if("espressif__tinyusb" IN_LIST tulip_components)
+    idf_component_get_property(tulip_tusb_lib espressif__tinyusb COMPONENT_LIB)
+    target_include_directories(${tulip_tusb_lib} PRIVATE
+        ${DRIVERS_DIR}
+        ${TULIP_DIR}/build/gen)
+endif()

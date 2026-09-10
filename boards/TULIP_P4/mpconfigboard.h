@@ -11,9 +11,16 @@
 #define MICROPY_PY_BLUETOOTH     (0)
 #define MICROPY_PY_ESPNOW        (0)
 
-// the OTG port is surfer's USB *host* (keyboard); MP must not claim the
-// PHY for a CDC device — the REPL uses USB-Serial-JTAG / UART instead
+// MicroPython's OWN USB device stack stays off: the FS OTG port is the
+// keyboard's HOST (drivers/usb_input.c), and the HS OTG port is tulip5's
+// GADGET (drivers/usb_gadget.c) -- a CDC terminal, MIDI and a UAC2 sound
+// card driven by tulip5's own tinyusb configuration, which is included
+// HERE because this header is the one place the tinyusb library, the
+// driver and MicroPython all read. The REPL's serial console is still
+// USB-Serial-JTAG; the gadget's CDC is a second one. See
+// drivers/usb_gadget_cfg.h for why MicroPython's stack cannot carry it.
 #define MICROPY_HW_ENABLE_USBDEV (0)
+#include "usb_gadget_cfg.h"
 
 #define MICROPY_HW_ENABLE_SDCARD (1)
 #define MICROPY_HW_ENABLE_UART_REPL (1)

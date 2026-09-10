@@ -83,6 +83,10 @@ module("clock.py", base_path=PY)
 # the card slot: mounted at /sd by fs.setup when a card answers, and
 # /sd rides the END of sys.path -- see sd.py for the whole stance
 module("sd.py", base_path=PY)
+# ...and the card, or the flash, handed to a COMPUTER over the USB
+# gadget's MSC class: share/unshare/convert. Device-only in effect (it
+# imports c_usb), frozen everywhere so the manifest stays one list.
+module("usbdisk.py", base_path=PY)
 # card speed, prints rather than presenting -- not a launcher app
 module("sdbench.py", base_path=APPS)
 # an app's own saved settings, one file per app under data/

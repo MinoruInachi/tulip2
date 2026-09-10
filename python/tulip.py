@@ -15,6 +15,10 @@ import net
 import task
 import wifi
 import ui
+try:
+    import usbdisk          # the USB gadget's disks; device builds only
+except ImportError:
+    usbdisk = None
 
 # FROM ui.py, NEVER A SECOND COPY. These two numbers were written down
 # here as well, and a screen size held in two places is one that drifts:
@@ -364,6 +368,34 @@ def reboot():
         return "not on this build - close the window instead"
     reset()                          # does not return
     return None                      # unreachable; keeps the shape honest
+
+
+class _UsbShare:
+    """`share` / `unshare` bare at the prompt -- reboot's idiom. The
+    flash drawer goes to the computer on the gadget port (and comes back
+    on `unshare`, or when the computer ejects it). `share("sd")` is the
+    card. What it says is what usbdisk raises, since the reasons it can
+    refuse -- a LittleFS flash, no card -- are the ones worth reading."""
+
+    def __init__(self, console, on):
+        self.c = console
+        self.on = on
+
+    def __repr__(self):
+        self.__call__()
+        return ""
+
+    def __call__(self, what="flash"):
+        try:
+            if self.on:
+                usbdisk.share(what)
+                self.c.write("%s is on the computer now; eject it there, or "
+                             "`unshare`, to get it back\n" % what)
+            else:
+                usbdisk.unshare(what)
+                self.c.write("%s is back\n" % what)
+        except Exception as e:      # noqa: BLE001 -- the reason is the answer
+            self.c.write("%s: %s\n" % ("share" if self.on else "unshare", e))
 
 
 class _Reboot:
@@ -1650,6 +1682,21 @@ def main():
     # so nothing is said twice. Device only — the desktop's stdout is
     # make test's to read, and its explicit prints are that mirror.
     console.mirror = sys.platform == "esp32"
+    # ...AND THE GADGET PORT IS A SECOND SERIAL TERMINAL, on the device
+    # builds that have one (drivers/usb_gadget.c, `make ... USB=cdc`).
+    # Its RX already lands in sys.stdin from C, where _Stdin below picks
+    # it up; TX is this: a stream os.dupterm hands every stdout write
+    # to, so the mirror above, a traceback and the raw REPL a double-^C
+    # bails to all reach the cable. Netted, and a build with no CDC
+    # answers None: a machine must not fail to boot for want of a port.
+    try:
+        import os
+        import c_usb
+        _cdc = c_usb.cdc()
+        if _cdc is not None:
+            os.dupterm(_cdc)
+    except Exception:          # noqa: BLE001 — a convenience may not throw
+        pass
 
     # UI layer sits in front of the console text, tulip-style
     screen = UIScreen()
@@ -1742,6 +1789,12 @@ def main():
     # nothing from the file shell, and a build without pysh should still
     # be able to restart the machine.
     ns["reboot"] = _Reboot(console)
+    # `share` / `unshare` bare: the flash drawer to the computer on the
+    # gadget port and back (python/usbdisk.py, its handover rule). Only
+    # where there is a gadget; the words simply do not exist elsewhere.
+    if usbdisk is not None:
+        ns["share"] = _UsbShare(console, True)
+        ns["unshare"] = _UsbShare(console, False)
     # `shot` at the prompt — a PNG of the screen, into the working
     # directory, saying where it went.
     ns["shot"] = _Shot(console)
@@ -1895,6 +1948,11 @@ def main():
         # _Stdin for why it is metered rather than shovelled in.
         if host_keys is not None:
             host_keys.tick()
+        # ...and a disk the computer has EJECTED, which is the moment it
+        # is this machine's again: usbdisk mounts it back and says so.
+        if usbdisk is not None:
+            for name in usbdisk.poll():
+                console.write("%s is back\n" % name)
         # ...and the mac menu bar, whose Devices menu can only LATCH a
         # choice: its action fires inside SDL's pump, which is inside
         # the surfer.tick() above, so acting there would tear the audio

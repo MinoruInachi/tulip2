@@ -30,6 +30,7 @@
 #include "surfer_port.h"
 #include "hal_p4.h"
 #include "usb_input.h"
+#include "usb_gadget.h"
 #include "qwstpad.h"
 
 #define TAG "surfer_p4"
@@ -684,6 +685,11 @@ const surf_hal *surfer_port_init(int16_t w, int16_t h, bool single_buffer)
     touch_init();  /* soft-fail: keyboard-only still works */
     usb_input_init();   /* USB driver pushes into surfer's feed API */
     qwstpad_init();     /* ...so does the i2c gamepad, on the same API */
+    /* ...and the OTHER USB port, the High-Speed one, is a DEVICE: a
+     * serial terminal, MIDI and a sound card for whatever plugs the
+     * board into a computer. Its own PHY, its own controller, its own
+     * task; USB=none at build time makes this a no-op. */
+    usb_gadget_init();
 
     void *fb0 = NULL, *fb1 = NULL, *fb2 = NULL;
     if (esp_lcd_dpi_panel_get_frame_buffer(P.panel, 3, &fb0, &fb1, &fb2) != ESP_OK)

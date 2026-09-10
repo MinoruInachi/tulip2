@@ -116,6 +116,20 @@ FORCE:
 $(PANEL_H): FORCE
 	@mkdir -p build/gen
 	@python3 tools/gen_panel.py $@ "$(PANEL)"
+
+# ---- WHICH USB DEVICE CLASSES the device build offers ---------------
+# `make esp32-p4x USB=cdc,midi,audio` (the default), `USB=midi`,
+# `USB=none`. The P4's High-Speed OTG port becomes a DEVICE -- a serial
+# terminal, a USB-MIDI interface, a UAC2 sound card -- while the Full-
+# Speed port stays the keyboard's host. Same generated-header shape as
+# PANEL, and needed more: this choice reaches the tinyusb library, the
+# driver and MicroPython's config, and all three must agree.
+# tools/gen_usb.py refuses a word it does not know.
+USB ?= all
+USB_H := build/gen/tulip_usb.h
+$(USB_H): FORCE
+	@mkdir -p build/gen
+	@python3 tools/gen_usb.py $@ "$(USB)"
 $(BUILD_INFO): FORCE
 	@mkdir -p build/gen
 	@python3 tools/gen_build_info.py $@ "$(BUILD_LABEL)"
@@ -1268,11 +1282,11 @@ define device_build
 		USER_C_MODULES=$(abspath micropython.cmake) $(1)"
 endef
 
-esp32-p4: $(PANEL_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(TRACK_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
+esp32-p4: $(PANEL_H) $(USB_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(TRACK_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4-flash PORT=...)"
 
-esp32-p4-flash: $(PANEL_H) $(BUILD_INFO)
+esp32-p4-flash: $(PANEL_H) $(USB_H) $(BUILD_INFO)
 	@touch $(SERIAL_PAUSE); sleep 1
 	$(call device_build,PORT=$(PORT) deploy)
 	@rm -f $(SERIAL_PAUSE)
@@ -1280,13 +1294,13 @@ esp32-p4-flash: $(PANEL_H) $(BUILD_INFO)
 # rev v3.1 silicon: same sources, different board def + IDF
 esp32-p4x: BOARD := TULIP_P4X
 esp32-p4x: IDF_EXPORT := $(IDF_V3X)
-esp32-p4x: $(PANEL_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(TRACK_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
+esp32-p4x: $(PANEL_H) $(USB_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(TRACK_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4x-flash PORT=...)"
 
 esp32-p4x-flash: BOARD := TULIP_P4X
 esp32-p4x-flash: IDF_EXPORT := $(IDF_V3X)
-esp32-p4x-flash: $(PANEL_H) $(BUILD_INFO)
+esp32-p4x-flash: $(PANEL_H) $(USB_H) $(BUILD_INFO)
 	@touch $(SERIAL_PAUSE); sleep 1
 	$(call device_build,PORT=$(PORT) deploy)
 	@rm -f $(SERIAL_PAUSE)

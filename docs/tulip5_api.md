@@ -1578,6 +1578,47 @@ draws all four views from these.
 
 ---
 
+## The USB gadget — the device as a serial port, a MIDI interface and a sound card
+
+A DEVICE build only (`make esp32-p4x USB=cdc,midi,audio`, the default;
+`USB=midi`, `USB=none`). Plug the board's High-Speed OTG port — the
+"USB 2.0" Type-C — into a computer and the Tulip is a serial port, a
+USB-MIDI device and a UAC2 sound card on one cable; the Full-Speed port
+stays the keyboard's host.
+
+```python
+import c_usb
+c_usb.classes()       # ("cdc", "midi", "audio") — what this build offers
+c_usb.status()        # {"mounted", "speed", "cdc", "midi", "capture", "playback"}
+c_usb.stats()         # counters since boot; what matters is what was DROPPED
+c_usb.cdc()           # the stream os.dupterm() holds (tulip.py does this at boot)
+
+share                 # the flash drawer goes to the computer as a disk
+share("sd")           # ...or the card
+unshare               # ...and back (ejecting it on the computer does the same)
+import usbdisk
+usbdisk.convert()     # ONCE, a LittleFS drawer from an older build -> FAT, files kept
+```
+
+Nothing has to be called for it to work. The serial port is a second
+terminal exactly like the USB-Serial-JTAG one — what you type lands in
+the app on screen, what the console draws comes back out, double-^C
+bails to the raw REPL. MIDI in plays AMY and reaches every `midi.add`
+subscriber; `midi.send()` goes up the cable as well as out the DIN jack.
+The sound card's capture is the mix on its way to the DAC, and its
+playback is added to bus 0 at the master volume, so a computer's audio
+comes out of the Tulip's jack with no app involved. `status()["speed"]`
+is `"high"` on a working link; `stats()["cap_dropped"]` and
+`stats()["play_underruns"]` are the two numbers to read when it sounds
+wrong. The disks are a HANDOVER: a volume appears on the computer only
+after `share` has unmounted it here, and it is this machine's again
+the moment the computer ejects it -- two filesystems writing one FAT
+would corrupt it. A fresh board's drawer is FAT; a drawer from before
+that policy is LittleFS, which no computer mounts, and `share` says so
+and names `convert()`.
+
+---
+
 ## A multiline text field
 
 `surfer.textinput` is ONE line. For a paragraph:

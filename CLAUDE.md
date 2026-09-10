@@ -29,7 +29,7 @@ reads; the boot banner is one line now and lists nothing).
 | | where | notes |
 |---|---|---|
 | desktop | `~/.local/share/tulipcc2/` | `~/Documents/tulipcc2/` if there's no XDG dir — tulipcc's fallback |
-| device | `/` | **nothing to mount.** MicroPython's own frozen `_boot.py` mounts the board's `vfs` FAT partition there and formats it on first boot; the partition CSV already gives it the 6 MiB left after the 6 MiB app and 4 MiB drum banks |
+| device | `/` | **nothing to mount.** MicroPython's own frozen `_boot.py` mounts the board's `vfs` partition there, and its first-boot formatter makes it LittleFS — which no computer mounts, so the board's `main.py` turns a FRESH drawer into **FAT** (4 KiB sectors) before Tulip starts; `usbdisk.convert()` is the one-time reformat for a LittleFS drawer with files in it. See "The USB gadget" for why. The partition CSV gives it the 5 MiB left after the app and the drum banks |
 | web | `/tulipcc2/` | **IDBFS** (IndexedDB), so files survive a reload. `drivers/fs_web.c` mounts it; the host page waits for the initial `syncfs(true)` before booting tulip, so the first `ls` is the truth. Writes reach the store on `fs.sync()` — tulip.py calls it on a 120-frame divider and `pagehide` flushes a closing tab |
 
 `pysh.py` is the shell: `ls` bare, `cd("x")`, `cat`, `head`, `cp`, `mv`,
@@ -8613,6 +8613,241 @@ The constants are `TULIP_WIDE` and `TULIP_NORMAL` — named for the SHAPE
 of the thing on the desk, since that is what somebody picking a build
 knows; the controller part numbers stay in the comments beside them.
 
+## The USB gadget — the HS port as a serial, MIDI and audio device
+
+`make esp32-p4x USB=cdc,midi,audio` (the default; `USB=midi`,
+`USB=none`). The P4's **High-Speed OTG port** — the "USB 2.0" Type-C on
+the EV board, the UTMI PHY — is a DEVICE: plug it into a computer and
+the Tulip is a serial port, a MIDI interface and a sound card, on one
+cable. The Full-Speed port on GPIO 26/27 stays the keyboard's HOST
+(`usb_input.c`): two controllers, two PHYs, two interrupts, and IDF's
+`usb_phy` keeps a context per PHY, so this is the design and not a
+coincidence. `drivers/usb_gadget.c` is the driver, `usb_gadget_cfg.h` the
+tinyusb configuration, `tools/gen_usb.py` the knob, `c_usb` what Python
+can ask.
+
+**IT IS TULIP5'S OWN DEVICE STACK, AND MICROPYTHON'S STAYS OFF.** The
+port's `MICROPY_HW_ENABLE_USBDEV` would give CDC for free, on this very
+silicon — and it cannot carry the rest, for two reasons that are both
+structural. It runs `tud_task()` from the PYTHON SCHEDULER: between
+bytecodes on the main task, never during the 16 ms `surfer.tick()`
+spends waiting for vsync. A bulk CDC survives that; an isochronous audio
+endpoint that has to be re-armed every millisecond does not. And its
+configuration descriptor is built from its own CDC+MSC table with no
+seam to add an interface from outside. So the gadget owns everything —
+descriptors, a FreeRTOS task of its own, the class callbacks — on the
+`espressif__tinyusb` component the port ALREADY BUILDS (its class
+drivers compile in or out on `CFG_TUD_*`, and until now every one of
+them compiled out). Nothing inside `micropython/` is touched;
+`MICROPY_HW_ENABLE_USBDEV (0)` is what keeps its copies of the `tud_*`
+callbacks out of the link.
+
+**THE CONFIGURATION IS INCLUDED FROM THE BOARD HEADER, and that is the
+one place it can be.** The tinyusb library is compiled against
+MicroPython's `shared/tinyusb/tusb_config.h` — first on the library's
+private include path, so a `tusb_config.h` of ours would never be found
+by the one compile that matters. That file is empty for this build, but
+it opens with `#include "py/mpconfig.h"`, which reaches
+`mpconfigboard.h`, which includes `usb_gadget_cfg.h`, which includes the
+generated `tulip_usb.h`. Three compiles read the result — the library
+(which class drivers exist), the driver (which interfaces the descriptor
+names), and every MicroPython source (which never sees USB at all) —
+and a value that reached two of the three is a descriptor naming an
+interface no driver answers for, which enumerates and then does
+nothing. `micropython.cmake` puts `drivers/` and `build/gen` on the
+library's include path so the two includes resolve there too.
+
+**`USB=` IS A GENERATED HEADER, like `PANEL=`, and needed more.** A `-D`
+is read at configure time and cached, so `USB=none` after a full build
+would relink the previous gadget and say nothing; `build/gen/tulip_usb.h`
+is a real file dependency, written only when it changes, and a word the
+generator does not know is refused rather than defaulted (`USB=cdc,mid`
+building a MIDI-less gadget in silence is the failure the knob exists to
+prevent). A PID per COMBINATION of interfaces (`0x4200 | bits`), because
+a host caches the driver it bound to a VID:PID the first time it saw
+one: a MIDI-less build enumerating under a full build's number gets a
+stale binding and an interface that does not work. MicroPython does the
+same.
+
+What each class is wired to, and every wire is something the machine
+already had:
+
+- **CDC is the USB-Serial-JTAG terminal again, on the other connector.**
+  Received bytes go into MicroPython's `stdin_ringbuf` the way that
+  driver's do — so `sys.stdin`, and with it `_Stdin`'s pump into the key
+  queue, sees them with no code of its own — and ^C becomes the VM
+  interrupt before the ring ever sees it, so double-^C bails to the raw
+  REPL exactly as on the serial port. Transmit is a C stream object
+  registered with `os.dupterm()` at boot (`c_usb.cdc()`, in tulip.py's
+  boot beside the console mirror): every stdout write reaches it — the
+  console's mirror, a traceback, the raw REPL. **It never blocks and
+  never shorts**: nobody at the other end is the normal state of a
+  gadget port and must cost a print nothing (no DTR → dropped, the FIFO
+  overwritable), a host that stopped reading drops the rest of the line
+  rather than stalling the REPL, and the length is reported in full
+  because `mp_hal_stdout_tx_strn` takes the MINIMUM over its outputs.
+  Only what FITS the 260-byte ring is taken from tinyusb's FIFO; the
+  rest waits for the task's next pump, since a paste that outruns the
+  ring is exactly the thing worth not losing.
+- **MIDI in hands AMY WHOLE MESSAGES, never bytes.** A USB-MIDI packet
+  carries its length in the Code Index Number, so each one goes to
+  `amy_event_midi_message_received()` — AMY plays it, and the input hook
+  fills `midi_q` for `python/midi.py`'s subscribers — rather than to
+  amy's byte parser, whose running-status and sysex state is ONE GLOBAL
+  the UART task is already feeding. Sysex is dropped and counted, the
+  line `midi_q.h` draws. MIDI out is `amy_external_midi_output_hook`,
+  CHAINED and taken after `amy_start()` for `midi_q_install()`'s reason,
+  so a `midi.send()`, a MIDI oscillator or the sequencer goes up the
+  cable as well as out the DIN jack; it may run on AMY's render task,
+  and it is a FIFO write plus one mutexed endpoint claim.
+- **Audio is one UAC2 function**, 2ch 16-bit at AMY's 44100, with a
+  capture and a playback stream and the host's mute and volume on each
+  (a feature unit per chain; the volume is applied as a Q15 gain on the
+  audio thread, unity taking the copy-only path). **Capture** is the
+  block-done hook copying `amy_out_block` — the mix on its way to the
+  DAC, the block the tap and the NES already read — into tinyusb's IN
+  FIFO. **Playback** is the bus post-process hook reading the OUT FIFO
+  and ADDING it to bus 0 before the buses are mixed, so host audio
+  arrives at the machine's master volume with no app in the way (the
+  ext-input buffer was the other candidate and the NES holds it).
+  Both run on AMY's thread and do arithmetic and a copy, nothing else.
+
+**TWO CLOCKS AND NO RESAMPLER, and the FIFOs are the slip.** The host's
+clock and the I2S clock drift, and both directions absorb it with a
+FIFO level instead of arithmetic. Capture: tinyusb's flow control sends
+44, 45 or 46 frames a packet to hold its IN FIFO at half (it needs four
+packets of room, hence 2048 bytes — ~6 ms of standing latency).
+Playback: the FEEDBACK endpoint tells the host how fast to send, from
+the OUT FIFO's level against half its depth (`AUDIO_FEEDBACK_METHOD_
+FIFO_COUNT`) — which is why the audio thread reads that FIFO directly,
+at AMY's rate, rather than the USB task draining it: drained on
+arrival, the level would read empty for ever and the host would be
+told "faster" for ever. 4096 bytes, ~12 ms, chosen against the USB
+task's scheduling jitter. **Packets are ONE MILLISECOND on a High-Speed
+port** (bInterval 4, 2^3 microframes): the HS norm is a packet every
+125 us microframe, which for stereo 44.1k is 8000 tiny transfers a
+second per direction, each an interrupt in slave mode; tinyusb sizes
+its packets from the interval it reads back off the descriptor, so a
+Full-Speed cadence costs an eighth of the interrupts and nothing here
+assumes which. The `_Static_assert` on the descriptor's length is the
+check that the hand-assembled function and the length promised to the
+library agree — the library declares the length up front and there is
+no other place they meet.
+
+**The FIFO clears BEFORE the flag goes up.** The audio thread only
+touches a FIFO while its stream's flag is set, so a stream opening
+(alt 1) clears the FIFO and then raises the flag, which keeps the two
+threads off the same indices and stops a stream starting with the
+stale tail of the last one. Capture muted sends silence rather than
+nothing: an isochronous IN with no data is a dropout at the host, not
+quiet.
+
+**One task, on the MicroPython core**, priority 7 — above the
+MicroPython task (2) and the USB host pump (5), well under AMY's render
+and fill tasks — running `tud_task_ext(10 ms)` and then the one thing an
+event does not cover, the CDC bytes left behind when the stdin ring was
+full. `CFG_TUSB_OS` is FreeRTOS, so the task blocks on the stack's queue
+instead of spinning and the class drivers' endpoint claims take a
+mutex, which is what makes `tud_cdc_write()` from the MicroPython task
+and `tud_midi_stream_write()` from AMY's legal. Slave mode (no DMA),
+the port's own proven arrangement on this silicon; DMA with cache
+maintenance is the lever if the interrupt load ever shows.
+
+`c_usb.classes()` says what was built, `c_usb.status()` whether a host
+is there and at what speed, whether a terminal has the port open, and
+which audio streams the host holds open; `c_usb.stats()` is the
+counters, and what is worth reading there is what was DROPPED —
+`cap_dropped` (a host not taking capture fast enough), `play_underruns`
+(AMY blocks that found no host audio waiting), `midi_in_sysex_dropped`.
+Every field exists on every build, False or absent-class where the
+class is not, so a caller need not know what was compiled.
+
+**MSC IS A HANDOVER, NOT A SHARE**, and it is two LUNs: the flash
+drawer and the SD card. A FAT with two filesystems writing it — the
+computer's and this machine's — is corrupt by the second allocation,
+because neither knows what the other just claimed; so a volume reports
+"no medium" to the host (an empty card reader, which every host
+understands) until Python has unmounted its own side, and the host's
+EJECT lands as a latch in C that `usbdisk.poll()` reads from the host
+tick and answers by mounting it back. `share` / `unshare` at the
+prompt, `share("sd")` for the card; while the flash is away the
+drawer is unmounted and everything frozen keeps working, which is the
+honest state of a disk somebody else is writing. Espressif's own MSC
+examples make the same bargain; the pyboard's manual carries the
+warning label for the other choice. The flash is read and written
+through `esp_partition` in 4 KiB sectors — the erase granule, and the
+block size the FAT was made with, so a write is one erase-and-program
+with no read-modify-write. The card is brought up ON THE GADGET'S SIDE
+with the sdmmc driver while it is shared, because the card struct
+MicroPython's `machine.SDCard` holds is private to its object and
+nothing on the USB task may call into the VM to ask; Python deinits
+its own, C inits its own, and back again.
+
+**THE DRAWER IS FAT BY POLICY, AND THE POLICY IS TULIP5'S.** As
+shipped it was LittleFS, and nobody chose that: MicroPython's frozen
+`inisetup.py` formats a blank partition on the first boot and picks the
+filesystem by the partition's LABEL — `vfs` gets LittleFS2, `ffat`
+gets FAT — and this file said "FAT" for a year while the label said
+otherwise. A computer mounts no LittleFS, so MSC forced the question.
+Flipping the label would have been one word and would have BRICKED
+every board in the field: `flashbdev.py` opens an `ffat` partition
+with 512-byte blocks, an existing 4 KiB-block LittleFS then fails to
+mount, and MicroPython's boot lands in its "filesystem corrupted" loop
+before any tulip5 code runs. So the label stays `vfs` and the board's
+`main.py` runs `usbdisk.fat_by_default()` before `import tulip`: a
+drawer that is LittleFS and FRESH — nothing in it but inisetup's own
+boot.py — is reformatted FAT, once, with nothing to lose. A LittleFS
+drawer with files in it is left alone at boot and `share` refuses it
+with the reason; `usbdisk.convert()` carries its files through RAM,
+reformats, and writes them back — a person's call, since a power cut
+mid-way is somebody's songs. What FAT costs on raw flash is a known
+trade: no wear levelling under it (the FAT table's sectors take every
+allocation's erase; decades at a few files a day) and a write that is
+not atomic. Two people have a Tulip 5; the other one erases and
+reflashes.
+
+**`sdmmc_host_deinit()` RESTARTS THE CHIP, SILENTLY, AND THE REASON IS
+THE RADIO.** Found bisecting the SD share path a call at a time over
+the gadget's own CDC port: a no-card `share("sd")` came back as a
+`SW_CPU_RESET` with no panic and nothing printed, core 0 sitting in
+`esp_restart_noos`. The P4's one SDMMC controller has two slots and
+the OTHER one is the ESP32-C6, over SDIO (esp_hosted, slot 1 in
+`sdkconfig.wifi`): `sdmmc_host_init()` answers "already initialized,
+skipping" because the radio has it up, and `sdmmc_host_deinit()` takes
+the WHOLE controller down, the hosted transport loses its link, and it
+restarts the chip. `sdmmc_host_deinit_slot(0)` drops the card's slot
+and leaves the host to the slot still using it — which is what
+MicroPython's `machine.SDCard` does too (`SDMMC_HOST_FLAG_DEINIT_ARG`),
+and why its no-card path survives where the first cut of this did not.
+
+**MEASURED ON THE P4X (2026-09-09), all four classes**, against a Mac:
+enumerates at high speed as one composite (VID 0x303A, PID 0x420f,
+seven interfaces plus MSC's), `Tulip 5 Audio` in the Sound list with 2
+in and 2 out at 44100. CDC: the Mac's second `usbmodem` port is the
+console mirror both ways from boot — and it was NOT, for one flash,
+because `os` is imported inside functions in tulip.py and the boot-time
+`os.dupterm` raised NameError into its own net; the symptom was
+`cdc_rx` climbing with `cdc_tx` at 0. MIDI in: notes from the Mac play.
+Capture: the peak recorded on the Mac equals `c_amy.levels()` on the
+board to four digits — bit-exact, no gain in the path — and a quiet
+recording is a quiet machine, not a USB volume (the host's slider IS
+a volume request on the capture feature unit; `c_usb.stats()` reports
+`cap_vol`). Playback: a 3 s sine at 44100 consumed as 1047 blocks,
+3.04 s to the block, with underruns only at the stream's start and
+tail. Both LUNs report no medium until shared. MSC, on 2026-09-10 after
+the bench drawer was converted (59 files, 431 KB, carried through
+RAM): the Mac mounts the flash as `TULIP`, FAT12, writable, 4 KiB
+device blocks; a file written from the Mac was on the Tulip after the
+eject, with the drawer mounted back by the tick and the prompt saying
+`flash is back`. The volume's name is written into the boot sector's
+BPB field by `usbdisk._set_label`, because this build's `VfsFat` has
+no `label` (MICROPY_FATFS_USE_LABEL is off) and mkfs leaves NO NAME.
+macOS leaves `._hello.txt` and `.fseventsd` behind, which is the
+AppleDouble litter `ui.hidden_name` already exists for. **Two things bit
+before any of that ran**: the default `PANEL=wide` where the bench is
+`normal` (display init failed; the gadget never started), and the
+`os` import above.
+
 ## Two P4 boards, two toolchains — images are NOT interchangeable
 
 Espressif split the P4 at chip revision v3.x (marketed "P4X"): v1.x and
@@ -8671,6 +8906,12 @@ pure library plus tulip5's own hardware drivers in `drivers/`:
   hub enumerates at FS with no Transaction Translator — keyboard + joystick
   through one hub (see [[p4-usb-host]]; needs the bench rewire: LCD
   backlight/reset moved to GPIO 4/5).
+- `drivers/usb_gadget.c` — the OTHER USB port, the High-Speed one, as a
+  DEVICE: CDC terminal, USB-MIDI, a UAC2 sound card and MSC (the flash
+  drawer and the SD card, handed over with `share`) on tinyusb, each a
+  `USB=` build choice. Its own section above ("The USB
+  gadget") — why MicroPython's own device stack stays off, and why
+  the tinyusb configuration lives in the board header.
 - `drivers/qwstpad.c` — the Pimoroni **Qw/ST Pad**, an i2c game
   controller: a TCA9555 expander behind a Qwiic/STEMMA-QT plug, ten
   buttons in and four LEDs out. The 4-pin cable has no interrupt line,
