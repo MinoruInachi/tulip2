@@ -40,6 +40,13 @@
  *          size the FAT on it was made with; the card is brought up
  *          here with the sdmmc driver, since the object MicroPython's
  *          machine.SDCard holds cannot be reached from another task.
+ *   UVC    AN EXPERIMENT: the screen as a CAMERA. Each frame is the
+ *          compose buffer (port_p4's tulip_p4_fb) put through the P4's
+ *          hardware JPEG encoder and sent as MJPEG over a bulk endpoint;
+ *          the next one is encoded when the driver says the last has
+ *          gone, so the rate is whatever encode plus the wire allow.
+ *          Read from the USB task while surfer may be composing into
+ *          it, so a frame can tear; that is the experiment's price.
  *   AUDIO  CAPTURE: the block-done hook copies amy_out_block -- the mix
  *          on its way to the DAC -- into tinyusb's IN FIFO; its flow
  *          control sends 44, 45 or 46 frames a packet to hold the FIFO
@@ -60,6 +67,7 @@
  */
 #include "usb_gadget_cfg.h"
 #include "usb_gadget.h"
+#include "usb_input.h"                   /* the HOST port's device registry, for c_usb.host() */
 
 #include <math.h>
 #include <stdint.h>
@@ -87,37 +95,89 @@
 #include "driver/sdmmc_host.h"
 #include "sdmmc_cmd.h"
 #endif
+#if TULIP_USB_UVC
+#include "esp_timer.h"
+#include "driver/jpeg_encode.h"
+#endif
 
 #define TAG "tulip_usbd"
+#define UVC_QUALITY_DEFAULT 75
+
+#ifdef CFG_TUSB_DEBUG_PRINTF
+/* tinyusb's log, kept in a ring for c_usb.log() -- see usb_gadget_cfg.h.
+ * Written from whichever task the stack logged on, read from the
+ * MicroPython task, so a spinlock around the few bytes. */
+#include <stdarg.h>
+#include <stdio.h>
+#include "freertos/portmacro.h"
+#define TLOG_N 16384
+static char tlog[TLOG_N];
+static volatile uint32_t tlog_w;
+static portMUX_TYPE tlog_mux = portMUX_INITIALIZER_UNLOCKED;
+
+int tulip_tusb_printf(const char *fmt, ...)
+{
+    char line[160];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    if (n <= 0)
+        return 0;
+    if (n > (int)sizeof line - 1)
+        n = sizeof line - 1;
+    /* the core's per-transfer lines would evict everything else within
+     * a second of CDC echo; what this ring is for is the class drivers'
+     * control traffic, which is what is left */
+    if (!strncmp(line, "  Queue EP", 10) || !strncmp(line, "USBD Xfer", 9)
+        || !strncmp(line, "on EP", 5) || !strncmp(line, "  0000:", 7)
+        || !strncmp(line, "  CDC", 5) || !strncmp(line, "CDC control", 11)
+        || !strncmp(line, "  MSC", 5) || !strncmp(line, "  AUDIO", 7)
+        || !strncmp(line, "  MIDI", 6))
+        return n;
+    portENTER_CRITICAL(&tlog_mux);
+    for (int i = 0; i < n; i++)
+        tlog[(tlog_w + i) % TLOG_N] = line[i];
+    tlog_w += (uint32_t)n;
+    portEXIT_CRITICAL(&tlog_mux);
+    return n;
+}
+#endif
 
 /* ------------------------------------------------------------------ */
 /* who we are on the bus                                              */
 
 #define USBD_VID 0x303A     /* Espressif's, the way MicroPython's boards use it */
-/* A PID per COMBINATION of interfaces, because a host caches the driver
- * it bound to a VID:PID the first time it saw one: a MIDI-less build
- * enumerating under the same number as a full one gets a stale binding
- * and an interface that does not work. MicroPython does the same. */
-#define USBD_PID (0x4200 | (TULIP_USB_CDC << 0) | (TULIP_USB_MIDI << 1) \
-                         | (TULIP_USB_AUDIO << 2) | (TULIP_USB_MSC << 3))
+#define USBD_PID 0x4300    /* patched per start(): build_desc() */
 
 enum { STR_LANG, STR_MANUF, STR_PRODUCT, STR_SERIAL, STR_CDC, STR_MIDI,
-       STR_AUDIO, STR_MSC, STR_COUNT };
+       STR_AUDIO, STR_MSC, STR_UVC, STR_COUNT };
 
-/* Interface numbers: CDC first so the serial port is the first thing a
- * host lists, then MIDI (an AudioControl + a MIDIStreaming interface),
- * then the sound card (AudioControl + two AudioStreaming). Each block
- * is only there when its class is, and the ones after it move down. */
-#define ITF_CDC       0
-#define ITF_MIDI      (TULIP_USB_CDC ? 2 : 0)
-#define ITF_AUDIO_AC  (ITF_MIDI + (TULIP_USB_MIDI ? 2 : 0))
-#define ITF_AUDIO_IN  (ITF_AUDIO_AC + 1)   /* capture: Tulip -> host */
-#define ITF_AUDIO_OUT (ITF_AUDIO_AC + 2)   /* playback: host -> Tulip */
-#define ITF_MSC       (ITF_AUDIO_AC + (TULIP_USB_AUDIO ? 3 : 0))
-#define ITF_TOTAL     (ITF_MSC + (TULIP_USB_MSC ? 1 : 0))
+/* WHAT THE DESCRIPTOR OFFERS IS A PREFERENCE, READ AT START. The build
+ * (USB=) is the ceiling -- a class compiled out cannot be turned on --
+ * and within it settings' Devices tab says which of the serial port,
+ * MIDI, the two audio directions and the camera a computer gets to
+ * see. The descriptor is assembled from that at c_usb.start(), and a
+ * later start() re-enumerates the port with the new set. The disk is
+ * always offered where it is compiled: it costs nothing until shared.
+ *
+ * Interface numbers therefore live in variables, filled as the
+ * descriptor is built (-1 = not offered): CDC first so the serial
+ * port is the first thing a host lists, then MIDI (an AudioControl +
+ * a MIDIStreaming), the sound card (AudioControl + one or two
+ * AudioStreaming), the disk, the camera (VideoControl + Streaming). */
+typedef struct {
+    bool cdc, midi, audio_out, audio_in, msc, uvc;   /* audio_out: Tulip -> computer */
+} gadget_cfg_t;
+
+static gadget_cfg_t G;
+static int itf_cdc = -1, itf_midi = -1, itf_audio_ac = -1, itf_audio_in = -1,
+           itf_audio_out = -1, itf_msc = -1, itf_uvc_vc = -1, itf_uvc_vs = -1;
+uint16_t tulip_uac_desc_len;          /* the audio driver reads this: cfg header */
 
 /* Endpoint addresses are fixed whichever classes are present: the HS
- * controller has 16 endpoints, 8 of them IN, and this uses six INs. */
+ * controller has 16 endpoints, 8 of them IN, and this uses all seven
+ * that EP0 leaves. */
 #define EP_CDC_NOTIF  0x81
 #define EP_CDC_OUT    0x02
 #define EP_CDC_IN     0x82
@@ -128,6 +188,7 @@ enum { STR_LANG, STR_MANUF, STR_PRODUCT, STR_SERIAL, STR_CDC, STR_MIDI,
 #define EP_AUDIO_FB   0x85
 #define EP_MSC_OUT    0x06
 #define EP_MSC_IN     0x86
+#define EP_UVC_IN     0x87
 
 #define HS_BULK_SZ    512
 
@@ -147,6 +208,58 @@ enum { STR_LANG, STR_MANUF, STR_PRODUCT, STR_SERIAL, STR_CDC, STR_MIDI,
                        | (uint8_t)TUSB_ISO_EP_ATT_ASYNCHRONOUS \
                        | (uint8_t)TUSB_ISO_EP_ATT_DATA))
 
+#if TULIP_USB_UVC
+/* The camera's frame is the screen, and the descriptor wants the size
+ * at compile time: the same PANEL= header port_p4.c switches on, with
+ * its two tokens spelled here too (port_p4 keeps them private). */
+#define TULIP_NORMAL 0
+#define TULIP_WIDE   1
+#if __has_include("tulip_panel.h")
+#include "tulip_panel.h"
+#else
+#define TULIP_PANEL TULIP_WIDE
+#endif
+#if TULIP_PANEL == TULIP_WIDE
+#define UVC_W 1920
+#define UVC_H 480
+#else
+#define UVC_W 1024
+#define UVC_H 600
+#endif
+#define UVC_FPS         30
+#define UVC_INTERVAL    (10000000 / UVC_FPS)      /* 100 ns units */
+#define UVC_MAX_FRAME   (512 * 1024)              /* MJPEG ceiling, bytes */
+#define UVC_QUALITY     75              /* the default; c_usb.video_quality() */
+
+/* IAD + VC(header naming the one VS) + camera terminal + output
+ * terminal, then VS alt 0 (no endpoint) + input header (one format) +
+ * MJPEG format + one frame + colour matching, then VS alt 1 with the
+ * ISOCHRONOUS endpoint. Isochronous rather than bulk, and not for
+ * bandwidth: this DWC2 port allocates an endpoint's FIFO and one of its
+ * eight IN slots on every usbd_edpt_open and never frees them, and
+ * macOS answers enumeration with a SET_INTERFACE(alt 0) on the
+ * streaming interface, which makes tinyusb's video driver open a bulk
+ * endpoint a second time -- the ninth IN slot, refused, and the host
+ * never asks again. An ISO endpoint is allocated once at
+ * configuration (dcd_edpt_iso_alloc) and only ACTIVATED on the alt
+ * switch, which is how the audio class survives its own re-opens. */
+#define TULIP_UVC_VC_LEN (TUD_VIDEO_DESC_CAMERA_TERM_LEN + TUD_VIDEO_DESC_OUTPUT_TERM_LEN)
+/* The CONTINUOUS frame descriptor with min == max, not the discrete one:
+ * tinyusb's DISC macro sizes itself as four bytes per interval argument
+ * and then emits the arguments as given, so a caller has to choose
+ * between a wrong length and a wrong count. CONT has no varargs. */
+#define TULIP_UVC_VS_LEN (TUD_VIDEO_DESC_CS_VS_FMT_MJPEG_LEN \
+    + TUD_VIDEO_DESC_CS_VS_FRM_MJPEG_CONT_LEN \
+    + TUD_VIDEO_DESC_CS_VS_COLOR_MATCHING_LEN)
+#define TULIP_UVC_DESC_LEN (TUD_VIDEO_DESC_IAD_LEN + TUD_VIDEO_DESC_STD_VC_LEN \
+    + TUD_VIDEO_DESC_CS_VC_LEN + 1 + TULIP_UVC_VC_LEN \
+    + TUD_VIDEO_DESC_STD_VS_LEN + TUD_VIDEO_DESC_CS_VS_IN_LEN + 1 + TULIP_UVC_VS_LEN \
+    + TUD_VIDEO_DESC_STD_VS_LEN + 7)
+/* 512 bytes per 125 us microframe: 4 MB/s, a 150 KB frame in ~37 ms.
+ * 1024 would double it and does not fit the FIFO beside the rest. */
+#define UVC_EP_SZ 512
+#endif
+
 #if TULIP_USB_AUDIO
 _Static_assert(TULIP_UAC_RATE == AMY_SAMPLE_RATE,
                "usb_gadget_cfg.h's rate literal must be AMY's sample rate");
@@ -156,7 +269,7 @@ _Static_assert(AMY_NCHANS == 2, "the sound card is stereo");
 /* ------------------------------------------------------------------ */
 /* descriptors                                                        */
 
-static const tusb_desc_device_t desc_device = {
+static tusb_desc_device_t desc_device = {
     .bLength            = sizeof(tusb_desc_device_t),
     .bDescriptorType    = TUSB_DESC_DEVICE,
     .bcdUSB             = 0x0200,
@@ -175,84 +288,166 @@ static const tusb_desc_device_t desc_device = {
     .bNumConfigurations = 1,
 };
 
-#define CONFIG_TOTAL_LEN (TUD_CONFIG_DESC_LEN \
+/* The buffer is sized for everything the build can offer at once; what
+ * is in it is decided per start(). Every piece is emitted with the same
+ * tinyusb macros a static table would use, into an automatic array (C
+ * allows a non-constant initializer there), so an interface number can
+ * be a variable. */
+#define DESC_MAX (TUD_CONFIG_DESC_LEN \
     + (TULIP_USB_CDC ? TUD_CDC_DESC_LEN : 0) \
     + (TULIP_USB_MIDI ? TUD_MIDI_DESC_LEN : 0) \
     + (TULIP_USB_AUDIO ? TULIP_UAC_DESC_LEN : 0) \
-    + (TULIP_USB_MSC ? TUD_MSC_DESC_LEN : 0))
+    + (TULIP_USB_MSC ? TUD_MSC_DESC_LEN : 0) \
+    + (TULIP_USB_UVC ? TULIP_UVC_DESC_LEN : 0))
+static uint8_t desc_config[DESC_MAX];
+static uint16_t desc_config_len;
 
-static const uint8_t desc_config[] = {
-    /* bus powered, 500 mA: the board may well be running off this cable */
-    TUD_CONFIG_DESCRIPTOR(1, ITF_TOTAL, 0, CONFIG_TOTAL_LEN, 0x00, 500),
-
-#if TULIP_USB_CDC
-    TUD_CDC_DESCRIPTOR(ITF_CDC, STR_CDC, EP_CDC_NOTIF, 8,
-                       EP_CDC_OUT, EP_CDC_IN, HS_BULK_SZ),
-#endif
-
-#if TULIP_USB_MIDI
-    TUD_MIDI_DESCRIPTOR(ITF_MIDI, STR_MIDI, EP_MIDI_OUT, EP_MIDI_IN, HS_BULK_SZ),
-#endif
+#define PUT(...) do { \
+        const uint8_t t_[] = { __VA_ARGS__ }; \
+        memcpy(p, t_, sizeof t_); \
+        p += sizeof t_; \
+    } while (0)
 
 #if TULIP_USB_AUDIO
-    /* --- the audio function: one AC interface and two AS --- */
-    TUD_AUDIO_DESC_IAD(ITF_AUDIO_AC, 3, STR_AUDIO),
-    TUD_AUDIO_DESC_STD_AC(ITF_AUDIO_AC, 0, STR_AUDIO),
-    TUD_AUDIO_DESC_CS_AC(0x0200, AUDIO_FUNC_OTHER, TULIP_UAC_CS_AC_LEN,
-                         AUDIO_CS_AS_INTERFACE_CTRL_LATENCY_POS),
-    /* one fixed internal clock, read-only frequency: AMY's */
-    TUD_AUDIO_DESC_CLK_SRC(UAC_CLK, AUDIO_CLOCK_SOURCE_ATT_INT_FIX_CLK,
-                           (AUDIO_CTRL_R << AUDIO_CLOCK_SOURCE_CTRL_CLK_FRQ_POS),
-                           0x00, 0),
-    /* capture chain: mic -> feature unit -> USB */
-    TUD_AUDIO_DESC_INPUT_TERM(UAC_CAP_IT, AUDIO_TERM_TYPE_IN_GENERIC_MIC, 0x00,
-                              UAC_CLK, 2, UAC_STEREO, 0, 0, 0),
-    TUD_AUDIO_DESC_FEATURE_UNIT_TWO_CHANNEL(UAC_CAP_FU, UAC_CAP_IT,
-                                            UAC_FU_MASTER, 0, 0, 0),
-    TUD_AUDIO_DESC_OUTPUT_TERM(UAC_CAP_OT, AUDIO_TERM_TYPE_USB_STREAMING, 0x00,
-                               UAC_CAP_FU, UAC_CLK, 0x0000, 0),
-    /* playback chain: USB -> feature unit -> speaker */
-    TUD_AUDIO_DESC_INPUT_TERM(UAC_PLAY_IT, AUDIO_TERM_TYPE_USB_STREAMING, 0x00,
-                              UAC_CLK, 2, UAC_STEREO, 0, 0, 0),
-    TUD_AUDIO_DESC_FEATURE_UNIT_TWO_CHANNEL(UAC_PLAY_FU, UAC_PLAY_IT,
-                                            UAC_FU_MASTER, 0, 0, 0),
-    TUD_AUDIO_DESC_OUTPUT_TERM(UAC_PLAY_OT, AUDIO_TERM_TYPE_OUT_GENERIC_SPEAKER,
-                               0x00, UAC_PLAY_FU, UAC_CLK, 0x0000, 0),
-    /* AS: capture. alt 0 idle, alt 1 streaming on the IN endpoint */
-    TUD_AUDIO_DESC_STD_AS_INT(ITF_AUDIO_IN, 0, 0, 0),
-    TUD_AUDIO_DESC_STD_AS_INT(ITF_AUDIO_IN, 1, 1, 0),
-    TUD_AUDIO_DESC_CS_AS_INT(UAC_CAP_OT, AUDIO_CTRL_NONE, AUDIO_FORMAT_TYPE_I,
-                             AUDIO_DATA_FORMAT_TYPE_I_PCM, 2, UAC_STEREO, 0),
-    TUD_AUDIO_DESC_TYPE_I_FORMAT(2, 16),
-    TUD_AUDIO_DESC_STD_AS_ISO_EP(EP_AUDIO_IN, UAC_ISO_ASYNC, TULIP_UAC_EP_SZ,
-                                 TULIP_UAC_EP_INTERVAL),
-    TUD_AUDIO_DESC_CS_AS_ISO_EP(AUDIO_CS_AS_ISO_DATA_EP_ATT_NON_MAX_PACKETS_OK,
-                                AUDIO_CTRL_NONE,
-                                AUDIO_CS_AS_ISO_DATA_EP_LOCK_DELAY_UNIT_UNDEFINED,
-                                0x0000),
-    /* AS: playback. alt 1 has the OUT endpoint and its feedback IN */
-    TUD_AUDIO_DESC_STD_AS_INT(ITF_AUDIO_OUT, 0, 0, 0),
-    TUD_AUDIO_DESC_STD_AS_INT(ITF_AUDIO_OUT, 1, 2, 0),
-    TUD_AUDIO_DESC_CS_AS_INT(UAC_PLAY_IT, AUDIO_CTRL_NONE, AUDIO_FORMAT_TYPE_I,
-                             AUDIO_DATA_FORMAT_TYPE_I_PCM, 2, UAC_STEREO, 0),
-    TUD_AUDIO_DESC_TYPE_I_FORMAT(2, 16),
-    TUD_AUDIO_DESC_STD_AS_ISO_EP(EP_AUDIO_OUT, UAC_ISO_ASYNC, TULIP_UAC_EP_SZ,
-                                 TULIP_UAC_EP_INTERVAL),
-    TUD_AUDIO_DESC_CS_AS_ISO_EP(AUDIO_CS_AS_ISO_DATA_EP_ATT_NON_MAX_PACKETS_OK,
-                                AUDIO_CTRL_NONE,
-                                AUDIO_CS_AS_ISO_DATA_EP_LOCK_DELAY_UNIT_UNDEFINED,
-                                0x0000),
-    TUD_AUDIO_DESC_STD_AS_ISO_FB_EP(EP_AUDIO_FB, 4, TULIP_UAC_EP_INTERVAL),
+#define UAC_CHAIN_LEN (TUD_AUDIO_DESC_INPUT_TERM_LEN \
+    + TUD_AUDIO_DESC_FEATURE_UNIT_TWO_CHANNEL_LEN + TUD_AUDIO_DESC_OUTPUT_TERM_LEN)
 #endif
 
+static void build_desc(void)
+{
+    uint8_t *p = desc_config;
+    int itf = 0;
+    itf_cdc = itf_midi = itf_audio_ac = itf_audio_in = itf_audio_out = -1;
+    itf_msc = itf_uvc_vc = itf_uvc_vs = -1;
+    /* bus powered, 500 mA: the board may well be running off this cable.
+     * Interface count and total length are patched in at the end. */
+    PUT(TUD_CONFIG_DESCRIPTOR(1, 0, 0, 0, 0x00, 500));
+
+#if TULIP_USB_CDC
+    if (G.cdc) {
+        itf_cdc = itf;
+        PUT(TUD_CDC_DESCRIPTOR(itf, STR_CDC, EP_CDC_NOTIF, 8, EP_CDC_OUT, EP_CDC_IN, HS_BULK_SZ));
+        itf += 2;
+    }
+#endif
+#if TULIP_USB_MIDI
+    if (G.midi) {
+        itf_midi = itf;
+        PUT(TUD_MIDI_DESCRIPTOR(itf, STR_MIDI, EP_MIDI_OUT, EP_MIDI_IN, HS_BULK_SZ));
+        itf += 2;
+    }
+#endif
+#if TULIP_USB_AUDIO
+    if (G.audio_out || G.audio_in) {
+        const bool cap = G.audio_out, play = G.audio_in;
+        const uint8_t *fn = p;
+        const int n_as = (cap ? 1 : 0) + (play ? 1 : 0);
+        itf_audio_ac = itf;
+        itf_audio_in = cap ? itf + 1 : -1;
+        itf_audio_out = play ? itf + 1 + (cap ? 1 : 0) : -1;
+        const uint16_t cs_ac = TUD_AUDIO_DESC_CLK_SRC_LEN
+            + (cap ? UAC_CHAIN_LEN : 0) + (play ? UAC_CHAIN_LEN : 0);
+        PUT(TUD_AUDIO_DESC_IAD(itf, 1 + n_as, STR_AUDIO));
+        PUT(TUD_AUDIO_DESC_STD_AC(itf, 0, STR_AUDIO));
+        PUT(TUD_AUDIO_DESC_CS_AC(0x0200, AUDIO_FUNC_OTHER, cs_ac,
+                                 AUDIO_CS_AS_INTERFACE_CTRL_LATENCY_POS));
+        /* one fixed internal clock, read-only frequency: AMY's */
+        PUT(TUD_AUDIO_DESC_CLK_SRC(UAC_CLK, AUDIO_CLOCK_SOURCE_ATT_INT_FIX_CLK,
+                                   (AUDIO_CTRL_R << AUDIO_CLOCK_SOURCE_CTRL_CLK_FRQ_POS),
+                                   0x00, 0));
+        if (cap) {   /* capture chain: mic -> feature unit -> USB */
+            PUT(TUD_AUDIO_DESC_INPUT_TERM(UAC_CAP_IT, AUDIO_TERM_TYPE_IN_GENERIC_MIC, 0x00,
+                                          UAC_CLK, 2, UAC_STEREO, 0, 0, 0));
+            PUT(TUD_AUDIO_DESC_FEATURE_UNIT_TWO_CHANNEL(UAC_CAP_FU, UAC_CAP_IT,
+                                                        UAC_FU_MASTER, 0, 0, 0));
+            PUT(TUD_AUDIO_DESC_OUTPUT_TERM(UAC_CAP_OT, AUDIO_TERM_TYPE_USB_STREAMING, 0x00,
+                                           UAC_CAP_FU, UAC_CLK, 0x0000, 0));
+        }
+        if (play) {  /* playback chain: USB -> feature unit -> speaker */
+            PUT(TUD_AUDIO_DESC_INPUT_TERM(UAC_PLAY_IT, AUDIO_TERM_TYPE_USB_STREAMING, 0x00,
+                                          UAC_CLK, 2, UAC_STEREO, 0, 0, 0));
+            PUT(TUD_AUDIO_DESC_FEATURE_UNIT_TWO_CHANNEL(UAC_PLAY_FU, UAC_PLAY_IT,
+                                                        UAC_FU_MASTER, 0, 0, 0));
+            PUT(TUD_AUDIO_DESC_OUTPUT_TERM(UAC_PLAY_OT, AUDIO_TERM_TYPE_OUT_GENERIC_SPEAKER,
+                                           0x00, UAC_PLAY_FU, UAC_CLK, 0x0000, 0));
+        }
+        if (cap) {   /* AS: capture. alt 0 idle, alt 1 streaming on the IN endpoint */
+            PUT(TUD_AUDIO_DESC_STD_AS_INT(itf_audio_in, 0, 0, 0));
+            PUT(TUD_AUDIO_DESC_STD_AS_INT(itf_audio_in, 1, 1, 0));
+            PUT(TUD_AUDIO_DESC_CS_AS_INT(UAC_CAP_OT, AUDIO_CTRL_NONE, AUDIO_FORMAT_TYPE_I,
+                                         AUDIO_DATA_FORMAT_TYPE_I_PCM, 2, UAC_STEREO, 0));
+            PUT(TUD_AUDIO_DESC_TYPE_I_FORMAT(2, 16));
+            PUT(TUD_AUDIO_DESC_STD_AS_ISO_EP(EP_AUDIO_IN, UAC_ISO_ASYNC, TULIP_UAC_EP_SZ,
+                                             TULIP_UAC_EP_INTERVAL));
+            PUT(TUD_AUDIO_DESC_CS_AS_ISO_EP(AUDIO_CS_AS_ISO_DATA_EP_ATT_NON_MAX_PACKETS_OK,
+                                            AUDIO_CTRL_NONE,
+                                            AUDIO_CS_AS_ISO_DATA_EP_LOCK_DELAY_UNIT_UNDEFINED,
+                                            0x0000));
+        }
+        if (play) {  /* AS: playback. alt 1 has the OUT endpoint and its feedback IN */
+            PUT(TUD_AUDIO_DESC_STD_AS_INT(itf_audio_out, 0, 0, 0));
+            PUT(TUD_AUDIO_DESC_STD_AS_INT(itf_audio_out, 1, 2, 0));
+            PUT(TUD_AUDIO_DESC_CS_AS_INT(UAC_PLAY_IT, AUDIO_CTRL_NONE, AUDIO_FORMAT_TYPE_I,
+                                         AUDIO_DATA_FORMAT_TYPE_I_PCM, 2, UAC_STEREO, 0));
+            PUT(TUD_AUDIO_DESC_TYPE_I_FORMAT(2, 16));
+            PUT(TUD_AUDIO_DESC_STD_AS_ISO_EP(EP_AUDIO_OUT, UAC_ISO_ASYNC, TULIP_UAC_EP_SZ,
+                                             TULIP_UAC_EP_INTERVAL));
+            PUT(TUD_AUDIO_DESC_CS_AS_ISO_EP(AUDIO_CS_AS_ISO_DATA_EP_ATT_NON_MAX_PACKETS_OK,
+                                            AUDIO_CTRL_NONE,
+                                            AUDIO_CS_AS_ISO_DATA_EP_LOCK_DELAY_UNIT_UNDEFINED,
+                                            0x0000));
+            PUT(TUD_AUDIO_DESC_STD_AS_ISO_FB_EP(EP_AUDIO_FB, 4, TULIP_UAC_EP_INTERVAL));
+        }
+        itf += 1 + n_as;
+        tulip_uac_desc_len = (uint16_t)(p - fn);
+    }
+#endif
 #if TULIP_USB_MSC
-    TUD_MSC_DESCRIPTOR(ITF_MSC, STR_MSC, EP_MSC_OUT, EP_MSC_IN, HS_BULK_SZ),
+    if (G.msc) {
+        itf_msc = itf;
+        PUT(TUD_MSC_DESCRIPTOR(itf, STR_MSC, EP_MSC_OUT, EP_MSC_IN, HS_BULK_SZ));
+        itf += 1;
+    }
 #endif
-};
-
-/* the length usb_gadget_cfg.h promised tinyusb is the length assembled */
-_Static_assert(sizeof desc_config == CONFIG_TOTAL_LEN,
-               "the configuration descriptor and its declared length disagree");
+#if TULIP_USB_UVC
+    if (G.uvc) {
+        itf_uvc_vc = itf;
+        itf_uvc_vs = itf + 1;
+        /* --- the camera: VideoControl + VideoStreaming, MJPEG over ISO --- */
+        PUT(TUD_VIDEO_DESC_IAD(itf_uvc_vc, 2, STR_UVC));
+        PUT(TUD_VIDEO_DESC_STD_VC(itf_uvc_vc, 0, STR_UVC));
+        /* 27 MHz is the (deprecated) clock the example every host has met
+         * declares; a zero here is a value nobody has tested a host against */
+        PUT(TUD_VIDEO_DESC_CS_VC(0x0150, TULIP_UVC_VC_LEN, 27000000, itf_uvc_vs));
+        PUT(TUD_VIDEO_DESC_CAMERA_TERM(1, 0, 0, 0, 0, 0, 0));
+        PUT(TUD_VIDEO_DESC_OUTPUT_TERM(2, VIDEO_TT_STREAMING, 0, 1, 0));
+        PUT(TUD_VIDEO_DESC_STD_VS(itf_uvc_vs, 0, 0, STR_UVC));
+        PUT(TUD_VIDEO_DESC_CS_VS_INPUT(1, TULIP_UVC_VS_LEN, EP_UVC_IN, 0, 2, 0, 0, 0, 0));
+        PUT(TUD_VIDEO_DESC_CS_VS_FMT_MJPEG(1, 1, 0, 1, 0, 0, 0, 0));
+        PUT(TUD_VIDEO_DESC_CS_VS_FRM_MJPEG_CONT(1, 0, UVC_W, UVC_H,
+                                                UVC_W * UVC_H * 16 * UVC_FPS / 8,
+                                                UVC_W * UVC_H * 16 * UVC_FPS,
+                                                UVC_MAX_FRAME, UVC_INTERVAL,
+                                                UVC_INTERVAL, 2 * UVC_INTERVAL, UVC_INTERVAL));
+        PUT(TUD_VIDEO_DESC_CS_VS_COLOR_MATCHING(VIDEO_COLOR_PRIMARIES_BT709,
+                                                VIDEO_COLOR_XFER_CH_BT709,
+                                                VIDEO_COLOR_COEF_SMPTE170M));
+        PUT(TUD_VIDEO_DESC_STD_VS(itf_uvc_vs, 1, 1, STR_UVC));
+        PUT(TUD_VIDEO_DESC_EP_ISO(EP_UVC_IN, UVC_EP_SZ, 1));
+        itf += 2;
+    }
+#endif
+    desc_config_len = (uint16_t)(p - desc_config);
+    desc_config[2] = (uint8_t)(desc_config_len & 0xff);
+    desc_config[3] = (uint8_t)(desc_config_len >> 8);
+    desc_config[4] = (uint8_t)itf;
+    /* A PID per COMBINATION offered, because a host caches the driver it
+     * bound to a VID:PID: the same number under a different interface
+     * set is a stale binding and an interface that does not work. */
+    desc_device.idProduct = (uint16_t)(0x4300 | (G.cdc << 0) | (G.midi << 1)
+                                       | ((G.audio_out || G.audio_in) << 2)
+                                       | (G.msc << 3) | (G.uvc << 4));
+}
 
 static const char *const desc_strings[STR_COUNT] = {
     [STR_MANUF]   = "Tulip",
@@ -262,6 +457,7 @@ static const char *const desc_strings[STR_COUNT] = {
     [STR_MIDI]    = "Tulip 5 MIDI",
     [STR_AUDIO]   = "Tulip 5 Audio",
     [STR_MSC]     = "Tulip 5 Disk",
+    [STR_UVC]     = "Tulip 5 Screen",
 };
 
 const uint8_t *tud_descriptor_device_cb(void)
@@ -322,6 +518,7 @@ static struct {
     uint32_t cap_blocks, cap_dropped;       /* int16s that found no room */
     uint32_t play_blocks, play_underruns;
     uint32_t msc_reads, msc_writes;           /* blocks, both LUNs */
+    uint32_t uvc_frames, uvc_bytes, uvc_encode_us, uvc_fail;
 } S;
 
 static volatile bool amy_up;                 /* usb_gadget_amy_up() ran */
@@ -611,13 +808,13 @@ bool tud_audio_set_itf_cb(uint8_t rhport, tusb_control_request_t const *req)
     (void)rhport;
     uint8_t itf = TU_U16_LOW(req->wIndex);
     uint8_t alt = TU_U16_LOW(req->wValue);
-    if (itf == ITF_AUDIO_IN) {
+    if (itf == itf_audio_in) {
         cap_on = false;
         if (alt) {
             tud_audio_clear_ep_in_ff();
             cap_on = true;
         }
-    } else if (itf == ITF_AUDIO_OUT) {
+    } else if (itf == itf_audio_out) {
         play_on = false;
         if (alt) {
             tud_audio_clear_ep_out_ff();
@@ -631,8 +828,8 @@ bool tud_audio_set_itf_close_EP_cb(uint8_t rhport, tusb_control_request_t const 
 {
     (void)rhport;
     uint8_t itf = TU_U16_LOW(req->wIndex);
-    if (itf == ITF_AUDIO_IN) cap_on = false;
-    if (itf == ITF_AUDIO_OUT) play_on = false;
+    if (itf == itf_audio_in) cap_on = false;
+    if (itf == itf_audio_out) play_on = false;
     return true;
 }
 
@@ -956,6 +1153,151 @@ void tud_umount_cb(void)
 #endif /* TULIP_USB_MSC */
 
 /* ------------------------------------------------------------------ */
+/* UVC: the screen as a camera (an experiment)                        */
+
+#if TULIP_USB_UVC
+/* The frame is the compose buffer, read WHILE surfer may be drawing the
+ * next one into it -- a torn frame now and then is the price of asking
+ * nothing of the compose thread. The encoder is the P4's own JPEG
+ * block: RGB565 in, 4:2:2 out (4:2:0 wants a height that is a multiple
+ * of 16, and 600 is not), a few milliseconds a frame, DMA both ways, so
+ * the input has to be cache-line aligned -- a scan buffer is -- and the
+ * output buffer has to come from the driver's own allocator. It runs
+ * on THIS task, which blocks in the encoder for those milliseconds and
+ * is what every other class's callback waits behind while a stream is
+ * up; the audio FIFOs are deeper than that, MIDI and CDC do not care.
+ *
+ * WHEN THE PICTURE IS TAKEN IS THE WHOLE TRICK, and the first cut got
+ * it wrong: encoding from the USB task at whatever moment the last
+ * frame finished sending read the compose buffer while surfer was
+ * drawing the next frame into it and its DMA2D forward-copies were in
+ * flight -- black bands and tears in QuickTime -- and preempted
+ * MicroPython for every encode, which took parallax from 30 fps to 20.
+ * So the grab is driven from tulip.py's host tick, RIGHT AFTER
+ * surfer.tick() returns: present has flipped the newest frame to the
+ * glass and copied it forward synchronously, and nothing draws into the
+ * buffer again until the next compose. That window is the Python part
+ * of the frame, milliseconds wide, and an encode fits in it. The cost
+ * is then explicit and on the frame loop's own account, once per frame
+ * the wire can take (the last one has to have gone). */
+static jpeg_encoder_handle_t uvc_enc;
+static volatile uint32_t uvc_quality = UVC_QUALITY;
+static uint8_t *uvc_out;
+static size_t uvc_out_sz;
+static volatile bool uvc_on;
+static volatile bool uvc_in_flight;     /* a frame handed to the driver, not yet sent */
+/* THE SHUTTER IS PACED, because the wire is faster than the tick. A
+ * 1024x600 frame at quality 75 measured 53 KB on average and 7.6 ms to
+ * encode; at 4 MB/s that is 13 ms on the wire, under one 60 Hz tick,
+ * so an unpaced shutter fired on nearly every frame and the encode was
+ * 45% of every frame's budget -- parallax fell from 30 fps to 20. So
+ * a frame goes only when the host's negotiated interval has elapsed
+ * (30 fps: 7.6 ms in every 33), and c_usb.video_rate() can hold it
+ * lower still: at 15 fps the camera costs the frame loop 11%. */
+static uint32_t uvc_interval_us = 1000000 / UVC_FPS;   /* what the host asked */
+static uint32_t uvc_cap_us;                             /* video_rate(): 0 = the host's */
+static int64_t uvc_last_us;
+
+static bool uvc_encoder_up(void)
+{
+    if (uvc_enc != NULL)
+        return true;
+    jpeg_encode_engine_cfg_t eng = {.intr_priority = 0, .timeout_ms = 200};
+    if (jpeg_new_encoder_engine(&eng, &uvc_enc) != ESP_OK)
+        return false;
+    jpeg_encode_memory_alloc_cfg_t mem = {.buffer_direction = JPEG_ENC_ALLOC_OUTPUT_BUFFER};
+    uvc_out = jpeg_alloc_encoder_mem(UVC_MAX_FRAME, &mem, &uvc_out_sz);
+    if (uvc_out == NULL) {
+        jpeg_del_encoder_engine(uvc_enc);
+        uvc_enc = NULL;
+        return false;
+    }
+    return true;
+}
+
+/* One frame: photograph the screen, encode, hand it to the driver.
+ * Called from c_usb.video_tick() on the MicroPython task (see above);
+ * returns at once when nothing is streaming or the last frame has not
+ * gone yet. */
+static void uvc_push(void)
+{
+    if (!uvc_on || uvc_in_flight || !tud_video_n_streaming(0, 0))
+        return;
+    int64_t now = esp_timer_get_time();
+    uint32_t gap = uvc_cap_us > uvc_interval_us ? uvc_cap_us : uvc_interval_us;
+    if ((uint64_t)(now - uvc_last_us) < gap)
+        return;
+    uvc_last_us = now;
+    int32_t stride = 0;
+    int w = 0, h = 0;
+    const void *fb = tulip_p4_fb(&stride, &w, &h);
+    if (fb == NULL || w != UVC_W || h != UVC_H || stride != UVC_W * 2) {
+        S.uvc_fail++;
+        return;
+    }
+    if (!uvc_encoder_up()) {
+        S.uvc_fail++;
+        return;
+    }
+    jpeg_encode_cfg_t cfg = {
+        .src_type = JPEG_ENCODE_IN_FORMAT_RGB565,
+        .sub_sample = JPEG_DOWN_SAMPLING_YUV422,
+        .image_quality = uvc_quality,
+        .width = (uint32_t)w,
+        .height = (uint32_t)h,
+    };
+    uint32_t n = 0;
+    int64_t t0 = esp_timer_get_time();
+    esp_err_t err = jpeg_encoder_process(uvc_enc, &cfg, fb, (uint32_t)(w * h * 2),
+                                         uvc_out, (uint32_t)uvc_out_sz, &n);
+    S.uvc_encode_us = (uint32_t)(esp_timer_get_time() - t0);
+    if (err != ESP_OK || n == 0) {
+        S.uvc_fail++;
+        return;
+    }
+    if (tud_video_n_frame_xfer(0, 0, uvc_out, n)) {
+        uvc_in_flight = true;
+        S.uvc_frames++;
+        S.uvc_bytes += n;
+    } else {
+        S.uvc_fail++;
+    }
+}
+
+/* The host settled on a format (ours is the only one). NOT the place to
+ * push the first frame: the driver marks the stream committed only
+ * after this returns, and refuses a frame before that. The task loop
+ * pushes, this only says yes. */
+int tud_video_commit_cb(uint_fast8_t ctl_idx, uint_fast8_t stm_idx,
+                        video_probe_and_commit_control_t const *parameters)
+{
+    (void)ctl_idx;
+    (void)stm_idx;
+    /* dwFrameInterval is in 100 ns units; 0 would mean "as fast as you
+     * like", which is the mistake above, so it falls back to the default */
+    uvc_interval_us = parameters->dwFrameInterval ? parameters->dwFrameInterval / 10
+                                                   : 1000000 / UVC_FPS;
+    uvc_on = true;
+    uvc_in_flight = false;
+    return VIDEO_ERROR_NONE;
+}
+
+void tud_video_frame_xfer_complete_cb(uint_fast8_t ctl_idx, uint_fast8_t stm_idx)
+{
+    (void)ctl_idx;
+    (void)stm_idx;
+    uvc_in_flight = false;            /* the tick takes the next one */
+}
+
+int tud_video_power_mode_cb(uint_fast8_t ctl_idx, uint8_t power_mod)
+{
+    (void)ctl_idx;
+    (void)power_mod;
+    return VIDEO_ERROR_NONE;
+}
+#endif /* TULIP_USB_UVC */
+
+/* ------------------------------------------------------------------ */
 /* the task, and bring-up                                             */
 
 static void gadget_task(void *arg)
@@ -1001,18 +1343,63 @@ static void gadget_task(void *arg)
 #if TULIP_USB_CDC
         cdc_pump();
 #endif
+
     }
 }
 
+static bool port_up;      /* the panel and the port are initialised */
+static bool started;      /* the task and the stack are running */
+
 void usb_gadget_init(void)
 {
-    static bool started;
-    if (started)
-        return;
-    started = true;
-    /* The MicroPython core, above its task (ESP_TASK_PRIO_MIN + 1) and
-     * the USB host pump (5), well under AMY's render and fill tasks. */
-    xTaskCreatePinnedToCore(gadget_task, "tulip_usbd", 6144, NULL, 7, NULL, 1);
+    /* Nothing starts here any more: which classes to offer is a
+     * preference, and prefs are read by Python after this runs. tulip.py
+     * calls c_usb.start() the moment it has them. */
+    port_up = true;
+}
+
+/* Offer THIS set. First time: build the descriptor and start the stack.
+ * Later: drop off the bus, rebuild, come back -- the host re-enumerates
+ * and every class driver is reset by the bus reset on the way (the
+ * DWC2 port frees its endpoint slots on exactly that event, and on no
+ * other, which is why a re-enumeration and not a re-open). */
+static bool usb_gadget_start(const gadget_cfg_t *cfg)
+{
+    if (!port_up)
+        return false;
+    bool any = cfg->cdc || cfg->midi || cfg->audio_out || cfg->audio_in
+               || cfg->msc || cfg->uvc;
+    if (started) {
+        tud_disconnect();
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
+    G = *cfg;
+#if TULIP_USB_AUDIO
+    cap_on = play_on = false;
+#endif
+#if TULIP_USB_UVC
+    uvc_on = false;
+    uvc_in_flight = false;
+#endif
+#if TULIP_USB_CDC
+    cdc_dtr = false;
+#endif
+    build_desc();
+    if (!any) {
+        /* everything off: stay off the bus (a device with no interfaces
+         * is a host complaint, not a quiet port) */
+        return true;
+    }
+    if (!started) {
+        started = true;
+        /* The MicroPython core, above its task (ESP_TASK_PRIO_MIN + 1)
+         * and the USB host pump (5), well under AMY's render and fill
+         * tasks. */
+        xTaskCreatePinnedToCore(gadget_task, "tulip_usbd", 6144, NULL, 7, NULL, 1);
+    } else {
+        tud_connect();
+    }
+    return true;
 }
 
 void usb_gadget_amy_up(void)
@@ -1048,7 +1435,7 @@ void usb_gadget_amy_up(void) {}
  * "audio"); () on a USB=none build. */
 static mp_obj_t c_usb_classes(void)
 {
-    mp_obj_t items[4] = {0};    /* a USB=none build fills none of them */
+    mp_obj_t items[5] = {0};    /* a USB=none build fills none of them */
     size_t n = 0;
 #if TULIP_USB_CDC
     items[n++] = MP_OBJ_NEW_QSTR(MP_QSTR_cdc);
@@ -1062,6 +1449,9 @@ static mp_obj_t c_usb_classes(void)
 #if TULIP_USB_MSC
     items[n++] = MP_OBJ_NEW_QSTR(MP_QSTR_msc);
 #endif
+#if TULIP_USB_UVC
+    items[n++] = MP_OBJ_NEW_QSTR(MP_QSTR_uvc);
+#endif
     return mp_obj_new_tuple(n, items);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_usb_classes_obj, c_usb_classes);
@@ -1070,10 +1460,10 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_usb_classes_obj, c_usb_classes);
 static mp_obj_t c_usb_cdc(void)
 {
 #if TULIP_USB_CDC
-    return MP_OBJ_FROM_PTR(&cdc_singleton);
-#else
-    return mp_const_none;
+    if (G.cdc)
+        return MP_OBJ_FROM_PTR(&cdc_singleton);
 #endif
+    return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_usb_cdc_obj, c_usb_cdc);
 
@@ -1108,6 +1498,12 @@ static mp_obj_t c_usb_status(void)
 #else
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_midi), mp_const_false);
 #endif
+#if TULIP_USB_UVC
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_video),
+                      mp_obj_new_bool(uvc_on && tud_video_n_streaming(0, 0)));
+#else
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_video), mp_const_false);
+#endif
 #if TULIP_USB_AUDIO
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_capture), mp_obj_new_bool(cap_on));
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_playback), mp_obj_new_bool(play_on));
@@ -1135,6 +1531,7 @@ static mp_obj_t c_usb_stats(void)
     STAT(midi_in); STAT(midi_in_sysex_dropped); STAT(midi_out);
     STAT(cap_blocks); STAT(cap_dropped); STAT(play_blocks); STAT(play_underruns);
     STAT(msc_reads); STAT(msc_writes);
+    STAT(uvc_frames); STAT(uvc_bytes); STAT(uvc_encode_us); STAT(uvc_fail);
     #undef STAT
 #if TULIP_USB_AUDIO
     /* ...and what the HOST set on the two feature units, because a quiet
@@ -1146,6 +1543,16 @@ static mp_obj_t c_usb_stats(void)
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_play_mute), mp_obj_new_bool(play.mute));
 #endif
 #endif
+    /* ...and the HOST port's MIDI, which is the other USB connector but
+     * the same question: is anything getting through */
+    {
+        uint32_t hin, hsx, hout, hdrop;
+        usb_input_midi_stats(&hin, &hsx, &hout, &hdrop);
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_host_midi_in), mp_obj_new_int_from_uint(hin));
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_host_midi_in_sysex_dropped), mp_obj_new_int_from_uint(hsx));
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_host_midi_out), mp_obj_new_int_from_uint(hout));
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_host_midi_out_dropped), mp_obj_new_int_from_uint(hdrop));
+    }
     return d;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_usb_stats_obj, c_usb_stats);
@@ -1197,6 +1604,178 @@ static mp_obj_t c_usb_msc_state(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_usb_msc_state_obj, c_usb_msc_state);
 
+/* c_usb.video_tick() -> True if a frame went out. Called by tulip.py's
+ * host tick right after surfer.tick(), the one moment the compose
+ * buffer is complete and idle (usb_gadget.c's UVC section). A no-op
+ * without a camera or a host watching. */
+static mp_obj_t c_usb_video_tick(void)
+{
+#if TULIP_USB_UVC
+    uint32_t before = S.uvc_frames;
+    uvc_push();
+    return mp_obj_new_bool(S.uvc_frames != before);
+#else
+    return mp_const_false;
+#endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_usb_video_tick_obj, c_usb_video_tick);
+
+/* c_usb.config() -> what the port offers right now, a dict: the six
+ * class flags, whether the stack is up, plus the camera's quality and
+ * fps ceiling. */
+static mp_obj_t c_usb_config(void)
+{
+    mp_obj_t d = mp_obj_new_dict(0);
+#define FLAG(name, v) mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_##name), mp_obj_new_bool(v))
+#if TULIP_USB_GADGET
+    FLAG(cdc, G.cdc); FLAG(midi, G.midi); FLAG(audio_out, G.audio_out);
+    FLAG(audio_in, G.audio_in); FLAG(msc, G.msc); FLAG(video, G.uvc);
+    FLAG(started, started);
+#else
+    FLAG(cdc, false); FLAG(midi, false); FLAG(audio_out, false);
+    FLAG(audio_in, false); FLAG(msc, false); FLAG(video, false);
+    FLAG(started, false);
+#endif
+#undef FLAG
+#if TULIP_USB_UVC
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_quality), MP_OBJ_NEW_SMALL_INT(uvc_quality));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_fps),
+                      MP_OBJ_NEW_SMALL_INT(uvc_cap_us ? 1000000 / uvc_cap_us : 0));
+#else
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_quality), MP_OBJ_NEW_SMALL_INT(0));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_fps), MP_OBJ_NEW_SMALL_INT(0));
+#endif
+    return d;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_usb_config_obj, c_usb_config);
+
+/* c_usb.start(cdc=, midi=, audio_out=, audio_in=, video=, quality=, fps=)
+ * -> config(). Offer this set on the port -- settings' Devices tab and
+ * the prefs behind it, read by tulip.py at boot. A class the build
+ * lacks is silently not offered (the build is the ceiling); the disk
+ * is offered whenever it is built. Calling it again re-enumerates. */
+static mp_obj_t c_usb_start(size_t n_args, const mp_obj_t *pos, mp_map_t *kw)
+{
+    enum { ARG_cdc, ARG_midi, ARG_audio_out, ARG_audio_in, ARG_video, ARG_quality, ARG_fps };
+    static const mp_arg_t allowed[] = {
+        {MP_QSTR_cdc, MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = true}},
+        {MP_QSTR_midi, MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = true}},
+        {MP_QSTR_audio_out, MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = true}},
+        {MP_QSTR_audio_in, MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = true}},
+        {MP_QSTR_video, MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = false}},
+        {MP_QSTR_quality, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = UVC_QUALITY_DEFAULT}},
+        {MP_QSTR_fps, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 30}},
+    };
+    mp_arg_val_t a[MP_ARRAY_SIZE(allowed)];
+    mp_arg_parse_all(n_args, pos, kw, MP_ARRAY_SIZE(allowed), allowed, a);
+#if TULIP_USB_GADGET
+    gadget_cfg_t c = {
+        .cdc = TULIP_USB_CDC && a[ARG_cdc].u_bool,
+        .midi = TULIP_USB_MIDI && a[ARG_midi].u_bool,
+        .audio_out = TULIP_USB_AUDIO && a[ARG_audio_out].u_bool,
+        .audio_in = TULIP_USB_AUDIO && a[ARG_audio_in].u_bool,
+        .msc = TULIP_USB_MSC,
+        .uvc = TULIP_USB_UVC && a[ARG_video].u_bool,
+    };
+#if TULIP_USB_UVC
+    mp_int_t q = a[ARG_quality].u_int;
+    uvc_quality = (uint32_t)(q < 1 ? 1 : q > 100 ? 100 : q);
+    mp_int_t fps = a[ARG_fps].u_int;
+    uvc_cap_us = fps > 0 ? (uint32_t)(1000000 / fps) : 0;
+#endif
+    usb_gadget_start(&c);
+#else
+    (void)a;
+#endif
+    return c_usb_config();
+}
+static MP_DEFINE_CONST_FUN_OBJ_KW(c_usb_start_obj, 0, c_usb_start);
+
+/* c_usb.video_quality(q=None) -> the JPEG quality, 1..100, setting it
+ * when given; it takes effect on the next frame. */
+static mp_obj_t c_usb_video_quality(size_t n_args, const mp_obj_t *args)
+{
+#if TULIP_USB_UVC
+    if (n_args > 0 && args[0] != mp_const_none) {
+        mp_int_t q = mp_obj_get_int(args[0]);
+        uvc_quality = (uint32_t)(q < 1 ? 1 : q > 100 ? 100 : q);
+    }
+    return MP_OBJ_NEW_SMALL_INT(uvc_quality);
+#else
+    (void)n_args;
+    (void)args;
+    return MP_OBJ_NEW_SMALL_INT(0);
+#endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_usb_video_quality_obj, 0, 1, c_usb_video_quality);
+
+/* c_usb.host() -> what is plugged into the HOST port (the Full-Speed
+ * one, the keyboard's): a list of (kind, vid, pid, addr) tuples, kind a
+ * word -- "keyboard", "mouse", "gamepad", "hid", "midi", "audio",
+ * "storage", "serial", "hub", "other". The registry is usb_input.c's;
+ * this is only the reading. */
+static mp_obj_t c_usb_host(void)
+{
+    usb_input_dev_t devs[USB_INPUT_MAX_DEVS];
+    int n = usb_input_devices(devs, USB_INPUT_MAX_DEVS);
+    mp_obj_t list = mp_obj_new_list(0, NULL);
+    for (int i = 0; i < n; i++) {
+        const char *kind = usb_input_kind_name(devs[i].kind);
+        mp_obj_t t[4] = {
+            mp_obj_new_str(kind, strlen(kind)),
+            MP_OBJ_NEW_SMALL_INT(devs[i].vid), MP_OBJ_NEW_SMALL_INT(devs[i].pid),
+            MP_OBJ_NEW_SMALL_INT(devs[i].addr),
+        };
+        mp_obj_list_append(list, mp_obj_new_tuple(4, t));
+    }
+    return list;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_usb_host_obj, c_usb_host);
+
+/* c_usb.video_rate(fps=None) -> the camera's ceiling in frames per
+ * second, and sets it when given: the shutter never fires faster than
+ * this whatever the host negotiated (0 = the host's rate). Read back
+ * as what is in force. The lever for "the camera is costing my game". */
+static mp_obj_t c_usb_video_rate(size_t n_args, const mp_obj_t *args)
+{
+#if TULIP_USB_UVC
+    if (n_args > 0 && args[0] != mp_const_none) {
+        mp_int_t fps = mp_obj_get_int(args[0]);
+        uvc_cap_us = fps > 0 ? (uint32_t)(1000000 / fps) : 0;
+    }
+    uint32_t gap = uvc_cap_us > uvc_interval_us ? uvc_cap_us : uvc_interval_us;
+    return mp_obj_new_int(gap ? (mp_int_t)(1000000 / gap) : 0);
+#else
+    (void)n_args;
+    (void)args;
+    return mp_obj_new_int(0);
+#endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_usb_video_rate_obj, 0, 1, c_usb_video_rate);
+
+/* c_usb.log() -> what tinyusb's own debug log said since last asked, as
+ * bytes; b"" on a build without the ring. */
+static mp_obj_t c_usb_log(void)
+{
+#ifdef CFG_TUSB_DEBUG_PRINTF
+    static uint32_t rd;
+    static char out[TLOG_N];     /* NOT on the stack: the MicroPython task's is 16 KB */
+    portENTER_CRITICAL(&tlog_mux);
+    uint32_t w = tlog_w;
+    if (w - rd > TLOG_N)
+        rd = w - TLOG_N;
+    uint32_t n = w - rd;
+    for (uint32_t i = 0; i < n; i++)
+        out[i] = tlog[(rd + i) % TLOG_N];
+    rd = w;
+    portEXIT_CRITICAL(&tlog_mux);
+    return mp_obj_new_bytes((const byte *)out, n);
+#else
+    return mp_obj_new_bytes((const byte *)"", 0);
+#endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_usb_log_obj, c_usb_log);
+
 static const mp_rom_map_elem_t c_usb_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_c_usb)},
     {MP_ROM_QSTR(MP_QSTR_classes), MP_ROM_PTR(&c_usb_classes_obj)},
@@ -1205,6 +1784,13 @@ static const mp_rom_map_elem_t c_usb_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_stats), MP_ROM_PTR(&c_usb_stats_obj)},
     {MP_ROM_QSTR(MP_QSTR_msc), MP_ROM_PTR(&c_usb_msc_obj)},
     {MP_ROM_QSTR(MP_QSTR_msc_state), MP_ROM_PTR(&c_usb_msc_state_obj)},
+    {MP_ROM_QSTR(MP_QSTR_log), MP_ROM_PTR(&c_usb_log_obj)},
+    {MP_ROM_QSTR(MP_QSTR_video_tick), MP_ROM_PTR(&c_usb_video_tick_obj)},
+    {MP_ROM_QSTR(MP_QSTR_video_rate), MP_ROM_PTR(&c_usb_video_rate_obj)},
+    {MP_ROM_QSTR(MP_QSTR_video_quality), MP_ROM_PTR(&c_usb_video_quality_obj)},
+    {MP_ROM_QSTR(MP_QSTR_start), MP_ROM_PTR(&c_usb_start_obj)},
+    {MP_ROM_QSTR(MP_QSTR_config), MP_ROM_PTR(&c_usb_config_obj)},
+    {MP_ROM_QSTR(MP_QSTR_host), MP_ROM_PTR(&c_usb_host_obj)},
 };
 static MP_DEFINE_CONST_DICT(c_usb_module_globals, c_usb_globals_table);
 

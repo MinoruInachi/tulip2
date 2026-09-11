@@ -32,8 +32,12 @@
 #include "usb_input.h"
 #include "usb_gadget.h"
 #include "qwstpad.h"
+#include "minijoy.h"
+
 
 #define TAG "surfer_p4"
+
+static const surf_hal *p4_hal;
 
 /* ESP32-P4[X]-Function-EV-Board wiring (from the BSP).
  *
@@ -159,6 +163,7 @@ static struct {
                                        * nothing — i2c_shell.c's lesson, on
                                        * the other controller. */
     i2c_master_dev_handle_t touch;
+    uint16_t                touch_addr;   /* where the GT911 answered; 0 = none */
 #if TULIP_PANEL == TULIP_WIDE
     i2c_master_dev_handle_t pmic;     /* 0x45: panel power + backlight */
 #endif
@@ -518,6 +523,7 @@ static esp_err_t touch_init(void)
                 .device_address = addrs[i],
                 .scl_speed_hz = 400000,
             };
+            P.touch_addr = addrs[i];
             ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(P.bus, &dev_cfg, &P.touch),
                                 TAG, "gt911 dev");
             ESP_LOGI(TAG, "GT911 at 0x%02x", addrs[i]);
@@ -685,6 +691,7 @@ const surf_hal *surfer_port_init(int16_t w, int16_t h, bool single_buffer)
     touch_init();  /* soft-fail: keyboard-only still works */
     usb_input_init();   /* USB driver pushes into surfer's feed API */
     qwstpad_init();     /* ...so does the i2c gamepad, on the same API */
+    minijoy_init();     /* ...and the i2c thumbstick, on the same bus */
     /* ...and the OTHER USB port, the High-Speed one, is a DEVICE: a
      * serial terminal, MIDI and a sound card for whatever plugs the
      * board into a computer. Its own PHY, its own controller, its own
@@ -706,7 +713,22 @@ const surf_hal *surfer_port_init(int16_t w, int16_t h, bool single_buffer)
         .touch_poll_multi = touch_poll_multi_held,
         .single_buffer = single_buffer,
     };
-    return surf_hal_p4_init(&cfg);
+    p4_hal = surf_hal_p4_init(&cfg);
+    return p4_hal;
+}
+
+/* The hal surfer composes through, kept so the USB gadget's UVC camera
+ * can read the compose buffer (hal->fb_ptr, the textgrid fast path's
+ * door). port_p4 owns the panel, so it is the one that can answer
+ * "where are the pixels and how wide is a row". */
+
+const void *tulip_p4_fb(int32_t *stride_bytes, int *w, int *h)
+{
+    if (p4_hal == NULL || p4_hal->fb_ptr == NULL)
+        return NULL;
+    if (w) *w = SCREEN_W;
+    if (h) *h = SCREEN_H;
+    return p4_hal->fb_ptr(stride_bytes);
 }
 
 bool surfer_port_pump(void)
@@ -837,6 +859,15 @@ static mp_obj_t c_panel_size(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_size_obj, c_panel_size);
 
+/* c_panel.touch() -> the touch controller's i2c address on the panel's
+ * own bus (controller 1, the one c_amy.i2c_scan cannot see), or None
+ * when none answered at boot. Settings' Devices tab lists it. */
+static mp_obj_t c_panel_touch(void)
+{
+    return P.touch_addr ? MP_OBJ_NEW_SMALL_INT(P.touch_addr) : mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_touch_obj, c_panel_touch);
+
 /* The dimmest level that still LIGHTS. Published rather than duplicated
  * in Python, because a slider that runs 0..1 against a floor of 0.2
  * spends its bottom fifth doing nothing — a dead zone reads as a broken
@@ -891,6 +922,7 @@ static const mp_rom_map_elem_t c_panel_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_brightness), MP_ROM_PTR(&c_panel_brightness_obj)},
     {MP_ROM_QSTR(MP_QSTR_pwm), MP_ROM_PTR(&c_panel_pwm_obj)},
     {MP_ROM_QSTR(MP_QSTR_size), MP_ROM_PTR(&c_panel_size_obj)},
+    {MP_ROM_QSTR(MP_QSTR_touch), MP_ROM_PTR(&c_panel_touch_obj)},
     {MP_ROM_QSTR(MP_QSTR_floor), MP_ROM_PTR(&c_panel_floor_obj)},
     {MP_ROM_QSTR(MP_QSTR_ppa), MP_ROM_PTR(&c_panel_ppa_obj)},
     {MP_ROM_QSTR(MP_QSTR_ppa_wedge), MP_ROM_PTR(&c_panel_ppa_wedge_obj)},

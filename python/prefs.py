@@ -82,6 +82,21 @@ DEFAULTS = {
     # written by settings' Taskbar tab. A Python literal like the rest
     # of this file: `edit("tulip_settings.py")` shows you the map.
     "launcher_groups": None,
+    # WHAT THE USB GADGET PORT OFFERS A COMPUTER -- settings' Devices tab.
+    # Read by tulip.py at boot and handed to c_usb.start(), which builds
+    # the port's descriptor from them; the build (USB=) is the ceiling.
+    # audio_out is the Tulip's sound INTO the computer (its "microphone"),
+    # audio_in the computer's sound into the Tulip's mix. The camera is
+    # off by default: it is the one that lists this instrument as a
+    # webcam in every video app, and the one that costs frames while a
+    # computer is watching (7.6 ms an encode at 1024x600).
+    "usb_cdc": True,
+    "usb_midi": True,
+    "usb_audio_out": True,
+    "usb_audio_in": True,
+    "usb_video": False,
+    "usb_video_quality": 75,     # JPEG quality, 1..100
+    "usb_video_fps": 30,         # the camera's ceiling, 5..30
 }
 
 _v = dict(DEFAULTS)

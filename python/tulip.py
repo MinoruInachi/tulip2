@@ -19,6 +19,10 @@ try:
     import usbdisk          # the USB gadget's disks; device builds only
 except ImportError:
     usbdisk = None
+try:
+    from c_usb import video_tick as usb_video   # ...and its camera's shutter
+except ImportError:
+    usb_video = None
 
 # FROM ui.py, NEVER A SECOND COPY. These two numbers were written down
 # here as well, and a screen size held in two places is one that drifts:
@@ -1632,6 +1636,23 @@ def main():
         pass
     import prefs
     prefs.load()
+    # THE USB GADGET PORT, from what prefs say it should offer. Before
+    # the console exists on purpose: the port's descriptor is built
+    # from these and the computer at the other end enumerates it now,
+    # so the serial port is there for the boot banner. Netted -- a
+    # build with no gadget has no c_usb, and a computer's port is not
+    # a reason a machine fails to boot.
+    try:
+        import c_usb
+        c_usb.start(cdc=bool(prefs.get("usb_cdc")),
+                    midi=bool(prefs.get("usb_midi")),
+                    audio_out=bool(prefs.get("usb_audio_out")),
+                    audio_in=bool(prefs.get("usb_audio_in")),
+                    video=bool(prefs.get("usb_video")),
+                    quality=int(prefs.get("usb_video_quality") or 75),
+                    fps=int(prefs.get("usb_video_fps") or 30))
+    except Exception:          # noqa: BLE001 -- see above
+        pass
     ui.FONT_SMALL = prefs.get("font_small")
     ui.FONT_MID = prefs.get("font_mid")
     ui.FONT_BIG = prefs.get("font_big")
@@ -1907,6 +1928,13 @@ def main():
                 synth.owner(prev)
         if not alive:
             return False
+        # THE USB CAMERA'S SHUTTER, right here and nowhere else: the
+        # frame surfer just presented is complete and nothing draws
+        # into its buffer until the next compose, so this is the one
+        # moment a picture of it has no tear in it (drivers/usb_gadget.c,
+        # the UVC section). A no-op unless a computer is watching.
+        if usb_video is not None:
+            usb_video()
         t1 = time.ticks_us() if prof else 0
         console.sync_bar()
         # Incoming MIDI, drained from the driver's ring and handed to

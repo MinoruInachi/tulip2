@@ -1,15 +1,32 @@
-/* tulip5 USB-host input driver. Reads USB HID keyboards + XInput
- * gamepads (raw usb_host API, no managed components — builds inside the
- * MicroPython esp32 port) and pushes ABSTRACT input into surfer's feed
- * API: keyboards -> surf_key_event / surf_key_set_held, XInput pads ->
- * surf_pad_*. surfer never sees USB. Several devices at once (keyboard
- * AND gamepad behind a hub); runs on the P4's Full-Speed OTG
- * (peripheral 1, GPIO 26/27) so a hub enumerates at FS and needs no
- * Transaction Translator. */
+/* tulip5 USB-host input driver. Reads USB HID keyboards, XInput
+ * gamepads and USB-MIDI devices (raw usb_host API, no managed
+ * components — builds inside the MicroPython esp32 port) and pushes
+ * ABSTRACT input onward: keyboards -> surf_key_event /
+ * surf_key_set_held, XInput pads -> surf_pad_*, MIDI -> AMY's own
+ * received-message entry (which plays it and fills midi_q for
+ * python/midi.py). surfer never sees USB. Several devices at once
+ * (keyboard AND gamepad AND a MIDI keyboard behind a hub); runs on the
+ * P4's Full-Speed OTG (peripheral 1, GPIO 26/27) so a hub enumerates
+ * at FS and needs no Transaction Translator.
+ *
+ * MIDI IS BOTH WAYS. In: the streaming interface's bulk IN endpoint is
+ * kept armed and every 4-byte USB-MIDI packet is unpacked by its Code
+ * Index Number and handed to amy_event_midi_message_received() whole
+ * -- the gadget's rule, and for its reason: amy's byte parser is one
+ * global the UART task already feeds. Out: AMY's
+ * amy_external_midi_output_hook is CHAINED (after the gadget's, which
+ * chains amy's own), so a midi.send(), a MIDI oscillator or the
+ * sequencer reaches a keyboard on this port as well as the DIN jack
+ * and the gadget cable. The hook may run on AMY's render task, so it
+ * writes packets into a small ring under a critical section and the
+ * driver task drains the ring into ONE bulk OUT transfer at a time;
+ * a full ring drops and counts. Sysex is dropped both ways, midi_q.h's
+ * line. */
 #include <string.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/portmacro.h"
 
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -17,6 +34,7 @@
 
 #include "surfer.h"       /* surf_key_* + surf_pad_* feed API */
 #include "usb_input.h"
+#include "amy.h"          /* amy_event_midi_message_received, the output hook */
 
 /* py/runtime.h drags in the whole MP config; this one prototype is all
  * the driver needs (safe to call from any task, like the UART ISR does) */
@@ -25,12 +43,22 @@ extern void mp_sched_keyboard_interrupt(void);
 #define TAG "tulip_usb"
 #define MAX_HID_DEV 4
 
+#define MIDI_ORING 256            /* bytes: 64 packets of MIDI out, waiting for the wire */
+
 typedef struct {
     usb_device_handle_t dev;      /* NULL = free slot */
     uint8_t             addr;
     uint8_t             iface;
     usb_transfer_t     *xfer;
-    bool                gamepad;  /* else boot keyboard */
+    bool                gamepad;  /* else boot keyboard... */
+    bool                midi;     /* ...or a USB-MIDI streaming interface */
+    /* MIDI out: one bulk OUT transfer in flight at a time, fed from a
+     * ring the output hook fills from whichever task AMY is on */
+    usb_transfer_t     *out_xfer;
+    volatile bool       out_busy;
+    uint8_t             out_ep;
+    uint8_t             oring[MIDI_ORING];
+    volatile uint16_t   oh, ot;   /* head (write), tail (read) */
     /* keyboard state (HID boot reports carry state, not repeats) */
     uint8_t             prev[6];
     uint8_t             mods;
@@ -38,12 +66,120 @@ typedef struct {
     int64_t             held_since_us, last_rep_us;
 } hid_dev_t;
 
+/* the registry: one row per device that enumerated, driven or not */
+typedef struct {
+    usb_device_handle_t dev;      /* NULL = free row */
+    usb_input_dev_t     info;
+    bool                driven;   /* a hid_dev_t below owns the handle */
+} reg_dev_t;
+
 static struct {
     usb_host_client_handle_t client;
     uint8_t                  addr_q[8];
     volatile uint8_t         addr_head, addr_tail;
     hid_dev_t                devs[MAX_HID_DEV];
-} K;
+    reg_dev_t                reg[USB_INPUT_MAX_DEVS];
+    portMUX_TYPE             reg_mux;
+    portMUX_TYPE             oring_mux;
+    volatile bool            amy_up;   /* usb_input_amy_up(): AMY may be called */
+    uint32_t                 midi_in, midi_in_sysex_dropped, midi_out, midi_out_dropped;
+} K = {.reg_mux = portMUX_INITIALIZER_UNLOCKED, .oring_mux = portMUX_INITIALIZER_UNLOCKED};
+
+void usb_input_midi_stats(uint32_t *in, uint32_t *sysex_dropped,
+                          uint32_t *out, uint32_t *out_dropped)
+{
+    *in = K.midi_in;
+    *sysex_dropped = K.midi_in_sysex_dropped;
+    *out = K.midi_out;
+    *out_dropped = K.midi_out_dropped;
+}
+
+const char *usb_input_kind_name(uint8_t kind)
+{
+    static const char *const names[] = {"other", "keyboard", "mouse", "gamepad",
+                                        "hid", "midi", "audio", "storage",
+                                        "serial", "hub"};
+    return kind < sizeof names / sizeof names[0] ? names[kind] : "other";
+}
+
+int usb_input_devices(usb_input_dev_t *out, int max)
+{
+    int n = 0;
+    portENTER_CRITICAL(&K.reg_mux);
+    for (int i = 0; i < USB_INPUT_MAX_DEVS && n < max; i++)
+        if (K.reg[i].dev)
+            out[n++] = K.reg[i].info;
+    portEXIT_CRITICAL(&K.reg_mux);
+    return n;
+}
+
+/* What a device IS, from its interfaces: the most specific class wins,
+ * and a composite (a keyboard with a mouse interface, say) is named for
+ * the first thing this driver would care about. */
+static uint8_t classify(const usb_config_desc_t *cfg)
+{
+    uint8_t kind = USB_INPUT_KIND_OTHER;
+    int off = 0;
+    const usb_standard_desc_t *d = (const usb_standard_desc_t *)cfg;
+    while ((d = usb_parse_next_descriptor(d, cfg->wTotalLength, &off)) != NULL) {
+        if (d->bDescriptorType != USB_B_DESCRIPTOR_TYPE_INTERFACE)
+            continue;
+        const usb_intf_desc_t *i = (const usb_intf_desc_t *)d;
+        uint8_t k = USB_INPUT_KIND_OTHER;
+        if (i->bInterfaceClass == USB_CLASS_HID) {
+            k = i->bInterfaceProtocol == 1 ? USB_INPUT_KIND_KEYBOARD
+              : i->bInterfaceProtocol == 2 ? USB_INPUT_KIND_MOUSE : USB_INPUT_KIND_HID;
+        } else if (i->bInterfaceClass == 0xff && i->bInterfaceSubClass == 0x5d) {
+            k = USB_INPUT_KIND_GAMEPAD;          /* XInput */
+        } else if (i->bInterfaceClass == 0x01) {
+            k = i->bInterfaceSubClass == 0x03 ? USB_INPUT_KIND_MIDI : USB_INPUT_KIND_AUDIO;
+        } else if (i->bInterfaceClass == 0x08) {
+            k = USB_INPUT_KIND_STORAGE;
+        } else if (i->bInterfaceClass == 0x02 || i->bInterfaceClass == 0x0a) {
+            k = USB_INPUT_KIND_SERIAL;
+        } else if (i->bInterfaceClass == 0x09) {
+            k = USB_INPUT_KIND_HUB;
+        }
+        /* keyboard/mouse/gamepad/midi outrank a generic hid or audio,
+         * which outrank other; the first specific answer stands */
+        if (k != USB_INPUT_KIND_OTHER
+            && (kind == USB_INPUT_KIND_OTHER || kind == USB_INPUT_KIND_HID
+                || kind == USB_INPUT_KIND_AUDIO))
+            kind = k;
+    }
+    return kind;
+}
+
+static reg_dev_t *reg_add(usb_device_handle_t dev, uint8_t addr,
+                          const usb_config_desc_t *cfg)
+{
+    const usb_device_desc_t *dd = NULL;
+    usb_host_get_device_descriptor(dev, &dd);
+    reg_dev_t *r = NULL;
+    portENTER_CRITICAL(&K.reg_mux);
+    for (int i = 0; i < USB_INPUT_MAX_DEVS; i++) {
+        if (!K.reg[i].dev) {
+            r = &K.reg[i];
+            r->dev = dev;
+            r->driven = false;
+            r->info.addr = addr;
+            r->info.vid = dd ? dd->idVendor : 0;
+            r->info.pid = dd ? dd->idProduct : 0;
+            r->info.kind = classify(cfg);
+            break;
+        }
+    }
+    portEXIT_CRITICAL(&K.reg_mux);
+    return r;
+}
+
+static reg_dev_t *reg_find(usb_device_handle_t dev)
+{
+    for (int i = 0; i < USB_INPUT_MAX_DEVS; i++)
+        if (K.reg[i].dev == dev)
+            return &K.reg[i];
+    return NULL;
+}
 
 #define KBD_REPEAT_DELAY_US  350000
 #define KBD_REPEAT_RATE_US    55000
@@ -264,12 +400,129 @@ static void keyboard_report(hid_dev_t *hd, const uint8_t *r)
     push_held();
 }
 
+/* USB-MIDI: the low nibble of byte 0 is the Code Index Number, which
+ * says how many of the three bytes after it are the message. 4..7 are
+ * sysex (5 doubles as a one-byte system common), which is dropped and
+ * counted; 0xF is a one-byte realtime message. The gadget carries the
+ * identical table. */
+static const uint8_t cin_len[16] = {0, 0, 2, 3, 0, 0, 0, 0, 3, 3, 3, 3, 2, 2, 3, 1};
+
+/* a bulk IN transfer's worth of packets -> AMY, one message at a time */
+static void midi_report(const uint8_t *r, int n)
+{
+    for (int i = 0; i + 4 <= n; i += 4) {
+        const uint8_t *pkt = r + i;
+        uint8_t cin = pkt[0] & 0x0F;
+        uint8_t len = cin_len[cin];
+        if (len == 0) {
+            if (cin >= 4 && cin <= 7)
+                K.midi_in_sysex_dropped++;
+            continue;
+        }
+        K.midi_in++;
+        if (K.amy_up)
+            amy_event_midi_message_received((uint8_t *)pkt + 1, len, 0);
+    }
+}
+
+/* a MIDI message -> its USB-MIDI packet; 0 for what cannot ride (sysex,
+ * a runt). Channel voice is CIN = status high nibble; the system
+ * messages each have their own. */
+static int midi_pack(const uint8_t *m, int len, uint8_t pkt[4])
+{
+    uint8_t st = m[0];
+    uint8_t cin;
+    int want;
+    if (st >= 0xF8)             { cin = 0xF; want = 1; }
+    else if (st >= 0x80 && st < 0xF0) {
+        cin = st >> 4;
+        want = (cin == 0xC || cin == 0xD) ? 2 : 3;
+    } else if (st == 0xF1 || st == 0xF3) { cin = 0x2; want = 2; }
+    else if (st == 0xF2)        { cin = 0x3; want = 3; }
+    else if (st == 0xF6)        { cin = 0x5; want = 1; }
+    else return 0;              /* F0/F7 sysex, F4/F5 undefined, a data byte */
+    if (len < want)
+        return 0;
+    pkt[0] = cin;               /* cable 0 */
+    pkt[1] = m[0];
+    pkt[2] = want > 1 ? m[1] : 0;
+    pkt[3] = want > 2 ? m[2] : 0;
+    return want;
+}
+
+/* AMY's MIDI out, chained after the gadget's: every message goes to
+ * every MIDI device on the host port. Any task: the ring write is a
+ * critical section, the wire is the driver task's. */
+static void (*midi_out_prev)(uint8_t *bytes, uint16_t len);
+
+static void midi_out_hook(uint8_t *bytes, uint16_t len)
+{
+    if (midi_out_prev)
+        midi_out_prev(bytes, len);
+    uint8_t pkt[4];
+    int i = 0;
+    while (i < len) {
+        int used = midi_pack(bytes + i, len - i, pkt);
+        if (used == 0)
+            return;             /* something this path does not carry: stop */
+        i += used;
+        for (int d = 0; d < MAX_HID_DEV; d++) {
+            hid_dev_t *hd = &K.devs[d];
+            if (!hd->dev || !hd->midi)
+                continue;
+            portENTER_CRITICAL(&K.oring_mux);
+            uint16_t nh = (uint16_t)((hd->oh + 4) % MIDI_ORING);
+            if (nh == hd->ot) {
+                K.midi_out_dropped++;
+            } else {
+                memcpy(hd->oring + hd->oh, pkt, 4);
+                hd->oh = nh;
+                K.midi_out++;
+            }
+            portEXIT_CRITICAL(&K.oring_mux);
+        }
+    }
+}
+
+static void midi_out_cb(usb_transfer_t *t)
+{
+    hid_dev_t *hd = t->context;
+    hd->out_busy = false;
+}
+
+/* driver task: whatever the ring holds goes out in one transfer, once
+ * the last one has landed */
+static void pump_midi_out(void)
+{
+    for (int d = 0; d < MAX_HID_DEV; d++) {
+        hid_dev_t *hd = &K.devs[d];
+        if (!hd->dev || !hd->midi || hd->out_busy || !hd->out_xfer)
+            continue;
+        int n = 0;
+        portENTER_CRITICAL(&K.oring_mux);
+        while (hd->ot != hd->oh && n + 4 <= 64) {
+            memcpy(hd->out_xfer->data_buffer + n, hd->oring + hd->ot, 4);
+            hd->ot = (uint16_t)((hd->ot + 4) % MIDI_ORING);
+            n += 4;
+        }
+        portEXIT_CRITICAL(&K.oring_mux);
+        if (n == 0)
+            continue;
+        hd->out_xfer->num_bytes = n;
+        hd->out_busy = true;
+        if (usb_host_transfer_submit(hd->out_xfer) != ESP_OK)
+            hd->out_busy = false;
+    }
+}
+
 static void report_cb(usb_transfer_t *t)
 {
     hid_dev_t *hd = t->context;
     if (t->status == USB_TRANSFER_STATUS_COMPLETED) {
         const uint8_t *r = t->data_buffer;
-        if (hd->gamepad) {
+        if (hd->midi) {
+            midi_report(r, t->actual_num_bytes);
+        } else if (hd->gamepad) {
             if (t->actual_num_bytes >= 14 && r[0] == 0x00)
                 gamepad_report(r);
         } else if (t->actual_num_bytes >= 8) {
@@ -317,6 +570,44 @@ static const usb_intf_desc_t *find_iface(const usb_config_desc_t *cfg,
     return ep ? want : NULL;
 }
 
+/* The MIDI streaming interface (audio class 1, subclass 3) and its IN
+ * and OUT endpoints -- bulk on every device made this century, but the
+ * spec allows interrupt and a few old ones use it, so both are taken.
+ * Returns NULL without an IN endpoint: a device that only listens is
+ * nothing this driver can hear. */
+static const usb_intf_desc_t *find_midi(const usb_config_desc_t *cfg,
+                                        const usb_ep_desc_t **in_out,
+                                        const usb_ep_desc_t **out_out)
+{
+    const usb_intf_desc_t *cur = NULL, *want = NULL;
+    const usb_ep_desc_t *in = NULL, *out = NULL;
+    int off = 0;
+    const usb_standard_desc_t *d = (const usb_standard_desc_t *)cfg;
+    while ((d = usb_parse_next_descriptor(d, cfg->wTotalLength, &off)) != NULL) {
+        if (d->bDescriptorType == USB_B_DESCRIPTOR_TYPE_INTERFACE) {
+            const usb_intf_desc_t *i = (const usb_intf_desc_t *)d;
+            if (want)
+                break;                    /* the first streaming interface won */
+            cur = (i->bInterfaceClass == 0x01 && i->bInterfaceSubClass == 0x03) ? i : NULL;
+        } else if (cur && d->bDescriptorType == USB_B_DESCRIPTOR_TYPE_ENDPOINT) {
+            const usb_ep_desc_t *e = (const usb_ep_desc_t *)d;
+            uint8_t type = e->bmAttributes & USB_BM_ATTRIBUTES_XFERTYPE_MASK;
+            if (type != USB_BM_ATTRIBUTES_XFER_BULK && type != USB_BM_ATTRIBUTES_XFER_INT)
+                continue;
+            if ((e->bEndpointAddress & 0x80) && !in) {
+                in = e;
+                want = cur;
+            } else if (!(e->bEndpointAddress & 0x80) && !out) {
+                out = e;
+                want = cur;
+            }
+        }
+    }
+    *in_out = in;
+    *out_out = out;
+    return in ? want : NULL;
+}
+
 static void open_device(uint8_t addr)
 {
     hid_dev_t *hd = NULL;
@@ -326,38 +617,55 @@ static void open_device(uint8_t addr)
         if (!hd && !K.devs[i].dev)
             hd = &K.devs[i];
     }
-    if (!hd)
-        return;                           /* no free slot */
-
     usb_device_handle_t dev;
     if (usb_host_device_open(K.client, addr, &dev) != ESP_OK)
         return;
+    if (!hd) {                            /* no free HID slot: list it, drive nothing */
+        const usb_config_desc_t *cfg;
+        if (usb_host_get_active_config_descriptor(dev, &cfg) != ESP_OK || !reg_add(dev, addr, cfg))
+            usb_host_device_close(K.client, dev);
+        return;
+    }
     const usb_config_desc_t *cfg;
     if (usb_host_get_active_config_descriptor(dev, &cfg) != ESP_OK) {
         usb_host_device_close(K.client, dev);
         return;
     }
+    /* Into the registry whatever it is. A device this driver does not
+     * drive keeps its handle OPEN and idle, because DEV_GONE only comes
+     * for a device the client holds -- close it and its unplug would
+     * never be seen, and the tab would list a mouse for ever. */
+    reg_dev_t *reg = reg_add(dev, addr, cfg);
 
-    /* boot keyboard (HID/1/1), else XInput gamepad (ff/5d, any proto) */
-    const usb_ep_desc_t *ep = NULL;
+    /* boot keyboard (HID/1/1), else XInput gamepad (ff/5d, any proto),
+     * else a USB-MIDI streaming interface (audio/3) */
+    const usb_ep_desc_t *ep = NULL, *out_ep = NULL;
     const usb_intf_desc_t *intf = find_iface(cfg, USB_CLASS_HID, 1, 1, &ep);
-    bool gamepad = false;
+    bool gamepad = false, midi = false;
     if (!intf) {
         intf = find_iface(cfg, 0xff, 0x5d, -1, &ep);
-        gamepad = true;
+        gamepad = intf != NULL;
     }
     if (!intf) {
-        ESP_LOGW(TAG, "device %u: no keyboard or XInput interface", addr);
-        usb_host_device_close(K.client, dev);
+        intf = find_midi(cfg, &ep, &out_ep);
+        midi = intf != NULL;
+    }
+    if (!intf) {
+        ESP_LOGW(TAG, "device %u: no keyboard, XInput or MIDI interface", addr);
+        if (!reg)
+            usb_host_device_close(K.client, dev);   /* no row to remember it by */
         return;
     }
     uint8_t iface = intf->bInterfaceNumber;
     if (usb_host_interface_claim(K.client, dev, iface, 0) != ESP_OK) {
-        usb_host_device_close(K.client, dev);
+        if (!reg)
+            usb_host_device_close(K.client, dev);
         return;
     }
+    if (reg)
+        reg->driven = true;
 
-    if (!gamepad) {
+    if (!gamepad && !midi) {
         /* SET_PROTOCOL(boot): fire and forget */
         usb_transfer_t *ctrl;
         if (usb_host_transfer_alloc(sizeof(usb_setup_packet_t), 0, &ctrl) == ESP_OK) {
@@ -377,6 +685,8 @@ static void open_device(uint8_t addr)
         }
     }
 
+    /* a bulk IN must be asked for in whole packets, so the buffer IS
+     * the endpoint's packet size (64 at Full Speed) */
     uint16_t mps = ep->wMaxPacketSize;
     usb_transfer_t *xfer;
     if (usb_host_transfer_alloc(mps < 8 ? 8 : mps, 0, &xfer) != ESP_OK) {
@@ -384,12 +694,25 @@ static void open_device(uint8_t addr)
         usb_host_device_close(K.client, dev);
         return;
     }
+    usb_transfer_t *out_xfer = NULL;
+    if (midi && out_ep && usb_host_transfer_alloc(64, 0, &out_xfer) != ESP_OK)
+        out_xfer = NULL;              /* a keyboard that cannot be written to still plays */
     memset(hd, 0, sizeof *hd);
     hd->dev = dev;
     hd->addr = addr;
     hd->iface = iface;
     hd->xfer = xfer;
     hd->gamepad = gamepad;
+    hd->midi = midi;
+    hd->out_xfer = out_xfer;
+    if (out_xfer) {
+        hd->out_ep = out_ep->bEndpointAddress;
+        out_xfer->device_handle = dev;
+        out_xfer->bEndpointAddress = hd->out_ep;
+        out_xfer->callback = midi_out_cb;
+        out_xfer->context = hd;
+        out_xfer->timeout_ms = 100;
+    }
     xfer->device_handle = dev;
     xfer->bEndpointAddress = ep->bEndpointAddress;
     xfer->num_bytes = mps;
@@ -397,11 +720,14 @@ static void open_device(uint8_t addr)
     xfer->context = hd;
     xfer->timeout_ms = 0;
     if (usb_host_transfer_submit(xfer) == ESP_OK) {
-        ESP_LOGI(TAG, "%s connected (addr %u, iface %u)",
-                 gamepad ? "gamepad" : "keyboard", addr, iface);
+        ESP_LOGI(TAG, "%s connected (addr %u, iface %u%s)",
+                 midi ? "midi" : gamepad ? "gamepad" : "keyboard", addr, iface,
+                 midi ? (out_xfer ? ", in+out" : ", in only") : "");
         return;
     }
     usb_host_transfer_free(xfer);
+    if (out_xfer)
+        usb_host_transfer_free(out_xfer);
     usb_host_interface_release(K.client, dev, iface);
     usb_host_device_close(K.client, dev);
     memset(hd, 0, sizeof *hd);
@@ -417,6 +743,17 @@ static void client_cb(const usb_host_client_event_msg_t *msg, void *arg)
             K.addr_tail = nt;
         }
     } else if (msg->event == USB_HOST_CLIENT_EVENT_DEV_GONE) {
+        reg_dev_t *r = reg_find(msg->dev_gone.dev_hdl);
+        if (r) {
+            bool driven = r->driven;
+            portENTER_CRITICAL(&K.reg_mux);
+            r->dev = NULL;
+            portEXIT_CRITICAL(&K.reg_mux);
+            if (!driven) {
+                usb_host_device_close(K.client, msg->dev_gone.dev_hdl);
+                return;                       /* nothing below holds it */
+            }
+        }
         for (int i = 0; i < MAX_HID_DEV; i++) {
             hid_dev_t *hd = &K.devs[i];
             if (hd->dev != msg->dev_gone.dev_hdl)
@@ -425,12 +762,15 @@ static void client_cb(const usb_host_client_event_msg_t *msg, void *arg)
             usb_host_device_close(K.client, hd->dev);
             if (hd->xfer)
                 usb_host_transfer_free(hd->xfer);
-            bool was_gamepad = hd->gamepad;
-            ESP_LOGI(TAG, "%s disconnected", was_gamepad ? "gamepad" : "keyboard");
+            if (hd->out_xfer)
+                usb_host_transfer_free(hd->out_xfer);
+            bool was_gamepad = hd->gamepad, was_midi = hd->midi;
+            ESP_LOGI(TAG, "%s disconnected",
+                     was_midi ? "midi" : was_gamepad ? "gamepad" : "keyboard");
             memset(hd, 0, sizeof *hd);
             if (was_gamepad)
                 surf_pad_reset(0);
-            else
+            else if (!was_midi)
                 push_held();
             break;
         }
@@ -454,9 +794,46 @@ static void pump_repeats(void)
     }
 }
 
+#ifdef TULIP_USB_HOST_DEBUG
+/* A DIAGNOSTIC KNOB, off by default: tee the ESP log's USB-host lines
+ * into the gadget's in-memory ring (c_usb.log()) and raise the host
+ * stack's tags to DEBUG. The ring is what makes it useful: a hub port
+ * enumerates in the first three seconds after reset, before the Mac
+ * has re-opened the board's serial port, so a serial listener sees
+ * only the tail. To turn it on, add to micropython.cmake:
+ *   idf_component_get_property(l usb COMPONENT_LIB)
+ *   target_compile_definitions(${l} PRIVATE LOG_LOCAL_LEVEL=4)
+ *   target_compile_definitions(usermod_surfer INTERFACE TULIP_USB_HOST_DEBUG=1)
+ * (+10 KB of flash, and D lines on the serial console at every plug).
+ * It is how a hub port that never answered the first GET_DESCRIPTOR was
+ * told apart from a device the driver could not drive -- CLAUDE.md,
+ * the host-port MIDI paragraph. */
+#include <stdarg.h>
+#include <stdio.h>
+extern int tulip_tusb_printf(const char *fmt, ...);
+static vprintf_like_t prev_vprintf;
+static int tee_vprintf(const char *fmt, va_list ap)
+{
+    va_list ap2;
+    va_copy(ap2, ap);
+    char line[200];
+    int n = vsnprintf(line, sizeof line, fmt, ap2);
+    va_end(ap2);
+    if (n > 0 && (strstr(line, "USBH") || strstr(line, "ENUM") || strstr(line, "HUB")
+                  || strstr(line, "EXT_") || strstr(line, "HCD") || strstr(line, "tulip_usb")))
+        tulip_tusb_printf("%s", line);
+    return prev_vprintf ? prev_vprintf(fmt, ap) : 0;
+}
+#endif
+
 static void usb_task(void *arg)
 {
     (void)arg;
+#ifdef TULIP_USB_HOST_DEBUG
+    prev_vprintf = esp_log_set_vprintf(tee_vprintf);
+    for (const char **t = (const char *[]){"USBH", "ENUM", "HUB", "EXT_HUB", "EXT_PORT", "HCD DWC", "USB HOST", NULL}; *t; t++)
+        esp_log_level_set(*t, ESP_LOG_DEBUG);
+#endif
     /* peripheral 1 = the P4's Full-Speed OTG, internal PHY on GPIO
      * 26/27 (LCD backlight/reset are on GPIO 4/5 to free them). */
     usb_host_config_t host_cfg = {.intr_flags = 0, .peripheral_map = BIT1};
@@ -485,7 +862,24 @@ static void usb_task(void *arg)
             open_device(a);
         }
         pump_repeats();
+        pump_midi_out();
     }
+}
+
+/* AMY is running: MIDI may be handed to it, and its output hook is
+ * ours to chain. Called from tulip_amy_start() after amy_start() --
+ * after the gadget's usb_gadget_amy_up(), so this hook calls the
+ * gadget's, which calls amy's own. The same reason midi_q_install()
+ * waits: amy_start() overwrites the hook slots. */
+void usb_input_amy_up(void)
+{
+    static bool hooked;
+    if (hooked)
+        return;
+    hooked = true;
+    midi_out_prev = amy_global.config.amy_external_midi_output_hook;
+    amy_global.config.amy_external_midi_output_hook = midi_out_hook;
+    K.amy_up = true;
 }
 
 void usb_input_init(void)

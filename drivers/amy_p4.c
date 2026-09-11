@@ -48,7 +48,8 @@
 #include "amy_hw.h"
 #include "midi_q.h"
 #include "audio_tap.h"
-#include "usb_gadget.h"     /* the HS port as a device: MIDI-out + audio hooks */
+#include "usb_gadget.h"    /* the HS port as a device: MIDI-out + audio hooks */
+#include "usb_input.h"     /* the FS host port: MIDI in and out */
 #include "amy.h"
 #include "i2c_shell.h"
 
@@ -452,6 +453,7 @@ static bool tulip_amy_start(void)
     midi_q_install();   /* AFTER start: see midi_q.h */
     audio_tap_install();  /* ...and the output tap, for the same reason */
     usb_gadget_amy_up();  /* ...and the USB gadget's MIDI-out and audio hooks */
+    usb_input_amy_up();   /* ...and the HOST port's MIDI, in and out */
 
     if (cv_dac) {
         cv_map = malloc_caps(c.max_oscs, MALLOC_CAP_INTERNAL);

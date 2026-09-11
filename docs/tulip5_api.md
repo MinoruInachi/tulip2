@@ -1578,20 +1578,34 @@ draws all four views from these.
 
 ---
 
-## The USB gadget — the device as a serial port, a MIDI interface and a sound card
+## The USB gadget — the device as a serial port, a MIDI interface, a sound card, a disk and a camera
 
-A DEVICE build only (`make esp32-p4x USB=cdc,midi,audio`, the default;
-`USB=midi`, `USB=none`). Plug the board's High-Speed OTG port — the
-"USB 2.0" Type-C — into a computer and the Tulip is a serial port, a
-USB-MIDI device and a UAC2 sound card on one cable; the Full-Speed port
-stays the keyboard's host.
+A DEVICE build only (`make esp32-p4x USB=all`, the default; any subset
+of `cdc,midi,audio,msc,uvc`, or `USB=none`). Plug the board's High-Speed
+OTG port — the "USB 2.0" Type-C — into a computer and the Tulip is a
+serial port, a USB-MIDI device, a UAC2 sound card, a disk and a UVC
+camera on one cable; the Full-Speed port stays the keyboard's host.
+**Which of those it offers is a setting** — the Devices tab in
+`settings`, or the prefs behind it — so a build with everything can
+still show up as just a MIDI interface.
 
 ```python
 import c_usb
-c_usb.classes()       # ("cdc", "midi", "audio") — what this build offers
-c_usb.status()        # {"mounted", "speed", "cdc", "midi", "capture", "playback"}
+c_usb.classes()       # ("cdc", "midi", "audio", "msc", "uvc") — what this BUILD can do
+c_usb.config()        # what is switched ON: {"cdc", "midi", "audio_out", "audio_in",
+                      #   "video", "msc", "quality", "fps", "started"}
+c_usb.start(cdc=True, midi=True, audio_out=True, audio_in=False,
+            video=True, quality=75, fps=30)   # a new set: re-enumerates (~1 s)
+c_usb.status()        # {"mounted", "speed", "cdc", "midi", "capture", "playback", "video"}
 c_usb.stats()         # counters since boot; what matters is what was DROPPED
 c_usb.cdc()           # the stream os.dupterm() holds (tulip.py does this at boot)
+c_usb.video_quality(60)   # the camera's JPEG quality, 1..100, live
+c_usb.video_rate(15)      # ...and its frame ceiling; 0 = whatever the host asked
+c_usb.host()          # what is on the Tulip's OWN host port:
+                      #   [("keyboard", vid, pid, addr), ("midi", ...), ...]
+                      # a USB-MIDI device there plays AMY and hears midi.send();
+                      # stats() counts it as host_midi_in / host_midi_out
+c_usb.log()           # tinyusb's own log, for a control request a host refused
 
 share                 # the flash drawer goes to the computer as a disk
 share("sd")           # ...or the card
@@ -1615,7 +1629,15 @@ after `share` has unmounted it here, and it is this machine's again
 the moment the computer ejects it -- two filesystems writing one FAT
 would corrupt it. A fresh board's drawer is FAT; a drawer from before
 that policy is LittleFS, which no computer mounts, and `share` says so
-and names `convert()`.
+and names `convert()`. The camera costs the machine about 8 ms per
+frame it sends — a game at 60 fps runs near 45 with it streaming at 30
+— which is why `usb_video` defaults OFF and why the tab offers an fps choice.
+
+The prefs behind the Devices tab, all in `tulip_settings.py`:
+`usb_cdc`, `usb_midi`, `usb_audio_out`, `usb_audio_in`, `usb_video`
+(booleans), `usb_video_quality` (1..100; the tab offers 25/50/75/100) and `usb_video_fps` (the tab offers 5/10/20/30).
+tulip.py hands them to `c_usb.start()` at boot; the tab's save does the
+same, and the computer sees the new set without a reboot.
 
 ---
 
@@ -1993,7 +2015,10 @@ prefs.all()
 ```
 
 Fonts apply to anything drawn *after* the change, colour and volume apply
-immediately, and wifi is device-only and not yet wired to a radio.
+immediately, and wifi is device-only. The **Devices** tab is the USB
+gadget's switches (what a computer on the OTG port sees; see the gadget
+section), plus two read-only lists: what is plugged into the Tulip's
+host port, and what answers on its i2c buses.
 
 ---
 

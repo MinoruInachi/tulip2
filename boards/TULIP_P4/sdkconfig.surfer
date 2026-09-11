@@ -47,6 +47,16 @@ CONFIG_FREERTOS_HZ=250
 # external USB hub support (keyboard + joystick share one hub). LS-
 # behind-hub is default-on in IDF 5.5; the explicit EXT_PORT_SUPPORT_LS
 # knob that older Tulip used no longer exists here.
+# A device's whole configuration descriptor has to fit ONE control
+# transfer or IDF's enumerator refuses it outright ("Configuration
+# descriptor larger than control transfer max length", at ERROR, and
+# the device never appears). The default 256 fits a keyboard's 34
+# bytes; a class-compliant MIDI controller's -- an audio control
+# interface, a streaming interface, a jack descriptor per port each
+# way, often a HID interface beside -- can run past it. Raised ahead
+# of need: it was NOT what kept the first controller off the bus (a
+# hub port was; CLAUDE.md, the host-port MIDI paragraph).
+CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE=1024
 CONFIG_USB_HOST_HUBS_SUPPORTED=y
 CONFIG_USB_HOST_HUB_MULTI_LEVEL=y
 

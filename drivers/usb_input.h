@@ -5,6 +5,40 @@
 #ifndef TULIP_USB_INPUT_H
 #define TULIP_USB_INPUT_H
 
+#include <stdint.h>
+
 void usb_input_init(void);
+
+/* AMY is running: a MIDI device on this port may play it, and AMY's
+ * output hook is chained so it hears what AMY sends. Called once from
+ * tulip_amy_start() after amy_start(), after usb_gadget_amy_up(). */
+void usb_input_amy_up(void);
+
+/* MIDI on the host port, counted: messages in, sysex dropped on the
+ * way in, packets queued out, packets dropped for a full ring. */
+void usb_input_midi_stats(uint32_t *in, uint32_t *sysex_dropped,
+                          uint32_t *out, uint32_t *out_dropped);
+
+/* EVERYTHING ON THE HOST PORT, driven or not. The driver only DRIVES a
+ * boot keyboard, an XInput pad and a USB-MIDI device, but it keeps every
+ * device that enumerates in a registry -- a mouse, a stick it does not
+ * understand -- so settings' Devices tab can say what is plugged in. Classified from the interface descriptors, no strings
+ * fetched; a name is a control transfer this driver does not need. */
+enum {
+    USB_INPUT_KIND_OTHER = 0, USB_INPUT_KIND_KEYBOARD, USB_INPUT_KIND_MOUSE,
+    USB_INPUT_KIND_GAMEPAD, USB_INPUT_KIND_HID, USB_INPUT_KIND_MIDI,
+    USB_INPUT_KIND_AUDIO, USB_INPUT_KIND_STORAGE, USB_INPUT_KIND_SERIAL,
+    USB_INPUT_KIND_HUB,
+};
+#define USB_INPUT_MAX_DEVS 8
+
+typedef struct {
+    uint8_t  addr, kind;
+    uint16_t vid, pid;
+} usb_input_dev_t;
+
+/* Copy the registry out; returns how many. Safe from any task. */
+int usb_input_devices(usb_input_dev_t *out, int max);
+const char *usb_input_kind_name(uint8_t kind);
 
 #endif /* TULIP_USB_INPUT_H */

@@ -81,13 +81,13 @@ TAB_X, TAB_Y = 16, 60
 TAB_W, TAB_H = W - 2 * TAB_X, 40
 PAGE_W, PAGE_H = TAB_W, H - TAB_Y - TAB_H - 12
 TABS = ("Fonts", "Colours", "Synth", "WiFi & Time", "World", "Taskbar",
-        "Update")
+        "Update", "Devices")
 
 # What `ui.open_settings(page)` may name — the words a CALLER uses, so
 # they are short and stable rather than the tab's display string, which
 # is a wording choice this table exists to insulate against.
 PAGE_INDEX = {"fonts": 0, "colours": 1, "synth": 2, "wifi": 3, "time": 3,
-              "world": 4, "taskbar": 5, "update": 6}
+              "world": 4, "taskbar": 5, "update": 6, "devices": 7}
 
 # the four font slots, in the order they are shown
 SLOTS = (("font_small", "labels"), ("font_mid", "body"),
@@ -124,8 +124,8 @@ class Settings(ui.App):
                            PANEL, TAB_DIM)
         root.add(tabs)
         (fonts_p, colour_p, synth_p, net_p, world_p,
-         tb_p, upd_p) = (tabs.page(i) for i in range(7))
-        for p in (fonts_p, colour_p, synth_p, net_p, world_p, tb_p, upd_p):
+         tb_p, upd_p, dev_p) = (tabs.page(i) for i in range(8))
+        for p in (fonts_p, colour_p, synth_p, net_p, world_p, tb_p, upd_p, dev_p):
             p.add(surfer.rect(0, 0, PAGE_W, PAGE_H, PANEL))
 
         # ------------------------------------------------------- text fields
@@ -1072,6 +1072,12 @@ class Settings(ui.App):
                 say("written to %s" % prefs.path())
             else:
                 say("could not write %s" % prefs.path())
+            # the gadget port offers what was just saved: a re-enumeration,
+            # so the computer at the other end sees the new set now
+            try:
+                self.usb_apply()
+            except Exception as e:      # noqa: BLE001 -- say it, keep the save
+                say("usb: %s" % e)
         save_b.callback = do_save
 
         def do_reset(_v=None):
@@ -1085,6 +1091,7 @@ class Settings(ui.App):
             vol.value = 0.5
             set_vol(0.5)
             tz_show()
+            self.usb_show()
             say("defaults restored - not saved until you press save")
         reset_b.callback = do_reset
         slot_text()
@@ -1105,9 +1112,187 @@ class Settings(ui.App):
         # surfer nodes cannot be walked from Python, so the app says what it
         # drew: the tabs widget itself and the page groups behind it. The
         # same answer taskbar.layout() gives to the same problem.
+
+        # ------------------------------------------------------- devices
+        #
+        # THREE THINGS PLUGGED INTO THIS MACHINE, and only the first is
+        # settable: the GADGET port (what a computer sees when the Tulip
+        # is plugged into it -- drivers/usb_gadget.c), the HOST port (what
+        # is plugged into the Tulip: the keyboard's), and the i2c buses.
+        # The gadget switches are prefs; save() hands them to
+        # c_usb.start(), which rebuilds the port's descriptor and
+        # re-enumerates, so the computer sees the new set without a
+        # reboot. The other two sections only READ, refreshed on a slow
+        # cadence: what is on a bus is not something this app changes.
+        # None of it exists on the desktop or the web, and every section
+        # says so rather than drawing dead controls. The gadget column is
+        # the left half, the two reports the right.
+        try:
+            import c_usb
+        except ImportError:
+            c_usb = None
+        DV_X, DR_X = 24, 540
+        dev_p.add(surfer.label("Tulip USB devices", DV_X, 8, INK, FONT_MID))
+        usb_rows = (("usb_cdc", "Serial (CDC) - REPL"),
+                    ("usb_midi", "MIDI"),
+                    ("usb_audio_out", "Audio out from Tulip to your computer"),
+                    ("usb_audio_in", "Audio in from your computer to Tulip"),
+                    ("usb_video", "Video capture (will slow down Tulip)"))
+        self.usb_boxes = {}
+        uy = 44
+        for key, text in usb_rows:
+            cb = surfer.checkbox(DV_X, uy)
+            dev_p.add(cb)
+            dev_p.add(surfer.label(text, DV_X + 36, uy + 2, INK, FONT_SMALL))
+
+            def on_box(v, key=key):
+                prefs.set(key, bool(v))
+            cb.callback = on_box
+            self.usb_boxes[key] = cb
+            uy += 30
+        # the camera's two knobs, FOUR STOPS EACH rather than a slider: a
+        # JPEG quality and a frame rate are numbers nobody tunes to the
+        # unit, and a radio says which stop is on. Both act live.
+        QUALITIES = (25, 50, 75, 100)
+        RATES = (5, 10, 20, 30)
+        qy = uy + 10
+        dev_p.add(surfer.label("video quality", DV_X + 36, qy + 2, DIM, FONT_SMALL))
+        q_rad = surfer.radio(DV_X + 150, qy, tuple(str(q) for q in QUALITIES), False)
+        dev_p.add(q_rad)
+        fy = qy + 36
+        dev_p.add(surfer.label("video fps", DV_X + 36, fy + 2, DIM, FONT_SMALL))
+        f_rad = surfer.radio(DV_X + 150, fy, tuple(str(f) for f in RATES), False)
+        dev_p.add(f_rad)
+
+        def nearest(stops, v):
+            best = 0
+            for i, st in enumerate(stops):
+                if abs(st - v) < abs(stops[best] - v):
+                    best = i
+            return best
+
+        def set_q(i):
+            q = QUALITIES[i]
+            prefs.set("usb_video_quality", q)
+            if c_usb is not None:
+                c_usb.video_quality(q)
+
+        def set_f(i):
+            f = RATES[i]
+            prefs.set("usb_video_fps", f)
+            if c_usb is not None:
+                c_usb.video_rate(f)
+        q_rad.callback = set_q
+        f_rad.callback = set_f
+        self.usb_radios = (q_rad, f_rad)
+
+        def usb_show():
+            """the prefs into the widgets (at build, and after defaults)"""
+            for key, cb in self.usb_boxes.items():
+                cb.value = bool(prefs.get(key))
+            q_rad.value = nearest(QUALITIES, int(prefs.get("usb_video_quality") or 75))
+            f_rad.value = nearest(RATES, int(prefs.get("usb_video_fps") or 30))
+        usb_show()
+
+        def usb_apply():
+            """after a save: the port re-enumerates with the saved set"""
+            if c_usb is None:
+                return
+            c_usb.start(cdc=bool(prefs.get("usb_cdc")),
+                        midi=bool(prefs.get("usb_midi")),
+                        audio_out=bool(prefs.get("usb_audio_out")),
+                        audio_in=bool(prefs.get("usb_audio_in")),
+                        video=bool(prefs.get("usb_video")),
+                        quality=int(prefs.get("usb_video_quality") or 75),
+                        fps=int(prefs.get("usb_video_fps") or 30))
+        self.usb_apply = usb_apply
+
+        # ---- the HOST port: read only
+        dev_p.add(surfer.label("Tulip USB host", DR_X, 8, INK, FONT_MID))
+        HOST_ROWS = 4
+        host_lbls = [surfer.label("", DR_X, 44 + i * 20, INK, FONT_SMALL)
+                     for i in range(HOST_ROWS)]
+        for l in host_lbls:
+            dev_p.add(l)
+        HOST_WORDS = {"keyboard": "keyboard", "gamepad": "gamepad (XInput)",
+                      "mouse": "mouse (not driven yet)",
+                      "midi": "MIDI device (plays AMY; hears MIDI out)",
+                      "hid": "HID device (not a boot keyboard)",
+                      "audio": "audio device", "storage": "storage device",
+                      "serial": "serial device", "hub": "hub", "other": "device"}
+
+        def host_show():
+            if c_usb is None:
+                rows = ["not on this build"]
+            else:
+                rows = ["%s  %04x:%04x" % (HOST_WORDS.get(k, k), vid, pid)
+                        for k, vid, pid, _a in c_usb.host()] or ["nothing plugged in"]
+            self.host_rows = rows
+            for i, l in enumerate(host_lbls):
+                l.set_text(rows[i] if i < len(rows) else "")
+
+        # ---- i2c: read only, scanned when the tab is opened
+        I2C_Y = 44 + HOST_ROWS * 20 + 16
+        dev_p.add(surfer.label("I2C", DR_X, I2C_Y, INK, FONT_MID))
+        I2C_ROWS = 9
+        i2c_lbls = [surfer.label("", DR_X, I2C_Y + 36 + i * 20, INK, FONT_SMALL)
+                    for i in range(I2C_ROWS)]
+        for l in i2c_lbls:
+            dev_p.add(l)
+        I2C_NAMES = {0x40: "PCM9211 codec (AMYboard shell)", 0x48: "ADS1015 CV ADC",
+                     0x58: "GP8413 CV DAC", 0x21: "Qw/ST Pad (slot 1)",
+                     0x23: "Qw/ST Pad (slot 2)", 0x25: "Qw/ST Pad (slot 3)",
+                     0x27: "Qw/ST Pad (slot 4)", 0x5a: "mini-joystick (nulllab)",
+                     0x5d: "GT911 touch",
+                     0x14: "GT9271 touch"}
+
+        def i2c_show():
+            rows = []
+            try:
+                import c_amy
+                found = c_amy.i2c_scan()
+                if len(found) > 20:
+                    rows.append("shell bus (SDA 32 / SCL 33): floating, nothing on it")
+                elif found:
+                    rows.append("shell bus (SDA 32 / SCL 33):")
+                    for a in found:
+                        rows.append("    0x%02x  %s" % (a, I2C_NAMES.get(a, "unknown")))
+                else:
+                    rows.append("shell bus (SDA 32 / SCL 33): nothing")
+            except Exception as e:      # noqa: BLE001 -- the reason is the row
+                rows.append("shell bus: %s" % (e if "%s" % e else "not on this build"))
+            try:
+                import c_panel
+                a = c_panel.touch()
+                rows.append("panel bus: 0x%02x  %s" % (a, I2C_NAMES.get(a, "touch"))
+                            if a else "panel bus: no touch controller answered")
+            except Exception:           # noqa: BLE001 -- desktop
+                rows.append("panel bus: not on this build")
+            self.i2c_rows = rows
+            for i, l in enumerate(i2c_lbls):
+                l.set_text(rows[i] if i < len(rows) else "")
+        self.i2c_rows = []
+        self.host_rows = []
+        self._dev_n = 0
+
+        def dev_frame():
+            """the host list, on a slow cadence"""
+            self._dev_n += 1
+            if self.tabs.value != PAGE_INDEX["devices"]:
+                return
+            if self._dev_n % 30 == 0:
+                host_show()
+        self.dev_frame = dev_frame
+
+        def dev_opened():
+            host_show()
+            i2c_show()
+        self.dev_opened = dev_opened
+        self.usb_show = usb_show
+
         self.ui.view = {"tabs": tabs, "names": TABS,
                         "pages": (fonts_p, colour_p, synth_p, net_p,
-                                  world_p, tb_p, upd_p)}
+                                  world_p, tb_p, upd_p, dev_p)}
         # A caller may have asked for a particular page BEFORE this app
         # existed — ui.world_login() from a game that has never seen
         # settings running. activate() below covers the ask that arrives
@@ -1147,6 +1332,8 @@ class Settings(ui.App):
             self._tab_was = self.tabs.value
             if self._tab_was == PAGE_INDEX["world"]:
                 self._world_show()
+            elif self._tab_was == PAGE_INDEX["devices"]:
+                self.dev_opened()
         # THE FOCUSED FIELD ALONE gets the keyboard. `ti.key()` types
         # whether or not the caret is drawn — focus is a display flag,
         # not a filter — so feeding every field here is how one
@@ -1156,6 +1343,7 @@ class Settings(ui.App):
                 self.focused.key(k)
         self.wifi_frame()
         self.upd_frame()
+        self.dev_frame()
         if self.reboot_armed[0]:
             self.reboot_armed[0] -= 1
             if not self.reboot_armed[0]:

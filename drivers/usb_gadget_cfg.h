@@ -42,9 +42,10 @@
 #define TULIP_USB_MIDI  1
 #define TULIP_USB_AUDIO 1
 #define TULIP_USB_MSC   1
+#define TULIP_USB_UVC   1
 #endif
 
-#define TULIP_USB_GADGET (TULIP_USB_CDC || TULIP_USB_MIDI || TULIP_USB_AUDIO || TULIP_USB_MSC)
+#define TULIP_USB_GADGET (TULIP_USB_CDC || TULIP_USB_MIDI || TULIP_USB_AUDIO || TULIP_USB_MSC || TULIP_USB_UVC)
 
 #if TULIP_USB_GADGET
 
@@ -64,11 +65,31 @@
 
 #define CFG_TUD_ENDPOINT0_SIZE  64
 
+/* THE STACK'S OWN LOG, INTO A RING PYTHON CAN READ (c_usb.log()). The
+ * board's C printf never reaches the serial console in tulip mode, and
+ * a host's UVC daemon logs nothing it will show you, so this is the
+ * only window onto a control request the class driver refused. Level 2
+ * is the video driver's chatter (every control request, by name); the
+ * usbd core's per-transfer lines ride at the same level and are the
+ * price. Off by default: it costs a vsnprintf per event. */
+#if TULIP_USB_UVC
+#define CFG_TUSB_DEBUG          2
+#define CFG_TUD_LOG_LEVEL       2
+#define CFG_TUD_CDC_LOG_LEVEL   3
+#define CFG_TUD_MIDI_LOG_LEVEL  3
+#define CFG_TUD_AUDIO_LOG_LEVEL 3
+#define CFG_TUD_MSC_LOG_LEVEL   3
+#define CFG_TUD_VIDEO_LOG_LEVEL 2
+#define CFG_TUSB_DEBUG_PRINTF   tulip_tusb_printf
+#endif
+
 /* ---- the classes ------------------------------------------------- */
 #define CFG_TUD_CDC             TULIP_USB_CDC
 #define CFG_TUD_MIDI            TULIP_USB_MIDI
 #define CFG_TUD_AUDIO           TULIP_USB_AUDIO
 #define CFG_TUD_MSC             TULIP_USB_MSC
+#define CFG_TUD_VIDEO           TULIP_USB_UVC
+#define CFG_TUD_VIDEO_STREAMING TULIP_USB_UVC
 #define CFG_TUD_HID             0
 #define CFG_TUD_VENDOR          0
 
@@ -82,6 +103,11 @@
  * single erase-and-program and a read is one esp_partition_read; the SD
  * card's 512-byte blocks come eight to a buffer. */
 #define CFG_TUD_MSC_EP_BUFSIZE  4096
+
+/* UVC: one ISOCHRONOUS packet per 125 us microframe, and this is the
+ * packet -- a 12-byte payload header and the rest picture -- so it is
+ * the endpoint's size (usb_gadget.c says why isochronous). */
+#define CFG_TUD_VIDEO_STREAMING_EP_BUFSIZE 512
 
 /* MIDI: 4-byte USB-MIDI event packets; 128 of them each way. */
 #define CFG_TUD_MIDI_RX_BUFSIZE 512
@@ -125,7 +151,14 @@
     + 2 * TULIP_UAC_AS_LEN \
     + TUD_AUDIO_DESC_STD_AS_ISO_FB_EP_LEN)
 
-#define CFG_TUD_AUDIO_FUNC_1_DESC_LEN           TULIP_UAC_DESC_LEN
+/* A RUNTIME VALUE, and legal because the driver only ever ASSIGNS it
+ * (audio_device.c: `desc_length = CFG_TUD_AUDIO_FUNC_1_DESC_LEN`): the
+ * function is a different length with one stream than with two, and
+ * which streams exist is a preference read at boot. TULIP_UAC_DESC_LEN
+ * above stays the ceiling the descriptor buffer is sized by. */
+#include <stdint.h>
+extern uint16_t tulip_uac_desc_len;
+#define CFG_TUD_AUDIO_FUNC_1_DESC_LEN           (tulip_uac_desc_len)
 #define CFG_TUD_AUDIO_FUNC_1_N_AS_INT           2
 #define CFG_TUD_AUDIO_FUNC_1_CTRL_BUF_SZ        64
 #define CFG_TUD_AUDIO_ENABLE_EP_IN              1   /* capture: Tulip -> host */

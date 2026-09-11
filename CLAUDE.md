@@ -6086,9 +6086,9 @@ ten seconds of audio into fifteen seconds of picture.
 
 ## Settings
 
-**It is seven TABS now, on surfer's new `tabs` widget** — Fonts, Colours,
-Synth, WiFi & Time, World, Taskbar, Update — and the app is why the
-widget exists. Everything
+**It is eight TABS now, on surfer's new `tabs` widget** — Fonts, Colours,
+Synth, WiFi & Time, World, Taskbar, Update, Devices — and the app is why
+the widget exists. Everything
 used to be four panels tiled into one 1024x546 screen with the save row
 squeezed under them, and every new setting made the fit worse: the time
 row went in at 34 px tall because that was the gap left. A tab is a page
@@ -6145,6 +6145,7 @@ have to reboot to believe is one you stop trusting:
 | wifi | device only (`prefs.wifi_supported()`); the fields are what `wifi.start()` reads at boot, so saving them and rebooting is how a board joins a network |
 | world | the machine's TULIP WORLD account, moved here from the world app — the token is a PREF beside the wifi password, so this is its drawer. `ui.world_login()` opens this tab from anywhere (a game's "log in to save your high score!"), via `ui.open_settings(page)`: the ask is consumed in `frame()`, not `activate()`, because `present()` on the app already on screen returns early. The account fields are deliberately NOT in `fields` — that dict is saved to prefs wholesale, and a password does not belong in `tulip_settings.py`. Two textinput facts this tab bought, both now in the app's field helper: **surfer's focus flag only draws the caret** — `ti.key()` types regardless, so "feed every field and let focus sort it out" typed each keystroke into all three boxes at once (the app tracks ONE focused field and feeds it alone); and **a tap on the text row is dispatched to the textinput's own C caret handler**, never to a group underneath, so tap-to-focus goes on the textinput AND its plate group (the binding chains a Python on_touch after the caret move) |
 | update | whether a newer Tulip exists, and this machine's way of taking one. The PROTOCOL is `python/update.py` — one GET of the firmware mirror's `latest.json` (https://tulip5-firmware.vercel.app, no-store, written by release.yml every merge), `ui.version_tuple` both sides — and the page is only the asking and showing. **What the action button offers is what THIS machine can do**: web reloads (a reload IS the upgrade there, armed with reboot's two-tap since it loses the same things); a mac running from the .app downloads the notarized zip with a progress bar (net's `progress()`, drawn as ONE image repainted — a rect cannot be resized), verifies the sha, expands it and swaps itself via a /tmp script that waits for the process to die, then `raise SystemExit` — which passes the crash handler's net (it catches Exception, deliberately) and unwinds out of `import tulip`, ending the process the script is watching for. `TULIP_APP_DIR` (exported by launch.sh) is how update.py tells the .app from a `make run` checkout, and its validation is the guard on the DESTRUCTIVE half — nothing less than a real bundle with our binary in it may name itself the swap target. Machines that can only be told a sentence get the sentence with no button (the bar's a-control-that-can-only-do-nothing rule): a checkout git-pulls, a 16 MiB board flashes over USB (no room for A/B — the OTA story above), an iPhone waits on TestFlight. `update.mine()` is `worldnet.built_on` — the upload tag and the update check must never disagree about what version this machine is |
+| devices | three sections, and only the first is settable. **Tulip USB devices** is what a computer on the GADGET port sees — serial, MIDI, audio out (the Tulip's mix into the computer), audio in (the computer's audio into the mix) and video (the screen as a camera, with a quality radio — 25/50/75/100 — and an fps radio — 5/10/20/30 — live through `c_usb.video_quality/video_rate`; four stops each, because nobody tunes a JPEG quality to the unit and a radio says which stop is on) — as checkboxes over the `usb_*` prefs; the gadget column is the LEFT half of the page and the two reports below are the RIGHT, headed in the MID face; SAVE hands the set to `c_usb.start()`, which rebuilds the descriptor and re-enumerates, so the computer sees the new set without a reboot. **Tulip USB host** lists what is plugged into the Tulip's own host port from `c_usb.host()`, refreshed every half second while the tab is up (a mouse and a MIDI device are listed and say nothing drives them). **I2C** is `c_amy.i2c_scan()` on the shell bus and `c_panel.touch()` on the panel's, labelled where the address is known, scanned once on the tab EDGE — a scan is 112 probes and not something to do per frame. Every section degrades to a sentence on a build without the module, so the tab is never blank on the desktop |
 
 There is also a **reboot** button, calling `tulip.reboot()` — the same
 API `reboot` at the prompt uses, which returns a message instead of
@@ -8613,13 +8614,16 @@ The constants are `TULIP_WIDE` and `TULIP_NORMAL` — named for the SHAPE
 of the thing on the desk, since that is what somebody picking a build
 knows; the controller part numbers stay in the comments beside them.
 
-## The USB gadget — the HS port as a serial, MIDI and audio device
+## The USB gadget — the HS port as a serial, MIDI, audio, disk and camera device
 
-`make esp32-p4x USB=cdc,midi,audio` (the default; `USB=midi`,
-`USB=none`). The P4's **High-Speed OTG port** — the "USB 2.0" Type-C on
-the EV board, the UTMI PHY — is a DEVICE: plug it into a computer and
-the Tulip is a serial port, a MIDI interface and a sound card, on one
-cable. The Full-Speed port on GPIO 26/27 stays the keyboard's HOST
+`make esp32-p4x USB=all` (the default; `USB=cdc,midi,audio,msc,uvc` in
+any subset, `USB=none`). The P4's **High-Speed OTG port** — the "USB
+2.0" Type-C on the EV board, the UTMI PHY — is a DEVICE: plug it into a
+computer and the Tulip is a serial port, a MIDI interface, a sound
+card, a disk and a camera, on one cable. **What is BUILT is the
+ceiling; what is OFFERED is a preference** — settings' Devices tab,
+below — so a board built with everything can enumerate as a bare MIDI
+interface if that is what somebody wants on their desk. The Full-Speed port on GPIO 26/27 stays the keyboard's HOST
 (`usb_input.c`): two controllers, two PHYs, two interrupts, and IDF's
 `usb_phy` keeps a context per PHY, so this is the design and not a
 coincidence. `drivers/usb_gadget.c` is the driver, `usb_gadget_cfg.h` the
@@ -8663,11 +8667,15 @@ would relink the previous gadget and say nothing; `build/gen/tulip_usb.h`
 is a real file dependency, written only when it changes, and a word the
 generator does not know is refused rather than defaulted (`USB=cdc,mid`
 building a MIDI-less gadget in silence is the failure the knob exists to
-prevent). A PID per COMBINATION of interfaces (`0x4200 | bits`), because
-a host caches the driver it bound to a VID:PID the first time it saw
-one: a MIDI-less build enumerating under a full build's number gets a
-stale binding and an interface that does not work. MicroPython does the
-same.
+prevent). A PID per COMBINATION of interfaces (`0x4300 | bits`: cdc,
+midi, audio, msc, uvc from bit 0), because a host caches the driver it
+bound to a VID:PID the first time it saw one: a MIDI-less build
+enumerating under a full build's number gets a stale binding and an
+interface that does not work. MicroPython does the same. The bits are
+what was SWITCHED ON, not what was built, for the same reason one
+level down: the descriptor is assembled at `c_usb.start()` from the
+prefs, so the same firmware wears a different number with a different
+set.
 
 What each class is wired to, and every wire is something the machine
 already had:
@@ -8820,8 +8828,167 @@ and leaves the host to the slot still using it — which is what
 MicroPython's `machine.SDCard` does too (`SDMMC_HOST_FLAG_DEINIT_ARG`),
 and why its no-card path survives where the first cut of this did not.
 
-**MEASURED ON THE P4X (2026-09-09), all four classes**, against a Mac:
-enumerates at high speed as one composite (VID 0x303A, PID 0x420f,
+
+**THE CAMERA: THE SCREEN AS A UVC WEBCAM, MJPEG OUT OF THE P4'S OWN
+JPEG ENCODER.** `usb_video` on in the Devices tab and the Tulip is
+`Tulip 5 Screen` in QuickTime, Zoom, OBS — 1024x600, whatever the
+panel is composing, at up to 30 fps. It was built as an experiment
+("can the framebuffer go out over this port beside everything else")
+and the answer is yes, at a price that is now a choice on the tab. What it is,
+and why each part is the way it is:
+
+- **MJPEG, because the P4 has a hardware JPEG encoder and the wire
+  has not got room for raw.** 1024x600 at 16 bpp is 1.2 MB a frame;
+  the HS bulk ceiling is ~40 MB/s and an isochronous alt-1 at 512
+  bytes a microframe is 4 MB/s. A frame through `esp_driver_jpeg`
+  lands around **53 KB at quality 75** and costs **7.6 ms** of the
+  encoder's time — the RGB565 compose buffer converted to the YUV422
+  the encoder eats on the way. So the price is a fixed ~8 ms of the
+  MicroPython task per frame sent, and the fps radio is the knob on
+  how often: **45% of a 60 fps frame at 30 camera fps, 23% at 15,
+  11% at 7.5** — a game that was at 60 runs at ~45 with the camera on
+  at 30, which is why the default fps is 30 and the pref default is
+  OFF.
+- **THE SHUTTER IS THE HOST TICK, after `surfer.tick()`.** The first
+  cut grabbed from the USB task, whenever the driver asked for a
+  frame, and that was TEARS AND BLACK BANDS: the compose buffer is
+  mid-write for most of a frame, and the PPA's output sits in memory
+  the CPU's cache has not seen. `tulip.py` calls `c_usb.video_tick()`
+  right after the compose, when the buffer is whole and quiescent,
+  and the encoder reads it there. What that costs is the shutter
+  being tied to the panel's 60 Hz, which is fine — nobody wants a
+  camera faster than the screen.
+- **PACED, not polled.** The wire is faster than the tick, so the
+  driver would take a frame every tick and the encoder would run 60
+  times a second whatever the host asked for; `video_tick` sends only
+  when the negotiated interval (or the fps setting, whichever is
+  slower) has elapsed since the last one, and only when the previous
+  frame has left (`in_flight`). The host's `dwFrameInterval` from the
+  UVC commit is what "negotiated" means, so a host that asks for 10
+  fps gets 10.
+- **AN ISOCHRONOUS ENDPOINT, AND NOT BULK, FOR A DWC2 REASON.** UVC
+  over bulk is the tidier wire (one 53 KB transfer, no per-microframe
+  headers) and it worked — once. The DWC2 port in tinyusb 0.18 has
+  **no `dcd_edpt_close`**: an endpoint's FIFO and IN slot are never
+  freed, so macOS's SET_INTERFACE back to alt 0 and then to alt 1
+  re-opened the bulk endpoint on a second FIFO allocation and tripped
+  `dfifo_alloc`'s assert. ISO endpoints are the exception the port
+  makes (`TUP_DCD_EDPT_ISO_ALLOC`): allocated once, activated per alt,
+  so a stream can open and close all day. It also decided the packet:
+  512 bytes a microframe, a 12-byte payload header and the rest
+  picture, which is why `CFG_TUD_VIDEO_STREAMING_EP_BUFSIZE` is 512.
+- **EIGHT IN SLOTS AND EVERY ONE IS SPOKEN FOR.** The DWC2 core has
+  8 IN endpoints: EP0, CDC's notification and data, MIDI, audio
+  capture and feedback, MSC, video — all of them. The DISC macro in
+  tinyusb's video descriptor emits raw varargs and was the first
+  descriptor-length mismatch; a CONTINUOUS frame descriptor fits.
+  Re-enumeration (`tud_disconnect` / `tud_connect`) is what resets the
+  slots, which is what makes a runtime interface set possible at all
+  without an `edpt_close`.
+- **AND THE STACK'S LOG IS A RING PYTHON CAN READ.** A UVC build sets
+  `CFG_TUSB_DEBUG 2` and routes tinyusb's printf into `c_usb.log()`,
+  because the board's printf never reaches the console in tulip mode
+  and a host's camera daemon logs nothing it will show you — this was
+  the ONLY window onto the control request macOS was refusing. It is
+  filtered (per-transfer chatter and the other classes' lines are
+  dropped at the source), and it cost a 16 KB stack buffer in the
+  first `c_usb.log()` that crashed the MicroPython task — static now.
+
+**THE INTERFACE SET IS A PREFERENCE, AND SAVING IT RE-ENUMERATES.**
+`usb_cdc`, `usb_midi`, `usb_audio_out`, `usb_audio_in`, `usb_video`,
+`usb_video_quality`, `usb_video_fps` in prefs; tulip.py calls
+`c_usb.start(**them)` after `prefs.load()` and the Devices tab calls
+the same on save. `start()` rebuilds the configuration descriptor from
+the switches (`build_desc()` emitting tinyusb's descriptor macros into
+one buffer — the audio function's length is a RUNTIME value the driver
+only ever assigns, `tulip_uac_desc_len`, so one or two AS streams are
+both legal), drops off the bus for 200 ms and comes back with the new
+PID. All switches off is a port that stays off the bus. The Mac sees
+the change without a reboot: `Tulip 5 Audio` with input channels only
+when `usb_audio_in` is off, the camera present only when `usb_video`
+is on — measured 2026-09-10 through `system_profiler`. MSC is not a
+switch: it is a handover, and `share` is its switch.
+
+**THE HOST PORT REPORTS WHAT IS ON IT.** `drivers/usb_input.c` keeps a
+registry of every device the FS host enumerated — address, VID:PID,
+and a KIND classified off the interface descriptors (keyboard, mouse,
+gamepad, HID, MIDI, audio, storage, serial, hub, other) — and
+`c_usb.host()` reads it. A device nothing here drives (a mouse) keeps
+its handle open so the DEV_GONE event arrives and the row is cleared;
+the alternative was a list that only ever grew. That is the Devices
+tab's second section, read-only because there is nothing to set.
+
+**AND A USB-MIDI DEVICE ON THE HOST PORT IS DRIVEN, BOTH WAYS.** The
+same driver claims the streaming interface (audio class, subclass 3 —
+the third thing it looks for, after a boot keyboard and an XInput pad)
+and keeps its bulk IN armed; every 4-byte USB-MIDI packet is unpacked
+by its Code Index Number and handed to
+`amy_event_midi_message_received()` WHOLE, the gadget's rule and for
+its reason (amy's byte parser is one global the UART task already
+feeds), so a keyboard on this port plays AMY and reaches every
+`midi.add` subscriber through midi_q like the DIN jack does. Out is
+`amy_external_midi_output_hook` CHAINED behind the gadget's — the hook
+may run on AMY's render task, so it packs each message and writes it
+into a per-device ring under a critical section, and the driver task
+drains the ring into ONE bulk OUT transfer at a time; a full ring drops
+and counts. Sysex is dropped both ways, midi_q.h's line. `c_usb.stats()`
+carries `host_midi_in`, `host_midi_in_sysex_dropped`, `host_midi_out`
+and `host_midi_out_dropped`. `usb_input_amy_up()` is called from
+`tulip_amy_start()` after `amy_start()` and after the gadget's own
+hook-up, because `amy_start()` overwrites the hook slots — midi_q's
+lesson, a third time. A device that only listens (no IN endpoint) is
+listed and not driven; one with no OUT endpoint plays and is not
+written to.
+
+**AND THE FIRST REAL CONTROLLER NEVER ENUMERATED, AND THE FAULT WAS
+A HUB PORT.** An Arturia Minilab 3 on the CH334F hub lit up, listed
+nowhere in `c_usb.host()`, and played nothing. Three guesses were
+wrong before the log was read, and they are worth keeping because each
+was plausible and each cost a flash: IDF's
+`CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE` (256 by default, and a
+device whose configuration descriptor is longer is refused outright —
+raised to 1024 in `sdkconfig.surfer` ahead of need, since a
+class-compliant MIDI descriptor can exceed it, but it was not this);
+the reset recovery delays (30 ms; a slow MCU could miss them — not
+this either); and power (a bus-powered hub feeding a lit-up
+controller — not this). What settled it was READING THE ENUMERATOR
+rather than guessing at it: the usb component compiled with
+`LOG_LOCAL_LEVEL` at DEBUG and its tags raised at runtime, teed into
+the gadget's `c_usb.log()` ring so the first three seconds of a boot
+— which are gone before the Mac has re-opened the serial port — are
+readable afterwards (`TULIP_USB_HOST_DEBUG` in `usb_input.c` is that
+knob, off by default). The ring said: hub port 4 reported a
+Full-Speed device, reset it, the enumerator sent the first 8-byte
+GET_DESCRIPTOR, and the transfer came back status 1 — a transaction
+error, no valid answer, three tries — then `Port disabled, reset
+attempts=1` (an INVISIBLE Kconfig option, so it cannot be raised from
+sdkconfig). Swapping the Minilab onto the keyboard's port enumerated it
+at once as `('midi', 0x1c75, 0x020b, 3)`, and the keyboard on port 4
+vanished the same way. The cause, found with a magnifier once the port
+was named: **a solder bridge from D- to GND on that port of the CH334F
+dev board** (the hub's port 4 in the log, printed 3 on the board).
+Power reached the device, its data pair could never carry a packet,
+and every host stack's first request timed out. **"Plugged in,
+powered, never listed, `USBH: Dev 0 EP 0 Error` at the plug" is a port
+or its wiring, not a class the driver lacks** — a device that
+enumerates is in the registry whether or not it is driven.
+
+**Measured on the P4X, 2026-09-11**, Minilab 3 on the host port over
+the hub: 48 messages in from its keys in ten seconds, `c_amy.levels()`
+rising on every one; a note-on and note-off sent from the prompt with
+`midi.send` queued to it as two packets, none dropped.
+
+**AND THE I2C BUSES SAY WHO ANSWERED.** `c_amy.i2c_scan()` probes the
+shell bus (controller 0, SDA 32 / SCL 33) and `c_panel.touch()` says
+which address the touch controller came up at on the panel's own bus
+(controller 1). The tab labels what it knows — PCM9211 at 0x40, ADS1015
+at 0x48, GP8413 at 0x58, a Qw/ST Pad at 0x21/23/25/27, GT911 at 0x5d
+or GT9271 at 0x14 — and says "unknown" for the rest. A shell bus with
+nothing on it reads as every address answering (a floating bus with
+no pull-ups) and the tab says that rather than listing 112 chips.
+
+**MEASURED ON THE P4X (2026-09-09), the first four classes**, against a
+Mac: enumerates at high speed as one composite (VID 0x303A, PID 0x420f,
 seven interfaces plus MSC's), `Tulip 5 Audio` in the Sound list with 2
 in and 2 out at 44100. CDC: the Mac's second `usbmodem` port is the
 console mirror both ways from boot — and it was NOT, for one flash,
@@ -8846,7 +9013,9 @@ macOS leaves `._hello.txt` and `.fseventsd` behind, which is the
 AppleDouble litter `ui.hidden_name` already exists for. **Two things bit
 before any of that ran**: the default `PANEL=wide` where the bench is
 `normal` (display init failed; the gadget never started), and the
-`os` import above.
+`os` import above. The camera, 2026-09-10: QuickTime shows the screen
+with no tears once the grab moved to the tick; parallax's own counter
+reads ~45 fps with the camera streaming at 30 and 60 with it off.
 
 ## Two P4 boards, two toolchains — images are NOT interchangeable
 
@@ -8899,10 +9068,11 @@ tulip5 owns the **ESP32-P4 device layer**. `make esp32-p4` builds it here
 `micropython.cmake` pulls surfer's core/hal/widgets/`surfer` module as a
 pure library plus tulip5's own hardware drivers in `drivers/`:
 
-- `drivers/usb_input.c` — USB-host HID keyboard + XInput gamepad. Reads
-  USB and PUSHES abstract input into surfer's feed API
-  (`surf_key_event`/`surf_key_set_held`, `surf_pad_*`); surfer never sees
-  USB. Runs on the P4's **Full-Speed OTG** (peripheral 1, GPIO 26/27) so a
+- `drivers/usb_input.c` — USB-host HID keyboard + XInput gamepad +
+  USB-MIDI (in to AMY, out from AMY's hook). Reads USB and PUSHES
+  abstract input onward: keys and pads into surfer's feed API
+  (`surf_key_event`/`surf_key_set_held`, `surf_pad_*`), MIDI into
+  AMY; surfer never sees USB. Runs on the P4's **Full-Speed OTG** (peripheral 1, GPIO 26/27) so a
   hub enumerates at FS with no Transaction Translator — keyboard + joystick
   through one hub (see [[p4-usb-host]]; needs the bench rewire: LCD
   backlight/reset moved to GPIO 4/5).
@@ -8932,6 +9102,37 @@ pure library plus tulip5's own hardware drivers in `drivers/`:
   reconfigured on every ATTACH, not once at boot: one that was
   unplugged comes back in power-on reset (all inputs, no inversion) and
   would otherwise read as every button held at once.
+- `drivers/minijoy.c` — the nulllab **mini-joystick module**
+  (github.com/nulllaborg/mini-joystick-module), a CH32V003 behind the
+  same Qwiic-shaped plug at 0x5A: one thumbstick with a click and four
+  keys. Registers are the vendor's Arduino library's, since the README
+  has none — X 0x10, Y 0x11 (0..255, 128 at rest, Y 0 at the TOP), a
+  state byte per key at 0x20 (stick click) 0x21 C 0x22 A 0x23 B 0x24 D.
+  **POWER IT FROM 3V3, NOT THE 5 V THE README NAMES**: the schematic
+  runs the MCU and the bus pull-ups straight off VCC, so a 5 V supply
+  is 5 V on the P4's SDA and SCL. It drives pad slot 0 source 0 like
+  the Qw/ST Pad: the stick as the LEFT analog stick (Q16, up negative,
+  the XInput driver's convention) AND as a d-pad past a threshold with
+  hysteresis, the keys as A / B / X (C) / Y (D), and the stick's click
+  as A too — the main button, so a thumb on the stick can fire. The key
+  byte is a button-library EVENT (0 down, 1 up, 2 repeat, 3 click, 4
+  double, 5/6 long) rather than a level, and whether 0 persists is
+  undocumented, so the driver keeps its own held bit and turns a click
+  that arrives unheld into a one-poll press. Seven one-byte reads a
+  poll at 50 Hz (the vendor reads one register at a time; whether the
+  part auto-increments is not worth a garbage Y). Probe backoff and
+  the read-back-before-believing-an-ACK rule are qwstpad's, for its
+  reasons; here "reads back" is the seven bytes making sense together.
+  **Measured on the P4X, 2026-09-11, and the vendor's documentation was
+  wrong twice.** The README's "Y is 0 at the top" is backwards on the
+  board in hand — the stick pushed UP reads 255 — so Y is flipped in
+  the driver, and the header's key names are not the keycaps: register
+  0x21 ("C") is the key printed A, 0x24 ("D") is X, 0x22 ("A") is Y,
+  and only B agrees. Both were found by the first hand on the stick
+  (up walked down; A lit X) and both are corrected from what the
+  hardware did, not what the files said. Full right reads `lx` 0.99
+  and d-pad RIGHT, a 220 ms press stays held (so the firmware does
+  persist its press state), and the stick click reads as A.
 - `drivers/i2c_shell.c` — **the shared i2c bus** (controller 0, SDA 32 /
   SCL 33). `i2c_new_master_bus` claims the CONTROLLER, so the second
   caller gets nothing — and the order is not fixed: the pad comes up
