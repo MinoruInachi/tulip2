@@ -98,6 +98,7 @@
 #if TULIP_USB_UVC
 #include "esp_timer.h"
 #include "driver/jpeg_encode.h"
+#include "esp_heap_caps.h"
 #endif
 
 #define TAG "tulip_usbd"
@@ -133,7 +134,7 @@ int tulip_tusb_printf(const char *fmt, ...)
         || !strncmp(line, "on EP", 5) || !strncmp(line, "  0000:", 7)
         || !strncmp(line, "  CDC", 5) || !strncmp(line, "CDC control", 11)
         || !strncmp(line, "  MSC", 5) || !strncmp(line, "  AUDIO", 7)
-        || !strncmp(line, "  MIDI", 6))
+        || !strncmp(line, "  MIDI", 6) || !strncmp(line, "  VIDEO xfer", 12))
         return n;
     portENTER_CRITICAL(&tlog_mux);
     for (int i = 0; i < n; i++)
@@ -219,15 +220,27 @@ uint16_t tulip_uac_desc_len;          /* the audio driver reads this: cfg header
 #else
 #define TULIP_PANEL TULIP_WIDE
 #endif
-#if TULIP_PANEL == TULIP_WIDE
-#define UVC_W 1920
-#define UVC_H 480
-#else
-#define UVC_W 1024
-#define UVC_H 600
-#endif
-#define UVC_FPS         30
-#define UVC_INTERVAL    (10000000 / UVC_FPS)      /* 100 ns units */
+/* THE CAMERA IS A WINDOW, NOT THE SCREEN. What goes out is a rectangle
+ * of the framebuffer -- position, size, quality and rate all chosen by
+ * the app that asked for it (tulip.usb_display) and carried into the
+ * descriptor at start(); the whole panel is the degenerate case and not
+ * a useful one, since a computer can run Tulip itself. Small is the
+ * point: the encoder's time and the wire's bytes both scale with
+ * pixels, so a 320x240 window costs an eighth of a 1024x600 frame and
+ * runs at the panel's full rate for ~10% of a frame. */
+static int uvc_w = 320, uvc_h = 240;      /* the frame the host is told about */
+static volatile int uvc_x, uvc_y;         /* where on the screen it is cut from */
+#define UVC_FPS         30              /* the default; start(fps=) sets it */
+#define UVC_FPS_MIN     5               /* the slowest interval offered */
+/* THE INTERVAL RANGE IN THE DESCRIPTOR IS WHAT THE HOST MAY ASK FOR,
+ * and it used to be fixed at 30 fps: a host can pick from 15 to 30 and
+ * nothing faster, whatever usb_display(fps=60) said, so a 320x240
+ * window that costs 2 ms to encode ran at a third of the panel's
+ * rate. The fastest interval offered is the requested fps (and the
+ * default, since macOS asks for the default), the slowest UVC_FPS_MIN,
+ * the step one requested-interval so the range divides exactly. */
+static uint32_t uvc_fps_adv = UVC_FPS;    /* frames per second, 1..60 */
+#define UVC_INTERVAL    (10000000 / uvc_fps_adv)  /* 100 ns units */
 #define UVC_MAX_FRAME   (512 * 1024)              /* MJPEG ceiling, bytes */
 #define UVC_QUALITY     75              /* the default; c_usb.video_quality() */
 
@@ -424,11 +437,12 @@ static void build_desc(void)
         PUT(TUD_VIDEO_DESC_STD_VS(itf_uvc_vs, 0, 0, STR_UVC));
         PUT(TUD_VIDEO_DESC_CS_VS_INPUT(1, TULIP_UVC_VS_LEN, EP_UVC_IN, 0, 2, 0, 0, 0, 0));
         PUT(TUD_VIDEO_DESC_CS_VS_FMT_MJPEG(1, 1, 0, 1, 0, 0, 0, 0));
-        PUT(TUD_VIDEO_DESC_CS_VS_FRM_MJPEG_CONT(1, 0, UVC_W, UVC_H,
-                                                UVC_W * UVC_H * 16 * UVC_FPS / 8,
-                                                UVC_W * UVC_H * 16 * UVC_FPS,
+        PUT(TUD_VIDEO_DESC_CS_VS_FRM_MJPEG_CONT(1, 0, uvc_w, uvc_h,
+                                                uvc_w * uvc_h * 16 * UVC_FPS_MIN / 8,
+                                                uvc_w * uvc_h * 16 * uvc_fps_adv,
                                                 UVC_MAX_FRAME, UVC_INTERVAL,
-                                                UVC_INTERVAL, 2 * UVC_INTERVAL, UVC_INTERVAL));
+                                                UVC_INTERVAL, 10000000 / UVC_FPS_MIN,
+                                                UVC_INTERVAL));
         PUT(TUD_VIDEO_DESC_CS_VS_COLOR_MATCHING(VIDEO_COLOR_PRIMARIES_BT709,
                                                 VIDEO_COLOR_XFER_CH_BT709,
                                                 VIDEO_COLOR_COEF_SMPTE170M));
@@ -1184,6 +1198,17 @@ static jpeg_encoder_handle_t uvc_enc;
 static volatile uint32_t uvc_quality = UVC_QUALITY;
 static uint8_t *uvc_out;
 static size_t uvc_out_sz;
+/* THE WINDOW GOES THROUGH A STAGING COPY. The encoder wants width x
+ * height of contiguous RGB565 with no stride, and a rectangle cut out
+ * of the framebuffer has the screen's stride -- so each frame the
+ * window's rows are copied into a buffer of its own size (320x240 is
+ * 150 KB, a fraction of a millisecond) and that is what is encoded.
+ * The copy also freezes the window at one instant. The encoder syncs
+ * its input from cache itself (jpeg_encoder_process does the C2M
+ * msync), so plain memcpy is enough. Sized for the window at start()
+ * and reallocated when the size changes. */
+static uint8_t *uvc_stage;
+static size_t uvc_stage_sz;
 static volatile bool uvc_on;
 static volatile bool uvc_in_flight;     /* a frame handed to the driver, not yet sent */
 /* THE SHUTTER IS PACED, because the wire is faster than the tick. A
@@ -1196,7 +1221,14 @@ static volatile bool uvc_in_flight;     /* a frame handed to the driver, not yet
  * lower still: at 15 fps the camera costs the frame loop 11%. */
 static uint32_t uvc_interval_us = 1000000 / UVC_FPS;   /* what the host asked */
 static uint32_t uvc_cap_us;                             /* video_rate(): 0 = the host's */
-static int64_t uvc_last_us;
+/* WHEN THE NEXT FRAME IS DUE, and it advances by the interval rather
+ * than from the moment a frame went. The shutter is the 60 Hz tick, so
+ * "at least 33.3 ms since the last" is only ever satisfied on the THIRD
+ * tick (49.5 ms) -- measured: a host asking 30 fps got 20. Owing the
+ * next frame at due + gap makes the gaps alternate 2 and 3 ticks and
+ * the average the rate asked for; a stall longer than a gap re-anchors
+ * rather than banking a burst. */
+static int64_t uvc_due_us;
 
 static bool uvc_encoder_up(void)
 {
@@ -1225,13 +1257,13 @@ static void uvc_push(void)
         return;
     int64_t now = esp_timer_get_time();
     uint32_t gap = uvc_cap_us > uvc_interval_us ? uvc_cap_us : uvc_interval_us;
-    if ((uint64_t)(now - uvc_last_us) < gap)
+    if (now < uvc_due_us)
         return;
-    uvc_last_us = now;
+    uvc_due_us = (now - uvc_due_us > (int64_t)gap) ? now + gap : uvc_due_us + gap;
     int32_t stride = 0;
-    int w = 0, h = 0;
-    const void *fb = tulip_p4_fb(&stride, &w, &h);
-    if (fb == NULL || w != UVC_W || h != UVC_H || stride != UVC_W * 2) {
+    int fw = 0, fh = 0;
+    const uint8_t *fb = tulip_p4_fb(&stride, &fw, &fh);
+    if (fb == NULL || uvc_w > fw || uvc_h > fh) {
         S.uvc_fail++;
         return;
     }
@@ -1239,16 +1271,40 @@ static void uvc_push(void)
         S.uvc_fail++;
         return;
     }
+    /* the window, clamped onto the screen (video_window() may move it
+     * live and is not told the screen's size) */
+    int x = uvc_x, y = uvc_y;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x + uvc_w > fw) x = fw - uvc_w;
+    if (y + uvc_h > fh) y = fh - uvc_h;
+    const uint8_t *src = fb;
+    size_t need = (size_t)uvc_w * uvc_h * 2;
+    if (!(x == 0 && y == 0 && uvc_w == fw && stride == fw * 2)) {
+        if (uvc_stage_sz < need) {
+            free(uvc_stage);
+            uvc_stage = heap_caps_malloc(need, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            uvc_stage_sz = uvc_stage ? need : 0;
+            if (!uvc_stage) {
+                S.uvc_fail++;
+                return;
+            }
+        }
+        size_t row = (size_t)uvc_w * 2;
+        for (int r = 0; r < uvc_h; r++)
+            memcpy(uvc_stage + r * row, fb + (size_t)(y + r) * stride + (size_t)x * 2, row);
+        src = uvc_stage;
+    }
     jpeg_encode_cfg_t cfg = {
         .src_type = JPEG_ENCODE_IN_FORMAT_RGB565,
         .sub_sample = JPEG_DOWN_SAMPLING_YUV422,
         .image_quality = uvc_quality,
-        .width = (uint32_t)w,
-        .height = (uint32_t)h,
+        .width = (uint32_t)uvc_w,
+        .height = (uint32_t)uvc_h,
     };
     uint32_t n = 0;
     int64_t t0 = esp_timer_get_time();
-    esp_err_t err = jpeg_encoder_process(uvc_enc, &cfg, fb, (uint32_t)(w * h * 2),
+    esp_err_t err = jpeg_encoder_process(uvc_enc, &cfg, src, (uint32_t)need,
                                          uvc_out, (uint32_t)uvc_out_sz, &n);
     S.uvc_encode_us = (uint32_t)(esp_timer_get_time() - t0);
     if (err != ESP_OK || n == 0) {
@@ -1276,7 +1332,7 @@ int tud_video_commit_cb(uint_fast8_t ctl_idx, uint_fast8_t stm_idx,
     /* dwFrameInterval is in 100 ns units; 0 would mean "as fast as you
      * like", which is the mistake above, so it falls back to the default */
     uvc_interval_us = parameters->dwFrameInterval ? parameters->dwFrameInterval / 10
-                                                   : 1000000 / UVC_FPS;
+                                                   : 1000000 / uvc_fps_adv;
     uvc_on = true;
     uvc_in_flight = false;
     return VIDEO_ERROR_NONE;
@@ -1641,6 +1697,12 @@ static mp_obj_t c_usb_config(void)
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_quality), MP_OBJ_NEW_SMALL_INT(uvc_quality));
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_fps),
                       MP_OBJ_NEW_SMALL_INT(uvc_cap_us ? 1000000 / uvc_cap_us : 0));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_host_fps),
+                      MP_OBJ_NEW_SMALL_INT(uvc_interval_us ? 1000000 / uvc_interval_us : 0));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_x), MP_OBJ_NEW_SMALL_INT(uvc_x));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_y), MP_OBJ_NEW_SMALL_INT(uvc_y));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_w), MP_OBJ_NEW_SMALL_INT(uvc_w));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_h), MP_OBJ_NEW_SMALL_INT(uvc_h));
 #else
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_quality), MP_OBJ_NEW_SMALL_INT(0));
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_fps), MP_OBJ_NEW_SMALL_INT(0));
@@ -1656,7 +1718,8 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_usb_config_obj, c_usb_config);
  * is offered whenever it is built. Calling it again re-enumerates. */
 static mp_obj_t c_usb_start(size_t n_args, const mp_obj_t *pos, mp_map_t *kw)
 {
-    enum { ARG_cdc, ARG_midi, ARG_audio_out, ARG_audio_in, ARG_video, ARG_quality, ARG_fps };
+    enum { ARG_cdc, ARG_midi, ARG_audio_out, ARG_audio_in, ARG_video, ARG_quality, ARG_fps,
+           ARG_x, ARG_y, ARG_w, ARG_h };
     static const mp_arg_t allowed[] = {
         {MP_QSTR_cdc, MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = true}},
         {MP_QSTR_midi, MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = true}},
@@ -1665,6 +1728,13 @@ static mp_obj_t c_usb_start(size_t n_args, const mp_obj_t *pos, mp_map_t *kw)
         {MP_QSTR_video, MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = false}},
         {MP_QSTR_quality, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = UVC_QUALITY_DEFAULT}},
         {MP_QSTR_fps, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 30}},
+        /* the camera's window: where on the screen, and how big (the
+         * size is what the host is told, so it needs the re-enumeration
+         * this call is; the position may move live, video_window()) */
+        {MP_QSTR_x, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 0}},
+        {MP_QSTR_y, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 0}},
+        {MP_QSTR_w, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 320}},
+        {MP_QSTR_h, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 240}},
     };
     mp_arg_val_t a[MP_ARRAY_SIZE(allowed)];
     mp_arg_parse_all(n_args, pos, kw, MP_ARRAY_SIZE(allowed), allowed, a);
@@ -1682,6 +1752,25 @@ static mp_obj_t c_usb_start(size_t n_args, const mp_obj_t *pos, mp_map_t *kw)
     uvc_quality = (uint32_t)(q < 1 ? 1 : q > 100 ? 100 : q);
     mp_int_t fps = a[ARG_fps].u_int;
     uvc_cap_us = fps > 0 ? (uint32_t)(1000000 / fps) : 0;
+    uvc_fps_adv = fps < 1 ? UVC_FPS : fps > 60 ? 60 : (uint32_t)fps;
+    /* the JPEG engine works in 16x8 blocks for 4:2:2, so the window is
+     * rounded DOWN to them (a caller asking for 300 wide gets 288 and
+     * is told so by config()); the screen bounds it */
+    int32_t stride = 0;
+    int fw = 1024, fh = 600;
+    if (tulip_p4_fb(&stride, &fw, &fh) == NULL) {
+        fw = 1024;
+        fh = 600;
+    }
+    mp_int_t w = a[ARG_w].u_int & ~15, h = a[ARG_h].u_int & ~7;
+    if (w < 16) w = 16;
+    if (h < 8) h = 8;
+    if (w > fw) w = fw & ~15;
+    if (h > fh) h = fh & ~7;
+    uvc_w = (int)w;
+    uvc_h = (int)h;
+    uvc_x = (int)a[ARG_x].u_int;
+    uvc_y = (int)a[ARG_y].u_int;
 #endif
     usb_gadget_start(&c);
 #else
@@ -1721,16 +1810,40 @@ static mp_obj_t c_usb_host(void)
     mp_obj_t list = mp_obj_new_list(0, NULL);
     for (int i = 0; i < n; i++) {
         const char *kind = usb_input_kind_name(devs[i].kind);
-        mp_obj_t t[4] = {
+        const char *note = devs[i].idle ? "idle: the host port is out of channels" : "";
+        mp_obj_t t[5] = {
             mp_obj_new_str(kind, strlen(kind)),
             MP_OBJ_NEW_SMALL_INT(devs[i].vid), MP_OBJ_NEW_SMALL_INT(devs[i].pid),
             MP_OBJ_NEW_SMALL_INT(devs[i].addr),
+            mp_obj_new_str(note, strlen(note)),
         };
-        mp_obj_list_append(list, mp_obj_new_tuple(4, t));
+        mp_obj_list_append(list, mp_obj_new_tuple(5, t));
     }
     return list;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_usb_host_obj, c_usb_host);
+
+/* c_usb.video_window(x, y) -> (x, y, w, h): move the camera's window on
+ * the screen, live -- the host sees the same frame size, so no
+ * re-enumeration; the size is start()'s business. Clamped to the screen
+ * at the next shutter. */
+static mp_obj_t c_usb_video_window(size_t n_args, const mp_obj_t *args)
+{
+#if TULIP_USB_UVC
+    if (n_args >= 2) {
+        uvc_x = (int)mp_obj_get_int(args[0]);
+        uvc_y = (int)mp_obj_get_int(args[1]);
+    }
+    mp_obj_t t[4] = {MP_OBJ_NEW_SMALL_INT(uvc_x), MP_OBJ_NEW_SMALL_INT(uvc_y),
+                     MP_OBJ_NEW_SMALL_INT(uvc_w), MP_OBJ_NEW_SMALL_INT(uvc_h)};
+    return mp_obj_new_tuple(4, t);
+#else
+    (void)n_args;
+    (void)args;
+    return mp_const_none;
+#endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_usb_video_window_obj, 0, 2, c_usb_video_window);
 
 /* c_usb.video_rate(fps=None) -> the camera's ceiling in frames per
  * second, and sets it when given: the shutter never fires faster than
@@ -1787,6 +1900,7 @@ static const mp_rom_map_elem_t c_usb_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_log), MP_ROM_PTR(&c_usb_log_obj)},
     {MP_ROM_QSTR(MP_QSTR_video_tick), MP_ROM_PTR(&c_usb_video_tick_obj)},
     {MP_ROM_QSTR(MP_QSTR_video_rate), MP_ROM_PTR(&c_usb_video_rate_obj)},
+    {MP_ROM_QSTR(MP_QSTR_video_window), MP_ROM_PTR(&c_usb_video_window_obj)},
     {MP_ROM_QSTR(MP_QSTR_video_quality), MP_ROM_PTR(&c_usb_video_quality_obj)},
     {MP_ROM_QSTR(MP_QSTR_start), MP_ROM_PTR(&c_usb_start_obj)},
     {MP_ROM_QSTR(MP_QSTR_config), MP_ROM_PTR(&c_usb_config_obj)},

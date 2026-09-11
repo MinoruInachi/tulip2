@@ -23,6 +23,10 @@ try:
     from c_usb import video_tick as usb_video   # ...and its camera's shutter
 except ImportError:
     usb_video = None
+try:
+    from c_panel import mouse as _mouse         # a USB mouse's pointer, device only
+except ImportError:
+    _mouse = None
 
 # FROM ui.py, NEVER A SECOND COPY. These two numbers were written down
 # here as well, and a screen size held in two places is one that drifts:
@@ -1216,6 +1220,114 @@ def cv_in(channel=0):
     return fn(channel)
 
 
+def _usb_classes():
+    """the gadget's switches, as prefs say -- what start() is handed"""
+    import prefs
+    return dict(cdc=bool(prefs.get("usb_cdc")), midi=bool(prefs.get("usb_midi")),
+                audio_out=bool(prefs.get("usb_audio_out")),
+                audio_in=bool(prefs.get("usb_audio_in")))
+
+
+# A MOUSE POINTER, drawn here and nowhere else. The driver keeps the
+# position and the panel port has already turned the buttons into
+# touches, so all that is left is the arrow: one ARGB sprite, the
+# classic shape drawn once at first sight, moved when the pointer
+# moves and re-fronted then (detach + add puts it above whatever an
+# app or the bar added since). It sits ONE PIXEL down and right of the
+# hotspot, so the pixel the click lands on is never the arrow's own --
+# a hit walks up from the topmost node, and a sprite with no handler
+# under the finger would swallow the tap.
+_ARROW = ("B...........", "BB..........", "BWB.........", "BWWB........",
+          "BWWWB.......", "BWWWWB......", "BWWWWWB.....", "BWWWWWWB....",
+          "BWWWWWWWB...", "BWWWWWWWWB..", "BWWWWWWWWWB.", "BWWWWWWBBBBB",
+          "BWWWBWWB....", "BWWB.BWWB...", "BWB..BWWB...", "BB....BWWB..",
+          "B.....BWWB..", ".......BB...")
+_ptr = None                  # [sprite, x, y, shown]
+
+
+def _mouse_tick():
+    global _ptr
+    m = _mouse()
+    if m is None:
+        if _ptr is not None and _ptr[3]:
+            _ptr[0].hidden = True
+            _ptr[3] = False
+        return
+    x, y = m[0], m[1]
+    if _ptr is None:
+        img = surfer.image_new(len(_ARROW[0]), len(_ARROW), 1)   # ARGB: transparent
+        black, white = surfer.rgb(0, 0, 0), surfer.rgb(255, 255, 255)
+        for r, row in enumerate(_ARROW):
+            for c, ch in enumerate(row):
+                if ch != ".":
+                    img.fill(black if ch == "B" else white, c, r, 1, 1)
+        img.flush()
+        spr = surfer.sprite(img, x + 1, y + 1)
+        surfer.screen().add(spr)
+        _ptr = [spr, x, y, True]
+        return
+    spr = _ptr[0]
+    if not _ptr[3]:
+        spr.hidden = False
+        _ptr[3] = True
+    if x != _ptr[1] or y != _ptr[2]:
+        _ptr[1], _ptr[2] = x, y
+        spr.x_pos = x + 1          # NOT node.move(): that is the textinput's caret
+        spr.y_pos = y + 1
+        spr.detach()
+        surfer.screen().add(spr)
+
+
+_usb_display = None          # (screen, x, y, w, h) while a window is broadcast
+
+
+def usb_display(x=None, y=0, w=320, h=240, quality=75, fps=60):
+    """Broadcast a WINDOW of this screen as a USB camera. Returns the
+    (x, y, w, h) actually used, or None on a build with no gadget.
+
+        tulip.usb_display(40, 60)                  # a 320x240 window at 40,60
+        tulip.usb_display(40, 60, 640, 480, quality=60, fps=30)
+        tulip.usb_display()                        # ...off again
+
+    Draw into that rectangle with the ordinary surfer calls and it goes
+    out over the gadget port as `Tulip 5 Screen`, an MJPEG camera any
+    video app can open. THE WINDOW IS THE POINT: the encoder's time and
+    the wire's bytes scale with pixels, so a 320x240 window at 60 fps
+    costs the machine about a tenth of a frame where the whole panel
+    cost half of one at 30. Small is where a video-effect instrument
+    lives; a computer that wants the whole screen can run Tulip itself.
+
+    ONE CAMERA. Calling it again -- from this app or another -- replaces
+    the window, since the frame SIZE is in the descriptor the computer
+    enumerated and a change re-enumerates the port (a second or so; the
+    position alone can move live through c_usb.video_window). The window
+    belongs to the app on screen when it asked: it goes when that app
+    quits, so nothing has to remember to turn it off, and `closing` may
+    call `usb_display()` to be explicit. The size rounds DOWN to the
+    JPEG engine's 16x8 blocks."""
+    global _usb_display
+    try:
+        import c_usb
+    except ImportError:
+        return None
+    if x is None or x is False:
+        if _usb_display is not None:
+            _usb_display = None
+            c_usb.start(**_usb_classes())
+        return None
+    c_usb.start(video=True, quality=int(quality), fps=int(fps),
+                x=int(x), y=int(y), w=int(w), h=int(h), **_usb_classes())
+    cfg = c_usb.config()
+    _usb_display = (ui.current(), cfg["x"], cfg["y"], cfg["w"], cfg["h"])
+    return _usb_display[1:]
+
+
+def _usb_display_poll():
+    """the host tick: a broadcast whose app has quit is turned off"""
+    if _usb_display is not None and not _usb_display[0].running:
+        usb_display()
+
+
 def screenshot(path=None, app=False, max_w=None, max_h=None, replace=False):
     """Save a PNG of the screen. Returns the path it wrote.
 
@@ -1644,13 +1756,7 @@ def main():
     # a reason a machine fails to boot.
     try:
         import c_usb
-        c_usb.start(cdc=bool(prefs.get("usb_cdc")),
-                    midi=bool(prefs.get("usb_midi")),
-                    audio_out=bool(prefs.get("usb_audio_out")),
-                    audio_in=bool(prefs.get("usb_audio_in")),
-                    video=bool(prefs.get("usb_video")),
-                    quality=int(prefs.get("usb_video_quality") or 75),
-                    fps=int(prefs.get("usb_video_fps") or 30))
+        c_usb.start(**_usb_classes())
     except Exception:          # noqa: BLE001 -- see above
         pass
     ui.FONT_SMALL = prefs.get("font_small")
@@ -1782,6 +1888,10 @@ def main():
     task.reset()      # Ctrl-D dropped every generator; don't step the dead
 
     wifi.start()
+    # the launcher's scan of the drawer, a module a frame, a moment after
+    # the console is up -- so the first tap on the tulip button opens the
+    # list as fast as every later one (ui.warm_launcher)
+    task.after(1500, lambda: task.run(ui.warm_launcher()))
 
     for note in boot_notes:
         console.write(note + "\n")
@@ -1935,6 +2045,9 @@ def main():
         # the UVC section). A no-op unless a computer is watching.
         if usb_video is not None:
             usb_video()
+            _usb_display_poll()
+        if _mouse is not None:
+            _mouse_tick()
         t1 = time.ticks_us() if prof else 0
         console.sync_bar()
         # Incoming MIDI, drained from the driver's ring and handed to

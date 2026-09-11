@@ -23,7 +23,24 @@ Except:
 * Add a **4 port USB hub chip** like CH334F connected to the FS USB host
   port on the P4X — pins 26/27 — with two host-powered FS USB-C ports on
   the board and header pins for the other two to connect to internal
-  devices
+  devices.
+  **A NOTE ON HOW MANY DEVICES THAT PORT CAN ACTUALLY DRIVE (2026-09-11).**
+  The P4X's Full-Speed OTG controller has EIGHT host channels, fixed in
+  the silicon (the DWC core reports it in GHWCFG2; ESP-IDF only reads
+  it), and ESP-IDF's host stack spends one channel per pipe for the
+  pipe's whole life: every device's control pipe plus every claimed
+  endpoint. The hub itself costs two (control + its interrupt IN), a
+  keyboard two, a mouse two, and a USB-MIDI device with IN and OUT
+  three. Measured on the bench: hub + keyboard + mouse + a Minilab is
+  nine, and the last to enumerate is refused (`No more HCD channels
+  available`); the firmware now drops the mouse in favour of the MIDI
+  device and says so in settings. So **two devices plus the hub is the
+  honest budget** unless IDF's HCD grows per-transfer channel
+  scheduling (Linux's dwc2 does this; IDF's does not). If that never
+  changes, a 2-port hub is the truthful part for the FS port — four
+  ports would advertise a capacity the silicon has not got. The HS OTG
+  has sixteen channels but is the gadget port, and IDF has no
+  Transaction Translator, so a HS hub there could not carry FS devices.
 * We don't need the UART1, or UART3-IN jacks
 
 ## Plus: the AMYboard 1.5 analog section
@@ -45,7 +62,9 @@ USB/UART, battery port, GPIO header, and sd card slot.
 ## Resulting Tulip5 / AMYboard2 feature set
 
 * 4 port USB host: two exposed, two internal (for keyboard, USB MIDI,
-  joystick, mouse)
+  joystick, mouse) — but see the channel note above: the FS controller
+  drives at most two of those at once beside the hub, so a 2-port hub
+  may be the right part
 * 1 port USB gadget port: tinyusb combined CDC/serial, MIDI, maybe audio
 * 1 port USB serial programming port with DTR/RTS, JTAG
 * I2C jack

@@ -1122,7 +1122,7 @@ class Settings(ui.App):
         # The gadget switches are prefs; save() hands them to
         # c_usb.start(), which rebuilds the port's descriptor and
         # re-enumerates, so the computer sees the new set without a
-        # reboot. The other two sections only READ, refreshed on a slow
+        # reboot. The camera is NOT one of them: tulip.usb_display. The other two sections only READ, refreshed on a slow
         # cadence: what is on a bus is not something this app changes.
         # None of it exists on the desktop or the web, and every section
         # says so rather than drawing dead controls. The gadget column is
@@ -1136,8 +1136,7 @@ class Settings(ui.App):
         usb_rows = (("usb_cdc", "Serial (CDC) - REPL"),
                     ("usb_midi", "MIDI"),
                     ("usb_audio_out", "Audio out from Tulip to your computer"),
-                    ("usb_audio_in", "Audio in from your computer to Tulip"),
-                    ("usb_video", "Video capture (will slow down Tulip)"))
+                    ("usb_audio_in", "Audio in from your computer to Tulip"))
         self.usb_boxes = {}
         uy = 44
         for key, text in usb_rows:
@@ -1150,61 +1149,33 @@ class Settings(ui.App):
             cb.callback = on_box
             self.usb_boxes[key] = cb
             uy += 30
-        # the camera's two knobs, FOUR STOPS EACH rather than a slider: a
-        # JPEG quality and a frame rate are numbers nobody tunes to the
-        # unit, and a radio says which stop is on. Both act live.
-        QUALITIES = (25, 50, 75, 100)
-        RATES = (5, 10, 20, 30)
-        qy = uy + 10
-        dev_p.add(surfer.label("video quality", DV_X + 36, qy + 2, DIM, FONT_SMALL))
-        q_rad = surfer.radio(DV_X + 150, qy, tuple(str(q) for q in QUALITIES), False)
-        dev_p.add(q_rad)
-        fy = qy + 36
-        dev_p.add(surfer.label("video fps", DV_X + 36, fy + 2, DIM, FONT_SMALL))
-        f_rad = surfer.radio(DV_X + 150, fy, tuple(str(f) for f in RATES), False)
-        dev_p.add(f_rad)
-
-        def nearest(stops, v):
-            best = 0
-            for i, st in enumerate(stops):
-                if abs(st - v) < abs(stops[best] - v):
-                    best = i
-            return best
-
-        def set_q(i):
-            q = QUALITIES[i]
-            prefs.set("usb_video_quality", q)
-            if c_usb is not None:
-                c_usb.video_quality(q)
-
-        def set_f(i):
-            f = RATES[i]
-            prefs.set("usb_video_fps", f)
-            if c_usb is not None:
-                c_usb.video_rate(f)
-        q_rad.callback = set_q
-        f_rad.callback = set_f
-        self.usb_radios = (q_rad, f_rad)
+        # THE CAMERA IS NOT HERE, on purpose: it is an app's request for
+        # a window of its own screen (tulip.usb_display), not a setting
+        # about the machine -- whole-screen mirroring costs half a frame
+        # and a computer that wants Tulip can run Tulip.
+        dev_p.add(surfer.label("video: an app asks for it (tulip.usb_display)",
+                               DV_X, uy + 6, DIM, FONT_SMALL))
 
         def usb_show():
             """the prefs into the widgets (at build, and after defaults)"""
             for key, cb in self.usb_boxes.items():
                 cb.value = bool(prefs.get(key))
-            q_rad.value = nearest(QUALITIES, int(prefs.get("usb_video_quality") or 75))
-            f_rad.value = nearest(RATES, int(prefs.get("usb_video_fps") or 30))
         usb_show()
 
         def usb_apply():
             """after a save: the port re-enumerates with the saved set"""
             if c_usb is None:
                 return
+            # the camera, if an app has one up, survives the switch: its
+            # window is what the host was told, and start() keeps it
+            cfg = c_usb.config()
             c_usb.start(cdc=bool(prefs.get("usb_cdc")),
                         midi=bool(prefs.get("usb_midi")),
                         audio_out=bool(prefs.get("usb_audio_out")),
                         audio_in=bool(prefs.get("usb_audio_in")),
-                        video=bool(prefs.get("usb_video")),
-                        quality=int(prefs.get("usb_video_quality") or 75),
-                        fps=int(prefs.get("usb_video_fps") or 30))
+                        video=bool(cfg.get("video")), quality=cfg.get("quality") or 75,
+                        fps=cfg.get("fps") or 30, x=cfg.get("x") or 0, y=cfg.get("y") or 0,
+                        w=cfg.get("w") or 320, h=cfg.get("h") or 240)
         self.usb_apply = usb_apply
 
         # ---- the HOST port: read only
@@ -1215,7 +1186,7 @@ class Settings(ui.App):
         for l in host_lbls:
             dev_p.add(l)
         HOST_WORDS = {"keyboard": "keyboard", "gamepad": "gamepad (XInput)",
-                      "mouse": "mouse (not driven yet)",
+                      "mouse": "mouse (pointer; left = touch, right = second finger)",
                       "midi": "MIDI device (plays AMY; hears MIDI out)",
                       "hid": "HID device (not a boot keyboard)",
                       "audio": "audio device", "storage": "storage device",
@@ -1225,8 +1196,10 @@ class Settings(ui.App):
             if c_usb is None:
                 rows = ["not on this build"]
             else:
-                rows = ["%s  %04x:%04x" % (HOST_WORDS.get(k, k), vid, pid)
-                        for k, vid, pid, _a in c_usb.host()] or ["nothing plugged in"]
+                rows = ["%s  %04x:%04x%s" % (HOST_WORDS.get(k, k), vid, pid,
+                                              (" - " + row[4]) if len(row) > 4 and row[4] else "")
+                        for row in c_usb.host()
+                        for k, vid, pid in (row[:3],)] or ["nothing plugged in"]
             self.host_rows = rows
             for i, l in enumerate(host_lbls):
                 l.set_text(rows[i] if i < len(rows) else "")

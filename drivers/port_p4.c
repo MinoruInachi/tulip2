@@ -630,6 +630,50 @@ static int touch_poll_multi_held(surf_touch_pt *out, int max)
     return n;
 }
 
+static bool touch_poll(int16_t *x, int16_t *y);
+
+/* THE MOUSE IS TWO FINGERS. The USB driver holds a pointer in screen
+ * pixels; here its left button is a contact at the pointer and its
+ * right button a SECOND contact at the same spot -- ids 250 and 251,
+ * above anything the GT911 tracks -- so a click is a tap, a drag is a
+ * drag, and a right-click is a second finger down for whatever an app
+ * makes of two. Merged into both of the hal's feeds: the single-pointer
+ * poll (a panel finger wins) and the multitouch list (appended). */
+#define MOUSE_ID_L 250
+#define MOUSE_ID_R 251
+
+static bool touch_poll_with_mouse(int16_t *x, int16_t *y)
+{
+    if (touch_poll(x, y))
+        return true;
+    int mx, my;
+    uint8_t b;
+    if (usb_input_mouse(&mx, &my, &b) && (b & 1)) {
+        *x = (int16_t)mx;
+        *y = (int16_t)my;
+        return true;
+    }
+    return false;
+}
+
+static int touch_poll_multi_held(surf_touch_pt *out, int max);
+
+static int touch_poll_multi_with_mouse(surf_touch_pt *out, int max)
+{
+    int n = touch_poll_multi_held(out, max);
+    if (n < 0)
+        n = 0;
+    int mx, my;
+    uint8_t b;
+    if (usb_input_mouse(&mx, &my, &b)) {
+        if ((b & 1) && n < max)
+            out[n++] = (surf_touch_pt){(int16_t)mx, (int16_t)my, MOUSE_ID_L};
+        if ((b & 2) && n < max)
+            out[n++] = (surf_touch_pt){(int16_t)mx, (int16_t)my, MOUSE_ID_R};
+    }
+    return n;
+}
+
 static bool touch_poll(int16_t *x, int16_t *y)
 {
     if (!P.touch)
@@ -690,6 +734,7 @@ const surf_hal *surfer_port_init(int16_t w, int16_t h, bool single_buffer)
         return NULL;
     touch_init();  /* soft-fail: keyboard-only still works */
     usb_input_init();   /* USB driver pushes into surfer's feed API */
+    usb_input_mouse_bounds(SCREEN_W, SCREEN_H);   /* ...and its pointer stays on the screen */
     qwstpad_init();     /* ...so does the i2c gamepad, on the same API */
     minijoy_init();     /* ...and the i2c thumbstick, on the same bus */
     /* ...and the OTHER USB port, the High-Speed one, is a DEVICE: a
@@ -709,8 +754,8 @@ const surf_hal *surfer_port_init(int16_t w, int16_t h, bool single_buffer)
                                  * and 270 the hal turns it on the way out */
         .h = SCREEN_H,
         .rotation = PANEL_ROT,
-        .touch_poll = touch_poll,
-        .touch_poll_multi = touch_poll_multi_held,
+        .touch_poll = touch_poll_with_mouse,
+        .touch_poll_multi = touch_poll_multi_with_mouse,
         .single_buffer = single_buffer,
     };
     p4_hal = surf_hal_p4_init(&cfg);
@@ -868,6 +913,19 @@ static mp_obj_t c_panel_touch(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_touch_obj, c_panel_touch);
 
+/* c_panel.mouse() -> (x, y, buttons) while a USB mouse is on the host
+ * port, None otherwise. tulip.py draws the pointer from it. */
+static mp_obj_t c_panel_mouse(void)
+{
+    int x, y;
+    uint8_t b;
+    if (!usb_input_mouse(&x, &y, &b))
+        return mp_const_none;
+    mp_obj_t t[3] = {MP_OBJ_NEW_SMALL_INT(x), MP_OBJ_NEW_SMALL_INT(y), MP_OBJ_NEW_SMALL_INT(b)};
+    return mp_obj_new_tuple(3, t);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_mouse_obj, c_panel_mouse);
+
 /* The dimmest level that still LIGHTS. Published rather than duplicated
  * in Python, because a slider that runs 0..1 against a floor of 0.2
  * spends its bottom fifth doing nothing — a dead zone reads as a broken
@@ -923,6 +981,7 @@ static const mp_rom_map_elem_t c_panel_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_pwm), MP_ROM_PTR(&c_panel_pwm_obj)},
     {MP_ROM_QSTR(MP_QSTR_size), MP_ROM_PTR(&c_panel_size_obj)},
     {MP_ROM_QSTR(MP_QSTR_touch), MP_ROM_PTR(&c_panel_touch_obj)},
+    {MP_ROM_QSTR(MP_QSTR_mouse), MP_ROM_PTR(&c_panel_mouse_obj)},
     {MP_ROM_QSTR(MP_QSTR_floor), MP_ROM_PTR(&c_panel_floor_obj)},
     {MP_ROM_QSTR(MP_QSTR_ppa), MP_ROM_PTR(&c_panel_ppa_obj)},
     {MP_ROM_QSTR(MP_QSTR_ppa_wedge), MP_ROM_PTR(&c_panel_ppa_wedge_obj)},

@@ -1593,18 +1593,27 @@ still show up as just a MIDI interface.
 import c_usb
 c_usb.classes()       # ("cdc", "midi", "audio", "msc", "uvc") — what this BUILD can do
 c_usb.config()        # what is switched ON: {"cdc", "midi", "audio_out", "audio_in",
-                      #   "video", "msc", "quality", "fps", "started"}
+                      #   "video", "msc", "quality", "fps", "host_fps", "x", "y", "w",
+                      #   "h", "started"} -- fps is the ceiling asked for and what the
+                      #   descriptor offers as fastest; host_fps what the computer chose
 c_usb.start(cdc=True, midi=True, audio_out=True, audio_in=False,
-            video=True, quality=75, fps=30)   # a new set: re-enumerates (~1 s)
+            video=True, quality=75, fps=60, x=40, y=80, w=320, h=240)
+                      # a new set: re-enumerates (~1 s). Apps use tulip.usb_display instead
 c_usb.status()        # {"mounted", "speed", "cdc", "midi", "capture", "playback", "video"}
 c_usb.stats()         # counters since boot; what matters is what was DROPPED
 c_usb.cdc()           # the stream os.dupterm() holds (tulip.py does this at boot)
 c_usb.video_quality(60)   # the camera's JPEG quality, 1..100, live
 c_usb.video_rate(15)      # ...and its frame ceiling; 0 = whatever the host asked
+c_usb.video_window(x, y)  # move the camera's window on the screen, live
 c_usb.host()          # what is on the Tulip's OWN host port:
-                      #   [("keyboard", vid, pid, addr), ("midi", ...), ...]
+                      #   [("keyboard", vid, pid, addr, note), ("midi", ...), ...]
+                      # note is "" or why a device is idle: the FS host controller
+                      # has 8 channels (hub 2, keyboard 2, mouse 2, MIDI in+out 3),
+                      # and a MIDI device outranks the mouse when they do not fit
                       # a USB-MIDI device there plays AMY and hears midi.send();
-                      # stats() counts it as host_midi_in / host_midi_out
+                      # stats() counts it as host_midi_in / host_midi_out.
+                      # a mouse draws a pointer: left button is a touch, right a
+                      # second finger, the wheel is surfer.wheel(); c_panel.mouse()
 c_usb.log()           # tinyusb's own log, for a control request a host refused
 
 share                 # the flash drawer goes to the computer as a disk
@@ -1629,15 +1638,40 @@ after `share` has unmounted it here, and it is this machine's again
 the moment the computer ejects it -- two filesystems writing one FAT
 would corrupt it. A fresh board's drawer is FAT; a drawer from before
 that policy is LittleFS, which no computer mounts, and `share` says so
-and names `convert()`. The camera costs the machine about 8 ms per
-frame it sends — a game at 60 fps runs near 45 with it streaming at 30
-— which is why `usb_video` defaults OFF and why the tab offers an fps choice.
+and names `convert()`.
 
 The prefs behind the Devices tab, all in `tulip_settings.py`:
-`usb_cdc`, `usb_midi`, `usb_audio_out`, `usb_audio_in`, `usb_video`
-(booleans), `usb_video_quality` (1..100; the tab offers 25/50/75/100) and `usb_video_fps` (the tab offers 5/10/20/30).
-tulip.py hands them to `c_usb.start()` at boot; the tab's save does the
-same, and the computer sees the new set without a reboot.
+`usb_cdc`, `usb_midi`, `usb_audio_out`, `usb_audio_in`. tulip.py hands
+them to `c_usb.start()` at boot; the tab's save does the same, and the
+computer sees the new set without a reboot.
+
+### A window of your app as a USB camera
+
+```python
+import tulip
+tulip.usb_display(40, 80)                        # a 320x240 window at 40,80
+tulip.usb_display(40, 80, 640, 480, quality=60, fps=30)
+tulip.usb_display()                              # off
+```
+
+Call it from `build()`, then draw into that rectangle with the ordinary
+surfer calls: an image behind a sprite, shapes, text, anything. The
+computer on the gadget port sees a camera called `Tulip 5 Screen`
+showing that rectangle and nothing else, at the panel's own frame rate
+or the `fps` you cap it at. It returns the `(x, y, w, h)` used — the
+size rounds down to 16x8 blocks — or None on a desktop or the web,
+where there is no gadget port; `apps/lifetv.py` is the worked example.
+
+Small is the point. The encoder's time and the wire's bytes scale with
+pixels: a 320x240 window costs the machine about a tenth of a frame at
+60 fps, where the whole 1024x600 screen cost half of one at 30. Keep
+the controls outside the window and only the picture goes out.
+
+One camera at a time: a second call replaces the first and the port
+re-enumerates for a second, because the frame size is in what the
+computer enumerated. `c_usb.video_window(x, y)` moves the window
+without that. The window belongs to the app that asked and is switched
+off when that app quits; `closing` may call `usb_display()` to say so.
 
 ---
 

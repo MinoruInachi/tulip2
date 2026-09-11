@@ -5,6 +5,7 @@
 #ifndef TULIP_USB_INPUT_H
 #define TULIP_USB_INPUT_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 void usb_input_init(void);
@@ -13,6 +14,14 @@ void usb_input_init(void);
  * output hook is chained so it hears what AMY sends. Called once from
  * tulip_amy_start() after amy_start(), after usb_gadget_amy_up(). */
 void usb_input_amy_up(void);
+
+/* THE MOUSE, as a pointer in screen pixels plus its buttons (bit 0 left,
+ * 1 right, 2 middle); false when no mouse is on the port. The panel
+ * port reads it into surfer's touch feed and tulip.py draws the arrow.
+ * bounds() is what the position is clamped to -- the screen, once the
+ * port knows it. */
+bool usb_input_mouse(int *x, int *y, uint8_t *buttons);
+void usb_input_mouse_bounds(int w, int h);
 
 /* MIDI on the host port, counted: messages in, sysex dropped on the
  * way in, packets queued out, packets dropped for a full ring. */
@@ -35,6 +44,7 @@ enum {
 typedef struct {
     uint8_t  addr, kind;
     uint16_t vid, pid;
+    uint8_t  idle;      /* 1: enumerated, not driven -- the host port ran out of channels */
 } usb_input_dev_t;
 
 /* Copy the registry out; returns how many. Safe from any task. */

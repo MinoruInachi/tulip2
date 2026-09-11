@@ -869,6 +869,25 @@ test-taskbar` holds all three halves: a folder app in a drawer is
 listed, running it does not multiply it, and a stray main.py in the
 drawer does not hide the drawer.
 
+**THE FIRST TAP ON THE TULIP BUTTON TOOK A SECOND, and it was
+`utf8_text`.** is_app reads every source in the drawer once a session
+and the first launcher open paid for the lot in ONE frame — profiled
+on the P4X through a wrapper on every call the tap can reach (a tap
+injected from the REPL did not show it, because that REPL session had
+already warmed the cache by accident): 887 ms in the frame, 800 of it
+in is_app, and of THAT 604 ms was `utf8_text` walking 64 KB of source
+a byte at a time in Python, against 3 ms for `bytes.decode()`. The
+walk is stricter than MicroPython's decoder by exactly two classes of
+lead byte (C0/C1, F5..FF), which can never be continuation bytes — so
+decode() first, a `find()` per forbidden lead, and the walk only for a
+file that fails either; identical answers, checked under the real VM.
+`_declares_app` stops before stripping when neither marker is in the
+file at all (108 ms of split-and-find proving what one `in` says).
+What is left of the cold scan (~300 ms on that drawer) runs in
+`ui.warm_launcher()`, a generator `task.run()` steps a module a frame
+from 1.5 s after boot, so the first tap opens the list in the 64 ms
+every later one takes.
+
 `ui.modules()` is the scan (it also feeds the boot banner). **An app is
 one that follows the protocol**, decided by `is_app()` reading the source
 for `(ui.App)` or `ui.UIScreen(` — NOT by importing it, since importing
@@ -6145,7 +6164,7 @@ have to reboot to believe is one you stop trusting:
 | wifi | device only (`prefs.wifi_supported()`); the fields are what `wifi.start()` reads at boot, so saving them and rebooting is how a board joins a network |
 | world | the machine's TULIP WORLD account, moved here from the world app — the token is a PREF beside the wifi password, so this is its drawer. `ui.world_login()` opens this tab from anywhere (a game's "log in to save your high score!"), via `ui.open_settings(page)`: the ask is consumed in `frame()`, not `activate()`, because `present()` on the app already on screen returns early. The account fields are deliberately NOT in `fields` — that dict is saved to prefs wholesale, and a password does not belong in `tulip_settings.py`. Two textinput facts this tab bought, both now in the app's field helper: **surfer's focus flag only draws the caret** — `ti.key()` types regardless, so "feed every field and let focus sort it out" typed each keystroke into all three boxes at once (the app tracks ONE focused field and feeds it alone); and **a tap on the text row is dispatched to the textinput's own C caret handler**, never to a group underneath, so tap-to-focus goes on the textinput AND its plate group (the binding chains a Python on_touch after the caret move) |
 | update | whether a newer Tulip exists, and this machine's way of taking one. The PROTOCOL is `python/update.py` — one GET of the firmware mirror's `latest.json` (https://tulip5-firmware.vercel.app, no-store, written by release.yml every merge), `ui.version_tuple` both sides — and the page is only the asking and showing. **What the action button offers is what THIS machine can do**: web reloads (a reload IS the upgrade there, armed with reboot's two-tap since it loses the same things); a mac running from the .app downloads the notarized zip with a progress bar (net's `progress()`, drawn as ONE image repainted — a rect cannot be resized), verifies the sha, expands it and swaps itself via a /tmp script that waits for the process to die, then `raise SystemExit` — which passes the crash handler's net (it catches Exception, deliberately) and unwinds out of `import tulip`, ending the process the script is watching for. `TULIP_APP_DIR` (exported by launch.sh) is how update.py tells the .app from a `make run` checkout, and its validation is the guard on the DESTRUCTIVE half — nothing less than a real bundle with our binary in it may name itself the swap target. Machines that can only be told a sentence get the sentence with no button (the bar's a-control-that-can-only-do-nothing rule): a checkout git-pulls, a 16 MiB board flashes over USB (no room for A/B — the OTA story above), an iPhone waits on TestFlight. `update.mine()` is `worldnet.built_on` — the upload tag and the update check must never disagree about what version this machine is |
-| devices | three sections, and only the first is settable. **Tulip USB devices** is what a computer on the GADGET port sees — serial, MIDI, audio out (the Tulip's mix into the computer), audio in (the computer's audio into the mix) and video (the screen as a camera, with a quality radio — 25/50/75/100 — and an fps radio — 5/10/20/30 — live through `c_usb.video_quality/video_rate`; four stops each, because nobody tunes a JPEG quality to the unit and a radio says which stop is on) — as checkboxes over the `usb_*` prefs; the gadget column is the LEFT half of the page and the two reports below are the RIGHT, headed in the MID face; SAVE hands the set to `c_usb.start()`, which rebuilds the descriptor and re-enumerates, so the computer sees the new set without a reboot. **Tulip USB host** lists what is plugged into the Tulip's own host port from `c_usb.host()`, refreshed every half second while the tab is up (a mouse and a MIDI device are listed and say nothing drives them). **I2C** is `c_amy.i2c_scan()` on the shell bus and `c_panel.touch()` on the panel's, labelled where the address is known, scanned once on the tab EDGE — a scan is 112 probes and not something to do per frame. Every section degrades to a sentence on a build without the module, so the tab is never blank on the desktop |
+| devices | three sections, and only the first is settable. **Tulip USB devices** is what a computer on the GADGET port sees — serial, MIDI, audio out (the Tulip's mix into the computer) and audio in (the computer's audio into the mix) — as checkboxes over the `usb_*` prefs; the camera is deliberately not here (it is an app's `tulip.usb_display` window, not a machine setting); the gadget column is the LEFT half of the page and the two reports below are the RIGHT, headed in the MID face; SAVE hands the set to `c_usb.start()`, which rebuilds the descriptor and re-enumerates, so the computer sees the new set without a reboot. **Tulip USB host** lists what is plugged into the Tulip's own host port from `c_usb.host()`, refreshed every half second while the tab is up; a row's fifth element is why a device is idle, today only "the host port is out of channels" — the FS controller's eight, see the usb_input paragraph under Current state. **I2C** is `c_amy.i2c_scan()` on the shell bus and `c_panel.touch()` on the panel's, labelled where the address is known, scanned once on the tab EDGE — a scan is 112 probes and not something to do per frame. Every section degrades to a sentence on a build without the module, so the tab is never blank on the desktop |
 
 There is also a **reboot** button, calling `tulip.reboot()` — the same
 API `reboot` at the prompt uses, which returns a message instead of
@@ -8829,26 +8848,44 @@ MicroPython's `machine.SDCard` does too (`SDMMC_HOST_FLAG_DEINIT_ARG`),
 and why its no-card path survives where the first cut of this did not.
 
 
-**THE CAMERA: THE SCREEN AS A UVC WEBCAM, MJPEG OUT OF THE P4'S OWN
-JPEG ENCODER.** `usb_video` on in the Devices tab and the Tulip is
-`Tulip 5 Screen` in QuickTime, Zoom, OBS — 1024x600, whatever the
-panel is composing, at up to 30 fps. It was built as an experiment
-("can the framebuffer go out over this port beside everything else")
-and the answer is yes, at a price that is now a choice on the tab. What it is,
-and why each part is the way it is:
+**THE CAMERA: A WINDOW OF THE SCREEN AS A UVC WEBCAM, MJPEG OUT OF THE
+P4'S OWN JPEG ENCODER.** `tulip.usb_display(x, y, w=320, h=240,
+quality=75, fps=60)` and a rectangle of this screen is `Tulip 5
+Screen` in QuickTime, Zoom, OBS; the app draws into that rectangle with
+the ordinary surfer calls and nothing around it goes out. It began as
+whole-screen mirroring behind a preference, and that is GONE: a
+computer that wants the whole Tulip can run Tulip, and 1024x600 cost
+half of every frame at 30 fps. **A WINDOW IS THE INSTRUMENT** — a
+video-effect app keeps its controls on the panel and sends the picture
+— and it is where the cost goes away: the encoder's time and the wire's
+bytes both scale with pixels, so 320x240 is an eighth of the screen:
+measured on the P4X, 2026-09-11, **1.7-2.4 ms an encode**, 6 KB a frame
+of lifetv's cells and 22-27 KB when the window is over REPL text, no
+failures over thousands of frames. The window goes through a STAGING COPY (the
+encoder wants contiguous width-by-height RGB565 and a cut-out has the
+screen's stride; 150 KB a frame, a fraction of a millisecond, and it
+freezes the window at one instant). Its SIZE is in the descriptor the
+computer enumerated, so `usb_display` re-enumerates — a second — and a
+second call replaces the first, one camera; its POSITION is not, so
+`c_usb.video_window(x, y)` moves it live. The size rounds down to the
+JPEG engine's 16x8 blocks and `config()` says what was used. The window
+belongs to the app on screen when it asked and goes when that app
+quits (`_usb_display_poll` in the host tick), so nothing has to
+remember to turn it off. `apps/lifetv.py` is the demo: Life in colour
+in a 320x240 box, the controls beside it never on camera. What the
+encoder and the wire are, and why each part is the way it is:
 
 - **MJPEG, because the P4 has a hardware JPEG encoder and the wire
   has not got room for raw.** 1024x600 at 16 bpp is 1.2 MB a frame;
   the HS bulk ceiling is ~40 MB/s and an isochronous alt-1 at 512
   bytes a microframe is 4 MB/s. A frame through `esp_driver_jpeg`
   lands around **53 KB at quality 75** and costs **7.6 ms** of the
-  encoder's time — the RGB565 compose buffer converted to the YUV422
-  the encoder eats on the way. So the price is a fixed ~8 ms of the
-  MicroPython task per frame sent, and the fps radio is the knob on
-  how often: **45% of a 60 fps frame at 30 camera fps, 23% at 15,
-  11% at 7.5** — a game that was at 60 runs at ~45 with the camera on
-  at 30, which is why the default fps is 30 and the pref default is
-  OFF.
+  encoder's time, the RGB565 compose buffer straight in and 4:2:2 out.
+  So a full-screen frame was a fixed ~8 ms of the MicroPython task
+  per frame sent — **45% of a 60 fps frame at 30 camera fps, 23% at
+  15, 11% at 7.5**, a game that was at 60 running at ~45 with the
+  camera on — which is the measurement that made the window the
+  design rather than the whole screen.
 - **THE SHUTTER IS THE HOST TICK, after `surfer.tick()`.** The first
   cut grabbed from the USB task, whenever the driver asked for a
   frame, and that was TEARS AND BLACK BANDS: the compose buffer is
@@ -8862,10 +8899,23 @@ and why each part is the way it is:
   driver would take a frame every tick and the encoder would run 60
   times a second whatever the host asked for; `video_tick` sends only
   when the negotiated interval (or the fps setting, whichever is
-  slower) has elapsed since the last one, and only when the previous
-  frame has left (`in_flight`). The host's `dwFrameInterval` from the
-  UVC commit is what "negotiated" means, so a host that asks for 10
-  fps gets 10.
+  slower) has elapsed, and only when the previous frame has left
+  (`in_flight`). The host's `dwFrameInterval` from the UVC commit is
+  what "negotiated" means, so a host that asks for 10 fps gets 10.
+  **THE NEXT FRAME IS OWED AT `due + gap`, NOT `now + gap`.** The
+  shutter is the 60 Hz tick, so "33.3 ms since the last frame" is only
+  ever true on the THIRD tick (49.5 ms): a host asking 30 fps got 20,
+  measured, and at 6 KB frames and 27 KB frames alike -- so it was
+  never the wire. Accumulating the due time makes the gaps alternate
+  two and three ticks and the average the rate asked for; a stall
+  longer than a gap re-anchors rather than banking a burst.
+  **AND THE DESCRIPTOR'S INTERVAL RANGE FOLLOWS THE REQUESTED FPS.** It
+  was fixed at 30, so a host could pick from 15 to 30 whatever
+  `usb_display(fps=60)` said; the fastest interval offered (and the
+  default, which is what macOS asks for) is now the requested rate,
+  down to 5 fps in steps of it. `c_usb.config()["host_fps"]` says what
+  the computer chose, so this is readable next time rather than
+  inferred from a frame count.
 - **AN ISOCHRONOUS ENDPOINT, AND NOT BULK, FOR A DWC2 REASON.** UVC
   over bulk is the tidier wire (one 53 KB transfer, no per-microframe
   headers) and it worked — once. The DWC2 port in tinyusb 0.18 has
@@ -8891,22 +8941,26 @@ and why each part is the way it is:
   and a host's camera daemon logs nothing it will show you — this was
   the ONLY window onto the control request macOS was refusing. It is
   filtered (per-transfer chatter and the other classes' lines are
-  dropped at the source), and it cost a 16 KB stack buffer in the
-  first `c_usb.log()` that crashed the MicroPython task — static now.
+  dropped at the source — the video driver's own `VIDEO xfer
+  callback`, one line per ISO packet, thousands a second, included;
+  it had filled the whole ring), and it cost a 16 KB stack buffer in
+  the first `c_usb.log()` that crashed the MicroPython task — static
+  now.
 
 **THE INTERFACE SET IS A PREFERENCE, AND SAVING IT RE-ENUMERATES.**
-`usb_cdc`, `usb_midi`, `usb_audio_out`, `usb_audio_in`, `usb_video`,
-`usb_video_quality`, `usb_video_fps` in prefs; tulip.py calls
-`c_usb.start(**them)` after `prefs.load()` and the Devices tab calls
-the same on save. `start()` rebuilds the configuration descriptor from
+`usb_cdc`, `usb_midi`, `usb_audio_out`, `usb_audio_in` in prefs;
+tulip.py calls `c_usb.start(**them)` after `prefs.load()` and the
+Devices tab calls the same on save (carrying a live camera window
+through unchanged). The camera is not a pref — `tulip.usb_display` is
+an APP's request and dies with the app. `start()` rebuilds the configuration descriptor from
 the switches (`build_desc()` emitting tinyusb's descriptor macros into
 one buffer — the audio function's length is a RUNTIME value the driver
 only ever assigns, `tulip_uac_desc_len`, so one or two AS streams are
 both legal), drops off the bus for 200 ms and comes back with the new
 PID. All switches off is a port that stays off the bus. The Mac sees
 the change without a reboot: `Tulip 5 Audio` with input channels only
-when `usb_audio_in` is off, the camera present only when `usb_video`
-is on — measured 2026-09-10 through `system_profiler`. MSC is not a
+when `usb_audio_in` is off, the camera present only while an app has
+a window up — measured 2026-09-10 through `system_profiler`. MSC is not a
 switch: it is a handover, and `share` is its switch.
 
 **THE HOST PORT REPORTS WHAT IS ON IT.** `drivers/usb_input.c` keeps a
@@ -9068,11 +9122,60 @@ tulip5 owns the **ESP32-P4 device layer**. `make esp32-p4` builds it here
 `micropython.cmake` pulls surfer's core/hal/widgets/`surfer` module as a
 pure library plus tulip5's own hardware drivers in `drivers/`:
 
-- `drivers/usb_input.c` — USB-host HID keyboard + XInput gamepad +
-  USB-MIDI (in to AMY, out from AMY's hook). Reads USB and PUSHES
-  abstract input onward: keys and pads into surfer's feed API
+- `drivers/usb_input.c` — USB-host HID keyboard + boot mouse + XInput
+  gamepad + USB-MIDI (in to AMY, out from AMY's hook). Reads USB and
+  PUSHES abstract input onward: keys and pads into surfer's feed API
   (`surf_key_event`/`surf_key_set_held`, `surf_pad_*`), MIDI into
-  AMY; surfer never sees USB. Runs on the P4's **Full-Speed OTG** (peripheral 1, GPIO 26/27) so a
+  AMY, the mouse's wheel into `surf_input_wheel`; surfer never sees
+  USB. **A MOUSE IS A POINTER PLUS TWO FINGERS.** The driver holds the
+  position (a boot mouse reports deltas; the port hands it the screen
+  bounds), `port_p4.c` merges it into BOTH hal touch feeds — the left
+  button is a contact at the pointer, the right a second contact at the
+  same spot, ids 250/251 above anything the GT911 tracks — so a click
+  taps, a drag drags, a right-click is a second finger down for an app
+  that reads `surfer.touches()`, and nothing downstream learns it was
+  a mouse. tulip.py draws the arrow: one ARGB sprite made at first
+  sight from a string bitmap, moved and re-fronted when the pointer
+  moves, hidden when the mouse goes, and parked ONE PIXEL down-right of
+  the hotspot so the click's own pixel is never the arrow's (a hit
+  walks up from the topmost node, and a handlerless sprite under the
+  finger would swallow the tap). `c_panel.mouse()` is the read.
+  **THE POINTER LEFT COPIES OF ITSELF ALONG THE LAUNCHER PANEL'S
+  EDGE, and that is a P4 hal cache bug, not the mouse's.** Reproduced
+  with a driven sprite (re-fronted every move, down the panel's right
+  edge, over the console): a trail exactly in the 6 px outside the
+  panel, none under it, and NONE on the desktop hal. The mechanism is
+  in IDF's PPA driver: before an SRM copy or a fill it INVALIDATES
+  (M2C) the output window as WHOLE ROWS, `pic_w` wide, for the block's
+  height — and the console grid is painted by the CPU straight into
+  the framebuffer, written back only at present. So within one
+  compose, textgrid cells the CPU just painted (the erase of the
+  sprite's old position) on rows a later opaque PPA copy touches (the
+  panel skin) are dropped from cache before they ever reach memory,
+  and memory keeps the forward-copied previous frame: the sprite where
+  it was. A BLEND is safe because the driver writes back its `in_bg`
+  first and that is the framebuffer; a COPY or FILL is not. The fix
+  is in surfer's hal (024d1b34: a C2M of the rows the op spans before
+  an SRM copy or fill, only while the CPU has written since the last
+  present), verified with the driven sprite and then the mouse.
+  **AND A MOUSE COSTS TWO HOST CHANNELS THE MINILAB NEEDED.** The
+  FS controller has EIGHT (read off GHWCFG2; the HS port, which is
+  the gadget, has sixteen), and every device's control pipe plus every
+  claimed endpoint spends one: hub 2, keyboard 2, mouse 2, a USB-MIDI
+  device with IN and OUT 3. Nine. Driving the mouse turned the
+  Minilab -- last to enumerate every boot, by hub port order -- into a
+  device that was listed, lit, and played nothing, because its claim
+  came back `No more HCD channels available` and the driver gave up
+  WITHOUT A WORD (the log ring under `TULIP_USB_HOST_DEBUG` is what
+  said it; the knob now raises this file's own tag too). The policy is
+  that an instrument outranks a pointer: a MIDI claim refused for
+  channels halts and flushes the mouse's IN, releases its interface
+  once the cancel lands (from the task loop, never from the callback),
+  re-queues the address and claims again; the mouse stays LISTED with
+  `idle: the host port is out of channels` as the fifth element of its
+  `c_usb.host()` row, which the Devices tab prints, and its pointer
+  goes. A keyboard is never dropped. Verified on the bench: keyboard,
+  mouse and Minilab on one hub, the Minilab plays. Runs on the P4's **Full-Speed OTG** (peripheral 1, GPIO 26/27) so a
   hub enumerates at FS with no Transaction Translator — keyboard + joystick
   through one hub (see [[p4-usb-host]]; needs the bench rewire: LCD
   backlight/reset moved to GPIO 4/5).

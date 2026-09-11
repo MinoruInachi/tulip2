@@ -588,6 +588,7 @@ FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon",
                   "pixie", "prefs", "pulse", "rally", "recycle",
                   "servers", "settings",
                   "shaders", "solitaire",
+                  "lifetv",
                   "sd", "sdbench", "space", "ssh", "sshclient", "sshcrypt",
                   "synth", "task",
                   "tb303", "textscale", "track", "tracker", "tweens", "update",
@@ -715,7 +716,7 @@ def modules():
 # cannot judge, which is exactly that case.
 FROZEN_APPS = ("amyboard", "atlas", "audioview", "editor", "files",
                "fontshow", "forest", "friend", "gamma9001", "isostage",
-               "lowpoly",
+               "lifetv", "lowpoly",
                "midicontrol", "midimon", "nes", "nodes", "padtest", "paint",
                "parallax", "pattern", "pipes", "pixie", "pulse", "rally",
                "recycle",
@@ -725,6 +726,9 @@ FROZEN_APPS = ("amyboard", "atlas", "audioview", "editor", "files",
                "space", "ssh", "tb303", "textscale", "track", "tracker",
                "tweens",
                "voices", "widgets", "world")
+
+_UTF8_BAD_LEADS = tuple(bytes([c]) for c in (0xc0, 0xc1) + tuple(range(0xf5, 0x100)))
+
 
 def utf8_text(data):
     """Bytes as valid text. -> (text, bad bytes replaced, first line).
@@ -758,6 +762,30 @@ def utf8_text(data):
     splits a multi-byte character there as a matter of course, and
     reporting that would name a fault in a file that has none.
     """
+    # THE C DECODER FIRST, AND THE WALK ONLY FOR A FILE THAT NEEDS
+    # MENDING. The walk below is a Python loop over every byte, and
+    # measured on the P4X it cost 604 ms over the 64 KB of source in one
+    # user's drawer against 3 ms for `decode()` -- which was the whole of
+    # the launcher's first-tap delay, since is_app reads every file once
+    # a session. decode() raises on exactly the bytes the walk mends,
+    # bar two classes it lets through that the walk refuses: the
+    # overlong two-byte leads C0/C1 and the leads past F4. Those can
+    # never be continuation bytes (80..BF), so a plain find() for each
+    # settles it at C speed, and a file that passes both answers
+    # exactly what the walk would have -- the text as it is, no bad
+    # bytes, no line. A cut-off tail fails decode() and takes the walk,
+    # which drops it, as before.
+    try:
+        text = data.decode()
+    except UnicodeError:
+        text = None
+    if text is not None:
+        for lead in _UTF8_BAD_LEADS:
+            if data.find(lead) >= 0:
+                text = None
+                break
+        if text is not None:
+            return text, 0, 0
     out = bytearray()
     bad = 0
     first = 0                     # 1-based line of the first bad byte
@@ -967,6 +995,12 @@ def _declares_app(src):
     library offered as something to run is worse than the scratch file
     this test exists to exclude.
     """
+    # a file with neither marker ANYWHERE needs no stripping -- most of
+    # a drawer is libraries and scratch, and _code_only is a split per
+    # docstring quote and a find per line (108 ms over one drawer's 64 KB
+    # on the P4X, all of it spent proving what one `in` already says)
+    if "ui.UIScreen(" not in src and "(ui.App)" not in src:
+        return False
     src = _code_only(src)
     return "ui.UIScreen(" in src or "(ui.App)" in src
 
@@ -2585,7 +2619,7 @@ LAUNCHER_GROUPS = (
     ("Music", ("amyboard", "audioview", "gamma9001", "midicontrol",
                "midimon", "nodes", "pattern", "recycle", "tb303", "tracker",
                "voices")),
-    ("Demos", ("fontshow", "forest", "isostage", "lowpoly",
+    ("Demos", ("fontshow", "forest", "isostage", "lifetv", "lowpoly",
                "padtest", "paint",
                "pulse", "shaders", "space", "textscale", "track", "tweens",
                "widgets")),
@@ -2636,6 +2670,20 @@ def launcher_place(names=None):
                 if m in place:
                     place[m] = want
     return place
+
+
+def warm_launcher():
+    """The launcher's cold scan, spread one module a frame: a generator
+    for task.run(), started by tulip.py a moment after boot. is_app
+    reads every source in the drawer ONCE a session, and the first tap
+    on the tulip button used to pay for all of it in one frame -- close
+    to a second on the P4X before utf8_text took the C decoder, and
+    still a visible hitch after. Done here, out of sight, the first tap
+    costs what every later one does. A module a frame so a boot with a
+    hundred files in the drawer never stalls a frame for the lot."""
+    for n in modules():
+        is_app(n)
+        yield
 
 
 def launcher_groups():
