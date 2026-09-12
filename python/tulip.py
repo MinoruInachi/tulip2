@@ -379,35 +379,51 @@ def reboot():
 
 
 class _UsbShare:
-    """`share` / `unshare` bare at the prompt -- reboot's idiom. The
-    flash drawer goes to the computer on the gadget port (and comes back
-    on `unshare`, or when the computer ejects it). `share("sd")` is the
-    card. What it says is what usbdisk raises, since the reasons it can
-    refuse -- a LittleFS flash, no card -- are the ones worth reading."""
+    """`share` / `unshare` and `share_sd` / `unshare_sd`, bare at the
+    prompt -- reboot's idiom. ONE WORD PER DISK: `share` is the flash
+    drawer and nothing else, `share_sd` the card, because `share("sd")`
+    beside a bare `unshare` left the card on the computer with no word
+    said. A disk that is not in the state the word asks for is told so,
+    and pointed at the other disk's word when THAT one is the state
+    somebody probably meant. What a refusal says is what usbdisk
+    raises, since the reasons -- a LittleFS flash, no card -- are the
+    ones worth reading."""
 
-    def __init__(self, console, on):
+    def __init__(self, console, on, lun="flash"):
         self.c = console
         self.on = on
+        self.lun = lun
+        self.word = ("share" if on else "unshare") + ("" if lun == "flash" else "_sd")
 
     def __repr__(self):
         self.__call__()
         return ""
 
-    def __call__(self, what="flash"):
+    def __call__(self):
+        mine, other = self.lun, ("sd" if self.lun == "flash" else "flash")
+        name = "flash" if mine == "flash" else "sd card"
+        shared = usbdisk.shared()
         try:
             if self.on:
-                usbdisk.share(what)
-                if what in ("flash", 0, None):
-                    self.c.write("flash is on the computer now, and read-only "
-                                 "here until you eject it there or `unshare`\n")
-                else:
-                    self.c.write("%s is on the computer now; eject it there, "
-                                 "or `unshare`, to get it back\n" % what)
+                if mine in shared:
+                    self.c.write("the %s is already on the computer\n" % name)
+                    return
+                usbdisk.share(mine)
+                self.c.write("%s is on the computer now, and read-only "
+                             "here until you eject it there or `%s`\n"
+                             % (name, "unshare" if mine == "flash" else "unshare_sd"))
             else:
-                usbdisk.unshare(what)
-                self.c.write("%s is back\n" % what)
+                if mine not in shared:
+                    hint = ""
+                    if other in shared:
+                        hint = " -- maybe you meant `%s`" % (
+                            "unshare_sd" if other == "sd" else "unshare")
+                    self.c.write("the %s wasn't shared%s\n" % (name, hint))
+                    return
+                usbdisk.unshare(mine)
+                self.c.write("%s is back\n" % name)
         except Exception as e:      # noqa: BLE001 -- the reason is the answer
-            self.c.write("%s: %s\n" % ("share" if self.on else "unshare", e))
+            self.c.write("%s: %s\n" % (self.word, e))
 
 
 class _Reboot:
@@ -991,10 +1007,11 @@ class Repl:
             # traceback stays (it is true) and the next move follows.
             # (19 is ENODEV: the drawer between mounts, a frame wide.)
             if (isinstance(e, OSError) and usbdisk is not None
-                    and e.args and e.args[0] in (19, 30)
-                    and "flash" in usbdisk.shared()):
-                self.c.write("the flash is read-only while your computer "
-                             "holds it: eject it there, or type unshare\n")
+                    and e.args and e.args[0] in (2, 19, 30)
+                    and usbdisk.shared()):
+                self.c.write("the %s is read-only while your computer "
+                             "holds it: eject it there, or type unshare\n"
+                             % " and ".join(usbdisk.shared()))
             # Re-front the console, exactly as the ^C path does. An app
             # that throws PART WAY through building its scene leaves that
             # scene parented and covering the console — the traceback
@@ -1940,6 +1957,8 @@ def main():
     if usbdisk is not None:
         ns["share"] = _UsbShare(console, True)
         ns["unshare"] = _UsbShare(console, False)
+        ns["share_sd"] = _UsbShare(console, True, "sd")
+        ns["unshare_sd"] = _UsbShare(console, False, "sd")
     # `shot` at the prompt — a PNG of the screen, into the working
     # directory, saying where it went.
     ns["shot"] = _Shot(console)

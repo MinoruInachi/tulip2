@@ -25,9 +25,12 @@ and remounts the drawer read-only, keeping the cwd. A read that lands
 INSIDE a burst can see a half-written file -- the Mac writes the data
 clusters, then the FAT, then the directory entry -- and that is the
 price of not waiting for an eject; the refresh after the burst is a
-consistent view. The card is still a full handover: its driver belongs
-to the gadget's side while it is shared, and a card cannot be open to
-two drivers at once.
+consistent view. The card gets the same treatment through a different
+door: its driver belongs to the gadget's side while it is shared (a
+card cannot be open to two drivers at once), so /sd is mounted here
+over `c_usb.sd_bdev()`, a read-only block device that reads through the
+gadget's copy of the card under a lock the USB task's own callbacks
+take too.
 
 THE FLASH HAS TO BE FAT, AND IT IS, BY POLICY -- tulip5's, not
 MicroPython's. MicroPython's frozen inisetup formats a blank `vfs`
@@ -93,10 +96,11 @@ def _lun(what):
 
 _shared = {FLASH: False, SD: False}
 
-# the host's writes, watched by poll(): [blocks seen, ticks_ms of the
-# last change, a refresh owed]
+# the host's writes per disk, watched by poll(): [blocks seen, ticks_ms
+# of the last change, a refresh owed]
 QUIET_MS = 500
-_host = [0, 0, False]
+_host = {FLASH: [0, 0, False], SD: [0, 0, False]}
+SD_MOUNT = "/sd"
 
 
 def any_shared():
@@ -105,23 +109,36 @@ def any_shared():
     return _shared[FLASH] or _shared[SD]
 
 
-def _mount_ro():
-    """The drawer, mounted read-only over the same partition the gadget
-    is writing; the cwd survives so a `cd` somewhere is not undone."""
+def _mount_ro(lun=FLASH):
+    """The volume, mounted read-only over the same medium the gadget is
+    writing -- the flash partition, or the card through the gadget's
+    own driver (c_usb.sd_bdev()); the cwd survives so a `cd` somewhere
+    is not undone."""
     try:
         cwd = os.getcwd()
     except OSError:
         cwd = None
+    at = "/" if lun == FLASH else SD_MOUNT
     try:
-        vfs.umount("/")
+        vfs.umount(at)
     except OSError:
         pass
-    vfs.mount(_bdev(), "/", readonly=True)
+    if lun == FLASH:
+        vfs.mount(_bdev(), at, readonly=True)
+    else:
+        vfs.mount(vfs.VfsFat(c_usb.sd_bdev()), at, readonly=True)
     import fs
     try:
         os.chdir(cwd or fs.root())
     except OSError:
         os.chdir(fs.root())
+
+
+def _arm(lun):
+    """Start watching the host's writes to this disk from now."""
+    st = c_usb.msc_state()
+    _host[lun][0] = st[lun][4] if len(st) > lun and len(st[lun]) > 4 else 0
+    _host[lun][2] = False
 
 
 def share(what="flash"):
@@ -155,10 +172,8 @@ def share(what="flash"):
             vfs.mount(_bdev(), "/")
             os.chdir(fs.root())
             raise OSError("the gadget has no MSC class (USB= at build time)")
-        _mount_ro()
-        st = c_usb.msc_state()
-        _host[0] = st[FLASH][4] if len(st[FLASH]) > 4 else 0
-        _host[2] = False
+        _mount_ro(FLASH)
+        _arm(FLASH)
     else:
         import sd
         sd.umount()                  # deinits its SDCard and powers the rail off
@@ -170,6 +185,11 @@ def share(what="flash"):
         if not c_usb.msc(SD, True):
             _remount(SD)
             raise OSError("no SD card answered (or no MSC class in this build)")
+        try:
+            _mount_ro(SD)            # /sd stays readable, through the gadget's card
+        except OSError as e:
+            print("usbdisk: the card is shared but not readable here: %s" % e)
+        _arm(SD)
     _shared[lun] = True
 
 
@@ -183,6 +203,10 @@ def _remount(lun):
         import fs
         os.chdir(fs.root())
     else:
+        try:
+            vfs.umount(SD_MOUNT)     # the read-only mount over C's card
+        except OSError:
+            pass
         c_usb.msc(SD, False)         # C's card and host go down first
         import sd
         try:
@@ -219,18 +243,21 @@ def poll():
         if lun < len(st) and _shared[lun] and st[lun][1]:
             unshare(lun)
             back.append(_NAMES[lun])
-    if _shared[FLASH] and len(st) > FLASH and len(st[FLASH]) > 4:
-        import time
-        now = time.ticks_ms()
-        n = st[FLASH][4]
-        if n != _host[0]:
-            _host[0], _host[1], _host[2] = n, now, True
-        elif _host[2] and time.ticks_diff(now, _host[1]) >= QUIET_MS:
-            _host[2] = False
+    import time
+    now = time.ticks_ms()
+    for lun in (FLASH, SD):
+        if not (_shared[lun] and len(st) > lun and len(st[lun]) > 4):
+            continue
+        h = _host[lun]
+        n = st[lun][4]
+        if n != h[0]:
+            h[0], h[1], h[2] = n, now, True
+        elif h[2] and time.ticks_diff(now, h[1]) >= QUIET_MS:
+            h[2] = False
             try:
-                _mount_ro()
+                _mount_ro(lun)
             except OSError as e:
-                print("usbdisk: could not re-read the flash: %s" % e)
+                print("usbdisk: could not re-read the %s: %s" % (_NAMES[lun], e))
     return tuple(back)
 
 

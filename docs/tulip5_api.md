@@ -1619,7 +1619,12 @@ c_usb.log()           # tinyusb's own log, for a control request a host refused
 share                 # the flash drawer goes to the computer as a disk; it stays
                       # mounted here READ-ONLY, and what the computer saves shows
                       # up in ls a moment after it stops writing
-share("sd")           # ...or the card (a full handover: gone from here meanwhile)
+share_sd              # the card, the same way: /sd stays readable here
+unshare_sd            # ...and back. One word per disk: `unshare` with only
+                      # the card shared says so and names unshare_sd. Eject on
+                      # the computer is the clean way back: an unshare from here
+                      # is a card pulled from a reader, and macOS parks its I/O
+                      # on the vanished disk rather than failing it
 unshare               # ...and back read-write (ejecting it on the computer does
                       # the same); a computer sits in the task bar's tray while
                       # a disk is shared, and tapping it opens settings > Devices
@@ -1642,7 +1647,9 @@ shared it is read-only here (a save from an app or the editor fails
 with EROFS until the eject or `unshare`), because two filesystems
 writing one FAT would corrupt it, and `usbdisk.poll()` re-reads the
 drawer once the computer's writes go quiet so a saved file is in `ls`
-without an eject. `c_usb.msc_state()` is `((shared, ejected, blocks,
+without an eject; the card does the same through `c_usb.sd_bdev()`, a
+read-only block device over the gadget's own copy of the card.
+`c_usb.msc_state()` is `((shared, ejected, blocks,
 block_size, writes), ...)` per disk. A fresh board's drawer is FAT; a drawer from before
 that policy is LittleFS, which no computer mounts, and `share` says so
 and names `convert()`.

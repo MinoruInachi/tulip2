@@ -1166,46 +1166,59 @@ class Settings(ui.App):
             import usbdisk
         except ImportError:
             usbdisk = None
+        # One row per disk -- the flash and the card -- each with its
+        # state and its own share / unshare pair, the prompt's one-word-
+        # per-disk rule drawn: a single button for "the disk" left the
+        # card on the computer with nothing on this page saying so.
         DK_Y = uy + 40
         dev_p.add(surfer.label("Disks", DV_X, DK_Y, INK, FONT_MID))
-        disk_lbl = surfer.label("", DV_X, DK_Y + 30, INK, FONT_SMALL)
-        dev_p.add(disk_lbl)
-        self.disk_text = ""
-        share_b = unshare_b = None
-        if usbdisk is not None:
-            share_b = surfer.button(DV_X, DK_Y + 54, 150, 30, "share disk")
-            unshare_b = surfer.button(DV_X, DK_Y + 54, 150, 30, "unshare disk")
-            dev_p.add(share_b)
-            dev_p.add(unshare_b)
+        DISKS = (("flash", "flash"), ("sd", "SD card"))
+        BTN_X = DV_X + 330
+        self.disk_text = {}
+        rows = {}
+        for i, (key, name) in enumerate(DISKS):
+            ry = DK_Y + 32 + i * 38
+            lbl = surfer.label("", DV_X, ry + 8, INK, FONT_SMALL)
+            dev_p.add(lbl)
+            sh = un = None
+            if usbdisk is not None:
+                sh = surfer.button(BTN_X, ry, 150, 30, "share %s" % key)
+                un = surfer.button(BTN_X, ry, 150, 30, "unshare %s" % key)
+                dev_p.add(sh)
+                dev_p.add(un)
+            rows[key] = (name, lbl, sh, un)
 
-        def disk_show(note=None):
-            if usbdisk is None:
-                text = "not on this build"
-                on = False
-            else:
-                on = "flash" in usbdisk.shared()
-                text = note or ("flash: on your computer (read-only here "
-                                "until it is ejected)" if on
-                                else "flash: mounted here")
-            self.disk_text = text
-            disk_lbl.set_text(text)
-            if share_b is not None:
-                share_b.node.hidden = on
-                unshare_b.node.hidden = not on
+        def disk_show(notes=None):
+            notes = notes or {}
+            shared = () if usbdisk is None else usbdisk.shared()
+            for key, (name, lbl, sh, un) in rows.items():
+                if usbdisk is None:
+                    text, on = "%s: not on this build" % name, False
+                else:
+                    on = key in shared
+                    text = notes.get(key) or (
+                        "%s: on your computer (read-only here)" % name if on
+                        else "%s: mounted here" % name)
+                self.disk_text[key] = text
+                lbl.set_text(text)
+                if sh is not None:
+                    sh.node.hidden = on
+                    un.node.hidden = not on
         self.disk_show = disk_show
 
-        def disk_toggle(on):
+        def disk_toggle(key, on):
             try:
                 if on:
-                    usbdisk.share()
+                    usbdisk.share(key)
                 else:
-                    usbdisk.unshare()
+                    usbdisk.unshare(key)
                 disk_show()
             except Exception as e:      # noqa: BLE001 -- the reason is the row
-                disk_show("%s" % e)
-        if share_b is not None:
-            share_b.callback = lambda *a: disk_toggle(True)
-            unshare_b.callback = lambda *a: disk_toggle(False)
+                disk_show({key: "%s: %s" % (rows[key][0], e)})
+        for key, (name, lbl, sh, un) in rows.items():
+            if sh is not None:
+                sh.callback = lambda *a, k=key: disk_toggle(k, True)
+                un.callback = lambda *a, k=key: disk_toggle(k, False)
         disk_show()
 
         def usb_show():

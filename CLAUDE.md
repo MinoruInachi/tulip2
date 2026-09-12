@@ -6174,7 +6174,7 @@ have to reboot to believe is one you stop trusting:
 | wifi | device only (`prefs.wifi_supported()`); the fields are what `wifi.start()` reads at boot, so saving them and rebooting is how a board joins a network |
 | world | the machine's TULIP WORLD account, moved here from the world app — the token is a PREF beside the wifi password, so this is its drawer. `ui.world_login()` opens this tab from anywhere (a game's "log in to save your high score!"), via `ui.open_settings(page)`: the ask is consumed in `frame()`, not `activate()`, because `present()` on the app already on screen returns early. The account fields are deliberately NOT in `fields` — that dict is saved to prefs wholesale, and a password does not belong in `tulip_settings.py`. Two textinput facts this tab bought, both now in the app's field helper: **surfer's focus flag only draws the caret** — `ti.key()` types regardless, so "feed every field and let focus sort it out" typed each keystroke into all three boxes at once (the app tracks ONE focused field and feeds it alone); and **a tap on the text row is dispatched to the textinput's own C caret handler**, never to a group underneath, so tap-to-focus goes on the textinput AND its plate group (the binding chains a Python on_touch after the caret move) |
 | update | whether a newer Tulip exists, and this machine's way of taking one. The PROTOCOL is `python/update.py` — one GET of the firmware mirror's `latest.json` (https://tulip5-firmware.vercel.app, no-store, written by release.yml every merge), `ui.version_tuple` both sides — and the page is only the asking and showing. **What the action button offers is what THIS machine can do**: web reloads (a reload IS the upgrade there, armed with reboot's two-tap since it loses the same things); a mac running from the .app downloads the notarized zip with a progress bar (net's `progress()`, drawn as ONE image repainted — a rect cannot be resized), verifies the sha, expands it and swaps itself via a /tmp script that waits for the process to die, then `raise SystemExit` — which passes the crash handler's net (it catches Exception, deliberately) and unwinds out of `import tulip`, ending the process the script is watching for. `TULIP_APP_DIR` (exported by launch.sh) is how update.py tells the .app from a `make run` checkout, and its validation is the guard on the DESTRUCTIVE half — nothing less than a real bundle with our binary in it may name itself the swap target. Machines that can only be told a sentence get the sentence with no button (the bar's a-control-that-can-only-do-nothing rule): a checkout git-pulls, a 16 MiB board flashes over USB (no room for A/B — the OTA story above), an iPhone waits on TestFlight. `update.mine()` is `worldnet.built_on` — the upload tag and the update check must never disagree about what version this machine is |
-| devices | three sections, and only the first is settable. **Tulip USB devices** is what a computer on the GADGET port sees — serial, MIDI ("your computer sees Tulip MIDI ports"), audio out (the Tulip's mix into the computer), audio in (the computer's audio into the mix) and the disks ("mount your Tulip disks on your computer" — whether MSC is offered; `share` still does the handover) — as checkboxes over the `usb_*` prefs, and under them a **Disks** row: the flash's state and a share / unshare button, which is an ACTION rather than a pref (it happens on the tap, and the row follows the machine on the tab's slow cadence, so a `share` typed at the prompt or an eject on the computer shows here too; two buttons with one hidden, since a button's legend is baked); the camera is deliberately not here (it is an app's `tulip.usb_display` window, not a machine setting); the gadget column is the LEFT half of the page and the two reports below are the RIGHT, headed in the MID face; SAVE hands the set to `c_usb.start()`, which rebuilds the descriptor and re-enumerates, so the computer sees the new set without a reboot. **Tulip USB host** lists what is plugged into the Tulip's own host port from `c_usb.host()`, refreshed every half second while the tab is up; a row's fifth element is why a device is idle, today only "the host port is out of channels" — the FS controller's eight, see the usb_input paragraph under Current state. **I2C** is `c_amy.i2c_scan()` on the shell bus and `c_panel.touch()` on the panel's, labelled where the address is known, scanned once on the tab EDGE — a scan is 112 probes and not something to do per frame. Every section degrades to a sentence on a build without the module, so the tab is never blank on the desktop |
+| devices | three sections, and only the first is settable. **Tulip USB devices** is what a computer on the GADGET port sees — serial, MIDI ("your computer sees Tulip MIDI ports"), audio out (the Tulip's mix into the computer), audio in (the computer's audio into the mix) and the disks ("mount your Tulip disks on your computer" — whether MSC is offered; `share` still does the handover) — as checkboxes over the `usb_*` prefs, and under them **Disks**: one row per disk, the flash and the card, each with its state and its own share / unshare pair — an ACTION rather than a pref (it happens on the tap, and the rows follow the machine on the tab's slow cadence, so a `share` typed at the prompt or an eject on the computer shows here too; two buttons per row with one hidden, since a button's legend is baked); the camera is deliberately not here (it is an app's `tulip.usb_display` window, not a machine setting); the gadget column is the LEFT half of the page and the two reports below are the RIGHT, headed in the MID face; SAVE hands the set to `c_usb.start()`, which rebuilds the descriptor and re-enumerates, so the computer sees the new set without a reboot. **Tulip USB host** lists what is plugged into the Tulip's own host port from `c_usb.host()`, refreshed every half second while the tab is up; a row's fifth element is why a device is idle, today only "the host port is out of channels" — the FS controller's eight, see the usb_input paragraph under Current state. **I2C** is `c_amy.i2c_scan()` on the shell bus and `c_panel.touch()` on the panel's, labelled where the address is known, scanned once on the tab EDGE — a scan is 112 probes and not something to do per frame. Every section degrades to a sentence on a build without the module, so the tab is never blank on the desktop |
 
 There is also a **reboot** button, calling `tulip.reboot()` — the same
 API `reboot` at the prompt uses, which returns a message instead of
@@ -8807,7 +8807,11 @@ volume reports "no medium" to the host (an empty card reader, which
 every host understands) until Python has given up writing it, and the
 host's EJECT lands as a latch in C that `usbdisk.poll()` reads from
 the host tick and answers by mounting it back read-write. `share` /
-`unshare` at the prompt, `share("sd")` for the card, and the Devices
+`unshare` at the prompt for the flash, `share_sd` / `unshare_sd` for
+the card (ONE WORD PER DISK — `share("sd")` beside a bare `unshare`
+left the card on the computer with nothing said; now `unshare` with
+only the card shared says the flash wasn't shared and names
+`unshare_sd`), and the Devices
 tab's button. **The flash stays MOUNTED HERE, READ-ONLY, while it is
 shared** — CircuitPython's bargain: the drawer still lists, imports and
 runs, a Tulip-side save fails with EROFS (the prompt says why under
@@ -8822,9 +8826,41 @@ the drawer read-only, keeping the cwd — measured: a file saved from the
 Mac is in `ls` two seconds later, and readable. A read that lands
 INSIDE a burst can see a half-written file (data clusters, then the
 FAT, then the directory entry), which is the price of not waiting for
-the eject; the refresh after the burst is a consistent view. The card
-is still a full handover — its driver belongs to the gadget's side
-while it is shared. **A shared disk is a computer in the task bar's
+the eject; the refresh after the burst is a consistent view. **The
+card gets the same treatment through a different door.** Its driver
+belongs to the gadget's side while it is shared (a card cannot be open
+to two drivers at once, and MicroPython's SDCard was torn down to make
+room), so `/sd` is mounted here over `c_usb.sd_bdev()`: a read-only
+block device whose `readblocks` reads through the GADGET's copy of the
+card, under a mutex the USB task's own read10/write10 take too, via a
+DMA-capable bounce buffer since a Python buffer may sit anywhere.
+Measured: an 11 MB file copied from the Mac was listed, stat'd at its
+full size and read back whole on the Tulip before the eject; the eject
+brought the ordinary read-write mount back with the file intact.
+**THE CARD'S TEARDOWN TAKES THE SAME MUTEX ITS READS DO**, and the
+first cut did not: `unshare_sd` typed while the Mac was still reading
+the card (Spotlight, a Finder window) tore the slot down under a read10
+in flight on the USB task, and the controller the slot shares with the
+radio's SDIO took the hosted link with it — a silent `SW_CPU_RESET`,
+the `sdmmc_host_deinit()` story's shape again. The medium is marked
+absent first, then the slot comes down under the lock, and the
+callbacks re-check the medium under it; three rounds of unshare with
+the Mac holding the card survived. **AND A DEVICE-SIDE UNSHARE IS A
+YANK, AS FAR AS THE MAC IS CONCERNED.** tinyusb answers every command
+for an absent medium with NOT READY / MEDIUM NOT PRESENT, which is
+what a card reader says when the card is pulled — and macOS does not
+drop the volume on that: it keeps the mount and PARKS the I/O. A `cat`
+of a file on the unshared card hung for minutes and then completed
+the moment the card was shared again, and a write to the unshared
+flash landed on it the same way; both volumes stayed in `/Volumes`
+throughout (`diskutil unmountDisk force` cleared one). So the eject on
+the computer is the clean way back and the prompt says so; `unshare`
+is for the cable that is gone or the computer that will not let go.
+Re-enumerating the gadget on unshare would make the Mac fail the I/O
+at once, at the cost of the CDC port, the sound card and the MIDI
+ports blipping for a second — not done, and the trade to weigh if
+this comes back as a complaint.
+**A shared disk is a computer in the task bar's
 tray**, left of the wifi glyph: an emoji label in its own hit group,
 whose tap opens settings on the Devices tab; the tray is measured and
 it changes the width, so the strip rebuilds on the state's edge, from

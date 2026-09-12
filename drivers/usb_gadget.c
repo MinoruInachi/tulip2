@@ -77,6 +77,7 @@
 #include "py/runtime.h"
 #include "py/stream.h"
 #include "py/ringbuf.h"
+#include "py/mperrno.h"
 #include "py/mphal.h"                    /* stdin_ringbuf, mp_hal_wake_main_task */
 #include "shared/runtime/interrupt_char.h"
 
@@ -972,6 +973,14 @@ static msc_lun_t luns[LUN_COUNT];
 static const esp_partition_t *flash_part;
 static sdmmc_card_t sd_card;
 static bool sd_host_up;
+/* The card is driven by THIS side while it is shared, and the VM reads
+ * it through c_usb.sd_bdev() (below) so /sd stays mounted read-only,
+ * the flash's bargain: the USB task's read10/write10 and the VM's
+ * readblocks go through one mutex, and the VM's copy goes through a
+ * DMA-capable bounce buffer, since a Python buffer may be anywhere. */
+static SemaphoreHandle_t sd_lock;
+#define SD_BOUNCE_SECTORS 8
+static uint8_t *sd_bounce;
 
 /* Python asks for the flash to go up or down. The FILESYSTEM is
  * Python's to unmount first; this only says whether the host may look. */
@@ -1009,13 +1018,27 @@ static bool msc_flash_set(bool on)
 static bool msc_sd_set(bool on)
 {
     msc_lun_t *l = &luns[LUN_SD];
+    if (!sd_lock)
+        sd_lock = xSemaphoreCreateMutex();
     if (!on) {
+        /* The medium goes first, so a SCSI command arriving from now
+         * on is answered "not present"; then the slot comes down UNDER
+         * THE LOCK, so a read10 the USB task is inside finishes before
+         * the controller it is using is torn out from under it. That
+         * order was a silent SW_CPU_RESET the other way round: unshare
+         * typed while the Mac was still reading the card (Spotlight,
+         * a Finder window) tore the slot down mid-transfer, and the
+         * controller it shares with the radio's SDIO took the hosted
+         * link with it. The eject path never hit it because the host
+         * had stopped reading before it let go. */
         l->present = false;
         l->ejected = false;
+        xSemaphoreTake(sd_lock, portMAX_DELAY);
         if (sd_host_up) {
             sdmmc_host_deinit_slot(SDMMC_HOST_SLOT_0);
             sd_host_up = false;
         }
+        xSemaphoreGive(sd_lock);
         return true;
     }
     if (!sd_host_up) {
@@ -1110,7 +1133,12 @@ int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset, void *buff
          * because the buffer is a multiple of the block */
         if (offset || (bufsize % l->block_size))
             return -1;
-        if (sdmmc_read_sectors(&sd_card, buffer, lba, bufsize / l->block_size) != ESP_OK)
+        if (sd_lock) xSemaphoreTake(sd_lock, portMAX_DELAY);
+        esp_err_t err = (l->present && sd_host_up)
+            ? sdmmc_read_sectors(&sd_card, buffer, lba, bufsize / l->block_size)
+            : ESP_ERR_INVALID_STATE;
+        if (sd_lock) xSemaphoreGive(sd_lock);
+        if (err != ESP_OK)
             return -1;
     }
     S.msc_reads += bufsize / l->block_size;
@@ -1138,7 +1166,12 @@ int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset, uint8_t *
     } else {
         if (offset || (bufsize % l->block_size))
             return -1;
-        if (sdmmc_write_sectors(&sd_card, buffer, lba, bufsize / l->block_size) != ESP_OK)
+        if (sd_lock) xSemaphoreTake(sd_lock, portMAX_DELAY);
+        esp_err_t err = (l->present && sd_host_up)
+            ? sdmmc_write_sectors(&sd_card, buffer, lba, bufsize / l->block_size)
+            : ESP_ERR_INVALID_STATE;
+        if (sd_lock) xSemaphoreGive(sd_lock);
+        if (err != ESP_OK)
             return -1;
     }
     S.msc_writes += bufsize / l->block_size;
@@ -1668,6 +1701,99 @@ static mp_obj_t c_usb_msc_state(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_usb_msc_state_obj, c_usb_msc_state);
 
+#if TULIP_USB_MSC
+/* c_usb.sd_bdev() -> a READ-ONLY block device over the card the gadget
+ * holds while it is shared: readblocks(n, buf[, off]) / ioctl, the
+ * shape vfs.VfsFat wants, so usbdisk can keep /sd mounted here while
+ * the computer writes it. writeblocks raises EROFS -- the computer is
+ * the one writer -- and a read with the card not shared is ENODEV. */
+typedef struct { mp_obj_base_t base; } sdblocks_obj_t;
+
+static mp_obj_t sdblocks_readblocks(size_t n_args, const mp_obj_t *args)
+{
+    msc_lun_t *l = &luns[LUN_SD];
+    if (!l->present || !sd_lock)
+        mp_raise_OSError(MP_ENODEV);
+    if (!sd_bounce) {
+        sd_bounce = heap_caps_aligned_alloc(64, SD_BOUNCE_SECTORS * 512,
+                                            MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+        if (!sd_bounce)
+            mp_raise_OSError(MP_ENOMEM);
+    }
+    mp_buffer_info_t b;
+    mp_get_buffer_raise(args[2], &b, MP_BUFFER_WRITE);
+    uint32_t bs = l->block_size;
+    uint64_t start = (uint64_t)mp_obj_get_int(args[1]) * bs
+                     + (n_args > 3 ? (uint32_t)mp_obj_get_int(args[3]) : 0);
+    uint8_t *dst = b.buf;
+    size_t len = b.len;
+    esp_err_t err = ESP_OK;
+    xSemaphoreTake(sd_lock, portMAX_DELAY);
+    if (!l->present || !sd_host_up)
+        err = ESP_ERR_INVALID_STATE;
+    while (len && err == ESP_OK) {
+        uint32_t sec = (uint32_t)(start / bs), in = (uint32_t)(start % bs);
+        uint32_t n = SD_BOUNCE_SECTORS;
+        if (sec >= l->block_count) { err = ESP_ERR_INVALID_ARG; break; }
+        if (sec + n > l->block_count) n = l->block_count - sec;
+        err = sdmmc_read_sectors(&sd_card, sd_bounce, sec, n);
+        if (err != ESP_OK) break;
+        size_t avail = n * bs - in, take = len < avail ? len : avail;
+        memcpy(dst, sd_bounce + in, take);
+        dst += take; start += take; len -= take;
+    }
+    xSemaphoreGive(sd_lock);
+    if (err != ESP_OK)
+        mp_raise_OSError(MP_EIO);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(sdblocks_readblocks_obj, 3, 4, sdblocks_readblocks);
+
+static mp_obj_t sdblocks_writeblocks(size_t n_args, const mp_obj_t *args)
+{
+    (void)n_args; (void)args;
+    mp_raise_OSError(MP_EROFS);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(sdblocks_writeblocks_obj, 3, 4, sdblocks_writeblocks);
+
+static mp_obj_t sdblocks_ioctl(mp_obj_t self_in, mp_obj_t op_in, mp_obj_t arg_in)
+{
+    (void)self_in; (void)arg_in;
+    msc_lun_t *l = &luns[LUN_SD];
+    switch (mp_obj_get_int(op_in)) {
+    case 1: case 2: case 3:                 /* init, deinit, sync: nothing owned */
+        return MP_OBJ_NEW_SMALL_INT(0);
+    case 4:                                 /* block count */
+        return mp_obj_new_int_from_uint(l->present ? l->block_count : 0);
+    case 5:                                 /* block size */
+        return mp_obj_new_int_from_uint(l->block_size ? l->block_size : 512);
+    default:
+        return mp_const_none;
+    }
+}
+static MP_DEFINE_CONST_FUN_OBJ_3(sdblocks_ioctl_obj, sdblocks_ioctl);
+
+static const mp_rom_map_elem_t sdblocks_locals[] = {
+    {MP_ROM_QSTR(MP_QSTR_readblocks), MP_ROM_PTR(&sdblocks_readblocks_obj)},
+    {MP_ROM_QSTR(MP_QSTR_writeblocks), MP_ROM_PTR(&sdblocks_writeblocks_obj)},
+    {MP_ROM_QSTR(MP_QSTR_ioctl), MP_ROM_PTR(&sdblocks_ioctl_obj)},
+};
+static MP_DEFINE_CONST_DICT(sdblocks_locals_dict, sdblocks_locals);
+static MP_DEFINE_CONST_OBJ_TYPE(sdblocks_type, MP_QSTR_SDBlocks, MP_TYPE_FLAG_NONE,
+                                locals_dict, &sdblocks_locals_dict);
+static const sdblocks_obj_t sdblocks_singleton = {{&sdblocks_type}};
+#endif
+
+static mp_obj_t c_usb_sd_bdev(void)
+{
+#if TULIP_USB_MSC
+    return MP_OBJ_FROM_PTR(&sdblocks_singleton);
+#else
+    mp_raise_OSError(MP_ENODEV);
+#endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_usb_sd_bdev_obj, c_usb_sd_bdev);
+
 /* c_usb.video_tick() -> True if a frame went out. Called by tulip.py's
  * host tick right after surfer.tick(), the one moment the compose
  * buffer is complete and idle (usb_gadget.c's UVC section). A no-op
@@ -1908,6 +2034,7 @@ static const mp_rom_map_elem_t c_usb_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_stats), MP_ROM_PTR(&c_usb_stats_obj)},
     {MP_ROM_QSTR(MP_QSTR_msc), MP_ROM_PTR(&c_usb_msc_obj)},
     {MP_ROM_QSTR(MP_QSTR_msc_state), MP_ROM_PTR(&c_usb_msc_state_obj)},
+    {MP_ROM_QSTR(MP_QSTR_sd_bdev), MP_ROM_PTR(&c_usb_sd_bdev_obj)},
     {MP_ROM_QSTR(MP_QSTR_log), MP_ROM_PTR(&c_usb_log_obj)},
     {MP_ROM_QSTR(MP_QSTR_video_tick), MP_ROM_PTR(&c_usb_video_tick_obj)},
     {MP_ROM_QSTR(MP_QSTR_video_rate), MP_ROM_PTR(&c_usb_video_rate_obj)},
