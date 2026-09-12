@@ -6,9 +6,10 @@
 // esp_wifi API on this side — so network.WLAN is the real thing. See
 // sdkconfig.wifi for what is enabled and what is deliberately not.
 #define MICROPY_PY_NETWORK_WLAN  (1)
-// Bluetooth is off in sdkconfig.wifi too: nothing here uses it and the
-// 6 MiB app partition was already 5.4 MB full before WiFi went in.
-#define MICROPY_PY_BLUETOOTH     (0)
+// Bluetooth is ON: NimBLE over the C6 (sdkconfig.wifi has the story),
+// MicroPython's `bluetooth` module on top, python/bt.py driving a BLE
+// keyboard into surfer's key queue.
+#define MICROPY_PY_BLUETOOTH     (1)
 #define MICROPY_PY_ESPNOW        (0)
 
 // MicroPython's OWN USB device stack stays off: the FS OTG port is the

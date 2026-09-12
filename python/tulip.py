@@ -14,6 +14,7 @@ import midi
 import net
 import task
 import wifi
+import bt
 import ui
 try:
     import usbdisk          # the USB gadget's disks; device builds only
@@ -1919,6 +1920,7 @@ def main():
     task.reset()      # Ctrl-D dropped every generator; don't step the dead
 
     wifi.start()
+    bt.start()       # the Bluetooth keyboard, iff the pref says so
     # the launcher's scan of the drawer, a module a frame, a moment after
     # the console is up -- so the first tap on the tulip button opens the
     # list as fast as every later one (ui.warm_launcher)
@@ -2101,6 +2103,7 @@ def main():
         # freeze the panel and every running app for the duration. This
         # is a state machine that answers "has it landed yet".
         wifi.poll()
+        bt.poll()
         # ...and the time. A board with no RTC battery boots at
         # 2000-01-01 and should not have to be told to find out what
         # time it is: this watches for the radio coming up and asks an

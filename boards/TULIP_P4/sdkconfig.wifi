@@ -25,15 +25,29 @@
 # says the link is ready on first boot; if it ever needs updating, that
 # is a host-driven OTA over the same SDIO link and needs no ESP-Prog.
 
-# ---- what we turn OFF, and why -------------------------------------
+# ---- BLUETOOTH: on, for keyboards (MIDI and mice to come) ----------
 #
-# BLUETOOTH. sdkconfig.p4_wifi_common enables NimBLE and the Bluedroid
-# host on the slave, and that is a lot of flash for something tulip5 does
-# not use: the app partition is 6 MiB and the image was already 5.4 MB
-# before any of this. Turn it back on the day something wants it, and
-# check the partition table in the same breath.
-CONFIG_BT_ENABLED=n
-CONFIG_BT_NIMBLE_ENABLED=n
-CONFIG_ESP_HOSTED_ENABLE_BT_NIMBLE=n
+# The C6's controller is BLE ONLY -- no Classic, so no Magic Keyboard
+# and no Keychron K series (measured: docs/bluetooth_exploration.md).
+# The host stack is NimBLE over ESP-Hosted's VHCI on the same SDIO link
+# wifi uses; MicroPython's `bluetooth` module drives it from
+# python/bt.py. Measured 2026-09-12: +122 KB of app image, ~39 KB of
+# internal RAM while the host is up, 41 KB left in the 7 MiB partition.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_ESP_HOSTED_ENABLE_BT_NIMBLE=y
+CONFIG_ESP_HOSTED_NIMBLE_HCI_VHCI=y
 CONFIG_ESP_HOSTED_ENABLE_BT_BLUEDROID=n
-CONFIG_ESP_HOSTED_NIMBLE_HCI_VHCI=n
+# NimBLE's pools out of internal RAM, the tight pool on this board (the
+# NES notes: ~49 KB of DMA-capable internal free).
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
+# MicroPython 1.28's modbluetooth_nimble.c declares `extern uint16_t
+# ble_hs_max_attrs` (and two siblings) that IDF 5.5.3's NimBLE turned
+# into macros over a context struct under this option (default y); the
+# compile fails inside ble_hs_priv.h. Upstream fixed it in April 2026
+# (e0bac71be, three deletions), after the 1.28 pin. Static allocation
+# sidesteps it at no measured cost; drop this line at the next bump.
+CONFIG_BT_NIMBLE_STATIC_TO_DYNAMIC=n
+# Bonds are kept by Python (bt.py through appdata), not NimBLE's NVS.
+CONFIG_BT_NIMBLE_NVS_PERSIST=n
+CONFIG_BT_NIMBLE_SVC_GAP_DEVICE_NAME="Tulip 5"

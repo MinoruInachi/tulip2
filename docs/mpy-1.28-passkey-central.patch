@@ -1,0 +1,39 @@
+diff --git a/extmod/nimble/modbluetooth_nimble.c b/extmod/nimble/modbluetooth_nimble.c
+index 6b000f77f..e622b1e09 100644
+--- a/extmod/nimble/modbluetooth_nimble.c
++++ b/extmod/nimble/modbluetooth_nimble.c
+@@ -1237,6 +1237,21 @@ static int peripheral_gap_event_cb(struct ble_gap_event *event, void *arg) {
+             reverse_addr_byte_order(addr, event->disconnect.conn.peer_id_addr.val);
+             mp_bluetooth_gap_on_connected_disconnected(MP_BLUETOOTH_IRQ_PERIPHERAL_DISCONNECT, event->disconnect.conn.conn_handle, event->disconnect.conn.peer_id_addr.type, addr);
+             return 0;
++
++        #if MICROPY_PY_BLUETOOTH_ENABLE_PAIRING_BONDING
++        case BLE_GAP_EVENT_REPEAT_PAIRING: {
++            int rc = ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc);
++            if (rc == 0) {
++                ble_store_util_delete_peer(&desc.peer_id_addr);
++            }
++            return BLE_GAP_REPEAT_PAIRING_RETRY;
++        }
++
++        case BLE_GAP_EVENT_PASSKEY_ACTION: {
++            mp_bluetooth_gap_on_passkey_action(event->passkey.conn_handle, event->passkey.params.action, event->passkey.params.numcmp);
++            return 0;
++        }
++        #endif
+     }
+ 
+     return commmon_gap_event_cb(event, arg);
+diff --git a/ports/esp32/lockfiles/dependencies.lock.esp32p4 b/ports/esp32/lockfiles/dependencies.lock.esp32p4
+index 4582830b5..b8a7fcdbf 100644
+--- a/ports/esp32/lockfiles/dependencies.lock.esp32p4
++++ b/ports/esp32/lockfiles/dependencies.lock.esp32p4
+@@ -81,7 +81,7 @@ dependencies:
+   idf:
+     source:
+       type: idf
+-    version: 5.5.1
++    version: 5.5.3
+ direct_dependencies:
+ - espressif/esp_hosted
+ - espressif/esp_wifi_remote

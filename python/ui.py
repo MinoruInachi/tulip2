@@ -578,7 +578,7 @@ def check_fonts():
 FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon",
                   "appshot", "art",
                   "atlas",
-                  "audioview", "beatexport", "clock", "editor", "files",
+                  "audioview", "beatexport", "bt", "clock", "editor", "files",
                   "fontshow", "forest",
                   "friend", "gamma9001", "isostage", "lowpoly", "midi",
                   "midicontrol", "midimon",

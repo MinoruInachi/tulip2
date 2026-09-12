@@ -77,6 +77,10 @@ module("pixie_icons.py", base_path=GEN)
 # boot with "no module named 'midi'", which nothing tested.
 module("midi.py", base_path=PY)
 module("wifi.py", base_path=PY)
+# ...and the Bluetooth keyboard, polled the same way. Imports
+# `bluetooth` inside a try, so it freezes everywhere and says
+# supported() False where there is no BLE host (desktop, web).
+module("bt.py", base_path=PY)
 module("task.py", base_path=PY)
 module("net.py", base_path=PY)
 module("clock.py", base_path=PY)

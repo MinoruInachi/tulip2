@@ -9142,6 +9142,94 @@ before any of that ran**: the default `PANEL=wide` where the bench is
 with no tears once the grab moved to the tick; parallax's own counter
 reads ~45 fps with the camera streaming at 30 and 60 with it off.
 
+## A Bluetooth keyboard
+
+`python/bt.py` drives a Bluetooth LE keyboard into surfer's key queue —
+`bt.pair()` at the prompt, or the Devices tab's **Bluetooth** section
+(a checkbox that is a pref applied live, `pair...`, `forget`, and a
+status line). OFF by default (`bt_enabled`). It remembers ONE keyboard
+and reconnects to it on its own whenever it advertises, so a keyboard
+put to sleep and woken comes back without a word. Brought up on an
+8BitDo Retro Mechanical Keyboard on the bench P4X, 2026-09-12: paired
+from the glass, typed `settings` at the prompt and opened the app.
+
+**THE RADIO IS THE C6, OVER THE SAME SDIO LINK WIFI USES, AND IT IS
+BLE ONLY.** NimBLE runs on the P4 over ESP-Hosted's VHCI
+(`sdkconfig.wifi` has the five lines and why each is there);
+MicroPython's `bluetooth` module sits on it, and bt.py is a state
+machine polled from tulip.py's tick beside `wifi.poll()`. No Classic
+Bluetooth exists on any ESP but the original ESP32, so an Apple Magic
+Keyboard or a Keychron K series NEVER appears — both measured, and
+the "Bluetooth 5.1" on the Keychron's box is Classic 5.1. The check
+before buying a keyboard for this is a BLE scanner app on a phone.
+Measured cost: +122 KB of app image (the partition has ~23 KB left
+now — the next feature pays the reflow), ~39 KB of internal RAM while
+the host is up, NimBLE's pools in PSRAM.
+
+**IT IS PYTHON FIRST, AND ON PURPOSE.** The write-up in
+`docs/bluetooth_exploration.md` recommends a C driver on IDF's HID
+host for the long run (mice, MIDI, no VM on the input path) and it
+still does; but everything a KEYBOARD needs was proven from Python in
+an afternoon, a keyboard sends a few reports a second, and the C
+driver replaces this behind the same settings switch when it comes.
+The decode is `drivers/usb_input.c`'s tables and rules in Python — the
+same usage-to-key map, ctrl+letter as its control character, ^C as the
+VM's interrupt (`micropython.schedule` of a raiser, so it reaches a
+runaway loop between bytecodes the way the USB driver's does), ctrl or
+alt+Tab as `0x1e`, the same 350/55 ms repeat — because a chord that
+works over USB and not over Bluetooth is the exact shape of the bug
+the USB driver already carries a note about.
+
+Four things the keyboard taught, each of which cost a flash:
+
+- **BOOT PROTOCOL IS A PROMISE SOME KEYBOARDS DO NOT KEEP.** The
+  8BitDo offers Protocol Mode and a Boot Keyboard Input report,
+  accepts the switch to boot, reads back 0 — and then sends nothing on
+  the boot report. In report mode it types. So the module asks for
+  REPORT mode and subscribes to every input report (boot included, in
+  case a keyboard ever uses it).
+- **MicroPython's `gattc_read` IS ONE ATT READ**, cut at MTU−1, and
+  this keyboard answers the MTU exchange with the minimum 23 — so its
+  Report Map arrives as 22 bytes for ever: the header, and never an
+  Input item. The parser is still there for keyboards that allow a
+  bigger MTU; when it finds nothing, reports are decoded BY SHAPE — an
+  8-byte report is the boot layout, a longer one is a modifier byte and
+  a bitmap with bit n meaning usage n (QMK's own NKRO layout, and the
+  22 bytes we do get say report 1 opens with the eight modifier bits).
+  Verified against a capture of random mashing, which decodes to
+  `g h f r j 6 k e u n 7 3 4 2` — the middle of a keyboard.
+- **A KEYBOARD CHANGES ITS AIR ADDRESS**, this one on every pairing.
+  The bond is stored under the peer's IDENTITY address, taken from the
+  key NimBLE hands Python for the peer's security entry (a
+  `ble_addr_t`: type byte, then six LSB-first bytes), and the
+  reconnect watch is a low-duty passive scan (30 ms in every 640) for
+  that address. Bonds live in appdata (`data/bt.py`), because
+  MicroPython's module keeps none itself; the first probe lost its
+  keys to a file never closed before a hard reset.
+- **THE INSTRUCTION GOES ON THE GLASS.** `pair()` puts up `ui.alert`
+  ("hold the keyboard's pair button..."), replaced by "connected —
+  type away" when the link is ready: pairing is done with a keyboard
+  in one hand, looking at the panel, and a sentence in a terminal
+  somewhere else is a sentence nobody sees. Brian's rule, stated
+  mid-session, and the right one.
+
+Two more from the Mac, for whoever does BLE MIDI next: macOS requires
+an AUTHENTICATED link (numeric comparison) for its MIDI characteristic
+where a keyboard is content with Just Works; and **MicroPython 1.28
+drops `_IRQ_PASSKEY_ACTION` on every connection the board INITIATES**
+(the case is only in the callback for the opposite role), so no
+authenticated pairing as central can complete — three bench runs
+timed out at NimBLE's 30 s before a debug build showed `unknown type
+11`. `docs/mpy-1.28-passkey-central.patch` is the fifteen-line fix and
+belongs upstream; the keyboard path never needs it.
+
+Known edges, all deliberate for a first cut: one keyboard at a time;
+no held-key set into surfer (a game's `pad_pump_keys` sees a USB
+keyboard's arrows and not this one's); the passkey-display flow is
+unexercised for want of a keyboard that demands it; and `make lint`
+is the only test — there is no BLE on the desktop, and the bench
+probes in `tools/ble_probe_*.py` are how it was driven.
+
 ## Two P4 boards, two toolchains — images are NOT interchangeable
 
 Espressif split the P4 at chip revision v3.x (marketed "P4X"): v1.x and

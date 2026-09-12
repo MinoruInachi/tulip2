@@ -42,6 +42,9 @@ DEFAULTS = {
     "volume": 1.0,               # amy.send(volume=...)
     "wifi_ssid": "",
     "wifi_password": "",
+    # A Bluetooth LE keyboard over the C6's radio (python/bt.py). OFF
+    # by default: a radio nobody asked for is a scan nobody asked for.
+    "bt_enabled": False,
     # Minutes east of UTC, for a machine that keeps UTC and has no tz
     # database — see clock.py. Ignored where the host owns the zone
     # (desktop, web), which is why it can default to 0 without making

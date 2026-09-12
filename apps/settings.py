@@ -1157,6 +1157,78 @@ class Settings(ui.App):
         dev_p.add(surfer.label("video: an app asks for it (tulip.usb_display)",
                                DV_X, uy + 6, DIM, FONT_SMALL))
 
+        # ---- Bluetooth: a keyboard over the C6's radio (python/bt.py).
+        # The switch is a pref applied LIVE -- the host stack comes up or
+        # goes down on the tap, and save() only makes it stick. `pair...`
+        # starts a scan for a keyboard in pairing mode and connects to
+        # the first one seen; the status line under it says what the
+        # machine is doing, on the tab's slow cadence. BLE only: no
+        # Magic Keyboard, no Keychron K series (both measured).
+        try:
+            import bt
+        except ImportError:
+            bt = None
+        BT_Y = uy + 36
+        BTN_X = DV_X + 330
+        dev_p.add(surfer.label("Bluetooth", DV_X, BT_Y, INK, FONT_MID))
+        bt_cb = surfer.checkbox(DV_X, BT_Y + 30)
+        dev_p.add(bt_cb)
+        dev_p.add(surfer.label("Bluetooth keyboard (BLE only)", DV_X + 36,
+                               BT_Y + 32, INK, FONT_SMALL))
+        bt_status = surfer.label("", DV_X, BT_Y + 62, DIM, FONT_SMALL)
+        dev_p.add(bt_status)
+        bt_pair = surfer.button(BTN_X, BT_Y + 26, 150, 30, "pair...")
+        bt_forget = surfer.button(BTN_X, BT_Y + 60, 150, 30, "forget")
+        dev_p.add(bt_pair)
+        dev_p.add(bt_forget)
+        self.bt_text = ""
+
+        def bt_show():
+            if bt is None or not bt.supported():
+                text = "not on this build (your computer pairs keyboards itself)"
+            elif not prefs.get("bt_enabled"):
+                text = "off"
+            else:
+                st = bt.state()
+                text = bt.status()
+                if st["found"] and st["status"] == "scanning":
+                    text += " - seen: " + ", ".join(
+                        n or a.hex() for a, n, r, t in st["found"][:3])
+                elif st["bond"]["addr"] and st["status"] != "ready":
+                    text += " (remembers %s)" % (st["bond"]["name"] or "a keyboard")
+            self.bt_text = text
+            bt_status.set_text(text)
+
+        def on_bt_box(v):
+            prefs.set("bt_enabled", bool(v))
+            if bt is not None and bt.supported():
+                if v:
+                    bt.enable()
+                else:
+                    bt.disable()
+            bt_show()
+        bt_cb.callback = on_bt_box
+        bt_cb.value = bool(prefs.get("bt_enabled"))
+
+        def on_pair(*a):
+            if bt is None or not bt.supported():
+                return
+            if not prefs.get("bt_enabled"):
+                prefs.set("bt_enabled", True)
+                bt_cb.value = True
+            bt.pair()
+            bt_show()
+        bt_pair.callback = on_pair
+
+        def on_forget(*a):
+            if bt is not None and bt.supported():
+                bt.forget()
+            bt_show()
+        bt_forget.callback = on_forget
+        bt_show()
+        self.bt_show = bt_show
+        uy = BT_Y + 60
+
         # ---- the disks: share / unshare, and which state they are in.
         # An ACTION, not a pref -- it happens on the tap, and the label
         # follows the machine on the tab's slow cadence, so a `share`
@@ -1322,11 +1394,13 @@ class Settings(ui.App):
             if self._dev_n % 30 == 0:
                 host_show()
                 disk_show()
+                bt_show()
         self.dev_frame = dev_frame
 
         def dev_opened():
             host_show()
             i2c_show()
+            bt_show()
             disk_show()
         self.dev_opened = dev_opened
         self.usb_show = usb_show
