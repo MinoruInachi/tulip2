@@ -797,6 +797,16 @@ would mean tapping app N+1 quits app N.
   lazy cadence, so a state change costs a sprite swap and not a rebuild
   of the strip.
 
+- **a computer joins the tray while a disk is shared** with the
+  computer on the gadget port — the emoji set's own `desktop`, drawn by
+  a label, in a hit group of its own so a tap on it opens settings on
+  the Devices tab (where the share/unshare button is) and a tap
+  anywhere else in the tray still opens settings plain. It is polled
+  from the frame tick (`usbdisk.any_shared()`, one bool), and a change
+  REBUILDS the strip, because the tray is measured and the icon is
+  part of the measurement. See "The USB gadget" for why the drawer is
+  read-only while it is up.
+
 Every colour derives from ONE pref, `taskbar_bg` (default Win95 grey,
 192/192/192): the button face is a darker shade, the two bevel colours a
 lighter and a darker one again, and the label colour flips on the bar's
@@ -6164,7 +6174,7 @@ have to reboot to believe is one you stop trusting:
 | wifi | device only (`prefs.wifi_supported()`); the fields are what `wifi.start()` reads at boot, so saving them and rebooting is how a board joins a network |
 | world | the machine's TULIP WORLD account, moved here from the world app — the token is a PREF beside the wifi password, so this is its drawer. `ui.world_login()` opens this tab from anywhere (a game's "log in to save your high score!"), via `ui.open_settings(page)`: the ask is consumed in `frame()`, not `activate()`, because `present()` on the app already on screen returns early. The account fields are deliberately NOT in `fields` — that dict is saved to prefs wholesale, and a password does not belong in `tulip_settings.py`. Two textinput facts this tab bought, both now in the app's field helper: **surfer's focus flag only draws the caret** — `ti.key()` types regardless, so "feed every field and let focus sort it out" typed each keystroke into all three boxes at once (the app tracks ONE focused field and feeds it alone); and **a tap on the text row is dispatched to the textinput's own C caret handler**, never to a group underneath, so tap-to-focus goes on the textinput AND its plate group (the binding chains a Python on_touch after the caret move) |
 | update | whether a newer Tulip exists, and this machine's way of taking one. The PROTOCOL is `python/update.py` — one GET of the firmware mirror's `latest.json` (https://tulip5-firmware.vercel.app, no-store, written by release.yml every merge), `ui.version_tuple` both sides — and the page is only the asking and showing. **What the action button offers is what THIS machine can do**: web reloads (a reload IS the upgrade there, armed with reboot's two-tap since it loses the same things); a mac running from the .app downloads the notarized zip with a progress bar (net's `progress()`, drawn as ONE image repainted — a rect cannot be resized), verifies the sha, expands it and swaps itself via a /tmp script that waits for the process to die, then `raise SystemExit` — which passes the crash handler's net (it catches Exception, deliberately) and unwinds out of `import tulip`, ending the process the script is watching for. `TULIP_APP_DIR` (exported by launch.sh) is how update.py tells the .app from a `make run` checkout, and its validation is the guard on the DESTRUCTIVE half — nothing less than a real bundle with our binary in it may name itself the swap target. Machines that can only be told a sentence get the sentence with no button (the bar's a-control-that-can-only-do-nothing rule): a checkout git-pulls, a 16 MiB board flashes over USB (no room for A/B — the OTA story above), an iPhone waits on TestFlight. `update.mine()` is `worldnet.built_on` — the upload tag and the update check must never disagree about what version this machine is |
-| devices | three sections, and only the first is settable. **Tulip USB devices** is what a computer on the GADGET port sees — serial, MIDI, audio out (the Tulip's mix into the computer) and audio in (the computer's audio into the mix) — as checkboxes over the `usb_*` prefs; the camera is deliberately not here (it is an app's `tulip.usb_display` window, not a machine setting); the gadget column is the LEFT half of the page and the two reports below are the RIGHT, headed in the MID face; SAVE hands the set to `c_usb.start()`, which rebuilds the descriptor and re-enumerates, so the computer sees the new set without a reboot. **Tulip USB host** lists what is plugged into the Tulip's own host port from `c_usb.host()`, refreshed every half second while the tab is up; a row's fifth element is why a device is idle, today only "the host port is out of channels" — the FS controller's eight, see the usb_input paragraph under Current state. **I2C** is `c_amy.i2c_scan()` on the shell bus and `c_panel.touch()` on the panel's, labelled where the address is known, scanned once on the tab EDGE — a scan is 112 probes and not something to do per frame. Every section degrades to a sentence on a build without the module, so the tab is never blank on the desktop |
+| devices | three sections, and only the first is settable. **Tulip USB devices** is what a computer on the GADGET port sees — serial, MIDI ("your computer sees Tulip MIDI ports"), audio out (the Tulip's mix into the computer), audio in (the computer's audio into the mix) and the disks ("mount your Tulip disks on your computer" — whether MSC is offered; `share` still does the handover) — as checkboxes over the `usb_*` prefs, and under them a **Disks** row: the flash's state and a share / unshare button, which is an ACTION rather than a pref (it happens on the tap, and the row follows the machine on the tab's slow cadence, so a `share` typed at the prompt or an eject on the computer shows here too; two buttons with one hidden, since a button's legend is baked); the camera is deliberately not here (it is an app's `tulip.usb_display` window, not a machine setting); the gadget column is the LEFT half of the page and the two reports below are the RIGHT, headed in the MID face; SAVE hands the set to `c_usb.start()`, which rebuilds the descriptor and re-enumerates, so the computer sees the new set without a reboot. **Tulip USB host** lists what is plugged into the Tulip's own host port from `c_usb.host()`, refreshed every half second while the tab is up; a row's fifth element is why a device is idle, today only "the host port is out of channels" — the FS controller's eight, see the usb_input paragraph under Current state. **I2C** is `c_amy.i2c_scan()` on the shell bus and `c_panel.touch()` on the panel's, labelled where the address is known, scanned once on the tab EDGE — a scan is 112 probes and not something to do per frame. Every section degrades to a sentence on a build without the module, so the tab is never blank on the desktop |
 
 There is also a **reboot** button, calling `tulip.reboot()` — the same
 API `reboot` at the prompt uses, which returns a message instead of
@@ -8789,17 +8799,37 @@ counters, and what is worth reading there is what was DROPPED —
 Every field exists on every build, False or absent-class where the
 class is not, so a caller need not know what was compiled.
 
-**MSC IS A HANDOVER, NOT A SHARE**, and it is two LUNs: the flash
-drawer and the SD card. A FAT with two filesystems writing it — the
-computer's and this machine's — is corrupt by the second allocation,
-because neither knows what the other just claimed; so a volume reports
-"no medium" to the host (an empty card reader, which every host
-understands) until Python has unmounted its own side, and the host's
-EJECT lands as a latch in C that `usbdisk.poll()` reads from the host
-tick and answers by mounting it back. `share` / `unshare` at the
-prompt, `share("sd")` for the card; while the flash is away the
-drawer is unmounted and everything frozen keeps working, which is the
-honest state of a disk somebody else is writing. Espressif's own MSC
+**MSC IS ONE WRITER, AND THE WRITER IS THE COMPUTER**, over two LUNs:
+the flash drawer and the SD card. A FAT with two filesystems writing
+it — the computer's and this machine's — is corrupt by the second
+allocation, because neither knows what the other just claimed; so a
+volume reports "no medium" to the host (an empty card reader, which
+every host understands) until Python has given up writing it, and the
+host's EJECT lands as a latch in C that `usbdisk.poll()` reads from
+the host tick and answers by mounting it back read-write. `share` /
+`unshare` at the prompt, `share("sd")` for the card, and the Devices
+tab's button. **The flash stays MOUNTED HERE, READ-ONLY, while it is
+shared** — CircuitPython's bargain: the drawer still lists, imports and
+runs, a Tulip-side save fails with EROFS (the prompt says why under
+the traceback), and the computer is the only thing allocating. The
+first cut unmounted it outright and `ls` answered ENODEV, which reads
+as a broken machine to anybody who has used any other USB disk. **And
+what the computer writes shows up without an eject**: FatFS caches the
+FAT and directory sectors it last read, so C counts the blocks the host
+writes (`msc_state()`'s fifth element) and once that count has been
+still for `QUIET_MS` (500) after moving, `poll()` unmounts and remounts
+the drawer read-only, keeping the cwd — measured: a file saved from the
+Mac is in `ls` two seconds later, and readable. A read that lands
+INSIDE a burst can see a half-written file (data clusters, then the
+FAT, then the directory entry), which is the price of not waiting for
+the eject; the refresh after the burst is a consistent view. The card
+is still a full handover — its driver belongs to the gadget's side
+while it is shared. **A shared disk is a computer in the task bar's
+tray**, left of the wifi glyph: an emoji label in its own hit group,
+whose tap opens settings on the Devices tab; the tray is measured and
+it changes the width, so the strip rebuilds on the state's edge, from
+the frame tick and never from `refresh_clock()`, which a widget
+callback can reach. Espressif's own MSC
 examples make the same bargain; the pyboard's manual carries the
 warning label for the other choice. The flash is read and written
 through `esp_partition` in 4 KiB sectors — the erase granule, and the
@@ -8948,8 +8978,8 @@ encoder and the wire are, and why each part is the way it is:
   now.
 
 **THE INTERFACE SET IS A PREFERENCE, AND SAVING IT RE-ENUMERATES.**
-`usb_cdc`, `usb_midi`, `usb_audio_out`, `usb_audio_in` in prefs;
-tulip.py calls `c_usb.start(**them)` after `prefs.load()` and the
+`usb_cdc`, `usb_midi`, `usb_audio_out`, `usb_audio_in`, `usb_msc` in
+prefs; tulip.py calls `c_usb.start(**them)` after `prefs.load()` and the
 Devices tab calls the same on save (carrying a live camera window
 through unchanged). The camera is not a pref — `tulip.usb_display` is
 an APP's request and dies with the app. `start()` rebuilds the configuration descriptor from
@@ -8960,8 +8990,13 @@ both legal), drops off the bus for 200 ms and comes back with the new
 PID. All switches off is a port that stays off the bus. The Mac sees
 the change without a reboot: `Tulip 5 Audio` with input channels only
 when `usb_audio_in` is off, the camera present only while an app has
-a window up — measured 2026-09-10 through `system_profiler`. MSC is not a
-switch: it is a handover, and `share` is its switch.
+a window up — measured 2026-09-10 through `system_profiler`. MSC is TWO
+switches, at two levels: `usb_msc` ("Mount your Tulip disks on your
+computer", default on) is whether the disk interface is in the
+descriptor at all, and `share` is the handover that puts a medium
+behind it — so with the pref off the computer never sees a drive, and
+`share` refuses with the reason rather than unmounting a drawer nobody
+can reach.
 
 **THE HOST PORT REPORTS WHAT IS ON IT.** `drivers/usb_input.c` keeps a
 registry of every device the FS host enumerated — address, VID:PID,

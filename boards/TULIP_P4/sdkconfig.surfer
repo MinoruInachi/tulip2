@@ -68,3 +68,10 @@ CONFIG_USB_HOST_HUB_MULTI_LEVEL=y
 # first-boot-after-flash mesh crash, which printed a full backtrace
 # nobody could see. USB-Serial-JTAG is the primary now.
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# The DSI panel is refreshed from an ISR (IDF's DPI driver restarts the
+# frame DMA on every transfer-done), and a flash erase masks every ISR
+# that is not cache-safe: the glass went blank for each 4 KiB sector a
+# computer wrote to the shared disk. This keeps the refresh going with
+# the cache off; surfer's vsync callback is IRAM for it.
+CONFIG_LCD_DSI_ISR_CACHE_SAFE=y

@@ -167,6 +167,16 @@ _plate = [None, None]      # the bar's own rect + its highlight, for recolour
 _pal = [None]              # the derived palette, rebuilt when the pref moves
 _icons = [None]            # (x, wifi atlas) images, drawn once
 _wifi = [None, None]       # [the sprite node, the state it is showing]
+# A COMPUTER IN THE TRAY WHILE A DISK IS SHARED, left of the wifi glyph:
+# the drawer is read-only for as long as it is up there and somebody
+# should be able to see why. It is an emoji (the set's own "desktop"),
+# drawn by a label like any other character, and its hit group opens
+# settings on the Devices tab, where the share/unshare button is. The
+# tray is MEASURED and this changes its width, so a change of state
+# rebuilds the strip -- share and eject are rare events.
+SHARE_GLYPH = "\U0001F5A5"
+_share = [False]           # what the bar last drew
+_usbdisk = [None, False]   # [the module, looked for]
 _app_icons = [None]        # (tulip, terminal) images, decoded once
 # the Apps button, which is pressed and released on its own as the
 # launcher opens and closes: [private skin, icon node, icon x, icon y]
@@ -413,6 +423,8 @@ def ctrl_w():
         except Exception:
             w = 48                      # a face that will not measure
         _ctrl_w[0] = ICON_PAD + ICON + ICON_PAD + w + ICON_PAD
+        if _share[0]:
+            _ctrl_w[0] += ICON + ICON_PAD
     return _ctrl_w[0]
 
 
@@ -926,12 +938,25 @@ def _controls(g):
     tray.add(surfer.sprite(_skin(cw, True, plate=True), 0, 0))
     _tappable(tray, _settings_tap)
 
+    # the shared-disk computer, first in the tray: its own group with
+    # its own handler, found before the tray's on the way up, so a tap
+    # on it goes to the Devices tab and anywhere else to settings
+    sx = 0
+    if _share[0]:
+        sg = surfer.group(0, 0)
+        sg.set_clip(ICON_PAD + ICON + ICON_PAD // 2, BTN_H)
+        tray.add(sg)
+        sg.add(surfer.label(SHARE_GLYPH, ICON_PAD, (BTN_H - _px(22)) // 2,
+                            p.text, CLOCK_FACE))
+        _tappable(sg, _devices_tap)
+        sx = ICON + ICON_PAD
+
     on = wifi_on()
     img = icons()[1]
     # tint lives on the IMAGE, not the sprite node — one instance, so
     # re-tinting per build is how it follows the palette
     img.tint = p.dim
-    sp = surfer.sprite(img, ICON_PAD, (BTN_H - ICON) // 2)
+    sp = surfer.sprite(img, sx + ICON_PAD, (BTN_H - ICON) // 2)
     sp.set_src(0 if on else ICON, 0, ICON, ICON)
     tray.add(sp)
     _wifi[0], _wifi[1] = sp, on
@@ -940,7 +965,7 @@ def _controls(g):
     # thing in the bar you read from across the room, and the tray had
     # 60 px of gear in it doing nothing for legibility.
     text, sec = _now()
-    lb = surfer.label(text, ICON_PAD * 2 + ICON, (BTN_H - _px(22)) // 2,
+    lb = surfer.label(text, sx + ICON_PAD * 2 + ICON, (BTN_H - _px(22)) // 2,
                       p.text, CLOCK_FACE)
     tray.add(lb)
     _clock[0] = [lb, text, _next_poll(sec)]
@@ -962,6 +987,38 @@ def wifi_on():
 
 def _settings_tap():
     ui.start("settings")
+
+
+def _devices_tap():
+    ui.open_settings("devices")
+
+
+def disk_shared():
+    """Is a disk on the computer? False wherever there is no gadget."""
+    if not _usbdisk[1]:
+        _usbdisk[1] = True
+        try:
+            import usbdisk
+            _usbdisk[0] = usbdisk
+        except ImportError:
+            _usbdisk[0] = None
+    m = _usbdisk[0]
+    if m is None:
+        return False
+    try:
+        return bool(m.any_shared())
+    except Exception:
+        return False
+
+
+def _share_tick():
+    """The computer comes and goes with the share; a change rebuilds
+    the strip, since the tray it sits in is measured to fit it."""
+    on = disk_shared()
+    if on != _share[0]:
+        _share[0] = on
+        _ctrl_w[0] = 0
+        build()
 
 
 def _next_poll(sec):
@@ -995,7 +1052,13 @@ def tick():
         if on != _wifi[1]:
             _wifi[1] = on
             _wifi[0].set_src(0 if on else ICON, 0, ICON, ICON)
+    # The shared disk DOES rebuild, and only here -- from the frame, never
+    # from refresh_clock(), which a widget callback may reach.
+    _share_tick()
+    _clock_tick()
 
+
+def _clock_tick():
     c = _clock[0]
     if c is None:
         return
@@ -1017,7 +1080,7 @@ def refresh_clock():
     are rare and both want the bar to agree with them immediately."""
     if _clock[0] is not None:
         _clock[0][2] = time.ticks_ms()
-        tick()
+        _clock_tick()
 
 
 def front():

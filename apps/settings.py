@@ -1134,9 +1134,10 @@ class Settings(ui.App):
         DV_X, DR_X = 24, 540
         dev_p.add(surfer.label("Tulip USB devices", DV_X, 8, INK, FONT_MID))
         usb_rows = (("usb_cdc", "Serial (CDC) - REPL"),
-                    ("usb_midi", "MIDI"),
+                    ("usb_midi", "MIDI: Your computer sees Tulip MIDI ports"),
                     ("usb_audio_out", "Audio out from Tulip to your computer"),
-                    ("usb_audio_in", "Audio in from your computer to Tulip"))
+                    ("usb_audio_in", "Audio in from your computer to Tulip"),
+                    ("usb_msc", "Mount your Tulip disks on your computer"))
         self.usb_boxes = {}
         uy = 44
         for key, text in usb_rows:
@@ -1156,6 +1157,57 @@ class Settings(ui.App):
         dev_p.add(surfer.label("video: an app asks for it (tulip.usb_display)",
                                DV_X, uy + 6, DIM, FONT_SMALL))
 
+        # ---- the disks: share / unshare, and which state they are in.
+        # An ACTION, not a pref -- it happens on the tap, and the label
+        # follows the machine on the tab's slow cadence, so a `share`
+        # typed at the prompt or an eject on the computer shows here
+        # too. Two buttons, one hidden: a button's legend is baked.
+        try:
+            import usbdisk
+        except ImportError:
+            usbdisk = None
+        DK_Y = uy + 40
+        dev_p.add(surfer.label("Disks", DV_X, DK_Y, INK, FONT_MID))
+        disk_lbl = surfer.label("", DV_X, DK_Y + 30, INK, FONT_SMALL)
+        dev_p.add(disk_lbl)
+        self.disk_text = ""
+        share_b = unshare_b = None
+        if usbdisk is not None:
+            share_b = surfer.button(DV_X, DK_Y + 54, 150, 30, "share disk")
+            unshare_b = surfer.button(DV_X, DK_Y + 54, 150, 30, "unshare disk")
+            dev_p.add(share_b)
+            dev_p.add(unshare_b)
+
+        def disk_show(note=None):
+            if usbdisk is None:
+                text = "not on this build"
+                on = False
+            else:
+                on = "flash" in usbdisk.shared()
+                text = note or ("flash: on your computer (read-only here "
+                                "until it is ejected)" if on
+                                else "flash: mounted here")
+            self.disk_text = text
+            disk_lbl.set_text(text)
+            if share_b is not None:
+                share_b.node.hidden = on
+                unshare_b.node.hidden = not on
+        self.disk_show = disk_show
+
+        def disk_toggle(on):
+            try:
+                if on:
+                    usbdisk.share()
+                else:
+                    usbdisk.unshare()
+                disk_show()
+            except Exception as e:      # noqa: BLE001 -- the reason is the row
+                disk_show("%s" % e)
+        if share_b is not None:
+            share_b.callback = lambda *a: disk_toggle(True)
+            unshare_b.callback = lambda *a: disk_toggle(False)
+        disk_show()
+
         def usb_show():
             """the prefs into the widgets (at build, and after defaults)"""
             for key, cb in self.usb_boxes.items():
@@ -1173,6 +1225,7 @@ class Settings(ui.App):
                         midi=bool(prefs.get("usb_midi")),
                         audio_out=bool(prefs.get("usb_audio_out")),
                         audio_in=bool(prefs.get("usb_audio_in")),
+                        msc=bool(prefs.get("usb_msc")),
                         video=bool(cfg.get("video")), quality=cfg.get("quality") or 75,
                         fps=cfg.get("fps") or 30, x=cfg.get("x") or 0, y=cfg.get("y") or 0,
                         w=cfg.get("w") or 320, h=cfg.get("h") or 240)
@@ -1255,11 +1308,13 @@ class Settings(ui.App):
                 return
             if self._dev_n % 30 == 0:
                 host_show()
+                disk_show()
         self.dev_frame = dev_frame
 
         def dev_opened():
             host_show()
             i2c_show()
+            disk_show()
         self.dev_opened = dev_opened
         self.usb_show = usb_show
 

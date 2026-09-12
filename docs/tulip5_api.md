@@ -1596,7 +1596,7 @@ c_usb.config()        # what is switched ON: {"cdc", "midi", "audio_out", "audio
                       #   "video", "msc", "quality", "fps", "host_fps", "x", "y", "w",
                       #   "h", "started"} -- fps is the ceiling asked for and what the
                       #   descriptor offers as fastest; host_fps what the computer chose
-c_usb.start(cdc=True, midi=True, audio_out=True, audio_in=False,
+c_usb.start(cdc=True, midi=True, audio_out=True, audio_in=False, msc=True,
             video=True, quality=75, fps=60, x=40, y=80, w=320, h=240)
                       # a new set: re-enumerates (~1 s). Apps use tulip.usb_display instead
 c_usb.status()        # {"mounted", "speed", "cdc", "midi", "capture", "playback", "video"}
@@ -1616,9 +1616,13 @@ c_usb.host()          # what is on the Tulip's OWN host port:
                       # second finger, the wheel is surfer.wheel(); c_panel.mouse()
 c_usb.log()           # tinyusb's own log, for a control request a host refused
 
-share                 # the flash drawer goes to the computer as a disk
-share("sd")           # ...or the card
-unshare               # ...and back (ejecting it on the computer does the same)
+share                 # the flash drawer goes to the computer as a disk; it stays
+                      # mounted here READ-ONLY, and what the computer saves shows
+                      # up in ls a moment after it stops writing
+share("sd")           # ...or the card (a full handover: gone from here meanwhile)
+unshare               # ...and back read-write (ejecting it on the computer does
+                      # the same); a computer sits in the task bar's tray while
+                      # a disk is shared, and tapping it opens settings > Devices
 import usbdisk
 usbdisk.convert()     # ONCE, a LittleFS drawer from an older build -> FAT, files kept
 ```
@@ -1633,17 +1637,23 @@ playback is added to bus 0 at the master volume, so a computer's audio
 comes out of the Tulip's jack with no app involved. `status()["speed"]`
 is `"high"` on a working link; `stats()["cap_dropped"]` and
 `stats()["play_underruns"]` are the two numbers to read when it sounds
-wrong. The disks are a HANDOVER: a volume appears on the computer only
-after `share` has unmounted it here, and it is this machine's again
-the moment the computer ejects it -- two filesystems writing one FAT
-would corrupt it. A fresh board's drawer is FAT; a drawer from before
+wrong. The disks have ONE writer, the computer: while the flash is
+shared it is read-only here (a save from an app or the editor fails
+with EROFS until the eject or `unshare`), because two filesystems
+writing one FAT would corrupt it, and `usbdisk.poll()` re-reads the
+drawer once the computer's writes go quiet so a saved file is in `ls`
+without an eject. `c_usb.msc_state()` is `((shared, ejected, blocks,
+block_size, writes), ...)` per disk. A fresh board's drawer is FAT; a drawer from before
 that policy is LittleFS, which no computer mounts, and `share` says so
 and names `convert()`.
 
 The prefs behind the Devices tab, all in `tulip_settings.py`:
-`usb_cdc`, `usb_midi`, `usb_audio_out`, `usb_audio_in`. tulip.py hands
-them to `c_usb.start()` at boot; the tab's save does the same, and the
-computer sees the new set without a reboot.
+`usb_cdc`, `usb_midi`, `usb_audio_out`, `usb_audio_in`, `usb_msc`.
+tulip.py hands them to `c_usb.start()` at boot; the tab's save does the
+same, and the computer sees the new set without a reboot. `usb_msc`
+("Mount your Tulip disks on your computer") is whether the two disks
+are OFFERED at all -- they still appear only after `share`; off, the
+computer sees no drive and `share` says so.
 
 ### A window of your app as a USB camera
 

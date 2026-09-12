@@ -397,8 +397,12 @@ class _UsbShare:
         try:
             if self.on:
                 usbdisk.share(what)
-                self.c.write("%s is on the computer now; eject it there, or "
-                             "`unshare`, to get it back\n" % what)
+                if what in ("flash", 0, None):
+                    self.c.write("flash is on the computer now, and read-only "
+                                 "here until you eject it there or `unshare`\n")
+                else:
+                    self.c.write("%s is on the computer now; eject it there, "
+                                 "or `unshare`, to get it back\n" % what)
             else:
                 usbdisk.unshare(what)
                 self.c.write("%s is back\n" % what)
@@ -982,6 +986,15 @@ class Repl:
             self.c.write(tb)
             if not self.c.mirror:      # the mirror already carried it
                 print(tb, end="")
+            # EROFS with the flash shared is not a bug in what was typed:
+            # the drawer is read-only while the computer holds it. The
+            # traceback stays (it is true) and the next move follows.
+            # (19 is ENODEV: the drawer between mounts, a frame wide.)
+            if (isinstance(e, OSError) and usbdisk is not None
+                    and e.args and e.args[0] in (19, 30)
+                    and "flash" in usbdisk.shared()):
+                self.c.write("the flash is read-only while your computer "
+                             "holds it: eject it there, or type unshare\n")
             # Re-front the console, exactly as the ^C path does. An app
             # that throws PART WAY through building its scene leaves that
             # scene parented and covering the console — the traceback
@@ -1225,7 +1238,8 @@ def _usb_classes():
     import prefs
     return dict(cdc=bool(prefs.get("usb_cdc")), midi=bool(prefs.get("usb_midi")),
                 audio_out=bool(prefs.get("usb_audio_out")),
-                audio_in=bool(prefs.get("usb_audio_in")))
+                audio_in=bool(prefs.get("usb_audio_in")),
+                msc=bool(prefs.get("usb_msc")))
 
 
 # A MOUSE POINTER, drawn here and nowhere else. The driver keeps the

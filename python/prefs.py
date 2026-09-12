@@ -93,6 +93,7 @@ DEFAULTS = {
     "usb_midi": True,
     "usb_audio_out": True,
     "usb_audio_in": True,
+    "usb_msc": True,      # the disks offered on the port (shared with `share`)
 }
 
 _v = dict(DEFAULTS)

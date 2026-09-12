@@ -959,6 +959,11 @@ enum { LUN_FLASH = 0, LUN_SD = 1, LUN_COUNT };
 typedef struct {
     volatile bool present;      /* shared: the host may mount it */
     volatile bool ejected;      /* the host let go; Python's turn (a latch) */
+    volatile uint32_t writes;   /* blocks the host has written, ever: the
+                                 * flash stays mounted READ-ONLY here while
+                                 * it is shared, and usbdisk.poll() remounts
+                                 * it once this stops moving, so the drawer
+                                 * shows what the computer just saved */
     uint32_t block_size;
     uint32_t block_count;
 } msc_lun_t;
@@ -1137,6 +1142,7 @@ int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset, uint8_t *
             return -1;
     }
     S.msc_writes += bufsize / l->block_size;
+    l->writes += bufsize / l->block_size;
     return (int32_t)bufsize;
 }
 
@@ -1636,11 +1642,12 @@ static mp_obj_t c_usb_msc(mp_obj_t lun_in, mp_obj_t on_in)
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(c_usb_msc_obj, c_usb_msc);
 
-/* c_usb.msc_state() -> ((shared, ejected, blocks, block_size), ...) per
- * LUN, flash then card; () with no MSC. `ejected` is a LATCH -- the host
- * (or the cable) let the volume go and Python has not mounted it back
- * yet -- and reading it here clears it, so usbdisk.poll() sees each
- * eject exactly once. */
+/* c_usb.msc_state() -> ((shared, ejected, blocks, block_size, writes),
+ * ...) per LUN, flash then card; () with no MSC. `ejected` is a LATCH --
+ * the host (or the cable) let the volume go and Python has not mounted
+ * it back yet -- and reading it here clears it, so usbdisk.poll() sees
+ * each eject exactly once. `writes` counts the blocks the host has
+ * written and only ever grows; usbdisk watches it settle. */
 static mp_obj_t c_usb_msc_state(void)
 {
 #if TULIP_USB_MSC
@@ -1648,10 +1655,11 @@ static mp_obj_t c_usb_msc_state(void)
     for (int i = 0; i < LUN_COUNT; i++) {
         bool ej = luns[i].ejected;
         luns[i].ejected = false;
-        mp_obj_t t[4] = {mp_obj_new_bool(luns[i].present), mp_obj_new_bool(ej),
+        mp_obj_t t[5] = {mp_obj_new_bool(luns[i].present), mp_obj_new_bool(ej),
                          mp_obj_new_int_from_uint(luns[i].block_count),
-                         mp_obj_new_int_from_uint(luns[i].block_size)};
-        rows[i] = mp_obj_new_tuple(4, t);
+                         mp_obj_new_int_from_uint(luns[i].block_size),
+                         mp_obj_new_int_from_uint(luns[i].writes)};
+        rows[i] = mp_obj_new_tuple(5, t);
     }
     return mp_obj_new_tuple(LUN_COUNT, rows);
 #else
@@ -1711,20 +1719,23 @@ static mp_obj_t c_usb_config(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_usb_config_obj, c_usb_config);
 
-/* c_usb.start(cdc=, midi=, audio_out=, audio_in=, video=, quality=, fps=)
- * -> config(). Offer this set on the port -- settings' Devices tab and
- * the prefs behind it, read by tulip.py at boot. A class the build
- * lacks is silently not offered (the build is the ceiling); the disk
- * is offered whenever it is built. Calling it again re-enumerates. */
+/* c_usb.start(cdc=, midi=, audio_out=, audio_in=, msc=, video=, quality=,
+ * fps=) -> config(). Offer this set on the port -- settings' Devices
+ * tab and the prefs behind it, read by tulip.py at boot. A class the
+ * build lacks is silently not offered (the build is the ceiling). msc
+ * is whether the disks are OFFERED at all (two LUNs reporting no
+ * medium until `share`); off, the computer sees no drive and `share`
+ * says so. Calling it again re-enumerates. */
 static mp_obj_t c_usb_start(size_t n_args, const mp_obj_t *pos, mp_map_t *kw)
 {
-    enum { ARG_cdc, ARG_midi, ARG_audio_out, ARG_audio_in, ARG_video, ARG_quality, ARG_fps,
-           ARG_x, ARG_y, ARG_w, ARG_h };
+    enum { ARG_cdc, ARG_midi, ARG_audio_out, ARG_audio_in, ARG_msc, ARG_video, ARG_quality,
+           ARG_fps, ARG_x, ARG_y, ARG_w, ARG_h };
     static const mp_arg_t allowed[] = {
         {MP_QSTR_cdc, MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = true}},
         {MP_QSTR_midi, MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = true}},
         {MP_QSTR_audio_out, MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = true}},
         {MP_QSTR_audio_in, MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = true}},
+        {MP_QSTR_msc, MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = true}},
         {MP_QSTR_video, MP_ARG_KW_ONLY | MP_ARG_BOOL, {.u_bool = false}},
         {MP_QSTR_quality, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = UVC_QUALITY_DEFAULT}},
         {MP_QSTR_fps, MP_ARG_KW_ONLY | MP_ARG_INT, {.u_int = 30}},
@@ -1744,7 +1755,7 @@ static mp_obj_t c_usb_start(size_t n_args, const mp_obj_t *pos, mp_map_t *kw)
         .midi = TULIP_USB_MIDI && a[ARG_midi].u_bool,
         .audio_out = TULIP_USB_AUDIO && a[ARG_audio_out].u_bool,
         .audio_in = TULIP_USB_AUDIO && a[ARG_audio_in].u_bool,
-        .msc = TULIP_USB_MSC,
+        .msc = TULIP_USB_MSC && a[ARG_msc].u_bool,
         .uvc = TULIP_USB_UVC && a[ARG_video].u_bool,
     };
 #if TULIP_USB_UVC
