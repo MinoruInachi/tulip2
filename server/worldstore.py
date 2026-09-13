@@ -567,11 +567,21 @@ def _item_dict(r: sqlite3.Row) -> dict:
             # board full of warnings about old uploads is noise.
             "built_on": r["built_on"] or "",
             "ts": int(r["ts"]), "gets": int(r["gets"]),
-            "owner": r["owner_name"]}
+            # "" where the owner's account is gone — see _ITEM_SQL.
+            "owner": r["owner_name"] or ""}
 
 
+# LEFT JOIN, and that is a decision about DELETING AN ACCOUNT. The admin
+# panel removes a person and leaves their files and messages standing
+# (see `delete_person`) — with an inner join those rows would not be
+# deleted, they would become INVISIBLE: gone from the board, gone from
+# the admin, still on the disk, still counted by `stats()`, and
+# unreachable by the one screen that could clear them. So an orphaned row
+# still lists, with no owner name on it, and the operator can see it and
+# decide. Readers show `owner == ""` however they like; the admin says
+# "(deleted)".
 _ITEM_SQL = ("SELECT i.*, p.name AS owner_name FROM item i"
-             " JOIN person p ON p.id = i.owner")
+             " LEFT JOIN person p ON p.id = i.owner")
 
 
 # THE NEWEST OF EACH (name, owner), AND NOTHING ELSE. A board is a list
@@ -818,12 +828,216 @@ def messages(since: int = 0, limit: int = 80) -> dict:
     try:
         rows = c.execute(
             "SELECT m.id, m.ts, m.text, p.name FROM msg m"
-            " JOIN person p ON p.id = m.person"
+            " LEFT JOIN person p ON p.id = m.person"
             " WHERE m.id > ? ORDER BY m.id DESC LIMIT ?",
             (since, max(1, min(limit, 200)))).fetchall()
         out = [{"id": int(r["id"]), "ts": int(r["ts"]),
-                "who": r["name"], "text": r["text"]} for r in reversed(rows)]
+                "who": r["name"] or "", "text": r["text"]}
+               for r in reversed(rows)]
         last = c.execute("SELECT COALESCE(MAX(id),0) FROM msg").fetchone()[0]
         return {"messages": out, "last": int(last)}
+    finally:
+        c.close()
+
+
+# ------------------------------------------------------- the admin's half
+#
+# Everything below is reachable ONLY from the operator's panel (see
+# world_api's `/admin`), and it is separated from the rest of this module
+# on purpose: every function above answers a question some stranger on
+# the internet is allowed to ask, and every function below edits or
+# deletes somebody else's work. Two different review standards, so two
+# different sections.
+#
+# THE E-MAIL RULE STILL HOLDS, with exactly one hole cut in it. `person()`
+# names its columns so a field added tomorrow is private by default, and
+# that is still the PUBLIC view. `people()` here does return the address,
+# because the operator is the one person who has to be able to answer
+# "who is this account" and "who asked to be mailed" — and it is only
+# ever served behind the admin gate. Nothing else in this file grew an
+# e-mail.
+
+
+def people(limit: int = 500) -> list[dict]:
+    """Every account, newest first, with what they hold.
+
+    The counts are subqueries rather than joins because a person with no
+    items and no messages must still appear — they are the commonest
+    account on a board and the likeliest thing an operator is looking
+    for.
+    """
+    c = _conn()
+    try:
+        rows = c.execute(
+            "SELECT p.id, p.name, p.email, p.about, p.mail_ok, p.ts,"
+            " (SELECT COUNT(*) FROM item  i WHERE i.owner  = p.id) AS items,"
+            " (SELECT COUNT(*) FROM msg   m WHERE m.person = p.id) AS msgs,"
+            " (SELECT COUNT(*) FROM token t WHERE t.person = p.id) AS toks"
+            " FROM person p ORDER BY p.ts DESC LIMIT ?",
+            (max(1, min(int(limit), 2000)),)).fetchall()
+        return [{"id": int(r["id"]), "name": r["name"],
+                 "email": r["email"] or "", "about": r["about"] or "",
+                 "mail_ok": bool(r["mail_ok"]), "since": int(r["ts"]),
+                 "items": int(r["items"]), "msgs": int(r["msgs"]),
+                 "tokens": int(r["toks"])} for r in rows]
+    finally:
+        c.close()
+
+
+def set_person(person_id: int, **fields) -> bool:
+    """Edit an account. Only the four columns the panel offers.
+
+    AN ALLOWLIST RATHER THAN **fields STRAIGHT INTO SQL, because the
+    other four columns are `salt`, `pw`, `rounds` and `lname` — the
+    password and the uniqueness key. A typo in the panel must not be able
+    to reach any of them, and a column added later must not become
+    editable by having been added.
+    """
+    sets, args = [], []
+    if "name" in fields:
+        name = (fields["name"] or "").strip()
+        if not name:
+            raise ValueError("A name cannot be empty.")
+        # `lname` moves WITH the name or the two disagree, and it is the
+        # UNIQUE key sign-in matches on — a rename that left it behind
+        # would be an account nobody could log in to.
+        sets += ["name=?", "lname=?"]
+        args += [name, name.lower()]
+    if "email" in fields:
+        sets.append("email=?")
+        args.append((fields["email"] or "").strip() or None)
+    if "about" in fields:
+        sets.append("about=?")
+        args.append((fields["about"] or "").strip() or None)
+    if "mail_ok" in fields:
+        sets.append("mail_ok=?")
+        args.append(1 if fields["mail_ok"] else 0)
+    if not sets:
+        return False
+    c = _conn()
+    try:
+        try:
+            cur = c.execute("UPDATE person SET %s WHERE id=?" % ",".join(sets),
+                            args + [int(person_id)])
+        except sqlite3.IntegrityError:
+            # The UNIQUE index on lname is what actually decides a
+            # rename, the same way it decides a registration.
+            raise ValueError("That name is taken.")
+        c.commit()
+        return cur.rowcount > 0
+    finally:
+        c.close()
+
+
+def delete_person(person_id: int) -> dict:
+    """Delete the ACCOUNT and its sign-ins. Nothing else.
+
+    Their files, their messages and their kv writes STAY — this is the
+    operator's own choice, and it is the reason the listing queries are
+    LEFT JOINs (see _ITEM_SQL): an orphaned row goes on showing, with no
+    owner on it, so it can be seen and dealt with one at a time rather
+    than quietly disappearing off the board while still eating the disk.
+    The counts come back so the panel can say what was left behind.
+    """
+    person_id = int(person_id)
+    c = _conn()
+    try:
+        r = c.execute("SELECT name FROM person WHERE id=?",
+                      (person_id,)).fetchone()
+        if not r:
+            return {}
+        items = c.execute("SELECT COUNT(*) FROM item WHERE owner=?",
+                          (person_id,)).fetchone()[0]
+        msgs = c.execute("SELECT COUNT(*) FROM msg WHERE person=?",
+                         (person_id,)).fetchone()[0]
+        # The tokens go with the account, always: a live session is the
+        # one thing "deleted" cannot be allowed to mean "still signed in".
+        c.execute("DELETE FROM token WHERE person=?", (person_id,))
+        c.execute("DELETE FROM person WHERE id=?", (person_id,))
+        c.commit()
+        return {"name": r["name"], "items": int(items), "msgs": int(msgs)}
+    finally:
+        c.close()
+
+
+def admin_delete_item(item_id: int) -> bool:
+    """`delete_item` without the owner check — and with the blobs.
+
+    It goes through delete_item with the row's real owner rather than
+    spelling the DELETE again, so there is ONE place that knows a
+    deleted item also takes its blob, its icon and its shot off the
+    disk. An orphaned row (owner deleted) has no person to look up, so
+    the raw id is used and the same cleanup runs.
+    """
+    item_id = int(item_id)
+    c = _conn()
+    try:
+        r = c.execute("SELECT owner FROM item WHERE id=?",
+                      (item_id,)).fetchone()
+    finally:
+        c.close()
+    if not r:
+        return False
+    return delete_item(item_id, int(r["owner"]))
+
+
+def set_item(item_id: int, **fields) -> bool:
+    """Edit an item's TEXT and its flags. Never its bytes.
+
+    `bytes`, `sha`, `has_image` and `has_shot` describe files on the
+    disk, so they are not editable here — a row claiming a shot that is
+    not there draws a broken image on the board. Replacing the payload
+    is `admin_replace`, which writes the blob and the row together.
+    """
+    sets, args = [], []
+    if "name" in fields:
+        name = safe_name(fields["name"] or "")
+        sets.append("name=?")
+        args.append(name)
+    if "descr" in fields:
+        sets.append("descr=?")
+        args.append((fields["descr"] or "").strip() or None)
+    if "is_app" in fields:
+        sets.append("is_app=?")
+        args.append(1 if fields["is_app"] else 0)
+    if not sets:
+        return False
+    c = _conn()
+    try:
+        cur = c.execute("UPDATE item SET %s WHERE id=?" % ",".join(sets),
+                        args + [int(item_id)])
+        c.commit()
+        return cur.rowcount > 0
+    finally:
+        c.close()
+
+
+def set_msg(msg_id: int, text: str) -> bool:
+    c = _conn()
+    try:
+        cur = c.execute("UPDATE msg SET text=? WHERE id=?",
+                        (text, int(msg_id)))
+        c.commit()
+        return cur.rowcount > 0
+    finally:
+        c.close()
+
+
+def delete_msg(msg_id: int) -> bool:
+    c = _conn()
+    try:
+        cur = c.execute("DELETE FROM msg WHERE id=?", (int(msg_id),))
+        c.commit()
+        return cur.rowcount > 0
+    finally:
+        c.close()
+
+
+def kv_delete(app: str, key: str) -> bool:
+    c = _conn()
+    try:
+        cur = c.execute("DELETE FROM kv WHERE app=? AND k=?", (app, key))
+        c.commit()
+        return cur.rowcount > 0
     finally:
         c.close()

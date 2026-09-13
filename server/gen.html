@@ -5,8 +5,13 @@
      dashboard's inline disclosure sat inside a table that reloads
      itself every 20 seconds, so the thing you were reading kept being
      destroyed under you. A page holds still. Same rules as
-     dashboard.html: no build step, no dependencies, token from
-     localStorage (never the URL — a URL ends up in a screenshot). -->
+     admin.html: no build step, no dependencies, and NO TOKEN ANYWHERE.
+     It is served by the panel now (world_api's /admin/gen/{rid}) and
+     reaches friend through the panel's proxy, so the browser's own
+     Basic credential is what authenticates every fetch below — which is
+     also why nothing here may name an absolute path: the panel is
+     mounted both at a service's own /admin and at tulip.computer/2/admin,
+     and BASE is how the page works out which. -->
 <style>
   body { margin: 0; background: #12141a; color: #c8d0df;
          font: 14px/1.5 ui-monospace, Menlo, monospace; }
@@ -33,12 +38,18 @@
           border-radius: 6px; margin: 8px 0; }
 </style>
 <header>
-  <h1><a href="/dashboard" style="color:#e8eefc;text-decoration:none">tulip
+  <h1><a id="back" style="color:#e8eefc;text-decoration:none">tulip
   friend</a> <span class="s">/ generation <span id="gid"></span></span></h1>
 </header>
 <main id="main"><span class="s">loading…</span></main>
 <script>
-const rid = location.pathname.split("/").pop();
+const rid = location.pathname.replace(/\/+$/, "").split("/").pop();
+// The panel's root, from this page's own URL: .../admin/gen/<rid> minus
+// the last two segments. Everything below hangs off it, so the page is
+// correct at /admin/gen/3 and at /2/admin/gen/3 alike.
+const BASE = location.pathname.replace(/\/gen\/[^/]*\/?$/, "") + "/";
+const url = (p) => BASE + p;
+document.getElementById("back").href = BASE;
 document.getElementById("gid").textContent = rid;
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
 const when = (ms) => new Date(ms).toLocaleString();
@@ -91,9 +102,9 @@ function section(title) {
 }
 
 async function get(id) {
-  const tok = localStorage.getItem("friend-admin") || "";
-  const r = await fetch("/api/friend/gen/" + id,
-                        { headers: { "X-Admin-Token": tok } });
+  // No header. The browser attaches the Basic credential it already
+  // holds for this origin — see server/adminauth.py.
+  const r = await fetch(url("api/friend/gen/" + id));
   if (!r.ok) throw new Error("gen " + id + ": HTTP " + r.status);
   return await r.json();
 }
@@ -103,8 +114,9 @@ async function load() {
   let d;
   try { d = await get(rid); }
   catch (e) { M.innerHTML = '<div class="warn"></div>';
-              M.firstChild.textContent = e + " — is the admin token set "
-                + "on the dashboard page?"; return; }
+              M.firstChild.textContent = e + " — friend may be asleep or "
+                + "redeploying; the panel proxies this from a second "
+                + "service."; return; }
   M.textContent = "";
 
   // ---- the header facts, every one of them
@@ -127,7 +139,7 @@ async function load() {
   row("ip", d.ip || "");
   if (d.parent != null) {
     const a = document.createElement("a");
-    a.href = "/dashboard/gen/" + d.parent;
+    a.href = url("gen/" + d.parent);
     a.textContent = "generation " + d.parent;
     row("parent", null, a);
   }

@@ -166,7 +166,12 @@ def main():
                                                   DEFAULT_SERVER))
     ap.add_argument("--apply", action="store_true",
                     help="post the findings back (default is a dry run)")
-    ap.add_argument("--token", default=os.getenv("WORLD_ADMIN_TOKEN", ""),
+    # ONE SECRET FOR BOTH SERVICES (server/adminauth.py), with the old
+    # per-service name still read so a checkout that has been setting
+    # WORLD_ADMIN_TOKEN for a year keeps working.
+    ap.add_argument("--token",
+                    default=os.getenv("TULIP5_ADMIN_TOKEN",
+                                      os.getenv("WORLD_ADMIN_TOKEN", "")),
                     help="the admin token; needed only with --apply")
     ap.add_argument("--keep", action="store_true",
                     help="leave the work directory for inspection")
@@ -175,7 +180,7 @@ def main():
 
     if args.apply and not args.token:
         sys.exit("--apply needs an admin token "
-                 "(--token, or WORLD_ADMIN_TOKEN in the environment)")
+                 "(--token, or TULIP5_ADMIN_TOKEN in the environment)")
     if not os.path.exists(MPY):
         sys.exit("no micropython here — run `make mac` first")
 

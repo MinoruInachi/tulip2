@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import ast
 import base64
-import hmac
 import io
 import os
 import json
@@ -39,10 +38,11 @@ import urllib.request
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+import adminauth
 import assets
 import prompt as prompt_mod
 import reference
@@ -198,7 +198,11 @@ WORLD_CACHE_S = int(os.getenv("FRIEND_WORLD_CACHE_S", "300"))
 PER_IP_PER_DAY = int(os.getenv("FRIEND_PER_IP_PER_DAY", "40"))
 GLOBAL_PER_DAY = int(os.getenv("FRIEND_GLOBAL_PER_DAY", "600"))
 
-ADMIN_TOKEN = os.getenv("FRIEND_ADMIN_TOKEN", "")
+# ONE SECRET FOR BOTH SERVICES NOW. `adminauth` prefers
+# TULIP5_ADMIN_TOKEN and falls back to this service's own old variable,
+# so a deploy that lands before the new one is set is not locked out.
+# See server/adminauth.py.
+ADMIN_ENV_FALLBACK = "FRIEND_ADMIN_TOKEN"
 
 app = FastAPI(title="Tulip Friend")
 
@@ -239,19 +243,17 @@ _calls: list[tuple[float, str]] = []
 
 
 def _admin(request: Request) -> bool:
-    """Is this the operator? Header, compared in constant time."""
-    tok = request.headers.get("x-admin-token", "")
-    if not ADMIN_TOKEN or not tok:
-        return False
-    return hmac.compare_digest(tok.encode(), ADMIN_TOKEN.encode())
+    """Is this the operator? One implementation, shared with world — see
+    server/adminauth.py for the two ways a caller may present the key."""
+    return adminauth.is_admin(request, ADMIN_ENV_FALLBACK)
 
 
 def _need_admin(request: Request) -> None:
-    if not ADMIN_TOKEN:
-        raise HTTPException(status_code=503,
-                            detail="No admin token configured")
-    if not _admin(request):
-        raise HTTPException(status_code=403, detail="Admin token required")
+    """403 rather than a Basic challenge. THE PANEL NEVER ARRIVES HERE
+    DIRECTLY: it is served by the world service and reaches these reads
+    through a server-side proxy, so every caller of this is a script,
+    and a script handed a challenge it cannot answer just retries."""
+    adminauth.require(request, ADMIN_ENV_FALLBACK)
 
 
 _world_seen: dict[str, tuple[float, str]] = {}
@@ -1660,32 +1662,32 @@ def get_app(name: str) -> dict:
     return {"app": name, "files": {"main.py": src}}
 
 
-@app.get("/dashboard", response_class=HTMLResponse)
-def dashboard() -> str:
-    """One page, no build step, no dependencies — the same argument the
-    rest of this service makes. It asks for the admin token itself and
-    falls back to the public view without one, so the page is never
-    just an error."""
-    try:
-        return (HERE / "dashboard.html").read_text(encoding="utf-8")
-    except OSError:
-        raise HTTPException(status_code=404, detail="No dashboard here")
+@app.get("/dashboard")
+def dashboard() -> RedirectResponse:
+    """THERE IS ONE PANEL NOW, and it is not here.
+
+    friend's dashboard and world's were two pages with two auth stories
+    reading two services; they are one page at ADMIN_URL, which holds
+    this table unchanged as its FRIEND tab and reaches these routes
+    through a proxy on the world service. The redirect stays because
+    this link is in bookmarks and in this repo's history.
+    """
+    return RedirectResponse(adminauth.ADMIN_URL, status_code=307)
 
 
-@app.get("/dashboard/gen/{rid}", response_class=HTMLResponse)
-def dashboard_gen(rid: str) -> str:
+@app.get("/dashboard/gen/{rid}")
+def dashboard_gen(rid: str) -> RedirectResponse:
     """One generation on its own page — request, context, art, edits or
     a computed diff against the parent, and the result, all of it. The
     dashboard's inline disclosure sat inside a table that reloads
     itself every 20 seconds, so the thing being read kept being
     destroyed under the reader; a page holds still, links, and can say
     what a whole-file rewrite actually changed. The page fetches
-    /api/friend/gen/{rid} itself with the token the dashboard already
-    keeps in localStorage; `rid` is only read client-side."""
-    try:
-        return (HERE / "gen.html").read_text(encoding="utf-8")
-    except OSError:
-        raise HTTPException(status_code=404, detail="No dashboard here")
+    /api/friend/gen/{rid} itself; `rid` is only ever read client-side.
+    The page now lives on the panel, which serves it at /admin/gen/{rid}
+    behind the one password — this is the old link, forwarded."""
+    return RedirectResponse(adminauth.ADMIN_URL.rstrip("/") + "/gen/" + rid,
+                            status_code=307)
 
 
 @app.get("/api/friend/search")

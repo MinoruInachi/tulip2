@@ -69,11 +69,12 @@ import os
 import time
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from pathlib import Path
 
+import adminauth
 import worldstore as ws
 
 # Caps. Each is an env var because the right number is a property of the
@@ -143,11 +144,20 @@ LIMIT_KV = int(os.getenv("WORLD_LIMIT_KV", "240"))
 
 MIN_PASSWORD = 8
 
-# The operator's key, for the ONE route ordinary tokens cannot express:
-# repairing somebody's broken upload in place (see admin_replace). Left
-# unset, that route answers 403 to everything — a deploy that never
-# sets it has not grown a door.
-ADMIN_TOKEN = os.getenv("WORLD_ADMIN_TOKEN", "")
+# The operator's key. It opens the admin panel (below) and the handful of
+# routes ordinary tokens cannot express — repairing somebody's broken
+# upload in place (admin_replace), posting as an existing owner. ONE
+# secret for both services now; `adminauth` holds the reasoning and the
+# fallback to the old per-service name. Left unset, none of it exists —
+# a deploy that never set it has not grown a door.
+ADMIN_ENV_FALLBACK = "WORLD_ADMIN_TOKEN"
+
+# Where the friend half of the panel comes from. A cross-service HTTP hop
+# is already this pair's habit (friend asks world who a token belongs
+# to); this is the same seam pointed the other way, and it is what lets
+# the whole panel be ONE origin behind ONE password.
+FRIEND_URL = os.getenv("WORLD_FRIEND_URL",
+                       "https://tulip-friend-production.up.railway.app")
 
 app = FastAPI(title="Tulip World")
 
@@ -219,17 +229,25 @@ def _flag(s: str) -> bool:
 
 
 def _is_admin(request: Request) -> bool:
-    """Is this the operator? ONE implementation, because three routes ask
-    and a gate that is spelled out per route is a gate somebody forgets
-    to spell. Unset `WORLD_ADMIN_TOKEN` means False for everybody — a
-    deploy that never set it has not grown a door."""
-    return bool(ADMIN_TOKEN) and \
-        request.headers.get("x-admin-token", "") == ADMIN_TOKEN
+    """Is this the operator? ONE implementation, because several routes
+    ask and a gate that is spelled out per route is a gate somebody
+    forgets to spell. It now lives in `adminauth`, which knows the two
+    ways a caller may present the key — a browser's Basic header and a
+    script's X-Admin-Token — and this stays as the name the rest of the
+    file already calls."""
+    return adminauth.is_admin(request, ADMIN_ENV_FALLBACK)
 
 
 def _admin(request: Request) -> None:
-    if not _is_admin(request):
-        raise HTTPException(status_code=403, detail="Admin token required")
+    """403 — for the ROUTES A SCRIPT USES. The panel's own routes go
+    through `_admin_page` instead, which challenges."""
+    adminauth.require(request, ADMIN_ENV_FALLBACK)
+
+
+def _admin_page(request: Request) -> None:
+    """401 with a challenge, so the browser puts up its own password box.
+    Everything under /admin uses this — see adminauth.require."""
+    adminauth.require(request, ADMIN_ENV_FALLBACK, browser=True)
 
 
 def _me(request: Request) -> dict:
@@ -245,20 +263,23 @@ def health() -> dict:
     return {"ok": True, "store": ws.stats(), "max_upload": MAX_UPLOAD}
 
 
-@app.get("/dashboard", response_class=HTMLResponse)
-def dashboard() -> str:
-    """The operator's view: the board, the room and the kv drawer on one
-    page. friend's dashboard rule — one static file, no build step, no
-    dependencies, because a dashboard that needs npm is a dashboard that
-    stops working in a year. Unlike friend's it takes no token: every
-    pane reads routes that are already public, so a gate here would
-    protect nothing and cost a password.
+@app.get("/dashboard")
+def dashboard() -> RedirectResponse:
+    """THERE IS ONE PANEL NOW, and it is not here.
+
+    This used to be a public read-only view of the board, the room and
+    the kv drawer, with friend keeping a separate token-gated one of its
+    own — two pages, two auth stories, two things to keep in step, and
+    between them no way to actually change anything. They are one page
+    at ADMIN_URL. The public half went with the merge on purpose: the
+    board is what the `world` app is for, and a page listing every chat
+    message and every high-score row to anybody who finds the URL is a
+    bigger surface than a launch wants.
+
+    A redirect rather than a 404 because this link is in people's
+    bookmarks and in this repo's own history.
     """
-    here = Path(__file__).parent
-    try:
-        return (here / "world_dashboard.html").read_text(encoding="utf-8")
-    except OSError:
-        raise HTTPException(status_code=404, detail="No dashboard here")
+    return RedirectResponse(adminauth.ADMIN_URL, status_code=307)
 
 
 # ------------------------------------------------------------ sign in
@@ -565,7 +586,7 @@ async def admin_tag(item_id: int, request: Request, app: str = "") -> dict:
 
     ADMIN-GATED like `admin_replace` beside it, and for the same
     reason — it writes to rows this caller does not own. With no
-    `WORLD_ADMIN_TOKEN` set in the environment the route is closed
+    `TULIP5_ADMIN_TOKEN` set in the environment the route is closed
     outright rather than open, which is the direction a missing
     configuration must fail in.
     """
@@ -836,3 +857,324 @@ def say(body: Said, request: Request) -> dict:
     # message that can span lines can also draw itself over the room.
     text = " ".join(text.split())[:MAX_MSG]
     return {"ok": True, "id": ws.say(who["id"], text)}
+
+
+# ====================================================================
+# THE ADMIN PANEL
+#
+# ONE PAGE FOR THE WHOLE OF TULIP 5, and the reason it is served from
+# HERE is the reason it is one page at all: an operator should type one
+# password once. The world half is this service's own tables; the friend
+# half is proxied below, server-side, so the browser only ever talks to
+# one origin and the browser's own Basic credential gates every request
+# under /admin with no JavaScript holding a secret.
+#
+# IT IS MOUNTED TWICE, at this service's own /admin and — through a
+# Vercel rewrite in the tulipcc repo — at tulip.computer/2/admin. So
+# nothing in the page may name an absolute path: admin.html computes its
+# base from `location.pathname`, and every route below hangs off /admin
+# so the browser's credential-scoping covers them all.
+#
+# WRITES ARE POST, NEVER PUT/PATCH. The CORS middleware above allows
+# GET/POST/DELETE and nothing else, and while the panel is same-origin
+# and does not need CORS at all, a route whose method the service's own
+# policy does not list is a trap for the next caller.
+# ====================================================================
+
+import json as _json
+import re
+import urllib.error as _urlerror
+import urllib.request as _urlreq
+
+HERE = Path(__file__).parent
+
+# The friend proxy's ceiling. The log is the big one — 200 rows of
+# request text and a stats blob — and a generation carries whole files.
+FRIEND_TIMEOUT = float(os.getenv("WORLD_FRIEND_TIMEOUT", "20"))
+FRIEND_MAX = int(os.getenv("WORLD_FRIEND_MAX", str(8 * 1024 * 1024)))
+
+# What the panel may ask friend for. AN ALLOWLIST, not a pass-through:
+# this route carries the admin token, so anything reachable through it is
+# reachable AS the operator. A `{path:path}` proxy would hand the panel —
+# and anything that can talk to the panel — every route friend has,
+# including /api/friend/generate, which spends money.
+FRIEND_GET = ("log", "stats", "search", "lessons", "gen", "art", "apps")
+# NO DOT IN THE CLASS, and that is the whole guard: with one, `..`
+# matches — two characters, both legal — and the traversal this is
+# here to stop walks straight through. Nothing friend answers to
+# needs a dot in a path segment.
+_FRIEND_SEG = re.compile(r"[A-Za-z0-9_-]{1,64}$")
+
+
+def _page(name: str) -> str:
+    try:
+        return (HERE / name).read_text(encoding="utf-8")
+    except OSError:
+        raise HTTPException(status_code=404, detail="No admin page here")
+
+
+@app.get("/admin", response_class=HTMLResponse)
+@app.get("/admin/", response_class=HTMLResponse)
+def admin_page(request: Request) -> str:
+    _admin_page(request)
+    return _page("admin.html")
+
+
+@app.get("/admin/gen/{rid}", response_class=HTMLResponse)
+def admin_gen_page(rid: str, request: Request) -> str:
+    """One friend generation on its own page — the request, the context,
+    the art, the edits or a computed diff against its parent, and the
+    result. It is a PAGE rather than a pane in the table because the
+    table refreshes itself and would destroy what is being read; that
+    was friend's own finding and it survives the merge. `rid` is read
+    client-side only."""
+    _admin_page(request)
+    return _page("gen.html")
+
+
+# -------------------------------------------------------- friend, proxied
+
+@app.get("/admin/api/friend/{what:path}")
+def admin_friend(what: str, request: Request) -> Response:
+    """GET one of friend's admin reads, as the operator.
+
+    The panel asks this service, this service asks friend with the shared
+    token, and the answer comes back verbatim. What that buys is the
+    whole design: no second password, no token in the page's JavaScript,
+    no CORS, and a panel that works unchanged whether it is opened at
+    tulip.computer/2/admin or at this service's own /admin.
+    """
+    _admin_page(request)
+    # `{what:path}` takes slashes, which is what `gen/12` and
+    # `apps/parallax` need — and it is also the one place a string off
+    # the internet is spliced into a URL this service then fetches WITH
+    # THE ADMIN TOKEN ON IT. So the segments are checked rather than
+    # trusted: an allowlisted head, and nothing after it that is not a
+    # plain name. `..` is the specific thing that would otherwise walk
+    # out of /api/friend/ and reach any route friend has.
+    parts = [x for x in (what or "").strip("/").split("/") if x]
+    if not parts or parts[0] not in FRIEND_GET or \
+            any(not _FRIEND_SEG.match(x) for x in parts):
+        raise HTTPException(status_code=404, detail="Not proxied")
+    what = "/".join(parts)
+    qs = request.url.query
+    url = "%s/api/friend/%s%s" % (FRIEND_URL.rstrip("/"), what,
+                                  ("?" + qs) if qs else "")
+    req = _urlreq.Request(url, headers={
+        "X-Admin-Token": adminauth.token(ADMIN_ENV_FALLBACK),
+        "Accept": "application/json",
+    })
+    try:
+        with _urlreq.urlopen(req, timeout=FRIEND_TIMEOUT) as r:
+            body = r.read(FRIEND_MAX + 1)
+            code = r.status
+    except _urlerror.HTTPError as e:
+        # friend's own answer, passed through — a 404 for a generation
+        # that is not there should read as a 404 here too, rather than as
+        # "the proxy broke".
+        body, code = e.read(FRIEND_MAX + 1), e.code
+    except Exception as exc:              # noqa: BLE001
+        # It is a DIFFERENT SERVICE and it can be asleep, redeploying or
+        # gone. 502 with the reason, because "the friend tab is empty"
+        # and "friend is down" must not look the same.
+        raise HTTPException(status_code=502,
+                            detail="friend did not answer: %s" % exc)
+    if len(body) > FRIEND_MAX:
+        raise HTTPException(status_code=502, detail="friend answered too much")
+    return Response(content=body, status_code=code,
+                    media_type="application/json")
+
+
+# ------------------------------------------------------------ the world
+
+@app.get("/admin/api/world/overview")
+def admin_overview(request: Request) -> dict:
+    _admin_page(request)
+    return {"store": ws.stats(), "friend": FRIEND_URL,
+            "max_upload": MAX_UPLOAD}
+
+
+@app.get("/admin/api/world/people")
+def admin_people(request: Request, limit: int = 500) -> dict:
+    _admin_page(request)
+    return {"people": ws.people(limit)}
+
+
+@app.post("/admin/api/world/person/{person_id}")
+async def admin_person_edit(person_id: int, request: Request) -> dict:
+    """Edit an account: name, e-mail, blurb, mail_ok. Only what is sent.
+
+    ONLY WHAT IS SENT, which is why the body is read as a raw dict rather
+    than a pydantic model with defaults: a model would turn "the panel
+    did not mention `about`" into "set `about` to empty", and a blurb
+    somebody wrote would disappear because an unrelated field was
+    edited.
+    """
+    _admin_page(request)
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Expected an object")
+    fields = {k: body[k] for k in ("name", "email", "about", "mail_ok")
+              if k in body}
+    if "about" in fields:
+        fields["about"] = str(fields["about"] or "")[:MAX_ABOUT]
+    try:
+        ok = ws.set_person(person_id, **fields)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not ok:
+        raise HTTPException(status_code=404, detail="No such person")
+    return {"ok": True}
+
+
+@app.delete("/admin/api/world/person/{person_id}")
+def admin_person_delete(person_id: int, request: Request) -> dict:
+    """Delete the account and its sign-ins. Their files and messages
+    STAY — see worldstore.delete_person — so the answer says how many
+    were left behind and the panel says so out loud."""
+    _admin_page(request)
+    gone = ws.delete_person(person_id)
+    if not gone:
+        raise HTTPException(status_code=404, detail="No such person")
+    return {"ok": True, **gone}
+
+
+@app.get("/admin/api/world/items")
+def admin_items(request: Request, limit: int = 200, q: str = "") -> dict:
+    _admin_page(request)
+    return ws.items(limit=limit, q=q)
+
+
+@app.post("/admin/api/world/item/{item_id}")
+async def admin_item_edit(item_id: int, request: Request) -> dict:
+    _admin_page(request)
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Expected an object")
+    fields = {k: body[k] for k in ("name", "descr", "is_app") if k in body}
+    if "descr" in fields:
+        fields["descr"] = str(fields["descr"] or "")[:MAX_DESCR]
+    if "name" in fields and not ws.safe_name(str(fields["name"] or "")):
+        raise HTTPException(status_code=400, detail="That is not a name.")
+    if not ws.set_item(item_id, **fields):
+        raise HTTPException(status_code=404, detail="No such item")
+    return {"ok": True}
+
+
+@app.delete("/admin/api/world/item/{item_id}")
+def admin_item_delete(item_id: int, request: Request) -> dict:
+    """Off the board and off the DISK — the blob, the icon and the shot
+    go with the row. It is the operator's delete, so it does not care
+    whose it is, and it works on an item whose owner's account is gone."""
+    _admin_page(request)
+    if not ws.admin_delete_item(item_id):
+        raise HTTPException(status_code=404, detail="No such item")
+    return {"ok": True}
+
+
+@app.get("/admin/api/world/chat")
+def admin_chat(request: Request, limit: int = 200) -> dict:
+    _admin_page(request)
+    return ws.messages(0, limit)
+
+
+@app.post("/admin/api/world/msg/{msg_id}")
+async def admin_msg_edit(msg_id: int, request: Request) -> dict:
+    _admin_page(request)
+    body = await request.json()
+    text = " ".join(str((body or {}).get("text") or "").split())[:MAX_MSG]
+    if not text:
+        raise HTTPException(status_code=400, detail="Say something.")
+    if not ws.set_msg(msg_id, text):
+        raise HTTPException(status_code=404, detail="No such message")
+    return {"ok": True}
+
+
+@app.delete("/admin/api/world/msg/{msg_id}")
+def admin_msg_delete(msg_id: int, request: Request) -> dict:
+    _admin_page(request)
+    if not ws.delete_msg(msg_id):
+        raise HTTPException(status_code=404, detail="No such message")
+    return {"ok": True}
+
+
+@app.get("/admin/api/world/kv")
+def admin_kv(request: Request, limit: int = 500) -> dict:
+    _admin_page(request)
+    return {"kv": ws.kv_all(limit)}
+
+
+@app.post("/admin/api/world/kv")
+async def admin_kv_set(request: Request) -> dict:
+    """Write one shelf row, as the operator.
+
+    The value is CHECKED as JSON and stored as text — `kv_set`'s own
+    posture, the blobs' posture: this service never acts on the content,
+    but a row that is not JSON is a row every reader will throw on, and
+    the panel is exactly where that would be introduced by hand.
+    """
+    _admin_page(request)
+    body = await request.json()
+    app_name = _kv_name(str((body or {}).get("app") or ""), "An app name",
+                        MAX_NAME)
+    key = _kv_name(str((body or {}).get("k") or ""), "A key", MAX_NAME)
+    raw = str((body or {}).get("v") or "")
+    if len(raw) > MAX_KV:
+        raise HTTPException(status_code=413,
+                            detail="A value is at most %d bytes." % MAX_KV)
+    try:
+        _json.loads(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Not JSON: %s" % exc)
+    # `who` is None: the operator is not a player, and writing their own
+    # id into a high-score row's audit column would be a lie about who
+    # scored. The row simply has no last writer until a game rewrites it.
+    ws.kv_set(app_name, key, raw, None)
+    return {"ok": True}
+
+
+@app.delete("/admin/api/world/kv")
+def admin_kv_delete(request: Request, app: str = "", k: str = "") -> dict:
+    _admin_page(request)
+    if not ws.kv_delete(app, k):
+        raise HTTPException(status_code=404, detail="No such key")
+    return {"ok": True}
+
+
+# The item's own bytes, through the panel's origin. They exist publicly
+# too (/api/world/item/{id}/...), but the panel may be mounted on a
+# domain where only /admin is proxied here, so an absolute URL to this
+# service would be the one thing on the page that knows where it is.
+# Everything hangs off /admin; nothing in admin.html names a host.
+#
+# THE DOWNLOAD DOES NOT COUNT. The public route increments `gets`,
+# because a download there is somebody taking a copy; an operator
+# checking what a row actually contains is not, and a panel that
+# inflated the number on the screen it displays it on would be lying
+# about its own data.
+@app.get("/admin/api/world/item/{item_id}/icon")
+def admin_icon(item_id: int, request: Request) -> Response:
+    _admin_page(request)
+    return get_icon(item_id)
+
+
+@app.get("/admin/api/world/item/{item_id}/shot")
+def admin_shot(item_id: int, request: Request) -> Response:
+    _admin_page(request)
+    return get_shot(item_id)
+
+
+@app.get("/admin/api/world/item/{item_id}/download")
+def admin_download(item_id: int, request: Request) -> Response:
+    _admin_page(request)
+    it = ws.item(item_id)
+    if not it:
+        raise HTTPException(status_code=404, detail="No such item.")
+    path = ws.blob_path(item_id)
+    if not path.exists():
+        raise HTTPException(status_code=410, detail="The bytes are gone.")
+    return Response(
+        content=path.read_bytes(),
+        media_type="application/octet-stream",
+        headers={"Content-Disposition":
+                 'attachment; filename="%s"' % ws.safe_name(it["name"])})

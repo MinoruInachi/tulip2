@@ -1,0 +1,768 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tulip 5 admin</title>
+<!-- ONE PANEL FOR TULIP 5. It was two — friend's token-gated log and
+     world's public read-only board — which is two pages, two auth
+     stories and two things to keep in step, and between them no way to
+     actually change anything. This is both, with tabs, and it can edit
+     and delete.
+
+     THREE RULES IT IS BUILT ON, all inherited:
+
+     * ONE FILE, no build step, no dependencies. friend's dashboard rule:
+       a dashboard that needs npm is a dashboard that stops working in a
+       year.
+     * NOTHING USER-WRITTEN EVER REACHES innerHTML. Names, descriptions,
+       chat lines and kv values are all somebody else's text, and this
+       page is opened by the one person whose session can delete
+       accounts. Every value goes in through textContent.
+     * NO ABSOLUTE PATHS AND NO HOSTNAME. The page is served at this
+       service's own /admin AND, through a rewrite, at
+       tulip.computer/2/admin; it works out where it is from
+       location.pathname and hangs everything off that. An absolute /api/
+       would 404 on the proxied mount, and a hardcoded host would defeat
+       the point of the proxy — which is that the browser's own Basic
+       credential covers every request the page makes, so no JavaScript
+       here holds a secret and no token is ever in a URL. -->
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #12141a; color: #c8d0df;
+         font: 14px/1.5 ui-monospace, Menlo, monospace; }
+  header { padding: 12px 18px 0; border-bottom: 1px solid #262b36; }
+  .top { display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap; }
+  h1 { font: 600 15px/1 ui-monospace, monospace; margin: 0; color: #e8eefc; }
+  .s { color: #78808f; }
+  .s b { color: #b8c0cf; font-weight: 600; }
+  .grow { flex: 1; }
+  nav { display: flex; gap: 4px; margin: 12px 0 -1px; flex-wrap: wrap; }
+  nav button { background: none; border: 1px solid transparent;
+               border-bottom: none; border-radius: 6px 6px 0 0;
+               color: #78808f; padding: 6px 14px; font: inherit;
+               cursor: pointer; }
+  nav button:hover { color: #c8d0df; }
+  nav button[aria-selected="true"] { background: #12141a; color: #e8eefc;
+       border-color: #262b36; position: relative; top: 1px; }
+  nav .n { color: #5a6272; }
+  button { background: #1b1e26; color: #dbe4f5; border: 1px solid #333844;
+           border-radius: 5px; padding: 4px 9px; font: inherit;
+           cursor: pointer; }
+  button:hover { border-color: #4a5262; }
+  button.danger { color: #ff8a7a; }
+  button.danger:hover { border-color: #ff8a7a; }
+  button.go { color: #b3ff9e; }
+  input, textarea, select { background: #1b1e26; color: #dbe4f5; font: inherit;
+          border: 1px solid #333844; border-radius: 5px; padding: 4px 8px; }
+  textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { padding: 6px 10px; border-bottom: 1px solid #1e232d;
+           text-align: left; vertical-align: top; }
+  th { color: #78808f; font-weight: 500; position: sticky; top: 0;
+       background: #12141a; z-index: 1; }
+  tbody tr:hover { background: #171b23; }
+  a { color: #7aa2ff; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .kind { color: #7aa2ff; }
+  .app { color: #b3ff9e; }
+  .who { color: #ffb454; white-space: nowrap; }
+  .gone { color: #ff8a7a; white-space: nowrap; font-style: italic; }
+  .dim, .ip { color: #5a6272; white-space: nowrap; }
+  .num { text-align: right; color: #b8c0cf; white-space: nowrap; }
+  .bad { color: #ff8a7a; }
+  .repair { color: #ffb454; }
+  .ask { color: #e8eefc; }
+  .desc { color: #98a0af; }
+  .key { color: #e8eefc; }
+  .icon { width: 22px; height: 22px; vertical-align: middle;
+          image-rendering: pixelated; }
+  .acts { white-space: nowrap; text-align: right; }
+  .acts button { padding: 2px 7px; }
+  /* A VALUE MAY NOT PUSH THE ACTIONS OFF THE SCREEN. A kv value is one
+     long line of JSON, and with `white-space: pre` a wide one widens the
+     whole table until `edit` and `delete` are past the right edge with
+     no way to reach them. The cell holds a fixed width and the value
+     scrolls inside it; #pane scrolls too, so nothing is unreachable at
+     any window size. */
+  pre { background: #0d0f14; border: 1px solid #262b36; border-radius: 6px;
+        padding: 8px 10px; overflow-x: auto; white-space: pre; margin: 0;
+        max-width: 46ch; }
+  #pane { overflow-x: auto; }
+  details > summary { cursor: pointer; color: #7aa2ff;
+                      max-width: 46ch; }
+  .warn { background: #3a2a12; color: #ffb454; padding: 8px 18px; }
+  .empty { color: #5a6272; padding: 14px 18px; }
+  .edit td { background: #171b23; }
+  .edit label { display: block; color: #78808f; margin: 6px 0 2px; }
+  .edit .row { display: flex; gap: 10px; flex-wrap: wrap;
+               align-items: center; }
+  .edit .row > * { flex: 0 0 auto; }
+  .edit input[type=text] { min-width: 22ch; }
+  .bar { padding: 10px 18px; display: flex; gap: 10px; align-items: center;
+         flex-wrap: wrap; }
+  .note { color: #78808f; }
+</style>
+
+<header>
+  <div class="top">
+    <h1>tulip 5 admin</h1>
+    <span class="s" id="stats">&hellip;</span>
+    <span class="grow"></span>
+    <span class="s"><input type="checkbox" id="live" checked> live</span>
+    <button id="refresh">refresh</button>
+  </div>
+  <nav id="tabs"></nav>
+</header>
+<div class="warn" id="warn" hidden></div>
+<div id="pane"></div>
+
+<script>
+"use strict";
+
+// WHERE AM I. `/admin` and `/admin/` and `/2/admin` all have to work,
+// because the page is mounted at its service's own path and proxied onto
+// tulip.computer; stripping the trailing slash and adding one back gives
+// the same base for all three.
+const BASE = location.pathname.replace(/\/+$/, "") + "/";
+const url = (p) => BASE + p;
+const $ = (id) => document.getElementById(id);
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function size(n) {
+  if (n < 1024) return n + " B";
+  if (n < 1048576) return (n / 1024).toFixed(1) + " K";
+  return (n / 1048576).toFixed(1) + " M";
+}
+
+function when(ts) {
+  // Item timestamps are whole SECONDS and chat/kv are MILLISECONDS —
+  // worldstore stores both, differently, for historical reasons. Tell
+  // them apart by magnitude rather than by remembering which route a
+  // row came from.
+  const d = new Date(ts < 1e12 ? ts * 1000 : ts);
+  return d.toLocaleDateString() + " " +
+         d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+// ------------------------------------------------------------ transport
+//
+// No headers anywhere. The browser attaches the Basic credential it
+// already holds for this origin, which is the whole reason the panel
+// uses Basic auth — see server/adminauth.py.
+
+async function fail(r) {
+  let why = r.status + "";
+  try {
+    const d = await r.json();
+    if (d && d.detail) why = typeof d.detail === "string"
+      ? d.detail : JSON.stringify(d.detail);
+  } catch (e) { /* an error page that is not JSON says only its code */ }
+  throw new Error(why);
+}
+
+async function grab(p) {
+  const r = await fetch(url(p));
+  if (!r.ok) return fail(r);
+  return r.json();
+}
+
+async function send(p, method, body) {
+  const r = await fetch(url(p), {
+    method,
+    headers: body === undefined ? {} : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!r.ok) return fail(r);
+  return r.json();
+}
+
+function say(msg) {
+  $("warn").textContent = msg || "";
+  $("warn").hidden = !msg;
+}
+
+// An action that changes somebody else's data. ONE wrapper, so no caller
+// can forget the redraw and leave the screen disagreeing with the disk.
+//
+// A FAILURE REDRAWS NOTHING, and that is the point of the early return.
+// The two obvious shapes are both wrong: redrawing AFTER the message
+// wipes it (load() says "") and redrawing FIRST throws away what the
+// operator typed, which for a refused save — a name that is taken, a
+// value that is not JSON — is exactly the text they need in front of
+// them to fix it. So a refusal leaves the editor, the typing and the
+// table exactly as they were, with the reason above them.
+async function act(fn) {
+  let msg;
+  try {
+    msg = await fn();
+  } catch (e) {
+    say(String(e.message || e));
+    return;
+  }
+  editing = null;
+  await draw();
+  // AFTER the redraw, because load() clears the bar on success — an
+  // action that wanted to say something ("their files are still on the
+  // board") would otherwise be wiped by its own refresh. A callback
+  // that returns a string is asking for it to be shown; anything else
+  // (a send()'s JSON) means there is nothing to say.
+  say(typeof msg === "string" ? msg : "");
+}
+
+// ---------------------------------------------------------------- state
+//
+// `editing` is the row whose editor is open, as "kind:id". THE LIVE
+// REFRESH SKIPS A REDRAW WHILE IT IS SET, because every redraw rebuilds
+// the table and would throw away half-typed text under the person
+// typing it — friend's own reason for moving generation detail onto its
+// own page, applied to an editor.
+let editing = null;
+let tab = localStorage.getItem("tulip5-admin-tab") || "friend";
+let data = {};          // what the current tab last loaded
+let q = "";             // the current tab's search box, if it has one
+
+const TABS = [
+  { id: "friend", name: "friend" },
+  { id: "people", name: "people" },
+  { id: "files",  name: "files" },
+  { id: "chat",   name: "chat" },
+  { id: "kv",     name: "app data" },
+];
+
+function drawTabs() {
+  const nav = $("tabs");
+  nav.textContent = "";
+  for (const t of TABS) {
+    const b = el("button", null, t.name);
+    b.setAttribute("aria-selected", t.id === tab ? "true" : "false");
+    const n = data.counts && data.counts[t.id];
+    if (n !== undefined) b.appendChild(el("span", "n", "  " + n));
+    b.onclick = () => {
+      if (tab === t.id) return;
+      tab = t.id; q = ""; editing = null;
+      localStorage.setItem("tulip5-admin-tab", tab);
+      draw();
+    };
+    nav.appendChild(b);
+  }
+}
+
+// A search box above a table, where the tab has one.
+function searchBar(place, extra) {
+  const bar = el("div", "bar");
+  const box = el("input");
+  box.type = "text";
+  box.placeholder = place;
+  box.size = 26;
+  box.value = q;
+  let t;
+  box.oninput = () => { clearTimeout(t); t = setTimeout(() => {
+    q = box.value.trim(); load().then(drawPane); }, 250); };
+  box.onkeydown = (e) => { if (e.key === "Enter") {
+    q = box.value.trim(); load().then(drawPane); } };
+  bar.appendChild(box);
+  if (extra) bar.appendChild(extra);
+  // Focus survives the redraw a search triggers, or the box loses the
+  // caret on the first keystroke.
+  setTimeout(() => { if (document.activeElement !== box) return; }, 0);
+  return { bar, box };
+}
+
+function table(head) {
+  const t = el("table");
+  const tr = el("tr");
+  for (const h of head) {
+    // A heading is a string, or {t, cls} where `t` may be EMPTY — the
+    // actions column has no name. `h.t || h` would then fall through to
+    // the object and print [object Object], which is exactly what it
+    // did.
+    const str = typeof h === "string";
+    tr.appendChild(el("th", str ? null : (h.cls || null),
+                      str ? h : (h.t || "")));
+  }
+  t.appendChild(el("thead")).appendChild(tr);
+  t.appendChild(el("tbody"));
+  return t;
+}
+
+// The inline editor: a row inserted under the one being edited, with a
+// field per thing that may change and save/cancel. It replaces nothing,
+// so the row above still says what is being edited.
+function editor(tbody, after, cols, fields, onsave) {
+  const tr = el("tr", "edit");
+  const td = el("td");
+  td.colSpan = cols;
+  const inputs = {};
+  for (const f of fields) {
+    if (f.type === "textarea") {
+      td.appendChild(el("label", null, f.label));
+      const a = el("textarea");
+      a.rows = f.rows || 4;
+      a.value = f.value == null ? "" : String(f.value);
+      inputs[f.key] = () => a.value;
+      td.appendChild(a);
+    } else if (f.type === "check") {
+      const row = el("div", "row");
+      const c = el("input");
+      c.type = "checkbox";
+      c.checked = !!f.value;
+      c.id = "chk-" + f.key + "-" + Math.random().toString(36).slice(2);
+      const l = el("label", null, f.label);
+      l.setAttribute("for", c.id);
+      l.style.display = "inline";
+      l.style.margin = "0";
+      row.append(c, l);
+      inputs[f.key] = () => c.checked;
+      td.appendChild(row);
+    } else {
+      td.appendChild(el("label", null, f.label));
+      const i = el("input");
+      i.type = "text";
+      i.value = f.value == null ? "" : String(f.value);
+      i.size = f.size || 40;
+      inputs[f.key] = () => i.value;
+      td.appendChild(i);
+    }
+  }
+  const row = el("div", "row");
+  row.style.marginTop = "10px";
+  const save = el("button", "go", "save");
+  save.onclick = () => {
+    const out = {};
+    for (const k in inputs) out[k] = inputs[k]();
+    act(() => onsave(out));
+  };
+  const cancel = el("button", null, "cancel");
+  cancel.onclick = () => { editing = null; draw(); };
+  row.append(save, cancel);
+  td.appendChild(row);
+  tr.appendChild(td);
+  after.after(tr);
+  const first = td.querySelector("input[type=text], textarea");
+  if (first) { first.focus(); first.select && first.select(); }
+}
+
+// The two buttons every row gets. `edit` is a toggle so a second press
+// closes it; `delete` always asks first, and the question NAMES the
+// thing — a confirm that says "are you sure?" is a confirm nobody reads.
+function acts(td, id, onEdit, ask, onDelete) {
+  if (onEdit) {
+    const e = el("button", null, "edit");
+    e.onclick = () => { editing = (editing === id) ? null : id; draw(); };
+    td.appendChild(e);
+    td.appendChild(document.createTextNode(" "));
+  }
+  const d = el("button", "danger", "delete");
+  d.onclick = () => { if (window.confirm(ask)) act(onDelete); };
+  td.appendChild(d);
+}
+
+// ---------------------------------------------------------------- panes
+
+function paneFriend() {
+  const wrap = document.createDocumentFragment();
+  const { bar } = searchBar("search apps (blank = the log)");
+  bar.appendChild(el("span", "note",
+    "a row opens that generation on its own page"));
+  wrap.appendChild(bar);
+  const rows = data.rows || [];
+  if (!rows.length) {
+    wrap.appendChild(el("div", "empty", "nothing generated yet"));
+    return wrap;
+  }
+  const t = table(["when", "app", "kind", "asked for", "result",
+                   { t: "s", cls: "num" }, { t: "out", cls: "num" },
+                   "who", "ip"]);
+  const body = t.tBodies[0];
+  for (const r of rows) {
+    const tr = body.insertRow();
+    tr.insertCell().appendChild(el("span", "dim", when(r.ts)));
+    tr.insertCell().textContent = r.app || "";
+    tr.insertCell().appendChild(
+      el("span", r.kind === "repair" ? "repair" : "kind", r.kind || ""));
+    tr.insertCell().appendChild(el("span", "ask", r.request || ""));
+    const res = tr.insertCell();
+    if (r.ok) {
+      res.textContent = r.lines + " lines" +
+        (r.assets && r.assets.length ? "  " + r.assets.length + " art" : "");
+    } else {
+      res.appendChild(el("span", "bad", r.why || "failed"));
+    }
+    // OUTPUT TOKENS, because they are ~76% of the bill and the one
+    // number that says whether a turn was a diff or a whole rewrite.
+    tr.insertCell().className = "num";
+    tr.cells[5].textContent = r.secs ?? "";
+    tr.insertCell().className = "num";
+    tr.cells[6].textContent = (r.tokens && r.tokens.out) ?? "";
+    tr.insertCell().appendChild(el("span", "who", r.who || ""));
+    tr.insertCell().appendChild(el("span", "ip", r.ip || ""));
+    tr.style.cursor = "pointer";
+    tr.onclick = () => window.open(url("gen/" + r.id), "_blank");
+  }
+  wrap.appendChild(t);
+  return wrap;
+}
+
+function panePeople() {
+  const wrap = document.createDocumentFragment();
+  const people = data.people || [];
+  if (!people.length) {
+    wrap.appendChild(el("div", "empty", "nobody has signed up"));
+    return wrap;
+  }
+  const t = table(["name", "e-mail", "mail?", { t: "files", cls: "num" },
+                   { t: "said", cls: "num" }, { t: "sessions", cls: "num" },
+                   "since", "about", { t: "", cls: "acts" }]);
+  const body = t.tBodies[0];
+  for (const p of people) {
+    const tr = body.insertRow();
+    tr.insertCell().appendChild(el("span", "who", p.name));
+    tr.insertCell().appendChild(el("span", "dim", p.email || ""));
+    tr.insertCell().appendChild(el("span", "dim", p.mail_ok ? "yes" : ""));
+    for (const n of [p.items, p.msgs, p.tokens]) {
+      const c = tr.insertCell();
+      c.className = "num";
+      c.textContent = n || "";
+    }
+    tr.insertCell().appendChild(el("span", "dim", when(p.since)));
+    tr.insertCell().appendChild(el("span", "desc",
+      (p.about || "").slice(0, 90)));
+    const a = tr.insertCell();
+    a.className = "acts";
+    // THE QUESTION SAYS WHAT SURVIVES. Deleting an account here leaves
+    // their files and messages standing, with no owner on them — the
+    // operator's own choice, and not what "delete user" reads as, so
+    // the confirm spells it out with the counts.
+    acts(a, "person:" + p.id, true,
+      "Delete the account \"" + p.name + "\"?\n\n" +
+      "Their sessions end immediately. Their " + p.items + " file(s) and " +
+      p.msgs + " message(s) STAY on the board with no owner shown — " +
+      "delete those separately if you want them gone.\n\n" +
+      "This cannot be undone.",
+      async () => {
+        const r = await send("api/world/person/" + p.id, "DELETE");
+        return (r.items || r.msgs)
+          ? "deleted " + p.name + " — " + r.items + " file(s) and " +
+            r.msgs + " message(s) are still on the board with no owner"
+          : "";
+      });
+    if (editing === "person:" + p.id) {
+      editor(body, tr, 9, [
+        { key: "name", label: "name", value: p.name, size: 24 },
+        { key: "email", label: "e-mail (private, never public)",
+          value: p.email, size: 40 },
+        { key: "mail_ok", label: "may be mailed", type: "check",
+          value: p.mail_ok },
+        { key: "about", label: "about (public)", type: "textarea",
+          value: p.about, rows: 4 },
+      ], (v) => send("api/world/person/" + p.id, "POST", v));
+    }
+  }
+  wrap.appendChild(t);
+  return wrap;
+}
+
+function paneFiles() {
+  const wrap = document.createDocumentFragment();
+  const { bar } = searchBar("search files (from:name works)");
+  wrap.appendChild(bar);
+  const items = data.items || [];
+  if (!items.length) {
+    wrap.appendChild(el("div", "empty", "nothing up here"));
+    return wrap;
+  }
+  const t = table(["", "name", "kind", { t: "size", cls: "num" }, "by",
+                   { t: "gets", cls: "num" }, "description", "when",
+                   { t: "", cls: "acts" }]);
+  const body = t.tBodies[0];
+  for (const it of items) {
+    const tr = body.insertRow();
+    const ic = tr.insertCell();
+    let mark;
+    if (it.icon) {
+      const img = el("img", "icon");
+      img.src = url("api/world/item/" + it.id + "/icon");
+      img.onerror = () => img.remove();
+      mark = img;
+    } else {
+      mark = el("span", "dim", it.kind === "folder" ? "[+]" : "[ ]");
+    }
+    if (it.shot) {
+      const sa = el("a");
+      sa.href = url("api/world/item/" + it.id + "/shot");
+      sa.target = "_blank";
+      sa.title = "screenshot";
+      sa.appendChild(mark);
+      mark = sa;
+    }
+    ic.appendChild(mark);
+    const a = el("a", null, it.name);
+    a.href = url("api/world/item/" + it.id + "/download");
+    tr.insertCell().appendChild(a);
+    const kc = tr.insertCell();
+    kc.appendChild(el("span", "kind", it.kind));
+    if (it.app) {
+      kc.appendChild(document.createTextNode(" "));
+      kc.appendChild(el("span", "app", "app"));
+    }
+    tr.insertCell().className = "num";
+    tr.cells[3].textContent = size(it.bytes);
+    const by = tr.insertCell();
+    // An item whose owner's account was deleted. It still lists — see
+    // worldstore._ITEM_SQL — precisely so it can be seen and dealt with
+    // here rather than sitting on the disk where nothing shows it.
+    by.appendChild(it.owner ? el("span", "who", it.owner)
+                            : el("span", "gone", "(deleted)"));
+    tr.insertCell().className = "num";
+    tr.cells[5].textContent = it.gets || "";
+    tr.insertCell().appendChild(el("span", "desc", it.descr || ""));
+    tr.insertCell().appendChild(el("span", "dim", when(it.ts)));
+    const ac = tr.insertCell();
+    ac.className = "acts";
+    acts(ac, "item:" + it.id, true,
+      "Delete \"" + it.name + "\" from the board?\n\n" +
+      "The file, its icon and its screenshot go from the disk too. " +
+      "This cannot be undone.",
+      () => send("api/world/item/" + it.id, "DELETE"));
+    if (editing === "item:" + it.id) {
+      editor(body, tr, 9, [
+        { key: "name", label: "name", value: it.name, size: 30 },
+        { key: "descr", label: "description", type: "textarea",
+          value: it.descr, rows: 3 },
+        { key: "is_app", label: "it is an app", type: "check",
+          value: it.app },
+      ], (v) => send("api/world/item/" + it.id, "POST", v));
+    }
+  }
+  wrap.appendChild(t);
+  return wrap;
+}
+
+function paneChat() {
+  const wrap = document.createDocumentFragment();
+  const msgs = data.messages || [];
+  if (!msgs.length) {
+    wrap.appendChild(el("div", "empty", "a quiet room"));
+    return wrap;
+  }
+  const t = table(["when", "who", "said", { t: "", cls: "acts" }]);
+  const body = t.tBodies[0];
+  for (const m of msgs) {
+    const tr = body.insertRow();
+    tr.insertCell().appendChild(el("span", "dim", when(m.ts)));
+    const w = tr.insertCell();
+    w.appendChild(m.who ? el("span", "who", m.who)
+                        : el("span", "gone", "(deleted)"));
+    tr.insertCell().textContent = m.text;
+    const ac = tr.insertCell();
+    ac.className = "acts";
+    acts(ac, "msg:" + m.id, true,
+      "Delete this message?\n\n" + (m.who || "(deleted)") + ": " + m.text,
+      () => send("api/world/msg/" + m.id, "DELETE"));
+    if (editing === "msg:" + m.id) {
+      editor(body, tr, 4, [
+        { key: "text", label: "said", type: "textarea", value: m.text,
+          rows: 2 },
+      ], (v) => send("api/world/msg/" + m.id, "POST", v));
+    }
+  }
+  wrap.appendChild(t);
+  return wrap;
+}
+
+// A value goes back COMPACT, however it was typed. The editor shows it
+// pretty-printed because that is the whole reason to open one, and
+// saving the pretty text would grow the stored row by the whitespace —
+// which for a big high-score table is how a save nobody meant to change
+// anything with comes back refused for being over the 16 KB cap. JSON
+// has no formatting a reader cares about, so the canonical form is the
+// one to store; anything that does not parse goes up as typed, so the
+// server's own "Not JSON" is what the operator sees.
+function compact(text) {
+  try { return JSON.stringify(JSON.parse(text)); } catch (e) { return text; }
+}
+
+// Which folded kv values are open, so a refresh does not snap them shut
+// under the reader. Keyed by app|key — the row's identity across
+// redraws, since these tables have no row numbers.
+const kvOpen = new Set();
+
+function paneKv() {
+  const wrap = document.createDocumentFragment();
+  const add = el("button", "go", "new key");
+  add.onclick = () => { editing = "kv:new"; draw(); };
+  const bar = el("div", "bar");
+  bar.append(add, el("span", "note",
+    "a value is JSON — a game's high-score table, usually"));
+  wrap.appendChild(bar);
+  const rows = data.kv || [];
+  const t = table(["app", "key", "value", "last writer", "when",
+                   { t: "", cls: "acts" }]);
+  const body = t.tBodies[0];
+  if (editing === "kv:new") {
+    const tr = body.insertRow();
+    tr.insertCell().colSpan = 6;
+    tr.cells[0].appendChild(el("span", "dim", "a new key"));
+    editor(body, tr, 6, [
+      { key: "app", label: "app", value: "", size: 24 },
+      { key: "k", label: "key", value: "high_scores", size: 24 },
+      { key: "v", label: "value (JSON)", type: "textarea", value: "[]",
+        rows: 6 },
+    ], (v) => send("api/world/kv", "POST",
+                   { app: v.app, k: v.k, v: compact(v.v) }));
+  }
+  if (!rows.length && editing !== "kv:new") {
+    wrap.appendChild(el("div", "empty", "no app has shelved anything"));
+    return wrap;
+  }
+  for (const r of rows) {
+    const id = r.app + "|" + r.k;
+    const tr = body.insertRow();
+    tr.insertCell().appendChild(el("span", "app", r.app));
+    tr.insertCell().appendChild(el("span", "key", r.k));
+    const vc = tr.insertCell();
+    // `v` is JSON TEXT as the client sent it, and it is stored without
+    // ever being parsed here. Pretty-print it where it parses and show
+    // it raw where it does not — a row that is not JSON is exactly the
+    // one somebody needs to see.
+    let text = r.v, pretty = r.v;
+    try {
+      const parsed = JSON.parse(r.v);
+      text = JSON.stringify(parsed);
+      pretty = JSON.stringify(parsed, null, 2);
+    } catch (e) { /* raw, then */ }
+    if (text.length > 120) {
+      const d = el("details");
+      d.open = kvOpen.has(id);
+      d.addEventListener("toggle", () =>
+        d.open ? kvOpen.add(id) : kvOpen.delete(id));
+      d.appendChild(el("summary", null,
+        text.slice(0, 100).replace(/\s+/g, " ") + "…"));
+      d.appendChild(el("pre", null, pretty));
+      vc.appendChild(d);
+    } else {
+      vc.appendChild(el("pre", null, text));
+    }
+    tr.insertCell().appendChild(el("span", "who", r.who || ""));
+    tr.insertCell().appendChild(el("span", "dim", when(r.ts)));
+    const ac = tr.insertCell();
+    ac.className = "acts";
+    const qs = "api/world/kv?app=" + encodeURIComponent(r.app) +
+               "&k=" + encodeURIComponent(r.k);
+    acts(ac, "kv:" + id, true,
+      "Delete " + r.app + " / " + r.k + "?\n\nThis cannot be undone.",
+      () => send(qs, "DELETE"));
+    if (editing === "kv:" + id) {
+      editor(body, tr, 6, [
+        { key: "v", label: "value (JSON)", type: "textarea",
+          value: pretty, rows: 10 },
+      ], (v) => send("api/world/kv", "POST",
+                     { app: r.app, k: r.k, v: compact(v.v) }));
+    }
+  }
+  wrap.appendChild(t);
+  return wrap;
+}
+
+const PANES = { friend: paneFriend, people: panePeople, files: paneFiles,
+                chat: paneChat, kv: paneKv };
+
+// ---------------------------------------------------------------- load
+
+async function load() {
+  const counts = data.counts || {};
+  try {
+    if (tab === "friend") {
+      // WITHOUT A SEARCH THIS IS THE LOG — every generation including
+      // the failures, which are the more interesting half. With one it
+      // is the public search, because that is the query that has an
+      // index behind it.
+      if (q) {
+        const [s, st] = await Promise.all([
+          grab("api/friend/search?limit=100&q=" + encodeURIComponent(q)),
+          grab("api/friend/stats"),
+        ]);
+        data = { rows: s.apps || [], stats: st, counts };
+      } else {
+        const d = await grab("api/friend/log?limit=200");
+        data = { rows: d.log || [], stats: d.stats, counts };
+      }
+      counts.friend = data.stats ? data.stats.total : undefined;
+    } else if (tab === "people") {
+      const d = await grab("api/world/people");
+      data = { people: d.people || [], counts };
+      counts.people = data.people.length;
+    } else if (tab === "files") {
+      const d = await grab("api/world/items?limit=200&q=" +
+                           encodeURIComponent(q));
+      data = { items: d.items || [], total: d.total, counts };
+      counts.files = d.total;
+    } else if (tab === "chat") {
+      const d = await grab("api/world/chat?limit=200");
+      data = { messages: d.messages || [], counts };
+      counts.chat = data.messages.length;
+    } else {
+      const d = await grab("api/world/kv");
+      data = { kv: d.kv || [], counts };
+      counts.kv = data.kv.length;
+    }
+    data.counts = counts;
+    say("");
+  } catch (e) {
+    data = { counts };
+    say(String(e.message || e));
+  }
+}
+
+async function loadStats() {
+  try {
+    const o = await grab("api/world/overview");
+    const s = o.store || {};
+    const st = $("stats");
+    st.textContent = "";
+    const bits = [["people", s.people], ["files", s.items],
+                  ["messages", s.messages], ["bytes", size(s.bytes || 0)],
+                  ["disk", s.durable ? "durable, boot " + s.boots
+                                     : "EPHEMERAL"]];
+    for (const [k, v] of bits) {
+      st.appendChild(el("b", null, String(v)));
+      st.appendChild(document.createTextNode(" " + k + "   "));
+    }
+    if (!s.durable) {
+      st.appendChild(el("span", "bad", "no volume — a redeploy loses it"));
+    }
+  } catch (e) { /* the pane's own error is enough; a header is not */ }
+}
+
+function drawPane() {
+  drawTabs();
+  const pane = $("pane");
+  pane.textContent = "";
+  pane.appendChild(PANES[tab]());
+}
+
+async function draw() {
+  // The header counts come with every redraw rather than on their own
+  // timer: deleting an account changes them, and a panel whose heading
+  // disagrees with the table under it is the one thing here nobody
+  // would think to doubt.
+  await Promise.all([load(), loadStats()]);
+  drawPane();
+}
+
+$("refresh").onclick = () => { editing = null; draw(); };
+// LIVE STOPS WHILE AN EDITOR IS OPEN. A redraw rebuilds the table, and
+// rebuilding it under somebody who is typing into it throws their
+// typing away — the same reason friend's generation detail is a page
+// and not a pane.
+setInterval(() => {
+  if ($("live").checked && !editing) draw();
+}, 15000);
+
+draw();
+</script>

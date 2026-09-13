@@ -168,12 +168,20 @@ Everything in there was found the same way: `make friend-eval` generates
 a spread of apps, runs each under a real tulip, and prints what broke.
 Generating is not the hard part.
 
-## The dashboard, and the app store it is shaped for
+## The admin panel, and the app store the schema is shaped for
 
-**`/dashboard`** — every generation, newest first: what was asked for,
-what came back, how long it took, and (with the admin token) the IP and
-the failures. Click a row for the code. One page, no build step, no
-dependencies — the same argument the rest of this makes.
+**https://tulip.computer/2/admin** — ONE panel for the whole of Tulip 5,
+served by the world service and reaching these routes through a
+server-side proxy. Its FRIEND tab is what `/dashboard` used to be: every
+generation, newest first — what was asked for, what came back, how long
+it took, the IP and the failures — and a row opens that generation on
+its own page. `/dashboard` here now forwards to it.
+
+**HTTP Basic, username `admin`, password `TULIP5_ADMIN_TOKEN`** — the
+same secret this service checks in `X-Admin-Token`. Basic, because the
+browser then attaches the credential to every request the page makes on
+its own, so no JavaScript holds a secret and no token is ever in a URL.
+See `server/adminauth.py`.
 
 ```
 GET /api/friend/search?q=drums     public: successful apps, no IPs, ever
@@ -182,7 +190,7 @@ GET /api/friend/stats              counts
 GET /api/friend/log                the operator's view — X-Admin-Token
 ```
 
-**It is built for the app store, not just the page.** The dashboard is
+**It is built for the app store, not just the page.** The panel is
 something a person looks at; the store is an app on a Tulip asking "what
 has anybody made that plays drums". Same rows, harder query, so the
 schema is shaped for the harder one:
@@ -207,9 +215,8 @@ the Tulip app that calls it.
 **It needs a Railway VOLUME.** The container filesystem is thrown away
 on every deploy, so without one the log looks like it works and vanishes
 at the next push. `FRIEND_DB` points at the mount; `/health` and the
-dashboard both say `EPHEMERAL STORE` when it is not on one, because a
-deploy that quietly lost its disk should be visible rather than
-mysterious.
+panel both say `EPHEMERAL` when it is not on one, because a deploy that
+quietly lost its disk should be visible rather than mysterious.
 
 **IPs are personal data.** They are stored — rate limiting and abuse
 handling need them — and they are never returned by the public search,
@@ -231,7 +238,7 @@ decision nobody made on purpose.
 | `FRIEND_SURFER_REF` | `main` | which surfer commit art is fetched from |
 | `FRIEND_ASSET_CACHE` | `/tmp/tulip_friend_assets` | |
 | `FRIEND_DB` | `/tmp/tulip_friend.db` | **point this at a Railway volume** or every deploy forgets |
-| `FRIEND_ADMIN_TOKEN` | — | the dashboard's IPs and failures; without it the page shows the public view |
+| `TULIP5_ADMIN_TOKEN` | — | the operator's key, SHARED WITH THE WORLD SERVICE — it opens the admin panel and friend's IP/failure log. `FRIEND_ADMIN_TOKEN` still works as a fallback. Without either, there is no admin here |
 | `FRIEND_IP_DAYS` | 30 | how long an IP is kept before it is blanked |
 
 **Quotas are in memory**, which is fine for one process and wrong for

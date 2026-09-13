@@ -6631,6 +6631,9 @@ this build takes miniaudio's ScriptProcessorNode path precisely so it
 needs no SharedArrayBuffer, which is what those headers exist to
 unlock. The only ones that matter are the wasm's content type and an
 immutable cache on it: 8 MB that changes only when this repo does.
+**The public link is `tulip.computer/2`**, which is a rewrite in a
+different repo onto this same deploy — see "tulip.computer/2" below.
+Nothing here changes for it, which is the point of doing it that way.
 
 **...AND A PUSH TO MAIN IS ALSO THE RELEASE.** `release.yml` builds
 both boards (on the self-hosted runner, sourcing the machine's own
@@ -7646,19 +7649,11 @@ cannot carry instead of raising, so `kv_set` round-trips through
 terms). `ui.world_user()` is the instant "who am I" a game asks before
 posting a score.
 
-**`/dashboard` is the operator's view** — the board, the room and the kv
-drawer on one page, friend's dashboard rule (one static file,
-`server/world_dashboard.html`, no build step, no dependencies). Unlike
-friend's it takes no token: every pane reads routes that are already
-public, so a gate would protect nothing and cost a password.
-`/api/world/kv/all` is the one route added for it (per-key reads exist;
-a dashboard needs to enumerate), public for the same reason. Everything
-on the page is somebody else's text — names, descriptions, chat, kv
-values — so it builds DOM nodes and assigns `textContent`; nothing
-user-written ever lands in innerHTML. The kv pane folds long values,
-and the fold survives the 8 s live refresh (open state kept by app|key
-across redraws — a `<details>` rebuilt every poll snaps shut under the
-reader otherwise).
+**THE OPERATOR'S VIEW IS ONE PANEL NOW, and `/dashboard` forwards to
+it** — see "One admin panel" below. `/api/world/kv/all` is the route
+that was added for the old page (per-key reads exist; a panel needs to
+enumerate) and it stays public, because it is the games tab's own
+query: `world` reads it to list every app keeping a high-score shelf.
 
 **SIGNING IN LIVES IN SETTINGS NOW**, on a World tab, and the world app
 lost its dialog: the token was already a PREF beside the wifi password,
@@ -7793,7 +7788,7 @@ it.
 is every app keeping a `high_scores` key on the kv drawer that is
 still up on the board — or built in: a two-column list of cells, each
 an icon, the name, when the last score landed and the top three
-scores. Two requests — `worldnet.kv_all` (the dashboard's public
+scores. Two requests — `worldnet.kv_all` (the public shelf-dump
 route) and the board listing at the server's full 200-row clamp — and
 the list is the score shelves cut against the board, recomputed as
 either lands: the kv order is the server's own (newest-write-first, so
@@ -8109,6 +8104,195 @@ overwrite confirm for a file AND for a folder, a folder arriving expanded
 rather than as a tar, and a long chat line wrapping instead of running
 off the grid.
 
+## One admin panel, at tulip.computer/2/admin
+
+There were TWO, and between them no way to change anything. friend's
+`/dashboard` was a token-gated log of every generation; world's was a
+PUBLIC read-only view of the board, the room and the kv drawer. Two
+pages, two auth stories, two services, one operator — and a board about
+to be opened to strangers with no screen anywhere that could delete a
+message, rename an account or clear a shelf row somebody had filled
+with rubbish.
+
+`server/admin.html` is both, with tabs — **friend / people / files /
+chat / app data** — and it can edit and delete. The three rules the old
+pages were built on all survive: ONE FILE with no build step and no
+dependencies (a dashboard that needs npm is a dashboard that stops
+working in a year), nothing user-written ever reaching `innerHTML`, and
+every pane reporting what it actually drew.
+
+**IT IS SERVED BY THE WORLD SERVICE AND REACHES FRIEND BY PROXY.** The
+alternative — a page talking to two origins — is what forces a token
+into JavaScript, and the whole point of the auth below is that no
+JavaScript here holds a secret. `/admin/api/friend/{what}` is the hop,
+and it is the same seam this pair already has pointed the other way
+(friend asks world who a token belongs to). Two things about it:
+
+- **AN ALLOWLIST, NOT A PASS-THROUGH.** The proxy carries the admin
+  token, so anything reachable through it is reachable AS the operator
+  — and a `{path:path}` that forwarded anything would include
+  `/api/friend/generate`, which spends money. `FRIEND_GET` names the
+  seven reads the panel wants, and every segment after the head is
+  checked against a class WITH NO DOT IN IT, because with one `..`
+  matches (two characters, both legal) and walks straight out of
+  `/api/friend/`.
+- **A friend that does not answer is a 502 with the reason.** It is a
+  different service and it can be asleep, redeploying or gone; "the
+  friend tab is empty" and "friend is down" must not look the same.
+
+**HTTP BASIC, USERNAME `admin`, PASSWORD THE ADMIN TOKEN**, and that is
+a UX decision rather than a security one. A token box in the page (what
+friend's dashboard had, kept in localStorage) cannot survive being
+proxied onto another domain, and it means the page holds the secret. A
+Basic credential is held by the BROWSER and attached to every request
+the page makes on its own — so each fetch under `/admin` is gated with
+no header in any JavaScript and no token in any URL (a URL ends up in a
+screenshot, which was dashboard.html's own rule). It is also why
+everything hangs off `/admin`: browsers scope a credential by origin
+and path prefix, so an API route somewhere else would not get it.
+
+- **A 401 WITH A CHALLENGE, NEVER A 403, FOR THE PANEL.** Only a 401
+  carrying `WWW-Authenticate` makes the browser put up its password
+  box; a 403 is a dead end with no way to offer the credential. The
+  routes a SCRIPT uses (`admin_replace`, `admin/upload`, `admin/tag`)
+  keep their 403, because a script handed a challenge it cannot answer
+  just retries a prompt nobody can see.
+- **AND `X-Admin-Token` STILL WORKS**, for the same reason: one secret,
+  two ways to present it. `tools/world_backfill.py` and
+  `worldnet.upload_as` are not browsers and asking them to learn Basic
+  would buy nothing.
+- **A SERVICE WITH NO TOKEN SET HAS NOT GROWN A DOOR.** The panel
+  answers 503 and says which variable to set, because the person
+  reading that is the operator and it is the sentence that saves them
+  an hour. The API routes answer 403 whatever the reason, so a probe
+  cannot tell an unconfigured service from a wrong guess. That split is
+  the one place the two differ.
+
+**ONE SECRET FOR BOTH SERVICES.** `server/adminauth.py` prefers
+`TULIP5_ADMIN_TOKEN` and falls back to the old per-service name
+(`FRIEND_ADMIN_TOKEN`, `WORLD_ADMIN_TOKEN`) — not politeness: these are
+live services with live variables, and a deploy that lands before the
+new one is set must not lock the operator out of the panel that would
+let them fix it. Set it on both and the fallbacks stop mattering.
+
+**THE PUBLIC DASHBOARD IS GONE, ON PURPOSE.** world's was open because
+every pane read routes that were already public, which was true and is
+not the question: a page listing every chat message and every
+high-score row to anybody who finds the URL is a bigger surface than a
+launch wants, and the board is what the `world` app is for. Both
+services' `/dashboard` now 307 to the panel, because that link is in
+bookmarks and in this repo's own history.
+
+### What it can change, and what it deliberately cannot
+
+`worldstore`'s admin half is a separate section of that file, because
+every function above it answers a question a stranger is allowed to ask
+and every function below it edits somebody else's work — two review
+standards, two sections.
+
+- **`set_person` is an ALLOWLIST, not `**fields` into SQL.** The other
+  four columns are `salt`, `pw`, `rounds` and `lname` — the password
+  and the uniqueness key. A typo in the panel must not be able to reach
+  any of them, and a column added later must not become editable by
+  having been added. `lname` moves WITH a rename, or the two disagree
+  and the account is one nobody can sign in to again.
+- **`set_item` edits the TEXT and the flags, never the bytes.**
+  `bytes`, `sha`, `has_image` and `has_shot` describe files on the
+  disk, so a row claiming a shot that is not there draws a broken image
+  on the board. Replacing a payload is `admin_replace`, which writes
+  the blob and the row together.
+- **A kv value is checked as JSON at the door and stored COMPACT.**
+  This is the one route where a value is typed by hand, so it is the
+  one place a row every reader will throw on would be introduced. The
+  editor shows it pretty-printed because that is the whole reason to
+  open one, and the panel re-serializes on the way back: saving the
+  pretty text would grow the row by its whitespace, which for a big
+  score table is how a save nobody meant to change anything with comes
+  back refused for being over the 16 KB cap.
+- **The operator is not a player.** An admin write leaves `who` NULL
+  rather than stamping their own id into a high-score row's audit
+  column, which would be a lie about who scored.
+- **The download preview does not count.** The public route increments
+  `gets` because a download there is somebody taking a copy; an
+  operator checking what a row contains is not, and a panel that
+  inflated the number on the screen it displays it on would be lying
+  about its own data.
+
+**DELETING AN ACCOUNT LEAVES THE WORK STANDING, and that made the
+listing queries LEFT JOINs.** `delete_person` removes the person and
+their tokens — a live session is the one thing "deleted" cannot be
+allowed to mean — and nothing else. With the inner joins that were
+there, their files and messages would not have been deleted, they would
+have become INVISIBLE: gone from the board, gone from the panel, still
+on the disk, still counted by `stats()`, and unreachable by the one
+screen that could clear them. So an orphan still lists with no owner on
+it, the panel draws that as `(deleted)`, and the confirm says the
+counts out loud before you press it — "delete user" does not read as
+"and their four apps stay up", so it has to be said.
+
+### Three things the page itself had to get right
+
+- **THE LIVE REFRESH STOPS WHILE AN EDITOR IS OPEN.** A redraw rebuilds
+  the table, and rebuilding it under somebody who is typing into it
+  throws their typing away — which is friend's own reason for moving
+  generation detail onto its own page, arriving one layer down.
+- **A REFUSED SAVE REDRAWS NOTHING.** The two obvious shapes are both
+  wrong: redrawing AFTER the message wipes it (the reload says "") and
+  redrawing FIRST throws away what was typed, which for a name that is
+  taken or a value that is not JSON is exactly the text the operator
+  needs in front of them to fix it. So a refusal leaves the editor, the
+  typing and the table exactly as they were, with the reason above
+  them. A SUCCESS says its piece after the redraw, or the reload wipes
+  that too.
+- **NO ABSOLUTE PATHS AND NO HOSTNAME ANYWHERE IN IT.** The page is
+  mounted at the world service's own `/admin` and, through a rewrite,
+  at `tulip.computer/2/admin`; it works out where it is from
+  `location.pathname` and hangs everything off that. `gen.html` does
+  the same, stripping its own `/gen/<rid>` to find the root. An
+  absolute `/api/` would 404 on the proxied mount — and an absolute
+  host would be the one thing on the page that knows where it lives,
+  which is what the icons, the screenshots and the downloads get their
+  own `/admin` routes for.
+
+`make test-world-api` covers the gate first (a panel that can delete
+accounts and answered without a password would be the worst bug in this
+repo), then each pane's route, then each write, then the orphan
+behaviour from both ends, then the proxy's allowlist and its traversal
+guard.
+
+## tulip.computer/2
+
+The web build lives at `tulip5-web.vercel.app` and is served at
+**tulip.computer/2** by a REWRITE in the tulipcc repo
+(`tulip/web/vercel.json`), which is the project that holds that domain.
+Vercel does not do path-based domain assignment, so a proxy is the only
+way to put two projects on one hostname — and it is the right one
+anyway: a path serving a COPY would be a second deploy somebody has to
+remember, which is exactly how a stale wasm shipped once already. The
+rewrite means the path is whatever tulip5's own push-to-deploy last
+built, with no step in between.
+
+Three things in that file are load-bearing, and each was a way to get
+it wrong:
+
+- **`/2` REDIRECTS TO `/2/` BEFORE ANYTHING ELSE.** index.html asks for
+  its loader and its wasm by RELATIVE name (`./micropython-<hash>.mjs`),
+  so without the trailing slash those resolve against the domain root
+  and 404. 307 rather than 308, because a permanent redirect is cached
+  by the browser for ever.
+- **THE ADMIN RULES COME FIRST**, or `/2/:path*` swallows them: Vercel
+  takes the first matching rewrite.
+- **`/2` IS EXCLUDED FROM THE SITE'S CATCH-ALL `no-cache` HEADER.**
+  tulip5's own vercel.json already answers that question for its files
+  — index.html `no-store`, the content-stamped
+  `micropython-<hash>.{mjs,wasm}` immutable for a year — and those
+  headers come through the proxy. A `no-cache` stamped over the top
+  would make every visit revalidate 8 MB that is guaranteed by its own
+  NAME never to change, which is the whole point of stamping it.
+
+`tulip5-web.vercel.app` goes on working and is still what the deploy
+writes to; `/2` is a second front door onto the same bytes.
+
 ## Build & test
 
 ```
@@ -8275,7 +8459,12 @@ make test-world-api # TULIP WORLD's server against a temporary store:
                   # traversing name checked from both ends, a non-PNG
                   # refused by its magic, one person unable to touch
                   # another's item, and the size cap refusing rather
-                  # than truncating
+                  # than truncating. AND THE ADMIN PANEL: the gate
+                  # first, because a panel that can delete accounts and
+                  # answered without a password would be the worst bug
+                  # in this repo -- then each pane, each write, the
+                  # orphan an account deletion leaves behind, and the
+                  # friend proxy's allowlist and traversal guard
 make test-api     # every call docs/tulip5_api.md documents, actually
                   # run -- plus every module name the markdown mentions,
                   # checked to exist. A doc whose examples do not run is

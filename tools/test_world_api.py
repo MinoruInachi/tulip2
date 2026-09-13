@@ -398,8 +398,13 @@ with c:                                     # fires the startup hook
     r = c.post("/api/world/admin/tag/%d?app=1" % ITEM)
     check("the backfill route is shut with no admin token",
           r.status_code == 403, str(r.status_code))
-    world_api.ADMIN_TOKEN = "admin-secret-for-the-test"
-    ADM = {"X-Admin-Token": world_api.ADMIN_TOKEN}
+    # THE ENVIRONMENT, not a module attribute. The token is read at
+    # request time now (server/adminauth.py), which is what lets one
+    # secret serve both services and lets the panel accept it as a Basic
+    # password as well as a header — and it means a test that pokes a
+    # global would be testing something the service no longer consults.
+    os.environ["TULIP5_ADMIN_TOKEN"] = "admin-secret-for-the-test"
+    ADM = {"X-Admin-Token": os.environ["TULIP5_ADMIN_TOKEN"]}
     r = c.post("/api/world/admin/tag/%d?app=1" % ITEM,
                headers=dict(ADM, **{"X-Admin-Token": "wrong"}))
     check("...and by a WRONG one", r.status_code == 403, str(r.status_code))
@@ -498,7 +503,7 @@ with c:                                     # fires the startup hook
     check("...and the owner can delete what was posted for them",
           r.status_code == 200, str(r.status_code))
 
-    world_api.ADMIN_TOKEN = ""
+    os.environ.pop("TULIP5_ADMIN_TOKEN", None)
     r = c.post("/api/world/admin/upload?owner=%s&name=y" % "brian",
                content=b"hi", headers=ADM)
     check("...and with no token configured the door is not there at all",
@@ -724,13 +729,212 @@ with c:                                     # fires the startup hook
     check("...while rewriting an existing one still lands",
           r.status_code == 200, str(r.status_code))
 
-    # ---- the dashboard -------------------------------------------------
-    # One static page over routes that are already public, so what is
-    # worth asserting is that it serves and that the ONE route added for
-    # it answers with what the kv section above shelved.
-    r = c.get("/dashboard")
-    check("the dashboard serves", r.status_code == 200
-          and "tulip world" in r.text, str(r.status_code))
+    # ---- the admin panel -----------------------------------------------
+    # THE TWO DASHBOARDS ARE ONE PAGE NOW, gated by HTTP Basic so the
+    # browser carries the credential to every request the page makes.
+    # What is worth asserting is the GATE — a panel that can delete
+    # accounts and answered without a password would be the worst bug in
+    # this repo — and then that each pane's route actually answers.
+    import base64 as _b64                              # noqa: E402
+    r = c.get("/dashboard", follow_redirects=False)
+    check("the old dashboard forwards to the panel",
+          r.status_code == 307 and "/admin" in r.headers.get("location", ""),
+          str(r.status_code))
+
+    ADMIN_TOK = "admin-secret-for-the-test"
+    os.environ["TULIP5_ADMIN_TOKEN"] = ADMIN_TOK
+
+    def basic(tok, who="admin"):
+        blob = _b64.b64encode(("%s:%s" % (who, tok)).encode()).decode()
+        return {"Authorization": "Basic " + blob}
+
+    r = c.get("/admin")
+    check("the panel is shut with no credential", r.status_code == 401,
+          str(r.status_code))
+    # ...AND IT CHALLENGES, which is the whole reason it is Basic: a 401
+    # without this header is a dead end the browser cannot offer to
+    # answer, and the operator would see a bare error page instead of a
+    # password box.
+    check("...and says how to answer",
+          "basic" in r.headers.get("www-authenticate", "").lower(),
+          r.headers.get("www-authenticate", ""))
+    check("a WRONG password is refused",
+          c.get("/admin", headers=basic("nope")).status_code == 401)
+    check("...and so is the right password under another NAME",
+          c.get("/admin", headers=basic(ADMIN_TOK, "root")).status_code == 401)
+    r = c.get("/admin", headers=basic(ADMIN_TOK))
+    check("the panel serves to the operator",
+          r.status_code == 200 and "tulip 5 admin" in r.text,
+          str(r.status_code))
+    check("...at its slashed path too",
+          c.get("/admin/", headers=basic(ADMIN_TOK)).status_code == 200)
+    # The script's way in still works on the panel's own routes, because
+    # one secret means one secret however it is presented.
+    check("...and to a script with the header",
+          c.get("/admin", headers=ADM).status_code == 200)
+
+    r = c.get("/admin/api/world/people")
+    check("every pane is behind the same gate", r.status_code == 401,
+          str(r.status_code))
+
+    # ---- what each pane reads
+    people = c.get("/admin/api/world/people",
+                   headers=basic(ADMIN_TOK)).json()["people"]
+    check("the people pane lists accounts with what they hold",
+          any(p["name"] == "brian" and p["items"] >= 1 for p in people),
+          str([p["name"] for p in people]))
+    # THE E-MAIL IS HERE AND NOWHERE ELSE. `person()` names its columns
+    # so the public view can never grow one by accident; the operator is
+    # the one caller that is allowed to see it.
+    check("...including the e-mail the public view refuses",
+          all("email" in p for p in people))
+    check("...and the public view still refuses it",
+          "email" not in c.get("/api/world/person/brian").json()["person"])
+
+    check("the files pane lists items",
+          c.get("/admin/api/world/items",
+                headers=basic(ADMIN_TOK)).json()["items"] != [])
+    check("the chat pane lists messages",
+          "messages" in c.get("/admin/api/world/chat",
+                              headers=basic(ADMIN_TOK)).json())
+    check("the app-data pane lists the shelf",
+          any(x["app"] == "brick_game" for x in
+              c.get("/admin/api/world/kv",
+                    headers=basic(ADMIN_TOK)).json()["kv"]))
+
+    # ---- and what it can CHANGE
+    # ON A SHELF OF ITS OWN, not on brick_game's: this section writes and
+    # then deletes, and doing that to a row the rest of the file asserts
+    # against would make a later failure a mystery about the wrong thing.
+    r = c.post("/admin/api/world/kv", headers=basic(ADMIN_TOK),
+               json={"app": "admin_probe", "k": "high_scores",
+                     "v": '{"brian": 999}'})
+    check("the operator can write a shelf row", r.status_code == 200, r.text)
+    check("...and a game reads exactly what was written",
+          c.get("/api/world/kv?app=admin_probe&k=high_scores")
+           .json()["value"] == {"brian": 999})
+    # JSON IS CHECKED AT THE DOOR. This is the one route where a value is
+    # typed by hand, so it is the one place a row every reader will throw
+    # on would be introduced.
+    check("...but not something that is not JSON",
+          c.post("/admin/api/world/kv", headers=basic(ADMIN_TOK),
+                 json={"app": "admin_probe", "k": "x", "v": "{oops"}
+                 ).status_code == 400)
+    check("a shelf row can be deleted",
+          c.delete("/admin/api/world/kv?app=admin_probe&k=high_scores",
+                   headers=basic(ADMIN_TOK)).status_code == 200)
+    check("...and is then gone",
+          c.get("/api/world/kv?app=admin_probe&k=high_scores")
+           .json()["value"] is None)
+
+    mid = c.post("/api/world/chat", json={"text": "moderate me"},
+                 headers={"X-World-Token": TOK}).json()["id"]
+    check("a chat line can be edited",
+          c.post("/admin/api/world/msg/%d" % mid, headers=basic(ADMIN_TOK),
+                 json={"text": "moderated"}).status_code == 200)
+    check("...and the room shows the edit",
+          any(m["id"] == mid and m["text"] == "moderated"
+              for m in c.get("/api/world/chat").json()["messages"]))
+    check("a chat line can be deleted",
+          c.delete("/admin/api/world/msg/%d" % mid,
+                   headers=basic(ADMIN_TOK)).status_code == 200)
+    check("...and is gone from the room",
+          not any(m["id"] == mid
+                  for m in c.get("/api/world/chat").json()["messages"]))
+
+    # ---- and what it can change about an ACCOUNT.
+    # A THROWAWAY ONE, because this section deletes it: doing that to a
+    # person the rest of the file is still using would make every later
+    # failure a mystery about the wrong thing.
+    r = c.post("/api/world/register",
+               json={"name": "victim", "password": "a-password-here",
+                     "email": "v@example.com"})
+    VTOK = r.json()["token"]
+    VID = [p for p in c.get("/admin/api/world/people",
+                            headers=basic(ADMIN_TOK)).json()["people"]
+           if p["name"] == "victim"][0]["id"]
+    c.post("/api/world/upload?name=leftover&kind=file", content=b"bye",
+           headers={"X-World-Token": VTOK})
+    c.post("/api/world/chat", json={"text": "still here"},
+           headers={"X-World-Token": VTOK})
+
+    # The rename, and the column that must move with it: one that left
+    # `lname` behind is an account nobody could sign in to again, and
+    # nothing else in the service would have noticed.
+    check("an account can be renamed",
+          c.post("/admin/api/world/person/%d" % VID, headers=basic(ADMIN_TOK),
+                 json={"name": "Victim"}).status_code == 200)
+    check("...and can still sign in under it, any case",
+          c.post("/api/world/login",
+                 json={"name": "victim",
+                       "password": "a-password-here"}).status_code == 200)
+    check("...and a rename onto a TAKEN name is refused",
+          c.post("/admin/api/world/person/%d" % VID, headers=basic(ADMIN_TOK),
+                 json={"name": "brian"}).status_code == 400)
+    # ONLY WHAT IS SENT. A model with defaults would read "the panel did
+    # not mention the e-mail" as "set it to empty", and an address would
+    # disappear because a blurb was edited.
+    check("a blurb can be edited",
+          c.post("/admin/api/world/person/%d" % VID, headers=basic(ADMIN_TOK),
+                 json={"about": "hello"}).status_code == 200)
+    v = [p for p in c.get("/admin/api/world/people",
+                          headers=basic(ADMIN_TOK)).json()["people"]
+         if p["id"] == VID][0]
+    check("...and the e-mail survived an edit that did not mention it",
+          v["email"] == "v@example.com" and v["about"] == "hello", str(v))
+
+    # ---- DELETING AN ACCOUNT LEAVES THE WORK STANDING, and that is the
+    # operator's own choice. What must not happen is the work becoming
+    # INVISIBLE: with an inner join those rows would vanish off the board
+    # while still eating the disk, unreachable by the one screen that
+    # could clear them. So they list, with no owner on them.
+    r = c.delete("/admin/api/world/person/%d" % VID,
+                 headers=basic(ADMIN_TOK))
+    check("an account can be deleted", r.status_code == 200, r.text)
+    check("...and the answer says what was left behind",
+          r.json().get("items") == 1 and r.json().get("msgs") == 1, r.text)
+    check("...and the session really is over",
+          c.get("/api/world/me",
+                headers={"X-World-Token": VTOK}).status_code == 401)
+    orphans = [i for i in c.get("/admin/api/world/items",
+                                headers=basic(ADMIN_TOK)).json()["items"]
+               if not i["owner"]]
+    check("...their file is still listed, with no owner on it",
+          len(orphans) == 1 and orphans[0]["name"] == "leftover",
+          str([(i["name"], i["owner"]) for i in orphans]))
+    check("...and the PUBLIC board still lists it too",
+          any(not i["owner"] for i in
+              c.get("/api/world/files").json()["items"]))
+    check("...and their chat line is still in the room, unattributed",
+          any(m["text"] == "still here" and m["who"] == ""
+              for m in c.get("/api/world/chat").json()["messages"]))
+    check("an orphan can still be deleted",
+          c.delete("/admin/api/world/item/%d" % orphans[0]["id"],
+                   headers=basic(ADMIN_TOK)).status_code == 200)
+
+    # ---- the friend proxy ------------------------------------------------
+    # It carries the admin token, so anything reachable through it is
+    # reachable AS the operator — which is why it is an ALLOWLIST and not
+    # a pass-through. There is no friend service here, so a permitted
+    # path should fail at the NETWORK (502) and a forbidden one must be
+    # refused before a byte goes anywhere (404).
+    check("the proxy refuses a route that is not on the list",
+          c.get("/admin/api/friend/generate",
+                headers=basic(ADMIN_TOK)).status_code == 404)
+    check("...and refuses to walk out of /api/friend/",
+          c.get("/admin/api/friend/log/../../health",
+                headers=basic(ADMIN_TOK)).status_code in (404, 307),
+          str(c.get("/admin/api/friend/log/../../health",
+                    headers=basic(ADMIN_TOK)).status_code))
+    world_api.FRIEND_URL = "http://127.0.0.1:9"     # nothing listens on 9
+    check("...and a friend that does not answer is a 502, not an empty tab",
+          c.get("/admin/api/friend/stats",
+                headers=basic(ADMIN_TOK)).status_code == 502)
+
+    os.environ.pop("TULIP5_ADMIN_TOKEN", None)
+    check("with no token set, the panel is not there at all",
+          c.get("/admin", headers=basic(ADMIN_TOK)).status_code == 503)
+    os.environ["TULIP5_ADMIN_TOKEN"] = ADMIN_TOK
     r = c.get("/api/world/kv/all")
     rows = r.json()["kv"]
     check("kv/all lists what was shelved",
