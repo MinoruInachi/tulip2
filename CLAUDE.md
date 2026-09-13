@@ -8272,16 +8272,27 @@ remember, which is exactly how a stale wasm shipped once already. The
 rewrite means the path is whatever tulip5's own push-to-deploy last
 built, with no step in between.
 
-Three things in that file are load-bearing, and each was a way to get
-it wrong:
+Four things in that file are load-bearing, and each was a way to get it
+wrong — two of them found by getting them wrong:
 
 - **`/2` REDIRECTS TO `/2/` BEFORE ANYTHING ELSE.** index.html asks for
   its loader and its wasm by RELATIVE name (`./micropython-<hash>.mjs`),
   so without the trailing slash those resolve against the domain root
   and 404. 307 rather than 308, because a permanent redirect is cached
   by the browser for ever.
-- **THE ADMIN RULES COME FIRST**, or `/2/:path*` swallows them: Vercel
-  takes the first matching rewrite.
+- **`:path(.*)`, NEVER `:path*` — THE STARRED FORM DOES NOT MATCH AN
+  EMPTY SEGMENT.** With it, `/2/index.html` worked and `/2/` and
+  `/2/admin/` fell through to a Vercel 404, which is the shape of this
+  bug that looks like the ORIGIN is broken rather than like a rule that
+  did not match.
+- **THERE ARE NO COMMENTS IN `vercel.json`, and that is enforced.**
+  Vercel validates the file against a strict schema and refuses an
+  unknown property, so the usual `"//"` key fails the deploy outright
+  (`should NOT have additional property "//"`) — it does not warn and
+  it does not ignore it. The reasoning lives in `tulip/web/build.sh`,
+  beside the line that copies the file into the deploy root.
+- **THE ADMIN RULES COME FIRST**, or `/2/:path(.*)` swallows them:
+  Vercel takes the first matching rewrite.
 - **`/2` IS EXCLUDED FROM THE SITE'S CATCH-ALL `no-cache` HEADER.**
   tulip5's own vercel.json already answers that question for its files
   — index.html `no-store`, the content-stamped
@@ -8292,6 +8303,18 @@ it wrong:
 
 `tulip5-web.vercel.app` goes on working and is still what the deploy
 writes to; `/2` is a second front door onto the same bytes.
+
+**A REWRITE CAN BE TESTED WITHOUT TOUCHING THE SITE, and it should be.**
+Both of the mistakes above shipped because the config was only ever
+going to be exercised by the deploy that serves tulip.computer. The
+check is a scratch directory holding that `vercel.json` and a one-line
+`index.html`, `vercel deploy` to a throwaway project, and then curl
+every path: `/2` for the redirect, `/2/` for the page, the wasm for its
+content type and its `immutable` (the headers come through the proxy
+from the other project, which is the half nothing else can show), and
+`/2/admin*` for the 401 and the challenge. `vercel project rm` afterwards.
+It takes a minute and it is the only thing that proves the file before
+it is the live one.
 
 ## Build & test
 
