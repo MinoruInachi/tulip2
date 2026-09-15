@@ -4214,7 +4214,16 @@ and what it moved, each of which was an assumption somewhere:
 - **The P4's CV scan** paces on `AMY_BLOCK_SIZE` ticks; at 250 Hz that
   rounds to the one-tick floor it already clamps to, so it scans every
   4 ms rather than every block. Fine — CV is not audio.
-- **UNMEASURED ON THE GLASS, and both directions are risks.** The
+- **MEASURED ON THE GLASS, ONCE, UNDER LOAD — see BENCH.md 2026-09-15.**
+  `run("amyload")` (apps/amyload.py, the launcher's Dev folder) bounces
+  a 320x320 ARGB sprite while a Juno chord steps up four voices at a
+  time and takes render load, blocks/s against the wall, CPU per core
+  and the host frame's split at every step. At 128 on the bench P4X:
+  0.028 of load per Juno voice, the render behind at 36 voices — and
+  the FRAME RATE under 90% of the panel from 16 voices, 13 fps at 28,
+  because amy's render tasks preempt the MicroPython task on both
+  cores. The 256 control on the same board is still to be run.
+- **The tick/audio relation is UNMEASURED, and both directions are risks.** The
   FreeRTOS tick table above was taken at 256; at 128 a 250 Hz tick
   (4 ms) is LONGER than the block, the relation that clicked at 100 Hz.
   amy's render is notification-driven and its one tick-paced path is
@@ -8960,6 +8969,56 @@ already had:
   arrives at the machine's master volume with no app in the way (the
   ext-input buffer was the other candidate and the NES holds it).
   Both run on AMY's thread and do arithmetic and a copy, nothing else.
+
+**THE CAPTURE WAS CRACKLY UNDER ANY LOAD, AND IT WAS THREE THINGS
+(2026-09-15, reported from parallax and from a finger scrolling the
+REPL; BENCH.md has the numbers).** Measured by recording the capture on
+the Mac while the board played a 750 Hz sine and sizing every glitch by
+zero-crossing interval, beside counters the driver did not have:
+
+- **tinyusb makes the IN FIFO OVERWRITABLE, so a full FIFO lied.** A
+  write that found no room discarded the OLDEST lap, shoved the read
+  index under a reader mid-packet, and returned n -- so the host lost
+  a whole FIFO of audio while `cap_dropped` read 0. The hook writes
+  only what FITS now (whole frames) and counts the rest, and the FIFO
+  is 8 KB rather than 2: ~23 ms of slip room instead of ~6.
+- **THE PACKET PUMP WAS BELOW AMY'S RENDER, and that was the whole
+  crackle.** Every isochronous IN packet is ARMED from the gadget task
+  (tinyusb loads the next one from the tx-done callback, task level),
+  once a millisecond; a load after its token is a millisecond the host
+  never gets, and nothing on this side counted it. amy's render and
+  fill tasks sat at ESP_TASK_PRIO_MAX - 1, the ceiling, one per core,
+  so under a chord the pump waited out a block: at 16 DX7 voices the
+  loads went late 4,123 times in 17 s and a third of the capture was
+  dropped. Moving the task between cores changed nothing. amy.h now
+  takes the priorities under `#ifndef` (a tulip5 working-tree change
+  to the submodule, to go upstream), `micropython.cmake` sets both to
+  23, and `tulip_usbd` runs at the ceiling: 16 voices at load 0.88 and
+  parallax at 0.40 then arm every packet on time with nothing dropped.
+  The pump costs ~8% of a core with both streams open, and above the
+  render that now COUNTS in `render_load` (the same 16 voices read
+  0.71 before and 0.88 after); amy's own ceiling is where it was.
+- **THE FIRST RECORDER WAS LYING.** ffmpeg's avfoundation input drops
+  and repeats whole 512-frame buffers of its own -- every one of a
+  run's "glitches" sat on a 512-frame grid, and PortAudio recording the
+  same tone at the same moment had none. Measure the capture with
+  sounddevice; never with ffmpeg.
+
+`c_usb.stats()` carries the counters that settled it: `cap_over`
+(writes that met a full FIFO: the pump stalled), `cap_empty` (loads
+that found under one packet: AMY's block came late), `cap_gaps_2ms`
+(loads late enough to have cost a packet), and two high-water marks
+since the last read, `cap_level_max` and `cap_gap_max_us`. A healthy
+machine reads zeros with the level near half the FIFO and the gap
+near 1 ms. `c_panel.tasks()` is the per-task run time that named the
+render task as the thing holding core 0 -- and **`tasks`** (apps/tasks.py,
+the launcher's Dev folder) is that readout as an app: every Tulip app
+alive, every FreeRTOS task with its core, priority, state and share of
+a core over the last half second, and a two-minute graph of the cores'
+busy percent with the busiest tasks as named lines. Sampled by an app
+timer, drawn into one image at sample rate, never in the frame path; on
+a build with no `c_panel` the task panel says so and the graph carries
+`surfer.cpu()`.
 
 **TWO CLOCKS AND NO RESAMPLER, and the FIFOs are the slip.** The host's
 clock and the I2S clock drift, and both directions absorb it with a

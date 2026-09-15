@@ -87,6 +87,7 @@
 #include "freertos/task.h"
 #include "freertos/idf_additions.h"      /* xTaskCreatePinnedToCore */
 #include "esp_log.h"
+#include "esp_task.h"                    /* ESP_TASK_PRIO_MAX */
 #include "esp_mac.h"
 #include "esp_private/usb_phy.h"
 #include "tusb.h"
@@ -531,6 +532,13 @@ static struct {
     uint32_t cdc_rx, cdc_rx_dropped, cdc_tx;
     uint32_t midi_in, midi_in_sysex_dropped, midi_out;
     uint32_t cap_blocks, cap_dropped;       /* int16s that found no room */
+    uint32_t cap_over;          /* writes that met a FULL FIFO (the USB side stalled) */
+    uint32_t cap_empty;         /* packet loads that found under one packet: a ZLP,
+                                   AMY's block was late (render starved) */
+    uint32_t cap_level_max;     /* bytes in the IN FIFO, high-water since last stats() */
+    uint32_t cap_gap_max_us;    /* longest gap between packet loads, since last stats() */
+    uint32_t cap_gaps_2ms;      /* loads more than 2 ms after the previous one:
+                                   the token has passed, a packet was lost */
     uint32_t play_blocks, play_underruns;
     uint32_t msc_reads, msc_writes;           /* blocks, both LUNs */
     uint32_t uvc_frames, uvc_bytes, uvc_encode_us, uvc_fail;
@@ -884,12 +892,59 @@ static void block_done_hook(void)
                 tmp[i] = (int16_t)(((int32_t)src[i] * g) >> 15);
             src = tmp;
         }
-        uint16_t put = tud_audio_write(src, (uint16_t)(n * sizeof(int16_t)));
+        /* ONLY WHAT FITS. tinyusb makes this FIFO overwritable, so a
+         * plain tud_audio_write into a full one discards the OLDEST lap,
+         * shoves the read index under a reader that may be mid-packet,
+         * and returns n -- which is how a stalled USB task cost the host
+         * a whole FIFO of audio while cap_dropped read 0 (BENCH.md
+         * 2026-09-15). Dropping the newest tail keeps the reader's data
+         * intact and makes the counter true. Whole frames, so a partial
+         * write can never leave the stream one sample out of step. */
+        tu_fifo_t *ff = tud_audio_get_ep_in_ff();
+        uint16_t bytes = (uint16_t)(n * sizeof(int16_t));
+        uint16_t lvl = tu_fifo_count(ff);
+        if (lvl > S.cap_level_max)
+            S.cap_level_max = lvl;
+        uint16_t room = tu_fifo_remaining(ff);
+        if (bytes > room) {
+            S.cap_over++;
+            bytes = (uint16_t)(room & ~(uint16_t)(AMY_NCHANS * sizeof(int16_t) - 1));
+        }
+        uint16_t put = bytes ? tud_audio_write(src, bytes) : 0;
         S.cap_blocks++;
         S.cap_dropped += (uint32_t)(n - put / sizeof(int16_t));
     }
     if (block_done_prev)
         block_done_prev();
+}
+
+/* tinyusb asks this before it loads every IN packet, on the USB task,
+ * once a millisecond while the stream is open. The gap between calls
+ * is the one number that says whether that task is being HELD OFF --
+ * a stall longer than the FIFO's slip room is a lost lap at the host
+ * -- and the level at that moment says whether AMY's block came late:
+ * under one packet's worth, the flow control sends an empty packet
+ * and the host hears a hole. Neither is visible from anywhere else. */
+bool tud_audio_tx_done_pre_load_cb(uint8_t rhport, uint8_t func_id,
+                                   uint8_t ep_in, uint8_t cur_alt_setting)
+{
+    (void)rhport; (void)func_id; (void)ep_in; (void)cur_alt_setting;
+    static int64_t last;
+    int64_t now = esp_timer_get_time();
+    if (cap_on) {
+        if (last) {
+            uint32_t gap = (uint32_t)(now - last);
+            if (gap > S.cap_gap_max_us)
+                S.cap_gap_max_us = gap;
+            if (gap > 2000)
+                S.cap_gaps_2ms++;
+        }
+        if (tu_fifo_count(tud_audio_get_ep_in_ff())
+                < (TULIP_UAC_RATE / 1000) * AMY_NCHANS * sizeof(int16_t))
+            S.cap_empty++;
+    }
+    last = now;
+    return true;
 }
 
 /* PLAYBACK. Bus 0's block, after its effects and before the buses are
@@ -1490,7 +1545,36 @@ static bool usb_gadget_start(const gadget_cfg_t *cfg)
         /* The MicroPython core, above its task (ESP_TASK_PRIO_MIN + 1)
          * and the USB host pump (5), well under AMY's render and fill
          * tasks. */
-        xTaskCreatePinnedToCore(gadget_task, "tulip_usbd", 6144, NULL, 7, NULL, 1);
+        /* CORE 0, and not the MicroPython core, FOR THE AUDIO. Every
+         * isochronous IN packet is ARMED from this task (tinyusb loads
+         * the next packet from the tx-done callback, task level), once a
+         * millisecond while capture is open, and a packet armed after
+         * its token has passed is a millisecond the host never gets --
+         * with no counter anywhere on this side. amy's fill task sits on
+         * core 1 at ESP_TASK_PRIO_MAX - 1, the ceiling, so nothing on
+         * that core can preempt its render-half-plus-mix, which under a
+         * chord and a repainting screen runs past a millisecond at a
+         * stretch (measured 2026-09-15: packet loads 2.1 ms apart and
+         * single packets missing at the host). Core 0 carries only the
+         * render HALF, so its uninterrupted stretches are shorter; it is
+         * a smaller hole, not none -- cap_gaps_2ms in stats() is the
+         * count of loads late enough to have cost a packet. */
+        /* ...AND AT THE CEILING, ABOVE AMY'S RENDER. Core 0 alone did
+         * not do it: amy's render task there is at the same top
+         * priority as its fill task on core 1, and at 16 DX7 voices the
+         * loads went late 4,123 times in 17 s with a third of the
+         * capture dropped. The pump's own work is microseconds an
+         * event -- a packet's memcpy, a FIFO index, one DWC2 register
+         * write -- so above the render costs the render nothing it can
+         * hear; what it buys is a packet on every token. The MSC and
+         * CDC callbacks ride the same task: a flash read is a few
+         * hundred microseconds and an erase stalls both cores whatever
+         * priority anybody holds, and a card transfer BLOCKS on its DMA
+         * rather than spinning. amy's tasks are set one below in
+         * micropython.cmake (AMY_*_TASK_PRIORITY), which is what makes
+         * the ceiling free to take. */
+        xTaskCreatePinnedToCore(gadget_task, "tulip_usbd", 6144, NULL,
+                                ESP_TASK_PRIO_MAX - 1, NULL, 0);
     } else {
         tud_connect();
     }
@@ -1625,6 +1709,12 @@ static mp_obj_t c_usb_stats(void)
     STAT(cdc_rx); STAT(cdc_rx_dropped); STAT(cdc_tx);
     STAT(midi_in); STAT(midi_in_sysex_dropped); STAT(midi_out);
     STAT(cap_blocks); STAT(cap_dropped); STAT(play_blocks); STAT(play_underruns);
+    STAT(cap_over); STAT(cap_empty); STAT(cap_gaps_2ms);
+    /* the two high-water marks are SINCE THE LAST READ, so a reader
+     * watching a window sees that window and not the boot's worst */
+    STAT(cap_level_max); STAT(cap_gap_max_us);
+    S.cap_level_max = 0;
+    S.cap_gap_max_us = 0;
     STAT(msc_reads); STAT(msc_writes);
     STAT(uvc_frames); STAT(uvc_bytes); STAT(uvc_encode_us); STAT(uvc_fail);
     #undef STAT

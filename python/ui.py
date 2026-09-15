@@ -575,7 +575,7 @@ def check_fonts():
 # taskbar and the baked `_assets` tables are all frozen too and are not
 # things to type at a prompt. FROZEN_APPS below is the narrower subset
 # that is an app — the launcher's list.
-FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon",
+FROZEN_MODULES = ("amy", "amyboard", "amyload", "anim", "appdata", "appicon",
                   "appshot", "art",
                   "atlas",
                   "audioview", "beatexport", "bt", "clock", "editor", "files",
@@ -589,7 +589,7 @@ FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon",
                   "servers", "settings",
                   "shaders", "solitaire",
                   "lifetv",
-                  "sd", "sdbench", "space", "ssh", "sshclient", "sshcrypt",
+                  "sd", "sdbench", "space", "ssh", "sshclient", "sshcrypt", "tasks",
                   "synth", "task",
                   "tb303", "textscale", "track", "tracker", "tweens", "update",
                   "usbdisk",
@@ -714,7 +714,7 @@ def modules():
 # no `ui.UIScreen(` to find, because edit() builds the screen in
 # python/edit.py. This list is the escape hatch for a module the scan
 # cannot judge, which is exactly that case.
-FROZEN_APPS = ("amyboard", "atlas", "audioview", "editor", "files",
+FROZEN_APPS = ("amyboard", "amyload", "atlas", "audioview", "editor", "files",
                "fontshow", "forest", "friend", "gamma9001", "isostage",
                "lifetv", "lowpoly",
                "midicontrol", "midimon", "nes", "nodes", "padtest", "paint",
@@ -723,7 +723,7 @@ FROZEN_APPS = ("amyboard", "atlas", "audioview", "editor", "files",
                "settings",
                "shaders",
                "solitaire",
-               "space", "ssh", "tb303", "textscale", "track", "tracker",
+               "space", "ssh", "tasks", "tb303", "textscale", "track", "tracker",
                "tweens",
                "voices", "widgets", "world")
 
@@ -2627,7 +2627,7 @@ LAUNCHER_GROUPS = (
     # friend is deliberately NOT in Dev: writing an app by asking for
     # one is the machine's front door, not a developer tool, so it sits
     # on the root panel with settings and world.
-    ("Dev", ("atlas", "editor", "pixie", "ssh")),
+    ("Dev", ("amyload", "atlas", "editor", "pixie", "ssh", "tasks")),
 )
 
 

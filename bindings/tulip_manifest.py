@@ -93,6 +93,12 @@ module("sd.py", base_path=PY)
 module("usbdisk.py", base_path=PY)
 # card speed, prints rather than presenting -- not a launcher app
 module("sdbench.py", base_path=APPS)
+# the polyphony ramp under a moving sprite: an APP (it presents), so
+# it is in FROZEN_APPS and the launcher's Dev folder, unlike the two
+# device-only benches that print
+module("amyload.py", base_path=APPS)
+# what is running and who has the CPU: the apps, the FreeRTOS tasks, a graph
+module("tasks.py", base_path=APPS)
 # an app's own saved settings, one file per app under data/
 module("anim.py", base_path=PY)
 module("appdata.py", base_path=PY)

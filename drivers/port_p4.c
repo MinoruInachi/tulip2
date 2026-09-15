@@ -3,6 +3,7 @@
  * on core-IDF APIs only (no BSP / managed components) so it drops into
  * the MicroPython esp32 port's build; the wiring constants come from the
  * ESP32-P4-Function-EV-Board BSP sources. */
+#include <stdlib.h>
 #include <string.h>
 
 #include "freertos/FreeRTOS.h"
@@ -953,6 +954,38 @@ static mp_obj_t c_panel_ppa(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_ppa_obj, c_panel_ppa);
 
+/* c_panel.tasks() -> [(name, core, priority, runtime_us, state), ...]
+ * for every FreeRTOS task, from uxTaskGetSystemState. The runtime is
+ * the counter surfer.cpu() derives its idle share from, per task: read
+ * it twice round a window and the task whose share grew is the one
+ * that was holding a core. Written to find what holds core 0 off the
+ * USB task for milliseconds under parallax (2026-09-15); nothing else
+ * on this machine can name a task. Core -1 is unpinned. */
+static mp_obj_t c_panel_tasks(void)
+{
+    UBaseType_t n = uxTaskGetNumberOfTasks() + 4;
+    TaskStatus_t *st = malloc(n * sizeof(TaskStatus_t));
+    if (!st)
+        return mp_const_none;
+    uint32_t total = 0;
+    n = uxTaskGetSystemState(st, n, &total);
+    mp_obj_t list = mp_obj_new_list(0, NULL);
+    for (UBaseType_t i = 0; i < n; i++) {
+        BaseType_t core = xTaskGetCoreID(st[i].xHandle);
+        mp_obj_t t[5] = {
+            mp_obj_new_str(st[i].pcTaskName, strlen(st[i].pcTaskName)),
+            MP_OBJ_NEW_SMALL_INT(core == tskNO_AFFINITY ? -1 : core),
+            MP_OBJ_NEW_SMALL_INT(st[i].uxCurrentPriority),
+            mp_obj_new_int_from_uint(st[i].ulRunTimeCounter),
+            MP_OBJ_NEW_SMALL_INT(st[i].eCurrentState),
+        };
+        mp_obj_list_append(list, mp_obj_new_tuple(5, t));
+    }
+    free(st);
+    return list;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_tasks_obj, c_panel_tasks);
+
 /* c_panel.ppa_wedge() -> 14-tuple: the op that wedged the engine
  * (surfer's snapshot; all zero until a timeout fires). Layout is
  * hal_p4.c's op_note comment. c_panel.ppa_last() is the same for the
@@ -984,6 +1017,7 @@ static const mp_rom_map_elem_t c_panel_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_mouse), MP_ROM_PTR(&c_panel_mouse_obj)},
     {MP_ROM_QSTR(MP_QSTR_floor), MP_ROM_PTR(&c_panel_floor_obj)},
     {MP_ROM_QSTR(MP_QSTR_ppa), MP_ROM_PTR(&c_panel_ppa_obj)},
+    {MP_ROM_QSTR(MP_QSTR_tasks), MP_ROM_PTR(&c_panel_tasks_obj)},
     {MP_ROM_QSTR(MP_QSTR_ppa_wedge), MP_ROM_PTR(&c_panel_ppa_wedge_obj)},
     {MP_ROM_QSTR(MP_QSTR_ppa_last), MP_ROM_PTR(&c_panel_ppa_lastop_obj)},
 };

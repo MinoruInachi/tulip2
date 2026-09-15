@@ -737,3 +737,130 @@ the per-bus chorus-mod hold_and_modify runs even at chorus level 0;
 and `instrument_number 255 is out of range 0..64 (get_num_voices)`
 prints to stderr on every patch_string load (an unset-synth sentinel
 reaching instrument_number_ok — stderr is a 4 ms UART line on device).
+
+## 2026-09-15: a moving sprite under a rising Juno chord, at the 128-sample block
+
+`apps/amyload.py` — `run("amyload")`, or the launcher's Dev folder. A
+320x320 ARGB sprite bounces round the app area while an n-voice chord
+of patch 0 (stacked fourths from C1, vel 0.2, amybench's chord) steps
+up four voices at a time; every step is 180 frames measured after the
+attack settles, and the app quits itself with the report on the console
+and in `amyload_report.txt`. Bench P4X (rev v3.2, 400 MHz, 7" panel at
+60.4 Hz), firmware 20260912-1+, `c_amy.limits()["block"] == 128`, AMY's
+overload failsafe off for the run. Driven hands-free over the serial
+mirror; two runs, identical within noise.
+
+```
+ voices  load avg   max  blocks/s   cpu%      fps  p90 ms  worst   tick    app
+  still    0.03  0.03    345.2    2/20     60.4    16.8   17.1   15.5    0.3
+      0    0.03  0.03    344.7    2/24     60.4    16.8   17.1   15.3    0.5
+      4    0.17  0.17    344.0   13/43     60.4    17.0   18.2   14.5    0.8
+      8    0.28  0.28    345.1   24/56     60.4    17.0   18.7   14.0    0.9
+     12    0.40  0.42    344.8   36/70     59.7    21.9   22.9   14.0    0.8
+     16    0.51  0.52    344.7   47/80     52.1    21.7   25.9   14.1    2.8
+     20    0.63  0.64    344.3   57/87     36.4    32.4   36.0   19.3    4.5
+     24    0.73  0.74    344.6   68/94     23.0    46.8   47.6   22.9    8.6
+     28    0.83  0.84    344.6   78/96     13.3    87.1   87.9   46.6    3.9
+     32    0.92  1.01    340.4   87/98      5.8   261.0  394.5   78.9   32.1
+     36    1.24  1.30    234.0   77/97      7.4   505.9  935.9   39.9   35.9
+
+  load per Juno voice: 0.0279  (idle 0.029)
+  load >= 0.5 first at 16 voices; >= 0.9 at 32; >= 1.0 at 36
+  blocks/s first under 95% of nominal at 36 voices (234.0 of 344.5)
+  fps first under 90% of the panel's at 16 voices (52.1 of 60.4)
+```
+
+`load` is `render_load` sampled every frame; `blocks/s` is
+`c_amy.blocks()` against the wall (344.5 is keeping up); `cpu` is
+`surfer.cpu()` per core; `fps` is the host loop's period from the
+app's own frame(); `tick`/`app` are `tulip.profile`'s split
+(surfer.tick() with its vsync wait, and ui.tick()).
+
+Three things it says:
+
+- **The audio ceiling is where amybench put it, or a little better.**
+  0.028 of load per Juno voice against the 0.032 measured at the
+  256-sample block on 2026-08-12, and the render only falls behind
+  (blocks/s off nominal, load past 1.0) at 36 voices against 28 then.
+  Not the same board (that was the rev v1.x P4 at 360 MHz on an idle
+  screen), so the per-voice number is the comparable one and the
+  ceiling is not.
+- **The FRAME RATE gives out long before the audio does.** 60 fps holds
+  to 12 voices, is under 90% of the panel at 16 (load 0.51), and is
+  13 fps at 28 voices with the audio still bit-perfect. The tell is the
+  `app` column: this app's own Python is 0.5 ms a frame and reads 4-36
+  ms from 20 voices up, which is not work — it is the MicroPython task
+  being PREEMPTED by amy's render tasks, which run at higher priority
+  on both cores (`cpu` 78/96 at 28 voices). `tick` balloons the same
+  way for the same reason; the compositor is not the cost.
+- **No contention underrun under the sprite.** blocks/s sits on nominal
+  to 32 voices with the sprite moving throughout — the 2026-08-12
+  starvation came from CPU PSRAM writes (`img.fill` loops, compose-
+  heavy repaints), and a sprite blit is the PPA's traffic, not the
+  CPU's. A game that draws by damaging sprites is not the case that
+  starves the render.
+
+**What is NOT here is the control**: the identical ramp on a
+`BLOCK_SIZE_BITS=8` build of the same firmware on the same board, which
+is the only thing that can say how much of the fps collapse is the
+block halving (twice the per-block fixed cost a second — task wakeups,
+the osc sweep, the block-done hooks) and how much is simply 28 Juno
+voices on two cores. Flip the four `BLOCK_SIZE_BITS` sites, flash, and
+run the same command; the report format is made to be diffed.
+
+## 2026-09-15: USB audio capture crackle -- an overwritable FIFO, and a packet pump below the render
+
+Reported as "very crackly and broken over USB audio", under parallax and
+under a finger scrolling the REPL. Measured on the bench P4X by
+recording the Tulip's capture stream on the Mac while the board played
+a 750 Hz sine (`synth.Oscs(1)`), sizing every discontinuity by
+zero-crossing interval, and reading `c_usb.stats()` either side.
+Counters in the table are deltas over the window; `gaps>2ms` is packet
+loads more than 2 ms after the previous one (the token has passed);
+`over` is writes that met a full FIFO; `empty` is loads that found
+under a packet's worth (a late render block).
+
+```
+                                              dropped   over  empty  gaps>2ms  level_max  gap_max
+2 KB FIFO, overwritable, usbd prio 7, core 1
+  idle, 750 Hz sine                             0*       -      -       -         -        -      (* the counter lied)
+  ...recorded through ffmpeg: 201 glitches / 9 s, each a stretch 512 frames old
+  scrolling console (60 Hz print loop)          0*       -      -       -         -        -      905 glitches / 9 s
+8 KB FIFO, write only what fits
+  idle                                          0        0      0       0       4460     1.7 ms   PortAudio: 0 glitches
+  scrolling                                     0        0      0       0       4724     2.2 ms   PortAudio: 0 glitches
++ usbd on core 0
+  shaders / pulse on screen                     0        0      0       0      ~4500     1.5 ms   0 glitches
+  parallax                                   6316      103      0     204       8192     6.6 ms
+  16 DX7 voices (load 0.71)                583890     4933      0    4123       8192     5.6 ms   a third of the capture gone
++ amy render/fill at 23, usbd at 24 (ESP_TASK_PRIO_MAX - 1)
+  16 DX7 voices (load 0.88)                     0        0     17       0       4204     1.2 ms
+  24 DX7 voices (load 1.29, 138 blocks/s)       0        0   6376       0        172     1.2 ms   amy's own ceiling, failsafe off
+  parallax (load 0.40)                          0        0      0       0       4460     1.4 ms
+```
+
+Three findings, one lesson about the instrument:
+
+- **tinyusb's audio IN FIFO is configured overwritable**, so a full
+  one accepted the write, discarded the oldest lap, moved the read
+  index under the USB task mid-packet and reported success. The idle
+  glitches through the first recorder were exactly one FIFO-length
+  (512 frames) old. The hook writes only what fits now and counts the
+  rest; 8 KB buys 23 ms of slip room.
+- **The gadget task cannot arm a packet while amy's render holds the
+  core.** amy's render (core 0) and fill (core 1) tasks were both at
+  the FreeRTOS ceiling; the pump at 7 waited out every long block on
+  whichever core it lived on -- moving it changed nothing. With amy at
+  23 (an `#ifndef` in amy.h, set from micropython.cmake) and the pump
+  at 24, the loads are never late under any load amy can render. The
+  pump's ~8% of a core now counts inside `render_load` (0.71 -> 0.88
+  for the same chord); the render's own ceiling did not move.
+- **ffmpeg's avfoundation input drops and repeats 512-frame buffers on
+  its own.** Every "glitch" in the first three recordings sat on an
+  11.61 ms grid; PortAudio recording the same tone at the same instant
+  had none. Use sounddevice.
+
+What this does NOT fix: the render itself falling behind (`empty`
+rising, blocks/s under 344) is amy's ceiling and the PSRAM contention
+of 2026-08-12, and the frame-rate collapse under polyphony in the
+amyload table above is the MicroPython task, not the USB task.

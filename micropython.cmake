@@ -90,6 +90,17 @@ target_compile_definitions(usermod_surfer INTERFACE
     # desktop (bindings/tulip5/micropython.mk) and the web archive
     # (tulip5's Makefile); see the note beside the desktop one.
     BLOCK_SIZE_BITS=7
+    # amy's render and fill tasks one BELOW FreeRTOS's ceiling (25
+    # priorities, so 23), because the USB gadget's packet pump sits AT
+    # it: an isochronous IN packet is armed from that task once a
+    # millisecond, and a render that outranks it holds it off for the
+    # length of a block under a chord -- measured 2026-09-15 at 16 DX7
+    # voices as a third of the capture dropped. amy's own default is
+    # ESP_TASK_PRIO_MAX - 1 (amy.h, now #ifndef); the value is spelled
+    # as a number because a parenthesised expression does not survive
+    # cmake's definition quoting.
+    AMY_RENDER_TASK_PRIORITY=23
+    AMY_FILL_BUFFER_TASK_PRIORITY=23
 )
 
 target_sources(usermod_surfer INTERFACE
