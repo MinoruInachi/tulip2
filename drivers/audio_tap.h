@@ -359,8 +359,10 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_blocks_obj, c_amy_blocks);
  * the last one). synth.overload_poll() watches the count. */
 static mp_obj_t c_amy_overloads(void)
 {
+    /* the cast is not decoration: the web build runs -Werror with
+     * -Wdouble-promotion, and mp_float_t is a double there */
     mp_obj_t t[2] = {mp_obj_new_int_from_uint(tap_overloads),
-                     mp_obj_new_float(tap_overload_load)};
+                     mp_obj_new_float((mp_float_t)tap_overload_load)};
     return mp_obj_new_tuple(2, t);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_overloads_obj, c_amy_overloads);

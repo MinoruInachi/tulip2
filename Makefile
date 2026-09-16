@@ -524,13 +524,20 @@ IOS_ASSETS := $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $
 	$(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) \
 	$(PIXIE_ICONS) $(EDITOR_ASSETS)
 
+# The same stale-QSTR guard mac and web carry: the iOS build dirs live
+# on a self-hosted runner and are REUSED between runs, so a QSTR added
+# in a driver header's table (audio_tap.h's `overloads`, 2026-09-16)
+# never reached the link there -- the scan re-preprocesses only sources
+# it thinks changed, and a header is not one.
 ios-sim: $(AMY_DRUMS_C) $(IOS_ASSETS)
+	$(call drop_stale_qstrs,$(MPY)/ports/unix/build-tulip-ios-sim)
 	$(MAKE) -C $(MPY)/mpy-cross
 	$(MAKE) -C $(SURFER) gen
 	sh ios/build.sh sim
 	@echo "→ build/ios/app-sim/Tulip 5.app  (xcrun simctl install <sim> ...)"
 
 ios: $(AMY_DRUMS_C) $(IOS_ASSETS)
+	$(call drop_stale_qstrs,$(MPY)/ports/unix/build-tulip-ios-dev)
 	$(MAKE) -C $(MPY)/mpy-cross
 	$(MAKE) -C $(SURFER) gen
 	sh ios/build.sh dev
