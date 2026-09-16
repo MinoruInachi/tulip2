@@ -9,8 +9,8 @@ frame rate on the way. `amybench` ramps Juno voices on an idle screen;
 this ramps them under a 320x320 ARGB sprite bouncing round the app area
 (two blends of its own area a frame, the compositor's real work), which
 is the case a game is in. The block size is the variable it was
-written to measure (128 against the 256 every number in BENCH.md was
-taken at), so the header names the block this firmware was built with.
+written to measure -- 256, 128 and 64 are all in BENCH.md now -- so
+the header names the block this firmware was built with.
 
 Every step holds an n-voice chord of patch 0 for HOLD frames and takes:
 

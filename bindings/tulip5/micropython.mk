@@ -159,7 +159,7 @@ SRC_USERMOD_C += $(AMY_DIR)/build/drums_bin.c
 # without the define the link fails on run_midi/stop_midi — amy_midi.c
 # has branches for esp32/pico/teensy/linux and none for a mac.
 #
-# BLOCK_SIZE_BITS=7 is a 128-SAMPLE BLOCK (amy #1152: the block is chosen
+# BLOCK_SIZE_BITS=6 is a 64-SAMPLE BLOCK (amy #1152: the block is chosen
 # in bits, since amy's per-block ramps are shifts and not divides). It is
 # one of the three numbers -- with the osc/voice pools and the sequencer
 # ceiling -- that every target has to agree on, and for the same reason:
@@ -168,7 +168,7 @@ SRC_USERMOD_C += $(AMY_DIR)/build/drums_bin.c
 # say 7 too; drivers/audio_tap.h and drivers/nes_audio.h are sized in
 # SAMPLES rather than blocks so that they do not halve with it.
 CFLAGS_USERMOD += -I$(AMY_DIR)/src -DAMY_WAVETABLE=1 -DGAMMA9001=1 \
-	-DBLOCK_SIZE_BITS=7
+	-DBLOCK_SIZE_BITS=6
 ifeq ($(shell uname -s),Darwin)
 CFLAGS_USERMOD += -DMACOS
 endif
@@ -223,7 +223,7 @@ SRC_USERMOD_C += $(TULIP5_DIR)/drivers/amy_web.c
 # for a different block than the archive it links against reads amy's
 # out block short or long with no error anywhere.
 CFLAGS_USERMOD += -I$(AMY_DIR)/src -DAMY_WAVETABLE=1 -DGAMMA9001=1 \
-	-DBLOCK_SIZE_BITS=7
+	-DBLOCK_SIZE_BITS=6
 LDFLAGS_USERMOD += $(TULIP5_DIR)/build/libamy_web.a
 endif
 

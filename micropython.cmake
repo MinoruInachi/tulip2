@@ -89,7 +89,7 @@ target_compile_definitions(usermod_surfer INTERFACE
     # A 128-sample block, chosen in BITS (amy #1152). Must agree with the
     # desktop (bindings/tulip5/micropython.mk) and the web archive
     # (tulip5's Makefile); see the note beside the desktop one.
-    BLOCK_SIZE_BITS=7
+    BLOCK_SIZE_BITS=6
     # amy's render and fill tasks one BELOW FreeRTOS's ceiling (25
     # priorities, so 23), because the USB gadget's packet pump sits AT
     # it: an isochronous IN packet is armed from that task once a

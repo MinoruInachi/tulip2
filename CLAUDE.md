@@ -4145,6 +4145,28 @@ Other pieces:
   always-True shim because shipped apps and World downloads still call
   it as a gate (`SND = synth.live()`), and `synth.amy` is still how an
   app names `amy.PCM` without importing amy itself.
+- **AMY'S OVERLOAD FAILSAFE IS REPORTED AND UNDONE.** amy's own brake
+  (api.c: a smoothed render load at or above 0.98 for 250 ms) frees
+  every osc, forgets every instrument, clears every bus, wipes the
+  sequencer and plays a descending doot, so too much polyphony costs a
+  reset rather than a hung machine -- the frame loop starves first and
+  recovers the moment the chord lifts, ^Q and the bar included. Until
+  2026-09-16 that reset was SILENT on the Python side: every Seq still
+  remembered its pattern and every Synth its patch, playing into a
+  synth that held neither. `drivers/audio_tap.h` chains
+  `amy_external_overload_hook` into a counter, `c_amy.overloads()`
+  reads it, and `synth.overload_poll()` in the host tick puts the
+  registry back on a change -- instruments first (every event names
+  one, through `send()` so a DrumSynth re-states its kit flags), then
+  Oscs blocks and their accumulated state, then every Seq's wires, then
+  Ticks re-anchored, then the bus volumes amy set back to 1.0 -- and
+  prints one line on the console. A Group's FX rack does not come back
+  (only the fact of one is remembered) and neither do amy's own default
+  synths. `make test-synth` drives `resync()` against the wires each
+  object sent to become real; the desktop cannot trip the real thing
+  (amy_overload_check lives in its ESP32 render loop), so it was
+  tripped on the P4X with the threshold at 0.05 and a Seq's note
+  audible on the far side.
 - `synth.report()` prints who holds what. `synth.reset()` runs at boot,
   which is what makes a SOFT RESET clean: Ctrl-D throws away every Python
   object, so the registry comes back empty while AMY — in C — still holds
@@ -4180,9 +4202,16 @@ dry around 204 Juno voices. (It was capped at 255 by amy's `uint8_t`
 65535 and the number here is purely a tuning choice.)
 `c_amy.limits()` reports the running values; synth.py reads it once.
 
-### The block is 128 samples, and it is chosen in BITS by the build
+### The block is 64 samples, and it is chosen in BITS by the build
 
-`BLOCK_SIZE_BITS=7` — amy's compile-time knob since 1.2.164
+**64 since 2026-09-16, 128 for the week before that, 256 before 2026-09-09.**
+The sweep that priced it is in BENCH.md 2026-09-16: each halving costs
+about eight Juno voices at the render's ceiling (36, 28, 20) and at the
+frame-rate knee (24, 20, 16), and buys a block of 5.8, 2.9, 1.45 ms of
+latency. 64 is the latency end of that trade, chosen to live with for
+now; the numbers below the table were taken at 128 and are marked.
+
+`BLOCK_SIZE_BITS=6` — amy's compile-time knob since 1.2.164
 (shorepine/amy#1152: the block is a power of two because amy's per-block
 amplitude and pan ramps are SHIFTS, so the host names the exponent, not
 the count). Left alone amy is 8, a 256-sample block, which is what every
@@ -4198,7 +4227,7 @@ on the board:
 | web ARCHIVE | `AMY_WEB_CFLAGS` in the Makefile |
 | web c_amy | the web branch of `micropython.mk` — `amy_web.c` and `audio_tap.h` size buffers off `AMY_BLOCK_SIZE`, so a usermod built for a different block than the archive it links reads `amy_out_block` short or long, silently |
 
-A block is 2.9 ms at 44100 now, 344 of them a second. What that costs
+A block is 1.45 ms at 44100 now, 689 of them a second. What that costs
 and what it moved, each of which was an assumption somewhere:
 
 - **`c_amy.limits()["block"]` reports it**, on all three drivers, and
@@ -4233,7 +4262,12 @@ and what it moved, each of which was an assumption somewhere:
   0.028 of load per Juno voice, the render behind at 36 voices — and
   the FRAME RATE under 90% of the panel from 16 voices, 13 fps at 28,
   because amy's render tasks preempt the MicroPython task on both
-  cores. The 256 control on the same board is still to be run.
+  cores. **The sweep is in BENCH.md 2026-09-16**: 256, 128 and 64 on
+  the same board, and each halving costs about eight voices at both
+  the render's ceiling (36, 28, 20) and the frame-rate knee (24, 20,
+  16) -- the per-block fixed cost paid twice as often -- against a
+  block of 5.8, 2.9 and 1.45 ms. 64 runs; the tick being longer than
+  the block did not click.
 - **The tick/audio relation is UNMEASURED, and both directions are risks.** The
   FreeRTOS tick table above was taken at 256; at 128 a 250 Hz tick
   (4 ms) is LONGER than the block, the relation that clicked at 100 Hz.
@@ -6712,6 +6746,13 @@ And the trap that cost five rebuilds: **MicroPython does not rebuild for
 flag or QSTR changes.** After touching the variant's defines, `rm -rf
 micropython/ports/webassembly/build-web` or the link succeeds and the
 name is not there.
+
+**On the ESP32 build a QSTR that lives in a HEADER'S MACRO is found only
+when the `.c` that expands it is rescanned** -- `MP_QSTR_overloads` in
+audio_tap.h's table failed the link (`undeclared here`) until
+`drivers/amy_p4.c` was touched, because makeqstrdefs re-preprocesses
+only sources it thinks changed and a header edit is not one. `touch`
+the driver, or `rm -rf` the port's build dir.
 
 **The QSTR half of that is automatic now.** `make mac` and `make web`
 delete their build directory when anything in `drivers/*.h` is newer

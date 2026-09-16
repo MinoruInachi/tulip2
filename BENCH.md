@@ -864,3 +864,74 @@ What this does NOT fix: the render itself falling behind (`empty`
 rising, blocks/s under 344) is amy's ceiling and the PSRAM contention
 of 2026-08-12, and the frame-rate collapse under polyphony in the
 amyload table above is the MicroPython task, not the USB task.
+
+## 2026-09-16: amyload at three block sizes -- 256, 128, 64
+
+The same `run("amyload")` on the same bench P4X (rev v3.2, 7" panel at
+60.4 Hz, amy 1.2.168, the USB gadget's capture stream held open by the
+Mac throughout, the packet pump at ESP_TASK_PRIO_MAX - 1 above amy's
+render), one firmware per `BLOCK_SIZE_BITS`, flashed and run in turn.
+Full rows in the three tables; the summary lines are amyload's own.
+
+```
+block 256 (172.3 blocks/s nominal)
+ voices  load avg   max  blocks/s   cpu%      fps  p90 ms  worst   tick    app
+      0    0.03  0.03    172.4   10/15     60.4    16.7   16.9   15.4    0.4
+      8    0.27  0.28    172.4   32/46     60.4    17.0   18.8   14.3    0.9
+     16    0.49  0.50    172.3   52/68     60.5    17.7   22.4   13.9    1.1
+     20    0.60  0.61    172.2   62/78     58.7    20.1   22.1   13.1    1.8
+     24    0.72  0.73    172.2   71/84     46.0    26.0   32.6   15.4    3.9
+     28    0.80  0.81    172.3   78/88     34.5    30.6   38.6   20.5    4.1
+     32    0.91  0.92    172.3   87/93     23.0    52.7   63.3   24.5    7.2
+     36    1.07  1.08    122.5   76/84     41.6    25.6   32.3   20.8    0.9
+  load per Juno voice 0.0273 (idle 0.026); >= 0.9 at 32; saturated at 36
+  fps under 90% of the panel's at 24 voices
+
+block 128 (344.5 blocks/s nominal)
+      0    0.03  0.03    344.5   11/16     60.4    16.7   16.9   15.4    0.4
+      8    0.30  0.30    345.2   34/48     60.4    17.1   18.5   14.3    0.8
+     16    0.58  0.60    344.3   60/76     59.6    21.0   26.4   13.5    1.4
+     20    0.74  0.75    344.3   73/87     43.5    27.3   32.6   15.2    3.7
+     24    0.88  0.91    341.9   84/92     25.9    56.0   68.4   19.2    6.6
+     28    1.08  1.11    193.9   64/75     50.3    24.2   31.3   16.0    1.1
+  load per Juno voice 0.0353 (idle 0.030); >= 0.9 at 28; saturated at 28
+  fps under 90% of the panel's at 20 voices
+
+block 64 (689.1 blocks/s nominal)
+      0    0.05  0.05    688.4   12/18     60.4    16.8   17.1   15.4    0.4
+      8    0.36  0.37    689.4   39/53     60.4    17.1   19.0   14.3    0.9
+     12    0.52  0.56    688.8   53/71     60.4    17.4   20.0   13.7    1.1
+     16    0.73  0.77    689.0   73/86     40.9    29.8   36.7   16.3    2.1
+     20    0.98  1.04    440.0   63/77     53.4    25.6   32.7   15.3    0.7
+  load per Juno voice 0.0420 (idle 0.048); >= 0.9 at 20; saturated at 20
+  fps under 90% of the panel's at 16 voices
+```
+
+The one table it comes down to:
+
+```
+  block   ms/block   load/voice   idle load   load>=0.9   saturated   fps knee   fps at 24 voices
+  256       5.8        0.0273       0.026        32          36          24          46.0
+  128       2.9        0.0353       0.030        28          28          20          25.9
+   64       1.45       0.0420       0.048        20          20          16        (gone)
+```
+
+- **Each halving of the block costs about eight voices**, at both
+  ends: the render saturates at 36, 28, 20 and the frame rate leaves
+  the panel at 24, 20, 16. Per-voice load rises 29% from 256 to 128
+  and another 19% to 64 -- the per-block fixed cost (the osc sweep,
+  the hooks, the task wakeups, and now the USB pump's preemptions,
+  which land once a millisecond whatever the block) is paid twice as
+  often each step.
+- **Latency is what a smaller block buys**, 5.8 -> 2.9 -> 1.45 ms of
+  block plus whatever the I2S DMA holds; nothing in these tables can
+  weigh that, so the choice is a taste against a voice count.
+- **The 128 numbers are worse than 2026-09-15's** (0.0279 per voice,
+  saturation at 36) and the change between the runs is the USB packet
+  pump moving ABOVE the render: its ~8% of a core with both streams
+  open used to be invisible to `render_load` and now lands inside every
+  block's wall time. The render's real cost did not move; what it is
+  measured against did, and the capture stream was open both days.
+- **64 works.** The FreeRTOS tick (4 ms at 250 Hz) is longer than the
+  block there, the relation this file once feared at 100 Hz, and the
+  render kept 689 blocks/s to the point amy itself ran out.
