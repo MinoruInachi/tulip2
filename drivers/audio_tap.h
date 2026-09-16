@@ -121,10 +121,39 @@ static void tap_refresh(void)
         tap_grab();
 }
 
+/* ---- the overload failsafe, reported --------------------------------
+ *
+ * amy's CPU-overload failsafe (api.c, a smoothed render load at or
+ * above 0.98 for 250 ms) frees every oscillator, forgets every
+ * instrument, clears every bus and wipes the sequencer, then plays a
+ * descending doot -- and until this, that was ALL anybody was told:
+ * the line goes to stderr, which on the board is the serial port. Every
+ * app's Seq still remembered its pattern and every Synth its patch,
+ * playing into a synth that no longer held either. The hook runs on the
+ * RENDER thread, so it counts and returns; synth.overload_poll() reads
+ * the count from the host tick and rebuilds everything the registry
+ * knows. Chained, like the block-done hook, since a slot amy owns may
+ * already be spoken for. */
+static volatile uint32_t tap_overloads;         /* trips since boot */
+static volatile float    tap_overload_load;     /* the load that tripped the last one */
+static void (*tap_prev_overload)(float);
+
+static void tap_overload(float load)
+{
+    tap_overload_load = load;
+    tap_overloads++;
+    if (tap_prev_overload)
+        tap_prev_overload(load);
+}
+
 /* Called from the driver's start(), AFTER amy_start() — amy's own
  * startup overwrites hook slots, which midi_q.h documents at length. */
 static void audio_tap_install(void)
 {
+    if (amy_global.config.amy_external_overload_hook != tap_overload) {
+        tap_prev_overload = amy_global.config.amy_external_overload_hook;
+        amy_global.config.amy_external_overload_hook = tap_overload;
+    }
     if (amy_global.config.amy_external_block_done_hook == tap_block_done)
         return;
     tap_prev_hook = amy_global.config.amy_external_block_done_hook;
@@ -326,12 +355,23 @@ static mp_obj_t c_amy_blocks(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_blocks_obj, c_amy_blocks);
 
+/* c_amy.overloads() -> (trips since boot, the render load that tripped
+ * the last one). synth.overload_poll() watches the count. */
+static mp_obj_t c_amy_overloads(void)
+{
+    mp_obj_t t[2] = {mp_obj_new_int_from_uint(tap_overloads),
+                     mp_obj_new_float(tap_overload_load)};
+    return mp_obj_new_tuple(2, t);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_overloads_obj, c_amy_overloads);
+
 /* The table entries, so a driver adds one line rather than five. */
 #define AUDIO_TAP_TABLE_ENTRIES \
     {MP_ROM_QSTR(MP_QSTR_scope), MP_ROM_PTR(&c_amy_scope_obj)}, \
     {MP_ROM_QSTR(MP_QSTR_levels), MP_ROM_PTR(&c_amy_levels_obj)}, \
     {MP_ROM_QSTR(MP_QSTR_spectrum), MP_ROM_PTR(&c_amy_spectrum_obj)}, \
     {MP_ROM_QSTR(MP_QSTR_blocks), MP_ROM_PTR(&c_amy_blocks_obj)}, \
+    {MP_ROM_QSTR(MP_QSTR_overloads), MP_ROM_PTR(&c_amy_overloads_obj)}, \
     {MP_ROM_QSTR(MP_QSTR_tap_source), MP_ROM_PTR(&c_amy_tap_source_obj)},
 
 #endif /* TULIP_AUDIO_TAP_H */

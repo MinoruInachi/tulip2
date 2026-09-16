@@ -977,6 +977,15 @@ class _Alloc:
     def _release(self):
         pass
 
+    def _resync(self):
+        """Put this allocation back into an amy that has just RESET --
+        the overload failsafe, which frees every osc, forgets every
+        instrument, clears every bus and wipes the sequencer. What is
+        remembered here is what goes back; a muted one stays out, its
+        unmute() will write it as always."""
+        if not self.muted:
+            self._unmute()
+
 
 # ------------------------------------------------------------------ synths
 def _synths_in_use():
@@ -1060,6 +1069,7 @@ class Synth(_Alloc):
         self.patch = patch
         self.level = level
         self.configured = False
+        self._config = {}        # the last reconfigure's kwargs, for _resync
         _Alloc.__init__(self, tag)
         # Its tag's own bus, so per-app volume and effects reach it.
         # Allocated here (not at first send) so volume() works on an
@@ -1094,6 +1104,11 @@ class Synth(_Alloc):
         reconf = ("patch" in kw or "patch_string" in kw
                   or "num_voices" in kw)
         if reconf:
+            # kept so a reset can be undone: everything but the parts the
+            # first send re-adds on its own (num_voices, bus) and the flag
+            # this send ORs in below
+            self._config = {k: v for k, v in kw.items()
+                            if k not in ("num_voices", "bus", "synth_flags")}
             # Every synth this machine allocates skips amy's note on/off
             # warnings (SYNTH_FLAGS_NO_NOTE_WARNINGS, shorepine/amy#1091):
             # a sequencer joining the shared bar mid-cycle plays offs for
@@ -1133,6 +1148,21 @@ class Synth(_Alloc):
             return          # AMY was never told about it; nothing to undo
         _send(synth=self.number, note=0, vel=0)
         _send(synth=self.number, num_voices=0)
+
+    def _resync(self):
+        # amy has forgotten the instrument entirely, so this is the FIRST
+        # send again -- num_voices and the bus ride along -- through
+        # send(), so a DrumSynth re-states its kit flags the way it does
+        # on any reconfigure. A synth that was never configured has
+        # nothing to put back.
+        if not self.configured:
+            return
+        self.configured = False
+        self.send(**self._config)
+        if self.muted:
+            _send(synth=self.number, synth_level=0)
+        elif self.level != 1.0:
+            _send(synth=self.number, synth_level=self.level)
 
     def __repr__(self):
         return "<Synth %d x%d '%s'>" % (self.number, self.polyphony, self.tag)
@@ -1401,6 +1431,9 @@ class Adopted(Synth):
 
     kind = "adopted"
 
+    def _resync(self):
+        pass            # amy's own synth; not ours to re-define
+
     def __init__(self, number, tag=None):
         self.number = number
         self.polyphony = 0          # not ours to know, and not ours to count
@@ -1491,11 +1524,19 @@ class Oscs(_Alloc):
         # on the tag's bus, with the no-warn bit — a note-off for a note
         # that never played is this class's normal traffic (off() on an
         # idle index), and on device those prints are audible dropouts.
-        kw = dict(num_voices=1, oscs_per_voice=count,
+        self._define()
+
+    def _define(self):
+        kw = dict(num_voices=1, oscs_per_voice=self.count,
                   synth_flags=_NO_NOTE_WARN)
         if self.bus is not None:
             kw["bus"] = self.bus
         _send(synth=self.number, **kw)
+
+    def _resync(self):
+        self._define()           # amy forgot the block; make it real again
+        if not self.muted:
+            self._unmute()       # ...and every osc what it was last told
 
     def _index(self, i):
         if i < 0 or i >= self.count:
@@ -1872,6 +1913,56 @@ class Ticks(_Alloc):
     def __repr__(self):
         return "<Ticks ahead=%d '%s'%s>" % (self.ahead, self.tag,
                                             " muted" if self.muted else "")
+
+
+# ------------------------------------------------ the overload failsafe
+#
+# amy's own emergency brake (api.c): a smoothed render load at or above
+# 0.98 for 250 ms frees every osc, forgets every instrument, clears every
+# bus and wipes the sequencer, then plays a descending doot. It keeps the
+# machine responsive -- too much polyphony starves the frame loop before
+# anything else -- and until this it did so SILENTLY as far as Python
+# was concerned: every Seq still remembered its pattern, every Synth its
+# patch, and the apps played on into nothing. `c_amy.overloads()` counts
+# the trips (drivers/audio_tap.h chains the hook); the host tick asks
+# here once a frame and, on a change, everything the registry holds is
+# put back from what it already caches. Order matters: instruments
+# first, since every event names one, then the raw osc blocks, then the
+# sequences, then the tick handlers, then the bus volumes amy set back
+# to 1.0. What cannot come back is a Group's FX rack -- only the fact of
+# one is remembered, not its numbers -- and amy's own default synths.
+_overloads = [None]
+
+
+def resync():
+    """Rebuild amy from the registry after a reset. Idempotent."""
+    order = {"synth": 0, "adopted": 0, "oscs": 1, "seq": 2, "ticks": 3}
+    n = 0
+    for a in sorted(list(_owned), key=lambda a: order.get(a.kind, 4)):
+        if a.live:
+            a._resync()
+            n += 1
+    _apply_master()
+    return n
+
+
+def overload_poll():
+    """Once a frame, from the host tick. Returns a sentence to put on
+    the console when the failsafe has tripped since the last look, after
+    putting the registry back; None otherwise."""
+    if not live() or not hasattr(c_amy, "overloads"):
+        return None
+    count, load = c_amy.overloads()
+    if _overloads[0] is None:
+        _overloads[0] = count
+        return None
+    if count == _overloads[0]:
+        return None
+    _overloads[0] = count
+    n = resync()
+    return ("AMY overloaded (render load %.2f, too much polyphony) and "
+            "reset itself; %d synths, sequences and oscillators restored. "
+            "Effects racks are not." % (load, n))
 
 
 def tick_poll():

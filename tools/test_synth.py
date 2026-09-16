@@ -497,6 +497,76 @@ check("...at two different ticks, in order",
       _sch[0].split("n")[0] != _sch[1].split("n")[0], str(_sch))
 coin_g.release()
 
+# ---- the overload failsafe's resync --------------------------------------
+# amy's failsafe frees every osc, forgets every instrument, clears every
+# bus and wipes the sequencer; synth.resync() puts the registry back.
+# The desktop cannot TRIP the real one (amy_overload_check is only called
+# from its ESP32 render loop), so this drives the rebuild directly and
+# asks whether the wires each object sent to become real are sent again
+# -- captured per object as it was made, so nothing here spells a wire.
+def toks(m):
+    """an amy wire as its letter-coded tokens, 'Z' dropped"""
+    out = []
+    for ch in m.rstrip("Z"):
+        if ch.isalpha():
+            out.append(ch)
+        elif out:
+            out[-1] += ch
+    return out
+
+
+RACK = ("h0", "k0", "M0", "x0,0,0")      # a fresh bus's effect-rack clears
+
+
+def config_only(ms):
+    return [m for m in ms if not any(t in RACK for t in toks(m))
+            and not ("n0" in toks(m) and "l0" in toks(m))]   # no note-offs
+
+
+rs_g = synth.Group("resync")
+del sent[:]
+rs_syn = rs_g.Synth(polyphony=3, patch=0)
+syn_made = config_only(sent)
+del sent[:]
+rs_kit = rs_g.DrumSynth(kit=1)
+kit_made = config_only(sent)
+del sent[:]
+rs_osc = rs_g.Oscs(2)
+rs_osc.send(0, wave=synth.amy.SINE, freq=440, vel=0.5)
+osc_made = config_only(sent)
+rs_seq = rs_g.Seq(2)
+rs_seq.set(0, tick=0, period=96, synth=rs_syn.number, note=60, vel=1)
+seq_wire = rs_seq._wires[0]
+del sent[:]
+rs_quiet = rs_g.Synth(polyphony=1, patch=1)
+quiet_made = config_only(sent)
+del sent[:]
+rs_quiet.mute()
+quiet_level = [m for m in sent if "n0" not in toks(m)]    # its level-0 wire
+check("a muted synth's mute sends its level", len(quiet_level) == 1, str(sent))
+del sent[:]
+del calls[:]
+synth.resync()
+back = list(sent)
+for what, made in (("synth", syn_made), ("drum kit", kit_made),
+                   ("osc block and its state", osc_made),
+                   ("muted synth", quiet_made + quiet_level)):
+    missing = [m for m in made if m not in back]
+    check("resync re-sends the %s's wires" % what, made and not missing,
+          str(missing or made))
+check("...and rewrites the sequence", seq_wire in calls, str(calls[-3:]))
+syn_pos = [k for k, m in enumerate(calls)
+           if m != seq_wire and "i%d" % rs_syn.number in toks(m)][0]
+check("...instruments before the events that name them",
+      syn_pos < calls.index(seq_wire),
+      "synth at %d, seq at %d" % (syn_pos, calls.index(seq_wire)))
+vol = [m for m in back if "y%d" % rs_g.bus() in toks(m)
+       and not any(t in RACK for t in toks(m))]
+check("...and the bus volume goes back", len(vol) >= 1, str(back[-4:]))
+check("overload_poll is quiet when nothing tripped",
+      synth.overload_poll() is None)
+rs_g.release()
+
 print()
 if fails:
     print("FAIL (%d):" % len(fails))

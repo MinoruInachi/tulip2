@@ -2098,6 +2098,13 @@ def main():
         # with it or the app goes quiet a bar after you look away.
         if synth is not None:
             synth.tick_poll()
+            # ...and amy's overload failsafe, which resets the whole synth
+            # to keep the machine responsive under too much polyphony and
+            # used to do it in silence: every app's patterns and patches
+            # are put back from synth's registry, and the console is told.
+            said = synth.overload_poll()
+            if said:
+                console.write(said + "\n")
         # ...and the radio, for the same reason and in the same shape:
         # associating plus DHCP takes SECONDS, and a wait here would
         # freeze the panel and every running app for the duration. This
