@@ -2422,6 +2422,17 @@ else still batches. It fails silently otherwise — a batched wipe cancels
 its first tag and leaves the rest playing — which is why the rule is code
 and not a comment; see synth.py's `_schedules`.
 
+**AND A TAG ACCUMULATES NOW, so every rewrite is a cancel first.** amy
+1.2.166 (shorepine/amy#1156) stopped treating a tag as a slot: a second
+send to the same tag ADDS an event beside the first, and
+`ticks="0,0,tag"` is the only way to take a tag back. Every slot `Seq`
+hands out is one an app rewrites in place -- a tracker cell retyped, a
+step re-lit, a sample changed -- so `_write` and `oneshot` send the
+slot's cached clear on its own call before the new event, or the old
+one keeps playing under it. Two calls per set, ~12 us each on the P4X;
+`make test-synth` asserts the pair. A one-shot that has fired releases
+its own slot, so a ring of them (Ticks) clears nothing.
+
 **Nothing exploits the payload yet.** `Seq` still puts one message in one
 slot, so a tracker row hitting four channels on one tick spends four tags
 on what could be one — against a budget that is a real constraint here

@@ -244,7 +244,12 @@ chord.set_many(0, [dict(synth=1, note=60, vel=1),
 w = chord._wires[0]
 check("set_many writes ONE slot", len(chord._events) == 1,
       str(len(chord._events)))
-check("...as ONE send_raw call", len(calls) == 1, str(calls))
+# ...preceded by the tag's own cancel, since amy 1.2.166 accumulates
+# events on a tag instead of replacing them (synth.Seq._write): the clear
+# on its own call, then the chord as ONE call.
+check("...as a cancel and then ONE send_raw call",
+      len(calls) == 2 and calls[0] == "H0,0,%dZ" % chord.slot(0)
+      and calls[1] == w, str(calls))
 check("...carrying three messages", w.count("Z") == 3, repr(w))
 check("...with the schedule leading, once",
       w[:1] == "H" and "H" not in w[1:], repr(w))

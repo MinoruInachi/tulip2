@@ -1649,7 +1649,11 @@ class Seq(_Alloc):
         self._events.pop(i, None)
         self._wires.pop(i, None)
         if not self.muted:
-            _send_raw_batch((self._build(i, tick, 0, [kw]),))
+            # the cancel first: see _write. A one-shot that has already
+            # FIRED released its slot on its own, so for the usual ring
+            # of them this clears nothing; one that has not yet fired
+            # would otherwise stay beside the new one and fire too.
+            _send_raw_batch((self._clears[i], self._build(i, tick, 0, [kw])))
 
     def clear(self, i):
         self._check()
@@ -1704,7 +1708,17 @@ class Seq(_Alloc):
         return wire
 
     def _write(self, i):
-        _send_raw_batch((self._wires.get(i),))
+        # THE CANCEL FIRST, since amy 1.2.166 (shorepine/amy#1156): a tag
+        # is no longer a slot that a second send overwrites -- events on
+        # a tag ACCUMULATE, each send adding an entry beside the last, and
+        # `ticks="0,0,tag"` is the only way to take a tag back. Every
+        # slot this class hands out is one an app rewrites in place (a
+        # tracker cell retyped, a drum step re-lit, a sample changed), so
+        # a bare re-send would leave the old event playing under the new
+        # one. Two calls, not one: a scheduling message owns the rest of
+        # its string (see _schedules), so the clear cannot share a call
+        # with the write. ~12 us each on the P4X.
+        _send_raw_batch((self._clears[i], self._wires.get(i)))
 
     def _wipe(self):
         # Built once: this is `count` messages and it runs inside the
