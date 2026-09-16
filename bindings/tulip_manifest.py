@@ -99,6 +99,8 @@ module("sdbench.py", base_path=APPS)
 module("amyload.py", base_path=APPS)
 # what is running and who has the CPU: the apps, the FreeRTOS tasks, a graph
 module("tasks.py", base_path=APPS)
+# the audio input through amy's effects, with a dry/wet blend
+module("pedals.py", base_path=APPS)
 # an app's own saved settings, one file per app under data/
 module("anim.py", base_path=PY)
 module("appdata.py", base_path=PY)

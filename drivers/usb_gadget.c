@@ -540,6 +540,7 @@ static struct {
     uint32_t cap_gaps_2ms;      /* loads more than 2 ms after the previous one:
                                    the token has passed, a packet was lost */
     uint32_t play_blocks, play_underruns;
+    uint32_t play_peak;         /* loudest |int16| the host sent, since last stats() */
     uint32_t msc_reads, msc_writes;           /* blocks, both LUNs */
     uint32_t uvc_frames, uvc_bytes, uvc_encode_us, uvc_fail;
 } S;
@@ -727,6 +728,20 @@ static fu_t cap = {.gain = 32768};
 static fu_t play = {.gain = 32768};
 static volatile bool cap_on;     /* the host opened the capture stream */
 static volatile bool play_on;    /* ...the playback stream */
+/* WHERE THE HOST'S AUDIO GOES, and it can go two places at once:
+ *   monitor  ADDED to bus 0 before mixdown -- the default, so a
+ *            computer's audio is heard with no app in the way;
+ *   input    written into amy's INPUT BLOCK, where an oscillator with
+ *            wave AUDIO_IN0/1 reads -- the same place the ADC's samples
+ *            land on a board that has one. Only on a board that has
+ *            not: with features.audio_in on, the I2S read owns that
+ *            block and the ADC is the input, USB or no USB.
+ * An app that takes the input (pedals: the signal through a VCF and the
+ * bus effects, with a dry/wet blend) asks the monitor to stand aside
+ * with c_usb.audio_monitor(False) while it is up, or its dry path would
+ * carry the signal twice. */
+static volatile bool play_monitor = true;
+static bool play_to_input;       /* decided at amy_up: no ADC on this build */
 
 #define VOL_MIN (-60 * 256)
 #define VOL_MAX 0
@@ -970,17 +985,42 @@ static void bus_post_hook(uint16_t bus, SAMPLE *buf, uint16_t len)
     }
     tud_audio_read(tmp, want);
     S.play_blocks++;
-    if (play.mute)
-        return;
     const int32_t g = play.gain;
+    int32_t peak = 0;               /* the loudest int16 the host sent this block */
+    for (uint16_t i = 0; i < len * AMY_NCHANS; i++) {
+        int32_t v = tmp[i];
+        if (v > peak) peak = v; else if (-v > peak) peak = -v;
+    }
+    if (peak > (int32_t)S.play_peak)
+        S.play_peak = (uint32_t)peak;
+    if (play_to_input && amy_in_block != NULL) {
+        /* into amy's input block for the NEXT render, at the host's
+         * volume: the render of this block has already read it, and
+         * the next one does not start until this fill is done, so the
+         * write races nothing. Muted, the input is silence. */
+        for (uint16_t i = 0; i < len * AMY_NCHANS; i++)
+            amy_in_block[i] = play.mute ? 0
+                            : (output_sample_type)(((int32_t)tmp[i] * g) >> 15);
+    }
+    if (play.mute || !play_monitor)
+        return;
+    /* TIMES TEN, and the ten is amy's. Every bus is scaled by 0.1 x its
+     * volume on the way to int16 (amy.c, volume_scale: MAX_VOLUME is 11,
+     * so "1" is 20 dB of headroom for oscillators that sum), which is
+     * right for a synth and wrong for a pass-through: a computer's
+     * audio at full scale could never leave above 0.1 x master, and
+     * Spotify's -10 dB peaks landed near -27 dBFS (reported 2026-09-16
+     * as "incredibly quiet"). Adding at ten times puts unity in at
+     * unity out with the master at 1; the master still scales it, so a
+     * master above 1 can clip loud material -- the knob's own meaning. */
     for (uint16_t i = 0; i < len; i++) {
         int32_t l = tmp[i * 2], r = tmp[i * 2 + 1];
 #ifdef AMY_USE_FIXEDPOINT
         /* int16 (Q15) times a Q15 gain is Q30; a SAMPLE is s8.23 */
-        buf[i]       += (SAMPLE)((l * g) >> (30 - S_FRAC_BITS));
-        buf[len + i] += (SAMPLE)((r * g) >> (30 - S_FRAC_BITS));
+        buf[i]       += (SAMPLE)(((l * g) >> (30 - S_FRAC_BITS)) * 10);
+        buf[len + i] += (SAMPLE)(((r * g) >> (30 - S_FRAC_BITS)) * 10);
 #else
-        const float k = (float)g / (32768.0f * 32768.0f);
+        const float k = 10.0f * (float)g / (32768.0f * 32768.0f);
         buf[i]       += F2S((float)l * k);
         buf[len + i] += F2S((float)r * k);
 #endif
@@ -1594,6 +1634,9 @@ void usb_gadget_amy_up(void)
 #if TULIP_USB_AUDIO
     block_done_prev = amy_global.config.amy_external_block_done_hook;
     amy_global.config.amy_external_block_done_hook = block_done_hook;
+    /* the host's audio is the INPUT only where the board has no ADC to
+     * be one; with one, the I2S read owns amy's input block */
+    play_to_input = !amy_global.config.features.audio_in;
     bus_post_prev = amy_global.config.amy_external_bus_postprocess_hook;
     amy_global.config.amy_external_bus_postprocess_hook = bus_post_hook;
 #endif
@@ -1651,6 +1694,25 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_usb_cdc_obj, c_usb_cdc);
  * bound (midi), and which audio streams the host has open (capture,
  * playback). Every field is there on every build, False where the
  * class is not, so a caller need not know what was compiled. */
+/* c_usb.audio_monitor([on]) -> (monitor, usb_input): whether the
+ * host's playback is added straight into the mix, and whether it is
+ * being written into amy's input block (a board with no ADC). With an
+ * argument, sets the monitor -- an app that has taken the input turns
+ * it off while it is up and back on as it leaves. */
+static mp_obj_t c_usb_audio_monitor(size_t n_args, const mp_obj_t *args)
+{
+#if TULIP_USB_AUDIO
+    if (n_args > 0)
+        play_monitor = mp_obj_is_true(args[0]);
+    mp_obj_t t[2] = {mp_obj_new_bool(play_monitor), mp_obj_new_bool(play_to_input)};
+#else
+    (void)args; (void)n_args;
+    mp_obj_t t[2] = {mp_const_false, mp_const_false};
+#endif
+    return mp_obj_new_tuple(2, t);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_usb_audio_monitor_obj, 0, 1, c_usb_audio_monitor);
+
 static mp_obj_t c_usb_status(void)
 {
     mp_obj_t d = mp_obj_new_dict(0);
@@ -1686,6 +1748,7 @@ static mp_obj_t c_usb_status(void)
 #if TULIP_USB_AUDIO
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_capture), mp_obj_new_bool(cap_on));
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_playback), mp_obj_new_bool(play_on));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_usb_input), mp_obj_new_bool(play_to_input));
 #else
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_capture), mp_const_false);
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_playback), mp_const_false);
@@ -1712,9 +1775,10 @@ static mp_obj_t c_usb_stats(void)
     STAT(cap_over); STAT(cap_empty); STAT(cap_gaps_2ms);
     /* the two high-water marks are SINCE THE LAST READ, so a reader
      * watching a window sees that window and not the boot's worst */
-    STAT(cap_level_max); STAT(cap_gap_max_us);
+    STAT(cap_level_max); STAT(cap_gap_max_us); STAT(play_peak);
     S.cap_level_max = 0;
     S.cap_gap_max_us = 0;
+    S.play_peak = 0;
     STAT(msc_reads); STAT(msc_writes);
     STAT(uvc_frames); STAT(uvc_bytes); STAT(uvc_encode_us); STAT(uvc_fail);
     #undef STAT
@@ -2121,6 +2185,7 @@ static const mp_rom_map_elem_t c_usb_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_classes), MP_ROM_PTR(&c_usb_classes_obj)},
     {MP_ROM_QSTR(MP_QSTR_cdc), MP_ROM_PTR(&c_usb_cdc_obj)},
     {MP_ROM_QSTR(MP_QSTR_status), MP_ROM_PTR(&c_usb_status_obj)},
+    {MP_ROM_QSTR(MP_QSTR_audio_monitor), MP_ROM_PTR(&c_usb_audio_monitor_obj)},
     {MP_ROM_QSTR(MP_QSTR_stats), MP_ROM_PTR(&c_usb_stats_obj)},
     {MP_ROM_QSTR(MP_QSTR_msc), MP_ROM_PTR(&c_usb_msc_obj)},
     {MP_ROM_QSTR(MP_QSTR_msc_state), MP_ROM_PTR(&c_usb_msc_state_obj)},

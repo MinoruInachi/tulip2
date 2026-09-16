@@ -9072,6 +9072,49 @@ timer, drawn into one image at sample rate, never in the frame path; on
 a build with no `c_panel` the task panel says so and the graph carries
 `surfer.cpu()`.
 
+**THE HOST'S AUDIO IS ALSO THE MACHINE'S INPUT, on a board with no ADC.**
+Playback used to reach the mix and nothing else: added to bus 0 after
+its effects, where no oscillator could read it and no effect could
+touch it. Now the hook ALSO writes each host block, at the host's
+volume, into amy's own input block -- the buffer the I2S read fills on
+a board with an ADC, the one `AUDIO_IN0`/`AUDIO_IN1` render from -- so
+an app that wants the computer's audio as a signal takes it the way it
+would take the ADC's, and the two sources are one API. Only where
+`features.audio_in` is off: with an ADC the I2S read owns that block
+and USB stays a monitor. The direct add is behind a flag,
+`c_usb.audio_monitor(on)` -> (monitor, usb_input), ON by default so a
+computer is heard with no app in the way; an app that has taken the
+input turns it off while it is up and back on as it leaves, or its own
+dry path carries the signal twice. `pedals` is that app: the input
+through a resonant LPF24 and amy's bus distortion, reverb, chorus,
+echo and EQ, each a pedal of knobs (a switch where a stage is on or
+off), and a dry/wet slider that is the two Groups' bus volumes in an
+equal-power crossfade -- dry alone, the pedalboard's output alone, or
+both. Measured on the bench with the Mac playing a 1 kHz sine over
+USB: the direct path and the wet path at 100% read the same level, a
+200 Hz cutoff took it to a seventh, 8x drive into the clipper to 3.5x,
+and backgrounding the app handed the direct path back.
+
+**UNITY IN IS UNITY OUT, AND THE TEN IS AMY'S.** Every bus is scaled by
+`0.1 x volume` on the way to int16 (amy.c, `volume_scale`; `MAX_VOLUME`
+is 11), which is 20 dB of headroom for oscillators that sum and is
+right for a synth -- and it meant a computer's audio at full scale
+could never leave above 0.1 x master. Spotify's -10 dB peaks landed
+near -27 dBFS and were reported as "incredibly quiet, I have to turn
+the drive up to hear it". Both external-audio paths compensate exactly
+that ten now: the gadget's direct add is x10, and pedals' AUDIO_IN oscs
+carry `amp=9` over `vel=1` (measured on the bench: amp 9-10 is where a
+0.3 sine comes out at 0.3, and it is linear below the soft clipper).
+The master still scales both, so a master above 1 can clip loud
+material -- the knob's own meaning. `c_usb.stats()['play_peak']` is
+the loudest int16 the host sent since the last read, so "what arrives"
+is a number rather than a guess. And **amy's bitcrusher is NOT
+transparent at 24 bits, rate 1**: enabled there it took the same sine
+to 0.054, fifteen dB down, which is what made pedals' whole wet path
+read a fifth of unity until the crusher was sent as 0 (amy's disable)
+unless a knob asks for it. The filter wide open, EQ at 0 dB and the
+three time effects at level 0 all pass within measurement noise.
+
 **TWO CLOCKS AND NO RESAMPLER, and the FIFOs are the slip.** The host's
 clock and the I2S clock drift, and both directions absorb it with a
 FIFO level instead of arithmetic. Capture: tinyusb's flow control sends

@@ -771,6 +771,11 @@ static mp_obj_t c_amy_limits(void)
      * only way to ask, and a build that picked the wrong one plays
      * gamma9001's kit as raw wavetable data -- audible, and invisible to
      * every other check. */
+    /* whether the build has an audio INPUT at all (the ADC on the shell
+     * or the PCM1808 rig; the desktop's is the microphone, opened on
+     * demand) -- so an app that listens can say "no signal" up front */
+    mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_audio_in),
+                      mp_obj_new_bool(amy_global.config.features.audio_in));
     mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_pcm),
                       MP_OBJ_NEW_SMALL_INT(pcm_samples));
     /* the compiled block, in samples: a build flag (BLOCK_SIZE_BITS), so
