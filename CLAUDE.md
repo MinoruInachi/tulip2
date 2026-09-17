@@ -5600,8 +5600,11 @@ skips the stub, which is what makes the patch safe in the first place.
 **HOW OFTEN CV IS READ AND WRITTEN IS A READING NOW**:
 `c_amy.cv_stats()` (BENCH.md 2026-09-17) says the ADC task scans both
 channels at 250 Hz -- the FreeRTOS tick, since one scan per 64-sample
-block rounds to zero ticks and clamps to one -- holding the shell I2C
-bus 44% of the time to do it. The DAC WAS written once per block from
+block rounds to zero ticks and clamps to one -- in four transactions a
+scan and 19% of the shell I2C bus. It was 44% while each channel POLLED
+the ready bit; a 350 us one-shot esp_timer notifying the task replaced
+the polls (`ADS1015_CONV_US`), which also took the latency tail from
+4.9 to 3.1 ms. The DAC WAS written once per block from
 the render task -- 208 us a write and up to 898 us behind the ADC's
 transactions, 14% of the audio thread for one routed channel -- and is
 written from its own task now: the render hook posts the sample to a
@@ -9320,22 +9323,47 @@ Re-enumerating the gadget on unshare would make the Mac fail the I/O
 at once, at the cost of the CDC port, the sound card and the MIDI
 ports blipping for a second — not done, and the trade to weigh if
 this comes back as a complaint.
-**THE CDC CONSOLE CAN GO SILENT FOR THE SESSION, AND IT IS TINYUSB'S
-CLAIM.** `tud_cdc_n_write_flush` (0.18, cdc_device.c) claims the IN
-endpoint and then `TU_ASSERT`s the transfer, and the failing path
-returns without releasing the claim; the completion callback's ZLP
-branch has the same hole. From then on every flush fails at the claim,
-the 2 KB TX FIFO fills, and every print is refused -- with DTR seen, the
-port enumerated, receive working and the machine answering fine over
-JTAG (2026-09-17: `cdc_tx` frozen at 138962 through a print, `dupterm`
-still holding the stream). The gadget task runs `cdc_tx_watch` now: a
-FIFO holding data, a flush that moves none of it and an endpoint with
-no transfer in flight, for 200 ms, is a claim nobody holds, and it is
-released and the FIFO flushed; a transfer a slow host has not taken
-reads busy and is left alone. `c_usb.stats()` carries
-`cdc_tx_refused` (bytes a print offered that the FIFO could not take)
-and `cdc_tx_unwedged`. A re-enumeration (`c_usb.start(...)` from the
-prompt, or a flash) also clears it, by resetting endpoint state.
+**THE CDC CONSOLE CAN GO SILENT FOR THE SESSION, AND THE REGISTERS SAY
+WHY.** Twice on 2026-09-17: DTR seen, receive working, every print
+refused, `cdc_tx` frozen, the machine fine over JTAG. Read off the
+DWC2 core over JTAG while it was wedged (`machine.mem32` at
+0x50000000, the HS core; the CDC IN endpoint is EP2 at +0x940): a
+298-byte transfer ENABLED, the endpoint's TX FIFO EMPTY, and
+DIEPEMPMSK 0 -- the transfer armed and the TX-FIFO-empty interrupt
+that fills it in slave mode masked off, so the host is NAKed for ever.
+dcd_dwc2.c sets that mask with a plain `|=` when it schedules and the
+ISR clears it with `&=` when a transfer's bytes are written, neither
+under a critical section: safe on one core, and NOT across two -- the
+ISR is on core 0 with the gadget task, and the MicroPython task on
+core 1 was flushing from `cdc_write` on every print. So nothing off
+the gadget task touches the DWC2 core any more: `cdc_write` fills the
+FIFO and `cdc_tx_watch` flushes it every pass (at most 10 ms late),
+and MIDI out from amy's hook -- which runs on the render task, either
+core -- goes through a ring `midi_out_pump` drains. That did not end it -- the
+bit still goes missing with every flush on the gadget task's own
+core, so the mechanism is not only the cross-core one -- and the
+watchdog is the net: a leaked claim (tinyusb's `write_flush` asserts
+its transfer with no release on the failing path) is released after
+200 ms of an idle, unflushable endpoint, and the wedge itself is
+matched by its REGISTER SIGNATURE, which no healthy transfer ever
+shows -- the endpoint enabled, bytes of the transfer still to be
+written (DIEPTSIZ's XferSize counts down as the ISR writes them), and
+its DIEPEMPMSK bit clear -- and repaired by putting the bit back, so
+the ISR writes the packet and the transfer completes with nothing
+lost. The signature matters: a first cut disabled and re-armed any
+busy endpoint with no progress for a second, and that fired nine
+times in six minutes on a host that had merely stopped reading (a
+torture script asleep), dropping a packet each time. `c_usb.stats()`
+carries `cdc_tx_refused` (bytes a print offered that the 2 KB FIFO
+could not take, which a flood produces by design), `cdc_tx_unwedged`
+and `cdc_tx_remasked`. Measured: five minutes of long lines and 6 KB
+prints with the capture stream recording and the host reading
+continuously -- 10 MB out, two wedges, both remasked, the port
+answering at the end. A re-enumeration (`c_usb.start(...)`, or a
+flash) also clears it, by resetting endpoint state. And a flood of
+typed input is NOT a wedge: the stdin pump meters 24 characters a
+frame, so a script that types 60 long lines has given the board a
+minute of typing to get through, echoed by the mirror as it goes.
 
 **A shared disk is a computer in the task bar's
 tray**, left of the wifi glyph: an emoji label in its own hit group,

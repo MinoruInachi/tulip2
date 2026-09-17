@@ -155,6 +155,7 @@ static bool pcm9211_init(void)
  * ADC's are written on the cv task and the DAC's on amy's render task;
  * each counter has one writer, and a torn read is a stat, not a fault. */
 static volatile uint32_t cv_scans;          /* both channels read, once */
+static volatile uint32_t cv_txns;           /* ADC I2C transactions */
 static volatile uint32_t cv_scan_fail;      /* scans the config write refused */
 static volatile uint32_t cv_bus_us;         /* us inside ADC transactions */
 static volatile uint32_t cv_scan_gap_max;   /* longest start-to-start, us */
@@ -285,6 +286,7 @@ static esp_err_t ads1015_write(uint8_t reg, uint16_t v)
     int64_t t = esp_timer_get_time();
     esp_err_t err = i2c_master_transmit(dev_ads1015, wr, 3, 10);
     cv_bus_us += (uint32_t)(esp_timer_get_time() - t);
+    cv_txns++;
     return err;
 }
 
@@ -294,12 +296,43 @@ static uint16_t ads1015_read(uint8_t reg)
     int64_t t = esp_timer_get_time();
     i2c_master_transmit_receive(dev_ads1015, &reg, 1, rd, 2, 10);
     cv_bus_us += (uint32_t)(esp_timer_get_time() - t);
+    cv_txns++;
     return ((uint16_t)rd[0] << 8) | rd[1];
+}
+
+/* THE CONVERSION IS WAITED FOR, NOT POLLED (2026-09-17). Each channel
+ * used to cost a config write and then reads of the config register
+ * until its ready bit set -- four to five transactions at ~200 us of
+ * IDF driver time each, 1.75 ms of bus per scan, the ADC holding the
+ * shared bus 44% of the time at 250 Hz. A single-shot conversion at
+ * 3300 SPS takes 303 us, so the task now arms a one-shot esp_timer for
+ * ADS1015_CONV_US after the write, sleeps on a task notification until
+ * it fires, and reads the conversion register once: two transactions a
+ * channel. The timer's callback runs on esp_timer's task, so the notify
+ * is a plain task-to-task give. The wait is bounded by a tick in case a
+ * notify is ever lost; a read that landed early would return the
+ * PREVIOUS conversion, one scan stale, which the bench's latency test
+ * would show as a 4 ms step in its distribution -- it did not. */
+#define ADS1015_CONV_US 350
+static TaskHandle_t cv_task_h;
+static esp_timer_handle_t cv_conv_timer;
+
+static void cv_conv_done(void *arg)
+{
+    (void)arg;
+    if (cv_task_h)
+        xTaskNotifyGive(cv_task_h);
 }
 
 static void cv_read_task(void *arg)
 {
     (void)arg;
+    cv_task_h = xTaskGetCurrentTaskHandle();
+    const esp_timer_create_args_t ta = {.callback = cv_conv_done,
+                                        .dispatch_method = ESP_TIMER_TASK,
+                                        .name = "amy_cvadc"};
+    if (esp_timer_create(&ta, &cv_conv_timer) != ESP_OK)
+        cv_conv_timer = NULL;
     /* BENCH-CALIBRATED, and both numbers below moved together because
      * fixing either one alone makes it worse (tulipcc#1284, 2026-08-07:
      * cv_out looped into cv_in, cv_out itself verified on a multimeter).
@@ -349,12 +382,13 @@ static void cv_read_task(void *arg)
                 break;
             }
             bad_scans = 0;
-            /* wait out the ~0.3 ms conversion; bounded so a missing ADC
-             * can't wedge the task */
-            for (int i = 0; i < 20; i++) {
-                if (ads1015_read(ADS1015_REG_CONFIG) & ADS1015_OS_READY)
-                    break;
-                vTaskDelay(pdMS_TO_TICKS(1));
+            /* the conversion runs while this task sleeps; the timer
+             * wakes it, or a tick does if the timer could not be made */
+            if (cv_conv_timer) {
+                esp_timer_start_once(cv_conv_timer, ADS1015_CONV_US);
+                ulTaskNotifyTake(pdTRUE, 1);
+            } else {
+                vTaskDelay(1);
             }
             int32_t raw = ads1015_read(ADS1015_REG_CONVERT);
             /* map [min, max] -> [-5 V, +5 V] */
@@ -744,9 +778,10 @@ static mp_obj_t c_amy_cv_stats(void)
     int64_t now = esp_timer_get_time();
     float dt = cv_stat_t0 ? (float)(now - cv_stat_t0) : 0.0f;
     uint32_t scans = cv_scans, fail = cv_scan_fail, bus = cv_bus_us, gap = cv_scan_gap_max;
+    uint32_t txns = cv_txns;
     uint32_t dw = cv_dac_writes, dus = cv_dac_us, dmax = cv_dac_max_us;
     uint32_t dp = cv_dac_posted, ds = cv_dac_skipped;
-    cv_scans = 0; cv_scan_fail = 0; cv_bus_us = 0; cv_scan_gap_max = 0;
+    cv_scans = 0; cv_scan_fail = 0; cv_bus_us = 0; cv_scan_gap_max = 0; cv_txns = 0;
     cv_dac_writes = 0; cv_dac_us = 0; cv_dac_max_us = 0;
     cv_dac_posted = 0; cv_dac_skipped = 0;
     cv_stat_t0 = now;
@@ -757,6 +792,7 @@ static mp_obj_t c_amy_cv_stats(void)
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_scan_fail), mp_obj_new_int_from_uint(fail));
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_gap_max_us), mp_obj_new_int_from_uint(gap));
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_bus_us), mp_obj_new_int_from_uint(bus));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_txns), mp_obj_new_int_from_uint(txns));
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_bus_pct), mp_obj_new_float(dt > 0 ? 100.0f * bus / dt : 0.0f));
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_dac_writes), mp_obj_new_int_from_uint(dw));
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_dac_hz), mp_obj_new_float(sec > 0 ? dw / sec : 0.0f));

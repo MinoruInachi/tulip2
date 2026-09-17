@@ -988,9 +988,31 @@ store and a notify, and the render load with a channel routed is
 within a hundredth of idle. What the DAC task cannot do is write every
 block -- behind an ADC that holds the bus 44% of the time it lands
 603 of 689 samples and the newest wins for the rest, which for a CV
-signal is the right loss. The bus is the next wall: 58% busy with one
-channel out, before the pad or a second CV out ask for it, and the
-ADC's 1.75 ms per scan is where the room is.
+signal is the right loss.
+
+**The ADC's ready poll went the same afternoon.** A channel was a
+config write and then reads of the config register until its ready
+bit set, four to five transactions; it is a write, a 350 us one-shot
+esp_timer that notifies the task, and one read of the conversion
+register now (`txns` in cv_stats counts them: 5123 for 1280 scans,
+exactly 4 a scan). Same windows:
+
+| | polled | timed wait |
+|---|---|---|
+| ADC transactions per scan | ~8.7 | **4** |
+| ADC's share of the bus | 44% | **19%** |
+| bus busy, ADC + DAC, one channel out | 58% | **32%** |
+| DAC writes landed, of 689 posted/s | 603 (12% overtaken) | **636 (8%)** |
+| DAC step to ADC reading, min / median / p90 / max | 0.96 / 2.0 / 3.0 / 4.9 ms | **0.87 / 2.0 / 3.0 / 3.1 ms** |
+
+The scan cadence is still the 4 ms tick, so the median did not move;
+the tail did, because a scan no longer sits behind its own polls, and
+the distribution has no 4 ms step in it, which is what a read landing
+before the conversion finished (and returning the previous one) would
+have put there. The bus is a third busy with one channel out, and the
+tick is now the wall on latency: a scan every block would want the
+render's notification rather than the tick, and the ADC's 3300 SPS
+ceiling is two channels at 1650 each.
 
 **Latency, DAC step to ADC reading**, 40 edges of +/-5 V written from
 the prompt and `cv_in` polled every 29 us until it crossed the

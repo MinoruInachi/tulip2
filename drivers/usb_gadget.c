@@ -533,6 +533,8 @@ static struct {
     uint32_t cdc_rx, cdc_rx_dropped, cdc_tx;
     uint32_t cdc_tx_refused;    /* bytes a print offered that the TX FIFO had no room for */
     uint32_t cdc_tx_unwedged;   /* times the watchdog released a leaked endpoint claim */
+    uint32_t cdc_tx_remasked;   /* times it put a lost TX-FIFO-empty mask bit back */
+    uint32_t midi_out_dropped;  /* MIDI-out bytes the ring had no room for */
     uint32_t midi_in, midi_in_sysex_dropped, midi_out;
     uint32_t cap_blocks, cap_dropped;       /* int16s that found no room */
     uint32_t cap_over;          /* writes that met a FULL FIFO (the USB side stalled) */
@@ -566,38 +568,96 @@ static usb_phy_handle_t phy_hdl;
  * Only what FITS is taken -- the rest waits in tinyusb's FIFO for the
  * next pump rather than being thrown away, since a paste that outruns
  * the 260-byte ring is exactly the thing worth not losing. */
-/* THE TX WATCHDOG, for a wedge that is tinyusb's (0.18, cdc_device.c):
- * tud_cdc_n_write_flush CLAIMS the IN endpoint and then TU_ASSERTs the
- * transfer -- and the failing path returns without releasing the claim.
- * The completion callback's zero-length-packet branch has the same
- * hole. After that every flush fails at the claim, the FIFO fills, and
- * every print is refused for the rest of the session while the host
- * sees DTR and a perfectly enumerated port (2026-09-17: the bench's
- * CDC console went silent mid-session with cdc_tx frozen at 138962 and
- * the machine answering fine over JTAG; a re-enumeration, which resets
- * endpoint state, brought it back). The tell is exact: a FIFO holding
- * data, a flush that moves none of it, and an endpoint with NO transfer
- * in flight -- a claim nobody holds. A real transfer the host is slow
- * to take reads busy and is left alone. */
-static uint32_t cdc_tx_stuck;        /* pumps in a row in that state */
+/* THE TX FLUSH AND THE TX WATCHDOG, both on this task, and why.
+ *
+ * The CDC console went silent for a session twice on 2026-09-17: DTR
+ * seen, receive working, every print refused, cdc_tx frozen, the
+ * machine fine over JTAG. Read off the DWC2 core over JTAG while it was
+ * wedged: DIEPCTL2 had a 298-byte transfer ENABLED, DTXFSTS2 said the
+ * endpoint's TX FIFO was EMPTY, and DIEPEMPMSK was 0 -- the transfer
+ * was armed and the TX-FIFO-empty interrupt that fills it in slave
+ * mode was masked off, so the host was NAKed for ever. dcd_dwc2.c sets
+ * that mask bit with a plain `diepempmsk |= bit` in edpt_schedule_
+ * packets and the ISR clears it with `&= ~bit` once a transfer's bytes
+ * are written, neither under a critical section. On one core that is
+ * safe (the ISR cannot be interleaved inside the task's RMW, only
+ * preempt it whole). Across TWO it is not: the ISR runs on core 0, the
+ * gadget task's, and the MicroPython task on core 1 was flushing from
+ * cdc_write on every print -- so the ISR's read, the other core's set,
+ * the ISR's write-back, and the bit is gone. Thousands of prints a
+ * session against an audio endpoint clearing its bit a thousand times
+ * a second: twice a day.
+ *
+ * So nothing off this task touches the DWC2 core any more: cdc_write
+ * fills the FIFO and THIS task flushes it (first tier below, every
+ * pass, at most 10 ms late), and MIDI out goes through a ring for the
+ * same reason. The first watchdog tier is kept for a leaked claim
+ * (tud_cdc_n_write_flush asserts its transfer without releasing the
+ * claim on the failing path). The second is the net under the whole
+ * class, and it is exact: the wedge's register signature -- endpoint
+ * enabled, bytes still to write, mask bit clear -- is matched and the
+ * bit put back, so the ISR finishes the transfer and nothing is lost.
+ * (A first cut disabled and re-armed any busy endpoint that made no
+ * progress for a second, which also fired nine times in six minutes
+ * on a HOST that had simply stopped reading -- a torture script
+ * asleep -- and threw away a packet each time. The signature cannot.) */
+/* The HS core's own registers, for the signature check below: the
+ * device-mode IN-endpoint block at +0x900, 0x20 a slot, and the
+ * TX-FIFO-empty mask at +0x834. 0x50000000 is USB_DWC_HS in the P4's
+ * peripheral map (esp32p4.peripherals.ld); the FS core at 0x50040000 is
+ * the keyboard's host port and not this one. */
+#define DWC2_HS_REG(off)   (*(volatile uint32_t *)(0x50000000UL + (off)))
+#define DWC2_DIEPEMPMSK    DWC2_HS_REG(0x834)
+#define DWC2_DIEPCTL(n)    DWC2_HS_REG(0x900 + 0x20 * (n))
+#define DWC2_DIEPTSIZ(n)   DWC2_HS_REG(0x910 + 0x20 * (n))
+static uint32_t cdc_tx_stuck;        /* pumps in a row: data, no flush, idle endpoint */
+static uint32_t cdc_tx_busy_for;     /* pumps in a row the wedge signature has held */
 
 static void cdc_tx_watch(void)
 {
     if (!(cdc_dtr && tud_cdc_connected())
         || tud_cdc_write_available() >= CFG_TUD_CDC_TX_BUFSIZE) {
-        cdc_tx_stuck = 0;
+        cdc_tx_stuck = cdc_tx_busy_for = 0;
         return;
     }
-    if (tud_cdc_write_flush() > 0 || usbd_edpt_busy(TUD_OPT_RHPORT, EP_CDC_IN)) {
-        cdc_tx_stuck = 0;
+    if (tud_cdc_write_flush() > 0) {
+        cdc_tx_stuck = cdc_tx_busy_for = 0;
         return;
     }
-    if (++cdc_tx_stuck < 20)             /* ~200 ms of it, at the task's cadence */
+    if (!usbd_edpt_busy(TUD_OPT_RHPORT, EP_CDC_IN)) {
+        cdc_tx_busy_for = 0;
+        if (++cdc_tx_stuck < 20)         /* ~200 ms of it */
+            return;
+        cdc_tx_stuck = 0;
+        usbd_edpt_release(TUD_OPT_RHPORT, EP_CDC_IN);
+        S.cdc_tx_unwedged++;
+        tud_cdc_write_flush();
         return;
+    }
+    /* busy: a transfer in flight. A host that has stopped reading looks
+     * the same from the counters, so the WEDGE is told by its register
+     * signature, which no healthy transfer ever shows: the endpoint
+     * enabled, bytes of the transfer still to be written to its FIFO
+     * (XferSize counts down as the ISR writes them), and the endpoint's
+     * TX-FIFO-empty mask bit CLEAR -- the interrupt that would write
+     * them, masked off. Putting the bit back is the whole repair: the
+     * ISR fires, writes the packet, and the transfer completes with
+     * nothing lost. 100 ms of the signature, in case it is read in the
+     * middle of a schedule. */
     cdc_tx_stuck = 0;
-    usbd_edpt_release(TUD_OPT_RHPORT, EP_CDC_IN);
-    S.cdc_tx_unwedged++;
-    tud_cdc_write_flush();
+    const uint8_t ep = EP_CDC_IN & 0x0F;
+    bool armed   = (DWC2_DIEPCTL(ep) & (1u << 31)) != 0;
+    bool pending = (DWC2_DIEPTSIZ(ep) & 0x7FFFFu) != 0;
+    bool masked  = (DWC2_DIEPEMPMSK & (1u << ep)) != 0;
+    if (!(armed && pending && !masked)) {
+        cdc_tx_busy_for = 0;
+        return;
+    }
+    if (++cdc_tx_busy_for < 10)
+        return;
+    cdc_tx_busy_for = 0;
+    DWC2_DIEPEMPMSK |= (1u << ep);
+    S.cdc_tx_remasked++;
 }
 
 static void cdc_pump(void)
@@ -663,10 +723,13 @@ static mp_uint_t cdc_write(mp_obj_t self, const void *buf, mp_uint_t size,
     (void)self;
     (void)errcode;
     if (cdc_dtr && tud_cdc_connected()) {
+        /* the FIFO only: the FLUSH -- which arms the endpoint and
+         * read-modify-writes the DWC2 core's TX-FIFO-empty mask -- is the
+         * gadget task's, see cdc_tx_watch. From here it raced the ISR on
+         * the other core and lost the mask bit (2026-09-17). */
         uint32_t n = tud_cdc_write(buf, size);
         S.cdc_tx += n;
         S.cdc_tx_refused += (uint32_t)size - n;
-        tud_cdc_write_flush();
     }
     return size;
 }
@@ -736,18 +799,53 @@ void tud_midi_rx_cb(uint8_t itf)
 
 /* AMY's MIDI out, chained: whatever midi_out() sends -- a midi.send()
  * from Python, a MIDI oscillator, the sequencer -- also goes up the
- * cable. May run on AMY's render task: a FIFO write and, if the
- * endpoint is idle, one mutexed claim to kick it. Dropped when no host
- * has mounted the interface, so a Tulip on nobody's desk pays nothing. */
+ * cable. It runs on whichever task called midi_out(), AMY's render task
+ * included, and so it may NOT call into tinyusb: tud_midi_stream_write
+ * arms the endpoint, which is the cross-core read-modify-write that
+ * wedged the CDC console (see cdc_tx_watch). The bytes go into a ring
+ * under a spinlock and midi_out_pump, on the gadget task, hands them to
+ * the stack. Dropped when no host has mounted the interface, so a Tulip
+ * on nobody's desk pays nothing. */
 static void (*midi_out_prev)(uint8_t *bytes, uint16_t len);
+#define MIDI_TX_RING 512
+static uint8_t midi_tx_ring[MIDI_TX_RING];
+static volatile uint16_t midi_tx_head, midi_tx_tail;
+static portMUX_TYPE midi_tx_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static void midi_out_hook(uint8_t *bytes, uint16_t len)
 {
     if (midi_out_prev)
         midi_out_prev(bytes, len);
-    if (tud_midi_mounted()) {
-        tud_midi_stream_write(0, bytes, len);
+    if (!tud_midi_mounted())
+        return;
+    portENTER_CRITICAL(&midi_tx_mux);
+    uint16_t used = (uint16_t)(midi_tx_head - midi_tx_tail);
+    if (used + len > MIDI_TX_RING) {
+        S.midi_out_dropped += len;
+    } else {
+        for (uint16_t i = 0; i < len; i++)
+            midi_tx_ring[(midi_tx_head + i) % MIDI_TX_RING] = bytes[i];
+        midi_tx_head += len;
         S.midi_out++;
+    }
+    portEXIT_CRITICAL(&midi_tx_mux);
+}
+
+static void midi_out_pump(void)
+{
+    uint8_t buf[64];
+    for (;;) {
+        portENTER_CRITICAL(&midi_tx_mux);
+        uint16_t used = (uint16_t)(midi_tx_head - midi_tx_tail);
+        uint16_t n = used < sizeof buf ? used : (uint16_t)sizeof buf;
+        for (uint16_t i = 0; i < n; i++)
+            buf[i] = midi_tx_ring[(midi_tx_tail + i) % MIDI_TX_RING];
+        midi_tx_tail += n;
+        portEXIT_CRITICAL(&midi_tx_mux);
+        if (n == 0)
+            return;
+        if (tud_midi_mounted())
+            tud_midi_stream_write(0, buf, n);
     }
 }
 #endif /* TULIP_USB_MIDI */
@@ -1582,6 +1680,9 @@ static void gadget_task(void *arg)
         cdc_pump();
         cdc_tx_watch();
 #endif
+#if TULIP_USB_MIDI
+        midi_out_pump();
+#endif
 
     }
 }
@@ -1820,6 +1921,7 @@ static mp_obj_t c_usb_stats(void)
     #define STAT(name) mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_##name), \
                                          mp_obj_new_int_from_uint(S.name))
     STAT(cdc_rx); STAT(cdc_rx_dropped); STAT(cdc_tx); STAT(cdc_tx_refused); STAT(cdc_tx_unwedged);
+    STAT(cdc_tx_remasked); STAT(midi_out_dropped);
     STAT(midi_in); STAT(midi_in_sysex_dropped); STAT(midi_out);
     STAT(cap_blocks); STAT(cap_dropped); STAT(play_blocks); STAT(play_underruns);
     STAT(cap_over); STAT(cap_empty); STAT(cap_gaps_2ms);
