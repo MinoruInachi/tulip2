@@ -152,16 +152,27 @@ static bool pcm9211_init(void)
 /* osc -> CV channel + 1; 0 = not routed. Sized by config.max_oscs. */
 static uint8_t *cv_map;
 
+/* THE RANGE REGISTER IS WRITTEN AT EVERY START, and the note that
+ * used to sit below saying it must never be touched was wrong. GP8413
+ * date-code batches differ in their power-up output range: the 25+
+ * parts on v1.4 boards come up in the range the output stage expects,
+ * and the 26+ parts on v1.5 boards come up at HALF it, so CV out spans
+ * -10..0 V and cv_out(0) sits at about -5 V at the jack. Register 0x01
+ * = 0x11 selects the right range on both -- tulipcc's bench (bac39277,
+ * 2026-08) measured it exact on a v1.5 and a no-op on a v1.4, which
+ * also retired the "it would double v1.4's outputs" warning that
+ * tulipcc#1284 and this file carried. Volatile, so every start. */
+static bool gp8413_init(void)
+{
+    uint8_t bytes[2] = {0x01, 0x11};
+    return i2c_master_transmit(dev_gp8413, bytes, 2, 10) == ESP_OK;
+}
+
 static void gp8413_write(uint8_t channel, float sample_pm1)
 {
-    /* [-1, 1] -> nominal [-10 V, +10 V] -> [0x0000, 0x7FFF].
-     *
-     * This is correct as it stands and the DAC's RANGE REGISTER (0x01)
-     * must be left alone: the output stage is a TL074 at gain 4 with a
-     * -9.9 V offset (30K feedback, 10K to A3V3), i.e. jack = 4*V_dac -
-     * 9.9, sized for the GP8413's power-up 0-5 V range. Switching the
-     * part to its 10 V range would double every output and clip the
-     * positives at the op-amp rail (tulipcc#1284). */
+    /* [-1, 1] -> nominal [-10 V, +10 V] -> [0x0000, 0x7FFF], through the
+     * TL074 output stage with its -9.9 V offset, in the range
+     * gp8413_init() selected. */
     float volts = sample_pm1 * 10.0f;
     int32_t v = (int32_t)(((volts + 10.0f) / 20.0f) * 0x8000);
     if (v < 0) v = 0;
@@ -327,6 +338,8 @@ static bool tulip_amy_start(void)
         return false;
     }
     cv_dac = cv_adc = true; /* the shell always carries both CV chips */
+    if (!gp8413_init())
+        printf("amy: gp8413 range write failed, CV out will be half scale\n");
 #else
     /* AMY_PROTO: audio needs no bus, but the AMYboard shell's I2C can
      * be jacked in for its CV DAC/ADC. Probe, never gate: a missing
@@ -336,6 +349,8 @@ static bool tulip_amy_start(void)
     } else {
         cv_dac = i2c_master_probe(shell_bus, GP8413_ADDR, 50) == ESP_OK;
         cv_adc = i2c_master_probe(shell_bus, ADS1015_ADDR, 50) == ESP_OK;
+        if (cv_dac && !gp8413_init())
+            printf("amy: gp8413 range write failed, CV out will be half scale\n");
     }
 #endif
 

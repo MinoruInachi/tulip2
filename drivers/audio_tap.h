@@ -97,10 +97,174 @@ static void tap_grab(void)
     tap_blocks++;
 }
 
+/* ---- a beat tracker on the INPUT --------------------------------------
+ *
+ * Runs on the audio thread, once per block, over amy_in_block -- the
+ * ADC's samples on a board with one, the computer's USB playback on a
+ * board without (usb_gadget.c), the microphone on a desktop. Written to
+ * show what a 64-sample block buys: an onset lands in the tracker
+ * 1.45 ms after it lands in the input, and the beat clock below is
+ * what an app flashes a light and schedules a drum from.
+ *
+ * Three stages, all cheap enough for the audio thread:
+ *
+ *   ONSETS   blocks are summed into ~9 ms FRAMES (441 samples' worth);
+ *            each frame's RMS against the last gives a half-wave
+ *            rectified onset strength (the ODF), and an onset is an ODF
+ *            value well above its own running mean, at least 100 ms
+ *            after the previous one.
+ *   TEMPO    every ~half second the last ~5.6 s of ODF is autocorrelated
+ *            over lags from 250 ms to 1.5 s (40-240 BPM), each lag's
+ *            score weighted by a prior centred on 120 BPM an octave
+ *            wide, and the best lag is the period -- blended into the
+ *            standing one when it agrees within a tenth, replacing it
+ *            when it is more confident.
+ *   PHASE    a beat grid at that period, anchored on an onset and
+ *            NUDGED by each onset that lands within a quarter period
+ *            of a grid point (a phase-locked loop with a gain of 0.4).
+ *            Beats are emitted from the GRID, not from onsets, so the
+ *            light keeps time through a quiet bar and a drum scheduled
+ *            for the next grid point lands ahead of the transient.
+ *
+ * bt_next_ms is that next grid point in amy's own clock (amy_sysclock,
+ * milliseconds), so an app converts it to sequencer ticks and writes
+ * the drum there. Confidence is the autocorrelation peak against the
+ * lag-0 energy; it decays to nothing after four seconds without an
+ * onset, which is also when the grid stops. */
+#define BT_FRAME_BLOCKS  ((441 / AMY_BLOCK_SIZE) > 0 ? (441 / AMY_BLOCK_SIZE) : 1)
+#define BT_FRAME_MS      ((float)(BT_FRAME_BLOCKS * AMY_BLOCK_SIZE) / 44.1f)
+#define BT_FRAMES        640                 /* ~5.6 s of ODF at 8.7 ms */
+#define BT_TEMPO_EVERY   64                  /* frames between tempo passes */
+
+static float    bt_odf[BT_FRAMES];
+static uint16_t bt_w;                        /* next ODF slot */
+static float    bt_acc;                      /* sum of squares this frame */
+static uint8_t  bt_blk;                      /* blocks into this frame */
+static float    bt_rms_prev, bt_odf_mean;
+static uint32_t bt_frames;
+static uint32_t bt_last_onset_ms;
+static float    bt_period_ms;                /* 0 = no tempo yet */
+static float    bt_next_ms;                  /* the next grid point */
+static volatile uint32_t bt_onsets, bt_beats;
+static volatile float bt_bpm, bt_conf, bt_level;
+static volatile uint32_t bt_last_beat_ms;
+
+static void bt_reset(void)
+{
+    memset(bt_odf, 0, sizeof bt_odf);
+    bt_w = 0; bt_acc = 0; bt_blk = 0; bt_rms_prev = 0; bt_odf_mean = 0;
+    bt_frames = 0; bt_last_onset_ms = 0; bt_period_ms = 0; bt_next_ms = 0;
+    bt_onsets = bt_beats = 0; bt_bpm = bt_conf = bt_level = 0; bt_last_beat_ms = 0;
+}
+
+static void bt_tempo(void)
+{
+    /* mean-removed autocorrelation of the ODF ring over the tempo lags */
+    float mean = 0;
+    for (int i = 0; i < BT_FRAMES; i++) mean += bt_odf[i];
+    mean /= BT_FRAMES;
+    float e0 = 0;
+    for (int i = 0; i < BT_FRAMES; i++) {
+        float d = bt_odf[i] - mean;
+        e0 += d * d;
+    }
+    if (e0 < 1e-9f)
+        return;
+    int lmin = (int)(250.0f / BT_FRAME_MS), lmax = (int)(1500.0f / BT_FRAME_MS);
+    if (lmax > BT_FRAMES / 2) lmax = BT_FRAMES / 2;
+    float best = 0, best_ac = 0;
+    int best_l = 0;
+    for (int L = lmin; L <= lmax; L++) {
+        float ac = 0;
+        for (int i = 0; i < BT_FRAMES - L; i++)
+            ac += (bt_odf[i] - mean) * (bt_odf[(i + L) % BT_FRAMES] - mean);
+        ac /= e0;
+        /* the prior: a gaussian in log-BPM about 120, an octave wide */
+        float bpm = 60000.0f / (L * BT_FRAME_MS);
+        float x = logf(bpm / 120.0f) / logf(2.0f);
+        float score = ac * expf(-0.5f * x * x);
+        if (score > best) { best = score; best_l = L; best_ac = ac; }
+    }
+    if (best_l == 0 || best_ac < 0.05f)
+        return;
+    float period = best_l * BT_FRAME_MS;
+    if (bt_period_ms > 0 && fabsf(period - bt_period_ms) < 0.1f * bt_period_ms)
+        bt_period_ms = 0.7f * bt_period_ms + 0.3f * period;   /* agrees: settle */
+    else if (bt_period_ms == 0 || best_ac > bt_conf)
+        bt_period_ms = period;                                 /* new, or surer */
+    bt_conf = best_ac;
+    bt_bpm = 60000.0f / bt_period_ms;
+}
+
+static void bt_block(void)
+{
+    if (amy_in_block == NULL)
+        return;
+    const int16_t *in = amy_in_block;
+    float acc = 0;
+    for (int i = 0; i < AMY_BLOCK_SIZE * AMY_NCHANS; i++) {
+        float v = (float)in[i] * (1.0f / 32768.0f);
+        acc += v * v;
+    }
+    bt_acc += acc;
+    if (++bt_blk < BT_FRAME_BLOCKS)
+        goto grid;
+    /* a frame is complete */
+    float rms = sqrtf(bt_acc / (float)(BT_FRAME_BLOCKS * AMY_BLOCK_SIZE * AMY_NCHANS));
+    bt_acc = 0; bt_blk = 0;
+    bt_level = rms;
+    float odf = rms - bt_rms_prev;
+    if (odf < 0) odf = 0;
+    bt_rms_prev = rms;
+    bt_odf[bt_w] = odf;
+    bt_w = (bt_w + 1) % BT_FRAMES;
+    bt_frames++;
+    bt_odf_mean = 0.98f * bt_odf_mean + 0.02f * odf;
+    uint32_t now = amy_sysclock();
+    /* an onset: a rise well above the running mean, and not on the heels
+     * of the last one */
+    if (odf > 3.0f * bt_odf_mean && odf > 0.004f && now - bt_last_onset_ms > 100) {
+        bt_last_onset_ms = now;
+        bt_onsets++;
+        if (bt_period_ms > 0) {
+            if (bt_next_ms == 0) {
+                bt_next_ms = (float)now + bt_period_ms;     /* anchor the grid */
+            } else {
+                /* nudge the grid toward an onset near a grid point */
+                float err = (float)now - bt_next_ms;
+                while (err > bt_period_ms / 2) err -= bt_period_ms;
+                while (err < -bt_period_ms / 2) err += bt_period_ms;
+                if (fabsf(err) < 0.25f * bt_period_ms)
+                    bt_next_ms += 0.4f * err;
+            }
+        }
+    }
+    if (bt_frames % BT_TEMPO_EVERY == 0)
+        bt_tempo();
+    /* four quiet seconds: the tempo is stale, the grid stops */
+    if (bt_period_ms > 0 && now - bt_last_onset_ms > 4000) {
+        bt_period_ms = 0; bt_next_ms = 0; bt_bpm = 0; bt_conf = 0;
+    }
+grid:
+    if (bt_period_ms > 0 && bt_next_ms > 0) {
+        uint32_t now2 = amy_sysclock();
+        if ((float)now2 >= bt_next_ms) {
+            bt_beats++;
+            bt_last_beat_ms = (uint32_t)bt_next_ms;
+            bt_next_ms += bt_period_ms;
+            /* a grid that fell far behind (a stall) re-anchors rather
+             * than firing a burst to catch up */
+            if ((float)now2 - bt_next_ms > bt_period_ms)
+                bt_next_ms = (float)now2 + bt_period_ms;
+        }
+    }
+}
+
 static void tap_block_done(void)
 {
     tap_hooked = true;
     tap_grab();
+    bt_block();
     if (tap_prev_hook)
         tap_prev_hook();
 }
@@ -355,6 +519,33 @@ static mp_obj_t c_amy_blocks(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_blocks_obj, c_amy_blocks);
 
+/* c_amy.beat() -> (beats, bpm, confidence, last_beat_ms, next_beat_ms,
+ * onsets, level, now_ms): the beat clock above, in amy's own
+ * milliseconds so next_beat_ms - now_ms is the lead an app has to
+ * schedule a drum into the sequencer. c_amy.beat_reset() forgets it all. */
+static mp_obj_t c_amy_beat(void)
+{
+    mp_obj_t t[8] = {
+        mp_obj_new_int_from_uint(bt_beats),
+        mp_obj_new_float((mp_float_t)bt_bpm),
+        mp_obj_new_float((mp_float_t)bt_conf),
+        mp_obj_new_int_from_uint(bt_last_beat_ms),
+        mp_obj_new_int_from_uint((uint32_t)bt_next_ms),
+        mp_obj_new_int_from_uint(bt_onsets),
+        mp_obj_new_float((mp_float_t)bt_level),
+        mp_obj_new_int_from_uint(amy_sysclock()),
+    };
+    return mp_obj_new_tuple(8, t);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_beat_obj, c_amy_beat);
+
+static mp_obj_t c_amy_beat_reset(void)
+{
+    bt_reset();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_beat_reset_obj, c_amy_beat_reset);
+
 /* c_amy.overloads() -> (trips since boot, the render load that tripped
  * the last one). synth.overload_poll() watches the count. */
 static mp_obj_t c_amy_overloads(void)
@@ -374,6 +565,8 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_overloads_obj, c_amy_overloads);
     {MP_ROM_QSTR(MP_QSTR_spectrum), MP_ROM_PTR(&c_amy_spectrum_obj)}, \
     {MP_ROM_QSTR(MP_QSTR_blocks), MP_ROM_PTR(&c_amy_blocks_obj)}, \
     {MP_ROM_QSTR(MP_QSTR_overloads), MP_ROM_PTR(&c_amy_overloads_obj)}, \
+    {MP_ROM_QSTR(MP_QSTR_beat), MP_ROM_PTR(&c_amy_beat_obj)}, \
+    {MP_ROM_QSTR(MP_QSTR_beat_reset), MP_ROM_PTR(&c_amy_beat_reset_obj)}, \
     {MP_ROM_QSTR(MP_QSTR_tap_source), MP_ROM_PTR(&c_amy_tap_source_obj)},
 
 #endif /* TULIP_AUDIO_TAP_H */

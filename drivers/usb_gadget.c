@@ -91,6 +91,7 @@
 #include "esp_mac.h"
 #include "esp_private/usb_phy.h"
 #include "tusb.h"
+#include "device/usbd_pvt.h"            /* usbd_edpt_busy/release: the CDC TX watchdog */
 #include "amy.h"
 #if TULIP_USB_MSC
 #include "esp_partition.h"
@@ -530,6 +531,8 @@ const uint16_t *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
 
 static struct {
     uint32_t cdc_rx, cdc_rx_dropped, cdc_tx;
+    uint32_t cdc_tx_refused;    /* bytes a print offered that the TX FIFO had no room for */
+    uint32_t cdc_tx_unwedged;   /* times the watchdog released a leaked endpoint claim */
     uint32_t midi_in, midi_in_sysex_dropped, midi_out;
     uint32_t cap_blocks, cap_dropped;       /* int16s that found no room */
     uint32_t cap_over;          /* writes that met a FULL FIFO (the USB side stalled) */
@@ -541,6 +544,8 @@ static struct {
                                    the token has passed, a packet was lost */
     uint32_t play_blocks, play_underruns;
     uint32_t play_peak;         /* loudest |int16| the host sent, since last stats() */
+    uint32_t play_over;         /* reads that found the OUT FIFO within a packet of
+                                   full: the host's next packet was dropped, uncounted */
     uint32_t msc_reads, msc_writes;           /* blocks, both LUNs */
     uint32_t uvc_frames, uvc_bytes, uvc_encode_us, uvc_fail;
 } S;
@@ -561,6 +566,40 @@ static usb_phy_handle_t phy_hdl;
  * Only what FITS is taken -- the rest waits in tinyusb's FIFO for the
  * next pump rather than being thrown away, since a paste that outruns
  * the 260-byte ring is exactly the thing worth not losing. */
+/* THE TX WATCHDOG, for a wedge that is tinyusb's (0.18, cdc_device.c):
+ * tud_cdc_n_write_flush CLAIMS the IN endpoint and then TU_ASSERTs the
+ * transfer -- and the failing path returns without releasing the claim.
+ * The completion callback's zero-length-packet branch has the same
+ * hole. After that every flush fails at the claim, the FIFO fills, and
+ * every print is refused for the rest of the session while the host
+ * sees DTR and a perfectly enumerated port (2026-09-17: the bench's
+ * CDC console went silent mid-session with cdc_tx frozen at 138962 and
+ * the machine answering fine over JTAG; a re-enumeration, which resets
+ * endpoint state, brought it back). The tell is exact: a FIFO holding
+ * data, a flush that moves none of it, and an endpoint with NO transfer
+ * in flight -- a claim nobody holds. A real transfer the host is slow
+ * to take reads busy and is left alone. */
+static uint32_t cdc_tx_stuck;        /* pumps in a row in that state */
+
+static void cdc_tx_watch(void)
+{
+    if (!(cdc_dtr && tud_cdc_connected())
+        || tud_cdc_write_available() >= CFG_TUD_CDC_TX_BUFSIZE) {
+        cdc_tx_stuck = 0;
+        return;
+    }
+    if (tud_cdc_write_flush() > 0 || usbd_edpt_busy(TUD_OPT_RHPORT, EP_CDC_IN)) {
+        cdc_tx_stuck = 0;
+        return;
+    }
+    if (++cdc_tx_stuck < 20)             /* ~200 ms of it, at the task's cadence */
+        return;
+    cdc_tx_stuck = 0;
+    usbd_edpt_release(TUD_OPT_RHPORT, EP_CDC_IN);
+    S.cdc_tx_unwedged++;
+    tud_cdc_write_flush();
+}
+
 static void cdc_pump(void)
 {
     bool any = false;
@@ -624,7 +663,9 @@ static mp_uint_t cdc_write(mp_obj_t self, const void *buf, mp_uint_t size,
     (void)self;
     (void)errcode;
     if (cdc_dtr && tud_cdc_connected()) {
-        S.cdc_tx += tud_cdc_write(buf, size);
+        uint32_t n = tud_cdc_write(buf, size);
+        S.cdc_tx += n;
+        S.cdc_tx_refused += (uint32_t)size - n;
         tud_cdc_write_flush();
     }
     return size;
@@ -736,11 +777,15 @@ static volatile bool play_on;    /* ...the playback stream */
  *            land on a board that has one. Only on a board that has
  *            not: with features.audio_in on, the I2S read owns that
  *            block and the ADC is the input, USB or no USB.
- * An app that takes the input (pedals: the signal through a VCF and the
- * bus effects, with a dry/wet blend) asks the monitor to stand aside
- * with c_usb.audio_monitor(False) while it is up, or its dry path would
- * carry the signal twice. */
-static volatile bool play_monitor = true;
+ * The monitor is OFF at boot (2026-09-17): a fresh machine passes no
+ * input to its output, USB or analog -- amy's own input block reaches
+ * the mix only through an AUDIO_IN0/1 oscillator, and the host's
+ * playback is on the same footing. c_usb.audio_monitor(True) is the
+ * opt-in for a computer that wants to be heard with no app up. An app
+ * that takes the input (pedals) turns the monitor off while it is up
+ * and puts back what it found, or its dry path would carry the signal
+ * twice. */
+static volatile bool play_monitor = false;
 static bool play_to_input;       /* decided at amy_up: no ADC on this build */
 
 #define VOL_MIN (-60 * 256)
@@ -979,10 +1024,13 @@ static void bus_post_hook(uint16_t bus, SAMPLE *buf, uint16_t len)
         return;
     int16_t tmp[AMY_BLOCK_SIZE * AMY_NCHANS];
     const uint16_t want = (uint16_t)(len * AMY_NCHANS * sizeof(int16_t));
-    if (tud_audio_available() < want) {
+    uint16_t avail = tud_audio_available();
+    if (avail < want) {
         S.play_underruns++;
         return;
     }
+    if (avail >= CFG_TUD_AUDIO_FUNC_1_EP_OUT_SW_BUF_SZ - TULIP_UAC_EP_SZ)
+        S.play_over++;
     tud_audio_read(tmp, want);
     S.play_blocks++;
     const int32_t g = play.gain;
@@ -1532,6 +1580,7 @@ static void gadget_task(void *arg)
         tud_task_ext(10, false);
 #if TULIP_USB_CDC
         cdc_pump();
+        cdc_tx_watch();
 #endif
 
     }
@@ -1697,8 +1746,9 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_usb_cdc_obj, c_usb_cdc);
 /* c_usb.audio_monitor([on]) -> (monitor, usb_input): whether the
  * host's playback is added straight into the mix, and whether it is
  * being written into amy's input block (a board with no ADC). With an
- * argument, sets the monitor -- an app that has taken the input turns
- * it off while it is up and back on as it leaves. */
+ * argument, sets the monitor, which is off at boot -- an app that has
+ * taken the input turns it off while it is up and restores it as it
+ * leaves. */
 static mp_obj_t c_usb_audio_monitor(size_t n_args, const mp_obj_t *args)
 {
 #if TULIP_USB_AUDIO
@@ -1769,13 +1819,13 @@ static mp_obj_t c_usb_stats(void)
 #if TULIP_USB_GADGET
     #define STAT(name) mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_##name), \
                                          mp_obj_new_int_from_uint(S.name))
-    STAT(cdc_rx); STAT(cdc_rx_dropped); STAT(cdc_tx);
+    STAT(cdc_rx); STAT(cdc_rx_dropped); STAT(cdc_tx); STAT(cdc_tx_refused); STAT(cdc_tx_unwedged);
     STAT(midi_in); STAT(midi_in_sysex_dropped); STAT(midi_out);
     STAT(cap_blocks); STAT(cap_dropped); STAT(play_blocks); STAT(play_underruns);
     STAT(cap_over); STAT(cap_empty); STAT(cap_gaps_2ms);
     /* the two high-water marks are SINCE THE LAST READ, so a reader
      * watching a window sees that window and not the boot's worst */
-    STAT(cap_level_max); STAT(cap_gap_max_us); STAT(play_peak);
+    STAT(cap_level_max); STAT(cap_gap_max_us); STAT(play_peak); STAT(play_over);
     S.cap_level_max = 0;
     S.cap_gap_max_us = 0;
     S.play_peak = 0;

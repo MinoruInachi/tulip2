@@ -187,9 +187,16 @@ Addresses currently on it:
 | address | device |
 |---|---|
 | 0x21 / 0x23 / 0x25 / 0x27 | Qw/ST Pad (four, one per pad slot) |
-| 0x40 | PCM9211 *(AMYboard shell only)* |
+| 0x40 | PCM9211 codec *(AMYboard; answers whenever its I2C is wired, used only by the full shell)* |
 | 0x48 | ADS1015 CV ADC *(AMYboard)* |
 | 0x58 | GP8413 CV DAC *(AMYboard)* |
+| 0x5A | nulllab mini-joystick module (power it from **3V3**, not the 5 V its README names) |
+
+`c_amy.i2c_scan()` at the prompt lists what answers; settings' Devices
+tab labels the same list. Nothing on the list means nothing is wired
+(a bus with no pull-ups reads high on its own and drops to 0 under the
+P4's internal pull-down); every address answering means a floating
+line, not a crowded bus.
 
 ### 5.4 The touch bus is NOT that bus
 
@@ -220,12 +227,61 @@ setups, not different wiring of one:
 
 **CV only, on top of §4.** Leave `TULIP_AMY_HW_PROTO` at 1 and connect
 only the AMYboard's **I2C** to the shared bus. The driver probes for the
-**GP8413 at 0x58** during start; CV exists if it answers and is silently
-absent if it does not, so the same firmware runs on a bench with no
-AMYboard at all. Audio still comes from the PCM5102.
+**GP8413 at 0x58** and the **ADS1015 at 0x48** during start; each half
+of CV exists if its chip answers and is silently absent if it does not,
+so the same firmware runs on a bench with no AMYboard at all. Audio
+still comes from the PCM5102. This is the setup verified on the bench
+on 2026-09-17 with an AMYboard **v1.5**, and it is four things:
 
-> The CV calibration constants were copied from the S3 AMYboard and have
-> **not been checked** on this rig.
+1. **Power the AMYboard from its own USB-C.** Every I2C device on it
+   and the ±12 V analog rails behind the CV jacks come from its own
+   regulators. Nothing on the Tulip powers anything on the AMYboard,
+   and nothing on the AMYboard powers the Tulip. The wires below give
+   the two boards the one thing they must share, a ground.
+2. **Three wires from the AMYboard's `I2C_HOST` Grove header to J1**,
+   and nothing else between the boards:
+
+   | I2C_HOST pin (Grove colour) | signal | P4X J1 |
+   |---|---|---|
+   | 1 (yellow) | SCL | J1-29, GPIO 33 — bottom row, 6th from the right |
+   | 2 (white) | SDA | J1-26, GPIO 32 — top row, 8th from the right |
+   | 3 (red) | 3V3 | **leave unconnected** — it is the AMYboard's own rail coming OUT |
+   | 4 (black) | GND | any J1 GND |
+
+3. **Hold the AMYboard's S3 in reset.** Its IO17/IO18 sit on the same
+   two I2C nets and the AMYboard firmware masters that bus every boot;
+   two masters is collisions. The board's own USB-serial reset circuit
+   gives a solder-free way: on the six-pin `HOST` debug header (1 3V3,
+   2 GND, 3 TXD, 4 RXD, 5 DTR, 6 RTS) jumper **pin 5 to pin 1** and
+   **pin 6 to pin 2**, which switches Q2 on and holds EN low for as
+   long as the jumpers stay. The alternative is a wire across the RST
+   button, from its RESET pad to one of its ground pads.
+4. **Check the bus before trusting anything**: `c_amy.i2c_scan()` must
+   list 0x40, 0x48 and 0x58 (plus whatever pad is plugged in) and
+   `c_amy.cv_present()` must read `(True, True)`. An empty scan is a
+   wiring miss — the first attempt on this bench had the leads on the
+   wrong J1 pins and read exactly that.
+
+> **The v1.5's DAC needs a range write, and the driver does it.** The
+> v1.5 production run carries a newer GP8413 batch that powers up in
+> the wrong output range, so CV out spans -10..0 V and `cv_out(0)` sits
+> at about -5 V at the jack. `amy_p4.c` writes the DAC's register 0x01
+> = 0x11 at every start (volatile, and a no-op on v1.4's batch — see
+> tulipcc bac39277), so a v1.5 and a v1.4 read the same here.
+
+**Verified, 2026-09-17**, CV out 1 patched to CV in 1 with a cable and
+swept from the prompt (`tulip.cv_out(v, 0)` then `tulip.cv_in(0)`):
+
+| out (V) | -10 | -8 | -6 | -4 | -2 | 0 | 2 | 4 | 6 | 8 | 10 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| in (V) | -10.00 | -8.03 | -6.05 | -4.04 | -2.05 | 0.04 | 2.03 | 4.03 | 6.05 | 6.33 | 6.33 |
+
+Within 50 mV across the whole range the ADC can read, and the flat
+6.33 above +6 V is the ADS1015 saturating at raw 32752 -- its readable
+window is about -10 V to +6.3 V (see CLAUDE.md's `cv_in` calibration
+note), not a fault in the DAC. An unpatched CV in reads a steady
+~1.1 V, which is the input stage's bias and moves the moment a cable
+arrives.
 
 **The full shell.** Set `TULIP_AMY_HW_SHELL 1` and `TULIP_AMY_HW_PROTO 0`
 and wire a real AMYboard with its **S3 held in reset (EN low)** — 11

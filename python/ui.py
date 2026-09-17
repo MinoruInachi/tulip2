@@ -591,7 +591,7 @@ FROZEN_MODULES = ("amy", "amyboard", "amyload", "anim", "appdata", "appicon",
                   "lifetv",
                   "sd", "sdbench", "space", "ssh", "sshclient", "sshcrypt", "tasks",
                   "synth", "task",
-                  "tb303", "textscale", "track", "tracker", "tweens", "update",
+                  "tb303", "tempo", "textscale", "track", "tracker", "tweens", "update",
                   "usbdisk",
                   "voices", "vpad", "widgets", "wifi", "world", "worldnet")
 # ...plus these on the DEVICE only, and they are the only three that
@@ -723,7 +723,7 @@ FROZEN_APPS = ("amyboard", "amyload", "atlas", "audioview", "editor", "files",
                "settings",
                "shaders",
                "solitaire",
-               "space", "ssh", "tasks", "tb303", "textscale", "track", "tracker",
+               "space", "ssh", "tasks", "tb303", "tempo", "textscale", "track", "tracker",
                "tweens",
                "voices", "widgets", "world")
 
@@ -2617,7 +2617,7 @@ def launcher_sub():
 # print rather than present and were never apps.
 LAUNCHER_GROUPS = (
     ("Music", ("amyboard", "audioview", "gamma9001", "midicontrol",
-               "midimon", "nodes", "pattern", "pedals", "recycle", "tb303", "tracker",
+               "midimon", "nodes", "pattern", "pedals", "recycle", "tb303", "tempo", "tracker",
                "voices")),
     ("Demos", ("fontshow", "forest", "isostage", "lifetv", "lowpoly",
                "padtest", "paint",

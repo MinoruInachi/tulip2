@@ -181,11 +181,17 @@ extern uint16_t tulip_uac_desc_len;
  * depth buys the slip room; cap_level_max / cap_gap_max_us in
  * c_usb.stats() are how close to either edge it sits. Playback: the feedback value the host follows is computed from
  * this FIFO's level against half its depth (AUDIO_FEEDBACK_METHOD_FIFO_
- * COUNT), so the audio thread reads from it directly and half of 4096
- * bytes -- ~12 ms -- is the standing latency, chosen against the USB
- * task's scheduling jitter rather than any tighter number. */
+ * COUNT), so the audio thread reads from it directly and half of 16384
+ * bytes -- ~46 ms -- is the standing latency. It was 4096, ~12 ms, and
+ * that was AUDIBLE AT BOOT (2026-09-16, Spotify crackly "when the tulip
+ * started"): a render block late by more than the slack -- the
+ * launcher's warm scan walking the drawer 1.5 s after boot is the
+ * PSRAM traffic of 2026-08-12 -- leaves the host's next packet with
+ * nowhere to go, and tinyusb drops it with no counter anywhere.
+ * play_over in c_usb.stats() counts the reads that found the FIFO
+ * within a packet of full, which is that drop's shadow. */
 #define CFG_TUD_AUDIO_FUNC_1_EP_IN_SW_BUF_SZ    8192
-#define CFG_TUD_AUDIO_FUNC_1_EP_OUT_SW_BUF_SZ   4096
+#define CFG_TUD_AUDIO_FUNC_1_EP_OUT_SW_BUF_SZ   16384
 #define CFG_TUD_AUDIO_EP_IN_FLOW_CONTROL        1
 
 #endif /* TULIP_USB_GADGET */

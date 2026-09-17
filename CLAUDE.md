@@ -5608,10 +5608,16 @@ the pair was. The ADC saturates at raw 32752, so the readable window is
 about −10 V to **+6.3 V** and a 1V/oct quantizer's top octaves read flat;
 the jack itself is fine to ±10 V, only the reading clips.
 
-`cv_out` is correct as it stands and the GP8413's **range register must
-be left alone**: the output stage is a TL074 at gain 4 with a −9.9 V
-offset, sized for the part's power-up 0–5 V range, so switching it to
-10 V would double every output and clip the positives at the op-amp rail.
+`cv_out`'s scaling is correct as it stands, and **the GP8413's range
+register is WRITTEN at every start now** (0x01 = 0x11), which reverses
+what this paragraph said until 2026-09-17. GP8413 date-code batches
+differ in their power-up range: the 25+ parts on v1.4 boards come up in
+the range the output stage expects, the 26+ parts on v1.5 boards come
+up at HALF it, and CV out then spans -10..0 V with `cv_out(0)` sitting
+at about -5 V at the jack. tulipcc's bench (bac39277, August 2026)
+measured the write exact on a v1.5 and a no-op on a v1.4, which retired
+the "it would double every output" warning tulipcc#1284 had carried
+and this file had copied. The setting is volatile, hence every start.
 
 ## midicontrol
 
@@ -6056,6 +6062,32 @@ radix-2, Hann-windowed (a rectangular window smears every partial and
 makes a clean synth look noisy), and reported in dB — hearing is
 logarithmic and so is every spectrum display anyone has found useful.
 
+**AND A BEAT TRACKER, on the INPUT block, for `tempo`.** Same hook,
+same thread, over `amy_in_block` -- the ADC's, the computer's USB
+playback on a board with no ADC (usb_gadget.c), the microphone on a
+desktop. Three cheap stages: blocks summed into ~9 ms frames whose RMS
+rise is a half-wave-rectified onset strength; an onset is a rise well
+above its running mean at least 100 ms after the last; every half
+second the last ~5.6 s of that is autocorrelated over 250 ms..1.5 s of
+lag under a prior centred on 120 BPM, and the best lag is the period;
+and a beat GRID at that period, anchored on an onset and nudged by
+every onset within a quarter period of a grid point (a PLL, gain
+0.4). Beats are emitted from the grid, so a light keeps time through a
+quiet bar and a drum scheduled for the next grid point lands ahead of
+the transient. `c_amy.beat()` -> (beats, bpm, confidence, last_ms,
+next_ms, onsets, level, now_ms), the two times in amy's own
+milliseconds so `next_ms - now_ms` is the lead an app has to write a
+one-shot into the sequencer; `c_amy.beat_reset()`. Written to show what
+the 64-sample block buys: an onset reaches the tracker 1.45 ms after
+it reaches the input. `apps/tempo.py` is the app -- a light that
+flashes on the count and fades, a kick (`DrumSynth` note 36) written
+into a `Seq` ring at the next grid point once per beat index when its
+switch is on. **NOT `beats`**: that is the module name gamma9001's
+export writes, and a drawer holding one sits ahead of the frozen apps
+on the path -- `run("beats")` imported a pattern, nothing took the
+screen, and the headless harness ended as designed, which read as an
+app dying silently at frame 20.
+
 `apps/audioview.py` is what it is for: scope, waveform, spectrum and
 spectrogram, L and R, full width. **It measures its own frame** because
 the point of it is partly the question "how fast is procedural drawing
@@ -6361,6 +6393,23 @@ without shrinking the user filesystem, and changing it reformats the
 board. Dropping emoji24 bought 998 KB back. What it costs is visible in
 the specimen: every face above ui16 wears a 16px picture. The other
 lever is `set.txt`, which scales both sizes together.
+
+**AND THE KNOB FILMSTRIPS WENT THE SAME WAY, BY BEING BAKED AT FIRST
+USE.** The three A8 strips (knob 64, knob 40, selector 56, 64 frames
+each) were 565 KB of the image's rodata — and the P4 was copying them
+into PSRAM at init anyway, because the PPA cannot read flash. surfer's
+`src/widgets/art.c` renders them into that PSRAM the first time a
+widget of the size is made, from a line-for-line C port of the
+generator's faces held byte-identical by surfer's own test; the frame
+path is exactly what it was. Measured here before choosing that shape:
+drawing a face through the shape API on EVERY value change is 2.6 ms
+per knob on the P4X (0.26 for the pointer alone), where a frame-index
+write is nothing — ten automated knobs would have been a dropped frame.
+The bake is ~3 ms for all three on a laptop and lands once, in the
+first knob's app `build()`. Measured on the P4X build: the image went
+**7,339,840 -> 6,777,680 bytes**, from 192 bytes of partition spare to
+562 KB. Not yet flashed — the on-glass bake time is the number still
+owed.
 
 ## Fonts: none live here
 
@@ -9082,10 +9131,16 @@ an app that wants the computer's audio as a signal takes it the way it
 would take the ADC's, and the two sources are one API. Only where
 `features.audio_in` is off: with an ADC the I2S read owns that block
 and USB stays a monitor. The direct add is behind a flag,
-`c_usb.audio_monitor(on)` -> (monitor, usb_input), ON by default so a
-computer is heard with no app in the way; an app that has taken the
-input turns it off while it is up and back on as it leaves, or its own
-dry path carries the signal twice. `pedals` is that app: the input
+`c_usb.audio_monitor(on)` -> (monitor, usb_input), and **OFF AT BOOT
+(2026-09-17)**: a fresh machine passes no input to its output, from
+USB or from an ADC -- amy's own input block reaches the mix only
+through an `AUDIO_IN0/1` oscillator (the I2S read fills it and nothing
+else touches it), and the host's playback is on exactly that footing,
+so an app that wants the computer heard makes an oscillator of it, the
+way pedals does, and a computer that wants to be heard with no app up
+is `c_usb.audio_monitor(True)` at the prompt. An app that has taken
+the input turns the monitor off while it is up and puts back what it
+found as it leaves, or its own dry path carries the signal twice. `pedals` is that app: the input
 through a resonant LPF24 and amy's bus distortion, reverb, chorus,
 echo and EQ, each a pedal of knobs (a switch where a stage is on or
 off), and a dry/wet slider that is the two Groups' bus volumes in an
@@ -9103,10 +9158,20 @@ could never leave above 0.1 x master. Spotify's -10 dB peaks landed
 near -27 dBFS and were reported as "incredibly quiet, I have to turn
 the drive up to hear it". Both external-audio paths compensate exactly
 that ten now: the gadget's direct add is x10, and pedals' AUDIO_IN oscs
-carry `amp=9` over `vel=1` (measured on the bench: amp 9-10 is where a
-0.3 sine comes out at 0.3, and it is linear below the soft clipper).
-The master still scales both, so a master above 1 can clip loud
-material -- the knob's own meaning. `c_usb.stats()['play_peak']` is
+carry `amp=10` over `vel=1`, and the two paths measure the same. **WHAT
+UNITY MEANS ON THE P4 IS HALF OF INT16**: amy's ESP output stage drops a
+bit after its soft clipper (`uintval >>= 1` under ESP_PLATFORM in
+amy.c's render, "to stop hard wrapping on esp"), so nothing this
+machine plays -- a Juno, the input, the USB capture the Mac records --
+ever leaves above 16383, and the clipper's knee sits at 0.45 of full
+scale. A 0.3 sine in reads 0.149 on the tap and 4896 on the Mac's
+recording of the capture, both paths, Spotify PAUSED (2026-09-17).
+The 0.3-in-0.3-out this file claimed on 09-16 had Spotify playing under
+the sine; the recording made that evening with it paused already said
+0.149. x10 is still the right number: a full-scale input lands exactly
+at the device's ceiling, and Spotify at -1.5 dBFS lands just under the
+knee. The master still scales both, so a master above 1 pushes loud
+material into the clipper -- the knob's own meaning. `c_usb.stats()['play_peak']` is
 the loudest int16 the host sent since the last read, so "what arrives"
 is a number rather than a guess. And **amy's bitcrusher is NOT
 transparent at 24 bits, rate 1**: enabled there it took the same sine
@@ -9125,8 +9190,19 @@ the OUT FIFO's level against half its depth (`AUDIO_FEEDBACK_METHOD_
 FIFO_COUNT`) — which is why the audio thread reads that FIFO directly,
 at AMY's rate, rather than the USB task draining it: drained on
 arrival, the level would read empty for ever and the host would be
-told "faster" for ever. 4096 bytes, ~12 ms, chosen against the USB
-task's scheduling jitter. **Packets are ONE MILLISECOND on a High-Speed
+told "faster" for ever. 16384 bytes, ~46 ms of standing latency: it
+was 4096, ~12 ms, and 2026-09-16's "Spotify is crackly when the tulip
+starts" sent it up -- a late render block under boot's PSRAM traffic
+leaves the host's next packet nowhere to go, and tinyusb drops it with
+no counter anywhere. `play_over` in `c_usb.stats()` counts the reads
+that found the FIFO within a packet of full, that drop's shadow.
+Measured across a hard reset with Spotify playing at -1.5 dBFS: zero
+full FIFOs, 30 underruns at the stream's start (43 ms, the host filling
+a FIFO that just appeared) and one more in forty seconds, three late
+capture packets. **WHAT IS STILL HEARD FOR ~1.5 s AFTER A RESET IS THE
+MAC'S**: a reset re-enumerates the sound card, and Loopback and
+CoreAudio re-attach to a device that just reappeared; nothing on the
+board runs for that long. **Packets are ONE MILLISECOND on a High-Speed
 port** (bInterval 4, 2^3 microframes): the HS norm is a packet every
 125 us microframe, which for stereo 44.1k is 8000 tiny transfers a
 second per direction, each an interrupt in slave mode; tinyusb sizes
@@ -9226,6 +9302,23 @@ Re-enumerating the gadget on unshare would make the Mac fail the I/O
 at once, at the cost of the CDC port, the sound card and the MIDI
 ports blipping for a second — not done, and the trade to weigh if
 this comes back as a complaint.
+**THE CDC CONSOLE CAN GO SILENT FOR THE SESSION, AND IT IS TINYUSB'S
+CLAIM.** `tud_cdc_n_write_flush` (0.18, cdc_device.c) claims the IN
+endpoint and then `TU_ASSERT`s the transfer, and the failing path
+returns without releasing the claim; the completion callback's ZLP
+branch has the same hole. From then on every flush fails at the claim,
+the 2 KB TX FIFO fills, and every print is refused -- with DTR seen, the
+port enumerated, receive working and the machine answering fine over
+JTAG (2026-09-17: `cdc_tx` frozen at 138962 through a print, `dupterm`
+still holding the stream). The gadget task runs `cdc_tx_watch` now: a
+FIFO holding data, a flush that moves none of it and an endpoint with
+no transfer in flight, for 200 ms, is a claim nobody holds, and it is
+released and the FIFO flushed; a transfer a slow host has not taken
+reads busy and is left alone. `c_usb.stats()` carries
+`cdc_tx_refused` (bytes a print offered that the FIFO could not take)
+and `cdc_tx_unwedged`. A re-enumeration (`c_usb.start(...)` from the
+prompt, or a flash) also clears it, by resetting endpoint state.
+
 **A shared disk is a computer in the task bar's
 tray**, left of the wifi glyph: an emoji label in its own hit group,
 whose tap opens settings on the Devices tab; the tray is measured and
@@ -9528,9 +9621,18 @@ Bluetooth exists on any ESP but the original ESP32, so an Apple Magic
 Keyboard or a Keychron K series NEVER appears — both measured, and
 the "Bluetooth 5.1" on the Keychron's box is Classic 5.1. The check
 before buying a keyboard for this is a BLE scanner app on a phone.
-Measured cost: +122 KB of app image (the partition has ~23 KB left
-now — the next feature pays the reflow), ~39 KB of internal RAM while
-the host is up, NimBLE's pools in PSRAM.
+Measured cost: +122 KB of app image, ~39 KB of internal RAM while the
+host is up, NimBLE's pools in PSRAM. **THE HEADROOM IS 562 KB, NOT THE
+23 KB THIS FILE SAID** (2026-09-17): every "partition nearly full"
+number from 09-12 to 09-16 was taken on a build tree carrying STALE
+OBJECTS from an earlier configuration, and the first full recompile
+since -- forced by a new QSTR, which regenerates the header every
+source includes -- came out 0x676b00 against 0x6fff90 with nothing
+removed (every frozen module imports, 45 fonts, the emoji atlas draws,
+BT, wifi, the gadget's five classes, all checked on the board). The
+bisect lesson in another coat: an incremental IDF build is only as
+honest as its oldest object, and a size that will not budge is a
+reason to `rm -rf` the port's build dir before shrinking anything.
 
 **IT IS PYTHON FIRST, AND ON PURPOSE.** The write-up in
 `docs/bluetooth_exploration.md` recommends a C driver on IDF's HID

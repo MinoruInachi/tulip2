@@ -43,8 +43,8 @@ drivers/amy_hw.h -- or, on a board with no ADC and a computer on the
 gadget port, THE COMPUTER'S AUDIO OVER USB: the gadget writes the host's
 playback stream into amy's input block, where `AUDIO_IN0/1` read, and
 this app asks its direct path into the mix to stand aside meanwhile
-(`c_usb.audio_monitor(False)`), or the dry slider would carry the
-signal twice. A build with neither has no input and this app is
+(`c_usb.audio_monitor(False)`, restored as it was on the way out; it is
+off at boot), or the dry slider would carry the signal twice. A build with neither has no input and this app is
 silent -- it says so on screen rather than leaving you turning knobs
 on nothing. On the desktop the microphone is the input, opened through
 `c_amy.audio_in(True)` from a button -- opening it is what makes the OS
@@ -139,6 +139,7 @@ class Pedals(ui.App):
         self.ui.add(surfer.label("pedals", PAD, PAD, C_HEAD, ui.FONT_BIG))
         self.ui.add(surfer.label("the audio input, through a pedalboard",
                                  PAD + 130, PAD + 12, C_DIM, ui.FONT_SMALL))
+        self.monitor_was = False               # what activate found the direct path at
         self.vals = {}                         # key -> mapped value
         self.outs = {}                         # key -> the label under the knob
 
@@ -146,15 +147,18 @@ class Pedals(ui.App):
         # one wet with the filter on it. vel is the pass-through gain.
         self.dry = dry.Oscs(2)
         self.wet = wet.Oscs(2)
-        # amp=9 on top of vel=1 is x10, and the ten is amy's: every bus is
-        # scaled by 0.1 x its volume on the way out (MAX_VOLUME is 11), the
-        # headroom oscillators need to sum, which a pass-through does not.
-        # Ten puts unity in at unity out with the master at 1 -- the same
-        # ten the USB gadget's direct path adds -- so the dry slider hears
-        # the input at the level it came in.
+        # amp=10 is x10, and the ten is amy's: every bus is scaled by
+        # 0.1 x its volume on the way out (MAX_VOLUME is 11), the headroom
+        # oscillators need to sum, which a pass-through does not. Ten puts
+        # a full-scale input at the machine's full output with the master
+        # at 1 -- the same ten the USB gadget's direct path adds, and the
+        # two measure the same on the bench -- so the dry slider hears
+        # the input at the level it came in. (On the P4 that full output
+        # is half of int16: amy's ESP output stage drops a bit after its
+        # clipper, for every sound on the machine alike.)
         for blk in (self.dry, self.wet):
-            blk.send(0, wave=amy.AUDIO_IN0, vel=1.0, amp=9.0, pan=0.0)
-            blk.send(1, wave=amy.AUDIO_IN1, vel=1.0, amp=9.0, pan=1.0)
+            blk.send(0, wave=amy.AUDIO_IN0, vel=1.0, amp=10.0, pan=0.0)
+            blk.send(1, wave=amy.AUDIO_IN1, vel=1.0, amp=10.0, pan=1.0)
 
         # the dry/wet slider, horizontal, the width of the board
         sy = PAD + 50
@@ -323,19 +327,25 @@ class Pedals(ui.App):
         dry.unmute()
         wet.unmute()
         if c_usb is not None:
-            c_usb.audio_monitor(False)  # the input is ours while we are up
+            # the input is ours while we are up: the gadget's direct path
+            # (off at boot; somebody may have switched it on) stands aside
+            # and comes back as it was found
+            self.monitor_was = c_usb.audio_monitor()[0]
+            c_usb.audio_monitor(False)
+
+    def _hand_back(self):
+        if c_usb is not None:
+            c_usb.audio_monitor(self.monitor_was)
 
     def deactivate(self):
         dry.mute()
         wet.mute()
         self.set_mic(False)             # nobody listens to a mic they cannot see
-        if c_usb is not None:
-            c_usb.audio_monitor(True)
+        self._hand_back()
 
     def closing(self):
         self.set_mic(False)
-        if c_usb is not None:
-            c_usb.audio_monitor(True)
+        self._hand_back()
         dry.release()
         wet.release()
 

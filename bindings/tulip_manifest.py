@@ -101,6 +101,8 @@ module("amyload.py", base_path=APPS)
 module("tasks.py", base_path=APPS)
 # the audio input through amy's effects, with a dry/wet blend
 module("pedals.py", base_path=APPS)
+# a light on every beat of the audio input, and a kick with it (the tracker is C)
+module("tempo.py", base_path=APPS)
 # an app's own saved settings, one file per app under data/
 module("anim.py", base_path=PY)
 module("appdata.py", base_path=PY)
