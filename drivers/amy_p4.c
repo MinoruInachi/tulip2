@@ -41,6 +41,7 @@
 #include "driver/i2c_master.h"
 #include "esp_err.h"
 #include "esp_partition.h"
+#include "esp_timer.h"                /* the CV counters' microsecond clock */
 
 #include "py/obj.h"
 #include "py/runtime.h"
@@ -147,6 +148,23 @@ static bool pcm9211_init(void)
 #endif /* TULIP_AMY_HW_SHELL */
 
 /* ------------------------------------------------------------------ */
+/* THE CV COUNTERS, so the update rate is a reading and not a derivation
+ * (2026-09-17). Every I2C transaction the ADC task and the DAC hook make
+ * is timed with esp_timer, and c_amy.cv_stats() turns the sums into
+ * rates against the time since it was last called and clears them. The
+ * ADC's are written on the cv task and the DAC's on amy's render task;
+ * each counter has one writer, and a torn read is a stat, not a fault. */
+static volatile uint32_t cv_scans;          /* both channels read, once */
+static volatile uint32_t cv_scan_fail;      /* scans the config write refused */
+static volatile uint32_t cv_bus_us;         /* us inside ADC transactions */
+static volatile uint32_t cv_scan_gap_max;   /* longest start-to-start, us */
+static volatile uint32_t cv_dac_writes;     /* GP8413 transmits, on the DAC task */
+static volatile uint32_t cv_dac_us;         /* us inside them */
+static volatile uint32_t cv_dac_max_us;     /* the longest one */
+static volatile uint32_t cv_dac_posted;     /* samples handed to the DAC task */
+static volatile uint32_t cv_dac_skipped;    /* ...superseded before it got to them */
+static int64_t cv_stat_t0;                  /* esp_timer at the last cv_stats() */
+
 /* CV out: AMY render hook -> GP8413 DAC                              */
 
 /* osc -> CV channel + 1; 0 = not routed. Sized by config.max_oscs. */
@@ -179,7 +197,61 @@ static void gp8413_write(uint8_t channel, float sample_pm1)
     if (v > 0x7FFF) v = 0x7FFF;
     uint8_t bytes[3] = {channel == 0 ? 0x02 : 0x04,
                         (uint8_t)(v & 0xFF), (uint8_t)(v >> 8)};
+    int64_t t = esp_timer_get_time();
     i2c_master_transmit(dev_gp8413, bytes, 3, 10);
+    uint32_t us = (uint32_t)(esp_timer_get_time() - t);
+    cv_dac_writes++;
+    cv_dac_us += us;
+    if (us > cv_dac_max_us) cv_dac_max_us = us;
+}
+
+/* THE DAC IS WRITTEN FROM ITS OWN TASK, NOT THE RENDER'S (2026-09-17).
+ * It used to be written from the render hook, which put a 3-byte I2C
+ * transaction inside amy's audio thread once per block per routed
+ * channel: measured 208 us a write and up to 898 us waiting behind the
+ * ADC task's transactions on the same bus -- 14% of the render's wall
+ * time for one channel, and a worst case of 62% of a 1.45 ms block
+ * (BENCH.md). Now the hook stores the block's sample in a per-channel
+ * mailbox and notifies cv_dac_task, which transmits at its own pace.
+ * LATEST VALUE WINS: a channel posted twice before the task gets to it
+ * is written once, with the newer sample, and cv_dac_skipped counts
+ * the older one. The flag is a per-channel bool, so the two writers
+ * never read-modify-write one word: the task clears the flag, THEN
+ * reads the sample, so a post landing between the two leaves the flag
+ * set and the task comes round again. The prompt's cv_out() posts the
+ * same way, so nothing but the DAC task ever holds the device handle. */
+static volatile float cv_pending[2];
+static volatile bool cv_dirty[2];
+static TaskHandle_t cv_dac_task_h;
+
+static void cv_post(uint8_t ch, float sample_pm1)
+{
+    if (ch > 1)
+        return;
+    cv_pending[ch] = sample_pm1;
+    if (cv_dirty[ch])
+        cv_dac_skipped++;
+    cv_dirty[ch] = true;
+    cv_dac_posted++;
+    if (cv_dac_task_h)
+        xTaskNotifyGive(cv_dac_task_h);
+}
+
+static void cv_dac_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        /* a bounded wait, so a post made before this task existed is
+         * still swept, and a lost notify costs at most a tick */
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(20));
+        for (uint8_t ch = 0; ch < 2; ch++) {
+            if (!cv_dirty[ch])
+                continue;
+            cv_dirty[ch] = false;
+            float v = cv_pending[ch];
+            gp8413_write(ch, v);
+        }
+    }
 }
 
 static uint8_t cv_render_hook(uint16_t osc, SAMPLE *buf, uint16_t len)
@@ -187,7 +259,7 @@ static uint8_t cv_render_hook(uint16_t osc, SAMPLE *buf, uint16_t len)
     (void)len;
     if (cv_map == NULL || cv_map[osc] == 0)
         return 0;                      /* not ours: mix to audio as usual */
-    gp8413_write(cv_map[osc] - 1, S2F(buf[0]));
+    cv_post(cv_map[osc] - 1, S2F(buf[0]));
     return 1;                          /* consumed: keep it out of the mix */
 }
 
@@ -206,16 +278,22 @@ static uint8_t cv_render_hook(uint16_t osc, SAMPLE *buf, uint16_t len)
 
 static float cv_cached[2];
 
+
 static esp_err_t ads1015_write(uint8_t reg, uint16_t v)
 {
     uint8_t wr[3] = {reg, (uint8_t)(v >> 8), (uint8_t)(v & 0xFF)};
-    return i2c_master_transmit(dev_ads1015, wr, 3, 10);
+    int64_t t = esp_timer_get_time();
+    esp_err_t err = i2c_master_transmit(dev_ads1015, wr, 3, 10);
+    cv_bus_us += (uint32_t)(esp_timer_get_time() - t);
+    return err;
 }
 
 static uint16_t ads1015_read(uint8_t reg)
 {
     uint8_t rd[2] = {0, 0};
+    int64_t t = esp_timer_get_time();
     i2c_master_transmit_receive(dev_ads1015, &reg, 1, rd, 2, 10);
+    cv_bus_us += (uint32_t)(esp_timer_get_time() - t);
     return ((uint16_t)rd[0] << 8) | rd[1];
 }
 
@@ -252,12 +330,22 @@ static void cv_read_task(void *arg)
      * for the session -- one printed line, task gone. cv_in() then
      * raises "no CV", which is the honest answer. */
     int bad_scans = 0;
+    int64_t prev_start = 0;
     for (;;) {
+        int64_t start = esp_timer_get_time();
+        if (prev_start) {
+            uint32_t gap = (uint32_t)(start - prev_start);
+            if (gap > cv_scan_gap_max) cv_scan_gap_max = gap;
+        }
+        prev_start = start;
+        bool scanned = true;
         for (uint8_t ch = 0; ch < 2; ch++) {
             if (ads1015_write(ADS1015_REG_CONFIG,
                               ADS1015_CFG_BASE
                               | (ADS1015_MUX_SINGLE0 | (ch << 12))) != ESP_OK) {
                 bad_scans++;
+                cv_scan_fail++;
+                scanned = false;
                 break;
             }
             bad_scans = 0;
@@ -273,6 +361,8 @@ static void cv_read_task(void *arg)
             cv_cached[ch] = (((float)(raw - min)) / (float)(max - min)) * 10.0f
                             - 5.0f;
         }
+        if (scanned)
+            cv_scans++;
         if (bad_scans >= 4) {
             printf("amy: CV ADC stopped answering, cv_in disabled\n");
             cv_adc = false;
@@ -474,6 +564,10 @@ static bool tulip_amy_start(void)
         cv_map = malloc_caps(c.max_oscs, MALLOC_CAP_INTERNAL);
         if (cv_map)
             memset(cv_map, 0, c.max_oscs);
+        /* above the CV read task and the MicroPython task, well under
+         * amy's render: a DAC sample is worth more than a scan */
+        xTaskCreatePinnedToCore(cv_dac_task, "amy_cvdac", 3072, NULL,
+                                tskIDLE_PRIORITY + 6, &cv_dac_task_h, 0);
     }
     if (cv_adc)
         xTaskCreatePinnedToCore(cv_read_task, "amy_cv", 4096, NULL,
@@ -638,6 +732,43 @@ static void require_cv(bool have, uint8_t addr)
  * console in tulip mode, and the glass only carries Python's own "AMY
  * running", which says nothing about CV. So until this existed there was
  * no way to READ the flags cv_out and cv_in raise on, from anywhere. */
+/* c_amy.cv_stats() -> dict: the CV traffic since the last call, as
+ * rates. scan_hz is how often BOTH channels of CV in were read, gap_max_us
+ * the longest wait between two scans (the cadence's jitter under load),
+ * bus_pct the share of wall time the ADC held the shell I2C bus;
+ * dac_hz, dac_pct and dac_max_us the same for the GP8413 writes on the
+ * DAC task, dac_posted what the render hook and cv_out() handed it and
+ * dac_skipped the samples a newer one overtook before it was written. */
+static mp_obj_t c_amy_cv_stats(void)
+{
+    int64_t now = esp_timer_get_time();
+    float dt = cv_stat_t0 ? (float)(now - cv_stat_t0) : 0.0f;
+    uint32_t scans = cv_scans, fail = cv_scan_fail, bus = cv_bus_us, gap = cv_scan_gap_max;
+    uint32_t dw = cv_dac_writes, dus = cv_dac_us, dmax = cv_dac_max_us;
+    uint32_t dp = cv_dac_posted, ds = cv_dac_skipped;
+    cv_scans = 0; cv_scan_fail = 0; cv_bus_us = 0; cv_scan_gap_max = 0;
+    cv_dac_writes = 0; cv_dac_us = 0; cv_dac_max_us = 0;
+    cv_dac_posted = 0; cv_dac_skipped = 0;
+    cv_stat_t0 = now;
+    float sec = dt / 1e6f;
+    mp_obj_t d = mp_obj_new_dict(0);
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_scans), mp_obj_new_int_from_uint(scans));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_scan_hz), mp_obj_new_float(sec > 0 ? scans / sec : 0.0f));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_scan_fail), mp_obj_new_int_from_uint(fail));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_gap_max_us), mp_obj_new_int_from_uint(gap));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_bus_us), mp_obj_new_int_from_uint(bus));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_bus_pct), mp_obj_new_float(dt > 0 ? 100.0f * bus / dt : 0.0f));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_dac_writes), mp_obj_new_int_from_uint(dw));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_dac_hz), mp_obj_new_float(sec > 0 ? dw / sec : 0.0f));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_dac_pct), mp_obj_new_float(dt > 0 ? 100.0f * dus / dt : 0.0f));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_dac_max_us), mp_obj_new_int_from_uint(dmax));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_dac_posted), mp_obj_new_int_from_uint(dp));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_dac_skipped), mp_obj_new_int_from_uint(ds));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_seconds), mp_obj_new_float(sec));
+    return d;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_cv_stats_obj, c_amy_cv_stats);
+
 static mp_obj_t c_amy_cv_present(void)
 {
     mp_obj_t t[2] = {mp_obj_new_bool(cv_dac), mp_obj_new_bool(cv_adc)};
@@ -690,8 +821,8 @@ static MP_DEFINE_CONST_FUN_OBJ_2(c_amy_set_cv_from_osc_obj, c_amy_set_cv_from_os
 static mp_obj_t c_amy_cv_out(mp_obj_t ch_in, mp_obj_t volts_in)
 {
     require_cv(cv_dac, GP8413_ADDR);
-    gp8413_write((uint8_t)mp_obj_get_int(ch_in),
-                 (float)mp_obj_get_float(volts_in) / 10.0f);
+    cv_post((uint8_t)mp_obj_get_int(ch_in),
+            (float)mp_obj_get_float(volts_in) / 10.0f);
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(c_amy_cv_out_obj, c_amy_cv_out);
@@ -1226,6 +1357,7 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_set_cv_from_osc), MP_ROM_PTR(&c_amy_set_cv_from_osc_obj)},
     {MP_ROM_QSTR(MP_QSTR_cv_out), MP_ROM_PTR(&c_amy_cv_out_obj)},
     {MP_ROM_QSTR(MP_QSTR_cv_present), MP_ROM_PTR(&c_amy_cv_present_obj)},
+    {MP_ROM_QSTR(MP_QSTR_cv_stats), MP_ROM_PTR(&c_amy_cv_stats_obj)},
     {MP_ROM_QSTR(MP_QSTR_i2c_scan), MP_ROM_PTR(&c_amy_i2c_scan_obj)},
     {MP_ROM_QSTR(MP_QSTR_cv_in), MP_ROM_PTR(&c_amy_cv_in_obj)},
     {MP_ROM_QSTR(MP_QSTR_ticks_ms), MP_ROM_PTR(&c_amy_ticks_ms_obj)},

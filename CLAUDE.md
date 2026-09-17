@@ -5597,6 +5597,24 @@ The general rule, since `patch_host` is additive and full of these:
 can never quietly grow.** Adding the real one is the fix; the guard then
 skips the stub, which is what makes the patch safe in the first place.
 
+**HOW OFTEN CV IS READ AND WRITTEN IS A READING NOW**:
+`c_amy.cv_stats()` (BENCH.md 2026-09-17) says the ADC task scans both
+channels at 250 Hz -- the FreeRTOS tick, since one scan per 64-sample
+block rounds to zero ticks and clamps to one -- holding the shell I2C
+bus 44% of the time to do it. The DAC WAS written once per block from
+the render task -- 208 us a write and up to 898 us behind the ADC's
+transactions, 14% of the audio thread for one routed channel -- and is
+written from its own task now: the render hook posts the sample to a
+per-channel mailbox (`cv_post`, latest value wins, a per-channel bool
+so the two writers never read-modify-write one word) and `cv_dac_task`
+transmits, which lands 603 of 689 samples a second behind that ADC
+traffic and drops the overtaken 12% (`dac_skipped`); the render load
+with a channel routed is within a hundredth of idle. The prompt's
+`cv_out()` posts the same way, so only that task ever holds the DAC's
+device handle. DAC step to ADC reading is 1 to 5 ms, median 2, the
+scan cadence from a random phase; the bus is 58% busy with one channel
+out, and the ADC's 1.75 ms per scan is where the room is.
+
 **cv_in is bench-calibrated and cv_out must not be "fixed"**
 (tulipcc#1284, mirrored here). The measured ADC transfer is
 `raw = 20080 + 2003*V`; the constants this shipped with never described

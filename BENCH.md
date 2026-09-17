@@ -935,3 +935,73 @@ The one table it comes down to:
 - **64 works.** The FreeRTOS tick (4 ms at 250 Hz) is longer than the
   block there, the relation this file once feared at 100 Hz, and the
   render kept 689 blocks/s to the point amy itself ran out.
+
+
+## 2026-09-17: CV in and out over the AMYboard's I2C, at block 64
+
+`c_amy.cv_stats()` (new) over five-second windows on the bench P4X with
+an AMYboard v1.5 on the shared bus (SDA 32 / SCL 33, 400 kHz), CV out 1
+patched to CV in 1, the mini-joystick on the same bus:
+
+| | idle | a 0.5 Hz sine routed to CV out 1 |
+|---|---|---|
+| CV in scans (both channels) | **250 Hz** | 250 Hz |
+| longest gap between scans | 4.4 ms | 4.2 ms |
+| ADC's share of the bus (wall time inside its transactions) | **44%** | 45% |
+| DAC writes | 0 | **689 Hz**, one per block |
+| render task's time inside DAC writes | 0 | **14.3%** of wall time |
+| longest DAC write | | **898 us** |
+
+**The scan cadence is the FreeRTOS tick**: one scan per block rounds to
+zero ticks at 64 samples and clamps to one, so 4 ms, 250 Hz, with
+under half a millisecond of jitter. A scan is two channels of config
+write, ready-poll and conversion read, and those transactions cost
+about 1.75 ms of bus per 4 ms scan -- IDF's I2C driver is ~200 us per
+transaction for 3 bytes whose wire time is ~90 us, so the bus is busy
+with the ADC 44% of the time before anything else asks for it.
+
+**The DAC write runs on amy's render task and it shows.** 689 writes a
+second is one per block; the mean write is 208 us and the longest
+898 us -- a 3-byte transfer waiting behind the ADC task's transactions
+on the same bus -- inside a 1.45 ms block. That is 14% of the audio
+thread's time spent blocked on I2C for one CV channel, with a worst
+case of 62% of a block. The scan rate was unaffected.
+
+**Moved off the render task the same day** -- the hook posts the
+block's sample to a per-channel mailbox and a DAC task (priority
+idle+6, core 0) transmits it, latest value wins -- and the same
+window reads:
+
+| | on the render task | on its own task |
+|---|---|---|
+| samples posted | 3502 (689 Hz) | 3540 (689 Hz) |
+| DAC writes | 3502 | **3099 (603 Hz)** |
+| samples overtaken before they were written | | 441 (12%) |
+| mean write | 208 us | 154 us |
+| longest write | 898 us | 1192 us |
+| time inside I2C, and whose | 14.3%, the render's | 9.3%, the DAC task's |
+| render load, 0.5 Hz sine routed | | 0.067 (0.061 idle) |
+| bus busy, ADC + DAC | 59% | 58% |
+
+So the audio thread no longer waits on the bus at all: the hook is a
+store and a notify, and the render load with a channel routed is
+within a hundredth of idle. What the DAC task cannot do is write every
+block -- behind an ADC that holds the bus 44% of the time it lands
+603 of 689 samples and the newest wins for the rest, which for a CV
+signal is the right loss. The bus is the next wall: 58% busy with one
+channel out, before the pad or a second CV out ask for it, and the
+ADC's 1.75 ms per scan is where the room is.
+
+**Latency, DAC step to ADC reading**, 40 edges of +/-5 V written from
+the prompt and `cv_in` polled every 29 us until it crossed the
+midpoint:
+
+| min | median | p90 | max |
+|---|---|---|---|
+| 0.96 ms | 2.0 ms | 3.0 ms | 4.9 ms |
+
+Which is the 4 ms scan cadence seen from a random phase, plus the
+0.3 ms conversion and the DAC's own settling. The ceiling on the ADC
+is 3300 conversions a second in total; at 3 transactions a channel and
+200 us each, about 800 scans a second is where the bus alone tops out
+at 400 kHz, and every one of those is a millisecond less latency.
