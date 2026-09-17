@@ -9640,17 +9640,15 @@ Keyboard or a Keychron K series NEVER appears — both measured, and
 the "Bluetooth 5.1" on the Keychron's box is Classic 5.1. The check
 before buying a keyboard for this is a BLE scanner app on a phone.
 Measured cost: +122 KB of app image, ~39 KB of internal RAM while the
-host is up, NimBLE's pools in PSRAM. **THE HEADROOM IS 562 KB, NOT THE
-23 KB THIS FILE SAID** (2026-09-17): every "partition nearly full"
-number from 09-12 to 09-16 was taken on a build tree carrying STALE
-OBJECTS from an earlier configuration, and the first full recompile
-since -- forced by a new QSTR, which regenerates the header every
-source includes -- came out 0x676b00 against 0x6fff90 with nothing
-removed (every frozen module imports, 45 fonts, the emoji atlas draws,
-BT, wifi, the gadget's five classes, all checked on the board). The
-bisect lesson in another coat: an incremental IDF build is only as
-honest as its oldest object, and a size that will not budge is a
-reason to `rm -rf` the port's build dir before shrinking anything.
+host is up, NimBLE's pools in PSRAM. **THE HEADROOM IS 562 KB NOW, AND IT IS SURFER'S DOING, NOT A STALE
+BUILD** (2026-09-17). surfer 391f8d23 stopped shipping the knob and
+selector filmstrips as flash .rodata -- 565 KB of them, baked on the
+board at first use into the PSRAM they were being copied to anyway --
+and the first tulip5 build after it came out 0x676b00 against
+0x6fff90. This file said for an afternoon that the drop was stale
+objects in an incremental build; that was wrong, and the record is
+here so nobody goes looking for a phantom. The "partition nearly full"
+numbers from 09-12 to 09-16 were real.
 
 **IT IS PYTHON FIRST, AND ON PURPOSE.** The write-up in
 `docs/bluetooth_exploration.md` recommends a C driver on IDF's HID
