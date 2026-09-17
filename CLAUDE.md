@@ -6405,11 +6405,11 @@ path is exactly what it was. Measured here before choosing that shape:
 drawing a face through the shape API on EVERY value change is 2.6 ms
 per knob on the P4X (0.26 for the pointer alone), where a frame-index
 write is nothing — ten automated knobs would have been a dropped frame.
-The bake is ~3 ms for all three on a laptop and lands once, in the
-first knob's app `build()`. Measured on the P4X build: the image went
-**7,339,840 -> 6,777,680 bytes**, from 192 bytes of partition spare to
-562 KB. Not yet flashed — the on-glass bake time is the number still
-owed.
+The bake is 30 ms for the 64 px knob, 13 for the 40 and 21 for the
+selector on the P4X (body ink once, the pointer patched per frame), and
+lands once, in the first such widget's app `build()`; every widget after
+it costs 0.1 ms. The image went **7,339,840 -> 6,778,400 bytes**, from
+192 bytes of partition spare to 561 KB.
 
 ## Fonts: none live here
 
