@@ -1251,6 +1251,31 @@ def cv_in(channel=0):
     return fn(channel)
 
 
+def cv_at(when_ms, volts, channel=0):
+    """BOOK `volts` on CV out `channel` for an AMY millisecond.
+
+    The clock is `synth.ticks_ms()`, and what consumes it is a table
+    drained once per rendered block in drivers/amy_p4.c -- so the write
+    lands within 1.45 ms of the moment it names rather than whenever
+    the caller's frame ran, which on this panel is 16.6 ms and, worse,
+    QUANTISES a period to a whole number of frames. python/gate.py's
+    docstring has the measurement and the argument; this is the same
+    table, so a CV and a gate booked for one millisecond share a clock
+    by construction, which is the only way two jacks stay in step.
+
+    WHEN FIRST HERE, where `cv_out` puts volts first: the immediate
+    call keeps tulipcc's order for the sketches written against it, and
+    a booking reads as a moment and then what happens at it -- the same
+    shape as `gate.at`.
+
+    Returns False if the table is full, which is a write LOST rather
+    than delayed (`c_amy.cv_stats()['booked_dropped']` counts them)."""
+    fn = _cv("cv_at")
+    if fn is None:
+        raise RuntimeError("no scheduled CV on this build")
+    return fn(channel, when_ms & 0xFFFFFFFF, volts)
+
+
 def _usb_classes():
     """the gadget's switches, as prefs say -- what start() is handed"""
     import prefs

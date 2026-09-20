@@ -5640,6 +5640,105 @@ measured the write exact on a v1.5 and a no-op on a v1.4, which retired
 the "it would double every output" warning tulipcc#1284 had carried
 and this file had copied. The setting is volatile, hence every start.
 
+**AND GATE IS CV'S DIGITAL TWIN, ON PLAIN GPIO** -- `python/gate.py`,
+`gate.out(True)` / `gate.pulse(10)` / `gate.read()` / `gate.edges()`,
+no AMYboard needed. **THE HEADER PICKED THE PINS AND THERE WERE THREE.**
+Once the panel (4/5, 7/8), the C6 radio (14-19, 54), I2S (6, 20-23),
+the JTAG console (24/25), USB host (26/27), shell I2C (32/33), the SD
+card (39-44) and MIDI (46/47) have taken theirs, what is left that the
+P4X's J1 actually exposes is **2, 3 and 48** -- so gate out is 2, gate
+in is 3, and 48 is held back as the one plain digital pin with no
+second use. **36 and 37 are on that header and are STRAPPING pins**,
+which matters here rather than in the abstract: gate in idles HIGH
+through its 10k with no cable plugged in, and that is the state a
+strapping pin reads as a boot-mode change. **The ULN2003A inverts on
+the way IN and not on the way OUT** (one channel in, a two-channel
+cascade out), so a rising gate arrives as a FALLING edge and gate out
+idles low from power-on -- two flags in gate.py rather than arithmetic,
+because the circuit is what changes on a bench. Nothing configures a
+pin until it is used, which is what makes that boot-low free.
+
+### A JACK IS BOOKED, NOT WRITTEN
+
+**A GATE WRITTEN FROM PYTHON DOES NOT LAND LATE, IT LANDS ON A FRAME --
+AND A PERIOD IS THEN A WHOLE NUMBER OF FRAMES.** That distinction is
+the whole of this section and it is not what "16 ms of jitter" sounds
+like. Measured on the bench with `apps/cvgate.py` writing both jacks
+from `frame()`: **500 ms asked came out at 513.5**, because 500 ms is
+30.1 panel frames and the step landed on the 31st every single time
+(31 x 16.57 = 513.7). Not noise around the right answer -- the wrong
+answer, repeatably, and worse as the rate goes up.
+
+So Python stopped writing the jacks and started BOOKING them, and
+**both jacks now share one table** in `drivers/amy_p4.c`:
+
+```python
+gate.at(gate.ticks_ms() + 500, True)     # an edge, at an AMY millisecond
+tulip.cv_at(when_ms, volts, channel=0)   # ...and a voltage, same clock
+gate.pulse(10)                           # both edges of a trigger, booked
+gate.clear()                             # drop the future; the present stays
+gate.out_state()  -> (level, rises, first_ms, last_ms, per_min, per_max)
+```
+
+An event carries the **absolute** amy millisecond it is wanted at --
+`amy_sysclock()`, the clock `synth.ticks_ms()` already hands out -- and
+the table is drained once per rendered block from
+`amy_external_block_done_hook` (chained ahead of `audio_tap.h`, so the
+tap still gets its call). Resolution is the block, 1.45 ms at 64
+samples, and there is **no accumulating error at all**, because an
+absolute time means a late frame costs the lookahead and never the
+cadence. `synth.Ticks`' own discipline one layer down: A CALLER
+SCHEDULES, IT DOES NOT SET -- booking a moment that has not happened
+yet is what makes being a frame early cost nothing, which is the only
+budget a Python caller can actually meet.
+
+**Measured on the P4X, 2026-09-19**, 24 rises booked 500 ms apart in
+one pass: **mean 500.0000 ms, min 499, max 501**, nothing dropped --
+the +/-1 ms is the block, and over 11.5 s there is no drift. Through
+the app's own `frame()` doing the booking: the same 500.000. Against
+513.5 for the same app the day before.
+
+Three things in it are load-bearing:
+
+- **A GATE IS WRITTEN WHERE IT IS DECIDED AND CV IS NOT**, and that
+  asymmetry is the two chips' rather than a policy: `gpio_set_level`
+  is about 100 ns so it happens right there on the render thread,
+  while the GP8413 is a 208 us I2C transaction and goes through
+  `cv_post`'s mailbox exactly as the render hook's samples do. It
+  gives a CV/gate rig the ORDER it needs for free -- **a gate booked
+  for the same millisecond as a voltage moves FIRST**, because the
+  voltage still has a mailbox and a task to cross, so an external
+  envelope never hears the slide between two notes.
+- **PYTHON OWNS THE PIN AND C IS TOLD THE NUMBER.** `gate.py`
+  configures the output lazily and low -- which is the whole reason
+  gate out idles low from power-on -- and hands C the number and the
+  polarity through `c_amy.gate_pin()`, so neither is written down
+  twice. C never picks a pin, and `_route()` configures before it
+  reports, because `gpio_set_level` at an unconfigured pin is a silent
+  no-op and silence is the worst thing a gate can be.
+- **THE PERIOD IS MEASURED IN C, off the writes that reached the
+  pin.** It has to be: an app polling its own gate at frame rate could
+  only ever re-quantise the period to the frame it had just escaped,
+  and would report 513 for a gate that was on 500 all along.
+  `gate.out_state()` keeps the FIRST and last rise rather than a
+  running mean, so the average is exact over the whole run and a drift
+  of one part in a thousand shows. `c_amy.cv_stats()` grew
+  `booked_fired` and `booked_dropped` beside the DAC's counters,
+  because a booking the 64-slot table refused is an edge LOST and not
+  one delayed.
+
+**GATE IN IS STILL A SOFT INTERRUPT and that ceiling has not moved.**
+MicroPython schedules the handler between bytecodes, so its timestamp
+is early-ish and an audio-rate trigger train would flood the
+scheduler; the handler is therefore two statements, and the real
+answer is midi_q.h's shape, an ISR stamping into a C ring drained from
+the host tick. Whether it is needed is a measurement nobody has taken.
+
+Still UNVERIFIED as of 2026-09-19: **the two polarity flags**, which
+were written before the jacks were wired. A backwards one looks
+exactly like a circuit that does not work, and the scope on gate out
+is what settles it.
+
 ## midicontrol
 
 `apps/midicontrol.py` is ten faders and ten knobs that send MIDI CC —

@@ -709,9 +709,14 @@ _ms_ticks = ms_ticks         # the old private name, for anything holding it
 
 def ticks_ms():
     """AMY's millisecond clock — a time base that advances as audio is
-    rendered rather than as frames go by. NOT a way to schedule anything:
-    amy dropped `time=` in 1.2.111 and the sequencer's `ticks=` is the
-    only scheduling primitive there is now (see Seq)."""
+    rendered rather than as frames go by.
+
+    NOT a way to schedule a NOTE: amy dropped `time=` in 1.2.111 and the
+    sequencer's `ticks=` is the only scheduling primitive it has (see
+    Seq). It IS the clock the CV and gate jacks are booked against —
+    `gate.at()` and `tulip.cv_at()`, whose table is drained by the same
+    render this counts — because there the consumer is tulip5's own C
+    and can take an absolute millisecond."""
     return c_amy.ticks_ms()
 
 

@@ -296,6 +296,107 @@ which is exactly why `amy_hw.h` refuses to compile with both flags set.
 
 ---
 
+## 6b. Gate in and gate out (optional)
+
+CV's digital twin: one gate in and one gate out, on plain GPIO rather
+than on the shell's I2C, so this needs no AMYboard. `python/gate.py` is
+the whole software side.
+
+| GPIO | direction | goes to |
+|---|---|---|
+| **2** | out | ULN2003A, the two-channel cascade |
+| **3** | **in** | ULN2003A ch1's output, pulled up to 3V3 |
+
+**The ULN2003A is there for the VOLTAGE, not for the inversion.** A
+modular gate is a 5 V (often 10 V) signal and **the P4 is not 5 V
+tolerant on any pin**, so neither jack may touch a GPIO directly. The
+Darlington array solves both directions with one part: its inputs take
+a 2.7 kΩ base resistor and stand off far more than logic, and its
+outputs are open-collector to 50 V, so a pull-up picks whatever rail
+the other side wants. The inversion is what that costs, and it is paid
+once on the way in and twice on the way out.
+
+```
+GATE OUT  ---------------------------------------------- 5 V rail ----
+                                    |                  |
+                                   10k                2k2
+                                    |                  |
+  GPIO 2 ----> |1  IN1   OUT1  16|--+--> |2  IN2  OUT2  15|--+--[1k]--> TIP
+               |                 |                          |
+               |     ULN2003A    |                          `-- (jack)
+               |   8 GND   COM 9 |
+               `-----|------o----'          COM open: no inductive
+                     |       (n/c)          load here to clamp
+                    GND
+
+    GPIO 2 low (or unconfigured -> input)  -> OUT1 off -> IN2 HIGH
+                                           -> OUT2 ON  -> TIP LOW
+    GPIO 2 high                            -> OUT1 on  -> IN2 LOW
+                                           -> OUT2 off -> TIP pulled to 5 V
+
+    Two inversions, so the jack follows the pin: OUT_INVERTS = False.
+    And it idles LOW from power-on, before anything configures the pin,
+    which is why gate.py never touches a GPIO at import.
+
+
+GATE IN                                    3V3 ----
+                                                  |
+                                                 10k
+                                                  |
+  TIP --[diode]--> |3  IN3     ULN2003A  OUT3  14|--+----> GPIO 3
+ (jack)             |                             |
+                    |         8 GND               |
+                    `-------------|---------------'
+                                 GND
+
+    no cable / gate low   -> OUT3 off -> GPIO 3 pulled HIGH by the 10k
+    gate PRESENT (high)   -> OUT3 on  -> GPIO 3 pulled LOW
+
+    One inversion, so a RISING gate is a FALLING edge at the pin:
+    IN_INVERTS = True. The series diode blocks the negative half of
+    anything a modular patch sends back down the cable.
+```
+
+Two consequences of that idle-high input worth reading twice: it is why
+**36 and 37 are unusable here** (below), and it is why `cvgate` leaves
+gate in unarmed until you press the button — an input with no cable on
+it floats, and a floating pin with a soft interrupt on it generates an
+edge every time it drifts past the threshold.
+
+> **Which pull-up sits on which stage is inferred**, from the values on
+> the bench (10k and 2k2) and from what each stage drives: the first
+> only has to feed the next Darlington's base, the second has to source
+> the jack. If yours is the other way round the logic above is
+> unchanged — only the drive strength is — but it is worth a note back.
+
+**Those two, because the header has almost nothing left.** Everything
+free and safe on the P4X's J1 comes to exactly three pins — 2, 3 and
+48 — once the panel, the radio, the SD card, I2S, MIDI, both I2C buses
+and USB have taken theirs (§3 has the rest). 2 and 3 are the low-power
+GPIOs and are interchangeable here; 48 is the one plain digital pin
+with no second use, so it is held back for whatever wants a pin next.
+
+**Do not reach for 36 or 37**, which are also on that header. They are
+strapping pins, and gate in idles HIGH through its pull-up with no
+cable plugged in — which is the exact state that reads as a boot-mode
+change.
+
+**Each direction's polarity is ONE FLAG in `gate.py`** —
+`IN_INVERTS` and `OUT_INVERTS`, above — rather than arithmetic
+somewhere, because the circuit is the thing most likely to change on a
+bench and a backwards flag looks exactly like a jack that does not
+work. Nothing else in the machine knows which way round either jack is
+wired: `c_amy.gate_pin()` is told the polarity along with the number,
+so the driver writing the pin per audio block reads the same two facts
+from the same place.
+
+**Check the pins before you solder.** Configure each as an input with
+the internal pull-up and read it, then with the pull-down and read it.
+An unconnected header pin follows the pull both times; one that
+disagrees is driven by something else on the board and is not yours.
+
+---
+
 ## 7. Toolchain, build, flash
 
 The two board revisions need **different IDF versions** and produce

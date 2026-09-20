@@ -1,0 +1,429 @@
+"""cvgate -- a scope target for the CV and gate jacks.
+
+Plays a scale on CV out at 1V/oct and toggles gate out at every note
+transition, so a scope on the two answers three questions at once: does
+CV out move, does gate out move, and do they line up.
+
+**IT BOOKS THE JACKS, IT DOES NOT WRITE THEM, and that is the whole
+app.** Every edge and every voltage is handed to C with the AMY
+millisecond it is wanted at (`gate.at`, `tulip.cv_at`), and a table in
+drivers/amy_p4.c is drained once per rendered block -- so the cadence
+is the render's 1.45 ms rather than this app's frame. The first version
+wrote both jacks from `frame()` and the bench measured what that
+costs: 500 ms asked came out at **513.5**, because 500 ms is 30.1
+frames and a step can only ever land on a whole one (31 x 16.57 =
+513.7). The wrong answer, every time, not noise around the right one.
+
+Booking ahead is what makes a Python caller adequate for the job:
+`frame()` only has to get an event in before its moment arrives, and
+`LOOKAHEAD_MS` is eighteen frames of slack for that. Early is free.
+
+**THE GATE FALLS BEFORE THE CV MOVES, AND THAT IS NOW FREE.** Both are
+booked for the SAME millisecond at the top of each step, and the order
+falls out of the two chips: a gate is a `gpio_set_level` written where
+it is decided (~100 ns), while CV crosses a mailbox and its own I2C
+task (208 us). So the gate is always already low when the jack starts
+moving, and the CV then has the whole gap to settle before anything
+downstream is told to look at it -- which is what a hardware sequencer
+does, and what stops an external envelope hearing the slide between
+two notes.
+
+**THE PERIOD IT REPORTS IS MEASURED IN C**, off the writes that
+actually reached the pin (`gate.out_state()`). It has to be: an app
+polling its own gate at frame rate could only ever re-quantise the
+period to the frame it just escaped, and would report 513 for a gate
+that was on 500 all along.
+
+Manual mode (stop it) is the other half and is what to reach for first
+on a bench: a held level on either jack is what a meter reads, and a
+circuit that does nothing at DC has no business being scoped.
+"""
+import sys
+
+import surfer
+
+import gate
+import ui
+
+W, H = ui.W, ui.APP_H
+C_BG = surfer.rgb(18, 20, 26)
+C_HEAD = surfer.rgb(120, 200, 255)
+C_INK = surfer.rgb(228, 230, 236)
+C_DIM = surfer.rgb(140, 144, 156)
+C_WARN = surfer.rgb(252, 176, 60)
+C_GATE = surfer.rgb(70, 240, 120)
+
+# One octave of a major scale at 1V/oct, so the staircase runs 0 to
+# exactly 1.000 V and the top step is a round number to read off a
+# scope. Semitones, not volts, because that is what a scale is.
+SCALE = (0, 2, 4, 5, 7, 9, 11, 12)
+VOLTS_PER_SEMITONE = 1.0 / 12.0
+
+# Milliseconds a whole step lasts, slowest first.
+RATES = (1000, 500, 250, 125, 60)
+
+# The gate's low time inside a step. A FRACTION at the fast end, or a
+# 60 ms step could not hold an 80 ms gap; generous at the slow end
+# because the DAC mailbox is drained by its own task and the gap is
+# what makes "the CV had settled" a claim rather than a hope.
+GAP_MS = 80
+
+# How far ahead to book. Eighteen frames at rest and eleven under the
+# worst frame this machine has measured (31 ms), which is the whole
+# budget a booking asks of Python: get there before the moment does.
+LOOKAHEAD_MS = 300
+
+_tulip = sys.modules.get("tulip")
+
+
+def _ahead(a, b):
+    """`a - b` as a signed 32-bit difference.
+
+    AMY's millisecond clock wraps every 49.7 days, so a plain compare
+    strands every pending step at the rollover. C uses AMY_TIME_GEQ for
+    exactly this; the arithmetic has to match on both sides of the
+    table or a booking made here is unreachable there."""
+    d = (a - b) & 0xFFFFFFFF
+    return d - 0x100000000 if d & 0x80000000 else d
+
+
+class Cvgate(ui.App):
+    def build(self):
+        self.ui.add(surfer.rect(0, 0, W, H, C_BG))
+        self.ui.add(surfer.label("cvgate", 16, 10, C_HEAD, ui.FONT_BIG))
+        self.ui.add(surfer.label("a scale on CV out, a gate on every note "
+                                 "transition -- both booked in C", 150, 22,
+                                 C_DIM, ui.FONT_SMALL))
+
+        self.channel = 0                 # CV out 1
+        self.rate = 1                    # index into RATES
+        self.running = False
+        self.was_running = False
+        self.t0 = 0                      # amy ms of step 0
+        self.booked = 0                  # steps handed to C so far
+        self.idx = 0                     # ...and the one sounding NOW
+        self.volts = 0.0
+        self.gate_on = False
+        self.lost = 0                    # bookings the table refused
+        self.shown = {}                  # what each label last drew
+
+        # -- the two jacks, each with its own readout ------------------
+        self.ui.add(surfer.label("CV out 1", 16, 74, C_INK, ui.FONT_MID))
+        self.cv_lbl = surfer.label("", 16, 104, C_HEAD, ui.FONT_BIG)
+        self.ui.add(self.cv_lbl)
+        self.note_lbl = surfer.label("", 16, 150, C_DIM, ui.FONT_MID)
+        self.ui.add(self.note_lbl)
+
+        self.ui.add(surfer.label("gate out", 330, 74, C_INK, ui.FONT_MID))
+        self.led = surfer.led(334, 112, C_GATE)
+        self.ui.add(self.led)
+        self.gate_lbl = surfer.label("", 366, 104, C_HEAD, ui.FONT_BIG)
+        self.ui.add(self.gate_lbl)
+        self.pin_lbl = surfer.label("GPIO %d out, GPIO %d in"
+                                    % (gate.PIN_OUT, gate.PIN_IN),
+                                    330, 150, C_DIM, ui.FONT_MID)
+        self.ui.add(self.pin_lbl)
+
+        # -- gate IN, and it is OFF until asked for -------------------
+        #
+        # Arming it configures GPIO 3 and subscribes a soft interrupt,
+        # and an input pin with nothing on the other end FLOATS. On a
+        # bench with the jack unwired that is not a quiet no-op: it is
+        # an edge every time the pin drifts past the threshold, each
+        # one scheduling a Python handler, which is a way to make the
+        # machine crawl while looking like the app is broken. So it
+        # stays unconfigured until somebody with a cable says so.
+        self.ui.add(surfer.label("gate in", 330, 190, C_INK, ui.FONT_MID))
+        self.in_lbl = surfer.label("not watching", 410, 190, C_DIM, ui.FONT_MID)
+        self.ui.add(self.in_lbl)
+        self.watching = False
+
+        # -- what the JACK did, which is the experiment ---------------
+        self.ui.add(surfer.label("gate period", 640, 74, C_INK, ui.FONT_MID))
+        self.per_lbl = surfer.label("", 640, 104, C_HEAD, ui.FONT_MID)
+        self.ui.add(self.per_lbl)
+        self.jit_lbl = surfer.label("", 640, 132, C_DIM, ui.FONT_MID)
+        self.ui.add(self.jit_lbl)
+        self.ui.add(surfer.label("asked, then measured on the pin -- "
+                                 "in C, not here", 640, 158, C_DIM,
+                                 ui.FONT_SMALL))
+
+        # -- controls -------------------------------------------------
+        y = 220
+        b = surfer.button(16, y, 150, 44, "run / stop")
+        b.callback = lambda _v: self._toggle()
+        self.ui.add(b)
+        b = surfer.button(180, y, 110, 44, "slower")
+        b.callback = lambda _v: self._rate(-1)
+        self.ui.add(b)
+        b = surfer.button(300, y, 110, 44, "faster")
+        b.callback = lambda _v: self._rate(1)
+        self.ui.add(b)
+        b = surfer.button(424, y, 170, 44, "watch gate in")
+        b.callback = lambda _v: self._watch()
+        self.ui.add(b)
+
+        self.ui.add(surfer.label("stopped, these are yours -- a held level "
+                                 "is what a meter reads",
+                                 16, 290, C_DIM, ui.FONT_SMALL))
+        y = 316
+        b = surfer.button(16, y, 150, 44, "gate high")
+        b.callback = lambda _v: self._hold(True)
+        self.ui.add(b)
+        b = surfer.button(180, y, 150, 44, "gate low")
+        b.callback = lambda _v: self._hold(False)
+        self.ui.add(b)
+        b = surfer.button(344, y, 110, 44, "CV -1 V")
+        b.callback = lambda _v: self._nudge(-1.0)
+        self.ui.add(b)
+        b = surfer.button(468, y, 110, 44, "CV +1 V")
+        b.callback = lambda _v: self._nudge(1.0)
+        self.ui.add(b)
+        b = surfer.button(592, y, 110, 44, "CV 0 V")
+        b.callback = lambda _v: self._set_cv(0.0)
+        self.ui.add(b)
+
+        self.note = surfer.label("", 16, H - 42, C_WARN, ui.FONT_MID)
+        self.ui.add(self.note)
+
+        # Neither jack is assumed: this app is what tells you one of
+        # them is missing, so it says which rather than raising into
+        # the host's crash handler on the first frame.
+        self.cv_ok = True
+        try:
+            self._set_cv(0.0)
+        except Exception as e:
+            self.cv_ok = False
+            self._say("no CV out: %s" % e)
+        self.gate_ok = gate.supported()
+        # Booking is what the run button needs. Both jacks share ONE
+        # table, so half a scheduler is no use: a C-timed gate beside a
+        # frame-timed CV would walk apart, which is worse than either.
+        self.sched = (gate.scheduled() and self.cv_ok
+                      and _tulip is not None and hasattr(_tulip, "cv_at"))
+        if not self.gate_ok and not self.cv_ok:
+            self._say("neither jack on this build: no CV, no GPIO")
+        elif not self.gate_ok:
+            self._say("no GPIO on this build, so no gate")
+        elif not self.sched:
+            self._say("this build cannot book the jacks -- manual only")
+        elif self.cv_ok:
+            self._say("stopped. run / stop starts the scale.")
+        self._draw()
+
+    # -- the jacks, by hand -------------------------------------------
+
+    def _set_cv(self, volts):
+        self.volts = volts
+        if _tulip is not None:
+            _tulip.cv_out(volts, self.channel)
+
+    def _set_gate(self, on):
+        self.gate_on = bool(on)
+        if self.gate_ok:
+            gate.out(self.gate_on)
+
+    # -- the buttons --------------------------------------------------
+
+    def _say(self, msg):
+        self.note.set_text(msg)
+
+    def _gap(self):
+        """The gate's low time. Half a step at the fast end, where a
+        fixed 80 ms is longer than the step itself."""
+        return min(GAP_MS, RATES[self.rate] // 2)
+
+    def _toggle(self):
+        if self.running:
+            self._stop("stopped. the buttons below are live now.")
+            return
+        if not self.sched:
+            self._say("cannot book the jacks on this build -- manual only")
+            return
+        gate.clear()
+        gate.out_reset()
+        # Start one lookahead out, so step 0 is booked with the same
+        # slack every other step gets rather than landing on whatever
+        # block this frame happens to be inside.
+        self.t0 = (gate.ticks_ms() + LOOKAHEAD_MS) & 0xFFFFFFFF
+        self.booked = 0
+        self.lost = 0
+        self.running = True
+        self._book_ahead()
+        self._say("running at %d ms a step, booked %d ms ahead"
+                  % (RATES[self.rate], LOOKAHEAD_MS))
+
+    def _stop(self, msg=None):
+        """The future first, then the present -- `clear()` cancels the
+        bookings and answers for nothing already at the jack, so the
+        gate has to be dropped by hand after it. The other order leaves
+        a booked rise to put it straight back up."""
+        self.running = False
+        gate.clear()
+        self._set_gate(False)
+        if msg:
+            self._say(msg)
+
+    def _rate(self, d):
+        r = max(0, min(len(RATES) - 1, self.rate + d))
+        if r == self.rate:
+            return
+        self.rate = r
+        if self.running:
+            # A restart rather than a re-book: every step already in
+            # the table names an absolute time on the OLD period, and
+            # the measurement in C is of one period at a time.
+            self._stop()
+            self._toggle()
+        else:
+            self._say("%d ms a step when it runs" % RATES[self.rate])
+
+    def _watch(self):
+        """Arm gate in. One way: unarming would mean dropping the IRQ,
+        and there is nothing to gain from a switch that can leave a
+        half-configured pin behind."""
+        if not self.gate_ok:
+            self._say("no GPIO on this build")
+            return
+        if self.watching:
+            self._say("already watching -- patch gate out to gate in")
+            return
+        self.watching = True
+        gate.reset()
+        self._say("watching gate in on GPIO %d" % gate.PIN_IN)
+
+    def _hold(self, on):
+        if self.running:
+            self._say("stop it first -- the sequence owns the gate")
+            return
+        self._set_gate(on)
+        self._say("gate held %s" % ("high" if on else "low"))
+
+    def _nudge(self, dv):
+        if self.running:
+            self._say("stop it first -- the sequence owns CV out")
+            return
+        # The jack takes +/-10 V; the ADC only resolves to about +6.3,
+        # which matters when this is looped back into CV in.
+        self._set_cv(max(-10.0, min(10.0, self.volts + dv)))
+        self._say("CV out %d held at %+.2f V" % (self.channel + 1, self.volts))
+
+    # -- the sequence, as bookings ------------------------------------
+
+    def _book(self, n):
+        """Book step `n`: the gate down and the voltage at its top, the
+        gate up a gap later.
+
+        Both of the first two go in for the SAME millisecond and the
+        order is the chips' -- see the module docstring. A gate told to
+        fall when it is already low is not an edge and C does not count
+        it, so step 0 costs nothing extra."""
+        t = (self.t0 + n * RATES[self.rate]) & 0xFFFFFFFF
+        volts = SCALE[n % len(SCALE)] * VOLTS_PER_SEMITONE
+        ok = gate.at(t, False)
+        ok = _tulip.cv_at(t, volts, self.channel) and ok
+        ok = gate.at((t + self._gap()) & 0xFFFFFFFF, True) and ok
+        if not ok:
+            self.lost += 1
+            if self.lost == 1:
+                self._say("a booking was refused -- the table is full")
+
+    def _book_ahead(self):
+        """Every step that starts inside the lookahead, and no more.
+
+        A booking is ABSOLUTE, so this can run whenever the frame gets
+        to it: early costs nothing and the only failure is being late,
+        which LOOKAHEAD_MS is sized against. The while loop is bounded
+        by the horizon rather than by a count, so a frame that was
+        stalled for 200 ms catches the table up in one pass instead of
+        dropping the steps it slept through."""
+        horizon = gate.ticks_ms() + LOOKAHEAD_MS
+        while _ahead(self.t0 + self.booked * RATES[self.rate], horizon) <= 0:
+            self._book(self.booked)
+            self.booked += 1
+
+    # -- drawing ------------------------------------------------------
+
+    def _put(self, node, key, text):
+        """A label is write-only, so what it holds is kept beside it --
+        and comparing first is what keeps a steady screen from damaging
+        the same pixels sixty times a second."""
+        if self.shown.get(key) != text:
+            self.shown[key] = text
+            node.set_text(text)
+
+    def _playing(self):
+        """Which step is SOUNDING, derived from the clock rather than
+        from what has been booked -- the table is up to a lookahead
+        ahead of the jacks, so `booked` is the wrong number to show."""
+        d = _ahead(gate.ticks_ms(), self.t0)
+        if d < 0:
+            return 0
+        return (d // RATES[self.rate]) % len(SCALE)
+
+    def _draw(self):
+        st = gate.out_state()
+        if self.running:
+            self.idx = self._playing()
+            self.volts = SCALE[self.idx] * VOLTS_PER_SEMITONE
+            self.gate_on = st[0]
+        self._put(self.cv_lbl, "cv", "%+.3f V" % self.volts)
+        self._put(self.note_lbl, "note", "step %d/%d   %+d semitones"
+                  % (self.idx + 1, len(SCALE), SCALE[self.idx]))
+        self._put(self.gate_lbl, "gate", "high" if self.gate_on else "low")
+        if self.shown.get("led") != self.gate_on:
+            self.shown["led"] = self.gate_on
+            self.led.value = self.gate_on
+        if self.watching:
+            n, _last = gate.edges()
+            self._put(self.in_lbl, "in", "%s, %d edges"
+                      % ("high" if gate.read() else "low", n))
+
+        self._put(self.per_lbl, "per", "%d ms asked" % RATES[self.rate])
+        _lvl, rises, first, last, lo, hi = st
+        if rises > 1:
+            # The MEAN over the whole run, from the first rise and the
+            # last: a running average hides a drift of one part in a
+            # thousand and this is the number that has to prove there
+            # is none. min..max beside it is the block's quantisation.
+            mean = _ahead(last, first) / (rises - 1)
+            self._put(self.jit_lbl, "jit", "%.2f measured, %d..%d"
+                      % (mean, lo, hi))
+        else:
+            self._put(self.jit_lbl, "jit", "%d rises so far" % rises)
+
+    # -- hooks --------------------------------------------------------
+
+    def frame(self):
+        if self.running:
+            self._book_ahead()
+        self._draw()
+        return True
+
+    def activate(self):
+        if self.was_running and not self.running:
+            self._toggle()
+        self.was_running = False
+
+    def deactivate(self):
+        # A gate left high while you are off reading a scope is a stuck
+        # note on whatever is patched to it -- and the bookings would
+        # go on driving it, since C does not care which app is up.
+        self.was_running = self.running
+        if self.running:
+            self._stop()
+
+    def closing(self):
+        if self.gate_ok:
+            self._stop()
+        try:
+            self._set_cv(0.0)
+        except Exception:
+            pass
+
+
+if __name__ == "__main__":
+    surfer.init(ui.W, ui.H)
+Cvgate().present()
+if __name__ == "__main__":
+    ui.run_standalone()

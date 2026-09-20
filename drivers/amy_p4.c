@@ -39,6 +39,7 @@
 #include "freertos/task.h"
 #include "freertos/idf_additions.h"   /* xTaskCreatePinnedToCore */
 #include "driver/i2c_master.h"
+#include "driver/gpio.h"             /* gate out: one pin, written per block */
 #include "esp_err.h"
 #include "esp_partition.h"
 #include "esp_timer.h"                /* the CV counters' microsecond clock */
@@ -262,6 +263,179 @@ static uint8_t cv_render_hook(uint16_t osc, SAMPLE *buf, uint16_t len)
         return 0;                      /* not ours: mix to audio as usual */
     cv_post(cv_map[osc] - 1, S2F(buf[0]));
     return 1;                          /* consumed: keep it out of the mix */
+}
+
+/* ------------------------------------------------------------------ */
+/* THE JACKS ON A SCHEDULE, so an edge lands on a BLOCK and not on a
+ * FRAME (2026-09-19).
+ *
+ * Everything either jack could do was written from Python, which means
+ * it happened when some app's frame() ran -- and a frame is 16.6 ms on
+ * this panel. Measured with apps/cvgate.py on the bench: a step asked
+ * for at 500 ms came out at 513.5, because 500 ms is 30.1 frames and a
+ * period can only ever be a whole number of them (31 x 16.57 = 513.7).
+ * That is not jitter around the right answer, it is the wrong answer,
+ * every time, with the error growing as the rate goes up.
+ *
+ * So Python stops WRITING the jacks and starts BOOKING them. An event
+ * carries the amy millisecond it is wanted at -- amy_sysclock(), the
+ * clock c_amy.ticks_ms() already hands out -- and this table is drained
+ * once per rendered block from the block-done hook. Resolution is the
+ * block, 1.45 ms at 64 samples, and there is NO ACCUMULATING ERROR:
+ * every event names an absolute time, so a late frame costs the
+ * lookahead and never the cadence.
+ *
+ * synth.Ticks' discipline, one layer down and for its reason: A CALLER
+ * SCHEDULES, IT DOES NOT SET. Booking a moment that has not happened
+ * yet is the whole trick -- it makes being a frame early cost nothing,
+ * which is the only budget a Python caller can actually meet.
+ *
+ * A GATE IS WRITTEN WHERE IT IS DECIDED AND CV IS NOT, and that
+ * asymmetry is the two chips' rather than a policy: gpio_set_level is
+ * about 100 ns so it happens right there on the render thread, while
+ * the GP8413 is a 208 us I2C transaction and goes through cv_post's
+ * mailbox exactly as the render hook's samples do. It also gives the
+ * ORDER a CV/gate rig needs for free -- a gate booked for the same
+ * millisecond as a voltage moves FIRST, because the voltage still has
+ * a mailbox and a task to cross.
+ *
+ * PYTHON OWNS THE PINS AND C IS TOLD THE NUMBER. python/gate.py
+ * configures the output lazily and low, which is the whole reason gate
+ * out idles low from power-on, and the polarity flag beside it is a
+ * fact about the ULN2003A on this bench. Restating either here would
+ * be two places holding one fact, so gate_pin() records what gate.py
+ * has already decided and nothing in C ever picks a pin. */
+#define CVQ_SLOTS   64      /* pending events; a bar of a busy pattern */
+#define GATE_CH      2      /* GPIO 2 today; 48 is held back (gate.py) */
+
+#define CVQ_FREE 0
+#define CVQ_GATE 1
+#define CVQ_CV   2
+
+typedef struct {
+    uint32_t when;      /* amy_sysclock() milliseconds */
+    float    value;     /* gate: 0 or 1. CV: the sample, [-1, 1] */
+    uint8_t  kind;
+    uint8_t  ch;
+} cvq_ev_t;
+
+/* Volatile because two threads share it: bookings come from the
+ * MicroPython task and the drain is amy's render thread. `kind` is
+ * written LAST behind a fence, so the drain sees a slot either FREE or
+ * whole -- there is no lock, and at one booking a frame against a
+ * 1.45 ms drain there is nothing a lock would buy. */
+static volatile cvq_ev_t cvq[CVQ_SLOTS];
+static volatile uint32_t cvq_fired;     /* events acted on since boot */
+static volatile uint32_t cvq_dropped;   /* ...and bookings the table refused */
+static void (*cvq_prev_hook)(void);
+
+/* Where each gate channel lives, as gate.py reported it. -1 until told,
+ * and a channel nobody has claimed writes nothing rather than guessing
+ * at a pin. */
+static int8_t gate_gpio[GATE_CH] = {-1, -1};
+static bool   gate_inv[GATE_CH];
+
+/* WHAT THE JACK DID, which is not what anybody asked for, and that
+ * distinction is the whole point of measuring here: an app polling at
+ * frame rate cannot see its own gate's period without re-quantising it
+ * to the frame it was trying to escape. The first and last rise are
+ * kept rather than a running mean, so the average is exact over the
+ * whole run and a drift of one part in a thousand shows. */
+static volatile bool     gate_level[GATE_CH];
+static volatile uint32_t gate_edges[GATE_CH];    /* every change, both ways */
+static volatile uint32_t gate_rises[GATE_CH];
+static volatile uint32_t gate_first[GATE_CH];    /* amy ms of the first rise */
+static volatile uint32_t gate_last[GATE_CH];     /* ...and of the most recent */
+static volatile uint32_t gate_per_min[GATE_CH];
+static volatile uint32_t gate_per_max[GATE_CH];
+
+static void gate_write(uint8_t ch, bool on)
+{
+    if (ch >= GATE_CH || gate_gpio[ch] < 0)
+        return;
+    /* the PIN carries the circuit's polarity and the level above it
+     * does not -- gate.py's own rule, read from the other side */
+    gpio_set_level((gpio_num_t)gate_gpio[ch],
+                   (gate_inv[ch] ? !on : on) ? 1 : 0);
+    if (gate_level[ch] == on)
+        return;                        /* a re-statement is not an edge */
+    gate_level[ch] = on;
+    gate_edges[ch]++;
+    if (!on)
+        return;
+    uint32_t now = amy_sysclock();
+    if (gate_rises[ch]) {
+        uint32_t d = now - gate_last[ch];
+        if (!gate_per_min[ch] || d < gate_per_min[ch]) gate_per_min[ch] = d;
+        if (d > gate_per_max[ch]) gate_per_max[ch] = d;
+    } else {
+        gate_first[ch] = now;
+    }
+    gate_last[ch] = now;
+    gate_rises[ch]++;
+}
+
+/* Book an event. Every booking stands on its own -- nothing here
+ * supersedes anything -- so a caller changing its mind clears first. */
+static bool cvq_book(uint8_t kind, uint8_t ch, uint32_t when, float value)
+{
+    for (int i = 0; i < CVQ_SLOTS; i++) {
+        if (cvq[i].kind != CVQ_FREE)
+            continue;
+        cvq[i].when = when;
+        cvq[i].value = value;
+        cvq[i].ch = ch;
+        __sync_synchronize();
+        cvq[i].kind = kind;            /* last: the slot is whole before it is live */
+        return true;
+    }
+    cvq_dropped++;
+    return false;
+}
+
+/* Drained once per rendered block, on amy's render thread.
+ *
+ * DUE EVENTS FIRE IN TIME ORDER, which matters exactly when two land in
+ * one block: a gate told to rise and then fall inside 1.45 ms must not
+ * come out standing high. The inner scan only runs while something is
+ * due, so a quiet machine pays one pass of 64 slots a block -- 44k
+ * comparisons a second, against a render that has just done 64 samples
+ * of every audible oscillator. */
+static void cvq_block(void)
+{
+    uint32_t now = amy_sysclock();
+    for (;;) {
+        int best = -1;
+        for (int i = 0; i < CVQ_SLOTS; i++) {
+            if (cvq[i].kind == CVQ_FREE || !AMY_TIME_GEQ(now, cvq[i].when))
+                continue;
+            if (best < 0 || !AMY_TIME_GEQ(cvq[i].when, cvq[best].when))
+                best = i;
+        }
+        if (best < 0)
+            break;
+        uint8_t kind = cvq[best].kind, ch = cvq[best].ch;
+        float value = cvq[best].value;
+        cvq[best].kind = CVQ_FREE;
+        if (kind == CVQ_GATE)
+            gate_write(ch, value > 0.5f);
+        else
+            cv_post(ch, value);
+        cvq_fired++;
+    }
+    if (cvq_prev_hook)
+        cvq_prev_hook();
+}
+
+/* Called from start() AFTER amy_start() and BEFORE audio_tap_install(),
+ * so the tap chains onto this instead of replacing it -- amy's own
+ * startup overwrites hook slots, which midi_q.h documents at length. */
+static void cvq_install(void)
+{
+    if (amy_global.config.amy_external_block_done_hook == cvq_block)
+        return;
+    cvq_prev_hook = amy_global.config.amy_external_block_done_hook;
+    amy_global.config.amy_external_block_done_hook = cvq_block;
 }
 
 /* ------------------------------------------------------------------ */
@@ -590,6 +764,7 @@ static bool tulip_amy_start(void)
     amy_start(c);
 
     midi_q_install();   /* AFTER start: see midi_q.h */
+    cvq_install();        /* ...the jack scheduler, BEFORE the tap so it chains */
     audio_tap_install();  /* ...and the output tap, for the same reason */
     usb_gadget_amy_up();  /* ...and the USB gadget's MIDI-out and audio hooks */
     usb_input_amy_up();   /* ...and the HOST port's MIDI, in and out */
@@ -781,9 +956,11 @@ static mp_obj_t c_amy_cv_stats(void)
     uint32_t txns = cv_txns;
     uint32_t dw = cv_dac_writes, dus = cv_dac_us, dmax = cv_dac_max_us;
     uint32_t dp = cv_dac_posted, ds = cv_dac_skipped;
+    uint32_t qf = cvq_fired, qd = cvq_dropped;
     cv_scans = 0; cv_scan_fail = 0; cv_bus_us = 0; cv_scan_gap_max = 0; cv_txns = 0;
     cv_dac_writes = 0; cv_dac_us = 0; cv_dac_max_us = 0;
     cv_dac_posted = 0; cv_dac_skipped = 0;
+    cvq_fired = 0; cvq_dropped = 0;
     cv_stat_t0 = now;
     float sec = dt / 1e6f;
     mp_obj_t d = mp_obj_new_dict(0);
@@ -800,6 +977,8 @@ static mp_obj_t c_amy_cv_stats(void)
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_dac_max_us), mp_obj_new_int_from_uint(dmax));
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_dac_posted), mp_obj_new_int_from_uint(dp));
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_dac_skipped), mp_obj_new_int_from_uint(ds));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_booked_fired), mp_obj_new_int_from_uint(qf));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_booked_dropped), mp_obj_new_int_from_uint(qd));
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_seconds), mp_obj_new_float(sec));
     return d;
 }
@@ -871,6 +1050,95 @@ static mp_obj_t c_amy_cv_in(mp_obj_t ch_in)
     return mp_obj_new_float(ch >= 0 && ch < 2 ? cv_cached[ch] : 0.0f);
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_cv_in_obj, c_amy_cv_in);
+
+/* ---- the jacks on a schedule; the table and why are up at cvq_book -- */
+
+/* Tell C where a gate channel lives. python/gate.py owns the pin --
+ * it configures it lazily and low, which is what makes gate out idle
+ * low from power-on -- and calls this with the number and the polarity
+ * it has already decided, so neither is written down twice. */
+static mp_obj_t c_amy_gate_pin(size_t n, const mp_obj_t *a)
+{
+    mp_int_t ch = mp_obj_get_int(a[0]), pin = mp_obj_get_int(a[1]);
+    if (ch < 0 || ch >= GATE_CH)
+        mp_raise_ValueError(MP_ERROR_TEXT("gate channel out of range"));
+    gate_inv[ch] = (n > 2) && mp_obj_is_true(a[2]);
+    gate_gpio[ch] = (int8_t)pin;       /* last: the channel is described before it is live */
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_gate_pin_obj, 2, 3, c_amy_gate_pin);
+
+/* Set a gate NOW, from whatever task is asking. For the cases with no
+ * moment to name -- a level held by hand, and the drop an app owes on
+ * its way off screen, which must not depend on amy still rendering. */
+static mp_obj_t c_amy_gate_now(mp_obj_t ch_in, mp_obj_t on_in)
+{
+    gate_write((uint8_t)mp_obj_get_int(ch_in), mp_obj_is_true(on_in));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(c_amy_gate_now_obj, c_amy_gate_now);
+
+/* Book a gate edge for an amy millisecond; False if the table is full. */
+static mp_obj_t c_amy_gate_at(mp_obj_t ch_in, mp_obj_t when_in, mp_obj_t on_in)
+{
+    return mp_obj_new_bool(cvq_book(CVQ_GATE, (uint8_t)mp_obj_get_int(ch_in),
+                                    (uint32_t)mp_obj_get_int(when_in),
+                                    mp_obj_is_true(on_in) ? 1.0f : 0.0f));
+}
+static MP_DEFINE_CONST_FUN_OBJ_3(c_amy_gate_at_obj, c_amy_gate_at);
+
+/* ...and a CV level, in volts, against the same clock. */
+static mp_obj_t c_amy_cv_at(mp_obj_t ch_in, mp_obj_t when_in, mp_obj_t volts_in)
+{
+    require_cv(cv_dac, GP8413_ADDR);
+    return mp_obj_new_bool(cvq_book(CVQ_CV, (uint8_t)mp_obj_get_int(ch_in),
+                                    (uint32_t)mp_obj_get_int(when_in),
+                                    (float)mp_obj_get_float(volts_in) / 10.0f));
+}
+static MP_DEFINE_CONST_FUN_OBJ_3(c_amy_cv_at_obj, c_amy_cv_at);
+
+/* (level, rises, first_ms, last_ms, per_min, per_max) -- what the JACK
+ * did, in amy milliseconds. The mean period is (last - first) /
+ * (rises - 1) and is the caller's to compute, because a float is the
+ * only honest shape for it and C has no business rounding it. */
+static mp_obj_t c_amy_gate_state(mp_obj_t ch_in)
+{
+    mp_int_t ch = mp_obj_get_int(ch_in);
+    if (ch < 0 || ch >= GATE_CH)
+        mp_raise_ValueError(MP_ERROR_TEXT("gate channel out of range"));
+    mp_obj_t t[6] = {mp_obj_new_bool(gate_level[ch]),
+                     mp_obj_new_int_from_uint(gate_rises[ch]),
+                     mp_obj_new_int_from_uint(gate_first[ch]),
+                     mp_obj_new_int_from_uint(gate_last[ch]),
+                     mp_obj_new_int_from_uint(gate_per_min[ch]),
+                     mp_obj_new_int_from_uint(gate_per_max[ch])};
+    return mp_obj_new_tuple(6, t);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_gate_state_obj, c_amy_gate_state);
+
+/* Forget what a gate measured. Nothing about the pin changes. */
+static mp_obj_t c_amy_gate_reset(mp_obj_t ch_in)
+{
+    mp_int_t ch = mp_obj_get_int(ch_in);
+    if (ch < 0 || ch >= GATE_CH)
+        mp_raise_ValueError(MP_ERROR_TEXT("gate channel out of range"));
+    gate_rises[ch] = 0; gate_edges[ch] = 0;
+    gate_first[ch] = 0; gate_last[ch] = 0;
+    gate_per_min[ch] = 0; gate_per_max[ch] = 0;
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_gate_reset_obj, c_amy_gate_reset);
+
+/* Drop every booking, on both jacks. What the jacks are showing NOW
+ * stays there: this cancels the future and does not answer for the
+ * present, which is the caller's to set. */
+static mp_obj_t c_amy_cv_gate_clear(void)
+{
+    for (int i = 0; i < CVQ_SLOTS; i++)
+        cvq[i].kind = CVQ_FREE;
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_cv_gate_clear_obj, c_amy_cv_gate_clear);
 
 static mp_obj_t c_amy_ticks_ms(void)
 {
@@ -1391,6 +1659,13 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_midi_debug), MP_ROM_PTR(&c_amy_midi_debug_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_hook), MP_ROM_PTR(&c_amy_midi_hook_obj)},
     {MP_ROM_QSTR(MP_QSTR_set_cv_from_osc), MP_ROM_PTR(&c_amy_set_cv_from_osc_obj)},
+    {MP_ROM_QSTR(MP_QSTR_gate_pin), MP_ROM_PTR(&c_amy_gate_pin_obj)},
+    {MP_ROM_QSTR(MP_QSTR_gate_now), MP_ROM_PTR(&c_amy_gate_now_obj)},
+    {MP_ROM_QSTR(MP_QSTR_gate_at), MP_ROM_PTR(&c_amy_gate_at_obj)},
+    {MP_ROM_QSTR(MP_QSTR_gate_state), MP_ROM_PTR(&c_amy_gate_state_obj)},
+    {MP_ROM_QSTR(MP_QSTR_gate_reset), MP_ROM_PTR(&c_amy_gate_reset_obj)},
+    {MP_ROM_QSTR(MP_QSTR_cv_at), MP_ROM_PTR(&c_amy_cv_at_obj)},
+    {MP_ROM_QSTR(MP_QSTR_cv_gate_clear), MP_ROM_PTR(&c_amy_cv_gate_clear_obj)},
     {MP_ROM_QSTR(MP_QSTR_cv_out), MP_ROM_PTR(&c_amy_cv_out_obj)},
     {MP_ROM_QSTR(MP_QSTR_cv_present), MP_ROM_PTR(&c_amy_cv_present_obj)},
     {MP_ROM_QSTR(MP_QSTR_cv_stats), MP_ROM_PTR(&c_amy_cv_stats_obj)},

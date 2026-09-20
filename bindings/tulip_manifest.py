@@ -86,6 +86,7 @@ module("net.py", base_path=PY)
 module("clock.py", base_path=PY)
 # the card slot: mounted at /sd by fs.setup when a card answers, and
 # /sd rides the END of sys.path -- see sd.py for the whole stance
+module("gate.py", base_path=PY)
 module("sd.py", base_path=PY)
 # ...and the card, or the flash, handed to a COMPUTER over the USB
 # gadget's MSC class: share/unshare/convert. Device-only in effect (it
@@ -102,6 +103,7 @@ module("tasks.py", base_path=APPS)
 # the audio input through amy's effects, with a dry/wet blend
 module("pedals.py", base_path=APPS)
 # a light on every beat of the audio input, and a kick with it (the tracker is C)
+module("cvgate.py", base_path=APPS)
 module("tempo.py", base_path=APPS)
 # an app's own saved settings, one file per app under data/
 module("anim.py", base_path=PY)
