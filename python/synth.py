@@ -340,6 +340,91 @@ def bus_of(name):
     return _buses.get(name)
 
 
+def bus_volume(name, v=None):
+    """A tag's own level in the mix, under the master: read it with no
+    argument, set it with one. Group.volume() is this by another name;
+    settings' mixer reaches a bus whose tag has no Group behind it (a
+    bare Synth(tag=...)) through here."""
+    if v is None:
+        return _busvols.get(name, 1.0)
+    _busvols[name] = float(v)
+    # the bus it HOLDS, never one allocated for the ask: a mixer slider
+    # dragged after its app quit must not hand a dead name a fresh bus
+    b = _buses.get(name)
+    if b is not None:
+        _send(bus=b, volume=_MASTER[0] * _busvols[name])
+
+
+def _waves_in(patch):
+    """Every wave code in a patch string: `v0w12a10Z` -> [12]. The
+    wire's own grammar, one letter then digits, so no amy import."""
+    out = []
+    i, n = 0, len(patch)
+    while i < n:
+        if patch[i] == "w":
+            j = i + 1
+            while j < n and "0" <= patch[j] <= "9":
+                j += 1
+            if j > i + 1:
+                out.append(int(patch[i + 1:j]))
+            i = j
+        else:
+            i += 1
+    return out
+
+
+def listens(a):
+    """Whether one allocation READS THE AUDIO INPUT: an Oscs index that
+    has been told wave=AUDIO_IN0/1 (pedals' shape), or a Synth whose
+    patch string carries that wave code. Read off the registry's own
+    record rather than asked of amy, so it answers on web too."""
+    ins = (amy.AUDIO_IN0, amy.AUDIO_IN1)
+    if a.kind == "oscs":
+        for d in a._last.values():
+            if d.get("wave") in ins:
+                return True
+        return False
+    if a.kind in ("synth", "adopted"):
+        ps = getattr(a, "_config", {}).get("patch_string")
+        if ps:
+            for w in _waves_in(ps):
+                if w in ins:
+                    return True
+    return False
+
+
+def mixer():
+    """The mixer's rows: one per tag holding a bus, in first-allocation
+    order, each a dict -- name, bus, volume (the tag's own level, under
+    the master), owner (the bar name the host stamped on it, or None
+    for the prompt's), muted (everything under the tag is muted, which
+    is what a backgrounded app looks like) and input (something under
+    the tag listens to the audio input). Bus 0 is not a row: it is the
+    machine's shared bus and the master IS its level."""
+    rows = []
+    seen = []
+    for name in tags():
+        b = _buses.get(name)
+        if b is None:
+            continue
+        held = owned(name)
+        seen.append(name)
+        rows.append({"name": name, "bus": b,
+                     "volume": _busvols.get(name, 1.0),
+                     "owner": held[0].owner if held else None,
+                     "muted": bool(held) and all(a.muted for a in held),
+                     "input": any(listens(a) for a in held)})
+    # a Group that asked for its bus and has allocated nothing under it
+    # yet (bus() or volume() before its first Synth) -- still a bus
+    extra = [(b, n) for n, b in _buses.items() if n not in seen]
+    extra.sort()
+    for b, name in extra:
+        rows.append({"name": name, "bus": b,
+                     "volume": _busvols.get(name, 1.0), "owner": None,
+                     "muted": False, "input": False})
+    return rows
+
+
 def _apply_master():
     """Re-derive every bus's mixdown volume from master * its group's
     own level. Bus 0 has no group, so it gets the master straight."""
@@ -2032,10 +2117,8 @@ class Group:
         """This group's level in the final mix: its bus volume, scaled
         under the machine master. Sequenced notes, live sends and raw
         oscs all ride it, with no per-synth bookkeeping."""
-        _busvols[self.name] = float(v)
-        b = _bus_for(self.name)
-        if b is not None:
-            _send(bus=b, volume=_MASTER[0] * _busvols[self.name])
+        _bus_for(self.name)      # allocated on first ask, so this works
+        bus_volume(self.name, v)  # on an app that has not played yet
 
     def fx(self, **kw):
         """Effects for THIS group alone — reverb=[...], chorus=[...],

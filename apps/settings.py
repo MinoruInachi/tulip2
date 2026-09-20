@@ -49,6 +49,10 @@ import wifi
 import synth
 import ui
 import update
+try:
+    import c_usb            # the gadget port: device only
+except ImportError:
+    c_usb = None
 
 # The blurb's ceiling, and it is the SERVER's — a field that let you
 # type past what the service will take is a save that fails after the
@@ -406,6 +410,150 @@ class Settings(ui.App):
             vol_lbl.set_text("%.2f   (1.00 is unity)" % value)
             synth.send(volume=value)
         vol.callback = set_vol
+
+        # ------------------------------------------------------ the mixer
+        #
+        # ONE ROW PER BUS, DRAWN FROM THE REGISTRY: every app that makes a
+        # sound holds a bus (synth.py's rule), so what is playing on this
+        # machine is a question the registry answers and the page only
+        # draws. A slider per row is that app's own level under the
+        # master above -- Group.volume() from a settings page -- and the
+        # LED on the left is green while something under the tag LISTENS
+        # to the audio input (pedals' AUDIO_IN0/1 oscs), which is the one
+        # fact about a bus you cannot hear: a silent pedalboard and a
+        # quiet one look the same.
+        #
+        # It is polled, not pushed: synth.py has no callback for "a bus
+        # was allocated" and should not grow one for a settings page.
+        # The set of (name, bus) is compared on a slow cadence while the
+        # tab is up; a change REBUILDS the rows (from frame(), never from
+        # a handler -- the taskbar tab's rule), and anything else is a
+        # value written into a widget that already exists.
+        MIX_Y = 126
+        MIX_TOP = MIX_Y + 28
+        MIX_ROW = 34
+        MIX_COL = (PAGE_W - 40) // 2
+        MIX_PER_COL = (PAGE_H - MIX_TOP - 4) // MIX_ROW
+        synth_p.add(surfer.label("apps on the mixer", 20, MIX_Y, ACC,
+                                 FONT_MID))
+        mix_note = surfer.label("", 230, MIX_Y + 4, DIM, FONT_SMALL)
+        synth_p.add(mix_note)
+        GREEN = surfer.rgb(70, 240, 120)
+        mix = {"nodes": [], "key": None, "sliders": {}, "leds": {},
+               "vals": {}, "shown": {}, "rects": {}, "n": 0, "bus0": None}
+
+        def mix_monitor():
+            """the USB monitor: the computer's audio added straight onto
+            bus 0, which is the one input path no app's tag can own"""
+            try:
+                return bool(c_usb is not None and c_usb.audio_monitor()[0])
+            except Exception:
+                return False
+
+        def mix_set(name, v):
+            value = round(v * 2.0, 2)       # the master's throw: unity mid
+            mix["vals"][name] = value
+            synth.bus_volume(name, value)
+            l = mix["shown"].get(name)
+            if l is not None:
+                l.set_text("%.2f" % value)
+
+        def mix_build(rows):
+            for n in mix["nodes"]:
+                (n.node if hasattr(n, "node") else n).destroy()
+            mix["nodes"] = []
+            mix["sliders"] = {}
+            mix["leds"] = {}
+            mix["shown"] = {}
+            mix["vals"] = {}
+            mix["rects"] = {}       # each slider, in SCREEN coords, for a test
+
+            def put(n):
+                synth_p.add(n)
+                mix["nodes"].append(n)
+                return n
+
+            # bus 0 first: the prompt, a MIDI keyboard, amy's defaults --
+            # no slider, because the master above IS its level
+            y = MIX_TOP
+            led = put(surfer.led(22, y + 9, GREEN))
+            mix["bus0"] = led
+            led.value = mix_monitor()
+            put(surfer.label("shared bus 0", 46, y + 8, INK, FONT_SMALL))
+            put(surfer.label("the prompt, MIDI keyboards, amy's defaults;"
+                             " the master is its level", 150, y + 8, DIM,
+                             FONT_SMALL))
+            i = 1
+            for r in rows[:2 * MIX_PER_COL - 1]:
+                col, k = divmod(i, MIX_PER_COL)
+                x = 20 + col * MIX_COL
+                y = MIX_TOP + k * MIX_ROW
+                name = r["name"]
+                led = put(surfer.led(x + 2, y + 9, GREEN))
+                led.value = r["input"]
+                mix["leds"][name] = led
+                put(surfer.label(name[:16], x + 26, y + 8, INK, FONT_SMALL))
+                sub = "bus %d" % r["bus"]
+                if r["muted"]:
+                    sub += ", muted"
+                put(surfer.label(sub, x + 160, y + 8, DIM, FONT_SMALL))
+                sl = put(surfer.slider(x + MIX_COL - 226, y + 4, 190, 26))
+                sl.value = min(1.0, r["volume"] / 2.0)
+                sl.callback = (lambda v, n=name: mix_set(n, v))
+                mix["sliders"][name] = sl
+                mix["rects"][name] = (TAB_X + x + MIX_COL - 226,
+                                      TAB_Y + TAB_H + y + 4, 190, 26)
+                mix["vals"][name] = r["volume"]
+                mix["shown"][name] = put(surfer.label(
+                    "%.2f" % r["volume"], x + MIX_COL - 32, y + 8, INK,
+                    FONT_SMALL))
+                i += 1
+            if not rows:
+                mix_note.set_text("nothing else is playing - a green light "
+                                  "means that app hears the audio input")
+            else:
+                mix_note.set_text("%d app%s on %d of 15 buses; green means"
+                                  " it hears the audio input"
+                                  % (len(rows), "" if len(rows) == 1
+                                     else "s", len(rows)))
+
+        def mix_show():
+            """rebuild when the SET of buses moved; refresh the rest"""
+            rows = synth.mixer()
+            key = tuple((r["name"], r["bus"], r["muted"]) for r in rows)
+            if key != mix["key"]:
+                mix["key"] = key
+                mix_build(rows)
+                return
+            if mix["bus0"] is not None:
+                mix["bus0"].value = mix_monitor()
+            for r in rows:
+                name = r["name"]
+                led = mix["leds"].get(name)
+                if led is not None:
+                    led.value = r["input"]
+                # an app moving its own volume (a fade, a knob) shows
+                # here; a slider mid-drag is left alone, since the value
+                # it just reported is the one the registry holds
+                if abs(mix["vals"].get(name, r["volume"]) - r["volume"]) > 0.005:
+                    mix["vals"][name] = r["volume"]
+                    sl = mix["sliders"].get(name)
+                    if sl is not None:
+                        sl.value = min(1.0, r["volume"] / 2.0)
+                    l = mix["shown"].get(name)
+                    if l is not None:
+                        l.set_text("%.2f" % r["volume"])
+
+        def mix_frame():
+            mix["n"] += 1
+            if self.tabs.value != PAGE_INDEX["synth"]:
+                return
+            if mix["n"] % 20 == 0:
+                mix_show()
+        self.mix_show = mix_show
+        self.mix_frame = mix_frame
+        self.mix = mix
+        mix_show()
 
         # ------------------------------------------------- the backlight
         #
@@ -1127,10 +1275,6 @@ class Settings(ui.App):
         # None of it exists on the desktop or the web, and every section
         # says so rather than drawing dead controls. The gadget column is
         # the left half, the two reports the right.
-        try:
-            import c_usb
-        except ImportError:
-            c_usb = None
         DV_X, DR_X = 24, 540
         dev_p.add(surfer.label("Tulip USB devices", DV_X, 8, INK, FONT_MID))
         usb_rows = (("usb_cdc", "Serial (CDC) - REPL"),
@@ -1449,6 +1593,8 @@ class Settings(ui.App):
                 self._world_show()
             elif self._tab_was == PAGE_INDEX["devices"]:
                 self.dev_opened()
+            elif self._tab_was == PAGE_INDEX["synth"]:
+                self.mix_show()
         # THE FOCUSED FIELD ALONE gets the keyboard. `ti.key()` types
         # whether or not the caret is drawn — focus is a display flag,
         # not a filter — so feeding every field here is how one
@@ -1459,6 +1605,7 @@ class Settings(ui.App):
         self.wifi_frame()
         self.upd_frame()
         self.dev_frame()
+        self.mix_frame()
         if self.reboot_armed[0]:
             self.reboot_armed[0] -= 1
             if not self.reboot_armed[0]:

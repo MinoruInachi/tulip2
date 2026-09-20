@@ -249,6 +249,51 @@ check("reboot arms rather than firing", ui.current() is scr)
 tap(ui.W - 380 + 55, 14 + 16)
 check("...and the app is still up afterwards", ui.current() is scr)
 
+# ---- the mixer on the synth tab --------------------------------------
+#
+# The rows come off synth.py's registry, so the test makes an app's
+# worth of sound the way an app would -- a Group, an Oscs block, one
+# index told wave=AUDIO_IN0 (pedals' shape) -- and asks the page what
+# it drew. The slider is driven through surfer's touch queue, because
+# a callback bound to the wrong row looks identical in a screenshot.
+import synth                    # noqa: E402
+import amy                      # noqa: E402
+mapp = scr.owner
+tabs.value = 2
+mapp.mix_show()
+n0 = len(mapp.mix["sliders"])
+snd = synth.Group("mixtest")
+blk = snd.Oscs(2)
+mapp.mix_show()
+check("an app that allocates gets a mixer row",
+      "mixtest" in mapp.mix["sliders"], str(list(mapp.mix["sliders"])))
+row = [r for r in synth.mixer() if r["name"] == "mixtest"]
+check("...on its own bus, at unity, not listening",
+      row and row[0]["bus"] == synth.bus_of("mixtest")
+      and row[0]["volume"] == 1.0 and not row[0]["input"], str(row))
+blk.send(0, wave=amy.AUDIO_IN0, vel=1.0)
+mapp.mix_show()
+row = [r for r in synth.mixer() if r["name"] == "mixtest"]
+check("an AUDIO_IN osc lights the row's input flag",
+      row and row[0]["input"] and "mixtest" in mapp.mix["leds"], str(row))
+# the slider, where the page says it put it (surfer nodes cannot be
+# walked from Python -- taskbar.layout()'s answer)
+sx, sy, sw, sh = mapp.mix["rects"]["mixtest"]
+tap(sx + sw - 10, sy + sh // 2)
+check("a tap on the row's slider moves that bus's volume",
+      abs(synth.bus_volume("mixtest") - 1.0) > 0.3,
+      "volume %r" % synth.bus_volume("mixtest"))
+snd.volume(0.5)
+mapp.mix_show()
+check("...and an app moving its own level shows on the page",
+      mapp.mix["vals"].get("mixtest") == 0.5,
+      "%r" % mapp.mix["vals"].get("mixtest"))
+snd.release()
+mapp.mix_show()
+check("a released app's row goes",
+      "mixtest" not in mapp.mix["sliders"]
+      and len(mapp.mix["sliders"]) == n0, str(list(mapp.mix["sliders"])))
+
 # ---- the update tab --------------------------------------------------
 #
 # Through the NET-FREE seam: `upd_checked` is exactly what check()'s
