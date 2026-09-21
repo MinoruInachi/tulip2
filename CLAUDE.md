@@ -5801,6 +5801,80 @@ top because the signal is there has to be distinguishable from one
 pinned because the converter gave up, which is where a 1V/oct
 quantizer's top octaves land.
 
+### ...and then AMY grew note outputs, and the scheduler stopped being ours
+
+**A SYNTH CAN SEND ITS NOTES TO THE JACKS ITSELF** -- shorepine/amy#1172,
+`note_output` -- so the booking table above is no longer the only way to
+get an exact edge. `apps/cvnote.py` is the same scale with nothing
+booked at all:
+
+```python
+amy.send(synth=n, note_output='%d,0,2' % amy.NOTE_OUTPUT_CV_GATE)
+```
+
+and then ordinary notes, played through the C sequencer. amy turns each
+note-on into 1V/oct on one control output and a gate on another, from
+its own render thread, and **no Python is in the path** -- not the
+frame, not a lookahead, not a booking.
+
+**THE PIN IS PINNED TO AN UNMERGED BRANCH.** `amy` currently points at
+`synth-control-outputs`, not a release. That is deliberate and it is the
+first thing to check if a build behaves oddly after a submodule update.
+
+**The board's half of the contract is ONE FUNCTION**, `cv_output_hook`
+in `drivers/amy_p4.c`. amy hands over an index into a flat list of
+control outputs and a VOLTAGE, and holds no opinion about what one
+physically is; this is the only place that knows 0 and 1 are the
+GP8413's jacks and 2 is the ULN2003A on GPIO 2. A gate is a control
+output driven to a voltage, which is why the pins sit in the same list
+as the DACs and why asking for a gate on a CV jack costs nothing to
+support. `gate.py` still owns configuring that pin lazily and low, and
+reports the number through `c_amy.gate_pin()` -- so an app that never
+touches the gate leaves the driver's channel at -1 and the boot-low
+bargain survives amy driving it.
+
+**IT IS AN ECHO, NOT A DIVERSION.** The synth's own voices play as they
+always did and the note ALSO goes out, so cvnote is a real Juno patch
+you can hear while it drives the rack. A synth that should be silent
+inside AMY is simply one you never gave voices to. cvnote's `internal
+sound` button is therefore the group's BUS VOLUME and deliberately not
+the note output: muting the sound and stopping the CV are different
+questions.
+
+**A LOST NOTE-OFF USED TO STRAND THE GATE FOR EVER, and it is the most
+useful thing this app found.** Reported from a real modular: press
+`gate length` and the rack holds a note that nothing can clear. A
+rewrite clears each sequencer slot before writing it, so a rewrite
+landing while a note sounds wipes the note-off that was scheduled in
+one of them -- and a note whose note-off never arrives stays on amy's
+held-note stack, so the gate stays up, so every later note-on finds a
+note held and raises no edge at all. The pattern plays on, silently,
+with the jack stuck high. Measured: `Synth.all_off()` did not clear it
+and neither did `RESET_ALL_NOTES`.
+
+Fixed in amy (panic has to reach a note output or it is not panic, and
+a repeated note-on now retriggers rather than stacking a duplicate) and
+guarded here: **every rewrite and every teardown in cvnote ends with an
+all-notes-off**, `send(vel=0)`, which is amy's own spelling for it and
+the one shape that reaches a note output. Verified on the board, ten
+`gate length` presses and six back-to-back stop/starts with no stuck
+gate.
+
+**BOTH APPS STAY.** cvgate books every edge from Python into the table
+in `amy_p4.c`; cvnote books nothing. Run them one after the other on
+the same scope and the difference is the argument: both are exact, and
+only one of them needs tulip5 to own a scheduler. What cvgate still has
+that cvnote does not is the MANUAL mode -- a held level on either jack
+-- which is what to reach for when a circuit is the suspect rather than
+the timing.
+
+**`note_output.c` IS A NEW AMY SOURCE AND THREE BUILD LISTS NAME THEM
+ONE BY ONE** (`micropython.cmake`, `bindings/tulip5/micropython.mk` and
+the desktop `Makefile`). Leaving it out links with four undefined
+references rather than failing anywhere useful; the same omission bit
+amy's own Godot and Windows builds. Any amy source added upstream needs
+all three.
+
 ## midicontrol
 
 `apps/midicontrol.py` is ten faders and ten knobs that send MIDI CC —

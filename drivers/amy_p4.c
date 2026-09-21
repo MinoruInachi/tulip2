@@ -439,6 +439,47 @@ static void cvq_install(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* AMY'S OWN NOTE OUTPUTS LAND HERE (shorepine/amy#1172).
+ *
+ * amy can send a SYNTH's note events to a control output instead of --
+ * or as well as -- its oscillators: 1V/oct plus a gate, or a MIDI
+ * channel. What it hands over is an index into a flat list of control
+ * outputs and a VOLTAGE, and it deliberately holds no opinion about
+ * what one of them physically is. This function is the whole of this
+ * board's half of that contract:
+ *
+ *     0, 1   the GP8413's two CV jacks
+ *     2      gate out -- the ULN2003A cascade on GPIO 2 (python/gate.py)
+ *     3      a second gate on GPIO 48, if anyone ever wires one
+ *
+ * A GATE IS A CONTROL OUTPUT DRIVEN TO A VOLTAGE, which is why the two
+ * pins sit in the same list as the two DACs, and why asking for a gate
+ * on a CV jack (`note_output=1,0,1`) costs nothing to support -- it
+ * just lands on the other branch. amy only ever sends 0 or the gate
+ * voltage it was configured with, so the threshold is anywhere between
+ * them; 1 V is clear of both.
+ *
+ * It runs on amy's render thread as the note event is applied, which is
+ * the point: the edge lands at block resolution rather than at the
+ * frame rate a Python caller can promise. A gpio_set_level is ~100 ns
+ * and cv_post is a flag and a notify, which is the budget the hook is
+ * documented to have.
+ *
+ * WHICH PIN IS GATE 0 IS STILL PYTHON'S. gate.py configures it lazily
+ * and low and reports the number through c_amy.gate_pin(); an app that
+ * has never touched the gate leaves gate_gpio[] at -1 and gate_write()
+ * does nothing, which is what keeps the boot-low bargain intact even
+ * with amy driving.
+ */
+static void cv_output_hook(uint8_t channel, float volts)
+{
+    if (channel < 2)
+        cv_post(channel, volts / 10.0f);
+    else if (channel < 2 + GATE_CH)
+        gate_write(channel - 2, volts >= 1.0f);
+}
+
+/* ------------------------------------------------------------------ */
 /* CV in: ADS1015 poll task -> cached floats -> AMY coef hook         */
 
 /* ADS1015 config-register recipe (matches the amyboard values):
@@ -760,6 +801,9 @@ static bool tulip_amy_start(void)
         c.amy_external_render_hook = cv_render_hook;
     if (cv_adc)
         c.amy_external_coef_hook = cv_coef_hook;
+    /* ...and amy's note outputs, unconditionally: a gate is a GPIO and
+     * wants no CV chip to have answered a probe. */
+    c.amy_external_cv_output_hook = cv_output_hook;
 
     amy_start(c);
 

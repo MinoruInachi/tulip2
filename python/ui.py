@@ -579,7 +579,7 @@ FROZEN_MODULES = ("amy", "amyboard", "amyload", "anim", "appdata", "appicon",
                   "appshot", "art",
                   "atlas",
                   "audioview", "beatexport", "bt", "clock", "editor", "files",
-                  "cvgate", "cvscope", "fontshow", "forest",
+                  "cvgate", "cvnote", "cvscope", "fontshow", "forest",
                   "friend", "gamma9001", "gate", "isostage", "lowpoly", "midi",
                   "midicontrol", "midimon",
                   "music", "nes", "nodes", "net", "padtest", "paint", "parallax",
@@ -715,7 +715,7 @@ def modules():
 # python/edit.py. This list is the escape hatch for a module the scan
 # cannot judge, which is exactly that case.
 FROZEN_APPS = ("amyboard", "amyload", "atlas", "audioview", "cvgate",
-               "cvscope",
+               "cvnote", "cvscope",
                "editor", "files",
                "fontshow", "forest", "friend", "gamma9001", "isostage",
                "lifetv", "lowpoly",
@@ -2629,8 +2629,8 @@ LAUNCHER_GROUPS = (
     # friend is deliberately NOT in Dev: writing an app by asking for
     # one is the machine's front door, not a developer tool, so it sits
     # on the root panel with settings and world.
-    ("Dev", ("amyload", "atlas", "cvgate", "cvscope", "editor", "pixie",
-             "ssh",
+    ("Dev", ("amyload", "atlas", "cvgate", "cvnote", "cvscope", "editor",
+             "pixie", "ssh",
              "tasks")),
 )
 

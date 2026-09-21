@@ -68,6 +68,7 @@ set(AMY_SOURCES
     ${AMY_DIR}/src/interp_partials.c
     ${AMY_DIR}/src/midi_mappings.c
     ${AMY_DIR}/src/cv_trigger.c
+    ${AMY_DIR}/src/note_output.c
 )
 # AMY_WAVETABLE is amy's wavetable-oscillator feature flag; INTERFACE so
 # every target that compiles amy sources sees the same value (see NOTE).
