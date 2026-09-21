@@ -5739,6 +5739,68 @@ were written before the jacks were wired. A backwards one looks
 exactly like a circuit that does not work, and the scope on gate out
 is what settles it.
 
+### ...and `cvscope` is the machine looking at its own jacks
+
+`apps/cvscope.py` is CV in 1, CV in 2 and gate in on ONE scrolling
+voltage axis -- cyan, amber and green -- over a window of 2 to 30
+seconds. It is audioview's shape and its measurements: one column per
+step written into an image used as a RING, the scroll being the
+layer's own `set_offset`, and **nothing damaged**, because a band
+shift is one DMA that slides what is already composed and asks for
+only the newly exposed sliver -- damaging as well is the difference
+between 3 ms a frame and 31.
+
+Four decisions, and each is a thing the first version got wrong or
+would have lied about:
+
+- **THE GATE IS DRAWN AS THE VOLTAGE IT IS**, low on 0 V and high on
+  +5 V, on the same axis as the CV traces rather than in a lane of its
+  own. That is what a gate is on a patch cable, and it means gate out
+  looped into CV in 2 puts one signal on two traces that land on top
+  of each other -- which is most of what anybody opens this for, and
+  is exactly what a separate lane would make impossible to see.
+  **The cost is that two traces at one voltage are ONE trace**, the
+  last drawn, and nothing in the app can fix it: an Image is
+  write-only from Python, so there is no pixel to read back and blend.
+  The readouts carry all three numbers whatever the plot shows, which
+  is why they are up there in each trace's own colour -- and it is not
+  a corner case, since with nothing patched both CV inputs float at
+  about **+1.12 V** (measured on the bench, 2026-09-19; not zero), so
+  a fresh open has them exactly coincident.
+- **A COLUMN IS ONE FRAME AND THE APP SAYS SO.** This is a 60 Hz view
+  of an ADC that scans at 250 Hz and of a gate that can move far
+  faster than either. The CV traces are drawn as a LINE from the
+  previous column's row to this one's, so a ramp reads as a ramp; what
+  they cannot show is a wiggle entirely between two frames. **The gate
+  has an exact answer and uses it**: its handler is an interrupt, so a
+  pulse far narrower than a frame is still COUNTED, and a column whose
+  edge count moved while its level did not is drawn full height
+  between the rails -- the honest picture of "something happened here
+  that this axis cannot resolve" rather than a flat line.
+- **READING A LINE IS NOT WATCHING IT**, which split `gate.py`'s
+  `_in_pin()` in two. An input with no cable on it floats, and a
+  floating pin with a soft interrupt armed makes an edge every time it
+  drifts past the threshold -- a way to make the machine crawl while
+  looking like the app is broken. `read()` configures the pin and
+  stops; `edges()` is what subscribes, because counting edges is what
+  a subscription is FOR; `watching()` is the question, so an app keeps
+  no second opinion about a pin it does not own. cvgate's own opt-in
+  button goes through the same door now.
+- **THE GRATICULE IS LAID DOWN ACROSS THE WHOLE RING AT BUILD**, not
+  drawn a column at a time as the timeline arrives. Per-column is
+  right while data is flowing and wrong for the first ten seconds
+  after the app opens: an empty black rectangle is indistinguishable
+  from a scope that is not working, and this one cannot tell you
+  otherwise, because on a quiet patch every trace is legitimately
+  flat.
+
+**The axis is +/-5 V and the ADC is not.** The jack is safe to +/-10 V
+and the ADS1015 only RESOLVES to about +6.3, so a sample at or past
+that is clamped to the rail AND drawn in red -- a trace pinned at the
+top because the signal is there has to be distinguishable from one
+pinned because the converter gave up, which is where a 1V/oct
+quantizer's top octaves land.
+
 ## midicontrol
 
 `apps/midicontrol.py` is ten faders and ten knobs that send MIDI CC —

@@ -89,6 +89,7 @@ CH = 0                         # gate out's channel in C's table
 _pin_out = None
 _pin_in = None
 _routed = False                # has C been told where the pin is?
+_watching = False              # ...and is the input's IRQ armed?
 _level = False                 # the fallback's idea of the level
 _edges = [0, 0]                # in: count, ticks_ms of the most recent one
 
@@ -150,17 +151,41 @@ def _edge(_p):
 
 
 def _in_pin():
+    """The input pin, configured and NOT subscribed to.
+
+    READING A LINE IS NOT WATCHING IT, and the split is the whole
+    reason this is two functions. An input with no cable on it FLOATS,
+    and a floating pin with a soft interrupt armed produces an edge
+    every time it drifts past the threshold -- each one scheduling a
+    Python handler, which is a way to make the machine crawl while
+    looking like the app is broken. A scope wants to SEE that line,
+    floating and all, without subscribing to every wobble of it."""
     global _pin_in
     if _pin_in is None:
         _need()
         _pin_in = Pin(PIN_IN, Pin.IN)
+    return _pin_in
+
+
+def _watch_in():
+    """...and the same pin with the edge handler armed, once."""
+    global _watching
+    p = _in_pin()
+    if not _watching:
         # A gate ARRIVING is a falling edge where the Darlington
         # inverts, so which edge to watch follows the flag rather than
         # being written down twice.
-        _pin_in.irq(handler=_edge,
-                    trigger=Pin.IRQ_FALLING if IN_INVERTS
-                    else Pin.IRQ_RISING)
-    return _pin_in
+        p.irq(handler=_edge,
+              trigger=Pin.IRQ_FALLING if IN_INVERTS else Pin.IRQ_RISING)
+        _watching = True
+    return p
+
+
+def watching():
+    """Is the edge handler armed? One way -- unarming would mean
+    dropping the IRQ, and there is nothing to gain from a switch that
+    can leave a half-configured pin behind."""
+    return _watching
 
 
 def out(on=None):
@@ -250,7 +275,11 @@ def pulse(ms=10):
 
 
 def read():
-    """Is a gate present at the input, right now?"""
+    """Is a gate present at the input, right now?
+
+    Configures the pin and stops there -- see `_in_pin`. `edges()` is
+    the call that subscribes, because counting edges is what a
+    subscription is for."""
     v = bool(_in_pin().value())
     return (not v) if IN_INVERTS else v
 
@@ -261,7 +290,7 @@ def edges():
     A clock input is a count that moves; the timestamp is what turns
     two of them into a tempo. Both are read straight out of the
     handler's slot, so neither costs an I/O."""
-    _in_pin()                  # arm it on the first ask, like read()
+    _watch_in()                # subscribing is what edges() is FOR
     return (_edges[0], _edges[1])
 
 

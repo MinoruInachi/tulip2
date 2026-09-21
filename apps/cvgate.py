@@ -34,6 +34,27 @@ polling its own gate at frame rate could only ever re-quantise the
 period to the frame it just escaped, and would report 513 for a gate
 that was on 500 all along.
 
+**IT KEEPS RUNNING WHEN YOU SWITCH AWAY FROM IT**, and that is the
+app model's own divide rather than a special case: a music box plays
+on while you go and look at something else, and a game stops. This is
+a SIGNAL GENERATOR -- the whole reason its edges went into C is that
+they do not need an app on screen -- so it belongs on the music box's
+side, and the first version was on the wrong one. It stopped itself in
+`deactivate`, which meant opening `cvscope` to LOOK at the pattern was
+the one action guaranteed to end it.
+
+That takes a machine timer, not a frame. A backgrounded app's `frame()`
+is never called, so booking from there runs the table dry one
+lookahead later however faithful the bookings are; `task.every` is the
+MACHINE's timer -- wall clock, machine scope, runs while you are
+hidden -- which is what task.py is for and what `self.ui.after` is
+deliberately not. `frame()` is left with the drawing, which is the
+only part that needs to be on screen to matter.
+
+Quitting is still silence. `closing` cancels the timer, drops the
+bookings and puts both jacks back, because C does not care that the
+app that booked them has gone.
+
 Manual mode (stop it) is the other half and is what to reach for first
 on a bench: a held level on either jack is what a meter reads, and a
 circuit that does nothing at DC has no business being scoped.
@@ -43,6 +64,7 @@ import sys
 import surfer
 
 import gate
+import task
 import ui
 
 W, H = ui.W, ui.APP_H
@@ -73,6 +95,13 @@ GAP_MS = 80
 # budget a booking asks of Python: get there before the moment does.
 LOOKAHEAD_MS = 300
 
+# ...and how often the machine timer tops the table up. A third of the
+# lookahead, so two topping-ups can be missed entirely before a single
+# edge is. It is polled from the host tick like everything else, so the
+# floor is a frame -- what the timer buys is not a finer cadence, it is
+# running AT ALL while this app is off screen.
+BOOK_MS = 100
+
 _tulip = sys.modules.get("tulip")
 
 
@@ -98,13 +127,13 @@ class Cvgate(ui.App):
         self.channel = 0                 # CV out 1
         self.rate = 1                    # index into RATES
         self.running = False
-        self.was_running = False
         self.t0 = 0                      # amy ms of step 0
         self.booked = 0                  # steps handed to C so far
         self.idx = 0                     # ...and the one sounding NOW
         self.volts = 0.0
         self.gate_on = False
         self.lost = 0                    # bookings the table refused
+        self.booker = None               # the MACHINE timer that books
         self.shown = {}                  # what each label last drew
 
         # -- the two jacks, each with its own readout ------------------
@@ -250,6 +279,9 @@ class Cvgate(ui.App):
         self.lost = 0
         self.running = True
         self._book_ahead()
+        # THE MACHINE'S TIMER, not the screen's: `self.ui.after` freezes
+        # with the app and this must not. See the module docstring.
+        self.booker = task.every(BOOK_MS, self._book_ahead)
         self._say("running at %d ms a step, booked %d ms ahead"
                   % (RATES[self.rate], LOOKAHEAD_MS))
 
@@ -259,6 +291,8 @@ class Cvgate(ui.App):
         gate has to be dropped by hand after it. The other order leaves
         a booked rise to put it straight back up."""
         self.running = False
+        task.cancel(self.booker)
+        self.booker = None
         gate.clear()
         self._set_gate(False)
         if msg:
@@ -279,17 +313,18 @@ class Cvgate(ui.App):
             self._say("%d ms a step when it runs" % RATES[self.rate])
 
     def _watch(self):
-        """Arm gate in. One way: unarming would mean dropping the IRQ,
-        and there is nothing to gain from a switch that can leave a
-        half-configured pin behind."""
+        """Arm gate in -- `gate.edges()` is what subscribes, and the
+        module tracks whether it has, so this app does not keep a
+        second opinion about a pin it does not own."""
         if not self.gate_ok:
             self._say("no GPIO on this build")
             return
-        if self.watching:
+        if gate.watching():
             self._say("already watching -- patch gate out to gate in")
             return
-        self.watching = True
         gate.reset()
+        gate.edges()               # the subscription
+        self.watching = True
         self._say("watching gate in on GPIO %d" % gate.PIN_IN)
 
     def _hold(self, on):
@@ -331,12 +366,17 @@ class Cvgate(ui.App):
     def _book_ahead(self):
         """Every step that starts inside the lookahead, and no more.
 
-        A booking is ABSOLUTE, so this can run whenever the frame gets
-        to it: early costs nothing and the only failure is being late,
-        which LOOKAHEAD_MS is sized against. The while loop is bounded
-        by the horizon rather than by a count, so a frame that was
-        stalled for 200 ms catches the table up in one pass instead of
-        dropping the steps it slept through."""
+        A booking is ABSOLUTE, so this can run whenever the machine
+        timer gets to it: early costs nothing and the only failure is
+        being late, which LOOKAHEAD_MS is sized against. The while loop
+        is bounded by the horizon rather than by a count, so a tick
+        that was stalled for 200 ms catches the table up in one pass
+        instead of dropping the steps it slept through."""
+        if not self.running:
+            # It is a MACHINE timer: it outlives this app's frame, its
+            # activate and — if `closing` were ever to miss it — this
+            # app. Saying so here is the belt to cancel()'s braces.
+            return False
         horizon = gate.ticks_ms() + LOOKAHEAD_MS
         while _ahead(self.t0 + self.booked * RATES[self.rate], horizon) <= 0:
             self._book(self.booked)
@@ -395,27 +435,25 @@ class Cvgate(ui.App):
     # -- hooks --------------------------------------------------------
 
     def frame(self):
-        if self.running:
-            self._book_ahead()
+        # DRAWING ONLY. The booking is on a machine timer, because this
+        # app's frame stops being called the moment you switch away and
+        # the pattern must not stop with it -- which, before that split,
+        # made opening cvscope to LOOK at the pattern the one action
+        # guaranteed to end it.
         self._draw()
         return True
 
-    def activate(self):
-        if self.was_running and not self.running:
-            self._toggle()
-        self.was_running = False
-
-    def deactivate(self):
-        # A gate left high while you are off reading a scope is a stuck
-        # note on whatever is patched to it -- and the bookings would
-        # go on driving it, since C does not care which app is up.
-        self.was_running = self.running
-        if self.running:
-            self._stop()
+    # No activate/deactivate hooks, and their absence is the design: a
+    # signal generator has nothing to take back on the way in and
+    # nothing to hand over on the way out. What runs it is the machine's
+    # timer and a table in C, neither of which cares what is on screen.
 
     def closing(self):
-        if self.gate_ok:
-            self._stop()
+        # UNCONDITIONAL, because what has to be taken back is the
+        # MACHINE timer and a table in C, and neither of them is going
+        # to notice that the app which booked them has gone. Quit means
+        # silence here exactly as it does for a music box.
+        self._stop()
         try:
             self._set_cv(0.0)
         except Exception:
