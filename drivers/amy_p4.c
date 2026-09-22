@@ -482,6 +482,13 @@ static void cvq_install(void)
  * pitch (rewritten on a legato release) both fail to promise. */
 #define NOTE_OUT_PHANTOM 2
 #define NOTE_OUT_CH (2 + GATE_CH + NOTE_OUT_PHANTOM)
+/* amy refuses a channel at or past AMY_MAX_CV_OUT with a stderr line
+ * per note -- on this board a UART print inside the audio path -- and
+ * the first cut shipped with the phantoms past it, so neither sounded
+ * stamp ever landed. The build sets it (micropython.cmake); this is
+ * the check that the two lists agree. */
+_Static_assert(NOTE_OUT_CH <= AMY_MAX_CV_OUT,
+               "AMY_MAX_CV_OUT must cover the phantom control outputs");
 
 /* WHEN AMY EXECUTED A NOTE, per control output. This hook runs on the
  * render thread as the note event is APPLIED, which makes it the one

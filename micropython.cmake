@@ -96,6 +96,9 @@ target_compile_definitions(usermod_surfer INTERFACE
     # hook), so a gate can fire a note with no analog input spent on it.
     # Same value on every target, the pools' rule.
     AMY_MAX_CV_IN=3
+    # ...and six control OUTPUTS: the two DACs, the two gates, and two
+    # phantoms that only stamp (cvbench reads a synth's velocity there)
+    AMY_MAX_CV_OUT=6
     # amy's render and fill tasks one BELOW FreeRTOS's ceiling (25
     # priorities, so 23), because the USB gadget's packet pump sits AT
     # it: an isochronous IN packet is armed from that task once a
