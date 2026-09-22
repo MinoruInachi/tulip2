@@ -9337,8 +9337,13 @@ zero-crossing interval, beside counters the driver did not have:
   write that found no room discarded the OLDEST lap, shoved the read
   index under a reader mid-packet, and returned n -- so the host lost
   a whole FIFO of audio while `cap_dropped` read 0. The hook writes
-  only what FITS now (whole frames) and counts the rest, and the FIFO
-  is 8 KB rather than 2: ~23 ms of slip room instead of ~6.
+  only what FITS now (whole frames) and counts the rest. The FIFO went
+  8 KB that day (~23 ms of slip room instead of 2 KB's ~6) and is 4 KB
+  since 2026-09-22 (~12 ms): the pump's priority was the real cause,
+  and half the FIFO is the standing latency a piano key is heard
+  through -- measured against the analog jack on one clock, USB
+  trailed analog by 17 ms at 8 KB and 6 ms at 4 KB, with cap_over,
+  cap_empty and cap_dropped all 0 (BENCH.md 2026-09-22).
 - **THE PACKET PUMP WAS BELOW AMY'S RENDER, and that was the whole
   crackle.** Every isochronous IN packet is ARMED from the gadget task
   (tinyusb loads the next one from the tx-done callback, task level),

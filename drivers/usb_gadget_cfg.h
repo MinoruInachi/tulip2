@@ -169,17 +169,22 @@ extern uint16_t tulip_uac_desc_len;
 /* The software FIFOs are also the CLOCK-SLIP buffers, and their depth
  * is a latency. Capture: tinyusb's flow control steers the level to
  * half by sending 44, 45 or 46 frames a packet (it needs at least 4
- * packets of room), so half of 8192 bytes is ~23 ms between AMY and the
- * wire. It was 2048 -- ~6 ms -- and that was AUDIBLE (2026-09-15):
- * tinyusb configures this FIFO OVERWRITABLE, so a write that finds it
- * full discards the oldest lap and reports success, and a USB task held
- * off for six milliseconds (the fill task, the ISR, whatever else core 1
- * carries) cost the host a whole FIFO of audio with cap_dropped at 0;
- * and the other edge, a render block late under PSRAM contention (the
- * REPL scrolling under a finger), emptied it and sent empty packets.
- * The hook below writes only what FITS and counts the rest, and the
- * depth buys the slip room; cap_level_max / cap_gap_max_us in
- * c_usb.stats() are how close to either edge it sits. Playback: the feedback value the host follows is computed from
+ * packets of room), so half the depth is what stands between AMY and
+ * the wire. 4096 bytes is ~12 ms of it. The history of that number:
+ * 2048 (~6 ms) was AUDIBLE (2026-09-15) -- tinyusb configures this FIFO
+ * OVERWRITABLE, so a write that finds it full discards the oldest lap
+ * and reports success, and the packet pump then sat BELOW amy's render
+ * priority, so a USB task held off for a block's worth of render cost
+ * the host a whole FIFO of audio with cap_dropped at 0. It went to 8192
+ * (~23 ms) the same day; then the pump moved above the render (the
+ * actual cause), the hook stopped writing what does not fit, and the
+ * block halved to 64 samples, so a late block is a 1.45 ms hole rather
+ * than 2.9. Measured against the analog jack on one clock
+ * (BENCH.md 2026-09-22): at 8192 the capture trailed the analog out by
+ * a steady 17 ms, and the hole a person hears in a piano key is that
+ * FIFO. 4096 halves it; cap_over / cap_empty / cap_level_max /
+ * cap_gap_max_us in c_usb.stats() are how close to either edge it sits.
+ * Playback: the feedback value the host follows is computed from
  * this FIFO's level against half its depth (AUDIO_FEEDBACK_METHOD_FIFO_
  * COUNT), so the audio thread reads from it directly and half of 16384
  * bytes -- ~46 ms -- is the standing latency. It was 4096, ~12 ms, and
@@ -190,7 +195,7 @@ extern uint16_t tulip_uac_desc_len;
  * nowhere to go, and tinyusb drops it with no counter anywhere.
  * play_over in c_usb.stats() counts the reads that found the FIFO
  * within a packet of full, which is that drop's shadow. */
-#define CFG_TUD_AUDIO_FUNC_1_EP_IN_SW_BUF_SZ    8192
+#define CFG_TUD_AUDIO_FUNC_1_EP_IN_SW_BUF_SZ    4096
 #define CFG_TUD_AUDIO_FUNC_1_EP_OUT_SW_BUF_SZ   16384
 #define CFG_TUD_AUDIO_EP_IN_FLOW_CONTROL        1
 

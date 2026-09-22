@@ -1027,3 +1027,70 @@ Which is the 4 ms scan cadence seen from a random phase, plus the
 is 3300 conversions a second in total; at 3 transactions a channel and
 200 us each, about 800 scans a second is where the bus alone tops out
 at 400 kHz, and every one of those is a millisecond less latency.
+
+## 2026-09-22: gate out vs the Tulip's own audio, measured on one clock
+
+Reported from the rack: cvnote's Juno note and the gate it sends are
+"close but off a bit" heard together, the Juno arriving on the Mac as
+the Tulip's USB capture. Measured, not listened to: a CoreAudio
+AGGREGATE of the Studio 1824c (the rack's audio, inputs 1/2) and `Tulip
+5 Audio` (`tools/coreaudio_aggregate.m`) records both sample-aligned;
+`tools/cv_audio_bench.py` finds each note's onset on both as the cell
+where a causal 1 ms running-max envelope crosses 10% and 50% of its
+rise. The board ran cvnote at 72 BPM, 1/16 notes, driven from the CDC
+port with `task.after` taps armed before `run()`. 83 notes, 210 ms
+apart:
+
+| onset threshold | Tulip audio minus rack audio |
+|---|---|
+| 10% | **+35 ms** median (26..56, sd 6.9) |
+| 50% | **+39 ms** median (29..47, sd 3.7) |
+
+Where it goes: the capture FIFO's standing level read **3952 bytes**
+high-water off `c_usb.stats()` while it played, 22.4 ms of audio; one
+1 ms USB packet; the two Mac devices report identical latency (68 + 68
+frames) and cancel inside the aggregate; the Juno's 30 ms attack
+against the rack's near-instant one is the 4 ms between the two
+thresholds plus a few ms at 10%. ~7 ms is unaccounted for and inside
+the per-note spread. So over USB the gate LEADS the Tulip's audio by
+the FIFO, essentially; on the analog jack the same lead is the I2S DMA
+ring (33 ms before shorepine/amy#1176, 8.7 ms after, unmeasured -- the
+analog out is not patched into the 1824c). Both paths are the audio
+being buffered AFTER the render that fires the gate, which is where the
+fix belongs: delay the control outputs by the output path's depth.
+
+**...and with the analog jack in the same recording (1824c inputs 3/4),
+and then a note with NO attack.** cvnote's Juno (patch 0, a 30 ms amp
+attack under a 156 ms filter attack), 106 BPM, 139 notes:
+
+| | 10% | 50% |
+|---|---|---|
+| analog - rack | +21 | +19 |
+| USB - rack | +38 | +36 |
+| USB - analog | +17 | +18 |
+
+Then a zero-attack SINE (`bp0='0,1,60,0,0,0'`) on a prompt-made synth
+with the same note_output, 144 notes:
+
+| | 10% | 50% |
+|---|---|---|
+| analog - rack | **+7** | **+4** |
+| USB - rack | +24 | +21 |
+| USB - analog | **+17** (sd 1.2) | +17 |
+
+So the machine's part is small: after amy#1176 the analog jack is 4-7
+ms behind the rack's response to the gate (the 8.7 ms DMA ring, less
+the rack's own envelope rise), USB is 17 ms behind analog (the capture
+FIFO's ~22 ms less the ring), and the other ~14 ms cvnote showed was
+patch 0's attack. The tools: `tools/coreaudio_aggregate.m`,
+`tools/cv_audio_bench.py`, `tools/usb_monitor.py`,
+`tools/coreaudio_latency.m`.
+
+**Capture FIFO 8192 -> 4096 (`CFG_TUD_AUDIO_FUNC_1_EP_IN_SW_BUF_SZ`),
+flashed and re-measured with the same zero-attack sine, 145 notes:**
+analog - rack +7 / +3 ms (10% / 50%), **USB - analog +6 ms** (sd 1.2)
+against +17 before. Over the session, with the stream open:
+`cap_over 0, cap_empty 0, cap_dropped 0, cap_gaps_2ms 1` (the stream's
+start). The high-water marks read 0 only because each `c_usb.stats()`
+call resets them and the readout called it once per key -- read them
+with ONE call.

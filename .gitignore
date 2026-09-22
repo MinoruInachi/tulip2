@@ -10,6 +10,7 @@ __pycache__/
 data/
 
 .venv-friend/
+.venv-bench/
 server/__pycache__/
 
 # secrets: never. Tulip Friend reads this for local runs.
