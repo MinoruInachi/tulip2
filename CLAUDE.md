@@ -5817,9 +5817,13 @@ note-on into 1V/oct on one control output and a gate on another, from
 its own render thread, and **no Python is in the path** -- not the
 frame, not a lookahead, not a booking.
 
-**THE PIN IS PINNED TO AN UNMERGED BRANCH.** `amy` currently points at
-`synth-control-outputs`, not a release. That is deliberate and it is the
-first thing to check if a build behaves oddly after a submodule update.
+**THE PIN IS PINNED TO AN UNMERGED BRANCH.** `amy` points at the tip of
+`cv-trigger-host-inputs` (shorepine/amy#1179: amy's main plus the
+cv_trigger input count, the MIDI-to-CV forwarding fix and the output
+cap), not a release. #1170 (the P4 output halving skipped) and #1172
+(note outputs) are merged and in it. That is deliberate and it is the
+first thing to check if a build behaves oddly after a submodule update;
+when #1179 merges the pin moves to main.
 
 **The board's half of the contract is ONE FUNCTION**, `cv_output_hook`
 in `drivers/amy_p4.c`. amy hands over an index into a flat list of
@@ -5889,8 +5893,8 @@ the path -- and it only knew the ADC's two channels, so a gate on the
 GATE JACK could never reach it.
 
 **GATE IN IS AMY'S THIRD CV INPUT NOW.** `AMY_MAX_CV_IN` is `#ifndef`
-in amy.h (a submodule working-tree change, with `update_external_cv_in`
-looping over it -- to go upstream), every build here says 3 (the four
+in amy.h (shorepine/amy#1179, with `update_external_cv_in` looping
+over it), every build here says 3 (the four
 flag sites, beside `BLOCK_SIZE_BITS`), and `drivers/amy_p4.c`'s coef
 hook answers channel 2 with 0 or 5 V read straight off GPIO 3 on the
 render thread. The hook is installed whether or not the ADS1015
@@ -6007,7 +6011,7 @@ any test:
   `note_source_channel` unless `forward_midi_in`, a flag only MIDI_OUT
   mode can set: the feedback-loop guard is right for a MIDI port and
   has no loop to guard against on a jack. It gates MIDI_OUT only now
-  (a working-tree amy change, with the empty-field fix below). And an
+  (shorepine/amy#1179, with the empty-field fix below). And an
   EMPTY velocity field (`1,0,2,,12,24`, the doc's own example) parsed
   as channel 0, so every note-on wrote its velocity over the pitch
   DAC: `note_output_config` keeps an unset arg unset now.
