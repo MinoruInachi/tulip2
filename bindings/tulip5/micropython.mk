@@ -170,7 +170,7 @@ SRC_USERMOD_C += $(AMY_DIR)/build/drums_bin.c
 # SAMPLES rather than blocks so that they do not halve with it.
 CFLAGS_USERMOD += -I$(AMY_DIR)/src -DAMY_WAVETABLE=1 -DGAMMA9001=1 \
 	-DBLOCK_SIZE_BITS=6 \
-	-DAMY_MAX_CV_IN=3 -DAMY_MAX_CV_OUT=6
+	-DAMY_MAX_CV_IN=3 -DAMY_MAX_CV_OUT=10
 ifeq ($(shell uname -s),Darwin)
 CFLAGS_USERMOD += -DMACOS
 endif
@@ -226,7 +226,7 @@ SRC_USERMOD_C += $(TULIP5_DIR)/drivers/amy_web.c
 # out block short or long with no error anywhere.
 CFLAGS_USERMOD += -I$(AMY_DIR)/src -DAMY_WAVETABLE=1 -DGAMMA9001=1 \
 	-DBLOCK_SIZE_BITS=6 \
-	-DAMY_MAX_CV_IN=3 -DAMY_MAX_CV_OUT=6
+	-DAMY_MAX_CV_IN=3 -DAMY_MAX_CV_OUT=10
 LDFLAGS_USERMOD += $(TULIP5_DIR)/build/libamy_web.a
 endif
 

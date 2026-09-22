@@ -36,17 +36,13 @@ The last two are the part that needed a trick: a note-on has no
 timestamp of its own once it is in amy's delta queue, and both paths
 end there. So each synth is given a NOTE OUTPUT (shorepine/amy#1172),
 which amy drives from its render thread as the note event is applied,
-and drivers/amy_p4.c stamps every write it is handed. The MIDI synth's
-goes to real jacks -- pitch on CV out 1, gate on gate out -- so a scope
-on gate out beside the converter's own gate shows the MIDI path's
-whole latency as two edges. The CV synth's goes to CV out 2 for pitch
-(the note amy DECODED, readable on a meter) and to control output 3
-for the gate, which is GPIO 48 with nothing wired to it. THE SOUNDED
+and drivers/amy_p4.c stamps every write it is handed. THE SOUNDED
 STAMP IS THE VELOCITY OUTPUT, aimed at a PHANTOM channel (4 and 5:
 nothing behind them, a stamp and no pin): amy writes it on every
 note-on and never on a release, where the gate stays high through a
 legato press and the pitch is rewritten on a legato release -- so
 "no msnd" on a legato row was the gate's blind spot, not the machine's.
+Pitch and gate go to the real jacks only with `echo out` on (below).
 
 WHAT THE TABLE SAYS, per key, in milliseconds:
 
@@ -72,7 +68,13 @@ not 3 or 4 depending on the key, and once folded in every note lands on
 an integer. A Kenton Pro Solo on the bench read a constant -15 against
 the C1-at-0 V default (2026-09-22): an octave of origin plus three
 semitones of ADC calibration. `hear` picks which path sounds, so the two Junos can
-be heard flanging against each other, or one at a time.
+be heard flanging against each other, or one at a time. `echo out`
+(off by default, remembered) aims the two synths' pitch and gate at the
+REAL jacks -- the MIDI synth to CV out 1 and gate out, so a scope beside
+the converter's own gate shows the MIDI path as two edges, the CV
+synth's decoded pitch to CV out 2 for a meter -- and off it parks them
+on phantom outputs, because a modular patched to those jacks is
+otherwise a third voice playing every key.
 
 The app is a TEXTGRID because the answer is a table of numbers, and a
 row of widgets could not hold one. Partial rows are kept: a key that
@@ -102,8 +104,11 @@ C_MIDI = surfer.rgb(120, 180, 250)
 C_CV = surfer.rgb(70, 240, 120)
 
 # amy's control outputs, as drivers/amy_p4.c publishes them: the two
-# DACs, the two gates, and two PHANTOMS that stamp and drive nothing.
-OUT_CV1, OUT_CV2, OUT_GATE, OUT_GATE2, OUT_PH1, OUT_PH2 = 0, 1, 2, 3, 4, 5
+# DACs, the two gates, and PHANTOMS that stamp and drive nothing.
+OUT_CV1, OUT_CV2, OUT_GATE, OUT_GATE2 = 0, 1, 2, 3
+OUT_PH_MVEL, OUT_PH_CVEL = 4, 5          # each synth's velocity: the sounded stamps
+OUT_PH_MPITCH, OUT_PH_MGATE = 6, 7       # ...and where the MIDI synth parks
+OUT_PH_CPITCH = 8                        # ...and the CV synth, with echo off
 # amy's CV inputs: the two ADC jacks, then gate in.
 IN_CV1, IN_CV2 = 0, 1
 IN_GATE = gate.CV_IN
@@ -139,6 +144,7 @@ class Cvbench(ui.App):
         except (TypeError, ValueError):
             self.offset = DEFAULT_OFFSET
         self.hear = 0
+        self.echo = bool(saved.get("echo", False))   # the jacks, or phantoms
         self.rows = []               # closed presses, oldest first
         self.press = None            # the one being assembled
         self.press_age = 0
@@ -153,6 +159,7 @@ class Cvbench(ui.App):
 
         x = 16
         for legend, fn in (("hear", self._hear),
+                           ("echo out", self._echo),
                            ("oct -", lambda: self._offset(-12)),
                            ("oct +", lambda: self._offset(12)),
                            ("semi -", lambda: self._offset(-1)),
@@ -201,26 +208,47 @@ class Cvbench(ui.App):
             # The MIDI path: amy's own channel-1 Juno, borrowed, with a
             # note output that lands on the real jacks.
             self.midi = synth.adopt(MIDI_CHAN, tag="cvbench")
-            # pitch to CV out 1, gate to gate out, and the VELOCITY to a
-            # phantom output: that write is the one amy makes on every
-            # note-on and never on a release, so it is the "sounded"
-            # stamp -- the gate stays high through legato and would miss
-            # every overlapped key.
-            self.midi.send(note_output="%d,%d,%d,%d,%g,%g"
-                           % (amy.NOTE_OUTPUT_CV_GATE, OUT_CV1, OUT_GATE,
-                              OUT_PH1, SEMIS_PER_VOLT, DEFAULT_OFFSET))
-            # The CV path: our own Juno, its note output aimed at CV out 2
-            # and the unwired gate 3 -- stamps, and a meter on the pitch.
+            # The CV path: our own Juno.
             self.cv = self.snd.Synth(polyphony=1, patch=0)
-            self.cv.send(note_output="%d,%d,%d,%d,%g,%g"
-                         % (amy.NOTE_OUTPUT_CV_GATE, OUT_CV2, OUT_GATE2,
-                            OUT_PH2, SEMIS_PER_VOLT, DEFAULT_OFFSET))
+            self._route()
             self._arm()
             c_amy.note_out_reset()
             gate.reset()
             self.seen = self._read()
         except Exception as e:
             self.err = "could not set up: %s" % e
+
+    def _route(self):
+        """Both synths' note outputs. The VELOCITY always goes to a phantom
+        output: that write is the one amy makes on every note-on and never
+        on a release, so it is the "sounded" stamp -- the gate stays high
+        through legato and would miss every overlapped key. Pitch and gate
+        go to the REAL jacks only with `echo out` on (the MIDI synth to CV
+        out 1 and gate out, so a scope beside the converter's gate sees
+        the MIDI path as two edges; the CV synth's decoded pitch to CV out
+        2 for a meter). Off, they park on phantoms, since a modular
+        patched to those jacks would otherwise be a third voice."""
+        if self.echo:
+            m_pitch, m_gate, c_pitch = OUT_CV1, OUT_GATE, OUT_CV2
+        else:
+            m_pitch, m_gate, c_pitch = OUT_PH_MPITCH, OUT_PH_MGATE, OUT_PH_CPITCH
+        self.cv_pitch_ch = c_pitch
+        self.midi.send(note_output="%d,%d,%d,%d,%g,%g"
+                       % (amy.NOTE_OUTPUT_CV_GATE, m_pitch, m_gate,
+                          OUT_PH_MVEL, SEMIS_PER_VOLT, DEFAULT_OFFSET))
+        self.cv.send(note_output="%d,%d,%d,%d,%g,%g"
+                     % (amy.NOTE_OUTPUT_CV_GATE, c_pitch, OUT_GATE2,
+                        OUT_PH_CVEL, SEMIS_PER_VOLT, DEFAULT_OFFSET))
+        if not self.echo and gate.supported():
+            gate.out(False)             # a gate left high by the old route
+        self.dirty = True
+
+    def _echo(self):
+        if self.cv is None:
+            return
+        self.echo = not self.echo
+        self._route()
+        self.ui.save_data({"offset": self.offset, "echo": self.echo})
 
     def _arm(self):
         self.cv.cv_gate(gate_cv=IN_GATE, pitch_cv=IN_CV1,
@@ -240,9 +268,9 @@ class Cvbench(ui.App):
          midi snd (n, us), cv snd (n, us), cv pitch (n, us, volts))"""
         m = c_amy.midi_noteon()
         g = gate.in_state()
-        ms = c_amy.note_out_state(OUT_PH1)      # every MIDI note-on, legato too
-        cs = c_amy.note_out_state(OUT_PH2)      # ...and every CV-triggered one
-        cp = c_amy.note_out_state(OUT_CV2)      # the pitch the CV path decoded
+        ms = c_amy.note_out_state(OUT_PH_MVEL)   # every MIDI note-on, legato too
+        cs = c_amy.note_out_state(OUT_PH_CVEL)   # ...and every CV-triggered one
+        cp = c_amy.note_out_state(self.cv_pitch_ch)   # the pitch the CV path decoded
         return (m, (g[2], g[4]), (ms[0], ms[1]), (cs[0], cs[1], cs[3]), cp)
 
     def _poll(self):
@@ -317,7 +345,7 @@ class Cvbench(ui.App):
             return
         self.offset = max(-48.0, min(96.0, offset))
         self._arm()
-        self.ui.save_data({"offset": self.offset})
+        self.ui.save_data({"offset": self.offset, "echo": self.echo})
         self.dirty = True
 
     def _offset(self, d):
@@ -386,9 +414,12 @@ class Cvbench(ui.App):
         chan = self.seen[0][3]
         warn = ("" if chan in (0, MIDI_CHAN)
                 else "  !! keyboard is on ch %d, this synth answers ch %d" % (chan, MIDI_CHAN))
-        self._put(1, "MIDI  synth %d ch %d  note_output -> CV out 1 + gate out"
-                  "     CV  synth %d  cv_trigger '%s'%s"
-                  % (MIDI_CHAN, MIDI_CHAN, self.cv.number, self._trigger_wire(), warn),
+        self._put(1, "MIDI  synth %d ch %d  note_output -> %s     CV  synth %d  "
+                  "cv_trigger '%s'%s"
+                  % (MIDI_CHAN, MIDI_CHAN,
+                     "CV out 1 + gate out (echo ON)" if self.echo
+                     else "nowhere (echo out is off)",
+                     self.cv.number, self._trigger_wire(), warn),
                   C_WARN if warn else C_DIM)
         self._put(2, "   #  midi   cv   d.semi  gate-midi   midi>snd   "
                   "gate>snd    cv-midi   pitch age  (ms; * = read before the gate)",

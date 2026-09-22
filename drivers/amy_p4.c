@@ -475,12 +475,14 @@ static void cvq_install(void)
  * does nothing, which is what keeps the boot-low bargain intact even
  * with amy driving.
  */
-/* 0,1 the DACs; 2,3 the gates; 4,5 PHANTOM -- nothing behind them, so a
- * note output aimed there stamps and drives nothing. The bench aims a
+/* 0,1 the DACs; 2,3 the gates; 4..9 PHANTOM -- nothing behind them, so
+ * a note output aimed there stamps and drives nothing. The bench aims a
  * synth's VELOCITY output at one: amy writes it on every note-on and
  * never on a release, which the gate (held high through legato) and the
- * pitch (rewritten on a legato release) both fail to promise. */
-#define NOTE_OUT_PHANTOM 2
+ * pitch (rewritten on a legato release) both fail to promise -- and
+ * parks a synth's pitch and gate on two more when the jacks are not to
+ * be echoed, so the stamps land either way. */
+#define NOTE_OUT_PHANTOM 6
 #define NOTE_OUT_CH (2 + GATE_CH + NOTE_OUT_PHANTOM)
 /* amy refuses a channel at or past AMY_MAX_CV_OUT with a stderr line
  * per note -- on this board a UART print inside the audio path -- and
