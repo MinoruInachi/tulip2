@@ -5877,6 +5877,161 @@ builds, and then the iOS list here -- the testflight job failed on the
 pin bump and again on the commit after it before anybody read the
 link error. Any amy source added upstream needs all four.
 
+### ...and the jacks play a synth: gate in is a CV input, and `cvbench` times it
+
+**AMY ALREADY HAD THE OTHER HALF.** `cv_trigger` (amy `src/cv_trigger.c`,
+the `ig` wire command, Dan's) turns a CV INPUT crossing a threshold
+into a wire message, polled once per rendered block: `ig<gate_cv>,
+<high>,<low>[,<pitch_cv>,<scale>,<offset>],<template>`, with `%v` in
+the template replaced by the note the pitch CV decodes to. That is a
+MIDI->CV converter run backwards, inside the synth, with no Python in
+the path -- and it only knew the ADC's two channels, so a gate on the
+GATE JACK could never reach it.
+
+**GATE IN IS AMY'S THIRD CV INPUT NOW.** `AMY_MAX_CV_IN` is `#ifndef`
+in amy.h (a submodule working-tree change, with `update_external_cv_in`
+looping over it -- to go upstream), every build here says 3 (the four
+flag sites, beside `BLOCK_SIZE_BITS`), and `drivers/amy_p4.c`'s coef
+hook answers channel 2 with 0 or 5 V read straight off GPIO 3 on the
+render thread. The hook is installed whether or not the ADS1015
+answered its probe, since a gate needs no chip. So
+
+```python
+voice = snd.Synth(polyphony=1, patch=0)
+voice.cv_gate(gate_cv=gate.CV_IN, pitch_cv=0)   # 1V/oct on CV in 1
+```
+
+plays a note within a block or two of the edge whatever the frame loop
+is doing. `Synth.cv_gate()` spells the wire: a rising trigger
+(`2,2.5,1,0,1,-3.75,i20n%vl1` -- amy's scale and offset are OCTAVES with 0 at note 69, not semitones, which is the first thing the bench found: sent as 12 and 24 the note came out as 357 + 144 V and wrapped to a byte, reading as random) and a falling one (`2,1,2.5,i20l0`, whose
+`l0` with no note is amy's all-notes-off), 12 semitones a volt and C1
+at 0 V by default -- the MIRROR of `note_output`'s defaults, so a
+loopback round-trips a note unchanged. Three things it has to hold:
+
+- **AMY CLEARS TRIGGERS PER INPUT, NOT PER SYNTH.** `cv_trigger='2'`
+  drops every trigger on input 2, another synth's included, and
+  sending a config twice ADDS a duplicate (`cv_trigger_new` inserts at
+  the head and nothing de-duplicates). So synth.py keeps what each
+  synth asked for (`_cv_triggers`) and any change restates the whole
+  input; `_release` drops a synth's, `_resync` puts them back after an
+  overload reset (`amy_reset` runs `cv_trigger_deinit`), and `reset()`
+  clears the inputs a dead session left armed, since amy in C still
+  holds them across a Ctrl-D.
+- **EACH TRIGGER IS ITS OWN MESSAGE.** The template runs to the end of
+  the message, so anything amy.send() ordered after it would be eaten
+  into the template. `cv_trigger` is the only keyword on those sends.
+- **THE DEBOUNCE IS AMY'S AND COSTS A BLOCK.** `CV_TRIG_TRIGGERED` is
+  2: the state steps once per block above the threshold and fires on
+  the second, so the note lands one block after the edge is first
+  seen, which is 1.45..2.9 ms after the physical edge. A clean gate
+  needs none of it; whether to make it a parameter is a measurement
+  first, which is what the app below is for.
+
+**THE PITCH IS READ WHEN THE TRIGGER FIRES**, off `cv_cached`, which
+the ADC task refreshes at 250 Hz -- so a converter that moves its CV
+in the same instant as its gate can have amy read a pitch up to 4 ms
+stale, i.e. the PREVIOUS note. The bench's note column exists to see
+exactly that; faster scanning is the lever if it shows.
+
+**`cvbench` IS THE APP, and it is four stamps on one clock.** The rig
+is a keyboard into a MIDI->CV converter (gate to gate in, CV to CV in
+1) with the same key also arriving as USB MIDI; every press then comes
+in twice and the app reports what each path cost. Each stamp is taken
+in C where the event happens, in esp_timer microseconds:
+
+| | where |
+|---|---|
+| midi | the note-on's arrival, in `midi_q.h`'s hook on the USB task, BEFORE the ring (`c_amy.midi_noteon()`; the clock is the driver's `MIDI_Q_NOW_US`, esp_timer here and MicroPython's tick elsewhere) |
+| gate | the physical edge, from a GPIO ISR (`gate_in_isr`, `c_amy.gate_in_state()`) |
+| midi snd / cv snd | the block amy APPLIED each note-on in |
+
+The last two needed a trick: a note-on has no timestamp once it is in
+amy's delta queue, and both paths end there. So each synth is given a
+NOTE OUTPUT, which amy drives from its render thread as the event is
+applied, and `cv_output_hook` stamps every rise it is handed
+(`c_amy.note_out_state(ch)`). The MIDI synth (amy's channel-1 Juno,
+`synth.adopt`ed and handed back at quit) aims at the REAL jacks --
+pitch on CV out 1, gate on gate out -- so a scope on gate out beside
+the converter's gate shows the MIDI path's whole latency as two edges;
+the CV synth aims at CV out 2 (the note amy decoded, on a meter) and
+control output 3, which is GPIO 48 with nothing on it: a stamp and no
+pin, a free observation point. Per key the table gives `gate-midi`
+(the converter's own offset), `midi>snd`, `gate>snd`, `cv-midi` (what
+a player hears) and the MIDI note against the decoded one, with a
+running mean/min/max; the 1V/oct offset has octave and semitone
+buttons because converters disagree about which C is 0 V.
+
+**GATE IN'S EDGE COUNTER MOVED TO C WITH IT.** `gate.py` still owns
+the pin -- it configures it as an input and hands C the number and the
+polarity through `c_amy.gate_in_pin()`, `_route()`'s shape -- and the
+Python soft IRQ is now only the fallback on a c_amy without it, never
+both, because a second `gpio_isr_handler_add` on one pin REPLACES the
+first. `gate.edges()` answers as it always did (rises, and the last
+one in `time.ticks_ms`'s units, which on the esp32 is esp_timer/1000);
+`gate.in_state()` is the full reading. MicroPython's own
+`machine_pins_init` has installed the ISR service by the time anything
+here runs, so the driver tolerates `ESP_ERR_INVALID_STATE` from
+installing it again.
+
+**FIRST RUN ON THE RIG (2026-09-22, a Kenton Pro Solo), and it found
+four things in an afternoon**, each visible on the screen and none in
+any test:
+
+- **amy's trigger units are octaves** (above) -- the note read as
+  random until synth.py converted.
+- **THE ADC WAS STALE ON TWO KEYS IN FIVE**: the Kenton moves CV and
+  gate together, the trigger fires within two blocks of the edge, and
+  the 250 Hz scan had last looked up to 4 ms earlier -- so the note
+  played was the PREVIOUS key's, with no error anywhere. The gate ISR
+  KICKS the ADC task now (`cv_scan_kick_from_isr`: one notification,
+  two senders, each flagging which it was, so a kick landing
+  mid-conversion is not read as the conversion being done -- a read
+  that lands early returns the previous sample, the exact thing the
+  kick exists to prevent); the scan is fresh in ~1 ms, inside the
+  trigger's 1.45 ms debounce, and `cv_stats()['kicks']` counts them.
+  Every note stamp carries the pitch sample's AGE at the moment amy
+  applied the note (`note_out_state`'s fourth element), and the bench
+  stars a row whose sample predates its gate edge. After the kick:
+  nine keys, none stale, gate>snd mean 2.5 ms.
+- **THE CALIBRATION IS MEASURED, NOT TYPED.** `cal` folds the mean
+  semitone error over the rows on screen into the offset, fraction
+  included -- the row's cv note is decoded from the ADC's own reading
+  rather than from the note output's byte, which is what makes the
+  fraction available -- and keeps it in appdata. The Kenton read a
+  constant -15 against C1-at-0-V: an octave of origin plus ~0.25 V of
+  ADC calibration, and after `cal` (offset 39.33) every row was within
+  0.1 semitones.
+- **A MIDI NOTE NEVER REACHED A CV NOTE OUTPUT**, so `msnd` -- the
+  "MIDI sounded" stamp -- was missing on EVERY row. amy's
+  `note_output_handle_event` refused any note carrying
+  `note_source_channel` unless `forward_midi_in`, a flag only MIDI_OUT
+  mode can set: the feedback-loop guard is right for a MIDI port and
+  has no loop to guard against on a jack. It gates MIDI_OUT only now
+  (a working-tree amy change, with the empty-field fix below). And an
+  EMPTY velocity field (`1,0,2,,12,24`, the doc's own example) parsed
+  as channel 0, so every note-on wrote its velocity over the pitch
+  DAC: `note_output_config` keeps an unset arg unset now.
+
+**THE SOUNDED STAMP IS THE VELOCITY OUTPUT, ON A PHANTOM CHANNEL.** A
+gate rise misses every legato press (the gate stays high, last-note
+priority) and a pitch write fires on a legato RELEASE too (the
+fallback re-pitches), so neither says "a note-on happened" cleanly;
+the velocity write does -- every note-on, never a release. Control
+outputs 4 and 5 (`NOTE_OUT_PHANTOM`) have nothing behind them and
+exist so a synth's velocity can be aimed there and stamped.
+
+**AND THE JTAG PORT IS UNREADABLE WHILE THE BOOT-LOG AGENT HOLDS IT**
+(the p4x-serial memory's second reader): typed bytes arrive, echoes
+do not. The gadget's CDC port with DTR asserted (pyserial, not
+RawSerial -- there DTR is not the reset circuit) drove the whole
+session: `\x1e` to the REPL, `share` to mount the flash on the Mac
+for the screenshot, `diskutil eject` to hand it back.
+
+Still unmeasured: the -25 ms `gate-midi` on that run says the USB MIDI
+note-on reached the Tulip 25 ms AFTER the Kenton's gate, which is a
+fact about whatever the keyboard's MIDI passes through on its way to
+the gadget port, not about either path here.
+
 ## midicontrol
 
 `apps/midicontrol.py` is ten faders and ten knobs that send MIDI CC —

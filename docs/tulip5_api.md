@@ -1807,6 +1807,36 @@ is free to call every frame.
   `c_amy.set_cv_from_osc(channel, osc)` routes it and keeps it out of
   the audio mix; channel −1 clears.
 
+### A synth played from gate in and CV in
+
+```python
+import gate, synth
+snd = synth.Group("myapp")
+voice = snd.Synth(polyphony=1, patch=0)
+voice.cv_gate(gate_cv=gate.CV_IN, pitch_cv=0)   # gate jack + 1V/oct on CV in 1
+voice.cv_gate(gate_cv=gate.CV_IN, pitch_cv=None, note=36)   # a drum per trigger
+voice.cv_gate_off()
+```
+
+That is amy's own `cv_trigger`, inside the synth: once per rendered
+block amy reads its CV inputs, and a gate rising past 2.5 V on
+`gate_cv` fires a note-on pitched `offset + scale * volts` off
+`pitch_cv` (12 semitones a volt, C1 at 0 V — the mirror of
+`note_output`'s defaults, so a loopback round-trips a note); the fall
+under 1.0 V is all-notes-off. Nothing in Python is in the path, so the
+note lands within a block or two of the edge whatever the frame loop
+is doing. The CV inputs are the board's: 0 and 1 are the ADC's jacks,
+and **2 is gate in** (GPIO 3) read as 0 or 5 V, which is what
+`gate.CV_IN` names. `scale`, `offset`, `high`, `low` and `vel` are
+keywords. The wire, if you want amy's own spelling:
+`amy.send(cv_trigger='2,2.5,1,0,1,-3.75,i20n%vl1')` — scale and offset
+there are amy's OCTAVES with 0 at note 69, not semitones; the template
+runs to the end of the message and `%v` is the note amy decoded.
+
+`gate.in_state()` is the input's edge counter, stamped from a C ISR in
+microseconds; `apps/cvbench.py` is the bench that puts those stamps
+beside a USB MIDI note-on for the same key.
+
 ---
 
 ## MIDI

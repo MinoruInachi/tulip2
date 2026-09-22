@@ -35,6 +35,23 @@ static uint8_t midi_q[MIDI_Q_DEPTH][MIDI_Q_MSG];
 static uint8_t midi_q_len[MIDI_Q_DEPTH];
 static volatile int16_t midi_q_head, midi_q_tail;
 
+/* WHEN THE LAST NOTE-ON ARRIVED, stamped in the hook itself -- on the
+ * thread that carried it in, before the ring, before any frame. A
+ * message drained from the ring a frame later cannot say when it came
+ * in, and "when" is the whole question for a latency bench that puts a
+ * USB MIDI note-on beside a gate edge off a jack. The clock is the
+ * driver's to name (MIDI_Q_NOW_US before the include: esp_timer on the
+ * P4, so it matches the gate ISR's and the note-output hook's stamps);
+ * the default is MicroPython's microsecond tick, which is a real clock
+ * on the desktop and is only ever compared against itself. */
+#ifndef MIDI_Q_NOW_US
+#include "py/mphal.h"
+#define MIDI_Q_NOW_US() ((uint64_t)mp_hal_ticks_us())
+#endif
+static volatile uint32_t midi_q_noteon_n;
+static volatile uint64_t midi_q_noteon_us;
+static volatile uint8_t  midi_q_noteon_note, midi_q_noteon_chan;
+
 /* Whatever hook amy had before we took it. We CHAIN rather than replace:
  * amy_default_synths() installs juno_filter_midi_handler for the Juno's
  * own CC mappings, and dropping it would quietly break those. */
@@ -47,6 +64,12 @@ static void midi_input_hook(uint8_t *bytes, uint16_t len, uint8_t is_sysex)
         midi_prev_hook(bytes, len, is_sysex);
     if (is_sysex || len == 0)
         return;                       /* v1: channel messages only */
+    if ((bytes[0] & 0xF0) == 0x90 && len >= 3 && bytes[2] > 0) {
+        midi_q_noteon_us = MIDI_Q_NOW_US();
+        midi_q_noteon_note = bytes[1];
+        midi_q_noteon_chan = (uint8_t)((bytes[0] & 0x0F) + 1);
+        midi_q_noteon_n++;            /* last: a reader keys on the count */
+    }
     if (len > MIDI_Q_MSG)
         len = MIDI_Q_MSG;
     memcpy(midi_q[midi_q_tail], bytes, len);
@@ -105,6 +128,20 @@ static mp_obj_t midi_q_debug(void)
         mp_obj_new_int_from_uint((uintptr_t)
                         amy_global.config.amy_external_midi_input_hook),
         mp_obj_new_int_from_uint((uintptr_t)midi_input_hook),
+    };
+    return mp_obj_new_tuple(4, t);
+}
+
+/* c_amy.midi_noteon() -> (count, us, note, chan): the last note-on's
+ * arrival. The count is what a poller keys on; the time is in the
+ * driver's clock (above). */
+static mp_obj_t midi_q_noteon(void)
+{
+    mp_obj_t t[4] = {
+        mp_obj_new_int_from_uint(midi_q_noteon_n),
+        mp_obj_new_int_from_ull(midi_q_noteon_us),
+        MP_OBJ_NEW_SMALL_INT(midi_q_noteon_note),
+        MP_OBJ_NEW_SMALL_INT(midi_q_noteon_chan),
     };
     return mp_obj_new_tuple(4, t);
 }

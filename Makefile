@@ -1106,7 +1106,7 @@ AMY_WEB_SRC += $(AMY_DRUMS_C)
 # includes the same amy.h, and the two must not disagree about how long
 # amy_out_block is.
 AMY_WEB_CFLAGS := -std=gnu11 -Os -DNDEBUG -DAMY_WAVETABLE=1 -DGAMMA9001=1 \
-	-DBLOCK_SIZE_BITS=6 \
+	-DBLOCK_SIZE_BITS=6 -DAMY_MAX_CV_IN=3 \
 	-I$(AMY)/src \
 	-Wno-macro-redefined -Wno-strict-aliasing -Wno-double-promotion \
 	-Wno-float-conversion -Wno-sign-compare -Wno-unused-parameter \

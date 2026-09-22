@@ -54,13 +54,27 @@ once, through `c_amy.gate_pin()`, so the facts above are written down
 in exactly one place and the GPIO is still configured here -- lazily,
 and low, which is what keeps the boot-low bargain intact.
 
-GATE IN IS STILL A SOFT INTERRUPT, and that ceiling has not moved.
-MicroPython schedules the handler between bytecodes, so the timestamp
-is early-ish rather than exact, and an audio-rate trigger train would
-flood the scheduler. The handler is therefore two statements and
-nothing else. The real answer is midi_q.h's shape -- an ISR stamping
-into a C ring, drained from the host tick -- and what decides whether
-it is needed is a measurement nobody has taken yet.
+GATE IN IS AN ISR IN C NOW, AND A CV INPUT AMY CAN TRIGGER ON. The
+soft interrupt this module used to arm scheduled its handler between
+bytecodes, so its timestamp was early-ish and a trigger train would
+have flooded the scheduler; what decided it was a latency bench that
+wanted the physical edge beside a USB MIDI note-on, on one clock.
+`_in_pin()` still configures the pin here and then hands C the number
+and the polarity (`c_amy.gate_in_pin`), the way `_route()` does for
+the output, and C stamps every edge from a GPIO ISR: `in_state()` is
+the reading, `edges()` the same count it always was. The soft IRQ is
+the fallback on a c_amy that predates it -- never both, since a second
+handler on one pin replaces the first.
+
+And the same pin is `CV_IN`, the THIRD CV INPUT amy's own trigger
+reads (0 and 1 are the ADC's jacks, 2 is this GPIO as 0 or 5 V), so a
+synth plays from the gate with no Python in the path at all:
+
+    voice = snd.Synth(polyphony=1, patch=0)
+    voice.cv_gate(gate_cv=gate.CV_IN, pitch_cv=0)    # 1V/oct on CV in 1
+
+That is amy's cv_trigger, polled once per rendered block; synth.py
+spells the wire. `in_state()` is what a bench reads the edge off.
 """
 
 import time
@@ -85,10 +99,12 @@ IN_INVERTS = True
 OUT_INVERTS = False
 
 CH = 0                         # gate out's channel in C's table
+CV_IN = 2                      # ...and gate IN's channel among amy's CV inputs
 
 _pin_out = None
 _pin_in = None
 _routed = False                # has C been told where the pin is?
+_in_routed = False             # ...and the INPUT, with C's ISR on it?
 _watching = False              # ...and is the input's IRQ armed?
 _level = False                 # the fallback's idea of the level
 _edges = [0, 0]                # in: count, ticks_ms of the most recent one
@@ -151,19 +167,28 @@ def _edge(_p):
 
 
 def _in_pin():
-    """The input pin, configured and NOT subscribed to.
+    """The input pin, configured -- and, where C can, HANDED TO C.
 
-    READING A LINE IS NOT WATCHING IT, and the split is the whole
-    reason this is two functions. An input with no cable on it FLOATS,
-    and a floating pin with a soft interrupt armed produces an edge
-    every time it drifts past the threshold -- each one scheduling a
-    Python handler, which is a way to make the machine crawl while
-    looking like the app is broken. A scope wants to SEE that line,
-    floating and all, without subscribing to every wobble of it."""
-    global _pin_in
+    READING A LINE IS NOT WATCHING IT, and that split is still why the
+    soft-IRQ fallback lives in `_watch_in` and not here: a pin with no
+    cable on it drifting past the threshold would schedule a Python
+    handler per wobble, which is a way to make the machine crawl while
+    looking like the app is broken. C's ISR is armed from here anyway,
+    and that is not the same bargain: it is a level read and a stamp
+    with no scheduler behind it, the pin idles HIGH through its 10k
+    rather than floating, and the coef hook amy's cv_trigger reads
+    needs the pin number before anything has asked for edges."""
+    global _pin_in, _in_routed
     if _pin_in is None:
         _need()
         _pin_in = Pin(PIN_IN, Pin.IN)
+        # Then C: the pin is an input before the ISR can read it, the
+        # same order _route() keeps for the output. From here the edge
+        # count and the CV channel are C's, and a Python IRQ is never
+        # armed on the pin.
+        if c_amy is not None and hasattr(c_amy, "gate_in_pin"):
+            c_amy.gate_in_pin(PIN_IN, IN_INVERTS)
+            _in_routed = True
     return _pin_in
 
 
@@ -171,7 +196,9 @@ def _watch_in():
     """...and the same pin with the edge handler armed, once."""
     global _watching
     p = _in_pin()
-    if not _watching:
+    if _in_routed:
+        _watching = True           # C's ISR is the subscription
+    elif not _watching:
         # A gate ARRIVING is a falling edge where the Darlington
         # inverts, so which edge to watch follows the flag rather than
         # being written down twice.
@@ -291,10 +318,30 @@ def edges():
     two of them into a tempo. Both are read straight out of the
     handler's slot, so neither costs an I/O."""
     _watch_in()                # subscribing is what edges() is FOR
+    if _in_routed:
+        st = c_amy.gate_in_state()
+        # rises, and the last one in time.ticks_ms's own units: on the
+        # esp32 that clock IS esp_timer / 1000, which is what C stamped
+        return (st[2], st[4] // 1000)
     return (_edges[0], _edges[1])
+
+
+def in_state():
+    """(level, edges, rises, last_edge_us, last_rise_us) -- what gate in
+    did, stamped from C's ISR in esp_timer microseconds: the clock
+    `c_amy.midi_noteon()` and `c_amy.note_out_state()` stamp with, so
+    a bench subtracts them directly. Subscribes, like edges(). On a
+    build with no C ISR the count and the rise are the soft handler's
+    and the level is read off the pin."""
+    _watch_in()
+    if _in_routed:
+        return c_amy.gate_in_state()
+    return (read(), _edges[0], _edges[0], _edges[1] * 1000, _edges[1] * 1000)
 
 
 def reset():
     """Forget the INPUT's edge count. Nothing about the pins changes."""
     _edges[0] = 0
     _edges[1] = 0
+    if _in_routed:
+        c_amy.gate_in_reset()

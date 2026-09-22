@@ -1231,9 +1231,67 @@ class Synth(_Alloc):
     def _unmute(self):
         _send(synth=self.number, synth_level=self.level)
 
+    # -- played from the JACKS: amy's cv_trigger, spelled -----------------
+
+    def cv_gate(self, gate_cv=2, pitch_cv=0, scale=12.0, offset=24.0,
+                high=2.5, low=1.0, vel=1.0, note=60):
+        """Play this synth from a GATE and a PITCH CV, inside amy.
+
+            voice = snd.Synth(polyphony=1, patch=0)
+            voice.cv_gate(gate_cv=gate.CV_IN, pitch_cv=0)   # 1V/oct on CV in 1
+
+        A gate rising past `high` volts on CV input `gate_cv` fires a
+        note-on, pitched `offset + scale * volts` off CV input
+        `pitch_cv` (amy's own 1V/oct convention, the mirror of its
+        note_output: C1 at 0 V, 12 semitones a volt); the gate falling
+        under `low` sends all-notes-off. `pitch_cv=None` plays `note`
+        every time instead -- a drum from a trigger. Nothing in Python
+        is in the path: this is amy's `cv_trigger` (src/cv_trigger.c),
+        polled once per rendered block, so the note lands within a
+        block or two of the edge whatever the frame loop is doing.
+
+        THE CV INPUTS ARE THE BOARD'S: 0 and 1 are the ADC's jacks, and
+        2 is GATE IN read as 0 or 5 V (drivers/amy_p4.c), so the
+        defaults are a converter box's shape -- gate on the gate jack,
+        pitch on CV in 1. The thresholds are volts on whichever input
+        the gate is, and 2.5 / 1.0 suit a 5 V gate on either.
+
+        AMY'S OWN UNITS ARE NOT SEMITONES, and that cost a bench run:
+        the trigger feeds `offset + scale * volts` through
+        `midi_note_for_logfreq`, amy's LOG-FREQUENCY unit -- octaves,
+        with 0 at 440 Hz (note 69). The 12 and 24 this method takes are
+        semitones a volt and the note at 0 V, note_output's own
+        spelling; the wire carries `scale / 12` and `(offset - 69) / 12`
+        so the two agree. Sent as semitones they made note 357 + 144 V,
+        which note_output then truncated to a byte -- a pitch that read
+        as random.
+
+        A TRIGGER IS CLEARED PER INPUT, NOT PER SYNTH, on amy's wire:
+        `cv_trigger='2'` drops every trigger on input 2, another
+        synth's included. So the module keeps what each synth asked
+        for and restates the whole input on any change, and `_resync`
+        puts it back after an overload reset (amy_reset clears them).
+        Wire: `ig<gate>,<high>,<low>[,<pitch>,<scale>,<offset>],<template>`,
+        scale and offset in amy's octaves (above), template
+        `i<synth>n%vl<vel>` with `%v` amy's note as a float."""
+        self._check()
+        _cv_triggers[self.number] = (int(gate_cv), pitch_cv, float(scale),
+                                     float(offset), float(high), float(low),
+                                     float(vel), int(note))
+        _restate_cv_triggers(int(gate_cv))
+
+    def cv_gate_off(self):
+        """Stop playing this synth from the jacks; other synths on the
+        same gate input keep theirs."""
+        old = _cv_triggers.pop(self.number, None)
+        if old is not None:
+            _restate_cv_triggers(old[0])
+
     def _release(self):
         # Falling silent is not the same as giving the voices back: an app
         # started and quit repeatedly would leak AMY's voice pool.
+        if self.number in _cv_triggers:
+            self.cv_gate_off()      # a trigger on a freed number plays nothing
         if not self.configured:
             return          # AMY was never told about it; nothing to undo
         _send(synth=self.number, note=0, vel=0)
@@ -1253,9 +1311,66 @@ class Synth(_Alloc):
             _send(synth=self.number, synth_level=0)
         elif self.level != 1.0:
             _send(synth=self.number, synth_level=self.level)
+        if self.number in _cv_triggers:
+            _restate_cv_triggers(_cv_triggers[self.number][0])
 
     def __repr__(self):
         return "<Synth %d x%d '%s'>" % (self.number, self.polyphony, self.tag)
+
+
+# synth number -> (gate_cv, pitch_cv, scale, offset, high, low, vel, note):
+# what each synth asked cv_gate() for. amy clears triggers by INPUT, so a
+# change to one synth's is a rewrite of every synth's on that input.
+_cv_triggers = {}
+
+
+# amy's cv_trigger pitch: note = 12 * (offset + scale * volts) + ZERO_MIDI_NOTE
+# (src/cv_trigger.c through midi_note_for_logfreq; amy.h's ZERO_MIDI_NOTE).
+_ZERO_MIDI_NOTE = 69.0
+
+
+def _cv_trigger_wires(number, spec):
+    gate_cv, pitch_cv, scale, offset, high, low, vel, note = spec
+    if pitch_cv is None:
+        on = "%d,%g,%g,i%dn%dl%g" % (gate_cv, high, low, number, note, vel)
+    else:
+        # semitones a volt and the note at 0 V -> amy's octaves and its
+        # log-frequency origin, so `note = offset + scale * volts` holds
+        lf_scale = scale / 12.0
+        lf_offset = (offset - _ZERO_MIDI_NOTE) / 12.0
+        on = "%d,%g,%g,%d,%g,%g,i%dn%%vl%g" % (gate_cv, high, low, int(pitch_cv),
+                                             lf_scale, lf_offset, number, vel)
+    # falling: trigger UNDER low, re-arm OVER high -- amy reads the
+    # order of the two thresholds as the polarity
+    off = "%d,%g,%g,i%dl0" % (gate_cv, low, high, number)
+    return on, off
+
+
+def _restate_cv_triggers(gate_cv):
+    """Clear input `gate_cv`'s triggers on the wire and send back every
+    synth's that names it. Each is its own message: the template runs
+    to the end of the message, so nothing may follow it."""
+    _send(cv_trigger="%d" % gate_cv)
+    for number in sorted(_cv_triggers):
+        spec = _cv_triggers[number]
+        if spec[0] != gate_cv:
+            continue
+        on, off = _cv_trigger_wires(number, spec)
+        _send(cv_trigger=on)
+        _send(cv_trigger=off)
+
+
+def cv_triggers():
+    """{synth number: spec} -- who is playing from the jacks. The spec is
+    (gate_cv, pitch_cv, scale, offset, high, low, vel, note)."""
+    return dict(_cv_triggers)
+
+
+def cv_trigger_wires(number):
+    """(on, off): the two `cv_trigger=` strings a synth's cv_gate() put
+    on the wire, for a readout -- or None if it has none."""
+    spec = _cv_triggers.get(number)
+    return None if spec is None else _cv_trigger_wires(number, spec)
 
 
 class DrumSynth(Synth):
@@ -2327,6 +2442,9 @@ def reset():
     _bus_warned[0] = False
     _MASTER[0] = 1.0
     _anchor[0] = None
+    for g in {spec[0]: 1 for spec in _cv_triggers.values()}:
+        _wire.send(cv_trigger="%d" % g)     # amy still holds last session's
+    _cv_triggers.clear()
     _wire.send(reset=amy.RESET_SEQUENCER)
     for n in range(FIRST_SYNTH, _LIMITS["synths"]):
         _wire.send(synth=n, num_voices=0)

@@ -53,6 +53,7 @@ import appicon
 import appshot
 import art
 import fs
+import gate
 import midi
 import net
 import prefs
@@ -301,6 +302,14 @@ sq = snd.Seq(8)
 ok("Synth.send", lambda: sy.send(note=60, vel=1))
 ok("Synth.all_off", lambda: sy.all_off())
 ok("Synth.set_level", lambda: sy.set_level(0.8))
+# played from the jacks: the wire amy parses, both shapes, and the clear
+ok("Synth.cv_gate", lambda: sy.cv_gate(gate_cv=2, pitch_cv=0))
+ok("Synth.cv_gate drum", lambda: sy.cv_gate(gate_cv=2, pitch_cv=None, note=36))
+ok("synth.cv_trigger_wires", lambda: 1 / 0
+   if synth.cv_trigger_wires(sy.number)[0] != "2,2.5,1,i%dn36l1" % sy.number
+   else None)
+ok("Synth.cv_gate_off", lambda: (sy.cv_gate_off(),
+                                 1 / 0 if sy.number in synth.cv_triggers() else None))
 ok("DrumSynth.send", lambda: dr.send(note=36, vel=1))
 ok("DrumSynth.set_kit", lambda: dr.set_kit(1))
 ok("DrumSynth fold", lambda: 1/0 if synth.DrumSynth._fold(384) != 384
@@ -456,6 +465,7 @@ except OSError as e:
     bad.append("cannot read %s (%r)" % (DOC, e))
 mods = {"surfer": surfer, "ui": ui, "synth": synth, "midi": midi,
         "appdata": appdata, "appshot": appshot, "art": art, "fs": fs,
+        "gate": gate,
         "prefs": prefs, "task": task, "net": net, "wifi": wifi}
 # MicroPython's `re` is the minimal one and has no findall, so scan by
 # hand. Note str has isalpha and isdigit but NOT isalnum here.

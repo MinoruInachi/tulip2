@@ -48,6 +48,10 @@
 #include "py/runtime.h"
 
 #include "amy_hw.h"
+/* midi_q.h stamps every note-on as it arrives; on this board that clock
+ * is esp_timer, the same one the gate ISR and the note-output hook
+ * below stamp with, so the bench compares four numbers off ONE clock */
+#define MIDI_Q_NOW_US() ((uint64_t)esp_timer_get_time())
 #include "midi_q.h"
 #include "audio_tap.h"
 #include "usb_gadget.h"    /* the HS port as a device: MIDI-out + audio hooks */
@@ -471,12 +475,131 @@ static void cvq_install(void)
  * does nothing, which is what keeps the boot-low bargain intact even
  * with amy driving.
  */
+/* 0,1 the DACs; 2,3 the gates; 4,5 PHANTOM -- nothing behind them, so a
+ * note output aimed there stamps and drives nothing. The bench aims a
+ * synth's VELOCITY output at one: amy writes it on every note-on and
+ * never on a release, which the gate (held high through legato) and the
+ * pitch (rewritten on a legato release) both fail to promise. */
+#define NOTE_OUT_PHANTOM 2
+#define NOTE_OUT_CH (2 + GATE_CH + NOTE_OUT_PHANTOM)
+
+/* WHEN AMY EXECUTED A NOTE, per control output. This hook runs on the
+ * render thread as the note event is APPLIED, which makes it the one
+ * place on this machine that can say which block a note-on played in:
+ * a MIDI note-on off the USB gadget and a cv_trigger off the gate jack
+ * both land in the delta queue and both play at a block boundary, and
+ * neither has a timestamp of its own. So a bench gives each synth a
+ * note output and reads the stamps back (c_amy.note_out_state). For a
+ * GATE channel the stamp is the RISE -- a note-on and nothing else; a
+ * CV channel stamps every write, and carries the volts, which for a
+ * pitch output is the note amy decided on, readable as
+ * (volts - offset) * scale. A note output on a channel with no pin
+ * behind it (3, GPIO 48, unwired) stamps and drives nothing, which is
+ * what makes it a free observation point. */
+static volatile uint32_t noteout_n[NOTE_OUT_CH];
+static volatile int64_t  noteout_us[NOTE_OUT_CH];
+static volatile float    noteout_volts[NOTE_OUT_CH];
+static volatile int64_t  noteout_age_us[NOTE_OUT_CH];  /* CV in 0's sample age at the write */
+static float             noteout_prev[NOTE_OUT_CH];
+static volatile int64_t  cv_sample_us[2];  /* esp_timer at each ADC channel's last read */
+
 static void cv_output_hook(uint8_t channel, float volts)
 {
+    if (channel < NOTE_OUT_CH) {
+        bool is_gate = channel >= 2 && channel < 2 + GATE_CH;
+        bool stamp = !is_gate || (volts >= 1.0f && noteout_prev[channel] < 1.0f);
+        noteout_prev[channel] = volts;
+        if (stamp) {
+            int64_t now = esp_timer_get_time();
+            noteout_volts[channel] = volts;
+            noteout_us[channel] = now;
+            /* how stale the PITCH INPUT (CV in 0) was as this note was
+             * applied: a cv_trigger's note was decoded from that sample,
+             * so a bench can tell a read that predates the gate edge */
+            noteout_age_us[channel] = now - cv_sample_us[0];
+            noteout_n[channel]++;
+        }
+    }
     if (channel < 2)
         cv_post(channel, volts / 10.0f);
     else if (channel < 2 + GATE_CH)
         gate_write(channel - 2, volts >= 1.0f);
+    /* ...and a phantom channel goes nowhere, by design */
+}
+
+/* ------------------------------------------------------------------ */
+/* GATE IN: a GPIO that amy sees as a THIRD CV INPUT.
+ *
+ * amy's cv_trigger (src/cv_trigger.c) turns a CV input crossing a
+ * threshold into a wire message, polled once per rendered block with
+ * no Python in the path -- and it only knew the two ADC channels. Gate
+ * in is a GPIO (python/gate.py: 3, behind a ULN2003A that inverts on
+ * the way in), so the coef hook answers channel 2 with 0 or 5 V read
+ * straight off the pin (AMY_MAX_CV_IN=3, micropython.cmake) and
+ *
+ *     amy.send(cv_trigger='2,2.5,1.0,0,1,-3.75,i20n%vl1')
+ *
+ * fires a note on synth 20 when the gate rises, pitched off CV in 1 (the
+ * scale and offset are amy's octaves with 0 at note 69; synth.py's
+ * cv_gate() converts from semitones):
+ * the same shape a converter box implements, inside the synth. The
+ * pin is a register read on the render thread; nothing waits.
+ *
+ * THE EDGE IS ALSO STAMPED FROM AN ISR, because "when did the gate
+ * arrive" is the one number a block-rate poll cannot give -- it sees
+ * the edge up to a block late, and a bench that puts the gate beside
+ * a MIDI note-on needs the physical moment. The handler is a level
+ * read and a timestamp, gate.py's own two-statement rule in C, where
+ * a trigger train cannot flood a scheduler. gate.py still owns the
+ * pin: it configures it (an input, lazily) and hands the number and
+ * the polarity down through c_amy.gate_in_pin(); the Python soft IRQ
+ * it used to arm stays unarmed once C holds the pin, since a second
+ * gpio_isr_handler_add on one pin REPLACES the first. */
+static void cv_scan_kick_from_isr(void);   /* below, with the ADC task */
+
+static int8_t gate_in_gpio = -1;
+static bool   gate_in_inv;
+static volatile bool     gate_in_level;      /* the GATE's level, polarity applied */
+static volatile uint32_t gate_in_edges;      /* every change, both ways */
+static volatile uint32_t gate_in_rises;
+static volatile int64_t  gate_in_edge_us;    /* esp_timer at the last edge */
+static volatile int64_t  gate_in_rise_us;    /* ...and at the last rise */
+
+static bool gate_in_read(void)
+{
+    if (gate_in_gpio < 0)
+        return false;
+    bool on = gpio_get_level((gpio_num_t)gate_in_gpio) != 0;
+    return gate_in_inv ? !on : on;
+}
+
+static void gate_in_isr(void *arg)
+{
+    (void)arg;
+    bool on = gate_in_read();
+    int64_t now = esp_timer_get_time();
+    gate_in_level = on;
+    gate_in_edges++;
+    gate_in_edge_us = now;
+    if (on) {
+        gate_in_rises++;
+        gate_in_rise_us = now;
+        /* A RISING GATE KICKS THE ADC, because the pitch a cv_trigger
+         * reads when it fires (a block or two from now) would otherwise
+         * be whatever the 250 Hz scan last saw -- up to 4 ms old, which
+         * for a converter that moves CV and gate together is the
+         * PREVIOUS key's pitch. Measured on the bench (a Kenton Pro
+         * Solo, 2026-09-22): two of five notes played the key before.
+         * The scan takes ~1 ms, the trigger's debounce is at least
+         * 1.45, so a scan started at the edge is fresh in time. */
+        cv_scan_kick_from_isr();
+    }
+}
+
+/* what amy's coef hook answers for channel 2: the gate as a voltage */
+static float gate_in_volts(void)
+{
+    return gate_in_read() ? 5.0f : 0.0f;
 }
 
 /* ------------------------------------------------------------------ */
@@ -531,12 +654,30 @@ static uint16_t ads1015_read(uint8_t reg)
 #define ADS1015_CONV_US 350
 static TaskHandle_t cv_task_h;
 static esp_timer_handle_t cv_conv_timer;
+/* ONE notification, two senders, so each says which it was: the timer
+ * flags a finished conversion, the gate ISR flags a scan wanted now.
+ * A kick landing mid-conversion must not be read as the conversion
+ * being done -- a read that lands early returns the PREVIOUS sample,
+ * which is exactly the stale pitch the kick exists to prevent. */
+static volatile bool cv_conv_flag, cv_kick;
+static volatile uint32_t cv_kicks;
 
 static void cv_conv_done(void *arg)
 {
     (void)arg;
+    cv_conv_flag = true;
     if (cv_task_h)
         xTaskNotifyGive(cv_task_h);
+}
+
+static void cv_scan_kick_from_isr(void)
+{
+    cv_kick = true;
+    if (cv_task_h) {
+        BaseType_t woken = pdFALSE;
+        vTaskNotifyGiveFromISR(cv_task_h, &woken);
+        portYIELD_FROM_ISR(woken);
+    }
 }
 
 static void cv_read_task(void *arg)
@@ -569,7 +710,6 @@ static void cv_read_task(void *arg)
     TickType_t period = (AMY_BLOCK_SIZE * configTICK_RATE_HZ
                          + AMY_SAMPLE_RATE / 2) / AMY_SAMPLE_RATE;
     if (period == 0) period = 1;
-    TickType_t last = xTaskGetTickCount();
     /* A chip that answered the boot probe and then NACKs at runtime is a
      * loose jumper or a probe false-positive, and this task must not
      * spend the rest of the session failing at block rate on the shared
@@ -600,8 +740,15 @@ static void cv_read_task(void *arg)
             /* the conversion runs while this task sleeps; the timer
              * wakes it, or a tick does if the timer could not be made */
             if (cv_conv_timer) {
+                cv_conv_flag = false;
                 esp_timer_start_once(cv_conv_timer, ADS1015_CONV_US);
-                ulTaskNotifyTake(pdTRUE, 1);
+                /* wait for the TIMER's notify; a gate kick arriving in
+                 * here wakes the take too, so keep waiting until the
+                 * conversion flag says so, bounded by a tick as before */
+                while (!cv_conv_flag) {
+                    if (ulTaskNotifyTake(pdTRUE, 1) == 0)
+                        break;
+                }
             } else {
                 vTaskDelay(1);
             }
@@ -609,6 +756,7 @@ static void cv_read_task(void *arg)
             /* map [min, max] -> [-5 V, +5 V] */
             cv_cached[ch] = (((float)(raw - min)) / (float)(max - min)) * 10.0f
                             - 5.0f;
+            cv_sample_us[ch] = esp_timer_get_time();
         }
         if (scanned)
             cv_scans++;
@@ -617,14 +765,28 @@ static void cv_read_task(void *arg)
             cv_adc = false;
             vTaskDelete(NULL);
         }
-        xTaskDelayUntil(&last, period);
+        /* the idle cadence, cut short by a gate edge: a kick already
+         * pending scans again at once, and one landing during the wait
+         * wakes it. Relative rather than delay-until now, which the CV
+         * cadence does not mind and a kick would have disturbed anyway. */
+        if (!cv_kick)
+            ulTaskNotifyTake(pdTRUE, period);
+        if (cv_kick) {
+            cv_kick = false;
+            cv_kicks++;
+        }
     }
 }
 
-/* audio-thread side: cached value only, never I2C */
+/* audio-thread side: cached value only, never I2C -- and channel 2 is
+ * GATE IN off the pin, the third CV input (see gate_in_isr above) */
 static float cv_coef_hook(uint16_t channel)
 {
-    return channel < 2 ? cv_cached[channel] : 0.0f;
+    if (channel < 2)
+        return cv_cached[channel];
+    if (channel == 2)
+        return gate_in_volts();
+    return 0.0f;
 }
 
 /* ------------------------------------------------------------------ */
@@ -799,8 +961,10 @@ static bool tulip_amy_start(void)
      * each rides on its own chip rather than on "CV is here" */
     if (cv_dac)
         c.amy_external_render_hook = cv_render_hook;
-    if (cv_adc)
-        c.amy_external_coef_hook = cv_coef_hook;
+    /* UNCONDITIONAL since gate in became CV channel 2: a cv_trigger off
+     * the gate jack wants no ADC to have answered a probe, and without
+     * the chip channels 0 and 1 read the 0.0 they always did */
+    c.amy_external_coef_hook = cv_coef_hook;
     /* ...and amy's note outputs, unconditionally: a gate is a GPIO and
      * wants no CV chip to have answered a probe. */
     c.amy_external_cv_output_hook = cv_output_hook;
@@ -952,6 +1116,9 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_midi_hook_obj, c_amy_midi_hook);
 
 static mp_obj_t c_amy_midi_debug(void) { return midi_q_debug(); }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_midi_debug_obj, c_amy_midi_debug);
+/* the last note-on's arrival, stamped in midi_q.h: (count, us, note, chan) */
+static mp_obj_t c_amy_midi_noteon(void) { return midi_q_noteon(); }
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_midi_noteon_obj, c_amy_midi_noteon);
 
 static mp_obj_t c_amy_midi_in(void)
 {
@@ -1000,11 +1167,11 @@ static mp_obj_t c_amy_cv_stats(void)
     uint32_t txns = cv_txns;
     uint32_t dw = cv_dac_writes, dus = cv_dac_us, dmax = cv_dac_max_us;
     uint32_t dp = cv_dac_posted, ds = cv_dac_skipped;
-    uint32_t qf = cvq_fired, qd = cvq_dropped;
+    uint32_t qf = cvq_fired, qd = cvq_dropped, kk = cv_kicks;
     cv_scans = 0; cv_scan_fail = 0; cv_bus_us = 0; cv_scan_gap_max = 0; cv_txns = 0;
     cv_dac_writes = 0; cv_dac_us = 0; cv_dac_max_us = 0;
     cv_dac_posted = 0; cv_dac_skipped = 0;
-    cvq_fired = 0; cvq_dropped = 0;
+    cvq_fired = 0; cvq_dropped = 0; cv_kicks = 0;
     cv_stat_t0 = now;
     float sec = dt / 1e6f;
     mp_obj_t d = mp_obj_new_dict(0);
@@ -1023,6 +1190,7 @@ static mp_obj_t c_amy_cv_stats(void)
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_dac_skipped), mp_obj_new_int_from_uint(ds));
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_booked_fired), mp_obj_new_int_from_uint(qf));
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_booked_dropped), mp_obj_new_int_from_uint(qd));
+    mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_kicks), mp_obj_new_int_from_uint(kk));
     mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_seconds), mp_obj_new_float(sec));
     return d;
 }
@@ -1089,8 +1257,10 @@ static MP_DEFINE_CONST_FUN_OBJ_2(c_amy_cv_out_obj, c_amy_cv_out);
 /* read the cached CV input, volts */
 static mp_obj_t c_amy_cv_in(mp_obj_t ch_in)
 {
-    require_cv(cv_adc, ADS1015_ADDR);
     mp_int_t ch = mp_obj_get_int(ch_in);
+    if (ch == 2)                       /* gate in, as amy's cv_trigger sees it */
+        return mp_obj_new_float(gate_in_volts());
+    require_cv(cv_adc, ADS1015_ADDR);
     return mp_obj_new_float(ch >= 0 && ch < 2 ? cv_cached[ch] : 0.0f);
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_cv_in_obj, c_amy_cv_in);
@@ -1111,6 +1281,90 @@ static mp_obj_t c_amy_gate_pin(size_t n, const mp_obj_t *a)
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_gate_pin_obj, 2, 3, c_amy_gate_pin);
+
+/* Tell C where GATE IN lives and arm the edge ISR on it. gate.py has
+ * already made the pin an input; this takes the number and the
+ * polarity it decided, exactly as gate_pin() does for the output. */
+static mp_obj_t c_amy_gate_in_pin(size_t n, const mp_obj_t *a)
+{
+    mp_int_t pin = mp_obj_get_int(a[0]);
+    bool inv = (n > 1) && mp_obj_is_true(a[1]);
+    if (pin < 0 || pin >= GPIO_NUM_MAX)
+        mp_raise_ValueError(MP_ERROR_TEXT("gate in: bad pin"));
+    if (gate_in_gpio == pin) {
+        gate_in_inv = inv;
+        return mp_const_none;
+    }
+    if (gate_in_gpio >= 0)
+        gpio_isr_handler_remove((gpio_num_t)gate_in_gpio);
+    /* MicroPython's machine_pins_init() has normally installed the
+     * service already; INVALID_STATE is that, and is fine */
+    esp_err_t err = gpio_install_isr_service(0);
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE)
+        mp_raise_msg(&mp_type_RuntimeError,
+                     MP_ERROR_TEXT("gate in: gpio isr service unavailable"));
+    gate_in_inv = inv;
+    gate_in_gpio = (int8_t)pin;        /* before the ISR can fire, since it reads both */
+    gate_in_level = gate_in_read();
+    gpio_set_intr_type((gpio_num_t)pin, GPIO_INTR_ANYEDGE);
+    if (gpio_isr_handler_add((gpio_num_t)pin, gate_in_isr, NULL) != ESP_OK) {
+        gate_in_gpio = -1;
+        mp_raise_msg(&mp_type_RuntimeError,
+                     MP_ERROR_TEXT("gate in: could not add isr handler"));
+    }
+    gpio_intr_enable((gpio_num_t)pin);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_gate_in_pin_obj, 1, 2, c_amy_gate_in_pin);
+
+/* (level, edges, rises, last_edge_us, last_rise_us) -- what gate in
+ * did, stamped from the ISR in esp_timer microseconds, the clock the
+ * other stamps share. Zeros until gate_in_pin() has been called. */
+static mp_obj_t c_amy_gate_in_state(void)
+{
+    mp_obj_t t[5] = {mp_obj_new_bool(gate_in_gpio >= 0 ? gate_in_read() : false),
+                     mp_obj_new_int_from_uint(gate_in_edges),
+                     mp_obj_new_int_from_uint(gate_in_rises),
+                     mp_obj_new_int_from_ll(gate_in_edge_us),
+                     mp_obj_new_int_from_ll(gate_in_rise_us)};
+    return mp_obj_new_tuple(5, t);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_gate_in_state_obj, c_amy_gate_in_state);
+
+static mp_obj_t c_amy_gate_in_reset(void)
+{
+    gate_in_edges = 0; gate_in_rises = 0;
+    gate_in_edge_us = 0; gate_in_rise_us = 0;
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_gate_in_reset_obj, c_amy_gate_in_reset);
+
+/* (count, last_us, volts, pitch_age_us) for a control output: the
+ * moment amy last applied a note there (a gate channel counts rises, a
+ * CV channel every write), the voltage it sent, and how old CV in 0's
+ * sample was at that moment. See cv_output_hook. */
+static mp_obj_t c_amy_note_out_state(mp_obj_t ch_in)
+{
+    mp_int_t ch = mp_obj_get_int(ch_in);
+    if (ch < 0 || ch >= NOTE_OUT_CH)
+        mp_raise_ValueError(MP_ERROR_TEXT("control output out of range"));
+    mp_obj_t t[4] = {mp_obj_new_int_from_uint(noteout_n[ch]),
+                     mp_obj_new_int_from_ll(noteout_us[ch]),
+                     mp_obj_new_float(noteout_volts[ch]),
+                     mp_obj_new_int_from_ll(noteout_age_us[ch])};
+    return mp_obj_new_tuple(4, t);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_note_out_state_obj, c_amy_note_out_state);
+
+static mp_obj_t c_amy_note_out_reset(void)
+{
+    for (int i = 0; i < NOTE_OUT_CH; i++) {
+        noteout_n[i] = 0; noteout_us[i] = 0; noteout_volts[i] = 0.0f;
+        noteout_age_us[i] = 0;
+    }
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_note_out_reset_obj, c_amy_note_out_reset);
 
 /* Set a gate NOW, from whatever task is asking. For the cases with no
  * moment to name -- a level held by hand, and the drop an app owes on
@@ -1708,6 +1962,12 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_gate_at), MP_ROM_PTR(&c_amy_gate_at_obj)},
     {MP_ROM_QSTR(MP_QSTR_gate_state), MP_ROM_PTR(&c_amy_gate_state_obj)},
     {MP_ROM_QSTR(MP_QSTR_gate_reset), MP_ROM_PTR(&c_amy_gate_reset_obj)},
+    {MP_ROM_QSTR(MP_QSTR_gate_in_pin), MP_ROM_PTR(&c_amy_gate_in_pin_obj)},
+    {MP_ROM_QSTR(MP_QSTR_gate_in_state), MP_ROM_PTR(&c_amy_gate_in_state_obj)},
+    {MP_ROM_QSTR(MP_QSTR_gate_in_reset), MP_ROM_PTR(&c_amy_gate_in_reset_obj)},
+    {MP_ROM_QSTR(MP_QSTR_note_out_state), MP_ROM_PTR(&c_amy_note_out_state_obj)},
+    {MP_ROM_QSTR(MP_QSTR_note_out_reset), MP_ROM_PTR(&c_amy_note_out_reset_obj)},
+    {MP_ROM_QSTR(MP_QSTR_midi_noteon), MP_ROM_PTR(&c_amy_midi_noteon_obj)},
     {MP_ROM_QSTR(MP_QSTR_cv_at), MP_ROM_PTR(&c_amy_cv_at_obj)},
     {MP_ROM_QSTR(MP_QSTR_cv_gate_clear), MP_ROM_PTR(&c_amy_cv_gate_clear_obj)},
     {MP_ROM_QSTR(MP_QSTR_cv_out), MP_ROM_PTR(&c_amy_cv_out_obj)},

@@ -169,7 +169,8 @@ SRC_USERMOD_C += $(AMY_DIR)/build/drums_bin.c
 # say 7 too; drivers/audio_tap.h and drivers/nes_audio.h are sized in
 # SAMPLES rather than blocks so that they do not halve with it.
 CFLAGS_USERMOD += -I$(AMY_DIR)/src -DAMY_WAVETABLE=1 -DGAMMA9001=1 \
-	-DBLOCK_SIZE_BITS=6
+	-DBLOCK_SIZE_BITS=6 \
+	-DAMY_MAX_CV_IN=3
 ifeq ($(shell uname -s),Darwin)
 CFLAGS_USERMOD += -DMACOS
 endif
@@ -224,7 +225,8 @@ SRC_USERMOD_C += $(TULIP5_DIR)/drivers/amy_web.c
 # for a different block than the archive it links against reads amy's
 # out block short or long with no error anywhere.
 CFLAGS_USERMOD += -I$(AMY_DIR)/src -DAMY_WAVETABLE=1 -DGAMMA9001=1 \
-	-DBLOCK_SIZE_BITS=6
+	-DBLOCK_SIZE_BITS=6 \
+	-DAMY_MAX_CV_IN=3
 LDFLAGS_USERMOD += $(TULIP5_DIR)/build/libamy_web.a
 endif
 

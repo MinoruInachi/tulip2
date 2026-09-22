@@ -92,7 +92,7 @@ SRC_USERMOD_C += $(AMY)/build/drums_bin.c
 # to mp_ios_main, and the two macros colliding is a -Werror.
 # main_ios.c runs SDL_UIKitRunApp itself.
 CFLAGS_USERMOD += -I$(AMY)/src -DAMY_WAVETABLE=1 -DGAMMA9001=1 -DMACOS \
-	-DSDL_MAIN_HANDLED
+	-DAMY_MAX_CV_IN=3 -DSDL_MAIN_HANDLED
 
 # ---- the link ----
 # main-$(IOS_FLAVOR).o carries the real main() -> SDL_UIKitRunApp ->

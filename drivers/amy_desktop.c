@@ -409,6 +409,8 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_midi_hook_obj, c_amy_midi_hook);
 
 static mp_obj_t c_amy_midi_debug(void) { return midi_q_debug(); }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_midi_debug_obj, c_amy_midi_debug);
+static mp_obj_t c_amy_midi_noteon(void) { return midi_q_noteon(); }
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_midi_noteon_obj, c_amy_midi_noteon);
 
 /* One queued MIDI message, or None. Filled by midi_input_hook from
  * CoreMIDI's thread; drained here from the frame loop. */
@@ -580,6 +582,7 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_midi_bytes), MP_ROM_PTR(&c_amy_midi_bytes_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_out), MP_ROM_PTR(&c_amy_midi_out_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_debug), MP_ROM_PTR(&c_amy_midi_debug_obj)},
+    {MP_ROM_QSTR(MP_QSTR_midi_noteon), MP_ROM_PTR(&c_amy_midi_noteon_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_hook), MP_ROM_PTR(&c_amy_midi_hook_obj)},
     {MP_ROM_QSTR(MP_QSTR_set_cv_from_osc), MP_ROM_PTR(&c_amy_set_cv_from_osc_obj)},
     {MP_ROM_QSTR(MP_QSTR_cv_out), MP_ROM_PTR(&c_amy_cv_out_obj)},

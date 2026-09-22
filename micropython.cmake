@@ -91,6 +91,11 @@ target_compile_definitions(usermod_surfer INTERFACE
     # desktop (bindings/tulip5/micropython.mk) and the web archive
     # (tulip5's Makefile); see the note beside the desktop one.
     BLOCK_SIZE_BITS=6
+    # A THIRD CV input for amy's cv_trigger: 0 and 1 are the ADS1015's
+    # jacks, 2 is GATE IN read as 0 or 5 V (drivers/amy_p4.c's coef
+    # hook), so a gate can fire a note with no analog input spent on it.
+    # Same value on every target, the pools' rule.
+    AMY_MAX_CV_IN=3
     # amy's render and fill tasks one BELOW FreeRTOS's ceiling (25
     # priorities, so 23), because the USB gadget's packet pump sits AT
     # it: an isochronous IN packet is armed from that task once a

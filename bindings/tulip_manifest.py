@@ -106,6 +106,8 @@ module("pedals.py", base_path=APPS)
 module("cvgate.py", base_path=APPS)
 module("cvscope.py", base_path=APPS)
 module("cvnote.py", base_path=APPS)
+# a synth played from gate in + CV in 1, timed against the same key as USB MIDI
+module("cvbench.py", base_path=APPS)
 module("tempo.py", base_path=APPS)
 # an app's own saved settings, one file per app under data/
 module("anim.py", base_path=PY)
