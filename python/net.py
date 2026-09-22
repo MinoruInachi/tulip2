@@ -77,6 +77,7 @@ else:
 TIMEOUT_MS = 15000
 CHUNK = 4096                 # bytes per read; recv drains a bounded LOOP
                              # of these per poll, so this is not the rate
+RECV_BUDGET_US = 8000        # per poll: a download may not hold the frame
 
 _dns = {}                    # (host, port) -> sockaddr, for the session
 
@@ -547,7 +548,21 @@ def _pump(r):
         # read per poll capped every transfer at ~30 KB/s, which made a
         # 9 MB World download a five-minute wait. Bounded, sshclient
         # poll()'s rule — a firehose must not hold the frame loop.
+        #
+        # **BOUNDED BY TIME, NOT ONLY BY COUNT.** On a fast link data is
+        # always ready, so 64 reads is 256 KB per poll, and TLS decrypts
+        # on this core at ~380 KB/s: measured on the P4X, a 9.5 MB World
+        # download ran 75 frames in 32 s, polls averaging 420 ms and
+        # peaking at 2.6 s — the mouse pointer, the task bar and every
+        # app froze for the whole download. The SD writes were not it
+        # (the same body into RAM and onto the card measured alike). So
+        # a poll stops once RECV_BUDGET_US has gone and carries on next
+        # frame; the transfer slows to ~240 KB/s and the machine keeps
+        # its frame rate. The count stays as a ceiling for a desktop.
+        t0 = time.ticks_us()
         for _ in range(64):
+            if time.ticks_diff(time.ticks_us(), t0) > RECV_BUDGET_US:
+                return
             try:
                 chunk = sock.read(CHUNK)
             except OSError as e:
