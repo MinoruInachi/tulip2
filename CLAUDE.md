@@ -8116,6 +8116,35 @@ paths reach, and the test is one per transport — `make test-world` for
 the socket, `make test-web` for fetch, because the two had different
 bugs in the same feature.
 
+**A DOWNLOAD NEVER WRITES THE INTERNAL FLASH WHILE THE SOCKET IS OPEN,
+and that is a crash fix, not tidiness.** On an ESP32 a flash erase or
+program parks the OTHER core in `ipc0` (priority 24, cache off) until
+it finishes. Measured on the P4X, 2026-09-22, the same 82 KB World
+download: 650 ms with both cores mostly idle into RAM, 2645 ms with
+`ipc0` holding **60% of core 0** into a file on the drawer. esp_hosted's
+SDIO tasks stall behind it, their 20-slot receive queue overflows
+(`Failed to push data to rx queue`), the SDIO read times out and the
+driver restarts the chip — or faults in the same path. It was NOT task
+priorities: lwIP's `tiT` got its time with the flash left alone.
+
+And the damage was worse than a reboot, because the temp was
+`/.wdl.part`, in the drawer's ROOT: every flush rewrote the root
+directory sector, a reset between erase and program left it 0xFF, and
+the board came back with 128 unreadable entries where its settings and
+apps had been. Twice in an hour, downloading limesweeper.
+
+So `fetch` stages the body on the SD card when one is mounted, in RAM
+under `RAM_STAGE_MAX` (2 MB, far inside the one-allocation join that
+failed at 9.5 MB) when there is none, and in the destination only when
+neither exists; `save` then writes the drawer once, after the network
+is done — a rename, or a chunked copy across filesystems. Callers pass
+the listing's `bytes` as `size` so a small item can stay in memory.
+**Anything else that streams network data to disk on the P4 owes the
+same rule.** `ui.listdir` is the other half: a garbled directory entry
+raises UnicodeError from `os.listdir`, and the launcher now steps past
+it (the VFS root hands back str names even for a bytes path, so listing
+by bytes does not help at `/`) and says the directory is damaged.
+
 **A download `fs.sync()`s.** Same care `appdata.save` takes: tulip.py
 flushes on a 120-frame divider, and downloading something and then
 closing the tab is an ordinary way to end a session.

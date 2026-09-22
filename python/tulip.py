@@ -877,7 +877,7 @@ class _World:
                 self._w(msg if ok
                         else "%s — world.download(%s, replace=True) to "
                              "overwrite" % (msg, item_id))
-            worldnet.fetch(item_id, done=landed)
+            worldnet.fetch(item_id, done=landed, size=it.get("bytes"))
         worldnet.item(item_id, done=got_item)
 
     def upload(self, path, descr="", shot=True):

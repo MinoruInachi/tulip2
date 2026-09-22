@@ -1135,7 +1135,8 @@ class World(ui.App):
         # when the download was asked for, not wherever it moves while
         # the bytes are in the air
         self._dl_dest = dest
-        worldnet.fetch(self.detail_id, done=self._dl_landed, dest=dest)
+        worldnet.fetch(self.detail_id, done=self._dl_landed, dest=dest,
+                       size=it.get("bytes"))
 
     def _dl_landed(self, r):
         it = self._item(self.detail_id)
@@ -2431,7 +2432,7 @@ class World(ui.App):
                     else "downloading, then run ...")
         self._g_dl_replace = replace
         self._g_dl_run = run
-        worldnet.fetch(it["id"],
+        worldnet.fetch(it["id"], size=it.get("bytes"),
                        done=lambda r, it=it: self._game_dl_landed(r, it))
 
     def _game_dl_landed(self, r, it):

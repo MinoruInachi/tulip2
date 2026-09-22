@@ -671,7 +671,7 @@ def modules():
             # author happened to ship.
             continue
         try:
-            entries = os.listdir(p)
+            entries = listdir(p)
         except OSError:
             continue                    # not a directory we can read
         for e in entries:
@@ -826,6 +826,53 @@ def utf8_text(data):
                 first = line
             i += 1
     return bytes(out).decode(), bad, first
+
+
+def listdir(path):
+    """`os.listdir` that survives a name that is not UTF-8.
+
+    **A DIRECTORY ENTRY CAN BE GARBAGE, AND MICROPYTHON RAISES ON IT.**
+    `os.listdir` builds a str per name and a name that is not valid
+    UTF-8 raises UnicodeError — which nothing here caught, since every
+    caller was written for OSError. A board that resets in the middle
+    of a download (a World app untarring, the FAT's directory sector
+    half-written) leaves exactly such an entry, and the launcher's scan
+    then threw on EVERY tap of the tulip button for as long as the
+    entry stayed on the disk.
+
+    So the fallback steps `ilistdir` BY HAND and skips each entry that
+    raises: the iterator raises per entry and carries on past it
+    (measured on a P4X whose root directory sector was left erased — 119
+    entries of 0xFF, each its own UnicodeError, and a clean
+    StopIteration at the end). Listing by a BYTES path is not the
+    answer, because at `/` the VFS root hands back the mounted
+    filesystem's names as str whatever the path's type. Skips are
+    reported once per directory. Raises OSError as `os.listdir` does.
+    """
+    import os
+    try:
+        return os.listdir(path)
+    except UnicodeError:
+        pass
+    out, bad = [], 0
+    it = os.ilistdir(path)
+    while True:
+        try:
+            n = next(it)[0]
+        except StopIteration:
+            break
+        except UnicodeError:
+            bad += 1
+            continue
+        out.append(n.decode() if isinstance(n, bytes) else n)
+    if bad and path not in _BAD_DIRS:
+        _BAD_DIRS[path] = True
+        print("%s: skipped %d entries whose names are not UTF-8 -- the "
+              "directory is damaged" % (path, bad))
+    return out
+
+
+_BAD_DIRS = {}
 
 
 def hidden_name(name):
@@ -3246,7 +3293,7 @@ def _pick_listing(st):
     cwd = st["cwd"]
     ds, fs_ = [], []
     try:
-        for e in os.listdir(cwd):
+        for e in listdir(cwd):
             if hidden_name(e):
                 continue              # not a file anybody meant to pick
             if _pick_isdir("%s/%s" % (cwd.rstrip("/"), e)):

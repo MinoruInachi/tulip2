@@ -246,18 +246,72 @@ def person(name, done=None):
     return net.get("%s/api/world/person/%s" % (SERVER, _q(name)), done=done)
 
 
-def fetch(item_id, done=None, dest=None):
-    """The raw bytes — STREAMED TO DISK, never held. `dest` is the
-    directory the item will land in (None for the working directory);
-    the body goes to a temp file BESIDE it, so the eventual rename or
-    untar stays on one filesystem. In-memory assembly died on the
-    bench: a P4 pulled 9 MB of chunks in 20 s and then could not make
-    one 9.5 MB allocation to join them — the card the file is bound
-    for is exactly where a body that size belongs. net deletes the
-    temp on any failure; `save()` consumes it on success."""
-    tmp = (dest.rstrip("/") if dest else ".") + "/.wdl.part"
-    return net.get("%s/api/world/item/%d/download" % (SERVER, int(item_id)),
-                   done=done, timeout_ms=SLOW_MS, into=tmp)
+def fetch(item_id, done=None, dest=None, size=None):
+    """The raw bytes, STAGED SOMEWHERE A CRASH CANNOT WRECK THE DRAWER.
+
+    `dest` is the directory the item will land in (None for the working
+    directory); `size`, if the caller knows it off the listing, lets a
+    small item stay in memory. net deletes a temp on any failure;
+    `save()` consumes it on success.
+
+    **WHERE THE BODY WAITS IS THE WHOLE DESIGN, and the drawer is last.**
+    The first cut streamed into `<dest>/.wdl.part` — on a board with no
+    `dest`, the ROOT of the internal flash — and that turned every
+    download into a long run of rewrites of the root directory sector
+    and the FAT. On raw flash a sector write is an erase and then a
+    program, so a reset between the two leaves 4 KiB of 0xFF. A World
+    download is exactly the sustained wifi receive that trips
+    esp_hosted's SDIO reset (CLAUDE.md, "TULIP WORLD"), and on
+    2026-09-22 it did so twice in an hour on the P4X, each time mid-
+    download and each time taking the whole root directory with it:
+    tulip_settings.py, every app, 128 entries of 0xFF.
+
+    So, in order:
+
+    - **the SD card, when one is mounted.** Big bodies belong there
+      (the 9.5 MB item that could not be assembled in RAM), and a card
+      has its own controller doing its own power-loss handling, which
+      raw flash under FatFS has not.
+    - **memory, when there is no card and the item is small** — a body
+      in RAM is nothing on any disk until `save()` writes it once.
+    - **the destination itself**, only when neither answer exists.
+
+    The drawer is then written in one short burst at the end — a
+    rename where the stage shares its filesystem, a chunked copy or an
+    untar where it does not — rather than for the whole download.
+    """
+    url = "%s/api/world/item/%d/download" % (SERVER, int(item_id))
+    stage = _stage_dir(dest, size)
+    if stage is None:
+        return net.get(url, done=done, timeout_ms=SLOW_MS)
+    return net.get(url, done=done, timeout_ms=SLOW_MS,
+                   into=stage.rstrip("/") + "/.wdl.part")
+
+
+# Bodies at most this big stay in memory when there is no card. The
+# ceiling is the one-allocation join at the end of net's in-memory
+# path, which is what failed at 9.5 MB; 2 MB is far inside it.
+RAM_STAGE_MAX = 2 * 1024 * 1024
+
+
+def _card():
+    """The mounted SD card's directory, or None."""
+    try:
+        import sd
+        p = sd.path()
+    except Exception:      # noqa: BLE001 — no card module, no card
+        return None
+    return p or None
+
+
+def _stage_dir(dest, size):
+    """Where fetch() puts a body: a directory, or None for memory."""
+    card = _card()
+    if card:
+        return card
+    if net.WEB or (size is not None and size <= RAM_STAGE_MAX):
+        return None
+    return dest if dest else "."
 
 
 def shot_url(item_id):
@@ -550,7 +604,14 @@ def save(r, name, kind="file", replace=False, dest=None):
             os.remove(target)       # FAT's rename refuses to overwrite
         except OSError:
             pass
-        os.rename(src, target)
+        try:
+            os.rename(src, target)
+        except OSError:
+            # staged on another filesystem (the card, for a flash
+            # target): rename cannot cross one, so copy and drop
+            import fs
+            fs._copy(src, target)
+            _discard(r)
         _durable()
         return True, "saved %s%s" % (name, where)
     with open(target, "wb") as f:
