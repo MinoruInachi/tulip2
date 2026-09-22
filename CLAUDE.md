@@ -5868,12 +5868,14 @@ that cvnote does not is the MANUAL mode -- a held level on either jack
 -- which is what to reach for when a circuit is the suspect rather than
 the timing.
 
-**`note_output.c` IS A NEW AMY SOURCE AND THREE BUILD LISTS NAME THEM
-ONE BY ONE** (`micropython.cmake`, `bindings/tulip5/micropython.mk` and
-the desktop `Makefile`). Leaving it out links with four undefined
-references rather than failing anywhere useful; the same omission bit
-amy's own Godot and Windows builds. Any amy source added upstream needs
-all three.
+**`note_output.c` IS A NEW AMY SOURCE AND FOUR BUILD LISTS NAME THEM
+ONE BY ONE** (`micropython.cmake`, `bindings/tulip5/micropython.mk`, the
+desktop `Makefile`'s web archive, and `ios/tulip5ios/micropython.mk`).
+Leaving it out links with five undefined references rather than failing
+anywhere useful; the same omission bit amy's own Godot and Windows
+builds, and then the iOS list here -- the testflight job failed on the
+pin bump and again on the commit after it before anybody read the
+link error. Any amy source added upstream needs all four.
 
 ## midicontrol
 

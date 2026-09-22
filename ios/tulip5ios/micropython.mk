@@ -74,7 +74,8 @@ AMY_SRC := \
 	log2_exp2.c \
 	interp_partials.c \
 	midi_mappings.c \
-	cv_trigger.c
+	cv_trigger.c \
+	note_output.c
 
 # libminiaudio-audio.c is NOT in the list: on iOS miniaudio pulls
 # Foundation/AVFoundation headers and must be compiled as Objective-C,
