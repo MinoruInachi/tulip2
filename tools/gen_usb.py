@@ -35,7 +35,7 @@ CLASSES = {
     "cdc":   ("TULIP_USB_CDC",   "a serial terminal (a second REPL, like the USB-Serial-JTAG port)"),
     "midi":  ("TULIP_USB_MIDI",  "a USB-MIDI device: notes in play AMY, AMY's MIDI out goes up"),
     "audio": ("TULIP_USB_AUDIO", "a UAC2 sound card: AMY's mix as capture, host audio into the mix"),
-    "msc":   ("TULIP_USB_MSC",   "a disk: the flash drawer and the SD card, handed over with usbdisk.share()"),
+    "msc":   ("TULIP_USB_MSC",   "a disk: the SD card, handed over with usbdisk.share()"),
     "uvc":   ("TULIP_USB_UVC",   "a CAMERA showing the screen: MJPEG off the P4's JPEG encoder (an experiment)"),
 }
 # ...and the two words that are not classes.

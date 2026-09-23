@@ -67,7 +67,10 @@ try:
         print("test-world: the service never came up")
         sys.exit(1)
 
-    mp_path = ":".join([".frozen", ROOT + "/python", ROOT + "/apps",
+    # amy/ too: synth.py has no no-AMY fallback any more, so the app half
+    # died at `import world` with "no module named 'amy'" without it
+    mp_path = ":".join([".frozen", ROOT + "/amy", ROOT + "/python",
+                        ROOT + "/apps",
                         ROOT + "/build/gen",
                         ROOT + "/surfer/bindings/surfer"])
 
@@ -103,9 +106,19 @@ try:
                  SURF_REPL_FEED="exec(open('%s').read())\n"
                                 % os.path.join(
                                     ROOT, "tools/world_app_drive.py"),
-                 SURF_SHOT=os.path.join(work, "world.ppm")))
+                 SURF_SHOT=os.path.join(work, "world.ppm")),
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    out = r.stdout.decode("utf-8", "replace")
+    print(out, end="")
     if r.returncode:
         sys.exit(r.returncode)
+    # A TRACEBACK INSIDE THE BOOTED MACHINE EXITS 0: tulip's crash handler
+    # catches it and the REPL carries on, so the exit code alone passed a
+    # run whose app half never started (`no module named 'amy'`). The
+    # driver's own last line is the proof it got to the end.
+    if "world app driver: all good" not in out:
+        print("world app driver did not finish -- see above")
+        sys.exit(1)
 
     # Stage three: THE SEAM BETWEEN THE TWO SERVICES.
     #

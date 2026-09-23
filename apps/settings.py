@@ -99,6 +99,13 @@ SLOTS = (("font_small", "labels"), ("font_mid", "body"),
 
 
 class Settings(ui.App):
+
+    @property
+    def focused(self):
+        """The field with the keyboard -- the ring's, read here for the
+        tests that ask the app."""
+        return self.ring.focused
+
     def build(self):
         root = self.ui
         root.add(surfer.rect(0, 0, W, H, BG))
@@ -148,16 +155,26 @@ class Settings(ui.App):
         # would be dead under the textinput drawn over it, and a bare
         # textinput takes no taps at all — which is why tapping these
         # fields used to do nothing.
+        #
+        # ui.Fields is that tracking, and Tab: it walks the fields on the
+        # page that is up, top to bottom, and wraps -- ssid, Tab,
+        # password. A field is LIVE only while its own tab is showing,
+        # so Tab from the wifi password never lands in the World tab's
+        # e-mail box.
         FIELD = surfer.rgb(18, 18, 24)
         FIELD_ON = surfer.rgb(44, 54, 78)      # the focused one, visibly so
-        self.tis = []                          # (textinput, its plate)
-        self.focused = None
+        self.ring = ui.Fields(on=FIELD_ON, off=FIELD)
+        pages = (fonts_p, colour_p, synth_p, net_p, world_p, tb_p, upd_p,
+                 dev_p)
+
+        def on_page(parent):
+            for i, p in enumerate(pages):
+                if p is parent:
+                    return lambda i=i: self.tabs.value == i
+            return None
 
         def focus_field(ti):
-            self.focused = ti
-            for f, bg in self.tis:
-                f.focus(f is ti)
-                bg.set_color(FIELD_ON if f is ti else FIELD)
+            self.ring.focus(ti)
         self.focus_field = focus_field
 
         def field_at(parent, x, y, w, text="", mask=None):
@@ -185,7 +202,7 @@ class Settings(ui.App):
             ti.on_touch = hit
             g.on_touch = hit
             parent.add(g)
-            self.tis.append((ti, bg))
+            self.ring.add(ti, plate=bg, where=g, live=on_page(parent))
             return ti
 
         # ------------------------------------------------------------ fonts
@@ -795,7 +812,7 @@ class Settings(ui.App):
         abg = surfer.rect(120, wy, 500, abh, FIELD)
         world_p.add(abg)
         world_p.add(self.w_about)
-        self.tis.append((self.w_about, abg))
+        self.ring.add(self.w_about, plate=abg, live=on_page(world_p))
         self.world_tis.append(self.w_about)
 
         def about_tap(phase, _x, _y):
@@ -1281,7 +1298,7 @@ class Settings(ui.App):
                     ("usb_midi", "MIDI: Your computer sees Tulip MIDI ports"),
                     ("usb_audio_out", "Audio out from Tulip to your computer"),
                     ("usb_audio_in", "Audio in from your computer to Tulip"),
-                    ("usb_msc", "Mount your Tulip disks on your computer"))
+                    ("usb_msc", "Mount your Tulip SD card on your computer"))
         self.usb_boxes = {}
         uy = 44
         for key, text in usb_rows:
@@ -1382,32 +1399,32 @@ class Settings(ui.App):
             import usbdisk
         except ImportError:
             usbdisk = None
-        # One row per disk -- the flash and the card -- each with its
-        # state and its own share / unshare pair, the prompt's one-word-
-        # per-disk rule drawn: a single button for "the disk" left the
-        # card on the computer with nothing on this page saying so.
+        # One row per disk, and the card is the only one: the flash
+        # drawer is LittleFS so it survives a crash, and no computer
+        # mounts that (python/usbdisk.py). A row rather than a lone
+        # button so a second disk, if one ever comes, has its place.
         DK_Y = uy + 40
         dev_p.add(surfer.label("Disks", DV_X, DK_Y, INK, FONT_MID))
-        DISKS = (("flash", "flash"), ("sd", "SD card"))
+        DISKS = (("sd", "SD card"),)
         BTN_X = DV_X + 330
         self.disk_text = {}
-        rows = {}
+        disk_rows = {}
         for i, (key, name) in enumerate(DISKS):
             ry = DK_Y + 32 + i * 38
             lbl = surfer.label("", DV_X, ry + 8, INK, FONT_SMALL)
             dev_p.add(lbl)
             sh = un = None
             if usbdisk is not None:
-                sh = surfer.button(BTN_X, ry, 150, 30, "share %s" % key)
-                un = surfer.button(BTN_X, ry, 150, 30, "unshare %s" % key)
+                sh = surfer.button(BTN_X, ry, 150, 30, "share")
+                un = surfer.button(BTN_X, ry, 150, 30, "unshare")
                 dev_p.add(sh)
                 dev_p.add(un)
-            rows[key] = (name, lbl, sh, un)
+            disk_rows[key] = (name, lbl, sh, un)
 
         def disk_show(notes=None):
             notes = notes or {}
             shared = () if usbdisk is None else usbdisk.shared()
-            for key, (name, lbl, sh, un) in rows.items():
+            for key, (name, lbl, sh, un) in disk_rows.items():
                 if usbdisk is None:
                     text, on = "%s: not on this build" % name, False
                 else:
@@ -1430,8 +1447,8 @@ class Settings(ui.App):
                     usbdisk.unshare(key)
                 disk_show()
             except Exception as e:      # noqa: BLE001 -- the reason is the row
-                disk_show({key: "%s: %s" % (rows[key][0], e)})
-        for key, (name, lbl, sh, un) in rows.items():
+                disk_show({key: "%s: %s" % (disk_rows[key][0], e)})
+        for key, (name, lbl, sh, un) in disk_rows.items():
             if sh is not None:
                 sh.callback = lambda *a, k=key: disk_toggle(k, True)
                 un.callback = lambda *a, k=key: disk_toggle(k, False)
@@ -1598,10 +1615,11 @@ class Settings(ui.App):
         # THE FOCUSED FIELD ALONE gets the keyboard. `ti.key()` types
         # whether or not the caret is drawn — focus is a display flag,
         # not a filter — so feeding every field here is how one
-        # keystroke landed in all three World boxes at once.
+        # keystroke landed in all three World boxes at once. The ring
+        # feeds the focused field only, and takes Tab to move between
+        # them.
         for k in surfer.keys():
-            if self.focused is not None:
-                self.focused.key(k)
+            self.ring.key(k)
         self.wifi_frame()
         self.upd_frame()
         self.dev_frame()

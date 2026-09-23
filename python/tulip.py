@@ -380,49 +380,40 @@ def reboot():
 
 
 class _UsbShare:
-    """`share` / `unshare` and `share_sd` / `unshare_sd`, bare at the
-    prompt -- reboot's idiom. ONE WORD PER DISK: `share` is the flash
-    drawer and nothing else, `share_sd` the card, because `share("sd")`
-    beside a bare `unshare` left the card on the computer with no word
-    said. A disk that is not in the state the word asks for is told so,
-    and pointed at the other disk's word when THAT one is the state
-    somebody probably meant. What a refusal says is what usbdisk
-    raises, since the reasons -- a LittleFS flash, no card -- are the
-    ones worth reading."""
+    """`share` / `unshare`, bare at the prompt -- reboot's idiom -- and
+    `share_sd` / `unshare_sd`, the same two words by their older names.
+    The SD card is the only disk: the flash drawer is LittleFS so it
+    survives a crash, and no computer mounts that (python/usbdisk.py).
+    What a refusal says is what usbdisk raises, since the reasons -- no
+    card, the disk switched off on the port -- are the ones worth
+    reading."""
 
-    def __init__(self, console, on, lun="flash"):
+    def __init__(self, console, on, word):
         self.c = console
         self.on = on
-        self.lun = lun
-        self.word = ("share" if on else "unshare") + ("" if lun == "flash" else "_sd")
+        self.word = word
 
     def __repr__(self):
         self.__call__()
         return ""
 
     def __call__(self):
-        mine, other = self.lun, ("sd" if self.lun == "flash" else "flash")
-        name = "flash" if mine == "flash" else "sd card"
         shared = usbdisk.shared()
         try:
             if self.on:
-                if mine in shared:
-                    self.c.write("the %s is already on the computer\n" % name)
+                if shared:
+                    self.c.write("the sd card is already on the computer\n")
                     return
-                usbdisk.share(mine)
-                self.c.write("%s is on the computer now, and read-only "
-                             "here until you eject it there or `%s`\n"
-                             % (name, "unshare" if mine == "flash" else "unshare_sd"))
+                usbdisk.share()
+                self.c.write("the sd card is on the computer now, and "
+                             "read-only here until you eject it there or "
+                             "`unshare`\n")
             else:
-                if mine not in shared:
-                    hint = ""
-                    if other in shared:
-                        hint = " -- maybe you meant `%s`" % (
-                            "unshare_sd" if other == "sd" else "unshare")
-                    self.c.write("the %s wasn't shared%s\n" % (name, hint))
+                if not shared:
+                    self.c.write("the sd card wasn't shared\n")
                     return
-                usbdisk.unshare(mine)
-                self.c.write("%s is back\n" % name)
+                usbdisk.unshare()
+                self.c.write("the sd card is back\n")
         except Exception as e:      # noqa: BLE001 -- the reason is the answer
             self.c.write("%s: %s\n" % (self.word, e))
 
@@ -1003,16 +994,15 @@ class Repl:
             self.c.write(tb)
             if not self.c.mirror:      # the mirror already carried it
                 print(tb, end="")
-            # EROFS with the flash shared is not a bug in what was typed:
-            # the drawer is read-only while the computer holds it. The
+            # EROFS with the card shared is not a bug in what was typed:
+            # /sd is read-only while the computer holds it. The
             # traceback stays (it is true) and the next move follows.
             # (19 is ENODEV: the drawer between mounts, a frame wide.)
             if (isinstance(e, OSError) and usbdisk is not None
                     and e.args and e.args[0] in (2, 19, 30)
                     and usbdisk.shared()):
-                self.c.write("the %s is read-only while your computer "
-                             "holds it: eject it there, or type unshare\n"
-                             % " and ".join(usbdisk.shared()))
+                self.c.write("the sd card is read-only while your computer "
+                             "holds it: eject it there, or type unshare\n")
             # Re-front the console, exactly as the ^C path does. An app
             # that throws PART WAY through building its scene leaves that
             # scene parented and covering the console — the traceback
@@ -1978,14 +1968,14 @@ def main():
     # nothing from the file shell, and a build without pysh should still
     # be able to restart the machine.
     ns["reboot"] = _Reboot(console)
-    # `share` / `unshare` bare: the flash drawer to the computer on the
-    # gadget port and back (python/usbdisk.py, its handover rule). Only
-    # where there is a gadget; the words simply do not exist elsewhere.
+    # `share` / `unshare` bare: the SD card to the computer on the gadget
+    # port and back (python/usbdisk.py, its handover rule). Only where
+    # there is a gadget; the words simply do not exist elsewhere.
     if usbdisk is not None:
-        ns["share"] = _UsbShare(console, True)
-        ns["unshare"] = _UsbShare(console, False)
-        ns["share_sd"] = _UsbShare(console, True, "sd")
-        ns["unshare_sd"] = _UsbShare(console, False, "sd")
+        ns["share"] = _UsbShare(console, True, "share")
+        ns["unshare"] = _UsbShare(console, False, "unshare")
+        ns["share_sd"] = _UsbShare(console, True, "share_sd")
+        ns["unshare_sd"] = _UsbShare(console, False, "unshare_sd")
     # `shot` at the prompt — a PNG of the screen, into the working
     # directory, saying where it went.
     ns["shot"] = _Shot(console)
@@ -2161,7 +2151,7 @@ def main():
         # is this machine's again: usbdisk mounts it back and says so.
         if usbdisk is not None:
             for name in usbdisk.poll():
-                console.write("%s is back\n" % name)
+                console.write("the %s card is back\n" % name)
         # ...and the mac menu bar, whose Devices menu can only LATCH a
         # choice: its action fires inside SDL's pump, which is inside
         # the surfer.tick() above, so acting there would tear the audio

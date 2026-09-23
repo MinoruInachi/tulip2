@@ -160,6 +160,36 @@ check("...AND ONLY that field",
       sapp.w_pw.text == "" and sapp.w_email.text == "",
       repr((sapp.w_pw.text, sapp.w_email.text)))
 
+# ---- TAB WALKS THE FIELDS ON THIS PAGE, top to bottom, and wraps
+# (ui.Fields). A textinput fed Tab used to INSERT it, so an invisible
+# tab went into whatever field had the keys -- a wifi password that
+# then never matched. Driven through surfer's key queue.
+def tab_key(shift=False):
+    surfer._key(surfer.KEY_TEXT, "\t", shift)
+    surfer.tick()
+    ui.tick()
+
+tab_key()
+check("tab moves username -> password", sapp.focused is sapp.w_pw,
+      str(sapp.focused))
+check("...and types no tab into either",
+      "\t" not in sapp.w_name.text and sapp.w_pw.text == "",
+      repr((sapp.w_name.text, sapp.w_pw.text)))
+tab_key()
+tab_key()
+check("tab reaches the about box last", sapp.focused is sapp.w_about,
+      str(sapp.focused))
+tab_key()
+check("tab wraps back to the top", sapp.focused is sapp.w_name,
+      str(sapp.focused))
+tab_key(shift=True)
+check("shift+tab goes backwards, wrapping", sapp.focused is sapp.w_about,
+      str(sapp.focused))
+walk = sapp.ring.walk()
+check("only THIS tab's fields are in the walk",
+      walk == sapp.world_tis, str(len(walk)))
+sapp.w_name.text = ""
+
 
 # ---- the buttons outside the tabs act on the whole file ---------------
 #

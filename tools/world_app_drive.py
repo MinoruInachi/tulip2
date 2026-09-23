@@ -141,9 +141,20 @@ for ch in "typed-in":
 check("KEYS REACH THE FOCUSED FIELD",
       settle(lambda: app.q.text == "typed-in"), repr(app.q.text))
 
+# TAB STAYS ON THE PAGE YOU ARE LOOKING AT (ui.Fields): the files tab
+# has one field, so Tab keeps it -- and types no tab character into it,
+# which a textinput fed Tab used to do. On the chat tab it lands there.
 surfer._key(surfer.KEY_TEXT, "\t", False)
 spin(3)
-check("tab moves to the next live field", app.focused is app.say_in,
+check("tab with one field on the page stays put", app.focused is app.q,
+      str(app.focused))
+check("...and types no tab into it", app.q.text == "typed-in",
+      repr(app.q.text))
+app.tabs.value = 1                     # TAB_CHAT
+spin(2)
+surfer._key(surfer.KEY_TEXT, "\t", False)
+spin(3)
+check("tab moves to the chat tab's field", app.focused is app.say_in,
       str(app.focused))
 app.say_in.text = ""
 for ch in "secret":
@@ -152,6 +163,7 @@ check("...which takes keys too",
       settle(lambda: app.say_in.text == "secret"), repr(app.say_in.text))
 app.say_in.text = ""
 
+app.tabs.value = 0
 app._ask("focus", app.q)
 spin(2)
 check("focus follows a tap back again", app.focused is app.q)

@@ -307,8 +307,9 @@ class World(ui.App):
     # ------------------------------------------------------------ build
     def build(self):
         self.todo = None           # what the next frame should do
-        self.fields = []           # (textinput, its rect, submit)
-        self.focused = None
+        # the text fields and which one has the keyboard: ui.Fields,
+        # which also walks them on Tab (see _field)
+        self.ring = ui.Fields(on=C_FIELD_ON, off=C_FIELD)
         self.items = []
         self.rows = []
         self.detail_id = None
@@ -438,7 +439,9 @@ class World(ui.App):
             # W here put `go` underneath that door.
             qy, qx, qw, gx, gw = 8, 278, 248, 530, 70
             page.add(surfer.label("search", 224, 15, C_DIM, ui.FONT_SMALL))
-        self.q = self._field(page, qx, qy, qw, submit="refresh")
+        self.q = self._field(page, qx, qy, qw, submit="refresh",
+                             live=lambda: self.tabs.value == 0
+                             and not self._modal())
         go = surfer.button(gx, qy, gw, 32, "go")
         go.callback = lambda _v: self._ask("refresh")
         page.add(go)
@@ -726,7 +729,7 @@ class World(ui.App):
 
 
     # ------------------------------------------------------------ fields
-    def _field(self, parent, x, y, w, submit=None, mask=None):
+    def _field(self, parent, x, y, w, submit=None, mask=None, live=None):
         """A text field: a rect, a textinput on top, and a way to focus it.
 
         **A `textinput` HAS NO KEYBOARD OF ITS OWN.** It draws the text and
@@ -742,6 +745,10 @@ class World(ui.App):
 
         The handler is on the GROUP, so the whole plate is the target and
         not just the sliver either side of the caret.
+
+        `live` says when the field is on screen -- its tab, or its
+        dialog -- which is what keeps Tab (ui.Fields) inside the page
+        you are looking at.
         """
         # A FLOOR, because surfer REFUSES a textinput of zero width or
         # less and the binding reports that as `node pool exhausted` —
@@ -771,35 +778,25 @@ class World(ui.App):
         ti.on_touch = hit
         g.on_touch = hit
         parent.add(g)
-        self.fields.append((ti, bg, submit))
+        self.ring.add(ti, plate=bg, where=g, live=live,
+                      on_enter=(lambda s=submit: self._ask(s))
+                      if submit else None)
         return ti
+
+    @property
+    def focused(self):
+        return self.ring.focused
 
     def _focus(self, ti):
         """One field at a time, and it SHOWS. Nothing else here can tell
         you where your typing is going."""
-        self.focused = ti
-        for f, bg, _sub in self.fields:
-            f.focus(f is ti)
-            bg.set_color(C_FIELD_ON if f is ti else C_FIELD)
+        self.ring.focus(ti)
 
-    def _focus_next(self):
-        live = [f for f in self.fields if not self._field_hidden(f[0])]
-        if not live:
-            return
-        names = [f[0] for f in live]
-        i = names.index(self.focused) + 1 if self.focused in names else 0
-        self._focus(names[i % len(names)])
-
-    def _field_hidden(self, ti):
-        """Which fields are reachable depends on which panel is up. A
-        `hidden` node cannot be asked, so this reads the app's own record
-        of what is open — the same reason every status line is mirrored."""
-        if ti is self.u_desc:
-            return not self.upload_open
-        if ti is self.gm_in:
-            return not self.game_open
-        # ui.pick answers for itself now — it is the machine's modal
-        # rather than one of this app's dialogs.
+    def _modal(self):
+        """A dialog is up, so the tab pages' fields are not reachable.
+        A `hidden` node cannot be asked, so this reads the app's own
+        record of what is open; ui.pick answers for itself -- it is the
+        machine's modal rather than one of this app's dialogs."""
         return self.upload_open or self.game_open or ui.pick_open()
 
     # ----------------------------------------------------------- detail
@@ -1360,7 +1357,8 @@ class World(ui.App):
         g.add(surfer.label("what is it?", x0 + 16, y0 + 78, C_DIM,
                            ui.FONT_SMALL))
         self.u_desc = self._field(g, x0 + 12, y0 + 96, dw - 24,
-                                  submit="send")
+                                  submit="send",
+                                  live=lambda: self.upload_open)
         # NO `picture...` BUTTON. It used to be here, taking any PNG at
         # all — and the app never drew the result anywhere, so what it
         # actually did was ask somebody for a file and put it in a
@@ -1794,7 +1792,9 @@ class World(ui.App):
         self.grid.on_touch = self._chat_drag
         page.add(self.grid)
         self.say_in = self._field(page, 8, PAGE_H - 56, W - 132,
-                                  submit="say")
+                                  submit="say",
+                                  live=lambda: self.tabs.value == TAB_CHAT
+                                  and not self._modal())
         sb = surfer.button(W - 118, PAGE_H - 56, 100, 34, "say")
         sb.callback = lambda _v: self._ask("say")
         page.add(sb)
@@ -2267,7 +2267,8 @@ class World(ui.App):
         self.gm_lines = []         # "who: text", what was drawn, for tests
         fy = y0 + dh - 120
         self.gm_in = self._field(g, x0 + 12, fy, dw - 24 - 104,
-                                 submit="game_post")
+                                 submit="game_post",
+                                 live=lambda: self.game_open)
         post = surfer.button(x0 + dw - 104, fy, 92, FIELD_H, "post")
         post.callback = lambda _v: self._ask("game_post")
         g.add(post)
@@ -2494,27 +2495,11 @@ class World(ui.App):
         of the queue before the app runs.
         """
         for k in surfer.keys():
-            if self.focused is None:
-                continue
-            # There is no KEY_TAB: surfer's hal pushes Tab as TEXT 0x09,
-            # because SDL only sometimes emits it and the control-character
-            # filter eats it otherwise. ^Tab (0x1e) never arrives here at
-            # all — the host takes it to switch apps.
-            if (k[0] == surfer.KEY_TEXT and k[1] == "\t") or \
-                    k[0] == surfer.KEY_DOWN:
-                self._focus_next()
-                continue
-            if k[0] == surfer.KEY_ENTER:
-                sub = None
-                for f, _bg, s_ in self.fields:
-                    if f is self.focused:
-                        sub = s_
-                if sub:
-                    self._ask(sub)
-                else:
-                    self._focus_next()
-                continue
-            self.focused.key(k)
+            # Tab, shift+Tab and Enter are the ring's (see ui.Fields);
+            # Down moves on too here, which a one-line field refuses.
+            if (not self.ring.key(k) and k[0] == surfer.KEY_DOWN
+                    and self.ring.focused is not None):
+                self.ring.step(1)
 
     def frame(self):
         self._keys()

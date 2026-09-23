@@ -2963,6 +2963,120 @@ def _toggle_sub(title):
     _front_bar()
 
 
+# --------------------------------------------------------------- fields
+class Fields:
+    """The text fields on one screen, and which one has the keyboard.
+
+        self.ring = ui.Fields(on=FIELD_ON, off=FIELD)
+        self.ring.add(ti, plate=bg, where=g, on_enter=self.save,
+                      live=lambda: self.tabs.value == 2)
+        ...
+        for k in surfer.keys():
+            if not self.ring.key(k):
+                ...                  # not a field's: the app's own keys
+
+**A TEXTINPUT HAS NO KEYBOARD OF ITS OWN**, so every app drains
+`surfer.keys()` and hands each key to the field it thinks is focused
+-- and settings, world, pixie and nodes each wrote that by hand, with
+Tab doing something different in each (world moved on; settings typed
+an invisible tab INTO the wifi password). This is the one answer:
+
+- **Tab moves on, shift+Tab moves back, and both wrap.** ctrl+Tab never
+  arrives here -- the host takes it to switch apps.
+- **ORDER IS TOP TO BOTTOM, THEN LEFT TO RIGHT**, read off each field's
+  own position when it is added (`where`, the node that was placed --
+  usually the plate's group, since a textinput sits at a fixed inset
+  inside it), ties in the order added. No tabindex: a screen is laid out
+  to be read in that order already. Positions are parent-relative, so
+  one ring is for fields in ONE layout, and `live` is how fields on a
+  tab page or a dialog that is not up stay out of the walk -- `hidden`
+  is write-only on a node, so the app says what is showing.
+- **Enter submits where the field has `on_enter`, and moves on where it
+  has not** -- world's rule, and the one a form wants (ssid, Enter,
+  password). A textarea takes its Enter as a new line before either.
+- **Focus SHOWS**: the caret flag, and the plate recoloured when
+  `on`/`off` colours were given (a rect's colour can change; a label's
+  cannot, rally's rule).
+- A key for a field that is not live goes nowhere rather than into a
+  box on a page you cannot see.
+"""
+
+    def __init__(self, on=None, off=None):
+        self.on, self.off = on, off
+        self.rows = []               # [order, ti, plate, on_enter, live]
+        self.focused = None
+
+    def add(self, ti, plate=None, on_enter=None, live=None, where=None):
+        n = where if where is not None else ti
+        self.rows.append([(n.y_pos, n.x_pos, len(self.rows)), ti, plate,
+                          on_enter, live])
+        return ti
+
+    def forget(self, ti):
+        """Drop a field whose node is about to be destroyed."""
+        self.rows = [r for r in self.rows if r[1] is not ti]
+        if self.focused is ti:
+            self.focused = None
+
+    def _live(self, r):
+        try:
+            return r[4] is None or bool(r[4]())
+        except Exception:        # noqa: BLE001 -- a predicate may not wedge typing
+            return False
+
+    def walk(self):
+        """The live fields, in tab order."""
+        rows = [r for r in self.rows if self._live(r)]
+        rows.sort(key=lambda r: r[0])   # orders are unique: stable enough
+        return [r[1] for r in rows]
+
+    def focus(self, ti):
+        """Give `ti` the keyboard (None takes it from everybody)."""
+        self.focused = ti
+        for r in self.rows:
+            mine = r[1] is ti
+            r[1].focus(mine)
+            if r[2] is not None and self.on is not None:
+                r[2].set_color(self.on if mine else self.off)
+
+    def step(self, d=1):
+        """Move the focus d fields along the walk, wrapping."""
+        order = self.walk()
+        if not order:
+            return
+        if self.focused in order:
+            i = (order.index(self.focused) + d) % len(order)
+        else:
+            i = 0 if d > 0 else len(order) - 1
+        self.focus(order[i])
+
+    def _row(self, ti):
+        for r in self.rows:
+            if r[1] is ti:
+                return r
+        return None
+
+    def key(self, k):
+        """One event from surfer.keys(). True if a field (or the ring)
+        took it; False is the app's."""
+        if k[0] == surfer.KEY_TEXT and k[1] == "\t":
+            self.step(-1 if len(k) > 2 and k[2] else 1)
+            return True
+        ti = self.focused
+        r = self._row(ti) if ti is not None else None
+        if r is None or not self._live(r):
+            return False
+        if ti.key(k):
+            return True
+        if k[0] == surfer.KEY_ENTER:
+            if r[3] is not None:
+                r[3]()
+            else:
+                self.step(1)
+            return True
+        return False
+
+
 # ---------------------------------------------------------------- alert
 #
 # A system modal: the machine saying something the app on screen did not.

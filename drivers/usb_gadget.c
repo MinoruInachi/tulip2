@@ -31,15 +31,15 @@
  *          AMY's amy_external_midi_output_hook, chained, so a
  *          midi.send() or a MIDI oscillator goes up the cable as well
  *          as out the DIN jack.
- *   MSC    Two LUNs, the flash drawer and the SD card, and a HANDOVER:
- *          a host and the Tulip both writing one FAT corrupts it, so a
- *          volume reports "no medium" until Python has released its own
- *          mount (usbdisk.share()), and the host EJECTING it is a latch
- *          Python reads to mount it back. The flash is read and written
- *          through esp_partition in 4 KiB sectors, which is the block
- *          size the FAT on it was made with; the card is brought up
- *          here with the sdmmc driver, since the object MicroPython's
+ *   MSC    ONE LUN, the SD card, and a HANDOVER: a host and the Tulip
+ *          both writing one FAT corrupts it, so the card reports "no
+ *          medium" until Python has released its own mount
+ *          (usbdisk.share()), and the host EJECTING it is a latch
+ *          Python reads to mount it back. The card is brought up here
+ *          with the sdmmc driver, since the object MicroPython's
  *          machine.SDCard holds cannot be reached from another task.
+ *          The flash drawer is NOT offered: it is LittleFS, which
+ *          survives a crash mid-write and which no computer mounts.
  *   UVC    AN EXPERIMENT: the screen as a CAMERA. Each frame is the
  *          compose buffer (port_p4's tulip_p4_fb) put through the P4's
  *          hardware JPEG encoder and sent as MJPEG over a bulk endpoint;
@@ -94,7 +94,6 @@
 #include "device/usbd_pvt.h"            /* usbd_edpt_busy/release: the CDC TX watchdog */
 #include "amy.h"
 #if TULIP_USB_MSC
-#include "esp_partition.h"
 #include "driver/sdmmc_host.h"
 #include "sdmmc_cmd.h"
 #endif
@@ -1175,73 +1174,60 @@ static void bus_post_hook(uint16_t bus, SAMPLE *buf, uint16_t len)
 #endif /* TULIP_USB_AUDIO */
 
 /* ------------------------------------------------------------------ */
-/* MSC: the flash drawer and the SD card, as disks                    */
+/* MSC: the SD card, as a disk                                       */
 
 #if TULIP_USB_MSC
-/* Two LUNs, and each is a HANDOVER rather than a share. A FAT written
- * by two filesystems at once -- the host's and this machine's -- is a
- * FAT that will be corrupt by the second allocation, so a volume says
- * "no medium" to the host until Python has unmounted its side and set
+/* ONE LUN, and it is a HANDOVER rather than a share. A FAT written by
+ * two filesystems at once -- the host's and this machine's -- is a FAT
+ * that will be corrupt by the second allocation, so the card says "no
+ * medium" to the host until Python has unmounted its side and set
  * `present` (usbdisk.share()), and it goes back the other way on the
  * host's EJECT, which lands here as a latch Python polls. That is also
  * Espressif's own MSC arrangement, and the pyboard's warning label.
  *
- * The FLASH is the `vfs` partition, addressed in 4 KiB sectors, which
- * is both the erase granule and the block size MicroPython's FAT was
- * made with; a write is one erase-and-program. It has to BE a FAT: the
- * drawer this repo shipped with is LittleFS, which no host mounts, and
- * usbdisk.convert() is the one-time reformat that carries the files
- * across. The CARD is brought up HERE with the sdmmc driver while it is
- * shared -- MicroPython's machine.SDCard keeps its card struct private
- * to its object, and nothing on this task may call into the VM to ask
- * for it -- so the handover for the card is: Python unmounts and
- * deinits its own, C inits its own; and back again. */
-enum { LUN_FLASH = 0, LUN_SD = 1, LUN_COUNT };
+ * THE FLASH DRAWER WAS A SECOND LUN AND IS NOT ANY MORE. Offering it
+ * meant formatting it FAT, and FAT on raw flash rewrites its directory
+ * and allocation sectors in place: a reset between a sector's erase and
+ * its program leaves 4 KiB of 0xFF, and when that sector is the root
+ * directory the drawer's settings and apps are gone. It happened twice
+ * in an hour on 2026-09-22 (a World download tripping esp_hosted's SDIO
+ * reset). LittleFS commits copy-on-write and mounts at its last good
+ * state after any crash, and no computer mounts it -- so the flash stays
+ * the machine's, and the card, whose own controller handles power loss,
+ * is the disk a computer gets.
+ *
+ * The CARD is brought up HERE with the sdmmc driver while it is shared
+ * -- MicroPython's machine.SDCard keeps its card struct private to its
+ * object, and nothing on this task may call into the VM to ask for it --
+ * so the handover is: Python unmounts and deinits its own, C inits its
+ * own; and back again. */
+enum { LUN_SD = 0, LUN_COUNT };
 
 typedef struct {
     volatile bool present;      /* shared: the host may mount it */
     volatile bool ejected;      /* the host let go; Python's turn (a latch) */
     volatile uint32_t writes;   /* blocks the host has written, ever: the
-                                 * flash stays mounted READ-ONLY here while
+                                 * card stays mounted READ-ONLY here while
                                  * it is shared, and usbdisk.poll() remounts
-                                 * it once this stops moving, so the drawer
-                                 * shows what the computer just saved */
+                                 * it once this stops moving, so /sd shows
+                                 * what the computer just saved */
     uint32_t block_size;
     uint32_t block_count;
 } msc_lun_t;
 
 static msc_lun_t luns[LUN_COUNT];
-static const esp_partition_t *flash_part;
 static sdmmc_card_t sd_card;
 static bool sd_host_up;
 /* The card is driven by THIS side while it is shared, and the VM reads
- * it through c_usb.sd_bdev() (below) so /sd stays mounted read-only,
- * the flash's bargain: the USB task's read10/write10 and the VM's
+ * it through c_usb.sd_bdev() (below) so /sd stays mounted read-only
+ * (CircuitPython's bargain): the USB task's read10/write10 and the VM's
  * readblocks go through one mutex, and the VM's copy goes through a
  * DMA-capable bounce buffer, since a Python buffer may be anywhere. */
 static SemaphoreHandle_t sd_lock;
 #define SD_BOUNCE_SECTORS 8
 static uint8_t *sd_bounce;
 
-/* Python asks for the flash to go up or down. The FILESYSTEM is
- * Python's to unmount first; this only says whether the host may look. */
-static bool msc_flash_set(bool on)
-{
-    if (on) {
-        if (flash_part == NULL)
-            flash_part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
-                                                  ESP_PARTITION_SUBTYPE_DATA_FAT, "vfs");
-        if (flash_part == NULL)
-            return false;
-        luns[LUN_FLASH].block_size = 4096;
-        luns[LUN_FLASH].block_count = flash_part->size / 4096;
-    }
-    luns[LUN_FLASH].ejected = false;
-    luns[LUN_FLASH].present = on;
-    return true;
-}
-
-/* ...and the card: init the host and the card on the way up (the rail
+/* The card: init the host and the card on the way up (the rail
  * is Python's, c_sd.power), deinit on the way down. Slot 0 at 4 bits,
  * the same slot python/sd.py mounts; 20 MHz, the sdmmc default and a
  * rung sd.py already falls back to, since a share is not a benchmark.
@@ -1315,7 +1301,8 @@ void tud_msc_inquiry_cb(uint8_t lun, uint8_t vendor_id[8], uint8_t product_id[16
                         uint8_t product_rev[4])
 {
     memcpy(vendor_id, "Tulip   ", 8);
-    memcpy(product_id, lun == LUN_SD ? "Tulip 5 SD card " : "Tulip 5 flash   ", 16);
+    (void)lun;
+    memcpy(product_id, "Tulip 5 SD card ", 16);
     memcpy(product_rev, "1.0 ", 4);
 }
 
@@ -1366,22 +1353,17 @@ int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset, void *buff
     msc_lun_t *l = &luns[lun];
     if (lba >= l->block_count)
         return -1;
-    if (lun == LUN_FLASH) {
-        if (esp_partition_read(flash_part, lba * l->block_size + offset, buffer, bufsize) != ESP_OK)
-            return -1;
-    } else {
-        /* eight 512-byte sectors to a 4 KiB buffer; offset is always 0
-         * because the buffer is a multiple of the block */
-        if (offset || (bufsize % l->block_size))
-            return -1;
-        if (sd_lock) xSemaphoreTake(sd_lock, portMAX_DELAY);
-        esp_err_t err = (l->present && sd_host_up)
-            ? sdmmc_read_sectors(&sd_card, buffer, lba, bufsize / l->block_size)
-            : ESP_ERR_INVALID_STATE;
-        if (sd_lock) xSemaphoreGive(sd_lock);
-        if (err != ESP_OK)
-            return -1;
-    }
+    /* eight 512-byte sectors to a 4 KiB buffer; offset is always 0
+     * because the buffer is a multiple of the block */
+    if (offset || (bufsize % l->block_size))
+        return -1;
+    if (sd_lock) xSemaphoreTake(sd_lock, portMAX_DELAY);
+    esp_err_t err = (l->present && sd_host_up)
+        ? sdmmc_read_sectors(&sd_card, buffer, lba, bufsize / l->block_size)
+        : ESP_ERR_INVALID_STATE;
+    if (sd_lock) xSemaphoreGive(sd_lock);
+    if (err != ESP_OK)
+        return -1;
     S.msc_reads += bufsize / l->block_size;
     return (int32_t)bufsize;
 }
@@ -1394,27 +1376,15 @@ int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset, uint8_t *
     msc_lun_t *l = &luns[lun];
     if (lba >= l->block_count)
         return -1;
-    if (lun == LUN_FLASH) {
-        /* one whole 4 KiB sector per call (CFG_TUD_MSC_EP_BUFSIZE), so
-         * an erase and a program with no read-modify-write; anything
-         * else is a shape this build does not produce */
-        if (offset || bufsize != l->block_size)
-            return -1;
-        size_t at = lba * l->block_size;
-        if (esp_partition_erase_range(flash_part, at, l->block_size) != ESP_OK
-            || esp_partition_write(flash_part, at, buffer, bufsize) != ESP_OK)
-            return -1;
-    } else {
-        if (offset || (bufsize % l->block_size))
-            return -1;
-        if (sd_lock) xSemaphoreTake(sd_lock, portMAX_DELAY);
-        esp_err_t err = (l->present && sd_host_up)
-            ? sdmmc_write_sectors(&sd_card, buffer, lba, bufsize / l->block_size)
-            : ESP_ERR_INVALID_STATE;
-        if (sd_lock) xSemaphoreGive(sd_lock);
-        if (err != ESP_OK)
-            return -1;
-    }
+    if (offset || (bufsize % l->block_size))
+        return -1;
+    if (sd_lock) xSemaphoreTake(sd_lock, portMAX_DELAY);
+    esp_err_t err = (l->present && sd_host_up)
+        ? sdmmc_write_sectors(&sd_card, buffer, lba, bufsize / l->block_size)
+        : ESP_ERR_INVALID_STATE;
+    if (sd_lock) xSemaphoreGive(sd_lock);
+    if (err != ESP_OK)
+        return -1;
     S.msc_writes += bufsize / l->block_size;
     l->writes += bufsize / l->block_size;
     return (int32_t)bufsize;
@@ -1432,9 +1402,9 @@ int32_t tud_msc_scsi_cb(uint8_t lun, uint8_t const scsi_cmd[16], void *buffer,
     return -1;
 }
 
-/* The cable came out with a volume shared: the host is gone, so hand
- * both back -- an unmounted drawer nobody is reading is the worst of
- * both worlds. */
+/* The cable came out with the card shared: the host is gone, so hand
+ * it back -- an unmounted card nobody is reading is the worst of both
+ * worlds. */
 void tud_umount_cb(void)
 {
     for (int i = 0; i < LUN_COUNT; i++) {
@@ -1757,10 +1727,8 @@ static bool usb_gadget_start(const gadget_cfg_t *cfg)
          * event -- a packet's memcpy, a FIFO index, one DWC2 register
          * write -- so above the render costs the render nothing it can
          * hear; what it buys is a packet on every token. The MSC and
-         * CDC callbacks ride the same task: a flash read is a few
-         * hundred microseconds and an erase stalls both cores whatever
-         * priority anybody holds, and a card transfer BLOCKS on its DMA
-         * rather than spinning. amy's tasks are set one below in
+         * CDC callbacks ride the same task: a card transfer BLOCKS on
+         * its DMA rather than spinning. amy's tasks are set one below in
          * micropython.cmake (AMY_*_TASK_PRIORITY), which is what makes
          * the ceiling free to take. */
         xTaskCreatePinnedToCore(gadget_task, "tulip_usbd", 6144, NULL,
@@ -1958,31 +1926,24 @@ static mp_obj_t c_usb_stats(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_usb_stats_obj, c_usb_stats);
 
-/* c_usb.msc(lun, on) -> True if the volume is now as asked. lun 0 is
- * the flash, 1 the SD card. THE FILESYSTEM IS PYTHON'S TO UNMOUNT FIRST
- * (python/usbdisk.py does), and for the card to have powered the rail;
- * this side only turns the medium on for the host, bringing the card
- * up under the sdmmc driver on the way. False for a card that is not
- * there, or a build with no MSC. */
-static mp_obj_t c_usb_msc(mp_obj_t lun_in, mp_obj_t on_in)
+/* c_usb.msc(on) -> True if the card is now as asked. THE FILESYSTEM
+ * IS PYTHON'S TO UNMOUNT FIRST (python/usbdisk.py does), and the rail
+ * Python's to have powered; this side only turns the medium on for the
+ * host, bringing the card up under the sdmmc driver on the way. False
+ * for a card that is not there, or a build with no MSC. */
+static mp_obj_t c_usb_msc(mp_obj_t on_in)
 {
 #if TULIP_USB_MSC
-    int lun = mp_obj_get_int(lun_in);
-    bool on = mp_obj_is_true(on_in);
-    if (lun == LUN_FLASH)
-        return mp_obj_new_bool(msc_flash_set(on));
-    if (lun == LUN_SD)
-        return mp_obj_new_bool(msc_sd_set(on));
+    return mp_obj_new_bool(msc_sd_set(mp_obj_is_true(on_in)));
 #else
-    (void)lun_in;
     (void)on_in;
-#endif
     return mp_const_false;
+#endif
 }
-static MP_DEFINE_CONST_FUN_OBJ_2(c_usb_msc_obj, c_usb_msc);
+static MP_DEFINE_CONST_FUN_OBJ_1(c_usb_msc_obj, c_usb_msc);
 
-/* c_usb.msc_state() -> ((shared, ejected, blocks, block_size, writes),
- * ...) per LUN, flash then card; () with no MSC. `ejected` is a LATCH --
+/* c_usb.msc_state() -> (shared, ejected, blocks, block_size, writes)
+ * for the card; () with no MSC. `ejected` is a LATCH --
  * the host (or the cable) let the volume go and Python has not mounted
  * it back yet -- and reading it here clears it, so usbdisk.poll() sees
  * each eject exactly once. `writes` counts the blocks the host has
@@ -1990,17 +1951,14 @@ static MP_DEFINE_CONST_FUN_OBJ_2(c_usb_msc_obj, c_usb_msc);
 static mp_obj_t c_usb_msc_state(void)
 {
 #if TULIP_USB_MSC
-    mp_obj_t rows[LUN_COUNT];
-    for (int i = 0; i < LUN_COUNT; i++) {
-        bool ej = luns[i].ejected;
-        luns[i].ejected = false;
-        mp_obj_t t[5] = {mp_obj_new_bool(luns[i].present), mp_obj_new_bool(ej),
-                         mp_obj_new_int_from_uint(luns[i].block_count),
-                         mp_obj_new_int_from_uint(luns[i].block_size),
-                         mp_obj_new_int_from_uint(luns[i].writes)};
-        rows[i] = mp_obj_new_tuple(5, t);
-    }
-    return mp_obj_new_tuple(LUN_COUNT, rows);
+    msc_lun_t *l = &luns[LUN_SD];
+    bool ej = l->ejected;
+    l->ejected = false;
+    mp_obj_t t[5] = {mp_obj_new_bool(l->present), mp_obj_new_bool(ej),
+                     mp_obj_new_int_from_uint(l->block_count),
+                     mp_obj_new_int_from_uint(l->block_size),
+                     mp_obj_new_int_from_uint(l->writes)};
+    return mp_obj_new_tuple(5, t);
 #else
     return mp_obj_new_tuple(0, NULL);
 #endif
@@ -2155,7 +2113,7 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_usb_config_obj, c_usb_config);
  * fps=) -> config(). Offer this set on the port -- settings' Devices
  * tab and the prefs behind it, read by tulip.py at boot. A class the
  * build lacks is silently not offered (the build is the ceiling). msc
- * is whether the disks are OFFERED at all (two LUNs reporting no
+ * is whether the disk is OFFERED at all (the card's LUN reporting no
  * medium until `share`); off, the computer sees no drive and `share`
  * says so. Calling it again re-enumerates. */
 static mp_obj_t c_usb_start(size_t n_args, const mp_obj_t *pos, mp_map_t *kw)

@@ -91,7 +91,7 @@ drop there is importable by name.
 | | where |
 |---|---|
 | desktop | `~/.local/share/tulipcc2/` (or `~/Documents/tulipcc2/`) |
-| device | `/` — the board's `vfs` FAT partition |
+| device | `/` — the board's `vfs` partition, LittleFS (crash-safe; not shared over USB) |
 | web | `/tulipcc2/`, on IndexedDB, so files survive a reload |
 
 `pysh` is the shell, and it is always imported at the prompt:
@@ -1616,20 +1616,19 @@ c_usb.host()          # what is on the Tulip's OWN host port:
                       # second finger, the wheel is surfer.wheel(); c_panel.mouse()
 c_usb.log()           # tinyusb's own log, for a control request a host refused
 
-share                 # the flash drawer goes to the computer as a disk; it stays
-                      # mounted here READ-ONLY, and what the computer saves shows
-                      # up in ls a moment after it stops writing
-share_sd              # the card, the same way: /sd stays readable here
-unshare_sd            # ...and back. One word per disk: `unshare` with only
-                      # the card shared says so and names unshare_sd. Eject on
-                      # the computer is the clean way back: an unshare from here
-                      # is a card pulled from a reader, and macOS parks its I/O
-                      # on the vanished disk rather than failing it
-unshare               # ...and back read-write (ejecting it on the computer does
-                      # the same); a computer sits in the task bar's tray while
-                      # a disk is shared, and tapping it opens settings > Devices
+share                 # the SD card goes to the computer as a disk; /sd stays
+                      # mounted here READ-ONLY, and what the computer saves
+                      # shows up in ls a moment after it stops writing
+unshare               # ...and back read-write. Ejecting it on the computer is
+                      # the clean way back: an unshare from here is a card
+                      # pulled from a reader, and macOS parks its I/O on the
+                      # vanished disk rather than failing it. share_sd and
+                      # unshare_sd are the same two words; a computer sits in
+                      # the task bar's tray while the card is shared, and
+                      # tapping it opens settings > Devices
 import usbdisk
-usbdisk.convert()     # ONCE, a LittleFS drawer from an older build -> FAT, files kept
+usbdisk.convert()     # ONCE, a FAT flash drawer from a mid-September 2026
+                      # build -> LittleFS, files kept
 ```
 
 Nothing has to be called for it to work. The serial port is a second
@@ -1642,24 +1641,22 @@ playback is added to bus 0 at the master volume, so a computer's audio
 comes out of the Tulip's jack with no app involved. `status()["speed"]`
 is `"high"` on a working link; `stats()["cap_dropped"]` and
 `stats()["play_underruns"]` are the two numbers to read when it sounds
-wrong. The disks have ONE writer, the computer: while the flash is
-shared it is read-only here (a save from an app or the editor fails
-with EROFS until the eject or `unshare`), because two filesystems
-writing one FAT would corrupt it, and `usbdisk.poll()` re-reads the
-drawer once the computer's writes go quiet so a saved file is in `ls`
-without an eject; the card does the same through `c_usb.sd_bdev()`, a
+wrong. The card has ONE writer, the computer: while it is shared it is
+read-only here (a save onto /sd fails with EROFS until the eject or
+`unshare`), because two filesystems writing one FAT would corrupt it,
+and `usbdisk.poll()` re-reads /sd once the computer's writes go quiet so
+a saved file is in `ls` without an eject -- through `c_usb.sd_bdev()`, a
 read-only block device over the gadget's own copy of the card.
-`c_usb.msc_state()` is `((shared, ejected, blocks,
-block_size, writes), ...)` per disk. A fresh board's drawer is FAT; a drawer from before
-that policy is LittleFS, which no computer mounts, and `share` says so
-and names `convert()`.
+`c_usb.msc_state()` is `(shared, ejected, blocks, block_size, writes)`.
+The FLASH drawer is not a disk: it is LittleFS, which survives a crash
+mid-write and which no computer mounts. `share("flash")` says so.
 
 The prefs behind the Devices tab, all in `tulip_settings.py`:
 `usb_cdc`, `usb_midi`, `usb_audio_out`, `usb_audio_in`, `usb_msc`.
 tulip.py hands them to `c_usb.start()` at boot; the tab's save does the
 same, and the computer sees the new set without a reboot. `usb_msc`
-("Mount your Tulip disks on your computer") is whether the two disks
-are OFFERED at all -- they still appear only after `share`; off, the
+("Mount your Tulip SD card on your computer") is whether the card is
+OFFERED at all -- it still appears only after `share`; off, the
 computer sees no drive and `share` says so.
 
 ### A window of your app as a USB camera
