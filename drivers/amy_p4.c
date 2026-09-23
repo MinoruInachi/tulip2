@@ -837,7 +837,7 @@ static bool tulip_amy_start(void)
     }
     /* no PCM9211 answering = no shell wired; don't start an I2S slave
      * with no external clock */
-    if (i2c_master_probe(shell_bus, PCM9211_ADDR, 50) != ESP_OK) {
+    if (shell_i2c_ping(dev_pcm9211, 50) != ESP_OK) {
         printf("amy: no PCM9211 at 0x40 — AMYboard shell not connected\n");
         return false;
     }
@@ -857,8 +857,8 @@ static bool tulip_amy_start(void)
     if (shell_bus == NULL && shell_i2c_init() != ESP_OK) {
         printf("amy: shell i2c unavailable, CV disabled\n");
     } else {
-        cv_dac = i2c_master_probe(shell_bus, GP8413_ADDR, 50) == ESP_OK;
-        cv_adc = i2c_master_probe(shell_bus, ADS1015_ADDR, 50) == ESP_OK;
+        cv_dac = shell_i2c_ping(dev_gp8413, 50) == ESP_OK;
+        cv_adc = shell_i2c_ping(dev_ads1015, 50) == ESP_OK;
         if (cv_dac && !gp8413_init())
             printf("amy: gp8413 range write failed, CV out will be half scale\n");
     }
@@ -993,11 +993,12 @@ static bool tulip_amy_start(void)
         /* above the CV read task and the MicroPython task, well under
          * amy's render: a DAC sample is worth more than a scan */
         xTaskCreatePinnedToCore(cv_dac_task, "amy_cvdac", 3072, NULL,
-                                tskIDLE_PRIORITY + 6, &cv_dac_task_h, 0);
+                                tskIDLE_PRIORITY + 6, &cv_dac_task_h,
+                                SHELL_I2C_CORE);
     }
     if (cv_adc)
         xTaskCreatePinnedToCore(cv_read_task, "amy_cv", 4096, NULL,
-                                tskIDLE_PRIORITY + 1, NULL, 0);
+                                tskIDLE_PRIORITY + 1, NULL, SHELL_I2C_CORE);
     /* Deliberately SILENT on success, like the desktop driver: the boot
      * banner is one line. What this used to name -- which of the two
      * bench rigs is live, and whether the CV chips answered a probe --
@@ -1232,7 +1233,7 @@ static mp_obj_t c_amy_i2c_scan(void)
                      MP_ERROR_TEXT("shell i2c bus unavailable"));
     mp_obj_t found = mp_obj_new_list(0, NULL);
     for (uint8_t a = 0x08; a <= 0x77; a++)
-        if (i2c_master_probe(shell_bus, a, 20) == ESP_OK)
+        if (shell_i2c_probe(a, 20) == ESP_OK)
             mp_obj_list_append(found, MP_OBJ_NEW_SMALL_INT(a));
     return found;
 }

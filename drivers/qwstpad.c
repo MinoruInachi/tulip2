@@ -74,34 +74,26 @@
 #define POLL_MS     16     /* ~60 Hz — a frame, so a game never reads a
                             * pad state older than the one it draws */
 /* Probe for a pad plugged in since boot -- BACKED OFF while the bus has
- * answered nothing at all, and that is a crash fix rather than tidiness.
+ * answered nothing at all.
  *
- * A probe of an address with nothing on it NAKs, and IDF tears the
- * transaction down on the NAK. Its ISR does not check what it is tearing
- * down: `i2c_isr_receive_handler` (esp_driver_i2c/i2c_master.c:769)
- * stores the RX FIFO into `i2c_trans.ops[read_buf_pos].data` through a
- * bare `for (i..) ptr[i] = ..` with no NULL test, and the op list
- * `i2c_master_probe` installs is two command-only entries carrying no
- * `.data` at all. So an RX interrupt landing on a probe's torn-down
- * transaction stores to address ZERO.
+ * This was a crash fix and the diagnosis in it was half right. The crash
+ * was `Store access fault` on core 1 in i2c_ll_read_rxfifo, on I2C0,
+ * twice in half an hour with no pad plugged in, and it was blamed on
+ * the probe's own two ops carrying no `.data`. The real mechanism is in
+ * i2c_shell.c: i2c_master_probe leaves the LAST READ's cursor in place,
+ * so its completion ISR indexes past its two-entry stack array into
+ * whatever is beyond. The backoff made that rarer, and it came back
+ * anyway -- 2026-09-23, amy's CV reads meeting this very probe under
+ * run("track"). `shell_i2c_ping` is the fix.
  *
- * Measured, twice, on a machine with NO PAD PLUGGED IN: `Store access
- * fault` on core 1, MEPC in i2c_ll_read_rxfifo, destination pointer 0,
- * length a garbage 227, peripheral 0x500C4000 -- I2C0, this bus. Probing
- * four absent addresses every second, for ever, is a race run 345,600
- * times a day in exchange for a feature nobody is using, and it took the
- * whole machine down twice in half an hour.
- *
- * So: back off to RESCAN_MAX_MS while the bus is silent, and go straight
- * back to RESCAN_MS the moment anything answers or anything is unplugged
- * -- somebody with their hands on the hardware should not wait thirty
- * seconds. With a pad ALREADY in there is no backoff at all: the bus has
- * a device on it, somebody is plainly using pads, and a second player
- * joining should be found in a second. That is also the case that costs
- * nothing to keep, since a present pad is already being read at 60 Hz.
- *
- * The real bug is IDF's and is worth reporting; this is how tulip5 stops
- * standing in front of it. */
+ * The backoff stays because it is still right on its own terms: four
+ * absent addresses asked every second for ever is bus traffic beside
+ * the CV reads for a feature nobody is using. Back off to RESCAN_MAX_MS
+ * while the bus is silent, and go straight back to RESCAN_MS the moment
+ * anything answers or anything is unplugged -- somebody with their hands
+ * on the hardware should not wait thirty seconds. With a pad ALREADY in
+ * there is no backoff at all: a second player joining should be found in
+ * a second, and a present pad is already being read at 60 Hz. */
 #define RESCAN_MS      1000
 #define RESCAN_MAX_MS  30000
 #define MISS_MAX    3      /* dropped reads before calling it unplugged */
@@ -249,7 +241,7 @@ static void qwstpad_task(void *arg)
             for (int i = 0; i < QWSTPAD_MAX; i++) {
                 if (P[i].present || P[i].dev == NULL)
                     continue;
-                if (i2c_master_probe(bus, ADDRS[i], 20) != ESP_OK)
+                if (shell_i2c_ping(P[i].dev, 20) != ESP_OK)
                     continue;
                 if (pad_configure(i) != ESP_OK)
                     continue;
@@ -301,7 +293,9 @@ void qwstpad_init(void)
     if (started)      /* surfer_port_init runs again on every soft reset */
         return;
     started = true;
-    xTaskCreate(qwstpad_task, "tulip_qwstpad", 3072, NULL, 4, NULL);
+    /* on the bus's own core: see i2c_shell.c */
+    xTaskCreatePinnedToCore(qwstpad_task, "tulip_qwstpad", 3072, NULL, 4,
+                            NULL, SHELL_I2C_CORE);
 }
 
 int qwstpad_count(void)

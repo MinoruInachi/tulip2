@@ -10469,6 +10469,21 @@ pure library plus tulip5's own hardware drivers in `drivers/`:
   per-bus mutex around every transaction *and* around `i2c_master_probe`,
   so the pad's poll interleaving with AMY's CV writes is safe.
   Controller 1 belongs to the GT911 touch and is not on offer.
+  **NOTHING HERE CALLS `i2c_master_probe`, AND THAT IS A CRASH FIX.**
+  IDF 5.5.3's probe points the bus at a two-entry op array on its own
+  stack and does not reset the last read's cursor, so its completion ISR
+  can index past it and store through garbage: `Store access fault` on
+  core 1 in `i2c_ll_read_rxfifo`, `ops` in stack RAM, length 1 -- the
+  minijoy's one-byte read -- under `run("track")`, 2026-09-23.
+  `shell_i2c_ping(dev)` is a zero-length write on a DEVICE handle (same
+  START/address/STOP on the wire, through the bus's own op array with
+  the cursors reset) and `shell_i2c_probe(addr)` the same through a
+  scratch handle, for scans; the touch probe uses ping too. And the
+  ISR posts "done" BEFORE it drains the RX FIFO, so a reader on the
+  other core can return while the ISR is still writing its buffer: the
+  bus is made on `SHELL_I2C_CORE` (the interrupt goes where the bus is
+  made) and every task that reads it is pinned there. i2c_shell.c has
+  the detail.
 - `drivers/port_p4.c` — DSI panel + GT911 i2c touch + USB bringup;
   implements surfer's host/hal port interface. It also publishes
   **`c_panel.ppa()`** — surfer's 2D-engine health counters (timeouts,

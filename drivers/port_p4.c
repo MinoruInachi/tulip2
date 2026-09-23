@@ -31,6 +31,7 @@
 #include "surfer_port.h"
 #include "hal_p4.h"
 #include "usb_input.h"
+#include "i2c_shell.h"   /* shell_i2c_ping: any bus, see i2c_shell.c */
 #include "usb_gadget.h"
 #include "qwstpad.h"
 #include "minijoy.h"
@@ -516,20 +517,32 @@ static esp_err_t touch_init(void)
 {
     ESP_RETURN_ON_ERROR(disp_i2c_init(), TAG, "i2c bus");
 
+    /* surfer_port_init runs again on every soft reset: the handle from
+     * the first boot is still on the bus, and re-adding it leaks one */
+    if (P.touch)
+        return ESP_OK;
+
+    /* Found by a zero-length write on a device handle, NOT
+     * i2c_master_probe -- which leaves the last read's cursor behind and
+     * lets the completion ISR store through its stack; i2c_shell.c has
+     * the story. */
     const uint16_t addrs[] = {GT911_ADDR, GT911_ADDR_ALT};
     for (size_t i = 0; i < 2; i++) {
-        if (i2c_master_probe(P.bus, addrs[i], 100) == ESP_OK) {
-            i2c_device_config_t dev_cfg = {
-                .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-                .device_address = addrs[i],
-                .scl_speed_hz = 400000,
-            };
+        i2c_device_config_t dev_cfg = {
+            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+            .device_address = addrs[i],
+            .scl_speed_hz = 400000,
+        };
+        i2c_master_dev_handle_t dev;
+        ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(P.bus, &dev_cfg, &dev),
+                            TAG, "gt911 dev");
+        if (shell_i2c_ping(dev, 100) == ESP_OK) {
+            P.touch = dev;
             P.touch_addr = addrs[i];
-            ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(P.bus, &dev_cfg, &P.touch),
-                                TAG, "gt911 dev");
             ESP_LOGI(TAG, "GT911 at 0x%02x", addrs[i]);
             return ESP_OK;
         }
+        i2c_master_bus_rm_device(dev);
     }
     ESP_LOGW(TAG, "GT911 not found — touch disabled");
     return ESP_ERR_NOT_FOUND;

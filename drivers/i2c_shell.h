@@ -29,9 +29,26 @@
 #define SHELL_I2C_PORT  I2C_NUM_0
 #define SHELL_I2C_HZ    400000
 
+/* The core the bus's interrupt lives on, and the core every task that
+ * READS from the bus is pinned to. See i2c_shell.c: IDF's ISR posts
+ * "done" before it drains the RX FIFO, so a reader on the other core
+ * can return while the ISR is still writing into its buffer. */
+#define SHELL_I2C_CORE  0
+
 /* The shared bus, made on first call. Returns the same handle after
  * that; on failure *out is untouched and the error is the one
  * i2c_new_master_bus gave. */
 esp_err_t shell_i2c_bus(i2c_master_bus_handle_t *out);
+
+/* NEVER call i2c_master_probe() on this bus -- use these. IDF's probe
+ * installs a stack op list and leaves the last read's cursor in place,
+ * and the completion ISR then stores through garbage (i2c_shell.c).
+ *
+ * ping: does anything ACK at this device handle's address? (Any bus --
+ *       the touch bus on controller 1 uses it too.)
+ * probe: the same for a bare address (a scan), through a scratch handle.
+ * ESP_OK means an ACK; anything else means no. */
+esp_err_t shell_i2c_ping(i2c_master_dev_handle_t dev, int timeout_ms);
+esp_err_t shell_i2c_probe(uint16_t addr, int timeout_ms);
 
 #endif /* TULIP_I2C_SHELL_H */

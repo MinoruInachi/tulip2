@@ -223,7 +223,7 @@ static void minijoy_task(void *arg)
     for (;;) {
         if (!J.present && (since_scan += POLL_MS) >= rescan_ms) {
             since_scan = 0;
-            if (i2c_master_probe(bus, JOY_ADDR, 20) == ESP_OK && looks_like_joystick()) {
+            if (shell_i2c_ping(J.dev, 20) == ESP_OK && looks_like_joystick()) {
                 J.present = true;
                 J.miss = 0;
                 J.drove = false;
@@ -259,7 +259,9 @@ void minijoy_init(void)
     if (started)
         return;
     started = true;
-    xTaskCreate(minijoy_task, "tulip_joy", 3072, NULL, 4, NULL);
+    /* on the bus's own core: see i2c_shell.c */
+    xTaskCreatePinnedToCore(minijoy_task, "tulip_joy", 3072, NULL, 4, NULL,
+                            SHELL_I2C_CORE);
 }
 
 bool minijoy_present(void)
