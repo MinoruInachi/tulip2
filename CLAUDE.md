@@ -7804,8 +7804,46 @@ ground), parameterized by arclength; each car has a lane offset, a
 lane wander, and a slow speed swell on its own phase so the field
 spreads, bunches and trades places. Decor is all far-side or infield
 BY CONSTRUCTION, so cars drawn over the baked background is the
-correct painter's order everywhere; among themselves the four sprites
-re-add in z order only when the order actually changes.
+correct painter's order everywhere; the cars and the lawn's trees
+sort among themselves by z.
+
+**A REORDER MOVES ONLY WHAT IS OUT OF ORDER.** The first cut re-added
+every car, tree, the status line and the button whenever the z-sort
+changed anywhere, and a detach + re-add damages each node's whole rect:
+the next compose measured ~41 ms on the P4X, on 11-16% of frames, and
+the app ran at 31 fps with a 56 ms p90 (a probe on `tulip.profile`,
+2026-09-23; a plain frame's compose was 12-14 ms, a car render 6.8 ms
+and on half of all frames at `TURN_STEP` 3). Order only matters where
+two sprites OVERLAP, so `_restack` checks the overlapping pairs with a
+car in them and re-adds the smallest set that fixes them, closed over
+whatever overlaps a mover and belongs above it. The cars and trees live
+in a layer group of their own, so the chrome above is never touched.
+
+**ONLY THE PLAYER'S CAR IS 3D IN THE LOOP.** A car render is 6.8 ms on
+the P4X, and one landing on a frame is what misses the vsync -- the
+frames without one ran 15 ms, the frames with one 26. So the three CPU
+cars are strips of `CPU_HEADINGS` (24) headings rendered at build and
+picked with `set_src`, which damages itself only when the cell changes;
+the red car still re-renders live every `TURN_STEP` (3) degrees, the
+one car whose turning you are steering and watching.
+
+**A SCALED SPRITE IS RE-SCALED WHOLE, PER DIRTY RECT, EVERY FRAME**, and
+that was most of what was left. surfer's `xform_blend` clears a scratch
+buffer, SRMs the ENTIRE source into it and blends the visible part --
+for each dirty rect the sprite touches -- so a tree scaled by its
+perspective `pw` cost ~1.2 ms a rect (0.8 of it the SRM of a 138x138
+ARGB image) even where one column of it showed, for a picture that
+never changes. Read off a one-frame PPA op log (temporary counters in
+hal_p4.c, 2026-09-23). Each tree is now rendered once AT its pw and
+drawn at scale 1, which is one blend of what is uncovered; and a car
+only calls `damage()` after a re-render, since a move or a rescale
+damages itself (the parked player car was repainted every frame).
+Together: 40.7 -> 55 fps paced, median frame 16.6 ms; with the CPU
+cars on pre-rendered headings, 59.6 fps with the player's car parked. What remains of
+a compose (~9-10 ms unpaced): the cars' own xform (~0.8 ms per rect a
+car touches), a background copy per rect, and present's forward copies
+(2-3 ms). Anything else that draws STILL art at a fractional scale
+wants the same treatment: bake it at the size it is shown.
 
 **The liveries are baked in the generator** — red race car, yellow
 truck, green suv, blue van — through the recolor API's GENERAL form: a
