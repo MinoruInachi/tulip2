@@ -111,6 +111,19 @@ BUILD_INFO := build/gen/build_info.py
 PANEL ?= wide
 PANEL_H := build/gen/tulip_panel.h
 
+# ---- tulip5's patches to MicroPython, applied at build time ---------
+#
+# patches/micropython/*.patch go into the pinned submodule's WORKING TREE
+# (never a commit there) before anything compiles it: tools/
+# apply_patches.sh applies each one, skips one already in, and fails the
+# build on one that no longer fits. A prerequisite of every target that
+# builds MicroPython -- mac, web, the device builds and flashes, iOS --
+# so a fresh checkout and CI get the same interpreter as this bench.
+# See patches/micropython/README.md for what is carried and why.
+mpy-patches:
+	@sh tools/apply_patches.sh $(MPY) patches/micropython
+.PHONY: mpy-patches
+
 .PHONY: FORCE
 FORCE:
 $(PANEL_H): FORCE
@@ -478,7 +491,7 @@ $(AMY_DRUMS_C): $(AMY)/sounds/gamma9001/manifest.json
 # target still works standalone — it just has no AMY in it.
 # MP only knows libsurfer.a as a linker flag, not a dependency, so drop
 # the binary to force a relink when the lib changes.
-mac: $(AMY_MIDI_LIB) $(MAC_MENU_LIB) $(AMY_DRUMS_C) $(BUILD_INFO)
+mac: $(AMY_MIDI_LIB) $(MAC_MENU_LIB) $(AMY_DRUMS_C) $(BUILD_INFO) mpy-patches
 	$(call drop_stale_qstrs,$(MPY)/ports/unix/build-standard)
 	$(MAKE) -C $(MPY)/mpy-cross
 	$(MAKE) -C $(SURFER) gen build/libsurfer.a
@@ -529,14 +542,14 @@ IOS_ASSETS := $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $
 # in a driver header's table (audio_tap.h's `overloads`, 2026-09-16)
 # never reached the link there -- the scan re-preprocesses only sources
 # it thinks changed, and a header is not one.
-ios-sim: $(AMY_DRUMS_C) $(IOS_ASSETS)
+ios-sim: $(AMY_DRUMS_C) $(IOS_ASSETS) mpy-patches
 	$(call drop_stale_qstrs,$(MPY)/ports/unix/build-tulip-ios-sim)
 	$(MAKE) -C $(MPY)/mpy-cross
 	$(MAKE) -C $(SURFER) gen
 	sh ios/build.sh sim
 	@echo "→ build/ios/app-sim/Tulip 5.app  (xcrun simctl install <sim> ...)"
 
-ios: $(AMY_DRUMS_C) $(IOS_ASSETS)
+ios: $(AMY_DRUMS_C) $(IOS_ASSETS) mpy-patches
 	$(call drop_stale_qstrs,$(MPY)/ports/unix/build-tulip-ios-dev)
 	$(MAKE) -C $(MPY)/mpy-cross
 	$(MAKE) -C $(SURFER) gen
@@ -1191,7 +1204,7 @@ build/nesweb/%.o: %.c $(NES_WEB_HDRS)
 $(NES_WEB_LIB): $(NES_WEB_OBJ)
 	emar rcs $@ $(NES_WEB_OBJ)
 
-web: $(AMY_DRUMS_C) $(AMY_WEB_LIB) $(NES_WEB_LIB) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(TRACK_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
+web: $(AMY_DRUMS_C) $(AMY_WEB_LIB) $(NES_WEB_LIB) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(TRACK_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) mpy-patches
 	$(call drop_stale_qstrs,$(MPY)/ports/webassembly/build-web)
 	$(MAKE) -C $(SURFER) build/libsurfer-web.a
 	$(MAKE) -C $(MPY)/ports/webassembly \
@@ -1289,11 +1302,11 @@ define device_build
 		USER_C_MODULES=$(abspath micropython.cmake) $(1)"
 endef
 
-esp32-p4: $(PANEL_H) $(USB_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(TRACK_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
+esp32-p4: $(PANEL_H) $(USB_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(TRACK_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP) mpy-patches
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4-flash PORT=...)"
 
-esp32-p4-flash: $(PANEL_H) $(USB_H) $(BUILD_INFO)
+esp32-p4-flash: $(PANEL_H) $(USB_H) $(BUILD_INFO) mpy-patches
 	@touch $(SERIAL_PAUSE); sleep 1
 	$(call device_build,PORT=$(PORT) deploy)
 	@rm -f $(SERIAL_PAUSE)
@@ -1301,13 +1314,13 @@ esp32-p4-flash: $(PANEL_H) $(USB_H) $(BUILD_INFO)
 # rev v3.1 silicon: same sources, different board def + IDF
 esp32-p4x: BOARD := TULIP_P4X
 esp32-p4x: IDF_EXPORT := $(IDF_V3X)
-esp32-p4x: $(PANEL_H) $(USB_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(TRACK_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
+esp32-p4x: $(PANEL_H) $(USB_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(TRACK_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP) mpy-patches
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4x-flash PORT=...)"
 
 esp32-p4x-flash: BOARD := TULIP_P4X
 esp32-p4x-flash: IDF_EXPORT := $(IDF_V3X)
-esp32-p4x-flash: $(PANEL_H) $(USB_H) $(BUILD_INFO)
+esp32-p4x-flash: $(PANEL_H) $(USB_H) $(BUILD_INFO) mpy-patches
 	@touch $(SERIAL_PAUSE); sleep 1
 	$(call device_build,PORT=$(PORT) deploy)
 	@rm -f $(SERIAL_PAUSE)

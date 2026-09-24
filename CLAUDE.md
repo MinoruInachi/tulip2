@@ -8914,6 +8914,47 @@ from the other project, which is the half nothing else can show), and
 It takes a minute and it is the only thing that proves the file before
 it is the live one.
 
+## MicroPython's allocator scanned a quarter-table on every rescan
+
+**~1.4 ms of every animating frame on the P4X was the HEAP ALLOCATOR**,
+and it looked like the host poll's fault. Profiling track, the "poll"
+window cost 2.5 ms while its eleven functions summed to 0.85; the rest
+sat on whatever Python ran FIRST after `surfer.tick()` returned
+(`_mouse_tick`, then `sync_bar`, then a probe's own call -- it moved
+with the probe). Not another task (per-task runtime put it on
+`mp_task`), not GC (one collection in 600 frames), not the scheduler or
+the GIL (timed in C: zero). It was the first `gc_alloc` after compose:
+0.79 ms for one tuple, and allocation overall at 4.6 ms a frame for
+~360 allocations, scanning 62 KB of allocation table per frame.
+
+The ESP32 port runs a SPLIT heap (`MICROPY_GC_SPLIT_HEAP_AUTO`): a
+64 KB area and then PSRAM areas added as it grows -- six of them by the
+time track runs. When `gc_alloc` runs off the end of an area it marks it
+full, and py/gc.c did that with
+
+    area->gc_last_free_atb_index = (i + 1) / BLOCKS_PER_ATB;
+
+where `i` is an ATB BYTE index at that point, not a block index -- so
+the hint landed a QUARTER of the way in. Every rescan from the first
+area (which `gc_free` in another area triggers, ~40 frees a frame) then
+re-walked three quarters of every full area's table in PSRAM, cold after
+a compose. The fix is `= i`. Measured: first alloc 0.79 -> 0.085 ms,
+allocation 4.6 -> 0.88 ms a frame, 62 -> 7.8 KB scanned, the poll window
+2.5 -> 0.92 ms. It is every app's Python, not track's.
+
+**CARRIED AS A BUILD-TIME PATCH**, since this repo never commits inside
+`micropython/`: `patches/micropython/py-gc-split-heap-full-area-hint.patch`,
+applied to the submodule's working tree by `make mpy-patches`, which
+every target that compiles MicroPython depends on (mac, web, both device
+builds and flashes, iOS) -- so CI and a fresh checkout get it too.
+`tools/apply_patches.sh` skips a patch already in and FAILS the build on
+one that no longer applies, which is the signal the pin moved or
+upstream took it. Upstream master (checked 2026-09-23) still has the
+bug; the PR is to be made on MicroPython's own terms, and the patch is
+deleted when the pin moves past it. `c_panel` had temporary
+`trace()`/`heap()` readers for this investigation; they are gone, and
+what they showed is above.
+
 ## Build & test
 
 ```

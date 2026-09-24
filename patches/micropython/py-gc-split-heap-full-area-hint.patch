@@ -1,0 +1,19 @@
+diff --git a/py/gc.c b/py/gc.c
+index 5fe26ef89..56c993e3b 100644
+--- a/py/gc.c
++++ b/py/gc.c
+@@ -907,7 +907,13 @@ void *gc_alloc(size_t n_bytes, unsigned int alloc_flags) {
+             // space is freed.
+             #if MICROPY_GC_SPLIT_HEAP
+             if (n_blocks == 1) {
+-                area->gc_last_free_atb_index = (i + 1) / BLOCKS_PER_ATB; // or (size_t)-1
++                // Point past the end of the allocation table.  Here i is
++                // an ATB byte index (the scan ran off the end of the
++                // table), not a block index, so it must not be divided by
++                // BLOCKS_PER_ATB: doing so parked the hint a quarter of
++                // the way into the table and every later scan of this
++                // full area re-walked the remaining three quarters.
++                area->gc_last_free_atb_index = area->gc_alloc_table_byte_len;
+             }
+             #endif
+         }
