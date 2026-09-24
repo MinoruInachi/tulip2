@@ -5859,13 +5859,11 @@ note-on into 1V/oct on one control output and a gate on another, from
 its own render thread, and **no Python is in the path** -- not the
 frame, not a lookahead, not a booking.
 
-**THE PIN IS PINNED TO AN UNMERGED BRANCH.** `amy` points at the tip of
-`cv-trigger-host-inputs` (shorepine/amy#1179: amy's main plus the
-cv_trigger input count, the MIDI-to-CV forwarding fix and the output
-cap), not a release. #1170 (the P4 output halving skipped) and #1172
-(note outputs) are merged and in it. That is deliberate and it is the
-first thing to check if a build behaves oddly after a submodule update;
-when #1179 merges the pin moves to main.
+**The pin is amy's main again** (1.2.178, 2026-09-24). For a while it
+sat on the unmerged `cv-trigger-host-inputs` branch (shorepine/amy#1179:
+the cv_trigger input count, the MIDI-to-CV forwarding fix and the output
+cap); #1179 has merged, along with #1170 (the P4 output halving skipped)
+and #1172 (note outputs), so nothing here depends on a branch any more.
 
 **The board's half of the contract is ONE FUNCTION**, `cv_output_hook`
 in `drivers/amy_p4.c`. amy hands over an index into a flat list of
@@ -9663,9 +9661,9 @@ zero-crossing interval, beside counters the driver did not have:
   fill tasks sat at ESP_TASK_PRIO_MAX - 1, the ceiling, one per core,
   so under a chord the pump waited out a block: at 16 DX7 voices the
   loads went late 4,123 times in 17 s and a third of the capture was
-  dropped. Moving the task between cores changed nothing. amy.h now
-  takes the priorities under `#ifndef` (a tulip5 working-tree change
-  to the submodule, to go upstream), `micropython.cmake` sets both to
+  dropped. Moving the task between cores changed nothing. amy.h
+  takes the priorities under `#ifndef` (upstream since #1179),
+  `micropython.cmake` sets both to
   23, and `tulip_usbd` runs at the ceiling: 16 voices at load 0.88 and
   parallax at 0.40 then arm every packet on time with nothing dropped.
   The pump costs ~8% of a core with both streams open, and above the
