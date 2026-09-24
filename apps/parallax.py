@@ -57,13 +57,26 @@ SW = 2048                     # strip width; % 64 == 0 so tiles seam cleanly
 # over ~52 kpx, and compose cost tracks AREA (~0.17ms/kpx) far more than
 # rect count.
 #
-# So the scrolling world gets a band that touches no chrome, and the bars
-# are plain static rects. Nothing above a layer means nothing to repair.
-BAR = 36                      # clears switch/quit (to y 30) and apps (from 566)
-PLAY_H = 600 - 2 * BAR        # 528
-SKY_H = 187                   # disjoint bands: sky / mountains / ground
-MT_H = 229
-GND_H = 112                   # 187+229+112 == PLAY_H
+# So the scrolling world gets a band that touches no chrome, and the bar
+# on top is a plain static rect. Nothing above a layer means nothing to
+# repair.
+#
+# AND NO CLIP ROUND THE WORLD, which is the other half and the one that
+# broke. The world used to be laid out for a 600px screen (a bar top AND
+# bottom, 528 rows between) while the app is only ever given ui.APP_H,
+# so the ground ran under tulip's task bar and a clipped `scene` group
+# hid the overhang. surfer refuses the band-shift fast path for any
+# layer with a clipping ancestor, so all three layers silently fell back
+# to a FULL repaint every frame: ~1 Mpx of PPA work plus its triple-
+# buffer forward copy, 28 ms of a 33 ms frame (measured on the P4X,
+# 2026-09-24, 25 fps). The world now ends where the task bar starts,
+# and the sky -- a procedural gradient, the one band free to change
+# height -- takes up the difference.
+BAR = 36                      # the HUD's bar across the top
+PLAY_H = H - BAR              # the world runs down to the task bar
+MT_H = 229                    # disjoint bands: sky / mountains / ground
+GND_H = 112
+SKY_H = PLAY_H - MT_H - GND_H  # 169 on a 546-row app screen
 ST = SKY_H + MT_H             # the sky gradient spans both bands
 
 LIB = "assets/kenney/lib/"
@@ -225,11 +238,10 @@ class Parallax(ui.App):
         self.lock = 30.0              # what the panel actually gave us
         self.bpm = 132
         root = self.ui                # present() calls activate() for us
-        # The world lives in the letterbox and is CLIPPED to it, so a layer's
-        # shift can never overlap — and so never damage — the bars or the
-        # chrome sitting on them.
+        # The world sits under the top bar and ends at the task bar. NOT
+        # clipped: a clipping ancestor disables every layer's band shift
+        # (see PLAY_H above), and the bands already fit the screen.
         scene = surfer.group(0, BAR)
-        scene.set_clip(W, PLAY_H)
         root.add(scene)
 
         # Every image this builds is handed to self.ui.own(), which frees
@@ -494,13 +506,13 @@ class Parallax(ui.App):
                   filter_type=amy.FILTER_LPF, resonance=2.0, filter_freq=600)
         pew_setup()      # remembered by Oscs, so unmute puts it back
 
-        # The bars. Static, opaque, and OUTSIDE the scrolling group — which is
+        # The bar. Static, opaque, and OUTSIDE the scrolling group — which is
         # the whole point: a layer shift has nothing above it to repair here.
-        # Added after `scene` so they paint over it if a sprite ever escapes
-        # the clip.
+        # Added after `scene` so it paints over any sprite that rises into
+        # it. (There was a bottom bar too, laid out for a 600px screen; it
+        # sat entirely behind the task bar.)
         black = surfer.rgb(0, 0, 0)
         root.add(surfer.rect(0, 0, W, BAR, black))
-        root.add(surfer.rect(0, 600 - BAR, W, BAR, black))
 
         # HUD on the bars, not in the world. These used to sit inside `scene`
         # over the sky band, so every sky shift re-damaged them; on a bar they
