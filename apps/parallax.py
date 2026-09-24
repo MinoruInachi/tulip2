@@ -232,9 +232,15 @@ class Parallax(ui.App):
         scene.set_clip(W, PLAY_H)
         root.add(scene)
 
-        sky = build_sky()
+        # Every image this builds is handed to self.ui.own(), which frees
+        # it after the scene's sprites are gone: none of it was ever
+        # destroyed, and ~10 launches ran the machine out (image_new
+        # failed in build_sky).
+        own = root.own
+        sky = own(build_sky())
         mt, volcanoes = build_mountains()
-        strips = [sky, mt, build_ground()]
+        own(mt)
+        strips = [sky, mt, own(build_ground())]
         ys = [0, SKY_H, SKY_H + MT_H]
         speeds = [1.2, 6.0, 12.0]         # 0.1x / 0.5x / 1x at 30 fps
         layers = []
@@ -250,14 +256,15 @@ class Parallax(ui.App):
         lavas = []
         for k, (bx, bw, mh, axl) in enumerate(volcanoes):
             mask, ox = build_lava(bw, mh, axl)
+            own(mask)
             s = surfer.sprite(mask, -bw, SKY_H + MT_H - mh)
             scene.add(s)
             lavas.append((s, mask, bx + ox, mask.w, k * 2.1))
 
         # alien saucers ride the world: they move at ground-layer speed, so
         # they hang still in the sky while the player rushes toward them
-        ufo_imgs = [img("2d/Alien UFO Pack/shipBlue.png"),
-                    img("2d/Alien UFO Pack/shipGreen.png")]
+        ufo_imgs = [own(img("2d/Alien UFO Pack/shipBlue.png")),
+                    own(img("2d/Alien UFO Pack/shipGreen.png"))]
         ufos = []
         for i in range(6):
             u = surfer.sprite(ufo_imgs[i % 2], 0, 0)
@@ -270,14 +277,14 @@ class Parallax(ui.App):
         # engine flame: baked lengths, throttle-indexed, under the ship
         flames = []
         for i in range(6):
-            fm = build_flame(16 + i * 11)
+            fm = own(build_flame(16 + i * 11))
             fs = surfer.sprite(fm, -100, -100)
             fs.hidden = True
             scene.add(fs)
             flames.append((fs, fm))
         FLAME = ((255, 40, 0), (255, 150, 0), (255, 230, 80))
 
-        ship_img = img("2d/Space Shooter Remastered/playerShip1_blue.png")
+        ship_img = own(img("2d/Space Shooter Remastered/playerShip1_blue.png"))
         ship = surfer.sprite(ship_img, 180, 0)
         ship.scale = 0.55
         ship.rot = 270          # art points up; face the direction of travel
@@ -291,7 +298,7 @@ class Parallax(ui.App):
 
         # explosions: one fireball image, a sprite per possible blast; the
         # animation is scale 0.25 -> 1.6 over 12 frames, then hide
-        fireball = build_fireball()
+        fireball = own(build_fireball())
         booms = []
         for i in range(6):
             b = surfer.sprite(fireball, 0, 0)
@@ -304,7 +311,7 @@ class Parallax(ui.App):
         # bands, and a moving overlay costs its bbox every frame.
         shots = []
         for i in range(6):
-            m = surfer.image_new(16, 16, surfer.A8)
+            m = own(surfer.image_new(16, 16, surfer.A8))
             m.circle(8, 8, 5, (0xffff, 255))
             m.circle(8, 8, 7, (0xffff, 90), 2)    # soft outer glow ring
             sp = surfer.sprite(m, 0, 0)

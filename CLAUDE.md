@@ -107,6 +107,16 @@ tracker's song, solitaire's `piles` — that stays a module-level
 structure, because it is data with indices and because the REPL pokes at
 it directly.
 
+**An image an app builds is the app's to free, and `self.ui.own(img)`
+is how.** A surfer Image is not released when Python drops it, and the
+only hook an app has on the way out -- `closing` -- runs BEFORE the group
+is destroyed, where freeing a sprite's image leaves it drawing freed
+memory. `own()` hands the image to the screen, which destroys it right
+after `group.destroy()` in `quit()`: sprites first, then images, on every
+quit, a half-finished build() included. parallax never freed its
+twenty and ran the P4X out after about ten launches (`image_new failed`
+in `build_sky`), found 2026-09-24 once a crash stopped hiding it.
+
 `ui.UIScreen` itself is still there and still works; use it directly for
 a screen with no class behind it. Its hooks are then callbacks that take
 the screen (`def frame(scr)`).

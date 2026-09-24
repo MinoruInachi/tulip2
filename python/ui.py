@@ -2072,6 +2072,7 @@ class UIScreen:
         self.running = True
         self._timers = []        # this screen's Timers; see after()
         self._cooldowns = {}     # name -> Timer; see cooldown()
+        self._owned = []         # images freed after the group; see own()
         self._age = 0            # ms of APP TIME so far; see now()
         running[name] = self
         _order.append(self)
@@ -2285,6 +2286,27 @@ class UIScreen:
         self._cooldowns[name] = t
         return True
 
+    def own(self, *images):
+        """Free these images when this screen quits, AFTER its nodes.
+
+            sky = self.ui.own(surfer.image_new(W, H))
+
+        A surfer Image is not freed when Python drops it -- only
+        destroy() frees the pixels -- so an app that builds its art in
+        build() and never destroys it leaks every picture on every
+        launch. parallax did: about ten launches, then `image_new
+        failed`. And an app cannot free them itself, because the only
+        hook it has on the way out is `closing`, which runs BEFORE the
+        group is destroyed: a sprite still in the tree after its image
+        is gone draws from freed memory, and that exits with no
+        traceback anywhere. So the screen does it, in the one order that
+        is safe -- group first, then everything it owned -- and it
+        happens on every quit, including one that follows a build() that
+        threw halfway. Returns the first image, so it wraps a
+        constructor."""
+        self._owned.extend(images)
+        return images[0] if images else None
+
     # ------------------------------------------------------------ switch
     def present(self):
         """Make this the app on screen."""
@@ -2455,6 +2477,13 @@ class UIScreen:
         if self in _recent:
             _recent.remove(self)     # never hold a destroyed screen
         self.group.destroy()
+        # sprites first (just now, with the group), THEN their images
+        owned, self._owned = self._owned, []
+        for im in owned:
+            try:
+                im.destroy()
+            except Exception as e:            # noqa: BLE001
+                sys.print_exception(e)
         if _current[0] is self:
             _current[0] = None
             # BACK TO WHERE YOU CAME FROM, not to the REPL. Quitting is
