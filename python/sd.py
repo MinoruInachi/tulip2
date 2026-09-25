@@ -92,7 +92,7 @@ def boot():
     global _path
     if _path is not None:
         return _path
-    if sys.platform in ("linux", "darwin", "webassembly"):
+    if sys.platform in ("linux", "darwin", "webassembly", "win32"):
         # no slot here; TULIP_SD names a directory that plays the card
         d = os.getenv("TULIP_SD") if hasattr(os, "getenv") else None
         if d:

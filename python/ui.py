@@ -643,7 +643,8 @@ def modules():
     """
     import os
     names = {}
-    if sys.platform == "webassembly":
+    if sys.platform in ("webassembly", "win32"):
+        # frozen into the .wasm / the .exe: the same list, nothing extra
         for n in FROZEN_MODULES:
             names[n] = True
     elif sys.platform not in ("linux", "darwin"):

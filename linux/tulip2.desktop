@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Tulip 2
+Comment=A computer for making music, games and art in Python
+Exec=tulip2
+Icon=tulip2
+Categories=AudioVideo;Audio;Development;Education;
+Terminal=false

@@ -9420,6 +9420,74 @@ bezier petals and emits an `.iconset` that `iconutil` turns into
 colours, and it diffs like code. Stdlib only, with its own scanline
 filler, because there is no PIL on the build machines.
 
+## Windows and Linux
+
+Both are the DESKTOP build — the same surfer SDL hal, the same amy on
+miniaudio, the same Python — packaged the way each platform expects.
+Neither needs a line of platform code in an app.
+
+**Linux is an AppImage**, one file, x86_64 and arm64: `make appimage` on
+a Linux box, or `make linux-appimage LINUX_ARCH=amd64|arm64` from
+anywhere with Docker (`linux/`). The container is Ubuntu 22.04 on
+purpose — an AppImage runs on a glibc as new as the one it was built on
+or newer, so the OLDEST supported distro is the build machine. The
+MicroPython binary and the Python tree go in unfrozen, like the mac
+.app; `AppRun` points MICROPYPATH at the copy. Two things it cost:
+**linuxdeploy will not exec under emulation** (an x86_64 build on an
+arm64 Mac) because its AppImage magic bytes confuse binfmt, so the
+script zeroes bytes 8-10 and runs it extracted; and a desktop needs
+`libasound2` and the usual X/Wayland client libraries, which the
+AppImage deliberately does not carry (the excludelist).
+
+**Windows is MicroPython's own `ports/windows`**, cross-compiled with
+MinGW-w64 in Docker (`windows/`, `make windows-zip`), with
+`bindings/tulip5/windows` as the variant and everything FROZEN, the
+device's shape rather than the desktop's — a folder of `.py` beside an
+exe is not something a Windows user should be able to break by tidying.
+`win_main.c` is the entry: `-mwindows` (no console window on a
+double-click), `AttachConsole` so a launch from a terminal still prints,
+and no arguments means `-X heapsize=64m -c "import tulip"` — the unix
+port's main is renamed `mp_unix_main` with `-Dmain=`, which is also why
+`SDL_MAIN_HANDLED` is set (SDL_main.h redefines `main` otherwise). The
+icon and version info are `windows/tulip2.rc`, compiled into the port's
+`build/micropython.res` before make runs, so the submodule's own
+MicroPython logo never gets built.
+
+**The network is WinHTTP, not sockets.** The windows port has no
+`socket` or `ssl`, so `drivers/winhttp.c` (`c_winhttp`) runs each request
+on a thread of its own with nothing but malloc on it, and `net.py`'s
+`_start_win`/`_pump_win` poll it from the host tick — the web branch's
+shape (the platform does the HTTP, net.py keeps the contract), so World,
+friend, atlas and the update check work unchanged. What does NOT work on
+Windows: `ssh` (it needs a raw socket) and MIDI (amy has no Windows MIDI
+backend; its functions are stubs there). Audio is miniaudio on WASAPI.
+
+**`fs.setup` walks the root one component at a time and a Windows root
+starts with a DRIVE.** `C:/Users/...` rebuilt as `/C:/Users/...` is not a
+path, so every mkdir failed and the boot said `files: unavailable
+(ENOENT)`. A leading `X:` component is taken as-is and never made.
+
+Portability fixes this needed in surfer, all build-level: `M_PI` has a
+fallback where `<math.h>` is strict C11; `posix_memalign` wants
+`_POSIX_C_SOURCE` on glibc and does not exist on Windows
+(`_aligned_malloc`/`_aligned_free`); `port_sdl.c`'s CPU meter uses
+`GetProcessTimes` instead of `getrusage`; and the SDL flags and `AR` are
+overridable so a cross build can point at MinGW's. And one here:
+`-Wno-implicit-fallthrough`, because GCC enables it under `-Wextra` for
+nofrendo where clang does not.
+
+**Testing Windows without Windows**: Wine in an x86_64 container runs the
+exe headless — `SDL_VIDEODRIVER=dummy`, `TULIP_HOME=C:/...`,
+`SURF_SHOT=Z:/...`, and an ALSA null device (`pcm.!default { type null
+}`), because **amy calls `exit(1)` when it cannot open an audio device**
+and a container has none. The same asoundrc is what lets the Linux
+AppImage run headless. Two harness traps from that session, neither a
+platform bug: `$(printf ...)` strips the trailing newline, so the last
+fed line is never entered; and gamma9001 (like parallax, voices, pulse,
+forest) sees `SURF_SHOT` itself, photographs itself as `<shot>_p1.ppm`
+and quits — so the host's own shot shows the REPL and reads as an app
+that never presented.
+
 ## Which display — `PANEL=wide` / `PANEL=normal`
 
 **Tulip 2 supports ONE resolution, 1024x600** (the final panel will be

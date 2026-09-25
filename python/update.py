@@ -45,7 +45,8 @@ SWAP_SH = "/tmp/tulip5-swap.sh"
 # What each stamped TARGET downloads. desktop maps to the mac zip; the
 # two boards map to their own; web and ios map to nothing because their
 # delivery is not a file this module fetches.
-_ZIPS = {"desktop": "macos", "TULIP_P4": "esp32-p4", "TULIP_P4X": "esp32-p4x"}
+_ZIPS = {"desktop": "macos", "TULIP_P4": "esp32-p4", "TULIP_P4X": "esp32-p4x",
+         "windows": "windows"}
 
 
 def mine():
@@ -119,6 +120,13 @@ def zip_url(man):
     """The download for THIS machine, or None where downloading is not
     how this machine updates (web, ios, an unstamped checkout)."""
     key = _ZIPS.get(target())
+    if target() == "linux":
+        # one AppImage per architecture: "linux-x86_64", "linux-aarch64"
+        try:
+            import os
+            key = "linux-" + os.uname().machine
+        except (ImportError, AttributeError):
+            key = None
     t = (man or {}).get("targets", {}).get(key) if key else None
     return (ORIGIN + "/" + t["file"]) if t else None
 

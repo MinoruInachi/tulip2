@@ -1117,6 +1117,17 @@ class Settings(ui.App):
                 unote(base)
             elif sys.platform == "darwin":
                 unote(base + " - this is a checkout: git pull && make run")
+            elif update.target() == "windows" and update.zip_url(man):
+                # an .exe cannot replace itself while it runs; a link
+                unote(base + " - download the new version: %s"
+                      % update.zip_url(man))
+            elif update.target() == "linux" and update.zip_url(man):
+                # an AppImage cannot swap itself out from under a running
+                # process on every distro, so this one is a download link
+                unote(base + " - download the new AppImage: %s"
+                      % update.zip_url(man))
+            elif sys.platform == "linux":
+                unote(base + " - this is a checkout: git pull && make run-src")
             elif update.zip_url(man):
                 unote(base + " - flash over USB: %s"
                       % update.zip_url(man))

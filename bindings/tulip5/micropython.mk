@@ -242,8 +242,17 @@ endif
 # hand that to the linker (Foundation/CoreGraphics come with it).
 # On Linux amy_midi.c's own __linux__ branch stubs run_midi, so there is
 # nothing to link and nothing to build.
+# WINDOWS (bindings/tulip5/windows, cross-built with MinGW): networking is
+# WinHTTP rather than sockets -- the windows port has no socket module --
+# and the system libraries are named in that variant's mpconfigvariant.mk.
+ifeq ($(TULIP5_WIN),1)
+SRC_USERMOD_C += $(TULIP5_DIR)/drivers/winhttp.c
+endif
+
 ifeq ($(SURFER_WEB),1)
 # nothing: emscripten has no CoreAudio, and no amy to drive it
+else ifeq ($(TULIP5_WIN),1)
+# nothing here: mpconfigvariant.mk names the Windows system libraries
 else ifeq ($(shell uname -s),Darwin)
 # libmac_menu.a is the Devices menu (drivers/mac_menu.m) — an archive for
 # libamy_macos_midi.a's reason, MP's rules compiling .c only. AppKit is

@@ -206,4 +206,4 @@ def wifi_supported():
     """WiFi is a device thing. The desktop and the browser have their own
     networking and none of this applies, so the app hides the section
     rather than offering a control that cannot do anything."""
-    return sys.platform not in ("linux", "darwin", "webassembly")
+    return sys.platform not in ("linux", "darwin", "webassembly", "win32")

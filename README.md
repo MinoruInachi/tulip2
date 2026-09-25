@@ -54,6 +54,9 @@ the AMYboard for CV. Pins are quoted from the drivers that use them.
   `Tulip 2.app` (Apple silicon; signed and notarized). It updates itself
   from settings' Update tab.
 - **Browser**: [tulip.computer/2](https://tulip.computer/2).
+- **Windows** (10 and 11, x64; runs on ARM under Windows' own emulation)
+  and **Linux** (an AppImage, x86_64 and arm64, glibc 2.35 and later):
+  build them from source below; downloads arrive with the next release.
 
 ## Quickstart (mac, from source)
 
@@ -94,6 +97,39 @@ rather than every revision there has ever been.
 does not build — renesas/fsp is 218 MB of it, btstack 107, tinyusb 52 — and
 nothing anywhere will ever compile a line of them.
 
+
+## Linux, from source
+
+```
+sudo apt install build-essential pkg-config python3 git \
+    libsdl2-dev libasound2-dev libffi-dev libfreetype-dev
+git clone https://github.com/shorepine/tulip5
+cd tulip5
+make submodules
+make run          # builds and starts it from the checkout
+```
+
+`make appimage` packages the same build as one file,
+`build/appimage/Tulip_2-<arch>.AppImage`. `make linux-appimage LINUX_ARCH=amd64`
+(or `arm64`) builds it in Docker on Ubuntu 22.04 instead, which is what
+makes it run on older distributions — an AppImage runs anywhere whose
+glibc is at least as new as the one it was built against.
+
+## Windows, from source
+
+The Windows build is cross-compiled with MinGW-w64, in Docker, from a Mac
+or a Linux machine:
+
+```
+make submodules
+make windows-zip  # build/windows/Tulip-2-windows.zip
+```
+
+The zip holds a `Tulip 2` folder with `tulip2.exe` and `SDL2.dll`; unzip
+it anywhere and double-click the exe. Your files live in
+`Documents\tulipcc2`. Networking (World, friend, atlas, updates) goes
+through Windows' own WinHTTP. `ssh` is not available on Windows, and MIDI
+is not wired up there yet.
 ## Current state
 
 The application layer lives here now: boot, the on-screen REPL, the app model

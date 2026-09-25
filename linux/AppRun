@@ -1,0 +1,13 @@
+#!/bin/sh
+# Tulip 2's AppImage entry point -- macos/launch.sh's twin.
+#
+# The desktop build is a MicroPython binary plus a tree of .py (nothing is
+# frozen), so this points MICROPYPATH at the copy inside the AppImage and
+# starts tulip mode. `-c 'import tulip'` and `-X heapsize=64m` for exactly
+# the reasons launch.sh gives. fs.py chdirs into ~/.local/share/tulipcc2 at
+# boot, so where the AppImage was started from does not matter.
+here="$(dirname "$(readlink -f "$0")")"
+lib="$here/usr/lib/tulip2"
+MICROPYPATH=".frozen:$lib/amy:$lib/python:$lib/apps:$lib/gen:$lib/examples"
+export MICROPYPATH
+exec "$here/usr/bin/tulip2" -X heapsize=64m -c 'import tulip' "$@"

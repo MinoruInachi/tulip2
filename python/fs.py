@@ -66,6 +66,16 @@ def root():
         return base + "/" + DIR_NAME + "/"
     if sys.platform == "webassembly":
         return "/" + DIR_NAME + "/"
+    if sys.platform == "win32":
+        # Documents\tulipcc2, tulipcc's own Windows answer. Forward
+        # slashes: Windows takes them, and every path this module builds
+        # is joined with "/".
+        alt = os.getenv("TULIP_HOME")
+        if alt:
+            alt = alt.replace("\\", "/")
+            return alt if alt.endswith("/") else alt + "/"
+        home = (os.getenv("USERPROFILE") or ".").replace("\\", "/")
+        return home + "/Documents/" + DIR_NAME + "/"
     return "/"                      # device: the vfs partition, already mounted
 
 
@@ -204,9 +214,14 @@ def setup():
     """Create the user directory, chdir into it, path-ify it. Returns it."""
     r = root()
     # no makedirs in MicroPython: walk the components, making what's missing
+    # A Windows root starts with a DRIVE ("C:/Users/..."), which takes no
+    # leading slash and is never made; "/C:/..." is not a path there.
     grown = ""
     for part in r.split("/"):
         if not part:
+            continue
+        if not grown and part.endswith(":"):
+            grown = part
             continue
         grown = grown + "/" + part
         mkdir(grown)

@@ -1,0 +1,27 @@
+// Tulip 2's Windows resources: the .exe's icon (Explorer, the taskbar,
+// and SDL's window -- SDL2 takes the module's FIRST icon for its window
+// class) and the name Windows shows in Properties and the Task Manager.
+// Compiled by windows/build.sh into the port's build/micropython.res, in
+// place of MicroPython's own logo; the ico is tools/gen_icon.py --ico.
+1 ICON "tulip2.ico"
+
+1 VERSIONINFO
+FILEVERSION     2,0,0,0
+PRODUCTVERSION  2,0,0,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName",      "shorepine"
+      VALUE "FileDescription",  "Tulip 2"
+      VALUE "InternalName",     "tulip2"
+      VALUE "OriginalFilename", "tulip2.exe"
+      VALUE "ProductName",      "Tulip 2"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

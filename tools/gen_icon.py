@@ -229,6 +229,36 @@ def main():
         print("ios icon: %s" % sys.argv[2], file=sys.stderr)
         return
 
+    # --ico <out.ico>: the Windows .exe's icon (windows/tulip2.rc). An ICO
+    # may carry PNG entries whole, which every Windows since Vista reads,
+    # so each size is the same PNG the mac iconset gets, in a directory.
+    if len(sys.argv) > 2 and sys.argv[1] == "--ico":
+        c = Canvas(BASE)
+        k = BASE / 1000.0
+        c.rounded_rect(100 * k, 100 * k, 900 * k, 900 * k, 180 * k,
+                       BG_TOP, BG_BOT)
+        tulip(c, k)
+        sizes = (16, 24, 32, 48, 64, 128, 256)
+        pngs = []
+        tmp = sys.argv[2] + ".tmp.png"
+        for size in sizes:
+            write_png(tmp, size, box_down(c.px, BASE, size))
+            with open(tmp, "rb") as f:
+                pngs.append(f.read())
+        os.remove(tmp)
+        head = struct.pack("<HHH", 0, 1, len(sizes))
+        off = 6 + 16 * len(sizes)
+        dirs, body = b"", b""
+        for size, png in zip(sizes, pngs):
+            dim = 0 if size >= 256 else size     # 0 means 256 in an ICO
+            dirs += struct.pack("<BBBBHHII", dim, dim, 0, 0, 1, 32,
+                                len(png), off + len(body))
+            body += png
+        with open(sys.argv[2], "wb") as f:
+            f.write(head + dirs + body)
+        print("ico: %s" % sys.argv[2], file=sys.stderr)
+        return
+
     outdir = sys.argv[1] if len(sys.argv) > 1 else "build/gen/tulip5.iconset"
     os.makedirs(outdir, exist_ok=True)
     c = Canvas(BASE)

@@ -48,8 +48,12 @@ import time
 # meet at `done()`/`value()`/`then()` is the whole reason the API was
 # shaped this way; see the note at the bottom of the file.
 WEB = sys.platform == "webassembly"
+# ...and WINDOWS has no socket module either (MicroPython's windows port
+# does not build one), so it has a backend of its own: drivers/winhttp.c,
+# a thread per request in C, polled like a socket and finished like fetch.
+WIN = sys.platform == "win32"
 
-if WEB:
+if WEB or WIN:
     socket = None
     ssl = None
 else:
@@ -119,7 +123,7 @@ class Request:
                                         timeout_ms or TIMEOUT_MS)
         self._req_headers = headers or {}
         self._body = body
-        (_start_web if WEB else _start)(self)
+        (_start_web if WEB else _start_win if WIN else _start)(self)
         _live.append(self)
 
     # ---- the task.py protocol ----------------------------------------
@@ -181,6 +185,13 @@ class Request:
         return (self._got, total)
 
     def cancel(self):
+        if WIN and getattr(self, "_win", None) is not None:
+            try:
+                import c_winhttp
+                c_winhttp.cancel(self._win)
+            except Exception:       # noqa: BLE001 -- teardown
+                pass
+            self._win = None
         self._fail("cancelled")
 
     def __repr__(self):
@@ -477,6 +488,58 @@ def _start_web(r):
         r._fail("fetch: %r" % (e,))
 
 
+def _start_win(r):
+    """Windows: hand the whole request to drivers/winhttp.c, which runs it
+    on a thread of its own; _pump_win collects it."""
+    import c_winhttp
+    hdrs = "".join("%s: %s\r\n" % (k, v) for k, v in r._req_headers.items())
+    body = r._body
+    if isinstance(body, str):
+        body = body.encode()          # bytes, so the length is honest
+    try:
+        r._win = c_winhttp.start(r.method, r.url, hdrs, body,
+                                 r._timeout_ms)
+        r._state = "winhttp"
+    except Exception as e:
+        r._fail("could not start the request: %r" % (e,))
+
+
+def _pump_win(r):
+    import c_winhttp
+    got, total = c_winhttp.progress(r._win)
+    r._got = got
+    if total >= 0:
+        r._need = total
+    res = c_winhttp.poll(r._win)
+    if res is None:
+        return
+    r._win = None
+    status, ctype, clen, data, err = res
+    if err:
+        r._fail(err)
+        return
+    r.status = status
+    if ctype:
+        r.headers["content-type"] = ctype
+    if clen >= 0:
+        r.headers["content-length"] = str(clen)
+    r._hdr_done = True
+    r._got = len(data)
+    # `into` means what it means everywhere: the body is at that path and
+    # .data is None (the web branch's note on why this is the contract)
+    if r.into is not None:
+        try:
+            with open(r.into, "wb") as f:
+                f.write(data)
+        except OSError as e:
+            r._fail("could not write %s: %s" % (r.into, e))
+            return
+        r.data = None
+    else:
+        r.data = data
+    r._finish()
+
+
 def _pump(r):
     """Whatever will not block, then return. Never loops to completion."""
     if time.ticks_diff(time.ticks_ms(), r._deadline) > 0:
@@ -703,7 +766,12 @@ def poll():
         # and calls us back. poll() still runs, because it is what reaps
         # finished requests — and because a caller should not have to
         # know which target it is on.
-        if not r.finished and not WEB:
+        if not r.finished and WIN:
+            try:
+                _pump_win(r)
+            except Exception as e:
+                r._fail("%r" % (e,))
+        elif not r.finished and not WEB:
             try:
                 _pump(r)
             except Exception as e:

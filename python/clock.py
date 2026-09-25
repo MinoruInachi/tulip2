@@ -73,7 +73,7 @@ def host_zone():
     already local and there is nothing to correct. Deliberately the same
     shape as prefs.wifi_supported(): a question the UI asks before it
     offers a control."""
-    return sys.platform in ("linux", "darwin", "webassembly")
+    return sys.platform in ("linux", "darwin", "webassembly", "win32")
 
 
 def offset():

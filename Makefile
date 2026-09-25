@@ -93,6 +93,8 @@ $(VOICES_PATCHES): $(AMY)/src/patches.h tools/gen_voices_patches.py
 # PREREQUISITES in GNU make, which is what makes one rule serve all of
 # them; anything not listed here stamps an empty label.
 mac run run-src test app shots: BUILD_LABEL := desktop
+appimage linux-appimage: BUILD_LABEL := linux
+windows-zip: BUILD_LABEL := windows
 web web-run web-deploy: BUILD_LABEL := web
 esp32-p4 esp32-p4-flash: BUILD_LABEL := TULIP_P4
 esp32-p4x esp32-p4x-flash: BUILD_LABEL := TULIP_P4X
@@ -356,6 +358,39 @@ app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(LOW
 app-run: app
 	open "$(APP_DIR)"
 
+# Everything the Python side imports that a generator makes -- what a
+# build that freezes or packages the tree needs beyond the binary.
+.PHONY: desktop-assets
+desktop-assets: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_DRUMS_C)
+
+# ---- Windows: a zip holding tulip2.exe and SDL2.dll -----------------------
+#
+# Cross-compiled with MinGW-w64 in Docker, from a copy of the tree (the
+# AppImage's reasoning) -- windows/build.sh is the recipe and
+# windows/README.md the design. MicroPython's windows port with tulip5's C
+# modules, Tulip's Python frozen in, WinHTTP for networking.
+.PHONY: windows-zip
+windows-zip: $(BUILD_INFO)
+	sh windows/build-in-docker.sh
+
+# ---- Linux: an AppImage -----------------------------------------------
+#
+# `make appimage` ON LINUX packages the desktop build as
+# build/appimage/Tulip_2-<arch>.AppImage (linux/make_appimage.sh has the
+# why). `make linux-appimage` does the same FROM ANYWHERE WITH DOCKER, in
+# an Ubuntu 22.04 container (linux/Dockerfile) -- the oldest glibc we
+# support, since an AppImage runs on glibc as new as the one it was built
+# on or newer. It builds from a COPY of the tree (build/linux-src), so the
+# container's objects never land in micropython/ports/unix/build-standard
+# where this machine's own build lives. LINUX_ARCH=amd64 or arm64.
+.PHONY: appimage linux-appimage
+appimage: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
+	sh linux/make_appimage.sh
+
+LINUX_ARCH ?= amd64
+linux-appimage: $(BUILD_INFO)
+	sh linux/build-in-docker.sh $(LINUX_ARCH)
+
 
 .PHONY: run-src
 .PHONY: submodules mac run test test-edit test-vt bench-edit shots test-rally fontshow test-fontshow test-fontshow-glyphs test-back test-reload test-timer test-ticks test-devices \
@@ -426,7 +461,8 @@ MAC_CFLAGS_EXTRA := -Wno-gnu-folding-constant \
 	-Wno-sign-compare -Wno-unused-but-set-variable -Wno-unused-function \
 	-Wno-missing-declarations \
 	-Wno-unused-variable -Wno-unused-parameter -Wno-unknown-pragmas \
-	-Wno-pointer-to-int-cast -Wno-int-to-pointer-cast
+	-Wno-pointer-to-int-cast -Wno-int-to-pointer-cast \
+	-Wno-implicit-fallthrough
 
 # ---- libffi, and why `make mac` used to fail on a clean machine -------
 #
@@ -548,6 +584,7 @@ mac: $(MACOS_STAMP) $(AMY_MIDI_LIB) $(MAC_MENU_LIB) $(AMY_DRUMS_C) $(BUILD_INFO)
 # tulipcc's C module) — as a script this file is __main__, the name is
 # free, and that import RE-EXECUTES it, booting a second Tulip on top of
 # the first. Importing it by name is also what device and web do.
+ifeq ($(shell uname -s),Darwin)
 run: app
 	@# THE APP, not the bare binary: the Dock, the menu bar and Cmd-Tab
 	@# then say "Tulip 2" with its icon, and the Devices menu and
@@ -557,6 +594,11 @@ run: app
 	@# so settings' Update tab says git pull rather than offering to swap
 	@# build/Tulip 2.app for a download.
 	TULIP_DEV=1 "$(APP_DIR)/Contents/MacOS/tulip5"
+else
+# Linux (and anything else): straight off the source tree -- the .app is a
+# mac thing, and `make appimage` is the packaged Linux build
+run: run-src
+endif
 
 # The old way, straight off the source tree with no bundle: nothing is
 # copied, so it starts a second or two sooner. `micropython` in the Dock.
