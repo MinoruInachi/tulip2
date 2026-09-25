@@ -9458,7 +9458,11 @@ MicroPython logo never gets built.
 `make windows-zip` a laptop runs, under Docker Desktop on the
 self-hosted `curious` mac (the budget's reason; amd64 through Docker's
 x86 emulation). Docker Desktop is an app there and not always running,
-so each job starts it and waits. They ship as `tulip5-windows.zip`,
+so each job starts it and waits -- and runs Docker under a PRIVATE
+config with no credential store: the user's names `credsStore: desktop`,
+whose keychain read HANGS from the runner's session (the first arm64
+run sat 36 minutes in `docker-credential-desktop get`), and every image
+here is public anyway. They ship as `tulip5-windows.zip`,
 `tulip5-linux-x86_64.AppImage` and `tulip5-linux-aarch64.AppImage`,
 with `latest.json` keys `windows` and `linux-<uname -m>` -- the keys
 `update.zip_url` asks for, and the Update tab hands either machine a

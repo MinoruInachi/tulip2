@@ -383,9 +383,25 @@ jobs:
         # always running: start it if the daemon does not answer and
         # give it three minutes. /usr/local/bin is where Desktop puts
         # the CLI, and the runner's PATH leads with Homebrew's.
+        #
+        # A PRIVATE DOCKER CONFIG WITH NO CREDENTIAL STORE, because the
+        # user's own names `"credsStore": "desktop"`, and that helper
+        # reads the macOS keychain -- which from the runner's session
+        # HANGS rather than failing: the first arm64 run sat 36 minutes
+        # in `docker-credential-desktop get` before anybody looked. Every
+        # image here is public, so no credential is ever needed. The
+        # socket is named outright (the desktop-linux context lives in
+        # the config we are not using) and buildx is borrowed by symlink.
         run: |
           echo /usr/local/bin >> "$GITHUB_PATH"
           export PATH=/usr/local/bin:$PATH
+          D="$RUNNER_TEMP/docker"
+          mkdir -p "$D"
+          echo '{}' > "$D/config.json"
+          ln -sfn "$HOME/.docker/cli-plugins" "$D/cli-plugins"
+          export DOCKER_CONFIG="$D" DOCKER_HOST="unix://$HOME/.docker/run/docker.sock"
+          echo "DOCKER_CONFIG=$D" >> "$GITHUB_ENV"
+          echo "DOCKER_HOST=$DOCKER_HOST" >> "$GITHUB_ENV"
           if ! docker info >/dev/null 2>&1; then
             open -a Docker
             for i in $(seq 1 90); do
@@ -430,9 +446,17 @@ jobs:
           fetch-depth: 0
 
       - name: docker is up
+        # the linux job's step exactly, private config and all
         run: |
           echo /usr/local/bin >> "$GITHUB_PATH"
           export PATH=/usr/local/bin:$PATH
+          D="$RUNNER_TEMP/docker"
+          mkdir -p "$D"
+          echo '{}' > "$D/config.json"
+          ln -sfn "$HOME/.docker/cli-plugins" "$D/cli-plugins"
+          export DOCKER_CONFIG="$D" DOCKER_HOST="unix://$HOME/.docker/run/docker.sock"
+          echo "DOCKER_CONFIG=$D" >> "$GITHUB_ENV"
+          echo "DOCKER_HOST=$DOCKER_HOST" >> "$GITHUB_ENV"
           if ! docker info >/dev/null 2>&1; then
             open -a Docker
             for i in $(seq 1 90); do
