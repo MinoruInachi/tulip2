@@ -1176,7 +1176,20 @@ AMY_WEB_HDRS := $(wildcard $(AMY)/src/*.h)
 AMY_WEB_OBJ := $(addprefix build/amyweb/,$(notdir $(AMY_WEB_SRC:.c=.o)))
 vpath %.c $(AMY)/src $(AMY)/build
 
-build/amyweb/%.o: %.c $(AMY_WEB_HDRS)
+# EVERY OBJECT WAITS FOR THE DRUMS GENERATOR (order-only), because it
+# REWRITES amy's own pcm_gamma808.h / pcm_samples_gamma808.h in place
+# as well as making drums_bin.c: under -j, amy.c compiled in a fresh
+# checkout read the header half-written ("unterminated conditional
+# directive"), which is how the first CI run after the repo rename --
+# a new, empty workspace -- failed. drums_bin.o has its own rule since
+# its source does not exist when make starts, so the pattern above
+# cannot find it through vpath.
+build/amyweb/%.o: %.c $(AMY_WEB_HDRS) | $(AMY_DRUMS_C)
+	@mkdir -p build/amyweb
+	@echo "  EMCC $(<F)"
+	@emcc $(AMY_WEB_CFLAGS) -c $< -o $@
+
+build/amyweb/drums_bin.o: $(AMY_DRUMS_C) $(AMY_WEB_HDRS)
 	@mkdir -p build/amyweb
 	@echo "  EMCC $(<F)"
 	@emcc $(AMY_WEB_CFLAGS) -c $< -o $@
