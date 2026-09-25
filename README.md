@@ -113,7 +113,7 @@ nothing is wired to a model yet.
 
 A Soundtracker on one textgrid: four channels, eight patterns
 
-![tracker](docs/img/tracker.png)
+![tracker](docs/img/world/tracker.png)
 
 ### amyboard
 
@@ -174,7 +174,7 @@ A three-layer parallax shooter, frame-rate locked
 
 Rally 1000 — Mille Bornes, cards drawn rather than baked
 
-![rally](docs/img/rally.png)
+![rally](docs/img/world/rally.png)
 
 ### solitaire
 
@@ -192,7 +192,7 @@ A sprite camera over a baked world
 
 Sprites, transformed
 
-![space](docs/img/space.png)
+![space](docs/img/world/space.png)
 
 ### pulse
 
@@ -204,7 +204,7 @@ Shapes, baked at load time
 
 Draw with a finger
 
-![paint](docs/img/paint.png)
+![paint](docs/img/world/paint.png)
 
 ### widgets
 

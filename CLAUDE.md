@@ -104,6 +104,21 @@ the shared manifest, `FROZEN_APPS`/`FROZEN_MODULES` and
 `LAUNCHER_GROUPS`, move its pick to `WORLD_PICKS`, add a `DESCR` line,
 and publish.
 
+**`make shots` photographs all of it** (tools/shoot_apps.py): every
+shipped app into `docs/img/`, a few extra views (the REPL, the launcher,
+world's games and chat tabs), every worldapps/ app into
+`docs/img/world/`, and `docs/img/gallery.md`, a README-ready gallery
+grouped the way the launcher is. One process per shot, in a SCRATCH
+home (`/tmp/tulipcc2`) whose settings are the defaults plus only your
+TULIP WORLD sign-in -- your drawer holds apps and ROMs that must not end
+up in a public picture, and your colours are not Tulip's. Three traps it
+found: an app that reads `SURF_SHOT` itself (parallax, pulse, forest,
+voices, gamma9001, fontshow) takes its own picture and QUITS, so it is
+shot before that or its own `<shot>_*.ppm` is preferred; surfer's
+examples directory carries its own `space.py`, so worldapps/ goes FIRST
+on the path; and a scripted run now lasts until its shot frame even
+with the REPL on screen (tulip.py's `max(10, shot_at)`).
+
 `cvnote` is in worldapps/ and NOT on the board: it crashes the desktop
 build (SIGBUS inside amy's note-output path, 2026-09-25), so publishing
 it would hand every desktop and web user a crash.

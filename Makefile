@@ -670,7 +670,7 @@ test-fonts-missing: mac
 # Every app's picture, for the README gallery. One process per app; the
 # list comes from ui.FROZEN_APPS so the gallery cannot drift from what the
 # launcher offers.
-shots: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
+shots: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP) $(PIPES_ASSETS) $(TRACK_MODELS)
 	TULIP_PATH="$(TULIP_PATH)" python3 tools/shoot_apps.py $(APPS)
 
 test-edit: mac $(EDITOR_ASSETS)

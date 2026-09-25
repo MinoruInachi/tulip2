@@ -2279,7 +2279,8 @@ def main():
         # fixed exit would cut them off mid-run (it cut fontshow off
         # before its own per-page screenshots). The frame cap is the
         # backstop for an app that never quits.
-        if feed and state["frames"] > 10:
+        # ...but never before the frame it was asked to photograph.
+        if feed and state["frames"] > max(10, shot_at if shot else 0):
             if ui.current() is repl_screen or state["frames"] > 600:
                 return False
         return alive

@@ -66,11 +66,6 @@ class Space(ui.App):
         self.lasers = []
         self.frames = 0
         self.dir = 3
-        try:
-            import os
-            self.shot = os.getenv("SURF_SHOT")
-        except (ImportError, AttributeError):
-            self.shot = None
 
     def fire(self):
         if len(self.lasers) >= 8:
@@ -116,10 +111,6 @@ class Space(ui.App):
         if f % 45 == 0:
             self.fire()
 
-        if self.shot and f == 60:
-            surfer.screenshot(self.shot)
-        if self.shot and f >= 60:
-            return False        # headless: done
         return True
 
 
