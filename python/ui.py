@@ -1474,10 +1474,13 @@ class App:
         # synth's owner is a NAME. See synth.owner().)
         import synth
         prev = synth.owner(self.ui.name)
+        was = _building[0]
+        _building[0] = self.ui
         try:
             self.build()
         finally:
             synth.owner(prev)
+            _building[0] = was
 
     # ---- hooks. Override what you need; the rest cost nothing. ----
     def build(self):
@@ -1507,6 +1510,19 @@ class App:
         """Ask to go away. The same call the task bar's red x makes."""
         self.ui.quit()
         return self
+
+
+# The screen whose build() is running, or None. ui.current() is still the
+# app that was on screen BEFORE this one while build() runs -- present()
+# comes after -- so something asked for "the app that is asking" from
+# inside build() (tulip.usb_display) reads this first.
+_building = [None]
+
+
+def asking():
+    """The screen whose code is running: the one being BUILT if a build()
+    is under way, else the one on screen."""
+    return _building[0] or current()
 
 
 def start(name):

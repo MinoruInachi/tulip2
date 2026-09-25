@@ -6950,7 +6950,7 @@ edit. tulip.py takes them from there; so does every app.
 | `FONT_SMALL` | `ui12` | Roboto, antialiased |
 | `FONT_MID` | `ui16` | |
 | `FONT_BIG` | `ui28` | |
-| `FONT_MONO` | `mono16` | JetBrains Mono — the console and the editor, since a textgrid sizes its cell from 'M' and surfer refuses a proportional face |
+| `FONT_MONO` | `mono16` | DejaVu Sans Mono — the console and the editor, since a textgrid sizes its cell from 'M' and surfer refuses a proportional face |
 
 Button and dropdown labels are drawn inside **surfer**, not by the app,
 so ui.py also calls `surfer.widget_font(FONT_SMALL)` — otherwise every
@@ -9116,7 +9116,7 @@ make test-fontshow # ... headless, one screenshot per page
 make app          # a real .app: build/Tulip 2.app (make app-run opens it)
 make esp32-p4     # TULIP_P4  board: chip rev v1.x, IDF v5.5.1, 360 MHz
 make esp32-p4x    # TULIP_P4X board: chip rev v3.1, IDF v5.5.3, 400 MHz
-                  # ...and PANEL=wide (default) or PANEL=normal picks the
+                  # ...and PANEL=normal (default) or PANEL=wide picks the
                   # display; see "Which display" below
 make web          # tulip mode in a canvas (needs emscripten); tulip5's
                   # own variant, bindings/tulip5/web/
@@ -9385,13 +9385,20 @@ filler, because there is no PIL on the build machines.
 
 ## Which display — `PANEL=wide` / `PANEL=normal`
 
+**Tulip 2 supports ONE resolution, 1024x600** (the final panel will be
+about 9", size not yet fixed). `normal` is therefore the default and the
+only panel the public docs mention; `wide` and the display-scaling
+machinery below (`ui.SCALE`, `WIDE`/`TALL`, `?fit=1`, `TULIP_SCREEN`)
+are still in the code for the bench, undocumented to users, and are
+candidates for removal.
+
 Two panels share one connector, and which one a build is for is a
 BUILD ARGUMENT rather than an edit somebody has to remember:
 
 | | | |
 |---|---|---|
-| `PANEL=wide` | **the default** | 8.8" 1920x480, Waveshare 8.8-DSI-TOUCH-A (OTA7290B) |
-| `PANEL=normal` | | 7" 1024x600, the EV board's own (EK79007) |
+| `PANEL=normal` | **the default** | 7" 1024x600, the EV board's own (EK79007) |
+| `PANEL=wide` | | 8.8" 1920x480, Waveshare 8.8-DSI-TOUCH-A (OTA7290B) |
 
 ```bash
 make esp32-p4 PANEL=normal

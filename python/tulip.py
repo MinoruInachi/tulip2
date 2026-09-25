@@ -1365,7 +1365,9 @@ def usb_display(x=None, y=0, w=320, h=240, quality=75, fps=60):
     c_usb.start(video=True, quality=int(quality), fps=int(fps),
                 x=int(x), y=int(y), w=int(w), h=int(h), **_usb_classes())
     cfg = c_usb.config()
-    _usb_display = (ui.current(), cfg["x"], cfg["y"], cfg["w"], cfg["h"])
+    # asking(), not current(): from build() the app on screen is still
+    # the one before this one, and the window must die with the asker
+    _usb_display = (ui.asking(), cfg["x"], cfg["y"], cfg["w"], cfg["h"])
     return _usb_display[1:]
 
 

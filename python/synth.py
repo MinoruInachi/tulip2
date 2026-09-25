@@ -202,8 +202,8 @@ except AttributeError:
     pass                # older firmware: the defaults above are amy's own
 
 # THE BLOCK IS A BUILD FLAG, AND AMY'S OWN PYTHON DOES NOT KNOW IT. Every
-# tulip5 target compiles amy with BLOCK_SIZE_BITS=7 -- a 128-sample block,
-# 2.9 ms at 44100 -- but the frozen `amy` package carries a GENERATED
+# tulip5 target compiles amy with BLOCK_SIZE_BITS=6 -- a 64-sample block,
+# 1.45 ms at 44100 -- but the frozen `amy` package carries a GENERATED
 # constants.py that says AMY_BLOCK_SIZE=256 whatever the build was given,
 # and amy.render() and amy.test count blocks with it. So the running C's
 # answer (limits()["block"], reported by every driver) is written over the
@@ -1275,6 +1275,16 @@ class Synth(_Alloc):
         scale and offset in amy's octaves (above), template
         `i<synth>n%vl<vel>` with `%v` amy's note as a float."""
         self._check()
+        if int(gate_cv) == 2 or pitch_cv == 2:
+            # CV input 2 IS the gate jack, and C only reads it once gate.py
+            # has configured the pin and handed C its number -- until then
+            # it reads 0 V and no trigger ever fires. Reading it does that.
+            try:
+                import gate
+                if gate.supported():
+                    gate.read()
+            except ImportError:
+                pass
         _cv_triggers[self.number] = (int(gate_cv), pitch_cv, float(scale),
                                      float(offset), float(high), float(low),
                                      float(vel), int(note))
@@ -1498,7 +1508,7 @@ def _find_hit(which):
 
     A STRING is matched case-insensitively: exactly first, then as a
     unique substring, so "clap" finds "TR-808 Clap" and "hihat" — which
-    eleven of them contain — raises and says so instead of guessing."""
+    seven of them contain — raises and says so instead of guessing."""
     rows = _hits()
     if isinstance(which, int):
         for r in rows:
@@ -1586,8 +1596,8 @@ class DrumHitSynth(Synth):
         """The note number `hit(pitch)` would send, for an app writing
         its own sequencer events:
 
-            seq.set(step, {"synth": clap.number, "note": clap.note(),
-                           "vel": 1})
+            seq.set(step, tick=t, period=p, synth=clap.number,
+                    note=clap.note(), vel=1)
 
         A CHANGE OF SAMPLE MOVES THIS, because the new sample has its
         own root — so an app that sequences these has to rewrite its

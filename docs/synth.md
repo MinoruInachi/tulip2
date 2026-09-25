@@ -83,7 +83,7 @@ The module top does three unusual things at import:
 
 Pool ceilings come from `c_amy.limits()` once at import; the hardcoded
 `_LIMITS` fallback (1024 oscs, 192 voices, 64 synths, 1024 slots, 16
-buses, pcm 24) matches what the drivers ask for, and the drivers
+buses, pcm 24, a 64-sample block) matches what the drivers ask for, and the drivers
 deliberately size device and desktop identically so an app behaves the
 same in both places.
 
@@ -215,7 +215,12 @@ dies in.
 | call | returns | notes |
 |---|---|---|
 | `live()` | bool | always True now — kept as a compat shim for apps that gate on it |
-| `limits()` | dict | running AMY's pools: `oscs, voices, synths, slots, buses, pcm` |
+| `limits()` | dict | running AMY's pools: `oscs, voices, synths, slots, buses, pcm, block, audio_in` (`block` is the real block size in samples, 64 on every build) |
+| `mixer()` | list | one row per bus the registry holds: what settings' Synth tab draws |
+| `bus_volume(name, v=None)` | float | read or set one tag's bus level, under master |
+| `listens(alloc)` | bool | does this allocation read the audio input (an `AUDIO_IN0/1` osc)? |
+| `cv_triggers()` | dict | `{synth number: (gate_cv, pitch_cv, scale, offset, high, low, vel, note)}`: who is playing from the jacks |
+| `cv_trigger_wires(number)` | tuple/None | the `(on, off)` `cv_trigger=` strings one synth's `cv_gate()` sent |
 | `in_use()` | dict | `(used, total)` per kind — synths, adopted, voices, oscs, slots, buses |
 | `report()` | prints | who holds what; the REPL's debugging entry point |
 | `owned(tag=None)` | list | every live allocation, or one tag's |
@@ -232,7 +237,7 @@ dies in.
 |---|---|
 | `send(**kw)` | an AMY message that belongs to nobody: `tempo`, machine `volume` (= master, applied across buses), `sequencer_run`, `reset`. **Nothing should send `sequencer_run=0`** (stops every app's clock) or `reset=RESET_TIMEBASE` (rewinds everyone's bar — use `downbeat()` phase instead). An app that sets one of these owns putting it back |
 | `wire(*msgs)` | send already-written AMY text protocol strings, batched. For apps whose parameters *are* wire strings (amyboard's knob table) |
-| `patch(*msgs)` | build a patch string from keyword dicts: `patch(dict(osc=0, wave=amy.PULSE), dict(osc=0, bp0="0,1,60,0"))` → `"v0w1..."`. The reason no app should ever contain `"v0w7p3Z"`. Build once at construction — `amy.message()` is ~550 µs/message on the P4X. Returns `""` with no amy |
+| `patch(*msgs)` | build a patch string from keyword dicts: `patch(dict(osc=0, wave=amy.PULSE), dict(osc=0, bp0="0,1,60,0"))` → `"v0w1..."`. The reason no app should ever contain `"v0w7p3Z"`. Build once at construction — `amy.message()` is ~550 µs/message on the P4X |
 
 ### Timing
 
@@ -260,7 +265,8 @@ dies in.
 | `owner(name, retag=None)` | name the app whose code is about to run; returns previous owner for scope-and-restore. `retag=` re-stamps allocations made under a placeholder (module-level `Group` made at import, before the screen existed) |
 | `release_app(name)` | sweep everything one app allocated *by owner*, however it tagged it. Called by `UIScreen.quit` after the closing hook. Returns count found still live. Groups first (frees their buses); a stray's bus goes back only when nothing else lives under its tag ("untagged" is shared with the prompt) |
 | `tick_poll()` | drive every `Ticks` handler; called once per frame from tulip's host tick (never from an app's frame — that's the whole point). Each handler runs under its own owner; an exception drops that handler with one traceback |
-| `reset()` | forget everything, put AMY back to boot state. Called at startup — matters after Ctrl-D (soft reset drops all Python while AMY, in C, keeps the dead session's setup). Sweeps synths 17.. and bus 0 only |
+| `reset()` | forget everything, put AMY back to boot state. Called at startup — matters after Ctrl-D (soft reset drops all Python while AMY, in C, keeps the dead session's setup). Sweeps synths 17.. and bus 0, sends `RESET_SEQUENCER`, and clears every CV trigger |
+| `overload_poll()` / `resync()` | after AMY's overload failsafe resets the synth, put every instrument, osc block, `Seq` and bus volume back. Polled from the host tick |
 
 ### Constants / attributes
 
@@ -313,12 +319,14 @@ defined").
 
 | method | notes |
 |---|---|
-| `.send(**kw)` | `amy.send()` aimed at this synth. First send carries `num_voices` + `bus`. Every *reconfigure* (patch / patch_string / num_voices) ORs `SYNTH_FLAGS_NO_NOTE_WARNINGS` into `synth_flags` — a patch load resets flags to 0, and on device those warnings are ~4 ms of UART inside a 5.8 ms audio block (an audible dropout each) |
+| `.send(**kw)` | `amy.send()` aimed at this synth. First send carries `num_voices` + `bus`. Every *reconfigure* (patch / patch_string / num_voices) ORs `SYNTH_FLAGS_NO_NOTE_WARNINGS` into `synth_flags` — a patch load resets flags to 0, and on device those warnings are ~4 ms of UART against a 1.45 ms audio block (an audible dropout each) |
 | `.all_off()` | note 0 vel 0 — AMY's all-notes-off for an instrument |
 | `.set_level(level)` | ride the level on a synth still on screen (mute/unmute is for going *off* screen) |
 | `.mute()` | all notes off + `synth_level=0` |
 | `.unmute()` | restore `.level` |
 | `.release()` | all notes off + `num_voices=0` (gives the voices back — falling silent alone would leak the voice pool across app restarts). No-op if never configured |
+| `.cv_gate(gate_cv=2, pitch_cv=0, scale=12.0, offset=24.0, high=2.5, low=1.0, vel=1.0, note=60)` | hardware: play this synth from a gate and a 1V/oct CV, inside amy (`cv_trigger`). Input 2 is the gate jack, and using it configures the pin. `pitch_cv=None` plays `note` on every trigger |
+| `.cv_gate_off()` | stop; other synths on the same input keep theirs |
 | `.number`, `.polyphony`, `.patch`, `.level`, `.bus`, `.configured`, `.tag`, `.owner`, `.muted`, `.live` | state |
 
 **Do not** make a drum kit with `Synth(patch=384)` — see `DrumSynth`.

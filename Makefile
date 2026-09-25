@@ -100,10 +100,11 @@ esp32-p4x esp32-p4x-flash: BUILD_LABEL := TULIP_P4X
 BUILD_INFO := build/gen/build_info.py
 
 # ---- WHICH DISPLAY the device build is for --------------------------
-# `make esp32-p4 PANEL=normal`, `make esp32-p4-flash PANEL=normal PORT=..`
+# `make esp32-p4 PANEL=wide` for the other panel; plain is 1024x600.
 #
-#   wide    8.8" 1920x480 (Waveshare, OTA7290B)   -- the default
-#   normal  7"  1024x600  (the EV board's own, EK79007)
+#   normal  7"  1024x600  (the EV board's own, EK79007) -- the default,
+#           and the only resolution Tulip 2 supports
+#   wide    8.8" 1920x480 (Waveshare, OTA7290B), kept for the bench
 #
 # It is a generated HEADER rather than a -D because MicroPython's build
 # does not rebuild for a flag change: a cmake definition is read at
@@ -111,7 +112,7 @@ BUILD_INFO := build/gen/build_info.py
 # previous panel's binary in silence. Getting this wrong is a memory
 # bug, not a layout one -- see tools/gen_panel.py, which also refuses a
 # name it does not recognise rather than falling back to the default.
-PANEL ?= wide
+PANEL ?= normal
 PANEL_H := build/gen/tulip_panel.h
 
 # ---- tulip5's patches to MicroPython, applied at build time ---------
