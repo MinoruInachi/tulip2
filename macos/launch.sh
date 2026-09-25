@@ -25,8 +25,13 @@ export MICROPYPATH
 # Which bundle this process came out of, for settings' Update tab: the
 # in-app upgrade swaps THIS directory, and its absence is how update.py
 # tells a `make run` checkout (git updates that) from the .app.
-TULIP_APP_DIR="$(cd "$here/../.." && pwd)"
-export TULIP_APP_DIR
+# `make run` sets TULIP_DEV: it launches build/Tulip 2.app out of a
+# checkout, which git updates, and the Update tab must not offer to swap
+# that bundle for a download.
+if [ -z "$TULIP_DEV" ]; then
+    TULIP_APP_DIR="$(cd "$here/../.." && pwd)"
+    export TULIP_APP_DIR
+fi
 
 # `-c 'import tulip'`, not the path to tulip.py: run as a SCRIPT the file
 # is __main__ and the name `tulip` stays free, so amy's C-API resolver

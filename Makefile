@@ -92,7 +92,7 @@ $(VOICES_PATCHES): $(AMY)/src/patches.h tools/gen_voices_patches.py
 # "TULIP_P4X" on the board. Target-specific variables reach a target's
 # PREREQUISITES in GNU make, which is what makes one rule serve all of
 # them; anything not listed here stamps an empty label.
-mac run test app shots: BUILD_LABEL := desktop
+mac run run-src test app shots: BUILD_LABEL := desktop
 web web-run web-deploy: BUILD_LABEL := web
 esp32-p4 esp32-p4-flash: BUILD_LABEL := TULIP_P4
 esp32-p4x esp32-p4x-flash: BUILD_LABEL := TULIP_P4X
@@ -286,6 +286,13 @@ app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(LOW
 	         "$(APP_DIR)/Contents/Resources/lib" \
 	         "$(APP_DIR)/Contents/Frameworks"
 	cp macos/Info.plist "$(APP_DIR)/Contents/"
+	@# The build's own VERSION (YYYYMMDD-N) as CFBundleVersion, so About
+	@# says which build this is: "20260925-3" -> "20260925.3", which is
+	@# the dotted-integers shape macOS wants there (a dirty tree's "+" goes)
+	V=$$(sed -n 's/^VERSION = .\([0-9]*\)-\([0-9]*\).*/\1.\2/p' $(BUILD_INFO)); \
+	if [ -n "$$V" ]; then \
+	    plutil -replace CFBundleVersion -string "$$V" "$(APP_DIR)/Contents/Info.plist"; \
+	fi
 	cp $(ICNS) "$(APP_DIR)/Contents/Resources/tulip5.icns"
 	cp macos/launch.sh "$(APP_DIR)/Contents/MacOS/tulip5"
 	chmod +x "$(APP_DIR)/Contents/MacOS/tulip5"
@@ -349,6 +356,8 @@ app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(LOW
 app-run: app
 	open "$(APP_DIR)"
 
+
+.PHONY: run-src
 .PHONY: submodules mac run test test-edit test-vt bench-edit shots test-rally fontshow test-fontshow test-fontshow-glyphs test-back test-reload test-timer test-ticks test-devices \
         web web-run \
         esp32-p4 esp32-p4-flash \
@@ -463,8 +472,32 @@ endif
 # bindings/tulip5/micropython.mk passes to the linker. Not built (or
 # needed) off macOS: amy_midi.c stubs run_midi there itself.
 ifeq ($(shell uname -s),Darwin)
+# THE OLDEST macOS THE APP RUNS ON. Left alone, clang targets whatever
+# macOS it is running on, and the released app was built on a macOS 26
+# runner -- so it would not open on 15 or earlier, whatever Info.plist's
+# LSMinimumSystemVersion claimed. 15 is the floor anyway: the SDL2 we
+# bundle comes from Homebrew, whose bottles target the runner's release
+# and the one before it. Keep macos/Info.plist's LSMinimumSystemVersion
+# in step.
+MACOS_MIN := 15.0
+export MACOSX_DEPLOYMENT_TARGET := $(MACOS_MIN)
+# ...and MicroPython's build does not rebuild for a changed flag, while
+# the runner reuses its build directories -- so objects built for another
+# target would be linked in silently. This stamp is rewritten only when
+# MACOS_MIN changes, clears what make cannot see (MicroPython's and
+# surfer's object dirs), and the two archives below depend on it.
+MACOS_STAMP := build/.macos_min
+$(MACOS_STAMP): FORCE
+	@mkdir -p build
+	@if [ "$$(cat $@ 2>/dev/null)" != "$(MACOS_MIN)" ]; then \
+	    echo "macOS target -> $(MACOS_MIN): rebuilding the desktop objects"; \
+	    rm -rf $(MPY)/ports/unix/build-standard $(SURFER)/build/obj \
+	           $(SURFER)/build/libsurfer.a; \
+	    echo "$(MACOS_MIN)" > $@; \
+	fi
+
 AMY_MIDI_LIB := build/libamy_macos_midi.a
-$(AMY_MIDI_LIB): $(AMY)/src/macos_midi.m
+$(AMY_MIDI_LIB): $(AMY)/src/macos_midi.m $(MACOS_STAMP)
 	@mkdir -p build
 	clang -c -O2 -DMACOS -I$(AMY)/src -o build/amy_macos_midi.o $<
 	ar rcs $@ build/amy_macos_midi.o
@@ -475,7 +508,7 @@ $(AMY_MIDI_LIB): $(AMY)/src/macos_midi.m
 # the QSTR scan only walks .c and would never see this archive. See
 # drivers/mac_menu.h for the seam between the two.
 MAC_MENU_LIB := build/libmac_menu.a
-$(MAC_MENU_LIB): drivers/mac_menu.m drivers/mac_menu.h
+$(MAC_MENU_LIB): drivers/mac_menu.m drivers/mac_menu.h $(MACOS_STAMP)
 	@mkdir -p build
 	clang -c -O2 -DMACOS -Idrivers -I$(AMY)/src -o build/mac_menu.o $<
 	ar rcs $@ build/mac_menu.o
@@ -494,7 +527,7 @@ $(AMY_DRUMS_C): $(AMY)/sounds/gamma9001/manifest.json
 # target still works standalone — it just has no AMY in it.
 # MP only knows libsurfer.a as a linker flag, not a dependency, so drop
 # the binary to force a relink when the lib changes.
-mac: $(AMY_MIDI_LIB) $(MAC_MENU_LIB) $(AMY_DRUMS_C) $(BUILD_INFO) mpy-patches
+mac: $(MACOS_STAMP) $(AMY_MIDI_LIB) $(MAC_MENU_LIB) $(AMY_DRUMS_C) $(BUILD_INFO) mpy-patches
 	$(call drop_stale_qstrs,$(MPY)/ports/unix/build-standard)
 	$(MAKE) -C $(MPY)/mpy-cross
 	$(MAKE) -C $(SURFER) gen build/libsurfer.a
@@ -515,7 +548,19 @@ mac: $(AMY_MIDI_LIB) $(MAC_MENU_LIB) $(AMY_DRUMS_C) $(BUILD_INFO) mpy-patches
 # tulipcc's C module) — as a script this file is __main__, the name is
 # free, and that import RE-EXECUTES it, booting a second Tulip on top of
 # the first. Importing it by name is also what device and web do.
-run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
+run: app
+	@# THE APP, not the bare binary: the Dock, the menu bar and Cmd-Tab
+	@# then say "Tulip 2" with its icon, and the Devices menu and
+	@# Settings... are there. Run in the foreground, so the terminal still
+	@# gets the output and still works as a second keyboard (_Stdin).
+	@# TULIP_DEV tells launch.sh this is a checkout, not an installed app,
+	@# so settings' Update tab says git pull rather than offering to swap
+	@# build/Tulip 2.app for a download.
+	TULIP_DEV=1 "$(APP_DIR)/Contents/MacOS/tulip5"
+
+# The old way, straight off the source tree with no bundle: nothing is
+# copied, so it starts a second or two sooner. `micropython` in the Dock.
+run-src: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) -c 'import tulip'
 

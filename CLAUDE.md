@@ -9376,6 +9376,28 @@ test drivers that spawn micropython themselves (test_world,
 friend_eval). Stack is the port's default (~80 KB on 64-bit) and has
 not needed touching.
 
+**`make run` IS THE APP NOW**: it builds `build/Tulip 2.app` and runs
+its executable in the foreground, so the Dock, Cmd-Tab and the menu bar
+say "Tulip 2" with the icon while the terminal still gets the output
+(and still types, `_Stdin`). It sets `TULIP_DEV=1`, which makes
+launch.sh withhold `TULIP_APP_DIR`, so the Update tab treats it as the
+checkout it is. `make run-src` is the old bare-binary run off the source
+tree. The app menu's **Settings…** (Cmd-,), which SDL adds with nothing
+behind it, latches `TULIP_MENU_SETTINGS` in drivers/mac_menu.m and
+audiodev.poll() opens the settings app. `CFBundleVersion` is stamped from
+build_info's VERSION (`20260925-3` -> `20260925.3`), so About names the
+build.
+
+**THE APP TARGETS macOS 15** (`MACOS_MIN`, exported as
+`MACOSX_DEPLOYMENT_TARGET`). Left to itself clang targets the machine it
+runs on, and the released app was built on a macOS 26 runner: `minos
+26.0` in the binary while Info.plist claimed 11.0, so it would not open
+on anything older. 15 is the real floor because the bundled SDL is a
+Homebrew bottle built for 15. `build/.macos_min` is rewritten only when
+the target changes and wipes MicroPython's and surfer's object dirs
+then, since neither rebuilds for a changed flag and the runner reuses
+its trees.
+
 `make app` assembles `build/Tulip 2.app`. The desktop build is a
 MicroPython binary plus a tree of `.py` — nothing is frozen here, unlike
 the device — so the bundle carries both, and `macos/launch.sh` (a legal

@@ -27,7 +27,7 @@
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.music</string>
     <key>LSMinimumSystemVersion</key>
-    <string>11.0</string>
+    <string>15.0</string>
     <!-- Without this the window is scaled up from a 1x backing store and
          every glyph is soft — which also makes SURF_NATIVE meaningless,
          since there would be no 2x drawable to map one framebuffer pixel

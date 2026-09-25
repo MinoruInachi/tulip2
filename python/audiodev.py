@@ -50,6 +50,7 @@ AUDIO_OUT = 0
 AUDIO_IN = 1
 MIDI_IN = 2
 MIDI_OUT = 3
+SETTINGS = 4       # the app menu's Settings…, not a list (mac_menu.h)
 
 _KEY = {AUDIO_OUT: "audio_out", AUDIO_IN: "audio_in",
         MIDI_IN: "midi_in", MIDI_OUT: "midi_out"}
@@ -215,8 +216,14 @@ def poll():
     if m is None:
         return
     got = m.taken()
-    if got is not None:
-        choose(got[0], got[1])
+    if got is None:
+        return
+    if got[0] == SETTINGS:
+        # the app menu's Settings… (Cmd-,), not a device list
+        import ui
+        ui.open_settings()
+        return
+    choose(got[0], got[1])
 
 
 def state():

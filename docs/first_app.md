@@ -7,7 +7,7 @@ forty lines, and every one of them is explained below.
 
 ## 1. Start Tulip
 
-Open the Tulip 2 app on your computer, or go to
+Open the Tulip 2 app on your Mac ([download it](https://tulip5-firmware.vercel.app/tulip5-macos.zip)), or go to
 [tulip.computer/2](https://tulip.computer/2) in a browser. You land at a
 Python prompt.
 

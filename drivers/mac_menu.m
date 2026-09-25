@@ -184,6 +184,13 @@ static TulipDevicesMenu *delegate_obj;
     }
 }
 
+- (void)settings:(id)sender
+{
+    (void)sender;
+    pending_kind = TULIP_MENU_SETTINGS;      /* asked; the host tick acts */
+    pending_index = 0;
+}
+
 - (void)pick:(NSMenuItem *)item
 {
     /* ASK ONLY. See the note at the top of the file: this runs inside
@@ -235,6 +242,21 @@ void tulip_menu_install(void)
         item.submenu = sub;
         [devices addItem:item];
         if (kind == TULIP_MENU_AUDIO_IN) [devices addItem:[NSMenuItem separatorItem]];
+    }
+
+    /* THE APP MENU'S "Settings…" (Cmd-,). SDL's Cocoa driver adds it
+     * with an action nothing answers, so it sat greyed out in every
+     * Tulip; pointing it at us makes it the Mac-shaped way into the
+     * settings app. Found by prefix, because older macOS says
+     * "Preferences…". */
+    NSMenu *appmenu = bar.numberOfItems > 0 ? [bar itemAtIndex:0].submenu : nil;
+    for (NSMenuItem *it in appmenu.itemArray) {
+        if ([it.title hasPrefix:@"Settings"] || [it.title hasPrefix:@"Preferences"]) {
+            it.target = delegate_obj;
+            it.action = @selector(settings:);
+            it.enabled = YES;
+            break;
+        }
     }
 
     /* After the application menu, before whatever SDL put next. */

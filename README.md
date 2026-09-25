@@ -41,32 +41,41 @@ the AMYboard for CV. Pins are quoted from the drivers that use them.
 
 | target | status |
 |---|---|
-| `make mac` | MicroPython unix port + surfer in an SDL2 window |
+| `make app` | `build/Tulip 2.app`, the desktop Tulip (`make run` builds and starts it) |
+| `make mac` | just the MicroPython binary under it |
 | `make esp32-p4x` | esp32 port, `TULIP_P4X` board — chip rev v3.x, IDF v5.5.3 |
 | `make esp32-p4` | ...and rev v1.x, IDF v5.5.1. **Images are not interchangeable** |
 | `make web` | webassembly port + surfer in a canvas (needs emscripten); `make web-run` serves it. AMY on Web Audio, Web MIDI in and out, and the whole app list bar parallax; `make test-web` boots it in a headless Chrome and fails on a traceback |
 | `make shots` | every app's screenshot, into `docs/img/` |
 
-## Quickstart (mac)
+## Get it
+
+- **Mac**: [download Tulip 2 for macOS](https://tulip5-firmware.vercel.app/tulip5-macos.zip), unzip it and open
+  `Tulip 2.app` (Apple silicon; signed and notarized). It updates itself
+  from settings' Update tab.
+- **Browser**: [tulip.computer/2](https://tulip.computer/2).
+
+## Quickstart (mac, from source)
 
 ```
 brew install sdl2
 git clone https://github.com/shorepine/tulip5
 cd tulip5
 make submodules   # one-time. NOT `clone --recursive` — see below
-make run          # build, then boot tulip mode
+make run          # build Tulip 2.app and start it
 ```
 
 You land in an on-screen MicroPython REPL. Try:
 
 ```python
->>> run("tracker")       # or any app below — see the gallery
+>>> run("gamma9001")     # or any app below — see the gallery
 >>> run("amyboard")      # they run side by side; ^Tab switches
 >>> edit("mine.py")      # write your own, then run("mine")
 ```
 
-`run(name)` starts an app fresh every time — `import` only executes a module
-once, so it can neither restart something you quit nor pick up an edit.
+`run(name)` starts an app, or brings it forward if it is already open; to
+pick up an edit, quit it (`^Q`) and `run` it again. `make run-src` starts
+Tulip straight off the source tree without building the app.
 
 `make test` does exactly that headlessly (scripted REPL input + framebuffer
 screenshot) — it's the acceptance test for the whole stack.

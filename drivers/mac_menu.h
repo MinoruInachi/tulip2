@@ -18,6 +18,10 @@
 #define TULIP_MENU_AUDIO_IN  1
 #define TULIP_MENU_MIDI_IN   2
 #define TULIP_MENU_MIDI_OUT  3
+/* Not a list: the application menu's own "Settings…" item, which SDL
+ * puts there with nothing behind it. Clicked, it latches this kind and
+ * python/audiodev.py opens the settings app. */
+#define TULIP_MENU_SETTINGS  4
 
 /* AFTER surfer.init(): there is no mac menu bar to insert into until SDL
  * has brought the video subsystem up. Does nothing where there is none,
