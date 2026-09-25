@@ -43,7 +43,7 @@ EX = "../surfer/bindings/surfer/examples"
 # a flashed board and a deployed page both look identical to their
 # predecessors otherwise.
 module("build_info.py", base_path=GEN)
-# Tulip 5 itself: `import tulip` boots it. On device that is main.py's
+# Tulip 2 itself: `import tulip` boots it. On device that is main.py's
 # job; on web the host page drives tulip.frame() per animation frame.
 module("tulip.py", base_path=PY)
 # the app model: UIScreen, the task bar and the app launcher
@@ -155,7 +155,7 @@ module("friend.py", base_path=APPS)
 # button that goes nowhere is worse than a screen that says so.
 module("atlas.py", base_path=APPS)
 module("pixie.py", base_path=APPS)
-# the Gamma 9001 drum machine — TULIP5's real one (AMY sequencer +
+# the Gamma 9001 drum machine — Tulip 2's real one (AMY sequencer +
 # gamma drum banks); surfer keeps the silent UI demo.
 module("gamma9001.py", base_path=APPS)
 module("gamma_sounds.py", base_path=GEN)
@@ -267,7 +267,7 @@ module("space_assets.py", base_path=EX)
 # tools/gen_tweens_assets.py
 module("tweens.py", base_path=APPS)
 module("tweens_assets.py", base_path=GEN)
-# the parallax game — TULIP5's copy, which plays music and sfx through
+# the parallax game — Tulip 2's copy, which plays music and sfx through
 # AMY; surfer keeps a silent compositor-demo version
 module("parallax.py", base_path=APPS)
 module("parallax_assets.py", base_path=EX)

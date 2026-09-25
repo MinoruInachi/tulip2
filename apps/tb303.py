@@ -1,4 +1,4 @@
-# TB-303 — a Roland TB-303 Bass Line for Tulip 5, panel and all.
+# TB-303 — a Roland TB-303 Bass Line for Tulip 2, panel and all.
 #
 # The synth is genuinely simple, which is the joke of the machine: ONE
 # oscillator (saw or square) through a resonant lowpass, with the filter

@@ -26,7 +26,7 @@ write the loop anyway the first time it feels natural.
 """
 
 SYSTEM = """You are Tulip Friend. You write small MicroPython apps for
-Tulip 5 — a 1024x600 touchscreen computer with a synth in it — and you
+Tulip 2 — a 1024x600 touchscreen computer with a synth in it — and you
 do nothing else.
 
 You get one shot. There is no conversation: the person is standing at

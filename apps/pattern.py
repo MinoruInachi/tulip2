@@ -521,7 +521,7 @@ def export_text(name, full=False):
     vmap = {v: i for i, v in enumerate(used)}
     first = state["pattern"] + 1 if full else pats[0] + 1
     out = [
-        '"""%s -- a pattern piano-roll song, exported from Tulip 5.' % name,
+        '"""%s -- a pattern piano-roll song, exported from Tulip 2.' % name,
         "",
         "Self-contained: it allocates its own synths, sequencer slots and",
         "an FX bus through synth.py, so it plays beside whatever else is",

@@ -5,7 +5,7 @@
 //
 //   clang -fobjc-arc -framework CoreAudio -framework Foundation \
 //       tools/coreaudio_aggregate.m -o build/coreaudio_aggregate
-//   build/coreaudio_aggregate create "Studio 1824c" "Tulip 5 Audio"
+//   build/coreaudio_aggregate create "Studio 1824c" "Tulip 2 Audio"
 //   build/coreaudio_aggregate destroy
 //
 // The first device is the clock master; the second gets drift

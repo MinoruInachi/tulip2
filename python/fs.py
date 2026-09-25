@@ -1,4 +1,4 @@
-"""Tulip 5's filesystem: one user directory, on every target.
+"""Tulip 2's filesystem: one user directory, on every target.
 
   desktop  ~/.local/share/tulipcc2  (XDG; ~/Documents/tulipcc2 when there
            is no ~/.local/share — the same fallback tulipcc uses)

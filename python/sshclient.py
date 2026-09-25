@@ -276,7 +276,7 @@ MSG_CHANNEL_REQUEST = 98
 MSG_CHANNEL_SUCCESS = 99
 MSG_CHANNEL_FAILURE = 100
 
-VERSION = "SSH-2.0-Tulip5_1.0"
+VERSION = "SSH-2.0-Tulip2_1.0"
 
 # A packet longer than this is a mistake or an attack, never a session:
 # refusing it is what stops a bad length field turning into an

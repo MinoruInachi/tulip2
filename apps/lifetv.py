@@ -4,7 +4,7 @@ The demo for tulip.usb_display(): a 320x240 WINDOW of this screen is
 the camera the computer sees, and everything around it -- the title,
 the controls, the status line -- is for the person at the panel and
 never goes out. Plug the gadget port into a computer, open the camera
-`Tulip 5 Screen` in QuickTime, OBS or a video call, and it shows this
+`Tulip 2 Screen` in QuickTime, OBS or a video call, and it shows this
 window and nothing else, at the panel's own frame rate.
 
 The life runs on a 40x30 grid of 8-pixel cells inside the window --
@@ -99,7 +99,7 @@ class Lifetv(ui.App):
         t = _tulip()
         got = t.usb_display(VX, VY, VW, VH, quality=75, fps=60) if t else None
         if got:
-            self.cam.set_text("camera: %dx%d at %d,%d - open 'Tulip 5 Screen' on the computer"
+            self.cam.set_text("camera: %dx%d at %d,%d - open 'Tulip 2 Screen' on the computer"
                               % (got[2], got[3], got[0], got[1]))
         else:
             self.cam.set_text("camera: the USB gadget is device-only; the life still runs")

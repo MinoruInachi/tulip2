@@ -1,4 +1,4 @@
-/* AMY on Tulip 5. Two bench hardware setups, selected in amy_hw.h:
+/* AMY on Tulip 2. Two bench hardware setups, selected in amy_hw.h:
  *
  * AMY_PROTO (current): PCM5101 DAC out + PCM1808 ADC in + MIDI
  *   FeatherWing, plus (optionally) the AMYboard shell jacked in over

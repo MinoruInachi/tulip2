@@ -297,7 +297,7 @@ jobs:
             <true/>
           </dict></plist>
           ENT
-          APP="build/Tulip 5.app"
+          APP="build/Tulip 2.app"
           for f in "$APP/Contents/Frameworks/"*.dylib; do
             codesign --force --options runtime --timestamp \
               --keychain "$KC" -s "$ID" "$f"
@@ -329,19 +329,19 @@ jobs:
         if: ${{ env.MACOS_CERT_P12 != '' && env.ASC_KEY_P8 != '' }}
         run: |
           echo "$ASC_KEY_P8" > /tmp/asc.p8
-          ditto -c -k --keepParent "build/Tulip 5.app" /tmp/notarize.zip
+          ditto -c -k --keepParent "build/Tulip 2.app" /tmp/notarize.zip
           xcrun notarytool submit /tmp/notarize.zip \
             --key /tmp/asc.p8 --key-id "$ASC_KEY_ID" \
             --issuer "$ASC_ISSUER_ID" --wait
           rm /tmp/asc.p8 /tmp/notarize.zip
-          xcrun stapler staple "build/Tulip 5.app"
+          xcrun stapler staple "build/Tulip 2.app"
 
       - name: zip
         # ditto, not zip: it keeps the resource forks and the code
         # signature, which a plain zip of a .app quietly strips. Cut
         # AFTER signing and stapling, so what ships is what was
         # notarized.
-        run: ditto -c -k --keepParent "build/Tulip 5.app" tulip5-macos.zip
+        run: ditto -c -k --keepParent "build/Tulip 2.app" tulip5-macos.zip
 
       - name: keep the build
         uses: actions/upload-artifact@v4

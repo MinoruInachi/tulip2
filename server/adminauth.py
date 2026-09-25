@@ -51,7 +51,7 @@ from fastapi import HTTPException, Request
 # would only mean an operator with two things to remember.
 USER = "admin"
 
-REALM = "Tulip 5 admin"
+REALM = "Tulip 2 admin"
 
 # Where the panel lives, for the services' own /dashboard redirects.
 ADMIN_URL = os.getenv("TULIP5_ADMIN_URL", "https://tulip.computer/2/admin")

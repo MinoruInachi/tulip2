@@ -83,9 +83,9 @@ class Board:
         time.sleep(0.1)
         self.s.rts = False
         t, end = "", time.time() + 25
-        while time.time() < end and "Welcome to Tulip 5" not in t:
+        while time.time() < end and "Welcome to Tulip 2" not in t:
             t += self.s.read(4096).decode("utf-8", "replace")
-        if "Welcome to Tulip 5" not in t:
+        if "Welcome to Tulip 2" not in t:
             sys.exit("the board never booted:\n" + t[-400:])
         time.sleep(3)
         got = ""

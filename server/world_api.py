@@ -862,7 +862,7 @@ def say(body: Said, request: Request) -> dict:
 # ====================================================================
 # THE ADMIN PANEL
 #
-# ONE PAGE FOR THE WHOLE OF TULIP 5, and the reason it is served from
+# ONE PAGE FOR THE WHOLE OF TULIP 2, and the reason it is served from
 # HERE is the reason it is one page at all: an operator should type one
 # password once. The world half is this service's own tables; the friend
 # half is proxied below, server-side, so the browser only ever talks to

@@ -2,7 +2,7 @@
 """How far apart the same note lands on the modular and on the Tulip's
 own audio: record both on ONE clock and compare their onsets.
 
-    build/coreaudio_aggregate create "Studio 1824c" "Tulip 5 Audio"
+    build/coreaudio_aggregate create "Studio 1824c" "Tulip 2 Audio"
     .venv-bench/bin/python tools/cv_audio_bench.py --seconds 20
     .venv-bench/bin/python tools/cv_audio_bench.py --analyze build/cvbench.npz
     build/coreaudio_aggregate destroy

@@ -1,4 +1,4 @@
-# amybench: AMY polyphony ramp on Tulip 5. `import amybench` from the
+# amybench: AMY polyphony ramp on Tulip 2. `import amybench` from the
 # on-screen REPL (or serial). Holds an n-note chord of patch 0 (Juno)
 # at each step and reports AMY's render load next to per-core CPU.
 #

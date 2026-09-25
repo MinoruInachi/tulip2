@@ -1,5 +1,5 @@
 /* nulllab "mini-joystick module" — an I2C thumbstick with four keys —
- * on Tulip 5. https://github.com/nulllaborg/mini-joystick-module
+ * on Tulip 2. https://github.com/nulllaborg/mini-joystick-module
  *
  * The board is a CH32V003 reading one analog stick (with a click) and
  * four tact switches, and answering I2C at 0x5A with a register a byte

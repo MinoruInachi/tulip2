@@ -1,4 +1,4 @@
-/* Pimoroni Qw/ST Pad — an I2C game controller — on Tulip 5.
+/* Pimoroni Qw/ST Pad — an I2C game controller — on Tulip 2.
  *
  * The whole product is a TCA9555 16-bit I/O expander behind a Qwiic /
  * STEMMA-QT connector: ten buttons in (a d-pad, an A/B/X/Y diamond, and

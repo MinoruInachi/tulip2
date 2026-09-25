@@ -64,7 +64,7 @@ def find(name, kind):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--in", dest="inp", default="Tulip 5 Audio",
+    ap.add_argument("--in", dest="inp", default="Tulip 2 Audio",
                     help="capture device, by name substring or index")
     ap.add_argument("--out", default=None,
                     help="playback device (default: the system output)")

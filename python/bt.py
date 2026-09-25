@@ -636,7 +636,7 @@ def poll():
         try:
             _ble.irq(_irq)
             _ble.active(True)
-            _ble.config(gap_name="Tulip 5")
+            _ble.config(gap_name="Tulip 2")
             # gattc_read is ONE ATT read, so a characteristic comes back
             # cut at MTU-1: at the default 23 that is the first 22 bytes
             # of a Report Map, which is its header and not one Input item

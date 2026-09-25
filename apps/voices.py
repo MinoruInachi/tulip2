@@ -1,4 +1,4 @@
-# Voices — TULIP5's synth playground. A multitouch piano across the
+# Voices — Tulip 2's synth playground. A multitouch piano across the
 # bottom; above it the Juno-6 and DX7 patch banks as scrolling lists and
 # a MIDI channel selector. Tap a patch, play.
 #

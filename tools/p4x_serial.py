@@ -188,7 +188,7 @@ class Board:
         t0, buf = time.time(), b""
         while time.time() - t0 < timeout:
             buf += self.s.read(4096)
-            if b"Welcome to Tulip 5" in buf:
+            if b"Welcome to Tulip 2" in buf:
                 self.log("saw boot banner")
                 time.sleep(2)          # let the rest of boot settle
                 return True

@@ -1,8 +1,8 @@
-# The Tulip 5 API
+# The Tulip 2 API
 
-Everything Tulip 5 gives you from Python. Modelled on
+Everything Tulip 2 gives you from Python. Modelled on
 [tulipcc's `tulip_api.md`](https://github.com/shorepine/tulipcc/blob/main/docs/tulip_api.md),
-and deliberately a different document: Tulip 5 is a rewrite, LVGL is gone,
+and deliberately a different document: Tulip 2 is a rewrite, LVGL is gone,
 and the drawing layer is [surfer](https://github.com/shorepine/surfer) — a
 small retained-mode compositor — rather than a widget toolkit.
 
@@ -36,7 +36,7 @@ machine actually draws.
 
 ## General
 
-Tulip 5 boots into a Python prompt drawn on the panel itself. On the
+Tulip 2 boots into a Python prompt drawn on the panel itself. On the
 desktop that panel is an SDL window; on the device it is the 1024x600
 DSI screen; in a browser it is a canvas. The same code runs on all three.
 
@@ -164,13 +164,13 @@ the caret where you pointed.
 
 ## Your first app
 
-Here is a complete Tulip 5 app. It is [`docs/hello.py`](hello.py) in this
+Here is a complete Tulip 2 app. It is [`docs/hello.py`](hello.py) in this
 repo — put it in your user directory and `import hello`.
 
 ![hello](img/hello.png)
 
 ```python
-# hello.py - the smallest Tulip 5 app that is still a real one.
+# hello.py - the smallest Tulip 2 app that is still a real one.
 import surfer
 import ui
 
@@ -1052,7 +1052,7 @@ shape calls into one atlas image — no art files at all:
 
 ## Fonts and text
 
-Tulip 5 ships **no fonts of its own**. Every face is a surfer built-in
+Tulip 2 ships **no fonts of its own**. Every face is a surfer built-in
 reached by name, and the house faces live in one place, `ui.py`, so that
 changing the house style is a single edit.
 
@@ -1670,7 +1670,7 @@ tulip.usb_display()                              # off
 
 Call it from `build()`, then draw into that rectangle with the ordinary
 surfer calls: an image behind a sprite, shapes, text, anything. The
-computer on the gadget port sees a camera called `Tulip 5 Screen`
+computer on the gadget port sees a camera called `Tulip 2 Screen`
 showing that rectangle and nothing else, at the panel's own frame rate
 or the `fps` you cap it at. It returns the `(x, y, w, h)` used — the
 size rounds down to 16x8 blocks — or None on a desktop or the web,

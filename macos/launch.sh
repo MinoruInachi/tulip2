@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tulip 5's bundle executable.
+# Tulip 2's bundle executable.
 #
 # The app is a MicroPython binary plus a tree of .py — nothing is frozen
 # into the desktop build — so something has to point MICROPYPATH at the
@@ -11,7 +11,7 @@
 # boot, and every path below is absolute.
 #
 # Anything already in the environment wins, so
-#   SURF_NATIVE=1 open -a "Tulip 5"      (via launchctl setenv)
+#   SURF_NATIVE=1 open -a "Tulip 2"      (via launchctl setenv)
 # and running this script straight from a terminal both behave.
 here=$(cd "$(dirname "$0")" && pwd)
 res="$here/../Resources"

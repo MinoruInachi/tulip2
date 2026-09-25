@@ -193,7 +193,13 @@ def install_macos(man):
     os.system("rm -rf '%s'" % DIR_TMP)
     if os.system("ditto -x -k '%s' '%s'" % (ZIP_TMP, DIR_TMP)) != 0:
         return "could not expand the update"
-    new = DIR_TMP + "/Tulip 5.app"
+    # whichever .app the zip holds: the bundle was "Tulip 5.app" before
+    # the product was named Tulip 2, and the swap below keeps the name
+    # the installed copy already has
+    apps = [n for n in os.listdir(DIR_TMP) if n.endswith(".app")]
+    if len(apps) != 1:
+        return "the update zip is not the app"
+    new = DIR_TMP + "/" + apps[0]
     try:
         os.stat(new + "/Contents/MacOS/micropython")
     except OSError:

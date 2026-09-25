@@ -7,7 +7,7 @@
 //   clang -fobjc-arc -framework CoreAudio -framework Foundation \
 //       tools/coreaudio_latency.m -o build/coreaudio_latency && build/coreaudio_latency
 //
-// 2026-09-22, this Mac: Tulip 5 Audio in 68 + 68 frames (3.1 ms), the
+// 2026-09-22, this Mac: Tulip 2 Audio in 68 + 68 frames (3.1 ms), the
 // same as a Studio 1824c; Studio Display Speakers out 970 + 13 (22.3 ms).
 #import <CoreAudio/CoreAudio.h>
 #import <Foundation/Foundation.h>

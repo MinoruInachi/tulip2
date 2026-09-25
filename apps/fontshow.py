@@ -1,4 +1,4 @@
-# Fontshow — every font this Tulip 5 build can draw, one line each.
+# Fontshow — every font this Tulip 2 build can draw, one line each.
 # `import fontshow` at the REPL; arrows or the on-screen buttons page.
 #
 # The list comes from surfer.fonts(), which names every face baked into

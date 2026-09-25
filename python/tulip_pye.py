@@ -1,4 +1,4 @@
-# tulip-pye — Tulip 5's fork of robert-hh's Micropython-Editor (MIT),
+# tulip-pye — Tulip 2's fork of robert-hh's Micropython-Editor (MIT),
 #   upstream: https://github.com/robert-hh/Micropython-Editor
 #
 # Forked rather than vendored, because Tulip wants it to diverge. Driven

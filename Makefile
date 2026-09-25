@@ -261,7 +261,7 @@ $(EDITOR_ASSETS): tools/gen_editor_icons.py
 # not a build step. It IS re-signed ad-hoc, because rewriting the SDL2
 # load command invalidates the linker's own signature and an unsigned
 # arm64 binary will not start at all.
-APP_DIR := build/Tulip 5.app
+APP_DIR := build/Tulip 2.app
 ICONSET := build/gen/tulip5.iconset
 ICNS := build/gen/tulip5.icns
 # (SDL_DYLIB used to be resolved here with a parse-time := — which on a

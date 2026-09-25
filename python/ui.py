@@ -1,4 +1,4 @@
-"""Tulip 5's app model: several apps alive at once, one on screen.
+"""Tulip 2's app model: several apps alive at once, one on screen.
 
 Ported from tulipcc's ui.py, with LVGL replaced by surfer nodes. A
 UIScreen is a group to put widgets in, a name, and four optional hooks.

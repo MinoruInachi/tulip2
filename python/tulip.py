@@ -1,6 +1,6 @@
-# Tulip 5 — the on-screen environment that boots on the device. For now
+# Tulip 2 — the on-screen environment that boots on the device. For now
 # this is a copy of surfer's repl.py (the REPL/UIScreen primitive) with a
-# Tulip 5 welcome; the application layer grows here on top of surfer.
+# Tulip 2 welcome; the application layer grows here on top of surfer.
 #
 # Boots on the panel; `import tulip` at the raw REPL comes back to it.
 import io
@@ -1337,7 +1337,7 @@ def usb_display(x=None, y=0, w=320, h=240, quality=75, fps=60):
         tulip.usb_display()                        # ...off again
 
     Draw into that rectangle with the ordinary surfer calls and it goes
-    out over the gadget port as `Tulip 5 Screen`, an MJPEG camera any
+    out over the gadget port as `Tulip 2 Screen`, an MJPEG camera any
     video app can open. THE WINDOW IS THE POINT: the encoder's time and
     the wire's bytes scale with pixels, so a 320x240 window at 60 fps
     costs the machine about a tenth of a frame where the whole panel
@@ -1678,7 +1678,7 @@ profile = None
 def build_line():
     """THE WHOLE BANNER, in one line, the same on every target:
 
-        Welcome to Tulip 5 🌷 20260818-18 TULIP_P4
+        Welcome to Tulip 2 🌷 20260818-18 TULIP_P4
 
     The VERSION carries the date now, so the build timestamp and the
     sha came off the line: three spellings of "which build" is a boot
@@ -1706,7 +1706,7 @@ def build_line():
     before there is anywhere to report an exception to, and a machine
     that will not boot because it cannot name itself is a bad trade.
     """
-    bits = ["Welcome to Tulip 5", "\U0001F337"]
+    bits = ["Welcome to Tulip 2", "\U0001F337"]
     try:
         import build_info
     except ImportError:
@@ -2256,7 +2256,7 @@ def main():
         repl._prompt()
 
     def _frame():
-        """One tick of Tulip 5; False when the host wants to quit."""
+        """One tick of Tulip 2; False when the host wants to quit."""
         if not ui.due():
             return True          # web: a rAF the frame rate did not want
         try:

@@ -1,4 +1,4 @@
-# hello.py - the smallest Tulip 5 app that is still a real one.
+# hello.py - the smallest Tulip 2 app that is still a real one.
 #
 # Walked through line by line in docs/tulip5_api.md. Drop it in your user
 # directory (`ls` at the prompt to see where you are) and `import hello`.

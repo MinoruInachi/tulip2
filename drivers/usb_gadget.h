@@ -1,4 +1,4 @@
-/* The USB gadget: Tulip 5 as a DEVICE on the P4's High-Speed OTG port.
+/* The USB gadget: Tulip 2 as a DEVICE on the P4's High-Speed OTG port.
  * See usb_gadget.c. Both are no-ops on a USB=none build. */
 #ifndef TULIP_USB_GADGET_H
 #define TULIP_USB_GADGET_H

@@ -24,6 +24,11 @@ USERMOD_DIR := $(SURFER_DIR)/bindings/surfer
 include $(SURFER_DIR)/bindings/surfer/micropython.mk
 USERMOD_DIR := $(TULIP5_USERMOD_DIR)
 
+# The SDL window's title, which under emscripten is also the page's --
+# SDL writes document.title from it, so leaving surfer's default here
+# retitled the web build "surfer" the moment it booted.
+CFLAGS_USERMOD += -DSURFER_WINDOW_TITLE='"Tulip 2"'
+
 # ---- the NES: nofrendo, vendored, plus tulip5's own host layer ----
 #
 # Built for EVERY target, web included -- it is plain C with no platform in it

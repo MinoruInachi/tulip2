@@ -1,5 +1,5 @@
 # Parallax scrolling on surfer layers: three wrap-scrolling strips at
-# TULIP5's parallax: surfer's compositor demo grown into the real game —
+# Tulip 2's parallax: surfer's compositor demo grown into the real game —
 # it plays music and sound through AMY when the device build (c_amy) is
 # present, and runs silent anywhere else (desktop SDL, web).
 # 0.1x / 0.5x / 1x with a bobbing ship on top, and a once-a-second fps

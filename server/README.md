@@ -170,7 +170,7 @@ Generating is not the hard part.
 
 ## The admin panel, and the app store the schema is shaped for
 
-**https://tulip.computer/2/admin** — ONE panel for the whole of Tulip 5,
+**https://tulip.computer/2/admin** — ONE panel for the whole of Tulip 2,
 served by the world service and reaching these routes through a
 server-side proxy. Its FRIEND tab is what `/dashboard` used to be: every
 generation, newest first — what was asked for, what came back, how long

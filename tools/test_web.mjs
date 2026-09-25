@@ -212,13 +212,13 @@ async function main() {
     // has already had once (the fixed wasm filename, before web_stamp).
     // ONE LINE NOW, banner and stamp together -- the VERSION carries
     // the date, so the build timestamp and sha are gone from it:
-    //   Welcome to Tulip 5 🌷 20260818-18 web
+    //   Welcome to Tulip 2 🌷 20260818-18 web
     // (a versionless build -- no git, a shallow clone -- falls back to
     // the old `build <stamp>` form, and a DEPLOY must never be one:
     // that is the -0 release bug's shape, so this asserts the version.)
-    const stamp = page.console.find((l) => /^Welcome to Tulip 5\b/.test(l))
+    const stamp = page.console.find((l) => /^Welcome to Tulip 2\b/.test(l))
       || "";
-    check(/^Welcome to Tulip 5 .* \d{8}-\d+\+?\b/
+    check(/^Welcome to Tulip 2 .* \d{8}-\d+\+?\b/
       .test(stamp), "the banner says which version this is", stamp);
     check(/\bweb\b/.test(stamp), "...and that it is the web build", stamp);
 

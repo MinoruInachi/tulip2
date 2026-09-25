@@ -3,6 +3,18 @@
 tulip5 is the Tulip "OS" and application layer: boot, the on-screen REPL,
 the app model, filesystem, settings, apps. It composes three submodules:
 
+**THE PRODUCT IS CALLED TULIP 2; "tulip5" IS THE INTERNAL NAME.** tulip5
+is the hardware revision and stays the name of the repo, the directories
+(`bindings/tulip5/`, `docs/tulip5_api.md`), the Makefile, the bundle
+identifier, the release asset names, the Vercel and Railway projects and
+the prefs paths -- renaming any of those breaks a deploy or strands
+somebody's saved settings for no visible gain. Everything a PERSON sees
+says Tulip 2: the boot banner, window and page titles (`SURFER_WINDOW_TITLE`
+in `bindings/tulip5/micropython.mk`; SDL writes it into `document.title`
+on web, which is how the web build once came up titled "surfer"),
+`Tulip 2.app`, the USB and Bluetooth device names, docs and the README.
+The iOS build under `ios/` was left as it was.
+
 - `surfer/` — widgets, drawing, MicroPython UI API. Has its own CLAUDE.md
   and DESIGN.md; those rules govern any change made there.
 - `amy/` — the synth.
@@ -7485,7 +7497,7 @@ fully drivable headless (`simctl install/launch`, screenshots,
 **THE BANNER IS ONE LINE**, on every target, and it is the whole boot:
 
 ```
-Welcome to Tulip 5 🌷 20260818-18 web
+Welcome to Tulip 2 🌷 20260818-18 web
 ```
 
 It was four lines and a module list — the resolution, the build, an AMY
@@ -9224,7 +9236,7 @@ make lint         # call arity against the defs in the same file; no
                   # build, no run, catches a say(a, b) that is a say(a)
 make fontshow     # every font in surfer's registry, paged
 make test-fontshow # ... headless, one screenshot per page
-make app          # a real .app: build/Tulip 5.app (make app-run opens it)
+make app          # a real .app: build/Tulip 2.app (make app-run opens it)
 make esp32-p4     # TULIP_P4  board: chip rev v1.x, IDF v5.5.1, 360 MHz
 make esp32-p4x    # TULIP_P4X board: chip rev v3.1, IDF v5.5.3, 400 MHz
                   # ...and PANEL=wide (default) or PANEL=normal picks the
@@ -9472,7 +9484,7 @@ test drivers that spawn micropython themselves (test_world,
 friend_eval). Stack is the port's default (~80 KB on 64-bit) and has
 not needed touching.
 
-`make app` assembles `build/Tulip 5.app`. The desktop build is a
+`make app` assembles `build/Tulip 2.app`. The desktop build is a
 MicroPython binary plus a tree of `.py` — nothing is frozen here, unlike
 the device — so the bundle carries both, and `macos/launch.sh` (a legal
 `CFBundleExecutable`) points MICROPYPATH at the copy in `Resources/lib`
@@ -9981,7 +9993,7 @@ and why its no-card path survives where the first cut of this did not.
 
 **THE CAMERA: A WINDOW OF THE SCREEN AS A UVC WEBCAM, MJPEG OUT OF THE
 P4'S OWN JPEG ENCODER.** `tulip.usb_display(x, y, w=320, h=240,
-quality=75, fps=60)` and a rectangle of this screen is `Tulip 5
+quality=75, fps=60)` and a rectangle of this screen is `Tulip 2
 Screen` in QuickTime, Zoom, OBS; the app draws into that rectangle with
 the ordinary surfer calls and nothing around it goes out. It began as
 whole-screen mirroring behind a preference, and that is GONE: a
@@ -10089,7 +10101,7 @@ one buffer — the audio function's length is a RUNTIME value the driver
 only ever assigns, `tulip_uac_desc_len`, so one or two AS streams are
 both legal), drops off the bus for 200 ms and comes back with the new
 PID. All switches off is a port that stays off the bus. The Mac sees
-the change without a reboot: `Tulip 5 Audio` with input channels only
+the change without a reboot: `Tulip 2 Audio` with input channels only
 when `usb_audio_in` is off, the camera present only while an app has
 a window up — measured 2026-09-10 through `system_profiler`. MSC is TWO
 switches, at two levels: `usb_msc` ("Mount your Tulip SD card on your
@@ -10179,7 +10191,7 @@ no pull-ups) and the tab says that rather than listing 112 chips.
 
 **MEASURED ON THE P4X (2026-09-09), the first four classes**, against a
 Mac: enumerates at high speed as one composite (VID 0x303A, PID 0x420f,
-seven interfaces plus MSC's), `Tulip 5 Audio` in the Sound list with 2
+seven interfaces plus MSC's), `Tulip 2 Audio` in the Sound list with 2
 in and 2 out at 44100. CDC: the Mac's second `usbmodem` port is the
 console mirror both ways from boot — and it was NOT, for one flash,
 because `os` is imported inside functions in tulip.py and the boot-time

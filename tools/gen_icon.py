@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draw Tulip 5's app icon and emit a macOS .iconset.
+"""Draw Tulip 2's app icon and emit a macOS .iconset.
 
     python3 tools/gen_icon.py build/gen/tulip5.iconset
     iconutil -c icns build/gen/tulip5.iconset -o build/gen/tulip5.icns

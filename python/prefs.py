@@ -183,7 +183,7 @@ def save():
     """Write the whole set back. Rewritten wholesale rather than patched,
     so the file always matches what is running and a stale key cannot
     linger."""
-    lines = ["# Tulip 5 settings - plain Python, read at boot by prefs.py.",
+    lines = ["# Tulip 2 settings - plain Python, read at boot by prefs.py.",
              "# Edit it by hand or from the settings app; a broken file is",
              "# reported and ignored, so you cannot lock yourself out.",
              ""]

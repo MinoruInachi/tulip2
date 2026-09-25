@@ -1,4 +1,4 @@
-# Gamma 9001 — TULIP5's real drum machine. Grown from surfer's UI demo:
+# Gamma 9001 — Tulip 2's real drum machine. Grown from surfer's UI demo:
 # same layout bones (8 channels x 16 steps, ganged knobs, two pages) but
 # now it PLAYS — the pattern lives in AMY's C sequencer (one tagged
 # periodic event per lit step, zero per-frame Python in the audio path),
@@ -435,7 +435,7 @@ def export_text(name, full=False):
                        for p in pats for st in range(NUM_STEPS))]
         first = pats[0] + 1
     out = [
-        '"""%s -- a Gamma 9001 pattern, exported from Tulip 5.' % name,
+        '"""%s -- a Gamma 9001 pattern, exported from Tulip 2.' % name,
         "",
         "Self-contained: it allocates its own synths, sequencer slots and",
         "an FX bus through synth.py, so it plays beside whatever else is",

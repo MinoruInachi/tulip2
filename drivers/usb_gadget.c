@@ -1,4 +1,4 @@
-/* The USB GADGET: Tulip 5 as a DEVICE on the P4's High-Speed OTG port --
+/* The USB GADGET: Tulip 2 as a DEVICE on the P4's High-Speed OTG port --
  * a serial terminal, a MIDI interface and a sound card, on one cable,
  * each on or off at build time (`make esp32-p4x USB=cdc,midi,audio`;
  * tools/gen_usb.py). The Full-Speed port stays the HOST (usb_input.c):
@@ -467,13 +467,13 @@ static void build_desc(void)
 
 static const char *const desc_strings[STR_COUNT] = {
     [STR_MANUF]   = "Tulip",
-    [STR_PRODUCT] = "Tulip 5",
+    [STR_PRODUCT] = "Tulip 2",
     [STR_SERIAL]  = NULL,               /* the efuse MAC, made on demand */
-    [STR_CDC]     = "Tulip 5 REPL",
-    [STR_MIDI]    = "Tulip 5 MIDI",
-    [STR_AUDIO]   = "Tulip 5 Audio",
-    [STR_MSC]     = "Tulip 5 Disk",
-    [STR_UVC]     = "Tulip 5 Screen",
+    [STR_CDC]     = "Tulip 2 REPL",
+    [STR_MIDI]    = "Tulip 2 MIDI",
+    [STR_AUDIO]   = "Tulip 2 Audio",
+    [STR_MSC]     = "Tulip 2 Disk",
+    [STR_UVC]     = "Tulip 2 Screen",
 };
 
 const uint8_t *tud_descriptor_device_cb(void)
@@ -1302,7 +1302,7 @@ void tud_msc_inquiry_cb(uint8_t lun, uint8_t vendor_id[8], uint8_t product_id[16
 {
     memcpy(vendor_id, "Tulip   ", 8);
     (void)lun;
-    memcpy(product_id, "Tulip 5 SD card ", 16);
+    memcpy(product_id, "Tulip 2 SD card ", 16);
     memcpy(product_rev, "1.0 ", 4);
 }
 
