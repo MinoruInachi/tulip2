@@ -65,7 +65,7 @@ no close box because there is nothing to quit to.
 
 | word | |
 |---|---|
-| `run("name")` | start an app, or bring it forward if it is running. Run it again after an edit to pick up the change |
+| `run("name")` | start an app, or bring it forward if it is running. To pick up an edit, quit the app (`^Q`) and run it again |
 | `edit` / `edit("file.py")` | the editor, empty or on a file. `edit("myapp")` opens `myapp/main.py` |
 | `files`, `pixie`, `atlas`, `voices`, `settings` | open those apps. `settings("world")` opens a tab by name |
 | `friend` | the coding assistant. `friend("dir")` changes to that directory first |
@@ -186,7 +186,8 @@ scroll; letting go puts the cursor where you pointed.
 ## Your first app
 
 Here is a complete Tulip 2 app. It is [`docs/hello.py`](hello.py) in
-this repo: put it in your user directory and type `run("hello")`.
+this repo: put it in your user directory and type `run("hello")`. For a
+slower walk through a smaller app, see [your first app](first_app.md).
 
 ![hello](img/hello.png)
 
@@ -381,7 +382,7 @@ prints at the prompt, the app quits, and you are back where you were.
 ### Starting and finding apps
 
 ```python
-ui.run("gamma9001")        # start it, or bring it forward (re-imports, so edits show)
+ui.run("gamma9001")        # start it, or bring it forward if it's running
 ui.start("gamma9001")      # the same, for code
 ui.current()               # the screen on screen, or None
 ui.apps()                  # every running screen
