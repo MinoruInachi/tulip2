@@ -54,9 +54,14 @@ the AMYboard for CV. Pins are quoted from the drivers that use them.
   `Tulip 2.app` (Apple silicon; signed and notarized). It updates itself
   from settings' Update tab.
 - **Browser**: [tulip.computer/2](https://tulip.computer/2).
-- **Windows** (10 and 11, x64; runs on ARM under Windows' own emulation)
-  and **Linux** (an AppImage, x86_64 and arm64, glibc 2.35 and later):
-  build them from source below; downloads arrive with the next release.
+- **Windows** (10 and 11, x64; runs on ARM under Windows' own emulation):
+  [download the zip](https://tulip5-firmware.vercel.app/tulip5-windows.zip),
+  unzip it anywhere and run `Tulip 2\tulip2.exe`.
+- **Linux** (glibc 2.35 and later: Ubuntu 22.04, Debian 12, Fedora 36 and
+  newer): an AppImage for
+  [x86_64](https://tulip5-firmware.vercel.app/tulip5-linux-x86_64.AppImage)
+  or [arm64](https://tulip5-firmware.vercel.app/tulip5-linux-aarch64.AppImage).
+  `chmod +x` it and run it.
 
 ## Quickstart (mac, from source)
 

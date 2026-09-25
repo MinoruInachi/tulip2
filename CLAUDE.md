@@ -9453,6 +9453,17 @@ icon and version info are `windows/tulip2.rc`, compiled into the port's
 `build/micropython.res` before make runs, so the submodule's own
 MicroPython logo never gets built.
 
+**BOTH ARE BUILT ON EVERY RELEASE**, as `release.yml`'s `linux`
+(amd64 and arm64) and `windows` jobs: the same `make linux-appimage` /
+`make windows-zip` a laptop runs, under Docker Desktop on the
+self-hosted `curious` mac (the budget's reason; amd64 through Docker's
+x86 emulation). Docker Desktop is an app there and not always running,
+so each job starts it and waits. They ship as `tulip5-windows.zip`,
+`tulip5-linux-x86_64.AppImage` and `tulip5-linux-aarch64.AppImage`,
+with `latest.json` keys `windows` and `linux-<uname -m>` -- the keys
+`update.zip_url` asks for, and the Update tab hands either machine a
+download link rather than swapping itself.
+
 **The network is WinHTTP, not sockets.** The windows port has no
 `socket` or `ssl`, so `drivers/winhttp.c` (`c_winhttp`) runs each request
 on a thread of its own with nothing but malloc on it, and `net.py`'s

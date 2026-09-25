@@ -15,7 +15,8 @@
 # public, releases/latest/download/latest.json works too and the
 # mirror becomes a redundancy rather than a requirement.
 #
-# THREE JOBS. `firmware` is two boards on the SELF-HOSTED mac —
+# FIVE BUILD JOBS AND A PUBLISH. `firmware` is two boards on the
+# SELF-HOSTED mac —
 # they used to run in espressif/idf containers on ubuntu-latest,
 # which was near-free right up until the org's Actions budget ran
 # out (August 2026, again) and every hosted job was refused. The
@@ -27,7 +28,11 @@
 # both for now; the panel is a build argument precisely so that is
 # one line to matrix over later. `macos`
 # is `make app` on a real mac runner — the .app with its icon, the
-# bundled SDL2, the ad-hoc signature. `publish` gathers the lot, names
+# bundled SDL2, the ad-hoc signature. `linux` (x86_64 and aarch64
+# AppImages) and `windows` (the MinGW zip) are Docker builds on the same
+# mac — `make linux-appimage` / `make windows-zip`, exactly what a
+# developer runs, so CI and a laptop cannot disagree about how either is
+# made. `publish` gathers the lot, names
 # the release off the build_info the artifacts carry, and writes the
 # manifest.
 #
@@ -56,6 +61,8 @@ on:
       - "drivers/**"
       - "bindings/**"
       - "macos/**"
+      - "linux/**"
+      - "windows/**"
       - "tools/**"
       - "micropython.cmake"
       - "Makefile"
@@ -350,11 +357,115 @@ jobs:
           path: tulip5-macos.zip
           retention-days: 2
 
+  linux:
+    # An AppImage per architecture, each built in an Ubuntu 22.04
+    # container (linux/Dockerfile: the OLDEST glibc supported, since an
+    # AppImage runs on glibc as new as it was built on or newer). On the
+    # self-hosted mac for the budget's reason, under Docker Desktop:
+    # arm64 natively, amd64 through its x86 emulation.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - docker: amd64
+            arch: x86_64
+          - docker: arm64
+            arch: aarch64
+    runs-on: [self-hosted, curious]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          fetch-depth: 0        # the stamper refuses a shallow clone
+
+      - name: docker is up
+        # Docker Desktop, which is an APP on the runner mac and is not
+        # always running: start it if the daemon does not answer and
+        # give it three minutes. /usr/local/bin is where Desktop puts
+        # the CLI, and the runner's PATH leads with Homebrew's.
+        run: |
+          echo /usr/local/bin >> "$GITHUB_PATH"
+          export PATH=/usr/local/bin:$PATH
+          if ! docker info >/dev/null 2>&1; then
+            open -a Docker
+            for i in $(seq 1 90); do
+              docker info >/dev/null 2>&1 && break
+              sleep 2
+            done
+          fi
+          docker info >/dev/null 2>&1 || { echo "Docker did not start on the runner: open Docker Desktop there"; exit 1; }
+
+      - name: micropython's own submodules
+        # the unix port's three; the container builds from a COPY of
+        # this checkout, so they have to be here first
+        run: make -C micropython/ports/unix submodules
+
+      - name: build the AppImage
+        run: make linux-appimage LINUX_ARCH=${{ matrix.docker }}
+
+      - name: gather
+        run: |
+          mkdir -p out
+          cp build/appimage/Tulip_2-${{ matrix.arch }}.AppImage \
+             out/tulip5-linux-${{ matrix.arch }}.AppImage
+          ls -la out/
+
+      - name: keep the build
+        uses: actions/upload-artifact@v4
+        with:
+          name: tulip5-linux-${{ matrix.arch }}
+          path: out/
+          retention-days: 2
+
+  windows:
+    # MicroPython's ports/windows cross-compiled with MinGW-w64 in an
+    # Ubuntu 24.04 container (windows/Dockerfile), everything frozen,
+    # SDL2.dll beside the exe. Native arm64 container: the cross
+    # compiler emits x86_64 code whatever it runs on.
+    runs-on: [self-hosted, curious]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          fetch-depth: 0
+
+      - name: docker is up
+        run: |
+          echo /usr/local/bin >> "$GITHUB_PATH"
+          export PATH=/usr/local/bin:$PATH
+          if ! docker info >/dev/null 2>&1; then
+            open -a Docker
+            for i in $(seq 1 90); do
+              docker info >/dev/null 2>&1 && break
+              sleep 2
+            done
+          fi
+          docker info >/dev/null 2>&1 || { echo "Docker did not start on the runner: open Docker Desktop there"; exit 1; }
+
+      - name: micropython's own submodules
+        run: make -C micropython/ports/unix submodules
+
+      - name: build the zip
+        run: make windows-zip
+
+      - name: gather
+        run: |
+          mkdir -p out
+          cp build/windows/Tulip-2-windows.zip out/tulip5-windows.zip
+          ls -la out/
+
+      - name: keep the build
+        uses: actions/upload-artifact@v4
+        with:
+          name: tulip5-windows
+          path: out/
+          retention-days: 2
+
   publish:
     # Only from main — workflow_dispatch on a branch still builds and
     # keeps artifacts, it just does not name a release after them.
     if: github.ref == 'refs/heads/main'
-    needs: [firmware, macos]
+    needs: [firmware, macos, linux, windows]
     # SELF-HOSTED like everything above it — the last metered minutes
     # in this workflow, refused outright once the org's budget was
     # spent. gh and the vercel CLI are on the machine (brew gh, npm
@@ -410,6 +521,9 @@ jobs:
           done
           cp tulip5-esp32-p4x/drums.bin drums.bin
           mv tulip5-macos/tulip5-macos.zip .
+          mv tulip5-linux-x86_64/tulip5-linux-x86_64.AppImage .
+          mv tulip5-linux-aarch64/tulip5-linux-aarch64.AppImage .
+          mv tulip5-windows/tulip5-windows.zip .
 
       - name: manifest
         run: |
@@ -432,7 +546,12 @@ jobs:
             printf '  "targets": {\n'
             entry esp32-p4 tulip5-esp32-p4.zip; printf ',\n'
             entry esp32-p4x tulip5-esp32-p4x.zip; printf ',\n'
-            entry macos tulip5-macos.zip; printf '\n'
+            entry macos tulip5-macos.zip; printf ',\n'
+            # keys are what update.zip_url asks for: "windows", and
+            # "linux-" + os.uname().machine
+            entry windows tulip5-windows.zip; printf ',\n'
+            entry linux-x86_64 tulip5-linux-x86_64.AppImage; printf ',\n'
+            entry linux-aarch64 tulip5-linux-aarch64.AppImage; printf '\n'
             printf '  },\n'
             printf '  "drums": {"file": "drums.bin", "sha256": "%s", "bytes": %s}\n' \
               "$(sha drums.bin)" "$(size drums.bin)"
@@ -454,7 +573,8 @@ jobs:
               --notes "Built from ${{ github.sha }} on merge to main."
           gh release upload "$V" -R "$GITHUB_REPOSITORY" --clobber \
             tulip5-esp32-p4.zip tulip5-esp32-p4x.zip tulip5-macos.zip \
-            drums.bin latest.json
+            tulip5-windows.zip tulip5-linux-x86_64.AppImage \
+            tulip5-linux-aarch64.AppImage drums.bin latest.json
 
       - name: mirror the latest set to vercel
         # The public, device-reachable copy — see the header. Only the
@@ -470,7 +590,9 @@ jobs:
           cd artifacts
           mkdir mirror
           cp latest.json tulip5-esp32-p4.zip tulip5-esp32-p4x.zip \
-             tulip5-macos.zip drums.bin mirror/
+             tulip5-macos.zip tulip5-windows.zip \
+             tulip5-linux-x86_64.AppImage tulip5-linux-aarch64.AppImage \
+             drums.bin mirror/
           printf '%s\n' \
             '{"headers": [{"source": "/(.*)",' \
             '  "headers": [{"key": "Cache-Control",' \
