@@ -6,7 +6,7 @@ That is what happened to rally: `say()` lost its second line, three call
 sites kept passing one, and two of the three only fire on a card you
 cannot play. The app crashed on a tap.
 
-So this reads every .py in apps/, python/ and tools/ with the ast module
+So this reads every .py in apps/, python/, tools/ and worldapps/ with the ast module
 and checks direct calls to functions defined in the same file against
 their signatures. It is deliberately CONSERVATIVE — a false alarm here
 would cost more than it saves — so it says nothing about:
@@ -27,7 +27,7 @@ import re
 import os
 import sys
 
-DIRS = ("apps", "python", "tools")
+DIRS = ("apps", "python", "tools", "worldapps")
 
 
 def signatures(tree):
@@ -184,7 +184,7 @@ def main():
             if name.endswith(".py"):
                 files += 1
                 check(os.path.join(d, name), out)
-                if d in ("apps", "python"):
+                if d in ("apps", "python", "worldapps"):
                     check_ascii(os.path.join(d, name), out)
     for line in out:
         print(line)

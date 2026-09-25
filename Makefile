@@ -51,6 +51,10 @@ MPY_RUN  := $(MPY_UNIX) $(MPY_HEAP)
 # Repo root still precedes surfer's dirs: tulip5's parallax.py (AMY
 # sound) shadows surfer's copy.
 TULIP_PATH := .frozen:$(abspath amy):$(abspath python):$(abspath apps):$(abspath build/gen):$(SURFER)/bindings/surfer:$(SURFER)/bindings/surfer/examples
+# worldapps/ is the source of the apps the shorepine account publishes to
+# TULIP WORLD (tools/world_publish.py). Not shipped, so not on the path a
+# Tulip boots with -- only the tests of those apps add it.
+WORLDAPPS_PATH := $(TULIP_PATH):$(abspath worldapps)
 
 # ---- fonts: NONE are baked here ----
 #
@@ -275,7 +279,7 @@ $(ICNS): tools/gen_icon.py
 	iconutil -c icns "$(ICONSET)" -o $@
 
 .PHONY: app app-run test-fonts-missing
-app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(TRACK_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(ICNS)
+app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(ICNS)
 	rm -rf "$(APP_DIR)"
 	mkdir -p "$(APP_DIR)/Contents/MacOS" \
 	         "$(APP_DIR)/Contents/Resources/lib" \
@@ -510,7 +514,7 @@ mac: $(AMY_MIDI_LIB) $(MAC_MENU_LIB) $(AMY_DRUMS_C) $(BUILD_INFO) mpy-patches
 # tulipcc's C module) — as a script this file is __main__, the name is
 # free, and that import RE-EXECUTES it, booting a second Tulip on top of
 # the first. Importing it by name is also what device and web do.
-run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(TRACK_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
+run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) -c 'import tulip'
 
@@ -523,7 +527,7 @@ run: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEE
 # half-built UI on the glass, and the file was non-empty, so this target
 # went green while the drum machine was dead. tulip.py mirrors every
 # traceback to stdout, so fail on that too.
-test: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(TRACK_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
+test: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
 	@mkdir -p build
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'import gamma9001\n' \
@@ -568,7 +572,7 @@ test-crash: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 .PHONY: test-rally-ui
 test-rally-ui: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 	@mkdir -p build
-	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+	cd $(SURFER) && MICROPYPATH="$(WORLDAPPS_PATH)" \
 		SURF_REPL_FEED=$$'exec(open("$(abspath tools/test_rally_ui.py)").read())\n' \
 		SURF_SHOT=$(abspath build)/rally_ui.ppm \
 		$(MPY_RUN) -c 'import tulip' 2>&1 | tee $(abspath build)/rally_ui.log
@@ -665,7 +669,7 @@ test-fonts-missing: mac
 # Every app's picture, for the README gallery. One process per app; the
 # list comes from ui.FROZEN_APPS so the gallery cannot drift from what the
 # launcher offers.
-shots: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(TRACK_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
+shots: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP)
 	TULIP_PATH="$(TULIP_PATH)" python3 tools/shoot_apps.py $(APPS)
 
 test-edit: mac $(EDITOR_ASSETS)
@@ -694,7 +698,7 @@ bench-edit: mac $(EDITOR_ASSETS)
 # cycle, which is where the audio teardown/rebuild pair has to be
 # symmetric. Captures the real wire messages.
 .PHONY: test-synth
-test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(TRACK_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
+test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS)
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) $(abspath tools/test_synth.py)
 
@@ -777,7 +781,7 @@ test-emoji: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 # that ends at audio out.
 test-nodes: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	@rm -rf $(abspath build/nodes_home)
-	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+	cd $(SURFER) && MICROPYPATH="$(WORLDAPPS_PATH)" \
 		TULIP_HOME="$(abspath build/nodes_home)" \
 		$(MPY_RUN) $(abspath tools/test_nodes.py)
 .PHONY: test-nodes
@@ -855,7 +859,7 @@ test-mesh: mac $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(TRACK_MODELS) $(TASKBAR_AS
 .PHONY: test-mesh
 
 test-track: mac $(TRACK_MODELS) $(TASKBAR_ASSETS) $(APP_ICONS)
-	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+	cd $(SURFER) && MICROPYPATH="$(WORLDAPPS_PATH)" \
 		$(MPY_RUN) $(abspath tools/test_track.py)
 .PHONY: test-track
 
@@ -897,7 +901,7 @@ test-midicontrol: mac
 # also a MIDI channel.
 .PHONY: test-tracker
 test-tracker: mac $(VOICES_PATCHES) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
-	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+	cd $(SURFER) && MICROPYPATH="$(WORLDAPPS_PATH)" \
 		$(MPY_RUN) $(abspath tools/test_tracker.py)
 
 # Rally 1000's rule engine, headless: whole games played by the app's own
@@ -906,7 +910,7 @@ test-tracker: mac $(VOICES_PATCHES) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS
 # than the assertions -- the rules that break are the ones that only come
 # up when a Coup Fourre lands on the last card of an extended hand.
 test-rally: mac
-	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+	cd $(SURFER) && MICROPYPATH="$(WORLDAPPS_PATH)" \
 		$(MPY_RUN) $(abspath tools/test_rally.py)
 
 # fontshow: every font in surfer's registry on screen at once, paged.
@@ -1144,7 +1148,7 @@ build/nesweb/%.o: %.c $(NES_WEB_HDRS)
 $(NES_WEB_LIB): $(NES_WEB_OBJ)
 	emar rcs $@ $(NES_WEB_OBJ)
 
-web: $(AMY_DRUMS_C) $(AMY_WEB_LIB) $(NES_WEB_LIB) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(TRACK_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) mpy-patches
+web: $(AMY_DRUMS_C) $(AMY_WEB_LIB) $(NES_WEB_LIB) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) mpy-patches
 	$(call drop_stale_qstrs,$(MPY)/ports/webassembly/build-web)
 	$(MAKE) -C $(SURFER) build/libsurfer-web.a
 	$(MAKE) -C $(MPY)/ports/webassembly \
@@ -1242,7 +1246,7 @@ define device_build
 		USER_C_MODULES=$(abspath micropython.cmake) $(1)"
 endef
 
-esp32-p4: $(PANEL_H) $(USB_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(TRACK_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP) mpy-patches
+esp32-p4: $(PANEL_H) $(USB_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP) mpy-patches
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4-flash PORT=...)"
 
@@ -1254,7 +1258,7 @@ esp32-p4-flash: $(PANEL_H) $(USB_H) $(BUILD_INFO) mpy-patches
 # rev v3.1 silicon: same sources, different board def + IDF
 esp32-p4x: BOARD := TULIP_P4X
 esp32-p4x: IDF_EXPORT := $(IDF_V3X)
-esp32-p4x: $(PANEL_H) $(USB_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(PIPES_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(TRACK_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP) mpy-patches
+esp32-p4x: $(PANEL_H) $(USB_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP) mpy-patches
 	$(call device_build,)
 	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make esp32-p4x-flash PORT=...)"
 
@@ -1354,6 +1358,17 @@ esp32-p4-idf:
 	@test -d $(dir $(IDF_V3X)) || { \
 		echo "clone esp-idf v5.5.3 to $(dir $(IDF_V3X)) first"; exit 1; }
 	cd $(dir $(IDF_V3X)) && ./install.sh esp32p4
+
+# ---- worldapps/: the shorepine account's apps on TULIP WORLD ----
+#
+# The apps that used to ship in the launcher and now live on the board.
+# tools/world_publish.py builds each one's folder (main.py, icon.png,
+# any generated table it imports), runs them all on one booted Tulip for
+# a screenshot, and -- with ARGS=--apply -- uploads them as shorepine.
+# The repo is the source of truth; re-running replaces what is up there.
+world-publish: mac $(PIPES_ASSETS) $(TRACK_MODELS) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS)
+	python3 tools/world_publish.py $(ARGS)
+.PHONY: world-publish
 
 # ---- Tulip Friend: the app-writing API (server/, its own Railway app) --
 #

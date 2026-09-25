@@ -94,21 +94,10 @@ module("sd.py", base_path=PY)
 module("usbdisk.py", base_path=PY)
 # card speed, prints rather than presenting -- not a launcher app
 module("sdbench.py", base_path=APPS)
-# the polyphony ramp under a moving sprite: an APP (it presents), so
-# it is in FROZEN_APPS and the launcher's Dev folder, unlike the two
-# device-only benches that print
-module("amyload.py", base_path=APPS)
 # what is running and who has the CPU: the apps, the FreeRTOS tasks, a graph
 module("tasks.py", base_path=APPS)
 # the audio input through amy's effects, with a dry/wet blend
 module("pedals.py", base_path=APPS)
-# a light on every beat of the audio input, and a kick with it (the tracker is C)
-module("cvgate.py", base_path=APPS)
-module("cvscope.py", base_path=APPS)
-module("cvnote.py", base_path=APPS)
-# a synth played from gate in + CV in 1, timed against the same key as USB MIDI
-module("cvbench.py", base_path=APPS)
-module("tempo.py", base_path=APPS)
 # an app's own saved settings, one file per app under data/
 module("anim.py", base_path=PY)
 module("appdata.py", base_path=PY)
@@ -174,19 +163,9 @@ module("amyworld.py", base_path=PY)
 module("patches.py", base_path=PY)
 module("music.py", base_path=PY)
 module("midimon.py", base_path=APPS)
-# nodes: the touch node editor -- generators on a pannable canvas,
-# patch cords between them, an inspector of knobs per node
-module("nodes.py", base_path=APPS)
-# Voices: multitouch piano + patch browser. tracker needs
-# voices_patches too, for its instrument picker's names.
+# Voices: multitouch piano + patch browser, and the patch names it shows
 module("voices.py", base_path=APPS)
 module("voices_patches.py", base_path=GEN)
-# a four-channel pattern tracker, all of it on one textgrid
-module("tracker.py", base_path=APPS)
-# recycle: the 90s breakbeat slicer — waveform, auto-sliced hits, tap
-# to play each one out of AMY's memory PCM. Breaks come from the user
-# directory (breaks/*.wav), never frozen: they are somebody's records.
-module("recycle.py", base_path=APPS)
 # a four-voice piano-roll pattern sequencer: draw notes with a finger,
 # 32 8th-note steps in AMY's C sequencer, one slot per step
 module("pattern.py", base_path=APPS)
@@ -217,9 +196,6 @@ module("servers.py", base_path=PY)
 module("fontshow.py", base_path=APPS)
 # fonts, console colour, volume, wifi, the clock
 module("settings.py", base_path=APPS)
-# Mille Bornes, card faces drawn at load time from surfer shapes — no
-# art to freeze
-module("rally.py", base_path=APPS)
 # a NES in a window. The emulator itself is C (drivers/nofrendo behind
 # `c_nes`), so this is the whole Python side and there is no art: the
 # picture is 57k pixels the emulator writes into one surfer Image every
@@ -240,11 +216,6 @@ module("lowpoly_models.py", base_path=GEN)
 # baked by tools/gen_isostage.py
 module("isostage.py", base_path=APPS)
 module("isostage_models.py", base_path=GEN)
-# ...and the track demo's stadium: the Racing Kit circuit merged to one
-# .glb plus the four Car Kit vehicles (CC0, assets/track), baked by
-# tools/gen_track.py
-module("track.py", base_path=APPS)
-module("track_models.py", base_path=GEN)
 # the procedural drawing demos, in one window: generators (noise,
 # perlin, plasma, gradients, SDFs, the fire) and filters (blur,
 # bloom, crt, grade, sobel, feedback). C is drivers/shade.c and
@@ -254,13 +225,6 @@ module("lifetv.py", base_path=APPS)
 # Klondike and Golf, with Kenney's deck baked into one atlas
 module("solitaire.py", base_path=APPS)
 module("card_assets.py", base_path=GEN)
-# Pipe Dream, with Kenney's Puzzle Pack 2 pipes baked into one atlas
-# (tools/gen_pipes.py: empty/filled shapes, start stubs, water head)
-module("pipes.py", base_path=APPS)
-module("pipes_assets.py", base_path=GEN)
-# the sprite demo (Kenney CC0 art)
-module("space.py", base_path=APPS)
-module("space_assets.py", base_path=EX)
 # node.tween() demonstrated: four eases racing, drift+fade on one node,
 # a pulsing scale, and ui.tween for a value no node carries. The four
 # animals (Kenney CC0, assets/tweens) are baked by
@@ -277,10 +241,6 @@ module("forest_assets.py", base_path=EX)
 # A8 tint colour cycling, on the hardware's one-entry palette
 module("pulse.py", base_path=APPS)
 module("padtest.py", base_path=APPS)
-# surfer.text_image watched working: three bakes, scales breathing
-module("textscale.py", base_path=APPS)
-# multitouch scribble pad, for looking at the touchscreen
-module("paint.py", base_path=APPS)
 # every surfer widget on one screen, with live readouts
 module("widgets.py", base_path=APPS)
 

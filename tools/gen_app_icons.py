@@ -210,9 +210,56 @@ def draw_friend():
     return n, n, bytes(px)
 
 
+def _rrect(x0, y0, x1, y1, r, n=10):
+    """A rounded rectangle as a path, in 1000-space."""
+    pts = []
+    for cx, cy, a0 in ((x1 - r, y0 + r, -90), (x1 - r, y1 - r, 0),
+                       (x0 + r, y1 - r, 90), (x0 + r, y0 + r, 180)):
+        for i in range(n + 1):
+            a = math.radians(a0 + 90.0 * i / n)
+            pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+    return pts
+
+
+# pattern's icon is DRAWN: there is no piano in the library. A piano
+# roll, which is what the app is — a keyboard down the left edge and
+# note bars in three colours across a dark grid.
+def draw_pattern():
+    n = FRIEND_N
+    px = bytearray(n * n * 4)
+    _fill(px, n, _rrect(60, 140, 940, 860, 70), (40, 40, 48))
+    _fill(px, n, _rrect(90, 170, 270, 830, 30), (240, 236, 224))
+    for y in (268, 434, 600):                     # the black keys
+        _fill(px, n, _rrect(90, y, 200, y + 66, 12), (40, 40, 48))
+    for y0, x0, x1, c in ((200, 310, 520, (72, 200, 232)),
+                          (340, 560, 900, (255, 140, 40)),
+                          (480, 360, 640, (240, 80, 150)),
+                          (620, 680, 900, (72, 200, 232)),
+                          (740, 310, 470, (255, 140, 40))):
+        _fill(px, n, _rrect(x0, y0, x1, y0 + 80, 20), c)
+    return n, n, bytes(px)
+
+
+# pedals' icon is DRAWN as well: a guitar stompbox — a red box, two
+# knobs, a lamp and the footswitch — which is the app's own metaphor.
+def draw_pedals():
+    n = FRIEND_N
+    px = bytearray(n * n * 4)
+    _fill(px, n, _rrect(210, 60, 790, 940, 80), (48, 30, 30))
+    _fill(px, n, _rrect(240, 90, 760, 910, 60), (220, 50, 40))
+    for cx in (360, 640):                         # the two knobs
+        _fill(px, n, _circle(cx, 260, 92), (40, 40, 48))
+        _fill(px, n, _circle(cx, 260, 70), (240, 236, 224))
+    _fill(px, n, _circle(500, 450, 38), (255, 230, 60))   # the lamp
+    _fill(px, n, _circle(500, 720, 130), (80, 80, 88))    # footswitch
+    _fill(px, n, _circle(500, 720, 100), (200, 204, 212))
+    return n, n, bytes(px)
+
+
 # art values that are drawn rather than read; the loop dispatches on the
 # prefix so a pick and a drawing sit in the same list.
-DRAWN = {"draw:terminal": draw_terminal, "draw:friend": draw_friend}
+DRAWN = {"draw:terminal": draw_terminal, "draw:friend": draw_friend,
+         "draw:pattern": draw_pattern, "draw:pedals": draw_pedals}
 
 # app -> (art, why). The WHY is not decoration: the next person to look
 # at this will want to know whether a pick was considered or arbitrary,
@@ -243,33 +290,58 @@ PICKS = [
     ("files",       G % 145, "a briefcase: where the documents live"),
     ("midimon",     G % 38,  "a clipboard — a log of what arrived"),
     ("padtest",     G % 81,  "a gamepad"),
-    ("paint",       G % 31,  "a palette"),
-    ("pipes",       "2d/Puzzle Pack 2/Pipes/Green/pipeGreen_01.png",
-                             "a green pipe elbow, out of the game's own "
-                             "pack — green so it reads on the grey bar"),
+    ("pattern",     "draw:pattern",
+                             "drawn: a piano roll — see draw_pattern"),
+    ("pedals",      "draw:pedals",
+                             "drawn: a stompbox — see draw_pedals"),
     ("pixie",       G % 27,  "a paintbrush, and the ORANGE one — editor "
                              "carries the marker and paint the palette"),
     ("parallax",    "2d/Space Shooter Remastered/playerShip1_blue.png",
                              "the ship you fly"),
     ("pulse",       G % 105, "a flask: a demo, an experiment"),
-    ("rally",       G % 147, "a steering wheel"),
     ("settings",    G % 8,   "a spanner, and the ORANGE one: there is no "
                              "cog in this set that is not white, and white "
                              "vanishes on the bar"),
     ("solitaire",   "2d/Boardgame Pack/Cards/cardSpadesA.png",
                              "the ace of spades, out of the game's own deck"),
-    ("space",       "2d/Space Shooter Remastered/ufoBlue.png",
-                             "a saucer, so it is not the same ship as parallax"),
     ("ssh",         "draw:terminal",
                              "drawn: a black rounded screen with a green "
                              ">_ — see draw_terminal above for why"),
     ("tb303",       G % 68,  "a small blue box with a screen and buttons"),
-    ("tracker",     G % 88,  "a tape reel: a pattern, running"),
     ("tweens",      "2d/Animal Pack/Round (outline)/parrot.png",
                              "the parrot that runs the demo's ease races"),
     ("voices",      G % 83,  "a microphone — voices"),
     ("widgets",     G % 86,  "a pointer: the app is every control there is"),
     ("world",       G % 162, "a compass: the world, navigated"),
+]
+
+
+# The apps that moved to TULIP WORLD (worldapps/, published by the
+# shorepine account through tools/world_publish.py). They are not in the
+# atlas -- nothing ships them -- so each gets its icon as a PNG of its
+# own (`--png`), which the publish script puts in the folder as icon.png:
+# appicon's one path for an app that is not built in.
+WORLD_PICKS = [
+    ("paint",       G % 31,  "a palette"),
+    ("pipes",       "2d/Puzzle Pack 2/Pipes/Green/pipeGreen_01.png",
+                             "a green pipe elbow, out of the game's own "
+                             "pack — green so it reads on the grey bar"),
+    ("rally",       G % 147, "a steering wheel"),
+    ("space",       "2d/Space Shooter Remastered/ufoBlue.png",
+                             "a saucer, so it is not the same ship as parallax"),
+    ("tracker",     G % 88,  "a tape reel: a pattern, running"),
+    ("amyload",     G % 94,  "a thermometer: the load, rising"),
+    ("cvbench",     G % 110, "a stethoscope: listening to both paths"),
+    ("cvgate",      G % 76,  "a memory stick, which is mostly pins"),
+    ("cvnote",      G % 108, "a flask: an experiment"),
+    ("cvscope",     G % 111, "a microscope: looking at the jacks"),
+    ("nodes",       G % 77,  "a card of chips wired together"),
+    ("recycle",     G % 134, "a knife: the breakbeat slicer"),
+    ("tempo",       G % 87,  "an hourglass"),
+    ("textscale",   G % 57,  "a ruler: text measured"),
+    ("track",       "2d/Racing Pack/Cars/car_red_1.png",
+                             "the red car, out of the pack the track "
+                             "demo races"),
 ]
 
 # A SCREEN'S NAME IS NOT ALWAYS ITS MODULE'S. The launcher entry is
@@ -286,26 +358,39 @@ ALIASES = {"edit": "editor"}
 DEFAULT = (G % 36, "a folder — an app with no icon of its own")
 
 
+def _icon(lib, art):
+    """One pick as a 32px RGBA square."""
+    if art in DRAWN:
+        w, h, rgba = DRAWN[art]()
+    else:
+        path = os.path.join(lib, art)
+        if not os.path.exists(path):
+            sys.exit("gen_app_icons: no such art: %s" % path)
+        w, h, rgba = read_png(path)
+    # TRIM FIRST. Sheet art often sits in a padded box, and fitting
+    # that box into the square makes the drawing smaller than its
+    # neighbour's — the set then reads as random sizes rather than
+    # as a set.
+    w, h, rgba = trim(rgba, w, h)
+    return fit(rgba, w, h, ICON)
+
+
 def main():
     if len(sys.argv) < 2:
-        sys.exit("usage: gen_app_icons.py <kenney lib dir>")
+        sys.exit("usage: gen_app_icons.py <kenney lib dir> "
+                 "[--png <app> <out.png>]")
     lib = sys.argv[1]
+    if len(sys.argv) == 5 and sys.argv[2] == "--png":
+        picks = dict((n, a) for n, a, _w in PICKS + WORLD_PICKS)
+        if sys.argv[3] not in picks:
+            sys.exit("gen_app_icons: no icon picked for %s" % sys.argv[3])
+        with open(sys.argv[4], "wb") as f:
+            f.write(write_png(ICON, ICON, _icon(lib, picks[sys.argv[3]])))
+        return
 
     cells = []
     for name, art, _why in PICKS + [("_default", DEFAULT[0], DEFAULT[1])]:
-        if art in DRAWN:
-            w, h, rgba = DRAWN[art]()
-        else:
-            path = os.path.join(lib, art)
-            if not os.path.exists(path):
-                sys.exit("gen_app_icons: no such art: %s" % path)
-            w, h, rgba = read_png(path)
-        # TRIM FIRST. Sheet art often sits in a padded box, and fitting
-        # that box into the square makes the drawing smaller than its
-        # neighbour's — the set then reads as random sizes rather than
-        # as a set.
-        w, h, rgba = trim(rgba, w, h)
-        cells.append((name, fit(rgba, w, h, ICON)))
+        cells.append((name, _icon(lib, art)))
 
     rows = (len(cells) + COLS - 1) // COLS
     aw, ah = COLS * ICON, rows * ICON

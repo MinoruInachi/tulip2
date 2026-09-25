@@ -575,25 +575,17 @@ def check_fonts():
 # taskbar and the baked `_assets` tables are all frozen too and are not
 # things to type at a prompt. FROZEN_APPS below is the narrower subset
 # that is an app — the launcher's list.
-FROZEN_MODULES = ("amy", "amyboard", "amyload", "anim", "appdata", "appicon",
-                  "appshot", "art",
-                  "atlas",
-                  "audioview", "beatexport", "bt", "clock", "editor", "files",
-                  "cvbench", "cvgate", "cvnote", "cvscope", "fontshow", "forest",
-                  "friend", "gamma9001", "gate", "isostage", "lowpoly", "midi",
-                  "midicontrol", "midimon",
-                  "music", "nes", "nodes", "net", "padtest", "paint", "parallax",
-                  "pattern", "pedals",
-                  "pipes",
-                  "pixie", "prefs", "pulse", "rally", "recycle",
-                  "servers", "settings",
-                  "shaders", "solitaire",
-                  "lifetv",
-                  "sd", "sdbench", "space", "ssh", "sshclient", "sshcrypt", "tasks",
-                  "synth", "task",
-                  "tb303", "tempo", "textscale", "track", "tracker", "tweens", "update",
-                  "usbdisk",
-                  "voices", "vpad", "widgets", "wifi", "world", "worldnet")
+FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon",
+                  "appshot", "art", "atlas", "audioview", "beatexport",
+                  "bt", "clock", "editor", "files", "fontshow", "forest",
+                  "friend", "gamma9001", "gate", "isostage", "lifetv",
+                  "lowpoly", "midi", "midicontrol", "midimon", "music",
+                  "nes", "net", "padtest", "parallax", "pattern", "pedals",
+                  "pixie", "prefs", "pulse", "sd", "sdbench", "servers",
+                  "settings", "shaders", "solitaire", "ssh", "sshclient",
+                  "sshcrypt", "synth", "task", "tasks", "tb303", "tweens",
+                  "update", "usbdisk", "voices", "vpad", "widgets", "wifi",
+                  "world", "worldnet")
 # ...plus these on the DEVICE only, and they are the only three that
 # differ: two benchmarks and a frame profiler, all of which measure a
 # board and none of which is an app (they print rather than present, so
@@ -714,20 +706,12 @@ def modules():
 # no `ui.UIScreen(` to find, because edit() builds the screen in
 # python/edit.py. This list is the escape hatch for a module the scan
 # cannot judge, which is exactly that case.
-FROZEN_APPS = ("amyboard", "amyload", "atlas", "audioview", "cvbench",
-               "cvgate", "cvnote", "cvscope",
-               "editor", "files",
+FROZEN_APPS = ("amyboard", "atlas", "audioview", "editor", "files",
                "fontshow", "forest", "friend", "gamma9001", "isostage",
-               "lifetv", "lowpoly",
-               "midicontrol", "midimon", "nes", "nodes", "padtest", "paint",
-               "parallax", "pattern", "pedals", "pipes", "pixie", "pulse", "rally",
-               "recycle",
-               "settings",
-               "shaders",
-               "solitaire",
-               "space", "ssh", "tasks", "tb303", "tempo", "textscale", "track", "tracker",
-               "tweens",
-               "voices", "widgets", "world")
+               "lifetv", "lowpoly", "midicontrol", "midimon", "nes",
+               "padtest", "parallax", "pattern", "pedals", "pixie",
+               "pulse", "settings", "shaders", "solitaire", "ssh", "tasks",
+               "tb303", "tweens", "voices", "widgets", "world")
 
 _UTF8_BAD_LEADS = tuple(bytes([c]) for c in (0xc0, 0xc1) + tuple(range(0xf5, 0x100)))
 
@@ -2695,20 +2679,15 @@ def launcher_sub():
 # print rather than present and were never apps.
 LAUNCHER_GROUPS = (
     ("Music", ("amyboard", "audioview", "gamma9001", "midicontrol",
-               "midimon", "nodes", "pattern", "pedals", "recycle", "tb303", "tempo", "tracker",
-               "voices")),
-    ("Demos", ("fontshow", "forest", "isostage", "lifetv", "lowpoly",
-               "padtest", "paint",
-               "pulse", "shaders", "space", "textscale", "track", "tweens",
-               "widgets")),
-    ("Games", ("solitaire", "rally", "pipes", "parallax", "nes")),
+               "midimon", "pattern", "pedals", "tb303", "voices")),
+    ("Demos", ("forest", "isostage", "lifetv", "lowpoly", "pulse",
+               "shaders", "tweens", "widgets", "parallax")),
+    ("Games", ("nes", "solitaire")),
     # friend is deliberately NOT in Dev: writing an app by asking for
     # one is the machine's front door, not a developer tool, so it sits
-    # on the root panel with settings and world.
-    ("Dev", ("amyload", "atlas", "cvbench", "cvgate", "cvnote", "cvscope",
-             "editor",
-             "pixie", "ssh",
-             "tasks")),
+    # on the root panel with files, settings and world.
+    ("Dev", ("atlas", "editor", "pixie", "ssh", "tasks", "padtest",
+             "fontshow")),
 )
 
 

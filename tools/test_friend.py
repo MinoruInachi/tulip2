@@ -762,7 +762,7 @@ check("...and the MACHINE recorded it, not just whoever was watching",
 check("...with the traceback, which is where the line number is",
       "can't convert tuple to int" in (crash or {}).get("tb", ""))
 check("...and a folder here is something that CAN be repaired",
-      ui.repairable("boom") and not ui.repairable("tracker"))
+      ui.repairable("boom") and not ui.repairable("tb303"))
 check("...and a half-built app is not left in the task bar",
       "boom" not in ui.running)
 

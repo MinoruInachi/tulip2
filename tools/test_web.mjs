@@ -390,7 +390,7 @@ async function main() {
 
     // The music apps specifically — they are the ones that need amy, and
     // they are new to this build.
-    for (const app of ["gamma9001", "tb303", "tracker", "voices", "midicontrol"]) {
+    for (const app of ["gamma9001", "tb303", "pattern", "voices", "midicontrol"]) {
       check(ok.some((l) => l.endsWith(" " + app)), "music app present: " + app);
     }
 

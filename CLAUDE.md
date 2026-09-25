@@ -57,6 +57,7 @@ to the console on the glass, not to stdout, so pysh routes output through
 python/   the environment: tulip, ui, synth, midi, fs, pysh, vt, edit,
           tulip_pye
 apps/     what a user runs — and what the launcher lists
+worldapps/ apps that live on TULIP WORLD instead of shipping (below)
 drivers/  the C hardware layer (device + desktop + web)
 bindings/ tulip5's own MicroPython builds (desktop mk, web variant)
 boards/   the P4 board defs
@@ -67,6 +68,45 @@ Both `python/` and `apps/` are on the import path; the split is what the
 launcher's app list keys off. surfer's examples dir stays on the path for
 the ASSET modules (`space_assets`, `forest_assets`, `parallax_assets`)
 that our copies of those apps import.
+
+## What ships, and `worldapps/`
+
+The launcher is a curated set, `ui.LAUNCHER_GROUPS`: Music (amyboard,
+audioview, gamma9001, midicontrol, midimon, pattern, pedals, tb303,
+voices), Demos (forest, isostage, lifetv, lowpoly, pulse, shaders,
+tweens, widgets, parallax), Games (nes, solitaire), Dev (atlas,
+editor, pixie, ssh, tasks, padtest, fontshow), and files, friend,
+settings and world on the root panel. That is the whole of
+`FROZEN_APPS` and of `apps/`.
+
+**Everything else that used to be in the bar is on TULIP WORLD under
+the `shorepine` account**, and its SOURCE stays here, in `worldapps/`
+as flat `.py` files — the repo is the source of truth and the board is
+a copy. `make world-publish` (tools/world_publish.py) builds each one's
+folder in `build/worldpub/` — `main.py`, `icon.png` from
+`gen_app_icons.py --png` (`WORLD_PICKS`), and any generated table it
+imports (`EXTRAS`: pipes_assets, track_models, space_assets, none of
+which is frozen any more) — runs them all on one booted Tulip on the
+SHIPPED path (without worldapps/, so a folder that only worked because
+the repo was on sys.path fails here), photographs each, and with
+`ARGS=--apply` uploads through the admin route as shorepine. Re-running
+replaces the previous uploads by name. An app that does not run is not
+uploaded. The account's password is `SHOREPINE_WORLD_PASSWORD` in
+`.env`, the only copy; the uploads themselves use the admin token.
+
+`worldapps/` is NOT on any boot path, so none of it is in the launcher,
+the manifests or the lint's manifest check — but `make lint`'s call
+check reads it, and the moved apps' own tests (test-rally,
+test-rally-ui, test-tracker, test-track, test-nodes) run with
+`WORLDAPPS_PATH`, which is TULIP_PATH plus that directory. Moving an
+app out of the launcher is: `git mv apps/x.py worldapps/`, drop it from
+the shared manifest, `FROZEN_APPS`/`FROZEN_MODULES` and
+`LAUNCHER_GROUPS`, move its pick to `WORLD_PICKS`, add a `DESCR` line,
+and publish.
+
+`cvnote` is in worldapps/ and NOT on the board: it crashes the desktop
+build (SIGBUS inside amy's note-output path, 2026-09-25), so publishing
+it would hand every desktop and web user a crash.
 
 ## The app model
 
@@ -728,7 +768,7 @@ would mean tapping app N+1 quits app N.
   drawer and World downloads, top because the thing you made is the
   thing you are most likely opening), then `Music`, `Demos`, `Games`,
   each row wearing a `>` — followed by the ungrouped shipped apps
-  (atlas, editor, files, friend, pixie, settings, world). Tapping a
+  (files, friend, settings, world). Tapping a
   folder opens a CASCADE beside the panel, same foot on the bar;
   tapping it again folds it, another folder switches it, and the scrim
   closes both. Which app sits where is POLICY, so it is a table
@@ -4319,7 +4359,7 @@ and what it moved, each of which was an assumption somewhere:
   rounds to the one-tick floor it already clamps to, so it scans every
   4 ms rather than every block. Fine — CV is not audio.
 - **MEASURED ON THE GLASS, ONCE, UNDER LOAD — see BENCH.md 2026-09-15.**
-  `run("amyload")` (apps/amyload.py, the launcher's Dev folder) bounces
+  `run("amyload")` (worldapps/amyload.py; on TULIP WORLD now) bounces
   a 320x320 ARGB sprite while a Juno chord steps up four voices at a
   time and takes render load, blocks/s against the wall, CPU per core
   and the host frame's split at every step. At 128 on the bench P4X:
@@ -8290,8 +8330,8 @@ arithmetic anywhere), and the board cut is because a kv row OUTLIVES
 its item — the server deletes nothing on the shelf, so a game taken
 off TULIP WORLD kept a slot full of scores nobody could download or
 run, reported exactly that way. The exception is `GAMES_BUILTIN`, read
-off the launcher's own Games folder rather than retyped (solitaire,
-rally, parallax, nes): never on the board, on every Tulip, and a game
+off the launcher's own Games folder rather than retyped (solitaire
+and nes): never on the board, on every Tulip, and a game
 added to that policy table joins the tab with no edit in world. (The
 leaderboard app instead hardcoded six games and paid a kv_get per game
 per visit.) Tapping a cell opens a modal:
