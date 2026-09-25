@@ -59,7 +59,7 @@
  *
  * DEVICE ONLY. This is RISC-V with Espressif's extension; the desktop
  * and web builds never see the file (micropython.cmake includes it,
- * bindings/tulip5/micropython.mk does not) and the guard makes that
+ * bindings/tulip2/micropython.mk does not) and the guard makes that
  * doubly true.
  */
 #include "sdkconfig.h"

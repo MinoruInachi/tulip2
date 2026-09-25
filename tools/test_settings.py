@@ -332,7 +332,7 @@ check("a released app's row goes",
 # the app's own mirrors, a surfer label being write-only from Python.
 app = ui.current().owner
 MAN = {"version": "20991231-0",
-       "targets": {"macos": {"file": "tulip5-macos.zip", "sha256": "x",
+       "targets": {"macos": {"file": "tulip2-macos.zip", "sha256": "x",
                              "bytes": 1}}}
 
 app.upd_checked({"ok": False, "newer": False, "latest": "", "mine": "",

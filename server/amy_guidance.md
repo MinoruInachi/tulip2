@@ -16,7 +16,7 @@ would not sound) are from this server's own generation log, requests
 **Keep it tight.** Every word ships in every generation. The best entry
 is "prefer X over Y, and why" with one small verified example — and the
 examples here are lifted from shipped apps (parallax, gamma9001) or
-from `docs/tulip5_api.md`, whose calls a test executes.
+from `docs/tulip2_api.md`, whose calls a test executes.
 
 ---
 
@@ -64,7 +64,7 @@ through the synth's own number. That used to cap kits at the 16 MIDI
 channels, so an allocated synth (17+) played the wrong thing or nothing
 at all, silently, and `adopt(10)` was the only way. **AMY fixed this**:
 a kit now sounds on any synth number, and several kits play at once.
-Older tulip5 docs and sketches still say otherwise — they are stale.
+Older tulip2 docs and sketches still say otherwise — they are stale.
 
 ```python
 snd  = synth.Group("myapp")

@@ -73,7 +73,7 @@ client sends the previous code back as `files` to modify it.
 
 **It lives in this repo because the corpus is this repo.** The generator
 does not work from a description of the API; it searches and reads
-`apps/`, `docs/tulip5_api.md`, `python/` and AMY's docs with tools, the
+`apps/`, `docs/tulip2_api.md`, `python/` and AMY's docs with tools, the
 way a person would, and only then writes. Keeping it here means what
 the generator knows and what the machine does are the same commit, with
 no sync step to go stale — and nothing private is published to make it
@@ -177,7 +177,7 @@ generation, newest first — what was asked for, what came back, how long
 it took, the IP and the failures — and a row opens that generation on
 its own page. `/dashboard` here now forwards to it.
 
-**HTTP Basic, username `admin`, password `TULIP5_ADMIN_TOKEN`** — the
+**HTTP Basic, username `admin`, password `TULIP2_ADMIN_TOKEN`** — the
 same secret this service checks in `X-Admin-Token`. Basic, because the
 browser then attaches the credential to every request the page makes on
 its own, so no JavaScript holds a secret and no token is ever in a URL.
@@ -238,7 +238,7 @@ decision nobody made on purpose.
 | `FRIEND_SURFER_REF` | `main` | which surfer commit art is fetched from |
 | `FRIEND_ASSET_CACHE` | `/tmp/tulip_friend_assets` | |
 | `FRIEND_DB` | `/tmp/tulip_friend.db` | **point this at a Railway volume** or every deploy forgets |
-| `TULIP5_ADMIN_TOKEN` | — | the operator's key, SHARED WITH THE WORLD SERVICE — it opens the admin panel and friend's IP/failure log. `FRIEND_ADMIN_TOKEN` still works as a fallback. Without either, there is no admin here |
+| `TULIP2_ADMIN_TOKEN` | — | the operator's key, SHARED WITH THE WORLD SERVICE — it opens the admin panel and friend's IP/failure log. `FRIEND_ADMIN_TOKEN` still works as a fallback. Without either, there is no admin here |
 | `FRIEND_IP_DAYS` | 30 | how long an IP is kept before it is blanked |
 
 **Quotas are in memory**, which is fine for one process and wrong for
@@ -249,7 +249,7 @@ out, that is the thing to fix first.
 
 **https://tulip-friend-production.up.railway.app** — Railway project
 `tulip-friend` in the `curiousdb` workspace, service connected to
-`shorepine/tulip5` **on main**, so every push redeploys it. Nothing has
+`shorepine/tulip2` **on main**, so every push redeploys it. Nothing has
 to be uploaded from a laptop and the corpus the generator reads is
 always the shipped one.
 
@@ -279,7 +279,7 @@ re-run after new art costs only the new art.
 
 ### Two routes, and the first is better
 
-**From GitHub** (recommended): point a Railway service at the tulip5
+**From GitHub** (recommended): point a Railway service at the tulip2
 repo. Railway clones **without submodules**, which is exactly what this
 service wants — everything it needs from `surfer/` and `amy/` is
 vendored above — and it redeploys on every push, so the corpus the

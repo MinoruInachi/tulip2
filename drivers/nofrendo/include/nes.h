@@ -113,7 +113,7 @@ extern bool nes_is_pal(void);
 extern double nes_frame_rate(void);
 /* TULIP: nes_emulate() was a loop that only returned when the console powered
 ** off. It is split so the HOST can own the loop -- see the long note over the
-** definitions in nes.c. nes_emulate() itself is gone; nothing tulip5 builds
+** definitions in nes.c. nes_emulate() itself is gone; nothing tulip2 builds
 ** called it, because nofrendo.c (its only caller) is not in our build. */
 extern void nes_emulate_start(void);
 extern bool nes_emulate_frame(void);

@@ -403,8 +403,8 @@ with c:                                     # fires the startup hook
     # secret serve both services and lets the panel accept it as a Basic
     # password as well as a header — and it means a test that pokes a
     # global would be testing something the service no longer consults.
-    os.environ["TULIP5_ADMIN_TOKEN"] = "admin-secret-for-the-test"
-    ADM = {"X-Admin-Token": os.environ["TULIP5_ADMIN_TOKEN"]}
+    os.environ["TULIP2_ADMIN_TOKEN"] = "admin-secret-for-the-test"
+    ADM = {"X-Admin-Token": os.environ["TULIP2_ADMIN_TOKEN"]}
     r = c.post("/api/world/admin/tag/%d?app=1" % ITEM,
                headers=dict(ADM, **{"X-Admin-Token": "wrong"}))
     check("...and by a WRONG one", r.status_code == 403, str(r.status_code))
@@ -503,7 +503,7 @@ with c:                                     # fires the startup hook
     check("...and the owner can delete what was posted for them",
           r.status_code == 200, str(r.status_code))
 
-    os.environ.pop("TULIP5_ADMIN_TOKEN", None)
+    os.environ.pop("TULIP2_ADMIN_TOKEN", None)
     r = c.post("/api/world/admin/upload?owner=%s&name=y" % "brian",
                content=b"hi", headers=ADM)
     check("...and with no token configured the door is not there at all",
@@ -742,7 +742,7 @@ with c:                                     # fires the startup hook
           str(r.status_code))
 
     ADMIN_TOK = "admin-secret-for-the-test"
-    os.environ["TULIP5_ADMIN_TOKEN"] = ADMIN_TOK
+    os.environ["TULIP2_ADMIN_TOKEN"] = ADMIN_TOK
 
     def basic(tok, who="admin"):
         blob = _b64.b64encode(("%s:%s" % (who, tok)).encode()).decode()
@@ -764,7 +764,7 @@ with c:                                     # fires the startup hook
           c.get("/admin", headers=basic(ADMIN_TOK, "root")).status_code == 401)
     r = c.get("/admin", headers=basic(ADMIN_TOK))
     check("the panel serves to the operator",
-          r.status_code == 200 and "tulip 5 admin" in r.text,
+          r.status_code == 200 and "tulip 2 admin" in r.text,
           str(r.status_code))
     check("...at its slashed path too",
           c.get("/admin/", headers=basic(ADMIN_TOK)).status_code == 200)
@@ -931,10 +931,10 @@ with c:                                     # fires the startup hook
           c.get("/admin/api/friend/stats",
                 headers=basic(ADMIN_TOK)).status_code == 502)
 
-    os.environ.pop("TULIP5_ADMIN_TOKEN", None)
+    os.environ.pop("TULIP2_ADMIN_TOKEN", None)
     check("with no token set, the panel is not there at all",
           c.get("/admin", headers=basic(ADMIN_TOK)).status_code == 503)
-    os.environ["TULIP5_ADMIN_TOKEN"] = ADMIN_TOK
+    os.environ["TULIP2_ADMIN_TOKEN"] = ADMIN_TOK
     r = c.get("/api/world/kv/all")
     rows = r.json()["kv"]
     check("kv/all lists what was shelved",

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Draw Tulip 2's app icon and emit a macOS .iconset.
 
-    python3 tools/gen_icon.py build/gen/tulip5.iconset
-    iconutil -c icns build/gen/tulip5.iconset -o build/gen/tulip5.icns
+    python3 tools/gen_icon.py build/gen/tulip2.iconset
+    iconutil -c icns build/gen/tulip2.iconset -o build/gen/tulip2.icns
 
 The icon is CODE rather than a binary blob in the tree: it is a handful
 of bezier petals over the console's purple, so it can be re-cut at any
@@ -259,7 +259,7 @@ def main():
         print("ico: %s" % sys.argv[2], file=sys.stderr)
         return
 
-    outdir = sys.argv[1] if len(sys.argv) > 1 else "build/gen/tulip5.iconset"
+    outdir = sys.argv[1] if len(sys.argv) > 1 else "build/gen/tulip2.iconset"
     os.makedirs(outdir, exist_ok=True)
     c = Canvas(BASE)
     k = BASE / 1000.0

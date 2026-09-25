@@ -1,7 +1,7 @@
-# tulip5 device build (ESP32-P4): the surfer UI library + tulip5's own
+# tulip2 device build (ESP32-P4): the surfer UI library + tulip2's own
 # hardware drivers, as one MicroPython user C module. Built by
 # `make esp32-p4`. surfer is a pure lib here — core + hal + the `surfer`
-# Python module; the USB/i2c/panel drivers are tulip5's.
+# Python module; the USB/i2c/panel drivers are tulip2's.
 set(TULIP_DIR ${CMAKE_CURRENT_LIST_DIR})
 set(SURFER_DIR ${TULIP_DIR}/surfer)
 set(SURFER_MOD_DIR ${SURFER_DIR}/bindings/surfer)
@@ -11,7 +11,7 @@ set(AMY_DIR ${TULIP_DIR}/amy)
 add_library(usermod_surfer INTERFACE)
 
 # ---- the NES (nofrendo), vendored under drivers/nofrendo ----
-# The make-side twin of this block is in bindings/tulip5/micropython.mk and the
+# The make-side twin of this block is in bindings/tulip2/micropython.mk and the
 # two lists have to agree, for the reason the frozen manifests do: an app that
 # builds on a laptop and not on the board is the failure nobody notices.
 #
@@ -88,8 +88,8 @@ target_compile_definitions(usermod_surfer INTERFACE
     # (256+ from the mmapped drums partition; the TR-808 kit is baked)
     GAMMA9001=1
     # A 128-sample block, chosen in BITS (amy #1152). Must agree with the
-    # desktop (bindings/tulip5/micropython.mk) and the web archive
-    # (tulip5's Makefile); see the note beside the desktop one.
+    # desktop (bindings/tulip2/micropython.mk) and the web archive
+    # (tulip2's Makefile); see the note beside the desktop one.
     BLOCK_SIZE_BITS=6
     # A THIRD CV input for amy's cv_trigger: 0 and 1 are the ADS1015's
     # jacks, 2 is GATE IN read as 0 or 5 V (drivers/amy_p4.c's coef
@@ -153,7 +153,7 @@ target_sources(usermod_surfer INTERFACE
     ${SURFER_DIR}/src/widgets/colorpicker.c
     ${SURFER_DIR}/src/widgets/art.c   # the knob strips, baked at first use
     ${SURFER_DIR}/src/hal/p4/hal_p4.c
-    # ---- tulip5: the hardware drivers (device bringup + input) ----
+    # ---- tulip2: the hardware drivers (device bringup + input) ----
     ${DRIVERS_DIR}/port_p4.c
     ${DRIVERS_DIR}/usb_input.c    # the FS OTG port as a HOST (keyboard, pad)
     ${DRIVERS_DIR}/usb_gadget.c   # the HS OTG port as a DEVICE (CDC/MIDI/audio)
@@ -165,7 +165,7 @@ target_sources(usermod_surfer INTERFACE
     ${DRIVERS_DIR}/amy_p4.c
     ${DRIVERS_DIR}/amy_i2s.c
     ${AMY_SOURCES}
-    # ---- the NES: nofrendo + tulip5's host layer + the c_nes module ----
+    # ---- the NES: nofrendo + tulip2's host layer + the c_nes module ----
     ${DRIVERS_DIR}/nes_host.c
     ${DRIVERS_DIR}/nes.c
     # ---- c_fire: a fragment shader per pixel, in C ----

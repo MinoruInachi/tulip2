@@ -31,16 +31,16 @@ import net
 import ui
 import worldnet
 
-ORIGIN = "https://tulip5-firmware.vercel.app"
+ORIGIN = "https://tulip2-firmware.vercel.app"
 MANIFEST = ORIGIN + "/latest.json"
 
 # /tmp on purpose: the download and the expanded app must NOT land in
 # the user's drawer (fs.setup chdir'd there), and /tmp survives exactly
 # long enough -- the swap script reads it seconds after this process
 # exits.
-ZIP_TMP = "/tmp/tulip5-update.zip"
-DIR_TMP = "/tmp/tulip5-update"
-SWAP_SH = "/tmp/tulip5-swap.sh"
+ZIP_TMP = "/tmp/tulip2-update.zip"
+DIR_TMP = "/tmp/tulip2-update"
+SWAP_SH = "/tmp/tulip2-swap.sh"
 
 # What each stamped TARGET downloads. desktop maps to the mac zip; the
 # two boards map to their own; web and ios map to nothing because their
@@ -201,9 +201,8 @@ def install_macos(man):
     os.system("rm -rf '%s'" % DIR_TMP)
     if os.system("ditto -x -k '%s' '%s'" % (ZIP_TMP, DIR_TMP)) != 0:
         return "could not expand the update"
-    # whichever .app the zip holds: the bundle was "Tulip 5.app" before
-    # the product was named Tulip 2, and the swap below keeps the name
-    # the installed copy already has
+    # whichever .app the zip holds: the bundle was named "Tulip 5.app"
+    # once, and the swap below keeps the name the installed copy has
     apps = [n for n in os.listdir(DIR_TMP) if n.endswith(".app")]
     if len(apps) != 1:
         return "the update zip is not the app"
@@ -214,14 +213,14 @@ def install_macos(man):
         return "the update zip is not the app"
     with open(SWAP_SH, "w") as f:
         f.write("#!/bin/sh\n"
-                "# written by tulip5's update.py - swaps the .app and"
+                "# written by tulip2's update.py - swaps the .app and"
                 " relaunches\n"
                 "for i in $(seq 1 240); do\n"
                 "  pgrep -f '%(app)s/Contents/MacOS/micropython'"
                 " >/dev/null || break\n"
                 "  sleep 0.5\n"
                 "done\n"
-                "old=\"/tmp/tulip5-old-$$.app\"\n"
+                "old=\"/tmp/tulip2-old-$$.app\"\n"
                 "mv '%(app)s' \"$old\" || exit 1\n"
                 "if mv '%(new)s' '%(app)s'; then\n"
                 "  rm -rf \"$old\" '%(zip)s'\n"

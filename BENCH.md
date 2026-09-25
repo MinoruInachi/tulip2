@@ -1,4 +1,4 @@
-# tulip5 board benchmark
+# tulip2 board benchmark
 
 `import bench` from the on-screen REPL, or over serial — and over serial
 note that a SINGLE Ctrl-C only returns you to the on-screen prompt

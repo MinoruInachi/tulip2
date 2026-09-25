@@ -286,10 +286,10 @@ def main():
             sys.exit("%s has no description in DESCR" % n)
 
     env = read_env()
-    token = (os.getenv("TULIP5_ADMIN_TOKEN") or env.get("TULIP5_ADMIN_TOKEN")
+    token = (os.getenv("TULIP2_ADMIN_TOKEN") or env.get("TULIP2_ADMIN_TOKEN")
              or env.get("WORLD_ADMIN_TOKEN", ""))
     if args.apply and not token:
-        sys.exit("--apply needs TULIP5_ADMIN_TOKEN (in .env)")
+        sys.exit("--apply needs TULIP2_ADMIN_TOKEN (in .env)")
     if not os.path.exists(MPY):
         sys.exit("no micropython here -- run `make mac` first")
 

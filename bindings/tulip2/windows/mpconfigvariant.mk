@@ -1,8 +1,8 @@
 # Tulip 2 on Windows -- MicroPython's windows port, cross-compiled with
 # MinGW-w64 by windows/build.sh (which sets SDL_ROOT). See windows/README.md.
 
-# bindings/tulip5/micropython.mk reads this to pick its Windows branch
-TULIP5_WIN := 1
+# bindings/tulip2/micropython.mk reads this to pick its Windows branch
+TULIP2_WIN := 1
 
 # Everything Python is FROZEN into the .exe (the shared list the device and
 # web builds use), so Tulip 2 for Windows is tulip2.exe and SDL2.dll.

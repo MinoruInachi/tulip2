@@ -4,7 +4,7 @@
  * oscillator: `amy_set_external_input_buffer()` fills amy_external_in_block,
  * and an osc with wave=AUDIO_EXT0 renders channel 0 of it (oscillators.c,
  * render_external_audio_in). So the NES becomes one oscillator on the machine
- * the rest of tulip5 already shares -- it goes through the mixer, it takes a
+ * the rest of tulip2 already shares -- it goes through the mixer, it takes a
  * synth's amplitude, and gamma9001 can be playing at the same time.
  *
  * TWO CLOCKS, AND THEY DO NOT AGREE. That is the whole difficulty and

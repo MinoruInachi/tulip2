@@ -12,7 +12,7 @@ in the path at all -- not the frame, not a lookahead, not a booking.
 
 **THE TWO APPS EXIST TOGETHER ON PURPOSE.** Run them one after the
 other on the same scope and the difference is the whole argument: both
-should be exact, and this one gets there without tulip5 owning a
+should be exact, and this one gets there without tulip2 owning a
 scheduler. What `cvgate` still has that this does not is the manual
 mode -- a held level on either jack -- which is what to reach for when
 a circuit is the suspect rather than the timing.

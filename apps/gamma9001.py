@@ -43,7 +43,7 @@ W, H = ui.W, ui.APP_H
 # black above the bar for its trouble.
 ROWS_BOT = H
 
-# tulip5's UI faces, surfer built-ins by name (see tulip.py): Adobe X11
+# tulip2's UI faces, surfer built-ins by name (see tulip.py): Adobe X11
 # Helvetica, a real bitmap face at each designed size.
 FONT_SMALL, FONT_BIG = ui.FONT_SMALL, ui.FONT_BIG
 NUM_CH = 8

@@ -1,9 +1,9 @@
 #!/bin/sh
-# Build Tulip 5 for iOS: SDL2, surfer, the two Objective-C prebuilds,
+# Build Tulip 2 for iOS: SDL2, surfer, the two Objective-C prebuilds,
 # the wrapper, the MicroPython port, and the .app bundle.
 #
-#   ios/build.sh sim    -> build/ios/app-sim/"Tulip 5.app"   (simulator)
-#   ios/build.sh dev    -> build/ios/app-dev/"Tulip 5.app"   (device)
+#   ios/build.sh sim    -> build/ios/app-sim/"Tulip 2.app"   (simulator)
+#   ios/build.sh dev    -> build/ios/app-dev/"Tulip 2.app"   (device)
 #
 # Driven by `make ios-sim` / `make ios`, which supply the generated
 # assets first. Needs full Xcode (xcode-select at Xcode.app, not the
@@ -13,8 +13,8 @@
 set -e
 
 FLAVOR=${1:-sim}
-TULIP5=$(cd "$(dirname "$0")/.." && pwd)
-IOSB=$TULIP5/build/ios
+TULIP2=$(cd "$(dirname "$0")/.." && pwd)
+IOSB=$TULIP2/build/ios
 SDL=$IOSB/sdl2
 SDL2_TAG=release-2.32.8
 IOS_MIN=17.0
@@ -35,7 +35,7 @@ if [ ! -d "$SDL" ]; then
     git clone --depth 1 --branch $SDL2_TAG https://github.com/libsdl-org/SDL.git "$SDL"
 fi
 if ! grep -q SDL_tulip_kb_height_pt "$SDL/src/video/uikit/SDL_uikitviewcontroller.m"; then
-    git -C "$SDL" apply "$TULIP5/ios/sdl2-tulip.patch"
+    git -C "$SDL" apply "$TULIP2/ios/sdl2-tulip.patch"
 fi
 if [ ! -f "$SDLB/CMakeCache.txt" ]; then
     cmake -S "$SDL" -B "$SDLB" -G Ninja \
@@ -53,7 +53,7 @@ cmake --build "$SDLB" -j > /dev/null
 SOBJ=$IOSB/surfer-obj-$FLAVOR
 SDLINC="-I$SDLB/include-config-release/SDL2 -I$SDLB/include-config-release -I$SDL/include"
 mkdir -p "$SOBJ"
-cd "$TULIP5/surfer"
+cd "$TULIP2/surfer"
 for f in src/core/*.c src/text/*.c src/widgets/*.c src/hal/sdl/*.c build/gen/font_registry.c; do
     o="$SOBJ/$(echo "$f" | tr / _ | sed 's/\.c$/.o/')"
     if [ ! -f "$o" ] || [ "$f" -nt "$o" ]; then
@@ -63,42 +63,42 @@ for f in src/core/*.c src/text/*.c src/widgets/*.c src/hal/sdl/*.c build/gen/fon
     fi
 done
 xcrun ar rcs "$IOSB/libsurfer-$FLAVOR.a" "$SOBJ"/*.o
-cd "$TULIP5"
+cd "$TULIP2"
 
 # ---- 3. the Objective-C prebuilds ----------------------------------
 # miniaudio must be compiled AS Objective-C on iOS (it includes
 # AVFoundation headers there), and amy's CoreMIDI layer is .m — two
 # things MP's build cannot compile, so they arrive as objects.
 $CC_BASE -target $TARGET -x objective-c -O2 \
-    -DMACOS -DAMY_WAVETABLE=1 -DGAMMA9001=1 -I"$TULIP5/amy/src" \
+    -DMACOS -DAMY_WAVETABLE=1 -DGAMMA9001=1 -I"$TULIP2/amy/src" \
     -Wno-double-promotion -Wno-float-conversion -Wno-sign-compare \
     -Wno-unused-function -Wno-unused-variable \
-    -c "$TULIP5/amy/src/libminiaudio-audio.c" -o "$IOSB/miniaudio-$FLAVOR.o"
+    -c "$TULIP2/amy/src/libminiaudio-audio.c" -o "$IOSB/miniaudio-$FLAVOR.o"
 $CC_BASE -target $TARGET -DMACOS \
-    -include "$TULIP5/ios/cg_shim.h" -I"$TULIP5/amy/src" \
-    -c "$TULIP5/amy/src/macos_midi.m" -o "$IOSB/amymidi-$FLAVOR.o"
-# ...and tulip5's own UIKit: the key bar a soft keyboard lacks.
+    -include "$TULIP2/ios/cg_shim.h" -I"$TULIP2/amy/src" \
+    -c "$TULIP2/amy/src/macos_midi.m" -o "$IOSB/amymidi-$FLAVOR.o"
+# ...and tulip2's own UIKit: the key bar a soft keyboard lacks.
 $CC_BASE -target $TARGET -fobjc-arc -O2 \
-    -I"$TULIP5/surfer/include" \
-    -c "$TULIP5/drivers/ios_bar.m" -o "$IOSB/iosbar-$FLAVOR.o"
+    -I"$TULIP2/surfer/include" \
+    -c "$TULIP2/drivers/ios_bar.m" -o "$IOSB/iosbar-$FLAVOR.o"
 xcrun ar rcs "$IOSB/libamymidi-$FLAVOR.a" "$IOSB/amymidi-$FLAVOR.o"
 
 # ---- 4. the wrapper ------------------------------------------------
 $CC_BASE -target $TARGET -DSDL_MAIN_HANDLED $SDLINC \
-    -c "$TULIP5/ios/main_ios.c" -o "$IOSB/main-$FLAVOR.o"
+    -c "$TULIP2/ios/main_ios.c" -o "$IOSB/main-$FLAVOR.o"
 
 # ---- 5. the port ---------------------------------------------------
 # The wrapper and libraries ride in LDFLAGS, which make cannot see —
 # remove the binary so the link always reruns (the spike shipped a
 # stale binary once by trusting make here).
 VARIANT=tulip-ios-$FLAVOR
-rm -f "$TULIP5/micropython/ports/unix/build-$VARIANT/micropython"
-make -C "$TULIP5/micropython/ports/unix" \
-    VARIANT=$VARIANT VARIANT_DIR="$TULIP5/ios/variant" \
-    USER_C_MODULES="$TULIP5/ios" IOS_FLAVOR=$FLAVOR \
+rm -f "$TULIP2/micropython/ports/unix/build-$VARIANT/micropython"
+make -C "$TULIP2/micropython/ports/unix" \
+    VARIANT=$VARIANT VARIANT_DIR="$TULIP2/ios/variant" \
+    USER_C_MODULES="$TULIP2/ios" IOS_FLAVOR=$FLAVOR \
     CC="$CC_BASE -target $TARGET" \
     MICROPY_PY_FFI=0 STRIP=true \
-    CFLAGS_EXTRA="-Dmain=mp_ios_main -include $TULIP5/ios/ios_prefix.h \
+    CFLAGS_EXTRA="-Dmain=mp_ios_main -include $TULIP2/ios/ios_prefix.h \
         -Wno-gnu-folding-constant -Wno-double-promotion -Wno-float-conversion \
         -Wno-strict-aliasing -Wno-sign-compare -Wno-unused-but-set-variable \
         -Wno-unused-function -Wno-missing-declarations -Wno-unused-variable \
@@ -107,4 +107,4 @@ make -C "$TULIP5/micropython/ports/unix" \
     -j"$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 
 # ---- 6. the bundle -------------------------------------------------
-sh "$TULIP5/ios/makeapp.sh" "$FLAVOR"
+sh "$TULIP2/ios/makeapp.sh" "$FLAVOR"

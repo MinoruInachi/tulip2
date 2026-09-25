@@ -29,7 +29,7 @@ UIScreen rather than subclassing one.
     closing(self)      going away for good; False REFUSES the quit
     frame(self)        once per frame while active; False quits
 
-THE ONE RULE that differs from how tulip5 apps used to be written: the
+THE ONE RULE that differs from how tulip2 apps used to be written: the
 HOST owns the frame loop. An app must build its UI and return — it may
 not sit in `while surfer.tick()`, because a loop that never returns is a
 loop no other app can run beside. Per-frame work goes in `frame`, which

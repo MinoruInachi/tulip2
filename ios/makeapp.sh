@@ -1,5 +1,5 @@
 #!/bin/sh
-# Assemble "Tulip 5.app" from the build-tulip-ios-* binary and the same
+# Assemble "Tulip 2.app" from the build-tulip-ios-* binary and the same
 # Python tree `make run` puts on MICROPYPATH. An iOS bundle is FLAT —
 # binary and resources side by side — which is main_ios.c's assumption.
 # The Python tree lives under py/ and NOT tulip/: SDL chdirs into the
@@ -8,24 +8,24 @@
 # — an empty module, rc 0, black screen. It happened.
 set -e
 FLAVOR=${1:-sim}
-TULIP5=$(cd "$(dirname "$0")/.." && pwd)
-APP="$TULIP5/build/ios/app-$FLAVOR/Tulip 5.app"
-BIN=$TULIP5/micropython/ports/unix/build-tulip-ios-$FLAVOR/micropython
+TULIP2=$(cd "$(dirname "$0")/.." && pwd)
+APP="$TULIP2/build/ios/app-$FLAVOR/Tulip 2.app"
+BIN=$TULIP2/micropython/ports/unix/build-tulip-ios-$FLAVOR/micropython
 
 rm -rf "$APP"
 mkdir -p "$APP/py"
-cp "$BIN" "$APP/Tulip5"
+cp "$BIN" "$APP/Tulip2"
 
 mkdir -p "$APP/py/amy"
-cp -R "$TULIP5/amy/amy" "$APP/py/amy/amy"
+cp -R "$TULIP2/amy/amy" "$APP/py/amy/amy"
 rm -rf "$APP/py/amy/amy/__pycache__"
-cp -R "$TULIP5/python"  "$APP/py/python"
-cp -R "$TULIP5/apps"    "$APP/py/apps"
+cp -R "$TULIP2/python"  "$APP/py/python"
+cp -R "$TULIP2/apps"    "$APP/py/apps"
 mkdir -p "$APP/py/gen"
-cp "$TULIP5"/build/gen/*.py "$APP/py/gen/"
+cp "$TULIP2"/build/gen/*.py "$APP/py/gen/"
 mkdir -p "$APP/py/surferbind"
-cp "$TULIP5"/surfer/bindings/surfer/*.py "$APP/py/surferbind/"
-cp -R "$TULIP5/surfer/bindings/surfer/examples" "$APP/py/examples"
+cp "$TULIP2"/surfer/bindings/surfer/*.py "$APP/py/surferbind/"
+cp -R "$TULIP2/surfer/bindings/surfer/examples" "$APP/py/examples"
 
 # UILaunchScreen (empty dict) keeps a storyboard-less app out of the
 # 480x320 compatibility mode. UIViewControllerBasedStatusBarAppearance
@@ -39,11 +39,11 @@ cat > "$APP/Info.plist" <<'PLIST'
 <plist version="1.0">
 <dict>
   <key>CFBundleDevelopmentRegion</key> <string>en</string>
-  <key>CFBundleExecutable</key>        <string>Tulip5</string>
-  <key>CFBundleIdentifier</key>        <string>computer.tulip.tulip5</string>
+  <key>CFBundleExecutable</key>        <string>Tulip2</string>
+  <key>CFBundleIdentifier</key>        <string>computer.tulip.tulip2</string>
   <key>CFBundleInfoDictionaryVersion</key> <string>6.0</string>
-  <key>CFBundleName</key>              <string>Tulip 5</string>
-  <key>CFBundleDisplayName</key>       <string>Tulip 5</string>
+  <key>CFBundleName</key>              <string>Tulip 2</string>
+  <key>CFBundleDisplayName</key>       <string>Tulip 2</string>
   <key>CFBundlePackageType</key>       <string>APPL</string>
   <key>CFBundleShortVersionString</key> <string>0.1</string>
   <key>CFBundleVersion</key>           <string>1</string>
@@ -83,6 +83,6 @@ cat > "$APP/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-codesign --force --sign - "$APP/Tulip5"
+codesign --force --sign - "$APP/Tulip2"
 codesign --force --sign - "$APP"
 echo "OK: $APP"

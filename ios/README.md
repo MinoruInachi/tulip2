@@ -25,7 +25,7 @@ CoreMIDI, wrapped in an app bundle.
    `Documents/console.txt` inside the app's container.
 
 Likely first failures: an AMY source added upstream since (the list in
-`tulip5ios/micropython.mk` names them one by one), or a new driver the
+`tulip2ios/micropython.mk` names them one by one), or a new driver the
 desktop build gained.
 
 ## Design notes
@@ -35,7 +35,7 @@ the build was maintained, kept as it was written. It describes the
 state of things at the time.
 
 
-`make ios-sim` and `make ios` built Tulip 5 as a real iPad/iPhone app —
+`make ios-sim` and `make ios` built Tulip 2 as a real iPad/iPhone app —
 the DESKTOP build cross-compiled: the same unix port, the same surfer
 SDL hal, the same amy on miniaudio and CoreMIDI, in a .app. `ios/` holds
 the pieces; artifacts land in `build/ios/`; `make ios-install` signs the
@@ -186,7 +186,7 @@ The pieces, and why each exists:
   machine comes out 402x670 of a 402x874 screen, at an exact 3x. The
   alternative is a top reservation in surfer to match the bottom one it
   already has (`surf_host_chrome_q16`), which would recover those
-  points — a change to a shared library, and so not tulip5's to make on
+  points — a change to a shared library, and so not tulip2's to make on
   the way past.
 
 What the port proved about the shared code: the machine runs unmodified

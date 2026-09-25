@@ -11,7 +11,7 @@ deliberate: they are AMY's own grammar, and a second copy of it here
 would be a second thing to keep in step.
 
 **CHANNEL 1 IS AMY SYNTH 1, and that is the whole point.** Everywhere
-else in tulip5 an app must NOT name a synth number — they are
+else in tulip2 an app must NOT name a synth number — they are
 machine-wide, 0/1/2/10 answer to a plugged-in MIDI keyboard, and
 `synth.py` hands out 17+ so two apps cannot collide (CLAUDE.md, "who
 owns which AMY number"). A CONTROL SURFACE is the exception that proves

@@ -3,7 +3,7 @@
 #
 # The list comes from surfer.fonts(), which names every face baked into
 # the library — the UI faces, the Kenney pixel fonts, the Adobe X11 BDFs.
-# tulip5 bakes no fonts of its own, so a face added to surfer's TTF_NAMES
+# tulip2 bakes no fonts of its own, so a face added to surfer's TTF_NAMES
 # shows up here with no edit.
 #
 # Every number on screen is measured: cell size comes from the Font
@@ -30,7 +30,7 @@ PAD = 12
 GAP = 6
 NAME_X, META_X, SAMP_X = 0, 104, 272
 SAMP_W = W - 2 * PAD - SAMP_X
-UI = "helvR08"                # tulip5's small face; the list is set in it
+UI = "helvR08"                # tulip2's small face; the list is set in it
 UI_H = 12
 
 # ---- tabs (the specimen list, and the glyph table) ----

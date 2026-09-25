@@ -37,7 +37,7 @@ except ImportError:
 # in ui.py). It is the same reason the fonts below come from there.
 W, H = ui.W, ui.H
 
-# tulip5's fonts live in ui.py — one place, since every app draws with
+# tulip2's fonts live in ui.py — one place, since every app draws with
 # them (see the note there on why the AA ramp is usable now). The console
 # needs a monospace face: a textgrid sizes its cell from 'M' and surfer
 # refuses a proportional one.
@@ -1629,7 +1629,7 @@ def drops():
     """Take in whatever was dragged onto the window, and SAY SO.
 
     Web only in practice: the page's drop handler calls this once it has
-    staged the bytes (bindings/tulip5/web/index.html, and the hook they
+    staged the bytes (bindings/tulip2/web/index.html, and the hook they
     go through is in drivers/fs_web.c). fs.take_drops() decides where
     they land — the working directory — and this is the half that belongs
     to the machine rather than to the filesystem: a file that arrives

@@ -6,7 +6,7 @@ index dee4b19..3a98e95 100644
      textField.returnKeyType = UIReturnKeyDefault;
      textField.secureTextEntry = NO;
  
-+    /* tulip5: no QuickType. The field is invisible and autocorrect is
++    /* tulip2: no QuickType. The field is invisible and autocorrect is
 +     * off, so the prediction strip above the keyboard suggests words
 +     * for text nobody can see — pure dead chrome, and it covers a band
 +     * of the app that the reported keyboard height does not account
@@ -39,11 +39,11 @@ index dee4b19..3a98e95 100644
      self.view.frame = frame;
  }
  
-+/* tulip5: the current keyboard height in view points, readable from C.
++/* tulip2: the current keyboard height in view points, readable from C.
 + * SDL keeps this per view controller and offers no API; surfer's hal
 + * needs it to shrink its view into the space the keyboard leaves. */
 +int SDL_tulip_kb_height_pt = 0;
-+/* tulip5: the keyboard frame's TOP in view points — the space above it
++/* tulip2: the keyboard frame's TOP in view points — the space above it
 + * is what a view can actually use. iOS 26's floating keyboard makes
 + * "height" understate the real footprint (the panel floats inset with
 + * a gap), so the consumer should prefer this. 0 = no keyboard. */

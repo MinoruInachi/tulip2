@@ -12,7 +12,7 @@
  *     c_nes.pad(bits)             latch controller 1
  *     c_nes.reset()  .stop()  .running()
  *
- * `frame` runs one NES frame per call and RETURNS, because tulip5's host owns
+ * `frame` runs one NES frame per call and RETURNS, because tulip2's host owns
  * the loop -- an app that sat in its own while() is an app nothing else can
  * run beside (CLAUDE.md, "The host owns the loop"). One call per surfer frame
  * is also what makes the 60 fps lock the app's business: the NES's own frame

@@ -7,7 +7,7 @@ forty lines, and every one of them is explained below.
 
 ## 1. Start Tulip
 
-Open the Tulip 2 app on your Mac ([download it](https://tulip5-firmware.vercel.app/tulip5-macos.zip)), or go to
+Open the Tulip 2 app on your Mac ([download it](https://tulip2-firmware.vercel.app/tulip2-macos.zip)), or go to
 [tulip.computer/2](https://tulip.computer/2) in a browser, or start
 `tulip2.exe` on Windows or the AppImage on Linux. You land at a Python
 prompt.
@@ -158,6 +158,6 @@ it.
   the launcher and on the task bar.
 - **Share it.** `world.upload("firstapp")` puts it on TULIP WORLD, where
   anyone can download and run it.
-- **Everything else** is in [the Tulip 2 API](tulip5_api.md): widgets,
+- **Everything else** is in [the Tulip 2 API](tulip2_api.md): widgets,
   sound, MIDI, saving data, high scores, timers and more.
 - **Or just ask.** Open `friend` and describe the app you want.

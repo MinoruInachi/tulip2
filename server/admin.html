@@ -104,7 +104,7 @@
 
 <header>
   <div class="top">
-    <h1>tulip 5 admin</h1>
+    <h1>tulip 2 admin</h1>
     <span class="s" id="stats">&hellip;</span>
     <span class="grow"></span>
     <span class="s"><input type="checkbox" id="live" checked> live</span>
@@ -222,7 +222,7 @@ async function act(fn) {
 // typing it — friend's own reason for moving generation detail onto its
 // own page, applied to an editor.
 let editing = null;
-let tab = localStorage.getItem("tulip5-admin-tab") || "friend";
+let tab = localStorage.getItem("tulip2-admin-tab") || "friend";
 let data = {};          // what the current tab last loaded
 let q = "";             // the current tab's search box, if it has one
 
@@ -245,7 +245,7 @@ function drawTabs() {
     b.onclick = () => {
       if (tab === t.id) return;
       tab = t.id; q = ""; editing = null;
-      localStorage.setItem("tulip5-admin-tab", tab);
+      localStorage.setItem("tulip2-admin-tab", tab);
       draw();
     };
     nav.appendChild(b);

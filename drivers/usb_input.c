@@ -1,4 +1,4 @@
-/* tulip5 USB-host input driver. Reads USB HID keyboards, XInput
+/* tulip2 USB-host input driver. Reads USB HID keyboards, XInput
  * gamepads and USB-MIDI devices (raw usb_host API, no managed
  * components — builds inside the MicroPython esp32 port) and pushes
  * ABSTRACT input onward: keyboards -> surf_key_event /

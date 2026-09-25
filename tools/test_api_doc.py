@@ -1,4 +1,4 @@
-"""Every call docs/tulip5_api.md documents, actually executed.
+"""Every call docs/tulip2_api.md documents, actually executed.
 
 Run by `make test-api`. A doc whose examples do not run is worse than no
 doc — it is a doc you stop trusting, and then stop reading. Writing this
@@ -457,7 +457,7 @@ ok("net.poll", lambda: net.poll())
 ok("net.pending", lambda: net.pending())
 
 # ---- and every name the doc mentions, read out of the markdown itself
-DOC = sys.argv[1] if len(sys.argv) > 1 else "docs/tulip5_api.md"
+DOC = sys.argv[1] if len(sys.argv) > 1 else "docs/tulip2_api.md"
 md = ""
 try:
     md = open(DOC).read()

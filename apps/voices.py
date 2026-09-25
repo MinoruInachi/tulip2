@@ -19,7 +19,7 @@ import ui
 # it. surfer.init() below still takes the physical ui.H.
 W, H = ui.W, ui.APP_H
 
-# tulip5's UI faces, surfer built-ins by name (see tulip.py): Adobe X11
+# tulip2's UI faces, surfer built-ins by name (see tulip.py): Adobe X11
 # Helvetica, a real bitmap face at each designed size.
 FONT_SMALL, FONT_BIG = ui.FONT_SMALL, ui.FONT_BIG
 KB_Y = 380                    # keyboard occupies KB_Y..H

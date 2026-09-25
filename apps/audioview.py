@@ -82,7 +82,7 @@ PANE_H = (H - TAB_H - 12) // 2
 MID = PANE_H // 2              # the zero line, in every view that has one
 
 # THE BLOCK IS ASKED FOR, NEVER WRITTEN DOWN: it is a build flag
-# (BLOCK_SIZE_BITS, 128 samples on every tulip5 target) and the timeline
+# (BLOCK_SIZE_BITS, 128 samples on every tulip2 target) and the timeline
 # views turn c_amy.blocks() into pixels through it -- a literal 256 here
 # scrolled ten seconds of audio across the pane in five.
 BLOCK = c_amy.limits().get("block", 256) if c_amy else 256

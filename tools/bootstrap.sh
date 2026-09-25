@@ -1,12 +1,12 @@
 #!/bin/sh
-# Check out exactly the submodules tulip5 builds with, and not the
+# Check out exactly the submodules tulip2 builds with, and not the
 # twenty-four it does not.
 #
 # `git clone --recursive` is the obvious command and it is 767 MB wrong.
 # amy and surfer have no submodules of their own, so all of that
 # recursion is micropython's: it carries 26, one per family of board it
 # supports, and the big ones are renesas/fsp (218 MB), btstack (107),
-# tinyusb (52) and the alif security toolkit (51). tulip5 builds three
+# tinyusb (52) and the alif security toolkit (51). tulip2 builds three
 # ports and between them they want THREE entries off that list:
 #
 #   lib/micropython-lib   frozen manifests resolve require() out of it.
@@ -16,7 +16,7 @@
 #                         dht, upysh and friends -- both of which our own
 #                         manifests include -- so `make mac` and
 #                         `make esp32-p4x` fail without it. (`make web`
-#                         does not need it: bindings/tulip5/web's
+#                         does not need it: bindings/tulip2/web's
 #                         manifest has no require() in it.)
 #   lib/berkeley-db-1.xx  ports/unix names it unconditionally, for btree.
 #   lib/mbedtls           the unix STANDARD variant enables SSL, and

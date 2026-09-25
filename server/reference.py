@@ -209,7 +209,7 @@ REFERENCE TOOLS — use them before writing, do not guess an API.
 - read_reference(path)              read one file
 
 Categories: apps (complete working Tulip apps — the best answer to "how
-do I do this"), api (docs/tulip5_api.md, every call in it executed by a
+do I do this"), api (docs/tulip2_api.md, every call in it executed by a
 test), lib (the modules an app imports: ui, surfer usage, synth, midi,
 appdata, appicon), amy_docs (the AMY synth engine: synth.md is the API
 — every send() kwarg, the coefficient dicts, envelopes, filters),

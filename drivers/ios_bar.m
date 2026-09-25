@@ -14,7 +14,7 @@
  * a phone exactly where there is least room. This is HOST chrome, like
  * the web build's MIDI strip: it sits outside the machine's screen, at
  * the device's own resolution, and it reports its height so the view
- * fits above it. tulip5 owns it, which is also the boundary rule —
+ * fits above it. tulip2 owns it, which is also the boundary rule —
  * surfer is a UI library and knows nothing about iOS chrome.
  *
  * The exported ints are the whole interface to the rest of the system:
@@ -40,7 +40,7 @@
  * iOS knowledge and this file needs no surfer changes. */
 int surf_host_chrome_q16 = 0;
 int surf_host_ctrl_latch = 0;
-/* ...and two of tulip5's own, polled from Python by c_ios. */
+/* ...and two of tulip2's own, polled from Python by c_ios. */
 int tulip_ios_pad_taps = 0;
 int tulip_ios_reboot_asked = 0;
 /* ...and the one main_ios.c reads: the machine is going round again

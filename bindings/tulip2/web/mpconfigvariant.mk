@@ -1,6 +1,6 @@
-# tulip5's "web" variant of micropython's webassembly port: tulip mode in
+# tulip2's "web" variant of micropython's webassembly port: tulip mode in
 # a canvas, on a filesystem that survives a reload. Built by `make web`
-# from the tulip5 repo root — the make-side twin of what bindings/tulip5/
+# from the tulip2 repo root — the make-side twin of what bindings/tulip2/
 # micropython.mk does for the desktop.
 #
 # Read by surfer's bindings/surfer/micropython.mk to pick its emscripten

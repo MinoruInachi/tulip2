@@ -11,13 +11,13 @@
 // The first device is the clock master; the second gets drift
 // compensation. The aggregate's input channels are the first device's
 // followed by the second's, in each device's own order. It is not
-// private, so any process (sounddevice) sees it as "tulip5 bench agg"
+// private, so any process (sounddevice) sees it as "tulip2 bench agg"
 // until `destroy`. Both devices should be at the same sample rate.
 #import <CoreAudio/CoreAudio.h>
 #import <Foundation/Foundation.h>
 
-#define AGG_UID  @"com.tulip5.bench.agg"
-#define AGG_NAME @"tulip5 bench agg"
+#define AGG_UID  @"com.tulip2.bench.agg"
+#define AGG_NAME @"tulip2 bench agg"
 
 static NSString *uid_for(NSString *part) {
     AudioObjectPropertyAddress a = {kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};

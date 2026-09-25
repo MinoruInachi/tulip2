@@ -116,6 +116,6 @@ jobs:
         # fallback, and it is how you check what CI actually produced.
         uses: actions/upload-artifact@v4
         with:
-          name: tulip5-web
+          name: tulip2-web
           path: build/web/
           retention-days: 2

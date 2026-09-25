@@ -6,7 +6,7 @@
 #
 # The drawer is LittleFS, MicroPython's own first-boot format, because it
 # survives a crash mid-write and FAT on raw flash does not. One still on
-# FAT (the fortnight tulip5 formatted it that way, for USB sharing) says
+# FAT (the fortnight tulip2 formatted it that way, for USB sharing) says
 # so once on the serial port; usbdisk.convert() moves it, files kept --
 # a person's call, never made here (python/usbdisk.py).
 try:

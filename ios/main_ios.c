@@ -1,4 +1,4 @@
-/* Tulip 5 on iOS — the app's entry point, and all of it.
+/* Tulip 2 on iOS — the app's entry point, and all of it.
  *
  * SDL owns app startup on iOS: nothing SDL can run before
  * UIApplicationMain, so main() hands straight to SDL_UIKitRunApp, which

@@ -1,7 +1,7 @@
 /* Incoming MIDI: AMY's hook -> a ring -> c_amy.midi_in().
  *
  * ONE copy, included by both drivers, because this is exactly the shape
- * of bug tulip5 has already paid for once: ctrl+letter worked on the mac
+ * of bug tulip2 has already paid for once: ctrl+letter worked on the mac
  * and not on the device for months because the two input paths were two
  * pieces of code that agreed only by accident. A MIDI controller that
  * moves a knob on the desktop and not on the panel would be the same

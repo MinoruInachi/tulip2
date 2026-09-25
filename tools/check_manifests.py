@@ -4,7 +4,7 @@ Three lists have to agree about what an app is, and nothing made them:
 
   apps/<name>.py                 the file
   boards/*/manifest.py           what the device build freezes
-  bindings/tulip5/web/manifest.py    ...and the browser build
+  bindings/tulip2/web/manifest.py    ...and the browser build
   ui.FROZEN_APPS                 what the LAUNCHER will show
 
 The launcher decides by reading a module's source for `(ui.App)` —
@@ -31,7 +31,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 
-MANIFESTS = ["bindings/tulip5/web/manifest.py",
+MANIFESTS = ["bindings/tulip2/web/manifest.py",
              "bindings/tulip_manifest.py"]
 for board in sorted(os.listdir(os.path.join(REPO, "boards"))):
     p = "boards/%s/manifest.py" % board

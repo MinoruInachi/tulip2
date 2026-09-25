@@ -1,8 +1,8 @@
-/* nes_host.c -- the platform layer nofrendo calls "osd", written for tulip5.
+/* nes_host.c -- the platform layer nofrendo calls "osd", written for tulip2.
  *
  * It replaces the vendored tree's esp32/osd.c and esp32/video_audio.c, which
  * between them wanted an SD card, a FreeRTOS video task, an ILI9341 and an
- * Odroid gamepad. None of that exists here: tulip5 hands the emulator a ROM
+ * Odroid gamepad. None of that exists here: tulip2 hands the emulator a ROM
  * already in memory, runs one frame per surfer frame from the host loop, and
  * takes the picture as RGB565 pixels written straight into an image surfer
  * composites.
@@ -145,7 +145,7 @@ static void vd_custom_blit(bitmap_t *bmp, int num_dirties, rect_t *dirty_rects)
 }
 
 static viddriver_t tulip_driver = {
-    "tulip5/surfer",  /* name */
+    "tulip2/surfer",  /* name */
     vd_init,          /* init */
     vd_shutdown,      /* shutdown */
     vd_set_mode,      /* set_mode */
@@ -278,7 +278,7 @@ int  osd_init(void)      { return 0; }
 void osd_shutdown(void)  { }
 
 /* Input is PUSHED here (nes_host_pad) rather than pulled, because the keys
- * belong to whatever app is on screen and only tulip5 knows which that is --
+ * belong to whatever app is on screen and only tulip2 knows which that is --
  * the same rule the key queue follows everywhere else in this repo. */
 void osd_getinput(void)  { }
 void osd_getmouse(int *x, int *y, int *button)
@@ -312,7 +312,7 @@ int   osd_makesnapname(char *filename, int len) { (void)filename; (void)len; ret
 int osd_main(int argc, char *argv[]) { (void)argc; (void)argv; return 0; }
 
 /* ------------------------------------------------------------- the stubs -- */
-/* Four of the vendored tree's files are not in tulip5's build, and what the
+/* Four of the vendored tree's files are not in tulip2's build, and what the
  * files we DO build still expect from them lives here:
  *
  *   nofrendo.c        owns main() and a cart-swapping loop we replaced
@@ -325,7 +325,7 @@ int osd_main(int argc, char *argv[]) { (void)argc; (void)argv; return 0; }
  *
  * Save states are the one real feature lost here, and they are lost because
  * the vendored implementation is an SD-card path and a display lock rather
- * than anything about the NES. Doing them properly on tulip5 means writing
+ * than anything about the NES. Doing them properly on tulip2 means writing
  * through appdata (python/appdata.py), which is its own job. */
 
 /* Was in esp32/video_audio.c. nes.c reads it once, in nes_emulate_start: true
@@ -343,7 +343,7 @@ void gui_sendmsg(int color, char *format, ...)
 {
     /* Worth having rather than dropping: this is how nofrendo reports an
      * unsupported mapper, and that is the commonest reason a ROM will not
-     * start. It goes to stdout, which on tulip5 is the serial console. */
+     * start. It goes to stdout, which on tulip2 is the serial console. */
     va_list ap;
     (void)color;
     va_start(ap, format);

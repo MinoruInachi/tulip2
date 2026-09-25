@@ -13,7 +13,7 @@ frame from tulip.py's tick and calls the subscribers, on the VM's own
 thread, where running Python is legal. So the API is a callback and the
 mechanism underneath is a poll, and that is not an accident.
 
-A LIST of subscribers, not one slot, because tulip5 runs several apps at
+A LIST of subscribers, not one slot, because tulip2 runs several apps at
 once and a MIDI controller belongs to all of them: amyboard wants CC to
 move its knobs while voices wants notes to play. An app adds on activate
 and removes on quit — or just leaves itself registered, which is fine as

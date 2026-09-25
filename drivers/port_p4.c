@@ -880,7 +880,7 @@ void surfer_port_prepare_image(surf_image *img)
  * rule is what decides it: surfer is a UI library and has no notion of a
  * backlight, while the pin this drives is a fact about THIS board — and
  * a jumpered one at that (GPIO 4, not the stock 26, because 26/27 are
- * the FS-USB PHY the keyboard needs). Hardware is tulip5's side of the
+ * the FS-USB PHY the keyboard needs). Hardware is tulip2's side of the
  * line.
  *
  *   c_panel.brightness()      -> 0.0 .. 1.0

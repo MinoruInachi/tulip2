@@ -1,10 +1,10 @@
 #!/bin/sh
-# Apply tulip5's patches to a pinned submodule, idempotently, at build time.
+# Apply tulip2's patches to a pinned submodule, idempotently, at build time.
 #
 #     tools/apply_patches.sh micropython patches/micropython
 #
 # The submodules are pinned and nothing is ever COMMITTED inside them, so
-# a fix tulip5 needs before upstream has it lives here as a diff and is
+# a fix tulip2 needs before upstream has it lives here as a diff and is
 # put into the submodule's working tree by every build that compiles it.
 # Each patch is one of three things, and the script says which:
 #

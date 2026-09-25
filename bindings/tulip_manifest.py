@@ -14,8 +14,8 @@
 # two callers with different roots. MicroPython's manifest reader chdirs
 # into the directory of each manifest it includes
 # (tools/manifestfile.py: `os.chdir(os.path.dirname(manifest_path))`),
-# so `../apps` here means tulip5/apps whether the including manifest
-# lives in boards/TULIP_P4/ or in bindings/tulip5/web/ — no $(BOARD_DIR),
+# so `../apps` here means tulip2/apps whether the including manifest
+# lives in boards/TULIP_P4/ or in bindings/tulip2/web/ — no $(BOARD_DIR),
 # no options, nothing for a third target to get wrong.
 #
 # WHAT IS *NOT* HERE is what genuinely differs, and it is only three

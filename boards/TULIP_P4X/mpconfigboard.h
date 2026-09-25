@@ -4,7 +4,7 @@
 #include "../TULIP_P4/mpconfigboard.h"
 
 #undef MICROPY_HW_BOARD_NAME
-#define MICROPY_HW_BOARD_NAME "tulip5 (ESP32-P4X-Function-EV)"
+#define MICROPY_HW_BOARD_NAME "tulip2 (ESP32-P4X-Function-EV)"
 
 #undef MICROPY_HW_MCU_NAME
 #define MICROPY_HW_MCU_NAME   "ESP32P4 rev3"

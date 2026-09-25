@@ -138,7 +138,7 @@ async function main() {
     return 0;
   }
   const srv = await serve();
-  const profile = join("/tmp", "tulip5-web-test-profile");
+  const profile = join("/tmp", "tulip2-web-test-profile");
   const proc = spawn(chrome, [
     "--headless=new",
     "--remote-debugging-port=" + CDP_PORT,

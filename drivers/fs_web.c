@@ -1,6 +1,6 @@
 /* The user filesystem in the browser: emscripten's IDBFS, so files
  * survive a reload. This is tulipcc's approach (tulip/web/main.c), moved
- * out of the host's C main and into a module tulip5 can call.
+ * out of the host's C main and into a module tulip2 can call.
  *
  * The whole thing exists because emscripten's default MEMFS is RAM: a
  * file written at the Tulip prompt is gone on refresh. IDBFS is the same

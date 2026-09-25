@@ -16,7 +16,7 @@ import edit
 import vt
 from tulip_pye import pye_edit
 
-OUT = "/tmp/tulip5_edit_test"
+OUT = "/tmp/tulip2_edit_test"
 FILE = OUT + "/test.txt"
 
 fails = []
@@ -471,7 +471,7 @@ check("...as does a dragged view", agrees(), True)
 ed5.pin_top = False
 t5.close()
 
-# ...and TWO editors alternating, which is tulip5's case and not pye's.
+# ...and TWO editors alternating, which is tulip2's case and not pye's.
 # Upstream is one editor with several slots sharing one terminal; here
 # every edit() is its own app with its own vt.Terminal and its own grid,
 # and switching between them does not redraw(). Editor.scrbuf being

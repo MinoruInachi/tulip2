@@ -1,5 +1,5 @@
-# tulip5's usermod fragment for iOS — the make-side sibling of
-# bindings/tulip5/micropython.mk, with three differences: SDL2 is the
+# tulip2's usermod fragment for iOS — the make-side sibling of
+# bindings/tulip2/micropython.mk, with three differences: SDL2 is the
 # static library ios/build.sh compiles from source (homebrew's dylib is
 # a mac binary), surfer is the per-flavor libsurfer archive from the
 # same script, and the link pulls the iOS frameworks SDL and miniaudio
@@ -9,10 +9,10 @@
 # the price CLAUDE.md's "one manifest" section already names for lists
 # that cannot include each other.
 
-TULIP5   := $(abspath $(USERMOD_DIR)/../..)
-SURFER   := $(TULIP5)/surfer
-AMY      := $(TULIP5)/amy
-IOSB     := $(TULIP5)/build/ios
+TULIP2   := $(abspath $(USERMOD_DIR)/../..)
+SURFER   := $(TULIP2)/surfer
+AMY      := $(TULIP2)/amy
+IOSB     := $(TULIP2)/build/ios
 IOS_FLAVOR ?= sim
 SDL2B    := $(IOSB)/sdl2/build-$(IOS_FLAVOR)
 
@@ -29,14 +29,14 @@ CFLAGS_USERMOD += -I$(SURFER)/include -I$(SURFER)/src/hal/sdl \
 # The C half carries the module and its QSTRs and rides the usermod
 # path; the UIKit half is prebuilt by ios/build.sh, the macos_midi.m
 # treatment, because MP's build compiles .c only.
-SRC_USERMOD_C += $(TULIP5)/drivers/ios_ui.c
+SRC_USERMOD_C += $(TULIP2)/drivers/ios_ui.c
 
 # ---- the NES, same list as the desktop ----
-NOFRENDO := $(TULIP5)/drivers/nofrendo
-SRC_USERMOD_C += $(TULIP5)/drivers/nes.c
-SRC_USERMOD_C += $(TULIP5)/drivers/fire.c
-SRC_USERMOD_C += $(TULIP5)/drivers/shade.c
-CFLAGS_USERMOD += -I$(NOFRENDO)/include -I$(TULIP5)/drivers
+NOFRENDO := $(TULIP2)/drivers/nofrendo
+SRC_USERMOD_C += $(TULIP2)/drivers/nes.c
+SRC_USERMOD_C += $(TULIP2)/drivers/fire.c
+SRC_USERMOD_C += $(TULIP2)/drivers/shade.c
+CFLAGS_USERMOD += -I$(NOFRENDO)/include -I$(TULIP2)/drivers
 SRC_USERMOD_C += \
 	$(NOFRENDO)/bitmap.c \
 	$(NOFRENDO)/log.c \
@@ -52,7 +52,7 @@ SRC_USERMOD_C += \
 	$(NOFRENDO)/nes/mmclist.c \
 	$(wildcard $(NOFRENDO)/mappers/*.c) \
 	$(wildcard $(NOFRENDO)/sndhrdw/*.c) \
-	$(TULIP5)/drivers/nes_host.c
+	$(TULIP2)/drivers/nes_host.c
 
 # ---- AMY, same list as the desktop, minus miniaudio (below) ----
 AMY_SRC := \
@@ -83,7 +83,7 @@ AMY_SRC := \
 # macos_midi.m treatment. No QSTRs in either, so both are safe outside
 # the QSTR scan.
 SRC_USERMOD_C += $(addprefix $(AMY)/src/, $(AMY_SRC))
-SRC_USERMOD_C += $(TULIP5)/drivers/amy_desktop.c
+SRC_USERMOD_C += $(TULIP2)/drivers/amy_desktop.c
 SRC_USERMOD_C += $(AMY)/build/drums_bin.c
 
 # -DMACOS is amy_midi.h's switch to the HOST MIDI layer (macos_midi.m,

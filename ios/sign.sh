@@ -1,5 +1,5 @@
 #!/bin/sh
-# Development-sign build/ios/app-dev/"Tulip 5.app" so a real iPhone or
+# Development-sign build/ios/app-dev/"Tulip 2.app" so a real iPhone or
 # iPad will run it. The certificate, provisioning profile and
 # entitlements all come from ONE xcodebuild of ios/shell — a minimal
 # Xcode project whose only job is automatic signing: with an Apple ID
@@ -9,14 +9,14 @@
 # is rebuilt only when its products are missing; delete
 # build/ios/shell-build to force a refresh (profiles last a year).
 set -e
-TULIP5=$(cd "$(dirname "$0")/.." && pwd)
-IOSB=$TULIP5/build/ios
-APP="$IOSB/app-dev/Tulip 5.app"
+TULIP2=$(cd "$(dirname "$0")/.." && pwd)
+IOSB=$TULIP2/build/ios
+APP="$IOSB/app-dev/Tulip 2.app"
 SHELLB=$IOSB/shell-build
 TEAM_ID=${TEAM_ID:-Y6CQ3JU8G4}
 
 if [ ! -f "$SHELLB/Debug-iphoneos/Shell.app/embedded.mobileprovision" ]; then
-    xcodebuild -project "$TULIP5/ios/shell/Shell.xcodeproj" -target Shell \
+    xcodebuild -project "$TULIP2/ios/shell/Shell.xcodeproj" -target Shell \
         -sdk iphoneos -configuration Debug \
         -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
         SYMROOT="$SHELLB" OBJROOT="$SHELLB/obj" \

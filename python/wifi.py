@@ -16,7 +16,7 @@ there is nothing to connect, so `supported()` is False and everything
 below is a no-op that reports "on".
 
 **CONNECT DOES NOT BLOCK, AND THAT IS THE WHOLE DESIGN.** Associating
-plus DHCP takes seconds, and tulip5's host owns the frame loop — an app
+plus DHCP takes seconds, and tulip2's host owns the frame loop — an app
 builds its UI and returns, and `tulip.py` drives `ui.tick()` sixty times
 a second. A `while not wlan.isconnected(): sleep(1)` would freeze the
 panel, the task bar and every other running app for the duration. So

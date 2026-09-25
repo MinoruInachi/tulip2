@@ -26,7 +26,7 @@
  *   the PCM9211 and declines cleanly when no shell is wired.
  *   Ear-verified 2026-07-21: notes out the jack + MIDI IN.
  *
- * Either way this is the clean-room tulip5 replacement for tulipcc's
+ * Either way this is the clean-room tulip2 replacement for tulipcc's
  * amy_connector.c; AMY itself is the pinned amy/ submodule, unmodified.
  * The matching I2S code inside amy is chosen by amy_i2s.c (the shell
  * needs amy's AMYBOARD slave path; AMY_PROTO uses the default master
@@ -1574,7 +1574,7 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_get_synth_commands_obj, 1, 2,
                                            c_amy_get_synth_commands);
 
 #ifdef AMY_SEQPROF
-/* TEMPORARY (tulip5): read the message-path instrumentation in amy.
+/* TEMPORARY (tulip2): read the message-path instrumentation in amy.
  * Returns ((name, calls, cycles), ...) plus the CPU MHz so Python can
  * turn cycles into microseconds, and the unit so a desktop build's
  * microsecond counters are never read as cycles. Not for merge. */

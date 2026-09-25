@@ -1,4 +1,4 @@
-# Building the tulip5 bench
+# Building the tulip2 bench
 
 How to wire an ESP32-P4X Function EV Board into the machine this repo is
 developed against: panel and touch, USB host for a keyboard and a
@@ -24,7 +24,7 @@ discovers them at runtime.
 | **ESP32-P4X-Function-EV-Board** | chip rev v3.x | `make esp32-p4x`. A rev v1.x board is also supported (`make esp32-p4`) but **the images are not interchangeable** and it needs a different IDF — see §7 |
 | the kit's **1024x600 MIPI-DSI panel** | | with the GT911 capacitive touch it ships with |
 | **PCM5102A** I2S DAC breakout | | audio out. The driver header says PCM5101; they are the same family and the same wiring |
-| **PCM1808** I2S ADC breakout | | audio in. Optional — nothing in tulip5 requires it, and audio-in is still unverified on this rig |
+| **PCM1808** I2S ADC breakout | | audio in. Optional — nothing in tulip2 requires it, and audio-in is still unverified on this rig |
 | **MIDI FeatherWing** (Adafruit) | 3V3 | MIDI in and out on DIN sockets |
 | a **USB hub** | | so a keyboard and a gamepad can be plugged in at once |
 | 2x dupont jumpers | | the one modification, §2 |
@@ -40,7 +40,7 @@ works properly without it.
 
 The EV board wires the panel's backlight and reset to **GPIO 26 and 27**.
 Those two pins are the **Full-Speed USB OTG PHY** (D− and D+), and the
-FS port is the one tulip5 runs USB host on — because a hub enumerating
+FS port is the one tulip2 runs USB host on — because a hub enumerating
 at Full Speed needs no Transaction Translator, and **IDF still has no TT
 layer even at 6.0**, so a Full-Speed keyboard behind a High-Speed hub is
 simply impossible.
@@ -408,8 +408,8 @@ The two board revisions need **different IDF versions** and produce
 | `make esp32-p4` | rev v1.x | v5.5.1 | 360 MHz |
 
 ```bash
-git clone https://github.com/shorepine/tulip5
-cd tulip5
+git clone https://github.com/shorepine/tulip2
+cd tulip2
 make submodules   # not `clone --recursive` — see the README
 ```
 

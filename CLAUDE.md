@@ -1,19 +1,23 @@
-# CLAUDE.md — tulip5
+# CLAUDE.md — tulip2
 
-tulip5 is the Tulip "OS" and application layer: boot, the on-screen REPL,
+tulip2 is the Tulip "OS" and application layer: boot, the on-screen REPL,
 the app model, filesystem, settings, apps. It composes three submodules:
 
-**THE PRODUCT IS CALLED TULIP 2; "tulip5" IS THE INTERNAL NAME.** tulip5
-is the hardware revision and stays the name of the repo, the directories
-(`bindings/tulip5/`, `docs/tulip5_api.md`), the Makefile, the bundle
-identifier, the release asset names, the Vercel and Railway projects and
-the prefs paths -- renaming any of those breaks a deploy or strands
-somebody's saved settings for no visible gain. Everything a PERSON sees
-says Tulip 2: the boot banner, window and page titles (`SURFER_WINDOW_TITLE`
-in `bindings/tulip5/micropython.mk`; SDL writes it into `document.title`
-on web, which is how the web build once came up titled "surfer"),
-`Tulip 2.app`, the USB and Bluetooth device names, docs and the README.
-The iOS build under `ios/` is parked and was left as it was.
+**IT IS CALLED TULIP 2, INSIDE AND OUT.** It was `tulip5` internally
+(the hardware revision) with "Tulip 2" on everything a person saw, and on
+2026-09-25 the split went: the repo (`shorepine/tulip2`), the
+directories (`bindings/tulip2/`, `docs/tulip2_api.md`), the bundle
+identifier (`computer.tulip.tulip2`), the release assets
+(`tulip2-macos.zip`...), the Vercel projects and domains
+(`tulip2-web`, `tulip2-firmware`), `TULIP2_ADMIN_TOKEN`. The update
+check moved with a HARD CUT: a Tulip built before then asks
+`tulip5-firmware.vercel.app`, which no longer publishes, and is updated
+by hand once. One name stayed on purpose: the user drawer is still
+`tulipcc2`, since renaming it strands everybody's files. Window and
+page titles come from `SURFER_WINDOW_TITLE` in
+`bindings/tulip2/micropython.mk` (SDL writes it into `document.title`
+on web, which is how the web build once came up titled "surfer").
+The iOS build under `ios/` is parked.
 
 - `surfer/` — widgets, drawing, MicroPython UI API. Has its own CLAUDE.md
   and DESIGN.md; those rules govern any change made there.
@@ -25,11 +29,11 @@ The iOS build under `ios/` is parked and was left as it was.
 Application-layer code goes HERE, not in surfer. surfer is a UI library:
 node types, widgets, text, hal backends, the `surfer` Python module. If a
 change is about how Tulip-the-computer behaves — app launching/switching,
-boot, storage, audio wiring, the REPL experience — it belongs in tulip5.
+boot, storage, audio wiring, the REPL experience — it belongs in tulip2.
 When a task seems to need surfer changes, the test is: "would a non-Tulip
 user of surfer want this?" If no, find a way to do it on top of surfer's
 Python API instead. Submodule bumps are fine; drive-by feature additions to
-surfer from a tulip5 task are not — ask first.
+surfer from a tulip2 task are not — ask first.
 
 ## The filesystem
 
@@ -59,7 +63,7 @@ python/   the environment: tulip, ui, synth, midi, fs, pysh, vt, edit,
 apps/     what a user runs — and what the launcher lists
 worldapps/ apps that live on TULIP WORLD instead of shipping (below)
 drivers/  the C hardware layer (device + desktop + web)
-bindings/ tulip5's own MicroPython builds (desktop mk, web variant)
+bindings/ tulip2's own MicroPython builds (desktop mk, web variant)
 boards/   the P4 board defs
 tools/    generators and the headless editor test
 ```
@@ -1079,7 +1083,7 @@ is booted by its host page) and the two benchmarks, which measure a
 board. Paths in it are relative to ITSELF, which is what lets one list
 serve two callers with different roots: MicroPython's manifest reader
 chdirs into each included manifest's directory, so `../apps` means the
-same thing from `boards/TULIP_P4/` and from `bindings/tulip5/web/`.
+same thing from `boards/TULIP_P4/` and from `bindings/tulip2/web/`.
 
 It is one file because the two lists had silently diverged, and **the
 desktop is structurally unable to notice**: `make mac` freezes nothing —
@@ -1126,7 +1130,7 @@ line are identical buttons, and six of them is a bar nobody can use.
 All eight apps are converted: fontshow, gamma9001, voices, parallax, and
 the four demos (space, forest, padtest, pulse) copied out of surfer's
 examples — CLAUDE.md always said that layer would migrate here; surfer
-keeps its own copies for its own repl. `widgets` is tulip5's own: every
+keeps its own copies for its own repl. `widgets` is tulip2's own: every
 widget the `surfer` module exposes, on FIVE TABS, each under a live
 readout of what its callback reported — a specimen sheet that doubles as
 a manual test, since a widget that stops reporting stops moving a number.
@@ -1164,7 +1168,7 @@ cut through the middle. Both are laid out from MEASURED label heights
 now (a MID label is 22px, a SMALL one 17) rather than eyeballed.
 
 Two things it learned the hard way, both now in `synth`'s remit: AMY's
-sequencer slots are a ceiling tulip5 sets (1024 — see below) and a tag at
+sequencer slots are a ceiling tulip2 sets (1024 — see below) and a tag at
 or above it is
 REJECTED with a printed complaint rather than an error (the first version
 hand-picked 256 and played nothing), and AMY clamps the filter's floor
@@ -1196,7 +1200,7 @@ included. A line typed while gated is refused with the same message —
 `say_you` never runs, so the refusal cannot be mistaken for a request.
 
 **It writes apps.** `server/` is the other half — a FastAPI service that
-prompts a model with surfer's and tulip5's own reference docs, and hands
+prompts a model with surfer's and tulip2's own reference docs, and hands
 back a folder: `myapp/main.py`, plus `myapp/assets.py` when the app uses
 art. The answer arrives LATER than the call, because an app may not sit
 and wait for a socket: `net.py`'s non-blocking fetch is the shape — send,
@@ -1880,7 +1884,7 @@ vendored inside surfer — 39,713 sprites under a 20 KB ceiling, no 3D —
 and the path scheme is identical for every file that copy had, which is
 what carried all the ids (path hashes) and 38k vision labels across
 unchanged. The library reaches a Tulip ONLY through atlas and friend;
-tulip5's own build-time bakes (cards, icons, pipes) read
+tulip2's own build-time bakes (cards, icons, pipes) read
 `assets/kenney-picks/`, ~900 files vendored small so CI needs no
 network and no 300 MB clone. `tools/gen_kenney3d_index.py` indexes a
 LOCAL checkout (`build/kenney-repo`); `kind=3d` on
@@ -1910,7 +1914,7 @@ Four decisions, each load-bearing:
   same either way, so atlas does not have to know which library a
   model came from. The same report's "brighter over there" was
   surfer's lighting multiplying sRGB bytes raw — fixed in surfer with
-  a gamma-lifted light factor, no tulip5 code involved; see surfer's
+  a gamma-lifted light factor, no tulip2 code involved; see surfer's
   CLAUDE.md.
 - **THE TILES ARE RENDERED ON THE MACHINE**, because the machine has
   the rasterizer and the server does not: a full 28-cell page of models
@@ -3250,7 +3254,7 @@ The shape is three files and the split is the point:
 | | |
 |---|---|
 | `drivers/nofrendo/` | the emulator, with no platform in it |
-| `drivers/nes_host.c` | nofrendo's "osd" hooks, answered for tulip5. Knows nothing about MicroPython or surfer |
+| `drivers/nes_host.c` | nofrendo's "osd" hooks, answered for tulip2. Knows nothing about MicroPython or surfer |
 | `drivers/nes.c` | `c_nes` — the only file that knows about either |
 
 That middle layer is why `tools/nes_harness.c` can exist: the emulator
@@ -3278,7 +3282,7 @@ before a line of binding existed.
   costs the compositor rather than the CPU — and the CPU is the side that
   already has an emulator on it. Zoom is then one attribute, and `+`/`-`
   change it live.
-- **The per-pixel loop is in tulip5, not surfer, and that is the
+- **The per-pixel loop is in tulip2, not surfer, and that is the
   boundary.** The PPU renders palette INDICES and a compositor blits
   COLOURS, so somebody must walk 57k pixels; surfer's rule is no
   per-pixel loops in ITS frame path, and this is the emulator's output
@@ -3597,7 +3601,7 @@ Two bugs found bringing it up, and the first is worth the paragraph:
   `malloc`+`fread` — but left the matching `free()`s in `rom_free()`, so
   quitting freed an interior pointer at ROM+16. It never bit upstream
   because nothing there ever unloaded a cart: the emulator ran until the
-  board rebooted. tulip5 has a red x on every app. The symptom is the one
+  board rebooted. tulip2 has a red x on every app. The symptom is the one
   CLAUDE.md already warns about for sprites outliving their images —
   **MicroPython exits with status 0 and no traceback** — and the only way
   to find it was to bisect the calls by hand, because there is no Python
@@ -3928,7 +3932,7 @@ Three things the class exists to hold, none of which is obvious:
 - **The wire string is gone.** `patch_string="v0w7p3Z"` is amy's patch
   language, and in an app it is a thing nobody can read, nobody can
   lint and everybody copies. `_patch()` builds it through
-  `synth.patch()` — nothing in tulip5 writes an AMY number down, and
+  `synth.patch()` — nothing in tulip2 writes an AMY number down, and
   `w7` for PCM is exactly that with the wire codes on top.
 - **A SAMPLE HAS A ROOT AND IT IS NOT 60.** The library has **26
   different roots**, from 35 to 90 — `Tight HiHat` is 42. `hit()` uses
@@ -4341,7 +4345,7 @@ on the board:
 
 | | |
 |---|---|
-| desktop | `bindings/tulip5/micropython.mk`, beside GAMMA9001 |
+| desktop | `bindings/tulip2/micropython.mk`, beside GAMMA9001 |
 | device | `micropython.cmake`, in the INTERFACE definitions |
 | web ARCHIVE | `AMY_WEB_CFLAGS` in the Makefile |
 | web c_amy | the web branch of `micropython.mk` — `amy_web.c` and `audio_tap.h` size buffers off `AMY_BLOCK_SIZE`, so a usermod built for a different block than the archive it links reads `amy_out_block` short or long, silently |
@@ -4396,7 +4400,7 @@ and what it moved, each of which was an assumption somewhere:
   the per-block fixed cost — on the P4, whose render is PSRAM-bound,
   that is worth a `render_load` look before believing the desktop.
 
-### The sequencer ceiling is tulip5's to set
+### The sequencer ceiling is tulip2's to set
 
 `max_sequencer_tags` is a config field the host fills in, and amy's own
 default of 256 is just that — a default. `drivers/amy_p4.c` and
@@ -4746,7 +4750,7 @@ was granted. Still unrun on hardware.
 
 ## The editor, and the terminal under it
 
-`edit("file.py")` opens **tulip-pye** (`tulip_pye.py`), tulip5's fork of
+`edit("file.py")` opens **tulip-pye** (`tulip_pye.py`), tulip2's fork of
 robert-hh's Micropython-Editor (MIT) — forked, not vendored, because it is
 expected to diverge; every change is marked `TULIP` in the body. `edit()`
 with no argument gives an empty buffer that asks for a name on save.
@@ -5279,7 +5283,7 @@ pye's command set work at all.
 
 Capture is **per contact** in surfer now, so three fingers on three of
 midicontrol's faders is three independent drags — the panel follows five
-at once. Nothing in tulip5 had to change for it: the widgets are C and
+at once. Nothing in tulip2 had to change for it: the widgets are C and
 dispatch routes each finger to whichever one captured it.
 
 What an app does NOT get is a per-finger `on_touch`. The Python callback
@@ -5379,7 +5383,7 @@ bounded by how often a human saves.
 `sprite.hitboxes` is surfer's native collision-rect API (see surfer's
 CLAUDE.md): boxes authored in the unrotated frame that RIDE the
 transform, `hits()` answering a tuple of hit indices, `.visible` debug
-outlines drawn as real nodes. tulip5's half is the FILE: a `Hitboxes`
+outlines drawn as real nodes. tulip2's half is the FILE: a `Hitboxes`
 tEXt chunk beside the `Animation` one (`anim.tag_hitboxes` /
 `anim.hitboxes`, same container argument, same replace-not-append
 splice), applied automatically by `art.node()` — so boxes drawn once in
@@ -5635,7 +5639,7 @@ reset it — there is no per-session hook to reset it from, since a
 built-in module's `__init__` fires on every import and not once per VM.
 See surfer's CLAUDE.md, "A root pointer dies with the VM". The rule
 below still stands on this side and is the one to design to: **the
-session boundary is `surfer.init()`**, so nothing tulip5 does may reach
+session boundary is `surfer.init()`**, so nothing tulip2 does may reach
 surfer before it.
 
 That window is not theoretical: `ui.py` used to call
@@ -5653,7 +5657,7 @@ Two things worth keeping:
 - **The bisect exonerated the obvious suspect.** surfer's registry rework
   (`b2c22c3f`, wrappers keyed by pool slot) looked like the cause and was
   not: `4cd096b5`, its parent's parent, crashes 5/5 the same way. The bug
-  is as old as `registry_add`; what made it fire was a tulip5 commit
+  is as old as `registry_add`; what made it fire was a tulip2 commit
   (`7339d50`, "chrome follows the house font") adding the first surfer
   call that ran before `surfer.init()`.
 - **Symbolise against the RIGHT rom.** `MEPC` landed at `0x4fc1a59e`,
@@ -5712,7 +5716,7 @@ sketch actually calls, whose own bargain is that a sketch reading CV
 still runs on a laptop and just reads nothing.
 
 The general rule, since `patch_host` is additive and full of these:
-**a compat stand-in for a name tulip5 has not got yet is a name tulip5
+**a compat stand-in for a name tulip2 has not got yet is a name tulip2
 can never quietly grow.** Adding the real one is the fix; the guard then
 skips the stub, which is what makes the patch safe in the first place.
 
@@ -5984,15 +5988,15 @@ gate.
 **BOTH APPS STAY.** cvgate books every edge from Python into the table
 in `amy_p4.c`; cvnote books nothing. Run them one after the other on
 the same scope and the difference is the argument: both are exact, and
-only one of them needs tulip5 to own a scheduler. What cvgate still has
+only one of them needs tulip2 to own a scheduler. What cvgate still has
 that cvnote does not is the MANUAL mode -- a held level on either jack
 -- which is what to reach for when a circuit is the suspect rather than
 the timing.
 
 **`note_output.c` IS A NEW AMY SOURCE AND THREE BUILD LISTS NAME THEM
-ONE BY ONE** (`micropython.cmake`, `bindings/tulip5/micropython.mk` and
+ONE BY ONE** (`micropython.cmake`, `bindings/tulip2/micropython.mk` and
 the desktop `Makefile`'s web archive -- plus the parked iOS build's
-`ios/tulip5ios/micropython.mk`, which nobody keeps in step now).
+`ios/tulip2ios/micropython.mk`, which nobody keeps in step now).
 Leaving it out links with five undefined references rather than failing
 anywhere useful; the same omission bit amy's own Godot and Windows
 builds, and then the iOS list here -- the testflight job failed on the
@@ -6344,7 +6348,7 @@ board: `python/amyworld.py` and `python/amyoled.py`.
 
 **A sketch runs off AMY's SEQUENCER TICK, not off the frame.** tulipcc
 schedules `loop()` with `tulip.seq_add_callback`, a C-side Python
-callback tulip5 has not got, so `Runner.tick()` reads `synth.seq_tick()`
+callback tulip2 has not got, so `Runner.tick()` reads `synth.seq_tick()`
 (48 PPQ) and calls `loop()` once per six ticks elapsed. Three things
 follow and all three are the reason it is done this way rather than off
 a frame counter:
@@ -6401,7 +6405,7 @@ They are copied on OPPOSITE terms, which is the part worth keeping:
   the way tulipcc's is. `drumkit` IS a copy, because nothing generated
   carries its General MIDI column.
 - `python/music.py` is a **straight copy**, because it is pure Python
-  with no tulip, amy or hardware in it and there is no tulip5 table for
+  with no tulip, amy or hardware in it and there is no tulip2 table for
   it to drift against. One change, a plain bug rather than a port:
   `Key.note_in_key` was declared without `self`, so it bound the note to
   `self` and then raised NameError on the `self` in its body — it could
@@ -6412,7 +6416,7 @@ single sketch. It is a MIDI-FILE parser and wants a file to parse, so it
 is left out until something asks for it — and a sketch that needs it
 says so on the status line rather than failing silently.
 
-**`import amyboard` means the BOARD, and tulip5 already owns that name.**
+**`import amyboard` means the BOARD, and tulip2 already owns that name.**
 Importing `apps/amyboard.py` presents a screen, so a sketch's import
 cannot be allowed to find it: the runner puts a shim in
 `sys.modules["amyboard"]` for as long as a sketch is loaded and puts the
@@ -6453,11 +6457,11 @@ the way tulipcc calls it. All of tulipcc's arithmetic is unchanged:
 
 **The host modules are PATCHED ADDITIVELY and never replaced.** Sketches
 reach for `tulip.amy_ticks_ms()` and `midi.add_callback()`, tulipcc's
-spellings of things tulip5 has under other names. `patch_host()` sets
+spellings of things tulip2 has under other names. `patch_host()` sets
 each only if the module has not got one, once — `sys.modules["tulip"]`
 is the running machine, and a stand-in put there would be a machine with
 no console. `add_callback` is the one that is not a rename: tulipcc
-hands a subscriber the raw three bytes, tulip5 hands it a `Message`, so
+hands a subscriber the raw three bytes, tulip2 hands it a `Message`, so
 the wrapper unpacks `m.data` and is remembered by the pair so
 `remove_callback` works.
 
@@ -6794,7 +6798,7 @@ have to reboot to believe is one you stop trusting:
 | time | the zone is device-only for the reason clock.py gives — where the host owns it the row says so and offers nothing. `sync now` returns at once; the answer lands on a later tick |
 | wifi | device only (`prefs.wifi_supported()`); the fields are what `wifi.start()` reads at boot, so saving them and rebooting is how a board joins a network |
 | world | the machine's TULIP WORLD account, moved here from the world app — the token is a PREF beside the wifi password, so this is its drawer. `ui.world_login()` opens this tab from anywhere (a game's "log in to save your high score!"), via `ui.open_settings(page)`: the ask is consumed in `frame()`, not `activate()`, because `present()` on the app already on screen returns early. The account fields are deliberately NOT in `fields` — that dict is saved to prefs wholesale, and a password does not belong in `tulip_settings.py`. Two textinput facts this tab bought, both now in the app's field helper: **surfer's focus flag only draws the caret** — `ti.key()` types regardless, so "feed every field and let focus sort it out" typed each keystroke into all three boxes at once (the app tracks ONE focused field and feeds it alone); and **a tap on the text row is dispatched to the textinput's own C caret handler**, never to a group underneath, so tap-to-focus goes on the textinput AND its plate group (the binding chains a Python on_touch after the caret move) |
-| update | whether a newer Tulip exists, and this machine's way of taking one. The PROTOCOL is `python/update.py` — one GET of the firmware mirror's `latest.json` (https://tulip5-firmware.vercel.app, no-store, written by release.yml every merge), `ui.version_tuple` both sides — and the page is only the asking and showing. **What the action button offers is what THIS machine can do**: web reloads (a reload IS the upgrade there, armed with reboot's two-tap since it loses the same things); a mac running from the .app downloads the notarized zip with a progress bar (net's `progress()`, drawn as ONE image repainted — a rect cannot be resized), verifies the sha, expands it and swaps itself via a /tmp script that waits for the process to die, then `raise SystemExit` — which passes the crash handler's net (it catches Exception, deliberately) and unwinds out of `import tulip`, ending the process the script is watching for. `TULIP_APP_DIR` (exported by launch.sh) is how update.py tells the .app from a `make run` checkout, and its validation is the guard on the DESTRUCTIVE half — nothing less than a real bundle with our binary in it may name itself the swap target. Machines that can only be told a sentence get the sentence with no button (the bar's a-control-that-can-only-do-nothing rule): a checkout git-pulls, a 16 MiB board flashes over USB (no room for A/B — the OTA story above), an iPhone waits on TestFlight. `update.mine()` is `worldnet.built_on` — the upload tag and the update check must never disagree about what version this machine is |
+| update | whether a newer Tulip exists, and this machine's way of taking one. The PROTOCOL is `python/update.py` — one GET of the firmware mirror's `latest.json` (https://tulip2-firmware.vercel.app, no-store, written by release.yml every merge), `ui.version_tuple` both sides — and the page is only the asking and showing. **What the action button offers is what THIS machine can do**: web reloads (a reload IS the upgrade there, armed with reboot's two-tap since it loses the same things); a mac running from the .app downloads the notarized zip with a progress bar (net's `progress()`, drawn as ONE image repainted — a rect cannot be resized), verifies the sha, expands it and swaps itself via a /tmp script that waits for the process to die, then `raise SystemExit` — which passes the crash handler's net (it catches Exception, deliberately) and unwinds out of `import tulip`, ending the process the script is watching for. `TULIP_APP_DIR` (exported by launch.sh) is how update.py tells the .app from a `make run` checkout, and its validation is the guard on the DESTRUCTIVE half — nothing less than a real bundle with our binary in it may name itself the swap target. Machines that can only be told a sentence get the sentence with no button (the bar's a-control-that-can-only-do-nothing rule): a checkout git-pulls, a 16 MiB board flashes over USB (no room for A/B — the OTA story above), an iPhone waits on TestFlight. `update.mine()` is `worldnet.built_on` — the upload tag and the update check must never disagree about what version this machine is |
 | devices | three sections, and only the first is settable. **Tulip USB devices** is what a computer on the GADGET port sees — serial, MIDI ("your computer sees Tulip MIDI ports"), audio out (the Tulip's mix into the computer), audio in (the computer's audio into the mix) and the disk ("mount your Tulip SD card on your computer" — whether MSC is offered; `share` still does the handover) — as checkboxes over the `usb_*` prefs, and under them **Disks**: one row, the SD card (the flash drawer is LittleFS and never shared), with its state and its share / unshare pair — an ACTION rather than a pref (it happens on the tap, and the rows follow the machine on the tab's slow cadence, so a `share` typed at the prompt or an eject on the computer shows here too; two buttons per row with one hidden, since a button's legend is baked); the camera is deliberately not here (it is an app's `tulip.usb_display` window, not a machine setting); the gadget column is the LEFT half of the page and the two reports below are the RIGHT, headed in the MID face; SAVE hands the set to `c_usb.start()`, which rebuilds the descriptor and re-enumerates, so the computer sees the new set without a reboot. **Tulip USB host** lists what is plugged into the Tulip's own host port from `c_usb.host()`, refreshed every half second while the tab is up; a row's fifth element is why a device is idle, today only "the host port is out of channels" — the FS controller's eight, see the usb_input paragraph under Current state. **I2C** is `c_amy.i2c_scan()` on the shell bus and `c_panel.touch()` on the panel's, labelled where the address is known, scanned once on the tab EDGE — a scan is 112 probes and not something to do per frame. Every section degrades to a sentence on a build without the module, so the tab is never blank on the desktop |
 
 There is also a **reboot** button, calling `tulip.reboot()` — the same
@@ -6837,7 +6841,7 @@ grid.set_row(0, "shipped " + surfer.emoji("rocket"))
 Emoji are a surfer FALLBACK FACE — a codepoint no text face carries is
 found in a colour set instead of becoming `'?'` — so they are drawn by
 `label` and `textgrid` exactly like letters, in both proportional and
-fixed-width text, at whatever size the face is. Nothing in tulip5 had to
+fixed-width text, at whatever size the face is. Nothing in tulip2 had to
 learn a second way to draw a picture. surfer's CLAUDE.md has the design.
 
 **`"\U0001F525"` works too and always has.** All three targets are built
@@ -6948,7 +6952,7 @@ it costs 0.1 ms. The image went **7,339,840 -> 6,778,400 bytes**, from
 
 ## Fonts: none live here
 
-Every face tulip5 draws is a **surfer built-in, reached by name** —
+Every face tulip2 draws is a **surfer built-in, reached by name** —
 `surfer.label(s, x, y, c, ui.FONT_BIG)`, `surfer.textgrid(..., ui.FONT_MONO)`.
 This repo bakes nothing, ships no TTF, and freezes no font module;
 surfer's `gen` (already a prerequisite of `mpy` and of the device build)
@@ -7152,7 +7156,7 @@ has to get right:
   swallow is installed at page scope before the wasm has even loaded,
   because the eight megabytes are exactly when a drop is most likely and
   `dropzone()` does not exist yet.
-- **Staging is OUTSIDE the mount** (`/tmp/tulip5-drop`, MEMFS). Inside
+- **Staging is OUTSIDE the mount** (`/tmp/tulip2-drop`, MEMFS). Inside
   it, a `syncfs` landing mid-drop would write a half-handled file into
   IndexedDB and leave it there for the next boot to find, and an orphan
   in the user's own directory is worse than no drop at all. The cost is
@@ -7183,7 +7187,7 @@ normally does.
 file are the easy half.
 
 **MIDI ports and the microphone are the page's business, not Tulip's**,
-so `bindings/tulip5/web/index.html` draws a strip under the canvas: two
+so `bindings/tulip2/web/index.html` draws a strip under the canvas: two
 port menus and an `audio input?` checkbox, the same three controls
 tulipcc's page has. Two things about it:
 
@@ -7290,14 +7294,14 @@ dies errSecInternalComponent), then publishes the set as a GitHub
 Release tagged
 `v<VERSION>` — named off the build_info the binaries CARRY, not
 recomputed, so the release cannot claim a version its contents are
-not. Asset names are version-less (`tulip5-esp32-p4x.zip`,
-`tulip5-macos.zip`, `drums.bin`, `latest.json`) so
+not. Asset names are version-less (`tulip2-esp32-p4x.zip`,
+`tulip2-macos.zip`, `drums.bin`, `latest.json`) so
 `releases/latest/download/<asset>` is a fixed URL per target;
 `latest.json` is the OTA manifest — version, commit, per-target
 sha256/size — and is what a future settings "check for updates" reads.
 Because the repo is PRIVATE (release assets need auth), the publish
 job also MIRRORS the newest set to a second Vercel project,
-`tulip5-firmware` — same account secrets as web.yml, deliberately not
+`tulip2-firmware` — same account secrets as web.yml, deliberately not
 its PROJECT_ID, since a Vercel deploy is an immutable snapshot and
 deploying firmware "into" the web project would replace the site.
 Everything on the mirror is `no-store`: the names are stable and the
@@ -7324,7 +7328,7 @@ its first run: `c_amy.ticks_ms`/`seq_tick` missing here but present in
 the other two drivers (so both card games failed to import — they stir
 those clocks into their shuffle seed), and a stale `import repl` branch
 in voices and parallax, left over from surfer's own web arrangement,
-where tulip5's answer is simply `scr.present()` like every other target.
+where tulip2's answer is simply `scr.present()` like every other target.
 
 And the trap that cost five rebuilds: **MicroPython does not rebuild for
 flag or QSTR changes.** After touching the variant's defines, `rm -rf
@@ -7502,12 +7506,12 @@ obvious command is **767 MB** wrong. amy and surfer have no submodules
 of their own, so every bit of that recursion is micropython's: it
 carries 26, one per family of board it supports, and the weight is
 renesas/fsp (218 MB), btstack (107), tinyusb (52), the alif security
-toolkit (51). tulip5 builds three ports and between them they read
+toolkit (51). tulip2 builds three ports and between them they read
 **three** entries off that list:
 
 | | why |
 |---|---|
-| `lib/micropython-lib` | the frozen manifests resolve `require()` out of it — `ports/unix/variants/manifest.py` wants mip-cmdline and ssl, and `ports/esp32/boards/manifest.py` wants bundle-networking, dht, upysh and the rest. Our own manifests `include()` both, so `make mac` and `make esp32-p4x` fail without it. `make web` does NOT need it: `bindings/tulip5/web/manifest.py` has no `require()` |
+| `lib/micropython-lib` | the frozen manifests resolve `require()` out of it — `ports/unix/variants/manifest.py` wants mip-cmdline and ssl, and `ports/esp32/boards/manifest.py` wants bundle-networking, dht, upysh and the rest. Our own manifests `include()` both, so `make mac` and `make esp32-p4x` fail without it. `make web` does NOT need it: `bindings/tulip2/web/manifest.py` has no `require()` |
 | `lib/berkeley-db-1.xx` | `ports/unix` names it unconditionally, for btree |
 | `lib/mbedtls` | the unix STANDARD variant enables SSL and `extmod/extmod.mk` compiles micropython's own mbedtls — which is why grepping the port Makefile for `GIT_SUBMODULES` misses it. The first cut of the script did exactly that and `make mac` died in `modtls_mbedtls.c`; the list was two until a build said three |
 
@@ -7634,7 +7638,7 @@ texture at load, depth affine in screen space, the doubleSided story) —
 because "draw a small 3D model into an Image" passes the boundary test
 outright: nothing about it is Tulip.
 
-What is TULIP5's is the economy the app demonstrates, and it is the
+What is TULIP2's is the economy the app demonstrates, and it is the
 NES's exactly: each model renders SMALL (160x160, `image_new` with
 `fast=True`) on the app's own frame, one `img.flush()` after the last
 write, `spr.damage()`, and the SPRITE's scale does the enlarging — the
@@ -8717,7 +8721,7 @@ and path prefix, so an API route somewhere else would not get it.
   the one place the two differ.
 
 **ONE SECRET FOR BOTH SERVICES.** `server/adminauth.py` prefers
-`TULIP5_ADMIN_TOKEN` and falls back to the old per-service name
+`TULIP2_ADMIN_TOKEN` and falls back to the old per-service name
 (`FRIEND_ADMIN_TOKEN`, `WORLD_ADMIN_TOKEN`) — not politeness: these are
 live services with live variables, and a deploy that lands before the
 new one is set must not lock the operator out of the panel that would
@@ -8810,14 +8814,14 @@ guard.
 
 ## tulip.computer/2
 
-The web build lives at `tulip5-web.vercel.app` and is served at
+The web build lives at `tulip2-web.vercel.app` and is served at
 **tulip.computer/2** by a REWRITE in the tulipcc repo
 (`tulip/web/vercel.json`), which is the project that holds that domain.
 Vercel does not do path-based domain assignment, so a proxy is the only
 way to put two projects on one hostname — and it is the right one
 anyway: a path serving a COPY would be a second deploy somebody has to
 remember, which is exactly how a stale wasm shipped once already. The
-rewrite means the path is whatever tulip5's own push-to-deploy last
+rewrite means the path is whatever tulip2's own push-to-deploy last
 built, with no step in between.
 
 Four things in that file are load-bearing, and each was a way to get it
@@ -8842,14 +8846,14 @@ wrong — two of them found by getting them wrong:
 - **THE ADMIN RULES COME FIRST**, or `/2/:path(.*)` swallows them:
   Vercel takes the first matching rewrite.
 - **`/2` IS EXCLUDED FROM THE SITE'S CATCH-ALL `no-cache` HEADER.**
-  tulip5's own vercel.json already answers that question for its files
+  tulip2's own vercel.json already answers that question for its files
   — index.html `no-store`, the content-stamped
   `micropython-<hash>.{mjs,wasm}` immutable for a year — and those
   headers come through the proxy. A `no-cache` stamped over the top
   would make every visit revalidate 8 MB that is guaranteed by its own
   NAME never to change, which is the whole point of stamping it.
 
-`tulip5-web.vercel.app` goes on working and is still what the deploy
+`tulip2-web.vercel.app` goes on working and is still what the deploy
 writes to; `/2` is a second front door onto the same bytes.
 
 **A REWRITE CAN BE TESTED WITHOUT TOUCHING THE SITE, and it should be.**
@@ -8913,7 +8917,7 @@ make submodules   # one-time after clone -- tools/bootstrap.sh, and see
 make mac          # mpy-cross + unix port + surfer (SDL2)
 make run          # boot tulip mode (on-screen REPL)
 make test         # headless: feeds `import gamma9001` to the REPL,
-                  # screenshots to build/tulip5_smoke.ppm — the
+                  # screenshots to build/tulip2_smoke.ppm — the
                   # acceptance test for any change
 make test-vt      # the VT parser on its own, which is what an ssh
                   # session is made of -- and it exists because a
@@ -9077,7 +9081,7 @@ make test-world-api # TULIP WORLD's server against a temporary store:
                   # in this repo -- then each pane, each write, the
                   # orphan an account deletion leaves behind, and the
                   # friend proxy's allowlist and traversal guard
-make test-api     # every call docs/tulip5_api.md documents, actually
+make test-api     # every call docs/tulip2_api.md documents, actually
                   # run -- plus every module name the markdown mentions,
                   # checked to exist. A doc whose examples do not run is
                   # a doc you stop trusting; it found two plausible-
@@ -9133,8 +9137,8 @@ make esp32-p4     # TULIP_P4  board: chip rev v1.x, IDF v5.5.1, 360 MHz
 make esp32-p4x    # TULIP_P4X board: chip rev v3.1, IDF v5.5.3, 400 MHz
                   # ...and PANEL=normal (default) or PANEL=wide picks the
                   # display; see "Which display" below
-make web          # tulip mode in a canvas (needs emscripten); tulip5's
-                  # own variant, bindings/tulip5/web/
+make web          # tulip mode in a canvas (needs emscripten); tulip2's
+                  # own variant, bindings/tulip2/web/
 make web-run      # ... served on :8000
 make test-web     # ... in a REAL headless Chrome, driven over the
                   # DevTools protocol by node with no npm install:
@@ -9271,7 +9275,7 @@ chrome, since a Linux desktop has no one menu bar to hang it off. So a
 Linux Tulip picks its MIDI port from the prompt
 (`audiodev.choose(audiodev.MIDI_IN, 2)` after `audiodev.lists()`), and
 it sticks. `libasound2-dev` is what the Linux desktop build wants for it, and it is
-**detected rather than required** — `bindings/tulip5/micropython.mk`
+**detected rather than required** — `bindings/tulip2/micropython.mk`
 compile-tests the header exactly as amy's own Makefile does, and without
 it `AMY_ALSA` is unset, `linux_midi.c` is an empty translation unit and
 amy keeps the no-op `run_midi` it always had there. That optionality was
@@ -9441,7 +9445,7 @@ AppImage deliberately does not carry (the excludelist).
 
 **Windows is MicroPython's own `ports/windows`**, cross-compiled with
 MinGW-w64 in Docker (`windows/`, `make windows-zip`), with
-`bindings/tulip5/windows` as the variant and everything FROZEN, the
+`bindings/tulip2/windows` as the variant and everything FROZEN, the
 device's shape rather than the desktop's — a folder of `.py` beside an
 exe is not something a Windows user should be able to break by tidying.
 `win_main.c` is the entry: `-mwindows` (no console window on a
@@ -9462,8 +9466,8 @@ so each job starts it and waits -- and runs Docker under a PRIVATE
 config with no credential store: the user's names `credsStore: desktop`,
 whose keychain read HANGS from the runner's session (the first arm64
 run sat 36 minutes in `docker-credential-desktop get`), and every image
-here is public anyway. They ship as `tulip5-windows.zip`,
-`tulip5-linux-x86_64.AppImage` and `tulip5-linux-aarch64.AppImage`,
+here is public anyway. They ship as `tulip2-windows.zip`,
+`tulip2-linux-x86_64.AppImage` and `tulip2-linux-aarch64.AppImage`,
 with `latest.json` keys `windows` and `linux-<uname -m>` -- the keys
 `update.zip_url` asks for, and the Update tab hands either machine a
 download link rather than swapping itself.
@@ -9572,7 +9576,7 @@ coincidence. `drivers/usb_gadget.c` is the driver, `usb_gadget_cfg.h` the
 tinyusb configuration, `tools/gen_usb.py` the knob, `c_usb` what Python
 can ask.
 
-**IT IS TULIP5'S OWN DEVICE STACK, AND MICROPYTHON'S STAYS OFF.** The
+**IT IS TULIP2'S OWN DEVICE STACK, AND MICROPYTHON'S STAYS OFF.** The
 port's `MICROPY_HW_ENABLE_USBDEV` would give CDC for free, on this very
 silicon — and it cannot carry the rest, for two reasons that are both
 structural. It runs `tud_task()` from the PYTHON SCHEDULER: between
@@ -10249,7 +10253,7 @@ host is up, NimBLE's pools in PSRAM. **THE HEADROOM IS 562 KB NOW, AND IT IS SUR
 BUILD** (2026-09-17). surfer 391f8d23 stopped shipping the knob and
 selector filmstrips as flash .rodata -- 565 KB of them, baked on the
 board at first use into the PSRAM they were being copied to anyway --
-and the first tulip5 build after it came out 0x676b00 against
+and the first tulip2 build after it came out 0x676b00 against
 0x6fff90. This file said for an afternoon that the drop was stale
 objects in an incremental build; that was wrong, and the record is
 here so nobody goes looking for a phantom. The "partition nearly full"
@@ -10365,10 +10369,10 @@ measured `surfer.frame_rate()` return.
 
 ## Current state
 
-tulip5 owns the **ESP32-P4 device layer**. `make esp32-p4` builds it here
+tulip2 owns the **ESP32-P4 device layer**. `make esp32-p4` builds it here
 (not by delegating to surfer): `boards/TULIP_P4/` is the board def,
 `micropython.cmake` pulls surfer's core/hal/widgets/`surfer` module as a
-pure library plus tulip5's own hardware drivers in `drivers/`:
+pure library plus tulip2's own hardware drivers in `drivers/`:
 
 - `drivers/usb_input.c` — USB-host HID keyboard + boot mouse + XInput
   gamepad + USB-MIDI (in to AMY, out from AMY's hook). Reads USB and
@@ -10527,7 +10531,7 @@ pure library plus tulip5's own hardware drivers in `drivers/`:
   screen.
 
 **The boundary rule (now enforced):** surfer is a UI library with an
-abstract input-feed API and holds NO usb/i2c/HID/board code; tulip5 owns
+abstract input-feed API and holds NO usb/i2c/HID/board code; tulip2 owns
 the hardware drivers and the board. Input flows driver → `surf_*` feed API
 → the `surfer` Python module. A game reads `surfer.pad(0)` / `surfer.keys()`
 and never learns the source (keyboard vs gamepad merge on one pad).
@@ -10546,8 +10550,8 @@ startup bleep tells you the chain works. Gamma 9001's banks are real
 here: `amy/build/drums_bin.c` (3.7 MB, generated) links the same bytes
 the device mmaps from its `drums` partition, so presets 256+ sound.
 
-`make mac` is driven by **tulip5**, not by surfer's `mpy` target —
-`bindings/tulip5/micropython.mk` is the make-side twin of
+`make mac` is driven by **tulip2**, not by surfer's `mpy` target —
+`bindings/tulip2/micropython.mk` is the make-side twin of
 `micropython.cmake`: it includes surfer's own usermod fragment (with
 `USERMOD_DIR` pinned to surfer's dir), then adds amy and our driver.
 Three traps, all documented in-file: amy's warning relaxations must ride

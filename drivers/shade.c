@@ -2,7 +2,7 @@
  * filters that read one and write another.
  *
  * drivers/nes.c's boundary, drivers/fire.c's shape: the per-pixel loop is
- * tulip5's, because surfer's frame path has none and these are output
+ * tulip2's, because surfer's frame path has none and these are output
  * stages rather than widgets. The fire itself stays in c_fire, which is
  * also where the hardware benches live; everything else is here.
  *

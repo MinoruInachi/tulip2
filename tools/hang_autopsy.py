@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hang autopsy for a wedged tulip5 board. DON'T press the RST button —
+"""Hang autopsy for a wedged tulip2 board. DON'T press the RST button —
 that fully resets the USB-Serial-JTAG, so the host is detached exactly
 when the ROM prints its `Core0/1 Saved PC` banner and the evidence is
 lost. This script resets the chip over RTS instead (the USB session

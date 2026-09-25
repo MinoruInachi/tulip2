@@ -6,7 +6,7 @@
 # last on somebody's laptop. The release is what the OTA manifest
 # points at — `latest.json` rides in it, and because this repo is
 # PRIVATE (release assets need auth to fetch), the LATEST set is also
-# MIRRORED to a second Vercel project, `tulip5-firmware`: a public,
+# MIRRORED to a second Vercel project, `tulip2-firmware`: a public,
 # device-reachable origin whose
 #   https://<project domain>/latest.json
 # is the one fixed URL a Tulip's "check for updates" ever needs. The
@@ -200,7 +200,7 @@ jobs:
       - name: keep the build
         uses: actions/upload-artifact@v4
         with:
-          name: tulip5-${{ matrix.target }}
+          name: tulip2-${{ matrix.target }}
           path: out/
           retention-days: 2
 
@@ -348,13 +348,13 @@ jobs:
         # signature, which a plain zip of a .app quietly strips. Cut
         # AFTER signing and stapling, so what ships is what was
         # notarized.
-        run: ditto -c -k --keepParent "build/Tulip 2.app" tulip5-macos.zip
+        run: ditto -c -k --keepParent "build/Tulip 2.app" tulip2-macos.zip
 
       - name: keep the build
         uses: actions/upload-artifact@v4
         with:
-          name: tulip5-macos
-          path: tulip5-macos.zip
+          name: tulip2-macos
+          path: tulip2-macos.zip
           retention-days: 2
 
   linux:
@@ -423,13 +423,13 @@ jobs:
         run: |
           mkdir -p out
           cp build/appimage/Tulip_2-${{ matrix.arch }}.AppImage \
-             out/tulip5-linux-${{ matrix.arch }}.AppImage
+             out/tulip2-linux-${{ matrix.arch }}.AppImage
           ls -la out/
 
       - name: keep the build
         uses: actions/upload-artifact@v4
         with:
-          name: tulip5-linux-${{ matrix.arch }}
+          name: tulip2-linux-${{ matrix.arch }}
           path: out/
           retention-days: 2
 
@@ -475,13 +475,13 @@ jobs:
       - name: gather
         run: |
           mkdir -p out
-          cp build/windows/Tulip-2-windows.zip out/tulip5-windows.zip
+          cp build/windows/Tulip-2-windows.zip out/tulip2-windows.zip
           ls -la out/
 
       - name: keep the build
         uses: actions/upload-artifact@v4
         with:
-          name: tulip5-windows
+          name: tulip2-windows
           path: out/
           retention-days: 2
 
@@ -501,7 +501,7 @@ jobs:
       # never web.yml's VERCEL_PROJECT_ID: a Vercel deploy is an
       # immutable snapshot, so deploying firmware "into" the web
       # project would replace the site with a folder of zips. The id
-      # (VERCEL_FIRMWARE_PROJECT_ID, project tulip5-firmware, created
+      # (VERCEL_FIRMWARE_PROJECT_ID, project tulip2-firmware, created
       # once by hand) is what makes this web.yml's exact code path:
       # with ORG+PROJECT in the environment the CLI touches nothing
       # else, where resolving a project by NAME made it look the token
@@ -527,7 +527,7 @@ jobs:
         id: ver
         run: |
           VERSION=$(sed -n "s/^VERSION = '\(.*\)'$/\1/p" \
-            artifacts/tulip5-esp32-p4x/build_info.py)
+            artifacts/tulip2-esp32-p4x/build_info.py)
           test -n "$VERSION" || { echo "no VERSION in build_info"; exit 1; }
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "release: v$VERSION"
@@ -541,20 +541,20 @@ jobs:
         run: |
           cd artifacts
           for t in esp32-p4 esp32-p4x; do
-            (cd tulip5-$t && zip -qr ../tulip5-$t.zip .)
+            (cd tulip2-$t && zip -qr ../tulip2-$t.zip .)
           done
-          cp tulip5-esp32-p4x/drums.bin drums.bin
-          mv tulip5-macos/tulip5-macos.zip .
-          mv tulip5-linux-x86_64/tulip5-linux-x86_64.AppImage .
-          mv tulip5-linux-aarch64/tulip5-linux-aarch64.AppImage .
-          mv tulip5-windows/tulip5-windows.zip .
+          cp tulip2-esp32-p4x/drums.bin drums.bin
+          mv tulip2-macos/tulip2-macos.zip .
+          mv tulip2-linux-x86_64/tulip2-linux-x86_64.AppImage .
+          mv tulip2-linux-aarch64/tulip2-linux-aarch64.AppImage .
+          mv tulip2-windows/tulip2-windows.zip .
 
       - name: manifest
         run: |
           cd artifacts
           VERSION="${{ steps.ver.outputs.version }}"
           COMMIT=$(sed -n "s/^COMMIT = '\(.*\)'$/\1/p" \
-            tulip5-esp32-p4x/build_info.py)
+            tulip2-esp32-p4x/build_info.py)
           # shasum/-f%z, not sha256sum/-c%s: this runs on the mac
           # runner now, whose stat and hash tools spell it BSD's way.
           sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
@@ -568,14 +568,14 @@ jobs:
             printf '  "version": "%s",\n' "$VERSION"
             printf '  "commit": "%s",\n' "$COMMIT"
             printf '  "targets": {\n'
-            entry esp32-p4 tulip5-esp32-p4.zip; printf ',\n'
-            entry esp32-p4x tulip5-esp32-p4x.zip; printf ',\n'
-            entry macos tulip5-macos.zip; printf ',\n'
+            entry esp32-p4 tulip2-esp32-p4.zip; printf ',\n'
+            entry esp32-p4x tulip2-esp32-p4x.zip; printf ',\n'
+            entry macos tulip2-macos.zip; printf ',\n'
             # keys are what update.zip_url asks for: "windows", and
             # "linux-" + os.uname().machine
-            entry windows tulip5-windows.zip; printf ',\n'
-            entry linux-x86_64 tulip5-linux-x86_64.AppImage; printf ',\n'
-            entry linux-aarch64 tulip5-linux-aarch64.AppImage; printf '\n'
+            entry windows tulip2-windows.zip; printf ',\n'
+            entry linux-x86_64 tulip2-linux-x86_64.AppImage; printf ',\n'
+            entry linux-aarch64 tulip2-linux-aarch64.AppImage; printf '\n'
             printf '  },\n'
             printf '  "drums": {"file": "drums.bin", "sha256": "%s", "bytes": %s}\n' \
               "$(sha drums.bin)" "$(size drums.bin)"
@@ -593,12 +593,12 @@ jobs:
           V="v${{ steps.ver.outputs.version }}"
           gh release view "$V" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create "$V" -R "$GITHUB_REPOSITORY" \
-              --title "tulip5 $V" \
+              --title "tulip2 $V" \
               --notes "Built from ${{ github.sha }} on merge to main."
           gh release upload "$V" -R "$GITHUB_REPOSITORY" --clobber \
-            tulip5-esp32-p4.zip tulip5-esp32-p4x.zip tulip5-macos.zip \
-            tulip5-windows.zip tulip5-linux-x86_64.AppImage \
-            tulip5-linux-aarch64.AppImage drums.bin latest.json
+            tulip2-esp32-p4.zip tulip2-esp32-p4x.zip tulip2-macos.zip \
+            tulip2-windows.zip tulip2-linux-x86_64.AppImage \
+            tulip2-linux-aarch64.AppImage drums.bin latest.json
 
       - name: mirror the latest set to vercel
         # The public, device-reachable copy — see the header. Only the
@@ -613,9 +613,9 @@ jobs:
         run: |
           cd artifacts
           mkdir mirror
-          cp latest.json tulip5-esp32-p4.zip tulip5-esp32-p4x.zip \
-             tulip5-macos.zip tulip5-windows.zip \
-             tulip5-linux-x86_64.AppImage tulip5-linux-aarch64.AppImage \
+          cp latest.json tulip2-esp32-p4.zip tulip2-esp32-p4x.zip \
+             tulip2-macos.zip tulip2-windows.zip \
+             tulip2-linux-x86_64.AppImage tulip2-linux-aarch64.AppImage \
              drums.bin mirror/
           printf '%s\n' \
             '{"headers": [{"source": "/(.*)",' \

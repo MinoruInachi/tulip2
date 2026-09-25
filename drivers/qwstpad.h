@@ -1,4 +1,4 @@
-/* tulip5 driver for the Pimoroni Qw/ST Pad, an I2C game controller.
+/* tulip2 driver for the Pimoroni Qw/ST Pad, an I2C game controller.
  * Reads the pad's I/O expander and PUSHES abstract pad state into
  * surfer's feed API (surf_pad_* in surfer.h) — surfer never learns it
  * was i2c, and a game reading `surfer.pad(0)` cannot tell it from the

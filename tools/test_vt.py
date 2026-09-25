@@ -163,7 +163,7 @@ check("a query with nowhere to answer is dropped", row(t, 0), "")
 # runaway cap dropped it partway and printed the rest — the path and the
 # BEL — as ordinary text, so setting the window title littered the screen.
 t = term()
-t.write("\x1b]0;/Users/bwhitman/outside/tulip5/some/deep/path\x07ok")
+t.write("\x1b]0;/Users/bwhitman/outside/tulip2/some/deep/path\x07ok")
 check("a long OSC leaves no litter", row(t, 0), "ok")
 
 t = term()

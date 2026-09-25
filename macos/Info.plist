@@ -5,11 +5,11 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>English</string>
     <key>CFBundleExecutable</key>
-    <string>tulip5</string>
+    <string>tulip2</string>
     <key>CFBundleIconFile</key>
-    <string>tulip5.icns</string>
+    <string>tulip2.icns</string>
     <key>CFBundleIdentifier</key>
-    <string>computer.tulip.tulip5</string>
+    <string>computer.tulip.tulip2</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>

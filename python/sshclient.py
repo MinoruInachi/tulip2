@@ -12,7 +12,7 @@ This is the transport (RFC 4253), authentication (4252) and channel
 underneath it; everything else is here.
 
 **THE WHOLE SHAPE IS DECIDED BY ONE RULE THIS MACHINE ALREADY HAS: an
-app builds its UI and RETURNS.** tulip5's host owns the frame loop, so a
+app builds its UI and RETURNS.** tulip2's host owns the frame loop, so a
 `while not done: recv()` anywhere in here would freeze the panel, the
 task bar and every other running app for the length of a key exchange —
 and a key exchange on this hardware is not instant. net.py answers the

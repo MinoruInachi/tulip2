@@ -1,7 +1,7 @@
 """synth — who owns which AMY synth, oscillator and sequencer slot.
 
 AMY's numbers are GLOBAL. `amy.send(synth=5, ...)` reconfigures synth 5
-for the whole machine, and tulip5 runs several apps at once, so an app
+for the whole machine, and tulip2 runs several apps at once, so an app
 that picks its own numbers is betting that nothing else picked the same
 ones. That bet was already lost before this module existed: gamma9001
 wrote sequencer tags 0..127 and parallax's song wrote 100+, so running
@@ -105,7 +105,7 @@ WHERE THE NUMBERS COME FROM
     slots    0.. -- contiguous blocks.
 
 The ceilings are the running AMY's, read once from `c_amy.limits()`.
-tulip5 sizes the pools the same on device and desktop (1024 oscs, 192
+tulip2 sizes the pools the same on device and desktop (1024 oscs, 192
 voices) so that an app allocating here behaves the same in both places —
 amy's own defaults are 250/64. The voice count is sized to the osc pool
 (a voice costs oscs_per_voice oscs, so 1024 oscs run dry around 204 Juno
@@ -202,7 +202,7 @@ except AttributeError:
     pass                # older firmware: the defaults above are amy's own
 
 # THE BLOCK IS A BUILD FLAG, AND AMY'S OWN PYTHON DOES NOT KNOW IT. Every
-# tulip5 target compiles amy with BLOCK_SIZE_BITS=6 -- a 64-sample block,
+# tulip2 target compiles amy with BLOCK_SIZE_BITS=6 -- a 64-sample block,
 # 1.45 ms at 44100 -- but the frozen `amy` package carries a GENERATED
 # constants.py that says AMY_BLOCK_SIZE=256 whatever the build was given,
 # and amy.render() and amy.test count blocks with it. So the running C's
@@ -235,7 +235,7 @@ def send(**kw):
     tempo and one reverb — so they are not allocated, just passed
     through.
 
-    Two of them are sharper than they look, because tulip5 runs several
+    Two of them are sharper than they look, because tulip2 runs several
     apps at once and they are meant to play TOGETHER:
 
     `sequencer_run=0` stops the machine's clock, so it stops every other
@@ -715,7 +715,7 @@ def ticks_ms():
     sequencer's `ticks=` is the only scheduling primitive it has (see
     Seq). It IS the clock the CV and gate jacks are booked against —
     `gate.at()` and `tulip.cv_at()`, whose table is drained by the same
-    render this counts — because there the consumer is tulip5's own C
+    render this counts — because there the consumer is tulip2's own C
     and can take an absolute millisecond."""
     return c_amy.ticks_ms()
 
@@ -1582,7 +1582,7 @@ class DrumHitSynth(Synth):
         Through `patch()` rather than a format string: `amy.PCM`
         rather than the 7 it happens to equal was always the rule, and
         the wire codes around it (`v`, `w`, `p`) are the same kind of
-        magic one layer down. Nothing in tulip5 writes an AMY number
+        magic one layer down. Nothing in tulip2 writes an AMY number
         down, and this module least of all."""
         return patch(dict(osc=0, wave=amy.PCM, preset=preset))
 

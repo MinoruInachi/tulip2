@@ -11,7 +11,7 @@ encoder.
 WHAT MAKES A SKETCH RUN HERE IS FOUR THINGS, and each is a decision:
 
 - **`loop()` is fed from AMY's own sequencer tick, not from the frame.**
-  tulipcc schedules it with `tulip.seq_add_callback`, a C callback tulip5
+  tulipcc schedules it with `tulip.seq_add_callback`, a C callback tulip2
   has not got — so `tick()` reads `synth.seq_tick()` (48 PPQ) and calls
   `loop()` once per 6 ticks elapsed. That is the same clock the notes are
   on, so a sketch stays in time with anything else the machine is
@@ -27,7 +27,7 @@ WHAT MAKES A SKETCH RUN HERE IS FOUR THINGS, and each is a decision:
   AMY's C sequencer keep sounding; the sketch's own `loop()` waits. That
   is the same bargain gamma9001 makes, in reverse.
 
-- **A sketch means `import amyboard` — which HERE is this app.** tulip5's
+- **A sketch means `import amyboard` — which HERE is this app.** tulip2's
   own `apps/amyboard.py` owns that name and importing it presents a
   screen, so the runner puts a shim in `sys.modules["amyboard"]` for as
   long as a sketch is loaded and puts the app back when it stops. The
@@ -37,9 +37,9 @@ WHAT MAKES A SKETCH RUN HERE IS FOUR THINGS, and each is a decision:
 
 - **The host modules are PATCHED ADDITIVELY, never replaced.** Sketches
   also reach for `tulip.amy_ticks_ms()` and `midi.add_callback()`, which
-  are tulipcc's spellings of things tulip5 has under other names. Those
+  are tulipcc's spellings of things tulip2 has under other names. Those
   names are added to the live modules if and only if they are missing,
-  once, so nothing tulip5 does can change under it — `sys.modules["tulip"]`
+  once, so nothing tulip2 does can change under it — `sys.modules["tulip"]`
   is the running machine and swapping it would take the machine with it.
 
 WHAT A SKETCH CANNOT DO, said out loud rather than discovered: read the
@@ -500,7 +500,7 @@ class _Sequencer:
 
     `clear()` is DELIBERATELY not tulipcc's. There it is
     `amy.send(reset=RESET_SEQUENCER)`, which wipes every scheduled event
-    in the machine — on tulip5 that is the tracker's song and
+    in the machine — on tulip2 that is the tracker's song and
     gamma9001's pattern as well as this sketch's, and a downloaded
     sketch is not something to hand that to. It clears the sketch's own
     scheduled callbacks and its own block of AMY tags, which is what a
@@ -548,13 +548,13 @@ def patch_host():
     """Teach the LIVE `tulip` and `midi` modules tulipcc's spellings.
 
     Additive and once: every name is set only if the module has not got
-    one already, so nothing tulip5 relies on can change under it. That
+    one already, so nothing tulip2 relies on can change under it. That
     is the whole reason this is a patch and not a shim — `import tulip`
     finds the running machine in `sys.modules`, and a stand-in put there
     would be a machine with no console.
 
     `midi.add_callback` is the one that is not just a rename: tulipcc
-    hands a subscriber the RAW three bytes, tulip5 hands it a `Message`.
+    hands a subscriber the RAW three bytes, tulip2 hands it a `Message`.
     The wrapper unpacks `m.data`, and the pair it is remembered by is
     what makes `remove_callback` work."""
     if _patched[0]:
@@ -572,7 +572,7 @@ def patch_host():
         if not hasattr(t, "midi_out"):
             t.midi_out = midi.send
         if not hasattr(t, "board"):
-            t.board = lambda: "TULIP5"
+            t.board = lambda: "TULIP2"
         if not hasattr(t, "stderr_write"):
             t.stderr_write = lambda s: print(s)
         # NO cv_out/cv_in HERE, and that absence is the point. This used
@@ -637,7 +637,7 @@ class Runner:
     def _install(self):
         """Put the board in front of the app for the sketch's lifetime.
 
-        `amyboard` is BOTH the name of tulip5's own app module and the
+        `amyboard` is BOTH the name of tulip2's own app module and the
         name of the board's API — and importing the app module presents
         a screen, so a sketch's `import amyboard` cannot be allowed to
         find it. Restored by `_restore()`, which every exit path runs,

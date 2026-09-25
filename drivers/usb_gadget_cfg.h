@@ -1,4 +1,4 @@
-/* tinyusb's configuration for tulip5's USB GADGET -- the P4's High-Speed
+/* tinyusb's configuration for tulip2's USB GADGET -- the P4's High-Speed
  * OTG port as a DEVICE: a CDC serial terminal, a USB-MIDI interface and
  * a UAC2 sound card, each on or off at build time (`make esp32-p4x
  * USB=cdc,midi,audio`, tools/gen_usb.py -> build/gen/tulip_usb.h).
@@ -24,7 +24,7 @@
  * that; an isochronous audio endpoint that must be re-armed every
  * millisecond does not. And its configuration descriptor is built from
  * its own CDC+MSC table with no way to add interfaces from outside. So
- * tulip5 owns the device stack outright: its own descriptors, its own
+ * tulip2 owns the device stack outright: its own descriptors, its own
  * FreeRTOS task, its own class callbacks. Nothing in micropython/ is
  * touched; MICROPY_HW_ENABLE_USBDEV (0) is what keeps its copies of the
  * tud_* callbacks out of the link.

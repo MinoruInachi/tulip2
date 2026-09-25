@@ -113,7 +113,7 @@ def analyze(data, mod_ch, tul_ch, fracs=(0.1, 0.5)):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--device", default="tulip5 bench agg")
+    ap.add_argument("--device", default="tulip2 bench agg")
     ap.add_argument("--seconds", type=float, default=20)
     ap.add_argument("--mod-ch", type=int, nargs=2, default=(0, 1), help="rack channels in the aggregate")
     ap.add_argument("--tulip-ch", type=int, nargs=2, default=(18, 19), help="Tulip channels in the aggregate")

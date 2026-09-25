@@ -8,7 +8,7 @@ tulipcc's exactly — a sketch showing "A13 Trumpet" for patch 3 is worse
 than one showing nothing.
 
 **`patches` is a VIEW over the generated table, not a second copy of
-it.** tulip5 already has these names in `build/gen/voices_patches.py`,
+it.** tulip2 already has these names in `build/gen/voices_patches.py`,
 baked by `tools/gen_voices_patches.py` out of amy's own `patches.h`, and
 this repo's whole manifest section is about what two hand-kept copies of
 one list do to you. The two were compared entry for entry — 256 of them,
@@ -33,7 +33,7 @@ rather than anything amy states. `build/gen/gamma_sounds.py` has the
 same presets under different names and without that column.
 """
 
-# The Gamma9001 TR-808 bank, which is what every tulip5 target bakes as
+# The Gamma9001 TR-808 bank, which is what every tulip2 target bakes as
 # amy's ROM set (-DGAMMA9001; see CLAUDE.md on what a build without it
 # plays instead). Index is the preset number. From tulipcc's patches.py.
 drumkit = [

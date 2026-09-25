@@ -1,7 +1,7 @@
 # Patches to the pinned MicroPython
 
 `micropython/` is a pinned submodule and nothing is ever committed
-inside it. A fix tulip5 needs before upstream has it lives here as a
+inside it. A fix tulip2 needs before upstream has it lives here as a
 diff, and `make mpy-patches` (a prerequisite of mac, web, the device
 builds and flashes, and iOS) puts it into the submodule's working tree
 via `tools/apply_patches.sh`. That script skips a patch that is already

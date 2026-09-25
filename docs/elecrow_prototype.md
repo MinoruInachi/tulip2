@@ -1,7 +1,7 @@
-# Elecrow prototype — tulip5 / AMYboard 2 hardware
+# Elecrow prototype — tulip2 / AMYboard 2 hardware
 
 The brief sent to Elecrow, kept here for reference as they start work.
-They are building the first tulip5 prototypes (August 2026).
+They are building the first tulip2 prototypes (August 2026).
 
 We'll prototype both **amyboard2** and **tulip2** at the same time via a
 tulip2 prototype that can also run amyboard2 firmware.
@@ -59,7 +59,7 @@ This is a net **6 x 3.5mm jacks** along the side of the board, and the
 two new USB ports. We keep the CrowPanel's existing I2C, USB2 OTG,
 USB/UART, battery port, GPIO header, and sd card slot.
 
-## Resulting Tulip5 / AMYboard2 feature set
+## Resulting Tulip2 / AMYboard2 feature set
 
 * 4 port USB host: two exposed, two internal (for keyboard, USB MIDI,
   joystick, mouse) — but see the channel note above: the FS controller

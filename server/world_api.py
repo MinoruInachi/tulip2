@@ -586,7 +586,7 @@ async def admin_tag(item_id: int, request: Request, app: str = "") -> dict:
 
     ADMIN-GATED like `admin_replace` beside it, and for the same
     reason — it writes to rows this caller does not own. With no
-    `TULIP5_ADMIN_TOKEN` set in the environment the route is closed
+    `TULIP2_ADMIN_TOKEN` set in the environment the route is closed
     outright rather than open, which is the direction a missing
     configuration must fail in.
     """

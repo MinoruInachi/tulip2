@@ -1,8 +1,8 @@
-# tulip5
+# tulip2
 
 **The next Tulip: the "OS" and application layer.**
 
-tulip5 is where the [Tulip](https://tulip.computer)-like experience gets put
+tulip2 is where the [Tulip](https://tulip.computer)-like experience gets put
 together — boot, the on-screen REPL, the app model, the filesystem, settings,
 and the apps themselves. The layers underneath live in submodules:
 
@@ -20,7 +20,7 @@ belongs here.
 **[Your first Tulip 2 app](docs/first_app.md)** — a button, a sound
 and a sprite, explained line by line.
 
-**[The Tulip 2 API](docs/tulip5_api.md)** — everything you get from
+**[The Tulip 2 API](docs/tulip2_api.md)** — everything you get from
 Python: drawing, widgets, the app model, sound, MIDI, saved data, and a
 walkthrough of [a first app](docs/hello.py). Every call in it is executed
 by `make test-api`, so the examples cannot rot.
@@ -50,25 +50,25 @@ the AMYboard for CV. Pins are quoted from the drivers that use them.
 
 ## Get it
 
-- **Mac**: [download Tulip 2 for macOS](https://tulip5-firmware.vercel.app/tulip5-macos.zip), unzip it and open
+- **Mac**: [download Tulip 2 for macOS](https://tulip2-firmware.vercel.app/tulip2-macos.zip), unzip it and open
   `Tulip 2.app` (Apple silicon; signed and notarized). It updates itself
   from settings' Update tab.
 - **Browser**: [tulip.computer/2](https://tulip.computer/2).
 - **Windows** (10 and 11, x64; runs on ARM under Windows' own emulation):
-  [download the zip](https://tulip5-firmware.vercel.app/tulip5-windows.zip),
+  [download the zip](https://tulip2-firmware.vercel.app/tulip2-windows.zip),
   unzip it anywhere and run `Tulip 2\tulip2.exe`.
 - **Linux** (glibc 2.35 and later: Ubuntu 22.04, Debian 12, Fedora 36 and
   newer): an AppImage for
-  [x86_64](https://tulip5-firmware.vercel.app/tulip5-linux-x86_64.AppImage)
-  or [arm64](https://tulip5-firmware.vercel.app/tulip5-linux-aarch64.AppImage).
+  [x86_64](https://tulip2-firmware.vercel.app/tulip2-linux-x86_64.AppImage)
+  or [arm64](https://tulip2-firmware.vercel.app/tulip2-linux-aarch64.AppImage).
   `chmod +x` it and run it.
 
 ## Quickstart (mac, from source)
 
 ```
 brew install sdl2
-git clone https://github.com/shorepine/tulip5
-cd tulip5
+git clone https://github.com/shorepine/tulip2
+cd tulip2
 make submodules   # one-time. NOT `clone --recursive` — see below
 make run          # build Tulip 2.app and start it
 ```
@@ -108,8 +108,8 @@ nothing anywhere will ever compile a line of them.
 ```
 sudo apt install build-essential pkg-config python3 git \
     libsdl2-dev libasound2-dev libffi-dev libfreetype-dev
-git clone https://github.com/shorepine/tulip5
-cd tulip5
+git clone https://github.com/shorepine/tulip2
+cd tulip2
 make submodules
 make run          # builds and starts it from the checkout
 ```

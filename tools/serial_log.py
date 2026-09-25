@@ -70,9 +70,9 @@ CONSOLE_IDS = {
 # def. Only the UART-bridge boards care; on USB Serial/JTAG it is ignored.
 BAUD = termios.B115200
 
-LOG_DIR = os.path.expanduser("~/Library/Logs/tulip5")
+LOG_DIR = os.path.expanduser("~/Library/Logs/tulip2")
 LOG = os.path.join(LOG_DIR, "serial.log")
-PAUSE = "/tmp/tulip5-serial-log.pause"
+PAUSE = "/tmp/tulip2-serial-log.pause"
 
 # A pause EXPIRES, and that is the whole reason it is a file with an mtime
 # rather than a flag. `make esp32-p4x-flash` touches it and removes it

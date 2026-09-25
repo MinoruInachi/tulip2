@@ -23,7 +23,7 @@ SOFTWARE.
 
 ---
 
-The MIT licence above covers tulip5's own code. Some third-party components
+The MIT licence above covers tulip2's own code. Some third-party components
 are vendored here or pulled in as submodules under their own terms:
 
   amy, surfer                   MIT           submodules

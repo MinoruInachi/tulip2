@@ -26,7 +26,7 @@ DIR_NAME = "tulipcc2"
 # it. MEMFS, not the IDBFS mount, and see drivers/fs_web.c for why: a
 # syncfs landing mid-drop must not be able to write a half-handled file
 # into IndexedDB and leave it there for the next boot.
-DROP_DIR = "/tmp/tulip5-drop"
+DROP_DIR = "/tmp/tulip2-drop"
 
 
 def exists(path):

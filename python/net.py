@@ -15,7 +15,7 @@ twenty-three frames of a picture that does not move. Fine at the REPL,
 fine in a button handler if you accept the pause, and ruinous in a
 `frame()` — which is where an app will eventually put it.
 
-So this is the same request, taken in slices, driven from tulip5's tick.
+So this is the same request, taken in slices, driven from tulip2's tick.
 The socket is non-blocking, `SSLContext.wrap_socket(...,
 do_handshake_on_connect=False)` lets the TLS handshake be pumped rather
 than waited on, and each `poll()` does whatever will not block and
@@ -354,7 +354,7 @@ def _start(r):
 # requestAnimationFrame. JS is single-threaded, so a callback can only
 # land when the stack is empty, i.e. between frames: there is no window
 # in which it can re-enter the VM mid-execution. That is what makes this
-# safe without a lock, and it is also why the tulip5 web variant runs
+# safe without a lock, and it is also why the tulip2 web variant runs
 # with NO ASYNCIFY — nothing here ever suspends the interpreter.
 #
 # The result is that `poll()` has nothing to do on web. A Request still

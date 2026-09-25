@@ -1755,7 +1755,7 @@ that.
 ## Building and testing
 
 The easiest way to run Tulip 2 on a Mac is the
-[app](https://tulip5-firmware.vercel.app/tulip5-macos.zip), or [in a browser](https://tulip.computer/2). To build it
+[app](https://tulip2-firmware.vercel.app/tulip2-macos.zip), or [in a browser](https://tulip.computer/2). To build it
 yourself:
 
 ```

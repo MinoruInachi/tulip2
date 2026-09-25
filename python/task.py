@@ -28,7 +28,7 @@ for its web build. A `yield`-driven scheduler stepped from the frame loop
 has no such problem, so the same app code runs on the P4, on a laptop and
 in a browser.
 
-tulip5 already proved the pattern in the small: the EDITOR. Upstream pye
+tulip2 already proved the pattern in the small: the EDITOR. Upstream pye
 blocks four frames deep waiting for a keystroke, and tulip-pye made that
 path `yield` instead, so `pye_edit` returns a generator the app's
 `frame()` calls `next()` on. This is that, generalised.

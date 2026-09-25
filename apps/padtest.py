@@ -1,4 +1,4 @@
-# Copied from surfer's examples and converted to tulip5's app model
+# Copied from surfer's examples and converted to tulip2's app model
 # (ui.App): the host owns the frame loop, so this builds its UI and
 # returns instead of looping. surfer keeps its own copy for its own repl.
 # Controller tester: shows surfer.pad(0) live on screen. Plug in a USB

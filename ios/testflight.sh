@@ -19,9 +19,9 @@
 #    Connect — all from the signed-in Xcode session. A hand-rolled
 #    .xcarchive wrapper is enough for it to work on.
 set -e
-TULIP5=$(cd "$(dirname "$0")/.." && pwd)
-IOSB=$TULIP5/build/ios
-APP="$IOSB/app-dev/Tulip 5.app"
+TULIP2=$(cd "$(dirname "$0")/.." && pwd)
+IOSB=$TULIP2/build/ios
+APP="$IOSB/app-dev/Tulip 2.app"
 TF=$IOSB/testflight
 TEAM_ID=${TEAM_ID:-Y6CQ3JU8G4}
 BUILD_NUM=$(date +%Y%m%d%H%M)
@@ -36,7 +36,7 @@ mkdir -p "$TF"
 # Assets.car the App Store validator then rejected for having no
 # 152x152 iPad icon in it — asked-for sizes are the only sizes that
 # provably exist.
-python3 "$TULIP5/tools/gen_icon.py" --ios "$TF/icon1024.png"
+python3 "$TULIP2/tools/gen_icon.py" --ios "$TF/icon1024.png"
 ICONSET="$TF/Assets.xcassets/AppIcon.appiconset"
 mkdir -p "$ICONSET"
 cp "$TF/icon1024.png" "$ICONSET/"
@@ -114,7 +114,7 @@ plutil -replace BuildMachineOSBuild -string "$(sw_vers -buildVersion)" "$APP/Inf
 plutil -replace UIRequiredDeviceCapabilities -json '["arm64"]' "$APP/Info.plist"
 
 # the archive wrapper: an .xcarchive is a folder with a manifest
-ARCH="$TF/Tulip5.xcarchive"
+ARCH="$TF/Tulip2.xcarchive"
 mkdir -p "$ARCH/Products/Applications"
 cp -R "$APP" "$ARCH/Products/Applications/"
 cat > "$ARCH/Info.plist" <<EOF
@@ -124,13 +124,13 @@ cat > "$ARCH/Info.plist" <<EOF
 <plist version="1.0">
 <dict>
   <key>ArchiveVersion</key> <integer>2</integer>
-  <key>Name</key> <string>Tulip 5</string>
-  <key>SchemeName</key> <string>Tulip 5</string>
+  <key>Name</key> <string>Tulip 2</string>
+  <key>SchemeName</key> <string>Tulip 2</string>
   <key>CreationDate</key> <date>$(date -u +%Y-%m-%dT%H:%M:%SZ)</date>
   <key>ApplicationProperties</key>
   <dict>
-    <key>ApplicationPath</key> <string>Applications/Tulip 5.app</string>
-    <key>CFBundleIdentifier</key> <string>computer.tulip.tulip5</string>
+    <key>ApplicationPath</key> <string>Applications/Tulip 2.app</string>
+    <key>CFBundleIdentifier</key> <string>computer.tulip.tulip2</string>
     <key>CFBundleShortVersionString</key> <string>0.1</string>
     <key>CFBundleVersion</key> <string>$BUILD_NUM</string>
     <key>SigningIdentity</key> <string>Apple Development</string>

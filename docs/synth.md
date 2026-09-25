@@ -1,14 +1,14 @@
 # synth.py — what it does and why
 
-`python/synth.py` is tulip5's **audio resource allocator**. It answers one
+`python/synth.py` is tulip2's **audio resource allocator**. It answers one
 question: *who owns which AMY number?*
 
 AMY's numbers are global — `amy.send(synth=5, ...)` reconfigures synth 5
-for the whole machine — and tulip5 runs several apps at once. Before this
+for the whole machine — and tulip2 runs several apps at once. Before this
 module existed, apps picked their own numbers and collided: gamma9001
 wrote sequencer tags 0..127, parallax's song wrote 100+, and running both
 wiped out half a drum pattern. synth.py hands the numbers out instead, and
-nothing in tulip5 should ever write an AMY number down by hand.
+nothing in tulip2 should ever write an AMY number down by hand.
 
 It manages **four kinds of resource** plus a **bus** per app:
 

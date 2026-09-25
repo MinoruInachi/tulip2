@@ -3,8 +3,8 @@
 # "Tulip 2/tulip2.exe" and SDL2.dll beside it. Runs INSIDE windows/Dockerfile's
 # container (make windows-zip); see windows/README.md.
 #
-# MicroPython's own windows port (ports/windows, MinGW-w64), with tulip5's C
-# modules and Tulip's whole Python tree FROZEN in -- bindings/tulip5/windows
+# MicroPython's own windows port (ports/windows, MinGW-w64), with tulip2's C
+# modules and Tulip's whole Python tree FROZEN in -- bindings/tulip2/windows
 # is the variant. Cross-compiled: the tools that run DURING the build
 # (mpy-cross, surfer's font baker, the asset generators) are built for this
 # Linux container first, and only surfer and the program itself for Windows.
@@ -43,7 +43,7 @@ $X-windres build/gen/tulip2.rc -O coff -o $PORT/build-tulip2/micropython.res
 
 # the program
 make -C micropython/ports/windows CROSS_COMPILE=$X- \
-    VARIANT_DIR=$ROOT/bindings/tulip5/windows \
+    VARIANT_DIR=$ROOT/bindings/tulip2/windows \
     USER_C_MODULES=$ROOT/bindings SURFER_DIR=$ROOT/surfer \
     SDL_ROOT=$SDL_ROOT BUILD=build-tulip2 PROG=tulip2.exe
 

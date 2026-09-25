@@ -30,7 +30,7 @@ sd_pwr_ctrl: nothing). On a board wired that way `SDCard()` would talk to
 a slot whose card has no power and fail with a timeout that explains
 nothing.
 
-`c_sd.power()` (drivers/sdcard_p4.c) is the tulip5 side of that, and
+`c_sd.power()` (drivers/sdcard_p4.c) is the tulip2 side of that, and
 mount() calls it first.
 
 **AN `<SDCard>` OBJECT IS NOT A WORKING CARD**, which is the trap here

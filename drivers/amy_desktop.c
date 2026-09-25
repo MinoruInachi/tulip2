@@ -60,7 +60,7 @@ static bool desktop_amy_start(void)
     c.capture_device_id = -1;
     /* Explicitly OFF, and not a default worth inheriting: opening a
      * capture device on macOS raises the microphone permission dialog,
-     * and nothing in tulip5 reads audio in on the desktop yet. */
+     * and nothing in tulip2 reads audio in on the desktop yet. */
     c.features.audio_in = 0;
 
     /* Parity with the P4: synth 1 etc. are ready the moment tulip boots,

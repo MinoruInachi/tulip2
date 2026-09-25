@@ -18,7 +18,7 @@ The sketches are AMYboard dialect (`amy.send(synth=N, ...)`,
 mines them for is the sound design — patches, envelope times, filter
 numbers, note choices — and the translation table in
 server/amy_guidance.md maps the plumbing. Rewriting 38 sketches into
-tulip5 idiom by hand would be 38 chances to break a sound nobody here
+tulip2 idiom by hand would be 38 chances to break a sound nobody here
 can verify by ear.
 
 Public endpoints, no token: the download route is the same one the

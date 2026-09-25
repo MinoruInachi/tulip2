@@ -243,7 +243,7 @@ check("...and that name passes the rule the writers enforce",
 print("\n== the corpus is readable, and only the corpus")
 check("apps are listed", len(reference.app_names()) > 10)
 check("the api doc is in it",
-      "tulip5_api.md" in reference.list_reference("api")["content"])
+      "tulip2_api.md" in reference.list_reference("api")["content"])
 check("a real file reads",
       "UIScreen" in reference.read_reference("python/ui.py")["content"])
 check("the host is not reference material",
@@ -753,7 +753,7 @@ print("\n== what the server says back is DRAWN ON A TULIP")
 # "too long ? one or two sentences", which reads like a broken font in
 # the middle of a sentence they did not write.
 #
-# tulip5's own `make lint` already refuses a non-Latin-1 character in a
+# tulip2's own `make lint` already refuses a non-Latin-1 character in a
 # string for exactly this reason. The server is not linted by it, and
 # its strings are drawn on the same glass, so the rule is enforced
 # here instead.

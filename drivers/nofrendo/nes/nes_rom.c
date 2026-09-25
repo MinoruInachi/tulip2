@@ -523,11 +523,11 @@ void rom_free(rominfo_t **rominfo)
    ** there) -- so they are interior pointers into somebody else's buffer, at
    ** +16 and beyond, and free()ing them is free()ing a pointer the allocator
    ** never handed out. That corrupts the heap and takes the process down with
-   ** no Python traceback anywhere: on tulip5 it showed as `c_nes.stop()`
+   ** no Python traceback anywhere: on tulip2 it showed as `c_nes.stop()`
    ** exiting the machine with status 0.
    **
    ** It never bit upstream because nothing there ever unloaded a cart -- the
-   ** emulator ran until the board rebooted. tulip5 has a red x on every app.
+   ** emulator ran until the board rebooted. tulip2 has a red x on every app.
    **
    ** ->vram and ->sram are still ours: rom_allocsram() malloc's the one and
    ** rom_loadrom()'s no-VROM branch malloc's the other.

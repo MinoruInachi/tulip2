@@ -47,7 +47,7 @@ That has one hard consequence, and it is the design's real constraint:
   can be dropped — and falls back down a ladder when something got there
   first, the same way the console asks for its scrollback. It used to
   ask for 128 and fill half the grid, because the machine had 256 tags
-  in total and gamma9001 alone wants 128; tulip5 asks AMY for 1024 now
+  in total and gamma9001 alone wants 128; tulip2 asks AMY for 1024 now
   (drivers/amy_p4.c), so a full tracker and a full drum machine fit at
   once. The header says `ev 79/256` at all times and the status line
   complains the moment a note is dropped, because a note you typed that
@@ -152,7 +152,7 @@ PATTERNS = 8
 # 256 is CHANNELS * ROWS: every cell in the pattern, so nothing you can
 # type can be dropped. It used to top out at 128 because the machine only
 # had 256 slots in total and gamma9001 wants 128 of them — half a grid was
-# the honest share. tulip5 asks AMY for 1024 now (drivers/amy_p4.c), so a
+# the honest share. tulip2 asks AMY for 1024 now (drivers/amy_p4.c), so a
 # full tracker and a full drum machine and a tb303 all fit at once, and
 # the ladder still steps down rather than failing if something else got
 # there first.

@@ -1,4 +1,4 @@
-# tulip5 — the Tulip "OS" / application layer.
+# tulip2 — the Tulip "OS" / application layer.
 # surfer (submodule) owns widgets, drawing, and the MicroPython UI API.
 # amy (submodule) owns the synth. micropython (submodule) is pinned to
 # v1.28.0 (first release with ESP32-P4 support; surfer's P4 board needs it).
@@ -48,7 +48,7 @@ MPY_RUN  := $(MPY_UNIX) $(MPY_HEAP)
 # (the submodule) that MicroPython otherwise imports as an empty module —
 # `amy.send` then doesn't exist. On device the manifest freezes the
 # package, so this is a desktop-only trap.
-# Repo root still precedes surfer's dirs: tulip5's parallax.py (AMY
+# Repo root still precedes surfer's dirs: tulip2's parallax.py (AMY
 # sound) shadows surfer's copy.
 TULIP_PATH := .frozen:$(abspath amy):$(abspath python):$(abspath apps):$(abspath build/gen):$(SURFER)/bindings/surfer:$(SURFER)/bindings/surfer/examples
 # worldapps/ is the source of the apps the shorepine account publishes to
@@ -58,14 +58,14 @@ WORLDAPPS_PATH := $(TULIP_PATH):$(abspath worldapps)
 
 # ---- fonts: NONE are baked here ----
 #
-# Every font tulip5 draws is a surfer built-in, reached by name:
+# Every font tulip2 draws is a surfer built-in, reached by name:
 # surfer.label(s, x, y, c, "helvR18"), surfer.textgrid(..., "bigblue12").
 # surfer's `gen` (a prerequisite of both `mpy` and the device build)
 # bakes the whole registry, so there is nothing for this Makefile to do
 # and no font module to freeze. Adding a size is a rule in surfer's
 # Makefile plus its name in TTF_NAMES — never a bake here.
 #
-# tulip5's own conventions, applied across the app layer:
+# tulip2's own conventions, applied across the app layer:
 #   helvR08  small labels          bigblue12  the console textgrid
 #   helvR18  titles / big readouts
 
@@ -117,7 +117,7 @@ BUILD_INFO := build/gen/build_info.py
 PANEL ?= normal
 PANEL_H := build/gen/tulip_panel.h
 
-# ---- tulip5's patches to MicroPython, applied at build time ---------
+# ---- tulip2's patches to MicroPython, applied at build time ---------
 #
 # patches/micropython/*.patch go into the pinned submodule's WORKING TREE
 # (never a commit there) before anything compiles it: tools/
@@ -268,8 +268,8 @@ $(EDITOR_ASSETS): tools/gen_editor_icons.py
 # load command invalidates the linker's own signature and an unsigned
 # arm64 binary will not start at all.
 APP_DIR := build/Tulip 2.app
-ICONSET := build/gen/tulip5.iconset
-ICNS := build/gen/tulip5.icns
+ICONSET := build/gen/tulip2.iconset
+ICNS := build/gen/tulip2.icns
 # (SDL_DYLIB used to be resolved here with a parse-time := — which on a
 # CLEAN build reads a binary the `mac` prerequisite has not built yet,
 # so the bundling silently skipped on every CI build and every first
@@ -295,9 +295,9 @@ app: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(LOW
 	if [ -n "$$V" ]; then \
 	    plutil -replace CFBundleVersion -string "$$V" "$(APP_DIR)/Contents/Info.plist"; \
 	fi
-	cp $(ICNS) "$(APP_DIR)/Contents/Resources/tulip5.icns"
-	cp macos/launch.sh "$(APP_DIR)/Contents/MacOS/tulip5"
-	chmod +x "$(APP_DIR)/Contents/MacOS/tulip5"
+	cp $(ICNS) "$(APP_DIR)/Contents/Resources/tulip2.icns"
+	cp macos/launch.sh "$(APP_DIR)/Contents/MacOS/tulip2"
+	chmod +x "$(APP_DIR)/Contents/MacOS/tulip2"
 	cp $(MPY_UNIX) "$(APP_DIR)/Contents/MacOS/micropython"
 	cp -R python "$(APP_DIR)/Contents/Resources/lib/python"
 	cp -R apps "$(APP_DIR)/Contents/Resources/lib/apps"
@@ -367,7 +367,7 @@ desktop-assets: $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS
 #
 # Cross-compiled with MinGW-w64 in Docker, from a copy of the tree (the
 # AppImage's reasoning) -- windows/build.sh is the recipe and
-# windows/README.md the design. MicroPython's windows port with tulip5's C
+# windows/README.md the design. MicroPython's windows port with tulip2's C
 # modules, Tulip's Python frozen in, WinHTTP for networking.
 .PHONY: windows-zip
 windows-zip: $(BUILD_INFO)
@@ -488,7 +488,7 @@ MAC_CFLAGS_EXTRA := -Wno-gnu-folding-constant \
 #      does not symlink libffi, because macOS ships its own, so its .pc
 #      is somewhere pkg-config will never look unaided;
 #   3. otherwise build with MICROPY_PY_FFI=0 and SAY SO. Nothing in
-#      tulip5 imports ffi (checked), so this costs the desktop REPL a
+#      tulip2 imports ffi (checked), so this costs the desktop REPL a
 #      module nobody here uses and buys a machine that builds with no
 #      setup at all. Better than a fatal error about the wrong file.
 MAC_HAS_FFI := $(shell pkg-config --exists libffi 2>/dev/null && echo yes)
@@ -505,7 +505,7 @@ endif
 
 # amy's CoreMIDI backend, the one Objective-C file in the build. MP's
 # make rules compile .c only, so it becomes a one-object archive that
-# bindings/tulip5/micropython.mk passes to the linker. Not built (or
+# bindings/tulip2/micropython.mk passes to the linker. Not built (or
 # needed) off macOS: amy_midi.c stubs run_midi there itself.
 ifeq ($(shell uname -s),Darwin)
 # THE OLDEST macOS THE APP RUNS ON. Left alone, clang targets whatever
@@ -538,7 +538,7 @@ $(AMY_MIDI_LIB): $(AMY)/src/macos_midi.m $(MACOS_STAMP)
 	clang -c -O2 -DMACOS -I$(AMY)/src -o build/amy_macos_midi.o $<
 	ar rcs $@ build/amy_macos_midi.o
 
-# ...and tulip5's own Objective-C file, the Devices menu in the mac menu
+# ...and tulip2's own Objective-C file, the Devices menu in the mac menu
 # bar (drivers/mac_menu.m), on the same terms and for the same reason.
 # Its MicroPython module is drivers/mac_menu.c and is a usermod SOURCE:
 # the QSTR scan only walks .c and would never see this archive. See
@@ -557,9 +557,9 @@ AMY_DRUMS_C := $(AMY)/build/drums_bin.c
 $(AMY_DRUMS_C): $(AMY)/sounds/gamma9001/manifest.json
 	cd $(AMY) && python3 -m amy.headers gamma9001
 
-# tulip5 drives this build (bindings/tulip5/micropython.mk), the same way
+# tulip2 drives this build (bindings/tulip2/micropython.mk), the same way
 # micropython.cmake drives the device one: surfer comes in as a pure
-# library, AMY and tulip5's c_amy ride alongside it. surfer's own `mpy`
+# library, AMY and tulip2's c_amy ride alongside it. surfer's own `mpy`
 # target still works standalone — it just has no AMY in it.
 # MP only knows libsurfer.a as a linker flag, not a dependency, so drop
 # the binary to force a relink when the lib changes.
@@ -570,7 +570,7 @@ mac: $(MACOS_STAMP) $(AMY_MIDI_LIB) $(MAC_MENU_LIB) $(AMY_DRUMS_C) $(BUILD_INFO)
 	rm -f $(MPY_UNIX)
 	@if [ -n "$(MAC_FFI)" ]; then \
 	  echo "note: no libffi through pkg-config, building without the"; \
-	  echo "      ffi module (nothing in tulip5 uses it). To get it:"; \
+	  echo "      ffi module (nothing in tulip2 uses it). To get it:"; \
 	  echo "      brew install pkg-config libffi"; \
 	fi
 	$(MAKE) -C $(MPY)/ports/unix USER_C_MODULES=$(abspath bindings) \
@@ -593,7 +593,7 @@ run: app
 	@# TULIP_DEV tells launch.sh this is a checkout, not an installed app,
 	@# so settings' Update tab says git pull rather than offering to swap
 	@# build/Tulip 2.app for a download.
-	TULIP_DEV=1 "$(APP_DIR)/Contents/MacOS/tulip5"
+	TULIP_DEV=1 "$(APP_DIR)/Contents/MacOS/tulip2"
 else
 # Linux (and anything else): straight off the source tree -- the .app is a
 # mac thing, and `make appimage` is the packaged Linux build
@@ -619,12 +619,12 @@ test: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(LO
 	@mkdir -p build
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'import gamma9001\n' \
-		SURF_SHOT=$(abspath build)/tulip5_smoke.ppm \
+		SURF_SHOT=$(abspath build)/tulip2_smoke.ppm \
 		$(MPY_RUN) -c 'import tulip' 2>&1 | tee $(abspath build)/smoke.log
-	@test -s build/tulip5_smoke.ppm || { echo "FAIL: no screenshot"; exit 1; }
+	@test -s build/tulip2_smoke.ppm || { echo "FAIL: no screenshot"; exit 1; }
 	@if grep -q Traceback build/smoke.log; then \
 		echo "FAIL: the app raised —"; cat build/smoke.log; exit 1; fi
-	@echo "OK → build/tulip5_smoke.ppm"
+	@echo "OK → build/tulip2_smoke.ppm"
 
 # A Python exception in an app must kill THAT APP, not the machine. Fed
 # in at the prompt rather than run as a script, because what is under
@@ -962,7 +962,7 @@ test-pixie: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 # wire without repeating itself, and "send to apps" coming back round
 # through amy's receive path to a midi.add subscriber. It chdirs into
 # build/mcdata so it writes ITS app data and not the user's.
-# every call docs/tulip5_api.md documents, actually executed -- plus every
+# every call docs/tulip2_api.md documents, actually executed -- plus every
 # module name the markdown mentions, checked to exist. A doc whose
 # examples do not run is a doc you stop trusting; this one found two
 # plausible-looking wrong signatures on its first run.
@@ -976,7 +976,7 @@ test-task: mac
 test-api: mac
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) $(abspath tools/test_api_doc.py) \
-		$(abspath docs/tulip5_api.md)
+		$(abspath docs/tulip2_api.md)
 
 test-midicontrol: mac
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
@@ -1068,18 +1068,18 @@ test-fontshow-glyphs: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 
 test-fontshow: mac
 	@mkdir -p build
-	@rm -f build/tulip5_fontshow*.ppm
+	@rm -f build/tulip2_fontshow*.ppm
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		SURF_REPL_FEED=$$'import fontshow\n' \
-		SURF_SHOT=$(abspath build)/tulip5.ppm \
+		SURF_SHOT=$(abspath build)/tulip2.ppm \
 		$(MPY_RUN) -c 'import tulip'
-	@ls build/tulip5_fontshow*.ppm
+	@ls build/tulip2_fontshow*.ppm
 
 # ---- web: tulip mode in the browser ----
 # micropython webassembly port + surfer, via surfer's web variant.
 # Needs emscripten (brew install emscripten).
 
-# tulip5 owns this build too (see `mac`): its own variant + manifest, with
+# tulip2 owns this build too (see `mac`): its own variant + manifest, with
 # surfer pulled in as the UI library. The user filesystem is IDBFS, so a
 # file written at the prompt is still there after a reload.
 WEB_DIR := build/web
@@ -1144,10 +1144,10 @@ AMY_WEB_SRC += $(AMY_DRUMS_C)
 # land on the WAVETABLE entries and 16..18 clamp to 0 -- a drum machine
 # playing raw wavetable data, which is exactly what "corrupt drum sounds"
 # in the browser turned out to be. The desktop has always set it
-# (bindings/tulip5/micropython.mk); this build did not, and the two must
+# (bindings/tulip2/micropython.mk); this build did not, and the two must
 # agree or a kit sounds different depending on where you opened it.
 # ...and -DBLOCK_SIZE_BITS=6 -- the 64-sample block -- for the identical
-# reason one flag along: the c_amy usermod (bindings/tulip5/micropython.mk)
+# reason one flag along: the c_amy usermod (bindings/tulip2/micropython.mk)
 # includes the same amy.h, and the two must not disagree about how long
 # amy_out_block is.
 AMY_WEB_CFLAGS := -std=gnu11 -Os -DNDEBUG -DAMY_WAVETABLE=1 -DGAMMA9001=1 \
@@ -1240,14 +1240,14 @@ web: $(AMY_DRUMS_C) $(AMY_WEB_LIB) $(NES_WEB_LIB) $(GAMMA_SOUNDS) $(VOICES_PATCH
 	$(call drop_stale_qstrs,$(MPY)/ports/webassembly/build-web)
 	$(MAKE) -C $(SURFER) build/libsurfer-web.a
 	$(MAKE) -C $(MPY)/ports/webassembly \
-		VARIANT_DIR=$(abspath bindings/tulip5/web) \
+		VARIANT_DIR=$(abspath bindings/tulip2/web) \
 		USER_C_MODULES=$(abspath bindings) \
 		SURFER_DIR=$(SURFER) \
 		CFLAGS_EXTRA="$(WEB_CFLAGS_EXTRA)"
 	@mkdir -p $(WEB_DIR)
 	cp $(MPY)/ports/webassembly/build-web/micropython.mjs \
 	   $(MPY)/ports/webassembly/build-web/micropython.wasm \
-	   bindings/tulip5/web/index.html bindings/tulip5/web/vercel.json \
+	   bindings/tulip2/web/index.html bindings/tulip2/web/vercel.json \
 	   $(WEB_DIR)/
 	python3 tools/web_stamp.py $(WEB_DIR)
 	@echo "→ $(WEB_DIR)/index.html  (make web-run)"
@@ -1318,7 +1318,7 @@ IDF_V3X ?= $(HOME)/esp/esp-idf-v5.5.3/export.sh
 IDF_EXPORT ?= $(IDF_V1X)
 BOARD      ?= TULIP_P4
 
-# tulip5 owns the device build: the TULIP_P4 board + drivers/ pull surfer
+# tulip2 owns the device build: the TULIP_P4 board + drivers/ pull surfer
 # (a pure lib) via micropython.cmake. surfer's gen builds its asset
 # headers (build/gen) first — including the font registry, which is where
 # the console face (bigblue12) and every UI face now come from.
@@ -1372,9 +1372,9 @@ esp32-p4x-flash: $(PANEL_H) $(USB_H) $(BUILD_INFO) mpy-patches
 # device sys.stdin is the REPL's own console) and never touches DTR/RTS
 # (those reset an ESP32 — asserting them is what made the first version
 # reboot the board every time it attached).
-SERIAL_PAUSE  := /tmp/tulip5-serial-log.pause
-SERIAL_LOG    := $(HOME)/Library/Logs/tulip5/serial.log
-SERIAL_PLIST  := $(HOME)/Library/LaunchAgents/com.tulip5.seriallog.plist
+SERIAL_PAUSE  := /tmp/tulip2-serial-log.pause
+SERIAL_LOG    := $(HOME)/Library/Logs/tulip2/serial.log
+SERIAL_PLIST  := $(HOME)/Library/LaunchAgents/com.tulip2.seriallog.plist
 
 serial-log:
 	@tail -f "$(SERIAL_LOG)"
@@ -1389,7 +1389,7 @@ serial-log-install:
 	  '<?xml version="1.0" encoding="UTF-8"?>' \
 	  '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
 	  '<plist version="1.0"><dict>' \
-	  '  <key>Label</key><string>com.tulip5.seriallog</string>' \
+	  '  <key>Label</key><string>com.tulip2.seriallog</string>' \
 	  '  <key>ProgramArguments</key><array>' \
 	  '    <string>/usr/bin/python3</string>' \
 	  '    <string>$(CURDIR)/tools/serial_log.py</string>' \
@@ -1401,12 +1401,12 @@ serial-log-install:
 	  '  <key>ThrottleInterval</key><integer>10</integer>' \
 	  '  <key>StandardErrorPath</key><string>$(dir $(SERIAL_LOG))serial_log.err</string>' \
 	  '</dict></plist>' > "$(SERIAL_PLIST)"
-	@launchctl bootout gui/$$(id -u)/com.tulip5.seriallog 2>/dev/null || true
+	@launchctl bootout gui/$$(id -u)/com.tulip2.seriallog 2>/dev/null || true
 	@launchctl bootstrap gui/$$(id -u) "$(SERIAL_PLIST)"
 	@echo "→ logging to $(SERIAL_LOG)  (make serial-log to follow)"
 
 serial-log-uninstall:
-	@launchctl bootout gui/$$(id -u)/com.tulip5.seriallog 2>/dev/null || true
+	@launchctl bootout gui/$$(id -u)/com.tulip2.seriallog 2>/dev/null || true
 	@echo "→ stopped. The log is kept: $(SERIAL_LOG)"
 
 # esptool cannot open a port somebody else is holding. The pause EXPIRES

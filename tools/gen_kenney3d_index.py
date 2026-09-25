@@ -10,7 +10,7 @@ the service will strip it at serve time. Everything under
 serves from its own disk rather than fetching (bigball is the first:
 1,703 everyday objects with embedded textures, private on purpose —
 their provenance is a commercial game, so they never go in the public
-repo; tulip5 is private and the deploy image carries them). Local
+repo; tulip2 is private and the deploy image carries them). Local
 collections are stored ALREADY STRIPPED, so their bytes here are their
 served bytes verbatim.
 

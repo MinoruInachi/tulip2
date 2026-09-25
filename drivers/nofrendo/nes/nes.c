@@ -60,7 +60,7 @@
 /* TULIP: the TV SYSTEM is a property of the CART, not of the build.
 **
 ** Upstream's PAL support is `#define PAL`, which bakes one region into the
-** binary; tulip5 plays whatever ROM is dropped into the filesystem, and a
+** binary; tulip2 plays whatever ROM is dropped into the filesystem, and a
 ** PAL cart run on NTSC timing is 20% fast in everything a player can
 ** perceive -- clock, physics, music tempo. (Found the hard way: SMB (Europe)
 ** resets its game-clock timer to 20 frames where the US cart uses 24,
@@ -427,7 +427,7 @@ extern bool forceConsoleReset;
 
 /* TULIP: nofrendo owned the loop -- nes_emulate() was a while() that only
 ** came back when the console powered off, with the frame pacing and an fps
-** printf inside it. tulip5's app model is the opposite (CLAUDE.md, "The host
+** printf inside it. tulip2's app model is the opposite (CLAUDE.md, "The host
 ** owns the loop"): an app builds its UI and RETURNS, and a loop that never
 ** returns is a loop no other app can run beside.
 **

@@ -1,6 +1,6 @@
 # kenney-picks — the build-time art, vendored small
 
-The ~900 Kenney sprites (CC0, 1.4 MB) that tulip5's own generators bake
+The ~900 Kenney sprites (CC0, 1.4 MB) that tulip2's own generators bake
 at build time: the card deck (gen_cards), the pipes set (gen_pipes),
 the app/taskbar/editor icons. Copied out of the full library —
 shorepine/kenney, which the asset service serves — so that `make` works

@@ -20,7 +20,7 @@ toolkit on top would be a second thing to lay out at every font size. It
 also means the whole app is one node — the grid — however many servers
 you have.
 
-**A SESSION IS A GENERATOR AND SO IS THE CONNECT**, because tulip5's host
+**A SESSION IS A GENERATOR AND SO IS THE CONNECT**, because tulip2's host
 owns the frame loop. `sshclient` yields whenever it would wait; this
 polls it once a frame. A key exchange takes about fourteen of those, so
 connecting costs a quarter of a second of frames and nothing stutters.

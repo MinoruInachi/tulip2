@@ -1,6 +1,6 @@
 # nofrendo, vendored
 
-The NES emulator behind tulip5's `nes` app. Vendored rather than submoduled
+The NES emulator behind tulip2's `nes` app. Vendored rather than submoduled
 because it is a 2000-vintage tree that has been forked a hundred times and has
 no upstream to track — what we took is itself a port.
 
@@ -18,7 +18,7 @@ License"), per the header on every file. That is *not* the MIT the
 RetroESP32-P4 wrapper repo declares — the wrapper's licence covers the wrapper,
 not this component.
 
-**tulip5 itself is MIT** (see the LICENSE at the repo root), and that makes
+**tulip2 itself is MIT** (see the LICENSE at the repo root), and that makes
 this the one component whose terms differ from the project's. LGPL linked
 statically into a firmware image is the awkward case: it wants the recipient
 to be able to relink — which for a flashed `.bin` means shipping the object
@@ -29,7 +29,7 @@ the build.
 The good news is that it is CONTAINED and easy to take back out: the `nes` app
 is the only thing that pulls it in, it is one entry in
 `bindings/tulip_manifest.py`, and the source list is a handful of lines in
-`micropython.cmake` and `bindings/tulip5/micropython.mk`. A build without the
+`micropython.cmake` and `bindings/tulip2/micropython.mk`. A build without the
 NES has no LGPL in it at all.
 
 ## What we changed
@@ -38,7 +38,7 @@ Kept deliberately small, and every change is marked `TULIP:` in the source.
 
 **The loop was split.** `nes_emulate()` was a `while (!poweroff)` that only
 returned when the console powered off, with frame pacing and an fps `printf`
-inside it. tulip5's host owns the loop (CLAUDE.md, "The host owns the loop"),
+inside it. tulip2's host owns the loop (CLAUDE.md, "The host owns the loop"),
 so `nes/nes.c` now has `nes_emulate_start()` and `nes_emulate_frame()` — the
 old body, above and inside the while respectively. `nes_emulate()` is gone;
 nothing we build called it.
@@ -53,7 +53,7 @@ under `ESP_PLATFORM`. `nes/nes.c` also lost `esp_timer.h`, `esp_system.h` and
 `sndhrdw/nes_apu.c` call `malloc` and `free` without declaring them — legal in
 1998, an *error* under C99 and later. Both now include `<stdlib.h>`. The
 upstream CMakeLists suppressed twenty-odd warning classes to get around this
-and its like; tulip5 relaxes five, none of which can hide a defect (unused
+and its like; tulip2 relaxes five, none of which can hide a defect (unused
 locals, pointer/int casts, an unknown pragma). See the note over
 `MAC_CFLAGS_EXTRA` in the top Makefile.
 
@@ -65,7 +65,7 @@ upstream URL above if you want them.
 
 | dropped | why |
 |---|---|
-| `esp32/osd.c`, `esp32/video_audio.c`, `esp32/joystick.c` | the platform layer. `drivers/nes_host.c` is tulip5's replacement |
+| `esp32/osd.c`, `esp32/video_audio.c`, `esp32/joystick.c` | the platform layer. `drivers/nes_host.c` is tulip2's replacement |
 | `nofrendo_run.c` | an SD-card ROM loader and a launcher hand-off |
 | `nofrendo.c` | owns `main()` and a cart-swapping loop |
 | `gui.c`, `gui_elem.c`, `intro.c`, `pcx.c` | an on-screen debug GUI drawn into the emulator's own bitmap |

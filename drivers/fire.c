@@ -10,7 +10,7 @@
  * ITS frame path; this is an output stage that writes a surfer Image and
  * hands it over, exactly the shape drivers/nes.c already has for an
  * emulator's PPU. A shader is not something a non-Tulip user of surfer
- * would want in the library, so it is tulip5's.
+ * would want in the library, so it is tulip2's.
  *
  * WHAT IT COSTS, measured on the P4X (400 MHz, RV32 with an FPU) -- and
  * the shape of it is the useful part rather than any one number:

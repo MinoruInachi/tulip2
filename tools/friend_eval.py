@@ -144,7 +144,7 @@ def main():
     bad = [r for r in rows if r[3]]
     if bad:
         print("\nwhat broke — each one is a fact to write into "
-              "docs/tulip5_api.md and server/prompt.py:")
+              "docs/tulip2_api.md and server/prompt.py:")
         for name, _s, _l, err in bad:
             print("  %-8s %s" % (name, err))
     print("\napps in %s" % OUT)

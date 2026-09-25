@@ -4,7 +4,7 @@ tulipcc's `tulip/shared/py/music.py`, brought over because AMYboard
 World sketches `import music` to turn "A:min7" into note numbers. Pure
 Python with no tulip, amy or hardware in it at all, which is why it can
 be a straight copy rather than the VIEW `patches.py` is: there is no
-tulip5 table for it to drift against.
+tulip2 table for it to drift against.
 
 Chords are named the way a chord SHEET names them — `Chord("C:maj7")`,
 `Chord("A:min/scale")` — because that is the notation this came out of.
@@ -50,7 +50,7 @@ class Key:
         self.chord = Chord(key_string+"/scale")
         self.notes = self.chord.notes
 
-    def note_in_key(self, note):   # TULIP5: was missing `self`
+    def note_in_key(self, note):   # TULIP2: was missing `self`
         if note in self.notes: return True
         return False
 

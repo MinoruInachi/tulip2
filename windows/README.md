@@ -9,7 +9,7 @@ holding `tulip2.exe` and `SDL2.dll`.
   container's objects never land in this machine's own build) and runs
 - `build.sh` inside it: the host tools natively, then surfer and
   MicroPython's `ports/windows` cross-compiled, with
-  `bindings/tulip5/windows` as the variant and the whole Python tree
+  `bindings/tulip2/windows` as the variant and the whole Python tree
   frozen in.
 - `tulip2.rc` is the exe's icon and version info.
 

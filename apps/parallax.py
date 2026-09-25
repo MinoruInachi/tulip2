@@ -41,7 +41,7 @@ W, H = ui.W, ui.APP_H
 # the you-died sequence and "sigh" the index of the next note of it.
 state = {"frames": 0, "t0": 0, "n": 0, "score": 0, "dead": 0, "sigh": 0}
 
-# tulip5's UI faces, surfer built-ins by name (see tulip.py): Adobe X11
+# tulip2's UI faces, surfer built-ins by name (see tulip.py): Adobe X11
 # Helvetica, a real bitmap face at each designed size.
 FONT_SMALL, FONT_BIG = ui.FONT_SMALL, ui.FONT_BIG
 SW = 2048                     # strip width; % 64 == 0 so tiles seam cleanly

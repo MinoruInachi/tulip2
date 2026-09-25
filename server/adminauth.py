@@ -8,11 +8,11 @@ to get wrong; `_is_admin`'s own note in world_api already says a gate
 spelled out per route is a gate somebody forgets to spell, and this is
 that rule one level up.
 
-**`TULIP5_ADMIN_TOKEN` IS THE NAME, and the old ones still work.** The
+**`TULIP2_ADMIN_TOKEN` IS THE NAME, and the old ones still work.** The
 fallback is not politeness: these are live services with live variables,
 and a deploy that lands before the variable is set must not lock the
 operator out of the panel that would let them fix it. Set
-`TULIP5_ADMIN_TOKEN` on both services and the fallbacks stop mattering.
+`TULIP2_ADMIN_TOKEN` on both services and the fallbacks stop mattering.
 
 **TWO WAYS IN, because two kinds of caller.**
 
@@ -54,12 +54,12 @@ USER = "admin"
 REALM = "Tulip 2 admin"
 
 # Where the panel lives, for the services' own /dashboard redirects.
-ADMIN_URL = os.getenv("TULIP5_ADMIN_URL", "https://tulip.computer/2/admin")
+ADMIN_URL = os.getenv("TULIP2_ADMIN_URL", "https://tulip.computer/2/admin")
 
 
 def token(fallback_env: str = "") -> str:
     """The admin secret, or "" — which means the door is not there."""
-    tok = os.getenv("TULIP5_ADMIN_TOKEN", "")
+    tok = os.getenv("TULIP2_ADMIN_TOKEN", "")
     if not tok and fallback_env:
         tok = os.getenv(fallback_env, "")
     return tok
@@ -120,7 +120,7 @@ def require(request: Request, fallback_env: str = "",
         raise HTTPException(
             status_code=503,
             detail="No admin token is set on this service, so there is no "
-                   "admin here. Set TULIP5_ADMIN_TOKEN and redeploy.")
+                   "admin here. Set TULIP2_ADMIN_TOKEN and redeploy.")
     if browser:
         raise HTTPException(
             status_code=401, detail="Sign in as %s." % USER,

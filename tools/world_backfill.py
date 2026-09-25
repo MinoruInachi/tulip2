@@ -170,7 +170,7 @@ def main():
     # per-service name still read so a checkout that has been setting
     # WORLD_ADMIN_TOKEN for a year keeps working.
     ap.add_argument("--token",
-                    default=os.getenv("TULIP5_ADMIN_TOKEN",
+                    default=os.getenv("TULIP2_ADMIN_TOKEN",
                                       os.getenv("WORLD_ADMIN_TOKEN", "")),
                     help="the admin token; needed only with --apply")
     ap.add_argument("--keep", action="store_true",
@@ -180,7 +180,7 @@ def main():
 
     if args.apply and not args.token:
         sys.exit("--apply needs an admin token "
-                 "(--token, or TULIP5_ADMIN_TOKEN in the environment)")
+                 "(--token, or TULIP2_ADMIN_TOKEN in the environment)")
     if not os.path.exists(MPY):
         sys.exit("no micropython here — run `make mac` first")
 

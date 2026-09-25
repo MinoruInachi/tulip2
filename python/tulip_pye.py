@@ -412,7 +412,7 @@ class Editor:
         #
         # Per INSTANCE, unlike scrbuf, and that distinction is the whole
         # point: upstream pye is one editor with several slots sharing
-        # one terminal, but tulip5 runs several pye instances at once —
+        # one terminal, but tulip2 runs several pye instances at once —
         # each `edit()` is its own app with its own vt.Terminal and its
         # own grid — and switching between them does not redraw(). A
         # shared scrbuf merely costs the incoming editor some repaints it

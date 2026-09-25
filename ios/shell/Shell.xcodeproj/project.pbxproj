@@ -62,7 +62,7 @@
 				DEVELOPMENT_TEAM = Y6CQ3JU8G4;
 				INFOPLIST_FILE = Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "computer.tulip.tulip5";
+				PRODUCT_BUNDLE_IDENTIFIER = "computer.tulip.tulip2";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};

@@ -17,7 +17,7 @@ tool loop over REAL project source (see reference.py) beats one blind
 completion by a mile, and a rolling prompt-cache breakpoint keeps the
 loop's re-sent history at ~0.1x on later turns instead of full price.
 
-WHY THIS LIVES IN THE TULIP5 REPO rather than as another endpoint on
+WHY THIS LIVES IN THE TULIP2 REPO rather than as another endpoint on
 tulipcc's server: the corpus is this repo. The generator's idea of the
 API and the machine's actual API are then the same commit, with no sync
 step to go stale — and nothing private has to be published to a public
@@ -199,7 +199,7 @@ PER_IP_PER_DAY = int(os.getenv("FRIEND_PER_IP_PER_DAY", "40"))
 GLOBAL_PER_DAY = int(os.getenv("FRIEND_GLOBAL_PER_DAY", "600"))
 
 # ONE SECRET FOR BOTH SERVICES NOW. `adminauth` prefers
-# TULIP5_ADMIN_TOKEN and falls back to this service's own old variable,
+# TULIP2_ADMIN_TOKEN and falls back to this service's own old variable,
 # so a deploy that lands before the new one is set is not locked out.
 # See server/adminauth.py.
 ADMIN_ENV_FALLBACK = "FRIEND_ADMIN_TOKEN"

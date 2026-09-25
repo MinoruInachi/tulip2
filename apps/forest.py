@@ -1,4 +1,4 @@
-# Copied from surfer's examples and converted to tulip5's app model
+# Copied from surfer's examples and converted to tulip2's app model
 # (ui.UIScreen): the host owns the frame loop, so this builds its UI and
 # returns instead of looping. surfer keeps its own copy for its own repl.
 # Forest walk: an elf (arrow keys / touch-drag) in a dense scrolling

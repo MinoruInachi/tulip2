@@ -37,14 +37,14 @@ ios-sim: $(AMY_DRUMS_C) $(IOS_ASSETS) mpy-patches
 	$(MAKE) -C $(MPY)/mpy-cross
 	$(MAKE) -C $(SURFER) gen
 	sh ios/build.sh sim
-	@echo "→ build/ios/app-sim/Tulip 5.app  (xcrun simctl install <sim> ...)"
+	@echo "→ build/ios/app-sim/Tulip 2.app  (xcrun simctl install <sim> ...)"
 
 ios: $(AMY_DRUMS_C) $(IOS_ASSETS) mpy-patches
 	$(call drop_stale_qstrs,$(MPY)/ports/unix/build-tulip-ios-dev)
 	$(MAKE) -C $(MPY)/mpy-cross
 	$(MAKE) -C $(SURFER) gen
 	sh ios/build.sh dev
-	@echo "→ build/ios/app-dev/Tulip 5.app  (make ios-install puts it on a device)"
+	@echo "→ build/ios/app-dev/Tulip 2.app  (make ios-install puts it on a device)"
 
 # First "available" device devicectl can see; override with
 # IOS_DEVICE=<identifier>. The State column is compared EXACTLY —
@@ -57,8 +57,8 @@ IOS_DEVICE ?= $(shell xcrun devicectl list devices 2>/dev/null \
 ios-install: ios
 	sh ios/sign.sh
 	@test -n "$(IOS_DEVICE)" || { echo "no device — plug one in, or IOS_DEVICE=<id>"; exit 1; }
-	xcrun devicectl device install app --device $(IOS_DEVICE) "build/ios/app-dev/Tulip 5.app"
-	xcrun devicectl device process launch --device $(IOS_DEVICE) computer.tulip.tulip5
+	xcrun devicectl device install app --device $(IOS_DEVICE) "build/ios/app-dev/Tulip 2.app"
+	xcrun devicectl device process launch --device $(IOS_DEVICE) computer.tulip.tulip2
 
 # Upload the device build to TestFlight. Needs the App Store Connect
 # app record to exist and an Apple ID in Xcode; ios/testflight.sh has

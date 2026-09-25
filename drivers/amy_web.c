@@ -7,7 +7,7 @@
  * should learn which target it is on.
  *
  * THREE THINGS ARE DELIBERATELY DIFFERENT FROM amy's OWN WEB BUILD, and
- * each is a constraint tulip5's variant imposes rather than a preference:
+ * each is a constraint tulip2's variant imposes rather than a preference:
  *
  * 1. NO AUDIOWORKLETS. amy's Makefile builds with
  *    MA_ENABLE_AUDIO_WORKLETS + -sAUDIO_WORKLET=1 -sWASM_WORKERS=1.
@@ -20,7 +20,7 @@
  *    That is the trade: this works everywhere today; worklets are the
  *    upgrade when the page can carry the headers.
  *
- * 2. NO ASYNCIFY. tulip5's web variant has it off deliberately — a
+ * 2. NO ASYNCIFY. tulip2's web variant has it off deliberately — a
  *    suspend inside the VM wedges it — and amy needs it only for
  *    miniaudio's worklet init, which the path above does not use.
  *

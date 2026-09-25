@@ -1,4 +1,4 @@
-#define MICROPY_HW_BOARD_NAME "tulip5 (ESP32-P4-Function-EV)"
+#define MICROPY_HW_BOARD_NAME "tulip2 (ESP32-P4-Function-EV)"
 #define MICROPY_HW_MCU_NAME   "ESP32P4"
 
 // The P4 has no radio of its own; both EV boards carry an ESP32-C6 over
@@ -13,9 +13,9 @@
 #define MICROPY_PY_ESPNOW        (0)
 
 // MicroPython's OWN USB device stack stays off: the FS OTG port is the
-// keyboard's HOST (drivers/usb_input.c), and the HS OTG port is tulip5's
+// keyboard's HOST (drivers/usb_input.c), and the HS OTG port is tulip2's
 // GADGET (drivers/usb_gadget.c) -- a CDC terminal, MIDI and a UAC2 sound
-// card driven by tulip5's own tinyusb configuration, which is included
+// card driven by tulip2's own tinyusb configuration, which is included
 // HERE because this header is the one place the tinyusb library, the
 // driver and MicroPython all read. The REPL's serial console is still
 // USB-Serial-JTAG; the gadget's CDC is a second one. See
