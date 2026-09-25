@@ -1,0 +1,474 @@
+# Time Bandit 2.1 — reverse-engineering notes
+
+Addresses are the ST's, with the game image loaded at $20000 (extract.py).
+Everything here was read from the code and then checked against a Hatari
+RAM dump; "unverified" means code-read only.
+
+## Picking this up on another machine
+
+A personal port, not a shipped app: the game's code is Python here, and
+EVERY piece of the original's art, maps and text is generated from the
+disk image on your own machine and never committed. You need the disk,
+`Time Bandit 2.1 - Microdeal.stx`.
+
+What is here:
+
+| | |
+|---|---|
+| `extract.py` | the three decryption layers: `.stx` -> RAM image at $20000 |
+| `level.py` | a level rebuilt from the image (zones, walls, overlay stream, placements) |
+| `export.py` | writes everything the app needs into the Tulip drawer |
+| `game/main.py` | THE GAME (the Tulip app). Copy it into the drawer |
+| `scriptdis.py` | the level-script disassembler (reads `tb_image.bin` in the cwd) |
+| `disasm68k.py` | the 68000 disassembler -> `listing.txt` (needs `capstone`) |
+| `hatari_drive.py` | drives a real ST in Hatari: keys in, screenshots/RAM out |
+| `hatari/` | step scripts: `save_title.py` makes the title snapshot, `seq22-28` walk into gates 7, 1, 2, 3, 3 (4A), 4, 5 |
+| `tests/` | headless test modules for the app (see below) |
+
+Setup:
+
+```bash
+python3 -m venv ~/tb-venv && ~/tb-venv/bin/pip install pillow capstone
+# the app's data, written to ~/.local/share/tulipcc2/timebandit/ (~50 s)
+~/tb-venv/bin/python tools/timebandit/export.py "Time Bandit 2.1 - Microdeal.stx"
+cp tools/timebandit/game/main.py ~/.local/share/tulipcc2/timebandit/main.py
+# then `run("timebandit")` at the Tulip prompt (or the launcher's Yours)
+```
+
+For analysis, in a scratch directory (none of it is to be committed --
+it is the game's own code and memory):
+
+```bash
+python3 tools/timebandit/extract.py disk.stx tb_image.bin
+~/tb-venv/bin/python tools/timebandit/disasm68k.py    # -> listing.txt, dis.pkl
+python3 tools/timebandit/scriptdis.py                  # hub scripts, as a sanity check
+# a title-screen snapshot, once (~25 s of disk load; F1 = keyboard control):
+python3 tools/timebandit/hatari_drive.py disk.stx run0 tools/timebandit/hatari/save_title.py
+python3 tools/timebandit/hatari_drive.py disk.stx run28 tools/timebandit/hatari/seq28.py --state run0/tb_title_kbd.sav
+```
+
+**grep the listing with `-F`.** `$` in a grep pattern is an anchor, and a
+search for `#$e9` returns nothing at all until it is literal.
+
+Testing the app headlessly (from `surfer/`, the tulip boot the Makefile
+uses; P is the Makefile's TULIP_PATH made absolute, TB the tests dir):
+
+```bash
+MICROPYPATH="$P:$TB" TULIP_STDIN=0 \
+  SURF_REPL_FEED=$'\nrun("timebandit")\nimport excal\n' \
+  SURF_SHOT=/tmp/x.ppm SURF_SHOT_FRAME=2400 \
+  ../micropython/ports/unix/build-standard/micropython -X heapsize=64m -c 'import tulip'
+```
+
+Lead the feed with a blank line (tulip2 sometimes eats the first
+character). A test grabs the running game with
+`[m for m in sys.modules.values() if hasattr(m, "Timebandit")][0].Timebandit.last`,
+drives `surfer._key` / `surfer.pad(0).set_dpad()` and `task.after`, and
+reports with `sys.stdout.write` (print goes to the glass). `excal.py`
+is the 16-variant fuzz template -- change its `load_level(7, ...)` and
+the entry cell (the hub's exit record for that level).
+
+Porting a level, as it has been done for each one:
+
+1. add `(n, range(16))` to `levels` in export.py; export.
+2. survey `leveln_v0.py` + `tbdata.TYPES` for the level's kinds: new
+   actor flags, new opcodes (scriptdis.py), exits, teleports, movers.
+3. Hatari: poke BOTH `$20256` (cell x, y words) and `$2025e` (units,
+   x4, twice) to the cell beside the hub gate (hub `FLAGS` (x, y, k),
+   gate k = level k), press toward it, dump RAM (seq23-28). A variant is
+   forced with `hatari-debug w $<20862+level> <v>` first.
+4. compare: `level.compare()` against the dump, ignoring words with bit
+   15 set (items $80nn, script cells $A0|k), counting only cells whose
+   WALKABILITY differs -- the rest is random tile variety. Items, live
+   actor slots ($233fe, $48 each: cell at +0, kind at +$10) and vars
+   ($20658) too.
+5. add to `PORTED` in main.py, fuzz 16 variants, screenshot, notes.
+
+Done so far: the hub (0), Castle Greymoon (1), Old Bomb Factory (2),
+King's Crown (3), Major Hazard (4), Shadowland (5), the Excalibur (7),
+Cheops' Curse (10), the Guardian (12), the Sentinel (13). Next in gate
+order: Omega Complex (6) -- it shares the Excalibur's palette 12, which
+is all black in the header and coloured only by op $11 runs, and has no
+such runs of its own; that question was deferred.
+
+## Loading
+- Tracks 8–79 → $20000; plain[t] = raw[t] ^ raw[t+1] (loader in AUTO/BANDIT.PRG).
+- $20000: `jmp $25372`. $25372 decrypts $25406..$6d416 in place (LCG ×125,
+  swap, xor, rol.w #1, walking down), installs vectors 4/8/9, then
+  $25406 is the main flow.
+- $27a00 decodes the script/text data $47aaa..$53e30 on the first
+  script run: byte = ror(byte ^ rol(key, r), r), r cycling 1..7,0, key =
+  the game's own code bytes $25070..$2b59a (wrapping to $25084). In
+  extract.py; verified against RAM.
+- Runtime disk access is only: copy protection (tracks 2/3 sector 1,
+  $28140) and an encrypted save area on tracks 5–7 ($2088c, $28e0 bytes).
+- Image map: code $25000–$31800, BSS/screens $32000–$46000 (tile banks
+  recoloured at $31df8 and $3a978, cell grid $45aaa), packed-looking data
+  $47800–$54000 (scripts + text, layer 3), tiles/sprites $555be–$6d400.
+
+## Title / modes
+- Title reads Bconin: ASCII '1' → `$201ba = 0` (one player, one 176×176
+  view + logo panel), '2' → `$201ba = 1` (split screen, two 144×112 views).
+  F1/F2 cycle each bandit's controller.
+- Title: F1 cycles bandit 1's controller JOYSTICK 2 → KEYBOARD →
+  JOYSTICK 1. KEYBOARD = the arrow keys. hatari_drive.py --state
+  restores a snapshot saved at the title with KEYBOARD already chosen.
+- Hatari control socket: `keypress 1` is the CHARACTER '1'; multi-digit
+  numbers are scancodes. `key('1')`, not `key(2)`.
+
+## Levels ($28b9e sets one up)
+- Table $2b7a0: long per level. 0 = THE TIMEGATES (the hub), then
+  Greymoon, King's Crown, Bomb Factory, Major Hazard, Shadowland, …
+- Header: +$10 overlay list, +$14 wall bitmap, +$18 zones, +$58/$59
+  width/height, +$5b palette, +$7c name. See level.py docstring.
+- Per-game level variant: `$24758` (random per level, from $20862),
+  `$2475a = 1 << variant`; bits 0/1 of it mirror the map X/Y
+  ($2475e/$2475c, applied by $29058/$2906e). The hub is never mirrored.
+- Cell grid: $45aaa, 64 words/row. Low byte tile; high byte object
+  ($20|k gate flag k, $40|k teleport, $60|k record, $80|k dynamic
+  overlay tile k in the bank at $434f8).
+
+## Tiles
+- 280 tiles at $555be + n·128: 16×16, 4 interleaved bitplanes.
+- Autotile: walls by 4-neighbour mask → category ($29132, or $29142 for
+  the bush base $3a) → zone variant; floors random of 8. RNG $2921c:
+  x = x·125, return x>>3, seed $24526.
+- Overlay codes ≥ $ec are composited over the floor through a mask at
+  $5fafe + (code-$ec)·32 into dynamic tiles.
+
+## Timing and movement
+- $28820 waits one VBL (and spins the RNG); the main loop is 3 VBLs a
+  tick, measured in Hatari as exactly 1 unit per 3 VBLs. On a 50 Hz ST
+  that is a 60 ms tick.
+- Positions are in UNITS, quarter cells (4 px): player struct $2023c
+  (player 2 $2034a), +$1a/+$1c cell, +$22/+$24 units, +$2a/+$2c the
+  fraction, +$2e dir (0 up 1 right 2 down 3 left, handlers $26b18),
+  +$30 wanted dir, +$38 score (cubits), +$4c speed (1), +$42 key held.
+- A turn onto the other axis happens only when aligned with it; letting
+  go finishes the step into the next cell and stops (measured).
+- Entering a new cell checks it first ($26c48): tile < $92 blocks; $eb
+  rubble blocks; $ec..$ef arrows block moving against them; $f0..$f3
+  treasure (score +10 each, escalating), $f5 key (+15), $f4 lock (needs
+  a key, +25).
+- Standing in a cell ($26dc2): high byte bits 14..13 = 1 → run script k
+  ($20|k), 2 → teleport k ($40|k, $24d20), 3 → exit k ($60|k, $24da0);
+  tiles $e7..$ea are further triggers (unread).
+- The bandit's 18 frames: 0-2 back (up), 3-5 front (down), 6-11 facing
+  right, 12-17 facing left (confirmed by playing the port; mirror-pairs
+  7-11 <-> 13-17). Animation 5 of $31308 is NOT his walk -- its side
+  row mixes 10-11 with 12-15. Which animation he really uses is unread. Player 2's frames are player 1's + 18.
+
+## Shooting (read, then measured in Hatari off the title snapshot)
+- Keyboard fire is space (scancode $39 → bit 7 of $2505e, the keyboard
+  "stick" byte; arrows are bits 0-3).
+- Cooldown +$40 ($26940): -1 a tick; on running out with fire held it
+  reloads to 3, and $29fe0 spawns a shot that tick if one of the
+  player's two slots at $2336e / +$48 is free (player 2: $24496). So a
+  shot every 4 ticks while held.
+- A shot is actor kind 0 (1 for player 2): the player's dir and units
+  (rounded down to even), life +$20 = 12. It moves 2 units a tick, life
+  -1 a tick, dies at 0 -- 24 units, six cells. Into a wall it does not
+  move and is freed a few ticks later. Frames 50 + dir*2 + (step & 1)
+  (animation 0). Shots only test actors of kind >= $2a, so the hub's
+  gates cannot be hit.
+- The stick is read as 8 directions; $246d8 maps (current dir, stick)
+  to a 4-way dir. With fire held, a direction turns the bandit instead
+  of walking him (input handler $2685e). The port does the turn; the
+  8-way table is not ported yet.
+
+## Monsters, items and hits (read, checked in Hatari in THE SENTINEL)
+- Level header lists, (x, y) byte pairs picked by a per-variant mask
+  (variant bits 2-3 choose which of four; variant 0 = the first):
+  +$00 spawn points (long masks +$30), +$04 keys $f5 (word masks +$40),
+  +$08 locks $f4 (+$48), +$0c treasures $f0-$f3 random (+$50). Header
+  +$5c: 32 bytes of monster kinds, 8 per variant group, picked rand&7.
+- Spawn ($29976, called from $27f2e): every 16 ticks in variant 0 (8 in
+  1-9, 4 from 10), at the next spawn point in rotation, while a slot is
+  free among the first (spawn points + 15). A new monster waits $34 = 35
+  ticks (20 from variant 4) before it moves; dir and anim step random.
+- Speed: type longs 5/6 are a 32-bit mask ANDed with a one-bit rotor that
+  rotates every tick ($24718); variant 0 away from the hub also ANDs
+  $55555555 for the first 1800 ticks and $11111111 for the first 500,
+  and the mask is rotated by the spawn tick so monsters are staggered.
+- Mover ($29b08): decisions only on a whole cell. rand bit 5 set: keep
+  going. Else in the 16-tick halves where tick bit 4 is set: chase --
+  along y unless on the player's row, then along x; otherwise rand&3.
+  Blocked ($29e7e): tile < $92, $c9, a lock, an arrow against, and for
+  kinds > 2 the tiles $dd..$e6 -- then a random new dir.
+- Animation rows are indexed by dir (up, right, down, left) for
+  monsters -- animation 5 is the SNAKE's walk (kind 57). Frame = type
+  frame + ANIMS[type anim][dir*8 + step], step +1 a tick, &7.
+- Shot vs monster ($2a05a): within 2 units both ways → the monster
+  becomes kind 10/11 (alternating) for 8 ticks, player score +$7a (2).
+  Tile 142 hit by a shot becomes 147 ($29f00) -- a shootable wall.
+- Monster vs player ($2a326): within 2 units (1 for kinds 2, 6, 7) →
+  lives ($34, 14) -1, the monster's hp $42 -1 (0 → it goes), a burst
+  (kind 12, 6 ticks). Out of lives the bandit becomes a SHADOW ("YOU'RE A
+  SHADOW", outline frames 36-49). A power-up ($2473a) makes touching eat
+  monsters for 10n points instead -- not ported.
+- Items on entering a cell ($26c48): key if not already holding one
+  (+15), lock needs the key (+25), treasure +10n escalating. Overlay art
+  is the tile with its mask at $5fafe + (code-236)*32, set bit = clear.
+- CHEOPS' CURSE (level 10): 64x62, palette 7, entered at (11, 26),
+  exit (16, 3). Doors (6,39)/(24,39) in and out of the pyramid; the sun
+  ring round (27-31, 42-45); from 4A altars, Apep and an INV command.
+  1A checked against a Hatari dump: grid, pickups and the variables
+  after its setup script all match.
+- THE GUARDIAN (level 12): 64x64, palette 7, entered at (26, 21). The
+  Sphinx's riddle (answer MAN, 5000 cubits; wrong, and four spirits,
+  kind 100, rise), push-cell conveyors, arrow mazes, snake trains from
+  2A. 1A checked against a Hatari dump: grid and pickups match.
+- THE SENTINEL (level 13): 64x62, palette 7, entered at (5, 9); WAY OUT
+  exit at (0, 2) → hub (11, 5); 26 teleports (holes/ladders); scripts:
+  two pressure plates (step on (5,51) / (36,46) var[44]=2 times without
+  touching the reset cells) open (4,51) / (36,45); script 3 is the
+  hieroglyph scroll -- "GET ANKH" for 1000 cubits (text adventure, not
+  ported). Variant-0 monsters: snakes (57) and floating eyes (60).
+
+## Variants ("1A".."4D") and the text screen
+- $20862[level] is the level's variant v, 0..15, +1 each time you LEAVE
+  it ($27c0e), shown as digit (v>>2)+1 and letter "ABCD"[v&3]. At load
+  ($28c08): $2475a = 1 << v (the overlay list's $ff masks), bit 0 → y
+  flip ($2475c), bit 1 → x flip ($2475e), bits 2-3 pick the placement
+  masks and the monster group. Spawn every 16 ticks at v 0, 8 at 1-9, 4
+  from 10; a new monster waits 35 ticks at v <= 3, else 20.
+- A flip ($29058 / $2906e: x' = W-1-x) applies to the bitmap, zones,
+  overlay cells, teleport targets, placement lists and a script's
+  set_tile / teleport (move_rel negates); exit records are stored
+  unflipped and the DESTINATION's flip applies. $292ee swaps facing
+  tile codes and $2923e / $292aa nudge multi-cell anchors -- level.py
+  has both tables. Verified: THE SENTINEL 1D's grid and pickups match a
+  Hatari dump cell for cell (bar random variants).
+- Sentinel 2A+ adds the hieroglyph scroll at (19,19) (script 3), two
+  teleports, and kind-6 fireballs (extra bytes: wait, dir, step; they
+  bounce, flag $40, and hurt from 1 unit).
+- Text ($2b312): 40 columns of 8x10 glyphs, fonts at $691be / $6965a /
+  $69af6 (codes 4, 5, 6; 6 default), 20 bytes a glyph from ' ', two
+  layers a row. Colour byte: high nibble pens layer 1, low nibble layer
+  2, ORed into the TEXT palette $30df2 ($2b cyan, $37 red, $11 green).
+  Controls: 1 newline (x = margin, y += line, default 12), 2 c colour,
+  3 x y at (x in columns, y in pixels; sets the margin), 4-6 font, 7 c
+  line height, 8 blank to column 40, 9 clear to y 178, $a clear screen.
+- Input ($274b4): op 6/7 (maxlen, item): upper-cased printable keys,
+  backspace, Return. Esc ends the whole script ($275d4) -- op 7 treats
+  it as Return. maxlen 0 waits for Esc. Opcodes 0/1 print "PRESS ESCAPE
+  TO EXIT..." ($24c0b, keyboard controller; $24be9 for joysticks).
+
+## The level's own script, and what the engine puts in the variables
+- $2799c is in the main loop: EVERY TICK the level's script runs from its
+  first byte (before the player moves). Each one opens with "if var 3 ==
+  0: set up" and sets var 3 = 1, and level setup ($28b7a) zeroes var 3
+  and 4 and sets the constants var 253 = 0, 254 = 1, 255 = 2. var 1 is
+  the variant ($28c24; in the hub, $20858 = times the hub was left),
+  var 0 the player (1 or 2). A script cell ($27908) also sets var 25/26
+  = the player's cell, unflipped.
+- Script cells fire from $26dc2 every tick while he stands aligned on
+  one, then not for 45 ticks ($70); moving or leaving resets that, and
+  op $27 clears it (Cheops' sun ring fires every tick).
+- Ops found in Cheops: $13 n loses n+1 lives ($2a4b0); $14 switches
+  player (var 0 ^= 3); $22 kind x y spawns with a random dir, $23/$24
+  the same with a 21-tick fade-in, $25 kind x y dir with dir remapped by
+  the flips ($26f7c); $26 n adds n ticks of SAFETY ($48), not lives; $20
+  item pos byte.
+- Actor type flags, word 4 of $31588 (high byte tested at $2e, low at
+  $2f): $0100 hit points = word 7; $0040 bounce off walls; $0010 a shot
+  turns it to roll the shot's way (Cheops' cubes, kind 69 -- they wander
+  like monsters and cannot be killed); $0004 shots reflect; $0001 hunts
+  the player; $0400/$0800 straight / follower movers. Kinds under 42
+  without bounce vanish at a wall (kind 5, Apep's missiles).
+- Touching a monster: a burst actor at it, its hit points -1 (gone below
+  zero, else 15 ticks before it can hurt again, $40).
+
+## More movers (found in THE GUARDIAN)
+- The type table has 135 entries ($31588..$31df8) and there are 20
+  animations ($31308..$31588); export.py carries all of them.
+- Hunters ($0001, e.g. kind 107): the player keeps a 32-cell trail, a
+  ring of (x<<8|y) words at player-$80 indexed by +$68 ($27d28, a cell
+  pushed when it changes). A hunter standing on a trail cell steps to
+  the next one ($29d86); off the trail it is an ordinary monster.
+- Straight movers ($0400, train heads 72-74) never choose; blocked, they
+  try one turn at random, the other, then back ($29f36) -- and move on
+  that same tick. Followers ($0800, bodies 75-77) take the dir the actor
+  in the slot before had on arriving at its cell ($44) -- so a train
+  must be spawned in consecutive slots, which the scripts' op $25 runs
+  do. Killing one adds 1 to var 4 ($20660).
+- Every jump ($27b58: holes, ladders, script teleport and push) gives 30
+  ticks of safety ($48) and 3 of no steering ($4a). Guardian's arrows of
+  push cells are scripts of op $27 + move_rel, one cell a tick.
+- set_tile replaces the cell's whole word, so it also removes a pickup
+  standing there (Guardian 1A's setup clears three that way).
+
+## Scripts ($26f36)
+- Header +$1c = script bytes, +$20 = table of word offsets into them.
+- 46 opcodes, table $26e50; operand lengths at $26f08. Op 3 is inline
+  text (zero-terminated; controls 1 newline, 2 c colour, 3 x y at,
+  4..6 font, 7 c, 8/9 clear, $a clear screen), op $c a byte + zstring.
+  $08/$09 are IF (var/item compare; cond 0 eq 1 ne 2 lt 3 gt 4 and),
+  skipping to the matching $0a. $15 goto, $16 call, $17 return, $1a/$29
+  exit k, $18/$19 teleport, $1d score, $21 set tile, $2a sound.
+  Variables at $20658 (words), items at $203d8 (20-byte strings).
+- The scratchpad's scr.py is the disassembler; it belongs in tools/
+  once the text-adventure lands need it.
+
+## Sprites / actors
+- Actor slots at $233fe, $48 bytes each ($29930 finds a free one).
+- Sprite-type table $31588, 16 bytes per type: first word = frame index;
+  frame art at $5fd3e + i·128 (16×16×4 planes), mask at $5d5be + i·32.
+- Coordinates are in quarter-cells (cell << 2 → 4 px units).
+
+## Hub (level 0), all verified against the live actor table
+- Gate k (1..16) = flag k = script k: `if var[8+k] < var[253]: goto 33`
+  ("THERE NO LONGER EXISTS A GATE TO THIS PLACE"), else exit k → level
+  k at the exit record's entry cell. Flag 0 (the sign at 12,9) is the
+  TIMEGATES JOURNAL, save/load. Walking onto the Sentinel gate in Hatari
+  changed level (seen). King's Crown's gate is two cells; two gates wear
+  the same lion (kind 34) in the game's own data.
+
+- 26×21 cells, palette 4, zones 5 (sky: swirl walls 88, floors 157–160)
+  over rows 0–5 and 6 (bushes 58–61 on grass 183) over rows 6–20.
+- Start positions: $2085a = (5,5) player 1, (19,5) player 2.
+
+## THE EXCALIBUR (level 7)
+- 60 scripts, palette 12 (all black in the header's own table — the
+  real colours come ONLY from op $11 runs, in script 29). Two lighting
+  states, both baked by the exporter: `_s0` dim (var32 = 0, the start;
+  byte-exact against a Hatari dump) and `_s1` normal. `USE CRYSTALS` at
+  the engineering console (script 6/39, needs the crystals item and
+  var38 >= 0) sets var32 = 1 and calls 29, which also opens tiles 181
+  at 32..34,1..2 and 32,16.
+- Tick script: var17 is a clock (`if var17 < var16 (=64): var17 += 1`),
+  and each wrap bumps var18 through 1, 2, 0, spawning a wave of crew
+  monsters with op $23 (fade-in): kinds 90/89/128/86, then 93/92/86,
+  then 89/93/85/85. So var17 in a dump is just "ticks since the last
+  wave" — Hatari's 44 against our 4 was timing, not a bug.
+- Then var1 (variant) 1/6/11 sends you to the level's own exit 1 with
+  levelvar 7 = 4/9/14 — the ship skips variants on re-entry.
+- Kinds: 42-56 hunters, 69/70 cubes, 92/93 shooters (flag $08), 110
+  splitter (4 x kind 42).
+- MicroPython's bytes has no ljust: item strings pad with pad20().
+- Each land's text has its own font, and nothing in the level record says
+  so: the lands screen ($255da, a font code + at x y + name per land)
+  prints every name in its land's font, and $246cc (the font pointer,
+  written ONLY by text codes 4/5/6) keeps it into the land. Hatari: the
+  Excalibur $691be (4), Sentinel/Guardian $69af6 (6), hub $6965a (5).
+  Exported as tbdata.LAND_FONTS; Cheops' own scripts set theirs anyway.
+
+## CASTLE GREYMOON (level 1)
+- 64x54, palette 2 (no script palette changes), 63 scripts of adventure
+  text; every opcode it uses was already in the VM. Entered from hub gate
+  1 at 7,31 (the hub's exit record; Hatari agrees).
+- Monsters 57-61, 94-96 are all flag 0 (plain movers). Kind 71 is a
+  pushable ($10) block and the level lists THREE of them on one cell
+  (58,1 in 1A); the game does too -- they spread out on their own.
+- The per-tick script counts var17 up to var16 (225) and every lap fades
+  in three kind-101 monsters. var41 is scratch: every reader sets it.
+- THE COMPOSITE OFFSET IS SIGNED. $31212's offsets are byte distances in
+  a 128-byte row, so -2 is the cell to the LEFT; decoding with a plain
+  divmod made it 63 cells right, one row up. Tile 118 drags a 115 to its
+  left, which never appeared (43,26 in 1A). After the fix, Greymoon,
+  the Guardian, the Excalibur and the Sentinel have ZERO cells whose
+  walkability differs from their Hatari dumps (the rest is random
+  variety within a family).
+- Grid words with bit 15 set are logic, not tiles: $80nn is item n of
+  the level's overlay list, $A0|k.. is script cell k. Don't compare their
+  low byte against the drawn map.
+
+## OLD BOMB FACTORY (level 2)
+- 32x46, palette 5, ONE script and no script cells: an action level.
+  Entered from hub gate 2 (4,8) at 12,16. Hatari agrees on the entry,
+  every item word, and has zero walkability differences.
+- Bombs are kinds 62-68 (anim 8): 62 plain, 63/65 shrapnel ($02), 64/66/
+  68 hunt + shrapnel ($03). 1A starts with four kind-64 bombs, TWO PER
+  CELL (15,8 and 16,9) -- the level lists each actor twice and the game
+  spawns both (Hatari slots: four kind 64). Groups 2-4 add 18 wanderers
+  (57-59, six each, again in pairs).
+- Item words index the level's own overlay list in stream order ($8000
+  = the first overlay code seen), so they are not tile numbers.
+
+## KING'S CROWN (level 3)
+- 64x64, palette 2, 6 scripts. Entered from hub gate 3 (10,15 / 11,15)
+  at 10,13. Two exit records: 0 to the hub, 1 back INTO King's Crown at
+  10,13 -- script 0 (26,6) asks the spirits' number, `TEN`, and sends
+  you there as variant 10 (3C). Script 2 at 9,16 is the story; the
+  king's reward (script 4, answer YES) is 1000 x 10 cubits.
+- The setup script, on a first visit (var1 = var253 = 0), set_tiles
+  24,1 and 12,7 to floor: that removes one key and one lock, and Hatari
+  1A has exactly the four items that leaves.
+- Group 4 (4A-4D) is the spirit chamber: 16 MOVERS of kind 8 (glaives:
+  flags $160 = hit points 120, bounce, never despawned), each with a
+  start delay and direction in its 3 extra bytes, plus ten kind 100
+  (hit points 4). Hatari 4A (variant poked at $20865 = 12) has the same
+  16 + 10 live, the same items, zero walkability differences.
+- Test harness: in tulip2 the first fed line can arrive with a stray
+  character (`arun`); lead SURF_REPL_FEED with a blank line.
+
+## MAJOR HAZARD (level 4)
+- 64x64, palette 13, 2 scripts, no script cells. Hub gate 4 is 20,7 and
+  its exit record enters at 0,0 -- which is a TELEPORT to 57,49, and
+  Hatari lands there. The port now follows a teleport under the bandit
+  when a level loads.
+- The level places 24 kind-9 actors on 24,1 (and 20 in groups 2-4). The
+  loader spawns every $FB actor ($29612) and gives a non-mover a 12-tick
+  counter ($29670); five seconds in Hatari has none of them left and
+  their slots reused. So a placed kind under 24 is transient in the
+  port (an effect, 12 ticks), not a still picture: gates are 24..41.
+- Kind 6 movers (bounce $40) grow with the variant: 4 in 1A (Hatari
+  agrees), 12/15/17 in 1B-1D, 33 in group 2. Row 41 is a chain of
+  teleports two cells apart, a conveyor.
+- Hatari 1A: zero walkability differences, every item in place, vars
+  as the port (41 = 11).
+
+## SHADOWLAND (level 5) -- Pac-Man
+- 19x22, palette 6, ONE script (the prize) and no script cells. Hub gate
+  5 is 12,11; enters at 8,15. Row 10 wraps (teleports 1,10 <-> 17,10).
+  Hatari 1A: zero cells differ, the same four ghosts (78, 81: $20 never
+  despawned; 81-83 also hunt).
+- The dots are TILES and the engine eats them in its arrival handler
+  ($26e2e, reached for the cell the bandit has just entered):
+  233 dot ($27ab2): score +1, tile -> $92, $24722 += 1.
+  234 pellet ($27adc): score +5, tile -> $92, $24722 += 1, and
+       $2473a = 130 - 6 x $24758 (the VARIANT), counted down in the VBL.
+  $24722 reaching $B5 (181 = 177 dots + 4 pellets) runs script 0 --
+  "2500 CUBITS!!". $24722 is cleared by every level load ($28bb0).
+  231/232 ($27b26): a player stepping on one turns it into 157 and
+  loses a life ($2a4b0). No level ported so far has them; not in the
+  port yet.
+- Power ($285d2, VBL): while $2473a runs, palette colour 15 := $007 --
+  the ghosts go blue -- flashing on bit 2 for the last 25. Contact with
+  power on ($2a3d2) EATS the monster: combo $2473c up to 4, score +10 x
+  combo, and it becomes kind 14 + combo (the score pictures, frames
+  158-161) for 30 ticks. The ghosts do not flee; only contact changes.
+  The exporter bakes a `_pw` palette state (colour 15 = $007) for any
+  level with pellets.
+- grep the listing with -F: `$` in a pattern is an anchor, and every
+  search for `#$e9` came back empty until it was literal.
+
+
+## Project log (the assistant's running memory of this port)
+
+Brian wants Time Bandit 2.1 (Microdeal/MichTron, Dunlevy & Lafnear) ported to Tulip 2 for fun, private use only: game logic rewritten in Python, sprites/maps ripped from the disk, NO 68000 emulator in tulip (an emulator on the dev Mac for analysis is fine). Hub world first, shooter levels later, text-adventure parts deferred.
+
+Disk facts (from ~/Downloads/time_bandit_2_1_microdeal/*.stx, Pasti):
+- Single-sided, 80 tracks x 9 x 512 — effectively a plain .st; the only protection is CRC-error sector 1 on tracks 2 and 3.
+- GEMDOS FAT holds only a 693-byte loader (BANDIT.TOS / AUTO/BANDIT.PRG) and TIMELORD.HS (high scores); FAT marks the rest used.
+- Phase 0 DONE 2026-09-25: tools/timebandit/extract.py reproduces RAM at $20000 byte-for-byte (verified vs Hatari at first game PC). Layer 1: plain[t]=raw[t]^raw[t+1], tracks 8..79 to $20000. Layer 2: $25372 LCG xor+rol from $6d406 down to [$2536c]=$25406. No packer. Entry $20000 -> jmp $25372; main init at $25406. Code $25000-$31000; $32000-$46000 is BSS/screens; data $48000-$6d400 static.
+- tools/timebandit/hatari_drive.py drives Hatari over --control-socket (keys, screenshots, RAM dumps). Pressing '1' on the title goes straight into THE TIMEGATES (hub): split-screen, two ~144x112 viewports, CUBITS counter. brew hatari pulls sdl2-compat which hijacks /opt/homebrew/opt/sdl2 — fixed with `brew unlink sdl2-compat && brew link --overwrite sdl2` (hatari links sdl2-compat by its own path).
+
+- Phase 1 (2026-09-25): tools/timebandit/level.py rebuilds a level's tile grid exactly (bar random variants); tools/timebandit/NOTES.md holds every address found. Brian wants ONE-PLAYER mode: title key ASCII '1' -> $201ba=0 -> single 176x176 view (3x = 528, fits APP_H). Hatari socket `keypress 2` types the CHARACTER '2' (= two-player!); multi-digit = scancode.
+
+- Phase 2/4 start (2026-09-25): tools/timebandit/export.py writes atlases (+ x3 nearest copies — image_scale is bilinear), levelN.py and levelN_x3.png into ~/.local/share/tulipcc2/timebandit/; a playable hub app lives there as main.py (NOT in the repo). Script VM + 3rd decrypt layer decoded (NOTES.md). Brian asked for Hatari snapshots instead of cold boots: use hatari_drive.py --state <title .sav> (scratchpad st/tb_title_kbd.sav, keyboard controller chosen).
+
+- Sentinel ported 2026-09-25: main.py is now a small engine (levels via exported levelN.py, script VM, monsters, items, teleports, exits). Headless test pattern: feed `run("timebandit")` then grab `Timebandit.last` via sys.modules and call load_level/arrived directly. Hatari snapshot st/tb_sentinel.sav sits in the Sentinel.
+
+- All 16 Sentinel variants + text screens ported 2026-09-25: exports levelN_vV.py/png; app has level/variant dropdowns, GO, INVINCIBLE; script VM is a generator (input yields). Hatari: poke $20862+level to pick a variant before entering.
+
+- Cheops' Curse (level 10) ported 2026-09-25: per-tick level script, script-cell cooldown, spawn ops, actor flags (push/hp/bounce). Engine is now generic enough that a new land is mostly: add to exporter levels + PORTED, then check for new ops/tiles.
+
+- The Guardian (level 12) ported 2026-09-25: hunters (trail), straight/follower trains, teleport safety. Ported so far: hub, 13 Sentinel, 10 Cheops, 12 Guardian.
+
+- The Excalibur (level 7) ported 2026-09-25: splitter/shrapnel/shooter flags, despawn after 225 unseen ticks, op $11 palette writes -> exporter bakes one map+atlas set per palette state (script_palette_states) and the app swaps on repaint(). A level var that differs from a Hatari dump may just be a tick clock — read the tick script first.
+
+- Castle Greymoon (level 1) ported 2026-09-25. Hatari shortcut into any hub gate: poke BOTH $20256 (cell x,y) and $2025e (units, x2) to the cell before the gate, then press toward it (seq23). Composite offsets are signed (fixed in level.py). Ported so far: hub, 13, 10, 12, 7, 1, 2, 3, 4, 5 (Shadowland = Pac-Man: dots are tiles eaten in the arrival handler $26e2e; grep the listing with -F or `$` anchors; Major Hazard: enters on a teleport; kinds <24 placed are transient; King's Crown, gate at 10,15; variant poke $20862+level). Repo now lives at ~/outside/tulip2.
+
+**Why:** ripped assets are copyrighted — keep them out of the repo; extraction tools may live in tools/, output goes to the user drawer.
+**How to apply:** start from the phased plan (decrypt → RAM dump → palette/sprite/tile rip → map + hub entry → Python game).

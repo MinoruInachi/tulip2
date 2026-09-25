@@ -1,0 +1,325 @@
+"""Export Time Bandit's art and level data as files a Tulip app reads.
+
+    python3 tools/timebandit/export.py disk.stx [outdir]
+
+outdir defaults to the desktop user drawer's timebandit/ folder, so the
+game data lands beside the app and never in this repo -- it is a
+commercial game, and these files are only ever made from the owner's
+own disk. Writes, per palette the exported levels use:
+
+  tiles_pN.png     all 280 16x16 tiles, 20 across, opaque
+  sprites_pN.png   all 316 16x16 sprite frames, 20 across, alpha from
+                   the game's own masks
+
+  sprites_pN_xS.png  the sprite atlas again at S times (default 3),
+  tiles_pN_xS.png    and the tiles, nearest-neighbour: surfer's
+                   image_scale is bilinear and would blur the pixel art
+  levelN.png       the whole built level at 1x, for a camera sprite to
+                   pan across with set_src and scale by S (a 64x62 level
+                   at 3x would be an 18 MB image)
+  items_pN_xS.png  the tiles again, with the overlay tiles (236 up:
+                   arrows, treasure, locks, keys) cut out by their masks
+                   at $5fafe so they sit over whatever floor they are on
+  tbdata.py        the tables every level shares: actor types ($31588),
+                   animations ($31308), script operand lengths ($26f08)
+
+and one data module per level and variant, levelN_vV.py (V 0..15 is
+the game's 1A..4D), holding the built cell grid
+(level.py), the gates, exits, actors and the level's name and palette.
+A tile or frame n sits at ((n % 20) * 16, (n // 20) * 16).
+"""
+import os
+import struct
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                ".."))
+import extract            # noqa: E402
+import level              # noqa: E402
+from pnglite import write_png   # noqa: E402
+
+PER_ROW = 20
+N_FRAMES = 316
+SPRITE_MASKS = 0x5D5BE
+SPRITE_ART = 0x5FD3E
+SPRITE_TYPES = 0x31588
+
+
+def sheet(n, cell, pal):
+    """A PNG of n 16x16 cells; cell(i) -> (indices, mask|None)."""
+    w, h, px = rgba_sheet(n, cell, pal)
+    return write_png(w, h, px)
+
+
+def upscale(png_rgba, w, h, s):
+    """Nearest-neighbour s-times copy of an RGBA byte buffer."""
+    out = bytearray(w * s * h * s * 4)
+    row = w * s * 4
+    for y in range(h):
+        src = png_rgba[y * w * 4:(y + 1) * w * 4]
+        line = bytearray(row)
+        for x in range(w):
+            line[x * s * 4:(x + 1) * s * 4] = src[x * 4:x * 4 + 4] * s
+        for k in range(s):
+            o = (y * s + k) * row
+            out[o:o + row] = line
+    return bytes(out)
+
+
+def rgba_sheet(n, cell, pal):
+    """(w, h, RGBA bytes) of n cells, 20 across; a set mask bit is
+    see-through."""
+    rows = (n + PER_ROW - 1) // PER_ROW
+    w, h = PER_ROW * 16, rows * 16
+    px = bytearray(w * h * 4)
+    for i in range(n):
+        idx, mask = cell(i)
+        ox, oy = (i % PER_ROW) * 16, (i // PER_ROW) * 16
+        for y in range(16):
+            for x in range(16):
+                if mask and (mask[y] >> (15 - x)) & 1:
+                    continue
+                r, g, b = pal[idx[y][x]]
+                o = ((oy + y) * w + ox + x) * 4
+                px[o:o + 4] = bytes((r, g, b, 255))
+    return w, h, bytes(px)
+
+
+def level_rgba(img, lv, pal=None):
+    pal = pal or img.palette(lv.pal)
+    w, h = lv.w * 16, lv.h * 16
+    px = bytearray(w * h * 4)
+    cache = {}
+    for cy in range(lv.h):
+        for cx in range(lv.w):
+            t = lv.grid[cy][cx] & 0xFF
+            if t not in cache:
+                cache[t] = img.tile_indices(t)
+            idx = cache[t]
+            for y in range(16):
+                o = ((cy * 16 + y) * w + cx * 16) * 4
+                px[o:o + 64] = b"".join(bytes(pal[c]) + b"\xff"
+                                        for c in idx[y])
+    return w, h, bytes(px)
+
+
+OVERLAY_MASKS = 0x5FAFE
+OVERLAY_FIRST = 236
+
+
+def item_cell(img, t):
+    idx = img.tile_indices(t)
+    if t < OVERLAY_FIRST:
+        return idx, None
+    mask = [struct.unpack_from(">H", img.m, OVERLAY_MASKS - level.BASE
+                               + (t - OVERLAY_FIRST) * 32 + 2 * y)[0]
+            for y in range(16)]
+    return idx, mask
+
+
+def sprite_cell(img, f):
+    idx = level.planar16(img.m, SPRITE_ART - level.BASE + f * 128, 16)
+    mask = [struct.unpack_from(">H", img.m,
+                               SPRITE_MASKS - level.BASE + f * 32 + 2 * y)[0]
+            for y in range(16)]
+    return idx, mask
+
+
+def sprite_type(img, kind):
+    """(first frame, anim table index, ...) -- $31588, 16 bytes a type."""
+    return struct.unpack_from(">8H", img.m,
+                              SPRITE_TYPES - level.BASE + kind * 16)
+
+
+POWER_PILL = 234
+
+
+def palette_states(img, lv):
+    """('' , the stored palette) and ('_sK', it with script run K laid
+    over) for each palette run the level's scripts contain."""
+    base = img.palette_words(lv.pal)
+    out = [("", base)]
+    for k, g in enumerate(level.script_palette_states(img, lv)):
+        words = list(base)
+        for i, w in g.items():
+            if i < 16:
+                words[i] = w
+        out.append(("_s%d" % k, words))
+    if any(POWER_PILL in row for row in lv.grid):
+        # a power pellet sets colour 15 to $007 in the VBL until its
+        # timer runs out ($285f4): SHADOWLAND's ghosts go blue
+        words = list(base)
+        words[15] = 0x007
+        out.append(("_pw", words))
+    return out
+
+
+def level_module(img, lv, states):
+    out = ["# Generated by tools/timebandit/export.py from the owner's",
+           "# own disk. Do not commit.",
+           "NAME = %r" % lv.name,
+           "W, H = %d, %d" % (lv.w, lv.h),
+           "PALETTE = %d" % lv.pal,
+           "# the palette's 16 ST words, and the states its scripts switch",
+           "# it to (op $11): suffix -> words; '' is the palette as stored",
+           "PALETTE_WORDS = %r" % img.palette_words(lv.pal),
+           "PAL_STATES = %r" % [(sfx, words) for sfx, words in states],
+           "GRID = ("]
+    for row in lv.grid:
+        out.append("    bytes(%r)," % bytes(t & 0xFF for t in row))
+    out.append(")")
+    exits = [r for _, _, r in lv.records]
+    out.append("# flag k: a cell that runs script k (0 = the journal,")
+    out.append("# 1..16 = gate to level k)")
+    out.append("FLAGS = %r" % [(x, y, k) for x, y, k in lv.flags])
+    out.append("# exit k: (level, p1x, p1y, p2x, p2y)")
+    out.append("EXITS = %r" % exits)
+    out.append("# the cell that takes exit k directly ($60|k), if any")
+    out.append("EXIT_CELLS = %r" % [(x, y) for x, y, _ in lv.records])
+    acts, movers = [], []
+    for x, y, kind, extra in lv.actors:
+        if extra:
+            movers.append((x, y, kind, extra))
+        else:
+            acts.append((x, y, kind, sprite_type(img, kind)[0]))
+    out.append("# still actors -- the hub's gates: (x, y, kind, frame)")
+    out.append("ACTORS = %r" % acts)
+    out.append("# actors that move from the start (kind 6 fireballs):")
+    out.append("# (x, y, kind, (wait, dir, step))")
+    out.append("MOVERS = %r" % movers)
+    out.append("TELEPORTS = %r" % lv.teleports)
+    names = []
+    for n in range(17):
+        try:
+            names.append(level.Level(img, n).name)
+        except Exception:
+            names.append("?")
+    out.append("LEVEL_NAMES = %r" % names)
+    out.append("START = (5, 5)       # $2085a, player 1's start cell")
+    h = lv.hdr
+    out.append("VARIANT = %d          # the game's %s" % (lv.variant,
+                                                         lv.label()))
+    out.append("LABEL = %r" % lv.label())
+    out.append("MIRROR_X, MIRROR_Y = %r, %r" % (lv.mx, lv.my))
+    out.append("# monster spawn points, keys, locks, treasures, kinds")
+    out.append("SPAWNS = %r" % lv.spawns())
+    out.append("KEYS = %r" % lv.keys())
+    out.append("LOCKS = %r" % lv.locks())
+    out.append("TREASURES = %r" % lv.treasures())
+    out.append("MONSTERS = %r" % lv.monsters())
+    base, tab = img.l(h + 0x1C), img.l(h + 0x20)
+    offs = []
+    for k in range(64):
+        o = img.w(tab + 2 * k)
+        if base + o >= tab and k:
+            break
+        offs.append(o)
+    end = max(offs) + 0x800
+    out.append("SCRIPT_OFFS = %r" % offs)
+    out.append("SCRIPTS = %r" % bytes(img.m[base - level.BASE:
+                                          base - level.BASE + end]))
+    out.append("OVERLAYS = %r" % lv.overlays)
+    return "\n".join(out) + "\n"
+
+
+def shared_module(img):
+    types = [struct.unpack_from(">8H", img.m,
+                                SPRITE_TYPES - level.BASE + k * 16)
+             for k in range(135)]
+    anims = [list(img.m[0x31308 - level.BASE + k * 32:
+                        0x31308 - level.BASE + k * 32 + 32])
+             for k in range(20)]
+    lens = [struct.unpack_from("b", img.m, 0x26F08 - level.BASE + i)[0]
+            for i in range(46)]
+    return "\n".join([
+        "# Generated by tools/timebandit/export.py. Do not commit.",
+        "# actor type k ($31588): first frame, ?, animation, step, flags,",
+        "# speed mask hi, lo, ?",
+        "TYPES = %r" % types,
+        "# 20 animations x (4 dirs x 8 steps) of frame offsets ($31308)",
+        "ANIMS = %r" % anims,
+        "# script opcode operand lengths ($26f08)",
+        "OP_LEN = %r" % lens,
+        "# the text fonts (script codes 4, 5, 6; 6 is the default): 20",
+        "# bytes a glyph from ' ', 10 rows of (main layer, second layer)",
+        "FONTS = %r" % {4: bytes(img.m[0x691BE - level.BASE:0x6965A - level.BASE]),
+                        5: bytes(img.m[0x6965A - level.BASE:0x69AF6 - level.BASE]),
+                        6: bytes(img.m[0x69AF6 - level.BASE:0x69F92 - level.BASE])},
+        "# the font a land's text starts in: the lands screen draws each",
+        "# name in it ($255da: font code, at x y, name) and the code stays",
+        "# in force on the way in (read off $246cc in Hatari: EXCALIBUR 4,",
+        "# GUARDIAN and SENTINEL 6). The hub is not in the table; 5 measured",
+        "LAND_FONTS = %r" % land_fonts(img),
+        "# the palette text screens are drawn in ($30df2)",
+        "TEXT_PALETTE = %r" % [tuple(((img.w(0x30DF2 + 2 * k) >> sh) & 7) * 255 // 7
+                                     for sh in (8, 4, 0)) for k in range(16)],
+        ]) + "\n"
+
+
+def land_fonts(img):
+    out, a = {0: 5}, 0x255DA
+    for n in range(1, 17):
+        m = img.m
+        font = m[a - level.BASE]
+        a = m.index(b"\0", a - level.BASE) + level.BASE + 1   # code, at x y
+        a = m.index(b"\0", a - level.BASE) + level.BASE + 1   # the name
+        out[n] = font
+    return out
+
+
+def main():
+    stx = sys.argv[1]
+    outdir = sys.argv[2] if len(sys.argv) > 2 else os.path.expanduser(
+        "~/.local/share/tulipcc2/timebandit")
+    os.makedirs(outdir, exist_ok=True)
+    img = level.Image(extract.image(open(stx, "rb").read()))
+    scale = int(os.environ.get("TB_SCALE", "3"))
+    # the hub; every variant of each land ported
+    levels = [(0, [0]), (13, range(16)), (10, range(16)), (12, range(16)),
+              (7, range(16)), (1, range(16)), (2, range(16)), (3, range(16)), (4, range(16)), (5, range(16))]
+    open(os.path.join(outdir, "tbdata.py"), "w").write(shared_module(img))
+    pals = set()
+    for n, variants in levels:
+        for v in variants:
+            lv = level.Level(img, n, variant=v)
+            states = palette_states(img, lv)
+            name = "level%d_v%d" % (n, v)
+            for sfx, words in states:
+                pals.add((lv.pal, sfx, tuple(words)))
+                w, h, px = level_rgba(img, lv, img.palette(0, words))
+                open(os.path.join(outdir, name + sfx + ".png"), "wb").write(
+                    write_png(w, h, px))
+            with open(os.path.join(outdir, name + ".py"), "w") as f:
+                f.write(level_module(img, lv, states))
+        print("level %d  %s  %dx%d  palette %d  %d variant(s)"
+              % (n, lv.name, lv.w, lv.h, lv.pal, len(variants)))
+    for p, sfx, words in sorted(pals):
+        pal = img.palette(0, list(words))
+        p = "%d%s" % (p, sfx)
+        tiles = sheet(level.N_TILES, lambda i: (img.tile_indices(i), None),
+                      pal)
+        open(os.path.join(outdir, "tiles_p%s.png" % p), "wb").write(tiles)
+        sprites = sheet(N_FRAMES, lambda i: sprite_cell(img, i), pal)
+        open(os.path.join(outdir, "sprites_p%s.png" % p), "wb").write(sprites)
+        w, h, px = rgba_sheet(N_FRAMES, lambda i: sprite_cell(img, i), pal)
+        open(os.path.join(outdir, "sprites_p%s_x%d.png" % (p, scale)),
+             "wb").write(write_png(w * scale, h * scale,
+                                   upscale(px, w, h, scale)))
+        w, h, px = rgba_sheet(level.N_TILES,
+                              lambda i: (img.tile_indices(i), None), pal)
+        open(os.path.join(outdir, "tiles_p%s_x%d.png" % (p, scale)),
+             "wb").write(write_png(w * scale, h * scale,
+                                   upscale(px, w, h, scale)))
+        w, h, px = rgba_sheet(level.N_TILES, lambda i: item_cell(img, i),
+                              pal)
+        open(os.path.join(outdir, "items_p%s_x%d.png" % (p, scale)),
+             "wb").write(write_png(w * scale, h * scale,
+                                   upscale(px, w, h, scale)))
+        print("palette %s: tiles %d bytes, sprites %d bytes"
+              % (p, len(tiles), len(sprites)))
+    print("wrote", outdir)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,1476 @@
+"""Time Bandit (Atari ST, 1985) -- one player: the Timegates and the
+lands ported so far, in all sixteen variants each.
+
+A port, not an emulation: the art and every level's data come out of the
+original disk through tools/timebandit/export.py, and the rules below are
+read out of the 68000 code (tools/timebandit/NOTES.md says where).
+
+Arrows / d-pad walk; A (space or Z) fires, and a direction pressed with
+fire held turns without walking. On a text screen, type and press
+Return; Esc leaves it.
+"""
+import surfer
+import ui
+import art
+import tbdata as T
+
+S = 3                    # the exported art is pre-scaled this much
+CELL = 16 * S            # a cell on screen
+UNIT = 4 * S             # the game moves in quarter cells
+VIEW = 44                # the one-player view is 44 units (176 px) square
+VIEW_PX = VIEW * UNIT
+MARGIN = 12              # units kept between the bandit and the view edge
+TICK = 0.060             # 3 VBLs on a 50 Hz ST ($28820 x3 per main loop)
+SOLID_BELOW = 146        # tiles under $92 are walls ($26c74)
+BREAKABLE = 142          # a shot turns it into RUBBLE_FLOOR ($29f00)
+RUBBLE_FLOOR = 147
+RUBBLE = 235             # $eb: blocks
+ARROWS = 236             # 236..239: one-way, blocks the dir it points from
+TREASURE, LOCK, KEY = 240, 244, 245
+DX = (0, 1, 0, -1)       # dir 0 up, 1 right, 2 down, 3 left -- the game's
+DY = (-1, 0, 1, 0)
+# the bandit's 18 frames, by the dir he walks: 0-2 his back, 3-5 his
+# front, 6-11 facing right, 12-17 facing left
+WALK = ((0, 1, 2, 1), (6, 7, 8, 9, 10, 11), (3, 4, 5, 4),
+        (12, 13, 14, 15, 16, 17))
+
+# shots ($26940 cooldown, $29fe0 spawn, measured in Hatari): a shot every
+# 4 ticks while fire is held, two in flight, 2 units a tick, 12 ticks of
+# life, stopped dead by a wall. Frames 50 + dir*2 + (0|1).
+RELOAD = 3
+SHOTS = 2
+SHOT_SPEED = 2
+SHOT_LIFE = 12
+SHOT_FRAME = 50
+
+DOT, PILL = 233, 234     # SHADOWLAND's maze: eaten on arrival ($27ab2)
+ALL_DOTS = 181           # dots + pellets eaten runs script 0 ($27ac8)
+FLOOR = 146
+PATCH_POOL = 144         # changed cells drawn at once: the view's 12x12
+GATE_KIND = 24           # still pictures (the hub's gates) from here
+MONSTER_KIND = 42        # actor kinds from here on are monsters
+LIVES = 14               # the row of little men
+KILL_POINTS = 2          # player +$7a at this difficulty
+EXPLODE = 10             # kinds 10/11 alternate ($2a16e), 8 ticks
+BURST = 12               # a monster touching the player, 6 ticks
+# actor type flags (word 4 of $31588; the game tests the two bytes apart)
+F_HP = 0x100             # has hit points: type word 7 ($29ab0)
+F_BOUNCE = 0x40          # turns straight back at a wall ($29f18)
+F_PUSH = 0x10            # a shot turns it to roll the shot's way ($2a0b6)
+F_REFLECT = 0x04         # a shot that hits it comes back ($2a1fe)
+F_HUNT = 0x01            # follows the bandit's trail ($29d86)
+F_STRAIGHT = 0x400       # never chooses; turns only at walls ($29f36)
+F_FOLLOW = 0x800         # takes the dir of the actor ahead ($29bbc)
+F_SHOOTS = 0x08          # fires a missile when it chases, on screen ($29e1a)
+F_SPLITS = 0x80          # shot, it bursts into word-7 children ($2a22a)
+F_SHRAPNEL = 0x02        # dying, it throws three short missiles ($2a2a4)
+F_STAYS = 0x20           # never despawned off screen ($29b18)
+UNSEEN_LIMIT = 225       # ticks off screen before an actor is dropped
+TRAIL = 32               # cells of trail the bandit leaves ($27d28)
+TRIGGER_WAIT = 45        # ticks before a script cell runs again ($27910)
+# a script's spawn direction under each variant's flips ($26f7c)
+DIR_REMAP = (0, 1, 2, 3, 2, 1, 0, 3, 0, 3, 2, 1, 2, 3, 0, 1)
+# what opcodes 0 and 1 print, for a player on the keyboard ($24c0b)
+PRESS_ESC = b"\x03\x11\xbc\x02\x11PRESS ESCAPE TO EXIT..."
+
+# the levels this port has, for the selector: (name, level, variants)
+PORTED = (("THE TIMEGATES", 0, 1), ("THE SENTINEL", 13, 16),
+          ("CHEOPS' CURSE", 10, 16), ("THE GUARDIAN", 12, 16),
+          ("THE EXCALIBUR", 7, 16), ("CASTLE GREYMOON", 1, 16),
+          ("OLD BOMB FACTORY", 2, 16),
+          ("KING'S CROWN", 3, 16),
+          ("MAJOR HAZARD", 4, 16),
+          ("SHADOWLAND", 5, 16))
+LABELS = ["%d%s" % (v // 4 + 1, "ABCD"[v % 4]) for v in range(16)]
+
+TS = 2                   # text screens: the ST's 320x200 at 2x
+TEXT_W, TEXT_H = 320 * TS, 200 * TS
+
+W, H = ui.W, ui.APP_H
+BG = surfer.rgb(0, 0, 0)
+RED = surfer.rgb(255, 36, 36)
+YELLOW = surfer.rgb(255, 219, 0)
+CYAN = surfer.rgb(73, 219, 219)
+WHITE = surfer.rgb(219, 219, 219)
+
+
+def src(n):
+    return ((n % 20) * CELL, (n // 20) * CELL, CELL, CELL)
+
+
+class Rng:
+    """The game's generator ($2921c): x = x*125, answer x>>3."""
+
+    def __init__(self, seed=0x12B9B09F):
+        self.x = seed
+
+    def __call__(self):
+        self.x = (self.x * 125) & 0xFFFFFFFF
+        if not self.x:
+            self.x = 0x12B9B09F
+        return self.x >> 3
+
+
+def rol32(v, n):
+    n &= 31
+    return ((v << n) | (v >> (32 - n))) & 0xFFFFFFFF
+
+
+def signed(b):
+    return b - 256 if b > 127 else b
+
+
+def wrap(text, width=38):
+    out = []
+    for para in text.split("\n"):
+        line = ""
+        for word in para.split(" "):
+            if line and len(line) + 1 + len(word) > width:
+                out.append(line)
+                line = word
+            else:
+                line = (line + " " + word) if line else word
+        out.append(line)
+    return "\n".join(out)
+
+
+class Actor:
+    def __init__(self, kind, ux, uy, sprite):
+        self.kind, self.ux, self.uy, self.sprite = kind, ux, uy, sprite
+        self.dir = self.e = self.wait = self.mask = 0
+        self.step = 0
+        self.life = -1
+        self.hp = 0
+        self.cool = 0            # $40: ticks before it can hurt again
+        self.flags = 0
+        self.last = 0            # $44: the dir it arrived at this cell by
+        self.ttl = 0             # $20: ticks to live, 0 for ever
+        self.unseen = 0          # $32: ticks since it was on screen
+        self.leader = None       # the actor in the slot before, for F_FOLLOW
+
+
+class TextScreen:
+    """The game's text screens ($2b312): a 40-column ST screen in its own
+    fonts, drawn into one image. A glyph is 8x10, two layers; the colour
+    byte's high nibble is the first layer's pen, the low nibble the
+    second's, ORed into an index of the text palette ($30df2)."""
+
+    def __init__(self, parent):
+        self.group = surfer.group(0, 0)
+        self.group.add(surfer.rect(0, 0, W, H, BG))
+        self.canvas = surfer.image_new(TEXT_W, TEXT_H)
+        self.sprite = surfer.sprite(self.canvas, (W - TEXT_W) // 2,
+                                    max(0, (H - TEXT_H) // 2))
+        self.group.add(self.sprite)
+        self.group.hidden = True
+        parent.add(self.group)
+        self.glyphs = {}
+        self.pal = [surfer.rgb(*c) for c in T.TEXT_PALETTE]
+        self.shown = False
+        self.font = 6            # set per land by load_level; a script's
+        self.reset()             # own font code then stays in force
+
+    def reset(self):
+        self.x = self.y = self.margin = 0
+        self.color = 0x2B
+        self.line = 12
+
+    def show(self, on):
+        self.shown = on
+        self.group.hidden = not on
+
+    def clear(self):
+        self.canvas.fill(BG, 0, 0, TEXT_W, TEXT_H)
+        self.x = self.y = self.margin = 0
+        self.sprite.damage()
+
+    def glyph(self, ch):
+        key = (self.font, self.color, ch)
+        g = self.glyphs.get(key)
+        if g is None:
+            data = T.FONTS[self.font]
+            i = (ch - 0x20) * 20
+            img = surfer.image_new(8 * TS, 10 * TS)
+            hi, lo = self.color >> 4, self.color & 15
+            for row in range(10):
+                a = data[i + 2 * row] if i + 2 * row < len(data) else 0
+                b = data[i + 2 * row + 1] if i + 2 * row + 1 < len(data) else 0
+                for col in range(8):
+                    bit = 0x80 >> col
+                    c = (hi if a & bit else 0) | (lo if b & bit else 0)
+                    if c:
+                        img.fill(self.pal[c], col * TS, row * TS, TS, TS)
+            self.glyphs[key] = g = img
+        return g
+
+    def put(self, ch):
+        if 0x20 <= ch < 0x20 + len(T.FONTS[self.font]) // 20:
+            if self.x < 40 and self.y < 200:
+                self.canvas.blit(self.glyph(ch), self.x * 8 * TS,
+                                 self.y * TS)
+        self.x += 1
+
+    def write(self, data, pc=0):
+        """Draw one zero-terminated string; answers where it ended."""
+        while pc < len(data):
+            c = data[pc]
+            pc += 1
+            if c == 0:
+                break
+            if c == 1:
+                self.x = self.margin
+                self.y += self.line
+            elif c == 2:
+                self.color = data[pc]
+                pc += 1
+            elif c == 3:
+                self.x = self.margin = data[pc]
+                self.y = data[pc + 1]
+                pc += 2
+            elif c in (4, 5, 6):
+                self.font = c
+            elif c == 7:
+                self.line = data[pc]
+                pc += 1
+            elif c == 8:
+                x, y = self.x, self.y
+                while self.x < 40:
+                    self.put(0x20)
+                self.x, self.y = x, y
+            elif c == 9:
+                self.canvas.fill(BG, 0, self.y * TS, TEXT_W,
+                                 max(0, 178 - self.y) * TS)
+            elif c == 10:
+                self.clear()
+            elif c >= 0x20:
+                self.put(c)
+        self.sprite.damage()
+        return pc
+
+
+class Timebandit(ui.App):
+    last = None             # the running game, for poking at from the prompt
+
+    def build(self):
+        Timebandit.last = self
+        self.vx = 40
+        self.vy = max(0, (H - VIEW_PX) // 2)
+        self.ui.add(surfer.rect(0, 0, W, H, BG))
+
+        self.map = surfer.sprite(art.image("level0_v0.png"), self.vx, self.vy)
+        self.map.scale = S
+        self.ui.add(self.map)
+
+        self.stage = surfer.group(self.vx, self.vy)
+        self.stage.set_clip(VIEW_PX, VIEW_PX)
+        self.ui.add(self.stage)
+
+        def pool(n):
+            out = []
+            for _ in range(n):
+                s = surfer.sprite(art.image("sprites_p4_x3.png"), 0, 0)
+                s.hidden = True
+                self.stage.add(s)
+                out.append(s)
+            return out
+
+        # drawn in this order: changed cells, pickups, gates, monsters,
+        # shots, the bandit
+        self.patch_pool = pool(PATCH_POOL)
+        self.item_pool = pool(32)
+        self.gate_pool = pool(20)
+        self.actor_pool = pool(60)
+        self.shot_pool = pool(SHOTS)
+        self.bandit = pool(1)[0]
+        self.bandit.hidden = False
+
+        px = self.vx + VIEW_PX + 40
+        self.px = px
+        self.ui.add(surfer.label("TIME BANDIT", px, self.vy, CYAN,
+                                 ui.FONT_BIG))
+        self.score_label = surfer.label("", px, self.vy + 60, YELLOW,
+                                        ui.FONT_MID)
+        self.ui.add(self.score_label)
+        self.lives_label = surfer.label("", px, self.vy + 88, YELLOW,
+                                        ui.FONT_MID)
+        self.ui.add(self.lives_label)
+        self.pos_label = surfer.label("", px, self.vy + 116, CYAN,
+                                      ui.FONT_MID)
+        self.ui.add(self.pos_label)
+        self.shown_pos = None
+        self.msg = surfer.label("", px, self.vy + 150, WHITE, ui.FONT_SMALL)
+        self.ui.add(self.msg)
+
+        # the selector: level, variant, go -- and invincibility
+        cy = self.vy + 330
+        self.ui.add(surfer.label("LEVEL", px, cy, WHITE, ui.FONT_SMALL))
+        self.pick_level = surfer.dropdown(px, cy + 20, 250,
+                                          [p[0] for p in PORTED])
+        self.ui.add(self.pick_level)
+        self.pick_var = surfer.dropdown(px, cy + 70, 110, LABELS)
+        self.ui.add(self.pick_var)
+        go = surfer.button(px + 130, cy + 70, 120, 36, "GO")
+        go.callback = lambda _: self.ui.soon(self.go)
+        self.ui.add(go)
+        self.invincible = False
+        inv = surfer.checkbox(px, cy + 124)
+        inv.callback = self.set_invincible
+        self.ui.add(inv)
+        self.ui.add(surfer.label("INVINCIBLE", px + 40, cy + 128, WHITE,
+                                 ui.FONT_SMALL))
+        self.ghost = False
+        gh = surfer.checkbox(px + 150, cy + 124)
+        gh.callback = self.set_ghost
+        self.ui.add(gh)
+        self.ui.add(surfer.label("WALK THROUGH WALLS", px + 190, cy + 128,
+                                 WHITE, ui.FONT_SMALL))
+        self.name_label = surfer.label("", px, self.vy + VIEW_PX - 30, RED,
+                                       ui.FONT_MID)
+        self.ui.add(self.name_label)
+
+        self.text = TextScreen(self.ui)
+        self.script = None          # a running script (a generator)
+        self.waiting = None         # what it is waiting on, if anything
+
+        self.rng = Rng()
+        self.vars = [0] * 256
+        self.visits = {}            # level -> variant ($20862)
+        self.hub_leaves = 0         # $20858: var 1 in the hub
+        self.invuln = 0             # $48: script-granted safety
+        self.trig_cool = 0          # $70
+        self.frozen = 0             # $4a: ticks of no steering
+        self.pal_mods = {}          # palette number -> words the scripts set
+        self.pal_sfx = None
+        self.item_strs = {}
+        self.score = 0
+        self.lives = LIVES
+        self.keys = 0
+        self.treasure_bonus = 0
+        self.next_tick = 0.0
+        self.load_level(0, 0, 5, 5)
+
+    # --- the panel -------------------------------------------------------
+
+    def set_invincible(self, on):
+        self.invincible = bool(on)
+
+    def set_ghost(self, on):
+        self.ghost = bool(on)
+
+    def go(self):
+        name, n, count = PORTED[self.pick_level.value]
+        v = min(self.pick_var.value, count - 1)
+        self.visits[n] = v
+        if n == 0:
+            self.load_level(0, 0, 5, 5)
+            return
+        hub = __import__("level0_v0")
+        for rec in hub.EXITS:
+            if rec[0] == n:
+                self.load_level(n, v, rec[1], rec[2])
+                return
+
+    # --- levels ---------------------------------------------------------
+
+    def fx(self, x):
+        return self.L.W - 1 - x if self.L.MIRROR_X else x
+
+    def fy(self, y):
+        return self.L.H - 1 - y if self.L.MIRROR_Y else y
+
+    def load_level(self, n, v, cx, cy):
+        """Level n as variant v, entered at (cx, cy) as the exit record
+        gives it -- unmirrored; this level's flips apply ($28e78)."""
+        L = __import__("level%d_v%d" % (n, v))
+        self.L = L
+        self.level = n
+        self.variant = v
+        self.text.font = T.LAND_FONTS.get(n, 6)
+        self.pal_words = self.pal_mods.setdefault(L.PALETTE,
+                                                  list(L.PALETTE_WORDS))
+        self.pal_sfx = self.pal_state()
+        self.load_art()
+        self.grid = [bytearray(r) for r in L.GRID]
+        self.name_label.set_text(L.NAME + ("" if n == 0 else
+                                           "  (%s)" % L.LABEL))
+        for i, (name, lvl, count) in enumerate(PORTED):
+            if lvl == n:
+                self.pick_level.value = i
+        self.pick_var.value = v
+
+        self.cells = {}
+        for x, y, k in L.FLAGS:
+            self.cells[(x, y)] = ("script", k)
+        for x, y, tx, ty in L.TELEPORTS:
+            self.cells[(x, y)] = ("teleport", tx, ty)
+        for k, (x, y) in enumerate(L.EXIT_CELLS):
+            if n:                          # the hub's are reached by script
+                self.cells[(x, y)] = ("exit", k)
+
+        self.items = {}
+        for x, y in L.KEYS:
+            self.items[(x, y)] = KEY
+        for x, y in L.LOCKS:
+            self.items[(x, y)] = LOCK
+        for x, y in L.TREASURES:
+            self.items[(x, y)] = TREASURE + (self.rng() & 3)
+        for x, y, code in L.OVERLAYS:
+            self.items[(x, y)] = code
+
+        for s in self.patch_pool + self.item_pool + self.gate_pool:
+            s.hidden = True
+        self.patches = {}            # cell -> sprite, the ones in view
+        self.changed = set()         # every cell a set_tile rewrote
+        self.patch_free = list(self.patch_pool)
+        for s in self.patch_pool:
+            s.set_image(self.tiles)
+        self.dots = 0                # $24722, cleared by every level load
+        self.power = 0               # $2473a, in VBLs (3 a tick)
+        self.combo = 0               # $2473c
+        self.gates = []
+        # gates are kinds 24..41; a smaller kind placed by the level is a
+        # passing thing, not a picture (MAJOR HAZARD's 24 kind 9s at 24,1:
+        # the loader gives each a 12-tick counter, $29670, and Hatari has
+        # none left a few seconds in)
+        still = [a for a in L.ACTORS if GATE_KIND <= a[2] < MONSTER_KIND]
+        self.gate_frames = still[:len(self.gate_pool)]
+        for i, (x, y, kind, frame) in enumerate(still[:len(self.gate_pool)]):
+            s = self.gate_pool[i]
+            s.set_image(self.sprites)
+            s.set_src(*src(frame))
+            s.hidden = False
+            self.gates.append((s, x * 4, y * 4))
+
+        for s in self.actor_pool + self.shot_pool + [self.bandit]:
+            s.set_image(self.sprites)
+        for s in self.actor_pool + self.shot_pool:
+            s.hidden = True
+        self.actors = []
+        self.free = list(self.actor_pool)
+        for x, y, kind, (wait, d, step) in L.MOVERS:
+            m = self.make_actor(kind, x, y, d & 3)
+            if m:
+                m.step, m.wait = step or 1, wait
+        for x, y, kind, frame in L.ACTORS:
+            if kind >= MONSTER_KIND:        # a monster placed, not a gate
+                self.make_actor(kind, x, y, self.rng() & 3)
+            elif kind < GATE_KIND:
+                self.effect(kind, x * 4, y * 4, 12)
+        # what the level setup ($28b7a, $28c24) leaves in the variables:
+        # 3 and 4 zero so the level's tick script runs its setup once
+        v = self.vars
+        v[3] = v[4] = v[253] = 0
+        v[254], v[255] = 1, 2
+        v[1] = self.hub_leaves if n == 0 else self.variant
+        v[0] = 1
+        self.trig_cool = 0
+        self.trail = []
+        self.shots = [[s, 0, 0, 0, 0, 0] for s in self.shot_pool]
+        self.cooldown = 0
+        self.tick_n = 0
+        self.spawn_i = 0
+        self.alt = 0
+
+        self.ux, self.uy = self.fx(cx) * 4, self.fy(cy) * 4
+        # arriving ON a teleport follows it: MAJOR HAZARD's hub record
+        # enters at 0,0, a teleport to 57,49, and Hatari lands there
+        what = self.cells.get((self.ux // 4, self.uy // 4))
+        if what and what[0] == "teleport":
+            self.ux, self.uy = what[1] * 4, what[2] * 4
+        self.back = (self.ux, self.uy)
+        self.dir = 2
+        self.moving = False
+        self.step = 0
+        self.camx = self.camy = 0
+        self.follow(force=True)
+        self.show_items()
+        self.hud()
+        self.draw()
+
+    def pal_state(self):
+        """The baked palette state closest to what the scripts have set."""
+        best, score = "", -1
+        for sfx, words in self.L.PAL_STATES:
+            n = sum(1 for a, b in zip(words, self.pal_words) if a == b)
+            if n > score:
+                best, score = sfx, n
+        return best
+
+    def load_art(self):
+        key = (self.L.PALETTE, self.pal_sfx)
+        self.sprites = art.image("sprites_p%d%s_x%d.png" % (key + (S,)))
+        self.tiles = art.image("tiles_p%d%s_x%d.png" % (key + (S,)))
+        self.item_art = art.image("items_p%d%s_x%d.png" % (key + (S,)))
+        self.map.set_image(art.image("level%d_v%d%s.png" % (
+            self.level, self.variant, self.pal_sfx)))
+        self.map.scale = S
+
+    def repaint(self):
+        """After op $11: if the palette now matches another baked state,
+        swap every picture over to it."""
+        sfx = self.pal_state()
+        if sfx == self.pal_sfx:
+            return
+        self.pal_sfx = sfx
+        self.load_art()
+        for s in self.actor_pool + self.shot_pool + [self.bandit]:
+            s.set_image(self.sprites)
+        for s, gx, gy in self.gates:
+            s.set_image(self.sprites)
+        for s in self.patch_pool:
+            s.set_image(self.tiles)
+        for (x, y), s in self.patches.items():
+            s.set_src(*src(self.grid[y][x]))
+        for s in self.item_pool:
+            s.set_image(self.item_art)
+        for cell, s in self.item_sprites.items():
+            s.set_src(*src(self.items[cell]))
+        for i, (x, y, kind, frame) in enumerate(self.gate_frames):
+            self.gates[i][0].set_src(*src(frame))
+        self.draw()
+
+    def show_items(self):
+        """Items are drawn by the VIEW, not by the level: a pool sprite
+        is lent to each item inside the window and taken back when it
+        scrolls off. A level has more items than the pool (the Guardian
+        has 71) and MicroPython's dict is not ordered, so lending by
+        level order drew a hash-chosen 32 -- the lock by its exit among
+        the ones left out."""
+        for s in self.item_pool:
+            s.hidden = True
+            s.set_image(self.item_art)
+        self.item_sprites = {}
+        self.item_free = list(self.item_pool)
+
+    def take_item(self, cell):
+        self.items.pop(cell, None)
+        s = self.item_sprites.pop(cell, None)
+        if s:
+            s.hidden = True
+            self.item_free.append(s)
+
+    def set_tile(self, t, x, y):
+        if not (0 <= x < self.L.W and 0 <= y < self.L.H):
+            return
+        self.grid[y][x] = t
+        self.take_item((x, y))       # the cell's word is replaced whole
+        # drawn by lend_patches, the view's rule: SHADOWLAND eats 181
+        # cells and the pool is for what is on screen
+        self.changed.add((x, y))
+        s = self.patches.get((x, y))
+        if s is not None:
+            s.set_src(*src(t))
+
+    def hud(self):
+        self.score_label.set_text("CUBITS: %d" % (self.score * 10))
+        self.lives_label.set_text("LIVES: %d%s" % (
+            self.lives, "   KEY" if self.keys else ""))
+
+    def say(self, text):
+        self.msg.set_text(wrap(text))
+        self.ui.after(6000, lambda: self.msg.set_text(""))
+
+    def exit_to(self, k):
+        """Exit record k: the level, and where to stand in it. Leaving a
+        level moves it on to its next variant ($27c0e)."""
+        lvl, x, y = self.L.EXITS[k][:3]
+        v = self.visits.get(lvl, 0)
+        try:
+            __import__("level%d_v%d" % (lvl, v))
+        except ImportError:
+            names = self.L.LEVEL_NAMES
+            self.say("GATE TO %s\n(not ported yet)" % (
+                names[lvl] if lvl < len(names) else lvl))
+            self.ux, self.uy = self.back
+            self.moving = False
+            return
+        if self.level:
+            self.visits[self.level] = min(15, self.variant + 1)
+        else:
+            self.hub_leaves += 1
+        self.load_level(lvl, v, x, y)
+
+    # --- the script VM ($26f36) ------------------------------------------
+
+    def run_script(self, k):
+        """A script cell, as $27908 runs it: var 0 the player, 25/26 where
+        he stands, unflipped."""
+        if k < len(self.L.SCRIPT_OFFS):
+            v = self.vars
+            v[0] = 1
+            v[25], v[26] = self.fx(self.ux // 4), self.fy(self.uy // 4)
+            self.script = self.run_at(self.L.SCRIPT_OFFS[k])
+            self.waiting = None
+            self.resume(None)
+
+    def tick_script(self):
+        """The level's own script from its first byte, every tick
+        ($2799c, in the main loop)."""
+        self.vars[0] = 1
+        self.script = self.run_at(0)
+        self.waiting = None
+        self.resume(None)
+
+    def resume(self, answer):
+        """Run the script on until it waits for the keyboard or ends."""
+        try:
+            self.waiting = self.script.send(answer)
+        except StopIteration:
+            self.end_script()
+        except (IndexError, KeyError, ValueError):
+            self.end_script()           # off the end of what we export
+        if self.pal_dirty:
+            self.pal_dirty = False
+            self.repaint()
+
+    pal_dirty = False
+
+    def end_script(self):
+        self.script = None
+        self.waiting = None
+        if self.text.shown:
+            self.text.show(False)
+            self.text.reset()
+            self.next_tick = 0.0     # the game was paused under the text
+
+    def text_on(self):
+        if not self.text.shown:
+            self.text.show(True)
+
+    def run_at(self, pc):
+        code, v = self.L.SCRIPTS, self.vars
+        for _ in range(4000):
+            op = code[pc]
+            pc += 1
+            a = code[pc:pc + 4]
+            n = T.OP_LEN[op] if op < len(T.OP_LEN) else -1
+            if n < 0:
+                return
+            pc += n
+            if op in (0x08, 0x09):
+                if op == 0x08:
+                    d1, d2, c = v[a[0]], v[a[2]], a[1]
+                    d1, d2 = signed16(d1), signed16(d2)
+                    ok = (d1 == d2, d1 != d2, d1 < d2, d1 > d2,
+                          (d1 & d2) != 0)[c] if c < 5 else True
+                else:
+                    same = (self.item_strs.get(a[0], b"") ==
+                            self.item_strs.get(a[2], b""))
+                    ok = same if a[1] == 0 else not same
+                if not ok:
+                    pc = self.skip(pc)
+            elif op == 0x03:
+                self.text_on()
+                pc = self.text.write(code, pc)
+            elif op in (0x00, 0x01):
+                # the banner is printed off to the side ($2730e): the
+                # script's cursor ($24744/6) is never written back and the
+                # colour ($246d4) is saved and restored, so a prompt after
+                # it echoes where the question left off, in its colour
+                self.text_on()
+                t = self.text
+                keep = (t.x, t.y, t.color)
+                t.write(PRESS_ESC)
+                t.x, t.y, t.color = keep
+            elif op == 0x02:
+                self.text.color = a[0]
+            elif op == 0x04:
+                self.text_on()
+                self.text.write(self.item_strs.get(a[0], b"") + b"\0")
+            elif op == 0x05:
+                self.text_on()
+                self.text.write(bytes([0x30 | (v[a[0]] & 15), 0]))
+            elif op in (0x06, 0x07):
+                # typed input: a[0] letters into item a[1]. Esc ends the
+                # script ($275d4) -- except for 7, where it is Return
+                self.text_on()
+                line = yield ("input", a[0], op == 0x07)
+                if line is None:
+                    return
+                self.item_strs[a[1]] = line
+            elif op == 0x0C:
+                end = code.index(b"\0", pc)
+                self.item_strs[a[0]] = bytes(code[pc:end])
+                pc = end + 1
+            elif op == 0x0D:
+                v[a[0]] = signed(a[1]) & 0xFFFF
+            elif op == 0x0E:
+                v[a[0]] = (a[1] << 8) | a[2]
+            elif op == 0x0F:
+                self.item_strs[a[0]] = self.item_strs.get(a[1], b"")
+            elif op == 0x10:
+                v[a[0]] = v[a[1]]
+            elif op == 0x12:
+                self.visits[a[0]] = a[1] & 15
+            elif op == 0x1E:
+                v[a[0]] = (v[a[0]] + v[a[1]]) & 0xFFFF
+            elif op == 0x1F:
+                v[a[0]] = (v[a[0]] - v[a[1]]) & 0xFFFF
+            elif op == 0x15:
+                pc = self.L.SCRIPT_OFFS[a[0]]
+            elif op == 0x16:
+                yield from self.run_at(self.L.SCRIPT_OFFS[a[0]])
+            elif op == 0x17:
+                return
+            elif op in (0x0B, 0x1B, 0x2B):
+                return
+            elif op in (0x1A, 0x29):
+                self.end_script()
+                self.exit_to(a[0])
+                return
+            elif op == 0x21:
+                self.set_tile(a[0], self.fx(a[1]), self.fy(a[2]))
+            elif op == 0x1D:
+                self.score += a[0]
+                self.hud()
+            elif op == 0x11:
+                # a word of the level's palette ($273d6): the lights
+                if a[0] < 16:
+                    self.pal_words[a[0]] = ((a[1] << 8) | a[2]) & 0x777
+                    self.pal_dirty = True
+            elif op == 0x1C:
+                # item a, byte by byte, += random % item b's byte ($277f2)
+                dst = bytearray(pad20(self.item_strs.get(a[0], b"")))
+                for i, c in enumerate(self.item_strs.get(a[1], b"")[:20]):
+                    if c:
+                        dst[i] = (dst[i] + (self.rng() & 0x7FFF) % c) & 0xFF
+                self.item_strs[a[0]] = bytes(dst).rstrip(b"\0")
+            elif op == 0x26:
+                self.invuln += a[0]             # $48, not lives
+            elif op == 0x13:
+                if not self.invincible:         # $2a4b0, n + 1 times
+                    self.lives -= a[0] + 1
+                    self.hud()
+                    if self.lives < 0:
+                        self.game_over()
+                        return
+            elif op == 0x14:
+                v[0] ^= 3                       # the other player
+            elif op == 0x27:
+                self.trig_cool = 0
+            elif op == 0x20:
+                old = bytearray(pad20(self.item_strs.get(a[0], b"")))
+                if a[1] < 20:
+                    old[a[1]] = a[2]
+                self.item_strs[a[0]] = bytes(old).rstrip(b"\0")
+            elif op in (0x22, 0x23, 0x24, 0x25):
+                # spawn: kind, x, y (and a direction for $25, remapped by
+                # the flips); $23/$24 fade it in first ($27158)
+                if op == 0x25:
+                    d = DIR_REMAP[(self.variant & 3) * 4 + (a[3] & 3)]
+                else:
+                    d = self.rng() & 3
+                m = self.make_actor(a[0], self.fx(a[1]), self.fy(a[2]), d)
+                if m and op in (0x23, 0x24):
+                    m.wait = 21
+            elif op == 0x18:
+                self.teleport(self.fx(a[0]), self.fy(a[1]))
+            elif op == 0x19:
+                dx, dy = signed(a[0]), signed(a[1])
+                if self.L.MIRROR_X:
+                    dx = -dx
+                if self.L.MIRROR_Y:
+                    dy = -dy
+                self.teleport(self.ux // 4 + dx, self.uy // 4 + dy)
+
+    def skip(self, pc):
+        """A false IF skips to its $0a, nested IFs whole ($276b4)."""
+        code = self.L.SCRIPTS
+        while True:
+            op = code[pc]
+            pc += 1 + max(0, T.OP_LEN[op] if op < len(T.OP_LEN) else 0)
+            if op == 0x0A:
+                return pc
+            if op == 0x03:
+                pc = self.skip_text(pc)
+            elif op == 0x0C:
+                pc = code.index(b"\0", pc) + 1
+            elif op in (0x08, 0x09):
+                pc = self.skip(pc)
+
+    def skip_text(self, pc):
+        code = self.L.SCRIPTS
+        while True:
+            c = code[pc]
+            pc += 1
+            if c == 0:
+                return pc
+            if c in (2, 7):
+                pc += 1
+            elif c == 3:
+                pc += 2
+
+    def typing(self):
+        """Feed the keyboard to a script waiting on input ($274b4)."""
+        _, maxlen, esc_is_return = self.waiting
+        for k in surfer.keys():
+            kind, text = k[0], k[1]
+            if kind == surfer.KEY_ESC:
+                if esc_is_return:
+                    self.finish_line()
+                else:
+                    self.typed = None
+                    self.resume(None)
+                return
+            if kind == surfer.KEY_ENTER:
+                if maxlen:
+                    self.finish_line()
+                    return
+            elif kind == surfer.KEY_BACKSPACE:
+                self.typed = self.typed[:-1]
+                self.echo()
+            elif (kind == surfer.KEY_TEXT and text
+                    and len(self.typed) < maxlen):
+                c = text.upper()[:1]
+                if " " <= c <= "Z":
+                    self.typed += c
+                    self.echo()
+
+    def echo(self):
+        t = self.text
+        t.x, t.y = self.type_at
+        t.write(self.typed.encode() + b" \0")
+
+    def finish_line(self):
+        line = self.typed.encode()
+        self.typed = None
+        self.resume(line)
+
+    # --- the bandit -------------------------------------------------------
+
+    def tile(self, cx, cy):
+        if 0 <= cx < self.L.W and 0 <= cy < self.L.H:
+            return self.grid[cy][cx]
+        return 0
+
+    def blocked(self, cx, cy, d):
+        t = self.tile(cx, cy)
+        if t < SOLID_BELOW or t == RUBBLE:
+            return True
+        return ARROWS <= t < ARROWS + 4 and t - ARROWS == d
+
+    def enter(self, cx, cy, d):
+        """The target check before a step into a new cell ($26c48):
+        walls stop him, a lock wants a key, pickups are taken."""
+        if self.ghost:
+            # a testing aid, not the game: only the map's edge stops him.
+            # Keys and treasure are still picked up on the way through.
+            if not (0 <= cx < self.L.W and 0 <= cy < self.L.H):
+                return False
+            item = self.items.get((cx, cy))
+            if item == KEY and not self.keys:
+                self.keys = 1
+                self.score += 15
+            elif item is not None and TREASURE <= item < TREASURE + 4:
+                self.treasure_bonus += 10
+                self.score += self.treasure_bonus
+            else:
+                return True
+            self.take_item((cx, cy))
+            self.hud()
+            return True
+        if self.blocked(cx, cy, d):
+            return False
+        item = self.items.get((cx, cy))
+        if item is None:
+            return True
+        if ARROWS <= item < ARROWS + 4:
+            return item - ARROWS != d
+        if item == LOCK:
+            if not self.keys:
+                return False
+            self.keys -= 1
+            self.score += 25
+        elif item == KEY:
+            if self.keys:
+                return False                # one key at a time
+            self.keys = 1
+            self.score += 15
+        elif TREASURE <= item < TREASURE + 4:
+            self.treasure_bonus += 10
+            self.score += self.treasure_bonus
+        else:
+            return True
+        self.take_item((cx, cy))
+        self.hud()
+        return True
+
+    def want(self):
+        p = surfer.pad(0)
+        if p.up:
+            return 0
+        if p.right:
+            return 1
+        if p.down:
+            return 2
+        if p.left:
+            return 3
+        return None
+
+    def walk(self):
+        if self.frozen:
+            self.frozen -= 1
+            return
+        w = self.want()
+        if w is not None and surfer.pad(0).a:
+            if not (self.ux % 4 or self.uy % 4):
+                self.dir = w                # aiming: turn, do not walk
+                self.moving = False
+                self.step = 0
+                return
+            w = None
+        mid = self.ux % 4 or self.uy % 4
+        d = None
+        if w is not None:
+            if (w in (0, 2) and self.ux % 4) or (w in (1, 3) and self.uy % 4):
+                d = self.dir if self.moving else None
+            else:
+                d = w
+            if d is None or not self.moving:
+                self.dir = w
+        elif mid:
+            d = self.dir                     # let go: finish into the cell
+        if d is not None and (self.ux % 4 == 0 if d in (1, 3)
+                              else self.uy % 4 == 0):
+            if not self.enter(self.ux // 4 + DX[d], self.uy // 4 + DY[d], d):
+                d = None
+        self.moving = d is not None
+        if not self.moving:
+            self.step = 0
+            return
+        self.dir = d
+        self.ux += DX[d]
+        self.uy += DY[d]
+        self.step += 1
+        if self.ux % 4 == 0 and self.uy % 4 == 0:
+            self.arrived(self.ux // 4, self.uy // 4)
+
+    def arrived(self, cx, cy):
+        if not self.trail or self.trail[-1] != (cx, cy):
+            self.trail.append((cx, cy))
+            del self.trail[:-TRAIL]
+        t = self.tile(cx, cy)
+        if t == DOT or t == PILL:
+            self.eat(cx, cy, t)
+            if self.script:
+                return
+        what = self.cells.get((cx, cy))
+        if what is None:
+            self.back = (self.ux, self.uy)
+            return
+        if what[0] == "teleport":
+            self.teleport(what[1], what[2])
+        elif what[0] == "exit":
+            self.exit_to(what[1])
+
+    def eat(self, cx, cy, t):
+        """$27ab2/$27adc: a dot is a point, a pellet five and a spell of
+        power (130 - 6 x the variant VBLs); the 181st of either runs the
+        level's script 0 -- SHADOWLAND's 2500 cubits."""
+        self.set_tile(FLOOR, cx, cy)
+        if t == DOT:
+            self.score += 1
+        else:
+            self.score += 5
+            self.power = max(0, 130 - 6 * self.variant)
+        self.hud()
+        self.dots += 1
+        if self.dots == ALL_DOTS:
+            self.run_script(0)
+
+    def power_tick(self):
+        """$285d2, in the VBL: colour 15 blue while the power lasts, and
+        flashing on bit 2 of the count for its last 25."""
+        if self.power:
+            self.power = max(0, self.power - 3)
+        blue = self.power > 25 or bool(self.power & 4)
+        want = 0x007 if blue else self.L.PALETTE_WORDS[15]
+        if self.power == 0:
+            self.combo = 0
+        if self.pal_words[15] != want and any(
+                sfx == "_pw" for sfx, w in self.L.PAL_STATES):
+            self.pal_words[15] = want
+            self.repaint()
+
+    def teleport(self, cx, cy):
+        """$27b58: every jump -- a hole, a ladder, a script's teleport or
+        push -- leaves him 30 ticks of safety and 3 of no steering."""
+        self.ux, self.uy = cx * 4, cy * 4
+        self.back = (self.ux, self.uy)
+        self.moving = False
+        self.invuln = max(self.invuln, 30)
+        self.frozen = 3
+        self.follow(force=True)
+
+    # --- the gun ------------------------------------------------------------
+
+    def gun(self):
+        self.cooldown -= 1
+        if self.cooldown < 0:
+            self.cooldown = 0
+            if surfer.pad(0).a:
+                self.cooldown = RELOAD
+        if self.cooldown == RELOAD:
+            for sh in self.shots:
+                if sh[4] == 0:
+                    sh[1:] = [self.ux & ~1, self.uy & ~1, self.dir,
+                              SHOT_LIFE, 0]
+                    break
+        for sh in self.shots:
+            if sh[4]:
+                self.fly(sh)
+
+    def fly(self, sh):
+        _, ux, uy, d, life, step = sh
+        if (ux % 4 == 0 if d in (1, 3) else uy % 4 == 0):
+            cx, cy = ux // 4 + DX[d], uy // 4 + DY[d]
+            if self.tile(cx, cy) == BREAKABLE:
+                self.set_tile(RUBBLE_FLOOR, cx, cy)
+                sh[4] = 0
+                return
+            if self.blocked(cx, cy, d) or self.items.get((cx, cy)) == LOCK:
+                sh[4] = 0
+                return
+        sh[1] = ux + DX[d] * SHOT_SPEED
+        sh[2] = uy + DY[d] * SHOT_SPEED
+        sh[4] = life - 1
+        sh[5] = step + 1
+        for m in self.actors:
+            if (m.kind >= MONSTER_KIND and m.life < 0
+                    and abs(m.ux - sh[1]) <= 2 and abs(m.uy - sh[2]) <= 2):
+                self.shot_hits(sh, m)
+                return
+
+    def shot_hits(self, sh, m):
+        """$2a05a: a pushable thing is turned to roll the shot's way, one
+        with hit points loses one, anything else dies."""
+        d = sh[3]
+        if m.flags & F_PUSH:
+            if (m.ux % 4 == 0) if d in (0, 2) else (m.uy % 4 == 0):
+                m.dir = d
+        elif m.flags & F_HP and m.hp > 0:
+            m.hp -= 1
+        else:
+            if m.flags & (F_STRAIGHT | F_FOLLOW):
+                self.vars[4] += 1            # $20660: a train's pieces
+            if m.flags & F_SPLITS:
+                # word 7: count << 8 | kind, heading away from the shot
+                w = T.TYPES[m.kind][7]
+                for i in range(w >> 8):
+                    self.make_actor(w & 0xFF, 0, 0, (d ^ 2) + i,
+                                    (m.ux, m.uy))
+            if m.flags & F_SHRAPNEL:
+                for i in range(3):
+                    e = self.make_actor(2, 0, 0, (d ^ 2) + i, (m.ux, m.uy))
+                    if e:
+                        e.ttl = 10
+            self.become(m, EXPLODE + self.alt, 8)
+            self.alt ^= 1
+            self.score += KILL_POINTS
+            self.hud()
+            sh[4] = 0
+            return
+        self.effect(BURST, sh[1], sh[2], 6)
+        if m.flags & F_REFLECT:
+            sh[3] ^= 2
+        else:
+            sh[4] = 0
+
+    def effect(self, kind, ux, uy, life):
+        if self.free:
+            e = Actor(kind, ux, uy, self.free.pop())
+            e.life = life
+            self.actors.append(e)
+
+    # --- monsters (spawn $29976, mover $29b08) -----------------------------
+
+    def spawn(self):
+        L = self.L
+        if not L.SPAWNS or not L.MONSTERS or not self.free:
+            return
+        v = self.variant
+        rate = 15 if v == 0 else (7 if v < 10 else 3)     # $27f80
+        if self.tick_n & rate:
+            return
+        live = sum(1 for m in self.actors if m.kind >= MONSTER_KIND)
+        if live >= len(L.SPAWNS) + 15 - len(self.gates):
+            return
+        x, y = L.SPAWNS[self.spawn_i % len(L.SPAWNS)]
+        self.spawn_i += 1
+        r = self.rng()
+        m = self.make_actor(L.MONSTERS[r & 7], x, y, r & 3)
+        if m:
+            m.e = r & 7
+            m.wait = 35 if v <= 3 else 20                  # $29994
+
+    def make_actor(self, kind, cx, cy, d, units=None):
+        """An actor of a type from $31588 at cell (cx, cy), or at exact
+        units ($299fe)."""
+        if not self.free or kind >= len(T.TYPES):
+            return None
+        t = T.TYPES[kind]
+        ux, uy = units if units else (cx * 4, cy * 4)
+        m = Actor(kind, ux, uy, self.free.pop())
+        m.dir = d & 3
+        m.step = t[3] or 1
+        m.flags = t[4]
+        m.hp = t[7] if t[4] & F_HP else 0
+        if t[4] & F_FOLLOW and self.actors:
+            m.leader = self.actors[-1]      # the slot before it
+        mask = (t[5] << 16) | t[6]
+        if (self.level and self.variant == 0 and kind >= MONSTER_KIND
+                and self.tick_n <= 1800):
+            mask &= 0x55555555               # the first minutes are slower
+            if self.tick_n <= 500:
+                mask &= 0x11111111
+        m.mask = rol32(mask, self.tick_n)
+        self.actors.append(m)
+        return m
+
+    def become(self, m, kind, life):
+        m.kind, m.life, m.e, m.wait = kind, life, 0, 0
+
+    def actor_blocked(self, m, cx, cy, d):
+        t = self.tile(cx, cy)
+        if t < SOLID_BELOW or t == 0xC9:
+            return True
+        if m.kind > 2 and 0xDD <= t <= 0xE6:
+            return True
+        item = self.items.get((cx, cy))
+        return item == LOCK or (item is not None
+                                and ARROWS <= item < ARROWS + 4
+                                and item - ARROWS == d)
+
+    def monsters(self):
+        rotor = 1 << (self.tick_n & 31)
+        for m in list(self.actors):
+            if m.life >= 0:                  # an explosion: runs, then goes
+                m.life -= 1
+                m.e = (m.e + 1) & 7
+                if m.life <= 0:
+                    self.remove(m)
+                continue
+            if m.cool:
+                m.cool -= 1
+            inside = (self.camx - 4 <= m.ux < self.camx + VIEW
+                      and self.camy - 4 <= m.uy < self.camy + VIEW)
+            m.unseen = 0 if inside else m.unseen + 1
+            if m.unseen >= UNSEEN_LIMIT and not m.flags & F_STAYS:
+                self.remove(m)               # long off screen ($29b20)
+                continue
+            if m.ttl:
+                m.ttl -= 1
+                if not m.ttl:
+                    self.remove(m)
+                    continue
+            if m.wait:
+                m.wait -= 1
+                m.e = (m.e + 1) & 7
+                continue
+            if not m.mask & rotor:
+                continue
+            if (m.kind >= MONSTER_KIND and m.ux % 4 == 0
+                    and m.uy % 4 == 0):
+                m.last = m.dir
+                if m.flags & F_STRAIGHT:
+                    pass
+                elif m.flags & F_FOLLOW:
+                    if m.leader in self.actors and m.leader.life < 0:
+                        m.dir = m.leader.last
+                elif m.flags & F_HUNT and self.hunt(m):
+                    pass
+                elif not self.rng() & 0x20:
+                    if (self.tick_n >> 4) & 1:
+                        # chase: along y unless on his row ($29c24)
+                        dy = self.uy - m.uy
+                        if dy:
+                            m.dir = 2 if dy > 0 else 0
+                        else:
+                            m.dir = 1 if self.ux >= m.ux else 3
+                        if m.flags & F_SHOOTS and m.unseen <= 3:
+                            e = self.make_actor(5, 0, 0, m.dir,
+                                                (m.ux, m.uy))
+                            if e:
+                                e.ttl = 10
+                    else:
+                        m.dir = self.rng() & 3
+            d = m.dir
+            if (m.ux % 4 == 0 if d in (1, 3) else m.uy % 4 == 0):
+                if self.actor_blocked(m, m.ux // 4 + DX[d],
+                                      m.uy // 4 + DY[d], d):
+                    if m.flags & F_BOUNCE:
+                        m.dir ^= 2           # a fireball turns straight back
+                        m.e = (m.e + 1) & 7
+                        continue
+                    elif m.flags & F_STRAIGHT:
+                        # one way at random, then the other, then back
+                        s1 = 1 if self.rng() & 0x20 else -1
+                        cx, cy = m.ux // 4, m.uy // 4
+                        for turn in (s1, -s1, 2):
+                            nd = (m.last + turn) & 3
+                            if not self.actor_blocked(m, cx + DX[nd],
+                                                      cy + DY[nd], nd):
+                                m.dir = d = nd   # and moves on this tick
+                                break
+                        else:
+                            m.e = (m.e + 1) & 7
+                            continue
+                    elif m.kind < MONSTER_KIND:
+                        self.remove(m)       # a missile ends at a wall
+                        continue
+                    else:
+                        m.dir = self.rng() & 3
+                        m.e = (m.e + 1) & 7
+                        continue
+            m.ux += DX[d] * m.step
+            m.uy += DY[d] * m.step
+            m.e = (m.e + 1) & 7
+        # with a pellet's power on, a monster that touches him is EATEN
+        # ($2a3d2): 10 x a combo of up to 4, and it turns into that
+        # score's picture (kinds 15-18) for 30 ticks
+        if self.power:
+            for m in list(self.actors):
+                if (m.kind >= MONSTER_KIND and not m.wait and m.life < 0
+                        and abs(m.ux - self.ux) <= 2
+                        and abs(m.uy - self.uy) <= 2):
+                    self.combo = min(self.combo + 1, 4)
+                    self.score += 10 * self.combo
+                    self.become(m, 14 + self.combo, 30)
+                    self.hud()
+            return
+        if self.invincible or self.invuln:
+            return
+        # touching the bandit ($2a326): a life, a burst, and the thing
+        # loses a hit point -- gone below zero, else 15 ticks harmless.
+        # Kinds under 10 (the fireballs) hurt from 1 unit, not 2.
+        for m in list(self.actors):
+            if m.wait or m.life >= 0 or m.cool:
+                continue
+            if m.kind >= MONSTER_KIND:
+                reach = 2
+            elif m.kind < 10:
+                reach = 1 if m.kind in (2, 6, 7) else 2
+            else:
+                continue
+            if abs(m.ux - self.ux) <= reach and abs(m.uy - self.uy) <= reach:
+                self.effect(BURST, m.ux, m.uy, 6)
+                m.hp -= 1
+                if m.hp < 0:
+                    self.remove(m)
+                else:
+                    m.cool = 15
+                self.lives -= 1
+                self.hud()
+                if self.lives < 0:
+                    self.game_over()
+                    return
+
+    def game_over(self):
+        self.lives = LIVES
+        self.score = 0
+        self.keys = 0
+        self.say("YOU HAVE DIED...THIS ADVENTURE IS OVER.")
+        self.end_script()
+        self.load_level(0, 0, 5, 5)
+
+    def hunt(self, m):
+        """$29d86: standing on a cell of the bandit's trail, a hunter
+        takes the next step of it; off the trail it is an ordinary
+        monster."""
+        cell = (m.ux // 4, m.uy // 4)
+        t = self.trail
+        for i in range(len(t) - 2, -1, -1):
+            if t[i] == cell:
+                nx, ny = t[i + 1]
+                dx, dy = nx - cell[0], ny - cell[1]
+                m.dir = 0 if dy < 0 else 2 if dy > 0 else 1 if dx > 0 else 3
+                return True
+        return False
+
+    def remove(self, m):
+        self.actors.remove(m)
+        m.sprite.hidden = True
+        self.free.append(m.sprite)
+
+    def frame_of(self, m):
+        t = T.TYPES[m.kind]
+        row = T.ANIMS[t[2]][(m.dir & 3) * 8:(m.dir & 3) * 8 + 8]
+        f = row[m.e & 7]
+        if f == 255:
+            f = row[0]
+        return t[0] + f
+
+    # --- drawing ------------------------------------------------------------
+
+    def follow(self, force=False):
+        mx = self.L.W * 4 - VIEW
+        my = self.L.H * 4 - VIEW
+        cx, cy = self.camx, self.camy
+        if force:
+            cx = self.ux - VIEW // 2
+            cy = self.uy - VIEW // 2
+        if self.ux - cx < MARGIN:
+            cx = self.ux - MARGIN
+        if self.ux + 4 - cx > VIEW - MARGIN:
+            cx = self.ux + 4 - VIEW + MARGIN
+        if self.uy - cy < MARGIN:
+            cy = self.uy - MARGIN
+        if self.uy + 4 - cy > VIEW - MARGIN:
+            cy = self.uy + 4 - VIEW + MARGIN
+        self.camx = max(0, min(mx, cx))
+        self.camy = max(0, min(my, cy))
+
+    def place(self, s, ux, uy):
+        x = (ux - self.camx) * UNIT
+        y = (uy - self.camy) * UNIT
+        if -CELL < x < VIEW_PX and -CELL < y < VIEW_PX:
+            s.x_pos, s.y_pos = x, y
+            return True
+        return False
+
+    def lend_patches(self):
+        x0, y0 = self.camx // 4, self.camy // 4
+        x1, y1 = (self.camx + VIEW) // 4, (self.camy + VIEW) // 4
+        for cell in list(self.patches):
+            x, y = cell
+            if not (x0 <= x <= x1 and y0 <= y <= y1):
+                s = self.patches.pop(cell)
+                s.hidden = True
+                self.patch_free.append(s)
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                if (x, y) not in self.changed:
+                    continue
+                s = self.patches.get((x, y))
+                if s is None:
+                    if not self.patch_free:
+                        continue
+                    s = self.patch_free.pop()
+                    s.set_src(*src(self.grid[y][x]))
+                    self.patches[(x, y)] = s
+                s.hidden = not self.place(s, x * 4, y * 4)
+
+    def lend_items(self):
+        x0, y0 = self.camx // 4, self.camy // 4
+        x1, y1 = (self.camx + VIEW) // 4, (self.camy + VIEW) // 4
+        for cell in list(self.item_sprites):
+            x, y = cell
+            if not (x0 <= x <= x1 and y0 <= y <= y1):
+                s = self.item_sprites.pop(cell)
+                s.hidden = True
+                self.item_free.append(s)
+        for cell, code in self.items.items():
+            x, y = cell
+            if not (x0 <= x <= x1 and y0 <= y <= y1):
+                continue
+            s = self.item_sprites.get(cell)
+            if s is None:
+                if not self.item_free:
+                    continue
+                s = self.item_free.pop()
+                s.set_src(*src(code))
+                self.item_sprites[cell] = s
+            s.hidden = not self.place(s, x * 4, y * 4)
+
+    def draw(self):
+        self.map.set_src(self.camx * 4, self.camy * 4, VIEW * 4, VIEW * 4)
+        self.lend_patches()
+        self.lend_items()
+        for s, gx, gy in self.gates:
+            s.hidden = not self.place(s, gx, gy)
+        for m in self.actors:
+            m.sprite.set_src(*src(self.frame_of(m)))
+            m.sprite.hidden = not self.place(m.sprite, m.ux, m.uy)
+        for s, ux, uy, d, life, step in self.shots:
+            if life:
+                s.set_src(*src(SHOT_FRAME + d * 2 + (step & 1)))
+            s.hidden = not (life and self.place(s, ux, uy))
+        pos = (self.ux // 4, self.uy // 4)
+        if pos != self.shown_pos:
+            self.shown_pos = pos
+            self.pos_label.set_text("AT %d,%d" % pos)
+        steps = WALK[self.dir]
+        self.bandit.set_src(*src(steps[self.step % len(steps)]))
+        self.place(self.bandit, self.ux, self.uy)
+
+    def standing(self):
+        """$26dc2, every tick: aligned on a script cell runs it, then not
+        again for 45 ticks while he stays; moving or stepping off resets
+        that."""
+        if self.ux % 4 or self.uy % 4:
+            self.trig_cool = 0
+            return
+        what = self.cells.get((self.ux // 4, self.uy // 4))
+        if not what or what[0] != "script":
+            self.trig_cool = 0
+            return
+        if self.trig_cool == 0:
+            self.trig_cool = TRIGGER_WAIT
+            self.run_script(what[1])
+
+    def tick(self):
+        self.tick_n += 1
+        if self.trig_cool:
+            self.trig_cool -= 1
+        if self.invuln:
+            self.invuln -= 1
+        self.power_tick()
+        level = self.level
+        self.tick_script()
+        if self.script or self.level != level:
+            return
+        self.walk()
+        if self.level != level:
+            return                  # walked through an exit
+        self.standing()
+        if self.script or self.level != level:
+            return                  # reading, or a script moved him on
+        self.gun()
+        self.spawn()
+        self.monsters()
+
+    def frame(self):
+        if self.script:
+            # a script is running: the game is paused under its screen
+            if self.waiting and self.waiting[0] == "input":
+                if self.typed is None:
+                    self.typed = ""
+                    self.type_at = (self.text.x, self.text.y)
+                    self.echo()
+                self.typing()
+            return True
+        surfer.keys()               # the game steers by the pad; drop these
+        now = self.ui.now()
+        if self.next_tick == 0.0:
+            self.next_tick = now
+        n = 0
+        while now >= self.next_tick and n < 4 and not self.script:
+            self.tick()
+            self.next_tick += TICK
+            n += 1
+        if now > self.next_tick + 0.5:
+            self.next_tick = now             # a stall is not owed steps
+        if n:
+            self.follow()
+            self.draw()
+        return True
+
+    typed = None
+    type_at = (0, 0)
+
+
+def pad20(b):
+    """An item string's 20 bytes (MicroPython's bytes has no ljust)."""
+    b = bytes(b[:20])
+    return b + bytes(20 - len(b))
+
+
+def signed16(v):
+    return v - 0x10000 if v & 0x8000 else v
+
+
+if __name__ == "__main__":
+    surfer.init(W, ui.H)
+Timebandit().present()
+if __name__ == "__main__":
+    ui.run_standalone()

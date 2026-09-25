@@ -1,0 +1,7 @@
+key('1'); time.sleep(3)
+send('hatari-debug w $20256 0 20 0 8'); time.sleep(0.3)
+send('hatari-debug w $2025e 0 80 0 32 0 80 0 32'); time.sleep(0.5)
+send('hatari-event keydown 72'); time.sleep(0.5); send('hatari-event keyup 72')
+time.sleep(5)
+send('hatari-event keydown 57'); time.sleep(0.1); send('hatari-event keyup 57'); time.sleep(3)
+snap('major',ram=True)
