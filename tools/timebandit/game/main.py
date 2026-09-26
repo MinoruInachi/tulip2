@@ -1283,7 +1283,10 @@ class Timebandit(ui.App):
             self.frozen -= 1
             return
         w = self.want()
-        if w is not None and surfer.pad(0).a:
+        # fire held turns him WITHOUT walking only from a standstill:
+        # $26914 keeps the step when last tick's speed (+$14) was not
+        # zero, so a bandit already moving walks on and fires as he goes
+        if w is not None and surfer.pad(0).a and not self.moving:
             if not (self.ux % 4 or self.uy % 4):
                 self.dir = w                # aiming: turn, do not walk
                 self.moving = False
