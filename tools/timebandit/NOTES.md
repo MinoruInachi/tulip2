@@ -23,7 +23,7 @@ What is here:
 | `disasm68k.py` | the 68000 disassembler -> `listing.txt` (needs `capstone`) |
 | `hatari_drive.py` | drives a real ST in Hatari: keys in, screenshots/RAM out |
 | `dumpcheck.py` | step 4 below in one command: walkability, logic words, actors, vars and palette against a Hatari dump |
-| `hatari/` | step scripts: `save_title.py` makes the title snapshot, `seq22-30` walk into gates 7, 1, 2, 3, 3 (4A), 4, 5, 6, 8 |
+| `hatari/` | step scripts: `save_title.py` makes the title snapshot, `seq22-31` walk into gates 7, 1, 2, 3, 3 (4A), 4, 5, 6, 8, 9 |
 | `tests/` | headless test modules for the app (see below) |
 
 Setup:
@@ -87,8 +87,9 @@ Porting a level, as it has been done for each one:
 
 Done so far: the hub (0), Castle Greymoon (1), Old Bomb Factory (2),
 King's Crown (3), Major Hazard (4), Shadowland (5), Omega Complex (6),
-the Excalibur (7), Hotel California (8), Cheops' Curse (10), the
-Guardian (12), the Sentinel (13). Next in gate order: Darkside Dare (9).
+the Excalibur (7), Hotel California (8), Darkside Dare (9), Cheops'
+Curse (10), the Guardian (12), the Sentinel (13). Next in gate order:
+Gridville (11).
 
 ## Loading
 - Tracks 8–79 → $20000; plain[t] = raw[t] ^ raw[t+1] (loader in AUTO/BANDIT.PRG).
@@ -462,6 +463,17 @@ Guardian (12), the Sentinel (13). Next in gate order: Darkside Dare (9).
 - One overlay writes tile 96 at x = 48, one past the grid's width; on
   the ST that is row 23's hidden columns and it stays off screen even
   mirrored, so level.py's warning is harmless here.
+
+## DARKSIDE DARE (level 9)
+- 32x41, palette 8 (entries 12-15 cycle, rows 1-4), 2 zones. Hub gate 9
+  is 8,3 (seq31.py: stand at 7,3, press right); enters at 1,4. The dare
+  is DATA, not a mechanic: the maze walls are drawn in colour 9, which
+  palette 8 makes black on a black floor, so only the red border shows
+  -- the port gets it for free. Tile 235 ($eb) is rubble, already a wall.
+- Tick script is a bare `end` at $30df0 (no table). The exit record MOVES
+  with the variant group: 30,10 / 1,21 / 15,38 / 30,22, each behind its
+  own lock. Monsters 87-90 wanderers, 91-92 shooters (flag 08).
+- Hatari 1A: zero walkability differences, key/lock/treasures in place.
 
 ## SHADOWLAND (level 5) -- Pac-Man
 - 19x22, palette 6, ONE script (the prize) and no script cells. Hub gate
