@@ -22,7 +22,8 @@ What is here:
 | `scriptdis.py` | the level-script disassembler (reads `tb_image.bin` in the cwd) |
 | `disasm68k.py` | the 68000 disassembler -> `listing.txt` (needs `capstone`) |
 | `hatari_drive.py` | drives a real ST in Hatari: keys in, screenshots/RAM out |
-| `hatari/` | step scripts: `save_title.py` makes the title snapshot, `seq22-29` walk into gates 7, 1, 2, 3, 3 (4A), 4, 5, 6 |
+| `dumpcheck.py` | step 4 below in one command: walkability, logic words, actors, vars and palette against a Hatari dump |
+| `hatari/` | step scripts: `save_title.py` makes the title snapshot, `seq22-30` walk into gates 7, 1, 2, 3, 3 (4A), 4, 5, 6, 8 |
 | `tests/` | headless test modules for the app (see below) |
 
 Setup:
@@ -65,8 +66,8 @@ character). A test grabs the running game with
 `[m for m in sys.modules.values() if hasattr(m, "Timebandit")][0].Timebandit.last`,
 drives `surfer._key` / `surfer.pad(0).set_dpad()` and `task.after`, and
 reports with `sys.stdout.write` (print goes to the glass). `excal.py`
-is the 16-variant fuzz template -- change its `load_level(7, ...)` and
-the entry cell (the hub's exit record for that level).
+is the 16-variant fuzz template; `fuzz.py` is the same for any level,
+`TB_LEVEL=8 TB_CELL=46,42` (the entry cell is the hub's exit record).
 
 Porting a level, as it has been done for each one:
 
@@ -86,9 +87,8 @@ Porting a level, as it has been done for each one:
 
 Done so far: the hub (0), Castle Greymoon (1), Old Bomb Factory (2),
 King's Crown (3), Major Hazard (4), Shadowland (5), Omega Complex (6),
-the Excalibur (7), Cheops' Curse (10), the Guardian (12), the Sentinel
-(13). Next in gate order: Hotel California (8) -- level.py already
-notes it writes overlays outside its grid.
+the Excalibur (7), Hotel California (8), Cheops' Curse (10), the
+Guardian (12), the Sentinel (13). Next in gate order: Darkside Dare (9).
 
 ## Loading
 - Tracks 8–79 → $20000; plain[t] = raw[t] ^ raw[t+1] (loader in AUTO/BANDIT.PRG).
@@ -448,6 +448,20 @@ notes it writes overlays outside its grid.
 - Kinds: 42-56 hunters/wanderers (flags 0001, 0009), 84/86 wanderers,
   91-93 shooters -- all already in the engine from the Excalibur.
   tests/omega.py fuzzes all 16 variants.
+
+## HOTEL CALIFORNIA (level 8)
+- 48x64, palette 5 (shared with the Bomb Factory; its entry 15 is a
+  CYCLING word, -4, so both levels cycle it), 11 zones. Hub gate 8 is
+  8,7 (seq30.py stands at 7,7 and presses right); enters at 46,42.
+  Hatari 1A: zero walkability differences, key/lock/treasures in place.
+- No script table again ($20 = 0), tick script at $2e7fe: var41 counts
+  ticks, every 25 it rolls a letter A..D (op $1c on item strings) and
+  fades in (op $23) a kind-99 wanderer at one of (32,8) (24,10) (24,15)
+  (32,15). 4A also places twelve 99s. Monsters 57-59 and 94-96 are
+  Greymoon's. Nothing new for the engine.
+- One overlay writes tile 96 at x = 48, one past the grid's width; on
+  the ST that is row 23's hidden columns and it stays off screen even
+  mirrored, so level.py's warning is harmless here.
 
 ## SHADOWLAND (level 5) -- Pac-Man
 - 19x22, palette 6, ONE script (the prize) and no script cells. Hub gate

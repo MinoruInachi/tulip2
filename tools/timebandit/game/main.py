@@ -82,7 +82,8 @@ PORTED = (("THE TIMEGATES", 0, 1), ("THE SENTINEL", 13, 16),
           ("KING'S CROWN", 3, 16),
           ("MAJOR HAZARD", 4, 16),
           ("SHADOWLAND", 5, 16),
-          ("OMEGA COMPLEX", 6, 16))
+          ("OMEGA COMPLEX", 6, 16),
+          ("HOTEL CALIFORNIA", 8, 16))
 LABELS = ["%d%s" % (v // 4 + 1, "ABCD"[v % 4]) for v in range(16)]
 
 TS = 2                   # text screens: the ST's 320x200 at 2x
