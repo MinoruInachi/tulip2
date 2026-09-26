@@ -23,7 +23,7 @@ What is here:
 | `disasm68k.py` | the 68000 disassembler -> `listing.txt` (needs `capstone`) |
 | `hatari_drive.py` | drives a real ST in Hatari: keys in, screenshots/RAM out |
 | `dumpcheck.py` | step 4 below in one command: walkability, logic words, actors, vars and palette against a Hatari dump |
-| `hatari/` | step scripts: `save_title.py` makes the title snapshot, `seq22-35` walk into gates 7, 1, 2, 3, 3 (4A), 4, 5, 6, 8, 9, 11, 11 (1D), 14, 15 |
+| `hatari/` | step scripts: `save_title.py` makes the title snapshot, `seq22-36` walk into gates 7, 1, 2, 3, 3 (4A), 4, 5, 6, 8, 9, 11, 11 (1D), 14, 15, 16 |
 | `tests/` | headless test modules for the app (see below) |
 
 Setup:
@@ -69,7 +69,12 @@ reports with `sys.stdout.write` (print goes to the glass). `excal.py`
 is the 16-variant fuzz template; `fuzz.py` is the same for any level,
 `TB_LEVEL=8 TB_CELL=46,42` (the entry cell is the hub's exit record);
 `still.py` stands in a level for `TB_TICKS` ticks and prints vars and
-live kinds, to compare with a dump taken after the same wait.
+live kinds (and `TB_CELLS=x,y;...` those cells' tiles and items), to
+compare with a dump taken after the same wait; `tbscripts.py` runs every
+script a level's cells use, in every variant group, typing answers at
+each prompt and reporting any exception -- the fuzz only escapes text,
+and resume() swallows errors. Not `scripts.py`: amy/scripts/ is on the
+path and `import scripts` quietly imports that.
 
 Porting a level, as it has been done for each one:
 
@@ -87,12 +92,11 @@ Porting a level, as it has been done for each one:
    ($20658) too.
 5. add to `PORTED` in main.py, fuzz 16 variants, screenshot, notes.
 
-Done so far: the hub (0), Castle Greymoon (1), Old Bomb Factory (2),
-King's Crown (3), Major Hazard (4), Shadowland (5), Omega Complex (6),
-the Excalibur (7), Hotel California (8), Darkside Dare (9), Cheops'
-Curse (10), Gridville (11), the Guardian (12), the Sentinel (13),
-Welkin Island (14), Underworld Arena (15). Next, the last land: Ghost
-Town (16).
+Done: EVERY LAND -- the hub (0) and levels 1 to 16, all 16 variants of
+each, every one checked against a Hatari dump of at least 1A. What is
+left is play, not porting: the text adventures (Ghost Town, the
+Sentinel's scroll, Cheops) have only been driven by tests/tbscripts.py,
+never solved, and two-player mode was never a goal.
 
 ## Loading
 - Tracks 8–79 → $20000; plain[t] = raw[t] ^ raw[t+1] (loader in AUTO/BANDIT.PRG).
@@ -534,6 +538,26 @@ Town (16).
 - Hatari 1A: zero walkability differences, every item; tests/still.py at
   tick 250 gives the dump's exact vars (17 = 118 vs 119, one tick) and
   live kinds {102: 16, 72: 1, 75: 9, 57: 1, 58: 1}.
+
+## GHOST TOWN (level 16)
+- 64x64, palette 5, 11 zones, 42 script cells, a text adventure over a
+  map: a box of nine dials that bridges the tar pit, an outlaw's bones
+  with a stamped letter, a diary's number sequence, ghosts asking you to
+  lay their bones to rest, the Lost Maverick Mine and a cemetery sign.
+  Hub gate 16 is 5,10 (seq36.py: stand at 6,10, press left); enters at
+  1,8. Every opcode was already in the VM.
+- THE SCRIPT TABLE IS A FIXED 64 WORDS, and an unused slot points at the
+  table itself. Ghost Town's 30 and 31 are unused with real scripts in
+  32..63 (its tick script does goto 56 and call 41); the exporter
+  stopped at the first unused slot and dropped them all. The HUB had the
+  same loss: its 17 is unused and 33 is "THERE NO LONGER EXISTS A GATE
+  TO THIS PLACE", which the port could never show. export.py reads all
+  64 now; the hub message renders and a gate still exits.
+- Its setup set_tiles doors shut (148 -> 111/113 at x 15-16, 21-22) and
+  clears three of the four listed keys, so level.py (pre-script)
+  differs from a dump in those cells; tests/still.py after one tick
+  matches the dump cell for cell, and the vars. All 42 script cells in
+  place. Spawned ghosts 129-131 arrive from 1B.
 
 ## SHADOWLAND (level 5) -- Pac-Man
 - 19x22, palette 6, ONE script (the prize) and no script cells. Hub gate

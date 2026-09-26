@@ -248,14 +248,14 @@ def level_module(img, lv, states):
     out.append("TREASURES = %r" % lv.treasures())
     out.append("MONSTERS = %r" % lv.monsters())
     base, tab = img.l(h + 0x1C), img.l(h + 0x20)
-    offs = []
-    # no table ($20 = 0, OMEGA COMPLEX): only the tick script, no cells
-    for k in range(64 if tab else 0):
-        o = img.w(tab + 2 * k)
-        if base + o >= tab and k:
-            break
-        offs.append(o)
-    end = max(offs + [0]) + 0x800
+    # The table is a fixed 64 words. An unused slot points at the table
+    # itself, and live scripts can follow one: GHOST TOWN's 30 and 31
+    # are unused and 32..63 are real (its tick script jumps to 56), and
+    # the hub's 17 is unused with 33 -- "THERE NO LONGER EXISTS A GATE"
+    # -- after it. Stopping at the first unused slot lost all of those.
+    # No table at all ($20 = 0, OMEGA COMPLEX): only the tick script.
+    offs = [img.w(tab + 2 * k) for k in range(64)] if tab else []
+    end = max([o for o in offs if base + o < tab] + [0]) + 0x800
     out.append("SCRIPT_OFFS = %r" % offs)
     out.append("SCRIPTS = %r" % bytes(img.m[base - level.BASE:
                                           base - level.BASE + end]))
@@ -321,7 +321,7 @@ def main():
     # the hub; every variant of each land ported
     levels = [(0, [0]), (13, range(16)), (10, range(16)), (12, range(16)),
               (7, range(16)), (1, range(16)), (2, range(16)), (3, range(16)), (4, range(16)), (5, range(16)),
-              (6, range(16)), (8, range(16)), (9, range(16)), (11, range(16)), (14, range(16)), (15, range(16))]
+              (6, range(16)), (8, range(16)), (9, range(16)), (11, range(16)), (14, range(16)), (15, range(16)), (16, range(16))]
     open(os.path.join(outdir, "tbdata.py"), "w").write(shared_module(img))
     pals = set()
     for n, variants in levels:

@@ -19,5 +19,10 @@ def rep():
     v=G.vars
     out("STILL %s %s tick %d vars %r kinds %r\n" % (G.L.NAME, G.L.LABEL, G.tick_n,
         [(k, v[k]) for k in range(256) if v[k] and k not in (25, 26)], kinds))
+    cells = os.getenv("TB_CELLS")
+    if cells:
+        for c in cells.split(";"):
+            x, y = [int(n) for n in c.split(",")]
+            out("CELL %d,%d tile %d item %r\n" % (x, y, G.tile(x, y), G.items.get((x, y))))
     return False
 task.every(100, rep)

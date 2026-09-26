@@ -89,7 +89,8 @@ PORTED = (("THE TIMEGATES", 0, 1), ("THE SENTINEL", 13, 16),
           ("DARKSIDE DARE", 9, 16),
           ("GRIDVILLE", 11, 16),
           ("WELKIN ISLAND", 14, 16),
-          ("UNDERWORLD ARENA", 15, 16))
+          ("UNDERWORLD ARENA", 15, 16),
+          ("GHOST TOWN", 16, 16))
 LABELS = ["%d%s" % (v // 4 + 1, "ABCD"[v % 4]) for v in range(16)]
 
 TS = 2                   # text screens: the ST's 320x200 at 2x
