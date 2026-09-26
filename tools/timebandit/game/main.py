@@ -1607,7 +1607,12 @@ class Timebandit(ui.App):
             self.shown_pos = pos
             self.pos_label.set_text("AT %d,%d" % pos)
         steps = WALK[self.dir]
-        self.bandit.set_src(*src(steps[self.step % len(steps)]))
+        # WELKIN ISLAND is ice: $27d98 holds the walk frame at 0 on level
+        # 14, so the bandit keeps his standing pose and GLIDES from cell to
+        # cell -- the only thing the ST does differently there; his steps
+        # and speed are every other land's
+        k = 0 if self.level == 14 else self.step % len(steps)
+        self.bandit.set_src(*src(steps[k]))
         self.place(self.bandit, self.ux, self.uy)
 
     def standing(self):

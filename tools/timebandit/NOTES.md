@@ -516,6 +516,11 @@ never solved, and two-player mode was never a goal.
   shadow, so INVINCIBLE keeps the life and the trap still springs.
 - Hatari 1A: zero walkability differences; all 92 script cells and 101
   traps in the same cells; key/lock/treasures in place.
+- THE BANDIT SLIDES here, and it is animation, not physics: the one
+  level-14 test in the player code ($27d98, `cmpi.w #$e, $24756`)
+  clears the walk frame $3a, so he keeps frame dir*8+0 (his standing
+  pose) while moving. Steps, speed and stopping are unchanged -- the
+  input path ($2685e) has no level-14 case at all.
 
 ## UNDERWORLD ARENA (level 15)
 - 64x49, palette 2, 7 zones, 35-entry script table (33 and 34 decode
