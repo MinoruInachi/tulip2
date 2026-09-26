@@ -53,7 +53,6 @@ PATCH_POOL = 144         # changed cells drawn at once: the view's 12x12
 GATE_KIND = 24           # still pictures (the hub's gates) from here
 MONSTER_KIND = 42        # actor kinds from here on are monsters
 LIVES = 14               # the row of little men
-KILL_POINTS = 2          # player +$7a at this difficulty
 EXPLODE = 10             # kinds 10/11 alternate ($2a16e), 8 ticks
 BURST = 12               # a monster touching the player, 6 ticks
 # actor type flags (word 4 of $31588; the game tests the two bytes apart)
@@ -286,6 +285,119 @@ class TextScreen:
         return pc
 
 
+def st_rgb(v):
+    """An ST palette word as a colour; a cycling word (negative) shows
+    its row's first phase."""
+    if v & 0x8000:
+        v = T.CYCLE[(0x10000 - v) % len(T.CYCLE)][0]
+    return surfer.rgb(((v >> 8) & 7) * 255 // 7, ((v >> 4) & 7) * 255 // 7,
+                      (v & 7) * 255 // 7)
+
+
+HS = 2                   # the panel: ST pixels at 2x, like the text screens
+HUD_W, HUD_H = 176, 96   # ST pixels
+# where things sit in it, in ST pixels. The ST's own rows, relative to
+# its panel origin ($2023e: column 24, y 115) are CUBITS 0, the men 12,
+# the rank 25 and the icons 38 ($2a896, $2a6ca, $2a7f0, $2a9fa); the
+# level name, which the ST prints under the view at y 188, heads the
+# panel here because the port's view runs the full height
+HUD_NAME, HUD_CUBITS, HUD_MEN, HUD_RANK, HUD_ICONS = 0, 18, 30, 43, 56
+
+
+class Hud:
+    """The right-hand panel ($2a896): the level name and its label,
+    CUBITS, a man for each life, the rank and what a kill is worth, then
+    the keys and the artifacts. Drawn in the game's own font 4 through
+    the LEVEL's palette -- the panel is on the game screen, so its
+    colours are whatever the land's palette says, and change with it."""
+
+    def __init__(self, parent, x, y):
+        self.canvas = surfer.image_new(HUD_W * HS, HUD_H * HS)
+        self.sprite = surfer.sprite(self.canvas, x, y)
+        parent.add(self.sprite)
+        self.cache = {}
+        self.words = None
+        self.shown = None
+
+    def palette(self, words):
+        words = tuple(words)
+        if words != self.words:
+            self.words = words
+            self.pal = [st_rgb(w) for w in words]
+            self.cache = {}
+            self.shown = None
+
+    def glyph(self, ch, color):
+        key = (ch, color)
+        g = self.cache.get(key)
+        if g is None:
+            data = T.FONTS[T.HUD["font"]]
+            i = (ch - 0x20) * 20
+            g = surfer.image_new(8 * HS, 10 * HS)
+            g.fill(self.pal[0], 0, 0, 8 * HS, 10 * HS)
+            hi, lo = color >> 4, color & 15
+            for row in range(10):
+                a = data[i + 2 * row] if i + 2 * row < len(data) else 0
+                b = data[i + 2 * row + 1] if i + 2 * row + 1 < len(data) else 0
+                for col in range(8):
+                    bit = 0x80 >> col
+                    c = (hi if a & bit else 0) | (lo if b & bit else 0)
+                    if c:
+                        g.fill(self.pal[c], col * HS, row * HS, HS, HS)
+            self.cache[key] = g
+        return g
+
+    def text(self, s, x, y, color):
+        for ch in s:
+            if 0x20 <= ch < 0x7F:
+                self.canvas.blit(self.glyph(ch, color), x * HS, y * HS)
+            x += 8
+        return x
+
+    def icon(self, pix, x, y):
+        img = self.cache.get(pix)
+        if img is None:
+            img = surfer.image_new(16 * HS, 16 * HS)
+            for row in range(16):
+                col = 0
+                while col < 16:
+                    c, run = pix[row * 16 + col], 1
+                    while col + run < 16 and pix[row * 16 + col + run] == c:
+                        run += 1
+                    img.fill(self.pal[c], col * HS, row * HS, run * HS, HS)
+                    col += run
+            self.cache[pix] = img
+        self.canvas.blit(img, x * HS, y * HS)
+
+    def draw(self, state):
+        if state == self.shown:
+            return
+        self.shown = state
+        name, label, cubits, lives, rank, keys, arts = state
+        H = T.HUD
+        self.canvas.fill(self.pal[0], 0, 0, HUD_W * HS, HUD_H * HS)
+        x = self.text(name, 0, HUD_NAME, H["name"])
+        if label:
+            self.text(b" (" + label + b")", x, HUD_NAME, H["label"])
+        x = self.text(b"CUBITS:", 0, HUD_CUBITS, H["text"])
+        self.text(b"%d" % cubits, x + 8, HUD_CUBITS, H["text"])
+        self.text(b"*" * max(0, min(lives, 15)), 0, HUD_MEN, H["text"])
+        name, _, mult, _ = H["ranks"][rank]
+        x = self.text(name, 0, HUD_RANK, H["text"])
+        self.text(H["points"][mult], x, HUD_RANK, H["text"])
+        # two key slots, then an artifact a slot for each bit of var 6
+        # ($26792), from $5d0be + bit*128; wrapped at the panel's edge
+        # where the ST would run on past its own
+        slots = [H["key"]] * min(keys, 2) + [None] * (2 - min(keys, 2))
+        slots += [T.JOURNAL["artifacts"][b] for b in range(16)
+                  if arts & (1 << b)]
+        per = HUD_W // 16
+        for i, pix in enumerate(slots):
+            if pix:
+                self.icon(pix, (i % per) * 16, HUD_ICONS + (i // per) * 18)
+        self.sprite.damage()
+
+
 class Timebandit(ui.App):
     last = None             # the running game, for poking at from the prompt
 
@@ -338,16 +450,9 @@ class Timebandit(ui.App):
 
         px = self.vx + VIEW_PX + 40
         self.px = px
-        self.ui.add(surfer.label("TIME BANDIT", px, self.vy, CYAN,
-                                 ui.FONT_BIG))
-        self.score_label = surfer.label("", px, self.vy + 60, YELLOW,
-                                        ui.FONT_MID)
-        self.ui.add(self.score_label)
-        self.lives_label = surfer.label("", px, self.vy + 88, YELLOW,
-                                        ui.FONT_MID)
-        self.ui.add(self.lives_label)
-        self.pos_label = surfer.label("", px, self.vy + 116, CYAN,
-                                      ui.FONT_MID)
+        self.panel = Hud(self.ui, px, self.vy)
+        self.pos_label = surfer.label("", px, self.vy + HUD_H * HS + 12,
+                                      CYAN, ui.FONT_SMALL)
         self.ui.add(self.pos_label)
         self.shown_pos = None
         self.msg = surfer.label("", px, self.vy + 150, WHITE, ui.FONT_SMALL)
@@ -376,9 +481,6 @@ class Timebandit(ui.App):
         self.ui.add(gh)
         self.ui.add(surfer.label("WALK THROUGH WALLS", px + 190, cy + 128,
                                  WHITE, ui.FONT_SMALL))
-        self.name_label = surfer.label("", px, self.vy + VIEW_PX - 30, RED,
-                                       ui.FONT_MID)
-        self.ui.add(self.name_label)
 
         self.text = TextScreen(self.ui)
         self.script = None          # a running script (a generator)
@@ -397,6 +499,12 @@ class Timebandit(ui.App):
         self.pal_mods = {}          # palette number -> words the scripts set
         self.pal_sfx = None
         self.item_strs = {}
+        self.hist = [0] * 32        # player -$80: the last cells he stood in
+        self.hcnt = [0] * 32        # player -$40: ticks in each
+        self.hidx = 0               # player +$68
+        self.rating = T.HUD["start_rating"]     # +$72, 450 at the start
+        self.rank = T.HUD["start_rank"]         # +$78, AVERAGE
+        self.mult = T.HUD["ranks"][self.rank][2]    # +$7a
         self.score = 0
         self.lives = LIVES
         self.keys = 0
@@ -447,8 +555,6 @@ class Timebandit(ui.App):
         self.pal_sfx = self.pal_state()
         self.load_art()
         self.grid = [bytearray(r) for r in L.GRID]
-        self.name_label.set_text(L.NAME + ("" if n == 0 else
-                                           "  (%s)" % L.LABEL))
         for i, (name, lvl, count) in enumerate(PORTED):
             if lvl == n:
                 self.pick_level.value = i
@@ -541,6 +647,14 @@ class Timebandit(ui.App):
         if what and what[0] == "teleport":
             self.ux, self.uy = what[1] * 4, what[2] * 4
         self.back = (self.ux, self.uy)
+        # $28f2c: every level starts his cell ring over -- 32 slots of
+        # cell 0 at 16 ticks, the index on the last, then his first
+        # update ($27cfa) takes the next slot for where he stands.
+        # Measured from tb_welkin.sav: slot 0 his cell, the rest 0/16
+        self.hist = [0] * 32
+        self.hcnt = [16] * 32
+        self.hidx = 31
+        self.remember()
         self.dir = 2
         self.moving = False
         self.step = 0
@@ -665,9 +779,67 @@ class Timebandit(ui.App):
             s.set_src(*src(t))
 
     def hud(self):
-        self.score_label.set_text("CUBITS: %d" % (self.score * 10))
-        self.lives_label.set_text("LIVES: %d%s" % (
-            self.lives, "   KEY" if self.keys else ""))
+        self.panel.palette(self.pal_words)
+        self.panel.draw((self.L.NAME.encode(),
+                         self.L.LABEL.encode() if self.level else b"",
+                         self.score * 10, self.lives, self.rank, self.keys,
+                         self.vars[6]))
+
+    # --- the rank ($2a716): how brave he is, and what a kill is worth ------
+
+    def remember(self):
+        """$27d28, every tick he stands centred in a cell: a ring of the
+        last 32 cells he has stood in and how long in each -- 15 on
+        arriving, one more a tick, to 30000."""
+        if self.ux % 4 or self.uy % 4:
+            return
+        cell = (self.ux // 4) << 8 | (self.uy // 4)
+        i = self.hidx
+        if self.hist[i] != cell:
+            i = self.hidx = (i + 1) & 31
+            self.hist[i] = cell
+            self.hcnt[i] = 15
+        self.hcnt[i] = min(self.hcnt[i] + 1, 30000)
+
+    def lingering(self):
+        """$2a810: time spent near here lately. Every remembered cell
+        within 12 (Manhattan) counts its ticks x a weight by distance;
+        further ones count their ticks bare -- the ST skips only the
+        multiply. Each is divided by its age (1 for the newest, 6 for
+        the oldest) and the lot capped at 30000."""
+        H = T.HUD
+        x, y = self.ux // 4, self.uy // 4
+        total, i = 0, self.hidx
+        for age in range(31, -1, -1):
+            c, n = self.hist[i], self.hcnt[i]
+            d = abs((c >> 8) - x) + abs((c & 0xFF) - y)
+            if d < 12:
+                n = min(n * H["dist_w"][d], 65000)
+            total += n // H["age"][age]
+            i = (i - 1) & 31
+        return min(total, 30000)
+
+    def rate(self):
+        """$2a756, a tick in any land but the hub, SHADOWLAND and 17: the
+        lingering picks a step (0 for 3100 and over, up to 8 for 600;
+        under 600 the ST's walk finds the 0 after its table and answers
+        9, which it turns into 4), the rank adds its drift, and the
+        rating (0..1000) picks the rank. A kill is worth the rank's
+        multiplier ($2a15e)."""
+        H = T.HUD
+        d0, d1 = self.lingering(), 0
+        for w in H["steps"]:
+            if d0 >= w:
+                break
+            d1 += 1
+        if d1 == 9:
+            d1 = 4
+        r = self.rating + d1 + H["ranks"][self.rank][3]
+        self.rating = max(0, min(r, 1000))
+        for k, (name, at, mult, drift) in enumerate(H["ranks"]):
+            if self.rating >= at:
+                self.rank, self.mult = k, mult
+                break
 
     def say(self, text):
         self.msg.set_text(wrap(text))
@@ -793,6 +965,7 @@ class Timebandit(ui.App):
                 "hub_leaves": self.hub_leaves,
                 "pal_mods": {k: list(w) for k, w in self.pal_mods.items()},
                 "score": self.score, "lives": self.lives, "keys": self.keys,
+                "rating": self.rating, "rank": self.rank,
                 "treasure_bonus": self.treasure_bonus}
 
     def journal_save(self, n):
@@ -816,6 +989,9 @@ class Timebandit(ui.App):
         self.pal_mods = {k: list(w) for k, w in st["pal_mods"].items()}
         self.score, self.lives = st["score"], st["lives"]
         self.keys, self.treasure_bonus = st["keys"], st["treasure_bonus"]
+        self.rating = st.get("rating", T.HUD["start_rating"])
+        self.rank = st.get("rank", T.HUD["start_rank"])
+        self.mult = T.HUD["ranks"][self.rank][2]
         self.item_strs = {}
         x, y = st["at"]
         self.load_level(st["level"], st["variant"], x, y)
@@ -1282,7 +1458,7 @@ class Timebandit(ui.App):
                         e.ttl = 10
             self.become(m, EXPLODE + self.alt, 8)
             self.alt ^= 1
-            self.score += KILL_POINTS
+            self.score += self.mult          # $2a15e: the rank's worth
             self.hud()
             sh[4] = 0
             return
@@ -1494,6 +1670,9 @@ class Timebandit(ui.App):
         self.lives = LIVES
         self.score = 0
         self.keys = 0
+        self.rating = T.HUD["start_rating"]     # $297d6, a new game
+        self.rank = T.HUD["start_rank"]
+        self.mult = T.HUD["ranks"][self.rank][2]
         self.say("YOU HAVE DIED...THIS ADVENTURE IS OVER.")
         self.end_script()
         self.load_level(0, 0, 5, 5)
@@ -1657,6 +1836,10 @@ class Timebandit(ui.App):
         self.walk()
         if self.level != level:
             return                  # walked through an exit
+        self.remember()
+        if level not in (0, 5, 17):
+            self.rate()
+        self.hud()
         self.standing()
         if self.script or self.level != level:
             return                  # reading, or a script moved him on

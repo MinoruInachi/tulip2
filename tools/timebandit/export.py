@@ -297,6 +297,7 @@ def shared_module(img):
         "# THE TIMEGATES JOURNAL's page (op $28, $25754), drawn on the",
         "# text screen: see journal_table()",
         "JOURNAL = %r" % journal_table(img),
+        "HUD = %r" % hud_table(img),
         "# the palette text screens are drawn in ($30df2)",
         "TEXT_PALETTE = %r" % [tuple(((img.w(0x30DF2 + 2 * k) >> sh) & 7) * 255 // 7
                                      for sh in (8, 4, 0)) for k in range(16)],
@@ -346,6 +347,38 @@ def journal_table(img):
     return {"rule": rule, "rules": rules, "none": none, "icons": icons,
             "art": art, "artifacts": artifacts, "artifact_at": xy(0x12D0),
             "lands": lands, "label_color": 0x46, "name_color": 0x37}
+
+
+def hud_table(img):
+    """The right-hand panel ($2a896, $2a6ca, $2a716, $26792), as data.
+    RANKS is $252cc, 16 bytes each: a 9-letter name, the rating it
+    starts at ($a), cubits/10 a kill ($c, player +$7a) and the drift a
+    tick at that rank ($e, signed). POINTS the " (20)" strings ($252a8,
+    6 bytes each, by that multiplier). The lingering measure ($2a810):
+    DIST_W by the Manhattan distance of a remembered cell, AGE its
+    divisor by age (index 31 is the newest). STEPS is the word list
+    $2a76e walks from $2525c -- it runs PAST its nine thresholds into
+    the next tables for a small measure, and the ST's answer is whatever
+    it finds there, so the words are exported as memory, not as a
+    list someone tidied. KEY is the key icon ($5d03e): 16x16, 4-plane."""
+    B = level.BASE
+    m = img.m
+    ranks = []
+    for k in range(10):
+        a = 0x252CC + 16 * k
+        name = bytes(m[a - B:a - B + 9]).rstrip(b" \0")
+        ranks.append((name, img.w(a + 10), img.w(a + 12),
+                      img.w(a + 14) - (0x10000 if img.w(a + 14) & 0x8000
+                                       else 0)))
+    points = [bytes(m[0x252A8 - B + 6 * k:0x252A8 - B + 6 * k + 5]).rstrip(b"\0")
+              for k in range(6)]
+    steps = [img.w(0x2525C + 2 * k) for k in range(64)]
+    key = bytes(c for row in level.planar16(m, 0x5D03E - B, 16) for c in row)
+    return {"ranks": ranks, "points": points, "steps": steps,
+            "age": list(m[0x25270 - B:0x25290 - B]),
+            "dist_w": [img.w(0x25290 + 2 * k) for k in range(12)],
+            "key": key, "font": 4, "text": 0x46, "name": 0x37,
+            "label": 0x21, "start_rating": 0x1C2, "start_rank": 5}
 
 
 def land_fonts(img):

@@ -636,6 +636,35 @@ never solved, and two-player mode was never a goal.
 - A Hatari save writes an overlay `<disk>.wd1772` BESIDE the .stx a
   snapshot was made from -- run save probes on a copy.
 
+## The right-hand panel and the RANK
+- Layout ($2a896, player +2/+4 = text column 24, y 115, font 4, the
+  LEVEL's palette): CUBITS: in $46 at dy 0, the score after it; a man
+  per life at dy 12 -- the font's '*' ($2a6ca, animated one at a time
+  toward $34); the rank name and " (n)" at dy 25 ($2a7f0); the icons at
+  pixel 192, y 153 ($2a9fa): two key slots ($26730, key $5d03e) then
+  one per set bit of var 6 ($26792, from $5d0be + bit*128). The level
+  name is under the view at 0,188 in $37 with "(1A)" in $21. The port
+  puts the name at the top of the panel (the view is full height).
+- THE RANK ($2a716, every tick except hub, SHADOWLAND and 17): a ring
+  of his last 32 cells and ticks in each (player -$80/-$40, index +$68;
+  15 on arrival, +1 a tick centred, cap 30000; reset at level entry
+  $28f2c to 32 x cell 0/16, index 31). Lingering ($2a810) = sum over the
+  ring, newest first, of ticks x DIST_W[manhattan] (if under 12, else
+  ticks bare) / AGE[31..0], cap 30000. A step = how many of the words
+  from $2525c it is under (3100 2400 1800 1400 975 775 675 625 600,
+  then a 0): 0..8, and 9 -- under 600 -- becomes 4. Rating (+$72, 450
+  at a new game) += step + the rank's drift (-7..-3), clamped 0..1000;
+  the rank (+$78) is the first of PSYCHOTIC 967, FOOLHARDY 901, FEARLESS
+  801, DARING 667, BRAVE 501, AVERAGE 334, CAUTIOUS 201, POKEY 101,
+  COWARDLY 34, WIMPY 0 it reaches, and its multiplier (+$7a: 5 4 4 3 3
+  2 2 1 1 0) is what a shot kill adds to the score ($2a15e) -- x10
+  cubits, the " (n)" on the panel. Measured (hatari/probe_rank.py):
+  standing still in Welkin the rating fell ~3-4 a tick from 400 down
+  through CAUTIOUS, POKEY, COWARDLY to WIMPY, and the ring at the
+  snapshot was slot 0 his cell at 321 ticks, the rest 0/16.
+- The step's quirk makes it a pace, not a sprint: very little
+  lingering scores 4, which only holds AVERAGE; 600-975 scores 5-8.
+
 ## Project log (the assistant's running memory of this port)
 
 Brian wants Time Bandit 2.1 (Microdeal/MichTron, Dunlevy & Lafnear) ported to Tulip 2 for fun, private use only: game logic rewritten in Python, sprites/maps ripped from the disk, NO 68000 emulator in tulip (an emulator on the dev Mac for analysis is fine). Hub world first, shooter levels later, text-adventure parts deferred.
