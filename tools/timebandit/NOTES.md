@@ -23,7 +23,7 @@ What is here:
 | `disasm68k.py` | the 68000 disassembler -> `listing.txt` (needs `capstone`) |
 | `hatari_drive.py` | drives a real ST in Hatari: keys in, screenshots/RAM out |
 | `dumpcheck.py` | step 4 below in one command: walkability, logic words, actors, vars and palette against a Hatari dump |
-| `hatari/` | step scripts: `save_title.py` makes the title snapshot, `seq22-33` walk into gates 7, 1, 2, 3, 3 (4A), 4, 5, 6, 8, 9, 11, 11 (1D) |
+| `hatari/` | step scripts: `save_title.py` makes the title snapshot, `seq22-34` walk into gates 7, 1, 2, 3, 3 (4A), 4, 5, 6, 8, 9, 11, 11 (1D), 14 |
 | `tests/` | headless test modules for the app (see below) |
 
 Setup:
@@ -88,9 +88,9 @@ Porting a level, as it has been done for each one:
 Done so far: the hub (0), Castle Greymoon (1), Old Bomb Factory (2),
 King's Crown (3), Major Hazard (4), Shadowland (5), Omega Complex (6),
 the Excalibur (7), Hotel California (8), Darkside Dare (9), Cheops'
-Curse (10), Gridville (11), the Guardian (12), the Sentinel (13). Next
-in gate order: Welkin Island (14), then Underworld Arena (15) and Ghost
-Town (16).
+Curse (10), Gridville (11), the Guardian (12), the Sentinel (13),
+Welkin Island (14). Next in gate order: Underworld Arena (15), then
+Ghost Town (16).
 
 ## Loading
 - Tracks 8–79 → $20000; plain[t] = raw[t] ^ raw[t+1] (loader in AUTO/BANDIT.PRG).
@@ -492,6 +492,25 @@ Town (16).
   has exactly those live, plus the train. Zero walkability differences
   in 1A and 1D.
 
+## WELKIN ISLAND (level 14)
+- 64x64, palette 11 (12-14 cycle rows 10-12, 15 row 4), one zone. Hub
+  gate 14 is 16,3 (seq34.py: stand at 15,3, press right); enters at
+  22,4. The exit moves with the variant's flips; locks multiply per
+  group. Monsters 115-118 and 122-124, all plain (the swirl is a 122).
+- 92 WARP HOLES: script cells, all script 0 -- item 2 = 'A' + rand % 17
+  (op $1c), and A..J each teleport (op $18) to a fixed spot; F only
+  when var1 > 7 (4A up), K..Q do nothing, so a hole can fail. Script
+  table entry 1 is junk no cell uses.
+- 101 TRAPS, tiles 231/232 ($27b26 from the arrival handler $26e2e):
+  if player word 0 (the SHADOW flag, set by $2a4b0 when lives run out)
+  is clear, the cell becomes $9d (157) and $2a4b0 takes a life -- with
+  no safety ($48) check. Measured in Hatari (probe_trap.py from
+  tb_welkin.sav): stepping 14,19 -> 15,19 turned $e8 into $9d and lives
+  14 into 13; tests/trap.py gets the same in the port. The port has no
+  shadow, so INVINCIBLE keeps the life and the trap still springs.
+- Hatari 1A: zero walkability differences; all 92 script cells and 101
+  traps in the same cells; key/lock/treasures in place.
+
 ## SHADOWLAND (level 5) -- Pac-Man
 - 19x22, palette 6, ONE script (the prize) and no script cells. Hub gate
   5 is 12,11; enters at 8,15. Row 10 wraps (teleports 1,10 <-> 17,10).
@@ -505,8 +524,7 @@ Town (16).
   $24722 reaching $B5 (181 = 177 dots + 4 pellets) runs script 0 --
   "2500 CUBITS!!". $24722 is cleared by every level load ($28bb0).
   231/232 ($27b26): a player stepping on one turns it into 157 and
-  loses a life ($2a4b0). No level ported so far has them; not in the
-  port yet.
+  loses a life ($2a4b0) -- ported with WELKIN ISLAND, see there.
 - Power ($285d2, VBL): while $2473a runs, palette colour 15 := $007 --
   the ghosts go blue -- flashing on bit 2 for the last 25. Contact with
   power on ($2a3d2) EATS the monster: combo $2473c up to 4, score +10 x

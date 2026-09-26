@@ -45,6 +45,8 @@ SHOT_LIFE = 12
 SHOT_FRAME = 50
 
 DOT, PILL = 233, 234     # SHADOWLAND's maze: eaten on arrival ($27ab2)
+TRAPS = (231, 232)       # WELKIN ISLAND: spring once, cost a life ($27b26)
+SPRUNG = 157             # ...and are plain ground after
 ALL_DOTS = 181           # dots + pellets eaten runs script 0 ($27ac8)
 FLOOR = 146
 PATCH_POOL = 144         # changed cells drawn at once: the view's 12x12
@@ -85,7 +87,8 @@ PORTED = (("THE TIMEGATES", 0, 1), ("THE SENTINEL", 13, 16),
           ("OMEGA COMPLEX", 6, 16),
           ("HOTEL CALIFORNIA", 8, 16),
           ("DARKSIDE DARE", 9, 16),
-          ("GRIDVILLE", 11, 16))
+          ("GRIDVILLE", 11, 16),
+          ("WELKIN ISLAND", 14, 16))
 LABELS = ["%d%s" % (v // 4 + 1, "ABCD"[v % 4]) for v in range(16)]
 
 TS = 2                   # text screens: the ST's 320x200 at 2x
@@ -1013,6 +1016,10 @@ class Timebandit(ui.App):
             self.eat(cx, cy, t)
             if self.script:
                 return
+        elif t in TRAPS:
+            self.spring(cx, cy)
+            if self.lives < 0:
+                return
         what = self.cells.get((cx, cy))
         if what is None:
             self.back = (self.ux, self.uy)
@@ -1036,6 +1043,20 @@ class Timebandit(ui.App):
         self.dots += 1
         if self.dots == ALL_DOTS:
             self.run_script(0)
+
+    def spring(self, cx, cy):
+        """$27b26: a trap under a living bandit (player word 0 is the
+        SHADOW flag, and a shadow crosses them free) becomes ground, $9d,
+        and takes a life through $2a4b0 -- with no safety check, unlike a
+        monster. The port has no shadow; INVINCIBLE keeps the life but
+        the trap still springs."""
+        self.set_tile(SPRUNG, cx, cy)
+        if self.invincible:
+            return
+        self.lives -= 1
+        self.hud()
+        if self.lives < 0:
+            self.game_over()
 
     def power_tick(self):
         """$285d2, in the VBL: colour 15 blue while the power lasts, and
