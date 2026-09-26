@@ -569,8 +569,12 @@ never solved, and two-player mode was never a goal.
   233 dot ($27ab2): score +1, tile -> $92, $24722 += 1.
   234 pellet ($27adc): score +5, tile -> $92, $24722 += 1, and
        $2473a = 130 - 6 x $24758 (the VARIANT), counted down in the VBL.
-  $24722 reaching $B5 (181 = 177 dots + 4 pellets) runs script 0 --
-  "2500 CUBITS!!". $24722 is cleared by every level load ($28bb0).
+  $24722 reaching $B5 (181 = 177 dots + 4 pellets) LEAVES by exit
+  record 0, COMPLETED ($27ac8 -> $27b12): measured in Hatari
+  (hatari/probe_dots.py), the hub at 11,10 with $20874[5] = 0. It does
+  not run script 0 ("2500 CUBITS!!", var 6 += 128), which the port did
+  until the journal; what triggers the prize on the ST is still unknown.
+  $24722 is cleared by every level load ($28bb0).
   231/232 ($27b26): a player stepping on one turns it into 157 and
   loses a life ($2a4b0) -- ported with WELKIN ISLAND, see there.
 - Power ($285d2, VBL): while $2473a runs, palette colour 15 := $007 --
@@ -583,6 +587,36 @@ never solved, and two-player mode was never a goal.
 - grep the listing with -F: `$` in a pattern is an anchor, and every
   search for `#$e9` came back empty until it was literal.
 
+
+## The TIMEGATES JOURNAL (hub script 0, the sign at 12,9)
+- Script 0 ($47d77): the title, op $28 (the page), "ENTER S TO SAVE OR
+  L TO LOAD", a line into item 2. S: a buffer 1-6, op $2c, "GAME SAVED
+  TO BUFFER n". L: op $2d [2, 0] -- success restarts the game from the
+  buffer; failure leaves "B" in item 0 (EMPTY BUFFER) or "A" (the other
+  player count's buffer). Scripts 30/31 are the retry loops. var 43 set
+  is the game won (the ending text instead).
+- Ops are LONGS at $26e50 (`lsl #2`): $28 $27126, $2c $26fda (slot =
+  (char & 7) - 1; $6d0 bytes of $201ba to $2088c + slot*$6d0, then disk
+  tracks 5-7, encrypted), $2d $270be (magic $12345678 at slot+$6cc and a
+  matching mode word; success copies back and `jmp $25434`), $1a $278dc
+  (exit, d2=1), $29 $278e8 (exit, d2=0).
+- COMPLETION: $20874[level] ($ff at start) := the variant $20862[level]
+  when a level is left with d2=1 -- its exit cell ($26dc2 -> $27bc2),
+  op $1a, or Shadowland's 181st dot. The page ($25754) prints each land
+  as a label, digit (v>>2)+1 and letter (v&3)+A in colour $46 (three
+  spaces when never completed), then its name in $37; five '=' rules;
+  17 opaque 16x16 gate pictures ($6843e, offsets $256f8, frames
+  $2571a); the artifacts one per set bit of player +$7e (var 6) from
+  $5d0be + bit*128 at 32,30 stepping 16, or "(NO ARTIFACTS)".
+  export.py writes all of it as T.JOURNAL.
+- The port saves to the app's own data (`journal` -> slot -> snapshot:
+  level, variant, cell, vars, visits, completed, palettes, score,
+  lives, keys) rather than a disk image, and a load raises Restart out
+  of the script so the game restarts from it. tests/journal.py drives
+  save, an empty load and a real load, and leaves the page up; it
+  matches Hatari's (run37) pixel layout.
+- A Hatari save writes an overlay `<disk>.wd1772` BESIDE the .stx a
+  snapshot was made from -- run save probes on a copy.
 
 ## Project log (the assistant's running memory of this port)
 

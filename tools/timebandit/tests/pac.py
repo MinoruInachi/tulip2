@@ -16,7 +16,7 @@ def rep():
 task.after(4600, rep)
 def rep2():
     p.set_dpad(0)
-    out("after 181: dots %d script %r score %d\n"%(G.dots, G.script is not None, G.score))
+    out("after 181: level %d completed %r at %d,%d (the ST: hub, {5: 0}, 11,10)\n"%(G.level, G.completed, G.ux//4, G.uy//4))
     G.end_script() if G.script else None
     G.power=120
 task.after(6000, rep2)

@@ -294,10 +294,58 @@ def shared_module(img):
         "# the colour-cycle table ($30fba): a palette word of -n shows",
         "# CYCLE[n][phase], phase +1 a game tick, 12 of them ($2855a)",
         "CYCLE = %r" % img.cycle_rows(),
+        "# THE TIMEGATES JOURNAL's page (op $28, $25754), drawn on the",
+        "# text screen: see journal_table()",
+        "JOURNAL = %r" % journal_table(img),
         "# the palette text screens are drawn in ($30df2)",
         "TEXT_PALETTE = %r" % [tuple(((img.w(0x30DF2 + 2 * k) >> sh) & 7) * 255 // 7
                                      for sh in (8, 4, 0)) for k in range(16)],
         ]) + "\n"
+
+
+def journal_table(img):
+    """What op $28 draws ($25754), as data:
+      rules      (col, y) of each '=' rule, and the string ($2572b, $25740)
+      none       the "(NO ARTIFACTS)" string ($256e2)
+      icons      17 (x, y, frame): a land's gate picture, 16x16 at 4
+                 planes, from $6843e ($256f8 screen offsets, $2571a frames)
+      art        frame -> 256 palette indices, for the frames used
+      artifacts  bit -> 256 indices ($5d0be + bit*128), drawn left to right
+                 from artifact_at for each bit set in var 6 ($7e)
+      lands      16 (control string, name): font, at x y ($255da); the
+                 name follows a 3-cell label, digit+letter of the variant
+                 the land was COMPLETED in ($20874), in colour $46, the
+                 name in $37
+    All pixel data are indices into the text palette."""
+    B = level.BASE
+    m = img.m
+
+    def z(a):
+        e = m.index(b"\0", a - B)
+        return bytes(m[a - B:e]), e + 1 + B
+
+    def art16(a):
+        return bytes(c for row in level.planar16(m, a - B, 16) for c in row)
+
+    def xy(off):
+        return (off % 160) // 8 * 16, off // 160
+
+    rule, _ = z(0x2572B)
+    rules = [(img.w(0x25740 + 4 * i), img.w(0x25742 + 4 * i))
+             for i in range(5)]
+    none, _ = z(0x256E2)
+    frames = [img.b(0x2571A + i) for i in range(17)]
+    icons = [xy(img.w(0x256F8 + 2 * i)) + (frames[i],) for i in range(17)]
+    art = {f: art16(0x6843E + f * 128) for f in set(frames)}
+    artifacts = [art16(0x5D0BE + b * 128) for b in range(16)]
+    lands, a = [], 0x255DA
+    for n in range(16):
+        ctrl, a = z(a)
+        name, a = z(a)
+        lands.append((ctrl, name))
+    return {"rule": rule, "rules": rules, "none": none, "icons": icons,
+            "art": art, "artifacts": artifacts, "artifact_at": xy(0x12D0),
+            "lands": lands, "label_color": 0x46, "name_color": 0x37}
 
 
 def land_fonts(img):

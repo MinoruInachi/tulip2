@@ -159,6 +159,11 @@ class Actor:
         self.leader = None       # the actor in the slot before, for F_FOLLOW
 
 
+class Restart(Exception):
+    """A journal load: the saved game replaces this one and play starts
+    over from it ($270be jumps to $25434), abandoning the script."""
+
+
 class TextScreen:
     """The game's text screens ($2b312): a 40-column ST screen in its own
     fonts, drawn into one image. A glyph is 8x10, two layers; the colour
@@ -212,6 +217,28 @@ class TextScreen:
                         img.fill(self.pal[c], col * TS, row * TS, TS, TS)
             self.glyphs[key] = g = img
         return g
+
+    def picture(self, pix, x, y):
+        """A 16x16 picture of text-palette indices at ST pixel (x, y),
+        opaque (the journal's gate icons and artifacts)."""
+        img = self.glyphs.get(pix)
+        if img is None:
+            img = surfer.image_new(16 * TS, 16 * TS)
+            for row in range(16):
+                col = 0
+                while col < 16:
+                    c, run = pix[row * 16 + col], 1
+                    while col + run < 16 and pix[row * 16 + col + run] == c:
+                        run += 1
+                    img.fill(self.pal[c], col * TS, row * TS, run * TS, TS)
+                    col += run
+            self.glyphs[pix] = img
+        self.canvas.blit(img, x * TS, y * TS)
+        self.sprite.damage()
+
+    def at(self, col, y):
+        self.x = self.margin = col
+        self.y = y
 
     def put(self, ch):
         if 0x20 <= ch < 0x20 + len(T.FONTS[self.font]) // 20:
@@ -359,6 +386,9 @@ class Timebandit(ui.App):
         self.rng = Rng()
         self.vars = [0] * 256
         self.visits = {}            # level -> variant ($20862)
+        self.completed = {}         # level -> variant it was LEFT in by
+                                    # its exit cell or op $1a ($20874)
+        self.entry = (5, 5)         # where this level was entered ($2085a)
         self.hub_leaves = 0         # $20858: var 1 in the hub
         self.invuln = 0             # $48: script-granted safety
         self.trig_cool = 0          # $70
@@ -407,6 +437,7 @@ class Timebandit(ui.App):
         gives it -- unmirrored; this level's flips apply ($28e78)."""
         L = __import__("level%d_v%d" % (n, v))
         self.L = L
+        self.entry = (cx, cy)
         self.level = n
         self.variant = v
         self.text.font = T.LAND_FONTS.get(n, 6)
@@ -641,9 +672,12 @@ class Timebandit(ui.App):
         self.msg.set_text(wrap(text))
         self.ui.after(6000, lambda: self.msg.set_text(""))
 
-    def exit_to(self, k):
+    def exit_to(self, k, done=False):
         """Exit record k: the level, and where to stand in it. Leaving a
-        level moves it on to its next variant ($27c0e)."""
+        level moves it on to its next variant ($27c0e). DONE is the way
+        out that counts as completing it ($27bc4: an exit cell, op $1a,
+        the last Shadowland dot), which the journal shows as that land's
+        variant ($20874); op $29 is the way out that does not."""
         lvl, x, y = self.L.EXITS[k][:3]
         v = self.visits.get(lvl, 0)
         try:
@@ -655,6 +689,8 @@ class Timebandit(ui.App):
             self.ux, self.uy = self.back
             self.moving = False
             return
+        if done:
+            self.completed[self.level] = self.variant
         if self.level:
             self.visits[self.level] = min(15, self.variant + 1)
         else:
@@ -690,6 +726,9 @@ class Timebandit(ui.App):
             self.end_script()
         except (IndexError, KeyError, ValueError):
             self.end_script()           # off the end of what we export
+        except Restart as r:
+            self.end_script()
+            self.restore(r.args[0])
         if self.pal_dirty:
             self.pal_dirty = False
             self.repaint()
@@ -707,6 +746,79 @@ class Timebandit(ui.App):
     def text_on(self):
         if not self.text.shown:
             self.text.show(True)
+
+    # --- the TIMEGATES JOURNAL (hub script 0) ----------------------------
+
+    def journal_page(self):
+        """Op $28 ($25754): which lands are done and in which variant,
+        the artifacts in hand, a gate picture per land. The ST saves and
+        puts back the pen around each print ($2b312); so does this."""
+        J, t = T.JOURNAL, self.text
+        keep = (t.font, t.color, t.margin, t.x, t.y, t.line)
+        for col, y in J["rules"]:
+            t.at(col, y)
+            t.write(J["rule"])
+        art = self.vars[6]
+        if art:
+            x, y = J["artifact_at"]
+            for bit in range(16):
+                if art & (1 << bit):
+                    t.picture(J["artifacts"][bit], x, y)
+                    x += 16
+        else:
+            t.write(J["none"])
+        for x, y, frame in J["icons"]:
+            t.picture(J["art"][frame], x, y)
+        for n, (ctrl, name) in enumerate(J["lands"]):
+            t.write(ctrl)
+            d = self.completed.get(n + 1)
+            t.color = J["label_color"]
+            t.write(b"   " if d is None else
+                    bytes((0x31 + ((d >> 2) & 3), 0x41 + (d & 3), 0x20)))
+            t.color = J["name_color"]
+            t.write(name)
+        t.font, t.color, t.margin, t.x, t.y, t.line = keep
+
+    def slot(self, item):
+        """A buffer number typed as an item: '1'..'6' ($26fda)."""
+        s = self.item_strs.get(item, b"") or b"1"
+        return ((s[0] & 7) - 1) % 6
+
+    def snapshot(self):
+        x, y = self.fx(self.ux // 4), self.fy(self.uy // 4)
+        return {"level": self.level, "variant": self.variant, "at": (x, y),
+                "vars": list(self.vars), "visits": dict(self.visits),
+                "completed": dict(self.completed),
+                "hub_leaves": self.hub_leaves,
+                "pal_mods": {k: list(w) for k, w in self.pal_mods.items()},
+                "score": self.score, "lives": self.lives, "keys": self.keys,
+                "treasure_bonus": self.treasure_bonus}
+
+    def journal_save(self, n):
+        """Op $2c: the game into buffer n. The ST's six buffers are on
+        the disk ($2088c + n*$6d0); these are the app's own saved data."""
+        d = self.ui.load_data({})
+        slots = d.get("journal") or {}
+        slots[n] = self.snapshot()
+        d["journal"] = slots
+        self.ui.save_data(d)
+
+    def journal_load(self, n):
+        """Op $2d: buffer n, or None when it is empty."""
+        return (self.ui.load_data({}).get("journal") or {}).get(n)
+
+    def restore(self, st):
+        self.vars = list(st["vars"])
+        self.visits = dict(st["visits"])
+        self.completed = dict(st["completed"])
+        self.hub_leaves = st["hub_leaves"]
+        self.pal_mods = {k: list(w) for k, w in st["pal_mods"].items()}
+        self.score, self.lives = st["score"], st["lives"]
+        self.keys, self.treasure_bonus = st["keys"], st["treasure_bonus"]
+        self.item_strs = {}
+        x, y = st["at"]
+        self.load_level(st["level"], st["variant"], x, y)
+        self.hud()
 
     def run_at(self, pc):
         code, v = self.L.SCRIPTS, self.vars
@@ -787,8 +899,18 @@ class Timebandit(ui.App):
                 return
             elif op in (0x1A, 0x29):
                 self.end_script()
-                self.exit_to(a[0])
+                self.exit_to(a[0], done=op == 0x1A)
                 return
+            elif op == 0x28:
+                self.text_on()
+                self.journal_page()
+            elif op == 0x2C:
+                self.journal_save(self.slot(a[0]))
+            elif op == 0x2D:
+                st = self.journal_load(self.slot(a[0]))
+                if st:
+                    raise Restart(st)
+                self.item_strs[a[1]] = b"B"     # $4200: an empty buffer
             elif op == 0x21:
                 self.set_tile(a[0], self.fx(a[1]), self.fy(a[2]))
             elif op == 0x1D:
@@ -1036,7 +1158,7 @@ class Timebandit(ui.App):
         if what[0] == "teleport":
             self.teleport(what[1], what[2])
         elif what[0] == "exit":
-            self.exit_to(what[1])
+            self.exit_to(what[1], done=True)
 
     def eat(self, cx, cy, t):
         """$27ab2/$27adc: a dot is a point, a pellet five and a spell of
@@ -1051,7 +1173,11 @@ class Timebandit(ui.App):
         self.hud()
         self.dots += 1
         if self.dots == ALL_DOTS:
-            self.run_script(0)
+            # $27ac8: exit record 0, COMPLETED -- measured in Hatari
+            # (probe_dots.py): the 181st dot puts the bandit in the hub at
+            # 11,10 with $20874[5] set. It does not run script 0 (the
+            # 2500-cubit prize), which this port used to
+            self.exit_to(0, done=True)
 
     def spring(self, cx, cy):
         """$27b26: a trap under a living bandit (player word 0 is the
