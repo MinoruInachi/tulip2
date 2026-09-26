@@ -480,7 +480,12 @@ never solved, and two-player mode was never a goal.
   is 8,3 (seq31.py: stand at 7,3, press right); enters at 1,4. The dare
   is DATA, not a mechanic: the maze walls are drawn in colour 9, which
   palette 8 makes black on a black floor, so only the red border shows
-  -- the port gets it for free. Tile 235 ($eb) is rubble, already a wall.
+  -- the port gets it for free. The maze itself is 519 cells of tile 235
+  ($eb), and walking INTO one lights it ($26d66, in the step check
+  $26c48): the cell becomes a wall $8f..$91 at random ($2921c & 3,
+  retried on 0) and the score goes up 1; it stays lit. Brian caught it
+  in Hatari ("bump into an invisible wall, it lights up and stays");
+  the port treated $eb as a plain wall until 2026-09-26. tests/dark.py.
 - Tick script is a bare `end` at $30df0 (no table). The exit record MOVES
   with the variant group: 30,10 / 1,21 / 15,38 / 30,22, each behind its
   own lock. Monsters 87-90 wanderers, 91-92 shooters (flag 08).

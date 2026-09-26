@@ -1240,6 +1240,18 @@ class Timebandit(ui.App):
             self.take_item((cx, cy))
             self.hud()
             return True
+        if self.tile(cx, cy) == RUBBLE:
+            # $26d66: walking into $eb shows it -- the cell becomes one of
+            # the walls $8f..$91 at random, for a cubit's worth (score +1),
+            # and stays that way. DARKSIDE DARE's maze is 519 of these,
+            # black on black until he finds them
+            r = self.rng() & 3
+            while not r:
+                r = self.rng() & 3
+            self.set_tile(0x8E + r, cx, cy)
+            self.score += 1
+            self.hud()
+            return False
         if self.blocked(cx, cy, d):
             return False
         item = self.items.get((cx, cy))
