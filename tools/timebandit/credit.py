@@ -6,7 +6,10 @@ Dunlevy -- and the rest are drawn here in the same strokes. Answers a
 112 x ROWS block of palette indices to go under the logo ($259d6's
 bitmap, rows 0..97); export.py appends it."""
 
-ROWS = 20
+ROWS = 21
+TOP = 1      # the ST's labels are 20 rows apart (PROGRAMMING at 59,
+             # GRAPHICS at 79) and the logo is 98 rows, so this label
+             # goes at 99, a row into the block
 W = 112
 LOGO_W = 112
 
@@ -78,6 +81,7 @@ def block(logo):
     g = [[0] * W for _ in range(ROWS)]
 
     def put(glyph, x, y):
+        y += TOP
         for r, row in enumerate(glyph):
             for c, v in enumerate(row):
                 if v and 0 <= y + r < ROWS and 0 <= x + c < W:
