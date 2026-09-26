@@ -687,6 +687,13 @@ never solved, and two-player mode was never a goal.
   T.HUD["logo"]. The port draws it at 2x over the panel, and the level
   select and cheats moved into a DEBUG modal under it (the game is
   paused while it is up; tests/debugmodal.py taps through it).
+- A THIRD CREDIT, the port's (credit.py): "TULIP PORT:" in the labels'
+  4x7 capitals and "Brian Whitman" in the names' script, appended under
+  the logo's 98 rows (T.HUD["logo_h"] is 118 now). Letters the logo has
+  are CUT from it (P R O I : from PROGRAMMING, B i from Bill, a r from
+  Harry, n from Dunlevy); T U L and W h t m are drawn in the same
+  strokes. The panel sits at the view's foot with the DEBUG button, and
+  the spare height goes between the signatures and the level name.
 
 ## Project log (the assistant's running memory of this port)
 

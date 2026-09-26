@@ -384,7 +384,12 @@ def hud_table(img):
             pl = [m[o + 2 * k] << 8 | m[o + 2 * k + 1] for k in range(4)]
             for bit in range(15, -1, -1):
                 logo.append(sum(((pl[k] >> bit) & 1) << k for k in range(4)))
-    return {"logo": bytes(logo), "logo_w": 112, "logo_h": 98,
+    # ...and the port's own credit under the ST's two (credit.py), in
+    # their hand and their colours
+    import credit
+    extra, _ = credit.block(logo)
+    logo += bytes(extra)
+    return {"logo": bytes(logo), "logo_w": 112, "logo_h": 98 + credit.ROWS,
             "ranks": ranks, "points": points, "steps": steps,
             "age": list(m[0x25270 - B:0x25290 - B]),
             "dist_w": [img.w(0x25290 + 2 * k) for k in range(12)],

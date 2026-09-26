@@ -297,7 +297,6 @@ def st_rgb(v):
 
 HS = 2                   # the panel: ST pixels at 2x, like the text screens
 HUD_W, HUD_H = 176, 70   # ST pixels: one row of icons, 2 keys + 9 artifacts
-LOGO_GAP = 6             # ST pixels between the logo and the panel
 # where things sit in it, in ST pixels. The ST's own rows, relative to
 # its panel origin ($2023e: column 24, y 115) are CUBITS 0, the men 12,
 # the rank 25 and the icons 38 ($2a896, $2a6ca, $2a7f0, $2a9fa); the
@@ -313,15 +312,14 @@ class Hud:
     the LEVEL's palette -- the panel is on the game screen, so its
     colours are whatever the land's palette says, and change with it."""
 
-    def __init__(self, parent, x, y):
+    def __init__(self, parent, x, y, panel_y):
         # the logo and credits over it ($259d6), as the ST's panel has
         lw, lh = T.HUD["logo_w"], T.HUD["logo_h"]
         self.logo = surfer.image_new(lw * HS, lh * HS)
         self.logo_sprite = surfer.sprite(self.logo, x, y)
         parent.add(self.logo_sprite)
         self.canvas = surfer.image_new(HUD_W * HS, HUD_H * HS)
-        self.sprite = surfer.sprite(self.canvas, x,
-                                    y + (lh + LOGO_GAP) * HS)
+        self.sprite = surfer.sprite(self.canvas, x, panel_y)
         parent.add(self.sprite)
         self.cache = {}
         self.words = None
@@ -473,8 +471,12 @@ class Timebandit(ui.App):
 
         px = self.vx + VIEW_PX + 40
         self.px = px
-        self.panel = Hud(self.ui, px, self.vy)
-        top = self.vy + (T.HUD["logo_h"] + LOGO_GAP + HUD_H) * HS
+        # the logo at the top, the DEBUG button level with the view's
+        # foot, and the game panel just over the button's row: the room
+        # left over goes between the signatures and the level name
+        dbg_y = self.vy + VIEW_PX - 36
+        top = dbg_y - 24
+        self.panel = Hud(self.ui, px, self.vy, top - HUD_H * HS - 4)
         self.pos_label = surfer.label("", px, top, CYAN, ui.FONT_SMALL)
         self.ui.add(self.pos_label)
         self.shown_pos = None
@@ -483,7 +485,7 @@ class Timebandit(ui.App):
 
         # the port's own tools -- level select and the cheats -- behind a
         # DEBUG button, in a modal over the game (paused while it is up)
-        dbg = surfer.button(px, top + 24, 110, 36, "DEBUG")
+        dbg = surfer.button(px, dbg_y, 110, 36, "DEBUG")
         dbg.callback = lambda _: self.ui.soon(lambda: self.debug(True))
         self.ui.add(dbg)
         self.build_debug()

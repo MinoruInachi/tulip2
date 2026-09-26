@@ -5,7 +5,7 @@ import sys, task, surfer, ui
 G=[m for m in sys.modules.values() if hasattr(m,"Timebandit")][0].Timebandit.last
 out=sys.stdout.write
 M=sys.modules[G.__class__.__module__]
-top = G.vy + (M.T.HUD["logo_h"] + M.LOGO_GAP + M.HUD_H) * M.HS
+top = G.vy + M.VIEW_PX - 36 - 24      # the DEBUG button's row, less 24
 dx, dy = (M.W - 440) // 2, (M.H - 290) // 2
 def tap(x, y):
     surfer._touch(x, y, surfer.TOUCH_DOWN, 0); surfer._touch(x, y, surfer.TOUCH_UP, 0)
