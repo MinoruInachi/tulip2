@@ -48,6 +48,7 @@
     --sar: env(safe-area-inset-right, 0px);
     --hw: 44px;                      /* room kept for the hardware strip */
     --pad: 0px;                      /* room kept for the virtual pad */
+    --pads: 0px;                     /* ...or beside it, each side */
     /* The machine's own size in canvas pixels — 1024x600, the same
        screen every other build of this thing has. fit_canvas() writes
        both before the wasm loads; under `?fit=1` it writes the viewport
@@ -99,11 +100,13 @@
      of a bitmap font. */
   canvas { outline: none; display: block;
            image-rendering: pixelated;
-           width: min(calc(100vw - var(--sal) - var(--sar)),
+           width: min(calc(100vw - var(--sal) - var(--sar)
+                           - 2 * var(--pads)),
                       calc((100vh - var(--hw) - var(--pad)
                             - var(--sat) - var(--sab))
                            * var(--cw) / var(--ch)));
-           width: min(calc(100dvw - var(--sal) - var(--sar)),
+           width: min(calc(100dvw - var(--sal) - var(--sar)
+                           - 2 * var(--pads)),
                       calc((100dvh - var(--hw) - var(--pad)
                             - var(--sat) - var(--sab))
                            * var(--cw) / var(--ch)));
@@ -212,6 +215,25 @@
   #hw select { background: #1b1e26; color: #b8c0cf; border: 1px solid #333844;
                border-radius: 4px; padding: 3px 6px; max-width: 320px; }
   #hw label { display: flex; gap: 5px; align-items: center; }
+  /* ...EXCEPT IN LANDSCAPE, where the pad goes BESIDE the machine: a
+     column each side, the d-pad on the left and the buttons on the
+     right, where the thumbs already are. A band under the canvas there
+     took height from a screen that has none to spare -- an iPhone on
+     its side kept about a third of it -- while a landscape phone is
+     wider than 1024:600 and already letterboxed at the sides, so the
+     columns cost the machine little or nothing. Still never OVER the
+     canvas, for the reason above. Last in the sheet, so it wins over
+     the corner rules it overrides. */
+  @media (orientation: landscape) {
+    body.pad { --pad: 0px; --pads: 172px;   /* d-pad 148 + 10 + 14 */
+               padding-bottom: var(--sab);
+               padding-left: calc(var(--sal) + var(--pads));
+               padding-right: calc(var(--sar) + var(--pads)); }
+    body.pad #dpad, body.pad #abxy { top: 50%; bottom: auto;
+                                     transform: translateY(-50%); }
+    /* the keyboard toggle drops to the foot of the buttons' column */
+    body.pad #kbd { right: calc(10px + var(--sar) + 51px); }
+  }
 </style>
 </head>
 <body>
@@ -322,7 +344,8 @@
       return [1024, 600];
     const cs = getComputedStyle(document.documentElement);
     const num = (n) => parseFloat(cs.getPropertyValue(n)) || 0;
-    const w = Math.round(window.innerWidth - num("--sal") - num("--sar"));
+    const w = Math.round(window.innerWidth - num("--sal") - num("--sar")
+                         - 2 * num("--pads"));
     const h = Math.round(window.innerHeight - num("--hw") - num("--pad")
                          - num("--sat") - num("--sab"));
     // A viewport nobody could use is a measurement gone wrong (a hidden
