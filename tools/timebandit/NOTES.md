@@ -710,6 +710,62 @@ never solved, and two-player mode was never a goal.
 - The 1x atlases (tiles_p*.png, sprites_p*.png) were never loaded by the
   game. TB_MAPS=1 still writes those and the maps, for looking at.
 
+## The walkthrough, checked (2026-09-26)
+Marcel Schoen's walkthrough (IGN wiki; v2.1, 2008-15) run against the
+port's scripts by tests/walk.py + walkdata.py: each step stands the
+bandit on a script's own cell (found by a phrase its code prints --
+walk.reach() follows gotos and calls and walks through IFs, since a
+script may end inside one branch and go on after it), types the
+walkthrough's answers, and reports the text, cubits, artifacts, lives,
+invulnerability, level and keys. A couple of ticks run after each load
+and step, because a land's tick script sets its stage up (Greymoon's
+var 55, the Hermit's lasting tally) and counts what a step did.
+- MATCHES: the Zardoz scroll (TEN -> 3D); the King's crown (10000, and
+  the artifact kept); Greymoon's Mad Hermit end to end (torch, BLOOD,
+  GRAVE-DIRT, DIAMOND -> "won all four", 2000) with the wine/shepherd
+  and rubble/grave trades, the chests (pellets, 2500 paper, crystals ->
+  diamond) and all five Unicorn answers; Ghost Town's four burials (1500
+  at the last), the tar pit word (the script's list is exactly the
+  walkthrough's five) and the watch (5000 + artifact); the Sentinel's
+  ankh (1000); the Guardian's scroll (RIGHT LEFT RIGHT LEFT with the
+  ankh), scepter (1000), Sphinx (YES YES MAN, 5000), DREAMS (1000);
+  Cheops' entry (turned back without the scepter; the second time hurt
+  and turned back), USE SCEPTER / USE ANKH, the mask (7500 + artifact);
+  the Excalibur's four passwords, ring (500), crystals twice (500 the
+  second time), crate pin, panel charm, Lt. Moore (the lucky patch only
+  at 4D), all three phaser outcomes, the captain (5000 + artifact), the
+  999 holes (no right one), and the stages 1A 2B 3C 4D; Gridville's
+  treasure teleporter in exactly 1D 2B 2D 3B 3C 4A 4D; SHADOWLAND's
+  prize cell (9,9) only at 4D (2500 + the ghost artifact); the ending's
+  letter from Bill Dunlevy & Harry Lafnear once vars 9..24 are all
+  closed.
+- FIXED BY IT: (1) a way out into the SAME land arrived a stage short
+  -- $27bc4 bumps the land being left before $25434 loads the next, and
+  the port read the target's stage before the bump. Zardoz landed on 3C
+  and, worse, the Excalibur's own setup (1B -> set 4, exit into itself)
+  landed on 2A instead of 2B. exit_to now bumps the COUNTER (visits, as
+  op $12 may have set it), not variant+1, and records completion from
+  it too ($27c08). (2) op $13 hurt the one bandit for both players: a
+  script hurts both by swapping (op $14) between two of them, and the
+  ST's $2a4b0 lands on the current player ($24780) -- player 2 is not
+  there in a one-player game. Cheops' second warning is 4 lives, not 8.
+- THE WALKTHROUGH IS OFF: Cheops' second warning is 4 hits in the ST's
+  code (op $13 [3], n+1 calls), not "five". The Guardian directions are
+  RIGHT LEFT RIGHT LEFT (it says "such as LEFT, RIGHT, ..." -- an
+  example). The Hermit's first answer in each hand is YES ("ready to
+  answer?") and then the item; it abbreviates.
+- Learned about the VM on the way: a "PRESS ESCAPE" wait (op 6, length
+  0) is answered only by Escape (or fire), and from op 6 that ABORTS the
+  script ($275d4 restores the stack saved at $27928) -- a script's later
+  "pages" are entry points of their own (script 24 starts right after
+  script 23's wait: the security door and Lt. Moore share a cell). A
+  text's control codes can hold a 0 (a cursor move to column 0), so read
+  a transcript off what is drawn, not up to the first NUL.
+- NOT IN THE PORT: the ending's "The End" scene. The journal's ending
+  exits by record 0 to LEVEL 17 (the ST has $24756 == $11 tests all over
+  the engine for it), which export.py never exports; the port says the
+  gate is not ported.
+
 ## Project log (the assistant's running memory of this port)
 
 Brian wants Time Bandit 2.1 (Microdeal/MichTron, Dunlevy & Lafnear) ported to Tulip 2 for fun, private use only: game logic rewritten in Python, sprites/maps ripped from the disk, NO 68000 emulator in tulip (an emulator on the dev Mac for analysis is fine). Hub world first, shooter levels later, text-adventure parts deferred.

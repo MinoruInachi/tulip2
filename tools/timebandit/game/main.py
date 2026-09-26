@@ -955,7 +955,14 @@ class Timebandit(ui.App):
         the last Shadowland dot), which the journal shows as that land's
         variant ($20874); op $29 is the way out that does not."""
         lvl, x, y = self.L.EXITS[k][:3]
-        v = self.visits.get(lvl, 0)
+        # $27c0e bumps the land being LEFT before $25434 loads the next
+        # one, so a way out into the same land (KING'S CROWN's Zardoz
+        # scroll sets 3C and exits into itself) arrives a stage on: 3D
+        bumped = dict(self.visits)
+        if self.level:
+            bumped[self.level] = min(15, self.visits.get(self.level,
+                                                     self.variant) + 1)
+        v = bumped.get(lvl, 0)
         try:
             __import__("level%d_v%d" % (lvl, v))
         except ImportError:
@@ -965,11 +972,11 @@ class Timebandit(ui.App):
             self.ux, self.uy = self.back
             self.moving = False
             return
-        if done:
-            self.completed[self.level] = self.variant
-        if self.level:
-            self.visits[self.level] = min(15, self.variant + 1)
-        else:
+        if done:                     # $27c08: the COUNTER, before the bump
+            self.completed[self.level] = self.visits.get(self.level,
+                                                         self.variant)
+        self.visits = bumped
+        if not self.level:
             self.hub_leaves += 1
         self.load_level(lvl, v, x, y)
 
@@ -1211,7 +1218,11 @@ class Timebandit(ui.App):
             elif op == 0x26:
                 self.invuln += a[0]             # $48, not lives
             elif op == 0x13:
-                if not self.invincible:         # $2a4b0, n + 1 times
+                # $2a4b0, n + 1 times, on the CURRENT player ($24780): a
+                # script hurts both players by swapping (op $14) between
+                # two of these, and in a one-player game player 2 is not
+                # there to hurt -- CHEOPS' second warning is 4 lives, not 8
+                if not self.invincible and v[0] == 1:
                     self.lives -= a[0] + 1
                     self.hud()
                     if self.lives < 0:
