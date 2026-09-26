@@ -32,7 +32,7 @@ Setup:
 python3 -m venv ~/tb-venv && ~/tb-venv/bin/pip install pillow capstone
 # the app's data, written to ~/.local/share/tulipcc2/timebandit/ (~50 s)
 ~/tb-venv/bin/python tools/timebandit/export.py "Time Bandit 2.1 - Microdeal.stx"
-cp tools/timebandit/game/main.py ~/.local/share/tulipcc2/timebandit/main.py
+cp tools/timebandit/game/*.py ~/.local/share/tulipcc2/timebandit/
 # then `run("timebandit")` at the Tulip prompt (or the launcher's Yours)
 ```
 
@@ -765,6 +765,38 @@ var 55, the Hermit's lasting tally) and counts what a step did.
   exits by record 0 to LEVEL 17 (the ST has $24756 == $11 tests all over
   the engine for it), which export.py never exports; the port says the
   gate is not ported.
+
+## THE FACTORY (the port's own, not the ST's)
+
+A gate the port adds to the Timegates at 4,3, on the upper field two
+cells from the start, drawn from `FACTORY_ICON` in main.py (a pixel
+string, so no ripped art). Walking onto it opens `game/factory.py`; the
+game is paused under it and SAVE & EXIT (or Esc) puts him on 4,4 facing
+down. What was built is in the app's saved data under `factory`, beside
+the journal (`{"land", "cam", "tiles": [[x, y, tile, land]], "things":
+[[x, y, "e"|"i", kind|code, land]]}`). A quit while it is up saves too
+(the `closing` hook).
+
+- The map is 64x64 cells, the size of the game's biggest lands, drawn
+  at 1x and scaled 3 like the game's; an empty cell is space, one of
+  sixteen star cells picked by a hash of its position (fewer and the
+  stars line up in columns).
+- A piece remembers its LAND, not a palette: tiles are baked into the
+  map from tiles.bin with that land's palette words, and enemies/items
+  are sprites off that land's atlases. So a Sentinel wall beside a
+  Greymoon door each keeps its own colours.
+- The lists are per land, read from variant 0 once a session: every
+  tile its grid uses, the monster kinds it places or spawns
+  (kind >= 42), and keys, locks, treasure plus its overlays.
+- Drag from a list onto the map; tap an entry to select it and tap the
+  map to stamp it; drag a placed piece to move it and off the map to
+  remove it; drag empty space, the arrows or the d-pad to scroll.
+- The d-pad that walked him onto the gate is still held when the
+  factory opens: it pans only after it has been let go once.
+- tests/factorytest.py walks in, builds, moves, removes, pans, saves by
+  a tap and walks back in to check it came back (TULIP_HOME a scratch
+  drawer: it saves). The test is not called `factory`: that name is the
+  game's module, and the tests dir is on the same path.
 
 ## Project log (the assistant's running memory of this port)
 

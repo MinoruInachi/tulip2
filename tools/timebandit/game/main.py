@@ -9,6 +9,7 @@ Arrows / d-pad walk; A (space or Z) fires, and a direction pressed with
 fire held turns without walking. On a text screen, type and press
 Return; Esc leaves it.
 """
+import sys
 import surfer
 import ui
 import art
@@ -92,6 +93,50 @@ PORTED = (("THE TIMEGATES", 0, 1), ("THE SENTINEL", 13, 16),
           ("WELKIN ISLAND", 14, 16),
           ("UNDERWORLD ARENA", 15, 16),
           ("GHOST TOWN", 16, 16))
+# THE FACTORY (factory.py): a gate the port adds to the Timegates, on a
+# floor cell of the upper field two steps from the start. Walking onto it
+# opens the editor; leaving it puts him on the cell below, facing down
+FACTORY_CELL = (4, 3)
+# its picture, the port's own: a saw-tooth roof, a smoking chimney, lit
+# windows -- one character a pixel
+FACTORY_ICON = (
+    "...........ss...",
+    "..........sSSs..",
+    "...........ss...",
+    "...........CC...",
+    "...R...R...CC...",
+    "..RR..RR..RCC...",
+    ".RRR.RRR.RRCC...",
+    ".RRRRRRRRRRRRRR.",
+    ".BBBBBBBBBBBBBB.",
+    ".BwwBwwBwwBwwBB.",
+    ".BwwBwwBwwBwwBB.",
+    ".BBBBBBBBBBBBBB.",
+    ".BwwBBBddBBBwwB.",
+    ".BwwBBBddBBBwwB.",
+    ".BBBBBBddBBBBBB.",
+    "kkkkkkkkkkkkkkkk")
+FACTORY_INK = {"s": (182, 182, 182), "S": (255, 255, 255),
+               "C": (109, 109, 146), "R": (73, 73, 109),
+               "B": (182, 36, 36), "w": (255, 219, 0),
+               "d": (36, 36, 36), "k": (0, 0, 0)}
+_FACTORY_IMG = []
+
+
+def factory_icon():
+    """The gate's picture at the art's scale, ARGB, made once and kept
+    (the atlases' rule: nothing is drawing it by the time it could go)."""
+    if not _FACTORY_IMG:
+        img = surfer.image_new(16 * S, 16 * S, True)
+        for y, row in enumerate(FACTORY_ICON):
+            for x, ch in enumerate(row):
+                if ch != ".":
+                    img.fill(surfer.rgb(*FACTORY_INK[ch]), x * S, y * S, S, S)
+        img.flush()
+        _FACTORY_IMG.append(img)
+    return _FACTORY_IMG[0]
+
+
 LABELS = ["%d%s" % (v // 4 + 1, "ABCD"[v % 4]) for v in range(16)]
 
 TS = 2                   # text screens: the ST's 320x200 at 2x
@@ -472,6 +517,10 @@ class Timebandit(ui.App):
         self.patch_pool = pool(PATCH_POOL)
         self.item_pool = pool(32)
         self.gate_pool = pool(20)
+        self.factory_gate = surfer.sprite(factory_icon(), 0, 0)
+        self.factory_gate.hidden = True
+        self.stage.add(self.factory_gate)
+        self.factory = None         # the editor, while it is up
         self.actor_pool = pool(60)
         self.shot_pool = pool(SHOTS)
         self.bandit = pool(1)[0]
@@ -638,6 +687,9 @@ class Timebandit(ui.App):
         for k, (x, y) in enumerate(L.EXIT_CELLS):
             if n:                          # the hub's are reached by script
                 self.cells[(x, y)] = ("exit", k)
+        if n == 0:
+            self.cells[FACTORY_CELL] = ("factory",)
+        self.factory_gate.hidden = n != 0
 
         self.items = {}
         for x, y in L.KEYS:
@@ -1465,6 +1517,30 @@ class Timebandit(ui.App):
             self.teleport(what[1], what[2])
         elif what[0] == "exit":
             self.exit_to(what[1], done=True)
+        elif what[0] == "factory":
+            self.open_factory()
+
+    # --- THE FACTORY ------------------------------------------------------
+
+    def open_factory(self):
+        import factory
+        self.moving = False
+        self.factory = factory.Factory(self, sys.modules[__name__])
+
+    def close_factory(self):
+        self.factory.destroy()
+        self.factory = None
+        x, y = FACTORY_CELL
+        self.ux, self.uy = x * 4, (y + 1) * 4
+        self.back = (self.ux, self.uy)
+        self.dir, self.moving, self.step = 2, False, 0
+        self.next_tick = 0.0
+        self.follow(force=True)
+        self.draw()
+
+    def closing(self):
+        if self.factory:
+            self.factory.save()     # a quit while building keeps the work
 
     def eat(self, cx, cy, t):
         """$27ab2/$27adc: a dot is a point, a pellet five and a spell of
@@ -1913,6 +1989,10 @@ class Timebandit(ui.App):
         self.lend_items()
         for s, gx, gy in self.gates:
             s.hidden = not self.place(s, gx, gy)
+        if self.level == 0:
+            x, y = FACTORY_CELL
+            self.factory_gate.hidden = not self.place(self.factory_gate,
+                                                      x * 4, y * 4)
         for m in self.actors:
             m.sprite.set_src(*src(self.frame_of(m)))
             m.sprite.hidden = not self.place(m.sprite, m.ux, m.uy)
@@ -1980,6 +2060,10 @@ class Timebandit(ui.App):
         if self.dbg_open:
             surfer.keys()
             return True
+        if self.factory:
+            if not self.factory.frame():
+                self.close_factory()
+            return True
         if self.script:
             # a script is running: the game is paused under its screen
             if self.waiting and self.waiting[0] == "input":
@@ -1994,7 +2078,8 @@ class Timebandit(ui.App):
         if self.next_tick == 0.0:
             self.next_tick = now
         n = 0
-        while now >= self.next_tick and n < 4 and not self.script:
+        while (now >= self.next_tick and n < 4 and not self.script
+               and not self.factory):
             self.tick()
             self.next_tick += TICK
             n += 1
