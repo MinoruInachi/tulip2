@@ -146,7 +146,11 @@ never solved, and two-player mode was never a goal.
 ## Timing and movement
 - $28820 waits one VBL (and spins the RNG); the main loop is 3 VBLs a
   tick, measured in Hatari as exactly 1 unit per 3 VBLs. On a 50 Hz ST
-  that is a 60 ms tick.
+  that is a 60 ms tick; at 60 Hz -- a US ST, MichTron's market, and
+  Hatari as it runs here ("RGB 60 Hz", 55 VBLs a 0.9 s read) -- 50 ms,
+  and the whole game is 20% faster. The port used 60 ms until
+  2026-09-26 (Brian: "the ranks don't go up as fast as the real game");
+  it is 50 now.
 - Positions are in UNITS, quarter cells (4 px): player struct $2023c
   (player 2 $2034a), +$1a/+$1c cell, +$22/+$24 units, +$2a/+$2c the
   fraction, +$2e dir (0 up 1 right 2 down 3 left, handlers $26b18),
@@ -662,6 +666,11 @@ never solved, and two-player mode was never a goal.
   standing still in Welkin the rating fell ~3-4 a tick from 400 down
   through CAUTIOUS, POKEY, COWARDLY to WIMPY, and the ring at the
   snapshot was slot 0 his cell at 321 ticks, the rest 0/16.
+- Verified per tick: a breakpoint on $2a776 (hatari/probe_rankbp.py,
+  logging d0/d1 and the player struct) against the port's lingering()
+  and step over 181 ticks of pacing -- 0 mismatches, and the ring fills
+  the same (16 a cell walking, 15 + a tick standing). So a rank that
+  moves slower than the ST's is a CLOCK, not the formula; see Timing.
 - The step's quirk makes it a pace, not a sprint: very little
   lingering scores 4, which only holds AVERAGE; 600-975 scores 5-8.
 

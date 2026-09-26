@@ -21,7 +21,8 @@ CYCLE_MASKS = 6          # cycling palette entries a map can show at once
 VIEW = 44                # the one-player view is 44 units (176 px) square
 VIEW_PX = VIEW * UNIT
 MARGIN = 12              # units kept between the bandit and the view edge
-TICK = 0.060             # 3 VBLs on a 50 Hz ST ($28820 x3 per main loop)
+TICK = 0.050             # 3 VBLs at 60 Hz ($28820 x3 per main loop): a US
+                         # ST, and Hatari as it runs here. 0.060 is PAL
 SOLID_BELOW = 146        # tiles under $92 are walls ($26c74)
 BREAKABLE = 142          # a shot turns it into RUBBLE_FLOOR ($29f00)
 RUBBLE_FLOOR = 147
