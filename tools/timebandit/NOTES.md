@@ -695,6 +695,21 @@ never solved, and two-player mode was never a goal.
   strokes. The panel sits at the view's foot with the DEBUG button, and
   the spare height goes between the signatures and the level name.
 
+## What ships: 41 MB -> 7.1 MB
+- The game BUILDS each level's map and its colour-cycle masks at load
+  time (Timebandit.build_level): tiles.bin is every tile's 256 palette
+  indices (64 KB), and a map is its grid of tiles in the state's 16
+  words, a row of pixels at a time into the image's buffer; a mask is
+  the same walk writing 255 where the index is, into an A8 image. That
+  deleted 26 MB of level PNGs (every land x 16 variants x each palette
+  state, plus a mask per cycling entry).
+- Each level module's GRID and SCRIPTS moved into a .bin beside it
+  (export.level_bin: W*H grid bytes, then the scripts); as Python text
+  they were 23 KB a variant. level_module() puts them back as attributes
+  on import.
+- The 1x atlases (tiles_p*.png, sprites_p*.png) were never loaded by the
+  game. TB_MAPS=1 still writes those and the maps, for looking at.
+
 ## Project log (the assistant's running memory of this port)
 
 Brian wants Time Bandit 2.1 (Microdeal/MichTron, Dunlevy & Lafnear) ported to Tulip 2 for fun, private use only: game logic rewritten in Python, sprites/maps ripped from the disk, NO 68000 emulator in tulip (an emulator on the dev Mac for analysis is fine). Hub world first, shooter levels later, text-adventure parts deferred.

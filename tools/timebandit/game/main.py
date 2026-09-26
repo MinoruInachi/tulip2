@@ -295,6 +295,14 @@ def st_rgb(v):
                       (v & 7) * 255 // 7)
 
 
+_TILES = []               # tiles.bin once: 256 tiles x 256 palette indices
+
+
+def tile_indices():
+    if not _TILES:
+        _TILES.append(art.load("tiles.bin"))
+    return _TILES[0]
+
 HS = 2                   # the panel: ST pixels at 2x, like the text screens
 HUD_W, HUD_H = 176, 70   # ST pixels: one row of icons, 2 keys + 9 artifacts
 # where things sit in it, in ST pixels. The ST's own rows, relative to
@@ -428,7 +436,7 @@ class Timebandit(ui.App):
         self.vy = max(0, (H - VIEW_PX) // 2)
         self.ui.add(surfer.rect(0, 0, W, H, BG))
 
-        self.map = surfer.sprite(art.image("level0_v0.png"), self.vx, self.vy)
+        self.map = surfer.sprite(surfer.image_new(1, 1), self.vx, self.vy)
         self.map.scale = S
         self.ui.add(self.map)
         # the colour cycle ($2855a): one A8 mask of the map per cycling
@@ -606,7 +614,7 @@ class Timebandit(ui.App):
     def load_level(self, n, v, cx, cy):
         """Level n as variant v, entered at (cx, cy) as the exit record
         gives it -- unmirrored; this level's flips apply ($28e78)."""
-        L = __import__("level%d_v%d" % (n, v))
+        L = level_module(n, v)
         self.L = L
         self.entry = (cx, cy)
         self.level = n
@@ -740,10 +748,46 @@ class Timebandit(ui.App):
         self.sprites = art.image("sprites_p%d%s_x%d.png" % (key + (S,)))
         self.tiles = art.image("tiles_p%d%s_x%d.png" % (key + (S,)))
         self.item_art = art.image("items_p%d%s_x%d.png" % (key + (S,)))
-        self.map.set_image(art.image("level%d_v%d%s.png" % (
-            self.level, self.variant, self.pal_sfx)))
+        # the map is BUILT, not shipped: 16 palette words and the grid
+        # are all a level is ($28e78 draws it the same way, tile by tile)
+        words = dict(self.L.PAL_STATES).get(self.pal_sfx,
+                                            self.L.PALETTE_WORDS)
+        old = getattr(self, "map_img", None)
+        self.map_img = self.build_level(
+            [bytes((c & 0xFF, c >> 8)) for c in (st_rgb(v) for v in words)],
+            2)
+        self.map.set_image(self.map_img)
         self.map.scale = S
+        if old:
+            old.destroy()            # the sprite is off it: safe to free
         self.load_cycle()
+
+    def build_level(self, px, size, fmt=None):
+        """The level's grid drawn from tiles.bin, one row of pixels at a
+        time: px[index] is a pixel's bytes (size of them) for each of the
+        16 palette indices -- colours for the map, 0/255 for a mask."""
+        L, TI = self.L, tile_indices()
+        w = L.W * 16
+        img = (surfer.image_new(w, L.H * 16, fmt) if fmt is not None
+               else surfer.image_new(w, L.H * 16))
+        mv, st = memoryview(img), img.stride
+        rows = {}
+        o = 0
+        for grow in self.L.GRID:
+            tiles = []
+            for t in grow:
+                r = rows.get(t)
+                if r is None:
+                    b = t * 256
+                    r = rows[t] = [b"".join(px[c] for c in TI[b + y * 16:
+                                                                b + y * 16 + 16])
+                                   for y in range(16)]
+                tiles.append(r)
+            for y in range(16):
+                mv[o:o + w * size] = b"".join(tr[y] for tr in tiles)
+                o += st
+        img.flush()
+        return img
 
     def load_cycle(self):
         """Masks for the entries of this state's palette that cycle. The
@@ -760,12 +804,9 @@ class Timebandit(ui.App):
         for i, v in enumerate(words):
             if not (v & 0x8000) or not pool:
                 continue
-            name = "level%d_v%d%s_c%d.png" % (self.level, self.variant,
-                                              self.pal_sfx, i)
-            try:                 # art.load: the app's own folder first
-                img = surfer.image(art.load(name), True)
-            except OSError:
-                continue
+            # built like the map: opaque where the level has index i
+            img = self.build_level([b"\xff" if c == i else b"\x00"
+                                    for c in range(16)], 1, surfer.A8)
             m = pool.pop(0)
             m.set_image(img)
             m.scale = S
@@ -1961,6 +2002,17 @@ def pad20(b):
     """An item string's 20 bytes (MicroPython's bytes has no ljust)."""
     b = bytes(b[:20])
     return b + bytes(20 - len(b))
+
+
+def level_module(n, v):
+    """levelN_vV, with GRID and SCRIPTS read from the .bin beside it
+    (export.level_bin): W*H grid bytes, then the scripts."""
+    L = __import__("level%d_v%d" % (n, v))
+    if not hasattr(L, "GRID"):
+        data = art.load("level%d_v%d.bin" % (n, v))
+        L.GRID = tuple(data[y * L.W:(y + 1) * L.W] for y in range(L.H))
+        L.SCRIPTS = data[L.W * L.H:]
+    return L
 
 
 def pal_word(v):

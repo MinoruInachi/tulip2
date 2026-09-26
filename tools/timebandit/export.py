@@ -204,10 +204,9 @@ def level_module(img, lv, states):
            "# it to (op $11): suffix -> words; '' is the palette as stored",
            "PALETTE_WORDS = %r" % img.palette_words(lv.pal),
            "PAL_STATES = %r" % [(sfx, words) for sfx, words in states],
-           "GRID = ("]
-    for row in lv.grid:
-        out.append("    bytes(%r)," % bytes(t & 0xFF for t in row))
-    out.append(")")
+           "# GRID (W*H tile bytes, row by row) and SCRIPTS are in the",
+           "# .bin beside this file: level_bin() -- as text they were",
+           "# three quarters of the app"]
     exits = [r for _, _, r in lv.records]
     out.append("# flag k: a cell that runs script k (0 = the journal,")
     out.append("# 1..16 = gate to level k)")
@@ -257,10 +256,18 @@ def level_module(img, lv, states):
     offs = [img.w(tab + 2 * k) for k in range(64)] if tab else []
     end = max([o for o in offs if base + o < tab] + [0]) + 0x800
     out.append("SCRIPT_OFFS = %r" % offs)
-    out.append("SCRIPTS = %r" % bytes(img.m[base - level.BASE:
-                                          base - level.BASE + end]))
     out.append("OVERLAYS = %r" % lv.overlays)
     return "\n".join(out) + "\n"
+
+
+def level_bin(img, lv):
+    """The grid, W*H tile bytes row by row, then the script bytes."""
+    h = lv.hdr
+    base, tab = img.l(h + 0x1C), img.l(h + 0x20)
+    offs = [img.w(tab + 2 * k) for k in range(64)] if tab else []
+    end = max([o for o in offs if base + o < tab] + [0]) + 0x800
+    grid = b"".join(bytes(t & 0xFF for t in row) for row in lv.grid)
+    return grid + bytes(img.m[base - level.BASE:base - level.BASE + end])
 
 
 def shared_module(img):
@@ -408,6 +415,12 @@ def land_fonts(img):
     return out
 
 
+# TB_MAPS=1 also writes each level's map and colour-cycle masks as PNGs,
+# and the 1x atlases -- the game builds the maps itself and loads only the
+# scaled atlases, so these are for looking at
+MAPS = os.environ.get("TB_MAPS") == "1"
+
+
 def main():
     stx = sys.argv[1]
     outdir = sys.argv[2] if len(sys.argv) > 2 else os.path.expanduser(
@@ -420,6 +433,18 @@ def main():
               (7, range(16)), (1, range(16)), (2, range(16)), (3, range(16)), (4, range(16)), (5, range(16)),
               (6, range(16)), (8, range(16)), (9, range(16)), (11, range(16)), (14, range(16)), (15, range(16)), (16, range(16))]
     open(os.path.join(outdir, "tbdata.py"), "w").write(shared_module(img))
+    # every tile's 256 palette indices: what the game builds a level's
+    # map and its colour-cycle masks from
+    with open(os.path.join(outdir, "tiles.bin"), "wb") as f:
+        for t in range(256):
+            f.write(bytes(c for row in img.tile_indices(t) for c in row))
+    if not MAPS:
+        # what earlier exports wrote and the game no longer loads
+        for f in os.listdir(outdir):
+            if (f.startswith("level") and f.endswith(".png")) or (
+                    f.startswith(("tiles_p", "sprites_p")) and
+                    f.endswith(".png") and "_x" not in f):
+                os.unlink(os.path.join(outdir, f))
     pals = set()
     for n, variants in levels:
         for v in variants:
@@ -428,6 +453,8 @@ def main():
             name = "level%d_v%d" % (n, v)
             for sfx, words in states:
                 pals.add((lv.pal, sfx, tuple(words)))
+                if not MAPS:
+                    continue         # the game builds these ($28e78 draw)
                 w, h, px = level_rgba(img, lv, img.palette(0, words))
                 open(os.path.join(outdir, name + sfx + ".png"), "wb").write(
                     write_png(w, h, px))
@@ -437,6 +464,8 @@ def main():
                          "wb").write(write_png(mw, mh, mpx))
             with open(os.path.join(outdir, name + ".py"), "w") as f:
                 f.write(level_module(img, lv, states))
+            with open(os.path.join(outdir, name + ".bin"), "wb") as f:
+                f.write(level_bin(img, lv))
         print("level %d  %s  %dx%d  palette %d  %d variant(s)"
               % (n, lv.name, lv.w, lv.h, lv.pal, len(variants)))
     for p, sfx, words in sorted(pals):
@@ -444,9 +473,11 @@ def main():
         p = "%d%s" % (p, sfx)
         tiles = sheet(level.N_TILES, lambda i: (img.tile_indices(i), None),
                       pal)
-        open(os.path.join(outdir, "tiles_p%s.png" % p), "wb").write(tiles)
         sprites = sheet(N_FRAMES, lambda i: sprite_cell(img, i), pal)
-        open(os.path.join(outdir, "sprites_p%s.png" % p), "wb").write(sprites)
+        if MAPS:                     # 1x: for looking at, not for the game
+            open(os.path.join(outdir, "tiles_p%s.png" % p), "wb").write(tiles)
+            open(os.path.join(outdir, "sprites_p%s.png" % p),
+                 "wb").write(sprites)
         w, h, px = rgba_sheet(N_FRAMES, lambda i: sprite_cell(img, i), pal)
         open(os.path.join(outdir, "sprites_p%s_x%d.png" % (p, scale)),
              "wb").write(write_png(w * scale, h * scale,
