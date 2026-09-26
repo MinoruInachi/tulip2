@@ -679,6 +679,15 @@ never solved, and two-player mode was never a goal.
 - The step's quirk makes it a pace, not a sprint: very little
   lingering scores 4, which only holds AVERAGE; 600-975 scores 5-8.
 
+- THE LOGO ($259d6): 98 rows of 7 16-pixel blocks (112 px) from
+  $6c4b2, 4 planes interleaved a word each, copied to screen block 12,
+  y 0 -- the top of the right side, where a second player's panel
+  would otherwise go -- with the credits under it. In the level's
+  palette like the rest of the panel; export.py writes it as
+  T.HUD["logo"]. The port draws it at 2x over the panel, and the level
+  select and cheats moved into a DEBUG modal under it (the game is
+  paused while it is up; tests/debugmodal.py taps through it).
+
 ## Project log (the assistant's running memory of this port)
 
 Brian wants Time Bandit 2.1 (Microdeal/MichTron, Dunlevy & Lafnear) ported to Tulip 2 for fun, private use only: game logic rewritten in Python, sprites/maps ripped from the disk, NO 68000 emulator in tulip (an emulator on the dev Mac for analysis is fine). Hub world first, shooter levels later, text-adventure parts deferred.

@@ -296,13 +296,14 @@ def st_rgb(v):
 
 
 HS = 2                   # the panel: ST pixels at 2x, like the text screens
-HUD_W, HUD_H = 176, 96   # ST pixels
+HUD_W, HUD_H = 176, 70   # ST pixels: one row of icons, 2 keys + 9 artifacts
+LOGO_GAP = 6             # ST pixels between the logo and the panel
 # where things sit in it, in ST pixels. The ST's own rows, relative to
 # its panel origin ($2023e: column 24, y 115) are CUBITS 0, the men 12,
 # the rank 25 and the icons 38 ($2a896, $2a6ca, $2a7f0, $2a9fa); the
 # level name, which the ST prints under the view at y 188, heads the
 # panel here because the port's view runs the full height
-HUD_NAME, HUD_CUBITS, HUD_MEN, HUD_RANK, HUD_ICONS = 0, 18, 30, 43, 56
+HUD_NAME, HUD_CUBITS, HUD_MEN, HUD_RANK, HUD_ICONS = 0, 14, 26, 39, 52
 
 
 class Hud:
@@ -313,8 +314,14 @@ class Hud:
     colours are whatever the land's palette says, and change with it."""
 
     def __init__(self, parent, x, y):
+        # the logo and credits over it ($259d6), as the ST's panel has
+        lw, lh = T.HUD["logo_w"], T.HUD["logo_h"]
+        self.logo = surfer.image_new(lw * HS, lh * HS)
+        self.logo_sprite = surfer.sprite(self.logo, x, y)
+        parent.add(self.logo_sprite)
         self.canvas = surfer.image_new(HUD_W * HS, HUD_H * HS)
-        self.sprite = surfer.sprite(self.canvas, x, y)
+        self.sprite = surfer.sprite(self.canvas, x,
+                                    y + (lh + LOGO_GAP) * HS)
         parent.add(self.sprite)
         self.cache = {}
         self.words = None
@@ -327,6 +334,21 @@ class Hud:
             self.pal = [st_rgb(w) for w in words]
             self.cache = {}
             self.shown = None
+            self.draw_logo()
+
+    def draw_logo(self):
+        """In the level's palette, a row at a time in runs."""
+        pix, w = T.HUD["logo"], T.HUD["logo_w"]
+        img = self.logo
+        for row in range(T.HUD["logo_h"]):
+            base, col = row * w, 0
+            while col < w:
+                c, run = pix[base + col], 1
+                while col + run < w and pix[base + col + run] == c:
+                    run += 1
+                img.fill(self.pal[c], col * HS, row * HS, run * HS, HS)
+                col += run
+        self.logo_sprite.damage()
 
     def glyph(self, ch, color):
         key = (ch, color)
@@ -393,9 +415,9 @@ class Hud:
         slots += [T.JOURNAL["artifacts"][b] for b in range(16)
                   if arts & (1 << b)]
         per = HUD_W // 16
-        for i, pix in enumerate(slots):
+        for i, pix in enumerate(slots[:per]):
             if pix:
-                self.icon(pix, (i % per) * 16, HUD_ICONS + (i // per) * 18)
+                self.icon(pix, i * 16, HUD_ICONS)
         self.sprite.damage()
 
 
@@ -452,36 +474,19 @@ class Timebandit(ui.App):
         px = self.vx + VIEW_PX + 40
         self.px = px
         self.panel = Hud(self.ui, px, self.vy)
-        self.pos_label = surfer.label("", px, self.vy + HUD_H * HS + 12,
-                                      CYAN, ui.FONT_SMALL)
+        top = self.vy + (T.HUD["logo_h"] + LOGO_GAP + HUD_H) * HS
+        self.pos_label = surfer.label("", px, top, CYAN, ui.FONT_SMALL)
         self.ui.add(self.pos_label)
         self.shown_pos = None
-        self.msg = surfer.label("", px, self.vy + 150, WHITE, ui.FONT_SMALL)
+        self.msg = surfer.label("", px + 90, top, WHITE, ui.FONT_SMALL)
         self.ui.add(self.msg)
 
-        # the selector: level, variant, go -- and invincibility
-        cy = self.vy + 330
-        self.ui.add(surfer.label("LEVEL", px, cy, WHITE, ui.FONT_SMALL))
-        self.pick_level = surfer.dropdown(px, cy + 20, 250,
-                                          [p[0] for p in PORTED])
-        self.ui.add(self.pick_level)
-        self.pick_var = surfer.dropdown(px, cy + 70, 110, LABELS)
-        self.ui.add(self.pick_var)
-        go = surfer.button(px + 130, cy + 70, 120, 36, "GO")
-        go.callback = lambda _: self.ui.soon(self.go)
-        self.ui.add(go)
-        self.invincible = False
-        inv = surfer.checkbox(px, cy + 124)
-        inv.callback = self.set_invincible
-        self.ui.add(inv)
-        self.ui.add(surfer.label("INVINCIBLE", px + 40, cy + 128, WHITE,
-                                 ui.FONT_SMALL))
-        self.ghost = False
-        gh = surfer.checkbox(px + 150, cy + 124)
-        gh.callback = self.set_ghost
-        self.ui.add(gh)
-        self.ui.add(surfer.label("WALK THROUGH WALLS", px + 190, cy + 128,
-                                 WHITE, ui.FONT_SMALL))
+        # the port's own tools -- level select and the cheats -- behind a
+        # DEBUG button, in a modal over the game (paused while it is up)
+        dbg = surfer.button(px, top + 24, 110, 36, "DEBUG")
+        dbg.callback = lambda _: self.ui.soon(lambda: self.debug(True))
+        self.ui.add(dbg)
+        self.build_debug()
 
         self.text = TextScreen(self.ui)
         self.script = None          # a running script (a generator)
@@ -514,6 +519,60 @@ class Timebandit(ui.App):
         self.load_level(0, 0, 5, 5)
 
     # --- the panel -------------------------------------------------------
+
+    def build_debug(self):
+        """Built once and shown: a scrim that closes it and a panel that
+        swallows what misses its widgets -- siblings, so a tap on the
+        panel's background never reaches the scrim."""
+        dw, dh = 440, 290
+        dx, dy = (W - dw) // 2, (H - dh) // 2
+        self.dbg = surfer.group(0, 0)
+        scrim = surfer.group(0, 0)
+        scrim.set_clip(W, H)
+        scrim.on_touch = lambda ph, x, y: (
+            ph == surfer.TOUCH_UP and self.ui.soon(lambda: self.debug(False)))
+        self.dbg.add(scrim)
+        g = surfer.group(dx, dy)
+        g.set_clip(dw, dh)
+        g.on_touch = lambda ph, x, y: None
+        g.add(surfer.rect(0, 0, dw, dh, surfer.rgb(40, 40, 56)))
+        g.add(surfer.label("DEBUG", 20, 16, CYAN, ui.FONT_MID))
+        g.add(surfer.label("LEVEL", 20, 56, WHITE, ui.FONT_SMALL))
+        self.pick_level = surfer.dropdown(20, 76, 250, [p[0] for p in PORTED])
+        g.add(self.pick_level)
+        self.pick_var = surfer.dropdown(290, 76, 130, LABELS)
+        g.add(self.pick_var)
+        go = surfer.button(20, 126, 120, 36, "GO")
+        go.callback = lambda _: self.ui.soon(self.go_close)
+        g.add(go)
+        self.invincible = False
+        inv = surfer.checkbox(20, 186)
+        inv.callback = self.set_invincible
+        g.add(inv)
+        g.add(surfer.label("INVINCIBLE", 60, 190, WHITE, ui.FONT_SMALL))
+        self.ghost = False
+        gh = surfer.checkbox(220, 186)
+        gh.callback = self.set_ghost
+        g.add(gh)
+        g.add(surfer.label("WALK THROUGH WALLS", 260, 190, WHITE,
+                           ui.FONT_SMALL))
+        close = surfer.button(dw - 140, dh - 56, 120, 36, "CLOSE")
+        close.callback = lambda _: self.ui.soon(lambda: self.debug(False))
+        g.add(close)
+        self.dbg.add(g)
+        self.dbg.hidden = True
+        self.dbg_open = False
+        self.ui.add(self.dbg)
+
+    def debug(self, on):
+        self.dbg_open = on
+        self.dbg.hidden = not on
+        if not on:
+            self.next_tick = 0.0     # the game was paused under it
+
+    def go_close(self):
+        self.debug(False)
+        self.go()
 
     def set_invincible(self, on):
         self.invincible = bool(on)
@@ -1864,6 +1923,9 @@ class Timebandit(ui.App):
         self.monsters()
 
     def frame(self):
+        if self.dbg_open:
+            surfer.keys()
+            return True
         if self.script:
             # a script is running: the game is paused under its screen
             if self.waiting and self.waiting[0] == "input":

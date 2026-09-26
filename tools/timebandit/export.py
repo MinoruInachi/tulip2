@@ -374,7 +374,18 @@ def hud_table(img):
               for k in range(6)]
     steps = [img.w(0x2525C + 2 * k) for k in range(64)]
     key = bytes(c for row in level.planar16(m, 0x5D03E - B, 16) for c in row)
-    return {"ranks": ranks, "points": points, "steps": steps,
+    # the logo and credits ($259d6): 98 rows of 7 16-pixel blocks from
+    # $6c4b2, 4 planes interleaved a word each, copied to the top of the
+    # panel (screen block 12, y 0 -- where player 2's panel would be)
+    logo = bytearray()
+    for r in range(98):
+        for b in range(7):
+            o = 0x6C4B2 - B + r * 56 + b * 8
+            pl = [m[o + 2 * k] << 8 | m[o + 2 * k + 1] for k in range(4)]
+            for bit in range(15, -1, -1):
+                logo.append(sum(((pl[k] >> bit) & 1) << k for k in range(4)))
+    return {"logo": bytes(logo), "logo_w": 112, "logo_h": 98,
+            "ranks": ranks, "points": points, "steps": steps,
             "age": list(m[0x25270 - B:0x25290 - B]),
             "dist_w": [img.w(0x25290 + 2 * k) for k in range(12)],
             "key": key, "font": 4, "text": 0x46, "name": 0x37,
