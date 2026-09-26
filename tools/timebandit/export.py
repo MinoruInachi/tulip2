@@ -321,7 +321,7 @@ def main():
     # the hub; every variant of each land ported
     levels = [(0, [0]), (13, range(16)), (10, range(16)), (12, range(16)),
               (7, range(16)), (1, range(16)), (2, range(16)), (3, range(16)), (4, range(16)), (5, range(16)),
-              (6, range(16)), (8, range(16)), (9, range(16))]
+              (6, range(16)), (8, range(16)), (9, range(16)), (11, range(16))]
     open(os.path.join(outdir, "tbdata.py"), "w").write(shared_module(img))
     pals = set()
     for n, variants in levels:

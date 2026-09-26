@@ -23,7 +23,7 @@ What is here:
 | `disasm68k.py` | the 68000 disassembler -> `listing.txt` (needs `capstone`) |
 | `hatari_drive.py` | drives a real ST in Hatari: keys in, screenshots/RAM out |
 | `dumpcheck.py` | step 4 below in one command: walkability, logic words, actors, vars and palette against a Hatari dump |
-| `hatari/` | step scripts: `save_title.py` makes the title snapshot, `seq22-31` walk into gates 7, 1, 2, 3, 3 (4A), 4, 5, 6, 8, 9 |
+| `hatari/` | step scripts: `save_title.py` makes the title snapshot, `seq22-33` walk into gates 7, 1, 2, 3, 3 (4A), 4, 5, 6, 8, 9, 11, 11 (1D) |
 | `tests/` | headless test modules for the app (see below) |
 
 Setup:
@@ -88,8 +88,9 @@ Porting a level, as it has been done for each one:
 Done so far: the hub (0), Castle Greymoon (1), Old Bomb Factory (2),
 King's Crown (3), Major Hazard (4), Shadowland (5), Omega Complex (6),
 the Excalibur (7), Hotel California (8), Darkside Dare (9), Cheops'
-Curse (10), the Guardian (12), the Sentinel (13). Next in gate order:
-Gridville (11).
+Curse (10), Gridville (11), the Guardian (12), the Sentinel (13). Next
+in gate order: Welkin Island (14), then Underworld Arena (15) and Ghost
+Town (16).
 
 ## Loading
 - Tracks 8–79 → $20000; plain[t] = raw[t] ^ raw[t+1] (loader in AUTO/BANDIT.PRG).
@@ -474,6 +475,22 @@ Gridville (11).
   with the variant group: 30,10 / 1,21 / 15,38 / 30,22, each behind its
   own lock. Monsters 87-90 wanderers, 91-92 shooters (flag 08).
 - Hatari 1A: zero walkability differences, key/lock/treasures in place.
+
+## GRIDVILLE (level 11)
+- 64x46, palette 3 (12-15 cycle), no script table; hub gate 11 is 16,7
+  (seq32.py: stand at 17,7, press left), enters at 39,14. Exit 60,33
+  behind a lock per variant group.
+- Tick script ($2ddb3): on the first tick of any variant but 1A (var1 >
+  var253), op $25 lays a train from 2,2 -- head kind 72 and nine kind-75
+  followers -- the Guardian's mechanism, already in the engine.
+- 112 dots (tile 233), under Shadowland's 181, so they only score; the
+  arrows (236-239) sit on teleport cells, which is where the $C0nn logic
+  words come from (a teleport flag AND an item).
+- The overlay stream's per-variant masks ESCALATE within a group: 1B
+  adds three splitters (110), 1C two cubes (69), 1D five kind-6
+  fireballs and a kind-93 shooter. Hatari 1D (seq33.py pokes $2086d = 3)
+  has exactly those live, plus the train. Zero walkability differences
+  in 1A and 1D.
 
 ## SHADOWLAND (level 5) -- Pac-Man
 - 19x22, palette 6, ONE script (the prize) and no script cells. Hub gate
