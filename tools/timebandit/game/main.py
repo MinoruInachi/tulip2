@@ -88,7 +88,8 @@ PORTED = (("THE TIMEGATES", 0, 1), ("THE SENTINEL", 13, 16),
           ("HOTEL CALIFORNIA", 8, 16),
           ("DARKSIDE DARE", 9, 16),
           ("GRIDVILLE", 11, 16),
-          ("WELKIN ISLAND", 14, 16))
+          ("WELKIN ISLAND", 14, 16),
+          ("UNDERWORLD ARENA", 15, 16))
 LABELS = ["%d%s" % (v // 4 + 1, "ABCD"[v % 4]) for v in range(16)]
 
 TS = 2                   # text screens: the ST's 320x200 at 2x
@@ -469,13 +470,20 @@ class Timebandit(ui.App):
             s.hidden = True
         self.actors = []
         self.free = list(self.actor_pool)
+        # every actor the LEVEL places is never despawned: the loader
+        # sets bit 5 of $2f on it ($2963c) whatever its type says. Hatari,
+        # UNDERWORLD ARENA 1A: all sixteen kind-102s (type flags 0) still
+        # there with $32 at 250 -- the port was dropping them at 225
         for x, y, kind, (wait, d, step) in L.MOVERS:
             m = self.make_actor(kind, x, y, d & 3)
             if m:
                 m.step, m.wait = step or 1, wait
+                m.flags |= F_STAYS
         for x, y, kind, frame in L.ACTORS:
             if kind >= MONSTER_KIND:        # a monster placed, not a gate
-                self.make_actor(kind, x, y, self.rng() & 3)
+                m = self.make_actor(kind, x, y, self.rng() & 3)
+                if m:
+                    m.flags |= F_STAYS
             elif kind < GATE_KIND:
                 self.effect(kind, x * 4, y * 4, 12)
         # what the level setup ($28b7a, $28c24) leaves in the variables:

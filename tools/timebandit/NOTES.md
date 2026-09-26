@@ -23,7 +23,7 @@ What is here:
 | `disasm68k.py` | the 68000 disassembler -> `listing.txt` (needs `capstone`) |
 | `hatari_drive.py` | drives a real ST in Hatari: keys in, screenshots/RAM out |
 | `dumpcheck.py` | step 4 below in one command: walkability, logic words, actors, vars and palette against a Hatari dump |
-| `hatari/` | step scripts: `save_title.py` makes the title snapshot, `seq22-34` walk into gates 7, 1, 2, 3, 3 (4A), 4, 5, 6, 8, 9, 11, 11 (1D), 14 |
+| `hatari/` | step scripts: `save_title.py` makes the title snapshot, `seq22-35` walk into gates 7, 1, 2, 3, 3 (4A), 4, 5, 6, 8, 9, 11, 11 (1D), 14, 15 |
 | `tests/` | headless test modules for the app (see below) |
 
 Setup:
@@ -67,7 +67,9 @@ character). A test grabs the running game with
 drives `surfer._key` / `surfer.pad(0).set_dpad()` and `task.after`, and
 reports with `sys.stdout.write` (print goes to the glass). `excal.py`
 is the 16-variant fuzz template; `fuzz.py` is the same for any level,
-`TB_LEVEL=8 TB_CELL=46,42` (the entry cell is the hub's exit record).
+`TB_LEVEL=8 TB_CELL=46,42` (the entry cell is the hub's exit record);
+`still.py` stands in a level for `TB_TICKS` ticks and prints vars and
+live kinds, to compare with a dump taken after the same wait.
 
 Porting a level, as it has been done for each one:
 
@@ -89,8 +91,8 @@ Done so far: the hub (0), Castle Greymoon (1), Old Bomb Factory (2),
 King's Crown (3), Major Hazard (4), Shadowland (5), Omega Complex (6),
 the Excalibur (7), Hotel California (8), Darkside Dare (9), Cheops'
 Curse (10), Gridville (11), the Guardian (12), the Sentinel (13),
-Welkin Island (14). Next in gate order: Underworld Arena (15), then
-Ghost Town (16).
+Welkin Island (14), Underworld Arena (15). Next, the last land: Ghost
+Town (16).
 
 ## Loading
 - Tracks 8–79 → $20000; plain[t] = raw[t] ^ raw[t+1] (loader in AUTO/BANDIT.PRG).
@@ -510,6 +512,28 @@ Ghost Town (16).
   shadow, so INVINCIBLE keeps the life and the trap still springs.
 - Hatari 1A: zero walkability differences; all 92 script cells and 101
   traps in the same cells; key/lock/treasures in place.
+
+## UNDERWORLD ARENA (level 15)
+- 64x49, palette 2, 7 zones, 35-entry script table (33 and 34 decode
+  mid-instruction: junk no cell uses -- 34 is where the exporter's one
+  "palette state" comes from, harmless). Hub gate 15 is 13,16 (seq35.py:
+  stand at 13,15, press down); enters at 14,10. Two exits in 1A.
+- Tick script: setup (script 32, reached by goto) builds THE MARGH WORM,
+  a Guardian train -- head 72/73/74 and 9/13/17/23 followers 75/76/77 as
+  the variant grows -- then every lap of var17 up to var16 (130) fades in
+  a pair of wanderers at fixed spots, cycling on var18. Script 1 counts
+  worm segments killed (var4, which the engine bumps) against a
+  per-variant target: "MARGH STILL LIVES!" until then. The gauntlet
+  cells (3A+) are text, set_tile bridges, bonus scores and runs of kind
+  9 missiles (op $25 with a direction; a sub-42 kind vanishes at a wall).
+- PLACED ACTORS ARE NEVER DESPAWNED. The $FB loader ($29612) sets bit 5
+  of $2f ($2963c) on every actor the level places, whatever its type's
+  flags. Found here: Hatari 1A had all sixteen kind-102s (type flags 0)
+  with $32 at 250, the port had dropped ten at 225. Fixed in
+  load_level for every level; fuzz of 4, 11, 12, 15 clean after.
+- Hatari 1A: zero walkability differences, every item; tests/still.py at
+  tick 250 gives the dump's exact vars (17 = 118 vs 119, one tick) and
+  live kinds {102: 16, 72: 1, 75: 9, 57: 1, 58: 1}.
 
 ## SHADOWLAND (level 5) -- Pac-Man
 - 19x22, palette 6, ONE script (the prize) and no script cells. Hub gate
