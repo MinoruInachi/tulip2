@@ -22,7 +22,7 @@ What is here:
 | `scriptdis.py` | the level-script disassembler (reads `tb_image.bin` in the cwd) |
 | `disasm68k.py` | the 68000 disassembler -> `listing.txt` (needs `capstone`) |
 | `hatari_drive.py` | drives a real ST in Hatari: keys in, screenshots/RAM out |
-| `hatari/` | step scripts: `save_title.py` makes the title snapshot, `seq22-28` walk into gates 7, 1, 2, 3, 3 (4A), 4, 5 |
+| `hatari/` | step scripts: `save_title.py` makes the title snapshot, `seq22-29` walk into gates 7, 1, 2, 3, 3 (4A), 4, 5, 6 |
 | `tests/` | headless test modules for the app (see below) |
 
 Setup:
@@ -85,11 +85,10 @@ Porting a level, as it has been done for each one:
 5. add to `PORTED` in main.py, fuzz 16 variants, screenshot, notes.
 
 Done so far: the hub (0), Castle Greymoon (1), Old Bomb Factory (2),
-King's Crown (3), Major Hazard (4), Shadowland (5), the Excalibur (7),
-Cheops' Curse (10), the Guardian (12), the Sentinel (13). Next in gate
-order: Omega Complex (6) -- it shares the Excalibur's palette 12, which
-is all black in the header and coloured only by op $11 runs, and has no
-such runs of its own; that question was deferred.
+King's Crown (3), Major Hazard (4), Shadowland (5), Omega Complex (6),
+the Excalibur (7), Cheops' Curse (10), the Guardian (12), the Sentinel
+(13). Next in gate order: Hotel California (8) -- level.py already
+notes it writes overlays outside its grid.
 
 ## Loading
 - Tracks 8–79 → $20000; plain[t] = raw[t] ^ raw[t+1] (loader in AUTO/BANDIT.PRG).
@@ -417,6 +416,38 @@ such runs of its own; that question was deferred.
   teleports two cells apart, a conveyor.
 - Hatari 1A: zero walkability differences, every item in place, vars
   as the port (41 = 11).
+
+## OMEGA COMPLEX (level 6) -- and colour cycling
+- 45x45, palette 12, entered from hub gate 6 (20,10) at 22,32; one exit
+  record at 22,34 behind a lock (WAY OUT). Hatari 1A (seq29.py, which
+  also saves tb_omega.sav in the level): zero walkability differences,
+  every item word (the three $80nn at row 22 are its arrow overlays,
+  239 then 237 in stream order), the same eight kind-84 actors.
+- Header +$20 is ZERO: no script table, so no script cells -- only the
+  per-tick script at +$1c ($2d89c, in the CODE segment). The survey and
+  the exporter both read a table through the null pointer; export.py
+  now writes SCRIPT_OFFS = [] for it.
+- Palette 12 is stored all black and a level's palette is a POINTER
+  into that table ($28fea -> $247bc), so op $11 writes it IN PLACE
+  ($273d6 through $24c6c). Omega's tick script paints all sixteen
+  entries on its first tick, then per-variant blocks override some
+  (var1 against 253/254/255 and var41 = 3..10). level.setup_palette()
+  runs that block for a variant; its result IS the level's base state,
+  named _l6_<crc> so it cannot clobber the Excalibur's palette-12 '' atlases.
+- COLOUR CYCLING ($2855a, once a game tick): a NEGATIVE palette word -n
+  shows row n of the table at $30fba (24 bytes a row, 12 colours), at
+  phase $24c66 (+2 a call, wrapping at $18). Measured in Hatari: the
+  phase steps every tick in play and entries 12-15 go 700/000/200/740
+  (rows 1-4). Palettes 14/15 in the table are really cycle rows read as
+  palettes. level.pal_word() keeps a negative word whole (it used to be
+  masked with $777, which baked the Excalibur's cycling lights WHITE);
+  export bakes phase 0 into every image and writes, per cycling entry,
+  an A8 mask of the map (level<n>_v<v><sfx>_c<i>.png); the app stacks
+  one mask sprite per entry over the map and retints it every tick
+  from tbdata.CYCLE. Sprites, tiles and items show phase 0 only.
+- Kinds: 42-56 hunters/wanderers (flags 0001, 0009), 84/86 wanderers,
+  91-93 shooters -- all already in the engine from the Excalibur.
+  tests/omega.py fuzzes all 16 variants.
 
 ## SHADOWLAND (level 5) -- Pac-Man
 - 19x22, palette 6, ONE script (the prize) and no script cells. Hub gate

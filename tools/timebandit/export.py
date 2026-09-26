@@ -31,6 +31,7 @@ A tile or frame n sits at ((n % 20) * 16, (n // 20) * 16).
 import os
 import struct
 import sys
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -104,6 +105,34 @@ def level_rgba(img, lv, pal=None):
     return w, h, bytes(px)
 
 
+def cycling(words):
+    """The palette entries that colour-cycle: negative words ($2855a)."""
+    return [i for i, v in enumerate(words) if v & 0x8000]
+
+
+def level_mask(img, lv, index):
+    """The built level as an A8-in-RGBA mask of the pixels drawn in one
+    palette index: white, opaque where the index is, clear elsewhere. The
+    app loads it as a tintable mask over the map and retints it every
+    tick, which is the colour cycle without baking twelve maps."""
+    w, h = lv.w * 16, lv.h * 16
+    px = bytearray(w * h * 4)
+    cache = {}
+    for cy in range(lv.h):
+        for cx in range(lv.w):
+            t = lv.grid[cy][cx] & 0xFF
+            if t not in cache:
+                cache[t] = img.tile_indices(t)
+            idx = cache[t]
+            for y in range(16):
+                row = idx[y]
+                for x in range(16):
+                    if row[x] == index:
+                        o = ((cy * 16 + y) * w + cx * 16 + x) * 4
+                        px[o:o + 4] = b"\xff\xff\xff\xff"
+    return w, h, bytes(px)
+
+
 OVERLAY_MASKS = 0x5FAFE
 OVERLAY_FIRST = 236
 
@@ -138,6 +167,16 @@ POWER_PILL = 234
 def palette_states(img, lv):
     """('' , the stored palette) and ('_sK', it with script run K laid
     over) for each palette run the level's scripts contain."""
+    setup = level.setup_palette(img, lv)
+    if setup is not None:
+        # the level paints its own palette on the first tick (OMEGA
+        # COMPLEX: palette 12, stored all black, set per variant) -- so
+        # that IS the palette, and its runs are variants, not states.
+        # Named for the level and the palette, never '': palette 12's
+        # bare state belongs to the Excalibur, and the atlases are keyed
+        # by palette number and suffix
+        tag = "_l%d_%06x" % (lv.n, zlib.crc32(struct.pack(">16H", *setup)) & 0xFFFFFF)
+        return [(tag, setup)]
     base = img.palette_words(lv.pal)
     out = [("", base)]
     for k, g in enumerate(level.script_palette_states(img, lv)):
@@ -210,12 +249,13 @@ def level_module(img, lv, states):
     out.append("MONSTERS = %r" % lv.monsters())
     base, tab = img.l(h + 0x1C), img.l(h + 0x20)
     offs = []
-    for k in range(64):
+    # no table ($20 = 0, OMEGA COMPLEX): only the tick script, no cells
+    for k in range(64 if tab else 0):
         o = img.w(tab + 2 * k)
         if base + o >= tab and k:
             break
         offs.append(o)
-    end = max(offs) + 0x800
+    end = max(offs + [0]) + 0x800
     out.append("SCRIPT_OFFS = %r" % offs)
     out.append("SCRIPTS = %r" % bytes(img.m[base - level.BASE:
                                           base - level.BASE + end]))
@@ -251,6 +291,9 @@ def shared_module(img):
         "# in force on the way in (read off $246cc in Hatari: EXCALIBUR 4,",
         "# GUARDIAN and SENTINEL 6). The hub is not in the table; 5 measured",
         "LAND_FONTS = %r" % land_fonts(img),
+        "# the colour-cycle table ($30fba): a palette word of -n shows",
+        "# CYCLE[n][phase], phase +1 a game tick, 12 of them ($2855a)",
+        "CYCLE = %r" % img.cycle_rows(),
         "# the palette text screens are drawn in ($30df2)",
         "TEXT_PALETTE = %r" % [tuple(((img.w(0x30DF2 + 2 * k) >> sh) & 7) * 255 // 7
                                      for sh in (8, 4, 0)) for k in range(16)],
@@ -277,7 +320,8 @@ def main():
     scale = int(os.environ.get("TB_SCALE", "3"))
     # the hub; every variant of each land ported
     levels = [(0, [0]), (13, range(16)), (10, range(16)), (12, range(16)),
-              (7, range(16)), (1, range(16)), (2, range(16)), (3, range(16)), (4, range(16)), (5, range(16))]
+              (7, range(16)), (1, range(16)), (2, range(16)), (3, range(16)), (4, range(16)), (5, range(16)),
+              (6, range(16))]
     open(os.path.join(outdir, "tbdata.py"), "w").write(shared_module(img))
     pals = set()
     for n, variants in levels:
@@ -290,6 +334,10 @@ def main():
                 w, h, px = level_rgba(img, lv, img.palette(0, words))
                 open(os.path.join(outdir, name + sfx + ".png"), "wb").write(
                     write_png(w, h, px))
+                for i in cycling(words):
+                    mw, mh, mpx = level_mask(img, lv, i)
+                    open(os.path.join(outdir, "%s%s_c%d.png" % (name, sfx, i)),
+                         "wb").write(write_png(mw, mh, mpx))
             with open(os.path.join(outdir, name + ".py"), "w") as f:
                 f.write(level_module(img, lv, states))
         print("level %d  %s  %dx%d  palette %d  %d variant(s)"

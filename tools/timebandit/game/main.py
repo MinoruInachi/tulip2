@@ -17,6 +17,7 @@ import tbdata as T
 S = 3                    # the exported art is pre-scaled this much
 CELL = 16 * S            # a cell on screen
 UNIT = 4 * S             # the game moves in quarter cells
+CYCLE_MASKS = 6          # cycling palette entries a map can show at once
 VIEW = 44                # the one-player view is 44 units (176 px) square
 VIEW_PX = VIEW * UNIT
 MARGIN = 12              # units kept between the bandit and the view edge
@@ -80,7 +81,8 @@ PORTED = (("THE TIMEGATES", 0, 1), ("THE SENTINEL", 13, 16),
           ("OLD BOMB FACTORY", 2, 16),
           ("KING'S CROWN", 3, 16),
           ("MAJOR HAZARD", 4, 16),
-          ("SHADOWLAND", 5, 16))
+          ("SHADOWLAND", 5, 16),
+          ("OMEGA COMPLEX", 6, 16))
 LABELS = ["%d%s" % (v // 4 + 1, "ABCD"[v % 4]) for v in range(16)]
 
 TS = 2                   # text screens: the ST's 320x200 at 2x
@@ -260,6 +262,20 @@ class Timebandit(ui.App):
         self.map = surfer.sprite(art.image("level0_v0.png"), self.vx, self.vy)
         self.map.scale = S
         self.ui.add(self.map)
+        # the colour cycle ($2855a): one A8 mask of the map per cycling
+        # palette entry, stacked right over it and retinted every tick --
+        # a negative palette word -n shows T.CYCLE[n][phase]. Built here
+        # so they sit above the map and under everything else
+        self.blank_a8 = surfer.image_new(1, 1, surfer.A8)
+        self.cyc_pool = []
+        for _ in range(CYCLE_MASKS):
+            m = surfer.sprite(self.blank_a8, self.vx, self.vy)
+            m.scale = S
+            m.hidden = True
+            self.ui.add(m)
+            self.cyc_pool.append(m)
+        self.cyc = []            # (sprite, mask image, cycle row)
+        self.cyc_phase = 0
 
         self.stage = surfer.group(self.vx, self.vy)
         self.stage.set_clip(VIEW_PX, VIEW_PX)
@@ -504,6 +520,46 @@ class Timebandit(ui.App):
         self.map.set_image(art.image("level%d_v%d%s.png" % (
             self.level, self.variant, self.pal_sfx)))
         self.map.scale = S
+        self.load_cycle()
+
+    def load_cycle(self):
+        """Masks for the entries of this state's palette that cycle. The
+        old masks are let go first: sprites off them, THEN the images
+        destroyed -- a sprite left on a destroyed image draws freed
+        memory."""
+        for m, img, row in self.cyc:
+            m.set_image(self.blank_a8)
+            m.hidden = True
+            img.destroy()
+        self.cyc = []
+        words = dict(self.L.PAL_STATES).get(self.pal_sfx, ())
+        pool = list(self.cyc_pool)
+        for i, v in enumerate(words):
+            if not (v & 0x8000) or not pool:
+                continue
+            name = "level%d_v%d%s_c%d.png" % (self.level, self.variant,
+                                              self.pal_sfx, i)
+            try:                 # art.load: the app's own folder first
+                img = surfer.image(art.load(name), True)
+            except OSError:
+                continue
+            m = pool.pop(0)
+            m.set_image(img)
+            m.scale = S
+            m.hidden = False
+            self.cyc.append((m, img, (0x10000 - v) % len(T.CYCLE)))
+        self.retint()
+
+    def retint(self):
+        """Each cycling mask to its row's colour at this phase; a colour
+        that did not change costs nothing."""
+        for m, img, row in self.cyc:
+            v = T.CYCLE[row][self.cyc_phase]
+            c = surfer.rgb(((v >> 8) & 7) * 255 // 7, ((v >> 4) & 7) * 255 // 7,
+                           (v & 7) * 255 // 7)
+            if img.tint != c:
+                img.tint = c
+                m.damage()
 
     def repaint(self):
         """After op $11: if the palette now matches another baked state,
@@ -726,7 +782,7 @@ class Timebandit(ui.App):
             elif op == 0x11:
                 # a word of the level's palette ($273d6): the lights
                 if a[0] < 16:
-                    self.pal_words[a[0]] = ((a[1] << 8) | a[2]) & 0x777
+                    self.pal_words[a[0]] = pal_word((a[1] << 8) | a[2])
                     self.pal_dirty = True
             elif op == 0x1C:
                 # item a, byte by byte, += random % item b's byte ($277f2)
@@ -1374,6 +1430,8 @@ class Timebandit(ui.App):
 
     def draw(self):
         self.map.set_src(self.camx * 4, self.camy * 4, VIEW * 4, VIEW * 4)
+        for m, img, row in self.cyc:
+            m.set_src(self.camx * 4, self.camy * 4, VIEW * 4, VIEW * 4)
         self.lend_patches()
         self.lend_items()
         for s, gx, gy in self.gates:
@@ -1410,6 +1468,9 @@ class Timebandit(ui.App):
 
     def tick(self):
         self.tick_n += 1
+        if self.cyc:
+            self.cyc_phase = (self.cyc_phase + 1) % 12   # $24c66, 2 a step
+            self.retint()
         if self.trig_cool:
             self.trig_cool -= 1
         if self.invuln:
@@ -1463,6 +1524,12 @@ def pad20(b):
     """An item string's 20 bytes (MicroPython's bytes has no ljust)."""
     b = bytes(b[:20])
     return b + bytes(20 - len(b))
+
+
+def pal_word(v):
+    """A palette word as the VBL reads it ($2855a): negative is cycle row
+    -n, kept whole; anything else is an ST colour. level.pal_word."""
+    return v & 0xFFFF if v & 0x8000 else v & 0x777
 
 
 def signed16(v):

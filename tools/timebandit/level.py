@@ -60,6 +60,16 @@ SHIFT_X = {0xCB: -1, 0x5B: -1, 0x7A: -1, 0x75: -1, 0x73: -1, 0x66: -1,
 SHIFT_Y = {0x66: -1, 0x62: -1, 0x60: -1, 0x84: -1, 0x80: -1, 0x78: -1}
 
 
+CYCLE = 0x30FBA          # colour-cycle rows, 24 bytes each (row 0 unused)
+CYCLE_ROWS = 24          # to $311fa, short of the composites at $31212
+
+
+def pal_word(v):
+    """A palette word as the VBL reads it ($2855a): negative is -n, the
+    cycle row n, kept whole; anything else is an ST colour."""
+    return v & 0xFFFF if v & 0x8000 else v & 0x777
+
+
 class Image:
     def __init__(self, data):
         self.m = data
@@ -74,13 +84,25 @@ class Image:
         return struct.unpack_from(">I", self.m, a - BASE)[0]
 
     def palette_words(self, n):
-        return [self.w(PALETTES + 32 * n + 2 * k) & 0x777 for k in range(16)]
+        return [pal_word(self.w(PALETTES + 32 * n + 2 * k)) for k in range(16)]
+
+    def cycle_rows(self):
+        """The colour-cycle table ($30fba): row n is what a palette word
+        of -n shows, 12 colours, one step per game tick ($2855a)."""
+        return [[self.w(CYCLE + 24 * n + 2 * i) & 0x777 for i in range(12)]
+                for n in range(CYCLE_ROWS)]
 
     def palette(self, n, words=None):
         """16 (r, g, b) for palette n (or these ST words), 3-bit channels
-        scaled to 8."""
-        return [tuple(((v >> s) & 7) * 255 // 7 for s in (8, 4, 0))
-                for v in (words or self.palette_words(n))]
+        scaled to 8. A cycling entry (a negative word) takes its row's
+        phase-0 colour; the app retints it every tick."""
+        rows = self.cycle_rows()
+        out = []
+        for v in (words or self.palette_words(n)):
+            if v & 0x8000:
+                v = rows[(0x10000 - v) % CYCLE_ROWS][0]
+            out.append(tuple(((v >> s) & 7) * 255 // 7 for s in (8, 4, 0)))
+        return out
 
     def tile_indices(self, n):
         """16 rows of 16 colour indices for tile n."""
@@ -390,7 +412,7 @@ def script_palette_states(img, lv):
             elif op == 0x0C:
                 a = img.m.index(b"\0", a - BASE) + BASE + 1
             if op == 0x11:
-                cur[args[0]] = ((args[1] << 8) | args[2]) & 0x777
+                cur[args[0]] = pal_word((args[1] << 8) | args[2])
             elif cur:
                 if cur not in groups:
                     groups.append(cur)
@@ -398,6 +420,71 @@ def script_palette_states(img, lv):
             if op in (0x1B, 0x2B, 0x0B, 0x17):
                 break
     return groups
+
+
+def setup_palette(img, lv):
+    """The palette a level's tick script sets up on its first tick, for
+    this variant -- or None if it writes none, or does something this
+    cannot follow (a call, a goto) before it is done. OMEGA COMPLEX has no
+    stored palette at all (12, all black) and paints it here, per variant,
+    so the variant's own colours are its BASE palette. Runs the script's
+    top from byte 0 the way $2799c does on a level's first tick: vars 3
+    and 4 zero, 253..255 the constants 0/1/2, var 1 the variant."""
+    base = img.l(lv.hdr + 0x1C)
+    lens = [struct.unpack_from("b", img.m, OP_LENGTHS - BASE + i)[0]
+            for i in range(46)]
+    var = [0] * 256
+    var[253], var[254], var[255] = 0, 1, 2
+    var[1] = lv.variant
+    words = img.palette_words(lv.pal)
+    wrote = False
+
+    def s16(v):
+        v &= 0xFFFF
+        return v - 0x10000 if v & 0x8000 else v
+
+    a = base
+    for _ in range(2000):
+        op = img.b(a)
+        if op >= 46 or lens[op] < 0:
+            return None
+        n = lens[op]
+        args = [img.b(a + 1 + i) for i in range(n)]
+        a += 1 + n
+        if op == 0x03:
+            a = _skip_text(img.m, a)
+        elif op == 0x0C:
+            a = img.m.index(b"\0", a - BASE) + BASE + 1
+        if op == 0x08:                       # if var cond var
+            x, y, c = s16(var[args[0]]), s16(var[args[2]]), args[1]
+            ok = (x == y, x != y, x < y, x > y, (x & y) != 0)[c] if c < 5 \
+                else True
+            if not ok:                       # to the matching endif
+                depth = 1
+                while depth:
+                    o = img.b(a)
+                    if o >= 46 or lens[o] < 0:
+                        return None
+                    a += 1 + lens[o]
+                    if o == 0x03:
+                        a = _skip_text(img.m, a)
+                    elif o == 0x0C:
+                        a = img.m.index(b"\0", a - BASE) + BASE + 1
+                    if o in (0x08, 0x09):
+                        depth += 1
+                    elif o == 0x0A:
+                        depth -= 1
+        elif op == 0x0D:
+            var[args[0]] = args[1]
+        elif op == 0x11:
+            if args[0] < 16:
+                words[args[0]] = pal_word((args[1] << 8) | args[2])
+                wrote = True
+        elif op in (0x1B, 0x2B):
+            return words if wrote else None
+        elif op in (0x15, 0x16, 0x17, 0x09):
+            return None
+    return None
 
 
 def compare(level, dump):
