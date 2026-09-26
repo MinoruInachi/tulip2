@@ -67,6 +67,7 @@ F_FOLLOW = 0x800         # takes the dir of the actor ahead ($29bbc)
 F_SHOOTS = 0x08          # fires a missile when it chases, on screen ($29e1a)
 F_SPLITS = 0x80          # shot, it bursts into word-7 children ($2a22a)
 F_SHRAPNEL = 0x02        # dying, it throws three short missiles ($2a2a4)
+F_TOKEN = 0x200          # touching it sets var 8, harmlessly ($2a46a)
 F_STAYS = 0x20           # never despawned off screen ($29b18)
 UNSEEN_LIMIT = 225       # ticks off screen before an actor is dropped
 TRAIL = 32               # cells of trail the bandit leaves ($27d28)
@@ -1468,6 +1469,15 @@ class Timebandit(ui.App):
             else:
                 continue
             if abs(m.ux - self.ux) <= reach and abs(m.uy - self.uy) <= reach:
+                # a train's piece COUNTS on contact as it does when shot
+                # ($2a44a) -- UNDERWORLD ARENA's exit wants var 4 to be the
+                # worm's exact length, so a piece run into and not counted
+                # shut the way out for good
+                if m.flags & (F_STRAIGHT | F_FOLLOW):
+                    self.vars[4] += 1
+                if m.flags & F_TOKEN:
+                    self.vars[8] = 1         # $2a46a: no harm, just word 8
+                    continue
                 self.effect(BURST, m.ux, m.uy, 6)
                 m.hp -= 1
                 if m.hp < 0:

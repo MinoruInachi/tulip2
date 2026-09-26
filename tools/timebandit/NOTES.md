@@ -520,13 +520,26 @@ never solved, and two-player mode was never a goal.
   level-14 test in the player code ($27d98, `cmpi.w #$e, $24756`)
   clears the walk frame $3a, so he keeps frame dir*8+0 (his standing
   pose) while moving. Steps, speed and stopping are unchanged -- the
-  input path ($2685e) has no level-14 case at all.
+  input path ($2685e) has no level-14 case at all. MEASURED
+  (hatari/probe_slide.py): Welkin 21,41 -> 40,41 held, $3a read 0 at
+  every sample and he stopped the moment the key went up (finishing
+  into his cell); Ghost Town 5,12 at the same ~3.5 cells a sample read
+  1, 3, 3, 0, 2, 3, 5 and stopped the same way.
 
 ## UNDERWORLD ARENA (level 15)
 - 64x49, palette 2, 7 zones, 35-entry script table (33 and 34 decode
   mid-instruction: junk no cell uses -- 34 is where the exporter's one
   "palette state" comes from, harmless). Hub gate 15 is 13,16 (seq35.py:
   stand at 13,15, press down); enters at 14,10. Two exits in 1A.
+- MARGH'S COUNT (var 4, $20660) goes up on SHOT ($2a134) AND ON
+  CONTACT ($2a44a) -- a piece run into is counted before it loses its
+  hit point, and costs a life as usual. Script 1 (the red star) wants
+  var 4 EQUAL to the worm's length (10/14/18/24 by variant group, 4x ->
+  24), so a piece that dies uncounted shuts the exit for good. The
+  port counted only shots until 2026-09-26 (Brian, 4D: killed them
+  all, "MARGH STILL LIVES"). The same contact code sets var 8 for
+  kinds 111-114 (type flag $200) and does them no harm. tests/margh.py
+  shoots half, rams half, reads 24 and walks onto the star.
 - Tick script: setup (script 32, reached by goto) builds THE MARGH WORM,
   a Guardian train -- head 72/73/74 and 9/13/17/23 followers 75/76/77 as
   the variant grows -- then every lap of var17 up to var16 (130) fades in
