@@ -793,6 +793,17 @@ the journal (`{"land", "cam", "tiles": [[x, y, tile, land]], "things":
   remove it; drag empty space, the arrows or the d-pad to scroll.
 - The d-pad that walked him onto the gate is still held when the
   factory opens: it pans only after it has been let go once.
+- PLAY saves and hands the map to load_level as level 99
+  (`FACTORY_LEVEL`) through `Factory.level()`, an object with a level
+  module's fields: no scripts, exits or spawns, empty space as FLOOR,
+  the bandit on the cell in the middle of the editor's view. The map
+  picture is the editor's (every tile in its own land's colours) and
+  enemies and items carry their land's atlas (ACTOR_ART, ITEM_ART);
+  the bandit, shots and changed cells use the land chosen in the
+  dropdown. make_actor now sets its sprite's image every time, since a
+  pool sprite may come back from a factory enemy in another palette.
+  The FACTORY button beside DEBUG, Esc, or a game over goes back to the
+  editor; SAVE & EXIT from there goes to the hub. tests/factoryplay.py.
 - tests/factorytest.py walks in, builds, moves, removes, pans, saves by
   a tap and walks back in to check it came back (TULIP_HOME a scratch
   drawer: it saves). The test is not called `factory`: that name is the

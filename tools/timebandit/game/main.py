@@ -97,6 +97,7 @@ PORTED = (("THE TIMEGATES", 0, 1), ("THE SENTINEL", 13, 16),
 # floor cell of the upper field two steps from the start. Walking onto it
 # opens the editor; leaving it puts him on the cell below, facing down
 FACTORY_CELL = (4, 3)
+FACTORY_LEVEL = 99       # the level number a factory map plays as
 # its picture, the port's own: a saw-tooth roof, a smoking chimney, lit
 # windows -- one character a pixel
 FACTORY_ICON = (
@@ -545,6 +546,11 @@ class Timebandit(ui.App):
         dbg = surfer.button(px, dbg_y, 110, 36, "DEBUG")
         dbg.callback = lambda _: self.ui.soon(lambda: self.debug(True))
         self.ui.add(dbg)
+        # while a factory map is being played: back to the editor
+        self.edit_btn = surfer.button(px + 124, dbg_y, 130, 36, "FACTORY")
+        self.edit_btn.callback = lambda _: self.ui.soon(self.edit_factory)
+        self.edit_btn.node.hidden = True
+        self.ui.add(self.edit_btn)
         self.build_debug()
 
         self.text = TextScreen(self.ui)
@@ -660,10 +666,10 @@ class Timebandit(ui.App):
     def fy(self, y):
         return self.L.H - 1 - y if self.L.MIRROR_Y else y
 
-    def load_level(self, n, v, cx, cy):
+    def load_level(self, n, v, cx, cy, L=None):
         """Level n as variant v, entered at (cx, cy) as the exit record
         gives it -- unmirrored; this level's flips apply ($28e78)."""
-        L = level_module(n, v)
+        L = L or level_module(n, v)     # ...or a factory map, as a level
         self.L = L
         self.entry = (cx, cy)
         self.level = n
@@ -740,11 +746,14 @@ class Timebandit(ui.App):
             if m:
                 m.step, m.wait = step or 1, wait
                 m.flags |= F_STAYS
-        for x, y, kind, frame in L.ACTORS:
+        own_art = getattr(L, "ACTOR_ART", None)   # a factory map's lands
+        for i, (x, y, kind, frame) in enumerate(L.ACTORS):
             if kind >= MONSTER_KIND:        # a monster placed, not a gate
                 m = self.make_actor(kind, x, y, self.rng() & 3)
                 if m:
                     m.flags |= F_STAYS
+                    if own_art:
+                        m.sprite.set_image(own_art[i])
             elif kind < GATE_KIND:
                 self.effect(kind, x * 4, y * 4, 12)
         # what the level setup ($28b7a, $28c24) leaves in the variables:
@@ -782,6 +791,8 @@ class Timebandit(ui.App):
         self.step = 0
         self.camx = self.camy = 0
         self.follow(force=True)
+        self.item_imgs = getattr(L, "ITEM_ART", {})
+        self.edit_btn.node.hidden = n != FACTORY_LEVEL
         self.show_items()
         self.hud()
         self.draw()
@@ -805,12 +816,19 @@ class Timebandit(ui.App):
         words = dict(self.L.PAL_STATES).get(self.pal_sfx,
                                             self.L.PALETTE_WORDS)
         old = getattr(self, "map_img", None)
-        self.map_img = self.build_level(
-            [bytes((c & 0xFF, c >> 8)) for c in (st_rgb(v) for v in words)],
-            2)
+        if getattr(self.L, "MAP", None):
+            # a factory map brings its own picture, each tile in its own
+            # land's colours; taken once, and freed like any other
+            self.map_img, self.L.MAP = self.L.MAP, None
+        elif getattr(self.L, "FACTORY", False):
+            self.map_img = old
+        else:
+            self.map_img = self.build_level(
+                [bytes((c & 0xFF, c >> 8)) for c in (st_rgb(v)
+                                                     for v in words)], 2)
         self.map.set_image(self.map_img)
         self.map.scale = S
-        if old:
+        if old and old is not self.map_img:
             old.destroy()            # the sprite is off it: safe to free
         self.load_cycle()
 
@@ -851,7 +869,8 @@ class Timebandit(ui.App):
             m.hidden = True
             img.destroy()
         self.cyc = []
-        words = dict(self.L.PAL_STATES).get(self.pal_sfx, ())
+        words = (() if getattr(self.L, "FACTORY", False) else
+                 dict(self.L.PAL_STATES).get(self.pal_sfx, ()))
         pool = list(self.cyc_pool)
         for i, v in enumerate(words):
             if not (v & 0x8000) or not pool:
@@ -1527,9 +1546,26 @@ class Timebandit(ui.App):
         self.moving = False
         self.factory = factory.Factory(self, sys.modules[__name__])
 
+    def play_factory(self):
+        """PLAY: the editor's map as a level, the bandit in the middle of
+        the view it was showing."""
+        L = self.factory.level()
+        self.factory.destroy()
+        self.factory = None
+        self.next_tick = 0.0
+        self.load_level(FACTORY_LEVEL, 0, L.START[0], L.START[1], L)
+
+    def edit_factory(self):
+        """Back from playing a factory map to the editor."""
+        if self.level == FACTORY_LEVEL and not self.factory:
+            self.end_script()
+            self.open_factory()
+
     def close_factory(self):
         self.factory.destroy()
         self.factory = None
+        if self.level != 0:          # SAVE & EXIT after playing it
+            self.load_level(0, 0, 5, 5)
         x, y = FACTORY_CELL
         self.ux, self.uy = x * 4, (y + 1) * 4
         self.back = (self.ux, self.uy)
@@ -1708,6 +1744,7 @@ class Timebandit(ui.App):
         t = T.TYPES[kind]
         ux, uy = units if units else (cx * 4, cy * 4)
         m = Actor(kind, ux, uy, self.free.pop())
+        m.sprite.set_image(self.sprites)    # a factory map lends others
         m.dir = d & 3
         m.step = t[3] or 1
         m.flags = t[4]
@@ -1880,6 +1917,9 @@ class Timebandit(ui.App):
         self.mult = T.HUD["ranks"][self.rank][2]
         self.say("YOU HAVE DIED...THIS ADVENTURE IS OVER.")
         self.end_script()
+        if self.level == FACTORY_LEVEL:
+            self.edit_factory()     # a test run ends back in the editor
+            return
         self.load_level(0, 0, 5, 5)
 
     def hunt(self, m):
@@ -1977,6 +2017,7 @@ class Timebandit(ui.App):
                 if not self.item_free:
                     continue
                 s = self.item_free.pop()
+                s.set_image(self.item_imgs.get(cell, self.item_art))
                 s.set_src(*src(code))
                 self.item_sprites[cell] = s
             s.hidden = not self.place(s, x * 4, y * 4)
@@ -2039,7 +2080,8 @@ class Timebandit(ui.App):
             self.invuln -= 1
         self.power_tick()
         level = self.level
-        self.tick_script()
+        if self.L.SCRIPTS:
+            self.tick_script()
         if self.script or self.level != level:
             return
         self.walk()
@@ -2062,7 +2104,10 @@ class Timebandit(ui.App):
             return True
         if self.factory:
             if not self.factory.frame():
-                self.close_factory()
+                if self.factory.done == "play":
+                    self.play_factory()
+                else:
+                    self.close_factory()
             return True
         if self.script:
             # a script is running: the game is paused under its screen
@@ -2073,7 +2118,10 @@ class Timebandit(ui.App):
                     self.echo()
                 self.typing()
             return True
-        surfer.keys()               # the game steers by the pad; drop these
+        for k in surfer.keys():     # the game steers by the pad; drop these
+            if k[0] == surfer.KEY_ESC and self.level == FACTORY_LEVEL:
+                self.edit_factory()
+                return True
         now = self.ui.now()
         if self.next_tick == 0.0:
             self.next_tick = now

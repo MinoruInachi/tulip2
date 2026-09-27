@@ -10,7 +10,9 @@ On the map: a tap stamps the piece selected in the list (tap an entry
 to select it, tap it again to let go); dragging a placed piece moves it,
 and dragging it off the map removes it; dragging empty space, the
 arrows or the d-pad scroll. SAVE & EXIT (or Esc) keeps it for the next
-visit, in the app's own saved data beside the journal.
+visit, in the app's own saved data beside the journal. PLAY saves too,
+and hands the map to the game with the bandit in the middle of the view
+(`level()`); the game's FACTORY button, or Esc, comes back here.
 
 A tap ASKS and frame() acts: dropping, moving and removing make and
 destroy nodes, and a touch handler runs inside the dispatch that is
@@ -108,6 +110,10 @@ def stars():
     return _STARS
 
 
+class Level:
+    """A level module's shape, for level()."""
+
+
 class Factory:
     last = None
 
@@ -186,7 +192,7 @@ class Factory:
         self.shown_land = self.land_dd.value
         y += 48
         foot = self.vy + self.view - 40
-        th = foot - 12 - y
+        th = foot - 34 - y
         self.tabs = surfer.tabs(px, y, pw, th, TABS, 40, PAGE, DIM,
                                 TEXT, WHITE)
         self.page_h = th - 40
@@ -203,7 +209,10 @@ class Factory:
         save = surfer.button(px, foot, 170, 40, "SAVE & EXIT")
         save.callback = lambda _v: self.todo.append(("exit",))
         self.root.add(save)
-        self.hint = surfer.label("", px + 184, foot + 2, TEXT, ui.FONT_SMALL)
+        play = surfer.button(px + 184, foot, 110, 40, "PLAY")
+        play.callback = lambda _v: self.todo.append(("play",))
+        self.root.add(play)
+        self.hint = surfer.label("", px, foot - 26, TEXT, ui.FONT_SMALL)
         self.root.add(self.hint)
         self.hint_text = None
         self.say("drag a piece onto the map")
@@ -452,9 +461,9 @@ class Factory:
 
     def act(self, job):
         op = job[0]
-        if op == "exit":
+        if op in ("exit", "play"):
             self.save()
-            self.done = True
+            self.done = op
         elif op == "put":
             cell = self.cell_at(job[2], job[3])
             if cell:
@@ -509,6 +518,45 @@ class Factory:
             self.camy += dy
             self.scroll()
         return True
+
+    def level(self):
+        """This map as a level the game's load_level takes: the fields
+        it reads off a level module, with nothing scripted, nowhere to
+        exit to and nothing spawning. Empty space is floor -- the stars
+        are walked on. The map picture is this one's, drawn fresh (the
+        game owns and frees it), so every tile keeps its own land's
+        colours; enemies and items carry their land's atlas the same way
+        (ACTOR_ART, ITEM_ART). The bandit, his shots and anything a shot
+        changes are drawn in the chosen land's palette. START is the
+        cell in the middle of the view."""
+        M, src = self.M, self.M.level_module(self.land_n, 0)
+        L = Level()
+        L.NAME, L.LABEL, L.W, L.H = "THE FACTORY", "", MAP_W, MAP_H
+        L.FACTORY, L.MIRROR_X, L.MIRROR_Y = True, False, False
+        L.PALETTE, L.PALETTE_WORDS = src.PALETTE, list(src.PALETTE_WORDS)
+        L.PAL_STATES = src.PAL_STATES[:1]
+        grid = [bytearray(bytes((M.FLOOR,)) * MAP_W) for _ in range(MAP_H)]
+        for (x, y), (t, n) in self.tiles.items():
+            grid[y][x] = t
+        L.GRID = tuple(bytes(r) for r in grid)
+        L.ACTORS, L.ACTOR_ART, L.OVERLAYS, L.ITEM_ART = [], [], [], {}
+        for x, y, kind, code, n, s in self.things:
+            img = art.image(land(M, n)["art"][KINDS.index(kind)])
+            if kind == "e":
+                L.ACTORS.append((x, y, code, 0))
+                L.ACTOR_ART.append(img)
+            else:
+                L.OVERLAYS.append((x, y, code))
+                L.ITEM_ART[(x, y)] = img
+        for name in ("FLAGS", "TELEPORTS", "EXIT_CELLS", "EXITS", "KEYS",
+                     "LOCKS", "TREASURES", "MOVERS", "SPAWNS", "MONSTERS",
+                     "SCRIPT_OFFS", "LEVEL_NAMES"):
+            setattr(L, name, [])
+        L.SCRIPTS = b""
+        L.MAP = self.build_map()
+        c = self.vw // 2
+        L.START = ((self.camx + c) // 16, (self.camy + c) // 16)
+        return L
 
     def save(self):
         d = self.g.ui.load_data({})
