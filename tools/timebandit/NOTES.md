@@ -769,8 +769,8 @@ var 55, the Hermit's lasting tally) and counts what a step did.
 ## BANDIT STUDIO (the port's own, not the ST's)
 
 On screen it is BANDIT STUDIO (renamed from THE FACTORY 2026-09-27):
-the panel's title is drawn in the game's own font 6 -- the space font
-the Sentinel and Guardian use -- at the biggest whole scale that fits
+the panel's title is drawn in MAJOR HAZARD's land font (LAND_FONTS[4],
+font 4) at HS -- the size the panel draws a level's name --
 (`title_image`, yellow over an orange second layer), the played map's
 level name is BANDIT STUDIO, and the game's button back to it reads
 STUDIO. The CODE still says factory (factory.py, Factory, FACTORY_*,

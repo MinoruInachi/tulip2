@@ -45,7 +45,7 @@ YELLOW = surfer.rgb(255, 219, 0)
 CYAN = surfer.rgb(73, 219, 219)
 
 TITLE = "BANDIT STUDIO"
-TITLE_FONT = 6           # the game's own space font (the Sentinel's)
+TITLE_LAND = 4           # MAJOR HAZARD: the title is in its land's font
 TITLE_INK = (surfer.rgb(255, 219, 0), surfer.rgb(219, 109, 0))  # layers
 
 TABS = ("TILES", "ENEMIES", "ITEMS")
@@ -119,12 +119,12 @@ def stars():
     return _STARS
 
 
-def title_image(text, width):
-    """text in the game's own font TITLE_FONT, at the biggest whole
-    scale (up to 4) that fits width: an 8x10 glyph of two layers, the
-    main one in TITLE_INK[0] and the second in TITLE_INK[1], on BG."""
-    data = T.FONTS[TITLE_FONT]
-    k = max(1, min(4, width // (8 * len(text))))
+def title_image(text, k):
+    """text in MAJOR HAZARD's font, at k screen pixels an ST pixel (the
+    panel's HS, so it is the size of a level name there): an 8x10 glyph
+    of two layers, the main one in TITLE_INK[0] and the second in
+    TITLE_INK[1], on BG."""
+    data = T.FONTS[T.LAND_FONTS.get(TITLE_LAND, 4)]
     img = surfer.image_new(8 * k * len(text), 10 * k)
     img.fill(BG, 0, 0, 8 * k * len(text), 10 * k)
     for n, ch in enumerate(text.encode()):
@@ -211,7 +211,7 @@ class Factory:
         pw = W - px - 16
         self.pw = pw
         y = self.vy
-        self.title = title_image(TITLE, pw)
+        self.title = title_image(TITLE, self.M.HS)
         self.root.add(surfer.sprite(self.title, px, y))
         y += max(44, self.title.h + 14)
         self.root.add(surfer.label("LAND", px, y + 8, TEXT, ui.FONT_SMALL))
