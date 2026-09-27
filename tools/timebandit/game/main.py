@@ -547,7 +547,7 @@ class Timebandit(ui.App):
         dbg.callback = lambda _: self.ui.soon(lambda: self.debug(True))
         self.ui.add(dbg)
         # while a factory map is being played: back to the editor
-        self.edit_btn = surfer.button(px + 124, dbg_y, 130, 36, "FACTORY")
+        self.edit_btn = surfer.button(px + 124, dbg_y, 130, 36, "STUDIO")
         self.edit_btn.callback = lambda _: self.ui.soon(self.edit_factory)
         self.edit_btn.node.hidden = True
         self.ui.add(self.edit_btn)

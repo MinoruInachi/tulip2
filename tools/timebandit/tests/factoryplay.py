@@ -1,6 +1,6 @@
-# THE FACTORY's PLAY: build a little map, press PLAY by a tap, check the
+# BANDIT STUDIO (the factory)'s PLAY: build a little map, press PLAY by a tap, check the
 # bandit stands in the middle of what the editor was showing with the
-# enemy and the item there, walk him, then the FACTORY button back to the
+# enemy and the item there, walk him, then the STUDIO button back to the
 # editor and SAVE & EXIT to the hub. SURF_SHOT_FRAME around 700 catches
 # the map being played. Run with TULIP_HOME a scratch drawer: it saves.
 import sys, task, surfer
@@ -65,7 +65,7 @@ def walked(k):
 
 def back():
     F = G.factory
-    check(F is not None, "the FACTORY button opens the editor again")
+    check(F is not None, "the STUDIO button opens the editor again")
     check(F and len(F.tiles) == 7 and len(F.things) == 2, "with the map as it was")
     foot = F.vy + F.view - 40
     tap(G.px + 85, foot + 20)                   # SAVE & EXIT

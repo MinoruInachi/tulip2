@@ -1,4 +1,4 @@
-# THE FACTORY, end to end through the real input paths: walk from the
+# BANDIT STUDIO (the factory), end to end through the real input paths: walk from the
 # start onto the gate, drag a tile, an enemy and an item out of the lists
 # onto the map, select a tile and stamp it twice, carry the enemy to
 # another cell, drag a tile off the map, pan, SAVE & EXIT by a tap -- then

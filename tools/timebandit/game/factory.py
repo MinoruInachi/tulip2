@@ -1,4 +1,7 @@
-"""THE FACTORY -- a land of your own, built from Time Bandit's pieces.
+"""BANDIT STUDIO -- a land of your own, built from Time Bandit's pieces.
+
+(The code still calls it the factory: the module, the classes and the
+saved data's `factory` key, which renaming would strand.)
 
 Not part of the 1985 game: a gate the port adds to the Timegates. The
 playfield takes the view's place and starts as empty space; the panel
@@ -40,6 +43,10 @@ TEXT = surfer.rgb(146, 146, 182)
 WHITE = surfer.rgb(219, 219, 219)
 YELLOW = surfer.rgb(255, 219, 0)
 CYAN = surfer.rgb(73, 219, 219)
+
+TITLE = "BANDIT STUDIO"
+TITLE_FONT = 6           # the game's own space font (the Sentinel's)
+TITLE_INK = (surfer.rgb(255, 219, 0), surfer.rgb(219, 109, 0))  # layers
 
 TABS = ("TILES", "ENEMIES", "ITEMS")
 KINDS = ("t", "e", "i")      # what a tab's entries are
@@ -112,6 +119,28 @@ def stars():
     return _STARS
 
 
+def title_image(text, width):
+    """text in the game's own font TITLE_FONT, at the biggest whole
+    scale (up to 4) that fits width: an 8x10 glyph of two layers, the
+    main one in TITLE_INK[0] and the second in TITLE_INK[1], on BG."""
+    data = T.FONTS[TITLE_FONT]
+    k = max(1, min(4, width // (8 * len(text))))
+    img = surfer.image_new(8 * k * len(text), 10 * k)
+    img.fill(BG, 0, 0, 8 * k * len(text), 10 * k)
+    for n, ch in enumerate(text.encode()):
+        i = (ch - 0x20) * 20
+        if not 0 <= i < len(data):
+            continue
+        for row in range(10):
+            a, b = data[i + 2 * row], data[i + 2 * row + 1]
+            for col in range(8):
+                bit = 0x80 >> col
+                if a & bit or b & bit:
+                    img.fill(TITLE_INK[0 if a & bit else 1],
+                             (n * 8 + col) * k, row * k, k, k)
+    return img
+
+
 class Level:
     """A level module's shape, for level()."""
 
@@ -182,8 +211,9 @@ class Factory:
         pw = W - px - 16
         self.pw = pw
         y = self.vy
-        self.root.add(surfer.label("THE FACTORY", px, y, YELLOW, ui.FONT_BIG))
-        y += 44
+        self.title = title_image(TITLE, pw)
+        self.root.add(surfer.sprite(self.title, px, y))
+        y += max(44, self.title.h + 14)
         self.root.add(surfer.label("LAND", px, y + 8, TEXT, ui.FONT_SMALL))
         self.lands = [p[1] for p in self.M.PORTED]
         self.land_dd = surfer.dropdown(px + 56, y, pw - 56,
@@ -558,7 +588,7 @@ class Factory:
         cell in the middle of the view."""
         M, src = self.M, self.M.level_module(self.land_n, 0)
         L = Level()
-        L.NAME, L.LABEL, L.W, L.H = "THE FACTORY", "", MAP_W, MAP_H
+        L.NAME, L.LABEL, L.W, L.H = TITLE, "", MAP_W, MAP_H
         L.FACTORY, L.MIRROR_X, L.MIRROR_Y = True, False, False
         L.PALETTE, L.PALETTE_WORDS = src.PALETTE, list(src.PALETTE_WORDS)
         L.PAL_STATES = src.PAL_STATES[:1]
@@ -600,5 +630,6 @@ class Factory:
         self.root.destroy()
         self.mv = None
         self.map_img.destroy()
+        self.title.destroy()
         if Factory.last is self:
             Factory.last = None

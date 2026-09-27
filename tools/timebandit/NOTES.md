@@ -766,7 +766,16 @@ var 55, the Hermit's lasting tally) and counts what a step did.
   the engine for it), which export.py never exports; the port says the
   gate is not ported.
 
-## THE FACTORY (the port's own, not the ST's)
+## BANDIT STUDIO (the port's own, not the ST's)
+
+On screen it is BANDIT STUDIO (renamed from THE FACTORY 2026-09-27):
+the panel's title is drawn in the game's own font 6 -- the space font
+the Sentinel and Guardian use -- at the biggest whole scale that fits
+(`title_image`, yellow over an orange second layer), the played map's
+level name is BANDIT STUDIO, and the game's button back to it reads
+STUDIO. The CODE still says factory (factory.py, Factory, FACTORY_*,
+the tests), and the saved data key stays `factory`: renaming that
+would strand every map already built.
 
 A gate the port adds to the Timegates at 4,3, on the upper field two
 cells from the start, drawn from `FACTORY_ICON` in main.py (a pixel
