@@ -154,6 +154,9 @@ PILL_W, PILL_H = 38, 18        # "app", and nothing longer will go in it
 # tap, or scrolling past a name opens that person's card.
 TAP_SLOP = 6
 
+# THE ROW WHERE THE SD TOGGLE WOULD BE, on hardware with no card in.
+NO_SD = "Please use an SD card to store programs"
+
 # WHAT A SCREENSHOT ASKS THE DETAIL PANEL FOR. The panel's bottom half —
 # the note, the sd toggle, the button row — is laid out from `y0 + dh`,
 # so growing `dh` opens a band between the description and the note and
@@ -926,26 +929,44 @@ class World(ui.App):
         g.add(self.d_by)
 
         # WHERE it lands: internal flash is small on real Tulip
-        # hardware, so a mounted card gets a "to sd card" toggle on its
-        # own row above the buttons — the button row is full, and the
-        # first placement put this exactly under `close`. Absent
-        # entirely when there is no card, because a control that can
-        # only do nothing is worse than no control. Remembered through
-        # appdata: somebody with a card wants it every time.
-        self.dl_sd = None
-        if self._sd():
-            box = surfer.checkbox(x0 + 16, y0 + dh - 92)
-            box.value = bool(self.ui.load_data({}).get("dl_sd"))
-            box.callback = self._sd_toggled
-            g.add(box)
-            g.add(surfer.label("download to sd card", x0 + 52,
-                               y0 + dh - 88, C_DIM, ui.FONT_SMALL))
-            self.dl_sd = box
+        # hardware and is kept for settings, so a mounted card gets a
+        # "to sd card" toggle on its own row above the buttons — the
+        # button row is full, and the first placement put this exactly
+        # under `close`. ON by default on hardware (`_sd_on`), and
+        # remembered through appdata once somebody changes it. With no
+        # card the row is a WARNING instead, on hardware only: a control
+        # that can only do nothing is worse than no control, but a board
+        # filling its settings flash with programs deserves a sentence.
+        # Both are built and one is shown per open (`_sd_row`), because
+        # a card can come and go (`share`) while the panel exists.
+        self.dl_sd = surfer.checkbox(x0 + 16, y0 + dh - 92)
+        self.dl_sd.value = self._sd_on()
+        self.dl_sd.callback = self._sd_toggled
+        g.add(self.dl_sd)
+        self.dl_sd_label = surfer.label("download to sd card", x0 + 52,
+                                        y0 + dh - 88, C_DIM, ui.FONT_SMALL)
+        g.add(self.dl_sd_label)
+        self.d_nosd = surfer.label(NO_SD, x0 + 16, y0 + dh - 88, C_WARN,
+                                   ui.FONT_SMALL)
+        g.add(self.d_nosd)
+        self.d_nosd_text = ""       # what the warning row says, for tests
+        self._sd_row()
 
         g.hidden = True
         self.detail = g
         self.detail_open = False
         self.ui.add(g)
+
+    def _sd_row(self):
+        """The toggle when a card is mounted; the no-card warning on
+        hardware when none is; nothing on a desktop with no card."""
+        card = bool(self._sd())
+        self.dl_sd.node.hidden = not card
+        self.dl_sd_label.hidden = not card
+        self.d_nosd_text = NO_SD if (not card and worldnet.HARDWARE) else ""
+        self.d_nosd.hidden = not self.d_nosd_text
+        if card:
+            self.dl_sd.value = self._sd_on()
 
     def open_detail(self, i):
         if not 0 <= i < len(self.items):
@@ -958,6 +979,7 @@ class World(ui.App):
         if want != self.detail_has_shot:
             self.detail.destroy()
             self._build_detail(with_shot=want)
+        self._sd_row()
         self.detail_id = it["id"]
         self.d_name.set_text(_fit(it["name"], 34))
         ago = _ago(it.get("ts", 0))
@@ -1133,7 +1155,7 @@ class World(ui.App):
         # the bytes are in the air
         self._dl_dest = dest
         worldnet.fetch(self.detail_id, done=self._dl_landed, dest=dest,
-                       size=it.get("bytes"))
+                       size=it.get("bytes"), kind=it["kind"])
 
     def _dl_landed(self, r):
         it = self._item(self.detail_id)
@@ -2422,7 +2444,9 @@ class World(ui.App):
             return self.gmnote("%s is not on TULIP WORLD's board"
                                % _fit(self.game_app, 24))
         name = worldnet.safe_name(it["name"])
-        if not replace and self._exists(name):
+        dest = self._dest()
+        target = (dest.rstrip("/") + "/" + name) if dest else name
+        if not replace and self._exists(target):
             if run:
                 # already here — running it is what was asked for
                 return self.do_run(name, report=self.gmnote)
@@ -2433,7 +2457,9 @@ class World(ui.App):
                     else "downloading, then run ...")
         self._g_dl_replace = replace
         self._g_dl_run = run
-        worldnet.fetch(it["id"], size=it.get("bytes"),
+        self._g_dl_dest = dest
+        worldnet.fetch(it["id"], size=it.get("bytes"), kind=it["kind"],
+                       dest=dest,
                        done=lambda r, it=it: self._game_dl_landed(r, it))
 
     def _game_dl_landed(self, r, it):
@@ -2441,7 +2467,8 @@ class World(ui.App):
             return self.gmnote("could not: %s" % worldnet.why(r))
         try:
             ok, msg = worldnet.save(r, it["name"], it["kind"],
-                                    self._g_dl_replace)
+                                    self._g_dl_replace,
+                                    dest=self._g_dl_dest)
         except OSError as e:
             return self.gmnote("could not write it: %s" % e)
         self.gmnote(msg)
@@ -2663,12 +2690,19 @@ class World(ui.App):
         except ImportError:
             return None
 
+    def _sd_on(self):
+        """Does a download go to the card when there is one? What the
+        toggle last said; untouched, yes on hardware (the flash is for
+        settings) and no elsewhere."""
+        return bool(self.ui.load_data({}).get("dl_sd", worldnet.HARDWARE))
+
     def _dest(self):
-        """Where a download lands: the card when the toggle says so,
-        else None for the working directory."""
-        if self.dl_sd is not None and self.dl_sd.value:
-            return self._sd()
-        return None
+        """Where a download lands: the card when there is one and the
+        toggle says so, else None for the working directory. Read from
+        the saved answer rather than the checkbox, so the games tab's
+        downloads land where the detail panel's do."""
+        card = self._sd()
+        return card if card and self._sd_on() else None
 
     def _sd_toggled(self, v):
         d = self.ui.load_data({})

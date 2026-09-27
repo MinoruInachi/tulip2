@@ -40,6 +40,7 @@ this is the end that actually writes files.
 """
 
 import os
+import sys
 
 import net
 import prefs
@@ -246,7 +247,7 @@ def person(name, done=None):
     return net.get("%s/api/world/person/%s" % (SERVER, _q(name)), done=done)
 
 
-def fetch(item_id, done=None, dest=None, size=None):
+def fetch(item_id, done=None, dest=None, size=None, kind="file"):
     """The raw bytes, STAGED SOMEWHERE A CRASH CANNOT WRECK THE DRAWER.
 
     `dest` is the directory the item will land in (None for the working
@@ -280,6 +281,14 @@ def fetch(item_id, done=None, dest=None, size=None):
     rename where the stage shares its filesystem, a chunked copy or an
     untar where it does not — rather than for the whole download.
     """
+    # REFUSED BEFORE A BYTE MOVES when the disks cannot hold it -- see
+    # room_for(). Answered through `done` like any failure, so every
+    # caller's why(r) line says it.
+    short = room_for(size, kind, dest)
+    if short:
+        if done:
+            done(_Refused(short))
+        return None
     url = "%s/api/world/item/%d/download" % (SERVER, int(item_id))
     stage = _stage_dir(dest, size)
     if stage is None:
@@ -312,6 +321,92 @@ def _stage_dir(dest, size):
     if net.WEB or (size is not None and size <= RAM_STAGE_MAX):
         return None
     return dest if dest else "."
+
+
+# FREE SPACE, CHECKED BEFORE A DOWNLOAD STARTS. A download that runs a
+# disk out fails at the far end of a minute of wifi, half-written -- and
+# on the internal flash it takes the room settings need to save with it
+# (prefs.save catches its own error, so a full drawer is a machine that
+# quietly stops remembering). So the drawer is never filled past
+# FLASH_RESERVE: on hardware the flash is for settings and small things,
+# and the card is where programs belong.
+FLASH_RESERVE = 512 * 1024
+HARDWARE = sys.platform == "esp32"
+_statvfs = os.statvfs      # the seam a test replaces (os is immutable)
+
+
+def _volume(path):
+    """"card" if `path` is on the mounted SD card, else "flash" (the
+    drawer's filesystem -- the host's disk on a desktop)."""
+    card = _card()
+    if not card:
+        return "flash"
+    if not path.startswith("/"):
+        try:
+            path = os.getcwd().rstrip("/") + "/" + path
+        except OSError:
+            return "flash"
+    card = card.rstrip("/")
+    return "card" if path == card or path.startswith(card + "/") else "flash"
+
+
+def _free(path):
+    """Bytes free on `path`'s filesystem, or None when it cannot say."""
+    try:
+        s = _statvfs(path)
+    except (OSError, AttributeError):
+        return None
+    return s[0] * s[3]
+
+
+def _mb(n):
+    return "%d.%d MB" % (n // 1048576, (n % 1048576) * 10 // 1048576)
+
+
+def room_for(size, kind="file", dest=None):
+    """None when a `size`-byte download of `kind` fits, else a sentence.
+
+    Counts what fetch() and save() will actually hold, per filesystem:
+    the body wherever it is staged (the card when one is mounted, memory
+    for a small one with no card, else the destination), plus what
+    lands in the destination. A FILE staged beside its target is one
+    rename, so one copy; a FOLDER is untarred while the archive is still
+    on the disk, so a card that is both stage and destination holds it
+    twice. Five percent and 64 KB of slack for cluster rounding and the
+    tar headers. An unknown size, the web build (IndexedDB has no
+    statvfs worth asking) and a filesystem that will not say all pass:
+    the check can refuse a download, never invent a reason to."""
+    if not size or net.WEB:
+        return None
+    body = size + size // 20 + 65536
+    target = dest or "."
+    stage = _stage_dir(dest, size)
+    need = {}                  # volume -> [a path on it, bytes]
+
+    def add(path, n):
+        v = _volume(path)
+        if v in need:
+            need[v][1] += n
+        else:
+            need[v] = [path, n]
+    add(target, body)
+    if stage is not None and (kind == "folder"
+                              or _volume(stage) != _volume(target)):
+        add(stage, body)
+    for v in ("card", "flash"):
+        if v not in need:
+            continue
+        path, n = need[v]
+        free = _free(path)
+        if free is None:
+            continue
+        keep = FLASH_RESERVE if v == "flash" else 0
+        if n + keep > free:
+            where = ("the SD card" if v == "card" else
+                     "the internal flash" if HARDWARE else "the disk")
+            return "not enough room on %s: needs %s, %s free" % (
+                where, _mb(n + keep), _mb(max(0, free)))
+    return None
 
 
 def shot_url(item_id):

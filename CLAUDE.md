@@ -8300,6 +8300,25 @@ raises UnicodeError from `os.listdir`, and the launcher now steps past
 it (the VFS root hands back str names even for a bytes path, so listing
 by bytes does not help at `/`) and says the directory is damaged.
 
+**PROGRAMS GO ON THE CARD, AND A DOWNLOAD THAT DOES NOT FIT NEVER
+STARTS** (2026-09-27). The internal flash is kept for settings, so on
+hardware (`worldnet.HARDWARE`, esp32) the world app's "download to sd
+card" is ON until somebody turns it off (`dl_sd` in its appdata,
+defaulting to HARDWARE), the games tab lands in the same place, and a
+board with no card shows "Please use an SD card to store programs" in
+the toggle's row. `worldnet.room_for(size, kind, dest)` is checked in
+`fetch()` before a byte moves, and a refusal comes back through `done`
+as a `_Refused`, so all three callers (the detail panel, the games tab,
+`world.download` at the prompt) say it with no code of their own. It
+counts each filesystem once for what it will hold: the stage (the card
+whenever one is mounted, so a download to the flash still needs room on
+the card) and the destination, a folder TWICE where the tar is expanded
+on the disk it sits on; 5% + 64 KB of slack, and `FLASH_RESERVE`
+(512 KB) left free on the flash so settings can still save. Unknown
+size, the web build and a statvfs that will not answer all pass:
+the check may refuse a download, never invent a reason to.
+`worldnet._statvfs` is the seam a test replaces.
+
 **A download `fs.sync()`s.** Same care `appdata.save` takes: tulip.py
 flushes on a 120-frame divider, and downloading something and then
 closing the tab is an ordinary way to end a session.
