@@ -7,7 +7,9 @@ chosen, in that land's own palette, and a piece is dragged from the
 list onto the map.
 
 On the map: a tap stamps the piece selected in the list (tap an entry
-to select it, tap it again to let go); dragging a placed piece moves it,
+to select it, tap it again to let go); a tap on a placed tile turns it a
+quarter turn clockwise (with nothing selected, or that same tile);
+dragging a placed piece moves it,
 and dragging it off the map removes it; dragging empty space, the
 arrows or the d-pad scroll. SAVE & EXIT (or Esc) keeps it for the next
 visit, in the app's own saved data beside the journal. PLAY saves too,
@@ -125,8 +127,9 @@ class Factory:
         self.vw = self.view // self.S      # the window, in 1x pixels
         d = game.ui.load_data({}).get("factory") or {}
         self.tiles = {}
-        for x, y, t, n in d.get("tiles", ()):
-            self.tiles[(x, y)] = (t, n)
+        for rec in d.get("tiles", ()):   # [x, y, tile, land(, turns)]
+            self.tiles[(rec[0], rec[1])] = (rec[2], rec[3],
+                                            rec[4] if len(rec) > 4 else 0)
         self.land_n = d.get("land", 1)
         self.camx, self.camy = d.get("cam", ((MAP_W * 16 - self.vw) // 2,
                                              (MAP_H * 16 - self.vw) // 2))
@@ -298,10 +301,11 @@ class Factory:
         img = art.image(info["art"][KINDS.index(kind)])
         return img, self.M.src(kind_frame(code) if kind == "e" else code)
 
-    def show_ghost(self, what):
+    def show_ghost(self, what, turns=0):
         img, src = self.art_of(*what)
         self.ghost.set_image(img)
         self.ghost.set_src(*src)
+        self.ghost.rot = 90 * turns
         self.ghost.hidden = False
 
     def move_ghost(self, x, y):
@@ -310,10 +314,21 @@ class Factory:
 
     # --- the map ---------------------------------------------------------
 
-    def tile_rows(self, t, n):
+    def tile_rows(self, t, n, turns=0):
         """Tile t in land n's palette: 16 rows of 1x RGB565 bytes, built
-        from tiles.bin the way the game builds its maps."""
+        from tiles.bin the way the game builds its maps, turned `turns`
+        quarter turns clockwise."""
         info = land(self.M, n)
+        if turns:
+            key = (t, turns)
+            rows = info["rows"].get(key)
+            if rows is None:
+                rows = self.tile_rows(t, n, turns - 1)
+                # clockwise: new (x, y) is old (y, 15 - x)
+                rows = info["rows"][key] = [
+                    b"".join(rows[15 - x][y * 2:y * 2 + 2]
+                             for x in range(16)) for y in range(16)]
+            return rows
         rows = info["rows"].get(t)
         if rows is None:
             px = info["px"]
@@ -430,9 +445,10 @@ class Factory:
                         t = grab[1]
                         what = (t[2], t[3], t[4])
                         t[5].hidden = True
+                        self.show_ghost(what)
                     else:
-                        what = ("t",) + self.tiles[grab[1]]
-                    self.show_ghost(what)
+                        t, n, r = self.tiles[grab[1]]
+                        self.show_ghost(("t", t, n), r)
                 else:
                     self.mode = "pan"
             if self.mode == "carry":
@@ -445,16 +461,21 @@ class Factory:
             if self.mode == "carry":
                 self.ghost.hidden = True
                 self.todo.append(("move", grab, x, y))
-            elif self.mode is None and self.sel and cell:
-                self.todo.append(("stamp", self.sel, cell))
+            elif self.mode is None and cell:
+                placed = self.tiles.get(cell)
+                if placed and (not self.sel or self.sel == ("t",) + placed[:2]):
+                    self.todo.append(("turn", cell))
+                elif self.sel:
+                    self.todo.append(("stamp", self.sel, cell))
             self.fdown = self.mode = None
 
     def put(self, what, cell):
         kind, code, n = what
         x, y = cell
         if kind == "t":
-            if self.tiles.get(cell) != (code, n):
-                self.tiles[cell] = (code, n)
+            placed = self.tiles.get(cell)
+            if placed is None or placed[:2] != (code, n):
+                self.tiles[cell] = (code, n, 0)
                 self.paint(x, y)
         else:
             self.add_thing(kind, code, n, x, y)
@@ -470,6 +491,12 @@ class Factory:
                 self.put(job[1], cell)
         elif op == "stamp":
             self.put(job[1], job[2])
+        elif op == "turn":
+            placed = self.tiles.get(job[1])
+            if placed is not None:
+                t, n, r = placed
+                self.tiles[job[1]] = (t, n, (r + 1) % 4)
+                self.paint(*job[1])
         elif op == "move":
             (what, ref), cell = job[1], self.cell_at(job[2], job[3])
             if what == "thing":
@@ -536,7 +563,7 @@ class Factory:
         L.PALETTE, L.PALETTE_WORDS = src.PALETTE, list(src.PALETTE_WORDS)
         L.PAL_STATES = src.PAL_STATES[:1]
         grid = [bytearray(bytes((M.FLOOR,)) * MAP_W) for _ in range(MAP_H)]
-        for (x, y), (t, n) in self.tiles.items():
+        for (x, y), (t, n, r) in self.tiles.items():
             grid[y][x] = t
         L.GRID = tuple(bytes(r) for r in grid)
         L.ACTORS, L.ACTOR_ART, L.OVERLAYS, L.ITEM_ART = [], [], [], {}
@@ -562,7 +589,8 @@ class Factory:
         d = self.g.ui.load_data({})
         d["factory"] = {
             "land": self.land_n, "cam": [self.camx, self.camy],
-            "tiles": [[x, y, t, n] for (x, y), (t, n) in self.tiles.items()],
+            "tiles": [[x, y, t, n, r]
+                      for (x, y), (t, n, r) in self.tiles.items()],
             "things": [t[:5] for t in self.things]}
         self.g.ui.save_data(d)
 

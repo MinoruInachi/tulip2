@@ -773,7 +773,7 @@ cells from the start, drawn from `FACTORY_ICON` in main.py (a pixel
 string, so no ripped art). Walking onto it opens `game/factory.py`; the
 game is paused under it and SAVE & EXIT (or Esc) puts him on 4,4 facing
 down. What was built is in the app's saved data under `factory`, beside
-the journal (`{"land", "cam", "tiles": [[x, y, tile, land]], "things":
+the journal (`{"land", "cam", "tiles": [[x, y, tile, land, turns]], "things":
 [[x, y, "e"|"i", kind|code, land]]}`). A quit while it is up saves too
 (the `closing` hook).
 
@@ -791,6 +791,15 @@ the journal (`{"land", "cam", "tiles": [[x, y, tile, land]], "things":
 - Drag from a list onto the map; tap an entry to select it and tap the
   map to stamp it; drag a placed piece to move it and off the map to
   remove it; drag empty space, the arrows or the d-pad to scroll.
+- A TAP on a placed tile turns it a quarter turn clockwise -- with
+  nothing selected, or with that same tile selected; with anything else
+  selected the tap stamps as before (an enemy onto a wall, a new tile
+  over an old one). The turn is the tile's fifth field (0..3; a save
+  without it reads as 0) and lives only in the PICTURE: the grid keeps
+  the tile's code, so what a cell lets you walk on does not change, and
+  a cell the game repaints (a shot changing it) comes back unturned.
+  Turned rows are built from the flat ones and cached per (tile, turns);
+  a carried turned tile's ghost wears `sprite.rot`.
 - The d-pad that walked him onto the gate is still held when the
   factory opens: it pans only after it has been let go once.
 - PLAY saves and hands the map to load_level as level 99

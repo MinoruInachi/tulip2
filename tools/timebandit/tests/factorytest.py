@@ -92,6 +92,22 @@ def moves(F):
     check(len(F.tiles) == 3, "three tiles placed (%d)" % len(F.tiles))
     check(len(F.things) == 2, "an enemy and an item placed (%d)" % len(F.things))
     check(F.sel is None, "the second tap let the selection go")
+    tap(at(F, c))                                      # nothing selected:
+    tap(at(F, c))                                      # two quarter turns
+    run_steps(lambda: turned(F))
+
+
+def turned(F):
+    c = F.c
+    t, n, r = F.tiles[c]
+    check(r == 2, "two taps on a placed tile turn it twice (%d)" % r)
+    rows, st = F.tile_rows(t, n, r), F.map_img.stride
+    o = c[1] * 16 * st + c[0] * 32
+    drawn = [bytes(F.mv[o + y * st:o + y * st + 32]) for y in range(16)]
+    check(drawn == rows, "the map shows it turned")
+    flat = F.tile_rows(t, n)
+    check(rows[0][:2] == flat[15][30:32] and rows[15][30:32] == flat[0][:2],
+          "a half turn is the tile upside down")
     drag(at(F, (c[0], c[1] + 1)), at(F, (c[0] + 3, c[1] + 3)))   # carry the enemy
     drag(at(F, (c[0] + 2, c[1])), (F.vx + F.view + 150, 300))   # a tile off the map
     cam = (F.camx, F.camy)
