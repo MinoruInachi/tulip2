@@ -98,6 +98,16 @@ PORTED = (("THE TIMEGATES", 0, 1), ("THE SENTINEL", 13, 16),
 # opens the editor; leaving it puts him on the cell below, facing down
 FACTORY_CELL = (4, 3)
 FACTORY_LEVEL = 99       # the level number a factory map plays as
+# THE END (level 17, after the journal's letter): a sunset over the
+# bandit, played by the level's tick script, then a new game. The ST
+# shows it full screen, 20x12 cells from unit (0, 8) with no panel
+# ($29858, $28ee6, $2a896); at the port's 3x that is 576 rows, so the
+# foot of the grass is cut to fit: 80 x 45 units
+END_LEVEL = 17
+END_VIEW = (80, 45)
+END_CAM = (0, 8)
+END_FROZEN = 20000       # $4a: he watches, and does not walk
+GAME_OVER_WAIT = 20      # ticks from op $2B to the game's end ($27e3c)
 # its picture, the port's own: a saw-tooth roof, a smoking chimney, lit
 # windows -- one character a pixel
 FACTORY_ICON = (
@@ -503,6 +513,10 @@ class Timebandit(ui.App):
         self.stage = surfer.group(self.vx, self.vy)
         self.stage.set_clip(VIEW_PX, VIEW_PX)
         self.ui.add(self.stage)
+        self.home = (self.vx, self.vy)
+        self.vw = self.vh = VIEW     # the view, in units: THE END's is wider
+        self.live = None            # THE END's own sprite atlas
+        self.over_at = 0            # op $2B: the tick the game ends at
 
         def pool(n):
             out = []
@@ -551,6 +565,9 @@ class Timebandit(ui.App):
         self.edit_btn.callback = lambda _: self.ui.soon(self.edit_factory)
         self.edit_btn.node.hidden = True
         self.ui.add(self.edit_btn)
+        # what THE END hides: the ST draws no panel there ($2a896)
+        self.chrome = [self.panel.logo_sprite, self.panel.sprite,
+                       self.pos_label, self.msg, dbg.node]
         self.build_debug()
 
         self.text = TextScreen(self.ui)
@@ -678,7 +695,13 @@ class Timebandit(ui.App):
         self.pal_words = self.pal_mods.setdefault(L.PALETTE,
                                                   list(L.PALETTE_WORDS))
         self.pal_sfx = self.pal_state()
+        self.frame_view(n)
         self.load_art()
+        old_live = self.live
+        self.live = None
+        if n == END_LEVEL:
+            self.live = LiveSprites(self.L, self.pal_words)
+            self.sprites = self.live.img
         self.grid = [bytearray(r) for r in L.GRID]
         for i, (name, lvl, count) in enumerate(PORTED):
             if lvl == n:
@@ -735,8 +758,13 @@ class Timebandit(ui.App):
             s.set_image(self.sprites)
         for s in self.actor_pool + self.shot_pool:
             s.hidden = True
+        if old_live:
+            old_live.img.destroy()      # nothing draws from it now
         self.actors = []
-        self.free = list(self.actor_pool)
+        # handed out bottom first, so an actor spawned later draws over
+        # one spawned earlier: THE END's horizon (kind 132) is spawned
+        # after the sun it hides as it sets
+        self.free = list(reversed(self.actor_pool))
         # every actor the LEVEL places is never despawned: the loader
         # sets bit 5 of $2f on it ($2963c) whatever its type says. Hatari,
         # UNDERWORLD ARENA 1A: all sixteen kind-102s (type flags 0) still
@@ -790,12 +818,34 @@ class Timebandit(ui.App):
         self.moving = False
         self.step = 0
         self.camx = self.camy = 0
+        self.over_at = 0
+        if n == END_LEVEL:
+            self.frozen = END_FROZEN
         self.follow(force=True)
         self.item_imgs = getattr(L, "ITEM_ART", {})
         self.edit_btn.node.hidden = n != FACTORY_LEVEL
         self.show_items()
         self.hud()
         self.draw()
+
+    def frame_view(self, n):
+        """The view's size and place for level n: the usual square, or
+        THE END's full screen, centred, with the panel hidden."""
+        end = n == END_LEVEL
+        self.vw, self.vh = END_VIEW if end else (VIEW, VIEW)
+        if end:
+            x = (W - self.vw * UNIT) // 2
+            y = (H - self.vh * UNIT) // 2
+        else:
+            x, y = self.home
+        self.vx, self.vy = x, y
+        for n_ in [self.map] + self.cyc_pool + [self.stage]:
+            n_.x_pos, n_.y_pos = x, y
+        self.stage.set_clip(self.vw * UNIT, self.vh * UNIT)
+        for c in self.chrome:
+            c.hidden = end
+        if not end:
+            self.panel.shown = None      # it was hidden: draw it again
 
     def pal_state(self):
         """The baked palette state closest to what the scripts have set."""
@@ -899,6 +949,19 @@ class Timebandit(ui.App):
     def repaint(self):
         """After op $11: if the palette now matches another baked state,
         swap every picture over to it."""
+        if self.live:
+            # THE END steps through a palette a VBL at a time: the map is
+            # built again and its sprites repainted, in place
+            old = self.map_img
+            self.map_img = self.build_level(
+                [bytes((c & 0xFF, c >> 8)) for c in
+                 (st_rgb(v) for v in self.pal_words)], 2)
+            self.map.set_image(self.map_img)
+            old.destroy()
+            self.live.paint(self.pal_words)
+            for s in self.actor_pool + self.shot_pool + [self.bandit]:
+                s.damage()
+            return
         sfx = self.pal_state()
         if sfx == self.pal_sfx:
             return
@@ -1254,6 +1317,10 @@ class Timebandit(ui.App):
             elif op == 0x17:
                 return
             elif op in (0x0B, 0x1B, 0x2B):
+                if op == 0x2B and not self.over_at:
+                    # $26f4a: both players done -- the game ends a moment
+                    # later ($27e3c counts 20 ticks)
+                    self.over_at = self.tick_n + GAME_OVER_WAIT
                 return
             elif op in (0x1A, 0x29):
                 self.end_script()
@@ -1746,7 +1813,7 @@ class Timebandit(ui.App):
         m = Actor(kind, ux, uy, self.free.pop())
         m.sprite.set_image(self.sprites)    # a factory map lends others
         m.dir = d & 3
-        m.step = t[3] or 1
+        m.step = t[3]           # 0 stands still: THE END's stars ($29c8c)
         m.flags = t[4]
         m.hp = t[7] if t[4] & F_HP else 0
         if t[4] & F_FOLLOW and self.actors:
@@ -1786,8 +1853,8 @@ class Timebandit(ui.App):
                 continue
             if m.cool:
                 m.cool -= 1
-            inside = (self.camx - 4 <= m.ux < self.camx + VIEW
-                      and self.camy - 4 <= m.uy < self.camy + VIEW)
+            inside = (self.camx - 4 <= m.ux < self.camx + self.vw
+                      and self.camy - 4 <= m.uy < self.camy + self.vh)
             m.unseen = 0 if inside else m.unseen + 1
             if m.unseen >= UNSEEN_LIMIT and not m.flags & F_STAYS:
                 self.remove(m)               # long off screen ($29b20)
@@ -1829,6 +1896,9 @@ class Timebandit(ui.App):
                     else:
                         m.dir = self.rng() & 3
             d = m.dir
+            if not m.step:
+                m.e = (m.e + 1) & 7          # a speed of 0 moves not at all
+                continue
             if (m.ux % 4 == 0 if d in (1, 3) else m.uy % 4 == 0):
                 if self.actor_blocked(m, m.ux // 4 + DX[d],
                                       m.uy // 4 + DY[d], d):
@@ -1908,6 +1978,21 @@ class Timebandit(ui.App):
                     self.game_over()
                     return
 
+    def new_game(self):
+        """What the ST's title and '1' give after THE END: everything
+        starts again ($25406), the lands open, the journal empty."""
+        self.vars = [0] * 256
+        self.visits, self.completed = {}, {}
+        self.hub_leaves = 0
+        self.pal_mods, self.item_strs = {}, {}
+        self.invuln = self.frozen = self.treasure_bonus = 0
+        self.rating = T.HUD["start_rating"]
+        self.rank = T.HUD["start_rank"]
+        self.mult = T.HUD["ranks"][self.rank][2]
+        self.score, self.lives, self.keys = 0, LIVES, 0
+        self.end_script()
+        self.load_level(0, 0, 5, 5)
+
     def game_over(self):
         self.lives = LIVES
         self.score = 0
@@ -1952,8 +2037,11 @@ class Timebandit(ui.App):
     # --- drawing ------------------------------------------------------------
 
     def follow(self, force=False):
-        mx = self.L.W * 4 - VIEW
-        my = self.L.H * 4 - VIEW
+        if self.level == END_LEVEL:
+            self.camx, self.camy = END_CAM
+            return
+        mx = self.L.W * 4 - self.vw
+        my = self.L.H * 4 - self.vh
         cx, cy = self.camx, self.camy
         if force:
             cx = self.ux - VIEW // 2
@@ -1972,14 +2060,14 @@ class Timebandit(ui.App):
     def place(self, s, ux, uy):
         x = (ux - self.camx) * UNIT
         y = (uy - self.camy) * UNIT
-        if -CELL < x < VIEW_PX and -CELL < y < VIEW_PX:
+        if -CELL < x < self.vw * UNIT and -CELL < y < self.vh * UNIT:
             s.x_pos, s.y_pos = x, y
             return True
         return False
 
     def lend_patches(self):
         x0, y0 = self.camx // 4, self.camy // 4
-        x1, y1 = (self.camx + VIEW) // 4, (self.camy + VIEW) // 4
+        x1, y1 = (self.camx + self.vw) // 4, (self.camy + self.vh) // 4
         for cell in list(self.patches):
             x, y = cell
             if not (x0 <= x <= x1 and y0 <= y <= y1):
@@ -2001,7 +2089,7 @@ class Timebandit(ui.App):
 
     def lend_items(self):
         x0, y0 = self.camx // 4, self.camy // 4
-        x1, y1 = (self.camx + VIEW) // 4, (self.camy + VIEW) // 4
+        x1, y1 = (self.camx + self.vw) // 4, (self.camy + self.vh) // 4
         for cell in list(self.item_sprites):
             x, y = cell
             if not (x0 <= x <= x1 and y0 <= y <= y1):
@@ -2023,9 +2111,10 @@ class Timebandit(ui.App):
             s.hidden = not self.place(s, x * 4, y * 4)
 
     def draw(self):
-        self.map.set_src(self.camx * 4, self.camy * 4, VIEW * 4, VIEW * 4)
+        vw, vh = self.vw * 4, self.vh * 4
+        self.map.set_src(self.camx * 4, self.camy * 4, vw, vh)
         for m, img, row in self.cyc:
-            m.set_src(self.camx * 4, self.camy * 4, VIEW * 4, VIEW * 4)
+            m.set_src(self.camx * 4, self.camy * 4, vw, vh)
         self.lend_patches()
         self.lend_items()
         for s, gx, gy in self.gates:
@@ -2071,6 +2160,12 @@ class Timebandit(ui.App):
 
     def tick(self):
         self.tick_n += 1
+        if self.over_at and self.tick_n >= self.over_at:
+            if self.level == END_LEVEL:
+                self.new_game()             # the ST goes to its title
+            else:
+                self.game_over()
+            return
         if self.cyc:
             self.cyc_phase = (self.cyc_phase + 1) % 12   # $24c66, 2 a step
             self.retint()
@@ -2140,6 +2235,73 @@ class Timebandit(ui.App):
 
     typed = None
     type_at = (0, 0)
+
+
+_SPRITES = []            # sprites.bin once: 316 frames x 256 indices
+
+
+class LiveSprites:
+    """THE END's sprite atlas, painted from sprites.bin in the palette of
+    the moment. Its script steps the palette a few ticks apart through a
+    sunset, and a baked atlas per step would be 3 MB each, so the frames
+    this level can show -- the bandit's, his shots', and every kind its
+    script spawns -- are painted into one atlas (the baked layout, 20
+    frames a row at the art's scale) and painted again in place when the
+    palette moves. ARGB bytes are probed off a pixel rather than assumed."""
+
+    def __init__(self, L, words):
+        if not _SPRITES:
+            _SPRITES.append(art.load("sprites.bin"))
+        self.data = _SPRITES[0]
+        n = len(self.data) // 256
+        self.img = surfer.image_new(20 * CELL, (n + 19) // 20 * CELL, True)
+        self.mv = memoryview(self.img)
+        frames = set(range(18)) | set(range(SHOT_FRAME, SHOT_FRAME + 8))
+        for k in script_kinds(L):
+            t = T.TYPES[k]
+            frames.update(t[0] + f for f in T.ANIMS[t[2]] if f != 255)
+        self.frames = sorted(f for f in frames if f < n)
+        self.px = {}
+        self.paint(words)
+
+    def argb(self, c):
+        b = self.px.get(c)
+        if b is None:
+            one = surfer.image_new(1, 1, True)
+            one.fill(c, 0, 0, 1, 1)
+            b = self.px[c] = bytes(memoryview(one)[:4]) * S
+            one.destroy()
+        return b
+
+    def paint(self, words):
+        pal = [self.argb(st_rgb(v)) for v in words] + [bytes(4 * S)] * 240
+        clear = bytes(4 * S)
+        st, d, mv = self.img.stride, self.data, self.mv
+        for f in self.frames:
+            x0 = (f % 20) * CELL * 4
+            o = (f // 20) * CELL * st + x0
+            b = f * 256
+            for y in range(16):
+                row = b"".join(clear if c == 255 else pal[c]
+                               for c in d[b + y * 16:b + y * 16 + 16])
+                for _ in range(S):
+                    mv[o:o + CELL * 4] = row
+                    o += st
+        self.img.flush()
+
+
+def script_kinds(L):
+    """Every actor kind a level's scripts spawn (ops $22..$25)."""
+    code, pc, out = L.SCRIPTS, 0, set()
+    while pc < len(code):
+        op = code[pc]
+        n = T.OP_LEN[op] if op < len(T.OP_LEN) else -1
+        if n < 0 or op in (0x00, 0x01, 0x03, 0x0C):
+            break                    # text: THE END's script has none
+        if 0x22 <= op <= 0x25 and code[pc + 1] < len(T.TYPES):
+            out.add(code[pc + 1])
+        pc += 1 + n
+    return out
 
 
 def pad20(b):

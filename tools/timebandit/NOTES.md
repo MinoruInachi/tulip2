@@ -761,10 +761,50 @@ var 55, the Hermit's lasting tally) and counts what a step did.
   script 23's wait: the security door and Lt. Moore share a cell). A
   text's control codes can hold a 0 (a cursor move to column 0), so read
   a transcript off what is drawn, not up to the first NUL.
-- NOT IN THE PORT: the ending's "The End" scene. The journal's ending
-  exits by record 0 to LEVEL 17 (the ST has $24756 == $11 tests all over
-  the engine for it), which export.py never exports; the port says the
-  gate is not ported.
+- THE END is ported now: see its own section below.
+
+## THE END (level 17), ported 2026-09-28
+
+Reached from the journal once vars 9..24 are all closed (the hub's setup
+sets var 43): the page says PRESS ESCAPE instead of offering S/L, Escape
+shows the letter from Bill Dunlevy & Harry Lafnear, and Escape again
+exits by hub record 0 to LEVEL 17 at 7,10. Watched in Hatari
+(`hatari/seq_end.py`: the vars poked, warped onto the sign; Escape is
+scancode `'01'` -- a bare `1` is the CHARACTER 1): a bright sky over the
+grass, the sun sinking, the sky through red to night, stars fading in,
+the moon rising and crossing, and the title about 20 s later.
+
+- It is ALL the level's tick script, in ops the port already had: var
+  16 counts ticks (+= var 254, 1); at 96, 99, ..., 126 op $11 steps the
+  palette through the sunset; at 129 night, and stars (kinds 133/134,
+  op $23 fade-in) at 129, 132, 135, 138, with the moon (kind 4) from
+  6,9 and nine kind 9s out along row 0; at 383 op $2B.
+- The engine's level-17 cases ($24756 == $11): the view is 20x12 cells
+  from unit (0, 8) with no panel ($29858 table $2b804, $28ee6, $2a896);
+  the bandit's $4a (no steering) is 20000 ticks; no rank ($2a716), no
+  artifact pickup display, no player 2 ($261ee). The port shows 80x45
+  units centred, the foot of the grass cut to fit 546 rows at 3x.
+- Kind 132 is a HORIZON: a patch of grass at 14,9 in front of the
+  setting sun, and another at 6,9 in front of the rising moon. Its type
+  speed is 0, and speed 0 moves not at all ($29c8c `beq $29d48` over the
+  whole direction switch) -- the port used to make it 1, so the stars
+  and horizons wandered; kinds 132-134 are the only ones spawned with 0.
+  It also has to draw OVER the sun it hides, so actor sprites are now
+  handed out bottom first (a later spawn draws on top).
+- Op $2B ($26f4a) sets both players' status to 1; $27e3c counts 20
+  ticks of that and ends the game -- in level 17 without the GAME OVER
+  text -- to the high scores and the title. The port starts a new game
+  at the hub (`new_game`), everything reset. Anywhere else $2B would go
+  to the port's game_over.
+- The palette: the sunset is 16 palette steps, and a baked atlas set is
+  ~8 MB decoded, so level 17 is recoloured LIVE -- the map rebuilt from
+  tiles.bin in the current words, and `LiveSprites` paints the frames it
+  can show (the bandit, his shots, every kind its script spawns) from
+  `sprites.bin` (every frame's indices, 255 = see-through, written by
+  export.py) into one atlas, again in place on each step.
+- tests/theend.py goes the real way in (gates closed, the journal,
+  Escape twice), photographs the moments Hatari did (TB_SHOTS=dir), and
+  checks the new game after.
 
 ## BANDIT STUDIO (the port's own, not the ST's)
 

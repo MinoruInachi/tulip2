@@ -431,13 +431,22 @@ def main():
     # the hub; every variant of each land ported
     levels = [(0, [0]), (13, range(16)), (10, range(16)), (12, range(16)),
               (7, range(16)), (1, range(16)), (2, range(16)), (3, range(16)), (4, range(16)), (5, range(16)),
-              (6, range(16)), (8, range(16)), (9, range(16)), (11, range(16)), (14, range(16)), (15, range(16)), (16, range(16))]
+              (6, range(16)), (8, range(16)), (9, range(16)), (11, range(16)), (14, range(16)), (15, range(16)), (16, range(16)),
+              (17, [0])]    # THE END: the sunset after the journal's letter
     open(os.path.join(outdir, "tbdata.py"), "w").write(shared_module(img))
     # every tile's 256 palette indices: what the game builds a level's
     # map and its colour-cycle masks from
     with open(os.path.join(outdir, "tiles.bin"), "wb") as f:
         for t in range(256):
             f.write(bytes(c for row in img.tile_indices(t) for c in row))
+    # every sprite frame's palette indices, 255 where its mask is clear:
+    # THE END recolours its sprites as its palette steps, the one level
+    # whose script walks through more palettes than it is worth baking
+    with open(os.path.join(outdir, "sprites.bin"), "wb") as f:
+        for i in range(N_FRAMES):
+            idx, mask = sprite_cell(img, i)
+            f.write(bytes(255 if (mask[y] >> (15 - x)) & 1 else idx[y][x]
+                          for y in range(16) for x in range(16)))
     if not MAPS:
         # what earlier exports wrote and the game no longer loads
         for f in os.listdir(outdir):
