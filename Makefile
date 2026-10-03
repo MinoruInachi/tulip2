@@ -238,7 +238,7 @@ $(AMY_KWMAP): tools/gen_amy_kwmap.py amy/amy/__init__.py
 # why one, and for where a THIRD-PARTY app's icon comes from instead).
 # Kenney art, stand-ins; tools/pnglite.py is the shared codec.
 APP_ICONS := build/gen/app_icons.py
-$(APP_ICONS): tools/gen_app_icons.py tools/pnglite.py
+$(APP_ICONS): tools/gen_app_icons.py tools/pnglite.py tools/gen_icon.py
 	@mkdir -p build/gen
 	python3 tools/gen_app_icons.py assets/kenney-picks > $@
 

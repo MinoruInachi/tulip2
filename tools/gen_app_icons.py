@@ -91,18 +91,20 @@ def draw_terminal():
 
 
 # friend's icon is DRAWN, and it is the machine's own mark being
-# friendly: the taskbar tulip (assets/tulip_logo.png) with the centre
+# friendly: the app icon's tulip (tools/gen_icon.py) with the centre
 # petal recoloured to friend's Workbench blue and given a face — two big
 # eyes and a smile — and the two outer petals thrown up, waving. The
-# side petals keep the mark's own lilac and yellow so it still reads as
-# THE tulip; only the centre changed clothes. Same bargain as the
+# side petals and the outline are READ from gen_icon's constants, so it
+# still reads as THE tulip when that one is restyled; only the centre
+# changed clothes. Same bargain as the
 # terminal above: drawn big (512, a 1000-unit space) with hard edges,
 # and the box-filter downscale antialiases every curve for free.
 FRIEND_N = 512
-FRIEND_INK = (48, 46, 48)        # the mark's charcoal outline, sampled
-FRIEND_BODY = (58, 108, 216)     # Workbench blue (the mark's red went)
-FRIEND_LILAC = (234, 168, 255)   # the mark's own left petal
-FRIEND_YELLOW = (247, 237, 0)    # ...and its right
+import gen_icon                  # beside this file, so on sys.path[0]
+FRIEND_INK = gen_icon.INK        # the mark's own outline
+FRIEND_BODY = (58, 108, 216)     # Workbench blue (the mark's violet went)
+FRIEND_LEFT = gen_icon.LEFT      # the mark's own left petal
+FRIEND_RIGHT = gen_icon.RIGHT    # ...and its right
 
 
 def _bez(p0, p1, p2, p3, n=28):
@@ -182,12 +184,12 @@ def draw_friend():
                  ("c", (260, 700), (130, 540), (110, 290)),
                  ("c", (300, 370), (420, 540), (480, 660)))
     _fill(px, n, _grow(left, 1.22), FRIEND_INK)
-    _fill(px, n, left, FRIEND_LILAC)
+    _fill(px, n, left, FRIEND_LEFT)
     right = _path(("m", (530, 740)),
                   ("c", (740, 700), (870, 500), (900, 210)),
                   ("c", (705, 320), (580, 520), (520, 660)))
     _fill(px, n, _grow(right, 1.22), FRIEND_INK)
-    _fill(px, n, right, FRIEND_YELLOW)
+    _fill(px, n, right, FRIEND_RIGHT)
 
     # the body: the centre teardrop, outline then inset
     body = _path(("m", (500, 120)),
