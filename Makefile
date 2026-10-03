@@ -218,12 +218,11 @@ $(PIPES_ASSETS): tools/gen_pipes.py tools/pnglite.py
 	@mkdir -p build/gen
 	python3 tools/gen_pipes.py "$(PIPES_DIR)" > $@
 
-# The task bar's two square buttons: tulip.computer's mark (vendored in
-# assets/, NOT fetched -- a build that reaches the network is a build that
-# fails on a train) and a Kenney CRT for the REPL. Same stdlib-only rule
-# as the cards.
+# The task bar's two square buttons: the app icon's own flower (drawn by
+# tools/gen_icon.py, so the bar and the Dock are one picture) and a Kenney
+# CRT for the REPL. Same stdlib-only rule as the cards.
 TASKBAR_ASSETS := build/gen/taskbar_assets.py
-$(TASKBAR_ASSETS): tools/gen_taskbar_icons.py assets/tulip_logo.png
+$(TASKBAR_ASSETS): tools/gen_taskbar_icons.py tools/gen_icon.py
 	@mkdir -p build/gen
 	python3 tools/gen_taskbar_icons.py assets/kenney-picks > $@
 
