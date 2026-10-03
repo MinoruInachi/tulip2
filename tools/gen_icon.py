@@ -4,9 +4,17 @@
     python3 tools/gen_icon.py build/gen/tulip2.iconset
     iconutil -c icns build/gen/tulip2.iconset -o build/gen/tulip2.icns
 
-The icon is CODE rather than a binary blob in the tree: it is a handful
-of bezier petals over the console's purple, so it can be re-cut at any
+The icon is CODE rather than a binary blob in the tree: it is three
+bezier petals with a thick black outline, so it can be re-cut at any
 size, restyled by editing three colours, and diffed like anything else.
+
+It is tulipcc's own mark redrawn -- the same bud, three petals and a
+heavy outline on a transparent ground, no tile and no stem -- in
+purples where tulipcc's wore pink, red and yellow. The outline is what
+makes the shape read at 16 px, and the three petals hold apart because
+they are three DIFFERENT purples (lilac, violet, orchid) rather than one
+purple shaded; a single hue in three tones collapses to a blob at Dock
+size, which is what the first tulip2 icon did.
 
 Stdlib only (there is no PIL on the build machines), so this carries a
 small scanline filler: flatten each cubic to a polyline, then for every
@@ -23,16 +31,20 @@ import zlib
 SS = 4                      # supersample factor per axis
 BASE = 1024                 # master size; every icon size boxes down from it
 
-# Three hues that hold apart at 32px, with purple carrying two of them:
-# a deep indigo tile, a bright violet flower lit from the front, and a
-# teal stem — the one cool-but-not-purple thing on the tile, which is
-# what stops the flower dissolving into its own background.
-BG_TOP = (0x24, 0x15, 0x44)     # indigo, lit from above
-BG_BOT = (0x0F, 0x09, 0x1C)
-PETAL = (0xA2, 0x4C, 0xF5)      # violet: the outer petals sit back
-PETAL_MID = (0xDA, 0xB6, 0xFF)  # ...the front one catches the light
-STEM = (0x2A, 0xD4, 0xA6)       # teal
-STEM_D = (0x1E, 0xA8, 0x84)
+# tulipcc's petals are lilac, red and yellow, left to right; these are
+# the same three slots moved into the purples. They must stay apart in
+# VALUE as well as hue -- at 16 px the outline is a pixel wide and the
+# only thing telling the petals apart is their lightness.
+INK = (0x0A, 0x08, 0x10)        # the outline, near-black
+LEFT = (0xDE, 0xAE, 0xFF)       # lilac
+CENTRE = (0x7A, 0x2C, 0xE2)     # violet, the deep front petal
+RIGHT = (0xE6, 0x62, 0xD4)      # orchid
+PAPER = (0xF5, 0xEF, 0xFF)      # iOS only: a full-bleed ground, since
+                                # that catalog refuses transparency
+OUTLINE = 46                    # stroke width, 1000-unit space (tulipcc's
+                                # is ~5% of the icon)
+MARGIN = 0.90                   # the bud scaled about the centre, so the
+                                # tips' outline clears the edge
 
 
 def bez(p0, p1, p2, p3, n=24):
@@ -135,40 +147,96 @@ class Canvas:
                 self.px[o + 3] = 255
 
 
+def _area(pts):
+    a = 0.0
+    for i in range(len(pts)):
+        x0, y0 = pts[i]
+        x1, y1 = pts[(i + 1) % len(pts)]
+        a += x0 * y1 - x1 * y0
+    return abs(a) / 2
+
+
+def outset(pts, d):
+    """The polygon grown outward by d: every vertex moves along the mean
+    of its two edge normals, mitred at a corner (the petal tips) and
+    capped so a very sharp tip does not spike. Filling this in INK and
+    the original in colour over it is what a stroked outline is here --
+    one polygon each rather than a quad and a disc per segment, so the
+    coverage never double-blends along the edge. Which side is OUT is
+    settled by trying both and keeping the one that grew: cheaper to
+    read than a winding-order argument in y-down coordinates, and it
+    cannot be wrong. A closed path ends on the vertex it started from,
+    and that zero-length edge has no normal: the duplicate is dropped
+    first, or the tip's mitre swings sideways into a horn."""
+    pts = [p for i, p in enumerate(pts)
+           if i == 0 or (abs(p[0] - pts[i - 1][0]) > 1e-9
+                         or abs(p[1] - pts[i - 1][1]) > 1e-9)]
+    if len(pts) > 1 and abs(pts[0][0] - pts[-1][0]) < 1e-9 \
+            and abs(pts[0][1] - pts[-1][1]) < 1e-9:
+        pts = pts[:-1]
+    n = len(pts)
+
+    def grow(sign):
+        out = []
+        for i in range(n):
+            px, py = pts[i - 1]
+            cx, cy = pts[i]
+            nx, ny = pts[(i + 1) % n]
+            ax, ay = cx - px, cy - py
+            bx, by = nx - cx, ny - cy
+            la = math.hypot(ax, ay) or 1.0
+            lb = math.hypot(bx, by) or 1.0
+            n1 = (sign * ay / la, -sign * ax / la)
+            n2 = (sign * by / lb, -sign * bx / lb)
+            mx, my = n1[0] + n2[0], n1[1] + n2[1]
+            lm = math.hypot(mx, my)
+            if lm < 1e-6:
+                out.append((cx + n1[0] * d, cy + n1[1] * d))
+                continue
+            mx, my = mx / lm, my / lm
+            # mitre: the offset along the bisector is d / cos(half angle)
+            cos_half = mx * n1[0] + my * n1[1]
+            scale = min(1.0 / max(cos_half, 1e-3), 2.5)
+            out.append((cx + mx * d * scale, cy + my * d * scale))
+        return out
+
+    a, b = grow(1.0), grow(-1.0)
+    return a if _area(a) > _area(b) else b
+
+
+def petal(c, k, pts, color):
+    """One petal: its outline first, then its colour over the inner half
+    of it. Drawn in order left, right, centre, so the centre petal's
+    outline falls across the two behind it -- which is where tulipcc's
+    icon gets its black seams between the petals."""
+    def P(ps):
+        return [((500 + (x - 500) * MARGIN) * k,
+                 (500 + (y - 500) * MARGIN) * k) for x, y in ps]
+    c.fill_poly(P(outset(pts, OUTLINE)), INK)
+    c.fill_poly(P(pts), color)
+
+
 def tulip(c, k):
-    """The flower, in a 1000-unit space scaled by k."""
-    def P(*pts):
-        return [(x * k, y * k) for x, y in pts]
-
-    # stem and leaves first: the flower sits in front of them
-    c.fill_poly(path(("m", (486 * k, 560 * k)),
-                     ("c", (470 * k, 700 * k), (476 * k, 780 * k), (486 * k, 880 * k)),
-                     ("l", (524 * k, 880 * k)),
-                     ("c", (520 * k, 780 * k), (516 * k, 690 * k), (524 * k, 560 * k))),
-                STEM)
-    c.fill_poly(path(("m", (500 * k, 700 * k)),
-                     ("c", (380 * k, 640 * k), (250 * k, 690 * k), (196 * k, 800 * k)),
-                     ("c", (330 * k, 812 * k), (440 * k, 790 * k), (500 * k, 700 * k))),
-                STEM_D)
-    c.fill_poly(path(("m", (508 * k, 736 * k)),
-                     ("c", (620 * k, 680 * k), (740 * k, 726 * k), (800 * k, 830 * k)),
-                     ("c", (668 * k, 846 * k), (566 * k, 820 * k), (508 * k, 736 * k))),
-                STEM_D)
-
-    # three petals: the outer two are darker, so the flower reads as a cup
-    # rather than a blob when the icon is 32 pixels wide
-    c.fill_poly(path(("m", (500 * k, 596 * k)),
-                     ("c", (372 * k, 556 * k), (286 * k, 452 * k), (292 * k, 292 * k)),
-                     ("c", (392 * k, 356 * k), (474 * k, 452 * k), (500 * k, 596 * k))),
-                PETAL)
-    c.fill_poly(path(("m", (500 * k, 596 * k)),
-                     ("c", (628 * k, 556 * k), (714 * k, 452 * k), (708 * k, 292 * k)),
-                     ("c", (608 * k, 356 * k), (526 * k, 452 * k), (500 * k, 596 * k))),
-                PETAL)
-    c.fill_poly(path(("m", (500 * k, 604 * k)),
-                     ("c", (410 * k, 548 * k), (392 * k, 404 * k), (500 * k, 248 * k)),
-                     ("c", (608 * k, 404 * k), (590 * k, 548 * k), (500 * k, 604 * k))),
-                PETAL_MID)
+    """The bud, in a 1000-unit space scaled by k: two side petals
+    sweeping up to points at the corners and a teardrop in front. The
+    side petals' inner edges run well inside the centre petal, where
+    they are covered, so only their outer edge and tip are drawn by
+    hand. Mirrored about x = 500, so the right petal is the left one
+    reflected."""
+    left = path(("m", (118, 128)),
+                ("c", (56, 330), (70, 660), (300, 860)),
+                ("c", (370, 900), (450, 912), (500, 880)),
+                ("c", (500, 700), (490, 560), (500, 420)),
+                ("c", (380, 330), (230, 250), (118, 128)))
+    right = [(1000 - x, y) for x, y in left]
+    centre = path(("m", (500, 72)),
+                  ("c", (566, 250), (728, 470), (728, 640)),
+                  ("c", (728, 798), (626, 912), (500, 912)),
+                  ("c", (374, 912), (272, 798), (272, 640)),
+                  ("c", (272, 470), (434, 250), (500, 72)))
+    petal(c, k, left, LEFT)
+    petal(c, k, right, RIGHT)
+    petal(c, k, centre, CENTRE)
 
 
 def write_png(path_out, n, px):
@@ -217,13 +285,12 @@ def main():
     # --ios <out.png>: one 1024 PNG for the iOS asset catalog. iOS
     # rounds its own corners and REFUSES transparency (App Store
     # validation: "can't contain transparency"), so this variant is the
-    # same art drawn FULL BLEED — the gradient to every edge, square
-    # corners, every pixel opaque — where the mac tile keeps the Dock's
-    # margin and rounding.
+    # same flower on a pale FULL-BLEED ground -- every pixel opaque --
+    # where the mac and Windows icons stand on nothing.
     if len(sys.argv) > 2 and sys.argv[1] == "--ios":
         c = Canvas(BASE)
         k = BASE / 1000.0
-        c.rounded_rect(0, 0, BASE, BASE, 0, BG_TOP, BG_BOT)
+        c.rounded_rect(0, 0, BASE, BASE, 0, PAPER, PAPER)
         tulip(c, k)
         write_png(sys.argv[2], BASE, c.px)
         print("ios icon: %s" % sys.argv[2], file=sys.stderr)
@@ -235,8 +302,6 @@ def main():
     if len(sys.argv) > 2 and sys.argv[1] == "--ico":
         c = Canvas(BASE)
         k = BASE / 1000.0
-        c.rounded_rect(100 * k, 100 * k, 900 * k, 900 * k, 180 * k,
-                       BG_TOP, BG_BOT)
         tulip(c, k)
         sizes = (16, 24, 32, 48, 64, 128, 256)
         pngs = []
@@ -263,9 +328,10 @@ def main():
     os.makedirs(outdir, exist_ok=True)
     c = Canvas(BASE)
     k = BASE / 1000.0
-    # macOS leaves a margin round the tile; matching it keeps the icon the
-    # same visual weight as everything else in the Dock
-    c.rounded_rect(100 * k, 100 * k, 900 * k, 900 * k, 180 * k, BG_TOP, BG_BOT)
+    # No tile: like tulipcc's icon the flower stands on nothing, and its
+    # own outline is the edge the Dock sees. The bud fills the canvas
+    # near enough to the margin macOS gives a tile that it sits at the
+    # same visual weight as its neighbours.
     tulip(c, k)
     write_png(os.path.join(outdir, "icon_512x512@2x.png"), BASE, c.px)
     for size in (512, 256, 128, 64, 32, 16):
