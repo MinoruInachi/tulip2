@@ -7362,6 +7362,13 @@ normally does.
 `DataTransfer`: everything above is wiring, and the bytes reaching a
 file are the easy half.
 
+**The strip also carries the DOWNLOADS** -- mac, windows, linux x86_64
+and arm64 -- as `releases/latest/download/<asset>` links, fixed URLs
+the page never has to know a version for. On the one row, at its end,
+because a second line would be taller than the 44 px the canvas
+reserves for the strip. The repo is private, so they ask for a GitHub
+sign-in until it is not.
+
 **MIDI ports and the microphone are the page's business, not Tulip's**,
 so `bindings/tulip2/web/index.html` draws a strip under the canvas: two
 port menus and an `audio input?` checkbox, the same three controls

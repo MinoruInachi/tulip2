@@ -215,6 +215,14 @@
   #hw select { background: #1b1e26; color: #b8c0cf; border: 1px solid #333844;
                border-radius: 4px; padding: 3px 6px; max-width: 320px; }
   #hw label { display: flex; gap: 5px; align-items: center; }
+  /* The downloads: the same machine for a desk, off the GitHub release
+     (releases/latest/download/<asset> is a fixed URL per target, so
+     the page never names a version). They ride the one row, at its
+     end, for the row's own reason: a second line would be taller than
+     the 44px the canvas calc reserves. */
+  #dl { color: #78808f; }
+  #dl a { color: #b8c0cf; text-decoration: none; border-bottom: 1px solid #333844; }
+  #dl a:hover { color: #dbe4f5; border-bottom-color: #b8c0cf; }
   /* ...EXCEPT IN LANDSCAPE, where the pad goes BESIDE the machine: a
      column each side, the d-pad on the left and the buttons on the
      right, where the thumbs already are. A band under the canvas there
@@ -289,6 +297,11 @@
   <select id="midi-out"><option>MIDI out: asking…</option></select>
   <label><input type="checkbox" id="audio-in"> audio input?</label>
   <label><input type="checkbox" id="vpad-on"> virtual pad?</label>
+  <span id="dl">download Tulip 2:
+    <a href="https://github.com/shorepine/tulip2/releases/latest/download/tulip2-macos.zip">mac</a> &middot;
+    <a href="https://github.com/shorepine/tulip2/releases/latest/download/tulip2-windows.zip">windows</a> &middot;
+    <a href="https://github.com/shorepine/tulip2/releases/latest/download/tulip2-linux-x86_64.AppImage">linux x86_64</a> &middot;
+    <a href="https://github.com/shorepine/tulip2/releases/latest/download/tulip2-linux-aarch64.AppImage">linux arm64</a></span>
   <span id="hw-note"></span>
 </div>
 <script type="module">
