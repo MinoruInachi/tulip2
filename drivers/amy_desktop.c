@@ -63,11 +63,12 @@ static bool desktop_amy_start(void)
      * and nothing in tulip2 reads audio in on the desktop yet. */
     c.features.audio_in = 0;
 
-    /* Parity with the P4: synth 1 etc. are ready the moment tulip boots,
-     * and the startup bleep proves the whole chain — render thread,
-     * device, volume — without anyone typing a note. */
+    /* Parity with the P4: synth 1 etc. are ready the moment tulip boots.
+     * The startup BLEEP is off: tulip.py plays the startup sting
+     * (python/stings.py, through synth.py) in its place, which proves the
+     * same chain and is a preference somebody can turn off. */
     c.features.default_synths = 1;
-    c.features.startup_bleep = 1;
+    c.features.startup_bleep = 0;
 
     /* Pool sizes IDENTICAL to the P4 (drivers/amy_p4.c), not amy's own
      * S3-sized defaults (250 oscs / 64 voices). An app that allocates

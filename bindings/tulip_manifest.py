@@ -98,12 +98,19 @@ module("sdbench.py", base_path=APPS)
 module("tasks.py", base_path=APPS)
 # the audio input through amy's effects, with a dry/wet blend
 module("pedals.py", base_path=APPS)
+# the startup-sting designer, over python/stings.py
+module("sting.py", base_path=APPS)
 # an app's own saved settings, one file per app under data/
 module("anim.py", base_path=PY)
 module("appdata.py", base_path=PY)
 # who owns which AMY synth/osc/sequencer slot, so two apps can make a
 # noise at once without landing on the same numbers
 module("synth.py", base_path=PY)
+# the startup sting itself: parameters, presets and plan(), pure Python,
+# read by apps/sting.py here and by tools/sting_render.py under CPython
+module("stings.py", base_path=PY)
+# ...and the startup screen that draws the tulip in time with it
+module("splash.py", base_path=PY)
 # the shared runtime of an EXPORTED beat — gamma9001's and pattern's
 # export buttons splice its template text into the module they write
 module("beatexport.py", base_path=PY)

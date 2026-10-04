@@ -40,6 +40,11 @@ DEFAULTS = {
     "console_bg": None,          # None = tulip.py's own default
     "taskbar_bg": None,          # None = taskbar.py's own default (light grey)
     "volume": 1.0,               # amy.send(volume=...)
+    # The startup sting (python/stings.py) and the startup screen that
+    # draws the tulip in time with it (python/splash.py). Both on, and
+    # settings' Startup category has the two switches.
+    "boot_sound": True,
+    "boot_screen": True,
     "wifi_ssid": "",
     "wifi_password": "",
     # A Bluetooth LE keyboard over the C6's radio (python/bt.py). OFF

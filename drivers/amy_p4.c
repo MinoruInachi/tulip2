@@ -891,10 +891,11 @@ static bool tulip_amy_start(void)
     c.midi_in = AMY_PIN_MIDI_IN;
     c.midi_out = AMY_PIN_MIDI_OUT;
 
-    /* synth 1 etc. ready at boot, and an audible bleep so wired audio
-     * proves itself without anyone typing a thing */
+    /* synth 1 etc. ready at boot. The C bleep is OFF: tulip.py plays the
+     * startup sting (python/stings.py) in its place, which proves wired
+     * audio the same way and is a preference (settings, Startup). */
     c.features.default_synths = 1;
-    c.features.startup_bleep = 1;
+    c.features.startup_bleep = 0;
 
     /* pool sizes: amy's defaults (250 oscs / 64 voices) are sized for
      * the S3. The P4 has 32 MB PSRAM and these structs live there

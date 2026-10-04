@@ -39,8 +39,8 @@ import settings                 # noqa: E402  — presents on import
 scr = ui.current()
 view = scr.view
 tabs = view["tabs"]
-check("the app came up on tabs", tabs is not None and tabs.value == 0)
-check("...one page per tab", len(view["pages"]) == len(view["names"]),
+check("the app came up on the sidebar", tabs is not None and tabs.value == 0)
+check("...one page per category", len(view["pages"]) == len(view["names"]),
       "%d pages, %d names" % (len(view["pages"]), len(view["names"])))
 
 
@@ -53,11 +53,11 @@ def tap(x, y):
 
 
 def tab_center(i):
-    w = settings.TAB_W // len(view["names"])
-    return settings.TAB_X + i * w + w // 2, settings.TAB_Y + settings.TAB_H // 2
+    x, y, w, h = tabs.row_rect(i)
+    return x + w // 2, y + h // 2
 
 
-# ---- the strip picks -------------------------------------------------
+# ---- the column picks ------------------------------------------------
 for i, name in enumerate(view["names"]):
     tap(*tab_center(i))
     check("tapping %r shows page %d" % (name, i), tabs.value == i,
@@ -65,9 +65,9 @@ for i, name in enumerate(view["names"]):
 
 # ...and a tap on the page below the strip is NOT the strip's business,
 # or every control in the panel would change the page
-tabs.value = 2                          # Synth: the volume slider
+tabs.value = settings.PAGE_INDEX["synth"]   # the volume slider
 before = tabs.value
-tap(settings.TAB_X + 40, settings.TAB_Y + settings.TAB_H + 80)
+tap(settings.PAGE_X + 40, settings.PAGE_Y + 80)
 check("a tap on the page does not change the tab", tabs.value == before,
       "value %d" % tabs.value)
 
@@ -80,23 +80,23 @@ def volume():
     return prefs.get("volume")
 
 
-tabs.value = 2
-tap(settings.TAB_X + 20 + 400, settings.TAB_Y + settings.TAB_H + 48 + 22)
+tabs.value = settings.PAGE_INDEX["synth"]
+tap(settings.PAGE_X + 20 + 400, settings.PAGE_Y + 48 + 22)
 moved = volume()
 check("the slider on the visible page takes a tap", moved is not None)
 
 tabs.value = 0                          # Fonts
 prefs.set("volume", 1.0)
-tap(settings.TAB_X + 20 + 400, settings.TAB_Y + settings.TAB_H + 48 + 22)
+tap(settings.PAGE_X + 20 + 400, settings.PAGE_Y + 48 + 22)
 check("...and the same spot does nothing while its page is away",
       volume() == 1.0, "volume %r" % (volume(),))
 
 # the same question the other way round: the font list is a scrollview,
 # and a drag on it while Colours is up must not scroll it
-tabs.value = 1
-tap(settings.TAB_X + 100, settings.TAB_Y + settings.TAB_H + 200)
+tabs.value = settings.PAGE_INDEX["colours"]
+tap(settings.PAGE_X + 100, settings.PAGE_Y + 200)
 check("a tap where the font list is does not reach it while it is away",
-      tabs.value == 1)
+      tabs.value == settings.PAGE_INDEX["colours"])
 
 
 # ---- the World tab: where an app SENDS somebody to sign in ------------
@@ -142,8 +142,8 @@ check("the password draws masked", sapp.w_pw.mask == "*",
 # does not fail as "the layout moved", it fails as "focus is broken",
 # because the tap lands on a DIFFERENT field and that field dutifully
 # takes the keys.
-fx = settings.TAB_X + 120 + 40                 # the username plate
-fy = settings.TAB_Y + settings.TAB_H + sapp.world_field_y[0] + 15
+fx = settings.PAGE_X + 120 + 40                 # the username plate
+fy = settings.PAGE_Y + sapp.world_field_y[0] + 15
 tap(fx, fy)
 check("a tap focuses the field it landed on",
       sapp.focused is sapp.w_name, str(sapp.focused))
@@ -197,7 +197,7 @@ sapp.w_name.text = ""
 # Tap an app to pick it up, tap a column to put it there. Driven by
 # real taps: the rows and columns report their rects (scr.owner.tb),
 # because a handler on the wrong node looks identical in a screenshot.
-tabs.value = 5
+tabs.value = settings.PAGE_INDEX["taskbar"]
 _app = scr.owner
 _tb = _app.tb
 _r = _tb["rows"]["atlas"]
@@ -260,7 +260,7 @@ try:
 except OSError:
     had_file = False
 
-tabs.value = 3
+tabs.value = settings.PAGE_INDEX["wifi"]       # any page but Synth
 prefs.set("volume", 1.7)
 tap(ui.W - 124 + 55, 14 + 16)           # save
 check("save writes from any page", prefs.get("volume") == 1.7)
@@ -270,7 +270,8 @@ tap(ui.W - 244 + 55, 14 + 16)           # defaults
 check("defaults resets every page's settings",
       prefs.get("volume") == prefs.DEFAULTS["volume"],
       "volume %r" % (prefs.get("volume"),))
-check("...and leaves the tab where it was", tabs.value == 3)
+check("...and leaves the page where it was",
+      tabs.value == settings.PAGE_INDEX["wifi"])
 
 # reboot is two taps, and the first one only ARMS it — this machine is
 # not a device, so the second tap reports rather than resets
@@ -289,7 +290,7 @@ check("...and the app is still up afterwards", ui.current() is scr)
 import synth                    # noqa: E402
 import amy                      # noqa: E402
 mapp = scr.owner
-tabs.value = 2
+tabs.value = settings.PAGE_INDEX["synth"]
 mapp.mix_show()
 n0 = len(mapp.mix["sliders"])
 snd = synth.Group("mixtest")

@@ -582,8 +582,10 @@ FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon",
                   "lowpoly", "midi", "midicontrol", "midimon", "music",
                   "nes", "net", "padtest", "parallax", "pattern", "pedals",
                   "pixie", "prefs", "pulse", "sd", "sdbench", "servers",
-                  "settings", "shaders", "solitaire", "ssh", "sshclient",
-                  "sshcrypt", "synth", "task", "tasks", "tb303", "tweens",
+                  "settings", "shaders", "solitaire", "splash", "ssh",
+                  "sshclient", "sshcrypt", "sting", "stings", "synth",
+                  "task", "tasks",
+                  "tb303", "tweens",
                   "update", "usbdisk", "voices", "vpad", "widgets", "wifi",
                   "world", "worldnet")
 # ...plus these on the DEVICE only, and they are the only three that
@@ -711,8 +713,8 @@ FROZEN_APPS = ("amyboard", "atlas", "audioview", "editor", "files",
                "fontshow", "forest", "friend", "gamma9001", "isostage",
                "lifetv", "lowpoly", "midicontrol", "midimon", "nes",
                "padtest", "parallax", "pattern", "pedals", "pixie",
-               "pulse", "settings", "shaders", "solitaire", "ssh", "tasks",
-               "tb303", "tweens", "voices", "widgets", "world")
+               "pulse", "settings", "shaders", "solitaire", "ssh", "sting",
+               "tasks", "tb303", "tweens", "voices", "widgets", "world")
 
 _UTF8_BAD_LEADS = tuple(bytes([c]) for c in (0xc0, 0xc1) + tuple(range(0xf5, 0x100)))
 
@@ -2704,7 +2706,7 @@ LAUNCHER_GROUPS = (
     # one is the machine's front door, not a developer tool, so it sits
     # on the root panel with files, settings and world.
     ("Dev", ("atlas", "editor", "pixie", "ssh", "tasks", "padtest",
-             "fontshow")),
+             "fontshow", "sting")),
 )
 
 

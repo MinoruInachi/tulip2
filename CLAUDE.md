@@ -3714,6 +3714,106 @@ parallax measured across start/quit/restart: loud, 0.000, loud again.
 **All three of those rules now live in `synth.py`, not in the apps** —
 see below.
 
+## The startup sting, and the bench it is designed on
+
+`python/stings.py` is what Tulip 2 will play as it comes up, in place
+of amy's C `startup_bleep` (two sine notes, 220 and 440 Hz, 150 ms
+apart): a SHORT RISING FIGURE WITH A LONG TAIL -- the Windows 95
+sound's shape -- made of friend's own palette, the Juno chime and bell
+patches its wait music is built from, over a pad, through a reverb the
+tail can live in. It is PURE: a sting is a dict of parameters in their
+own units (a MIDI note, milliseconds, a level), `plan()` turns one into
+timed note events plus the length they span, `fx()` says what goes on
+the bus, and `PRESETS` holds the examples. Three callers and none may
+import another: `apps/sting.py` (the designer), `tools/sting_render.py`
+(the same presets to WAV through the CPython amy package, so a
+candidate can be heard on a phone from a chat), and -- once a winner is
+chosen -- tulip.py's boot, through synth.py. Keeping the plan out of
+the app is what lets the boot play exactly what the bench auditioned.
+
+`sting` is the bench, in the launcher's Dev folder: a knob for every
+parameter in pedals' shape, a dropdown for each of the three tables
+(chord shape, bell patch, pad patch), the presets as buttons, PLAY,
+`random` and `print` -- which writes the dict as a PRESETS line to
+paste in. The figure plays through the C sequencer from ONE reading of
+`synth.soon()`, every note at `ms_ticks()` of its offset, on the app's
+own bus, so the reverb knob here touches nothing else on the machine.
+A preset or a throw is applied from `frame()`, since it rewrites the
+knob whose handler may be running. The parameters persist through
+appdata; `space` plays, `1`..`6` are the presets, `r` throws.
+
+**AND THE STARTUP SCREEN IS `python/splash.py`**, drawn IN TIME WITH
+the sting: from black, the tulip's outline draws itself in, a pale
+line on the black, left petal, right petal, centre, over the first two
+notes; then the petals fill, each appearing on a note with its colour
+spinning round the wheel and slowing until it settles on its own
+purple as the last note lands; a beat of stillness; and the whole
+thing crossfades into the REPL already up underneath as the tail dies.
+The picture is the app icon's, redrawn with surfer's shape API from
+the same three bezier paths tools/gen_icon.py draws the .icns from --
+the numbers are COPIED (gen_icon is a CPython tool), so change both.
+Four things in it are the design rather than detail:
+
+- **Six A8 masks, six sprites, in the icon's paint order** (outline
+  then fill, per petal). A mask's colour is its image's `.tint`, so
+  spinning a petal's hue is a tint write and a `damage()` a frame and
+  no pixel is redrawn; the outline draws in by APPENDING a few `lines`
+  segments a frame (coverage is additive in a mask, nothing is
+  cleared); the crossfade is `.opacity` on ONE COPY of the whole
+  finished screen, black and tulip, taken out of the framebuffer with
+  `surfer.fb_image` as the fade begins with everything else hidden --
+  six sprites fading separately showed their overlaps through each
+  other half way down, which read as a solid piece going first, and a
+  copy of the logo's square alone over the black sprite darkened that
+  square twice and showed as a square. The pen is PALE, not the icon's ink: on a black
+  screen a near-black outline is a pen drawing nothing, which the
+  first run showed as three fills with gaps between them.
+- **A sprite scales to 16x at most.** The black was a 16 px image
+  scaled to the screen and covered a 256 px corner of it; it is 128 px
+  now, scaled 9x.
+- **The timeline is read off `stings.plan()`'s onsets**, so every
+  preset gets a splash that keeps time with it; the colours settle on
+  the LAST NOTE'S ONSET, not the end of the hold (they spun on through
+  the hold until that was fixed). The CENTRE petal fills first: the
+  side petals' inner edges run under it, so a side filled before the
+  centre shows a flat cut where the centre will be. After the settle
+  the pen comes back for the side petals' TOPS -- their inner edges
+  from the tip to where they tuck under the centre's ink, found by a
+  point-in-polygon walk -- so the finished logo is outlined all round. The clock is `time.ticks_ms`, and
+  the sting is written into the C sequencer from one `synth.soon()`
+  the same instant, so the two cannot drift over five seconds.
+- **It lives on the ROOT, over the task bar**, ui.alert's shape, and
+  a tap skips to the crossfade. tulip.py starts it right after the
+  REPL is up and ticks it after `surfer.tick()`; `splash` and
+  `stings` are frozen on every target. The C `startup_bleep` is OFF
+  in both drivers now (web never had it): the sting is the proof that
+  wired audio works, and it is a preference (settings, Startup).
+
+**Two prefs, `boot_sound` and `boot_screen`, both on**, as two
+checkboxes on settings' own Startup category, with a `try it`. The splash is
+NEVER started under the headless harness (tulip.py checks
+`SURF_REPL_FEED`): a test reading the framebuffer at frame 10 must not
+find a black screen with a tulip on it. `TULIP_SPLASH=1` forces it
+there, which is how it was photographed, and `=0` skips it anywhere.
+The sting app's `splash` button (and `s`) runs the whole startup over
+the app with the current parameters, through splash's own synths.
+
+Three things the first renders settled, so nobody re-finds them:
+
+- **Three of the obvious Juno patches are SILENT** through amy
+  1.2.162 -- High Bells (116), Toy Rhodes (109) and Orchestral Pad (74)
+  render exact zeros for a held note -- and are out of the palette. A
+  dropdown entry that plays nothing is worse than one fewer.
+- **Space Chimes and Pluck Bell are a tenth of Ping Bell's peak**, so
+  the sting's bus `level` runs to 3.0, not 1.0 (amy's volume takes it),
+  and every preset's level is calibrated to a ~0.5 peak offline: eno
+  and dawn sit at 0.4, chimes and friend at 3.0.
+- **The CPython amy package wants `import amy` BEFORE python/ is on
+  the path.** Its package does `import tulip` looking for a C API, and
+  with python/ first that name is tulip.py, which boots a machine (the
+  `import tulip` section below); the render tool orders its imports
+  for that and says so.
+
 ## synth.py — who owns which AMY number
 
 AMY's numbers are GLOBAL. `amy.send(synth=5, ...)` reconfigures synth 5
@@ -6740,29 +6840,41 @@ ten seconds of audio into fifteen seconds of picture.
 
 ## Settings
 
-**It is eight TABS now, on surfer's new `tabs` widget** — Fonts, Colours,
-Synth, WiFi & Time, World, Taskbar, Update, Devices — and the app is why
-the widget exists. Everything
-used to be four panels tiled into one 1024x546 screen with the save row
-squeezed under them, and every new setting made the fit worse: the time
-row went in at 34 px tall because that was the gap left. A tab is a page
-you cannot see the rest of, so each of these is now laid out for itself.
+**It is NINE CATEGORIES DOWN THE LEFT and the page beside them** — Fonts,
+Colours, Synth, Startup, WiFi & Time, World, Taskbar, Update, Devices.
+Everything used to be four panels tiled into one 1024x546 screen with
+the save row squeezed under them, and every new setting made the fit
+worse: the time row went in at 34 px tall because that was the gap
+left. Then it was eight TABS across the top on surfer's `tabs` widget
+(which this app is why exists), and a ninth would not have fit the
+strip at a readable width; a column takes a new category as one more
+40 px row, with room for several more, and it is the shape every
+settings app a person already knows has. A page is still something you
+cannot see the rest of, so each is laid out for itself.
 
-- **The current tab is drawn in the PAGE's own colour** (`PANEL` goes to
-  the widget and to the page rects both), which is what makes it read as
-  a tab rather than a button near a panel: its foot is flat, the page
-  starts on the same pixel, and the join disappears.
-- **The widget owns the showing and hiding.** `t.page(i)` is a group to
-  fill; nothing in the app touches `hidden`. That matters because
-  `hidden` is write-only on a node, so a caller doing this by hand keeps
-  its own shadow of which page is up.
-- **Reboot / defaults / save stay OUTSIDE the tabs**, at the top right.
+- **`Sidebar` keeps the tabs widget's SURFACE** — `.value` (an index,
+  settable), `.page(i)` (a group at the page's origin, so content is
+  laid out from 0,0), a callback on a tap — so no page had to learn it
+  changed. A row is a GROUP with the handler on the group (the font
+  list's rule), and `row_rect(i)` reports where it is for a finger.
+- **The selected row is drawn in the PAGE's own colour** with an accent
+  bar down its edge (`PANEL` goes to the row and to the page rects
+  both), so the row and the page read as one piece.
+- **The sidebar owns the showing and hiding.** Nothing on a page
+  touches `hidden` — it is write-only on a node, so a page doing this by
+  hand keeps its own shadow of which page is up.
+- **Reboot / defaults / save stay OUTSIDE the pages**, at the top right.
   They act on the whole file: a save button living on one page reads as
   saving that page.
-- `make test-settings` taps the strip and then taps where a control on
+- **Startup is its own category**: the two switches (the sting, the
+  screen), what each is, and a `try it` that runs the whole startup
+  over the app with the switches as they stand, from `frame()`.
+- `make test-settings` taps the column and then taps where a control on
   ANOTHER page sits, because that is the half a screenshot cannot show —
   hidden is not the same as covered, and a control still reachable under
-  the page in front of it would look perfectly fine.
+  the page in front of it would look perfectly fine. Pages are named
+  through `PAGE_INDEX` there, never by number, since adding a category
+  renumbers everything after it.
 
 That test found a real bug on its first run, and an old one: the colour
 picker's callback did `import tulip` to recolour the console live, which

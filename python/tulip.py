@@ -2049,6 +2049,25 @@ def main():
     # been taken. `make test` passes neither and behaves exactly as before.
     shot_at = int(env("SURF_SHOT_FRAME") or 10)
     shot_quit = bool(env("SURF_SHOT_QUIT"))
+
+    # THE STARTUP SCREEN AND THE STING (python/splash.py, python/stings.py),
+    # over the REPL that is already up underneath, crossfading into it as
+    # the tail dies. Two prefs, each a switch on settings' Synth tab.
+    # Never under the headless harness (a scripted run, SURF_REPL_FEED):
+    # a test reading the framebuffer at frame 10 must not find a black
+    # screen with a tulip on it. TULIP_SPLASH=1 forces it there, =0 skips
+    # it anywhere. Netted: a boot must not fail for want of a picture.
+    import splash
+    _want = env("TULIP_SPLASH")
+    if _want == "1" or (_want != "0" and not feed):
+        try:
+            _bs, _bp = prefs.get("boot_sound", True), prefs.get("boot_screen", True)
+            if _bs or _bp:
+                import stings
+                splash.start(stings.preset(stings.STARTUP), sound=bool(_bs),
+                             screen=bool(_bp))
+        except Exception as e:          # noqa: BLE001
+            print("splash: %s" % e)
     state = {"frames": 0, "last_crash": None, "repeats": 0}
     pad_cursor = ui.PadCursor()      # a gamepad's d-pad at the prompt
 
@@ -2085,6 +2104,7 @@ def main():
         prev = synth.owner(scr.name) if owning else None
         try:
             alive = surfer.tick()
+            splash.tick()            # the startup screen, while it is up
         finally:
             if owning:
                 synth.owner(prev)

@@ -21,21 +21,26 @@
 #
 # Save writes the file. Nothing is written until you do.
 #
-# THE TABS ARE surfer's (`surfer.tabs`), and this app is why they exist.
+# THE CATEGORIES ARE A COLUMN DOWN THE LEFT and the page is the rest.
 # All of this used to be on ONE screen: four panels tiled into 1024x546
 # with the save row squeezed under them, and every new setting made the
 # fit worse — the time row went in at 34px tall because that was the gap
-# left. A tab is a page you cannot see the rest of, which is the point:
-# each of these is now laid out for itself.
+# left. Then it was eight TABS across the top (surfer's `tabs` widget,
+# which this app is why exists), and a ninth would not have fit the
+# strip at a readable width. A column takes a new category as one more
+# row — nine fit with room for several more — and it is the shape every
+# settings app a person already knows has. `Sidebar` below is the
+# column: it keeps the tabs widget's SURFACE (`.value`, `.page(i)`, a
+# callback) so nothing on a page had to learn it changed.
 #
-# The widget owns the showing and hiding — `t.page(i)` is a group, and
-# nothing here ever touches `hidden`. That matters more than it sounds:
-# `hidden` is write-only on a node, so a caller doing this by hand keeps
-# its own shadow of which page is up and gets it wrong the first time a
-# page is added later.
+# The sidebar owns the showing and hiding — `page(i)` is a group, and
+# nothing on a page ever touches `hidden`. That matters more than it
+# sounds: `hidden` is write-only on a node, so a page doing this by hand
+# keeps its own shadow of which page is up and gets it wrong the first
+# time a page is added later.
 #
 # The three buttons that act on the WHOLE FILE — reboot, defaults, save —
-# stay outside the tabs, at the top right. They are not a setting; they
+# stay outside the pages, at the top right. They are not a setting; they
 # are what you do to the settings, and a save button living on one page
 # reads as saving that page.
 import sys
@@ -43,6 +48,8 @@ import sys
 import surfer
 
 import panel
+import splash
+import stings
 import prefs
 import clock
 import wifi
@@ -80,18 +87,90 @@ WARN = surfer.rgb(240, 150, 120)
 ROWH = 26
 REBOOT_ARM = 240      # frames the reboot button stays armed (~4s at 60)
 
-# the tab strip, and the page under it
-TAB_X, TAB_Y = 16, 60
-TAB_W, TAB_H = W - 2 * TAB_X, 40
-PAGE_W, PAGE_H = TAB_W, H - TAB_Y - TAB_H - 12
-TABS = ("Fonts", "Colours", "Synth", "WiFi & Time", "World", "Taskbar",
-        "Update", "Devices")
+# the category column down the left, and the page beside it
+SIDE_X, SIDE_Y = 16, 60
+SIDE_W = 172
+SIDE_ROW = 40                 # 6.0 mm on the panel: a row a finger can pick
+PAGE_X, PAGE_Y = SIDE_X + SIDE_W + 8, SIDE_Y
+PAGE_W, PAGE_H = W - PAGE_X - 16, H - PAGE_Y - 12
+CATEGORIES = ("Fonts", "Colours", "Synth", "Startup", "WiFi & Time",
+              "World", "Taskbar", "Update", "Devices")
 
 # What `ui.open_settings(page)` may name — the words a CALLER uses, so
-# they are short and stable rather than the tab's display string, which
+# they are short and stable rather than the row's display string, which
 # is a wording choice this table exists to insulate against.
-PAGE_INDEX = {"fonts": 0, "colours": 1, "synth": 2, "wifi": 3, "time": 3,
-              "world": 4, "taskbar": 5, "update": 6, "devices": 7}
+PAGE_INDEX = {"fonts": 0, "colours": 1, "synth": 2, "startup": 3,
+              "wifi": 4, "time": 4, "world": 5, "taskbar": 6, "update": 7,
+              "devices": 8}
+
+
+class Sidebar:
+    """The category column, and the page each row shows.
+
+    surfer.tabs' surface -- `.value` (an index, settable), `.page(i)` (a
+    group to build into, positioned at the page's own origin so content
+    is laid out from 0,0), `.callback(i)` on a tap -- over a column of
+    rows, so the pages built for the tab strip did not have to change.
+    A row is a GROUP with the handler on the group (the font list's
+    rule: a handler on the rect under a label is dead where the label
+    is); the selected one wears the page's own colour with an accent bar
+    down its left edge, so the row and the page read as one piece, the
+    tab-strip join by other means."""
+
+    def __init__(self, root, names):
+        self.names = names
+        self.pages = []
+        self.rows = []
+        self.callback = None
+        self._value = -1
+        root.add(surfer.rect(SIDE_X, SIDE_Y, SIDE_W, PAGE_H, TAB_DIM))
+        for i, name in enumerate(names):
+            g = surfer.group(SIDE_X, SIDE_Y + i * SIDE_ROW)
+            g.set_clip(SIDE_W, SIDE_ROW)
+            bg = surfer.rect(0, 0, SIDE_W, SIDE_ROW, TAB_DIM)
+            g.add(bg)
+            mark = surfer.rect(0, 0, 5, SIDE_ROW, ACC)
+            g.add(mark)
+            lb = surfer.label(name, 18, 0, INK, FONT_MID)
+            lb.y_pos = (SIDE_ROW - lb.h) // 2
+            g.add(lb)
+            g.on_touch = self._tap(i)
+            root.add(g)
+            self.rows.append((g, bg, mark))
+            p = surfer.group(PAGE_X, PAGE_Y)
+            p.set_clip(PAGE_W, PAGE_H)
+            root.add(p)
+            self.pages.append(p)
+        self.value = 0
+
+    def _tap(self, i):
+        def on(phase, _x, _y):
+            if phase == surfer.TOUCH_DOWN and i != self._value:
+                self.value = i
+                if self.callback is not None:
+                    self.callback(i)
+        return on
+
+    def page(self, i):
+        return self.pages[i]
+
+    @property
+    def value(self):
+        return self._value
+
+    @value.setter
+    def value(self, i):
+        i = int(i) % len(self.pages)
+        self._value = i
+        for j, (g, bg, mark) in enumerate(self.rows):
+            sel = j == i
+            bg.set_color(PANEL if sel else TAB_DIM)
+            mark.hidden = not sel
+            self.pages[j].hidden = not sel
+
+    def row_rect(self, i):
+        """Where row i is on the screen, for a test's finger."""
+        return (SIDE_X, SIDE_Y + i * SIDE_ROW, SIDE_W, SIDE_ROW)
 
 # the four font slots, in the order they are shown
 SLOTS = (("font_small", "labels"), ("font_mid", "body"),
@@ -127,16 +206,15 @@ class Settings(ui.App):
         for b in (reboot_b, reset_b, save_b):
             root.add(b)
 
-        # THE CURRENT TAB IS DRAWN IN THE PAGE'S OWN COLOUR, which is what
-        # makes it read as a tab rather than a button standing near a panel:
-        # its foot is flat, the page starts on the same pixel, and the join
-        # disappears. So PANEL goes to the widget and to the page rects both.
-        tabs = surfer.tabs(TAB_X, TAB_Y, TAB_W, TAB_H + PAGE_H, TABS, TAB_H,
-                           PANEL, TAB_DIM)
-        root.add(tabs)
-        (fonts_p, colour_p, synth_p, net_p, world_p,
-         tb_p, upd_p, dev_p) = (tabs.page(i) for i in range(8))
-        for p in (fonts_p, colour_p, synth_p, net_p, world_p, tb_p, upd_p, dev_p):
+        # THE SELECTED ROW IS DRAWN IN THE PAGE'S OWN COLOUR, which is what
+        # makes the column and the page read as one piece rather than a
+        # list standing near a panel. PANEL goes to the sidebar and to
+        # the page rects both.
+        tabs = Sidebar(root, CATEGORIES)
+        (fonts_p, colour_p, synth_p, start_p, net_p, world_p,
+         tb_p, upd_p, dev_p) = (tabs.page(i) for i in range(len(CATEGORIES)))
+        for p in (fonts_p, colour_p, synth_p, start_p, net_p, world_p, tb_p,
+                  upd_p, dev_p):
             p.add(surfer.rect(0, 0, PAGE_W, PAGE_H, PANEL))
 
         # ------------------------------------------------------- text fields
@@ -164,8 +242,8 @@ class Settings(ui.App):
         FIELD = surfer.rgb(18, 18, 24)
         FIELD_ON = surfer.rgb(44, 54, 78)      # the focused one, visibly so
         self.ring = ui.Fields(on=FIELD_ON, off=FIELD)
-        pages = (fonts_p, colour_p, synth_p, net_p, world_p, tb_p, upd_p,
-                 dev_p)
+        pages = (fonts_p, colour_p, synth_p, start_p, net_p, world_p, tb_p,
+                 upd_p, dev_p)
 
         def on_page(parent):
             for i, p in enumerate(pages):
@@ -428,6 +506,44 @@ class Settings(ui.App):
             synth.send(volume=value)
         vol.callback = set_vol
 
+        # --------------------------------------------------------- startup
+        # The sting and the screen, each its own switch: a machine on a
+        # desk at 7 a.m. may want the picture and not the chord. Prefs,
+        # so they ride the save button like everything else here. "try
+        # it" runs the whole startup over this app with the switches as
+        # they stand, from frame() -- it adds a group over everything,
+        # which a touch handler may not.
+        start_p.add(surfer.label("startup", 20, 14, ACC, FONT_MID))
+        start_p.add(surfer.label("what Tulip 2 does as it comes up", 120, 18,
+                                 DIM, FONT_SMALL))
+        self.boot_boxes = {}
+        by = 52
+        for key, text in (("boot_sound", "play the startup sound"),
+                          ("boot_screen", "show the startup screen")):
+            cb = surfer.checkbox(20, by)
+            start_p.add(cb)
+            start_p.add(surfer.label(text, 56, by + 2, INK, FONT_SMALL))
+
+            def on_boot(v, key=key):
+                prefs.set(key, bool(v))
+            cb.callback = on_boot
+            cb.value = bool(prefs.get(key, True))
+            self.boot_boxes[key] = cb
+            by += 34
+        start_p.add(surfer.label("the sound is the '%s' sting (python/stings.py) "
+                                 "and the screen draws the tulip in time with it"
+                                 % stings.STARTUP, 20, by + 6, DIM, FONT_SMALL))
+        start_p.add(surfer.label("tune the sting in the sting app, in the Dev "
+                                 "folder; its splash button runs the whole thing",
+                                 20, by + 26, DIM, FONT_SMALL))
+        self.try_boot = False
+        try_b = surfer.button(20, by + 56, 110, 34, "try it")
+
+        def ask_try(_v):
+            self.try_boot = True
+        try_b.callback = ask_try
+        start_p.add(try_b)
+
         # ------------------------------------------------------ the mixer
         #
         # ONE ROW PER BUS, DRAWN FROM THE REGISTRY: every app that makes a
@@ -518,8 +634,8 @@ class Settings(ui.App):
                 sl.value = min(1.0, r["volume"] / 2.0)
                 sl.callback = (lambda v, n=name: mix_set(n, v))
                 mix["sliders"][name] = sl
-                mix["rects"][name] = (TAB_X + x + MIX_COL - 226,
-                                      TAB_Y + TAB_H + y + 4, 190, 26)
+                mix["rects"][name] = (PAGE_X + x + MIX_COL - 226,
+                                      PAGE_Y + y + 4, 190, 26)
                 mix["vals"][name] = r["volume"]
                 mix["shown"][name] = put(surfer.label(
                     "%.2f" % r["volume"], x + MIX_COL - 32, y + 8, INK,
@@ -962,7 +1078,7 @@ class Settings(ui.App):
         TB_X, TB_Y = 14, 14
         COL_W = (PAGE_W - 2 * TB_X - 8) // len(TB_TITLES)
         TB_ROW = 26
-        PG_OX, PG_OY = TAB_X, TAB_Y + TAB_H   # page origin, screen coords
+        PG_OX, PG_OY = PAGE_X, PAGE_Y        # page origin, screen coords
         tb_p.add(surfer.label("tap an app, then tap the column it should "
                               "live in - save makes it stick", TB_X,
                               PAGE_H - 26, DIM, ui.FONT_SMALL))
@@ -1303,7 +1419,7 @@ class Settings(ui.App):
         # None of it exists on the desktop or the web, and every section
         # says so rather than drawing dead controls. The gadget column is
         # the left half, the two reports the right.
-        DV_X, DR_X = 24, 540
+        DV_X, DR_X = 24, PAGE_W // 2 + 44    # the two columns of the page
         dev_p.add(surfer.label("Tulip USB devices", DV_X, 8, INK, FONT_MID))
         usb_rows = (("usb_cdc", "Serial (CDC) - REPL"),
                     ("usb_midi", "MIDI: Your computer sees Tulip MIDI ports"),
@@ -1543,7 +1659,12 @@ class Settings(ui.App):
                 else:
                     rows.append("shell bus (SDA 32 / SCL 33): nothing")
             except Exception as e:      # noqa: BLE001 -- the reason is the row
-                rows.append("shell bus: %s" % (e if "%s" % e else "not on this build"))
+                # an AttributeError is a c_amy without the probe: a build
+                # with no shell bus, which is a sentence and not a traceback
+                msg = "%s" % e
+                if not msg or "attribute" in msg:
+                    msg = "not on this build"
+                rows.append("shell bus: %s" % msg)
             try:
                 import c_panel
                 a = c_panel.touch()
@@ -1577,8 +1698,8 @@ class Settings(ui.App):
         self.dev_opened = dev_opened
         self.usb_show = usb_show
 
-        self.ui.view = {"tabs": tabs, "names": TABS,
-                        "pages": (fonts_p, colour_p, synth_p, net_p,
+        self.ui.view = {"tabs": tabs, "names": CATEGORIES,
+                        "pages": (fonts_p, colour_p, synth_p, start_p, net_p,
                                   world_p, tb_p, upd_p, dev_p)}
         # A caller may have asked for a particular page BEFORE this app
         # existed — ui.world_login() from a game that has never seen
@@ -1603,6 +1724,11 @@ class Settings(ui.App):
 
     def frame(self):
         self._goto_asked()
+        if self.try_boot:
+            self.try_boot = False
+            splash.start(stings.preset(stings.STARTUP),
+                         sound=bool(prefs.get("boot_sound", True)),
+                         screen=bool(prefs.get("boot_screen", True)))
         # THE TAB IS WHAT SOMEBODY OPENS, and `activate` is not it.
         # activate fires when the APP is presented; tapping through to
         # World inside a settings that was already up fires nothing, so
