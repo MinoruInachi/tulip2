@@ -3714,6 +3714,45 @@ parallax measured across start/quit/restart: loud, 0.000, loud again.
 **All three of those rules now live in `synth.py`, not in the apps** —
 see below.
 
+## A function-local `import time` costs 40 ms on the device
+
+**MEASURED ON THE P4X, 2026-10-04, chasing a stuttering startup screen
+that ran smooth from the prompt.** A builtin C module is NOT in
+`sys.modules`, so `import time` or `import os` written inside a
+function walks `sys.path` every call -- `''`, `.frozen`, `/lib`, `/`,
+`/sd`, `/sd/lib`, a stat for a `.py` and a `.mpy` in each -- before it
+falls back to the C module: **39-40 ms a call**, against 94 us for a
+Python module already loaded. With the card mounted on the SDMMC
+controller the radio shares, those stats crawl exactly while the radio
+is joining, and `wifi.poll()` did two of them a frame for the length of
+the join: the boot ran at 7 fps for two and a half seconds, which is
+the length of the startup screen. From the prompt, with the join long
+over, the same splash measured 60.
+
+**`tulip._cache_builtins()` is the fix**, first thing in boot: the
+nineteen C modules anything here imports go into `sys.modules`, so the
+search never runs again. A cache rather than a sweep, because
+function-local imports are all over this tree (`import os` in twenty
+places in tulip.py alone) and in every World app, and the next one
+written would bring it back. wifi.py imports `time` at module level
+as well, since the one in its frame path was the case that was found.
+
+Two readings exist for the next time something is slow once, at boot:
+
+- **`tulip.boot_frames`**, the first 400 frames stage by stage
+  (surfer.tick, splash, mouse, midi+synth, wifi, bt, clock, task, net,
+  the rest, ui.tick), always on because what the boot does happens
+  before anybody can type `tulip.profile = ...`. Read it over the
+  serial mirror after a hard reset.
+- **`splash.frame_log()`**, the last splash's own frames: the interval
+  since the previous tick and how long its own tick took, which is
+  what said the stutter was not the splash's.
+
+The launcher's warm-up scan (`ui.warm_launcher`, started 1.5 s after
+boot) also waits for the splash to finish now: its first step lists
+the drawer, half a second on a mounted card, and every step after it
+reads a file at 23-40 ms, stepped under the splash.
+
 ## The startup sting, and the bench it is designed on
 
 `python/stings.py` is what Tulip 2 will play as it comes up, in place
@@ -3776,7 +3815,14 @@ Four things in it are the design rather than detail:
   stillness after the pen finishes -- a 400 ms stall of six per-pixel
   blits on the P4, invisible on a picture nothing is moving in, where
   at the first frame of the fade it was a hitch. The mouse pointer is
-  hidden while a splash is up (`_mouse_tick` asks `splash.running()`). The pen is PALE, not the icon's ink: on a black
+  hidden while a splash is up (`_mouse_tick` asks `splash.running()`).
+  The petals are updated ONE A FRAME, round robin: three repainting in
+  one frame is a dirty rect the size of the logo and six blends over
+  it, which just missed the vsync on the P4X (a third of the spin's
+  frames at 25 ms); and the fade's rect colour is written only when
+  its RGB565 value moves, since a recolour dirties the whole screen.
+  What is left on the board is the fade's own blend at ~25 ms a frame,
+  which a dissolve has no motion to show. The pen is PALE, not the icon's ink: on a black
   screen a near-black outline is a pen drawing nothing, which the
   first run showed as three fills with gaps between them.
 - **The black is a RECT, and a sprite scales to 16x at most.** It was

@@ -39,6 +39,8 @@ at the bottom of this file.
 """
 import sys
 
+import time               # MODULE level: see tulip.py's _cache_builtins
+
 try:
     import network
 except ImportError:                  # a build with no networking at all
@@ -48,6 +50,8 @@ except ImportError:                  # a build with no networking at all
 # for a slow AP and a DHCP lease, short enough that a typo in the
 # password does not look like a hardware problem.
 TIMEOUT_MS = 20000
+CHECK_MS = 250           # how often a join in progress is asked about
+
 
 # A FAILED CALL IS NOT A FAILED NETWORK, and on this machine that
 # distinction is the difference between wifi working at boot and not.
@@ -96,7 +100,6 @@ def _sta():
 
 
 def _now():
-    import time
     return time.ticks_ms()
 
 
@@ -235,7 +238,17 @@ def poll():
     it."""
     if _state["status"] != "connecting" or not supported():
         return
-    import time
+    # A FEW TIMES A SECOND, NOT EVERY FRAME. `isconnected()` is an RPC
+    # to the C6 over the hosted link while it is associating, and it
+    # measured 95-128 ms a call on the P4X -- asked every frame it
+    # capped the whole boot at 7 fps for the two seconds the join took,
+    # which is exactly the two seconds the startup screen plays in
+    # (tulip.boot_frames named it). Four checks a second notice the
+    # join within a quarter second, which nobody can tell from at once.
+    now = _now()
+    if time.ticks_diff(now, _state.get("check_at", 0)) < 0:
+        return
+    _state["check_at"] = time.ticks_add(now, CHECK_MS)
     sta = _sta()
     ok = None
     try:

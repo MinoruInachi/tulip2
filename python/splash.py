@@ -254,6 +254,11 @@ class Splash:
         self.snd = None
         self.baked = None       # the finished tulip as ONE sprite, for the fade
         self.baked_img = None
+        self._frames = []
+        self._last_us = None
+        self._n = 0             # ticks so far, for the round-robin below
+        self._ground = None     # the rect's last colour, as written
+        _log[0] = self._frames
         # what the fade lands on: the colour under the splash, the
         # console's background at boot
         self.bg = _unpack(bg) if bg is not None else INK
@@ -393,6 +398,17 @@ class Splash:
         if self.done:
             return False
         t = time.ticks_diff(time.ticks_ms(), self.t0)
+        us = time.ticks_us()
+        if self._last_us is not None:
+            self._frames.append((t, time.ticks_diff(us, self._last_us), 0))
+        self._last_us = us
+        r = self._tick(t)
+        if self._frames:
+            f = self._frames[-1]
+            self._frames[-1] = (f[0], f[1], time.ticks_diff(time.ticks_us(), us))
+        return r
+
+    def _tick(self, t):
         if self.group is None:
             if t >= self.total:
                 self._finish()
@@ -413,8 +429,17 @@ class Splash:
         # repaint of the whole petal, and after the settle (and after
         # the appear ramp) nothing about it is different from the frame
         # before. Writing it anyway kept three petals repainting every
-        # frame for the rest of the show.
+        # frame for the rest of the show. AND ONE PETAL A FRAME, round
+        # robin: three repainting in one frame is a dirty rect the size
+        # of the logo and six blends over it, which on the P4X just
+        # missed the vsync (a third of the spin's frames at 25 ms,
+        # measured); one petal is its own box and lands inside it. A
+        # colour step every third frame is 20 a second, which a spin
+        # that is slowing anyway does not show.
+        self._n += 1
         for i, f in enumerate(self.fills):
+            if (i + self._n) % 3:
+                continue
             sp, img, (h, s, v), last_tint, last_op = f
             at = self.appear[(i + 1) % 3]
             if t < at:
@@ -458,8 +483,15 @@ class Splash:
                 self._bake()
             a = max(0.0, 1.0 - (t - self.fade_at) / float(FADE_MS))
             self.baked.opacity = a
-            self.black.set_color(surfer.rgb(*[int(INK[i] * a + self.bg[i] * (1 - a))
-                                              for i in range(3)]))
+            # the rect's colour is written only when its RGB565 value
+            # moves: a recolour dirties the whole screen, and between
+            # near-black and a dark console the walk has about a dozen
+            # distinct 565 values in it, not ninety -- written every
+            # frame it put the whole fade at 25 ms a frame on the P4X
+            c = surfer.rgb(*[int(INK[i] * a + self.bg[i] * (1 - a)) for i in range(3)])
+            if c != self._ground:
+                self._ground = c
+                self.black.set_color(c)
             if a <= 0:
                 self._finish()
         return not self.done
@@ -518,6 +550,17 @@ class Splash:
 
 
 _live = [None]
+_log = [[]]              # the last run's frames: (ms since start, interval us, own tick us)
+
+
+def frame_log():
+    """The last splash's frames, one tuple each: ms since it started,
+    the interval since the previous tick in microseconds, and how long
+    its own tick took. For reading a stutter off a real boot over the
+    serial mirror -- a splash started from the prompt runs on a machine
+    that has finished coming up, and measured smooth where the boot's
+    did not."""
+    return _log[0]
 
 
 def start(p=None, sound=True, screen=True, bg=None):

@@ -1684,6 +1684,46 @@ def drops():
 # frame, which is why it can live in the real loop rather than in a
 # bench's copy of it.
 profile = None
+def _cache_builtins():
+    """Put the C modules in sys.modules, so `import time` INSIDE A
+    FUNCTION is a dict hit and not a disk search.
+
+    MEASURED ON THE P4X, 2026-10-04: a function-local `import time` or
+    `import os` cost 39-40 ms EVERY CALL, against 94 us for `import
+    splash`. A builtin module is not in sys.modules, so each import of
+    one walks sys.path -- '', .frozen, /lib, /, /sd, /sd/lib -- stat'ing
+    for a .py and .mpy in every entry before falling back to the C
+    module, and with the card mounted on the SDMMC controller the radio
+    shares, those stats crawl exactly while the radio is joining.
+    wifi.poll() did two of them a frame and the boot ran at 7 fps for
+    the length of the join, which is the length of the startup screen
+    (tulip.boot_frames named it). Function-local imports are all over
+    this tree and every World app, so the fix is the cache and not a
+    sweep: once a module is in sys.modules the search never runs."""
+    for name in ("time", "os", "sys", "gc", "socket", "select", "json",
+                 "struct", "math", "random", "binascii", "hashlib", "re",
+                 "io", "errno", "machine", "network", "micropython",
+                 "collections"):
+        if name in sys.modules:
+            continue
+        try:
+            sys.modules[name] = __import__(name)
+        except ImportError:
+            pass
+
+
+# THE BOOT'S FIRST FRAMES, STAGE BY STAGE: for BOOT_PROF_FRAMES frames
+# after boot, _tick stamps the clock after every poll and keeps the
+# deltas here, one tuple a frame, in microseconds, in this order:
+# surfer.tick, splash.tick, usb-display+mouse, midi+synth, wifi, bt,
+# clock, task, net, keys+disk+audiodev, ui.tick. A diagnostic that is
+# always on, because the thing it measures -- what the machine is doing
+# while the startup screen plays -- happens once, before anyone can
+# type `tulip.profile = ...`: the boot splash stuttered at 6 fps on the
+# P4X while the same splash from the prompt ran at 60, and this is how
+# the stage holding the frame was named. `tulip.boot_frames` to read.
+BOOT_PROF_FRAMES = 400
+boot_frames = []
 
 
 def build_line():
@@ -1771,6 +1811,7 @@ def _audio_in_at_boot(c_amy):
 
 
 def main():
+    _cache_builtins()        # before anything polls: see its docstring
     surfer.init(W, H)
     # BOTH ways out, and each has a reader the other has not: stdout is
     # the serial console on the board (so a flash can be confirmed before
@@ -1950,7 +1991,17 @@ def main():
     # the launcher's scan of the drawer, a module a frame, a moment after
     # the console is up -- so the first tap on the tulip button opens the
     # list as fast as every later one (ui.warm_launcher)
-    task.after(1500, lambda: task.run(ui.warm_launcher()))
+    # ...but NOT under the startup screen: the scan's first step is the
+    # drawer's listing (half a second on a mounted card) and every step
+    # after it reads a file, 23-40 ms each on the P4X -- stepped under
+    # the splash they halved its frame rate. It waits until that is
+    # done; the first tap on the tulip button is still seconds away.
+    def _warm():
+        if splash.running():
+            task.after(300, _warm)
+        else:
+            task.run(ui.warm_launcher())
+    task.after(1500, _warm)
 
     for note in boot_notes:
         console.write(note + "\n")
@@ -2100,7 +2151,8 @@ def main():
         # pacing), and a wait and a cost are indistinguishable in a
         # total. Splitting them is the whole point.
         prof = profile
-        t0 = time.ticks_us() if prof else 0
+        bp = [time.ticks_us()] if state["frames"] < BOOT_PROF_FRAMES else None
+        t0 = bp[0] if bp else (time.ticks_us() if prof else 0)
         # TOUCH HANDLERS RUN IN HERE, dispatched from C, and they are
         # app code: the blame-is-the-app-on-screen rule, applied to
         # allocation. A synth made inside one is stamped with the app
@@ -2113,7 +2165,11 @@ def main():
         prev = synth.owner(scr.name) if owning else None
         try:
             alive = surfer.tick()
+            if bp:
+                bp.append(time.ticks_us())
             splash.tick()            # the startup screen, while it is up
+            if bp:
+                bp.append(time.ticks_us())
         finally:
             if owning:
                 synth.owner(prev)
@@ -2129,6 +2185,8 @@ def main():
             _usb_display_poll()
         if _mouse is not None:
             _mouse_tick()
+        if bp:
+            bp.append(time.ticks_us())
         t1 = time.ticks_us() if prof else 0
         console.sync_bar()
         # Incoming MIDI, drained from the driver's ring and handed to
@@ -2155,23 +2213,35 @@ def main():
         # associating plus DHCP takes SECONDS, and a wait here would
         # freeze the panel and every running app for the duration. This
         # is a state machine that answers "has it landed yet".
+        if bp:
+            bp.append(time.ticks_us())
         wifi.poll()
+        if bp:
+            bp.append(time.ticks_us())
         bt.poll()
         # ...and the time. A board with no RTC battery boots at
         # 2000-01-01 and should not have to be told to find out what
         # time it is: this watches for the radio coming up and asks an
         # NTP server, in the same one-datagram-per-tick shape. A no-op
         # where the host owns the clock.
+        if bp:
+            bp.append(time.ticks_us())
         clock.poll()
         # ...and the general version of the same idea: timers and tasks
         # an app parked with task.after()/task.run(). See task.py — the
         # scheduler is what lets a slow thing be written as a sequence
         # instead of as a callback maze, on every target including web.
+        if bp:
+            bp.append(time.ticks_us())
         task.poll()
         # ...and any transfer in flight. net.poll does whatever will not
         # block and returns: a whole HTTPS GET measured 384 ms on the
         # P4X, which is 23 frames of a picture that does not move.
+        if bp:
+            bp.append(time.ticks_us())
         net.poll()
+        if bp:
+            bp.append(time.ticks_us())
         # ...and the TERMINAL, which on a desktop is a second keyboard —
         # the one with a clipboard behind it. Same shape as every poll
         # above: take what is there, never wait for what is not. See
@@ -2191,7 +2261,13 @@ def main():
         if audiodev is not None:
             audiodev.poll()
         t2 = time.ticks_us() if prof else 0
+        if bp:
+            bp.append(time.ticks_us())
         ui.tick()                    # the active app's frame, if any
+        if bp:
+            bp.append(time.ticks_us())
+            boot_frames.append(tuple(time.ticks_diff(bp[i + 1], bp[i])
+                                     for i in range(len(bp) - 1)))
         if prof:
             prof(t0, t1, t2, time.ticks_us())
         if fs_sync_every and state["frames"] % fs_sync_every == 0:
