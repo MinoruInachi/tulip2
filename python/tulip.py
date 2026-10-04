@@ -1295,6 +1295,15 @@ _ptr = None                  # [sprite, x, y, shown]
 def _mouse_tick():
     global _ptr
     m = _mouse()
+    # no pointer over the startup screen: the arrow is the one thing on
+    # the glass that is not the tulip, and it is back the frame after
+    if m is not None:
+        try:
+            import splash
+            if splash.running():
+                m = None
+        except ImportError:
+            pass
     if m is None:
         if _ptr is not None and _ptr[3]:
             _ptr[0].hidden = True
@@ -2065,7 +2074,7 @@ def main():
             if _bs or _bp:
                 import stings
                 splash.start(stings.preset(stings.STARTUP), sound=bool(_bs),
-                             screen=bool(_bp))
+                             screen=bool(_bp), bg=CONSOLE_BG)
         except Exception as e:          # noqa: BLE001
             print("splash: %s" % e)
     state = {"frames": 0, "last_crash": None, "repeats": 0}

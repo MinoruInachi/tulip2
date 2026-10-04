@@ -25,14 +25,17 @@ colour is its image's `.tint`, so spinning a petal's hue is a tint
 write and a `damage()` per frame and no pixel is ever redrawn; the
 outline draws in by APPENDING a few segments a frame (coverage is
 additive in a mask, so nothing is cleared); and the crossfade is
-`.opacity` on ONE copy of the whole finished screen, black and tulip
-together, taken out of the framebuffer with `surfer.fb_image` as the
-fade begins with everything else hidden behind it: six sprites fading
-separately show their overlaps through each other, and a copy of the
-logo's square alone over the black darkened that square twice. The
-black itself is a 128-pixel image scaled up to the screen (a sprite
-scales to 16x at most): a full-screen rect has no opacity, and the
-megabyte a full-screen image costs is spent once, for the fade only.
+`.opacity` on ONE ARGB copy of the finished tulip (the six masks
+blitted together over a transparent ground, since six sprites fading
+separately show their overlaps through each other) while the black
+RECT under it walks its colour to the console's background. The rect
+is the whole frame budget on the P4: it was a sprite scaled 9x, which
+the hal re-scales whole for every dirty rect over it, and then a
+fading full-screen copy of the screen, which left nothing opaque over
+the console so every frame of the fade repainted the whole textgrid
+beneath -- 70 to 150 ms a frame. An opaque rect stops the compose
+walk. Nothing is written to a node whose look did not change: a tint
+plus damage() is a repaint of the whole petal.
 
 THE TIMELINE IS THE STING'S. Every phase boundary is read off
 `stings.plan()`'s note onsets, so a preset with three slow notes and
@@ -236,14 +239,24 @@ def _from_hsv(h, s, v):
     return surfer.rgb(int(r * 255), int(g * 255), int(b * 255))
 
 
+def _unpack(c):
+    """an rgb565 int (or an (r, g, b) tuple) -> (r, g, b)"""
+    if isinstance(c, tuple):
+        return c
+    return (((c >> 11) & 31) << 3, ((c >> 5) & 63) << 2, (c & 31) << 3)
+
+
 class Splash:
-    def __init__(self, p, sound=True, screen=True, w=None, h=None):
+    def __init__(self, p, sound=True, screen=True, w=None, h=None, bg=None):
         self.p = stings.clamp(p)
         self.done = False
         self.group = None
         self.snd = None
         self.baked = None       # the finished tulip as ONE sprite, for the fade
         self.baked_img = None
+        # what the fade lands on: the colour under the splash, the
+        # console's background at boot
+        self.bg = _unpack(bg) if bg is not None else INK
         W = w or ui.W
         H = h or ui.H
         ev, end = stings.plan(self.p)
@@ -296,14 +309,15 @@ class Splash:
         g = surfer.group(0, 0)
         g.set_clip(W, H)
         g.on_touch = lambda _ph, _x, _y: self.skip()
-        # the black: a 128 px image scaled to cover the screen. 128 and
-        # not 16, because a sprite scales to 16x at most (a 16 px image
-        # covered a 256 px corner and nothing else, found on the first
-        # run); 128 x 9 clears 1024 either way
-        self.black_img = surfer.image_new(128, 128)
-        self.black_img.fill(_rgb(INK))
-        self.black = surfer.sprite(self.black_img, 0, 0)
-        self.black.scale = max(W, H) / 128.0 + 0.5
+        # the black: a RECT. It was a 128 px image scaled 9x to cover
+        # the screen, and on the P4 that is the dearest node there is --
+        # a scaled sprite is re-scaled WHOLE for every dirty rect over
+        # it (track's lesson), so every petal that changed colour cost a
+        # full re-scale of the black beneath it, and the animation
+        # stuttered. A rect is one fill per dirty rect. It has no
+        # opacity, and needs none: the fade hides it behind the baked
+        # copy of the finished screen.
+        self.black = surfer.rect(0, 0, W, H, _rgb(INK))
         g.add(self.black)
 
         S = int(min(W, H) * LOGO)
@@ -318,36 +332,53 @@ class Splash:
         self.tops = []          # the side petals' inner edges, drawn last
         self.fills = []
         centre_ink = _outset(centre, OUTLINE)
+        self.boxes = []         # per image: where it sits in the logo's square
         for pts, col, closed in ((left, LEFT, False), (right, RIGHT, False),
                                  (centre, CENTRE, True)):
             # the outline is a stroke along the ink's own outer edge,
             # centred OUTLINE/2 out from the petal's edge and OUTLINE
             # wide, so what shows outside the fill is the icon's band
             edge = _outset(pts, OUTLINE / 2.0)
+            # EACH LAYER'S IMAGE IS ITS PETAL'S BOUNDING BOX, not the
+            # whole square: a damage() repaints the node, and a blend
+            # costs its pixels, so a side petal's stroke in a square the
+            # size of the logo was three times the pixels it needed every
+            # time the pen moved. The box is the stroked edge's, grown by
+            # the stroke's own half width.
+            bx0 = int(min(x for x, _y in edge) - OUTLINE) - 1
+            by0 = int(min(y for _x, y in edge) - OUTLINE) - 1
+            bx1 = int(max(x for x, _y in edge) + OUTLINE) + 2
+            by1 = int(max(y for _x, y in edge) + OUTLINE) + 2
+            bw, bh = int((bx1 - bx0) * self.k) + 1, int((by1 - by0) * self.k) + 1
+            px, py = int(bx0 * self.k), int(by0 * self.k)
+
+            def L(ps, bx0=bx0, by0=by0):
+                return [((x - bx0) * self.k, (y - by0) * self.k) for x, y in ps]
             run = edge if closed else edge[:_VIS]
             if closed:
                 run = run + [run[0]]
-            run = [(x * self.k, y * self.k) for x, y in run]
-            stroke = surfer.image_new(S, S, surfer.A8)
+            stroke = surfer.image_new(bw, bh, surfer.A8)
             stroke.tint = _rgb(LINE)
-            sp = surfer.sprite(stroke, ox, oy)
+            sp = surfer.sprite(stroke, ox + px, oy + py)
             g.add(sp)
             self.imgs.append(stroke)
+            self.boxes.append((px, py))
             self.sprites.append(sp)
-            self.strokes.append([run, 1, sp, stroke])
+            self.strokes.append([L(run), 1, sp, stroke])
             if not closed:
-                top = [(x * self.k, y * self.k) for x, y in _top_run(edge, centre_ink)]
-                self.tops.append([top, 1, sp, stroke])
-            fill = surfer.image_new(S, S, surfer.A8)
-            fill.poly([(x * self.k, y * self.k) for x, y in pts], _rgb(col))
+                self.tops.append([L(_top_run(edge, centre_ink)), 1, sp, stroke])
+            fill = surfer.image_new(bw, bh, surfer.A8)
+            fill.poly(L(pts), _rgb(col))
             fill.flush()
             fill.tint = _rgb(col)
-            fp = surfer.sprite(fill, ox, oy)
+            fp = surfer.sprite(fill, ox + px, oy + py)
+            self.boxes.append((px, py))
             fp.opacity = 0.0
             g.add(fp)
             self.imgs.append(fill)
             self.sprites.append(fp)
-            self.fills.append((fp, fill, _hsv(col)))
+            # [sprite, image, final hsv, last tint written, last opacity]
+            self.fills.append([fp, fill, _hsv(col), None, 0.0])
         surfer.screen().add(g)
         self.group = g
 
@@ -378,41 +409,76 @@ class Splash:
         # hides them), so a side petal filled before the centre shows a
         # flat cut where the centre will be. Its sprite is topmost
         # already; only the order of appearance had to follow.
-        for i, (sp, img, (h, s, v)) in enumerate(self.fills):
+        # ONLY WHAT CHANGED IS WRITTEN: a tint write plus damage() is a
+        # repaint of the whole petal, and after the settle (and after
+        # the appear ramp) nothing about it is different from the frame
+        # before. Writing it anyway kept three petals repainting every
+        # frame for the rest of the show.
+        for i, f in enumerate(self.fills):
+            sp, img, (h, s, v), last_tint, last_op = f
             at = self.appear[(i + 1) % 3]
             if t < at:
                 continue
-            sp.opacity = min(1.0, (t - at) / float(APPEAR_MS))
+            op = min(1.0, (t - at) / float(APPEAR_MS))
+            if op != last_op:
+                sp.opacity = op
+                f[4] = op
             span = max(1.0, self.settle - at)
             u = max(0.0, (self.settle - t) / span)      # 1 at appear, 0 at settle
             spin = SPIN_DEG * u * u                        # slows into place
-            img.tint = _from_hsv(h + spin, s if u <= 0 else min(1.0, s + 0.3 * u), v)
-            sp.damage()
-        # 3. the crossfade -- OF ONE PICTURE. Six sprites fading
-        # separately show their overlaps through each other half way
-        # down (the side petals' hidden edges surfacing under the
-        # centre, which read as a solid piece going first). So the
-        # WHOLE SCREEN -- black, tulip and all -- is copied out of the
-        # framebuffer, where it is already composed, into one image;
-        # the black and the six layers are hidden; and that one copy
-        # fades. (A copy of just the logo's square over the black
-        # sprite darkened the square twice, and the square showed.)
+            tint = _from_hsv(h + spin, s if u <= 0 else min(1.0, s + 0.3 * u), v)
+            if tint != last_tint:
+                img.tint = tint
+                sp.damage()
+                f[3] = tint
+        # 2b. the composite for the fade is made in the STILLNESS, once
+        # the pen and the last petal are done and before anything fades:
+        # it is a 400 ms stall on the P4 (six per-pixel blits), and a
+        # stall on a picture nothing is moving in is invisible, where
+        # the same stall at the first frame of the fade was a hitch
+        if self.baked is None and t >= self.settle + TOPS_MS + 40:
+            self._bake()
+        # 3. the crossfade -- OF ONE PICTURE, OVER AN OPAQUE RECT. Six
+        # sprites fading separately show their overlaps through each
+        # other half way down (the side petals' hidden edges surfacing
+        # under the centre, which read as a solid piece going first), so
+        # the finished tulip is composited ONCE into one ARGB image over
+        # a transparent ground and that one sprite fades. Under it the
+        # black RECT walks its colour to the console's background. The
+        # rect is what keeps this at frame rate on the P4: a fading
+        # full-screen copy of the whole screen (the previous cut) left
+        # nothing opaque over the console, so every frame of the fade
+        # repainted the entire textgrid underneath before blending a
+        # screen's worth of pixels -- 70 to 150 ms a frame, measured. An
+        # opaque rect stops the compose walk; a frame is then one fill
+        # and a 372-pixel-square blend. What the REPL's text and the
+        # task bar do is appear when the rect goes, a frame at the end.
         if t >= self.fade_at:
             if self.baked is None:
                 self._bake()
             a = max(0.0, 1.0 - (t - self.fade_at) / float(FADE_MS))
             self.baked.opacity = a
+            self.black.set_color(surfer.rgb(*[int(INK[i] * a + self.bg[i] * (1 - a))
+                                              for i in range(3)]))
             if a <= 0:
                 self._finish()
         return not self.done
 
     def _bake(self):
-        W, H = self.size
-        self.baked_img = surfer.fb_image(0, 0, W, H)
+        """The six layers composited into one ARGB image, in their own
+        order, over nothing -- image.blit is src-over and reads an A8
+        mask through its tint -- so the tulip can fade alone."""
+        ox, oy, S = self.box
+        img = surfer.image_new(S, S, 1)            # ARGB
+        mv = memoryview(img)
+        mv[:] = bytes(len(mv))                     # transparent, not fill()'s full alpha
+        for src, (bx, by) in zip(self.imgs, self.boxes):
+            img.blit(src, bx, by)
+        img.flush()
+        self.baked_img = img
         for sp in self.sprites:
             sp.hidden = True
-        self.black.hidden = True
-        self.baked = surfer.sprite(self.baked_img, 0, 0)
+        self.baked = surfer.sprite(img, ox, oy)
         self.group.add(self.baked)
 
     def _pen(self, strokes, f):
@@ -441,7 +507,6 @@ class Splash:
             g.destroy()
             for img in self.imgs:
                 img.destroy()
-            self.black_img.destroy()
             if self.baked_img is not None:
                 self.baked_img.destroy()
         if self.snd is not None:
@@ -455,12 +520,13 @@ class Splash:
 _live = [None]
 
 
-def start(p=None, sound=True, screen=True):
-    """Begin one. A second start replaces the first."""
+def start(p=None, sound=True, screen=True, bg=None):
+    """Begin one. A second start replaces the first. `bg` is the colour
+    the fade lands on -- whatever is under the splash."""
     if _live[0] is not None:
         _live[0]._finish()
     _live[0] = Splash(p if p is not None else stings.preset(stings.STARTUP),
-                      sound=sound, screen=screen)
+                      sound=sound, screen=screen, bg=bg)
     return _live[0]
 
 

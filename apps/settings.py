@@ -1728,7 +1728,7 @@ class Settings(ui.App):
             self.try_boot = False
             splash.start(stings.preset(stings.STARTUP),
                          sound=bool(prefs.get("boot_sound", True)),
-                         screen=bool(prefs.get("boot_screen", True)))
+                         screen=bool(prefs.get("boot_screen", True)), bg=BG)
         # THE TAB IS WHAT SOMEBODY OPENS, and `activate` is not it.
         # activate fires when the APP is presented; tapping through to
         # World inside a settings that was already up fires nothing, so

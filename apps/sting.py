@@ -314,7 +314,7 @@ class Sting(ui.App):
         if self.want_splash:
             self.want_splash = False
             self.ui.save_data(self.p)
-            splash.start(self.p)
+            splash.start(self.p, bg=C_BG)
         for kind, text, _shift, _ctrl in surfer.keys():
             if kind != surfer.KEY_TEXT:
                 continue

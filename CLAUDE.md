@@ -3759,18 +3759,36 @@ Four things in it are the design rather than detail:
   spinning a petal's hue is a tint write and a `damage()` a frame and
   no pixel is redrawn; the outline draws in by APPENDING a few `lines`
   segments a frame (coverage is additive in a mask, nothing is
-  cleared); the crossfade is `.opacity` on ONE COPY of the whole
-  finished screen, black and tulip, taken out of the framebuffer with
-  `surfer.fb_image` as the fade begins with everything else hidden --
+  cleared); the crossfade is `.opacity` on ONE ARGB copy of the tulip
+  (the six masks blitted together over nothing as the fade begins --
   six sprites fading separately showed their overlaps through each
-  other half way down, which read as a solid piece going first, and a
-  copy of the logo's square alone over the black sprite darkened that
-  square twice and showed as a square. The pen is PALE, not the icon's ink: on a black
+  other half way down, which read as a solid piece going first) while
+  the black RECT under it walks its colour to the console's
+  background (`bg=`, passed by whoever starts it). ON THE P4 THAT RECT
+  IS THE FRAME BUDGET: a fading full-screen copy of the whole screen
+  was tried first and left nothing opaque over the console, so every
+  frame of the fade repainted the entire textgrid beneath it before
+  the blend -- 70 to 150 ms a frame, measured through `tulip.profile`
+  over the serial mirror. The REPL's text and the task bar appear when
+  the rect goes, one frame at the end. Each layer's image is its
+  petal's BOUNDING BOX, not the logo's square (a damage repaints the
+  node and a blend costs its pixels), and the composite is made in the
+  stillness after the pen finishes -- a 400 ms stall of six per-pixel
+  blits on the P4, invisible on a picture nothing is moving in, where
+  at the first frame of the fade it was a hitch. The mouse pointer is
+  hidden while a splash is up (`_mouse_tick` asks `splash.running()`). The pen is PALE, not the icon's ink: on a black
   screen a near-black outline is a pen drawing nothing, which the
   first run showed as three fills with gaps between them.
-- **A sprite scales to 16x at most.** The black was a 16 px image
-  scaled to the screen and covered a 256 px corner of it; it is 128 px
-  now, scaled 9x.
+- **The black is a RECT, and a sprite scales to 16x at most.** It was
+  a 16 px image scaled to the screen (covered a 256 px corner), then
+  128 px scaled 9x -- which on the P4 STUTTERED: a scaled sprite is
+  re-scaled whole for every dirty rect over it, so every petal that
+  changed colour cost a re-scale of the black beneath it. A rect is a
+  fill per dirty rect and needs no opacity, since the fade hides it
+  behind the baked copy. And nothing is written to a node whose look
+  did not change -- a tint plus `damage()` is a repaint of the whole
+  petal, and the first cut repainted all three every frame for the
+  rest of the show.
 - **The timeline is read off `stings.plan()`'s onsets**, so every
   preset gets a splash that keeps time with it; the colours settle on
   the LAST NOTE'S ONSET, not the end of the hold (they spun on through
