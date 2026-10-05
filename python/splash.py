@@ -89,7 +89,7 @@ FADE_MS = 1500           # the crossfade into the REPL
 TOPS_MS = 350            # the side petals' tops, drawn after the settle
 APPEAR_MS = 220          # a petal's fill coming up
 SPIN_DEG = 900           # how far a petal's hue travels before settling
-LOGO = 0.62              # the logo's height as a fraction of the screen's
+LOGO = 0.155            # the logo's height as a fraction of the screen's: small, centred, a mark rather than a poster
 TAIL_MS = 4000           # how long after the fade the synth is kept
 
 
