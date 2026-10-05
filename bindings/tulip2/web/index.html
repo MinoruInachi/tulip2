@@ -211,6 +211,25 @@
           align-items: center; justify-content: center; pointer-events: none;
           background: rgba(18, 20, 26, .82); color: #dbe4f5;
           font: 20px system-ui; text-align: center; padding: 20px; }
+  /* THE PLAY BUTTON. A browser starts audio suspended until a click,
+     so the startup sting played at boot was simply lost. The page holds
+     the machine behind this until somebody presses it: the click resumes
+     the audio and then starts the sting and the startup screen
+     (tulip.boot_splash), which begins from black, so lifting a black
+     sheet off it is seamless. Shown from page load with the loading
+     line; the button appears once the machine is up. ?play=0 skips it
+     for an embed that wants the machine at once. */
+  #play { position: fixed; inset: 0; z-index: 30; background: #0a0810;
+          display: flex; flex-direction: column; align-items: center;
+          justify-content: center; gap: 18px; color: #b8c0cf;
+          font: 15px system-ui; cursor: pointer; }
+  #play.gone { display: none; }
+  #play svg { width: 120px; height: 120px; opacity: 0; transition: opacity .3s; }
+  #play.ready svg { opacity: 1; }
+  #play .hint { opacity: 0; transition: opacity .3s; }
+  #play.ready .hint { opacity: .8; }
+  #play:hover svg circle { fill: #8a3cf2; }
+  #status { z-index: 31; }
   #hw select, #hw label { font: 13px system-ui; color: #b8c0cf; }
   #hw select { background: #1b1e26; color: #b8c0cf; border: 1px solid #333844;
                border-radius: 4px; padding: 3px 6px; max-width: 320px; }
@@ -246,6 +265,11 @@
 </head>
 <body>
 <div id="status">loading…</div>
+<div id="play" role="button" aria-label="start Tulip 2">
+  <svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="56" fill="#7a2ce2"/>
+    <path d="M48 36 L88 60 L48 84 Z" fill="#f4eeff"/></svg>
+  <div class="hint">start Tulip 2</div>
+</div>
 <canvas id="canvas" width="1024" height="600" tabindex="0"
         oncontextmenu="event.preventDefault()"></canvas>
 <!-- Drawn rather than U+2328 KEYBOARD: that glyph is present on iOS and
@@ -874,6 +898,30 @@
       };
       canvas.addEventListener("pointerdown", wake);
       window.addEventListener("keydown", wake);
+
+      // THE PLAY BUTTON (see #play's CSS): the click is the gesture the
+      // audio needs, so it resumes first and only then starts the sting,
+      // which is the order that makes it audible.
+      const play = document.getElementById("play");
+      const go = (e) => {
+        if (e) e.preventDefault();
+        if (play.classList.contains("gone")) return;
+        play.classList.add("gone");
+        try { run("import c_amy; c_amy.resume()"); } catch (err) { }
+        try { run("tulip.boot_splash()"); } catch (err) { }
+        window.removeEventListener("keydown", playKey);
+        canvas.focus();
+      };
+      const playKey = (e) => {
+        if (e.key === "Enter" || e.key === " ") go(e);
+      };
+      if (new URLSearchParams(location.search).get("play") === "0") {
+        play.classList.add("gone");
+      } else {
+        play.classList.add("ready");
+        play.addEventListener("pointerdown", go);
+        window.addEventListener("keydown", playKey);
+      }
 
       hardware();
       softkeys();

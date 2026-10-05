@@ -1684,6 +1684,27 @@ def drops():
 # frame, which is why it can live in the real loop rather than in a
 # bench's copy of it.
 profile = None
+def boot_splash():
+    """The startup sting and screen, as the prefs ask for them.
+
+    The boot calls this itself everywhere but the WEB, where a browser
+    starts its AudioContext suspended until a click and a sting played
+    before one is simply lost. There the page holds a play button over
+    the canvas, and its click resumes the audio and THEN calls this
+    (bindings/tulip2/web/index.html). Netted: a boot must not fail for
+    want of a picture."""
+    try:
+        import prefs
+        import splash
+        import stings
+        bs, bp = prefs.get("boot_sound", True), prefs.get("boot_screen", True)
+        if bs or bp:
+            splash.start(stings.preset(stings.STARTUP), sound=bool(bs),
+                         screen=bool(bp), bg=CONSOLE_BG)
+    except Exception as e:          # noqa: BLE001
+        print("splash: %s" % e)
+
+
 def _cache_builtins():
     """Put the C modules in sys.modules, so `import time` INSIDE A
     FUNCTION is a dict hit and not a disk search.
@@ -2117,17 +2138,13 @@ def main():
     # a test reading the framebuffer at frame 10 must not find a black
     # screen with a tulip on it. TULIP_SPLASH=1 forces it there, =0 skips
     # it anywhere. Netted: a boot must not fail for want of a picture.
+    # ON THE WEB THE PAGE STARTS IT, from the click on its play button:
+    # audio there is silent until a gesture, so a sting at boot is lost.
     import splash
     _want = env("TULIP_SPLASH")
-    if _want == "1" or (_want != "0" and not feed):
-        try:
-            _bs, _bp = prefs.get("boot_sound", True), prefs.get("boot_screen", True)
-            if _bs or _bp:
-                import stings
-                splash.start(stings.preset(stings.STARTUP), sound=bool(_bs),
-                             screen=bool(_bp), bg=CONSOLE_BG)
-        except Exception as e:          # noqa: BLE001
-            print("splash: %s" % e)
+    if sys.platform != "webassembly" and (
+            _want == "1" or (_want != "0" and not feed)):
+        boot_splash()
     state = {"frames": 0, "last_crash": None, "repeats": 0}
     pad_cursor = ui.PadCursor()      # a gamepad's d-pad at the prompt
 

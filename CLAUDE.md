@@ -3853,6 +3853,17 @@ Four things in it are the design rather than detail:
   in both drivers now (web never had it): the sting is the proof that
   wired audio works, and it is a preference (settings, Startup).
 
+**ON THE WEB A PLAY BUTTON STARTS IT.** A browser starts audio
+suspended until a gesture, so a sting played at boot was simply lost.
+tulip.py does not call `boot_splash()` on webassembly; the page holds a
+black sheet with a big play button over the machine (`#play` in
+index.html), shown once `import tulip` has returned, and its click
+resumes the audio FIRST and then runs `tulip.boot_splash()` -- the order
+that makes the sting audible. The splash begins from black, so lifting
+the sheet off it is seamless. Enter or space presses it; `?play=0`
+skips it for an embed. `make test-web` dispatches its events on
+elements rather than at coordinates, so the sheet is not in its way.
+
 **Two prefs, `boot_sound` and `boot_screen`, both on**, as two
 checkboxes on settings' own Startup category, with a `try it`. The splash is
 NEVER started under the headless harness (tulip.py checks
