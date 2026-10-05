@@ -10,7 +10,7 @@ every parameter, the presets as buttons, and PLAY.
 
     space        play it
     s            the whole startup: the screen drawn in time with it
-    1..6         a preset
+    1..7         a preset
     r            random
     p            print the parameters to the console
 
@@ -196,7 +196,7 @@ class Sting(ui.App):
         ny = top + PLATE_H + PAD + 4
         self.note = surfer.label("", PAD, ny, C_INK, ui.FONT_MID)
         self.ui.add(self.note)
-        self.ui.add(surfer.label("space plays, s runs the whole startup, 1-6 pick "
+        self.ui.add(surfer.label("space plays, s runs the whole startup, 1-7 pick "
                                  "a preset, r is random, p prints the parameters",
                                  PAD, ny + 28, C_DIM, ui.FONT_SMALL))
         self.apply_fx()
