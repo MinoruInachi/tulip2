@@ -3873,6 +3873,17 @@ there, which is how it was photographed, and `=0` skips it anywhere.
 The sting app's `splash` button (and `s`) runs the whole startup over
 the app with the current parameters, through splash's own synths.
 
+**A STING'S LEVEL IS SET ON THE DEVICE, NOT OFF THE WAV.** min9
+chimes at level 2.4 rendered to a 0.49 peak through the CPython amy and
+CRACKLED on the P4X at the same moment every boot, its fourth and fifth
+notes. Measured over the serial mirror (`c_amy.levels()` every frame
+through `tulip.profile`, beside `blocks()` against the clock): the
+render kept up to within 2 ms with no overloads, and the peak was
+0.58-0.76 -- against a 0.3 sine reading 0.149 at the same tap and amy's
+soft clipper bending at 0.45. The device played it about 1.5x hotter
+than the offline render. Level 1.2 peaks at 0.36 and is clean. Check a
+new STARTUP sting the same way before shipping it.
+
 Three things the first renders settled, so nobody re-finds them:
 
 - **Three of the obvious Juno patches are SILENT** through amy

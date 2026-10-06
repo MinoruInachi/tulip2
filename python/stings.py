@@ -121,7 +121,7 @@ PRESETS = (
     # startup sound, chosen on the bench 2026-10-05
     ("min9 chimes", dict(root=57, count=5, shape=5, gap=180, curve=0.0,
                          hold=900, bell=1, vel0=0.7, vel1=0.9, pan=0.9,
-                         pad=0, level=2.4, reverb=1.6, live=0.9, damp=0.5,
+                         pad=0, level=1.2, reverb=1.6, live=0.9, damp=0.5,
                          chorus=0.6)),
     ("pluck", dict(root=64, count=8, shape=2, gap=150, curve=-0.6, hold=800,
                    bell=2, vel0=0.4, vel1=0.95, pan=0.6, pad=2, pad_level=0.3,
