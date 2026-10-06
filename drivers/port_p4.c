@@ -940,6 +940,133 @@ static mp_obj_t c_panel_mouse(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_mouse_obj, c_panel_mouse);
 
+/* c_panel.mouse_feed(dx, dy, buttons, wheel=0): a mouse report from
+ * somewhere other than the USB host port -- python/bt.py's Bluetooth
+ * mouse -- moving the same pointer the USB one does. mouse_present(on)
+ * counts one in or out, so c_panel.mouse() and the touch merge answer
+ * while it is connected. */
+static mp_obj_t c_panel_mouse_feed(size_t n_args, const mp_obj_t *args)
+{
+    usb_input_mouse_move(mp_obj_get_int(args[0]), mp_obj_get_int(args[1]),
+                         (uint8_t)mp_obj_get_int(args[2]),
+                         n_args > 3 ? mp_obj_get_int(args[3]) : 0);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_panel_mouse_feed_obj, 3, 4, c_panel_mouse_feed);
+
+#if CONFIG_BT_NIMBLE_ENABLED
+/* A BLUETOOTH MOUSE'S POINTER REPORTS, DECODED IN C ON NIMBLE'S OWN TASK.
+ *
+ * bt.py does the pairing and the GATT setup, and could feed the pointer
+ * from its IRQ -- but that IRQ is Python, so it needs the GIL, and the
+ * host loop holds the GIL through all of surfer.tick() (the compose AND
+ * the vsync wait). Measured on the P4X, 2026-10-06: every report waited
+ * for the frame to end and they arrived in clumps 16-19 ms apart, the
+ * pointer visibly trailing the hand. NimBLE calls a registered GAP
+ * listener for every notification BEFORE it hands the event to
+ * MicroPython, on its own task and with no GIL involved, so the pointer
+ * report is decoded here and goes straight to usb_input_mouse_move.
+ *
+ * AND THE EVENT IS THEN KEPT FROM PYTHON, which is the half that
+ * mattered. NimBLE calls the listener and then MicroPython's callback
+ * on the SAME task, one after the other -- and that callback takes the
+ * GIL to run the Python IRQ. So with the event passed on, the C path
+ * moved the pointer at once and the radio task then sat waiting out
+ * the frame before it could take the NEXT report: arrivals were still
+ * frame-paced, and it read as "better, then worse again". The listener
+ * gets the same struct the connection callback is called with, and
+ * NimBLE frees the buffer from it afterwards whatever its type, so a
+ * consumed pointer report is RELABELLED as an event MicroPython has no
+ * case for (BLE_GAP_EVENT_DATA_LEN_CHG): its callback returns without
+ * the GIL, and the task goes straight on. bt.log() therefore no longer
+ * sees the pointer report; c_panel.ble_mouse() counts them.
+ *
+ * The decode is _decode_mouse's, by report length: the Report Map that
+ * would give the field widths is cut off at 22 bytes on a minimum-MTU
+ * link, so bt.py tells C which connection and attribute is the pointer
+ * report and the shape tells the layout. */
+#include "host/ble_gap.h"
+#include "os/os_mbuf.h"
+
+static struct ble_gap_event_listener ble_mouse_listener;
+static bool ble_mouse_registered;
+static volatile int ble_mouse_conn = -1;
+static volatile int ble_mouse_attr = -1;
+static volatile uint32_t ble_mouse_reports;
+
+static int s12(int v) { return (v & 0x800) ? v - 0x1000 : v; }
+
+static int ble_mouse_event(struct ble_gap_event *ev, void *arg)
+{
+    (void)arg;
+    if (ev->type == BLE_GAP_EVENT_DISCONNECT) {
+        if (ev->disconnect.conn.conn_handle == ble_mouse_conn) {
+            ble_mouse_conn = -1;
+            usb_input_mouse_move(0, 0, 0, 0);     /* nothing left pressed */
+        }
+        return 0;
+    }
+    if (ev->type != BLE_GAP_EVENT_NOTIFY_RX ||
+        ev->notify_rx.conn_handle != ble_mouse_conn ||
+        ev->notify_rx.attr_handle != ble_mouse_attr || ev->notify_rx.om == NULL)
+        return 0;
+    uint8_t d[16];
+    int n = OS_MBUF_PKTLEN(ev->notify_rx.om);
+    if (n > (int)sizeof d)
+        n = sizeof d;
+    if (n < 3 || os_mbuf_copydata(ev->notify_rx.om, 0, n, d) != 0)
+        return 0;
+    int dx, dy, wheel = 0;
+    uint8_t b = d[0];
+    if (n <= 5) {
+        dx = (int8_t)d[1];
+        dy = (int8_t)d[2];
+        wheel = n > 3 ? (int8_t)d[3] : 0;
+    } else if (n == 6) {
+        dx = s12(d[1] | ((d[2] & 0x0F) << 8));
+        dy = s12((d[2] >> 4) | (d[3] << 4));
+        wheel = (int8_t)d[4];
+    } else {
+        dx = (int16_t)(d[1] | (d[2] << 8));
+        dy = (int16_t)(d[3] | (d[4] << 8));
+        wheel = n >= 9 ? (int16_t)(d[5] | (d[6] << 8)) : (int8_t)d[5];
+    }
+    usb_input_mouse_move(dx, dy, b, wheel);
+    ble_mouse_reports++;
+    ev->type = BLE_GAP_EVENT_DATA_LEN_CHG;   /* consumed: Python never waits on it */
+    return 0;
+}
+
+/* c_panel.ble_mouse(conn_handle, attr_handle) arms it for that pointer
+ * report; c_panel.ble_mouse(None) disarms. -> reports decoded so far,
+ * or None on a build where the listener could not be registered. */
+static mp_obj_t c_panel_ble_mouse(size_t n_args, const mp_obj_t *args)
+{
+    if (!ble_mouse_registered) {
+        if (ble_gap_event_listener_register(&ble_mouse_listener, ble_mouse_event, NULL) != 0)
+            return mp_const_none;
+        ble_mouse_registered = true;
+    }
+    if (n_args >= 1) {
+        if (args[0] == mp_const_none) {
+            ble_mouse_conn = -1;
+        } else if (n_args >= 2) {
+            ble_mouse_attr = mp_obj_get_int(args[1]);
+            ble_mouse_conn = mp_obj_get_int(args[0]);
+        }
+    }
+    return mp_obj_new_int_from_uint(ble_mouse_reports);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_panel_ble_mouse_obj, 0, 2, c_panel_ble_mouse);
+#endif
+
+static mp_obj_t c_panel_mouse_present(mp_obj_t on)
+{
+    usb_input_mouse_present(mp_obj_is_true(on));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_panel_mouse_present_obj, c_panel_mouse_present);
+
 /* The dimmest level that still LIGHTS. Published rather than duplicated
  * in Python, because a slider that runs 0..1 against a floor of 0.2
  * spends its bottom fifth doing nothing — a dead zone reads as a broken
@@ -1028,6 +1155,11 @@ static const mp_rom_map_elem_t c_panel_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_size), MP_ROM_PTR(&c_panel_size_obj)},
     {MP_ROM_QSTR(MP_QSTR_touch), MP_ROM_PTR(&c_panel_touch_obj)},
     {MP_ROM_QSTR(MP_QSTR_mouse), MP_ROM_PTR(&c_panel_mouse_obj)},
+    {MP_ROM_QSTR(MP_QSTR_mouse_feed), MP_ROM_PTR(&c_panel_mouse_feed_obj)},
+    {MP_ROM_QSTR(MP_QSTR_mouse_present), MP_ROM_PTR(&c_panel_mouse_present_obj)},
+#if CONFIG_BT_NIMBLE_ENABLED
+    {MP_ROM_QSTR(MP_QSTR_ble_mouse), MP_ROM_PTR(&c_panel_ble_mouse_obj)},
+#endif
     {MP_ROM_QSTR(MP_QSTR_floor), MP_ROM_PTR(&c_panel_floor_obj)},
     {MP_ROM_QSTR(MP_QSTR_ppa), MP_ROM_PTR(&c_panel_ppa_obj)},
     {MP_ROM_QSTR(MP_QSTR_tasks), MP_ROM_PTR(&c_panel_tasks_obj)},

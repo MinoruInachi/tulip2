@@ -2180,6 +2180,15 @@ def main():
         scr = ui.current()
         owning = synth is not None and scr is not None
         prev = synth.owner(scr.name) if owning else None
+        # THE POINTER MOVES BEFORE THE COMPOSE, not after it. After it,
+        # the arrow drew where the mouse was a frame ago -- and for a
+        # Bluetooth mouse two: its reports are Python (bt.py) and wait
+        # for the GIL, which surfer.tick() holds, so they are let in
+        # just AFTER the tick returns, which is exactly when the arrow
+        # used to be placed. Here every report the last frame queued has
+        # been applied, and this frame shows it.
+        if _mouse is not None:
+            _mouse_tick()
         try:
             alive = surfer.tick()
             if bp:
@@ -2200,8 +2209,6 @@ def main():
         if usb_video is not None:
             usb_video()
             _usb_display_poll()
-        if _mouse is not None:
-            _mouse_tick()
         if bp:
             bp.append(time.ticks_us())
         t1 = time.ticks_us() if prof else 0

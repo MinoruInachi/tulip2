@@ -23,6 +23,15 @@ void usb_input_amy_up(void);
 bool usb_input_mouse(int *x, int *y, uint8_t *buttons);
 void usb_input_mouse_bounds(int w, int h);
 
+/* A mouse that is NOT on the USB host port -- a Bluetooth LE one, from
+ * python/bt.py -- moves the SAME pointer: present() counts it in or out
+ * (usb_input_mouse() answers true while any mouse is), and move() is a
+ * report's worth of deltas, buttons and wheel, applied exactly as a
+ * boot-protocol report is. So the arrow, a click as a touch and the
+ * wheel need nothing new anywhere above this. */
+void usb_input_mouse_present(bool on);
+void usb_input_mouse_move(int dx, int dy, uint8_t buttons, int wheel);
+
 /* MIDI on the host port, counted: messages in, sysex dropped on the
  * way in, packets queued out, packets dropped for a full ring. */
 void usb_input_midi_stats(uint32_t *in, uint32_t *sysex_dropped,

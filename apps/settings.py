@@ -1461,7 +1461,7 @@ class Settings(ui.App):
         dev_p.add(surfer.label("Bluetooth", DV_X, BT_Y, INK, FONT_MID))
         bt_cb = surfer.checkbox(DV_X, BT_Y + 30)
         dev_p.add(bt_cb)
-        dev_p.add(surfer.label("Bluetooth keyboard (BLE only)", DV_X + 36,
+        dev_p.add(surfer.label("Bluetooth keyboard and mouse (BLE only)", DV_X + 36,
                                BT_Y + 32, INK, FONT_SMALL))
         bt_status = surfer.label("", DV_X, BT_Y + 62, DIM, FONT_SMALL)
         dev_p.add(bt_status)
@@ -1473,7 +1473,7 @@ class Settings(ui.App):
 
         def bt_show():
             if bt is None or not bt.supported():
-                text = "not on this build (your computer pairs keyboards itself)"
+                text = "not on this build (your computer pairs keyboards and mice itself)"
             elif not prefs.get("bt_enabled"):
                 text = "off"
             else:
@@ -1483,7 +1483,7 @@ class Settings(ui.App):
                     text += " - seen: " + ", ".join(
                         n or a.hex() for a, n, r, t in st["found"][:3])
                 elif st["bond"]["addr"] and st["status"] != "ready":
-                    text += " (remembers %s)" % (st["bond"]["name"] or "a keyboard")
+                    text += " (remembers %s)" % (", ".join(d[0] for d in st.get("devices", ())) or "a device")
             self.bt_text = text
             bt_status.set_text(text)
 

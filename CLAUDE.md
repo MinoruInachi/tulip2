@@ -10536,6 +10536,74 @@ unexercised for want of a keyboard that demands it; and `make lint`
 is the only test — there is no BLE on the desktop, and the bench
 probes in `tools/ble_probe_*.py` are how it was driven.
 
+
+### ...and a Bluetooth LE mouse, beside it
+
+**`bt.py` remembers ONE KEYBOARD AND ONE MOUSE now**, each a `Peer`
+with its own connection, GATT setup ladder and decode, sharing one
+scan and one key store. NimBLE here allows four connections. Brought
+up on the Microsoft Bluetooth Mouse (RJN-00001), 2026-10-06: BLE only
+(retailers say so, and its Windows 10 requirement is the tell), Just
+Works pairing, appearance 0x03C2, a random static address that CHANGES
+PER PAIRING (c8 then c9 in its fourth byte across two pairings an hour
+apart, the 8BitDo's habit), so the identity address from the keys is
+what is stored, per peer.
+
+- **ONLY ONE PEER CONNECTS OR SETS UP AT A TIME** (`_st["busy"]`):
+  NimBLE takes one pending `gap_connect`, and the keys a pairing writes
+  (`_IRQ_SET_SECRET`, which names no connection) are attributed to the
+  peer that is pairing. GET_SECRET answers from the shared store.
+- **WHAT A PEER IS comes from its Report Map** (Generic Desktop usage 6
+  keyboard, 2 mouse), the advertisement's appearance standing in until
+  the map is read; the map outranks it. A new device of a kind already
+  remembered replaces that one.
+- **THE POINTER IS THE USB MOUSE'S, IN C.** `c_panel.mouse_feed(dx, dy,
+  buttons, wheel)` moves the same `K.mx/my` the USB driver does and
+  `c_panel.mouse_present(on)` counts this mouse in, so `c_panel.mouse()`,
+  the arrow, a click as a touch, the right button as a second finger
+  and the wheel needed nothing new above drivers/usb_input.c.
+- **THE MOUSE ALSO ALLOWS ONLY MTU 23**, so its Report Map comes back
+  cut at 22 bytes: enough to say mouse, and that its pointer is report
+  id 1 opening with the Button page, and not the field widths. So the
+  pointer is decoded BY SHAPE (`_decode_mouse`): its reports are 9
+  bytes: buttons (1 / 2 / 4 for left / right / middle), then X, Y,
+  the wheel and AC pan, each a signed 16-bit value (a wheel notch is
+  `ffff` or `0100`).
+  Read off live movement over the serial mirror (`bt.log("mouse")`
+  keeps the last raw reports; `bt.LOG_N` widens it), which is the
+  check for the next mouse with a different layout.
+- **THE POINTER LAGGED, AND IT WAS TWO THINGS** (measured 2026-10-06
+  off `bt.log`'s arrival times). First the LINK: with no interval
+  given, MicroPython connects at NimBLE's initial 30-50 ms, so reports
+  came in clumps with 50 ms gaps -- `gap_connect` now asks for 7.5-15
+  ms (`CONN_ITVL_MIN_US`/`MAX_US`), what a mouse is built for. Then the
+  GIL: the IRQ is Python, the host loop holds the GIL for all of
+  `surfer.tick()` (compose AND vsync wait), so every report waited for
+  the frame to end -- arrivals sat exactly 16-19 ms apart, half of them
+  in clumps. **The pointer report is decoded IN C now**, by a NimBLE
+  GAP listener in drivers/port_p4.c (`c_panel.ble_mouse(conn, attr)`,
+  armed by bt.py once setup is done): NimBLE calls listeners for every
+  notification BEFORE MicroPython's callback, on its own task, with no
+  GIL, so the report reaches `usb_input_mouse_move` the moment it
+  lands. **And it then keeps the event from Python**, which the first
+  cut did not: listener and MicroPython callback run on the SAME task,
+  so passing the event on left the radio task waiting out the frame
+  for the GIL before it could take the next report -- still frame
+  paced, "better, then worse again". A consumed pointer report is
+  relabelled `BLE_GAP_EVENT_DATA_LEN_CHG` in the struct both are
+  handed (MicroPython has no case for it and returns without the GIL;
+  NimBLE frees the buffer from that struct whatever its type), so
+  `log()` no longer sees pointer reports and `c_panel.ble_mouse()`
+  counts them. A tulip2-only fix: releasing the GIL across
+  the vsync wait would have been a surfer change. And tulip.py moves
+  the arrow BEFORE the compose rather than after it, so a frame shows
+  where the mouse is, not where it was a frame ago (that one applies to
+  the USB mouse too).
+- appdata "bt" is `{"devices": [...], "secrets": {...}}` now, each
+  device carrying the keys that are its own; the one-keyboard shape is
+  read as a keyboard holding every key there was, so an existing bond
+  survives the change.
+
 ## Two P4 boards, two toolchains — images are NOT interchangeable
 
 Espressif split the P4 at chip revision v3.x (marketed "P4X"): v1.x and

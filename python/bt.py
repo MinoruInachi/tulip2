@@ -1,42 +1,61 @@
-"""bt — a Bluetooth LE keyboard, typing into surfer's key queue.
+"""bt — Bluetooth LE keyboards and mice, into surfer's key queue and pointer.
 
-    bt.pair()          # scan for a keyboard in pairing mode and connect
+    bt.pair()          # scan for a keyboard or mouse in pairing mode
     bt.status()        # what it is doing, in a sentence
-    bt.forget()        # drop the bond; the keyboard is a stranger again
+    bt.devices()       # [(name, kind, address, connected)]
+    bt.forget()        # drop every bond; forget("mouse") drops one
+    bt.log("mouse")    # the last raw input reports, for a decode question
 
 A state machine POLLED from tulip.py's tick beside wifi.poll(), because
 nothing here may block a frame: the radio is the ESP32-C6 on the far
 end of the SDIO link and every call is an RPC over it. It starts when
-the `bt_enabled` pref says so (off by default), remembers ONE keyboard
-(its address and the keys the pairing made), and reconnects to it on
-its own whenever it advertises -- so a keyboard put to sleep and woken
-comes back without a word.
+the `bt_enabled` pref says so (off by default), remembers ONE KEYBOARD
+AND ONE MOUSE (each its address, kind and name; the keys the pairings
+made in one shared store), and reconnects to each on its own whenever
+it advertises -- so a device put to sleep and woken comes back without
+a word. NimBLE here allows four connections, so both at once is fine.
 
 THE RADIO IS BLE ONLY. The C6 has no Classic Bluetooth, so an Apple
-Magic Keyboard, or a Keychron K series, never appears here at all
-(both measured; docs/bluetooth_exploration.md). The 8BitDo Retro
-keyboard is the one this was brought up on.
+Magic Keyboard, a Magic Mouse or a Keychron K series never appears here
+at all (docs/bluetooth_exploration.md). Brought up on the 8BitDo Retro
+keyboard and the Microsoft Bluetooth Mouse (RJN-00001).
 
-What arrives from the keyboard is a HID INPUT REPORT, and there are two
-dialects: the 8-byte BOOT report (modifiers, reserved, six usage codes)
-that drivers/usb_input.c already decodes, and the keyboard's own
-REPORT-protocol layout, described by its Report Map -- the 8BitDo's is
-a 16-byte bitmap, one bit per key. Boot protocol is asked for when the
-keyboard offers it (Protocol Mode 0x2A4E plus Boot Keyboard Input
-0x2A22), because it cannot be misparsed; otherwise the Report Map is
-read and a small parser turns each input report into the same thing:
-a modifier byte and the set of usages down. From there the decode is
-usb_input.c's, in Python: the same usage-to-key table, the same
-ctrl+letter control characters, ^C as the VM's interrupt, ctrl/alt+Tab
-as the app switch, and the same repeat timing -- a chord that works on
-a USB keyboard and not over Bluetooth is the exact shape of the bug the
-USB driver already carries a note about.
+Each device is a PEER: its own connection, its own GATT setup ladder
+(encrypt, MTU, discover the HID service, read the Report Map and the
+Report References, subscribe to the inputs), and its own decode. Only
+one peer connects or sets up at a time -- NimBLE takes one pending
+gap_connect, and a pairing's keys are attributed to the peer that is
+pairing -- and the scan is shared: an active one while pair() looks, a
+low-duty passive one while a remembered device is away.
+
+WHAT A PEER IS comes from its Report Map's first collection (Generic
+Desktop, usage 6 keyboard or 2 mouse), and from the advertisement's
+appearance (0x03C1 / 0x03C2) before there is a map to read.
+
+KEYBOARDS: a HID input report has two dialects, the 8-byte BOOT report
+(modifiers, reserved, six usages) that drivers/usb_input.c decodes, and
+the keyboard's own REPORT-protocol layout from its Report Map -- the
+8BitDo's is a 16-byte bitmap, one bit per key. Report protocol is
+asked for, the map is read and parsed where it can be, and otherwise
+each report is decoded by its shape. From there the decode is
+usb_input.c's, in Python: the same usage table, the same ctrl+letter
+control characters, ^C as the VM's interrupt, ctrl/alt+Tab as the app
+switch, and the same repeat timing.
+
+MICE: the pointer is the USB mouse's own, in C -- c_panel.mouse_feed()
+moves it and c_panel.mouse_present() counts this mouse in, so the
+arrow, a click as a touch, the right button as a second finger and the
+wheel need nothing new above drivers/usb_input.c. Both devices seen so
+far allow only the minimum MTU (23), so a single gattc_read returns
+22 bytes of the Report Map: the header, which names the pointer's
+report id, and not the field widths. So the pointer report is decoded
+BY SHAPE (_decode_mouse, from the reports the Microsoft mouse sends).
 
 Bonds are kept in appdata ("bt"), not in NimBLE's NVS: MicroPython's
 `bluetooth` module hands the keys to Python (_IRQ_GET/SET_SECRET) and
 stores nothing itself. The IRQ handler runs on NimBLE's task with the
-GIL; it decodes and emits keys right there (surf_key_event is built to
-be called from another task -- it is what the USB driver does), and
+GIL; it decodes right there (surf_key_event and the pointer feed are
+built to be called from another task -- the USB driver does), and
 leaves anything that touches the filesystem or issues GATT calls to
 poll(), which runs on the main thread.
 """
@@ -47,6 +66,12 @@ try:
     import bluetooth
 except ImportError:                      # desktop, web: no BLE here
     bluetooth = None
+try:
+    import c_panel
+    if not hasattr(c_panel, "mouse_feed"):
+        c_panel = None
+except ImportError:
+    c_panel = None
 import surfer
 
 # ---- constants ------------------------------------------------------
@@ -67,26 +92,34 @@ if bluetooth:
     _U_REPORT_MAP = bluetooth.UUID(0x2A4B)
     _U_PROTO = bluetooth.UUID(0x2A4E)
     _U_BOOT_KBD_IN = bluetooth.UUID(0x2A22)
+    _U_BOOT_MOUSE_IN = bluetooth.UUID(0x2A33)
     _U_CCCD = bluetooth.UUID(0x2902)
     _U_REPREF = bluetooth.UUID(0x2908)
 
-PAIR_SCAN_MS = 60000        # how long `pair()` looks for a keyboard
+PAIR_SCAN_MS = 60000        # how long `pair()` looks for a device
 RECONNECT_INTERVAL_US = 640000   # a low-duty background scan for the
-RECONNECT_WINDOW_US = 30000      # ...bonded keyboard: 5% of the air
+RECONNECT_WINDOW_US = 30000      # ...remembered devices: 5% of the air
 CONNECT_MS = 8000
+# THE LINK'S PACE. With no interval given MicroPython asks for NimBLE's
+# INITIAL one, 30-50 ms: a mouse on it reports in clumps every few
+# frames, and the pointer visibly trails the hand. 7.5 ms is the BLE
+# floor and what a mouse is built for; a keyboard is happy there too.
+CONN_ITVL_MIN_US = 7500
+CONN_ITVL_MAX_US = 15000
 STEP_MS = 6000              # any one GATT step longer than this failed
 REPEAT_DELAY_MS = 350       # usb_input.c's numbers
 REPEAT_RATE_MS = 55
+LOG_N = 48                  # raw input reports kept per peer, for log()
+KINDS = ("keyboard", "mouse")
 
 _ble = None
-_st = {"status": "off", "why": "", "conn": None, "peer": None,
-       "found": {}, "enc": False, "step": None, "wait": None, "since": 0,
-       "next_try": 0, "log": []}
-_bond = {"addr": None, "addr_type": 0, "name": "", "secrets": {}}
+# the radio and the shared scan
+_st = {"status": "off", "why": "", "found": {}, "scan": None,
+       "pairing": False, "pair_until": 0, "busy": None, "next_try": 0}
+_secrets = {}               # (type, key) -> value, every bond's together
 _dirty = [False]
-# GATT findings for the connected keyboard
-_g = {}
-# decode state, shared by the IRQ (writes) and poll() (repeat)
+_peers = []                 # Peer objects: at most one per kind
+# keyboard decode state, shared by the IRQ (writes) and poll() (repeat)
 _k = {"down": set(), "mods": 0, "held": 0, "held_mods": 0,
       "held_since": 0, "last_rep": 0}
 
@@ -226,18 +259,17 @@ def _parse_report_map(data):
     return fields
 
 
-def _decode_report(rid, data):
-    """-> (down_set, mods) from one input report: via the parsed map
-    where there is one, else by SHAPE. A keyboard that only speaks the
-    minimum MTU (the 8BitDo: 23) hands MicroPython's single-read
-    gattc_read the first 22 bytes of its map and no more, which is the
-    header and never an Input item -- but those 22 bytes say what the
-    rest is: report 1 opens with the eight modifier bits, and the
-    16-byte reports that follow are that byte plus a BITMAP, bit n of
-    the rest meaning usage n (QMK's own NKRO layout; the morning's
-    capture of random mashing decodes to g h f r j k e u n 2 3 4 6 7).
-    An 8-byte report is the boot layout."""
-    fields = _g.get("map", {}).get(rid)
+def _decode_report(rid, data, rmap):
+    """-> (down_set, mods) from one keyboard input report: via the
+    parsed map where there is one, else by SHAPE. A keyboard that only
+    speaks the minimum MTU (the 8BitDo: 23) hands MicroPython's
+    single-read gattc_read the first 22 bytes of its map and no more,
+    which is the header and never an Input item -- but those 22 bytes
+    say what the rest is: report 1 opens with the eight modifier bits,
+    and the 16-byte reports that follow are that byte plus a BITMAP,
+    bit n of the rest meaning usage n (QMK's own NKRO layout). An
+    8-byte report is the boot layout."""
+    fields = (rmap or {}).get(rid)
     if not fields:
         if len(data) == 8:
             return _decode_boot(data)
@@ -285,7 +317,84 @@ def _decode_boot(data):
     return set(u for u in data[2:8] if u >= 4), data[0]
 
 
-# ---- the IRQ: NimBLE's task, GIL held ---------------------------------
+
+
+# ---- a mouse report, by shape -----------------------------------------
+def _s16(lo, hi):
+    v = lo | (hi << 8)
+    return v - 0x10000 if v & 0x8000 else v
+
+
+def _s12(v):
+    return v - 0x1000 if v & 0x800 else v
+
+
+def _s8(v):
+    return v - 0x100 if v & 0x80 else v
+
+
+def _decode_mouse(data):
+    """-> (dx, dy, buttons, wheel) from one pointer report, BY SHAPE --
+    the Report Map that would say the field widths is cut off at 22
+    bytes on a minimum-MTU link. The first byte is the buttons on every
+    layout seen (the map's header says so: Button page, usage 1 up,
+    before X), and what follows is told apart by length:
+
+        4 / 5   boot-like: dx, dy, wheel (, pan) as int8
+        6       dx and dy as 12-bit fields packed in three bytes
+        7, 8    dx and dy as int16, then wheel and pan as int8
+        9+      dx, dy, wheel and pan, all int16 -- the Microsoft
+                Bluetooth Mouse, read off its live reports 2026-10-06:
+                byte 0 is 1 / 2 / 4 for left / right / middle, and a
+                wheel notch is ffff or 0100 in bytes 5-6"""
+    n = len(data)
+    if n < 3:
+        return None
+    b = data[0]
+    if n <= 5:
+        return _s8(data[1]), _s8(data[2]), b, _s8(data[3]) if n > 3 else 0
+    if n == 6:
+        dx = _s12(data[1] | ((data[2] & 0x0F) << 8))
+        dy = _s12((data[2] >> 4) | (data[3] << 4))
+        return dx, dy, b, _s8(data[4])
+    if n >= 9:
+        return _s16(data[1], data[2]), _s16(data[3], data[4]), b, _s16(data[5], data[6])
+    return _s16(data[1], data[2]), _s16(data[3], data[4]), b, _s8(data[5])
+
+
+def _decode_boot_mouse(data):
+    if len(data) < 3:
+        return None
+    return _s8(data[1]), _s8(data[2]), data[0], _s8(data[3]) if len(data) > 3 else 0
+
+
+def _map_kind(data):
+    """'keyboard' / 'mouse' from a Report Map's first Generic Desktop
+    usage, None where it does not say."""
+    for i in range(len(data) - 3):
+        if data[i] == 0x05 and data[i + 1] == 0x01 and data[i + 2] == 0x09:
+            u = data[i + 3]
+            if u == 0x06:
+                return "keyboard"
+            if u == 0x02:
+                return "mouse"
+    return None
+
+
+def _map_pointer_id(data):
+    """The report id of a mouse map's first collection (the 0x85 item
+    after usage 2), which the header carries even when the fields are
+    cut off -- 1 on the Microsoft mouse."""
+    seen_mouse = False
+    for i in range(len(data) - 1):
+        if data[i] == 0x09 and data[i + 1] == 0x02:
+            seen_mouse = True
+        elif seen_mouse and data[i] == 0x85:
+            return data[i + 1]
+    return None
+
+
+# ---- advertisements ---------------------------------------------------
 def _adv_fields(adv):
     out = {}
     i = 0
@@ -298,10 +407,15 @@ def _adv_fields(adv):
     return out
 
 
-def _is_keyboard(f):
-    u16 = b"".join(f.get(2, []) + f.get(3, []))
+def _adv_kind(f):
+    """'keyboard' / 'mouse' / 'hid' / None from an advertisement."""
     app = f.get(0x19, [b""])[0]
-    return b"\x12\x18" in u16 or app == b"\xc1\x03"
+    if app == b"\xc1\x03":
+        return "keyboard"
+    if app == b"\xc2\x03":
+        return "mouse"
+    u16 = b"".join(f.get(2, []) + f.get(3, []))
+    return "hid" if b"\x12\x18" in u16 else None
 
 
 def _name_of(f):
@@ -311,6 +425,101 @@ def _name_of(f):
     return ""
 
 
+
+# ---- one remembered device ---------------------------------------------
+class Peer:
+    def __init__(self, addr, addr_type, kind, name="", keys=()):
+        self.addr = bytes(addr)
+        self.addr_type = int(addr_type)
+        self.kind = kind
+        self.name = name
+        self.keys = set(keys)        # which entries of _secrets are this one's
+        self.status = "idle"         # idle / connecting / setting up / ready
+        self.why = ""
+        self.conn = None
+        self.enc = False
+        self.step = None
+        self.wait = None
+        self.since = 0
+        self.next_try = 0
+        self.want_connect = False
+        self.fresh = False           # being paired now: keys are new
+        self.g = {}
+        self.log = []
+        self.mouse_on = False        # counted in at c_panel.mouse_present
+        self.c_fed = False           # its pointer report is decoded in C
+
+    def label(self):
+        return self.name or self.kind
+
+    def record(self):
+        return {"addr": self.addr, "addr_type": self.addr_type,
+                "kind": self.kind, "name": self.name,
+                "keys": sorted(self.keys)}
+
+
+def _peer_by_conn(conn):
+    for p in _peers:
+        if p.conn == conn:
+            return p
+    return None
+
+
+def _peer_by_addr(addr):
+    addr = bytes(addr)
+    for p in _peers:
+        if p.addr == addr:
+            return p
+    return None
+
+
+def _peer_of(kind):
+    for p in _peers:
+        if p.kind == kind:
+            return p
+    return None
+
+
+def _arm_c_mouse(p, on):
+    """Hand the pointer report to C (drivers/port_p4.c's NimBLE GAP
+    listener), which decodes it on the radio stack's own task: the
+    Python IRQ waits for the GIL, which the host loop holds for all of
+    surfer.tick(), so a Python-fed pointer moves once a frame at best and
+    trails the hand. Python keeps the event for log() either way."""
+    if c_panel is None or not hasattr(c_panel, "ble_mouse"):
+        p.c_fed = False
+        return
+    try:
+        if on:
+            vh = None
+            for h, k in p.g.get("inputs", {}).items():
+                if k == p.g.get("pointer"):
+                    vh = h
+            if vh is None or p.conn is None:
+                p.c_fed = False
+                return
+            p.c_fed = c_panel.ble_mouse(p.conn, vh) is not None
+        else:
+            c_panel.ble_mouse(None)
+            p.c_fed = False
+    except Exception as e:
+        print("bt: the C pointer path: %s" % e)
+        p.c_fed = False
+
+
+def _mouse_count(p, on):
+    if not on and p.c_fed:
+        _arm_c_mouse(p, False)
+    if c_panel is None or p.mouse_on == on:
+        return
+    p.mouse_on = on
+    try:
+        c_panel.mouse_present(on)
+    except Exception:
+        pass
+
+
+# ---- the IRQ: NimBLE's task, GIL held ---------------------------------
 def _irq(ev, data):
     if ev == _IRQ_SCAN_RESULT:
         addr_type, addr, adv_type, rssi, adv = data
@@ -318,124 +527,197 @@ def _irq(ev, data):
         f = _adv_fields(bytes(adv))
         e = _st["found"].get(addr)
         if e is None:
-            if not _is_keyboard(f) and addr != _bond["addr"]:
+            kind = _adv_kind(f)
+            if kind is None and _peer_by_addr(addr) is None:
                 return
             e = _st["found"][addr] = {"type": addr_type, "rssi": rssi,
-                                      "name": "", "seen": time.ticks_ms()}
+                                      "name": "", "kind": kind,
+                                      "seen": time.ticks_ms()}
         e["rssi"], e["seen"] = rssi, time.ticks_ms()
         n = _name_of(f)
         if n:
             e["name"] = n
-    elif ev == _IRQ_SCAN_DONE:
-        _st["wait"] = None
-    elif ev == _IRQ_PERIPHERAL_CONNECT:
-        _st["conn"] = data[0]
-        _st["wait"] = None
-    elif ev == _IRQ_PERIPHERAL_DISCONNECT:
-        _st["conn"] = None
-        _st["enc"] = False
-        _st["step"] = "lost"
-        _k["down"], _k["held"] = set(), 0
-    elif ev == _IRQ_GATTC_SERVICE_RESULT:
-        conn, start, end, uuid = data
-        if uuid == _U_HID:
-            _g["svc"] = (start, end)
-    elif ev == _IRQ_GATTC_CHARACTERISTIC_RESULT:
-        conn, end_handle, value_handle, props, uuid = data
-        _g.setdefault("chars", []).append(
-            (value_handle, props, bluetooth.UUID(uuid)))   # ONE reused UUID object: copy it
-    elif ev == _IRQ_GATTC_DESCRIPTOR_RESULT:
-        conn, dsc_handle, uuid = data
-        _g.setdefault("dscs", []).append((dsc_handle, bluetooth.UUID(uuid)))
-    elif ev in (_IRQ_GATTC_SERVICE_DONE, _IRQ_GATTC_CHARACTERISTIC_DONE,
-                _IRQ_GATTC_DESCRIPTOR_DONE):
-        _st["wait"] = None
-    elif ev == _IRQ_GATTC_READ_RESULT:
-        conn, vh, nd = data
-        _g.setdefault("read", {})[vh] = _g.get("read", {}).get(vh, b"") + bytes(nd)
-    elif ev == _IRQ_GATTC_READ_DONE:
-        _g["read_status"] = data[2]
-        _st["wait"] = None
-    elif ev == _IRQ_GATTC_WRITE_DONE:
-        _g["write_status"] = data[2]
-        _st["wait"] = None
-    elif ev == _IRQ_GATTC_NOTIFY:
-        conn, vh, nd = data
-        kind = _g.get("inputs", {}).get(vh)
-        if kind is None:
-            return
-        d = bytes(nd)
-        r = _decode_boot(d) if kind == "boot" else _decode_report(kind, d)
-        if r:
-            _keys_changed(r[0], r[1])
-    elif ev == _IRQ_MTU_EXCHANGED:
-        _g["mtu"] = data[1]
-        _st["wait"] = None
-    elif ev == _IRQ_ENCRYPTION_UPDATE:
-        conn, encrypted, authenticated, bonded, key_size = data
-        _st["enc"] = bool(encrypted)
-        _st["wait"] = None
-    elif ev == _IRQ_GET_SECRET:
+        return
+    if ev == _IRQ_SCAN_DONE:
+        _st["scan"] = None
+        return
+    if ev == _IRQ_PERIPHERAL_CONNECT:
+        conn, addr_type, addr = data
+        p = _peer_by_addr(addr) or _st["busy"]
+        if p is not None:
+            p.conn = conn
+            p.wait = None
+        return
+    if ev == _IRQ_GET_SECRET:
         sec_type, index, key = data
         if key is None:
-            ks = [v for (t, k), v in _bond["secrets"].items() if t == sec_type]
+            ks = [v for (t, k), v in _secrets.items() if t == sec_type]
             return ks[index] if index < len(ks) else None
-        return _bond["secrets"].get((sec_type, bytes(key)))
-    elif ev == _IRQ_SET_SECRET:
+        return _secrets.get((sec_type, bytes(key)))
+    if ev == _IRQ_SET_SECRET:
         sec_type, key, value = data
+        k = (sec_type, bytes(key))
         if value is None:
-            _bond["secrets"].pop((sec_type, bytes(key)), None)
+            _secrets.pop(k, None)
         else:
-            _bond["secrets"][(sec_type, bytes(key))] = bytes(value)
+            _secrets[k] = bytes(value)
+            if _st["busy"] is not None:
+                _st["busy"].keys.add(k)   # a pairing's keys are its peer's
         _dirty[0] = True
         return True
-    elif ev == _IRQ_PASSKEY_ACTION:
-        # A keyboard that insists on a code would ask us to DISPLAY one
-        # (we declare a display, it has keys). Not reached by the
-        # keyboards seen so far; MicroPython 1.28 also drops this event
-        # for connections we initiate (docs/mpy-1.28-passkey-central.patch).
+    if ev == _IRQ_PASSKEY_ACTION:
+        # A device that insists on a code would ask us to DISPLAY one
+        # (we declare a display). Not reached by the devices seen so far;
+        # MicroPython 1.28 also drops this event for connections we
+        # initiate (docs/mpy-1.28-passkey-central.patch).
         conn, action, passkey = data
         if action == 3:
             _st["why"] = "type 123456 on the keyboard, then Enter"
             _ble.gap_passkey(conn, action, 123456)
         elif action == 4:
             _ble.gap_passkey(conn, action, True)
+        return
+    # everything else names its connection first
+    p = _peer_by_conn(data[0])
+    if p is None:
+        return
+    if ev == _IRQ_PERIPHERAL_DISCONNECT:
+        p.conn = None
+        p.enc = False
+        p.step = "lost"
+        if p.kind == "keyboard":
+            _k["down"], _k["held"] = set(), 0
+        elif p.mouse_on and c_panel is not None:
+            try:
+                c_panel.mouse_feed(0, 0, 0)       # nothing left pressed
+            except Exception:
+                pass
+            _mouse_count(p, False)
+    elif ev == _IRQ_GATTC_SERVICE_RESULT:
+        conn, start, end, uuid = data
+        if uuid == _U_HID:
+            p.g["svc"] = (start, end)
+    elif ev == _IRQ_GATTC_CHARACTERISTIC_RESULT:
+        conn, end_handle, value_handle, props, uuid = data
+        p.g.setdefault("chars", []).append(
+            (value_handle, props, bluetooth.UUID(uuid)))   # ONE reused UUID object: copy it
+    elif ev == _IRQ_GATTC_DESCRIPTOR_RESULT:
+        conn, dsc_handle, uuid = data
+        p.g.setdefault("dscs", []).append((dsc_handle, bluetooth.UUID(uuid)))
+    elif ev in (_IRQ_GATTC_SERVICE_DONE, _IRQ_GATTC_CHARACTERISTIC_DONE,
+                _IRQ_GATTC_DESCRIPTOR_DONE):
+        p.wait = None
+    elif ev == _IRQ_GATTC_READ_RESULT:
+        conn, vh, nd = data
+        r = p.g.setdefault("read", {})
+        r[vh] = r.get(vh, b"") + bytes(nd)
+    elif ev == _IRQ_GATTC_READ_DONE:
+        p.g["read_status"] = data[2]
+        p.wait = None
+    elif ev == _IRQ_GATTC_WRITE_DONE:
+        p.g["write_status"] = data[2]
+        p.wait = None
+    elif ev == _IRQ_GATTC_NOTIFY:
+        conn, vh, nd = data
+        kind = p.g.get("inputs", {}).get(vh)
+        if kind is None:
+            return
+        d = bytes(nd)
+        p.log.append((time.ticks_ms(), kind, d))
+        if len(p.log) > LOG_N:
+            p.log.pop(0)
+        if p.kind == "mouse":
+            if kind == "boot":
+                r = _decode_boot_mouse(d)
+            elif kind == p.g.get("pointer"):
+                r = _decode_mouse(d)
+            else:
+                r = None
+            # the pointer report itself is decoded in C, on NimBLE's
+            # task, when that is armed (p.c_fed) -- see _arm_c_mouse
+            if r and c_panel is not None and p.mouse_on and not (
+                    p.c_fed and kind == p.g.get("pointer")):
+                c_panel.mouse_feed(r[0], r[1], r[2], r[3])
+        else:
+            rmap = p.g.get("map")
+            r = _decode_boot(d) if kind == "boot" else _decode_report(kind, d, rmap)
+            if r:
+                _keys_changed(r[0], r[1])
+    elif ev == _IRQ_MTU_EXCHANGED:
+        p.g["mtu"] = data[1]
+        p.wait = None
+    elif ev == _IRQ_ENCRYPTION_UPDATE:
+        conn, encrypted, authenticated, bonded, key_size = data
+        p.enc = bool(encrypted)
+        p.wait = None
 
 
 # ---- the public face ------------------------------------------------
 def supported():
     """Is there a BLE host here? The desktop and the browser have the
-    host OS's own Bluetooth, which pairs keyboards itself."""
+    host OS's own Bluetooth, which pairs keyboards and mice itself."""
     return bluetooth is not None
 
 
 def status():
     s = _st["status"]
-    if s == "ready":
-        return "%s connected" % (_bond["name"] or "keyboard")
     if s == "off":
         return "off"
-    if _st["why"]:
-        return "%s: %s" % (s, _st["why"])
-    return s
+    if _st["pairing"]:
+        return "scanning: %s" % (_st["why"] or "hold the pair button")
+    parts = []
+    for p in _peers:
+        if p.status == "ready":
+            parts.append("%s connected" % p.label())
+        elif p.why:
+            parts.append("%s: %s" % (p.label(), p.why))
+        else:
+            parts.append("%s %s" % (p.label(), p.status))
+    if parts:
+        return ", ".join(parts)
+    if s == "starting":
+        return "starting" + (": " + _st["why"] if _st["why"] else "")
+    return _st["why"] or "idle"
 
 
 def state():
-    """The whole thing, for a UI: status, the keyboard we remember, and
-    what a pairing scan has found so far."""
-    return {"status": _st["status"], "why": _st["why"],
-            "bond": dict(addr=_bond["addr"], name=_bond["name"]),
+    """The whole thing, for a UI. `status` and `bond` keep the shape the
+    settings page reads (the first remembered device stands for 'the
+    bond'); `devices` is everything."""
+    if _st["status"] == "off":
+        top = "off"
+    elif _st["pairing"]:
+        top = "scanning"
+    elif any(p.status == "ready" for p in _peers):
+        top = "ready"
+    else:
+        top = _st["status"]
+    first = _peers[0] if _peers else None
+    return {"status": top, "why": _st["why"],
+            "bond": dict(addr=first.addr if first else None,
+                         name=first.label() if first else ""),
             "found": [(a, e["name"], e["rssi"], e["type"])
-                      for a, e in _st["found"].items()],
-            "connected": _st["status"] == "ready"}
+                      for a, e in _st["found"].items()
+                      if e.get("kind")],
+            "connected": any(p.status == "ready" for p in _peers),
+            "devices": devices()}
 
 
 def devices():
-    """[(name, address, connected)] -- one at most, today."""
-    if not _bond["addr"]:
-        return []
-    return [(_bond["name"] or "keyboard", _hex(_bond["addr"]),
-             _st["status"] == "ready")]
+    """[(name, kind, address, connected)] for every remembered device."""
+    return [(p.label(), p.kind, _hex(p.addr), p.status == "ready")
+            for p in _peers]
+
+
+def log(kind="mouse"):
+    """That device's last raw input reports: [(ms, report id, bytes)].
+    For the question a by-shape decode leaves open -- move the mouse,
+    then read what it actually sent. While the C pointer path is armed
+    the MOUSE's pointer report never reaches Python (drivers/port_p4.c
+    keeps it from the GIL), so its log holds the other reports only;
+    c_panel.ble_mouse() counts the pointer ones."""
+    p = _peer_of(kind)
+    return list(p.log) if p else []
 
 
 def _hex(a):
@@ -444,10 +726,9 @@ def _hex(a):
 
 def _say(msg):
     """A word on the GLASS: pairing is something a person does with a
-    keyboard in one hand, so the instruction goes where they are looking.
+    device in one hand, so the instruction goes where they are looking.
     ui.alert is the machine's one modal, a tap dismisses it, and a second
-    replaces the first -- exactly right for 'hold the button' followed by
-    'connected'. Netted: bt must not depend on a screen existing."""
+    replaces the first. Netted: bt must not depend on a screen."""
     try:
         import ui
         ui.alert(msg)
@@ -455,36 +736,52 @@ def _say(msg):
         pass
 
 
-def _load_bond():
+def _load_bonds():
+    """appdata "bt": {"devices": [...], "secrets": {...}}, or the older
+    one-keyboard shape {"addr", "addr_type", "name", "secrets"}, which
+    becomes a keyboard holding every key there was."""
     import appdata
+    del _peers[:]
+    _secrets.clear()
     d = appdata.load("bt", None)
-    if isinstance(d, dict) and d.get("addr"):
-        _bond["addr"] = bytes(d["addr"])
-        _bond["addr_type"] = int(d.get("addr_type", 0))
-        _bond["name"] = str(d.get("name", ""))
-        _bond["secrets"] = dict(d.get("secrets", {}))
+    if not isinstance(d, dict):
+        return
+    _secrets.update(d.get("secrets", {}) or {})
+    if "devices" in d:
+        for r in d["devices"] or ():
+            try:
+                _peers.append(Peer(r["addr"], r.get("addr_type", 0),
+                                   r.get("kind", "keyboard"), r.get("name", ""),
+                                   [tuple(k) for k in r.get("keys", ())]))
+            except Exception as e:
+                print("bt: a remembered device was unreadable: %s" % e)
+    elif d.get("addr"):
+        _peers.append(Peer(d["addr"], d.get("addr_type", 0), "keyboard",
+                           d.get("name", ""), list(_secrets.keys())))
 
 
-def _identity_from_secrets():
-    """The peer's identity address from the stored keys (Python byte
-    order, plus its type), or None before a pairing has landed."""
-    for (t, k), v in _bond["secrets"].items():
+def _identity(p):
+    """The peer's identity address from ITS keys (Python byte order,
+    plus its type), or None. A keyboard can change its air address on
+    every pairing (the 8BitDo does); the identity is what is stored."""
+    for t, k in p.keys:
         if t == 2 and len(k) == 7:
             return bytes(reversed(k[1:7])), k[0]
     return None
 
 
-def _save_bond():
+def _save_bonds():
     import appdata
     _dirty[0] = False
-    ident = _identity_from_secrets()
-    if ident and ident[0] != _bond["addr"]:
-        _bond["addr"], _bond["addr_type"] = ident
-    if not _bond["addr"]:
+    for p in _peers:
+        ident = _identity(p)
+        if ident and ident[0] != p.addr and p.conn is None:
+            p.addr, p.addr_type = ident
+    if not _peers:
         appdata.forget("bt")
         return
-    appdata.save("bt", {"addr": _bond["addr"], "addr_type": _bond["addr_type"],
-                        "name": _bond["name"], "secrets": _bond["secrets"]})
+    appdata.save("bt", {"devices": [p.record() for p in _peers],
+                        "secrets": dict(_secrets)})
 
 
 def start():
@@ -506,65 +803,100 @@ def enable():
         return False
     if _ble is None:
         _ble = bluetooth.BLE()
-    _load_bond()
+    _load_bonds()
     _st["status"], _st["why"], _st["next_try"] = "starting", "", 0
     return True
 
 
 def disable():
-    """Off: drop the connection and the host. The bond is kept."""
+    """Off: drop the connections and the host. The bonds are kept."""
     if _ble is None:
         return
+    for p in _peers:
+        try:
+            if p.conn is not None:
+                _ble.gap_disconnect(p.conn)
+        except Exception:
+            pass
+        _mouse_count(p, False)
+        p.conn, p.step, p.wait, p.enc, p.status = None, None, None, False, "idle"
     try:
-        if _st["conn"] is not None:
-            _ble.gap_disconnect(_st["conn"])
         _ble.active(False)
     except Exception as e:
         print("bt: off: %s" % e)
-    _st["status"], _st["conn"], _st["step"], _st["wait"] = "off", None, None, None
-    _st["enc"] = False
+    _st["status"], _st["scan"], _st["busy"] = "off", None, None
     _st["found"] = {}
+    _st["pairing"] = False
 
 
 def pair(seconds=None):
-    """Look for a keyboard in pairing mode and connect to the first one.
-    A UI that wants to CHOOSE reads state()["found"] while this scans
-    and calls connect(addr) itself."""
+    """Look for a keyboard or mouse in pairing mode and connect to the
+    first one seen. A new device of a kind already remembered REPLACES
+    that one: one keyboard and one mouse."""
     if _st["status"] == "off":
         enable()
     _st["pairing"] = True
-    _st["want_connect"] = False
     _st["pair_until"] = time.ticks_add(time.ticks_ms(), int((seconds or PAIR_SCAN_MS / 1000) * 1000))
     _st["found"] = {}
-    _st["why"] = "hold the keyboard's pair button"
-    _say("Bluetooth: hold the keyboard's pair button until its light\n"
-         "blinks fast. Looking for it for the next minute...")
-    if _st["status"] in ("idle", "watching"):
-        _begin_scan(active=True)
+    _st["why"] = "hold the pair button"
+    _say("Bluetooth: hold the keyboard's or mouse's pair button until\n"
+         "its light blinks. Looking for it for the next minute...")
+    if _st["scan"] == "watch":
+        _stop_scan()
     return True
 
 
-def connect(addr, addr_type=None, name=""):
+def connect(addr, addr_type=None, name="", kind=None):
     """Connect to this address (bytes) -- from a pairing scan, or a UI."""
+    addr = bytes(addr)
     e = _st["found"].get(addr)
-    _bond["addr"] = bytes(addr)
-    _bond["addr_type"] = int(addr_type if addr_type is not None else (e["type"] if e else 1))
-    _bond["name"] = name or (e["name"] if e else "") or _bond["name"]
-    if e is not None and _st.get("pairing"):
-        _bond["secrets"] = {}       # a fresh pairing: fresh keys
-    _st["want_connect"] = True
+    kind = kind or (e and e.get("kind")) or "keyboard"
+    if kind == "hid":
+        kind = "keyboard"          # settled by the Report Map once read
+    p = _peer_by_addr(addr)
+    if p is None:
+        old = _peer_of(kind)
+        if old is not None:
+            _drop(old)
+        p = Peer(addr, addr_type if addr_type is not None else (e["type"] if e else 1),
+                 kind, name or (e["name"] if e else ""))
+        _peers.append(p)
+    if _st["pairing"]:
+        # a fresh pairing: the device has forgotten us or never knew us,
+        # so whatever keys we held for it are dead
+        for k in list(p.keys):
+            _secrets.pop(k, None)
+        p.keys = set()
+        p.fresh = True
+    p.want_connect = True
+    _st["pairing"] = False
+    _dirty[0] = True
+    return p
 
 
-def forget():
-    """The keyboard is a stranger again."""
-    if _st["conn"] is not None and _ble:
+def _drop(p):
+    if p.conn is not None and _ble:
         try:
-            _ble.gap_disconnect(_st["conn"])
+            _ble.gap_disconnect(p.conn)
         except Exception:
             pass
-    _bond["addr"], _bond["name"], _bond["secrets"] = None, "", {}
-    _save_bond()
-    _st["status"] = "idle" if _st["status"] != "off" else "off"
+    _mouse_count(p, False)
+    for k in p.keys:
+        _secrets.pop(k, None)
+    if p in _peers:
+        _peers.remove(p)
+    if _st["busy"] is p:
+        _st["busy"] = None
+
+
+def forget(kind=None):
+    """That device is a stranger again; every device with no argument."""
+    for p in list(_peers):
+        if kind is None or p.kind == kind:
+            _drop(p)
+    if kind is None:
+        _secrets.clear()
+    _save_bonds()
 
 
 # ---- the state machine, one frame at a time --------------------------
@@ -573,13 +905,11 @@ def _now():
 
 
 def _begin_scan(active):
-    _st["found"] = {}
     if active:
         _ble.gap_scan(0, 30000, 30000, True)
     else:
         _ble.gap_scan(0, RECONNECT_INTERVAL_US, RECONNECT_WINDOW_US, False)
-    _st["status"] = "scanning" if active else "watching"
-    _st["scan_active"] = active
+    _st["scan"] = "active" if active else "watch"
 
 
 def _stop_scan():
@@ -587,34 +917,37 @@ def _stop_scan():
         _ble.gap_scan(None)
     except Exception:
         pass
+    _st["scan"] = None
 
 
-def _fail(why):
-    _st["why"] = why
-    _st["log"].append(why)
-    if _st.get("pairing"):
-        _st["found"] = {}
-    if _st["conn"] is not None:
+def _fail(p, why):
+    p.why = why
+    if p.conn is not None:
         try:
-            _ble.gap_disconnect(_st["conn"])
+            _ble.gap_disconnect(p.conn)
         except Exception:
             pass
-    _st["conn"], _st["step"], _st["wait"] = None, None, None
-    _st["status"] = "idle"
-    _st["next_try"] = time.ticks_add(_now(), 2000)
+    _mouse_count(p, False)
+    p.conn, p.step, p.wait = None, None, None
+    p.status = "idle"
+    p.fresh = False
+    p.next_try = time.ticks_add(_now(), 2000)
+    if _st["busy"] is p:
+        _st["busy"] = None
 
 
-def _wait_for(step, ms=STEP_MS):
-    _st["step"], _st["wait"] = step, step
-    _st["since"] = time.ticks_add(_now(), ms)
+def _wait_for(p, step, ms=STEP_MS):
+    p.step, p.wait = step, step
+    p.since = time.ticks_add(_now(), ms)
 
 
-def _waited_out():
-    return _st["wait"] is not None and time.ticks_diff(_now(), _st["since"]) > 0
+def _waited_out(p):
+    return p.wait is not None and time.ticks_diff(_now(), p.since) > 0
 
 
 def _repeat():
-    if not _k["held"] or _st["status"] != "ready":
+    kb = _peer_of("keyboard")
+    if not _k["held"] or kb is None or kb.status != "ready":
         return
     now = _now()
     if time.ticks_diff(now, _k["held_since"]) > REPEAT_DELAY_MS and \
@@ -627,10 +960,9 @@ def poll():
     """One frame of the state machine. Nothing here blocks."""
     if _ble is None or _st["status"] == "off":
         return
-    if _dirty[0]:
-        _save_bond()
-    s = _st["status"]
-    if s == "starting":
+    if _dirty[0] and _st["busy"] is None:
+        _save_bonds()
+    if _st["status"] == "starting":
         if time.ticks_diff(_now(), _st["next_try"]) < 0:
             return
         try:
@@ -638,204 +970,259 @@ def poll():
             _ble.active(True)
             _ble.config(gap_name="Tulip 2")
             # gattc_read is ONE ATT read, so a characteristic comes back
-            # cut at MTU-1: at the default 23 that is the first 22 bytes
-            # of a Report Map, which is its header and not one Input item
-            # (measured -- the parser found no keys at all). Ask for room.
+            # cut at MTU-1: ask for room. Both devices seen so far refuse
+            # and stay at 23 -- which is why the decodes go by shape.
             _ble.config(mtu=256)
-            # bonding on; no MITM, since a keyboard is what we are pairing
-            # and a host with no display pairs Just Works (the 8BitDo's
-            # own choice). io=0 says we could DISPLAY one if asked.
+            # bonding on; no MITM, since a keyboard or mouse is what we
+            # pair and a host with no display pairs Just Works (both
+            # devices' own choice). io=0 says we could DISPLAY one if asked.
             _ble.config(bond=True, mitm=False, le_secure=True, io=0)
         except Exception as e:
             _st["why"] = "radio not up yet (%s)" % e
             _st["next_try"] = time.ticks_add(_now(), 1000)
             return
-        _st["status"], _st["why"] = "idle", ""
+        _st["status"], _st["why"] = "on", ""
         return
-    if s == "idle":
-        if _st.get("want_connect"):
-            _connect_now()
-        elif _st.get("pairing"):
-            _begin_scan(active=True)
-        elif _bond["addr"] and time.ticks_diff(_now(), _st["next_try"]) >= 0:
-            _begin_scan(active=False)
-        _repeat()
-        return
-    if s in ("scanning", "watching"):
-        if _st.get("want_connect"):
-            _stop_scan()
-            _connect_now()
+
+    # each peer's own work: its setup ladder, or noticing it went away
+    for p in _peers:
+        _peer_poll(p)
+    _repeat()
+
+    busy = _st["busy"]
+    if busy is not None:
+        return                       # one connect / setup at a time
+
+    # someone to connect to?
+    for p in _peers:
+        if p.want_connect and p.status == "idle":
+            if _st["scan"] is not None:
+                _stop_scan()
+            _connect_now(p)
             return
-        if s == "scanning" and time.ticks_diff(_now(), _st["pair_until"]) > 0:
+
+    if _st["pairing"]:
+        if time.ticks_diff(_now(), _st["pair_until"]) > 0:
             _stop_scan()
             _st["pairing"] = False
-            _st["status"], _st["why"] = "idle", "no keyboard seen"
-            _say("Bluetooth: no keyboard seen. Put it in pairing mode and\n"
-                 "try `pair...` again.")
+            _st["why"] = "nothing seen"
+            _say("Bluetooth: no keyboard or mouse seen. Put it in pairing\n"
+                 "mode and try `pair...` again.")
             return
-        if s == "scanning":
-            # pair(): take the first keyboard that shows up
-            best = None
-            for a, e in _st["found"].items():
-                if best is None or e["rssi"] > _st["found"][best]["rssi"]:
-                    best = a
-            if best is not None and time.ticks_diff(_now(), _st["found"][best]["seen"]) < 3000:
-                e = _st["found"][best]
-                if e["name"] or time.ticks_diff(_now(), e["seen"]) > 800:
-                    connect(best)
-        else:
-            e = _st["found"].get(_bond["addr"])
-            if e is not None:
-                _st["want_connect"] = True
+        if _st["scan"] != "active":
+            if _st["scan"] is not None:
+                _stop_scan()
+            _st["found"] = {}
+            _begin_scan(active=True)
+            return
+        # take the strongest device in pairing range that is not already
+        # one of ours and up
+        best = None
+        for a, e in _st["found"].items():
+            if not e.get("kind"):
+                continue
+            q = _peer_by_addr(a)
+            if q is not None and q.status == "ready":
+                continue
+            if time.ticks_diff(_now(), e["seen"]) > 3000:
+                continue
+            if best is None or e["rssi"] > _st["found"][best]["rssi"]:
+                best = a
+        if best is not None:
+            e = _st["found"][best]
+            if e["name"] or time.ticks_diff(_now(), e["seen"]) > 800:
+                _stop_scan()
+                connect(best)
         return
-    if s == "connecting":
-        if _st["conn"] is not None:
-            _st["status"], _st["why"] = "setting up", ""
-            _g.clear()
-            _gatt_next(None)
-        elif _waited_out():
+
+    # a remembered device away: watch for it, quietly
+    away = [p for p in _peers if p.status == "idle" and not p.want_connect
+            and time.ticks_diff(_now(), p.next_try) >= 0]
+    if away:
+        if _st["scan"] is None:
+            _st["found"] = {}
+            _begin_scan(active=False)
+        for p in away:
+            if p.addr in _st["found"]:
+                del _st["found"][p.addr]
+                p.want_connect = True
+    elif _st["scan"] == "watch":
+        _stop_scan()
+
+
+def _peer_poll(p):
+    if p.status == "connecting":
+        if p.conn is not None:
+            p.status, p.why = "setting up", ""
+            p.g = {}
+            _gatt_next(p, None)
+        elif _waited_out(p):
             try:
                 _ble.gap_connect(None)
             except Exception:
                 pass
-            _fail("could not connect")
-        return
-    if s == "setting up":
-        if _st["step"] == "lost":
-            _fail("keyboard went away")
-            return
-        if _st["wait"] is None:
-            _gatt_next(_st["step"])
-        elif _waited_out():
-            _fail("%s timed out" % _st["step"])
-        return
-    if s == "ready":
-        if _st["step"] == "lost":
-            _st["status"], _st["why"] = "idle", "keyboard went away"
-            _st["step"] = None
-            _st["next_try"] = 0
-            return
-        _repeat()
+            _fail(p, "could not connect")
+    elif p.status == "setting up":
+        if p.step == "lost":
+            _fail(p, "went away")
+        elif p.wait is None:
+            _gatt_next(p, p.step)
+        elif _waited_out(p):
+            _fail(p, "%s timed out" % p.step)
+    elif p.status == "ready":
+        if p.step == "lost":
+            p.status, p.why, p.step = "idle", "went away", None
+            p.next_try = 0
+            _mouse_count(p, False)
 
 
-def _connect_now():
-    _st["want_connect"] = False
-    _st["status"], _st["why"] = "connecting", ""
-    _st["conn"] = None
+def _connect_now(p):
+    p.want_connect = False
+    p.status, p.why = "connecting", ""
+    p.conn = None
+    _st["busy"] = p
     try:
-        _ble.gap_connect(_bond["addr_type"], _bond["addr"], CONNECT_MS)
+        _ble.gap_connect(p.addr_type, p.addr, CONNECT_MS,
+                         CONN_ITVL_MIN_US, CONN_ITVL_MAX_US)
     except Exception as e:
-        _fail("connect: %s" % e)
+        _fail(p, "connect: %s" % e)
         return
-    _wait_for("connect", CONNECT_MS + 2000)
+    _wait_for(p, "connect", CONNECT_MS + 2000)
 
 
 # The GATT setup as a ladder of steps, each ONE call, each answered by
-# an IRQ that clears _st["wait"]; poll() climbs a rung a frame.
-def _gatt_next(done):
-    conn = _st["conn"]
+# an IRQ that clears p.wait; poll() climbs a rung a frame.
+def _gatt_next(p, done):
+    conn = p.conn
+    g = p.g
     if done is None:
         # encryption first: the HID characteristics refuse a plain link
-        if _st["enc"]:
-            return _gatt_next("pair")
+        if p.enc:
+            return _gatt_next(p, "pair")
         try:
             _ble.gap_pair(conn)
         except OSError as e:
-            if e.errno != 120:           # EALREADY: the keyboard asked first
-                return _fail("pair: %s" % e)
-        _wait_for("pair", 15000)
+            if e.errno != 120:           # EALREADY: the device asked first
+                return _fail(p, "pair: %s" % e)
+        _wait_for(p, "pair", 15000)
     elif done == "pair":
-        if not _st["enc"]:
-            return _fail("pairing failed")
+        if not p.enc:
+            return _fail(p, "pairing failed")
         _dirty[0] = True
         _ble.gattc_exchange_mtu(conn)
-        _wait_for("mtu")
+        _wait_for(p, "mtu")
     elif done == "mtu":
         _ble.gattc_discover_services(conn)
-        _wait_for("services")
+        _wait_for(p, "services")
     elif done == "services":
-        if "svc" not in _g:
-            return _fail("no HID service")
-        _ble.gattc_discover_characteristics(conn, *_g["svc"])
-        _wait_for("characteristics")
+        if "svc" not in g:
+            return _fail(p, "no HID service")
+        _ble.gattc_discover_characteristics(conn, *g["svc"])
+        _wait_for(p, "characteristics")
     elif done == "characteristics":
-        _ble.gattc_discover_descriptors(conn, *_g["svc"])
-        _wait_for("descriptors")
+        _ble.gattc_discover_descriptors(conn, *g["svc"])
+        _wait_for(p, "descriptors")
     elif done == "descriptors":
         # pair every descriptor with the characteristic value it follows
-        chars = sorted(_g.get("chars", []))
+        chars = sorted(g.get("chars", []))
         byvh = {}
-        for dh, du in sorted(_g.get("dscs", [])):
+        for dh, du in sorted(g.get("dscs", [])):
             owner = None
             for vh, props, uu in chars:
                 if vh < dh:
                     owner = vh
             if owner is not None:
                 byvh.setdefault(owner, {})[du] = dh
-        _g["byvh"] = byvh
-        proto = [vh for vh, p, u in chars if u == _U_PROTO]
-        boot = [vh for vh, p, u in chars if u == _U_BOOT_KBD_IN and (p & 0x10)]
-        _g["reports"] = [vh for vh, p, u in chars if u == _U_REPORT and (p & 0x10)]
-        _g["inputs"] = {}
+        g["byvh"] = byvh
+        proto = [vh for vh, pr, u in chars if u == _U_PROTO]
+        bootk = [vh for vh, pr, u in chars if u == _U_BOOT_KBD_IN and (pr & 0x10)]
+        bootm = [vh for vh, pr, u in chars if u == _U_BOOT_MOUSE_IN and (pr & 0x10)]
+        g["reports"] = [vh for vh, pr, u in chars if u == _U_REPORT and (pr & 0x10)]
+        g["inputs"] = {}
         # REPORT protocol, always. Boot protocol looked like the safe
-        # choice -- an 8-byte layout nothing can misparse -- and the
-        # 8BitDo accepted the mode switch, read back 0, and then sent
-        # NOTHING on its boot report; in report mode it types. So the
-        # Report Map is read and parsed whenever there is one, and the
-        # boot report is subscribed as well, decoded by its own shape
-        # if a keyboard ever uses it.
-        _g["mode"] = "report"
+        # choice and the 8BitDo accepted the switch, read back 0, and
+        # then sent NOTHING on its boot report; in report mode it types.
+        # The boot inputs are subscribed as well, decoded by their own
+        # shape if a device ever uses them.
+        g["mode"] = "report"
         if proto:
             _ble.gattc_write(conn, proto[0], b"\x01", 0)   # Protocol Mode = report
+        boot = bootm if p.kind == "mouse" else bootk
         if boot:
-            _g["inputs"][boot[0]] = "boot"
-        rmap = [vh for vh, p, u in chars if u == _U_REPORT_MAP]
+            g["inputs"][boot[0]] = "boot"
+        rmap = [vh for vh, pr, u in chars if u == _U_REPORT_MAP]
         if not rmap:
             if not boot:
-                return _fail("no report map and no boot report")
-            _g["mode"] = "boot"
-            _g["todo"] = [byvh.get(boot[0], {}).get(_U_CCCD)]
-            return _gatt_next("subscribe")
-        _g["read"] = {}
+                return _fail(p, "no report map and no boot report")
+            g["mode"] = "boot"
+            g["todo"] = [byvh.get(boot[0], {}).get(_U_CCCD)]
+            return _gatt_next(p, "subscribe")
+        g["read"] = {}
         _ble.gattc_read(conn, rmap[0])
-        _g["rmap_vh"] = rmap[0]
-        _wait_for("report map")
+        g["rmap_vh"] = rmap[0]
+        _wait_for(p, "report map")
     elif done == "report map":
-        data = _g.get("read", {}).get(_g["rmap_vh"], b"")
+        data = g.get("read", {}).get(g["rmap_vh"], b"")
         if not data:
-            return _fail("empty report map")
-        _g["rmap"] = data
-        _g["map"] = _parse_report_map(data)
+            return _fail(p, "empty report map")
+        g["rmap"] = data
+        kind = _map_kind(data)
+        if kind and kind != p.kind:
+            # the map outranks the advertisement: one of each kind
+            old = _peer_of(kind)
+            if old is not None and old is not p:
+                _drop(old)
+            p.kind = kind
+            _dirty[0] = True
+        if p.kind == "mouse":
+            g["pointer"] = _map_pointer_id(data) or 1
+            # the mouse's inputs: its boot input is the boot MOUSE one
+            for vh in list(g["inputs"]):
+                if g["inputs"][vh] == "boot":
+                    del g["inputs"][vh]
+            bm = [vh for vh, pr, u in g.get("chars", [])
+                  if u == _U_BOOT_MOUSE_IN and (pr & 0x10)]
+            if bm:
+                g["inputs"][bm[0]] = "boot"
+        else:
+            g["map"] = _parse_report_map(data)
         # which report id each Report characteristic carries: its
         # Report Reference descriptor, read one at a time
-        _g["refs"] = [(vh, _g["byvh"].get(vh, {}).get(_U_REPREF)) for vh in _g["reports"]]
-        _g["refs"] = [(vh, dh) for vh, dh in _g["refs"] if dh]
-        return _gatt_next("ref")
+        refs = [(vh, g["byvh"].get(vh, {}).get(_U_REPREF)) for vh in g["reports"]]
+        g["refs"] = [(vh, dh) for vh, dh in refs if dh]
+        return _gatt_next(p, "ref")
     elif done == "ref":
-        if _g.get("ref_vh") is not None:
-            v = _g.get("read", {}).get(_g["ref_dh"], b"")
+        if g.get("ref_vh") is not None:
+            v = g.get("read", {}).get(g["ref_dh"], b"")
             if len(v) >= 2 and v[1] == 1:          # an INPUT report
-                _g["inputs"][_g["ref_vh"]] = v[0]
-        if _g["refs"]:
-            vh, dh = _g["refs"].pop(0)
-            _g["ref_vh"], _g["ref_dh"] = vh, dh
-            _g["read"] = {}
+                g["inputs"][g["ref_vh"]] = v[0]
+        if g["refs"]:
+            vh, dh = g["refs"].pop(0)
+            g["ref_vh"], g["ref_dh"] = vh, dh
+            g["read"] = {}
             _ble.gattc_read(conn, dh)
-            _wait_for("ref")
+            _wait_for(p, "ref")
             return
-        if not _g["inputs"]:
-            return _fail("no input report")
-        _g["todo"] = [_g["byvh"].get(vh, {}).get(_U_CCCD) for vh in _g["inputs"]]
-        return _gatt_next("subscribe")
+        if not g["inputs"]:
+            return _fail(p, "no input report")
+        g["todo"] = [g["byvh"].get(vh, {}).get(_U_CCCD) for vh in g["inputs"]]
+        return _gatt_next(p, "subscribe")
     elif done == "subscribe":
-        todo = [h for h in _g.get("todo", []) if h]
+        todo = [h for h in g.get("todo", []) if h]
         if todo:
-            _g["todo"] = todo[1:]
+            g["todo"] = todo[1:]
             _ble.gattc_write(conn, todo[0], b"\x01\x00", 1)   # notify on
-            _wait_for("subscribe")
+            _wait_for(p, "subscribe")
             return
-        _st["status"], _st["why"], _st["step"] = "ready", "", None
-        _st["pairing"] = False
+        p.status, p.why, p.step = "ready", "", None
+        p.fresh = False
+        if _st["busy"] is p:
+            _st["busy"] = None
         _dirty[0] = True
-        print("bt: %s connected (%s protocol)" % (_bond["name"] or "keyboard", _g["mode"]))
-        _say("Bluetooth: %s connected - type away." % (_bond["name"] or "keyboard"))
+        if p.kind == "mouse":
+            _mouse_count(p, True)
+            _arm_c_mouse(p, True)
+        print("bt: %s connected (%s, %s protocol%s)" % (
+            p.label(), p.kind, g["mode"], ", decoded in C" if p.c_fed else ""))
+        _say("Bluetooth: %s connected%s" % (
+            p.label(), " - type away." if p.kind == "keyboard" else "."))

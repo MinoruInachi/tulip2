@@ -99,6 +99,7 @@ static struct {
     volatile uint8_t         mbuttons;
     int                      mw, mh;
     volatile int             mice;     /* mice present */
+    volatile int             ext_mice; /* ...and mice from elsewhere (Bluetooth) */
     uint8_t                  retry_addr;   /* a claim to try again once a drop has freed channels */
 } K = {.reg_mux = portMUX_INITIALIZER_UNLOCKED, .oring_mux = portMUX_INITIALIZER_UNLOCKED,
        .mx = 512, .my = 300, .mw = 1024, .mh = 600};
@@ -116,7 +117,37 @@ bool usb_input_mouse(int *x, int *y, uint8_t *buttons)
     if (x) *x = K.mx;
     if (y) *y = K.my;
     if (buttons) *buttons = K.mbuttons;
-    return K.mice > 0;
+    return K.mice > 0 || K.ext_mice > 0;
+}
+
+void usb_input_mouse_present(bool on)
+{
+    if (on) {
+        K.ext_mice++;
+    } else if (K.ext_mice > 0) {
+        K.ext_mice--;
+        if (K.ext_mice == 0 && K.mice == 0)
+            K.mbuttons = 0;      /* a mouse that went away is not still pressing */
+    }
+}
+
+static void mouse_apply(int dx, int dy, uint8_t buttons, int wheel)
+{
+    int x = K.mx + dx, y = K.my + dy;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x >= K.mw) x = K.mw - 1;
+    if (y >= K.mh) y = K.mh - 1;
+    K.mx = x;
+    K.my = y;
+    K.mbuttons = buttons & 0x07;
+    if (wheel != 0)
+        surf_input_wheel((int16_t)x, (int16_t)y, 0, (int16_t)wheel);
+}
+
+void usb_input_mouse_move(int dx, int dy, uint8_t buttons, int wheel)
+{
+    mouse_apply(dx, dy, buttons, wheel);
 }
 
 void usb_input_midi_stats(uint32_t *in, uint32_t *sysex_dropped,
@@ -411,17 +442,7 @@ static void gamepad_report(const uint8_t *r)
  * pixie's zoom already read from the SDL hal's trackpad) */
 static void mouse_report(const uint8_t *r, int n)
 {
-    int8_t dx = (int8_t)r[1], dy = (int8_t)r[2];
-    int x = K.mx + dx, y = K.my + dy;
-    if (x < 0) x = 0;
-    if (y < 0) y = 0;
-    if (x >= K.mw) x = K.mw - 1;
-    if (y >= K.mh) y = K.mh - 1;
-    K.mx = x;
-    K.my = y;
-    K.mbuttons = r[0] & 0x07;
-    if (n > 3 && r[3] != 0)
-        surf_input_wheel((int16_t)x, (int16_t)y, 0, (int8_t)r[3]);
+    mouse_apply((int8_t)r[1], (int8_t)r[2], r[0], n > 3 ? (int8_t)r[3] : 0);
 }
 
 /* boot keyboard report -> key events + held snapshot */
