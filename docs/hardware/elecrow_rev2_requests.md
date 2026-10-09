@@ -1,4 +1,4 @@
-# Requests for Elecrow: gate jacks, 4-bit microSD, power cleanup
+# Requests for Elecrow: gate jacks, 4-bit microSD, power cleanup, case and Eurorack prep
 
 For the "ESP32 P4-Advance HMI Display 9.0 (TULIP)" schematic dated
 2026-10-08.
@@ -103,7 +103,7 @@ move those three to free GPIOs. Suggested:
 
 | signal | from | to |
 |---|---|---|
-| LCD_RESET | GPIO41 | **GPIO30** (now `AUDIO_OUT_SD`; we have no speaker amp, so this net is unused) |
+| LCD_RESET | GPIO41 | **GPIO49** (take it off the 24-pin header) |
 | RESET_TP | GPIO40 | **GPIO53** (take it off the 24-pin header) |
 | INT_TP | GPIO42 | **GPIO54** (take it off the 24-pin header) |
 
@@ -136,3 +136,73 @@ Keep the analog rails as they are: the HX3608 boost to 13.5 V, ±12 V
 (LDK320 / SGM2209), and A5V / A3V3 from the 78L05 / 78L33. Those are
 the clean supplies for the CV and line stages. Please confirm the
 HX3608 still regulates with VIN down to ~3.4 V (battery nearly empty).
+
+## 4. Small changes now for a handheld case and a Eurorack mount
+
+We plan a molded case for this board: the screen in a bezel, two grips
+below the screen (an analog stick in the left grip, four buttons in the
+right), a 1S LiPo and a fold-out kickstand in the back shell, and a small case PCB along the
+bottom with a CH32V003 that reads the stick and buttons over I2C
+(address 0x5A). The kickstand only affects the back shell and needs
+nothing from the board.
+
+We also plan to mount the same board in a Eurorack case. It goes on the
+**front** of a 48 HP x 3U plate, screen out, on standoffs through the
+four corner holes, powered from the rack's +12 V through a small
+adapter.
+
+These changes make both possible without another board spin. "Left" and "right" below are **as seen from the
+front (screen side)**.
+
+1. **Case connector.** Add a 6-pin JST-SH (1.0 mm, e.g.
+   SM06B-SRSS-TB) on the back side, on the **bottom edge, centered**,
+   opening toward the bottom edge:
+
+   | pin | net |
+   |---|---|
+   | 1 | VDD_3V3 |
+   | 2 | SDA (I2C1, 3.3 V side, same bus as the touch and audio chips) |
+   | 3 | SCL |
+   | 4 | GND |
+   | 5 | CASE_INT → **GPIO52**, 10 kΩ pull-up to 3V3 |
+   | 6 | CASE_AUX → **GPIO51** (spare; e.g. a home or power button in the case) |
+
+2. **microSD slot must open on a side edge, not the bottom edge.** Its
+   opening is currently on the bottom edge, at the bottom-right corner
+   seen from the front. The right grip attaches there, so the card
+   could not be inserted with the case on. Please rotate it so it opens
+   on the **right edge** (with the audio jacks) or on the **top edge**.
+3. **Battery.** Keep the 2-pin JST-PH 2.0 battery connector, on the back
+   near the bottom edge, and mark + and − on the silkscreen. The case
+   battery will be a protected 1S LiPo pouch of about 4000–5000 mAh.
+   The TP4059 at R16 = 2 kΩ charges at about 500 mA, which is a ~10 hour
+   charge. If thermals allow, please use a charger capable of 1 A
+   (e.g. TP4056 with a 1.2 kΩ PROG resistor).
+4. **Battery level for the software.** The STC8H1K08 already reads
+   ADC_VBAT and the charge status, and it is on I2C. Please send its
+   **I2C address and register map** (or its firmware source) so Tulip
+   can show the battery level. Please confirm it does not use address
+   0x5A.
+5. **Mounting.** Keep the four corner holes. Add **two more M2.5 holes
+   on the bottom edge**, about 40 mm in from each side, so the case can
+   clamp the board next to the grips. Keep every edge connector (USB-C,
+   jacks, I2C jacks, power switch, microSD) flush with the board
+   edge, so the case needs only simple cut-outs.
+6. **External 5 V input (for a Eurorack mount).** Add a 2-pin JST-XH
+   (2.5 mm) "5V_EXT" connector on the back. Please use a different
+   type from the battery connector so the two cannot be swapped. Feed it into VCC5V through a
+   third SS34, alongside the two USB VBUS diodes D10/D007. Also feed it
+   into VCC5V_IN through a third 1N5817, alongside D11/D008, so the
+   battery path (Q3) switches off when it's present. This is a single
+   extra input on the existing diode-OR, not the old AMYboard 12 V
+   switching. A Eurorack adapter then powers the board from +12 V
+   through a small buck converter. Please put this connector on the back
+   near the middle of the board, so its cable can pass straight through
+   a slot in the Eurorack plate.
+7. **Keep the board outline at or under 222.7 x 130.4 mm.** The rev 1
+   size works for both the case and Eurorack. Eurorack
+   rows sit 133.35 mm apart, so the height must stay under about 133 mm
+   to clear the rows above and below. Keep the four corner holes in
+   their rev 1 positions, so the same standoffs work in both.
+8. **3D model.** When the rev 2 layout is done, please send the STEP
+   file again. We will design the case and the Eurorack plate from it.
