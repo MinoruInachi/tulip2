@@ -93,6 +93,12 @@ jobs:
           - target: esp32-p4x
             board: TULIP_P4X
             idf_export: $HOME/esp/esp-idf-v5.5.3/export.sh
+          # Elecrow's board (CLAUDE.md, ELECROW_V1): P4X silicon, its
+          # own pins, and it ships as ONE merged image -- see "merged
+          # image" below
+          - target: elecrow-v1
+            board: ELECROW_V1
+            idf_export: $HOME/esp/esp-idf-v5.5.3/export.sh
     # One runner, so the two boards build in sequence rather than in
     # parallel — a few extra minutes against a job that was refused
     # outright on the metered runners.
@@ -185,6 +191,14 @@ jobs:
         # matches target paths literally.
         run: make "$(pwd)/amy/build/drums.bin"
 
+      - name: merged image
+        # A board that leaves a factory is flashed with one file at 0x0,
+        # not four at four offsets: bootloader, partitions, app and
+        # drums, merged off the same flash_args idf.py writes, so the
+        # offsets cannot disagree with the partition table.
+        if: matrix.target == 'elecrow-v1'
+        run: make elecrow-v1-image
+
       - name: gather
         run: |
           BUILD_DIR=micropython/ports/esp32/build-${{ matrix.board }}
@@ -195,6 +209,9 @@ jobs:
           cp $BUILD_DIR/flasher_args.json out/ || true
           cp amy/build/drums.bin out/
           cp build/gen/build_info.py out/
+          if [ "${{ matrix.target }}" = elecrow-v1 ]; then
+            cp build/tulip2-elecrow-v1.bin out/
+          fi
           ls -la out/
 
       - name: keep the build
@@ -548,6 +565,9 @@ jobs:
           mv tulip2-linux-x86_64/tulip2-linux-x86_64.AppImage .
           mv tulip2-linux-aarch64/tulip2-linux-aarch64.AppImage .
           mv tulip2-windows/tulip2-windows.zip .
+          # ...and Elecrow's as the one flashable file, NOT a zip of
+          # parts: the factory writes it at 0x0 and is done
+          mv tulip2-elecrow-v1/tulip2-elecrow-v1.bin .
 
       - name: manifest
         run: |
@@ -570,6 +590,7 @@ jobs:
             printf '  "targets": {\n'
             entry esp32-p4 tulip2-esp32-p4.zip; printf ',\n'
             entry esp32-p4x tulip2-esp32-p4x.zip; printf ',\n'
+            entry elecrow-v1 tulip2-elecrow-v1.bin; printf ',\n'
             entry macos tulip2-macos.zip; printf ',\n'
             # keys are what update.zip_url asks for: "windows", and
             # "linux-" + os.uname().machine
@@ -596,7 +617,8 @@ jobs:
               --title "tulip2 $V" \
               --notes "Built from ${{ github.sha }} on merge to main."
           gh release upload "$V" -R "$GITHUB_REPOSITORY" --clobber \
-            tulip2-esp32-p4.zip tulip2-esp32-p4x.zip tulip2-macos.zip \
+            tulip2-esp32-p4.zip tulip2-esp32-p4x.zip tulip2-elecrow-v1.bin \
+            tulip2-macos.zip \
             tulip2-windows.zip tulip2-linux-x86_64.AppImage \
             tulip2-linux-aarch64.AppImage drums.bin latest.json
 
@@ -614,7 +636,7 @@ jobs:
           cd artifacts
           mkdir mirror
           cp latest.json tulip2-esp32-p4.zip tulip2-esp32-p4x.zip \
-             tulip2-macos.zip tulip2-windows.zip \
+             tulip2-elecrow-v1.bin tulip2-macos.zip tulip2-windows.zip \
              tulip2-linux-x86_64.AppImage tulip2-linux-aarch64.AppImage \
              drums.bin mirror/
           printf '%s\n' \
