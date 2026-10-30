@@ -7385,11 +7385,13 @@ normally does.
 file are the easy half.
 
 **The strip also carries the DOWNLOADS** -- mac, windows, linux x86_64
-and arm64 -- as `releases/latest/download/<asset>` links, fixed URLs
-the page never has to know a version for. On the one row, at its end,
-because a second line would be taller than the 44 px the canvas
-reserves for the strip. The repo is private, so they ask for a GitHub
-sign-in until it is not.
+and arm64, and the Elecrow board's flashable image -- as links into
+the firmware MIRROR (`tulip2-firmware.vercel.app/<asset>`), fixed URLs
+the page never has to know a version for. The mirror and not the
+GitHub release, because the repo is private and release assets ask for
+a sign-in; release.yml redeploys the mirror with every release, so it
+is always the newest set. On the one row, at its end, because a second
+line would be taller than the 44 px the canvas reserves for the strip.
 
 **MIDI ports and the microphone are the page's business, not Tulip's**,
 so `bindings/tulip2/web/index.html` draws a strip under the canvas: two
