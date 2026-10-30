@@ -112,6 +112,13 @@ target_compile_definitions(usermod_surfer INTERFACE
     AMY_FILL_BUFFER_TASK_PRIORITY=23
 )
 
+# Which board's pins drivers/board.h hands out. Keyed on the board NAME,
+# which is safe as a cached definition only because every board builds
+# in its own build-<BOARD> directory -- see board.h.
+if(MICROPY_BOARD STREQUAL "ELECROW_V1")
+    target_compile_definitions(usermod_surfer INTERFACE TULIP_BOARD_ELECROW_V1=1)
+endif()
+
 target_sources(usermod_surfer INTERFACE
     # ---- surfer: the MicroPython module + core + hal + widgets ----
     ${SURFER_MOD_DIR}/modsurfer.c

@@ -16,8 +16,18 @@
  */
 #pragma once
 
+#include "board.h"
+
+/* The Elecrow board IS the shell, on a PCB: PCM9211 clock master, the
+ * CV chips and the codec on the one I2C bus. The EV boards are a bench
+ * and say which rig is wired here. */
+#if TULIP_BOARD_ELECROW_V1
+#define TULIP_AMY_HW_PROTO 0
+#define TULIP_AMY_HW_SHELL 1
+#else
 #define TULIP_AMY_HW_PROTO 1
 #define TULIP_AMY_HW_SHELL 0
+#endif
 
 /* Is there anything to LISTEN to? Separate from the two above, because
  * it varies bench to bench with the same board: AMY_PROTO is a PCM5101

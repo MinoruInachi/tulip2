@@ -87,6 +87,13 @@ static const surf_hal *p4_hal;
 #define TULIP_PANEL      TULIP_WIDE
 #endif
 
+/* The Elecrow board (board.h) has a 9.0" 1024x600 on its own FPC and no
+ * second connector, so the wide panel cannot be on it. Refused rather
+ * than quietly building a 480-wide stride into a 1024-wide raster. */
+#if TULIP_BOARD_ELECROW_V1 && TULIP_PANEL != TULIP_NORMAL
+#error "ELECROW_V1 has the 9.0\" 1024x600 panel: build it with PANEL=normal"
+#endif
+
 #define PIN_I2C_SDA      7     /* DSI FFC pin 12 (Pi's SDA0) */
 #define PIN_I2C_SCL      8     /* DSI FFC pin 11 (Pi's SCL0) */
 #define DSI_LANES        2
@@ -144,9 +151,22 @@ static const surf_hal *p4_hal;
 #define TIM_VPW          1
 #define TIM_VBP          23
 #define TIM_VFP          12
+#if TULIP_BOARD_ELECROW_V1
+/* THE 9.0" PANEL'S TIMINGS ARE NOT KNOWN YET. Its FPC carries the
+ * EK79007's signals (UPDN, SHLR, STBYB), so this is the 7"'s driver and
+ * timings as a placeholder until Elecrow sends the panel's own -- which
+ * may light it, or may not. Replace these and ek79007_init_cmds' table
+ * together when they arrive. TOUCH_FLIP likewise: the EV board's panel
+ * sits 180 deg from its touch controller, and nothing says this one
+ * does; read it off the first touch on the glass. */
+#define PIN_BACKLIGHT    BOARD_LCD_BL_PWM
+#define PIN_LCD_RST      BOARD_LCD_RST
+#define TOUCH_FLIP       0
+#else
 #define PIN_BACKLIGHT    4     /* jumpered off 26: FS-USB D- */
 #define PIN_LCD_RST      5     /* jumpered off 27: FS-USB D+ */
 #define TOUCH_FLIP       1
+#endif
 #define PANEL_ROT        0
 #define SCREEN_W         LCD_W
 #define SCREEN_H         LCD_H
@@ -178,6 +198,11 @@ static esp_err_t disp_i2c_init(void)
 {
     if (P.bus)
         return ESP_OK;
+#if BOARD_TOUCH_ON_SHELL
+    /* ONE bus on this board, and it is the shell's: making a second
+     * master on the same two pins would fight the first */
+    return shell_i2c_bus(&P.bus);
+#else
     i2c_master_bus_config_t bus_cfg = {
         .i2c_port = 1,
         .sda_io_num = PIN_I2C_SDA,
@@ -187,6 +212,7 @@ static esp_err_t disp_i2c_init(void)
         .flags.enable_internal_pullup = true,
     };
     return i2c_new_master_bus(&bus_cfg, &P.bus);
+#endif
 }
 
 /* ---- EK79007 init: PAD_CONTROL for 2-lane, vendor registers, sleep-out
@@ -448,6 +474,17 @@ static esp_err_t display_init(void)
     };
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_dbi(bus, &dbi_cfg, &io), TAG, "dbi");
 
+#ifdef BOARD_LCD_BL_POWER
+    /* the backlight boost's supply switch: unfitted on the first boards
+     * (0R across it), driven on anyway so a board that fits it lights */
+    gpio_config_t blp = {
+        .mode = GPIO_MODE_OUTPUT,
+        .pin_bit_mask = 1ULL << BOARD_LCD_BL_POWER,
+    };
+    gpio_config(&blp);
+    gpio_set_level(BOARD_LCD_BL_POWER, 1);
+#endif
+
 #if TULIP_PANEL == TULIP_NORMAL
     /* hardware reset, active low */
     gpio_config_t rst = {
@@ -504,7 +541,14 @@ static esp_err_t display_init(void)
 static esp_err_t gt911_read(uint16_t reg, uint8_t *buf, size_t len)
 {
     uint8_t addr[2] = {(uint8_t)(reg >> 8), (uint8_t)reg};
+#if BOARD_TOUCH_ON_SHELL
+    /* the shell bus's interrupt is on SHELL_I2C_CORE and this runs on
+     * the MicroPython task's -- i2c_shell.c's post-before-drain race,
+     * so the read goes round by a worker on the right core */
+    return shell_i2c_read(P.touch, addr, 2, buf, len, 50);
+#else
     return i2c_master_transmit_receive(P.touch, addr, 2, buf, len, 50);
+#endif
 }
 
 static esp_err_t gt911_write0(uint16_t reg)
@@ -521,6 +565,25 @@ static esp_err_t touch_init(void)
      * the first boot is still on the bus, and re-adding it leaks one */
     if (P.touch)
         return ESP_OK;
+
+#ifdef BOARD_TOUCH_RST
+    /* This board wires the GT911's RESET and INT to GPIOs, and the
+     * address it answers at is latched from INT at the end of reset:
+     * INT low gives 0x5D, the address tried first below. Then INT goes
+     * back to being an input, which is the GT911's own to drive. */
+    gpio_config_t tp = {
+        .mode = GPIO_MODE_OUTPUT,
+        .pin_bit_mask = (1ULL << BOARD_TOUCH_RST) | (1ULL << BOARD_TOUCH_INT),
+    };
+    gpio_config(&tp);
+    gpio_set_level(BOARD_TOUCH_INT, 0);
+    gpio_set_level(BOARD_TOUCH_RST, 0);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    gpio_set_level(BOARD_TOUCH_RST, 1);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    gpio_set_direction(BOARD_TOUCH_INT, GPIO_MODE_INPUT);
+    vTaskDelay(pdMS_TO_TICKS(50));
+#endif
 
     /* Found by a zero-length write on a device handle, NOT
      * i2c_master_probe -- which leaves the last read's cursor behind and

@@ -98,6 +98,7 @@ windows-zip: BUILD_LABEL := windows
 web web-run web-deploy: BUILD_LABEL := web
 esp32-p4 esp32-p4-flash: BUILD_LABEL := TULIP_P4
 esp32-p4x esp32-p4x-flash: BUILD_LABEL := TULIP_P4X
+elecrow-v1 elecrow-v1-flash elecrow-v1-image: BUILD_LABEL := ELECROW_V1
 
 BUILD_INFO := build/gen/build_info.py
 
@@ -396,6 +397,7 @@ linux-appimage: $(BUILD_INFO)
         web web-run \
         esp32-p4 esp32-p4-flash \
         esp32-p4x esp32-p4x-flash esp32-p4-drums esp32-p4x-drums clean \
+        elecrow-v1 elecrow-v1-flash elecrow-v1-image \
         serial-log serial-log-install serial-log-uninstall \
         serial-log-pause serial-log-resume
 
@@ -1368,6 +1370,45 @@ esp32-p4x-flash: $(PANEL_H) $(USB_H) $(BUILD_INFO) mpy-patches
 	@touch $(SERIAL_PAUSE); sleep 1
 	$(call device_build,PORT=$(PORT) deploy)
 	@rm -f $(SERIAL_PAUSE)
+
+# ---- ELECROW_V1: Elecrow's first Tulip 2 board -----------------------
+#
+# The 9.0" CrowPanel Advanced with the AMYboard analog section (their
+# schematic of 2026-10-13). P4X silicon, so the v5.5.3 toolchain; its
+# pins are drivers/board.h, its radio's are boards/ELECROW_V1/
+# sdkconfig.elecrow. PANEL is pinned to normal -- the board has the one
+# 1024x600 panel, and port_p4.c refuses anything else.
+#
+#   make elecrow-v1                     build
+#   make elecrow-v1-flash PORT=...      build + flash the app (no drums)
+#   make elecrow-v1-image               ONE file for a factory: bootloader,
+#                                       partitions, app AND drum banks,
+#                                       merged, flashed at 0x0
+ELECROW_IMAGE := build/tulip2-elecrow-v1.bin
+
+elecrow-v1 elecrow-v1-flash elecrow-v1-image: BOARD := ELECROW_V1
+elecrow-v1 elecrow-v1-flash elecrow-v1-image: IDF_EXPORT := $(IDF_V3X)
+elecrow-v1 elecrow-v1-flash elecrow-v1-image: PANEL := normal
+
+elecrow-v1: $(PANEL_H) $(USB_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP) mpy-patches
+	$(call device_build,)
+	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make elecrow-v1-flash PORT=...)"
+
+elecrow-v1-flash: $(PANEL_H) $(USB_H) $(BUILD_INFO) mpy-patches
+	@touch $(SERIAL_PAUSE); sleep 1
+	$(call device_build,PORT=$(PORT) deploy)
+	@rm -f $(SERIAL_PAUSE)
+
+# The same flash_args idf.py writes for its own flash, so the offsets
+# can never disagree with the partition table, plus drums.bin at the
+# drums partition's offset. Flash it with:
+#   esptool.py --chip esp32p4 -p PORT -b 921600 write_flash 0x0 tulip2-elecrow-v1.bin
+elecrow-v1-image: elecrow-v1 $(AMY)/build/drums.bin
+	bash -c "source $(IDF_EXPORT) >/dev/null 2>&1 && \
+		cd $(MPY)/ports/esp32/build-$(BOARD) && \
+		esptool.py --chip esp32p4 merge_bin -o $(abspath $(ELECROW_IMAGE)) \
+		@flash_args 0xC10000 $(abspath $(AMY_DRUMS))"
+	@echo "→ $(ELECROW_IMAGE)  (esptool.py --chip esp32p4 write_flash 0x0 it)"
 
 # ---- the always-on serial log ---------------------------------------
 #

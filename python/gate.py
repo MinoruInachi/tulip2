@@ -90,9 +90,16 @@ except ImportError:            # ...and no amy binding either
     c_amy = None
 
 # J1 on the P4X. See the module docstring for why these two and not
-# the other free ones, and docs/bench_wiring.md for the jacks.
+# the other free ones, and docs/bench_wiring.md for the jacks. A board
+# with jacks of its own says where they are (drivers/board.h, through
+# c_amy.pins()) -- the Elecrow's are 47 and 48.
 PIN_OUT = 2
 PIN_IN = 3
+try:
+    _p = c_amy.pins()
+    PIN_OUT, PIN_IN = _p["gate_out"], _p["gate_in"]
+except (AttributeError, KeyError):   # an older c_amy, or no c_amy at all
+    pass
 
 # The ULN2003A, as wired: one channel in (inverting), two out (not).
 IN_INVERTS = True

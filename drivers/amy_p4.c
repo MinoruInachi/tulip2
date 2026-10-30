@@ -59,16 +59,17 @@
 #include "amy.h"
 #include "i2c_shell.h"
 
-/* ---- pins (P4X EV header J1); same numbers in both setups. On the
- * shell, MCLK is an INPUT (PCM9211's 512fs SCK); on AMY_PROTO it is an
- * OUTPUT (256fs SCKI feeding the PCM1808). ---- */
-#define AMY_PIN_I2S_MCLK   20
-#define AMY_PIN_I2S_BCLK   21
-#define AMY_PIN_I2S_LRCLK  22
-#define AMY_PIN_I2S_DOUT   23
-#define AMY_PIN_I2S_DIN     6
-#define AMY_PIN_MIDI_IN    46
-#define AMY_PIN_MIDI_OUT   47
+/* ---- pins: board.h, by board. On the EV boards (header J1) they are
+ * the same numbers in both bench setups; on the shell, MCLK is an INPUT
+ * (PCM9211's 512fs SCK), on AMY_PROTO an OUTPUT (256fs SCKI feeding the
+ * PCM1808). The Elecrow is the shell's topology on its own pins. ---- */
+#define AMY_PIN_I2S_MCLK   BOARD_I2S_MCLK
+#define AMY_PIN_I2S_BCLK   BOARD_I2S_BCLK
+#define AMY_PIN_I2S_LRCLK  BOARD_I2S_LRCLK
+#define AMY_PIN_I2S_DOUT   BOARD_I2S_DOUT
+#define AMY_PIN_I2S_DIN    BOARD_I2S_DIN
+#define AMY_PIN_MIDI_IN    BOARD_MIDI_IN
+#define AMY_PIN_MIDI_OUT   BOARD_MIDI_OUT
 /* I2C pins, port and speed live in i2c_shell.h — the bus is SHARED
  * (the Qw/ST Pad's expander is on the same two wires), so this file
  * asks for it rather than creating it. The GT911 touch bus owns port 1
@@ -143,7 +144,7 @@ static bool pcm9211_init(void)
             return false;
         }
         uint8_t rd = 0;
-        if (i2c_master_transmit_receive(dev_pcm9211, wr, 1, &rd, 1, 100) == ESP_OK
+        if (shell_i2c_read(dev_pcm9211, wr, 1, &rd, 1, 100) == ESP_OK
             && rd != wr[1])
             printf("amy: pcm9211 reg 0x%02x wrote 0x%02x read 0x%02x\n",
                    wr[0], wr[1], rd);
@@ -890,6 +891,13 @@ static bool tulip_amy_start(void)
     c.midi_uart = 1;
     c.midi_in = AMY_PIN_MIDI_IN;
     c.midi_out = AMY_PIN_MIDI_OUT;
+#if BOARD_MIDI_OUT_HIGH >= 0
+    /* the TRS leg the UART is NOT driving is the loop's current source,
+     * held high -- AMYboard's two-leg MIDI out (board.h) */
+    gpio_reset_pin(BOARD_MIDI_OUT_HIGH);
+    gpio_set_direction(BOARD_MIDI_OUT_HIGH, GPIO_MODE_OUTPUT);
+    gpio_set_level(BOARD_MIDI_OUT_HIGH, 1);
+#endif
 
     /* synth 1 etc. ready at boot. The C bleep is OFF: tulip.py plays the
      * startup sting (python/stings.py) in its place, which proves wired
@@ -1546,6 +1554,23 @@ static mp_obj_t c_amy_limits(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_limits_obj, c_amy_limits);
 
+/* Which board, and the pins Python owns. gate.py configures the gate
+ * pins itself (it has to: an unconfigured output is a silent no-op) and
+ * used to carry the EV board's 2/3 as constants -- two places holding
+ * one fact, and on the Elecrow the wrong one. board.h is the one. */
+static mp_obj_t c_amy_pins(void)
+{
+    mp_obj_t d = mp_obj_new_dict(3);
+    mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_board),
+                      mp_obj_new_str(TULIP_BOARD_NAME, strlen(TULIP_BOARD_NAME)));
+    mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_gate_out),
+                      MP_OBJ_NEW_SMALL_INT(BOARD_GATE_OUT));
+    mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_gate_in),
+                      MP_OBJ_NEW_SMALL_INT(BOARD_GATE_IN));
+    return d;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_pins_obj, c_amy_pins);
+
 static mp_obj_t c_amy_get_synth_commands(size_t n_args, const mp_obj_t *args)
 {
     /* WHAT AMY ACTUALLY HOLDS for a synth, including its BUS's effects --
@@ -1994,6 +2019,7 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_dump_state), MP_ROM_PTR(&c_amy_dump_state_obj)},
     {MP_ROM_QSTR(MP_QSTR_live), MP_ROM_PTR(&c_amy_live_obj)},
     {MP_ROM_QSTR(MP_QSTR_limits), MP_ROM_PTR(&c_amy_limits_obj)},
+    {MP_ROM_QSTR(MP_QSTR_pins), MP_ROM_PTR(&c_amy_pins_obj)},
     /* the output tap: scope / levels / spectrum / blocks */
     AUDIO_TAP_TABLE_ENTRIES
     {MP_ROM_QSTR(MP_QSTR_pcm_len), MP_ROM_PTR(&c_amy_pcm_len_obj)},

@@ -37,6 +37,8 @@
  */
 #include "i2c_shell.h"
 
+#include <string.h>
+
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -165,5 +167,81 @@ esp_err_t shell_i2c_probe(uint16_t addr, int timeout_ms)
     if (err == ESP_OK)
         err = shell_i2c_ping(g_scratch, timeout_ms);
     xSemaphoreGive(g_lock);
+    return err;
+}
+
+/* ---- reads from the wrong core: run them on the right one ------------
+ *
+ * One worker, made on first use and pinned to SHELL_I2C_CORE, takes one
+ * request at a time (the mutex) and hands the result back by semaphore.
+ * Its own buffer is static and it is on the ISR's core, so by the time
+ * it runs again after "done" the ISR has drained the FIFO into it -- an
+ * ISR is not preempted by the task it wakes. The caller's buffer is only
+ * written after that, by the caller. One context switch each way; the
+ * touch poll that uses it reads ~80 bytes a frame. */
+
+#define XFER_MAX 96                       /* a GT911's 10 contacts x 8, plus slack */
+
+static struct {
+    i2c_master_dev_handle_t dev;
+    const uint8_t *tx;
+    size_t txlen, rxlen;
+    int timeout_ms;
+    esp_err_t err;
+    uint8_t rx[XFER_MAX];
+} g_x;
+static SemaphoreHandle_t g_x_lock, g_x_go, g_x_done;
+static TaskHandle_t g_x_task;
+
+static void xfer_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        xSemaphoreTake(g_x_go, portMAX_DELAY);
+        g_x.err = i2c_master_transmit_receive(g_x.dev, g_x.tx, g_x.txlen,
+                                              g_x.rx, g_x.rxlen,
+                                              g_x.timeout_ms);
+        xSemaphoreGive(g_x_done);
+    }
+}
+
+esp_err_t shell_i2c_read(i2c_master_dev_handle_t dev, const uint8_t *tx,
+                         size_t txlen, uint8_t *rx, size_t rxlen,
+                         int timeout_ms)
+{
+    if (dev == NULL)
+        return ESP_ERR_INVALID_ARG;
+    if (xPortGetCoreID() == SHELL_I2C_CORE)
+        return i2c_master_transmit_receive(dev, tx, txlen, rx, rxlen,
+                                           timeout_ms);
+    if (rxlen > XFER_MAX)
+        return ESP_ERR_INVALID_SIZE;
+
+    xSemaphoreTake(lock(), portMAX_DELAY);
+    if (g_x_task == NULL) {
+        g_x_lock = xSemaphoreCreateMutex();
+        g_x_go = xSemaphoreCreateBinary();
+        g_x_done = xSemaphoreCreateBinary();
+        if (g_x_lock && g_x_go && g_x_done)
+            xTaskCreatePinnedToCore(xfer_task, "i2c_shell_rd", 3072, NULL,
+                                    tskIDLE_PRIORITY + 6, &g_x_task,
+                                    SHELL_I2C_CORE);
+    }
+    xSemaphoreGive(g_lock);
+    if (g_x_task == NULL)
+        return ESP_ERR_NO_MEM;
+
+    xSemaphoreTake(g_x_lock, portMAX_DELAY);
+    g_x.dev = dev;
+    g_x.tx = tx;
+    g_x.txlen = txlen;
+    g_x.rxlen = rxlen;
+    g_x.timeout_ms = timeout_ms;
+    xSemaphoreGive(g_x_go);
+    xSemaphoreTake(g_x_done, portMAX_DELAY);
+    esp_err_t err = g_x.err;
+    if (err == ESP_OK)
+        memcpy(rx, g_x.rx, rxlen);
+    xSemaphoreGive(g_x_lock);
     return err;
 }

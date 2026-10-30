@@ -1,0 +1,88 @@
+/* Which board this firmware is for, and every GPIO that differs.
+ *
+ * ONE HEADER, because a pin written in two drivers is two places to get
+ * it wrong, and on these boards wrong is not a dead feature -- on the
+ * Elecrow, GPIO 32 is the radio's RESET, so a driver that still thinks
+ * it is the EV board's I2C SDA resets the C6 on every transaction.
+ *
+ * TULIP_BOARD_ELECROW_V1 comes from micropython.cmake, keyed on
+ * MICROPY_BOARD. A cmake definition is read at configure time and
+ * cached -- the trap PANEL= and USB= dodge with generated headers -- and
+ * it is safe HERE for the reason it is not there: each board builds in
+ * its own build-<BOARD> directory, so the value can never change under
+ * a build dir that already exists.
+ *
+ * The EV board's numbers are the bench wiring (docs/bench_wiring.md);
+ * the Elecrow's are the schematic of 2026-10-13
+ * (ESP32-P4_Display_9.0_inch_TULIP_CC_1), read pin by pin.
+ */
+#pragma once
+
+#ifndef TULIP_BOARD_ELECROW_V1
+#define TULIP_BOARD_ELECROW_V1 0
+#endif
+
+#if TULIP_BOARD_ELECROW_V1
+
+#define TULIP_BOARD_NAME       "ELECROW_V1"
+
+/* ONE I2C bus for everything: touch, PCM9211, GP8413, ADS1015, the STC8
+ * power MCU, and (through BSS138 level shifters) both external I2C
+ * jacks and the case connector. The EV board kept touch on its own
+ * controller; here there is nothing to keep it on. */
+#define BOARD_I2C_SDA          45
+#define BOARD_I2C_SCL          46
+#define BOARD_TOUCH_ON_SHELL   1     /* touch shares the shell bus */
+#define BOARD_TOUCH_INT        6
+#define BOARD_TOUCH_RST        7
+
+#define BOARD_LCD_RST          30
+#define BOARD_LCD_BL_PWM       31    /* MT9201 EN: dimmable */
+#define BOARD_LCD_BL_POWER     29    /* its FET is unfitted and 0R-bridged;
+                                      * driven high anyway, for a board
+                                      * that fits it */
+
+/* The PCM9211 is the clock master (AMYboard's topology): MCLK is its
+ * 512fs SCK coming IN, and the P4 is an I2S slave. */
+#define BOARD_I2S_MCLK         24
+#define BOARD_I2S_BCLK         22    /* the schematic calls it I2S_SCLK */
+#define BOARD_I2S_LRCLK        21
+#define BOARD_I2S_DOUT         23
+#define BOARD_I2S_DIN          25
+
+/* MIDI out is AMYboard's two-leg TRS: the UART drives one leg, the
+ * other is held HIGH as the current source, and which is which is the
+ * TRS type (A or B). amy_connector.c in tulipcc is where this shape
+ * comes from. Type A, the MMA's, is the default. */
+#define BOARD_MIDI_IN          11
+#define BOARD_MIDI_OUT_A       12
+#define BOARD_MIDI_OUT_B       13
+#define BOARD_MIDI_OUT         BOARD_MIDI_OUT_A
+#define BOARD_MIDI_OUT_HIGH    BOARD_MIDI_OUT_B
+
+/* through the ULN2003A, as on the bench: inverted in, not out */
+#define BOARD_GATE_OUT         47
+#define BOARD_GATE_IN          48
+
+#else  /* the ESP32-P4(X)-Function-EV boards and the bench rigs */
+
+#define TULIP_BOARD_NAME       "EV"
+
+#define BOARD_I2C_SDA          32    /* J1-26 */
+#define BOARD_I2C_SCL          33    /* J1-29 */
+#define BOARD_TOUCH_ON_SHELL   0     /* touch has controller 1, 7/8 */
+
+#define BOARD_I2S_MCLK         20
+#define BOARD_I2S_BCLK         21
+#define BOARD_I2S_LRCLK        22
+#define BOARD_I2S_DOUT         23
+#define BOARD_I2S_DIN           6
+
+#define BOARD_MIDI_IN          46
+#define BOARD_MIDI_OUT         47
+#define BOARD_MIDI_OUT_HIGH    -1    /* the FeatherWing has one TX */
+
+#define BOARD_GATE_OUT          2
+#define BOARD_GATE_IN           3
+
+#endif

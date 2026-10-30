@@ -10659,6 +10659,78 @@ reference is XTAL on v3.x, not PLL_F20M, and the panel runs **60.4 Hz**
 there vs 69.7 Hz on v1.x — so never hardcode the refresh, always use the
 measured `surfer.frame_rate()` return.
 
+## ELECROW_V1 — the first Tulip 2 board
+
+`make elecrow-v1` builds for Elecrow's board: the 9.0" CrowPanel Advanced
+with the AMYboard analog section, from their schematic of 2026-10-13.
+`make elecrow-v1-image` writes `build/tulip2-elecrow-v1.bin`, which is
+bootloader, partitions, app and drum banks merged into one file flashed
+at 0x0 (`esptool.py --chip esp32p4 write_flash 0x0 ...`). That is the
+file to send a factory. The silicon is P4X, so the build is TULIP_P4X's
+config and toolchain with two things laid on top:
+
+- **`drivers/board.h` is every GPIO that differs**, keyed on
+  `TULIP_BOARD_ELECROW_V1`, which micropython.cmake sets from the board
+  NAME. A cached cmake define is safe here, and it is not safe for
+  PANEL= or USB=, because each board builds in its own `build-<BOARD>`
+  directory: the value can never change under a build dir that already
+  exists. Python reads its share through `c_amy.pins()` (gate.py's
+  pins), so no pin is written down twice.
+- **`boards/ELECROW_V1/sdkconfig.elecrow` is the radio.** The C6 is
+  wired with its SDIO data lines in REVERSE from the EV board (D0 on 17,
+  D3 on 14) and its EN on GPIO 32, not 54. Espressif's Function-EV
+  preset locks every one of those pins through its Kconfig ranges, so
+  the preset is switched off and the pins are given explicitly. A wrong
+  order fails as "no wifi", with nothing saying which line.
+
+What moved, and why each one matters:
+
+| | EV board | Elecrow | |
+|---|---|---|---|
+| shared I2C | 32/33 | **45/46** | 32 is the C6's RESET here, so the old SDA would reset the radio on every transaction |
+| touch | its own bus, 7/8 | **the shared bus**, INT 6 / RST 7 | one bus on the whole board |
+| LCD reset / backlight | 5 / 4 | 30 / 31 (PWM into the MT9201) | 29 is the boost's supply FET: unfitted and 0R-bridged, driven high anyway |
+| I2S | PROTO, P4 master | **the shell**, P4 slave: LRCK 21, BCLK 22, DOUT 23, MCLK in 24, DIN 25 | `amy_hw.h` picks SHELL on this board |
+| MIDI | in 46 / out 47 | in 11 / out **12 (TX) + 13 held high** | AMYboard's two-leg TRS, type A (tulipcc's `amyboard_set_midi_out`) |
+| gate | out 2 / in 3 | out 47 / in 48 | same ULN2003A polarities; gate in also reaches ADS1015 AIN2 |
+| microSD | 39-44 | same, plus card detect on 8 | card VDD is 3V3 direct, so `c_sd.power()`'s LDO4 is harmless and unneeded |
+
+**TOUCH SHARES A BUS WHOSE INTERRUPT IS ON THE OTHER CORE**, which is
+i2c_shell.c's post-before-drain race (a reader on the wrong core can
+return before the ISR has filled its buffer). The reads come from the
+MicroPython task. `shell_i2c_read()` is the answer: it runs the
+transaction on a worker pinned to `SHELL_I2C_CORE` and copies the bytes
+back afterwards. The PCM9211's boot-time readback uses it too, which was
+the one exception the shell rig had always carried.
+
+**FLASH IS 32 MB AND THE BUILD USES 16.** It uses the EV boards'
+partition table, with the drums at the same 0xC10000. Mapping above
+16 MB on quad flash needs IDF's `BOOTLOADER_CACHE_32BIT_ADDR_QUAD_FLASH`,
+which is experimental and vendor-dependent, and nobody has tried this
+Zetta part with it. Moving the partitions also reformats the drawer, so
+that change wants doing once and on purpose.
+
+**NOT KNOWN YET, and each is a placeholder in the code:**
+
+- **the panel's timings and init.** Its FPC carries the EK79007's pins
+  (UPDN, SHLR, STBYB), so the 7"'s driver and timings stand in. They may
+  light it or may not. Elecrow's CrowPanel 9" code has the real ones.
+- **`TOUCH_FLIP`**, set to 0 and unverified. A GT911 at 0x5D/0x14 is
+  assumed; the reset sequence latches 0x5D.
+- **the STC8 power MCU's I2C address and protocol**, which Elecrow says
+  is still to come. Nothing talks to it.
+- the CH334F hub's reset (28), the case connector's AUX/INT (51/52) and
+  the card detect (8) are wired and not driven.
+
+**AND THE JACKS WERE WIRED TO THE RING (schematic of 2026-10-13).**
+Elecrow confirmed that schematic pin 7 is the ring, pin 5 the tip, and
+3/6 the switches. Every mono signal (CV in 1, CV out 1, both gates) was
+on pin 7 with the tip open, and a mono patch cable's sleeve shorts the
+ring to ground. MIDI out's B leg was on pin 6, the tip's switch, which
+opens when a plug goes in. Line in/out had L on the ring. All of it is
+a board fix, and if a board arrives without it, no firmware can route
+around it.
+
 ## Current state
 
 tulip2 owns the **ESP32-P4 device layer**. `make esp32-p4` builds it here

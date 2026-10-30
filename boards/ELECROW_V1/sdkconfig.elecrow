@@ -1,0 +1,41 @@
+# The Elecrow board's radio. Same C6, same SDIO slot -- different wiring.
+#
+# The upstream fragment picks Espressif's Function-EV preset, which
+# LOCKS every SDIO pin (and the reset) to that board's numbers through
+# the GPIO ranges it defines. So the preset goes and the pins are said
+# out loud. Read off the schematic, P4 side -> C6 side:
+#
+#   CLK  18 -> C6 IO19      CMD 19 -> C6 IO18
+#   D0   17 -> C6 IO20      D1  16 -> C6 IO21
+#   D2   15 -> C6 IO22      D3  14 -> C6 IO23
+#   C6_EN 32 (10k pull-up to 3V3; low resets it)
+#
+# THE DATA LINES ARE THE EV BOARD'S IN REVERSE (there D0 is 14), and the
+# reset is 32 rather than 54. Slot 1 routes through the GPIO matrix, so
+# any order is legal -- but only if it is the order configured, and a
+# wrong one fails as "no wifi", with nothing saying which line.
+#
+# 32 is also why drivers/board.h moves the shared I2C bus to 45/46: on
+# the EV board 32 was its SDA.
+CONFIG_ESP_HOSTED_P4_DEV_BOARD_FUNC_BOARD=n
+CONFIG_ESP_HOSTED_P4_DEV_BOARD_NONE=y
+CONFIG_ESP_HOSTED_SDIO_SLOT_1=y
+CONFIG_ESP_HOSTED_SDIO_4_BIT_BUS=y
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_CLK_SLOT_1=18
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_CMD_SLOT_1=19
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_D0_SLOT_1=17
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_D1_4BIT_BUS_SLOT_1=16
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_D2_4BIT_BUS_SLOT_1=15
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_D3_4BIT_BUS_SLOT_1=14
+# EN is active-high on the C6 (hosted's ACTIVE_HIGH: low resets), the
+# same as the EV board's, so only the number changes
+CONFIG_ESP_HOSTED_SDIO_RESET_ACTIVE_HIGH=y
+CONFIG_ESP_HOSTED_SDIO_GPIO_RESET_SLAVE=32
+
+# FLASH: the board carries 32 MB (ZD25Q256), and this build uses the
+# first 16 -- the same partition table as the EV boards, drums at the
+# same 0xC10000. Mapping past 16 MB on quad flash needs IDF's
+# BOOTLOADER_CACHE_32BIT_ADDR_QUAD_FLASH, which IDF marks experimental
+# and vendor-dependent; a Zetta part is not on the list it was tried
+# against. The upper half is a later, measured change -- and moving the
+# partitions reformats the drawer, so it wants doing once, on purpose.
