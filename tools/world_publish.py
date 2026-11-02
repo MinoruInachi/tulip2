@@ -61,11 +61,6 @@ STAGE = os.path.join(ROOT, "build/worldpub")
 DESCR = {
     "amyload":   "a sprite on the move beside a rising Juno chord, and "
                  "what every step of it costs the machine",
-    "cvbench":   "a synth played from gate in + CV in, timed against the "
-                 "same key over USB MIDI",
-    "cvgate":    "a scope target for the CV and gate jacks",
-    "cvnote":    "a scale on the CV and gate jacks, driven by AMY itself",
-    "cvscope":   "CV in 1, CV in 2 and gate in on one scrolling axis",
     "nodes":     "a touch node editor: oscillators, a mixer and patch cords",
     "paint":     "a multitouch scribble pad, for looking at the touchscreen",
     "pipes":     "Pipe Dream: lay the pipe before the water gets there",

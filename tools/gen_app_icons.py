@@ -315,6 +315,10 @@ PICKS = [
     ("voices",      G % 83,  "a microphone — voices"),
     ("widgets",     G % 86,  "a pointer: the app is every control there is"),
     ("world",       G % 162, "a compass: the world, navigated"),
+    ("cvbench",     G % 110, "a stethoscope: listening to both paths"),
+    ("cvgate",      G % 76,  "a memory stick, which is mostly pins"),
+    ("cvnote",      G % 108, "a flask: an experiment"),
+    ("cvscope",     G % 111, "a microscope: looking at the jacks"),
 ]
 
 
@@ -333,10 +337,6 @@ WORLD_PICKS = [
                              "a saucer, so it is not the same ship as parallax"),
     ("tracker",     G % 88,  "a tape reel: a pattern, running"),
     ("amyload",     G % 94,  "a thermometer: the load, rising"),
-    ("cvbench",     G % 110, "a stethoscope: listening to both paths"),
-    ("cvgate",      G % 76,  "a memory stick, which is mostly pins"),
-    ("cvnote",      G % 108, "a flask: an experiment"),
-    ("cvscope",     G % 111, "a microscope: looking at the jacks"),
     ("nodes",       G % 77,  "a card of chips wired together"),
     ("recycle",     G % 134, "a knife: the breakbeat slicer"),
     ("tempo",       G % 87,  "an hourglass"),

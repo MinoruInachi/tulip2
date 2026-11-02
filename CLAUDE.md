@@ -80,7 +80,8 @@ audioview, gamma9001, midicontrol, midimon, pattern, pedals, tb303,
 voices), Demos (forest, isostage, lifetv, lowpoly, pulse, shaders,
 tweens, widgets, parallax), Games (nes, solitaire), Dev (atlas,
 editor, pixie, ssh, tasks, padtest, fontshow, hwtest -- the
-factory hardware test, docs/hardware/elecrow_factory_test.md), and
+factory hardware test, docs/hardware/elecrow_factory_test.md --
+cvbench, cvgate, cvscope, cvnote, the CV and gate jacks' own apps), and
 files, friend,
 settings and world on the root panel. That is the whole of
 `FROZEN_APPS` and of `apps/`.
@@ -125,9 +126,13 @@ examples directory carries its own `space.py`, so worldapps/ goes FIRST
 on the path; and a scripted run now lasts until its shot frame even
 with the REPL on screen (tulip.py's `max(10, shot_at)`).
 
-`cvnote` is in worldapps/ and NOT on the board: it crashes the desktop
-build (SIGBUS inside amy's note-output path, 2026-09-25), so publishing
-it would hand every desktop and web user a crash.
+**The four CV apps (cvbench, cvgate, cvscope, cvnote) went out to
+worldapps/ with the trim and came BACK on 2026-11-02**: a jack app is
+for the board, and the board is where they had gone missing from. Three
+copies are still on TULIP WORLD under shorepine from that publish; cvnote
+never went up, because it crashes the desktop build (SIGBUS inside amy's
+note-output path, 2026-09-25) -- and it is in the launcher with that
+crash now, on a desktop that has no jacks to drive anyway.
 
 ## The app model
 

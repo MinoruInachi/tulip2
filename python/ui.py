@@ -577,7 +577,8 @@ def check_fonts():
 # that is an app — the launcher's list.
 FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon",
                   "appshot", "art", "atlas", "audioview", "beatexport",
-                  "bt", "clock", "editor", "files", "fontshow", "forest",
+                  "bt", "clock", "cvbench", "cvgate", "cvnote", "cvscope",
+                  "editor", "files", "fontshow", "forest",
                   "friend", "gamma9001", "gate", "hwtest", "isostage", "lifetv",
                   "lowpoly", "midi", "midicontrol", "midimon", "music",
                   "nes", "net", "padtest", "parallax", "pattern", "pedals",
@@ -709,7 +710,8 @@ def modules():
 # no `ui.UIScreen(` to find, because edit() builds the screen in
 # python/edit.py. This list is the escape hatch for a module the scan
 # cannot judge, which is exactly that case.
-FROZEN_APPS = ("amyboard", "atlas", "audioview", "editor", "files",
+FROZEN_APPS = ("amyboard", "atlas", "audioview", "cvbench", "cvgate",
+               "cvnote", "cvscope", "editor", "files",
                "fontshow", "forest", "friend", "gamma9001", "hwtest",
                "isostage", "lifetv", "lowpoly", "midicontrol", "midimon", "nes",
                "padtest", "parallax", "pattern", "pedals", "pixie",
@@ -2706,7 +2708,8 @@ LAUNCHER_GROUPS = (
     # one is the machine's front door, not a developer tool, so it sits
     # on the root panel with files, settings and world.
     ("Dev", ("atlas", "editor", "pixie", "ssh", "tasks", "padtest",
-             "fontshow", "sting", "hwtest")),
+             "fontshow", "sting", "hwtest", "cvbench", "cvgate", "cvscope",
+             "cvnote")),
 )
 
 
