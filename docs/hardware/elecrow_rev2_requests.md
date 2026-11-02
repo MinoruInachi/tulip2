@@ -1,4 +1,4 @@
-# Requests for Elecrow: gate jacks, 4-bit microSD, power cleanup, case and Eurorack prep
+# Requests for Elecrow: gate jacks, 4-bit microSD, power cleanup, case and Eurorack prep, silkscreen
 
 For the "ESP32 P4-Advance HMI Display 9.0 (TULIP)" schematic dated
 2026-10-08.
@@ -206,3 +206,29 @@ front (screen side)**.
    their rev 1 positions, so the same standoffs work in both.
 8. **3D model.** When the rev 2 layout is done, please send the STEP
    file again. We will design the case and the Eurorack plate from it.
+
+## 5. Silkscreen: Tulip 2 branding instead of CrowPanel
+
+**Remove** these from the silkscreen (as seen on the rev 1 3D render):
+
+- the CrowPanel logo and the word "CrowPanel"
+- the "LVGL Ready" logo
+- the speaker icon next to the audio jacks, the microphone icon near the
+  I2C jacks, and the "SPK-R" label by the microSD slot (this board has
+  no speaker or microphone)
+
+**Add**, in the place where the CrowPanel logo and name are now:
+
+![Tulip 2 logo](tulip2_logo_silkscreen.svg)
+
+The Tulip 2 logo from the attached file **`tulip2_logo_silkscreen.svg`**
+(a single-colour outline, made for silkscreen), about **12 mm tall**,
+with the words **Tulip 2** to its right in a plain sans-serif. The text
+cap height should be about half the logo's height. The SVG uses
+stroked paths with a stroke width of about 0.6 mm at 12 mm tall. If your
+tools need filled shapes, please convert the strokes to outlines.
+
+**Please ask us before changing** the "ESP32 P4-Advance HMI Display 9.0
+V2.0", SKU, Model and FCC ID lines, and the RoHS, CE and FCC marks.
+Those belong to the CrowPanel's certification and may not apply to
+this board.
