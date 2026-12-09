@@ -39,3 +39,14 @@ CONFIG_ESP_HOSTED_SDIO_GPIO_RESET_SLAVE=32
 # and vendor-dependent; a Zetta part is not on the list it was tried
 # against. The upper half is a later, measured change -- and moving the
 # partitions reformats the drawer, so it wants doing once, on purpose.
+
+# THE CONSOLE IS UART0, the board's CH340 "UART0" USB-C port. The EV
+# boards' primary console is USB-Serial-JTAG (sdkconfig.surfer), whose
+# PHY sits on GPIO 24/25 -- and on this board those are I2S MCLK and
+# DIN, with no USB connector on them at all. So every IDF log and every
+# panic went to pins nobody can read, and the USJ peripheral claimed two
+# audio lines. UART0 is what the ROM already prints on here.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=n
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+CONFIG_USJ_ENABLE_USB_SERIAL_JTAG=n
