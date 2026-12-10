@@ -1563,13 +1563,15 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_limits_obj, c_amy_limits);
  * one fact, and on the Elecrow the wrong one. board.h is the one. */
 static mp_obj_t c_amy_pins(void)
 {
-    mp_obj_t d = mp_obj_new_dict(3);
+    mp_obj_t d = mp_obj_new_dict(4);
     mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_board),
                       mp_obj_new_str(TULIP_BOARD_NAME, strlen(TULIP_BOARD_NAME)));
     mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_gate_out),
                       MP_OBJ_NEW_SMALL_INT(BOARD_GATE_OUT));
     mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_gate_in),
                       MP_OBJ_NEW_SMALL_INT(BOARD_GATE_IN));
+    mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_sd_width),
+                      MP_OBJ_NEW_SMALL_INT(BOARD_SD_WIDTH));
     return d;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_pins_obj, c_amy_pins);

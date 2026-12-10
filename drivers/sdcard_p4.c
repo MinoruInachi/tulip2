@@ -35,6 +35,8 @@
  */
 #include "esp_err.h"
 #include "esp_ldo_regulator.h"
+#include "driver/gpio.h"
+#include "board.h"
 
 #include "py/obj.h"
 #include "py/runtime.h"
@@ -89,10 +91,34 @@ static mp_obj_t c_sd_powered(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_sd_powered_obj, c_sd_powered);
 
+/* c_sd.drive(strength=BOARD_SD_DRIVE) -> strength
+ *
+ * Pad drive strength for slot 0's six pins (CLK 43, CMD 44, D0-D3 39-42;
+ * IOMUX-only on the P4, so the numbers are the chip's). IDF's sdmmc host
+ * sets them to 3, the maximum, in sdmmc_host_init_slot() and again on D3
+ * in sdmmc_host_set_bus_width() -- so call this AFTER the card's first
+ * I/O (machine.SDCard initialises lazily), or the driver puts 3 back.
+ *
+ * Measured on the Elecrow prototype, 2026-12-10, 4-bit with wifi on:
+ * drive 3 failed 10 runs of 12 (0x107, controller wedged, esp_hosted
+ * restarts the chip); drive 0, 1 and 2 never failed. */
+static mp_obj_t c_sd_drive(size_t n_args, const mp_obj_t *args) {
+    int s = (n_args > 0) ? mp_obj_get_int(args[0]) : BOARD_SD_DRIVE;
+    if (s < 0 || s > 3) {
+        mp_raise_ValueError(MP_ERROR_TEXT("drive is 0..3"));
+    }
+    for (int pin = 39; pin <= 44; pin++) {
+        gpio_set_drive_capability(pin, (gpio_drive_cap_t)s);
+    }
+    return MP_OBJ_NEW_SMALL_INT(s);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_sd_drive_obj, 0, 1, c_sd_drive);
+
 static const mp_rom_map_elem_t c_sd_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_c_sd)},
     {MP_ROM_QSTR(MP_QSTR_power),    MP_ROM_PTR(&c_sd_power_obj)},
     {MP_ROM_QSTR(MP_QSTR_powered),  MP_ROM_PTR(&c_sd_powered_obj)},
+    {MP_ROM_QSTR(MP_QSTR_drive),    MP_ROM_PTR(&c_sd_drive_obj)},
 };
 static MP_DEFINE_CONST_DICT(c_sd_module_globals, c_sd_globals_table);
 

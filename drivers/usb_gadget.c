@@ -67,6 +67,7 @@
  */
 #include "usb_gadget_cfg.h"
 #include "usb_gadget.h"
+#include "board.h"                       /* BOARD_SD_WIDTH */
 #include "usb_input.h"                   /* the HOST port's device registry, for c_usb.host() */
 
 #include <math.h>
@@ -94,6 +95,7 @@
 #include "device/usbd_pvt.h"            /* usbd_edpt_busy/release: the CDC TX watchdog */
 #include "amy.h"
 #if TULIP_USB_MSC
+#include "driver/gpio.h"
 #include "driver/sdmmc_host.h"
 #include "sdmmc_cmd.h"
 #endif
@@ -1228,7 +1230,7 @@ static SemaphoreHandle_t sd_lock;
 static uint8_t *sd_bounce;
 
 /* The card: init the host and the card on the way up (the rail
- * is Python's, c_sd.power), deinit on the way down. Slot 0 at 4 bits,
+ * is Python's, c_sd.power), deinit on the way down. Slot 0 at the board's width,
  * the same slot python/sd.py mounts; 20 MHz, the sdmmc default and a
  * rung sd.py already falls back to, since a share is not a benchmark.
  *
@@ -1273,7 +1275,7 @@ static bool msc_sd_set(bool on)
         host.slot = SDMMC_HOST_SLOT_0;
         host.max_freq_khz = SDMMC_FREQ_DEFAULT;
         sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
-        slot.width = 4;
+        slot.width = BOARD_SD_WIDTH;
         if (sdmmc_host_init() != ESP_OK)      /* OK when the radio has it up */
             return false;
         if (sdmmc_host_init_slot(SDMMC_HOST_SLOT_0, &slot) != ESP_OK)
@@ -1284,6 +1286,9 @@ static bool msc_sd_set(bool on)
             sd_host_up = false;
             return false;
         }
+        /* after card init, which is what sets them to 3: see c_sd.drive */
+        for (int pin = 39; pin <= 44; pin++)
+            gpio_set_drive_capability(pin, (gpio_drive_cap_t)BOARD_SD_DRIVE);
     }
     l->block_size = sd_card.csd.sector_size;
     l->block_count = sd_card.csd.capacity;

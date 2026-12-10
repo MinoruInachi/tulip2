@@ -67,6 +67,16 @@
 #define BOARD_GATE_OUT         47
 #define BOARD_GATE_IN          48
 
+/* THE CARD IS 4-BIT, WITH ITS PADS TURNED DOWN. IDF drives slot 0's
+ * pins at strength 3, and on this board (no series resistors on the
+ * card's lines) a sustained 4-bit write with the radio on then times the
+ * controller out (0x107), which takes the radio's link down with it and
+ * esp_hosted restarts the chip. Measured on the first prototype,
+ * 2026-12-10, wifi on: drive 3 failed 10 runs of 12; drive 0-2 never
+ * failed, 20 and 40 MHz. drivers/sdcard_p4.c applies it. */
+#define BOARD_SD_WIDTH         4
+#define BOARD_SD_DRIVE         1
+
 #else  /* the ESP32-P4(X)-Function-EV boards and the bench rigs */
 
 #define TULIP_BOARD_NAME       "EV"
@@ -87,5 +97,7 @@
 
 #define BOARD_GATE_OUT          2
 #define BOARD_GATE_IN           3
+#define BOARD_SD_WIDTH         4
+#define BOARD_SD_DRIVE         3   /* IDF's own; untested lower */
 
 #endif

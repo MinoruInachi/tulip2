@@ -52,6 +52,12 @@ import sys
 
 SLOT = 0            # the P4's IOMUX slot: CLK 43, CMD 44, D0-D3 39-42
 WIDTH = 4           # never 8 -- see the note above about MIDI on 46/47
+try:
+    import c_amy
+    # the board says (board.h); a marginal one can ask for 1
+    WIDTH = c_amy.pins().get("sd_width", WIDTH)
+except (ImportError, AttributeError):
+    pass
 FREQ = 40_000_000   # SD high-speed; drops to 20 MHz if the card refuses
 MOUNT = "/sd"
 
@@ -170,6 +176,12 @@ def mount(path=MOUNT, width=WIDTH, freq=FREQ, fallback=True):
         try:
             card = machine.SDCard(slot=SLOT, width=w, freq=f)
             vfs.mount(card, path)
+            # AFTER the mount: the card initialises on its first I/O and
+            # that is what sets the pads to full drive (c_sd.drive).
+            try:
+                c_sd.drive()
+            except (NameError, AttributeError):
+                pass
             _card = card
             _rung = (w, f)
             _path = path
