@@ -6,6 +6,7 @@
     buf = sd.buffer(8192)      # 4-6x faster I/O -- read buffer()'s note
     sd.info()                  # (bytes_total, bytes_free)
     sd.umount()
+    sd.format()                # ERASE the card: a blank FAT32, a frame at a time
 
 **MOUNTED AT BOOT NOW (2026-08-13), because the internal flash is
 small and the card is where big things live** — breaks, ROMs, whole
@@ -143,6 +144,8 @@ def mount(path=MOUNT, width=WIDTH, freq=FREQ, fallback=True):
     global _card, _rung, _path
     if _card is not None:
         return path
+    if formatting():
+        raise OSError("the card is being formatted")
 
     # POWER FIRST. Without this the card is unpowered and every rung
     # below fails identically with EBUSY -- measured, all four, down to
@@ -277,3 +280,209 @@ def info(path=MOUNT):
     s = os.statvfs(path)
     bsize, blocks, bfree = s[0], s[2], s[3]
     return blocks * bsize, bfree * bsize
+
+
+# ---- formatting -------------------------------------------------------
+#
+# WRITTEN OUT BY HAND, and not with vfs.VfsFat.mkfs, which is FatFS's own
+# and would do. That one zeroes the whole FAT one 512-byte sector at a
+# time inside a single C call: thousands of writes, with the screen
+# frozen for all of them. This writes 32 KB a frame from task.py, so
+# there is a progress number to draw and the machine stays alive.
+#
+# THE CARD NEED NOT BE READABLE -- an exFAT card (how anything over 32 GB
+# is sold, and which this build cannot read) or a damaged one is exactly
+# what somebody is formatting -- so nothing here looks at what is on it.
+
+_fmt = {"on": False, "pct": 0, "error": None}
+
+CHUNK = 32768
+MIN_BLOCKS = 131072                  # 64 MB, under which FAT32 is not legal
+
+
+def formatting():
+    """Is a format running right now?"""
+    return _fmt["on"]
+
+
+def format_state():
+    """(running, percent, error) -- the error is None or a sentence about
+    the last one that failed."""
+    return _fmt["on"], _fmt["pct"], _fmt["error"]
+
+
+def fat32_layout(blocks):
+    """Where everything goes on a card of `blocks` 512-byte sectors: one
+    partition, its data area starting on a 4 MB boundary (an SD card's
+    own erase unit, near enough)."""
+    if blocks < MIN_BLOCKS:
+        raise OSError("too small for FAT32 (%d MB)" % (blocks // 2048))
+    if blocks > 0xFFFFFFFF:
+        raise OSError("too big for FAT32")
+    if blocks < 532480:
+        spc = 1
+    elif blocks <= 16777216:         # 8 GB: 4 KB clusters
+        spc = 8
+    elif blocks <= 134217728:        # 64 GB: 32 KB, the SD standard's own
+        spc = 64
+    else:
+        spc = 128
+    align = 8192 if blocks >= 2097152 else 2048
+    start = align
+    size = blocks - start
+    rsvd = 32
+    fat = 0
+    # the reserved area is padded until the data lands on the boundary
+    fat = (size - rsvd + 128 * spc) // (128 * spc + 1)
+    rsvd += -(start + rsvd + 2 * fat) % align
+    clusters = (size - rsvd - 2 * fat) // spc
+    return {"start": start, "size": size, "rsvd": rsvd, "fat": fat,
+            "spc": spc, "clusters": clusters}
+
+
+def format_steps(dev, blocks, label="TULIP", serial=None):
+    """The format itself: a generator over a block device, yielding
+    (sectors done, sectors in all) between writes. Raises OSError the
+    moment a write is refused. The partition table goes on LAST, so a
+    format that was interrupted is a blank card rather than one that
+    looks fine and is not."""
+    import struct
+    import time
+    L = fat32_layout(blocks)
+    start, fat, spc = L["start"], L["fat"], L["spc"]
+    if serial is None:
+        serial = time.ticks_us() * 2654435761 & 0xFFFFFFFF
+    f1 = start + L["rsvd"]
+    data = f1 + 2 * fat
+    name = (label.upper() + " " * 11)[:11]
+    zero = buffer(CHUNK)
+    one = buffer(512)
+
+    def put(lba, b):
+        # machine.SDCard answers False rather than raising; a plain
+        # Python block device answers None
+        if dev.writeblocks(lba, b) is False:
+            raise OSError("the card refused a write (sector %d)" % lba)
+
+    runs = ((0, 64), (start, 64), (f1, 2 * fat), (data, spc))
+    total = sum([n for _, n in runs]) + 10
+    done = 0
+    for lba, n in runs:
+        end = lba + n
+        while lba < end:
+            k = min(CHUNK // 512, end - lba)
+            put(lba, zero[:k * 512])
+            lba += k
+            done += k
+            yield done, total
+
+    def sector(lba, parts):
+        for i in range(512):
+            one[i] = 0
+        for at, b in parts:
+            one[at:at + len(b)] = b
+        put(lba, one)
+
+    sig = (510, b"\x55\xaa")
+    for f in (f1, f1 + fat):         # media byte, end marks, the root's chain
+        sector(f, [(0, struct.pack("<III", 0x0FFFFFF8, 0x0FFFFFFF, 0x0FFFFFFF))])
+    sector(data, [(0, name.encode() + b"\x08")])           # the volume's name
+    boot = [(0, b"\xeb\x58\x90MSDOS5.0"),
+            (11, struct.pack("<HBHBHHBHHHII", 512, spc, L["rsvd"], 2, 0, 0,
+                             0xF8, 0, 63, 255, start, L["size"])),
+            (36, struct.pack("<IHHIHH", fat, 0, 0, 2, 1, 6)),
+            (64, b"\x80\x00\x29" + struct.pack("<I", serial)
+             + name.encode() + b"FAT32   "), sig]
+    info = [(0, b"RRaA"), (484, b"rrAa" + struct.pack("<II", L["clusters"] - 1, 3)),
+            sig]
+    for base in (start + 6, start):  # the backup first
+        sector(base + 1, info)
+        sector(base + 2, [sig])
+        sector(base, boot)
+        yield done, total
+    sector(0, [(440, struct.pack("<I", serial ^ 0x5A5A5A5A)),
+               (446, b"\x00\xfe\xff\xff\x0c\xfe\xff\xff"
+                + struct.pack("<II", start, L["size"])), sig])
+    yield total, total
+
+
+def _raw():
+    """The card as a block device, mounted or not, readable or not."""
+    import machine
+    try:
+        import c_sd
+        c_sd.power(True)
+    except ImportError:
+        c_sd = None
+    for w, f in ((WIDTH, FREQ), (WIDTH, FREQ // 2), (1, FREQ // 2), (1, 400_000)):
+        card = None
+        try:
+            card = machine.SDCard(slot=SLOT, width=w, freq=f)
+            if card.readblocks(0, buffer(512)):
+                if c_sd is not None and hasattr(c_sd, "drive"):
+                    c_sd.drive()     # see mount(): after the first I/O
+                return card
+        except OSError:
+            pass
+        if card is not None:
+            try:
+                card.deinit()
+            except Exception:        # noqa: BLE001 -- teardown must not raise
+                pass
+    raise OSError("no SD card answered")
+
+
+def _format_task(done):
+    card = None
+    err = None
+    try:
+        card = _raw()
+        blocks = card.ioctl(4, 0)
+        for n, total in format_steps(card, blocks):
+            _fmt["pct"] = n * 100 // total
+            yield
+    except Exception as e:           # noqa: BLE001 -- it is the answer
+        err = "%s" % e
+    if card is not None:
+        try:
+            card.deinit()
+        except Exception:            # noqa: BLE001
+            pass
+    _fmt["on"] = False
+    try:
+        mount()
+    except Exception as e:           # noqa: BLE001
+        if err is None:
+            err = "formatted, but would not mount: %s" % e
+    _fmt["error"] = err
+    if done is not None:
+        done(err)
+
+
+def format(done=None):
+    """ERASE the card and make it a blank FAT32 called TULIP, with no
+    question asked -- the caller asks. Returns at once; the work is a
+    chunk a frame, format_state() is how far it has got, and `done(error)`
+    is called at the end with None or a sentence."""
+    import fs
+    import task
+    if sys.platform in ("linux", "darwin", "webassembly", "win32"):
+        raise OSError("there is no SD card slot on this machine")
+    if _fmt["on"]:
+        raise OSError("the card is already being formatted")
+    try:
+        import usbdisk
+        shared = usbdisk.any_shared()
+    except ImportError:
+        shared = False
+    if shared:
+        raise OSError("the card is on your computer: unshare it first")
+    try:
+        here = os.getcwd()
+    except OSError:
+        here = MOUNT
+    if here == MOUNT or here.startswith(MOUNT + "/"):
+        os.chdir(fs.root())          # the cwd may not stand on what is going
+    umount()
+    _fmt["on"], _fmt["pct"], _fmt["error"] = True, 0, None
+    task.run(_format_task(done))

@@ -144,6 +144,8 @@ def share(what=None):
                       "'Mount your Tulip SD card on your computer' in "
                       "settings > Devices and save")
     import sd
+    if sd.formatting():
+        raise OSError("the card is being formatted")
     sd.umount()                      # deinits its SDCard and powers the rail off
     try:
         import c_sd

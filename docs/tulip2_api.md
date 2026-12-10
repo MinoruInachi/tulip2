@@ -76,6 +76,7 @@ no close box because there is nothing to quit to.
 | `clear` | clear the console |
 | `ls`, `cd(...)`, `cat(...)`, ... | the shell; see [the filesystem](#the-filesystem-and-the-shell) |
 | `share` / `unshare` | hardware only: lend the SD card to a computer on the USB port, and take it back |
+| `format_sd` | hardware only: erase the SD card and make it FAT32. Bare, it explains; `format_sd("erase")` does it. Also a button in settings, under Devices |
 
 `midi` is imported at the prompt too.
 

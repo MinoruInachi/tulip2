@@ -418,6 +418,39 @@ class _UsbShare:
             self.c.write("%s: %s\n" % (self.word, e))
 
 
+class _FormatSD:
+    """`format_sd` bare says what it would do; `format_sd("erase")` does
+    it. The word is the confirmation: a bare word at this prompt acts,
+    and this is the one that must not."""
+
+    def __init__(self, console):
+        self.c = console
+
+    def __repr__(self):
+        self.__call__()
+        return ""
+
+    def __call__(self, what=None):
+        import sd
+        on, pct, _ = sd.format_state()
+        if on:
+            self.c.write("formatting: %d%%\n" % pct)
+            return
+        if what != "erase":
+            self.c.write("this erases EVERYTHING on the SD card. to do it:\n"
+                         '  format_sd("erase")\n')
+            return
+
+        def done(err):
+            self.c.write("format_sd: %s\n" % err if err
+                         else "the sd card is blank now, and mounted at /sd\n")
+        try:
+            sd.format(done)
+            self.c.write("formatting the sd card. leave it in the slot.\n")
+        except Exception as e:      # noqa: BLE001 -- the reason is the answer
+            self.c.write("format_sd: %s\n" % e)
+
+
 class _Reboot:
     """`reboot` bare at the prompt — the same idiom as `clear`.
 
@@ -2059,6 +2092,7 @@ def main():
         ns["unshare"] = _UsbShare(console, False, "unshare")
         ns["share_sd"] = _UsbShare(console, True, "share_sd")
         ns["unshare_sd"] = _UsbShare(console, False, "unshare_sd")
+        ns["format_sd"] = _FormatSD(console)
     # `shot` at the prompt — a PNG of the screen, into the working
     # directory, saying where it went.
     ns["shot"] = _Shot(console)

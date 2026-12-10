@@ -1457,7 +1457,7 @@ class Settings(ui.App):
         except ImportError:
             bt = None
         BT_Y = uy + 36
-        BTN_X = DV_X + 330
+        BTN_X = DV_X + 272
         dev_p.add(surfer.label("Bluetooth", DV_X, BT_Y, INK, FONT_MID))
         bt_cb = surfer.checkbox(DV_X, BT_Y + 30)
         dev_p.add(bt_cb)
@@ -1533,7 +1533,7 @@ class Settings(ui.App):
         DK_Y = uy + 40
         dev_p.add(surfer.label("Disks", DV_X, DK_Y, INK, FONT_MID))
         DISKS = (("sd", "SD card"),)
-        BTN_X = DV_X + 330
+        BTN_X = DV_X + 272
         self.disk_text = {}
         disk_rows = {}
         for i, (key, name) in enumerate(DISKS):
@@ -1547,23 +1547,49 @@ class Settings(ui.App):
                 dev_p.add(sh)
                 dev_p.add(un)
             disk_rows[key] = (name, lbl, sh, un)
+        # FORMAT, two taps and the second somewhere else: `format...`
+        # puts `erase it all` where share was and `cancel` under the
+        # finger that just tapped, so a double tap changes nothing.
+        self.fmt_arm = False
+        fmt_b = yes_b = no_b = None
+        if usbdisk is not None:
+            fy = DK_Y + 32 + len(DISKS) * 38
+            fmt_b = surfer.button(BTN_X, fy, 150, 30, "format...")
+            no_b = surfer.button(BTN_X, fy, 150, 30, "cancel")
+            yes_b = surfer.button(BTN_X, DK_Y + 32, 150, 30, "erase it all")
+            for b in (fmt_b, no_b, yes_b):
+                dev_p.add(b)
 
         def disk_show(notes=None):
             notes = notes or {}
             shared = () if usbdisk is None else usbdisk.shared()
             for key, (name, lbl, sh, un) in disk_rows.items():
+                busy = False
                 if usbdisk is None:
                     text, on = "%s: not on this build" % name, False
                 else:
+                    import sd
                     on = key in shared
-                    text = notes.get(key) or (
-                        "%s: on your computer (read-only here)" % name if on
-                        else "%s: mounted here" % name)
+                    busy, pct, err = sd.format_state()
+                    if busy:
+                        text = "%s: formatting, %d%% - leave it in" % (name, pct)
+                    elif self.fmt_arm:
+                        text = "%s: erase EVERYTHING on it?" % name
+                    elif err and not sd.mounted():
+                        text = "%s: format: %s" % (name, err)
+                    else:
+                        text = notes.get(key) or (
+                            "%s: on your computer (read-only here)" % name if on
+                            else "%s: mounted here" % name if sd.mounted()
+                            else "%s: none, or it needs formatting" % name)
                 self.disk_text[key] = text
                 lbl.set_text(text)
                 if sh is not None:
-                    sh.node.hidden = on
-                    un.node.hidden = not on
+                    quiet = busy or self.fmt_arm
+                    sh.node.hidden = on or quiet
+                    un.node.hidden = quiet or not on
+                    fmt_b.node.hidden = quiet or on
+                    yes_b.node.hidden = no_b.node.hidden = not self.fmt_arm
         self.disk_show = disk_show
 
         def disk_toggle(key, on):
@@ -1575,6 +1601,23 @@ class Settings(ui.App):
                 disk_show()
             except Exception as e:      # noqa: BLE001 -- the reason is the row
                 disk_show({key: "%s: %s" % (disk_rows[key][0], e)})
+
+        def fmt_ask(on):
+            self.fmt_arm = on
+            disk_show()
+
+        def fmt_go():
+            self.fmt_arm = False
+            import sd
+            try:
+                sd.format()     # the cadence below draws it
+                disk_show()
+            except Exception as e:      # noqa: BLE001 -- the reason is the row
+                disk_show({"sd": "SD card: %s" % e})
+        if fmt_b is not None:
+            fmt_b.callback = lambda *a: fmt_ask(True)
+            no_b.callback = lambda *a: fmt_ask(False)
+            yes_b.callback = lambda *a: fmt_go()
         for key, (name, lbl, sh, un) in disk_rows.items():
             if sh is not None:
                 sh.callback = lambda *a, k=key: disk_toggle(k, True)
