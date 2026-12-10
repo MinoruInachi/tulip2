@@ -732,8 +732,23 @@ def _say(msg):
     try:
         import ui
         ui.alert(msg)
+        _said[0] = ui._alert[0]
     except Exception:
         pass
+
+
+_said = [None]          # the alert _say put up last
+
+
+def _unsay():
+    """Take our message down, if it is still the one on the glass."""
+    try:
+        import ui
+        if _said[0] is not None and ui._alert[0] is _said[0]:
+            ui._ask_dismiss()
+    except Exception:
+        pass
+    _said[0] = None
 
 
 def _load_bonds():
@@ -1224,5 +1239,8 @@ def _gatt_next(p, done):
             _arm_c_mouse(p, True)
         print("bt: %s connected (%s, %s protocol%s)" % (
             p.label(), p.kind, g["mode"], ", decoded in C" if p.c_fed else ""))
-        _say("Bluetooth: %s connected%s" % (
-            p.label(), " - type away." if p.kind == "keyboard" else "."))
+        # a mouse says it is there by the pointer appearing
+        if p.kind == "mouse":
+            _unsay()
+        else:
+            _say("Bluetooth: %s connected - type away." % p.label())
