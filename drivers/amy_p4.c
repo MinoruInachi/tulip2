@@ -132,6 +132,12 @@ static const uint8_t pcm9211_regs[][2] = {
     {0x60, 0x44},  /* DIT: SPDIF from AUXIN1 through MPO0; MPO1 = VOUT */
     {0x61, 0x20},  /* DIT SCK ratio 512fs (must match 0x30/0x31) */
     {0x78, 0x3D},  /* MPO0 = TXOUT, MPO1 = VOUT */
+#if AMY_SAMPLE_RATE == 48000
+    /* S/PDIF also SAYS its rate, in the channel status, and all zeros --
+     * the reset value -- says 44.1 kHz. A receiver that believes the
+     * label over the signal refuses to lock. */
+    {0x66, 0x02},  /* DIT channel status bits 24-27: 48 kHz */
+#endif
     {0x6F, 0x40},  /* MPIO_A = CLKST, MPIO_B = AUXIN2, MPIO_C = AUXIN1 */
 };
 
