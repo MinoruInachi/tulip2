@@ -575,8 +575,8 @@ class CV(Page):
             "+4 V on both).",
             "With a multimeter, the buttons hold both CV outs at a voltage. "
             "Expect it",
-            "within 0.1 V. CV IN reads -10 to +6.3 V; above +6.3 it reads "
-            "+6.3.",
+            "within 0.1 V. CV IN reads -5 to +5 V; beyond that it "
+            "stays at the end.",
             "Test once with a MONO cable as well: the signal must be on the "
             "TIP.")
 

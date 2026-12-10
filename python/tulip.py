@@ -1263,8 +1263,9 @@ def cv_in(channel=0):
 
     This is what the poll task last cached — one scan per AMY block — so
     it never touches I2C and is free to call every frame. The jack is
-    safe to +/-10 V but the ADC only RESOLVES to about +6.3 V; anything
-    above that reads +6.3, which is where a 1V/oct quantizer's top
+    safe to +/-10 V but the ADC only RESOLVES a window the board
+    sets (-10..+6.3 on an EV board, +/-5.1 on Elecrow's;
+    `c_amy.pins()["cv_in"]`). Anything past it reads the end, which is where a 1V/oct quantizer's top
     octaves land. See `cv_read_task` in drivers/amy_p4.c.
 
     Raises RuntimeError where there is no CV, for cv_out's reason."""

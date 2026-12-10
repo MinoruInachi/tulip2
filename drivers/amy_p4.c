@@ -713,9 +713,10 @@ static void cv_read_task(void *arg)
      * The ADC saturates at raw 32752, so the READABLE window is about
      * -10 V to +6.3 V and anything above reads +6.3. The jack is still
      * fine to +/-10 V — only the reading clips, which is what a 1V/oct
-     * quantizer's top octaves run into. */
-    const int32_t min = 10064;      /* -5 V */
-    const int32_t max = 30096;      /* +5 V */
+     * quantizer's top octaves run into.
+     *
+     * THOSE ARE THE EV RIG'S NUMBERS. The Elecrow board's divider is a
+     * different one, so both constants are in board.h. */
     /* one scan per AMY block so CV tracks the audio cadence */
     TickType_t period = (AMY_BLOCK_SIZE * configTICK_RATE_HZ
                          + AMY_SAMPLE_RATE / 2) / AMY_SAMPLE_RATE;
@@ -762,10 +763,13 @@ static void cv_read_task(void *arg)
             } else {
                 vTaskDelay(1);
             }
-            int32_t raw = ads1015_read(ADS1015_REG_CONVERT);
-            /* map [min, max] -> [-5 V, +5 V] */
-            cv_cached[ch] = (((float)(raw - min)) / (float)(max - min)) * 10.0f
-                            - 5.0f;
+            /* SIGNED: a jack below the window pulls the pin under ground
+             * and reads a little negative, which as an unsigned number
+             * was +21 V. Clamped, since it is the ADC's floor. */
+            int32_t raw = (int16_t)ads1015_read(ADS1015_REG_CONVERT);
+            if (raw < 0) raw = 0;
+            cv_cached[ch] = (float)(raw - BOARD_CV_IN_ZERO)
+                            / (float)BOARD_CV_IN_PER_VOLT;
             cv_sample_us[ch] = esp_timer_get_time();
         }
         if (scanned)
@@ -1572,6 +1576,11 @@ static mp_obj_t c_amy_pins(void)
                       MP_OBJ_NEW_SMALL_INT(BOARD_GATE_IN));
     mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_sd_width),
                       MP_OBJ_NEW_SMALL_INT(BOARD_SD_WIDTH));
+    /* the volts CV in can tell apart; outside it, it reads the end */
+    mp_obj_t cv[2] = {
+        mp_obj_new_float((float)(0 - BOARD_CV_IN_ZERO) / BOARD_CV_IN_PER_VOLT),
+        mp_obj_new_float((float)(32752 - BOARD_CV_IN_ZERO) / BOARD_CV_IN_PER_VOLT)};
+    mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_cv_in), mp_obj_new_tuple(2, cv));
     return d;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_pins_obj, c_amy_pins);

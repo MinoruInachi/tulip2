@@ -1719,8 +1719,8 @@ tulip.cv_at(when_ms, 1.0, 0)  # ...at a moment, on AMY's clock
 tulip.cv_in(1)                # volts, read about 250 times a second
 ```
 
-Both raise where there is no CV hardware. The inputs read up to about
-+6.3 V.
+Both raise where there is no CV hardware. How far the inputs read is the
+board's: `c_amy.pins()["cv_in"]` (about -5 to +5 V on ELECROW_V1).
 
 ### Gate
 

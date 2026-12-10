@@ -77,6 +77,14 @@
 #define BOARD_SD_WIDTH         4
 #define BOARD_SD_DRIVE         1
 
+/* CV IN: raw = ZERO + PER_VOLT * volts. This board's input divider is
+ * 39.7K from the jack, 25.5K to 3V3 and 16.2K to ground, which is
+ * raw = 16400 + 3195 V and so reads only +/-5.1 V; the EV rig's shell
+ * has another. Measured with CV out looped into CV in, 2026-12-10, and
+ * so only as true as CV out, which no meter has checked on this board. */
+#define BOARD_CV_IN_ZERO       16885
+#define BOARD_CV_IN_PER_VOLT   3178
+
 #else  /* the ESP32-P4(X)-Function-EV boards and the bench rigs */
 
 #define TULIP_BOARD_NAME       "EV"
@@ -99,5 +107,7 @@
 #define BOARD_GATE_IN           3
 #define BOARD_SD_WIDTH         4
 #define BOARD_SD_DRIVE         3   /* IDF's own; untested lower */
+#define BOARD_CV_IN_ZERO       20080   /* amy_p4.c's cv_read_task says how */
+#define BOARD_CV_IN_PER_VOLT   2003
 
 #endif

@@ -81,6 +81,21 @@ C_GATE = surfer.rgb(70, 240, 120)
 SCALE = (0, 2, 4, 5, 7, 9, 11, 12)
 VOLTS_PER_SEMITONE = 1.0 / 12.0
 
+
+def _ramp(v):
+    """Whole volts from -v up to +v and back, the ends once each, so it
+    loops with no step bigger than a volt."""
+    return tuple(float(x) for x in list(range(-v, v)) + list(range(v, -v, -1)))
+
+
+# What the CV jack plays, in volts. The octave is what a 1V/oct rack
+# wants to hear; the ramps are for checking the jack itself, the second
+# over everything the DAC can make. Looped back, a Tulip's own CV in
+# reads a narrower window than that, so the ends look flat there.
+RANGES = (("1 octave", tuple(n * VOLTS_PER_SEMITONE for n in SCALE)),
+          ("+/-5 V", _ramp(5)),
+          ("+/-10 V", _ramp(10)))
+
 # Milliseconds a whole step lasts, slowest first.
 RATES = (1000, 500, 250, 125, 60)
 
@@ -120,12 +135,13 @@ class Cvgate(ui.App):
     def build(self):
         self.ui.add(surfer.rect(0, 0, W, H, C_BG))
         self.ui.add(surfer.label("cvgate", 16, 10, C_HEAD, ui.FONT_BIG))
-        self.ui.add(surfer.label("a scale on CV out, a gate on every note "
-                                 "transition -- both booked in C", 150, 22,
+        self.ui.add(surfer.label("a scale or a ramp on CV out, a gate on "
+                                 "every step -- both booked in C", 150, 22,
                                  C_DIM, ui.FONT_SMALL))
 
         self.channel = 0                 # CV out 1
         self.rate = 1                    # index into RATES
+        self.range = 0                   # index into RANGES
         self.running = False
         self.t0 = 0                      # amy ms of step 0
         self.booked = 0                  # steps handed to C so far
@@ -190,6 +206,9 @@ class Cvgate(ui.App):
         self.ui.add(b)
         b = surfer.button(424, y, 170, 44, "watch gate in")
         b.callback = lambda _v: self._watch()
+        self.ui.add(b)
+        b = surfer.button(608, y, 110, 44, "CV range")
+        b.callback = lambda _v: self._range()
         self.ui.add(b)
 
         self.ui.add(surfer.label("stopped, these are yours -- a held level "
@@ -312,6 +331,19 @@ class Cvgate(ui.App):
         else:
             self._say("%d ms a step when it runs" % RATES[self.rate])
 
+    def _steps(self):
+        return RANGES[self.range][1]
+
+    def _range(self):
+        self.range = (self.range + 1) % len(RANGES)
+        if self.running:
+            # a restart for _rate's reason: booked steps are the old range's
+            self._stop()
+            self._toggle()
+        self.idx = 0
+        self._say("CV out plays %s%s" % (RANGES[self.range][0],
+            ", one volt a step" if self.range else ""))
+
     def _watch(self):
         """Arm gate in -- `gate.edges()` is what subscribes, and the
         module tracks whether it has, so this app does not keep a
@@ -354,7 +386,7 @@ class Cvgate(ui.App):
         fall when it is already low is not an edge and C does not count
         it, so step 0 costs nothing extra."""
         t = (self.t0 + n * RATES[self.rate]) & 0xFFFFFFFF
-        volts = SCALE[n % len(SCALE)] * VOLTS_PER_SEMITONE
+        volts = self._steps()[n % len(self._steps())]
         ok = gate.at(t, False)
         ok = _tulip.cv_at(t, volts, self.channel) and ok
         ok = gate.at((t + self._gap()) & 0xFFFFFFFF, True) and ok
@@ -399,17 +431,18 @@ class Cvgate(ui.App):
         d = _ahead(gate.ticks_ms(), self.t0)
         if d < 0:
             return 0
-        return (d // RATES[self.rate]) % len(SCALE)
+        return (d // RATES[self.rate]) % len(self._steps())
 
     def _draw(self):
         st = gate.out_state()
         if self.running:
             self.idx = self._playing()
-            self.volts = SCALE[self.idx] * VOLTS_PER_SEMITONE
+            self.volts = self._steps()[self.idx]
             self.gate_on = st[0]
         self._put(self.cv_lbl, "cv", "%+.3f V" % self.volts)
-        self._put(self.note_lbl, "note", "step %d/%d   %+d semitones"
-                  % (self.idx + 1, len(SCALE), SCALE[self.idx]))
+        self._put(self.note_lbl, "note", "step %d/%d   %s"
+                  % (self.idx + 1, len(self._steps()),
+                     RANGES[self.range][0]))
         self._put(self.gate_lbl, "gate", "high" if self.gate_on else "low")
         if self.shown.get("led") != self.gate_on:
             self.shown["led"] = self.gate_on

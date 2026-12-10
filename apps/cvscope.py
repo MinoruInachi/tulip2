@@ -51,7 +51,7 @@ makes an edge every time it drifts past the threshold. `gate.read()`
 configures the pin and stops there; `watch edges` is what subscribes.
 
 **THE AXIS IS +/-5 V AND THE ADC IS NOT.** The jack is safe to +/-10 V
-but the ADS1015 only RESOLVES to about +6.3 V, so anything above that
+but the ADC RESOLVES less (`_adc_range`), so anything past that
 reads back flat whatever the plot does -- which is where a 1V/oct
 quantizer's top octaves land. Out-of-range samples are clamped to the
 rail AND marked, so a trace pinned at the top is distinguishable from
@@ -91,9 +91,20 @@ C_CV2 = surfer.rgb(255, 176, 72)      # amber
 C_GATE = surfer.rgb(70, 240, 120)     # green
 C_CLIP = surfer.rgb(255, 92, 92)      # a sample that hit the rail
 
-V_MAX = 5.0                # the axis, volts either way
+AXES = (5.0, 10.0)         # the axis, volts either way; a button picks
 GATE_V = 5.0               # what a gate reads as when it is high
-ADC_CEIL = 6.3             # where the ADS1015 stops resolving (CLAUDE.md)
+
+def _adc_range():
+    """The volts CV in can tell apart. It is the BOARD's -- the divider
+    in front of the converter -- so c_amy says."""
+    try:
+        import c_amy
+        return c_amy.pins()["cv_in"]
+    except Exception:
+        return (-10.0, 6.3)
+
+
+ADC_LO, ADC_HI = _adc_range()
 
 SECONDS = (2, 5, 10, 30)   # the window, fastest first
 
@@ -103,8 +114,7 @@ PLOT_W = max(64, W - PLOT_X - 16)
 PLOT_H = max(80, H - PLOT_Y - 150)
 MID = PLOT_H // 2
 
-# Volts per horizontal grid line, and a vertical rule every second.
-GRID_V = 2.5
+# A vertical rule every second.
 TICK_MS = 1000
 
 _tulip = sys.modules.get("tulip")
@@ -130,6 +140,7 @@ class Cvscope(ui.App):
         root.add(surfer.label("CV in 1, CV in 2 and gate in on one axis",
                               170, 22, C_DIM, ui.FONT_SMALL))
 
+        self.vmax = AXES[0]
         self.span = 2                  # index into SECONDS
         self.shown = {}
         self.acc = 0.0                 # sub-pixel carry of the timeline
@@ -161,12 +172,12 @@ class Cvscope(ui.App):
         # screen that must stay where it is while everything under it
         # moves, and a label drawn into the ring would march off the
         # edge with the data it names.
-        v = V_MAX
-        while v >= -V_MAX:
-            y = PLOT_Y + self._y(v)
-            root.add(surfer.label("%+.1f" % v if v else " 0.0",
-                                  12, y - 8, C_DIM, ui.FONT_SMALL))
-            v -= GRID_V
+        self.axis_lbls = []
+        for v in self._grid():
+            n = surfer.label(self._volts(v), 12, PLOT_Y + self._y(v) - 8,
+                             C_DIM, ui.FONT_SMALL)
+            root.add(n)
+            self.axis_lbls.append(n)
 
         # -- the plot -------------------------------------------------
         self.img = surfer.image_new(PLOT_W, PLOT_H, 0)   # 0 = opaque 565
@@ -185,6 +196,9 @@ class Cvscope(ui.App):
         self.ui.add(b)
         b = surfer.button(256, y, 150, 44, "watch edges")
         b.callback = lambda _v: self._watch()
+        self.ui.add(b)
+        b = surfer.button(536, y, 110, 44, "+/- 5 / 10")
+        b.callback = lambda _v: self._axis()
         self.ui.add(b)
         b = surfer.button(416, y, 110, 44, "clear")
         b.callback = lambda _v: self._clear()
@@ -216,13 +230,27 @@ class Cvscope(ui.App):
 
     # -- the axis -----------------------------------------------------
 
+    def _grid(self):
+        """The horizontal lines, top to bottom: five at either scale,
+        so changing it re-words the labels and moves nothing."""
+        return [self.vmax * f / 2 for f in (2, 1, 0, -1, -2)]
+
+    def _volts(self, v):
+        return "%+.1f" % v if v else " 0.0"
+
+    def _axis(self):
+        self.vmax = AXES[(AXES.index(self.vmax) + 1) % len(AXES)]
+        for n, v in zip(self.axis_lbls, self._grid()):
+            n.set_text(self._volts(v))
+        self._clear()                  # drawn at the old scale
+
     def _y(self, volts):
         """Volts to a row of the plot, clamped to the rails.
 
         The clamp is the DRAWING's, not a measurement: `_sample` is what
         decides a value was out of range, and it does so against the
         ADC's own ceiling rather than against this axis."""
-        y = MID - int(volts * (MID - 1) / V_MAX)
+        y = MID - int(volts * (MID - 1) / self.vmax)
         return 0 if y < 0 else (PLOT_H - 1 if y >= PLOT_H else y)
 
     def _paper(self):
@@ -237,10 +265,8 @@ class Cvscope(ui.App):
         is legitimately flat. Laying the axis down first costs one fill
         per line, once."""
         self.img.fill(PLOT_BG)
-        v = V_MAX
-        while v >= -V_MAX:
+        for v in self._grid():
             self.img.fill(ZERO if v == 0 else GRID, 0, self._y(v), PLOT_W, 1)
-            v -= GRID_V
 
     # -- the buttons --------------------------------------------------
 
@@ -290,10 +316,10 @@ class Cvscope(ui.App):
             for ch in (0, 1):
                 v = _tulip.cv_in(ch)
                 # OUT OF RANGE IS THE ADC'S QUESTION, not the axis's:
-                # the plot stops at 5 V because that is a readable
-                # scale, while the converter stops at about 6.3 and
-                # everything above it reads the same number.
-                self.clipped[ch] = v >= ADC_CEIL or v <= -10.0
+                # the plot stops at 5 V or 10, whichever
+                # was picked, while the converter has ends of its own
+                # and everything past them reads the same number.
+                self.clipped[ch] = v >= ADC_HI - 0.01 or v <= ADC_LO + 0.01
                 self.vals[ch] = v
         if self.gate_ok:
             self.gate_on = gate.read()
@@ -310,10 +336,8 @@ class Cvscope(ui.App):
         img.fill(PLOT_BG, cur, 0, adv, PLOT_H)
         if ticked:
             img.fill(TGRID, cur, 0, adv, PLOT_H)
-        v = V_MAX
-        while v >= -V_MAX:
+        for v in self._grid():
             img.fill(ZERO if v == 0 else GRID, cur, self._y(v), adv, 1)
-            v -= GRID_V
 
         # The GATE first, so a CV trace riding on top of it stays
         # readable -- which is exactly what a loopback looks like.
