@@ -178,6 +178,7 @@ target_sources(usermod_surfer INTERFACE
     ${DRIVERS_DIR}/i2c_shell.c    # shared bus: AMY's CV chips + the pad
     ${DRIVERS_DIR}/qwstpad.c
     ${DRIVERS_DIR}/minijoy.c      # the nulllab i2c thumbstick, same bus and same API
+    ${DRIVERS_DIR}/hosted_mem.c   # the radio link's packet memory -- see the file
     ${DRIVERS_DIR}/sdcard_p4.c    # the card slot's power rail -- see the file
     # ---- AMY: the synth + the AMYboard-shell driver / c_amy module ----
     ${DRIVERS_DIR}/amy_p4.c
@@ -215,6 +216,7 @@ target_link_libraries(usermod_surfer INTERFACE
     idf::esp_lcd
     idf::esp_driver_i2c
     idf::usb
+    idf::espressif__esp_hosted   # hosted_mem.c
     idf::esp_driver_jpeg     # the UVC camera's encoder (usb_gadget.c)
     # AMY: I2S audio + MIDI UART
     idf::esp_driver_i2s
