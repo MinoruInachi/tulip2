@@ -116,6 +116,8 @@ static esp_err_t shell_i2c_init(void)
     return err;
 }
 
+static volatile uint32_t codec_resets;   /* see codec_watch_task */
+
 #if TULIP_AMY_HW_SHELL
 /* PCM9211 register recipe (same values amyboard.py writes): power the
  * ADC/DIR/DIT + oscillator, route DIR from RXIN0, main output auto
@@ -156,6 +158,43 @@ static bool pcm9211_init(void)
                    wr[0], wr[1], rd);
     }
     return true;
+}
+
+/* THE CODEC CAN RESET UNDER A RUNNING SYNTH, so it is looked at twenty
+ * times a second and given its registers back. On the first Elecrow
+ * prototype, unplugging USB with a battery in dips the chip's 3.3 V: the
+ * P4 rides through it and the PCM9211 comes back with its power-on
+ * registers, SCK at half the rate the P4's slave I2S expects. Everything
+ * then plays very loud and distorted until a reboot, with every reading
+ * on this side perfectly normal (2026-12-10). Register 0x31 is the tell:
+ * ours is 0x0A and the reset value is 0x1A. Two reads have to agree,
+ * so a garbled one costs nothing. The GP8413's range register is
+ * volatile too, and goes with it. */
+static bool gp8413_init(void);
+
+static bool codec_forgot(void)
+{
+    const uint8_t reg = 0x31;
+    uint8_t rd = 0;
+    return shell_i2c_read(dev_pcm9211, &reg, 1, &rd, 1, 20) == ESP_OK
+        && rd != 0x0A;
+}
+
+static void codec_watch_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+        if (!codec_forgot())
+            continue;
+        vTaskDelay(pdMS_TO_TICKS(20));
+        if (!codec_forgot())
+            continue;
+        codec_resets++;
+        printf("amy: the audio codec reset itself, reloading it\n");
+        pcm9211_init();
+        gp8413_init();
+    }
 }
 #endif /* TULIP_AMY_HW_SHELL */
 
@@ -1015,6 +1054,10 @@ static bool tulip_amy_start(void)
                                 tskIDLE_PRIORITY + 6, &cv_dac_task_h,
                                 SHELL_I2C_CORE);
     }
+#if TULIP_AMY_HW_SHELL
+    xTaskCreatePinnedToCore(codec_watch_task, "amy_codec", 3072, NULL,
+                            tskIDLE_PRIORITY + 1, NULL, SHELL_I2C_CORE);
+#endif
     if (cv_adc)
         xTaskCreatePinnedToCore(cv_read_task, "amy_cv", 4096, NULL,
                                 tskIDLE_PRIORITY + 1, NULL, SHELL_I2C_CORE);
@@ -1563,6 +1606,10 @@ static mp_obj_t c_amy_limits(void)
     /* ...and the sample rate, for the same reason */
     mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_rate),
                       MP_OBJ_NEW_SMALL_INT(AMY_SAMPLE_RATE));
+    /* times the codec lost its registers and was given them back. Not
+     * behind TULIP_AMY_HW_SHELL: the QSTR scan does not see the board. */
+    mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_codec_resets),
+                      MP_OBJ_NEW_SMALL_INT(codec_resets));
     return d;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_limits_obj, c_amy_limits);
