@@ -87,9 +87,6 @@ MID = PANE_H // 2              # the zero line, in every view that has one
 # scrolled ten seconds of audio across the pane in five.
 BLOCK = c_amy.limits().get("block", 256) if c_amy else 256
 RATE = c_amy.limits().get("rate", 44100) if c_amy else 44100
-POINTS = 256                   # scope points per channel: one per sample of
-                               # the tap's 256-sample WINDOW (two blocks now
-                               # that a block is 128; audio_tap.h)
 BINS = 64                      # spectrum bars
 # The spectrogram gets its own, finer, count: it is drawing ROWS of a
 # picture rather than bars you read individually, and 64 of them over a
@@ -270,6 +267,7 @@ class Audioview(ui.App):
         # seconds reached; the trace is scaled to it, so a quiet patch
         # still fills the pane and a loud one still fits inside it.
         self.gain = 0.05
+        self.k = (MID - 2) / self.gain      # the scope's, a frame behind
 
         self.clear()
         self.erase_redraw = self.pick_erase()
@@ -333,36 +331,17 @@ class Audioview(ui.App):
         return clear_us > 2000
 
     def draw_scope(self):
-        """The last block, one point per sample — erased by whichever of
-        the two ways self.pick_erase() measured as cheaper here."""
-        pts_n = self.pts_for(POINTS, 32)
-        chans = c_amy.scope(pts_n)
-        step = W // pts_n
+        """The tap's window, drawn in C: img.lines() on a busy signal is
+        a second a frame on the P4 (audio_tap.h)."""
         peak = 0
         for ch in range(2):
-            for v in chans[ch]:
-                if v > peak:
-                    peak = v
-                elif -v > peak:
-                    peak = -v
-        k = self.scale_to(peak / 32768.0)
-        redraw = self.erase_redraw
-        for ch in range(2):
-            if redraw:
-                old = self.last[ch]
-                if old:
-                    self.imgs[ch].lines(old, PANE_BG, 1)
-            else:
-                self.imgs[ch].fill(PANE_BG)
-            self.imgs[ch].fill(GRID, 0, MID, W, 1)
-            pts = []
-            samples = chans[ch]
-            for i in range(pts_n):
-                y = MID - int(samples[i] / 32768.0 * k)
-                pts.append((i * step, y))
-            self.imgs[ch].lines(pts, TRACE_L if ch == 0 else TRACE_R, 1)
-            self.last[ch] = pts
+            p = c_amy.scope_draw(self.imgs[ch], ch, self.k,
+                                 TRACE_L if ch == 0 else TRACE_R,
+                                 PANE_BG, GRID)
+            peak = max(peak, p)
             self.layers[ch].damage()
+        # ...for the next frame: the trace is already drawn
+        self.k = self.scale_to(peak / 32768.0)
 
     def draw_wave(self, adv):
         """A wave-editor scroll: one column of peak per step, written
@@ -462,9 +441,11 @@ class Audioview(ui.App):
             w = time.ticks_diff(t0, prev) / 1000.0
             # A GAP IS NOT A SLOW FRAME. A backgrounded app's frame() is
             # never called, so coming back shows seconds; folding that in
-            # would cost the detail it took a minute to earn.
-            if w < self.period * 4:
-                self.wall = self.wall * 0.8 + w * 0.2
+            # would cost the detail it took a minute to earn. But a frame
+            # that really is that slow has to COUNT: ignoring anything
+            # over four periods left a one-second frame at full detail.
+            if w < 3000:
+                self.wall = self.wall * 0.8 + min(w, self.period * 4) * 0.2
         if c_amy is None:
             self.stat.set_text("no AMY in this build")
             return True

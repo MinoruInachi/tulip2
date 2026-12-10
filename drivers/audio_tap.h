@@ -324,6 +324,79 @@ static void audio_tap_install(void)
     amy_global.config.amy_external_block_done_hook = tap_block_done;
 }
 
+/* ---- a scope trace, drawn here ----------------------------------------
+ *
+ * c_amy.scope_draw(img, ch, gain, fg, bg, grid) -> the window's peak
+ *
+ * One channel of the window across an RGB565 image, as one vertical run
+ * of pixels per column, erasing the trace it drew there last time.
+ * surfer's img.lines() is a polygon rasterizer and its cost goes with
+ * how often the trace crosses a row: a quiet sine is 26 ms on the P4 and
+ * a full-scale one that moves is half a SECOND, which made audioview 1.2
+ * s a frame the first time music went into it (2026-12-10). This is a
+ * few thousand pixels whatever the signal. `gain` is pixels per full
+ * scale; the peak is 0..32768. The caller damages whatever shows it. */
+#define SCOPE_W 1024
+static uint16_t scope_lo[2][SCOPE_W], scope_hi[2][SCOPE_W];
+
+static mp_obj_t c_amy_scope_draw(size_t n_args, const mp_obj_t *args)
+{
+    (void)n_args;
+    mp_buffer_info_t buf;
+    mp_get_buffer_raise(args[0], &buf, MP_BUFFER_WRITE);
+    int w = mp_obj_get_int(mp_load_attr(args[0], MP_QSTR_w));
+    int h = mp_obj_get_int(mp_load_attr(args[0], MP_QSTR_h));
+    int stride = mp_obj_get_int(mp_load_attr(args[0], MP_QSTR_stride));
+    int ch = mp_obj_get_int(args[1]) ? 1 : 0;
+    float gain = (float)mp_obj_get_float(args[2]) / 32768.0f;
+    uint16_t fg = (uint16_t)mp_obj_get_int(args[3]);
+    uint16_t bg = (uint16_t)mp_obj_get_int(args[4]);
+    uint16_t grid = (uint16_t)mp_obj_get_int(args[5]);
+    if (w > SCOPE_W) w = SCOPE_W;
+    if (w < 2 || h < 2 || stride < w * 2 || buf.len < (size_t)stride * (size_t)h)
+        mp_raise_ValueError(MP_ERROR_TEXT("scope_draw: not an RGB565 image"));
+    tap_refresh();
+    static int16_t s[TAP_N];    /* the window slides under us; look once */
+    int peak = 0;
+    for (int i = 0; i < TAP_N; i++) {
+        s[i] = tap_buf[i * AMY_NCHANS + (AMY_NCHANS > 1 ? ch : 0)];
+        int a = s[i] < 0 ? -s[i] : s[i];
+        if (a > peak) peak = a;
+    }
+    uint8_t *px = buf.buf;
+    int mid = h / 2, prev = -1;
+#define SCOPE_PX(x, y) (*(uint16_t *)(void *)(px + (size_t)(y) * (size_t)stride + (size_t)(x) * 2))
+    for (int x = 0; x < w; x++) {
+        int lo = scope_lo[ch][x], hi = scope_hi[ch][x];
+        if (hi >= h) hi = h - 1;
+        for (int y = lo; y <= hi; y++)
+            SCOPE_PX(x, y) = bg;
+        SCOPE_PX(x, mid) = grid;
+        /* between samples, a straight line */
+        int f = x * (TAP_N - 1) * 256 / (w - 1), i = f >> 8, r = f & 255;
+        int v = s[i];
+        if (r) v += (s[i + 1] - v) * r / 256;
+        int y = mid - (int)((float)v * gain);
+        if (y < 0) y = 0;
+        if (y >= h) y = h - 1;
+        if (prev < 0) prev = y;
+        lo = y < prev ? y : prev;
+        hi = y < prev ? prev : y;
+        if (hi == lo && hi < h - 1) hi++;    /* two pixels, to be seen flat */
+        prev = y;
+        for (y = lo; y <= hi; y++)
+            SCOPE_PX(x, y) = fg;
+        scope_lo[ch][x] = (uint16_t)lo;
+        scope_hi[ch][x] = (uint16_t)hi;
+    }
+#undef SCOPE_PX
+    mp_obj_t m[2];
+    mp_load_method(args[0], MP_QSTR_flush, m);   /* the PPA reads memory */
+    mp_call_method_n_kw(0, 0, m);
+    return MP_OBJ_NEW_SMALL_INT(peak);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_scope_draw_obj, 6, 6, c_amy_scope_draw);
+
 /* ---- the FFT ---------------------------------------------------------
  *
  * Radix-2, in place, TAP_N (256) points -- the window, not the block --
@@ -561,6 +634,7 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_overloads_obj, c_amy_overloads);
 /* The table entries, so a driver adds one line rather than five. */
 #define AUDIO_TAP_TABLE_ENTRIES \
     {MP_ROM_QSTR(MP_QSTR_scope), MP_ROM_PTR(&c_amy_scope_obj)}, \
+    {MP_ROM_QSTR(MP_QSTR_scope_draw), MP_ROM_PTR(&c_amy_scope_draw_obj)}, \
     {MP_ROM_QSTR(MP_QSTR_levels), MP_ROM_PTR(&c_amy_levels_obj)}, \
     {MP_ROM_QSTR(MP_QSTR_spectrum), MP_ROM_PTR(&c_amy_spectrum_obj)}, \
     {MP_ROM_QSTR(MP_QSTR_blocks), MP_ROM_PTR(&c_amy_blocks_obj)}, \
