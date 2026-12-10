@@ -10687,20 +10687,27 @@ config and toolchain with two things laid on top:
   pins), so no pin is written down twice.
 - **`boards/ELECROW_V1/sdkconfig.elecrow` is the radio.** The C6 is
   wired with its SDIO data lines in REVERSE from the EV board (D0 on 17,
-  D3 on 14) and its EN on GPIO 32, not 54. Espressif's Function-EV
+  D3 on 14) and its EN on GPIO 20, not 54. Espressif's Function-EV
   preset locks every one of those pins through its Kconfig ranges, so
   the preset is switched off and the pins are given explicitly. A wrong
   order fails as "no wifi", with nothing saying which line.
 
-What moved, and why each one matters:
+What moved, and why each one matters. **THE PINS ARE THE 10-28
+SCHEMATIC** (`docs/hardware/elecrow_tulip2_schematic_2026-10-28.pdf`),
+traced net by net; the 10-13 sheet this was first written from had BCLK
+and DOUT swapped, MIDI in and out-B swapped and the C6's EN on 32, and
+the boards that shipped follow 10-28. Those three were the first
+sample's silent line out (BCLK read off a pin the PCM9211 does not
+drive), and wifi working once from power-up and never after a reset
+(hosted toggled 32, which reaches nothing, so the C6 was never reset).
 
 | | EV board | Elecrow | |
 |---|---|---|---|
-| shared I2C | 32/33 | **45/46** | 32 is the C6's RESET here, so the old SDA would reset the radio on every transaction |
+| shared I2C | 32/33 | **45/46** | 32-34 are free here (the 10-08 sheet had the C6's EN on 32) |
 | touch | its own bus, 7/8 | **the shared bus**, INT 6 / RST 7 | one bus on the whole board |
 | LCD reset / backlight | 5 / 4 | 30 / 31 (PWM into the MT9201) | 29 is the boost's supply FET: unfitted and 0R-bridged, driven high anyway |
-| I2S | PROTO, P4 master | **the shell**, P4 slave: LRCK 21, BCLK 22, DOUT 23, MCLK in 24, DIN 25 | `amy_hw.h` picks SHELL on this board |
-| MIDI | in 46 / out 47 | in 11 / out **12 (TX) + 13 held high** | AMYboard's two-leg TRS, type A (tulipcc's `amyboard_set_midi_out`) |
+| I2S | PROTO, P4 master | **the shell**, P4 slave: LRCK 21, BCLK **23**, DOUT **22**, MCLK in 24, DIN 25 | `amy_hw.h` picks SHELL on this board |
+| MIDI | in 46 / out 47 | in **13** / out **12 (TX) + 11 held high** | AMYboard's two-leg TRS, type A (tulipcc's `amyboard_set_midi_out`) |
 | gate | out 2 / in 3 | out 47 / in 48 | same ULN2003A polarities; gate in also reaches ADS1015 AIN2 |
 | microSD | 39-44 | same, plus card detect on 8 | card VDD is 3V3 direct, so `c_sd.power()`'s LDO4 is harmless and unneeded |
 

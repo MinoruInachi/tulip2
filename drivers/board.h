@@ -1,9 +1,9 @@
 /* Which board this firmware is for, and every GPIO that differs.
  *
  * ONE HEADER, because a pin written in two drivers is two places to get
- * it wrong, and on these boards wrong is not a dead feature -- on the
- * Elecrow, GPIO 32 is the radio's RESET, so a driver that still thinks
- * it is the EV board's I2C SDA resets the C6 on every transaction.
+ * it wrong, and on these boards wrong is not a dead feature: a reset
+ * line driven by a driver that thinks it is something else resets the
+ * radio, and an I2S clock read off the wrong pin is a silent machine.
  *
  * TULIP_BOARD_ELECROW_V1 comes from micropython.cmake, keyed on
  * MICROPY_BOARD. A cmake definition is read at configure time and
@@ -13,8 +13,11 @@
  * a build dir that already exists.
  *
  * The EV board's numbers are the bench wiring (docs/bench_wiring.md);
- * the Elecrow's are the schematic of 2026-10-13
- * (ESP32-P4_Display_9.0_inch_TULIP_CC_1), read pin by pin.
+ * the Elecrow's are the schematic of 2026-10-28
+ * (ESP32-P4 Display 9.0 inch TULIP CC, docs/hardware/), read pin by pin
+ * and traced to the far end of each net. The 10-13 sheet this was first
+ * written from had BCLK and DOUT swapped, MIDI in on 11, and the C6's
+ * EN on 32; the boards that shipped are the 10-28 sheet.
  */
 #pragma once
 
@@ -45,18 +48,18 @@
 /* The PCM9211 is the clock master (AMYboard's topology): MCLK is its
  * 512fs SCK coming IN, and the P4 is an I2S slave. */
 #define BOARD_I2S_MCLK         24
-#define BOARD_I2S_BCLK         22    /* the schematic calls it I2S_SCLK */
+#define BOARD_I2S_BCLK         23    /* I2S_SCLK, R113 to the PCM9211 BCK */
 #define BOARD_I2S_LRCLK        21
-#define BOARD_I2S_DOUT         23
+#define BOARD_I2S_DOUT         22    /* I2S_SDOUT, R117 to "AMYOUT" */
 #define BOARD_I2S_DIN          25
 
 /* MIDI out is AMYboard's two-leg TRS: the UART drives one leg, the
  * other is held HIGH as the current source, and which is which is the
  * TRS type (A or B). amy_connector.c in tulipcc is where this shape
  * comes from. Type A, the MMA's, is the default. */
-#define BOARD_MIDI_IN          11
+#define BOARD_MIDI_IN          13
 #define BOARD_MIDI_OUT_A       12
-#define BOARD_MIDI_OUT_B       13
+#define BOARD_MIDI_OUT_B       11
 #define BOARD_MIDI_OUT         BOARD_MIDI_OUT_A
 #define BOARD_MIDI_OUT_HIGH    BOARD_MIDI_OUT_B
 
