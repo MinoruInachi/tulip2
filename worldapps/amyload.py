@@ -153,7 +153,7 @@ class Amyload(ui.App):
 
         lim = synth.limits()
         self.block = lim.get("block", 256)
-        self.nominal = 44100.0 / self.block
+        self.nominal = c_amy.limits().get("rate", 44100) / self.block
         self.hz = surfer.frame_rate(ui.HOST_FPS) or ui.HOST_FPS
         self.has_load = c_amy is not None and hasattr(c_amy, "render_load")
         if self.has_load and hasattr(c_amy, "set_render_load_threshold"):

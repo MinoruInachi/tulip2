@@ -86,6 +86,7 @@ MID = PANE_H // 2              # the zero line, in every view that has one
 # views turn c_amy.blocks() into pixels through it -- a literal 256 here
 # scrolled ten seconds of audio across the pane in five.
 BLOCK = c_amy.limits().get("block", 256) if c_amy else 256
+RATE = c_amy.limits().get("rate", 44100) if c_amy else 44100
 POINTS = 256                   # scope points per channel: one per sample of
                                # the tap's 256-sample WINDOW (two blocks now
                                # that a block is 128; audio_tap.h)
@@ -484,7 +485,7 @@ class Audioview(ui.App):
         blocks = c_amy.blocks()
         d = blocks - self.blocks
         self.blocks = blocks
-        per_block = W / (SECONDS * 44100.0 / BLOCK)
+        per_block = W / (SECONDS * float(RATE) / BLOCK)
         self.acc += d * per_block
         adv = int(self.acc)
         if adv > W // 4:                 # came back from another app

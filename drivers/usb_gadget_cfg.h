@@ -125,8 +125,12 @@
 #define TULIP_UAC_EP_INTERVAL   4
 /* A LITERAL, not AMY_SAMPLE_RATE: this header is read by the tinyusb
  * library's compile, which has never heard of amy.h. usb_gadget.c
- * static-asserts the two agree. */
-#define TULIP_UAC_RATE          44100
+ * static-asserts the two agree. A board whose codec runs at another rate
+ * has micropython.cmake hand TULIP_AUDIO_RATE to both compiles. */
+#ifndef TULIP_AUDIO_RATE
+#define TULIP_AUDIO_RATE        44100
+#endif
+#define TULIP_UAC_RATE          TULIP_AUDIO_RATE
 #define TULIP_UAC_EP_SZ         ((TULIP_UAC_RATE / 1000 + 2) * 2 * 2)
 
 /* The function descriptor, IAD included, as tinyusb wants it declared

@@ -132,7 +132,7 @@ static void tap_grab(void)
  * lag-0 energy; it decays to nothing after four seconds without an
  * onset, which is also when the grid stops. */
 #define BT_FRAME_BLOCKS  ((441 / AMY_BLOCK_SIZE) > 0 ? (441 / AMY_BLOCK_SIZE) : 1)
-#define BT_FRAME_MS      ((float)(BT_FRAME_BLOCKS * AMY_BLOCK_SIZE) / 44.1f)
+#define BT_FRAME_MS      ((float)(BT_FRAME_BLOCKS * AMY_BLOCK_SIZE) / (AMY_SAMPLE_RATE / 1000.0f))
 #define BT_FRAMES        640                 /* ~5.6 s of ODF at 8.7 ms */
 #define BT_TEMPO_EVERY   64                  /* frames between tempo passes */
 

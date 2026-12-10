@@ -117,6 +117,17 @@ target_compile_definitions(usermod_surfer INTERFACE
 # in its own build-<BOARD> directory -- see board.h.
 if(MICROPY_BOARD STREQUAL "ELECROW_V1")
     target_compile_definitions(usermod_surfer INTERFACE TULIP_BOARD_ELECROW_V1=1)
+    # 48 kHz ON THE FIRST PROTOTYPES: the codec is the I2S master and its
+    # rate is oscillator T1 / 512. The schematic gives T1 no frequency and
+    # the boards carry 24.576 MHz, where 44.1 kHz wants 22.5792 (measured
+    # 2026-12-10; the dividers are powers of two, so no register fixes it).
+    # Delete this when Elecrow fits the right part.
+    set(TULIP_AUDIO_RATE 48000)
+endif()
+if(TULIP_AUDIO_RATE)
+    target_compile_definitions(usermod_surfer INTERFACE
+        AMY_SAMPLE_RATE=${TULIP_AUDIO_RATE}
+        TULIP_AUDIO_RATE=${TULIP_AUDIO_RATE})   # usb_gadget_cfg.h's literal
 endif()
 
 target_sources(usermod_surfer INTERFACE
@@ -230,4 +241,8 @@ if("espressif__tinyusb" IN_LIST tulip_components)
     target_include_directories(${tulip_tusb_lib} PRIVATE
         ${DRIVERS_DIR}
         ${TULIP_DIR}/build/gen)
+    if(TULIP_AUDIO_RATE)
+        target_compile_definitions(${tulip_tusb_lib} PRIVATE
+            TULIP_AUDIO_RATE=${TULIP_AUDIO_RATE})
+    endif()
 endif()

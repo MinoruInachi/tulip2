@@ -536,6 +536,9 @@ static mp_obj_t c_amy_limits(void)
      * constants.py says 256 whatever the build was given */
     mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_block),
                       MP_OBJ_NEW_SMALL_INT(AMY_BLOCK_SIZE));
+    /* ...and the sample rate, for the same reason */
+    mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_rate),
+                      MP_OBJ_NEW_SMALL_INT(AMY_SAMPLE_RATE));
     return d;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_limits_obj, c_amy_limits);

@@ -211,6 +211,9 @@ except AttributeError:
 # firmware too old to report one was built with.
 try:
     amy.AMY_BLOCK_SIZE = _LIMITS.get("block", 256)
+    # the sample rate too: the web is 48 kHz, and so is a board whose
+    # codec is clocked that way
+    amy.AMY_SAMPLE_RATE = _LIMITS.get("rate", amy.AMY_SAMPLE_RATE)
 except (AttributeError, TypeError):
     pass
 

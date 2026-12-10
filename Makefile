@@ -129,6 +129,7 @@ PANEL_H := build/gen/tulip_panel.h
 # See patches/micropython/README.md for what is carried and why.
 mpy-patches:
 	@sh tools/apply_patches.sh $(MPY) patches/micropython
+	@sh tools/apply_patches.sh $(AMY) patches/amy
 .PHONY: mpy-patches
 
 .PHONY: FORCE
