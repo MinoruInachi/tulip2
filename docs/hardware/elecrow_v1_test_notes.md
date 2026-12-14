@@ -38,7 +38,7 @@ in practice any time the battery is below about half. Removing U22 and feeding
 above.
 
 We also heard the coil whine you reported. It pulses on and off in time with
-the blinking red LED (see 2.9, item 3).
+the blinking red LED (see 1.8, item 3).
 
 **A full discharge on battery, no unplugging (Dec 14).** To separate the low
 voltage from the unplug transient, we charged the battery to 4.15 V, unplugged
@@ -192,7 +192,7 @@ Thank you for the STC8 register map (2026-12-14). We now read the battery at
 With a battery connected and charging, the readings look right (3.85 V, 50%,
 charging, red LED).
 
-### 1.10 Corner holes: move them onto the Eurorack grid
+### 1.9 Corner holes: move them onto the Eurorack grid
 
 We want people to be able to mount the board in a Eurorack case with four
 standoffs and no adapter plate. The four corner holes are very close to the
@@ -218,7 +218,7 @@ to manufacture, please keep the X positions as they are and tell us.
 Please keep the area around all four holes clear of parts on the back for a
 6 mm standoff, as it is now.
 
-### 1.11 Tall parts on the back (lower priority)
+### 1.10 Tall parts on the back (lower priority)
 
 A case has to be as deep as the tallest part on the back of the board. Today
 those are:
