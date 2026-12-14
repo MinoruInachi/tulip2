@@ -65,6 +65,48 @@ above.
 We also heard the coil whine you reported. It pulses on and off in time with
 the blinking red LED (see 2.9, item 3).
 
+**A full discharge on battery, no unplugging (Dec 14).** To separate the low
+voltage from the unplug transient, we charged the battery to 4.15 V, unplugged
+USB, and let it run on battery with the same 1 kHz LINE OUT -> LINE IN and
+CV OUT 1 -> CV IN 1 loopbacks, logging once a second:
+
+| time on battery | battery (STC8) | what happened |
+|---|---|---|
+| 0 | 4.14 V -> 3.99 V | unplugged: the PCM9211 reset once and our software repair recovered it (the dip above) |
+| 0 to 104 min | 3.99 V -> 3.66 V | everything passed: audio, CV, I2C |
+| about 104 min | about 3.66 V | **coil whine started**, pulsing with the red LED |
+| 104 min | **3.64 V** | **the PCM9211 dropped off I2C and all audio stopped**; CV OUT/IN still accurate |
+| +100 s | 3.65 V | USB plugged back in: the whine stopped at once |
+| +100 s to +4.5 min | 3.65 V -> 3.81 V (charging) | **the PCM9211 kept resetting, about twice a second (307 resets)** |
+| +4.5 min | **3.81 V** | resets stopped; everything passed again |
+
+What this adds to the above:
+
+1. **The codec drops out at about 3.64 V on a slow discharge too**, with no
+   transient. CV and the +/-12 V rails are fine at that voltage, so it is only
+   the codec's +3V3 supply.
+2. **The whine starts at the same voltage the codec fails.** The red LED had
+   been blinking since the unplug at 4 V and there was no whine until 3.66 V.
+   So the LED is not the cause, but its pulsed current modulates it. Our guess
+   is U22 (MT2492) losing regulation as the battery approaches +3V3 plus its
+   dropout.
+3. **Plugging USB back in does not fix it until the battery has charged to
+   about 3.81 V.** While charging from a low battery the codec reset
+   continuously for over 2 minutes. This suggests U22's input follows the
+   battery voltage even when USB is connected. In practice: a customer who
+   plugs in a Tulip with a flat battery gets broken audio for the first few
+   minutes.
+
+All three point at U22 and support the Nov 18 change (remove U22, feed +3V3
+from VDD_3V3). Please check that VDD_3V3 stays in regulation down to about
+3.4 V on the battery, and while charging from a low battery with USB
+connected.
+
+For runtime: the board ran 104 minutes from 3.99 V to 3.64 V with the screen
+on, audio playing and CV toggling. The battery is two unlabeled 18650 cells in
+parallel, so we cannot turn that into a current. A measured battery current
+from your side would help with our case and battery choices.
+
 **Please:**
 
 1. Look at VDD5V, +3V3 and VDD_3V3 on an oscilloscope while you unplug USB with
