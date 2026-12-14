@@ -1046,6 +1046,21 @@ What is left of the cold scan (~300 ms on that drawer) runs in
 from 1.5 s after boot, so the first tap opens the list in the 64 ms
 every later one takes.
 
+**AND EVERY LATER TAP PAID FOR THE SCAN AGAIN.** `open_launcher` and
+each folder tap called `modules()` afresh: a listdir of every drawer on
+`sys.path` and two stats per folder in it, between the tap and the
+panel. With programs on the SD card that is a large part of a second,
+per open and per cascade. The scan is cached now (`ui._scan`): the list
+draws from the last one at once, the cascade draws from the groups its
+panel was built from (`_groups_shown`, no scan at all), and a rescan
+runs behind the open list a step a frame (`_rescan_steps`, on
+`task.run`). If it finds the drawer changed, `launcher_tick` redraws
+the open launcher where it stands, same cascade open, unless a finger
+is on a row. So an app made a second ago appears a moment after the
+list opens. `ui.launcher_groups()` called by hand still reads the disk
+(`fresh=True`); a standalone app with no `task.poll()` never steps the
+rescan. Not yet timed on a board.
+
 `ui.modules()` is the scan (it also feeds the boot banner). **An app is
 one that follows the protocol**, decided by `is_app()` reading the source
 for `(ui.App)` or `ui.UIScreen(` — NOT by importing it, since importing
@@ -4807,6 +4822,10 @@ chooser's 155 rows — is what a bar is for.
 
 ## A bare word at the prompt opens the machine's front doors
 
+**`tulip` and `amy` are in the prompt's namespace from boot**, so
+`tulip.battery()` or `amy.send(...)` needs no import first; tulip is
+the running module out of sys.modules, amy is synth.py's.
+
 `friend`, `world`, `edit` / `editor`, `pixie`, `atlas`, `settings`,
 `files`, `voices` — each starts its app with no brackets, `reboot`'s
 idiom throughout (a `__repr__` that acts and answers ""). Three carry a
@@ -4822,10 +4841,6 @@ dropped, because `pixie("pic.png")` plausibly means something and
 starting the app as if nothing was asked would teach that it worked.
 
 ## Tab at the prompt completes a name
-**`tulip` and `amy` are in the prompt's namespace from boot**, so
-`tulip.battery()` or `amy.send(...)` needs no import first; tulip is
-the running module out of sys.modules, amy is synth.py's.
-
 
 `surfer.la` + Tab types the rest of it, and `surfer.` + Tab lists all 88
 things in the module, in as many columns as the console is wide. It is

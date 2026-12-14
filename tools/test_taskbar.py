@@ -556,6 +556,18 @@ with open(_junk, "w") as f:
     f.write("import ui\n\nclass Zzmine(ui.App):\n    pass\n")
 try:
     reopen()
+    # The list draws from the LAST scan and rescans behind itself, a
+    # step a frame; a drawer that changed is redrawn where it stands.
+    # So the new file is not there on the open -- it arrives once the
+    # rescan has run, which is what the host's task.poll() does.
+    import task                                                # noqa: E402
+    for _ in range(2000):
+        task.poll()
+        ui.launcher_tick()
+        if ui._scan[1] is None and not ui._stale[0]:
+            break
+    check("the rescan behind the open list finishes", ui._scan[1] is None)
+    check("...and the list is still up, redrawn", ui.launcher_open())
     rows = ui.launcher_rows()
     check("an unshipped app files under Yours, first",
           rows[0] == ("Yours", "folder"), str(rows[0]))

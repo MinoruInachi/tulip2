@@ -644,6 +644,20 @@ def modules():
     `sys.path` from `fs.setup`) and the shipped directories, which is
     the other half of the same rule.
     """
+    g = _modules_steps()
+    try:
+        while True:
+            next(g)
+    except StopIteration as e:
+        return e.value
+
+
+def _modules_steps():
+    """modules() as a generator: it yields after each directory listing
+    and after each entry it had to stat, and RETURNS the sorted names.
+    modules() drains it in one go; the launcher's background rescan
+    (_rescan_steps) steps it a frame at a time, because on a mounted
+    card the listing is slow and each stat is tens of milliseconds."""
     import os
     names = {}
     if sys.platform in ("webassembly", "win32"):
@@ -670,6 +684,7 @@ def modules():
             entries = listdir(p)
         except OSError:
             continue                    # not a directory we can read
+        yield
         for e in entries:
             if hidden_name(e):
                 continue            # `._foo.py` is macOS, not a module
@@ -690,7 +705,9 @@ def modules():
                         os.stat(p + "/" + e + "/main.py")
                         n = e
                     except OSError:
+                        yield
                         continue
+                yield
             if n.startswith("_") or n in _NOT_MODULES:
                 continue
             data = False
@@ -2763,16 +2780,66 @@ def warm_launcher():
     still a visible hitch after. Done here, out of sight, the first tap
     costs what every later one does. A module a frame so a boot with a
     hundred files in the drawer never stalls a frame for the lot."""
-    for n in modules():
-        is_app(n)
-        yield
+    yield from _rescan_steps()
 
 
-def launcher_groups():
+# THE LAUNCHER'S SCAN IS CACHED, AND REVALIDATED BEHIND THE OPEN LIST.
+# open_launcher and every folder tap used to call modules() afresh: a
+# listdir of each drawer on sys.path and two stats per folder in it,
+# which on a mounted SD card is a large part of a second -- paid between
+# the tap and the panel appearing, every time, and again for each
+# cascade. Now the list draws from the last scan at once; the rescan
+# runs a step a frame afterwards (task.run), and if it finds the drawer
+# changed the open launcher is rebuilt where it stands (launcher_tick).
+# So a new app shows up a moment after the list opens rather than the
+# list waiting for the disk every time.
+_scan = [None, None]      # [app names from the last scan, the running Task]
+_stale = [False]          # the open launcher was drawn from an old scan
+_groups_shown = [()]      # the groups the open launcher drew: the cascade's
+
+
+def _rescan_steps():
+    names = yield from _modules_steps()
+    out = []
+    for n in names:
+        known = n in FROZEN_APPS or n in _is_app_cache
+        if is_app(n):
+            out.append(n)
+        if not known:
+            yield                 # that one read a file
+    if _scan[0] is not None and out != _scan[0] and _popup[0] is not None:
+        _stale[0] = True
+    _scan[0] = out
+    _scan[1] = None
+
+
+def _rescan():
+    """Start the background rescan unless one is already stepping."""
+    t = _scan[1]
+    if t is not None and not t.finished and not t.cancelled:
+        return
+    try:
+        import task
+        _scan[1] = task.run(_rescan_steps())
+    except ImportError:
+        _scan[0] = None           # no scheduler: scan in full next time
+
+
+def launcher_names():
+    """The apps the launcher lists: the last scan's, or a full scan now
+    when there has not been one."""
+    if _scan[0] is None:
+        _scan[0] = [n for n in modules() if is_app(n)]
+    return _scan[0]
+
+
+def launcher_groups(fresh=True):
     """(groups, root): the folder list as it will DRAW — a group only
     appears when at least one of its apps exists on this build — and
     the root apps, the ones filed under no folder."""
-    names = [n for n in modules() if is_app(n)]
+    if fresh:
+        _scan[0] = None           # a caller asking by hand gets the disk
+    names = launcher_names()
     place = launcher_place(names)
     yours = tuple(n for n in names if place.get(n) == "Yours")
     root = [n for n in names if place.get(n) == ""]
@@ -2786,7 +2853,7 @@ def launcher_groups():
     return out, root
 
 
-def open_launcher():
+def open_launcher(revalidate=True):
     """Every app, over the tulip button — folders first, Windows 95's
     arrangement: Yours (the machine's own drawer, when it has one),
     then the shipped groups, each opening a cascade beside the panel;
@@ -2794,7 +2861,11 @@ def open_launcher():
     the list away."""
     p = _bar().palette()
 
-    groups, root = launcher_groups()
+    groups, root = launcher_groups(fresh=False)
+    _groups_shown[0] = groups
+    _stale[0] = False
+    if revalidate:
+        _rescan()
     rows = ([(t, "folder") for t, _m in groups]
             + [(n, "app") for n in root])
     if not rows:
@@ -2936,7 +3007,7 @@ def _toggle_sub(title):
         return
     _close_sub()
     names = ()
-    for t, members in launcher_groups()[0]:
+    for t, members in _groups_shown[0]:
         if t == title:
             names = members
             break
@@ -3744,6 +3815,19 @@ def launcher_tick():
         else:
             want.present()
         return
+    if _stale[0]:
+        if _popup[0] is None:
+            _stale[0] = False
+        elif _hl[0] is None:
+            # the rescan found the drawer changed under the open list:
+            # draw it again from the new scan, same cascade open. Not
+            # while a row is lit -- a finger is on it.
+            title = _sub[3]
+            close_launcher()
+            open_launcher(revalidate=False)
+            if title and _popup[0] is not None:
+                _toggle_sub(title)
+            return
     # Both panels poll their own scrollview, for the reason the scrollbar
     # rules give: the list can also be moved by a finger on the text, so
     # the bar has to follow it rather than only drive it.
