@@ -43,6 +43,28 @@ for a moment while power changes from USB to battery through Q3.
 We have added a software repair: it detects the reset and reloads the settings.
 But the dip should be fixed in hardware.
 
+**At a half-full battery it is worse: the codec loses power completely.** We
+repeated this with the battery at 3.87 V (50%), playing a 1 kHz tone from LINE
+OUT into LINE IN and looping CV OUT 1 into CV IN 1. The moment we unplugged
+USB:
+
+- the PCM9211 stopped answering on I2C (address 0x40), and stayed off
+- all audio stopped, line out as well as line in (the ESP32-P4 takes its audio
+  clocks from the PCM9211)
+- the STC8 read 3.70 to 3.72 V under load
+- CV OUT 1 stayed accurate at +4 V and -4 V, so the +/-12 V rails were still
+  working at that voltage
+
+It stayed like this for the 22 seconds we ran on battery. When we plugged USB
+back in, the PCM9211 came back with its power-on defaults. This is the MT2492
+(U22) problem you found on Nov 18, and it starts at about 3.7 V under load, so
+in practice any time the battery is below about half. Removing U22 and feeding
++3V3 from VDD_3V3, as we asked on Nov 18, should fix both this and the dip
+above.
+
+We also heard the coil whine you reported. It pulses on and off in time with
+the blinking red LED (see 2.9, item 3).
+
 **Please:**
 
 1. Look at VDD5V, +3V3 and VDD_3V3 on an oscilloscope while you unplug USB with
@@ -136,10 +158,10 @@ audio jacks on the side edge. The cable then plugs in from the top of the
 case through a small slot. Please keep the same pin order and the same
 positions along the edge.
 
-### 2.9 STC8 battery firmware: two problems
+### 2.9 STC8 battery firmware: three problems
 
 Thank you for the STC8 register map (2026-12-14). We now read the battery at
-0x2F and show it on the screen. We found two problems in the STC8 firmware:
+0x2F and show it on the screen. We found three problems in the STC8 firmware:
 
 1. **More than half of all reads return zeros.** When we read 11 bytes from
    register 0x00, bytes 4 to 10 (battery voltage, percent, charge state, LED
@@ -156,6 +178,15 @@ Thank you for the STC8 register map (2026-12-14). We now read the battery at
    reaches) and report it as its own state, with the LEDs off. We do this check
    in software for now.
 
+3. **On battery, it reports a charge fault.** As soon as USB is unplugged, the
+   charge state changes from 1 ("charging") to 4 ("abnormal"), and the red LED
+   starts blinking. The battery was 3.87 V, so this is not the low-battery
+   blink. Your reference code reads CHARGE and DONE both low as abnormal; with
+   no USB power, the charger's status pins seem to read low instead of high.
+   This is the once-per-second blinking we asked about. Please report "not
+   charging" (state 3, LEDs off) when USB is not connected, for example by
+   pulling CHARGE and DONE up to the battery side or by sensing VBUS.
+
 With a battery connected and charging, the readings look right (3.85 V, 50%,
 charging, red LED).
 
@@ -170,9 +201,9 @@ charging, red LED).
    limits: the timing table in the datasheet is an image we cannot read.
 3. **The STC8 firmware version** on the boards, so we know our register map
    matches it.
-4. **The charge light.** Thank you for explaining it. Next time it flashes on
-   battery we will read the charge state and percent registers, and tell you if
-   they do not match your description.
+4. **The charge light.** Thank you for explaining it. We read the registers
+   while it blinked: it was the charge-fault state, not low battery (see 2.9,
+   item 3).
 5. **The answers from our Nov 18 email:** the RY3420's spare current, its output
    at 3.4 V battery, the current used by the 13.5 V and -12.6 V rails, and the
    low battery cut-off voltage you choose.
@@ -182,8 +213,8 @@ charging, red LED).
 
 ## 4. Not tested yet
 
-- battery below 3.8 V (the MT2492 and whining problem you reported), and the
-  power switch on battery
+- the +/-12 V rails at full CV output (+/-10 V) on battery, and below 3.7 V
+- the power switch on battery
 - 5V_EXT (U27), the case connector (U26), and USB ports 3 and 4 on H2
 - line in level with the J20 input switches ON
 - running for many hours
