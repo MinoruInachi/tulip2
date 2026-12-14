@@ -225,13 +225,60 @@ those are:
 
 | part | height above the board's back |
 |---|---|
-| H1 and H2 (2x4 pin headers, 2.54 mm) | 9.3 mm |
+| H1 and H2 (2x4 pin headers, 2.54 mm; removed by 1.11) | 9.3 mm |
 | the two I2C jacks | 8.3 mm |
 | BOOT and RESET buttons | 7.6 mm |
 | 5V_EXT connector | 6.2 mm |
 
 If it does not cost much, please keep everything on the back **at or under
-6 mm**: right-angle or low-profile headers for H1 and H2, the right-angle I2C
-jacks from 2.8, and shorter buttons. With a thinner battery this makes the
+6 mm**: a low-profile version of the combined header in 1.11, the right-angle
+I2C jacks from 1.7, and shorter buttons. With a thinner battery this makes the
 case about 2 mm thinner. This is not urgent; the changes above matter more.
+
+### 1.11 Combine H1 and H2 into the 24-pin GPIO header
+
+H1 (S/PDIF in and out, CV IN 2, CV OUT 2) and H2 (USB hub ports 3 and 4) are
+two more headers on the back, and the tallest parts there. Please remove both
+and put their signals on the 24-pin GPIO header, making it 2x19 (38 pins).
+Then the case needs one cutout instead of three.
+
+**Keep pins 1 to 24 exactly as they are now.** Add pins 25 to 38:
+
+| pin | signal | pin | signal |
+|---|---|---|---|
+| 1 | VDD_3V3 | 2 | VDD5V |
+| 3 | VDD_3V3 | 4 | VDD5V |
+| 5 | VDD_3V3 | 6 | VDD5V |
+| 7 | GND | 8 | GND |
+| 9 | GND | 10 | GND |
+| 11 | GPIO2 | 12 | GPIO54 |
+| 13 | GPIO3 | 14 | GPIO53 |
+| 15 | GPIO4 | 16 | GPIO50 |
+| 17 | GPIO5 | 18 | GPIO49 |
+| 19 | GPIO32 | 20 | GPIO34 |
+| 21 | GND | 22 | GPIO33 |
+| 23 | GND | 24 | GND |
+| **25** | **GND** | **26** | **S/PDIF OUT** |
+| **27** | **S/PDIF IN** | **28** | **GND** |
+| **29** | **USB3 VBUS** | **30** | **USB4 VBUS** |
+| **31** | **USB3 D-** | **32** | **USB4 D-** |
+| **33** | **USB3 D+** | **34** | **USB4 D+** |
+| **35** | **GND** | **36** | **GND** |
+| **37** | **CV IN 2** | **38** | **CV OUT 2** |
+
+Notes:
+
+1. **CV IN 2 and CV OUT 2 are last, with a full row of GND (35, 36) between
+   them and everything else.** They carry up to +/-10 V and CV OUT 2 is driven
+   from the +/-12 V rails, so it must never be one pin away from a 3.3 V GPIO:
+   a slipped jumper would destroy the ESP32-P4. Please keep the same series
+   resistors and protection they have on H1 today.
+2. **USB3/USB4 VBUS** should come from the same current-limited VBUS as the
+   USB-C ports (after the CH217A), not straight from VDD5V.
+3. **Route each D-/D+ pair as a 90 ohm differential pair** from the CH334F to
+   the header, as for the USB-C ports. In this pinout each pair sits on
+   adjacent pins in the same column (31/33 and 32/34).
+4. **Height:** please use a low-profile 2.54 mm header (6 mm or less above the
+   board, see 1.10). If a 2x19 does not fit where the 2x12 is now, tell us and
+   we will move it.
 
