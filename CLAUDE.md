@@ -942,12 +942,13 @@ would mean tapping app N+1 quits app N.
   nowhere else: it appears on the first reading of the session (a
   rebuild, since the tray is measured) and stays, so an empty connector
   is a struck-through body rather than a vanishing icon. One ARGB atlas
-  of 22 cells picked with `set_src`, the wifi glyph's shape: eighths of
-  charge, the same with a bolt while charging, full-and-plugged (the bolt
-  cut out of a full body), no battery, and RED at under 10% and not
-  charging -- the STC8's own blink threshold. ARGB rather than A8
-  because the bolt is cut out of the fill and red is not the palette's
-  tint; a recolour repaints it in place, clearing through the buffer
+  of 25 cells picked with `set_src`, the wifi glyph's shape: GREEN juice
+  in eighths, the same with a bolt while charging, full-and-plugged (the
+  bolt cut out of a full body), no battery, red juice under 20% and not
+  charging, and a red outline as well under 10% -- the STC8's own blink
+  threshold. The outline wears the palette's dim. ARGB rather than A8
+  because the bolt is cut out of the fill and the juice is not the
+  palette's tint; a recolour repaints it in place, clearing through the buffer
   since fill and poly cannot make a pixel transparent again. Polled once
   a second from the frame, which is free: the STC8 read (up to ~30 ms,
   see ELECROW_V1) runs in a C task of its own and `c_panel.battery()`
@@ -4821,6 +4822,10 @@ dropped, because `pixie("pic.png")` plausibly means something and
 starting the app as if nothing was asked would teach that it worked.
 
 ## Tab at the prompt completes a name
+**`tulip` and `amy` are in the prompt's namespace from boot**, so
+`tulip.battery()` or `amy.send(...)` needs no import first; tulip is
+the running module out of sys.modules, amy is synth.py's.
+
 
 `surfer.la` + Tab types the rest of it, and `surfer.` + Tab lists all 88
 things in the module, in as many columns as the console is wide. It is
