@@ -1926,6 +1926,7 @@ static mp_obj_t c_usb_stats(void)
         mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_host_midi_in_sysex_dropped), mp_obj_new_int_from_uint(hsx));
         mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_host_midi_out), mp_obj_new_int_from_uint(hout));
         mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_host_midi_out_dropped), mp_obj_new_int_from_uint(hdrop));
+        mp_obj_dict_store(d, MP_OBJ_NEW_QSTR(MP_QSTR_host_hub_recoveries), mp_obj_new_int_from_uint(usb_input_hub_recoveries()));
     }
     return d;
 }

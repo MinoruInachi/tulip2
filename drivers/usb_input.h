@@ -34,6 +34,8 @@ void usb_input_mouse_move(int dx, int dy, uint8_t buttons, int wheel);
 
 /* MIDI on the host port, counted: messages in, sysex dropped on the
  * way in, packets queued out, packets dropped for a full ring. */
+/* times the on-board hub was found gone and power-cycled (ELECROW_V1) */
+uint32_t usb_input_hub_recoveries(void);
 void usb_input_midi_stats(uint32_t *in, uint32_t *sysex_dropped,
                           uint32_t *out, uint32_t *out_dropped);
 

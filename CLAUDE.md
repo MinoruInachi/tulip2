@@ -10806,8 +10806,22 @@ test firmware's display and battery code):
 
 - **`TOUCH_FLIP`**, set to 0 and unverified. A GT911 at 0x5D/0x14 is
   assumed; the reset sequence latches 0x5D.
-- the CH334F hub's reset (28), the case connector's AUX/INT (51/52) and
-  the card detect (8) are wired and not driven.
+- the case connector's AUX/INT (51/52) and the card detect (8) are
+  wired and not driven.
+
+**THE ON-BOARD HUB IS WATCHED, BECAUSE IT CAN DROP OFF AND STAY GONE.**
+After the low-battery test (2026-12-14) the FS host listed nothing, not
+even the CH334F, until a reboot, while a deliberate hub reset recovers
+on its own in four seconds. IDF's root port has a path with no retry: a
+device that connects but fails its reset or enumeration (a hub coming
+back on a sagging supply) leaves the port DISABLED with the device still
+attached, and only a disconnect moves it on. `hub_watch()` in
+usb_input.c: on a board with `BOARD_HUB_RST` (GPIO 28, CH334F RESET#,
+now driven high at boot instead of left floating), an empty device list
+for 3 s power-cycles the root port and pulses the hub's reset, at most
+once per 10 s. The hub itself is in `usb_host_device_addr_list_fill`,
+so unplugging every device does not trigger it (checked: keyboard out
+30 s, no cycle). `c_usb.stats()['host_hub_recoveries']` counts them.
 
 **AND THE JACKS WERE WIRED TO THE RING (schematic of 2026-10-13).**
 Elecrow confirmed that schematic pin 7 is the ring, pin 5 the tip, and

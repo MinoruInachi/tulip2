@@ -34,6 +34,8 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "usb/usb_host.h"
+#include "driver/gpio.h"
+#include "board.h"
 
 #include "surfer.h"       /* surf_key_* + surf_pad_* feed API */
 #include "usb_input.h"
@@ -1011,6 +1013,57 @@ static int tee_vprintf(const char *fmt, va_list ap)
 }
 #endif
 
+/* THE ON-BOARD HUB MUST NEVER STAY GONE. On the ELECROW_V1 the CH334F is
+ * soldered to the FS host port, so "no devices at all" can only mean the
+ * hub dropped off. Found 2026-12-14 after the low-battery test: the
+ * supply sagged, the hub went away and came back, and the host listed
+ * nothing until a reboot -- not even the hub -- while a deliberate hub
+ * reset recovers by itself in four seconds. IDF's root port has a path
+ * that never retries: a device that connects but fails its reset or
+ * enumeration leaves the port DISABLED with the device still attached,
+ * and only a disconnect (which a hub that stays powered never makes)
+ * moves it on. So: nothing listed for HUB_GONE_US, power-cycle the root
+ * port and pulse the hub's reset (GPIO 28), and back off between tries
+ * so a hub that is truly dead costs one cycle every HUB_RETRY_US. */
+#ifdef BOARD_HUB_RST
+#define HUB_GONE_US  3000000
+#define HUB_RETRY_US 10000000
+static uint32_t hub_recoveries;
+
+static void hub_watch(void)
+{
+    static int64_t empty_since, last_try;
+    uint8_t addrs[8];
+    int n = 0;
+    if (usb_host_device_addr_list_fill(sizeof addrs, addrs, &n) != ESP_OK)
+        return;
+    int64_t now = esp_timer_get_time();
+    if (n > 0) {
+        empty_since = 0;
+        return;
+    }
+    if (!empty_since) {
+        empty_since = now;
+        return;
+    }
+    if (now - empty_since < HUB_GONE_US ||
+        (last_try && now - last_try < HUB_RETRY_US))
+        return;
+    last_try = now;
+    hub_recoveries++;
+    ESP_LOGW(TAG, "no USB devices: power-cycling the root port and the hub");
+    usb_host_lib_set_root_port_power(false);
+    gpio_set_level(BOARD_HUB_RST, 0);
+    vTaskDelay(pdMS_TO_TICKS(50));
+    gpio_set_level(BOARD_HUB_RST, 1);
+    usb_host_lib_set_root_port_power(true);
+}
+
+uint32_t usb_input_hub_recoveries(void) { return hub_recoveries; }
+#else
+uint32_t usb_input_hub_recoveries(void) { return 0; }
+#endif
+
 static void usb_task(void *arg)
 {
     (void)arg;
@@ -1037,6 +1090,14 @@ static void usb_task(void *arg)
         return;
     }
     ESP_LOGI(TAG, "USB host up (FS peripheral 1)");
+#ifdef BOARD_HUB_RST
+    /* the hub's reset line was left floating (it read low); drive it
+     * high so the hub is out of reset on purpose, not by luck */
+    gpio_config_t hr = {.pin_bit_mask = 1ULL << BOARD_HUB_RST,
+                        .mode = GPIO_MODE_OUTPUT};
+    gpio_config(&hr);
+    gpio_set_level(BOARD_HUB_RST, 1);
+#endif
     for (;;) {
         uint32_t flags;
         usb_host_lib_handle_events(1, &flags);
@@ -1049,6 +1110,9 @@ static void usb_task(void *arg)
         }
         pump_repeats();
         pump_midi_out();
+#ifdef BOARD_HUB_RST
+        hub_watch();
+#endif
     }
 }
 

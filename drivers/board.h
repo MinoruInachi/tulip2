@@ -39,6 +39,7 @@
 #define BOARD_TOUCH_INT        6
 #define BOARD_TOUCH_RST        7
 
+#define BOARD_HUB_RST          28    /* CH334F RESET#, active low */
 #define BOARD_LCD_RST          30
 #define BOARD_LCD_BL_PWM       31    /* MT9201 EN: dimmable */
 #define BOARD_LCD_BL_POWER     29    /* its FET is unfitted and 0R-bridged;
