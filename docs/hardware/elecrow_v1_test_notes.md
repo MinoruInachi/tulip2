@@ -2,34 +2,9 @@
 
 Notes on the first sample, checked against the 2026-10-28 schematic.
 
-Hi Wilson,
+## 1. Please change in rev 2
 
-Thank you for the sample. It is in good shape: almost everything works. We
-found one new power problem on battery, and there are a few changes we would
-like in rev 2. We are still testing the low battery problem you reported on
-Nov 18, and will write to you about it separately.
-
-## 1. What works
-
-Screen, touch (5 fingers), line in and out, S/PDIF in and out, MIDI in and out,
-CV in and out (both channels), gate in and out, Wi-Fi, Bluetooth, microSD, both
-USB host ports, USB to a computer, the I2C jacks, battery charging, and running
-from a full battery.
-
-CV out is accurate on this board: CV OUT 1 is within about 0.1 V from -10 V to
-+10 V, and the two channels agree within 0.05 V from -5 V to +5 V. We do not see
-the CV1/CV2 difference you measured in November. Did you find the cause?
-
-Line out is correct in stereo. With all four J20 switches OFF and a full-scale
-sine, each channel gives 5.9 Vpp (2.0 V RMS) on an oscilloscope, and left and
-right match within 0.01 V. Left is on the tip and right on the ring, with no
-crosstalk we can measure (a different tone on each side shows up only on its
-own side). In silence we see no hum from the power supply or other parts of the
-board.
-
-## 2. Please change in rev 2
-
-### 2.1 Power dips when USB is unplugged with a battery connected (important)
+### 1.1 Power dips when USB is unplugged with a battery connected (important)
 
 **What happens:** with a nearly full battery (4.11 V) and USB connected, the
 sound is normal. When we unplug USB, the board keeps running, but the sound
@@ -102,34 +77,19 @@ from VDD_3V3). Please check that VDD_3V3 stays in regulation down to about
 3.4 V on the battery, and while charging from a low battery with USB
 connected.
 
-For runtime: the board ran 104 minutes from 3.99 V to 3.64 V with the screen
-on, audio playing and CV toggling. The battery is two unlabeled 18650 cells in
-parallel, so we cannot turn that into a current. A measured battery current
-from your side would help with our case and battery choices.
 
-**Please:**
+Make sure the switch from USB to battery does not drop any rail. The changes
+we asked for on Nov 18 (remove U22, feed +3V3 from VDD_3V3) may fix this, but
+only if VDD_3V3 itself does not dip.
 
-1. Look at VDD5V, +3V3 and VDD_3V3 on an oscilloscope while you unplug USB with
-   a battery connected, and send us the captures.
-2. Make sure the switch from USB to battery does not drop any rail. The changes
-   we asked for on Nov 18 (remove U22, feed +3V3 from VDD_3V3) may fix this, but
-   only if VDD_3V3 itself does not dip.
-
-### 2.2 Battery connector J3: reverse the polarity
-
-J3 is wired opposite to every JST-PH battery we own, including Adafruit's. A
-customer who plugs in one of those could damage the board. Please **swap + and
--** on J3 to match Adafruit's single-cell LiPo batteries, and print large
-**+** and **-** marks next to the connector.
-
-### 2.3 microSD: add series resistors
+### 1.2 microSD: add series resistors
 
 With Wi-Fi on, fast writes to the card caused errors and restarted the board. It
 works reliably when we lower the ESP32-P4's pin drive strength, so this looks
 like signal quality. Please add **22-33 ohm series resistors** near the P4 on
 CLK, CMD and D0-D3, and check the decoupling capacitors at the card's VDD.
 
-### 2.4 From our October reply, not yet on the 10-28 schematic
+### 1.3 From our October reply, not yet on the 10-28 schematic
 
 | item | 10-28 schematic | please change to |
 |---|---|---|
@@ -137,7 +97,7 @@ CLK, CMD and D0-D3, and check the decoupling capacitors at the card's VDD.
 | U13 unused inputs, pins 4-7 | not connected | GND |
 | "GATE_IN" text at the ADS1015 (U20, AIN3) | still there | delete the text |
 
-### 2.5 J20 (the 10 Vpp switch): lever numbers are reversed
+### 1.4 J20 (the 10 Vpp switch): lever numbers are reversed
 
 On this board, levers **1 and 2** change the **line out** level and levers 3
 and 4 change line in. The schematic, and our AMYboard, have it the other way
@@ -147,7 +107,7 @@ was placed rotated 180 degrees (or its footprint pins are reversed). Please
 check, and make lever 1 and 2 the line in switches as on the schematic, so the
 same instructions work for AMYboard and Tulip 2.
 
-### 2.6 CV IN 1 and CV IN 2: read 0 V when nothing is plugged in
+### 1.5 CV IN 1 and CV IN 2: read 0 V when nothing is plugged in
 
 The CV inputs are biased to the middle of the ADC range (39.7 k from the jack
 into the 16.2 k / 25.5 k divider to A3V3), so with nothing plugged in the ADC
@@ -167,7 +127,7 @@ a 100 k resistor from the jack tip to GND. This gives the input a high input
 impedance, so sources with a high output impedance also read correctly. The
 switch change alone is enough to fix the 0 V problem.
 
-### 2.7 Power switch SW1: make it reachable through a case
+### 1.6 Power switch SW1: make it reachable through a case
 
 The power switch is a small slide switch on the back of the board, and its
 lever points straight up from the back. The lever's top is 6 mm above the
@@ -187,7 +147,7 @@ cut into its corner just for this switch.
 Please keep it a slide switch, in the same electrical position in the circuit,
 and tell us the part number so we can put it in the case model.
 
-### 2.8 I2C jacks: the plug should go in from the top edge, not from the back
+### 1.7 I2C jacks: the plug should go in from the top edge, not from the back
 
 The two I2C jacks on the top edge are vertical connectors: the cable plugs in
 straight down onto the back of the board. Inside a case, the plug and its
@@ -200,7 +160,7 @@ audio jacks on the side edge. The cable then plugs in from the top of the
 case through a small slot. Please keep the same pin order and the same
 positions along the edge.
 
-### 2.9 STC8 battery firmware: three problems
+### 1.8 STC8 battery firmware: three problems
 
 Thank you for the STC8 register map (2026-12-14). We now read the battery at
 0x2F and show it on the screen. We found three problems in the STC8 firmware:
@@ -232,35 +192,46 @@ Thank you for the STC8 register map (2026-12-14). We now read the battery at
 With a battery connected and charging, the readings look right (3.85 V, 50%,
 charging, red LED).
 
-## 3. Please send us
+### 1.10 Corner holes: move them onto the Eurorack grid
 
-1. **The rev 2 schematic**, with the power changes from Nov 18. The 10-28 one is
-   older than that request.
-2. **The screen's exact module part number.** Thank you for the EK79007 code and
-   the datasheet (M090HKI30-A01 / WD090SKM30AC-T2). We now use your sync widths
-   (HSYNC 70, VSYNC 10) at 55 MHz, which gives 60 Hz, and the picture is good.
-   Please confirm which of the two modules is fitted, and send its timing
-   limits: the timing table in the datasheet is an image we cannot read.
-3. **The STC8 firmware version** on the boards, so we know our register map
-   matches it.
-4. **The charge light.** Thank you for explaining it. We read the registers
-   while it blinked: it was the charge-fault state, not low battery (see 2.9,
-   item 3).
-5. **The answers from our Nov 18 email:** the RY3420's spare current, its output
-   at 3.4 V battery, the current used by the 13.5 V and -12.6 V rails, and the
-   low battery cut-off voltage you choose.
-6. **The ESP32-C6 firmware version** you flash. It is newer than on our other
-   boards and behaves differently, so please keep one fixed version for
-   production.
+We want people to be able to mount the board in a Eurorack case with four
+standoffs and no adapter plate. The four corner holes are very close to the
+Eurorack rail pattern already, but not on it. Positions are hole centres in mm
+from the board's bottom-left corner (the board is 222.67 x 130.47).
 
-## 4. Not tested yet
+| | now | Eurorack | change |
+|---|---|---|---|
+| Between the top and bottom rows | 124.50 | 122.50 | 2.00 closer |
+| Between the left and right columns | 216.70 | 218.44 (43 HP x 5.08) | 1.74 further apart |
 
-- the +/-12 V rails at full CV output (+/-10 V) on battery, and below 3.7 V
-- the power switch on battery
-- 5V_EXT (U27), the case connector (U26), and USB ports 3 and 4 on H2
-- line in level with the J20 input switches ON
-- running for many hours
+**Please move the two rows 1.00 mm toward each other**: the bottom holes from
+Y = 2.99 to **Y = 3.99**, and the top holes from Y = 127.49 to **Y = 126.49**.
+Keep them 3.2 mm. This is the change that matters: with it the board fits any
+rail that uses sliding nuts.
 
-Thank you!
+**If you can, also move each hole 0.87 mm toward its side edge**: X = 2.99 to
+**X = 2.12**, and X = 219.69 to **X = 220.55**. That puts the columns 218.44 mm
+apart, which also fits rails with fixed threaded holes. It leaves only about
+0.5 mm of board between the hole and the edge. If that is too little for you
+to manufacture, please keep the X positions as they are and tell us.
 
-Brian
+Please keep the area around all four holes clear of parts on the back for a
+6 mm standoff, as it is now.
+
+### 1.11 Tall parts on the back (lower priority)
+
+A case has to be as deep as the tallest part on the back of the board. Today
+those are:
+
+| part | height above the board's back |
+|---|---|
+| H1 and H2 (2x4 pin headers, 2.54 mm) | 9.3 mm |
+| the two I2C jacks | 8.3 mm |
+| BOOT and RESET buttons | 7.6 mm |
+| 5V_EXT connector | 6.2 mm |
+
+If it does not cost much, please keep everything on the back **at or under
+6 mm**: right-angle or low-profile headers for H1 and H2, the right-angle I2C
+jacks from 2.8, and shorter buttons. With a thinner battery this makes the
+case about 2 mm thinner. This is not urgent; the changes above matter more.
+
