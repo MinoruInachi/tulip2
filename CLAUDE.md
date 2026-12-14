@@ -950,9 +950,9 @@ would mean tapping app N+1 quits app N.
   because the bolt is cut out of the fill and the juice is not the
   palette's tint; a recolour repaints it in place, clearing through the buffer
   since fill and poly cannot make a pixel transparent again. Polled once
-  a second from the frame, which is free: the STC8 read (up to ~30 ms,
-  see ELECROW_V1) runs in a C task of its own and `c_panel.battery()`
-  answers from its cache. `taskbar._battery_read` is the seam a desktop
+  a second from the frame, which is free: `c_panel.battery()` answers
+  from a cache a C task refreshes every ten seconds (see ELECROW_V1 --
+  the STC8 shares the bus with the CV chips). `taskbar._battery_read` is the seam a desktop
   run uses to fake every state.
 
 Every colour derives from ONE pref, `taskbar_bg` (default Win95 grey,
@@ -10786,10 +10786,17 @@ test firmware's display and battery code):
   anything out of range rather than report it. MEASURED on the board:
   over half of all reads return ZEROS in bytes 4..10 with the ADC bytes
   intact (the STC8 rewriting its buffer under the read, it looks like),
-  so the binding retries up to eight times, 4 ms apart -- 3 misses in
-  40 after that, at up to 31 ms a read -- so a C task pinned to
-  SHELL_I2C_CORE reads it once a second and `c_panel.battery()` answers
-  from that cache (None before the first read and when it is >10 s old). WITH NO BATTERY it reads the charger's output -- 4.53 V,
+  so a check retries up to three times, 4 ms apart, with a 10 ms
+  timeout each. **THE STC8 SHARES THE BUS WITH THE CV CHIPS, AND THAT
+  SETS EVERY NUMBER HERE.** A 50 ms timeout and eight tries once killed
+  CV-in for a session: an ADS1015 write waits for the bus inside its
+  own 10 ms, four scans failed behind one slow STC8 read, and the CV
+  task disabled itself (it now gives up only after 2 s of failures).
+  So a C task pinned to SHELL_I2C_CORE checks once every TEN SECONDS --
+  the STC8 averages over ~3 s anyway, and the cost is a charging bolt
+  that lags a plug or an unplug by up to that -- and
+  `c_panel.battery()` answers from that cache (None before the first
+  read and when it is >30 s old). WITH NO BATTERY it reads the charger's output -- 4.53 V,
   100%, "full", green LED -- so `tulip.battery()` calls anything over
   4350 mV "no battery" (percent None); no cell sits that high. A read of 0x2F once
   coincided with a USB drop on the bench, unexplained -- worth watching

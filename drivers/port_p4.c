@@ -1004,8 +1004,8 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_touch_obj, c_panel_touch);
 
 /* c_panel.battery() -> (battery_mv, percent, charge, led, adc_mv), or
  * None when there is no reading: off the Elecrow, before the first
- * read has landed, or when the STC8 has not answered sensibly for ten
- * seconds.
+ * read has landed, or when the STC8 has not answered sensibly for
+ * thirty seconds (three missed checks).
  *
  * The STC8H1K08 power MCU on the shared bus, 0x2F. The register map is
  * the board's own STC8 FIRMWARE, not the chip's (Elecrow's reference,
@@ -1015,17 +1015,21 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_touch_obj, c_panel_touch);
  *   9     0 idle, 1 charging, 2 full, 3 not charging, 4 charge fault
  *   10    LED mode: 0 off, 1 red, 2 green, 3 off, 4 red blinking
  *
- * READ BY A TASK OF ITS OWN, once a second, and the call answers from
- * what it cached: a read is up to ~30 ms (below) and the task bar asks
- * from the frame. The task is pinned to SHELL_I2C_CORE, where a read
+ * READ BY A TASK OF ITS OWN, ONCE EVERY TEN SECONDS, and the call
+ * answers from what it cached: the task bar asks from the frame, and
+ * the STC8 shares the I2C bus with the CV chips, so every read is bus
+ * time the CV jacks wait for. The STC8 averages over ~3 s and a charge
+ * moves over minutes; the cost of ten seconds is a charging bolt that
+ * can lag a plug or an unplug by that much. The task is pinned to SHELL_I2C_CORE, where a read
  * is a plain transaction (i2c_shell.h), and is made on the first call
  * so nothing touches 0x2F on a machine that never asks.
  *
  * MEASURED 2026-12-14: 23 reads in 40 came back with bytes 4..10 all
  * ZERO while the ADC bytes were right -- the STC8 rewriting its buffer
  * under the read, by the look of it -- and 2 failed. A zero battery is
- * not a battery, so it is retried like a failed read: eight tries 4 ms
- * apart left 3 misses in 40. Everything is range-checked before it is
+ * not a battery, so it is retried like a failed read -- three tries,
+ * 4 ms apart, at most ~30 ms of a bad check; a check that misses all
+ * three keeps the last reading. Everything is range-checked before it is
  * believed: their reference I2C ISR increments the address twice when
  * sending, so a sequential read may come back shifted, and a shifted
  * read must not reach a battery icon as a number. */
@@ -1043,9 +1047,11 @@ static bool stc8_started;
 static bool stc8_read_once(void)
 {
     uint8_t reg = 0x00, d[11];
-    for (int tries = 0; tries < 8; tries++) {
+    for (int tries = 0; tries < 3; tries++) {
         if (tries) vTaskDelay(pdMS_TO_TICKS(4));
-        if (shell_i2c_read(stc8_dev, &reg, 1, d, sizeof d, 50) != ESP_OK)
+        /* 10 ms: the read is ~1.3 ms at 100 kHz, and a wait longer
+         * than the CV ADC's own 10 ms holds the shared bus past it */
+        if (shell_i2c_read(stc8_dev, &reg, 1, d, sizeof d, 10) != ESP_OK)
             continue;
         uint32_t adc = d[0] | d[1] << 8 | d[2] << 16 | (uint32_t)d[3] << 24;
         uint32_t mv = d[4] | d[5] << 8 | d[6] << 16 | (uint32_t)d[7] << 24;
@@ -1070,7 +1076,7 @@ static void stc8_task(void *arg)
     (void)arg;
     for (;;) {
         stc8_read_once();
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        vTaskDelay(pdMS_TO_TICKS(10000));
     }
 }
 #endif
@@ -1100,7 +1106,7 @@ static mp_obj_t c_panel_battery(void)
     portENTER_CRITICAL(&stc8_mux);
     typeof(stc8_last) b = stc8_last;
     portEXIT_CRITICAL(&stc8_mux);
-    if (!b.valid || esp_timer_get_time() - b.at_us > 10000000)
+    if (!b.valid || esp_timer_get_time() - b.at_us > 30000000)
         return mp_const_none;
     mp_obj_t t[5] = {
         mp_obj_new_int_from_uint(b.mv), MP_OBJ_NEW_SMALL_INT(b.pct),

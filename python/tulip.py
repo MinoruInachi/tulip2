@@ -1267,9 +1267,10 @@ def battery():
     line from 3500 mV (0) to 4200 mV (100) -- a voltage estimate, not a
     fuel gauge, and it sags under load. "charge fault" blinks the red
     LED exactly like a low battery does; the state is how to tell them
-    apart. It answers from what a C task read last (once a second), so
-    it is free to call from a frame; the FIRST call starts that task and
-    answers None, and so does a reading more than ten seconds old."""
+    apart. It answers from what a C task read last (once every ten
+    seconds, since the STC8 shares the I2C bus with the CV chips), so it
+    is free to call from a frame; the FIRST call starts that task and
+    answers None, and so does a reading more than thirty seconds old."""
     try:
         import c_panel
         fn = c_panel.battery

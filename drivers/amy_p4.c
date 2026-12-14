@@ -774,6 +774,7 @@ static void cv_read_task(void *arg)
      * for the session -- one printed line, task gone. cv_in() then
      * raises "no CV", which is the honest answer. */
     int bad_scans = 0;
+    int64_t first_bad = 0;
     int64_t prev_start = 0;
     for (;;) {
         int64_t start = esp_timer_get_time();
@@ -787,7 +788,8 @@ static void cv_read_task(void *arg)
             if (ads1015_write(ADS1015_REG_CONFIG,
                               ADS1015_CFG_BASE
                               | (ADS1015_MUX_SINGLE0 | (ch << 12))) != ESP_OK) {
-                bad_scans++;
+                if (bad_scans++ == 0)
+                    first_bad = esp_timer_get_time();
                 cv_scan_fail++;
                 scanned = false;
                 break;
@@ -819,10 +821,21 @@ static void cv_read_task(void *arg)
         }
         if (scanned)
             cv_scans++;
-        if (bad_scans >= 4) {
-            printf("amy: CV ADC stopped answering, cv_in disabled\n");
-            cv_adc = false;
-            vTaskDelete(NULL);
+        /* GIVE UP ON TIME, NOT ON A COUNT. The bus is shared, and a
+         * write waits for it inside its own 10 ms: four scans in a row
+         * fit inside one slow transaction by another device (the
+         * Elecrow's STC8 battery MCU stretching a read was enough, and
+         * CV-in went dark for the session on a board whose ADC was
+         * fine). Two seconds of nothing but failures is a missing chip;
+         * anything shorter is a busy bus, waited out a little apart. */
+        if (bad_scans) {
+            if (bad_scans >= 4 &&
+                esp_timer_get_time() - first_bad >= 2000000) {
+                printf("amy: CV ADC stopped answering, cv_in disabled\n");
+                cv_adc = false;
+                vTaskDelete(NULL);
+            }
+            vTaskDelay(pdMS_TO_TICKS(20));
         }
         /* the idle cadence, cut short by a gate edge: a kick already
          * pending scans again at once, and one landing during the wait
