@@ -1,4 +1,4 @@
-# Tulip 2 prototype: test notes for Elecrow (2026-12-10)
+# Tulip 2 prototype: test notes for Elecrow (2026-12-14)
 
 Notes on the first sample, checked against the 2026-10-28 schematic.
 
