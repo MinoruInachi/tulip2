@@ -1,0 +1,13 @@
+elecrow_*.step
+out/*.stl
+out/*.step
+out/*.3mf
+out/*.tsv
+out/*.brep
+out/*.pdf
+out/*.svg
+out/*.json
+out/*.txt
+pcb/*-backups
+pcb/*.kicad_prl
+pcb/fp-info-cache
