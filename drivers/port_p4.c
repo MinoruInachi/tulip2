@@ -1273,15 +1273,21 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_floor_obj, c_panel_floor);
  * which is the whole way this board is debugged. */
 static mp_obj_t c_panel_ppa(void)
 {
-    mp_obj_t t[6] = {
+    /* ...then (late, late_max_ms): ops that timed out and FINISHED
+     * afterwards, which is a slow interrupt and not a hung engine; then
+     * sw_blends, the small blends the CPU drew instead */
+    mp_obj_t t[9] = {
         mp_obj_new_int_from_uint(surf_hal_p4_ppa_timeouts),
         mp_obj_new_int_from_uint(surf_hal_p4_ppa_errors),
         mp_obj_new_int_from_uint(surf_hal_p4_ppa_skipped),
         mp_obj_new_bool(surf_hal_p4_ppa_dead),
         mp_obj_new_int_from_uint(surf_hal_p4_fbcpy_timeouts),
         mp_obj_new_bool(surf_hal_p4_fbcpy_dead),
+        mp_obj_new_int_from_uint(surf_hal_p4_ppa_late),
+        mp_obj_new_int_from_uint(surf_hal_p4_ppa_late_max_ms),
+        mp_obj_new_int_from_uint(surf_hal_p4_sw_blends),
     };
-    return mp_obj_new_tuple(6, t);
+    return mp_obj_new_tuple(9, t);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_ppa_obj, c_panel_ppa);
 
