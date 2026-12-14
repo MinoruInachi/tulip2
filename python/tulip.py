@@ -1246,6 +1246,50 @@ def _cv(name):
     return getattr(c_amy, name, None)
 
 
+NO_BATTERY_MV = 4350     # above any LiPo cell, charging or not
+_CHARGE = ("idle", "charging", "full", "not charging", "charge fault")
+
+
+def battery():
+    """The battery, as the board's power MCU reports it, or None.
+
+    {"mv": 3987, "percent": 70, "state": "charging", "led": 1,
+     "charging": True}
+
+    With nothing plugged into the battery connector the STC8 reads the
+    charger's output and says "full"; that comes back as state "no
+    battery" with percent None.
+
+    None means there is no battery reading on this machine at all: only
+    the Elecrow board carries one (its STC8, on the shared I2C bus),
+    and a read that failed or came back out of range is None too, so a
+    caller never draws a wrong number. `percent` is the STC8's straight
+    line from 3500 mV (0) to 4200 mV (100) -- a voltage estimate, not a
+    fuel gauge, and it sags under load. "charge fault" blinks the red
+    LED exactly like a low battery does; the state is how to tell them
+    apart. It answers from what a C task read last (once a second), so
+    it is free to call from a frame; the FIRST call starts that task and
+    answers None, and so does a reading more than ten seconds old."""
+    try:
+        import c_panel
+        fn = c_panel.battery
+    except (ImportError, AttributeError):
+        return None
+    r = fn()
+    if r is None:
+        return None
+    mv, pct, st, led, _adc = r
+    if mv > NO_BATTERY_MV:
+        # Nothing on the connector: the STC8 is reading the charger's
+        # own output (4.53 V on the bench, 2026-12-14) and calls it
+        # "full" with the green LED lit. A single cell never sits this
+        # high, even charging, so this is the only honest answer.
+        return {"mv": mv, "percent": None, "state": "no battery",
+                "led": led, "charging": False}
+    return {"mv": mv, "percent": pct, "state": _CHARGE[st], "led": led,
+            "charging": st == 1}
+
+
 def cv_out(volts, channel=0):
     """Put `volts` on CV out `channel` (0 or 1). Nominal +/-10 V.
 
@@ -2102,6 +2146,15 @@ def main():
     # quitted app or pick up an edit.
     ns["run"] = ui.run
     ns["midi"] = midi
+    # `tulip` and `amy` are there from boot, so `tulip.battery()` or
+    # `amy.send(...)` is the first thing typed rather than the second.
+    # tulip is THIS module, taken out of sys.modules -- `import tulip`
+    # here is harmless (the name is already claimed) but says the wrong
+    # thing to a reader. amy is the one synth.py imported, under its
+    # guard of that same name; where there is no AMY the word is absent.
+    ns["tulip"] = sys.modules.get("tulip") or sys.modules[__name__]
+    if synth is not None and getattr(synth, "amy", None) is not None:
+        ns["amy"] = synth.amy
 
     # the editor: `edit` bare for a blank one, edit("file.py") for a
     # file, edit("folder") for its main.py — and `editor` is the same

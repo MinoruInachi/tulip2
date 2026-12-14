@@ -152,13 +152,25 @@ static const surf_hal *p4_hal;
 #define TIM_VBP          23
 #define TIM_VFP          12
 #if TULIP_BOARD_ELECROW_V1
-/* THE 9.0" PANEL'S TIMINGS ARE NOT KNOWN YET. Its FPC carries the
- * EK79007's signals (UPDN, SHLR, STBYB), so this is the 7"'s driver and
- * timings as a placeholder until Elecrow sends the panel's own -- which
- * may light it, or may not. Replace these and ek79007_init_cmds' table
- * together when they arrive. TOUCH_FLIP likewise: the EV board's panel
- * sits 180 deg from its touch controller, and nothing says this one
- * does; read it off the first touch on the glass. */
+/* THE 9.0" PANEL IS AN EK79007 TOO, and these are Elecrow's numbers
+ * (their v01 test firmware, sent 2026-12-14): the 7"'s porches, its
+ * init table, but a 70-pixel HSYNC and a 10-line VSYNC where the 7"
+ * has 10 and 1. The module's own datasheet (M090HKI30-A01 /
+ * WD090SKM30AC-T2) has its timing table as a picture, so this is the
+ * vendor's working config rather than the panel maker's. They run it
+ * at 51 MHz, which is 55.9 Hz over the longer line; 55 MHz holds the
+ * 60 Hz everything else here is paced for (1414 x 645 x 60.3). If the
+ * glass misbehaves, 51 is their known-good clock.
+ *
+ * TOUCH_FLIP: the EV board's panel sits 180 deg from its touch
+ * controller, and nothing says this one does; read it off the first
+ * touch on the glass. */
+#undef  DPI_CLK_MHZ
+#undef  TIM_HPW
+#undef  TIM_VPW
+#define DPI_CLK_MHZ      55
+#define TIM_HPW          70
+#define TIM_VPW          10
 #define PIN_BACKLIGHT    BOARD_LCD_BL_PWM
 #define PIN_LCD_RST      BOARD_LCD_RST
 #define TOUCH_FLIP       0
@@ -990,6 +1002,116 @@ static mp_obj_t c_panel_touch(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_touch_obj, c_panel_touch);
 
+/* c_panel.battery() -> (battery_mv, percent, charge, led, adc_mv), or
+ * None when there is no reading: off the Elecrow, before the first
+ * read has landed, or when the STC8 has not answered sensibly for ten
+ * seconds.
+ *
+ * The STC8H1K08 power MCU on the shared bus, 0x2F. The register map is
+ * the board's own STC8 FIRMWARE, not the chip's (Elecrow's reference,
+ * 2026-12-14): write 0x00, read 11 bytes --
+ *   0..3  ADC pin, mV, uint32 LE      4..7  battery, mV, uint32 LE
+ *   8     percent (3500..4200 mV, linear: a voltage guess, not a gauge)
+ *   9     0 idle, 1 charging, 2 full, 3 not charging, 4 charge fault
+ *   10    LED mode: 0 off, 1 red, 2 green, 3 off, 4 red blinking
+ *
+ * READ BY A TASK OF ITS OWN, once a second, and the call answers from
+ * what it cached: a read is up to ~30 ms (below) and the task bar asks
+ * from the frame. The task is pinned to SHELL_I2C_CORE, where a read
+ * is a plain transaction (i2c_shell.h), and is made on the first call
+ * so nothing touches 0x2F on a machine that never asks.
+ *
+ * MEASURED 2026-12-14: 23 reads in 40 came back with bytes 4..10 all
+ * ZERO while the ADC bytes were right -- the STC8 rewriting its buffer
+ * under the read, by the look of it -- and 2 failed. A zero battery is
+ * not a battery, so it is retried like a failed read: eight tries 4 ms
+ * apart left 3 misses in 40. Everything is range-checked before it is
+ * believed: their reference I2C ISR increments the address twice when
+ * sending, so a sequential read may come back shifted, and a shifted
+ * read must not reach a battery icon as a number. */
+#if TULIP_BOARD_ELECROW_V1
+static i2c_master_dev_handle_t stc8_dev;
+static portMUX_TYPE stc8_mux = portMUX_INITIALIZER_UNLOCKED;
+static struct {
+    uint32_t mv, adc;
+    uint8_t pct, st, led;
+    bool valid;
+    int64_t at_us;
+} stc8_last;
+static bool stc8_started;
+
+static bool stc8_read_once(void)
+{
+    uint8_t reg = 0x00, d[11];
+    for (int tries = 0; tries < 8; tries++) {
+        if (tries) vTaskDelay(pdMS_TO_TICKS(4));
+        if (shell_i2c_read(stc8_dev, &reg, 1, d, sizeof d, 50) != ESP_OK)
+            continue;
+        uint32_t adc = d[0] | d[1] << 8 | d[2] << 16 | (uint32_t)d[3] << 24;
+        uint32_t mv = d[4] | d[5] << 8 | d[6] << 16 | (uint32_t)d[7] << 24;
+        if (mv < 2500 || mv > 6000 || d[8] > 100 || d[9] > 4 || d[10] > 4)
+            continue;
+        portENTER_CRITICAL(&stc8_mux);
+        stc8_last.mv = mv;
+        stc8_last.adc = adc;
+        stc8_last.pct = d[8];
+        stc8_last.st = d[9];
+        stc8_last.led = d[10];
+        stc8_last.valid = true;
+        stc8_last.at_us = esp_timer_get_time();
+        portEXIT_CRITICAL(&stc8_mux);
+        return true;
+    }
+    return false;
+}
+
+static void stc8_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        stc8_read_once();
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+}
+#endif
+
+/* Defined on every board, None off the Elecrow: the QSTR scan does not
+ * see TULIP_BOARD_ELECROW_V1, so a table entry behind it fails the
+ * build. */
+static mp_obj_t c_panel_battery(void)
+{
+#if !TULIP_BOARD_ELECROW_V1
+    return mp_const_none;
+#else
+    if (!stc8_started) {
+        stc8_started = true;
+        i2c_master_bus_handle_t bus;
+        if (shell_i2c_bus(&bus) != ESP_OK) return mp_const_none;
+        i2c_device_config_t dc = {
+            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+            .device_address = 0x2F,
+            .scl_speed_hz = 100000,
+        };
+        if (i2c_master_bus_add_device(bus, &dc, &stc8_dev) != ESP_OK)
+            return mp_const_none;
+        xTaskCreatePinnedToCore(stc8_task, "stc8", 3072, NULL, 3, NULL,
+                                SHELL_I2C_CORE);
+    }
+    portENTER_CRITICAL(&stc8_mux);
+    typeof(stc8_last) b = stc8_last;
+    portEXIT_CRITICAL(&stc8_mux);
+    if (!b.valid || esp_timer_get_time() - b.at_us > 10000000)
+        return mp_const_none;
+    mp_obj_t t[5] = {
+        mp_obj_new_int_from_uint(b.mv), MP_OBJ_NEW_SMALL_INT(b.pct),
+        MP_OBJ_NEW_SMALL_INT(b.st), MP_OBJ_NEW_SMALL_INT(b.led),
+        mp_obj_new_int_from_uint(b.adc),
+    };
+    return mp_obj_new_tuple(5, t);
+#endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_battery_obj, c_panel_battery);
+
 /* c_panel.mouse() -> (x, y, buttons) while a USB mouse is on the host
  * port, None otherwise. tulip.py draws the pointer from it. */
 static mp_obj_t c_panel_mouse(void)
@@ -1218,6 +1340,7 @@ static const mp_rom_map_elem_t c_panel_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_size), MP_ROM_PTR(&c_panel_size_obj)},
     {MP_ROM_QSTR(MP_QSTR_touch), MP_ROM_PTR(&c_panel_touch_obj)},
     {MP_ROM_QSTR(MP_QSTR_mouse), MP_ROM_PTR(&c_panel_mouse_obj)},
+    {MP_ROM_QSTR(MP_QSTR_battery), MP_ROM_PTR(&c_panel_battery_obj)},
     {MP_ROM_QSTR(MP_QSTR_mouse_feed), MP_ROM_PTR(&c_panel_mouse_feed_obj)},
     {MP_ROM_QSTR(MP_QSTR_mouse_present), MP_ROM_PTR(&c_panel_mouse_present_obj)},
 #if CONFIG_BT_NIMBLE_ENABLED

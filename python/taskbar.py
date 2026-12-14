@@ -177,6 +177,33 @@ _wifi = [None, None]       # [the sprite node, the state it is showing]
 SHARE_GLYPH = "\U0001F5A5"
 _share = [False]           # what the bar last drew
 _usbdisk = [None, False]   # [the module, looked for]
+# THE BATTERY, between the wifi glyph and the clock, on a machine that
+# has one to report (the Elecrow's STC8; tulip.battery()). One ARGB
+# atlas of every state, picked with set_src like the wifi glyph -- a
+# sprite's picture is fixed at birth -- and ARGB rather than A8 because
+# a charging bolt sits ON the fill and has to be cut out of it, which a
+# tint cannot do, and because almost-dead is RED while the rest wear the
+# palette's dim. The OUTLINE wears the palette; the JUICE is green,
+# and red under BAT_RED percent while not charging. Cells, BAT_W wide:
+#   0..8    an eighth of charge each, 0 empty .. 8 full
+#   9..17   the same with a bolt on top: charging
+#   18      full and still plugged in: a full body with the bolt cut out
+#   19      nothing on the connector: an empty body struck through
+#   20..22  red juice, 0..2 eighths: under BAT_RED
+#   23, 24  red outline too, 0 and 1 eighths: under BAT_LOW, the STC8's
+#           own blink threshold -- almost dead
+# The icon only appears once a reading has come back, and then stays for
+# the session (a battery unplugged later is cell 19, not a vanishing
+# icon): its arrival is the one change that rebuilds the strip, since
+# the tray is measured and the icon is part of the measurement.
+BAT_W = _px(34)
+BAT_CELLS = 25
+BAT_POLL_MS = 1000
+BAT_RED = 20               # percent: the juice turns red
+BAT_LOW = 10               # percent: the STC8's own blink threshold
+C_JUICE = surfer.rgb(40, 170, 60)
+_battery = [None, None, False, 0]   # [sprite, cell shown, present, next poll]
+_bat_img = [None, None]             # [the atlas, a zero buffer to clear it]
 _app_icons = [None]        # (tulip, terminal) images, decoded once
 # the Apps button, which is pressed and released on its own as the
 # launcher opens and closes: [private skin, icon node, icon x, icon y]
@@ -264,6 +291,8 @@ def set_color(packed):
         _plate[1].set_color(new.light)
     for img in icons()[1:]:          # both wifi states — the x stays red
         img.tint = new.dim
+    if _bat_img[0] is not None:
+        _paint_battery(_bat_img[0])
     _bar[0].damage()
 
 
@@ -425,6 +454,8 @@ def ctrl_w():
         _ctrl_w[0] = ICON_PAD + ICON + ICON_PAD + w + ICON_PAD
         if _share[0]:
             _ctrl_w[0] += ICON + ICON_PAD
+        if _battery[2]:
+            _ctrl_w[0] += BAT_W + ICON_PAD
     return _ctrl_w[0]
 
 
@@ -471,6 +502,7 @@ def _destroy():
         _apps[0].destroy()
     _apps[0] = _apps[1] = None
     _clock[0] = None
+    _battery[0] = None
     _plate[0] = _plate[1] = None
     del _layout[:]
 
@@ -961,14 +993,152 @@ def _controls(g):
     tray.add(sp)
     _wifi[0], _wifi[1] = sp, on
 
+    cx = sx + ICON_PAD * 2 + ICON
+    _battery[0] = None
+    if _battery[2]:
+        cell = _battery[1] if _battery[1] is not None else 19
+        bs = surfer.sprite(battery_image(), cx, (BTN_H - ICON) // 2)
+        bs.set_src(cell * BAT_W, 0, BAT_W, ICON)
+        tray.add(bs)
+        _battery[0], _battery[1] = bs, cell
+        cx += BAT_W + ICON_PAD
+
     # The clock in the house MID face rather than SMALL. It is the one
     # thing in the bar you read from across the room, and the tray had
     # 60 px of gear in it doing nothing for legibility.
     text, sec = _now()
-    lb = surfer.label(text, sx + ICON_PAD * 2 + ICON, (BTN_H - _px(22)) // 2,
+    lb = surfer.label(text, cx, (BTN_H - _px(22)) // 2,
                       p.text, CLOCK_FACE)
     tray.add(lb)
     _clock[0] = [lb, text, _next_poll(sec)]
+
+
+def battery_image():
+    """The battery atlas, made once and repainted in place on a
+    recolour (the skins' rule: the sprite already points at it)."""
+    if _bat_img[0] is None:
+        img = surfer.image_new(BAT_W * BAT_CELLS, ICON, 1)    # ARGB
+        _bat_img[0] = img
+        _paint_battery(img)
+    return _bat_img[0]
+
+
+def _bolt(img, cx, cy, h, colour):
+    """A lightning bolt centred on (cx, cy), h tall."""
+    w = h * 0.80
+    pts = ((0.62, 0.0), (0.10, 0.56), (0.44, 0.56), (0.34, 1.0),
+           (0.90, 0.40), (0.56, 0.40), (0.72, 0.0))
+    img.poly([(cx - w / 2 + u * w, cy - h / 2 + v * h) for u, v in pts],
+             colour)
+
+
+def _paint_battery(img):
+    """Every cell of the atlas, in the current palette. ARGB fill() and
+    poly() write and blend; neither can make a pixel transparent again,
+    so a repaint clears through the buffer first."""
+    p = palette()
+    mv = memoryview(img)
+    if _bat_img[1] is None or len(_bat_img[1]) != len(mv):
+        _bat_img[1] = bytes(len(mv))
+    mv[:] = _bat_img[1]
+    th = max(2, ICON // 11)                   # the outline
+    bh = int(ICON * 0.70) // 2 * 2            # the body's height
+    by = (ICON - bh) // 2
+    nub = max(2, BAT_W // 10)
+    bw = BAT_W - 2 - nub
+    gap = 1 if th < 3 else 2
+    iw, ih = bw - 2 * (th + gap), bh - 2 * (th + gap)
+    for cell in range(BAT_CELLS):
+        c, juice = p.dim, C_JUICE
+        if cell < 9:
+            level, bolt = cell, 0
+        elif cell < 18:
+            level, bolt = cell - 9, 1
+        elif cell == 18:
+            level, bolt = 8, 2
+        elif cell == 19:
+            level, bolt = 0, 0
+        elif cell < 23:
+            level, bolt, juice = cell - 20, 0, C_CLOSE
+        else:
+            level, bolt, c, juice = cell - 23, 0, C_CLOSE, C_CLOSE
+        bx = cell * BAT_W + 1
+        img.fill(c, bx, by, bw, th)
+        img.fill(c, bx, by + bh - th, bw, th)
+        img.fill(c, bx, by, th, bh)
+        img.fill(c, bx + bw - th, by, th, bh)
+        img.fill(c, bx + bw, by + bh // 3, nub, bh - 2 * (bh // 3))
+        ix, iy = bx + th + gap, by + th + gap
+        fw = iw * level // 8
+        if level and not fw:
+            fw = 1
+        if fw:
+            img.fill(juice, ix, iy, fw, ih)
+        mx, my = bx + bw / 2.0, ICON / 2.0
+        if bolt:
+            # the bolt overhangs the body, with a ring of bar colour
+            # round it so it reads over the fill as well as the empty
+            _bolt(img, mx, my, ICON * 1.0, p.bar)
+            if bolt == 1:
+                _bolt(img, mx, my, ICON * 0.80, c)
+        if cell == 19:
+            img.line(ix + 1, iy + ih - 1, ix + iw - 1, iy + 1, c, th)
+    img.flush()
+
+
+def battery_cell(b):
+    """Which atlas cell a tulip.battery() answer is drawn as, or None
+    for no answer at all."""
+    if b is None:
+        return None
+    if b.get("state") == "no battery" or b.get("percent") is None:
+        return 19
+    pct = b["percent"]
+    level = 0 if pct <= 0 else max(1, min(8, (pct * 8 + 50) // 100))
+    if b.get("charging"):
+        return 9 + level
+    if b.get("state") == "full":
+        return 18
+    if pct < BAT_LOW:
+        return 23 + min(level, 1)
+    if pct < BAT_RED:
+        return 20 + min(level, 2)
+    return level
+
+
+def _battery_read():
+    """tulip.battery() if this machine has one. Through sys.modules,
+    never `import tulip`, which BOOTS a Tulip. A test replaces this."""
+    import sys
+    t = sys.modules.get("tulip")
+    fn = getattr(t, "battery", None) if t is not None else None
+    if fn is None:
+        return None
+    try:
+        return fn()
+    except Exception:
+        return None
+
+
+def _battery_tick():
+    """Once a second: a new cell is a set_src, and the FIRST reading of
+    the session rebuilds the strip, which is when the icon appears."""
+    now = time.ticks_ms()
+    if time.ticks_diff(_battery[3], now) > 0:
+        return
+    _battery[3] = time.ticks_add(now, BAT_POLL_MS)
+    cell = battery_cell(_battery_read())
+    if cell is None:
+        return                        # no answer: keep what is drawn
+    if not _battery[2]:
+        _battery[2], _battery[1] = True, cell
+        _ctrl_w[0] = 0
+        build()
+        return
+    if cell != _battery[1]:
+        _battery[1] = cell
+        if _battery[0] is not None:
+            _battery[0].set_src(cell * BAT_W, 0, BAT_W, ICON)
 
 
 def wifi_on():
@@ -1055,6 +1225,7 @@ def tick():
     # The shared disk DOES rebuild, and only here -- from the frame, never
     # from refresh_clock(), which a widget callback may reach.
     _share_tick()
+    _battery_tick()
     _clock_tick()
 
 

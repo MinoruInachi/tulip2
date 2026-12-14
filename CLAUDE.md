@@ -937,6 +937,23 @@ would mean tapping app N+1 quits app N.
   part of the measurement. See "The USB gadget" for why the card is
   read-only here while it is up.
 
+- **a battery sits between the wifi glyph and the clock** on a machine
+  that has one to report (the Elecrow's STC8, `tulip.battery()`), and
+  nowhere else: it appears on the first reading of the session (a
+  rebuild, since the tray is measured) and stays, so an empty connector
+  is a struck-through body rather than a vanishing icon. One ARGB atlas
+  of 22 cells picked with `set_src`, the wifi glyph's shape: eighths of
+  charge, the same with a bolt while charging, full-and-plugged (the bolt
+  cut out of a full body), no battery, and RED at under 10% and not
+  charging -- the STC8's own blink threshold. ARGB rather than A8
+  because the bolt is cut out of the fill and red is not the palette's
+  tint; a recolour repaints it in place, clearing through the buffer
+  since fill and poly cannot make a pixel transparent again. Polled once
+  a second from the frame, which is free: the STC8 read (up to ~30 ms,
+  see ELECROW_V1) runs in a C task of its own and `c_panel.battery()`
+  answers from its cache. `taskbar._battery_read` is the seam a desktop
+  run uses to fake every state.
+
 Every colour derives from ONE pref, `taskbar_bg` (default Win95 grey,
 192/192/192): the button face is a darker shade, the two bevel colours a
 lighter and a darker one again, and the label colour flips on the bar's
@@ -10726,15 +10743,42 @@ which is experimental and vendor-dependent, and nobody has tried this
 Zetta part with it. Moving the partitions also reformats the drawer, so
 that change wants doing once and on purpose.
 
-**NOT KNOWN YET, and each is a placeholder in the code:**
+**WHAT ELECROW SENT ON 2026-12-14** (`Screen_STC8_Reference`, their v01
+test firmware's display and battery code):
 
-- **the panel's timings and init.** Its FPC carries the EK79007's pins
-  (UPDN, SHLR, STBYB), so the 7"'s driver and timings stand in. They may
-  light it or may not. Elecrow's CrowPanel 9" code has the real ones.
+- **the panel is an EK79007 too**, a 9.0" M090HKI30-A01 /
+  WD090SKM30AC-T2 by its datasheet (Elecrow have not confirmed which
+  module is fitted). Their init is Espressif's default table, which is
+  what we send; their timings are the 7"'s porches with a 70 px HSYNC
+  and a 10-line VSYNC (ours were 10 and 1), at 51 MHz = 55.9 Hz.
+  port_p4.c takes their sync widths at **55 MHz** to keep ~60 Hz
+  (1414 x 645 x 60.3); 51 is their known-good clock if the glass
+  objects. The datasheet's timing table is an image, so nobody here has
+  read the maker's own limits.
+- **the STC8 battery MCU is 0x2F** and `c_panel.battery()` /
+  `tulip.battery()` read it: write 0x00, read 11 bytes -- ADC mV,
+  battery mV (both uint32 LE), percent (3500..4200 mV linear, a voltage
+  guess), charge state (0 idle, 1 charging, 2 full, 3 not charging,
+  4 fault), LED mode (4 = red blinking, which a low battery AND a
+  charge fault both produce). The map is the board's STC8 FIRMWARE, not
+  the chip; their reference I2C ISR double-increments on send, so a
+  sequential read may come back shifted and the binding refuses
+  anything out of range rather than report it. MEASURED on the board:
+  over half of all reads return ZEROS in bytes 4..10 with the ADC bytes
+  intact (the STC8 rewriting its buffer under the read, it looks like),
+  so the binding retries up to eight times, 4 ms apart -- 3 misses in
+  40 after that, at up to 31 ms a read -- so a C task pinned to
+  SHELL_I2C_CORE reads it once a second and `c_panel.battery()` answers
+  from that cache (None before the first read and when it is >10 s old). WITH NO BATTERY it reads the charger's output -- 4.53 V,
+  100%, "full", green LED -- so `tulip.battery()` calls anything over
+  4350 mV "no battery" (percent None); no cell sits that high. A read of 0x2F once
+  coincided with a USB drop on the bench, unexplained -- worth watching
+  the first time this runs.
+
+**NOT KNOWN YET:**
+
 - **`TOUCH_FLIP`**, set to 0 and unverified. A GT911 at 0x5D/0x14 is
   assumed; the reset sequence latches 0x5D.
-- **the STC8 power MCU's I2C address and protocol**, which Elecrow says
-  is still to come. Nothing talks to it.
 - the CH334F hub's reset (28), the case connector's AUX/INT (51/52) and
   the card detect (8) are wired and not driven.
 
