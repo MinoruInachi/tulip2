@@ -7876,6 +7876,119 @@ A third, learned by the removal: **whoever shows the strips owns hiding
 them on every path out** — a demo switch, a resolution change, the quit —
 or the main sprite stays hidden under a stack of frozen bands.
 
+## c_cc — a C compiler on the machine
+
+`cc.load("shader.c")` compiles a C file ON THE TULIP in milliseconds and
+`p.call("shade", img, ...)` runs it: the loop Python cannot run, a pixel
+or a sample per iteration. `drivers/cc.c` is the module (`c_cc`),
+`drivers/rcc700/rcc700t.c` the compiler, `python/cc.py` the half that
+knows about files, `docs/c_cc.md` the language and the API. Three users:
+the shaders app's last row, "your C" (`shader.c` in the drawer,
+recompiled when its size or mtime moves, the last good program kept
+drawing while a broken edit shows its line and reason),
+`cc.effect("effect.c")` at the prompt, which runs `process()` on an AMY
+bus from the audio thread, and `cc.osc("osc.c")`, which makes a C
+function an AMY oscillator.
+
+**THE COMPILER IS rcc700**, valdanylchuk's 750-line single-pass C
+compiler for RV32 (MIT; the RISC-V port of the xcc700 tulipcc uses on
+the S3), forked the way tulipcc forked that one and for the same job.
+The fork's header lists the changes; the ones that matter:
+
+- **THERE IS NO ELF AND NO LOADER.** Upstream writes a relocatable ELF
+  for Espressif's `elf_loader`. Everything rcc700 emits is pc-relative
+  through one literal pool, so the image is `pool | code | rodata | bss`
+  and linking is writing one absolute address into each pool slot
+  (`rcc_link`). That saved a managed IDF component, its lockfile entry
+  and a symbol-export table.
+- **A PROGRAM MAY CALL ONLY THE HELPER TABLE** in cc.c (`isin`, `icos`,
+  `fxmul`, `isqrt`, `irand`): a name neither defined nor listed fails
+  the link with the name. Helpers take and return ints, which is what
+  lets one table serve both ways of running the code. A new helper is a
+  row there.
+- **The dialect grew** `for`, compound assignment, postfix `++` as a
+  statement, `short` pointers (RGB565 pixels are 16 bits), casts,
+  `static` locals (an effect's state) and `/* */`, because those are
+  what a person or a model writes without thinking. Still integers
+  only, no structs, no `break`; `&&` and `||` evaluate BOTH sides and
+  pointer arithmetic is in BYTES. The lexer refuses `float`, `#define`,
+  `break` and friends BY NAME, since "expected token 59" teaches nobody.
+- **The tables are allocated per compile**, not ~26 KB of permanent
+  .bss, and errors longjmp out with `line N: reason`.
+
+**ONE BACKEND, TWO WAYS TO RUN IT.** The compiler emits RV32 on every
+target. On the P4 the image goes into `MALLOC_CAP_EXEC` RAM -- the way
+MicroPython's own native emitter gets its memory on this port -- and a
+call is a jump. On the desktop and web the SAME BYTES are run by a
+~200-line interpreter at the bottom of cc.c covering exactly what the
+compiler emits (RV32IM plus `c.lwsp`/`c.swsp`). Three things that buys:
+no second backend (tulipcc carries libtcc and a wasm emitter for this),
+`make test-cc` checking the instructions the device will execute, and a
+SAFE mode -- every load and store is checked against the buffers the
+call was handed and a call has an instruction budget, so a wild write
+or an endless loop is a `RuntimeError`. On the device there is no net:
+it is native code with real pointers.
+
+**THE NATIVE PATH HAS NEVER RUN ON HARDWARE** (2026-12-14: written and
+cross-compiled with no board on the bench). What the desktop cannot
+check is the jump into executable RAM and whether that RAM wants a
+cache sync after the copy; MicroPython's emitter does none on this
+port, which is the evidence it is not needed and not proof. First thing
+to do with a board: `make test-cc`'s script over the serial port.
+
+**THE EFFECT SLOT HOLDS C STATICS, NEVER THE PYTHON OBJECT**, because a
+soft reset wipes the heap while AMY carries on rendering. The image is
+`malloc`'d outside the GC heap; a Program's finaliser takes its effect
+off before freeing it; the hook sets `busy` BEFORE reading `on` and the
+stopper clears `on` BEFORE waiting on `busy`, so the image is never
+freed under the audio thread. The hook is `amy_external_bus_postprocess_hook`,
+claimed on use and CHAINED (the USB gadget holds it too). An
+interpreted effect that faults is switched off and the fault kept for
+`cc.effect_stats()`, since a fault per block is a noise.
+
+**AN OSCILLATOR IS AMY'S OWN `CUSTOM` WAVE, NOT THE RENDER HOOK.**
+`cc.osc("osc.c")` makes `int render(int *buf, int frames, int *p)` the
+sound of every AMY osc with `wave=CUSTOM`; `preset` picks one of four
+slots, so a patch string names a program and `cc.voice()` is an
+ordinary `synth.Synth` of them. `amy_external_render_hook` was the
+other candidate (tulipcc uses it) and is the worse one: it runs AFTER
+render_osc_wave, so the osc's filter and distortion have already run on
+silence, and the CV driver and the NES hold it. `amy_set_custom`'s
+render runs INSIDE render_osc_wave, before both and in step with
+chained oscs, so the C gets AMY's envelope, filter, pan, bus and voice
+stealing for nothing. AMY takes one custom oscillator, once (it asserts
+on a second), so it is registered at first use and never handed back.
+
+- **WHAT THE C SEES IS `p[]`**, rebuilt from `synth[osc]`/`msynth[osc]`
+  every block: `P_STEP`, `P_PHASE`, `P_AMP0`/`P_AMP`/`P_AMP_INC`,
+  `P_FREQ`, `P_NOTE`, `P_VEL`, `P_NOTE_ON`, `P_RELEASED`, `P_T`, duty,
+  feedback, filter and the rest (docs/c_cc.md has the table). The names
+  are an enum `compile()` PREPENDS to every program -- on one line, so
+  the user's line 1 is still line 1 -- generated from the same X-macro
+  as the C indices (`CC_PARAMS`), so the two cannot drift.
+- **The phase is 32 bits to the cycle and kept HERE, per osc**, not
+  AMY's `synth[osc]->phase`: it wraps for free in an int, and a 16-bit
+  step (tulipcc's `phase_inc_q16`) is 2.5% out at 27 Hz.
+- **`p[P_STATE..+7]` is eight ints of PER-NOTE state**, kept between
+  blocks and zeroed at note-on, because a `static` is shared by every
+  voice. One calloc of `max_oscs` entries at first use.
+- **AMY LEAVES A CUSTOM OSC'S NOTE-OFF TO THE OSC**, and the first cut
+  never ended a note: amy.c's note-off switch sets `note_off_clock`
+  only in its default case, and KS, ALGO, PCM and CUSTOM each handle
+  their own. `cc_co_note_off` does what that default does, so the
+  envelope releases and the osc stops once its block is quiet -- which
+  is why the render reports the block's peak and why a program MUST
+  scale by the amp. `make test-cc` holds it: a released note stops
+  being rendered.
+- **The in-flight guard is a COUNT**, not the effect's flag: the P4
+  renders oscillators on two cores at once.
+
+Measured on the desktop, interpreted: the starter shader at 192x126 is
+11.9 ms a frame (0.49 us a pixel), 822 bytes of code; the starter
+effect runs every block (692 a second) with no fault. NOT measured:
+anything on the P4. The code is unoptimised stack-machine output, so
+expect it well behind `c_shade`'s gcc numbers above and render small.
+
 ## lowpoly — spinning glTF models, and where 3D rendering lives
 
 `lowpoly` is three Kenney models (a coin, the platformer robot, a city
@@ -9300,6 +9413,12 @@ make test-timer   # headless: the screen timers, through the real
                   # down -- plus death with the quit, the no-burst
                   # re-anchor, and an exception PROPAGATING to the
                   # crash handler rather than being swallowed
+make test-cc      # the on-machine C compiler: the dialect, the helpers,
+                  # the error messages, a shader and an effect run for
+                  # real, and the shaders app picking up an edit to
+                  # shader.c. The desktop INTERPRETS the RV32 code the
+                  # compiler emits, so this checks what the device will
+                  # execute -- all but its jump into executable RAM
 make test-anim    # headless: the animated-asset FORMAT -- an ordinary
                   # PNG reads as not-an-animation, a tagged one still
                   # decodes in a tool that ignores the chunk (the whole
@@ -9427,7 +9546,7 @@ make test-web     # ... in a REAL headless Chrome, driven over the
 `make test-api`,
 `make test-crash`,
 `make test-stdin`, `make test-nes`, `make test-timer`, `make test-ticks`,
-`make test-gamma-export`, `make test-devices`
+`make test-gamma-export`, `make test-devices`, `make test-cc`
 and `make lint` must
 stay green (`test-nes` skips itself where there is no ROM).
 `make test-web` too, on a machine with a browser and emscripten — it

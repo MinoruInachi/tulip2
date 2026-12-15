@@ -934,6 +934,18 @@ test-files: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 # argument for this container), the frame size is derived rather than
 # stored, re-tagging replaces, and the alignment arithmetic that exists
 # because frames are trimmed to their ink and come in different sizes.
+# c_cc, the on-machine C compiler: the language (the upstream subset plus
+# for, op=, static, short, casts), the helpers, the error messages, and a
+# shader and an audio effect run for real. The desktop INTERPRETS the RV32
+# code the compiler emits, so this checks the instructions the device will
+# execute -- everything but the device's own jump into executable RAM.
+test-cc: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+	rm -rf build/cc_home
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		TULIP_HOME="$(abspath build/cc_home)" \
+		$(MPY_RUN) $(abspath tools/test_cc.py)
+.PHONY: test-cc
+
 test-anim: mac
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) $(abspath tools/test_anim.py)

@@ -51,6 +51,9 @@ SRC_USERMOD_C += $(TULIP2_DIR)/drivers/nes.c
 # library behind it, and it carries its own MP_REGISTER_MODULE/QSTRs.
 SRC_USERMOD_C += $(TULIP2_DIR)/drivers/fire.c
 SRC_USERMOD_C += $(TULIP2_DIR)/drivers/shade.c
+# c_cc: the on-machine C compiler. One source -- it #includes the vendored
+# rcc700t.c -- and it carries its own MP_REGISTER_MODULE/QSTRs.
+SRC_USERMOD_C += $(TULIP2_DIR)/drivers/cc.c
 CFLAGS_USERMOD += -I$(NOFRENDO_DIR)/include -I$(TULIP2_DIR)/drivers
 
 ifneq ($(SURFER_WEB),1)

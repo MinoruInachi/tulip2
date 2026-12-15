@@ -191,6 +191,8 @@ target_sources(usermod_surfer INTERFACE
     # ---- c_fire: a fragment shader per pixel, in C ----
     ${DRIVERS_DIR}/fire.c
     ${DRIVERS_DIR}/shade.c
+    # ---- c_cc: a C compiler on the machine (rcc700t.c rides inside) ----
+    ${DRIVERS_DIR}/cc.c
     # ...and the PIE spike beside it. Assembly, so DEVICE ONLY --
     # the desktop/web fragment deliberately does not list it.
     ${DRIVERS_DIR}/pie_spike.S

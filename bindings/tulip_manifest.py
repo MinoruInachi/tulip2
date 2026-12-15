@@ -115,6 +115,9 @@ module("synth.py", base_path=PY)
 # the startup sting itself: parameters, presets and plan(), pure Python,
 # read by apps/sting.py here and by tools/sting_render.py under CPython
 module("stings.py", base_path=PY)
+# cc: C compiled on the machine (drivers/cc.c is the compiler); the
+# shaders app's "your C" demo and the prompt's cc.effect() read it
+module("cc.py", base_path=PY)
 # ...and the startup screen that draws the tulip in time with it
 module("splash.py", base_path=PY)
 # the shared runtime of an EXPORTED beat — gamma9001's and pattern's

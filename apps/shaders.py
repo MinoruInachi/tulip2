@@ -58,7 +58,20 @@ THE PPA BLUR IS THE ONE TO NOTICE: full-screen it is 5.0 ms against the
 CPU blur's 146 -- twenty-nine times quicker AND a wider blur, because it
 is two scaled blits on the 2D engine instead of a kernel per pixel. That
 is what surf_image_scale was added to surfer for.
+
+**AND THE LAST ROW IS YOURS.** "your C" compiles `shader.c` out of the
+user's drawer with the machine's own C compiler (`cc`, drivers/cc.c) and
+calls its `shade()` for every frame. The file is written the first time
+the row is picked, so there is something to change; `edit("shader.c")`,
+save, come back, and the app compiles it again -- it watches the file's
+size and mtime on the status line's own half-second cadence, so nothing
+has to be told. A program that will not compile leaves the LAST GOOD one
+drawing and puts the compiler's line and reason under the picture: an
+editor on one screen and a blank rectangle on the other is not a loop
+anybody keeps going round.
 """
+
+import array
 
 import time
 
@@ -67,12 +80,15 @@ import ui
 
 import c_fire
 import c_shade
+import cc
+import fs
 
 W, H = ui.W, ui.APP_H
 
 BG = surfer.rgb(10, 10, 12)
 INK = surfer.rgb(232, 230, 228)
 DIM = surfer.rgb(140, 140, 148)
+BAD = surfer.rgb(255, 120, 100)
 PANEL = surfer.rgb(28, 28, 34)
 SEL = surfer.rgb(60, 60, 96)
 
@@ -115,7 +131,11 @@ DEMOS = (
     # then up is a bilinear blur, and on this board the 2D engine does it
     # with no CPU per pixel -- the cheapest wide blur there is here.
     ("ppa blur",  "ppa",  0,                 ("radius", "", "", "")),
+    # shader.c from the user's drawer, compiled here: see the docstring
+    ("your C",    "user", 0,                 ("p[0]", "p[1]", "p[2]", "p[3]")),
 )
+
+USER_FILE = "shader.c"
 
 # how far down the ppa blur goes before coming back up. Wider = blurrier,
 # and the cost barely moves, because the work is two DMA passes and not a
@@ -162,6 +182,22 @@ class Shaders(ui.App):
         self.small = None
         self.small_div = 0
         self.ppa_hw = None
+
+        # "your C": the compiled program, what the file looked like when
+        # it was compiled, and the six ints shade() is handed
+        self.user_path = fs.root() + USER_FILE
+        self.user_prog = None
+        self.user_stamp = None
+        self.user_err = ""
+        self.user_p = array.array("i", [0] * 6)
+        # two labels because a label's colour is baked: one says how to
+        # change the program, the other says why it did not compile
+        self.hint = surfer.label("", VIEW_X, VIEW_Y + VIEW_H + 10, DIM,
+                                 ui.FONT_SMALL)
+        self.ui.add(self.hint)
+        self.err = surfer.label("", VIEW_X, VIEW_Y + VIEW_H + 32, BAD,
+                                ui.FONT_SMALL)
+        self.ui.add(self.err)
 
         self._demo_list()
         self._controls()
@@ -272,8 +308,41 @@ class Shaders(ui.App):
         self.ui.add(surfer.label("+/- resolution, ^Q quit", x0, H - 26,
                                  DIM, ui.FONT_SMALL))
 
+    def _user_load(self):
+        """Compile shader.c if it is not the file already compiled. A
+        failure keeps the program that was running and says why."""
+        cc.ensure(self.user_path, cc.SHADER)
+        st = cc.stamp(self.user_path)
+        if st == self.user_stamp:
+            return
+        self.user_stamp = st
+        try:
+            p = cc.load(self.user_path)
+            if "shade" not in p.symbols():
+                p.close()
+                raise ValueError("%s has no shade() function" % USER_FILE)
+        except (ValueError, OSError, MemoryError) as e:
+            self._user_say(str(e))
+            return
+        if self.user_prog:
+            self.user_prog.close()
+        self.user_prog = p
+        self._user_say("")
+
+    def _user_say(self, why):
+        self.user_err = why
+        # the path is the user's own; the message wants the file's name
+        self.err.set_text(why.replace(self.user_path, USER_FILE)[:110])
+
     def _select(self, i):
         self.demo = i
+        if DEMOS[i][1] == "user":
+            self._user_load()
+            self.hint.set_text('edit("%s") to change it; saving compiles it '
+                               'again' % USER_FILE)
+        else:
+            self.hint.set_text("")
+            self.err.set_text("")
         for j, bg in enumerate(self.rows):
             bg.set_color(SEL if j == i else PANEL)
         for n, lbl in zip(DEMOS[i][3], self.knob_lbl):
@@ -289,6 +358,25 @@ class Shaders(ui.App):
         elif kind == "gen":
             self.render_us = c_shade.render(self.img, which, t,
                                             p[0], p[1], p[2], p[3], self.tint)
+        elif kind == "user":
+            if self.user_prog:
+                up = self.user_p
+                for j in range(4):
+                    up[j] = int(p[j] * 1000)
+                up[4] = self.tint
+                w, h = SIZES[self.size_i]
+                a = time.ticks_us()
+                try:
+                    self.user_prog.call("shade", self.img, w, h,
+                                        self.img.stride, int(t * 1000), up)
+                except RuntimeError as e:
+                    # only the interpreter can say this (a bad pointer, a
+                    # loop with no end); natively it is a crash
+                    self.user_prog.close()
+                    self.user_prog = None
+                    self._user_say("stopped: %s" % e)
+                self.render_us = time.ticks_diff(time.ticks_us(), a)
+                self.img.flush()
         elif kind == "ppa":
             # draw a source, scale it DOWN, then back UP. The round trip
             # through a smaller image is the blur; the PPA does both legs.
@@ -338,6 +426,12 @@ class Shaders(ui.App):
             self.made = 0
             self.last_ms = time.ticks_ms()
             extra = ""
+            if DEMOS[self.demo][1] == "user":
+                self._user_load()      # the file may have been saved
+                if self.user_prog:
+                    extra = "   %d bytes %s" % (
+                        self.user_prog.size()[0],
+                        "native" if cc.native() else "interpreted")
             if DEMOS[self.demo][1] == "ppa":
                 extra = "   1/%d  %s" % (self.small_div,
                                          "HARDWARE" if self.ppa_hw else "cpu")
@@ -360,6 +454,9 @@ class Shaders(ui.App):
             if im:
                 im.destroy()
                 setattr(self, a, None)
+        if self.user_prog:
+            self.user_prog.close()
+            self.user_prog = None
         return True
 
 
