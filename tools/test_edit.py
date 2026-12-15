@@ -188,6 +188,39 @@ check("comment differs", cmt not in (kw, plain), True)
 check("colour is exact", kw, surfer.rgb(249, 38, 114))
 t.close()
 
+# ...and C, for a .c or .h: its own keywords and comments, a block
+# comment carried across lines, and # as the preprocessor, not a comment
+tc = tulip_pye.tokenize_c
+check("c keyword", tc("int f(int *p) {")[0], (0, 3, tulip_pye.C_KEYWORD))
+check("c call", tc("int f(int *p) {")[1], (4, 5, tulip_pye.C_FUNC))
+check("c line comment", tc("x = 1; // hi")[-1], (7, 12, tulip_pye.C_COMMENT))
+check("c divide is not a comment", tulip_pye.C_COMMENT in
+      [r[2] for r in tc("a = b / c;")], False)
+check("c block on one line", tc("a /* b */ c")[0], (2, 9, tulip_pye.C_COMMENT))
+check("c inside a block", tc(" * words", True), [(0, 8, tulip_pye.C_COMMENT)])
+check("c block closes", tc("end */ int x;", True)[:2],
+      [(0, 6, tulip_pye.C_COMMENT), (7, 10, tulip_pye.C_KEYWORD)])
+check("c preprocessor", tc("#include <x.h>")[0][2], tulip_pye.C_FUNC)
+check("python def is not c", tulip_pye.C_KEYWORD in
+      [r[2] for r in tc("def f(x):")], False)
+src = ["/* a header", "   that runs on", "*/", "int x; /* open", "still", "*/ int y;"]
+check("comment state by line",
+      [tulip_pye.in_c_comment(src, k) for k in range(6)],
+      [False, True, True, False, True, True])
+check("is_c", [tulip_pye.is_c(f) for f in ("shader.c", "a.h", "x.py", "", "c")],
+      [True, True, False, False, False])
+t = vt.Terminal()
+ed = tulip_pye.Editor(4, 50, edit._TulipIO(t))
+ed.wr = t.write
+ed.fname = "shader.c"
+ed.content = ["/* note", "int x; */ int y;"]
+t.write("\x1b[1;1H")
+ed.wr_syntax(ed.content[1], ed.content[1], 0, 1)
+check("c: comment carried onto the glass", t.cfg[0][0],
+      surfer.rgb(117, 113, 94))
+check("c: keyword after the close", t.cfg[0][10], surfer.rgb(249, 38, 114))
+t.close()
+
 # ---- 2b2. TULIP: a file that is NOT UTF-8 still opens
 #
 # It is the one that most needs to. MicroPython's text read() raises

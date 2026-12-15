@@ -104,6 +104,118 @@ def tokenize(line):
         else:
             i += 1
     return runs
+
+
+# ---- TULIP: C, for the files c_cc compiles ----------------------------
+# The C the machine's own compiler takes (docs/c_cc.md) plus the rest of
+# the language's keywords, since a .c or .h in the drawer need not be one
+# of ours.
+C_KEYWORDS = frozenset((
+    "int", "char", "short", "long", "unsigned", "signed", "void", "float",
+    "double", "static", "const", "enum", "struct", "union", "typedef",
+    "extern", "volatile", "register", "inline", "if", "else", "while",
+    "for", "do", "return", "break", "continue", "switch", "case",
+    "default", "goto", "sizeof", "NULL",
+))
+_C_OPS = "+-*/%=<>!&|^~?:;,.()[]{}"
+C_EXT = (".c", ".h")
+COMMENT_LOOKBACK = 100
+
+
+def is_c(fname):
+    dot = fname.rfind(".")
+    return dot >= 0 and fname[dot:] in C_EXT
+
+
+def in_c_comment(content, line):
+    """Does `line` START inside a /* */ block?
+
+    The Python scanner carries no state between lines; C cannot get away
+    with that, because a file's header is a block comment a screen tall.
+    So look BACK for the nearest line holding either marker and ask which
+    came last. rfind is one C call a marker, and code is rarely a hundred
+    lines without a comment, so this stops early; the bound is what keeps
+    a page of a comment-free file from costing the whole file per line.
+    A marker inside a string fools it, which costs a colour."""
+    k = line - 1
+    stop = max(-1, k - COMMENT_LOOKBACK)
+    while k > stop:
+        s = content[k]
+        a = s.rfind("/*")
+        b = s.rfind("*/")
+        if a >= 0 or b >= 0:
+            return a > b
+        k -= 1
+    return False
+
+
+def tokenize_c(line, comment=False):
+    """(start, end, colour) runs for one line of C. `comment` is whether
+    the line begins inside a block comment (in_c_comment)."""
+    runs = []
+    i, n = 0, len(line)
+    if comment:
+        j = line.find("*/")
+        if j < 0:
+            return [(0, n, C_COMMENT)] if n else runs
+        runs.append((0, j + 2, C_COMMENT))
+        i = j + 2
+    elif line.lstrip()[:1] == "#":          # a preprocessor line
+        j = line.find("//")
+        if j < 0:
+            j = line.find("/*")
+        if j < 0:
+            return [(0, n, C_FUNC)]
+        runs.append((0, j, C_FUNC))
+        i = j
+    while i < n:
+        ch = line[i]
+        if ch == "/" and i + 1 < n and line[i + 1] == "/":
+            runs.append((i, n, C_COMMENT))
+            break
+        if ch == "/" and i + 1 < n and line[i + 1] == "*":
+            j = line.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            runs.append((i, j, C_COMMENT))
+            i = j
+        elif ch == '"' or ch == "'":
+            j = i + 1
+            while j < n:
+                if line[j] == "\\":
+                    j += 2
+                    continue
+                if line[j] == ch:
+                    j += 1
+                    break
+                j += 1
+            runs.append((i, min(j, n), C_STRING))
+            i = j
+        elif ch.isdigit():
+            j = i
+            while j < n and (_word(line[j]) or line[j] == "."):
+                j += 1
+            runs.append((i, j, C_NUMBER))
+            i = j
+        elif ch.isalpha() or ch == "_":
+            j = i
+            while j < n and _word(line[j]):
+                j += 1
+            if line[i:j] in C_KEYWORDS:
+                runs.append((i, j, C_KEYWORD))
+            elif j < n and line[j] == "(":
+                runs.append((i, j, C_FUNC))
+            i = j
+        elif ch in _C_OPS:
+            j = i
+            while j < n and line[j] in _C_OPS:
+                if line[j] == "/" and j + 1 < n and line[j + 1] in "/*":
+                    break
+                j += 1
+            runs.append((i, j, C_OP))
+            i = j
+        else:
+            i += 1
+    return runs
 # ---- end TULIP -------------------------------------------------------
 try:
     import usys as sys
@@ -328,7 +440,7 @@ class Editor:
             self.key_max = max(self.key_max, len(_))
     def goto(self, row, col):
         self.wr(Editor.TERMCMD[0].format(row=row + 1, col=col + 1))
-    def wr_syntax(self, text, full, margin):
+    def wr_syntax(self, text, full, margin, line=-1):
         """TULIP: write one visible line, syntax coloured.
 
         Tokenizes the FULL line and clips the runs to the visible window,
@@ -348,7 +460,14 @@ class Editor:
         end = margin + len(text)
         out = []
         cur = None                      # colour currently in force
-        for start, stop, colour in tokenize(full):
+        # TULIP: the file's name picks the scanner. `line` is only wanted
+        # by C, to ask whether a block comment is open above it.
+        if is_c(self.fname):
+            toks = tokenize_c(full, line > 0 and
+                              in_c_comment(self.content, line))
+        else:
+            toks = tokenize(full)
+        for start, stop, colour in toks:
             if stop <= pos or start >= end:
                 continue
             start = max(start, pos)
@@ -573,7 +692,8 @@ class Editor:
                         # selection branches below stay plain — a marked
                         # block is already inverted, and colouring inside
                         # it would fight the highlight.
-                        self.wr_syntax(l[1], self.content[line], self.margin)
+                        self.wr_syntax(l[1], self.content[line], self.margin,
+                                       line)
                     elif flag == 7:
                         self.wr(l[1][:start_col])
                         self.hilite(2)
@@ -1210,9 +1330,14 @@ class Editor:
                 ni = min(self.spaces(l), self.col)
                 # TULIP: a line that opens a block indents the next one.
                 # Comments don't count — "# note:" is not a block.
-                head = l[: self.col].split("#")[0].rstrip()
-                if head.endswith(":"):
-                    ni += self.tab_size
+                # In C the block opens with a brace and # is not a comment.
+                if is_c(self.fname):
+                    if l[: self.col].split("//")[0].rstrip().endswith("{"):
+                        ni += self.tab_size
+                else:
+                    head = l[: self.col].split("#")[0].rstrip()
+                    if head.endswith(":"):
+                        ni += self.tab_size
             self.cur_line += 1
             self.content[self.cur_line : self.cur_line] = [" " * ni + l[self.col :]]
             self.total_lines += 1
