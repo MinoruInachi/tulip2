@@ -1240,11 +1240,11 @@ class World:
         """The page's share of the keyboard: whatever is not a hotkey
         goes into the search box, and Enter runs the search. The app
         hands these over only while this page is up."""
-        for kind, text, shift in events:
-            if kind == surfer.KEY_ENTER:
+        for ev in events:                # (kind, text, shift, ctrl)
+            if ev[0] == surfer.KEY_ENTER:
                 self.search()
             else:
-                self.q.key((kind, text, shift))
+                self.q.key(ev)
 
     # ---------------------------------------------------------- teardown
     def stop(self):
