@@ -10823,6 +10823,19 @@ once per 10 s. The hub itself is in `usb_host_device_addr_list_fill`,
 so unplugging every device does not trigger it (checked: keyboard out
 30 s, no cycle). `c_usb.stats()['host_hub_recoveries']` counts them.
 
+**ITS FIRST VERSION STRANDED THE PORT, AND THE POWER-ON IS WHY.** It
+turned the root port off and back on 50 ms later in one call. Power-off
+raises a disconnect event, IDF's `hcd_port_command()` refuses every
+command while an event is unhandled, and that event is only handled by
+`usb_host_lib_handle_events()` on the NEXT pass of the same task loop. So
+the power-on came back INVALID_STATE, the port stayed unpowered (HPRT
+PrtPwr 0 at 0x50040440), and every later cycle repeated it: 12 cycles in
+128 s, no keyboard all session. Reported as the keyboard dead at boot.
+Now it is two phases across loop passes: off + reset low, then at least
+200 ms later reset high + on, retried each pass until IDF takes it
+(`host_hub_power_fails` counts refusals). A hub never yet seen gets 15 s
+at boot before the watchdog acts, not 3.
+
 **AND THE JACKS WERE WIRED TO THE RING (schematic of 2026-10-13).**
 Elecrow confirmed that schematic pin 7 is the ring, pin 5 the tip, and
 3/6 the switches. Every mono signal (CV in 1, CV out 1, both gates) was

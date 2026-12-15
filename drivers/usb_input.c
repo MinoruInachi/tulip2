@@ -1027,19 +1027,50 @@ static int tee_vprintf(const char *fmt, va_list ap)
  * so a hub that is truly dead costs one cycle every HUB_RETRY_US. */
 #ifdef BOARD_HUB_RST
 #define HUB_GONE_US  3000000
+#define HUB_BOOT_US  15000000   /* before the hub has ever been seen */
 #define HUB_RETRY_US 10000000
-static uint32_t hub_recoveries;
+#define HUB_OFF_US   200000
+static uint32_t hub_recoveries, hub_power_fails;
 
+/* TWO PHASES, ACROSS PASSES OF THE TASK LOOP, and the first version that
+ * did it in one call stranded the port for the session: powering the root
+ * port off raises a disconnect event, IDF's hcd_port_command() refuses
+ * every command while an event is unhandled, and the event is only handled
+ * by usb_host_lib_handle_events() -- on the NEXT pass of this same loop. So
+ * a power-on 50 ms after the power-off came back ESP_ERR_INVALID_STATE,
+ * the port stayed unpowered (HPRT PrtPwr 0), and every later cycle repeated
+ * it. Now: off + reset low, let the loop handle the event, then reset high
+ * + on, retried each pass until IDF takes it. And the watchdog waits
+ * HUB_BOOT_US for a hub it has never seen, so a slow first enumeration at
+ * boot is not cut off at three seconds. */
 static void hub_watch(void)
 {
-    static int64_t empty_since, last_try;
+    static int64_t empty_since, last_try, off_at, boot_at;
+    static bool seen;
+    int64_t now = esp_timer_get_time();
+    if (!boot_at)
+        boot_at = now;
+    if (off_at) {
+        if (now - off_at < HUB_OFF_US)
+            return;
+        gpio_set_level(BOARD_HUB_RST, 1);
+        esp_err_t r = usb_host_lib_set_root_port_power(true);
+        if (r == ESP_OK) {
+            off_at = 0;
+        } else {
+            hub_power_fails++;
+            if (hub_power_fails < 20 || (hub_power_fails % 100) == 0)
+                ESP_LOGW(TAG, "root port power on: %s", esp_err_to_name(r));
+        }
+        return;
+    }
     uint8_t addrs[8];
     int n = 0;
     if (usb_host_device_addr_list_fill(sizeof addrs, addrs, &n) != ESP_OK)
         return;
-    int64_t now = esp_timer_get_time();
     if (n > 0) {
         empty_since = 0;
+        seen = true;
         return;
     }
     if (!empty_since) {
@@ -1047,6 +1078,7 @@ static void hub_watch(void)
         return;
     }
     if (now - empty_since < HUB_GONE_US ||
+        (!seen && now - boot_at < HUB_BOOT_US) ||
         (last_try && now - last_try < HUB_RETRY_US))
         return;
     last_try = now;
@@ -1054,14 +1086,14 @@ static void hub_watch(void)
     ESP_LOGW(TAG, "no USB devices: power-cycling the root port and the hub");
     usb_host_lib_set_root_port_power(false);
     gpio_set_level(BOARD_HUB_RST, 0);
-    vTaskDelay(pdMS_TO_TICKS(50));
-    gpio_set_level(BOARD_HUB_RST, 1);
-    usb_host_lib_set_root_port_power(true);
+    off_at = now;
 }
 
+uint32_t usb_input_hub_power_fails(void) { return hub_power_fails; }
 uint32_t usb_input_hub_recoveries(void) { return hub_recoveries; }
 #else
 uint32_t usb_input_hub_recoveries(void) { return 0; }
+uint32_t usb_input_hub_power_fails(void) { return 0; }
 #endif
 
 static void usb_task(void *arg)
