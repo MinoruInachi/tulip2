@@ -36,6 +36,20 @@ Three places already use it:
   `synth.Synth` of them. Change `osc.c` and call `cc.osc()` again: notes
   already sounding carry on with the new code.
 
+## Examples in your drawer
+
+The machine writes an `examples/` folder into your drawer the first time
+it boots without one:
+
+| | |
+|---|---|
+| `examples/osc.c` | a voice that sings vowels, a formant oscillator. The **oscdemo** app (Demos) plays it as a choir; edit the file, switch back and press `r` |
+| `examples/shader.c` | the shader the shaders app starts you with |
+| `examples/effect.c` | the effect `cc.effect()` starts you with |
+
+They are yours to change. A file you delete stays deleted; delete the
+whole folder and the set comes back at the next boot.
+
 ## The API
 
 | | |

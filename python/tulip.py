@@ -1945,6 +1945,13 @@ def main():
                               % (sd.path(), free // (1024 * 1024)))
     except Exception:           # noqa: BLE001 -- the note must not cost a boot
         pass
+    # examples/ in the drawer: C programs to read and change (cc.py).
+    # Written once, when the folder is not there, so this is a stat.
+    try:
+        import cc
+        cc.examples()
+    except Exception:           # noqa: BLE001 -- examples must not cost a boot
+        pass
     import prefs
     prefs.load()
     # THE USB GADGET PORT, from what prefs say it should offer. Before

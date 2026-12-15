@@ -1821,6 +1821,7 @@ one tap away in the `world` app.
 | **isostage** | an isometric platformer diorama that plays itself |
 | **lifetv** | Conway's Life, sent out as a USB camera |
 | **lowpoly** | spinning low-poly 3D models |
+| **oscdemo** | a choir sung by an oscillator written in C (`examples/osc.c`) |
 | **[pulse](img/pulse.png)** | colour cycling with A8 tints |
 | **shaders** | procedural drawing demos and what each costs |
 | **tweens** | `node.tween()` at work |

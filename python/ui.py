@@ -581,8 +581,8 @@ FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon",
                   "editor", "files", "fontshow", "forest",
                   "friend", "gamma9001", "gate", "hwtest", "isostage", "lifetv",
                   "lowpoly", "midi", "midicontrol", "midimon", "music",
-                  "nes", "net", "padtest", "parallax", "pattern", "pedals",
-                  "pixie", "prefs", "pulse", "sd", "sdbench", "servers",
+                  "nes", "net", "oscdemo", "padtest", "parallax", "pattern",
+                  "pedals", "pixie", "prefs", "pulse", "sd", "sdbench", "servers",
                   "settings", "shaders", "solitaire", "splash", "ssh",
                   "sshclient", "sshcrypt", "sting", "stings", "synth",
                   "task", "tasks",
@@ -731,7 +731,7 @@ FROZEN_APPS = ("amyboard", "atlas", "audioview", "cvbench", "cvgate",
                "cvnote", "cvscope", "editor", "files",
                "fontshow", "forest", "friend", "gamma9001", "hwtest",
                "isostage", "lifetv", "lowpoly", "midicontrol", "midimon", "nes",
-               "padtest", "parallax", "pattern", "pedals", "pixie",
+               "oscdemo", "padtest", "parallax", "pattern", "pedals", "pixie",
                "pulse", "settings", "shaders", "solitaire", "ssh", "sting",
                "tasks", "tb303", "tweens", "voices", "widgets", "world")
 
@@ -2718,7 +2718,7 @@ def launcher_sub():
 LAUNCHER_GROUPS = (
     ("Music", ("amyboard", "audioview", "gamma9001", "midicontrol",
                "midimon", "pattern", "pedals", "tb303", "voices")),
-    ("Demos", ("forest", "isostage", "lifetv", "lowpoly", "pulse",
+    ("Demos", ("forest", "isostage", "lifetv", "lowpoly", "oscdemo", "pulse",
                "shaders", "tweens", "widgets", "parallax")),
     ("Games", ("nes", "solitaire")),
     # friend is deliberately NOT in Dev: writing an app by asking for

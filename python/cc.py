@@ -12,7 +12,8 @@
     v.send(note=60, vel=1)
 
 `c_cc` (drivers/cc.c) is the compiler and this is the part that knows about
-FILES: where a program's source lives, the two starter programs, and the one
+FILES: where a program's source lives, the starter programs, the examples/
+folder it leaves in the drawer, and the one
 audio effect the machine holds. docs/c_cc.md is the language.
 
 **The compiled code is RV32 everywhere.** On the P4 it runs as machine code;
@@ -141,6 +142,116 @@ int render(int *buf, int frames, int *p) {
 """
 
 
+# examples/osc.c: the oscillator the oscdemo app plays. Unlike OSC above
+# (the starter cc.osc() writes for you to change) this one is a finished
+# piece, kept whole as something to read.
+VOWELS = """\
+// osc.c -- a voice that sings vowels.
+//
+// AMY has no formant oscillator: its waves keep one shape at every pitch,
+// so a filter is the only way to a vowel. This makes the vowel in the
+// oscillator, the way a throat does it. Each cycle of the note fires two
+// short sine bursts, one at each of the vowel's two formant frequencies,
+// and lets them die away before the next cycle (VOSIM, or a Casio CZ's
+// "resonance" wave). The pitch is how often the bursts come; the vowel is
+// what frequency they ring at, and that stays put while the pitch moves,
+// which is why it reads as a voice and not as a filter sweep.
+//
+// It drifts a -> e -> i -> o -> u and round again, each note starting on
+// a vowel picked by its pitch, with a vibrato that comes in after the
+// attack.
+//
+//   run("oscdemo") plays it. Or at the prompt:
+//   cc.osc("examples/osc.c"); v = cc.voice(); v.send(note=48, vel=1)
+
+enum { VOWELS = 5 };
+
+// first and second formant of vowel k, in Hz (a bass singing)
+int f1(int k) {
+    if (k == 0) return 730;       // a  "father"
+    if (k == 1) return 530;       // e  "bed"
+    if (k == 2) return 270;       // i  "see"
+    if (k == 3) return 570;       // o  "saw"
+    return 300;                   // u  "too"
+}
+
+int f2(int k) {
+    if (k == 0) return 1090;
+    if (k == 1) return 1840;
+    if (k == 2) return 2290;
+    if (k == 3) return 840;
+    return 870;
+}
+
+// a formant in Hz as a ratio to the note, 8.8 fixed point, never under 1
+int ratio(int hz, int note_hz4) {
+    int r = (hz << 12) / note_hz4;
+    if (r < 256) r = 256;
+    return r;
+}
+
+int render(int *buf, int frames, int *p) {
+    int ph = p[P_STATE];              // our own phase: the vibrato bends it
+    int vib = p[P_STATE + 1];         // vibrato phase
+    int pos = p[P_STATE + 2];         // where we are in a-e-i-o-u, 16.16
+    int amp = p[P_AMP0];
+    int step = p[P_STEP];
+
+    if (p[P_NOTE_ON]) {
+        ph = 0;
+        vib = 0;
+        // a different starting vowel for each note of a chord
+        pos = ((((p[P_NOTE] >> 8) & 127) * 3) % VOWELS) << 16;
+    }
+
+    // the vowel we are between, and how far across
+    int k = pos >> 16;
+    int k2 = k + 1;
+    if (k2 >= VOWELS) k2 = 0;
+    int mix = (pos >> 8) & 255;
+    int hz1 = f1(k) + (((f1(k2) - f1(k)) * mix) >> 8);
+    int hz2 = f2(k) + (((f2(k2) - f2(k)) * mix) >> 8);
+
+    int note_hz4 = p[P_FREQ] >> 12;   // Hz << 4
+    if (note_hz4 < 1) note_hz4 = 1;
+    int r1 = ratio(hz1, note_hz4);
+    int r2 = ratio(hz2, note_hz4);
+
+    // vibrato depth grows over the first half second, to about 0.6%
+    int depth = p[P_T] >> 7;
+    if (depth > 180) depth = 180;
+
+    for (int i = 0; i < frames; i++) {
+        int m = (ph >> 12) & 0xfffff;         // how far through this cycle, 20 bits
+        int w = 65535 - (m >> 4);             // the burst dies away across it
+        w = (w * (w >> 1)) >> 15;             // ...squared, so it dies sooner
+        int a = isin(fxmul(m, r1, 12));       // the formant restarts each cycle
+        int b = isin(fxmul(m, r2, 12));
+        int s = fxmul(a + (b >> 1), w, 16);
+        buf[i] = fxmul(s, amp, 16);             // a + b/2 peaks at 1.5
+        ph += step + fxmul(step >> 8, isin(vib >> 16) * depth, 22);
+        vib += 535000;                        // 5.5 Hz
+        amp += p[P_AMP_INC];
+    }
+
+    pos += (frames * 5) >> 1;                 // a vowel every 0.6 s or so
+    if (pos >= (VOWELS << 16)) pos -= (VOWELS << 16);
+
+    p[P_STATE] = ph;
+    p[P_STATE + 1] = vib;
+    p[P_STATE + 2] = pos;
+    return 0;
+}
+"""
+
+# What the machine leaves in the drawer for people to read and change:
+# examples/<name>. effect.c and shader.c are the starters under names
+# of their own, so an edit to an example never changes what "your C" or
+# cc.effect() is running.
+EXAMPLES = (("osc.c", VOWELS), ("shader.c", SHADER), ("effect.c", EFFECT))
+EXAMPLES_DIR = "examples"
+
+
 def ensure(path, text):
     """Write a starter program there unless something already is."""
     try:
@@ -156,6 +267,48 @@ def ensure(path, text):
     except Exception:
         pass
     return True
+
+
+def _examples_path():
+    import fs
+    return fs.root() + EXAMPLES_DIR
+
+
+def examples():
+    """Write the example programs into examples/ in the user's drawer,
+    ONCE: only when the folder is not there. So somebody who deletes one
+    file, or changes it, is left alone, and deleting the folder brings
+    the set back at the next boot. Called from boot; returns the folder,
+    or None where the drawer could not be written."""
+    d = _examples_path()
+    try:
+        os.stat(d)
+        return d
+    except OSError:
+        pass
+    try:
+        os.mkdir(d)
+        for name, text in EXAMPLES:
+            with open(d + "/" + name, "w") as f:
+                f.write(text)
+        import fs
+        fs.sync()
+    except Exception:           # a read-only drawer costs the examples
+        return None
+    return d
+
+
+def example(name):
+    """The path of one example, written back first if it has gone: an
+    app that plays an example must find it whatever was deleted."""
+    d = _examples_path()
+    try:
+        os.stat(d)
+    except OSError:
+        os.mkdir(d)
+    path = d + "/" + name
+    ensure(path, dict(EXAMPLES)[name])
+    return path
 
 
 def stamp(path):

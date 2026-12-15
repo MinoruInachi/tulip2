@@ -241,6 +241,9 @@ module("lifetv.py", base_path=APPS)
 # Klondike and Golf, with Kenney's deck baked into one atlas
 module("solitaire.py", base_path=APPS)
 module("card_assets.py", base_path=GEN)
+# a choir sung by examples/osc.c, an oscillator in C compiled on the
+# machine (python/cc.py writes the example into the drawer)
+module("oscdemo.py", base_path=APPS)
 # node.tween() demonstrated: four eases racing, drift+fade on one node,
 # a pulsing scale, and ui.tween for a value no node carries. The four
 # animals (Kenney CC0, assets/tweens) are baked by
