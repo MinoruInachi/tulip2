@@ -2,17 +2,11 @@
 
     python3 tools/gen_kenney3d_index.py [path-to-kenney-repo-checkout]
 
-TWO SOURCES, ONE INDEX. The kenney COLLECTION is shorepine/kenney's
-`3d/` tree (every kit's .glb with its textures beside it), walked from
-a LOCAL checkout (default build/kenney-repo) and stripped exactly as
-the service will strip it at serve time. Everything under
-`server/collections/<name>/` is a LOCAL collection — models the service
-serves from its own disk rather than fetching (bigball is the first:
-1,703 everyday objects with embedded textures, private on purpose —
-their provenance is a commercial game, so they never go in the public
-repo; tulip2 is private and the deploy image carries them). Local
-collections are stored ALREADY STRIPPED, so their bytes here are their
-served bytes verbatim.
+The source is shorepine/kenney's `3d/` tree (every kit's .glb with its
+textures beside it), walked from a LOCAL checkout (default
+build/kenney-repo) and stripped exactly as the service will strip it at
+serve time. The `coll` column says which collection a model came from;
+kenney is the only one.
 
     server/kenney3d_index.tsv   path  tris  bytes  kit  coll  id
 
@@ -33,7 +27,6 @@ import assetid                                        # noqa: E402
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVER = os.path.join(HERE, "server")
 OUT = os.path.join(SERVER, "kenney3d_index.tsv")
-COLLECTIONS = os.path.join(SERVER, "collections")
 
 
 def existing_ids():
@@ -94,29 +87,8 @@ def kenney_rows(repo):
         print("%-24s %4d models" % (kit, n))
 
 
-def local_rows():
-    if not os.path.isdir(COLLECTIONS):
-        return
-    for coll in sorted(os.listdir(COLLECTIONS)):
-        cdir = os.path.join(COLLECTIONS, coll)
-        if not os.path.isdir(cdir):
-            continue
-        n = 0
-        for f in sorted(os.listdir(cdir)):
-            if not f.endswith(".glb"):
-                continue
-            with open(os.path.join(cdir, f), "rb") as fh:
-                data = fh.read()          # stored stripped; measure as-is
-            js, b = read_glb(data)
-            assert js["meshes"] and b, f
-            yield ("3d/%s/%s" % (coll, f), tri_count(js), len(data),
-                   coll, coll)
-            n += 1
-        print("%-24s %4d models (local collection)" % (coll, n))
-
-
 def main(repo):
-    rows = list(kenney_rows(repo)) + list(local_rows())
+    rows = list(kenney_rows(repo))
     if not rows:
         sys.exit("nothing to index")
     dupes = len(rows) - len({r[0] for r in rows})

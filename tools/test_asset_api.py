@@ -553,36 +553,25 @@ except Exception as e:                              # noqa: BLE001
     print("model bytes half skipped (offline?): %s" % e)
 
 # ---- collections and model ids ----------------------------------------
-# The bigball collection is served from the deploy's own disk; models
-# draw ids from the same well as the sprites.
-d = c.get("/api/assets/search", params={"q": "spatula", "kind": "3d"}).json()
-_bb = next((h for h in d["hits"] if h.get("coll") == "bigball"), None)
-check("the bigball collection is indexed", _bb is not None,
-      str(d["hits"][:1]))
-check("...and a model carries an id and a collection",
-      _bb and _bb.get("id") and assets.assetid.looks_like_id(_bb["id"]),
-      str(_bb))
+# Models draw ids from the same well as the sprites.
+d = c.get("/api/assets/search", params={"q": "pizza", "kind": "3d"}).json()
+_m = next((h for h in d["hits"] if h["path"] == "3d/food/pizza.glb"), None)
+check("a model carries an id and a collection",
+      _m and _m.get("coll") == "kenney"
+      and assets.assetid.looks_like_id(_m.get("id") or ""), str(_m))
 d2 = c.get("/api/assets/search",
-           params={"q": "bigball food", "kind": "3d"}).json()
+           params={"q": "kenney pizza", "kind": "3d"}).json()
 check("a collection name is a search term",
-      d2["hits"] and all(h["coll"] == "bigball" for h in d2["hits"]),
-      str([h.get("coll") for h in d2["hits"][:3]]))
+      d2["total"] and d2["total"] == d["total"],
+      "%s vs %s" % (d2["total"], d["total"]))
 d3 = c.get("/api/assets/search",
-           params={"q": _bb["id"], "kind": "3d"}).json()
+           params={"q": _m["id"], "kind": "3d"}).json()
 check("a model id is an answer, not a query",
-      d3["total"] == 1 and d3["hits"][0]["path"] == _bb["path"],
+      d3["total"] == 1 and d3["hits"][0]["path"] == _m["path"],
       str(d3["hits"][:1]))
-w, _bad = assets.parse_manifest(_bb["id"])
+w, _bad = assets.parse_manifest(_m["id"])
 check("...and a manifest line can name a model by id",
-      w == [(_bb["name"] + ".glb", _bb["path"], 0)], str(w))
-glb = c.get("/api/assets/glb", params={"path": _bb["path"]})
-check("a local-collection model serves from disk",
-      glb.status_code == 200 and glb.content[:4] == b"glTF"
-      and len(glb.content) == _bb["bytes"], str(glb.status_code))
-check("...and its manifest label came along",
-      "spatula" in (assets.labels().get("3d/bigball/0001_Spatula.glb")
-                    or ""), str(assets.labels().get(
-                        "3d/bigball/0001_Spatula.glb")))
+      w == [(_m["name"] + ".glb", _m["path"], 0)], str(w))
 
 # THE VERDICT GOES LAST, and it used to go in the middle — so every
 # check appended below it (the `animated` filter, the exact-NAME rule,

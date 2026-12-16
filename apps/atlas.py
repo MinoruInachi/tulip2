@@ -551,7 +551,7 @@ def got_glbs(r):
     for path, b64 in (d.get("glbs") or {}).items():
         try:
             data = binascii.a2b_base64(b64)
-            # textured: bigball's painted detail lives inside faces,
+            # textured: a painted model's detail lives inside faces,
             # and a one-shot tile render can afford the per-pixel path
             m = surfer.mesh(data, None, True)
             img = surfer.image_new(TILE, TILE, 0, True)

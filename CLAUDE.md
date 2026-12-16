@@ -1947,7 +1947,7 @@ Four decisions, each load-bearing:
   tiles and inspector both; `art.mesh(name, textured=True)` for an
   app): surfer's default flat load samples the texture ONCE per face at
   the UV centroid — exact for Kenney's palette kits, and exactly wrong
-  for bigball's painted models, whose eyes and kanji are texels inside
+  for painted models, whose eyes and lettering are texels inside
   a face and shipped rendering as faceless clay (reported from the
   bench against a web viewer of the same files). The flag keeps the
   texture resident and samples per pixel; a Kenney model looks the
@@ -1992,22 +1992,14 @@ Four decisions, each load-bearing:
   the app's background). It also says 3D is only for requests that ASK
   for it.
 
-**Collections, and where each one lives.** Every model row carries its
-COLLECTION (`kenney` — the 49 kits; `bigball` — 1,703 everyday objects
-with embedded textures), a collection name is a search term (`3d
-bigball food`), and **every model has a five-character id from the
-sprites' own well** (assetid, probed against all 48,192 sprite ids —
-one namespace, so "use 5KT6H" is unambiguous whichever library it
-names; ids resolve in the model search, in a manifest line, and in
-friend's text search without a `3d` term, and atlas prints them in the
-cell's green slot). bigball is a LOCAL collection: its provenance is a
-commercial game, so it must NEVER go in the public shorepine/kenney
-repo — the stripped files live in this private repo under
-`server/collections/bigball/` (23 MB in the deploy image) and
-`fetch_model` serves them from disk. Its labels came free from the
-set's own manifest of names. A new local collection is a folder of
-stripped .glb under server/collections/ plus a re-run of
-gen_kenney3d_index; a new public one goes in the kenney repo.
+**Every model has a five-character id from the sprites' own well**
+(assetid, probed against all 48,192 sprite ids: one namespace, so an id
+is unambiguous whichever library it names; ids resolve in the model
+search, in a manifest line, and in friend's text search without a `3d`
+term, and atlas prints them in the cell's green slot). Every row also
+carries its COLLECTION, which is a search term; `kenney` (the 49 kits)
+is the only one. A new one goes in the kenney repo, so nothing here
+serves art this repo may not publish.
 
 `art.mesh(name)` in python/art.py loads and caches by the images' own
 rules — resolved path, sig-checked, superseded handles never destroyed,

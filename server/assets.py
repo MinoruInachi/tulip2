@@ -355,9 +355,8 @@ def find_models(query: str, limit: int = MAX_HITS,
     lmap = labels()
     for row in models_load():
         # A TERM MATCHES THE PATH, THE LABEL, **OR THE COLLECTION** —
-        # the sprites' rule plus the collections column: `bigball
-        # spatula` narrows to the collection, and `kenney tree` works
-        # even though no kenney path contains the word.
+        # the sprites' rule plus the collections column, so `kenney
+        # tree` works even though no path contains the word.
         low = row[0].lower()
         lab = lmap.get(row[0], "")
         if all(t in low or t in lab or t == row[4] for t in terms):
@@ -387,16 +386,6 @@ def fetch_model(path: str) -> bytes:
     missing PNG costs a flat-coloured model and not a 500."""
     if not model_exists(path):
         raise KeyError(path)
-    # A LOCAL COLLECTION IS SERVED FROM THE DEPLOY'S OWN DISK — stored
-    # already stripped, so this read IS the served bytes. bigball is why
-    # the branch exists: its provenance is a commercial game, so it
-    # never goes in the public repo the kenney collection fetches from;
-    # this repo is private and the image carries the 23 MB.
-    parts = path.split("/")
-    if len(parts) == 3:
-        local = HERE / "collections" / parts[1] / parts[2]
-        if local.is_file():
-            return local.read_bytes()
     key = "glb_" + re.sub(r"[^A-Za-z0-9._-]", "_", path)
     cached = CACHE / key
     if cached.is_file():
@@ -1038,7 +1027,7 @@ def parse_manifest(text: str) -> tuple[list[tuple[str, str, int]], list[str]]:
                 by_id = id_path(path)
                 if not by_id:
                     # ...or a MODEL's id: the column spans both
-                    # libraries, so "use 5KT6H" resolves wherever the
+                    # libraries, so "use Z8PC9" resolves wherever the
                     # asset lives.
                     m = model_id_path(path)
                     if m:
@@ -1247,13 +1236,11 @@ ONE line here and three scales, and the code is the same either way:
 You do not have to know which kind you got, and must not ask for the
 same path twice to get two sizes of it.
 
-3D MODELS: there is a second library — 6,515 low-poly glTF models in
-two COLLECTIONS: kenney's 49 kits (castles, dungeons, nature, food,
-space stations, vehicles, weapons, city kits) and bigball, 1,703
-everyday objects (spatulas, phones, food, furniture, street junk).
-Search it by putting `3d` in the query — `search_assets("3d coin")`,
-`search_assets("3d spatula")` — and a collection name is a search term
-(`3d bigball food`). Every model has a five-character id like the
+3D MODELS: there is a second library — 4,812 low-poly glTF models in
+kenney's 49 kits (castles, dungeons, nature, food, space stations,
+vehicles, weapons, city kits). Search it by putting `3d` in the query —
+`search_assets("3d coin")`, `search_assets("3d pizza")`. Every model has
+a five-character id like the
 sprites do, printed by atlas and by this search; an id in an assets
 block or a search resolves to its model. Only use 3D when the request
 ASKS for it — a request for a sprite means the 2D library.
@@ -1348,12 +1335,10 @@ TOOL = {
                     "rather than downscaling a 512px sprite to 16 and "
                     "getting mush.\n"
                     "3D MODELS: put `3d` in the query to search the "
-                    "second library instead — 6,515 low-poly glTF "
-                    "models: kenney's 49 kits (castles, dungeons, "
-                    "nature, food, vehicles, weapons) plus the bigball "
-                    "collection, 1,703 everyday objects. '3d coin', "
-                    "'3d spatula', '3d bigball food' — a collection "
-                    "name is a search term, and every model has a "
+                    "second library instead — 4,812 low-poly glTF "
+                    "models in kenney's 49 kits (castles, dungeons, "
+                    "nature, food, vehicles, weapons): '3d coin', "
+                    "'3d pizza'. Every model has a "
                     "five-character id exactly like the sprites. Only "
                     "when the request asks for 3D; a sprite request "
                     "means the 2D library."),

@@ -379,7 +379,7 @@ def mesh(name, recolor=None, palette=None, tolerance=24, key=None,
     when the square cannot be seen.
 
     `textured=True` samples the model's texture per PIXEL instead of
-    once per face — for painted models (bigball's everyday objects)
+    once per face — for painted models
     whose detail lives inside a face, where the flat load collapses
     every face to one color. It keeps the texture in memory for the
     mesh's lifetime and renders slower; a palette-textured Kenney
