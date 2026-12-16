@@ -1187,6 +1187,18 @@ def _drop_user_modules():
         del sys.modules[nm]
 
 
+# (exception, app name) of the last launch that threw.
+_failed = [None]
+
+
+def failed_launch(e):
+    """The app whose LAUNCH raised `e`, or None. The host's crash handler
+    asks, because the app on screen then is only whoever was in front
+    when the launcher was tapped, and it did nothing wrong."""
+    f = _failed[0]
+    return f[1] if f is not None and f[0] is e else None
+
+
 def _launch(name):
     """Run an app's code: a folder's main.py, or a plain module.
 
@@ -1217,8 +1229,25 @@ def _launch(name):
     import synth
     _owning[0] = True
     prev = synth.owner(_OWNING)
+    before = list(apps())
     try:
         _launch_import(name)
+    except Exception as e:
+        # NOTHING HALF-BUILT STAYS. A UIScreen registers itself when it
+        # is constructed, so an app whose build() threw was already on
+        # the bar, and the first frame it was given threw again. Its
+        # hooks are dropped first: they belong to an app that was never
+        # finished, and one could refuse the quit.
+        _failed[0] = (e, name)
+        for dead in list(apps()):
+            if dead in before:
+                continue
+            dead.quit_cb = dead.deactivate_cb = None
+            try:
+                dead.quit()
+            except Exception as e2:           # noqa: BLE001
+                sys.print_exception(e2)
+        raise
     finally:
         _owning[0] = False
         synth.owner(prev)

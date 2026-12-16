@@ -103,6 +103,11 @@ def frozen_modules():
     return {"shared": shared, "device": device - shared}
 
 
+_ART_IMPORT = re.compile(
+    r"^\s*(?:import|from)\s+(\w+_(?:assets|models|sounds|patches|icons))\b",
+    re.M)
+
+
 def is_app_source(name):
     """The same question is_app() asks, on the file: does it follow the
     protocol? A frozen module that is NOT an app (editor.py is two lines
@@ -176,6 +181,22 @@ def main():
                 "%s is a frozen app but is in neither ui.FROZEN_MODULES nor "
                 "ui.DEVICE_MODULES — it cannot be imported by name on a "
                 "frozen target" % name)
+
+    # ---- and the ART an app imports ----
+    # The desktop has surfer's examples and build/gen on sys.path, so an
+    # unfrozen picture module is found there and missing everywhere else.
+    # pulse shipped broken that way when space_assets left with `space`.
+    for name in sorted(froz):
+        p = os.path.join(REPO, "apps", name + ".py")
+        if not os.path.isfile(p):
+            continue
+        with open(p, encoding="utf-8") as f:
+            src = f.read()
+        for dep in sorted(set(_ART_IMPORT.findall(src))):
+            if dep not in shared and not (dep in device_only
+                                          and name in device_only):
+                problems.append("apps/%s.py imports %s, which no manifest "
+                                "freezes" % (name, dep))
 
     stale = sorted(n for n in names if n not in froz)
     if stale:

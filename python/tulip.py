@@ -2432,7 +2432,12 @@ def main():
         scr = ui.current()
         who = None
         what = None
-        if scr is not None and scr is not repl_screen:
+        failed = ui.failed_launch(e)
+        if failed is not None:
+            # A LAUNCH that threw: ui has already put the half-built app
+            # away, and the app on screen is an innocent bystander.
+            who = what = failed
+        elif scr is not None and scr is not repl_screen:
             who = scr.name
             # The FOLDER name, not the bar's: a repair opens a folder,
             # and the bar has de-duplicated a second instance to

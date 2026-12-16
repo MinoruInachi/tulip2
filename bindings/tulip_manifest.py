@@ -259,6 +259,9 @@ module("forest.py", base_path=APPS)
 module("forest_assets.py", base_path=EX)
 # A8 tint colour cycling, on the hardware's one-entry palette
 module("pulse.py", base_path=APPS)
+# ...whose ship is in here and whose trees are in forest_assets. Dropped
+# once with the `space` app, and pulse crashed on every frozen build
+module("space_assets.py", base_path=EX)
 module("padtest.py", base_path=APPS)
 # the factory hardware test: every jack, the screen, touch, USB
 module("hwtest.py", base_path=APPS)
