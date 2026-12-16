@@ -13,8 +13,7 @@ freecadcmd render.py    # preview pictures into out/view_*.png
 `freecadcmd` is `/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd`. Every size is a
 parameter at the top of `case.py`. Outside: 228.9 x 191.6 x 24.5 mm, which fits a 256 mm bed.
 
-`elecrow_tulip2_2026-10-12.step` (69 MB, not committed) is Elecrow's model from Wilson's email of
-2026-10-13. The LCD's position comes from the earlier 2026-10-09 assembly, which is the only one
+`elecrow_tulip2_2026-10-12.step` (69 MB, not committed) is Elecrow's model of the board. The LCD's position comes from the earlier 2026-10-09 assembly, which is the only one
 with the LCD in it.
 
 ## Measured on the sample (2026-12-11)

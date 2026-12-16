@@ -1,8 +1,7 @@
 """elecrow_lowbat -- reproduce Elecrow's low-battery supply failure.
 
-Wilson, 2026-11-18: "when the battery voltage drops below 3.8 V ... the
-MT2492 at U22 stops working, and the inductor at U18 produces audible
-whining." U22 makes +3V3 for the audio section's DIGITAL side (PCM9211,
+Below about 3.8 V of battery the MT2492 at U22 stops working and the
+inductor at U18 whines. U22 makes +3V3 for the audio section's DIGITAL side (PCM9211,
 PCM5101 DVDD, H11L1, the GP8413's logic); U18 (HX3608) boosts VSYS to
 13.5 V for the +/-12 V analog rails under the line and CV stages. This
 app runs the board from its battery with both loaded and says, once a

@@ -43,7 +43,6 @@ does this too) that the board drops into.
 
 ## Board changes this needs
 
-Requested in [`elecrow_rev2_requests.md`](elecrow_rev2_requests.md) §4:
 - a 6-pin case connector on the bottom edge (I2C, 3V3, GND, INT on
   GPIO52, AUX on GPIO51)
 - the microSD slot opening on a side edge instead of under the right
@@ -86,8 +85,7 @@ So the plate mounts it **in front of** the rails:
   That's a later option.
 - **Power.** A small adapter board behind the plate: a standard 10/16-pin
   Eurorack header, then a +12 V to 5 V buck (~0.5 A is plenty), through a
-  slot in the plate into the board's 5V_EXT input
-  (`elecrow_rev2_requests.md` §4.6). The board already makes its own
+  slot in the plate into the board's 5V_EXT input. The board already makes its own
   ±12 V for CV from 5 V, so it needs nothing else from the bus.
 - **Depth behind the rails.** Only the adapter, ~25 mm, so it fits any
   case including skiffs.
