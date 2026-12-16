@@ -24,12 +24,14 @@ says so.
 - [An app's pictures and icon](#an-apps-pictures-and-icon)
 - [Drawing](#drawing)
 - [Images and shapes](#images-and-shapes)
+- [3D models](#3d-models)
 - [Opacity, fades and tweens](#opacity-fades-and-tweens)
 - [Hitboxes](#hitboxes)
 - [Fonts and text](#fonts-and-text)
 - [Widgets](#widgets)
 - [Input](#input)
 - [Sound](#sound)
+- [C on the machine](#c-on-the-machine)
 - [Looking at the audio](#looking-at-the-audio)
 - [MIDI](#midi)
 - [Slow work: tasks](#slow-work-tasks)
@@ -38,7 +40,7 @@ says so.
 - [Fetching things](#fetching-things)
 - [Settings](#settings)
 - [Screenshots](#screenshots)
-- [Hardware only: USB gadget, CV and gate](#hardware-only-usb-gadget-cv-and-gate)
+- [Hardware only](#hardware-only)
 - [Building and testing](#building-and-testing)
 - [The apps that ship](#the-apps-that-ship)
 - [Still to come](#still-to-come)
@@ -78,7 +80,7 @@ no close box because there is nothing to quit to.
 | `share` / `unshare` | hardware only: lend the SD card to a computer on the USB port, and take it back |
 | `format_sd` | hardware only: erase the SD card and make it FAT32. Bare, it explains; `format_sd("erase")` does it. Also a button in settings, under Devices |
 
-`midi` is imported at the prompt too.
+`tulip`, `amy` and `midi` are imported at the prompt already.
 
 ### The screen
 
@@ -149,7 +151,7 @@ the console says what arrived.
 ## The editor
 
 `edit` opens **tulip-pye**, a fork of robert-hh's Micropython-Editor
-with syntax colouring, a toolbar and a file dialog.
+with syntax colouring for Python and C, a toolbar and a file dialog.
 
 ![editor](img/editor.png)
 
@@ -373,8 +375,19 @@ class Myterm(ui.App):
         self.ui.retitle("prod1")   # say what this copy holds, or the bar's slots all look the same
 ```
 
-`ui.App(..., game=True)` asks for the frame-rate lock, for games that
-want a steady rate.
+`ui.App(..., game=True)` marks a game. To run at a steady rate below 60,
+ask for it when you come to the front and hand it back when you leave:
+
+```python
+def activate(self):
+    self.hz = ui.frame_rate(30)     # the rate you actually got
+
+def deactivate(self):
+    ui.release_frame_rate()
+```
+
+Use `ui.frame_rate`, not `surfer.frame_rate`: the browser ignores the
+second one.
 
 **An app's exception quits that app, not the machine.** The traceback
 prints at the prompt, the app quits, and you are back where you were.
@@ -724,6 +737,18 @@ n.set_color(c)            # rects only: silently ignored on anything else
 n.set_text("...")         # labels
 ```
 
+A **scrollview** scrolls whatever you add to it, by drag, flick or wheel:
+
+```python
+sv = surfer.scrollview(20, 20, 300, 400)
+self.ui.add(sv)
+for i in range(50):
+    sv.add(surfer.label("row %d" % i, 0, i * 40, INK, ui.FONT_MID))
+sv.scroll_to(0, 200)
+sv.scroll_offset()        # (x, y)
+sv.fast_scroll(True)      # cheaper scrolling, when nothing is drawn on top of it
+```
+
 `hits()` is collision detection. It compares the two nodes' boxes and
 then, for sprites and filmstrips, the pixels: transparent corners don't
 collide. It works in screen coordinates and a hidden node never hits.
@@ -866,6 +891,52 @@ sp.damage()                # and repaint the sprite showing it
 
 ---
 
+## 3D models
+
+![lowpoly](img/lowpoly.png)
+
+Tulip can load a low-poly `.glb` model and draw it into an image, shaded,
+at any angle. Put `coin.glb` in your app's folder (atlas's `3d` search
+saves them there) and:
+
+```python
+import art
+
+def build(self):
+    self.coin = art.mesh("coin.glb")                        # loaded once and cached
+    self.img = self.ui.own(surfer.image_new(96, 96, True))  # with alpha
+    self.clear = bytes(len(memoryview(self.img)))
+    self.spr = surfer.sprite(self.img, 100, 100)
+    self.spr.scale = 2.0
+    self.ui.add(self.spr)
+    self.spin = 0
+
+def frame(self):
+    self.spin += 3
+    memoryview(self.img)[:] = self.clear                    # back to transparent
+    self.coin.render(self.img, 20, self.spin, 0, 44)
+    self.img.flush()
+    self.spr.damage()
+    return True
+```
+
+- `mesh.render(img, rx, ry, rz, size[, cx, cy[, cull]])`: the three
+  rotations in degrees (`rx` tilts, `ry` spins, `rz` rolls), then the
+  model's radius in pixels. It is centred in the image unless you give
+  `cx, cy`. `cull=True` skips back faces, which is faster for a closed
+  model.
+- **Render small and scale the sprite.** The cost is in the pixels you
+  render; the scaling is done by the hardware.
+- If the model only needs to turn now and then, render it only then.
+- `art.mesh("thing.glb", textured=True)` keeps a painted model's texture
+  sharp. It is slower, and makes no difference to flat-coloured models.
+- `art.mesh("car.glb", palette={...})` repaints a model's colours.
+- `surfer.mesh(glb_bytes)` is the same without the folder and the cache.
+
+`apps/lowpoly.py` and `apps/isostage.py` are worked examples.
+
+---
+
 ## Opacity, fades and tweens
 
 ```python
@@ -962,7 +1033,13 @@ f.codepoints()          # every character it has
 ![fontshow](img/fontshow.png)
 
 **Centre a label by measuring it.** A label knows its width once made:
-`x = cx - n.w // 2`.
+`x = cx - n.w // 2`. Or give it a width to wrap in and an alignment:
+
+```python
+n = surfer.label("a longer piece of text", x, y, INK, ui.FONT_SMALL)
+n.set_wrap(200)                        # wrap at 200 pixels
+n.set_align(surfer.ALIGN_CENTER)       # or ALIGN_LEFT, ALIGN_RIGHT
+```
 
 **Big chunky text is a baked image, not a bigger label.** A label can't
 scale, but text can be baked into an image and shown on a sprite, and a
@@ -1167,6 +1244,9 @@ The keyboard's pad map: arrows or WASD are the d-pad, space or Z is A,
 X is B, C is X, V is Y, Q and E are L and R. Nothing maps START or
 SELECT.
 
+**A mouse is a finger.** On the desktop and the web, and with a USB or
+Bluetooth mouse on the hardware, a click is a tap and a drag is a drag.
+
 `ui.PadCursor()` turns a d-pad into arrow keys, for a text app a
 controller should be able to drive:
 
@@ -1368,6 +1448,45 @@ synth.limits()             # oscs, voices, synths, slots, buses, pcm, block, aud
 ```
 
 [`docs/synth.md`](synth.md) is the complete reference.
+
+---
+
+## C on the machine
+
+Python can't run a loop over every pixel or every audio sample. A small C
+compiler on the Tulip can: write a `.c` file in the editor, and it compiles
+in milliseconds and runs. It works on every version of Tulip 2.
+
+![shaders](img/shaders.png)
+
+```python
+import cc
+
+p = cc.load("shader.c")        # ValueError names the file, line and reason
+p.call("shade", img, img.w, img.h, img.stride, t, params)
+
+cc.effect("effect.c")          # an audio effect, on the whole mix
+cc.effect("effect.c", bus=2)   # ...or one mixer bus
+cc.effect_off()
+
+cc.osc("osc.c")                # an AMY oscillator written in C
+v = cc.voice()                 # a four-voice synth that plays it
+v.send(note=60, vel=1)
+cc.osc_off()
+```
+
+The quickest ways in: the `shaders` app's last row, **your C**, recompiles
+`shader.c` each time you save it, and `oscdemo` plays `examples/osc.c` as a
+choir. Tulip puts an `examples/` folder in your directory with one of each
+kind.
+
+It is a small C: 32-bit integers only, no floats, structs or preprocessor.
+[C on the machine](c_cc.md) has the whole language, the function shapes
+and what an oscillator can read from AMY.
+
+On the hardware your C runs directly on the processor, so a bad pointer is
+a crash. On the desktop and the web the same mistake raises
+`RuntimeError`, so try new code there first.
 
 ---
 
@@ -1593,18 +1712,19 @@ in your user directory: plain Python you can open with `edit`.
 
 ![settings](img/settings.png)
 
-Eight tabs:
+Nine pages:
 
 | | |
 |---|---|
 | **Fonts** | the house faces |
 | **Colours** | the console and task-bar colours, screen brightness |
 | **Synth** | the master volume, and a mixer with each app's level |
+| **Startup** | the startup sound and screen, on or off |
 | **WiFi & Time** | networks, the time zone |
 | **World** | your TULIP WORLD account and public "about" |
 | **Taskbar** | which launcher folder each app goes in |
 | **Update** | is there a newer Tulip, and how to get it on this machine |
-| **Devices** | USB, the SD card, a Bluetooth keyboard, what is plugged in (mostly for the hardware) |
+| **Devices** | USB, the SD card, a Bluetooth keyboard and mouse, what is plugged in (mostly for the hardware) |
 
 Fonts apply to anything drawn after the change; colours, brightness and
 volume apply at once. Save writes the file.
@@ -1655,7 +1775,7 @@ photographs it; TULIP WORLD does that to every uploaded app.
 
 ---
 
-## Hardware only: USB gadget, CV and gate
+## Hardware only
 
 Everything in this section needs the Tulip hardware. On the desktop and
 the web these modules are missing or report that there is nothing there.
@@ -1731,6 +1851,7 @@ import gate
 gate.out(True)                 # high
 gate.pulse(10)                 # a 10 ms trigger
 gate.at(gate.ticks_ms() + 500, True)   # booked for an exact moment
+gate.clear()                   # drop everything booked, on gate and CV
 gate.read()                    # is the input high?
 gate.edges()                   # (count, time of the last) rising edges
 ```
@@ -1751,13 +1872,54 @@ milliseconds of the gate whatever the app is doing. 12 semitones a
 volt, C1 at 0 V; `scale=`, `offset=`, `high=`, `low=` and `vel=` change
 that.
 
+### Bluetooth keyboard and mouse
+
+One Bluetooth **LE** keyboard and one LE mouse. Older Bluetooth Classic
+devices, which includes many keyboards sold as "Bluetooth 5", can't
+connect. It is off until you turn it on in settings' Devices page, where
+pairing is too. From the prompt:
+
+```python
+import bt
+bt.supported()
+bt.pair()           # then hold the device's pair button
+bt.status()
+bt.devices()        # [(name, kind, address, connected), ...]
+bt.forget()         # everything; or forget("mouse")
+```
+
+Once paired, a device reconnects by itself.
+
+### The SD card
+
+A card is mounted at `/sd` at boot, and apps in it show up in the launcher.
+
+```python
+import sd
+sd.mounted()
+sd.info()           # (total, free) in bytes
+```
+
+`format_sd` at the prompt, or the button in settings, erases one.
+
+### Battery
+
+```python
+import tulip
+tulip.battery()     # {"percent": 70, "state": "charging", "charging": True, "mv": 3987, "led": 1}
+```
+
+None on a machine that has no battery to report, or for the first moment
+after the first call. `percent` is an estimate from the voltage.
+
 ---
 
 ## Building and testing
 
-The easiest way to run Tulip 2 on a Mac is the
-[app](https://tulip2-firmware.vercel.app/tulip2-macos.zip), or [in a browser](https://tulip.computer/2). To build it
-yourself:
+You don't need to build anything to write apps:
+[download Tulip 2](../README.md#get-it) for Mac, Windows or Linux, or use it
+[in a browser](https://tulip.computer/2). To build it yourself on a Mac
+([building from source](building.md) has Linux, Windows and the boards):
 
 ```
 make submodules   # once, after cloning
@@ -1798,46 +1960,49 @@ SURF_REPL_FEED=$'import x\n'   type into the on-screen REPL
 ## The apps that ship
 
 Grouped the way the launcher groups them. Many more are on TULIP WORLD,
-one tap away in the `world` app.
+one tap away in the `world` app. [Pictures of all of them](gallery.md).
 
 | | |
 |---|---|
-| **files** | a two-panel file manager |
+| **[files](img/files.png)** | a two-panel file manager |
 | **[friend](img/friend.png)** | the coding assistant: writes, runs and repairs apps (needs a TULIP WORLD account) |
-| **[settings](img/settings.png)** | the eight tabs above |
-| **world** | TULIP WORLD: shared files, a games tab with high scores, and a chat room |
+| **[settings](img/settings.png)** | the nine pages above |
+| **[world](img/world.png)** | TULIP WORLD: shared files, a games tab with high scores, and a chat room |
 | *Music* | |
 | **[amyboard](img/amyboard.png)** | the AMYboard synth panel, with a page that runs AMYboard sketches |
 | **[audioview](img/audioview.png)** | scope, waveform, spectrum and spectrogram |
 | **[gamma9001](img/gamma9001.png)** | the drum machine: 8 channels x 16 steps, with beat export |
 | **[midicontrol](img/midicontrol.png)** | ten faders and ten knobs sending MIDI CC |
 | **[midimon](img/midimon.png)** | incoming MIDI, as hex beside plain English |
-| **pattern** | a four-voice piano-roll sequencer |
-| **pedals** | the audio input through a pedalboard of effects |
+| **[pattern](img/pattern.png)** | a four-voice piano-roll sequencer |
+| **[pedals](img/pedals.png)** | the audio input through a pedalboard of effects |
 | **[tb303](img/tb303.png)** | a Roland TB-303 bass line |
 | **[voices](img/voices.png)** | Juno-6 and DX7 patches on a multitouch keyboard |
 | *Demos* | |
 | **[forest](img/forest.png)** | an elf in a scrolling forest |
-| **isostage** | an isometric platformer diorama that plays itself |
-| **lifetv** | Conway's Life, sent out as a USB camera |
-| **lowpoly** | spinning low-poly 3D models |
-| **oscdemo** | a choir sung by an oscillator written in C (`examples/osc.c`) |
+| **[isostage](img/isostage.png)** | an isometric platformer diorama that plays itself |
+| **[lifetv](img/lifetv.png)** | Conway's Life, sent out as a USB camera |
+| **[lowpoly](img/lowpoly.png)** | spinning low-poly 3D models |
+| **[oscdemo](img/oscdemo.png)** | a choir sung by an oscillator written in C (`examples/osc.c`) |
 | **[pulse](img/pulse.png)** | colour cycling with A8 tints |
-| **shaders** | procedural drawing demos and what each costs |
-| **tweens** | `node.tween()` at work |
+| **[shaders](img/shaders.png)** | procedural drawing demos and what each costs |
+| **[tweens](img/tweens.png)** | `node.tween()` at work |
 | **[widgets](img/widgets.png)** | every widget, with live readouts |
 | **[parallax](img/parallax.png)** | a scrolling shooter with music |
 | *Games* | |
-| **nes** | a NES in a window (Chase is included; drop a `.nes` in your directory) |
+| **[nes](img/nes.png)** | a NES in a window (Chase is included; drop a `.nes` in your directory) |
 | **[solitaire](img/solitaire.png)** | Klondike and Golf |
 | *Dev* | |
-| **atlas** | search the Kenney library (48k sprites, 4.8k 3D models) and save into your apps |
+| **[atlas](img/atlas.png)** | search the Kenney library (48k sprites, 4.8k 3D models) and save into your apps |
 | **[editor](img/editor.png)** | the text editor |
-| **pixie** | the pixel editor: zoom, animation cels, hitboxes |
-| **ssh** | a terminal on another computer (not on the web) |
-| **tasks** | what is running and what it costs |
+| **[pixie](img/pixie.png)** | the pixel editor: zoom, animation cels, hitboxes |
+| **[ssh](img/ssh.png)** | a terminal on another computer (not on the web) |
+| **[tasks](img/tasks.png)** | what is running and what it costs |
 | **[padtest](img/padtest.png)** | test a gamepad |
 | **[fontshow](img/fontshow.png)** | every font, and the emoji |
+| **sting** | the startup sound, with a knob for everything |
+| **hwtest** | a hardware test, one page per part of the board |
+| **cvscope**, **cvgate**, **cvnote**, **cvbench** | see, drive and time the CV and gate jacks (hardware only) |
 
 ---
 
@@ -1847,7 +2012,5 @@ one tap away in the `world` app.
   or three.
 - **Per-finger `on_touch`**: widgets are multitouch, but the Python
   callback gets one finger; read `surfer.touches()` for more.
-- **Compiled C** for audio effects and oscillators, the way tulipcc's C
-  API works.
 - **The gamma drum banks on the web**: presets 256 and up are silent in
   a browser.

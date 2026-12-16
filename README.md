@@ -1,282 +1,169 @@
-# tulip2
+# Tulip 2
 
-**The next Tulip: the "OS" and application layer.**
+**A small computer for making music, games and art in Python.** It starts
+at a Python prompt with a synthesizer, a fast graphics engine, a code
+editor, a pixel editor and a drum machine already on it. Write an app, run
+it beside the others, and share it from the same machine.
 
-tulip2 is where the [Tulip](https://tulip.computer)-like experience gets put
-together — boot, the on-screen REPL, the app model, the filesystem, settings,
-and the apps themselves. The layers underneath live in submodules:
+**[Try it in your browser](https://tulip.computer/2)** · [Download](#get-it) · [Write your first app](docs/first_app.md) · [API](docs/tulip2_api.md) · [Build the hardware](#build-the-hardware) · [Discord](https://discord.gg/TzBFkUb8pG)
 
-- **[surfer](https://github.com/shorepine/surfer)** — widgets, drawing, and
-  the MicroPython UI API. High-performance retained-mode compositor for the
-  ESP32-P4, SDL2 desktop, and the browser.
-- **[amy](https://github.com/shorepine/amy)** — the music synthesizer.
-- **[micropython](https://github.com/micropython/micropython)** — pinned at
-  v1.28.0 (first release with ESP32-P4 support).
-
-The boundary: surfer stays a UI library; anything "Tulip the computer" —
-how apps are launched and switched, what boots, what the user sees —
-belongs here.
-
-**[Your first Tulip 2 app](docs/first_app.md)** — a button, a sound
-and a sprite, explained line by line.
-
-**[The Tulip 2 API](docs/tulip2_api.md)** — everything you get from
-Python: drawing, widgets, the app model, sound, MIDI, saved data, and a
-walkthrough of [a first app](docs/hello.py). Every call in it is executed
-by `make test-api`, so the examples cannot rot.
-
-**[Tulip Friend](server/README.md)** — the API that writes Tulip apps
-([live](https://tulip-friend-production.up.railway.app/health)).
-Say "make me an app that bounces a ball" on the machine and get a folder
-you can run. It reads this repo's own apps and docs with tools rather
-than being told about the API, and it can only use art that really
-exists in Kenney's library.
-
-**[Building the bench](docs/bench_wiring.md)** — wiring a P4X EV kit into
-the machine this repo is developed against: the one jumper modification
-that USB host forces, the I2S DAC and ADC, MIDI, the shared I2C bus, and
-the AMYboard for CV. Pins are quoted from the drivers that use them.
-
-## Targets
-
-| target | status |
+| | |
 |---|---|
-| `make app` | `build/Tulip 2.app`, the desktop Tulip (`make run` builds and starts it) |
-| `make mac` | just the MicroPython binary under it |
-| `make esp32-p4x` | esp32 port, `TULIP_P4X` board — chip rev v3.x, IDF v5.5.3 |
-| `make esp32-p4` | ...and rev v1.x, IDF v5.5.1. **Images are not interchangeable** |
-| `make web` | webassembly port + surfer in a canvas (needs emscripten); `make web-run` serves it. AMY on Web Audio, Web MIDI in and out, and the whole app list bar parallax; `make test-web` boots it in a headless Chrome and fails on a traceback |
-| `make shots` | every app's screenshot, into `docs/img/` |
+| ![The Python prompt](docs/img/repl.png) | ![The gamma9001 drum machine](docs/img/gamma9001.png) |
+| ![An isometric 3D scene](docs/img/isostage.png) | ![The pixel editor](docs/img/pixie.png) |
+
+Tulip 2 runs on its own touchscreen hardware, as an app on Mac, Windows and
+Linux, and in a web browser. The same Python runs on all of them. It is open
+source, and the successor to the
+[Tulip Creative Computer](https://github.com/shorepine/tulipcc).
 
 ## Get it
 
-- **Mac**: [download Tulip 2 for macOS](https://tulip2-firmware.vercel.app/tulip2-macos.zip), unzip it and open
-  `Tulip 2.app` (Apple silicon; signed and notarized). It updates itself
-  from settings' Update tab.
-- **Browser**: [tulip.computer/2](https://tulip.computer/2).
-- **Windows** (10 and 11, x64; runs on ARM under Windows' own emulation):
-  [download the zip](https://tulip2-firmware.vercel.app/tulip2-windows.zip),
-  unzip it anywhere and run `Tulip 2\tulip2.exe`.
-- **Linux** (glibc 2.35 and later: Ubuntu 22.04, Debian 12, Fedora 36 and
-  newer): an AppImage for
-  [x86_64](https://tulip2-firmware.vercel.app/tulip2-linux-x86_64.AppImage)
-  or [arm64](https://tulip2-firmware.vercel.app/tulip2-linux-aarch64.AppImage).
-  `chmod +x` it and run it.
+| | |
+|---|---|
+| **Browser** | [tulip.computer/2](https://tulip.computer/2), nothing to install. Your files stay in the browser |
+| **Mac** | [tulip2-macos.zip](https://tulip2-firmware.vercel.app/tulip2-macos.zip): Apple silicon, macOS 15 or later. Unzip and open `Tulip 2.app` |
+| **Windows** | [tulip2-windows.zip](https://tulip2-firmware.vercel.app/tulip2-windows.zip): Windows 10 or 11, x64. Unzip and run `tulip2.exe` |
+| **Linux** | AppImage for [x86_64](https://tulip2-firmware.vercel.app/tulip2-linux-x86_64.AppImage) or [arm64](https://tulip2-firmware.vercel.app/tulip2-linux-aarch64.AppImage): Ubuntu 22.04, Debian 12, Fedora 36 or later. `chmod +x` it and run it |
 
-## Quickstart (mac, from source)
+These are always the latest build. On Windows, MIDI and the `ssh` app don't
+work yet.
+
+Then, at the prompt:
+
+```python
+run("gamma9001")     # a drum machine
+run("tb303")         # ...and a bass line: start both and they stay in time
+edit("mine.py")      # write your own; run("mine") starts it
+```
+
+ctrl+Tab switches between running apps and ctrl+Q quits the one on screen. The
+tulip button at the bottom left lists everything.
+
+## What's new since the first Tulip
+
+| | Tulip CC | Tulip 2 |
+|---|---|---|
+| **Processor** | ESP32-S3 | ESP32-P4X, two cores at 400 MHz |
+| **Memory** | 8.5 MB | 32 MB |
+| **Screen** | 1024x600, 256 colours, 30 fps by default | 1024x600, 65,536 colours, up to 60 fps |
+| **Graphics** | up to 32 sprites and a background | sprites that scale, turn and fade, vector shapes, smooth type, emoji, 3D models |
+| **Sound** | [AMY](https://github.com/shorepine/amy) | AMY, with a mixer channel and effects for every app |
+| **Speed when you need it** | Python | Python, plus a C compiler on the machine |
+| **USB** | keyboard, mouse and MIDI | those, and it plugs into a computer as a serial port, MIDI interface, sound card, SD card reader and camera |
+| **Off the hardware** | web, Mac, Linux, WSL | web, Mac, Windows, Linux |
+
+What that means when you use it:
+
+- **Apps run side by side.** Up to twelve at once, on a task bar. A drum
+  machine and a bass line in two windows share one clock, and both keep
+  playing while you write code in a third.
+- **An app that crashes only takes itself down.** You get the error at the
+  prompt and everything else keeps running.
+- **You can ask for an app.** `friend` writes Tulip apps from a
+  description, tries them, and fixes them when they break.
+- **The tools are on the machine.** Draw a sprite, search 48,000 free
+  ones, edit the code and hear the result without leaving
+  it.
+- **C when Python is too slow.** Write a shader, an audio effect or an
+  oscillator in the editor; the machine compiles it in milliseconds and
+  runs it. See [C on the machine](docs/c_cc.md).
+- **Sharing is built in.** TULIP WORLD has apps to download, a chat room
+  and high scores for every game.
+
+## Some of what's on it
+
+Every picture here is what the machine draws, saved straight from its
+screen. [See all of them](docs/gallery.md).
+
+### Make music
+
+| | |
+|---|---|
+| ![tb303](docs/img/tb303.png)<br>**tb303**: a Roland TB-303 bass line, panel and all | ![voices](docs/img/voices.png)<br>**voices**: Juno-6 and DX7 sounds on a multitouch keyboard |
+| ![amyboard](docs/img/amyboard.png)<br>**amyboard**: every knob of the synth | ![midicontrol](docs/img/midicontrol.png)<br>**midicontrol**: ten faders and ten knobs that send MIDI |
+
+### Make apps
+
+| | |
+|---|---|
+| ![friend](docs/img/friend.png)<br>**friend**: describe an app and it writes it (needs a free TULIP WORLD account) | ![editor](docs/img/editor.png)<br>**editor**: Python and C, with colour |
+| ![atlas](docs/img/atlas.png)<br>**atlas**: search Kenney's free art library and save into your app | ![shaders](docs/img/shaders.png)<br>**shaders**: procedural drawing, including one you write in C |
+
+### Play
+
+| | |
+|---|---|
+| ![parallax](docs/img/parallax.png)<br>**parallax**: a scrolling shooter with music | ![track](docs/img/world/track.png)<br>**track**: a race in a 3D diorama, from TULIP WORLD |
+| ![solitaire](docs/img/solitaire.png)<br>**solitaire**: Klondike and Golf | ![leaderboard](docs/img/world_games.png)<br>**world**: shared apps, chat and high scores |
+
+## Write an app
+
+An app is a Python file, or a folder with a `main.py` in it. This is a
+whole one:
+
+```python
+import surfer
+import ui
+
+
+class Bounce(ui.App):
+    def build(self):                    # once, as the app starts
+        self.x, self.vx = 40.0, 3.0
+        self.dot = surfer.rect(40, 60, 20, 20, surfer.rgb(255, 80, 80))
+        self.ui.add(self.dot)
+
+    def frame(self):                    # every frame, while it's on screen
+        self.x += self.vx
+        if not 0 < self.x < ui.W - 20:
+            self.vx = -self.vx
+        self.dot.x_pos = int(self.x)
+        return True
+
+
+Bounce().present()
+```
+
+- **[Your first Tulip 2 app](docs/first_app.md)**: a button, a sound and a
+  sprite, explained line by line
+- **[The Tulip 2 API](docs/tulip2_api.md)**: drawing, widgets, sound, MIDI,
+  saved data and everything else
+- **[Sound in depth](docs/synth.md)** and **[C on the machine](docs/c_cc.md)**
+
+## Build the hardware
+
+Tulip 2 hardware isn't for sale yet. You can build a prototype now from
+Espressif's ESP32-P4X Function EV Board, which comes with the touchscreen,
+plus a small audio board. [Building a Tulip 2](docs/bench_wiring.md) has the
+parts, the wiring and the firmware to flash; MIDI, CV and gate jacks are
+optional.
+
+If you want a Tulip you can buy today, that's the
+[Tulip CC](https://tulip.computer).
+
+## Build the software
 
 ```
 brew install sdl2
 git clone https://github.com/shorepine/tulip2
 cd tulip2
-make submodules   # one-time. NOT `clone --recursive` — see below
-make run          # build Tulip 2.app and start it
+make submodules      # not `git clone --recursive`
+make run
 ```
 
-You land in an on-screen MicroPython REPL. Try:
-
-```python
->>> run("gamma9001")     # or any app below — see the gallery
->>> run("amyboard")      # they run side by side; ^Tab switches
->>> edit("mine.py")      # write your own, then run("mine")
-```
-
-`run(name)` starts an app, or brings it forward if it is already open; to
-pick up an edit, quit it (`^Q`) and `run` it again. `make run-src` starts
-Tulip straight off the source tree without building the app.
-
-`make test` does exactly that headlessly (scripted REPL input + framebuffer
-screenshot) — it's the acceptance test for the whole stack.
-
-### Don't clone recursively
-
-`make submodules` (which is `tools/bootstrap.sh`) checks out the three
-submodules plus the **three** of micropython's twenty-six that a build here
-actually reads — `lib/micropython-lib`, which the frozen manifests resolve
-`require()` out of; `lib/berkeley-db-1.xx`, which the unix port names
-unconditionally; and `lib/mbedtls`, which the unix port's SSL support
-compiles. It clones bloblessly, so you pay for the revision you check out
-rather than every revision there has ever been.
-
-`--recursive` instead drags in **767 MB** of submodules for boards this repo
-does not build — renesas/fsp is 218 MB of it, btstack 107, tinyusb 52 — and
-nothing anywhere will ever compile a line of them.
-
-
-## Linux, from source
-
-```
-sudo apt install build-essential pkg-config python3 git \
-    libsdl2-dev libasound2-dev libffi-dev libfreetype-dev
-git clone https://github.com/shorepine/tulip2
-cd tulip2
-make submodules
-make run          # builds and starts it from the checkout
-```
-
-`make appimage` packages the same build as one file,
-`build/appimage/Tulip_2-<arch>.AppImage`. `make linux-appimage LINUX_ARCH=amd64`
-(or `arm64`) builds it in Docker on Ubuntu 22.04 instead, which is what
-makes it run on older distributions — an AppImage runs anywhere whose
-glibc is at least as new as the one it was built against.
-
-## Windows, from source
-
-The Windows build is cross-compiled with MinGW-w64, in Docker, from a Mac
-or a Linux machine:
-
-```
-make submodules
-make windows-zip  # build/windows/Tulip-2-windows.zip
-```
-
-The zip holds a `Tulip 2` folder with `tulip2.exe` and `SDL2.dll`; unzip
-it anywhere and double-click the exe. Your files live in
-`Documents\tulipcc2`. Networking (World, friend, atlas, updates) goes
-through Windows' own WinHTTP. `ssh` is not available on Windows, and MIDI
-is not wired up there yet.
-## Current state
-
-The application layer lives here now: boot, the on-screen REPL, the app model
-and task bar, the filesystem, settings, the editor, AMY wiring, MIDI in and
-out, and per-app saved data.
-Several apps run at once and one is on screen; `^Q` quits the one you are
-looking at and `^Tab` moves to the next. `make esp32-p4x` is the current
-board (chip rev v3.x); `make esp32-p4` still builds for the older v1.x
-silicon, and the two images are not interchangeable.
-
-## The apps
-
-Every one of these is in the launcher, and every picture below is a real
-framebuffer dump from `make shots` — the same headless path `make test`
-uses, so they cannot drift from what the machine actually draws.
-
-### friend
-
-A code-writing helper, as if it had shipped in 1990 — `friend` at the prompt,
-the way you would type `claude` in a terminal. Today it echoes you back:
-nothing is wired to a model yet.
-
-![friend](docs/img/friend.png)
-
-### tracker
-
-A Soundtracker on one textgrid: four channels, eight patterns
-
-![tracker](docs/img/world/tracker.png)
-
-### amyboard
-
-The AMYboard synth panel — every knob, per-channel, with MIDI-CC learn
-
-![amyboard](docs/img/amyboard.png)
-
-### tb303
-
-A Roland TB-303: the real panel over one AMY oscillator
-
-![tb303](docs/img/tb303.png)
-
-### gamma9001
-
-Gamma 9001, the drum machine
-
-![gamma9001](docs/img/gamma9001.png)
-
-### voices
-
-The Juno-6 and DX7 banks, and a multitouch keyboard
-
-![voices](docs/img/voices.png)
-
-### midimon
-
-Incoming MIDI as raw hex beside plain English
-
-![midimon](docs/img/midimon.png)
-
-### audioview
-
-What AMY is putting out: scope, waveform, spectrum and spectrogram, L
-and R, drawn from the render tap in `drivers/audio_tap.h`
-
-![audioview](docs/img/audioview.png)
-
-### midicontrol
-
-Ten faders and ten knobs, each one assignable to its own CC and namable
-
-![midicontrol](docs/img/midicontrol.png)
-
-### editor
-
-tulip-pye — the editor, with syntax colour and a file dialog
-
-![editor](docs/img/editor.png)
-
-### parallax
-
-A three-layer parallax shooter, frame-rate locked
-
-![parallax](docs/img/parallax.png)
-
-### rally
-
-Rally 1000 — Mille Bornes, cards drawn rather than baked
-
-![rally](docs/img/world/rally.png)
-
-### solitaire
-
-Klondike and Golf, from one Kenney atlas
-
-![solitaire](docs/img/solitaire.png)
-
-### forest
-
-A sprite camera over a baked world
-
-![forest](docs/img/forest.png)
-
-### space
-
-Sprites, transformed
-
-![space](docs/img/world/space.png)
-
-### pulse
-
-Shapes, baked at load time
-
-![pulse](docs/img/pulse.png)
-
-### paint
-
-Draw with a finger
-
-![paint](docs/img/world/paint.png)
-
-### widgets
-
-Every widget surfer exposes, each under a live readout
-
-![widgets](docs/img/widgets.png)
-
-### fontshow
-
-All 45 baked faces, with their measured metrics
-
-![fontshow](docs/img/fontshow.png)
-
-### padtest
-
-Gamepads: USB XInput and the i2c Qw/ST Pad
-
-![padtest](docs/img/padtest.png)
-
-### settings
-
-Fonts, colour and volume — a plain-Python prefs file behind it
-
-![settings](docs/img/settings.png)
-
+That is a Mac; [Building from source](docs/building.md) covers Linux,
+Windows, the web, the boards and the tests.
+
+Tulip 2 is three projects and this one:
+[surfer](https://github.com/shorepine/surfer) draws the screen,
+[AMY](https://github.com/shorepine/amy) makes the sound, and
+[MicroPython](https://micropython.org) runs the code. This repository is the
+computer they add up to: the prompt, the apps, the files, the settings and
+the hardware drivers.
+
+Questions and bug reports are welcome on
+[Discord](https://discord.gg/TzBFkUb8pG) or in
+[the issues](https://github.com/shorepine/tulip2/issues).
+
+Tulip 2 is MIT licensed. Some bundled parts have their own licences; they
+are listed in [LICENSE](LICENSE).

@@ -114,7 +114,7 @@ and publish.
 **`make shots` photographs all of it** (tools/shoot_apps.py): every
 shipped app into `docs/img/`, a few extra views (the REPL, the launcher,
 world's games and chat tabs), every worldapps/ app into
-`docs/img/world/`, and `docs/img/gallery.md`, a README-ready gallery
+`docs/img/world/`, and `docs/gallery.md`, a page of all of them,
 grouped the way the launcher is. One process per shot, in a SCRATCH
 home (`/tmp/tulipcc2`) whose settings are the defaults plus only your
 TULIP WORLD sign-in -- your drawer holds apps and ROMs that must not end
@@ -7428,14 +7428,16 @@ normally does.
 `DataTransfer`: everything above is wiring, and the bytes reaching a
 file are the easy half.
 
-**The strip also carries the DOWNLOADS** -- mac, windows, linux x86_64
-and arm64, and the Elecrow board's flashable image -- as links into
-the firmware MIRROR (`tulip2-firmware.vercel.app/<asset>`), fixed URLs
-the page never has to know a version for. The mirror and not the
-GitHub release, because the repo is private and release assets ask for
-a sign-in; release.yml redeploys the mirror with every release, so it
-is always the newest set. On the one row, at its end, because a second
-line would be taller than the 44 px the canvas reserves for the strip.
+**THE HEADER SAYS WHAT THIS IS AND CARRIES THE DOWNLOADS** (`#top`):
+a sentence, the way to GitHub and the docs, and a button each for Mac,
+Windows and Linux with the visitor's own lit. The links are fixed URLs
+into the firmware MIRROR (`tulip2-firmware.vercel.app/<asset>`), which
+release.yml redeploys with every release, so the page never names a
+version. Its measured height is `--hd`, which comes out of the canvas
+calc the way the strip's 44 px does, so nothing has to scroll. It gives
+the room back where the machine needs it: gone under `?play=0` and
+`?fit=1`, while the virtual pad or the soft keyboard is up, and on a
+phone in landscape once the machine has started.
 
 **MIDI ports and the microphone are the page's business, not Tulip's**,
 so `bindings/tulip2/web/index.html` draws a strip under the canvas: two

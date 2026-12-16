@@ -7,9 +7,8 @@ forty lines, and every one of them is explained below.
 
 ## 1. Start Tulip
 
-Open the Tulip 2 app on your Mac ([download it](https://tulip2-firmware.vercel.app/tulip2-macos.zip)), or go to
-[tulip.computer/2](https://tulip.computer/2) in a browser, or start
-`tulip2.exe` on Windows or the AppImage on Linux. You land at a Python
+Go to [tulip.computer/2](https://tulip.computer/2) in a browser, or
+[download Tulip 2](../README.md#get-it) for Mac, Windows or Linux and open it. You land at a Python
 prompt.
 
 ## 2. Make a folder for your app

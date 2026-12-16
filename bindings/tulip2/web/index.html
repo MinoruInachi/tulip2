@@ -22,7 +22,10 @@
      you are trying to TAP is only ever an accident. -->
 <meta name="viewport" content="width=device-width, initial-scale=1,
       maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Tulip 2</title>
+<title>Tulip 2: a small computer for music, games and art in Python</title>
+<meta name="description" content="Tulip 2 is a small computer for making
+      music, games and art in Python. Use it in your browser, or download it
+      for Mac, Windows and Linux. Open source.">
 <style>
   /* THE VIEWPORT IS `dvh`, NOT `vh`, AND ON A PHONE THAT IS THE WHOLE
      BUG. On iOS Safari `100vh` is the LARGE viewport -- the height the
@@ -46,6 +49,7 @@
     --sab: env(safe-area-inset-bottom, 0px);
     --sal: env(safe-area-inset-left, 0px);
     --sar: env(safe-area-inset-right, 0px);
+    --hd: 0px;                       /* the header, measured by its script */
     --hw: 44px;                      /* room kept for the hardware strip */
     --pad: 0px;                      /* room kept for the virtual pad */
     --pads: 0px;                     /* ...or beside it, each side */
@@ -62,7 +66,7 @@
          /* viewport-fit=cover puts the page UNDER the notch, so the
             insets are what keeps the machine clear of it -- in landscape
             the Dynamic Island is beside the canvas, not above it */
-         padding: var(--sat) var(--sar) var(--sab) var(--sal);
+         padding: calc(var(--sat) + var(--hd)) var(--sar) var(--sab) var(--sal);
          box-sizing: border-box;
          height: 100vh;
          height: 100dvh; }
@@ -102,17 +106,17 @@
            image-rendering: pixelated;
            width: min(calc(100vw - var(--sal) - var(--sar)
                            - 2 * var(--pads)),
-                      calc((100vh - var(--hw) - var(--pad)
+                      calc((100vh - var(--hd) - var(--hw) - var(--pad)
                             - var(--sat) - var(--sab))
                            * var(--cw) / var(--ch)));
            width: min(calc(100dvw - var(--sal) - var(--sar)
                            - 2 * var(--pads)),
-                      calc((100dvh - var(--hw) - var(--pad)
+                      calc((100dvh - var(--hd) - var(--hw) - var(--pad)
                             - var(--sat) - var(--sab))
                            * var(--cw) / var(--ch)));
            height: auto; aspect-ratio: var(--cw) / var(--ch);
            touch-action: none; }   /* no double-tap zoom over the machine */
-  #status { position: fixed; top: 8px; left: 12px; color: #78808f;
+  #status { position: fixed; top: calc(var(--sat) + var(--hd) + 8px); left: 12px; color: #78808f;
             font: 13px system-ui; }
   /* The strip under the canvas is the browser's own business — MIDI
      ports and the microphone are things only the page can ask for — so
@@ -219,7 +223,7 @@
      sheet off it is seamless. Shown from page load with the loading
      line; the button appears once the machine is up. ?play=0 skips it
      for an embed that wants the machine at once. */
-  #play { position: fixed; inset: 0; z-index: 30; background: #0a0810;
+  #play { position: fixed; inset: calc(var(--sat) + var(--hd)) 0 0 0; z-index: 30; background: #0a0810;
           display: flex; flex-direction: column; align-items: center;
           justify-content: center; gap: 18px; color: #b8c0cf;
           font: 15px system-ui; cursor: pointer; }
@@ -234,17 +238,73 @@
   #hw select { background: #1b1e26; color: #b8c0cf; border: 1px solid #333844;
                border-radius: 4px; padding: 3px 6px; max-width: 320px; }
   #hw label { display: flex; gap: 5px; align-items: center; }
-  /* The downloads: the same machine for a desk, off the firmware
-     MIRROR (tulip2-firmware.vercel.app, which release.yml redeploys
-     with the newest set on every release) rather than the GitHub
-     release, whose assets sit behind a sign-in while the repo is
-     private. Names are fixed per target, so the page never names a
-     version. They ride the one row, at its end, for the row's own
-     reason: a second line would be taller than the 44px the canvas
-     calc reserves. */
-  #dl { color: #78808f; }
-  #dl a { color: #b8c0cf; text-decoration: none; border-bottom: 1px solid #333844; }
-  #dl a:hover { color: #dbe4f5; border-bottom-color: #b8c0cf; }
+  /* THE HEADER: what this is, the downloads, and the way to GitHub, for
+     somebody who has followed a link and never heard of it. It is FIXED
+     to the top and its measured height is --hd, which comes out of the
+     canvas the way the strip's does, so the machine, the header and the
+     strip always fit the window together and nothing has to scroll. The
+     play sheet starts under it, so it can be read and clicked before
+     anything is started.
+
+     It gives its room back wherever the machine needs it more: `?play=0`
+     and `?fit=1` (an embed, and somebody who wants their whole screen)
+     have none, the virtual pad and the soft keyboard put it away, and a
+     phone on its side loses it once the machine starts.
+
+     The downloads come off the firmware MIRROR
+     (tulip2-firmware.vercel.app), which release.yml redeploys with the
+     newest set on every release. Names are fixed per target, so the page
+     never names a version. */
+  #top { position: fixed; top: 0; left: 0; right: 0; z-index: 32;
+         display: flex; flex-wrap: wrap; align-items: center;
+         justify-content: center; gap: 14px 36px; box-sizing: border-box;
+         padding: calc(var(--sat) + 14px) calc(var(--sar) + 20px) 14px
+                  calc(var(--sal) + 20px);
+         background: #1a1526; border-bottom: 1px solid #352b4d;
+         color: #cfc8de; font: 15px/1.45 system-ui; }
+  body.bare #top, body.pad #top, body.kbd #top { display: none; }
+  #top a { color: #d9b8ff; }
+  #about { display: flex; gap: 16px; align-items: center;
+           flex: 1 1 420px; max-width: 660px; }
+  #about > svg { flex: none; width: 64px; height: 64px; }
+  #about h1 { margin: 0; color: #fff; font: 700 24px/1.2 system-ui; }
+  #about p { margin: 3px 0 5px; }
+  #about nav { display: flex; flex-wrap: wrap; gap: 2px 18px; }
+  #get { flex: 0 1 auto; }
+  #get h2 { margin: 0 0 7px; color: #fff; text-align: center;
+            font: 650 15px/1.2 system-ui; }
+  #get .row { display: flex; gap: 10px; }
+  #get .dl { display: block; box-sizing: border-box; min-width: 128px;
+             padding: 9px 16px 10px; border-radius: 10px; color: #fff;
+             background: #3a2f57; border: 1px solid #5b4a85;
+             text-decoration: none; text-align: center;
+             font: 12px/1.3 system-ui; }
+  #get .dl b { display: block; font: 650 18px/1.3 system-ui; }
+  #get .dl:hover { background: #4a3c70; }
+  /* the one for the machine you are reading this on */
+  #get .dl.mine { background: #7a2ce2; border-color: #a66bf5; }
+  #get .dl.mine:hover { background: #8a3cf2; }
+  #get .also { margin: 7px 0 0; font-size: 13px; text-align: center; }
+  @media (max-width: 700px) {
+    #top { padding: calc(var(--sat) + 10px) 14px 10px; gap: 10px;
+           font-size: 14px; }
+    #about { flex-basis: 100%; gap: 12px; }
+    #about > svg { width: 44px; height: 44px; }
+    #about h1 { font-size: 20px; }
+    #get { width: 100%; }
+    #get .dl { flex: 1; min-width: 0; padding: 7px 4px 8px; }
+    #get .dl b { font-size: 16px; }
+  }
+  /* a phone on its side: one line of it until the machine starts, and
+     then none, since every row there is the machine's */
+  @media (max-height: 520px) {
+    #top { padding-top: calc(var(--sat) + 6px); padding-bottom: 6px; }
+    #about > svg, #get h2, #get .also { display: none; }
+    #about p { display: none; }
+    #get .dl { padding: 4px 12px; min-width: 0; }
+    #get .dl b { font-size: 15px; }
+    body.started #top { display: none; }
+  }
   /* ...EXCEPT IN LANDSCAPE, where the pad goes BESIDE the machine: a
      column each side, the d-pad on the left and the buttons on the
      right, where the thumbs already are. A band under the canvas there
@@ -267,6 +327,82 @@
 </style>
 </head>
 <body>
+<header id="top">
+  <div id="about">
+    <svg viewBox="0 0 1000 1000" aria-hidden="true" stroke="#0a0810"
+         stroke-width="46" stroke-linejoin="round">
+      <path fill="#deaeff" d="M118 128C56 330 70 660 300 860C370 900 450 912
+        500 880C500 700 490 560 500 420C380 330 230 250 118 128Z"/>
+      <path fill="#e662d4" d="M882 128C944 330 930 660 700 860C630 900 550 912
+        500 880C500 700 510 560 500 420C620 330 770 250 882 128Z"/>
+      <path fill="#7a2ce2" d="M500 72C566 250 728 470 728 640C728 798 626 912
+        500 912C374 912 272 798 272 640C272 470 434 250 500 72Z"/>
+    </svg>
+    <div>
+      <h1>Tulip 2</h1>
+      <p>A small computer for making music, games and art in Python, with a
+         synthesizer, an editor and dozens of apps on it. This is the whole
+         thing, running in your browser.</p>
+      <nav>
+        <a href="https://github.com/shorepine/tulip2" target="_blank"
+           rel="noopener"><b>GitHub</b></a>
+        <a href="https://github.com/shorepine/tulip2/blob/main/docs/first_app.md"
+           target="_blank" rel="noopener">Write an app</a>
+        <a href="https://github.com/shorepine/tulip2/blob/main/docs/tulip2_api.md"
+           target="_blank" rel="noopener">API</a>
+        <a href="https://github.com/shorepine/tulip2/blob/main/docs/bench_wiring.md"
+           target="_blank" rel="noopener">Build the hardware</a>
+      </nav>
+    </div>
+  </div>
+  <div id="get">
+    <h2>Download it</h2>
+    <div class="row">
+      <a class="dl" data-os="mac" aria-label="Download Tulip 2 for Mac"
+         href="https://tulip2-firmware.vercel.app/tulip2-macos.zip"><b>Mac</b>
+         Apple silicon</a>
+      <a class="dl" data-os="win" aria-label="Download Tulip 2 for Windows"
+         href="https://tulip2-firmware.vercel.app/tulip2-windows.zip"><b>Windows</b>
+         10 and 11</a>
+      <a class="dl" data-os="linux" aria-label="Download Tulip 2 for Linux"
+         href="https://tulip2-firmware.vercel.app/tulip2-linux-x86_64.AppImage"><b>Linux</b>
+         x86_64</a>
+    </div>
+    <p class="also">Also:
+      <a href="https://tulip2-firmware.vercel.app/tulip2-linux-aarch64.AppImage">Linux arm64</a>,
+      firmware for the
+      <a href="https://tulip2-firmware.vercel.app/tulip2-esp32-p4x.zip">P4X kit</a> and
+      <a href="https://tulip2-firmware.vercel.app/tulip2-elecrow-v1.bin">Elecrow board</a></p>
+  </div>
+</header>
+<script>
+  // Before the module below, because fit_canvas() and the first paint
+  // both want --hd to be true already.
+  (() => {
+    const top = document.getElementById("top");
+    const q = new URLSearchParams(location.search);
+    if (q.get("play") === "0" || q.has("fit"))
+      document.body.classList.add("bare");
+    // less the notch: the header pads itself past it, and the body's own
+    // padding adds it back
+    const measure = () => {
+      const pad = parseFloat(getComputedStyle(document.body).paddingTop) || 0;
+      const root = document.documentElement;
+      const was = parseFloat(root.style.getPropertyValue("--hd")) || 0;
+      const sat = Math.max(0, pad - was);
+      root.style.setProperty("--hd",
+                             Math.max(0, top.offsetHeight - sat) + "px");
+    };
+    measure();
+    new ResizeObserver(measure).observe(top);
+    const p = navigator.userAgent;
+    const os = navigator.maxTouchPoints > 1 && /Mac|Android/.test(p) ? ""
+             : /Mac/.test(p) ? "mac" : /Windows/.test(p) ? "win"
+             : /Linux/.test(p) && !/Android|aarch64|arm/.test(p) ? "linux" : "";
+    const mine = os && top.querySelector(`[data-os=${os}]`);
+    if (mine) mine.classList.add("mine");
+  })();
+</script>
 <div id="status">loading…</div>
 <div id="play" role="button" aria-label="start Tulip 2">
   <svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="56" fill="#7a2ce2"/>
@@ -324,12 +460,6 @@
   <select id="midi-out"><option>MIDI out: asking…</option></select>
   <label><input type="checkbox" id="audio-in"> audio input?</label>
   <label><input type="checkbox" id="vpad-on"> virtual pad?</label>
-  <span id="dl">download Tulip 2:
-    <a href="https://tulip2-firmware.vercel.app/tulip2-macos.zip">mac</a> &middot;
-    <a href="https://tulip2-firmware.vercel.app/tulip2-windows.zip">windows</a> &middot;
-    <a href="https://tulip2-firmware.vercel.app/tulip2-linux-x86_64.AppImage">linux x86_64</a> &middot;
-    <a href="https://tulip2-firmware.vercel.app/tulip2-linux-aarch64.AppImage">linux arm64</a> &middot;
-    <a href="https://tulip2-firmware.vercel.app/tulip2-elecrow-v1.bin">elecrow board</a></span>
   <span id="hw-note"></span>
 </div>
 <script type="module">
@@ -387,7 +517,7 @@
     const num = (n) => parseFloat(cs.getPropertyValue(n)) || 0;
     const w = Math.round(window.innerWidth - num("--sal") - num("--sar")
                          - 2 * num("--pads"));
-    const h = Math.round(window.innerHeight - num("--hw") - num("--pad")
+    const h = Math.round(window.innerHeight - num("--hd") - num("--hw") - num("--pad")
                          - num("--sat") - num("--sab"));
     // A viewport nobody could use is a measurement gone wrong (a hidden
     // tab reports 0), and booting a 0-wide machine is a crash rather
@@ -911,12 +1041,15 @@
         if (e) e.preventDefault();
         if (play.classList.contains("gone")) return;
         play.classList.add("gone");
+        document.body.classList.add("started");
         try { run("import c_amy; c_amy.resume()"); } catch (err) { }
         try { run("tulip.boot_splash()"); } catch (err) { }
         window.removeEventListener("keydown", playKey);
         canvas.focus();
       };
       const playKey = (e) => {
+        // Enter on one of the header's links is for the link
+        if (e.target.closest && e.target.closest("a")) return;
         if (e.key === "Enter" || e.key === " ") go(e);
       };
       if (new URLSearchParams(location.search).get("play") === "0") {

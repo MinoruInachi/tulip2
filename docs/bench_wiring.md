@@ -1,7 +1,7 @@
-# Building the tulip2 bench
+# Building a Tulip 2
 
-How to wire an ESP32-P4X Function EV Board into the machine this repo is
-developed against: panel and touch, USB host for a keyboard and a
+Tulip 2 hardware isn't for sale yet, but you can build the machine it is
+developed on. This is how to wire an ESP32-P4X Function EV Board into one: panel and touch, USB host for a keyboard and a
 gamepad, audio out, audio in, MIDI in and out, and — optionally — the
 AMYboard shell for CV.
 
@@ -17,12 +17,18 @@ discovers them at runtime.
 
 ---
 
+**The short version:** get the board and its screen (§1), move two wires
+(§2), connect an audio DAC (§4), and flash the prebuilt firmware
+([§7](#7-flash-it)). Everything else is optional.
+
+---
+
 ## 1. What you need
 
 | | | why |
 |---|---|---|
 | **ESP32-P4X-Function-EV-Board** | chip rev v3.x | `make esp32-p4x`. A rev v1.x board is also supported (`make esp32-p4`) but **the images are not interchangeable** and it needs a different IDF — see §7 |
-| the kit's **1024x600 MIPI-DSI panel** | | with the GT911 capacitive touch it ships with |
+| the kit's **1024x600 MIPI-DSI panel** | 7" | with the GT911 capacitive touch it ships with |
 | **PCM5102A** I2S DAC breakout | | audio out. The driver header says PCM5101; they are the same family and the same wiring |
 | **PCM1808** I2S ADC breakout | | audio in. Optional — nothing in tulip2 requires it, and audio-in is still unverified on this rig |
 | **MIDI FeatherWing** (Adafruit) | 3V3 | MIDI in and out on DIN sockets |
@@ -397,7 +403,34 @@ disagrees is driven by something else on the board and is not yours.
 
 ---
 
-## 7. Toolchain, build, flash
+## 7. Flash it
+
+### The prebuilt firmware
+
+You don't need ESP-IDF for this, only
+[esptool](https://docs.espressif.com/projects/esptool/) (`pip install
+esptool`). Download
+**[tulip2-esp32-p4x.zip](https://tulip2-firmware.vercel.app/tulip2-esp32-p4x.zip)**
+(always the latest build, for chip revision v3.x) and unzip it. Then, from
+that folder, with your board's serial port in place of `PORT`:
+
+```bash
+esptool.py --chip esp32p4 -p PORT erase_flash
+```
+
+```bash
+esptool.py --chip esp32p4 -p PORT -b 460800 write_flash --flash_mode dio --flash_freq 80m --flash_size 16MB 0x2000 bootloader.bin 0x8000 partition-table.bin 0x10000 micropython.bin 0xC10000 drums.bin
+```
+
+**Erasing wipes any files on the board.** Do it the first time, on a board
+that has held other firmware; to update a Tulip 2, run only the second
+command and your files stay.
+
+An older board with chip revision v1.x needs
+[tulip2-esp32-p4.zip](https://tulip2-firmware.vercel.app/tulip2-esp32-p4.zip)
+instead. `esptool.py -p PORT chip_id` prints the revision.
+
+### Building it yourself
 
 The two board revisions need **different IDF versions** and produce
 **images that will not boot on the other board**.
@@ -410,7 +443,7 @@ The two board revisions need **different IDF versions** and produce
 ```bash
 git clone https://github.com/shorepine/tulip2
 cd tulip2
-make submodules   # not `clone --recursive` — see the README
+make submodules   # not `clone --recursive` — see building.md
 ```
 
 Clone ESP-IDF v5.5.3 to `~/esp/esp-idf-v5.5.3` (override with
