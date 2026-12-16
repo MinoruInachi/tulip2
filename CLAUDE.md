@@ -7431,6 +7431,12 @@ the room back where the machine needs it: gone under `?play=0` and
 `?fit=1`, while the virtual pad or the soft keyboard is up, and on a
 phone in landscape once the machine has started.
 
+**`faq.html` IS THE FAQ**, a plain page beside the machine, linked from
+the header and the README. Its differences table is the README's own:
+`tools/web_faq.py` renders it in when `make web` runs, so there is one
+copy to edit. The sign-up form posts to EmailOctopus URL-ENCODED, because
+a bare `FormData` goes as multipart and is answered 415.
+
 **MIDI ports and the microphone are the page's business, not Tulip's**,
 so `bindings/tulip2/web/index.html` draws a strip under the canvas: two
 port menus and an `audio input?` checkbox, the same three controls

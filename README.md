@@ -5,7 +5,7 @@ at a Python prompt with a synthesizer, a fast graphics engine, a code
 editor, a pixel editor and a drum machine already on it. Write an app, run
 it beside the others, and share it from the same machine.
 
-**[Try it in your browser](https://tulip.computer/2)** · [Download](#get-it) · [Write your first app](docs/first_app.md) · [API](docs/tulip2_api.md) · [Build the hardware](#build-the-hardware) · [Discord](https://discord.gg/TzBFkUb8pG)
+**[Try it in your browser](https://tulip.computer/2)** · **[FAQ: when can I buy one?](https://tulip.computer/2/faq.html)** · [Download](#get-it) · [Write your first app](docs/first_app.md) · [API](docs/tulip2_api.md) · [Build the hardware](#build-the-hardware) · [Discord](https://discord.gg/TzBFkUb8pG)
 
 | | |
 |---|---|
@@ -46,12 +46,13 @@ tulip button at the bottom left lists everything.
 |---|---|---|
 | **Processor** | ESP32-S3 | ESP32-P4X, two cores at 400 MHz |
 | **Memory** | 8.5 MB | 32 MB |
-| **Screen** | 1024x600, 256 colours, 30 fps by default | 1024x600, 65,536 colours, up to 60 fps |
+| **Screen** | 7", 1024x600, 256 colours, 30 fps by default | 9", 1024x600, 65,536 colours, up to 60 fps |
 | **Graphics** | up to 32 sprites and a background | sprites that scale, turn and fade, vector shapes, smooth type, emoji, 3D models |
 | **Sound** | [AMY](https://github.com/shorepine/amy) | AMY, with a mixer channel and effects for every app |
 | **Audio latency** | 256-sample blocks at 44.1 kHz (5.8 ms) | 64-sample blocks at 48 kHz (1.3 ms) |
 | **Speed when you need it** | Python | Python, plus a C compiler on the machine |
-| **USB** | keyboard, mouse and MIDI | those, and it plugs into a computer as a serial port, MIDI interface, sound card, SD card reader and camera |
+| **Ports** | USB serial, USB host, I2C, audio out, MIDI in and out | USB serial, USB gadget, two USB host, I2C, microSD, audio in and out, MIDI in and out, CV in and out, gate in and out. On internal headers: S/PDIF, a second CV in and out, USB host 3 and 4 |
+| **What USB does** | keyboard, mouse and MIDI | those, and it plugs into a computer as a serial port, MIDI interface, sound card, SD card reader and camera |
 | **Bluetooth** | no | Bluetooth LE keyboards and mice, with MIDI coming soon |
 | **Off the hardware** | web, Mac, Linux, WSL | web, Mac, Windows, Linux |
 
@@ -134,7 +135,9 @@ Bounce().present()
 
 ## Build the hardware
 
-Tulip 2 hardware isn't for sale yet. You can build a prototype now from
+Tulip 2 hardware isn't for sale yet. We're hoping to have it available by
+the middle of 2027; [register your interest](https://tulip.computer/2/faq.html#buy)
+to hear more. You can build a prototype now from
 Espressif's ESP32-P4X Function EV Board, which comes with the touchscreen,
 plus a small audio board. [Building a Tulip 2](docs/bench_wiring.md) has the
 parts, the wiring and the firmware to flash; MIDI, CV and gate jacks are

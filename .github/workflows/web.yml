@@ -22,6 +22,7 @@ on:
       - "bindings/**"
       - "drivers/**"
       - "tools/**"
+      - "README.md"        # its differences table is in the FAQ page
       - "Makefile"
       - "surfer"
       - "amy"

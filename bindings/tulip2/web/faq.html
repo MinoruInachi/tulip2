@@ -1,0 +1,151 @@
+<!doctype html>
+<!-- Tulip 2's FAQ, at tulip.computer/2/faq.html. The differences table is
+     NOT in here: tools/web_faq.py puts the README's own table where the
+     marker is when `make web` runs, so there is one copy to edit. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tulip 2 FAQ</title>
+<meta name="description" content="When you can buy a Tulip 2, how to try it
+      now, how to write apps for it, and how it differs from the first Tulip.">
+<style>
+  body { margin: 0; background: #12141a; color: #cfc8de;
+         font: 17px/1.6 system-ui; }
+  header { background: #1a1526; border-bottom: 1px solid #352b4d; }
+  header > div, main { max-width: 760px; margin: 0 auto; padding: 16px 20px; }
+  header > div { display: flex; flex-wrap: wrap; align-items: center;
+                 gap: 6px 20px; }
+  header svg { width: 40px; height: 40px; }
+  header b { color: #fff; font-size: 20px; margin-right: auto; }
+  a { color: #d9b8ff; }
+  h1 { color: #fff; font-size: 30px; line-height: 1.2; margin: 24px 0 8px; }
+  h2 { color: #fff; font-size: 21px; line-height: 1.3; margin: 40px 0 6px; }
+  p { margin: 8px 0; }
+  code { font-size: .9em; background: #241d35; padding: 1px 5px;
+         border-radius: 4px; }
+  form { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0 6px; }
+  input[type=email] { flex: 1 1 240px; padding: 11px 14px; font: inherit;
+         color: #fff; background: #241d35; border: 1px solid #5b4a85;
+         border-radius: 10px; }
+  button, .go { padding: 11px 20px; font: 650 17px/1.4 system-ui; color: #fff;
+         background: #7a2ce2; border: 1px solid #a66bf5; border-radius: 10px;
+         cursor: pointer; text-decoration: none; display: inline-block; }
+  button:hover, .go:hover { background: #8a3cf2; }
+  button:disabled { opacity: .6; cursor: default; }
+  .trap { position: absolute; left: -5000px; }
+  .wide { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; min-width: 560px;
+          font-size: 15px; line-height: 1.45; margin: 12px 0; }
+  th, td { text-align: left; vertical-align: top; padding: 9px 12px 9px 0;
+           border-bottom: 1px solid #352b4d; }
+  th { color: #fff; }
+  main { padding-bottom: 60px; }
+</style>
+</head>
+<body>
+<header><div>
+  <svg viewBox="0 0 1000 1000" aria-hidden="true" stroke="#0a0810"
+       stroke-width="46" stroke-linejoin="round">
+    <path fill="#deaeff" d="M118 128C56 330 70 660 300 860C370 900 450 912
+      500 880C500 700 490 560 500 420C380 330 230 250 118 128Z"/>
+    <path fill="#e662d4" d="M882 128C944 330 930 660 700 860C630 900 550 912
+      500 880C500 700 510 560 500 420C620 330 770 250 882 128Z"/>
+    <path fill="#7a2ce2" d="M500 72C566 250 728 470 728 640C728 798 626 912
+      500 912C374 912 272 798 272 640C272 470 434 250 500 72Z"/>
+  </svg>
+  <b>Tulip 2</b>
+  <a href="./">Try it</a>
+  <a href="https://github.com/shorepine/tulip2">GitHub</a>
+  <a href="https://discord.gg/TzBFkUb8pG">Discord</a>
+</div></header>
+<main>
+  <h1>Frequently asked questions</h1>
+
+  <h2 id="buy">Can I buy a Tulip 2 yet?</h2>
+  <p>Not yet! We're working with Elecrow on Tulip 2, and have prototypes here.
+     We're hoping to make it available by the middle of 2027. Register your
+     interest to hear more:</p>
+  <form id="join" method="post"
+        action="https://eocampaign1.com/form/dd3388a2-81e0-11f1-b500-85e0ac89c752">
+    <input type="email" name="field_0" required maxlength="200"
+           autocomplete="email" aria-label="Email" placeholder="you@example.com">
+    <div class="trap" aria-hidden="true"><input type="text" tabindex="-1"
+         name="hpc4b27b6e-eb38-11e9-be00-06b4694bee2a" autocomplete="nope"></div>
+    <button type="submit">Keep me posted</button>
+  </form>
+  <p id="joined" role="status"></p>
+  <p>This is our email list for Tulip and our other projects. We write very
+     rarely.</p>
+
+  <h2 id="try">Can I try out Tulip 2 in the meantime?</h2>
+  <p>Yes. The same software runs on the computer you already have:</p>
+  <p><a class="go" href="./">Use it in your browser</a></p>
+  <p>Or download it for
+     <a href="https://tulip2-firmware.vercel.app/tulip2-macos.zip">Mac</a>
+     (Apple silicon),
+     <a href="https://tulip2-firmware.vercel.app/tulip2-windows.zip">Windows</a>
+     or Linux
+     (<a href="https://tulip2-firmware.vercel.app/tulip2-linux-x86_64.AppImage">x86_64</a>,
+     <a href="https://tulip2-firmware.vercel.app/tulip2-linux-aarch64.AppImage">arm64</a>).</p>
+  <p>If you're happy with a few jumper wires, you can also
+     <a href="https://github.com/shorepine/tulip2/blob/main/docs/bench_wiring.md">build
+     a prototype</a> from an Espressif development board.</p>
+
+  <h2 id="apps">How do I make Tulip apps?</h2>
+  <p>In Python, on the Tulip itself.
+     <a href="https://github.com/shorepine/tulip2/blob/main/docs/first_app.md">Your
+     first Tulip 2 app</a> goes line by line through a button, a sound and a
+     sprite, and <a href="https://github.com/shorepine/tulip2/blob/main/docs/tulip2_api.md">the
+     API</a> has everything else.</p>
+  <p>Or ask <b>Tulip Friend</b>, the coding agent that comes with it. Type
+     <code>friend</code> at the prompt and describe what you want, like
+     "make me an app that bounces a ball". It writes the app, tries it, and
+     fixes it if it breaks; then you can ask for changes or edit the code
+     yourself. Friend needs a free TULIP WORLD account, which you make in
+     settings. TULIP WORLD is also where you share what you made.</p>
+
+  <h2 id="firmware">Can I write my own firmware for Tulip?</h2>
+  <p>Yes. Tulip is open source, including the
+     <a href="https://github.com/shorepine/tulip2/tree/main/docs/hardware">schematics
+     and circuit design</a>.
+     <a href="https://github.com/shorepine/tulip2/blob/main/docs/building.md">Building
+     from source</a> is the place to start. Let us know
+     <a href="https://discord.gg/TzBFkUb8pG">on Discord</a> what you're
+     missing, and maybe we can help you!</p>
+
+  <h2 id="differences">What's the difference between Tulip 1 and 2?</h2>
+  <p>Tulip 1 is the <a href="https://tulip.computer">Tulip CC</a>, which you
+     can buy today.</p>
+  <!-- differences -->
+</main>
+<script>
+  const form = document.getElementById("join");
+  const msg = document.getElementById("joined");
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const button = form.querySelector("button");
+    button.disabled = true;
+    msg.textContent = "";
+    try {
+      // URL-encoded, not a bare FormData: that goes as multipart, and
+      // EmailOctopus answers multipart with a 415
+      const r = await fetch(form.action, { method: "POST",
+                            body: new URLSearchParams(new FormData(form)) });
+      const d = await r.json();
+      if (d.success) {
+        form.hidden = true;
+        form.style.display = "none";
+        msg.textContent = "Thanks! We'll be in touch.";
+        return;
+      }
+      msg.textContent = (d.error && d.error.message)
+                        || "That didn't work. Please try again.";
+    } catch (err) {
+      msg.textContent = "That didn't work. Please try again later.";
+    }
+    button.disabled = false;
+  });
+</script>
+</body>
+</html>
