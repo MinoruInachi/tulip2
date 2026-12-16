@@ -7,6 +7,10 @@ it beside the others, and share it from the same machine.
 
 **[Try it in your browser](https://tulip.computer/2)** · **[FAQ: when can I buy one?](https://tulip.computer/2/faq.html)** · [Download](#get-it) · [Write your first app](docs/first_app.md) · [API](docs/tulip2_api.md) · [Build the hardware](#build-the-hardware) · [Discord](https://discord.gg/TzBFkUb8pG)
 
+[![Watch the Tulip 2 video on YouTube](https://i.ytimg.com/vi/pO4N9P365-Q/maxresdefault.jpg)](https://www.youtube.com/watch?v=pO4N9P365-Q)
+
+**[▶ Watch the video](https://www.youtube.com/watch?v=pO4N9P365-Q)**
+
 | | |
 |---|---|
 | ![The Python prompt](docs/img/repl.png) | ![The gamma9001 drum machine](docs/img/gamma9001.png) |
