@@ -23,6 +23,7 @@ on:
       - "drivers/**"
       - "tools/**"
       - "README.md"        # its differences table is in the FAQ page
+      - "docs/img/social_preview.png"   # the link preview card
       - "Makefile"
       - "surfer"
       - "amy"

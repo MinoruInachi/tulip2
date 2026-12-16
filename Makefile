@@ -1275,7 +1275,7 @@ web: $(AMY_DRUMS_C) $(AMY_WEB_LIB) $(NES_WEB_LIB) $(GAMMA_SOUNDS) $(VOICES_PATCH
 	cp $(MPY)/ports/webassembly/build-web/micropython.mjs \
 	   $(MPY)/ports/webassembly/build-web/micropython.wasm \
 	   bindings/tulip2/web/index.html bindings/tulip2/web/faq.html \
-	   bindings/tulip2/web/vercel.json $(WEB_DIR)/
+	   bindings/tulip2/web/vercel.json docs/img/social_preview.png $(WEB_DIR)/
 	python3 tools/web_faq.py $(WEB_DIR)/faq.html
 	python3 tools/web_stamp.py $(WEB_DIR)
 	@echo "→ $(WEB_DIR)/index.html  (make web-run)"
