@@ -49,6 +49,7 @@ tulip button at the bottom left lists everything.
 | **Screen** | 1024x600, 256 colours, 30 fps by default | 1024x600, 65,536 colours, up to 60 fps |
 | **Graphics** | up to 32 sprites and a background | sprites that scale, turn and fade, vector shapes, smooth type, emoji, 3D models |
 | **Sound** | [AMY](https://github.com/shorepine/amy) | AMY, with a mixer channel and effects for every app |
+| **Audio latency** | 256-sample blocks at 44.1 kHz (5.8 ms) | 64-sample blocks at 48 kHz (1.3 ms) |
 | **Speed when you need it** | Python | Python, plus a C compiler on the machine |
 | **USB** | keyboard, mouse and MIDI | those, and it plugs into a computer as a serial port, MIDI interface, sound card, SD card reader and camera |
 | **Off the hardware** | web, Mac, Linux, WSL | web, Mac, Windows, Linux |
