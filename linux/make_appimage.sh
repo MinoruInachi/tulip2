@@ -24,6 +24,14 @@ OUT=build/appimage
 APPDIR=$OUT/Tulip2.AppDir
 LIB=$APPDIR/usr/lib/tulip2
 
+# An executable's exported symbols replace glibc's in every library it
+# loads, so a printf family of our own reaches the GPU driver (see
+# MICROPY_USE_INTERNAL_PRINTF in bindings/tulip2/micropython.mk).
+if nm -D --defined-only "$MPY_UNIX" | grep -E ' (v?s?n?printf|puts|putchar)$'; then
+    echo "make_appimage: $MPY_UNIX overrides the C library's functions above" >&2
+    exit 1
+fi
+
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/bin" "$LIB/gen" "$LIB/amy" "$LIB/examples"
 cp "$MPY_UNIX" "$APPDIR/usr/bin/tulip2"

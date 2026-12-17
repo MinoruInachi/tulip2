@@ -124,6 +124,14 @@ AMY_SRC := \
 # building it. Without the header, AMY_ALSA is unset, linux_midi.c is an
 # empty translation unit and amy_midi.c keeps its own no-op run_midi.
 ifeq ($(shell uname -s),Linux)
+# glibc's printf family, not MicroPython's. With the internal one on, the
+# executable EXPORTS printf/snprintf/vsnprintf/puts/putchar, and an ELF
+# executable's symbols win over glibc's for EVERY library in the process:
+# SDL, Pulse, the GPU driver. MicroPython's has no %zu, %llx, %hhu or %jd
+# ("%zu" comes out as "zu"): the suspect in a segfault inside NVIDIA's GL
+# on the first draw (2026-12-17, not reproduced here).
+# linux/make_appimage.sh refuses a binary that exports them.
+CFLAGS_USERMOD += -DMICROPY_USE_INTERNAL_PRINTF=0
 TULIP2_HAVE_ALSA := $(shell echo 'int main(){return 0;}' | $(CC) -x c - -include alsa/asoundlib.h -lasound -o /dev/null >/dev/null 2>&1 && echo 1)
 ifeq ($(TULIP2_HAVE_ALSA),1)
 AMY_SRC += linux_midi.c
