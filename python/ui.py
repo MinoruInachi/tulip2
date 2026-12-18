@@ -189,7 +189,25 @@ TALL = H > W
 # most cramped. Always-on is what every other target does and what the
 # reserved strip was designed around; the 8.8" gets 399 rows and the same
 # machine as everywhere else.
-BAR_H = px(54)
+def _board():
+    """The board name the firmware was built for ("EV", "TAB5", ...), or
+    None where there is no board (desktop, web)."""
+    try:
+        import c_amy
+        return c_amy.pins().get("board")
+    except Exception:           # noqa: BLE001 — no c_amy, or no pins()
+        return None
+
+
+# 54 points is 8.6 mm, a fingertip with margin. The Tab5 is the exception:
+# its screen is 5" and 294 dpi, so the same 8.6 mm is 95 px of 720 -- 13%
+# of the glass, against 9% on the 7" -- and the bar read as far too thick
+# beside text that does not scale. It went to 44 and then, asked for
+# thinner still, to 36: 5.7 mm, 63 px, under Apple's 6.9 mm floor. The
+# buttons it draws shrink with it (taskbar.BTN_H) and every hit box is
+# still the full height of the strip.
+_BAR_PT = {"TAB5": 36}
+BAR_H = px(_BAR_PT.get(_board(), 54))
 
 # An app's screen. The bar is reserved rather than overlaid, on every
 # target, so this is simply what is left. Apps lay out against it and

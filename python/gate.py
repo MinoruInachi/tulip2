@@ -100,6 +100,10 @@ try:
     PIN_OUT, PIN_IN = _p["gate_out"], _p["gate_in"]
 except (AttributeError, KeyError):   # an older c_amy, or no c_amy at all
     pass
+# A machine with no gate jacks at all (the Tab5) says -1, and is then a
+# machine with no gate: Pin(-1) would be a ValueError at the first call.
+if PIN_OUT < 0 or PIN_IN < 0:
+    Pin = None
 
 # The ULN2003A, as wired: one channel in (inverting), two out (not).
 IN_INVERTS = True
@@ -118,7 +122,8 @@ _edges = [0, 0]                # in: count, ticks_ms of the most recent one
 
 
 def supported():
-    """Is there GPIO on this build at all? False on desktop and web."""
+    """Is there a gate on this build at all? False on desktop and web,
+    and on a board with no jacks."""
     return Pin is not None
 
 
@@ -140,7 +145,7 @@ def ticks_ms():
 
 def _need():
     if Pin is None:
-        raise RuntimeError("no GPIO on this build")
+        raise RuntimeError("no gate jacks on this build")
 
 
 def _out_pin():

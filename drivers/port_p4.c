@@ -35,6 +35,8 @@
 #include "usb_gadget.h"
 #include "qwstpad.h"
 #include "minijoy.h"
+#include "tab5.h"
+#include "tab5_kbd.h"
 
 
 #define TAG "surfer_p4"
@@ -102,7 +104,52 @@ static const surf_hal *p4_hal;
 #define GT911_ADDR       0x5D
 #define GT911_ADDR_ALT   0x14  /* ...and where the 8.8"'s GT9271 answers */
 
-#if TULIP_PANEL == TULIP_WIDE
+#if TULIP_BOARD_TAB5
+
+/* M5STACK TAB5: a 5" 720x1280 panel scanned PORTRAIT, run landscape the
+ * way the 8.8" is, by the hal turning each dirty rect on its way out.
+ * Three panels have shipped behind the same connector, told apart by
+ * what answers on I2C once the reset lines are released (tab5_detect):
+ *
+ *   v1   ILI9881C + GT911 touch at 0x14           -- brought up 2026-12-19
+ *   v2   ST7123, display and touch on one die, 0x55, touch fw != 1
+ *                                                 -- NOT brought up here
+ *   v2   ST7121, same shape, touch fw == 1 (units built from 2026-04-28)
+ *
+ * The ST7121 is what this port was brought up on, with M5Stack's own
+ * numbers for it (their BSP, via tulipcc's Tab5 port): 965 Mbps lanes
+ * and 70 MHz, 802 x 1524 total = 57.3 Hz. These defines are its; the
+ * v1's are tab5_v1_timing below, chosen at run time because which panel
+ * this is is only known once it answers on I2C. The ST7123 prints what
+ * it is and gets the ST7121's table, which leaves it lit and blank --
+ * its init table is a vendor blob, and nothing here could check it. */
+#define LCD_W            720
+#define LCD_H            1280
+#define DSI_LANE_MBPS    965
+#define DPI_CLK_MHZ      70
+#define TIM_HPW          2
+#define TIM_HBP          40
+#define TIM_HFP          40
+#define TIM_VPW          20
+#define TIM_VBP          24
+#define TIM_VFP          200
+#define PIN_BACKLIGHT    BOARD_LCD_BL_PWM
+/* The touch controller reports in the panel's own portrait frame, so
+ * the rotation below is all the mapping it needs. */
+#define TOUCH_FLIP       0
+/* 90: screen (x, y) lands at panel (y, 1279-x), tulipcc's Tab5 port's
+ * orientation (its PPA rotation is the same 90 degrees counter-clockwise),
+ * which puts the top of the picture on the long edge away from the
+ * USB-C port. */
+#define PANEL_ROT        90
+#define SCREEN_W         LCD_H
+#define SCREEN_H         LCD_W
+/* 5.0" across 1280x720 = 294 dpi, reported with the size so ui.SCALE
+ * sizes the chrome for a fingertip (1.75) rather than for the 7". */
+#define PANEL_DPI        294
+#define ST712X_ADDR      0x55
+
+#elif TULIP_PANEL == TULIP_WIDE
 
 /* 630 x 1980 x 60.1Hz = 75MHz. Timings from waveshare/esp_lcd_ota7290b,
  * which mainline Linux's panel driver agrees with on every number. */
@@ -184,6 +231,9 @@ static const surf_hal *p4_hal;
 #define SCREEN_H         LCD_H
 
 #endif
+/* ten contacts: what the GT911's count nibble and the ST712x's slot
+ * register can say -- see touch_poll_multi for why it is ten */
+#define MAX_CONTACTS 10
 #define GT911_REG_STATUS 0x814E
 #define GT911_REG_POINT  0x8150
 #define GT911_REG_TRACK  0x814F   /* track-id byte precedes each point */
@@ -201,7 +251,17 @@ static struct {
 #if TULIP_PANEL == TULIP_WIDE
     i2c_master_dev_handle_t pmic;     /* 0x45: panel power + backlight */
 #endif
+#if TULIP_BOARD_TAB5
+    int                     tab5_rev;     /* TAB5_* below; 0 = nothing answered */
+    uint8_t                 touch_slots;  /* the ST712x's report count */
+#endif
 } P;
+
+#if TULIP_BOARD_TAB5
+#define TAB5_V1_GT911    1
+#define TAB5_V2_ST7123   2
+#define TAB5_V2_ST7121   3
+#endif
 
 /* The display bus has to exist before display_init(), because on the
  * 8.8" the panel is powered up over it — so this is no longer something
@@ -261,6 +321,17 @@ static esp_err_t disp_i2c_init(void)
 #define BL_RES        LEDC_TIMER_10_BIT
 #define BL_MAX        ((1 << 10) - 1)
 #define BL_HZ         20000
+/* FULL BRIGHTNESS IS NOT ALWAYS FULL DUTY. On the Tab5 a backlight at
+ * 100% plus the C6 transmitting (a wifi scan) sags the 3V3 rail far
+ * enough to trip the P4's brownout detector, measured 2026-12-18 on USB
+ * power: 3 resets out of 3 at 100% duty, none at 79% (level 0.9). So
+ * the board can cap the duty, and level 1.0 means the cap: the slider
+ * keeps its whole travel and simply tops out lower. */
+#ifdef BOARD_BL_DUTY_CAP
+#define BL_TOP        ((float)BL_MAX * (BOARD_BL_DUTY_CAP))
+#else
+#define BL_TOP        ((float)BL_MAX)
+#endif
 /* NEVER DARKER THAN THIS, and the number is MEASURED, not chosen.
  * 0.06 was a guess and it was wrong: on this panel 0.1 is already fully
  * dark — the backlight driver stops sustaining the LED somewhere under
@@ -321,7 +392,7 @@ static void backlight_apply(void)
     float v = bl_level;
     if (v > 0.0f && v < BL_FLOOR)
         v = BL_FLOOR;
-    uint32_t duty = (uint32_t)(powf(v, 2.2f) * (float)BL_MAX + 0.5f);
+    uint32_t duty = (uint32_t)(powf(v, 2.2f) * BL_TOP + 0.5f);
     if (duty > BL_MAX)
         duty = BL_MAX;
     ledc_set_duty(BL_MODE, BL_CHANNEL, duty);
@@ -342,7 +413,7 @@ static void backlight_init(void)
         .speed_mode = BL_MODE,
         .channel = BL_CHANNEL,
         .timer_sel = BL_TIMER,
-        .duty = BL_MAX,
+        .duty = (uint32_t)BL_TOP,
         .hpoint = 0,
     };
     if (ledc_timer_config(&t) == ESP_OK && ledc_channel_config(&c) == ESP_OK) {
@@ -444,9 +515,412 @@ static esp_err_t ek79007_init_cmds(esp_lcd_panel_io_handle_t io)
 
 #endif
 
+/* A 16-bit, big-endian register read on the touch bus: the GT911's
+ * addressing, and the ST712x's too. */
+static esp_err_t reg16_read(i2c_master_dev_handle_t dev, uint16_t reg,
+                            uint8_t *buf, size_t len)
+{
+    uint8_t addr[2] = {(uint8_t)(reg >> 8), (uint8_t)reg};
+#if BOARD_TOUCH_ON_SHELL
+    /* the shell bus's interrupt is on SHELL_I2C_CORE and this runs on
+     * the MicroPython task's -- i2c_shell.c's post-before-drain race,
+     * so the read goes round by a worker on the right core */
+    return shell_i2c_read(dev, addr, 2, buf, len, 50);
+#else
+    return i2c_master_transmit_receive(dev, addr, 2, buf, len, 50);
+#endif
+}
+
+#if TULIP_BOARD_TAB5
+
+/* ---- ST7121 init (espressif/esp_lcd_st7121 1.0.1, Apache-2.0) --------
+ *
+ * The vendor's table, as its driver sends it: a DCS command and its
+ * parameters, 5 ms apart, after a software reset. Byte for byte; there is
+ * nothing in it a datasheet explains. The trailing SLPOUT / DISPON / TE
+ * are the standard three. */
+typedef struct {
+    uint8_t cmd;
+    uint8_t len;
+    uint8_t delay_ms;
+    const uint8_t *data;
+} lcd_cmd_t;
+
+#define LC(c, d, ...) {c, sizeof((const uint8_t[]){__VA_ARGS__}), d, (const uint8_t[]){__VA_ARGS__}}
+
+static const lcd_cmd_t st7121_init[] = {
+    LC(0x60, 0, 0x71, 0x21, 0xA2),
+    LC(0x60, 0, 0x71, 0x21, 0xA3),
+    LC(0x60, 0, 0x71, 0x21, 0xA4),
+    LC(0x78, 0, 0x21),
+    LC(0x79, 0, 0xEF),
+    LC(0xA4, 0, 0x31),
+    LC(0xB7, 0, 0x00, 0x00, 0x5F, 0x5F, 0x44, 0x1A),
+    LC(0xB0, 0, 0x22, 0x6B, 0x11, 0x89, 0x25, 0x43, 0x43),
+    LC(0xBF, 0, 0xA7, 0xA7),
+    LC(0xA5, 0, 0xF0, 0x03),
+    LC(0xD7, 0, 0x10, 0x2C, 0x14, 0x2A, 0x80, 0x80),
+    LC(0x90, 0, 0x71, 0x23, 0x5A, 0x20, 0x24, 0x11, 0x21),
+    LC(0xA3, 0,
+       0x80, 0x01, 0x8C, 0xFF, 0x45, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46, 0x00,
+       0x00, 0x1E, 0x5C, 0x1E, 0x80, 0x10, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00,
+       0x00, 0x46, 0x00, 0x00, 0x1E, 0x5C, 0x1E, 0x80, 0x10, 0xEF, 0x58, 0x00,
+       0x00, 0x00, 0xFF),
+    LC(0xA6, 0,
+       0x0A, 0x00, 0x24, 0x71, 0x36, 0x00, 0x00, 0x00, 0x68, 0x68, 0x91, 0xFF,
+       0x00, 0x24, 0x71, 0x37, 0x00, 0x00, 0x00, 0x68, 0x68, 0x91, 0xFF, 0x00,
+       0x24, 0x71, 0x00, 0x00, 0x00, 0x00, 0x68, 0x68, 0x91, 0xFF, 0x00, 0x2C,
+       0x71, 0x00, 0x01, 0x00, 0x00, 0x68, 0x68, 0xFF, 0xFF, 0x00, 0x08, 0x80,
+       0x08, 0x80, 0x06, 0x00, 0x00, 0x00, 0x00),
+    LC(0xA7, 0,
+       0x1A, 0x1A, 0xC0, 0x64, 0x40, 0x04, 0x15, 0x40, 0x00, 0x40, 0x00, 0x68,
+       0x68, 0x91, 0xFF, 0x08, 0x80, 0x64, 0x40, 0x26, 0x37, 0x40, 0x00, 0x00,
+       0x00, 0x68, 0x68, 0x91, 0xFF, 0x08, 0x80, 0x64, 0x40, 0x8C, 0x9D, 0x40,
+       0x00, 0x00, 0x00, 0x68, 0x68, 0x91, 0xFF, 0x08, 0x80, 0x64, 0x40, 0xAE,
+       0xBF, 0x00, 0x00, 0x20, 0x00, 0x68, 0x68, 0x91, 0xFF, 0x08, 0x80, 0x79),
+    LC(0xAC, 0,
+       0x1D, 0x18, 0x19, 0x1D, 0x18, 0x19, 0x04, 0x1C, 0x1D, 0x08, 0x0A, 0x10,
+       0x12, 0x0C, 0x0E, 0x14, 0x16, 0x00, 0x1D, 0x1D, 0x1D, 0x1D, 0x1D, 0x18,
+       0x19, 0x1D, 0x18, 0x19, 0x06, 0x1C, 0x1D, 0x09, 0x0B, 0x11, 0x13, 0x0D,
+       0x0F, 0x15, 0x17, 0x02, 0x1D, 0x1D, 0x1D, 0x1D),
+    LC(0xAD, 0,
+       0x0C, 0x40, 0x46, 0x00, 0x07, 0x4B, 0x4B, 0xFF, 0xFF, 0xF0, 0x40, 0x0E,
+       0x01, 0x07, 0x42, 0x42, 0xFF, 0xFF, 0x01, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF),
+    LC(0xAE, 0, 0xF0, 0xFF, 0x03, 0xF0, 0xFF, 0x03, 0x00),
+    LC(0xB2, 0,
+       0x15, 0x19, 0x05, 0x23, 0x49, 0x2D, 0x03, 0x2E, 0x5C, 0xD2, 0xFF, 0x10,
+       0x60, 0xFD, 0x20, 0xC0, 0x00),
+    LC(0xE8, 0,
+       0x20, 0x60, 0x04, 0x8E, 0x8E, 0x3E, 0x04, 0xDC, 0xDC, 0x3E, 0x06, 0xFA,
+       0x26, 0x3E),
+    LC(0x75, 0, 0x03, 0x04),
+    LC(0xE7, 0,
+       0x4B, 0x00, 0x00, 0xBE, 0x4B, 0x8C, 0x20, 0x1A, 0xF0, 0x7D, 0x14, 0x7D,
+       0x14, 0x7D, 0x14, 0x7D, 0x14, 0xFF, 0x00, 0x32, 0x30, 0x73, 0x00, 0x00,
+       0xC8, 0x6A, 0xFF, 0x5A, 0x64, 0x38, 0x88, 0x15, 0xB1, 0x01, 0x01, 0x64,
+       0x01, 0x01, 0x7C, 0xFF, 0x1A, 0x51),
+    LC(0xE1, 0, 0x0C, 0x0C),
+    LC(0xEA, 0, 0x15, 0x00, 0x01),
+    LC(0xC8, 0,
+       0x00, 0x00, 0x04, 0x08, 0x10, 0x00, 0x1F, 0x01, 0x39, 0x3E, 0x00, 0x78,
+       0x06, 0xE2, 0x02, 0x11, 0x33, 0x01, 0x7A, 0x0D, 0x21, 0xC4, 0x0B, 0x19,
+       0x08, 0x32, 0xA0, 0x08, 0x1A, 0x0A, 0xF3, 0x7F, 0x0E, 0xC5, 0xE8, 0x03,
+       0xFF),
+    LC(0xC9, 0,
+       0x00, 0x00, 0x04, 0x08, 0x10, 0x00, 0x1F, 0x01, 0x39, 0x3E, 0x00, 0x78,
+       0x06, 0xE2, 0x02, 0x11, 0x33, 0x01, 0x7A, 0x0D, 0x21, 0xC4, 0x0B, 0x19,
+       0x08, 0x32, 0xA0, 0x08, 0x1A, 0x0A, 0xF3, 0x7F, 0x0E, 0xC5, 0xE8, 0x03,
+       0xFF),
+    LC(0x60, 0, 0x71, 0x21, 0x00),
+    {0x11, 0, 120, NULL},   /* SLPOUT, and the 120 ms before DISPON */
+    {0x29, 0, 0, NULL},     /* DISPON */
+    LC(0x35, 0, 0x00),      /* TE on */
+};
+
+static esp_err_t st7121_init_cmds(esp_lcd_panel_io_handle_t io)
+{
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, 0x01, NULL, 0), TAG,
+                        "swreset");
+    vTaskDelay(pdMS_TO_TICKS(120));
+    for (size_t i = 0; i < sizeof st7121_init / sizeof st7121_init[0]; i++) {
+        const lcd_cmd_t *c = &st7121_init[i];
+        ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, c->cmd, c->data, c->len),
+                            TAG, "st7121 0x%02x", c->cmd);
+        vTaskDelay(pdMS_TO_TICKS(c->delay_ms + 5));
+    }
+    return ESP_OK;
+}
+
+/* ---- ILI9881C init: the v1 Tab5's panel ----------------------------
+ *
+ * M5Stack's table from their Tab5 BSP (espressif/m5stack_tab5,
+ * priv_include/disp_init_data.h, Apache-2.0), converted row for row by
+ * a script rather than by hand: 195 commands on four register pages,
+ * nothing in it a datasheet explains. What runs before it is what
+ * espressif/esp_lcd_ili9881c's own init sends ahead of a vendor table:
+ * the lane count on page 1 (0x03 = two lanes), back to page 0, SLPOUT,
+ * then MADCTL (RGB order, no mirror) and COLMOD (0x55, RGB565). The
+ * table ends on page 0 with TE, 0xFE and DISPON. */
+static const lcd_cmd_t ili9881c_init[] = {
+    LC(0xFF, 0, 0x98, 0x81, 0x01),
+    LC(0xB7, 0, 0x03),
+    LC(0xFF, 0, 0x98, 0x81, 0x03),
+    LC(0x01, 0, 0x00),
+    LC(0x02, 0, 0x00),
+    LC(0x03, 0, 0x73),
+    LC(0x04, 0, 0x00),
+    LC(0x05, 0, 0x00),
+    LC(0x06, 0, 0x08),
+    LC(0x07, 0, 0x00),
+    LC(0x08, 0, 0x00),
+    LC(0x09, 0, 0x1B),
+    LC(0x0A, 0, 0x01),
+    LC(0x0B, 0, 0x01),
+    LC(0x0C, 0, 0x0D),
+    LC(0x0D, 0, 0x01),
+    LC(0x0E, 0, 0x01),
+    LC(0x0F, 0, 0x26),
+    LC(0x10, 0, 0x26),
+    LC(0x11, 0, 0x00),
+    LC(0x12, 0, 0x00),
+    LC(0x13, 0, 0x02),
+    LC(0x14, 0, 0x00),
+    LC(0x15, 0, 0x00),
+    LC(0x16, 0, 0x00),
+    LC(0x17, 0, 0x00),
+    LC(0x18, 0, 0x00),
+    LC(0x19, 0, 0x00),
+    LC(0x1A, 0, 0x00),
+    LC(0x1B, 0, 0x00),
+    LC(0x1C, 0, 0x00),
+    LC(0x1D, 0, 0x00),
+    LC(0x1E, 0, 0x40),
+    LC(0x1F, 0, 0x00),
+    LC(0x20, 0, 0x06),
+    LC(0x21, 0, 0x01),
+    LC(0x22, 0, 0x00),
+    LC(0x23, 0, 0x00),
+    LC(0x24, 0, 0x00),
+    LC(0x25, 0, 0x00),
+    LC(0x26, 0, 0x00),
+    LC(0x27, 0, 0x00),
+    LC(0x28, 0, 0x33),
+    LC(0x29, 0, 0x03),
+    LC(0x2A, 0, 0x00),
+    LC(0x2B, 0, 0x00),
+    LC(0x2C, 0, 0x00),
+    LC(0x2D, 0, 0x00),
+    LC(0x2E, 0, 0x00),
+    LC(0x2F, 0, 0x00),
+    LC(0x30, 0, 0x00),
+    LC(0x31, 0, 0x00),
+    LC(0x32, 0, 0x00),
+    LC(0x33, 0, 0x00),
+    LC(0x34, 0, 0x00),
+    LC(0x35, 0, 0x00),
+    LC(0x36, 0, 0x00),
+    LC(0x37, 0, 0x00),
+    LC(0x38, 0, 0x00),
+    LC(0x39, 0, 0x00),
+    LC(0x3A, 0, 0x00),
+    LC(0x3B, 0, 0x00),
+    LC(0x3C, 0, 0x00),
+    LC(0x3D, 0, 0x00),
+    LC(0x3E, 0, 0x00),
+    LC(0x3F, 0, 0x00),
+    LC(0x40, 0, 0x00),
+    LC(0x41, 0, 0x00),
+    LC(0x42, 0, 0x00),
+    LC(0x43, 0, 0x00),
+    LC(0x44, 0, 0x00),
+    LC(0x50, 0, 0x01),
+    LC(0x51, 0, 0x23),
+    LC(0x52, 0, 0x45),
+    LC(0x53, 0, 0x67),
+    LC(0x54, 0, 0x89),
+    LC(0x55, 0, 0xAB),
+    LC(0x56, 0, 0x01),
+    LC(0x57, 0, 0x23),
+    LC(0x58, 0, 0x45),
+    LC(0x59, 0, 0x67),
+    LC(0x5A, 0, 0x89),
+    LC(0x5B, 0, 0xAB),
+    LC(0x5C, 0, 0xCD),
+    LC(0x5D, 0, 0xEF),
+    LC(0x5E, 0, 0x11),
+    LC(0x5F, 0, 0x02),
+    LC(0x60, 0, 0x00),
+    LC(0x61, 0, 0x07),
+    LC(0x62, 0, 0x06),
+    LC(0x63, 0, 0x0E),
+    LC(0x64, 0, 0x0F),
+    LC(0x65, 0, 0x0C),
+    LC(0x66, 0, 0x0D),
+    LC(0x67, 0, 0x02),
+    LC(0x68, 0, 0x02),
+    LC(0x69, 0, 0x02),
+    LC(0x6A, 0, 0x02),
+    LC(0x6B, 0, 0x02),
+    LC(0x6C, 0, 0x02),
+    LC(0x6D, 0, 0x02),
+    LC(0x6E, 0, 0x02),
+    LC(0x6F, 0, 0x02),
+    LC(0x70, 0, 0x02),
+    LC(0x71, 0, 0x02),
+    LC(0x72, 0, 0x02),
+    LC(0x73, 0, 0x05),
+    LC(0x74, 0, 0x01),
+    LC(0x75, 0, 0x02),
+    LC(0x76, 0, 0x00),
+    LC(0x77, 0, 0x07),
+    LC(0x78, 0, 0x06),
+    LC(0x79, 0, 0x0E),
+    LC(0x7A, 0, 0x0F),
+    LC(0x7B, 0, 0x0C),
+    LC(0x7C, 0, 0x0D),
+    LC(0x7D, 0, 0x02),
+    LC(0x7E, 0, 0x02),
+    LC(0x7F, 0, 0x02),
+    LC(0x80, 0, 0x02),
+    LC(0x81, 0, 0x02),
+    LC(0x82, 0, 0x02),
+    LC(0x83, 0, 0x02),
+    LC(0x84, 0, 0x02),
+    LC(0x85, 0, 0x02),
+    LC(0x86, 0, 0x02),
+    LC(0x87, 0, 0x02),
+    LC(0x88, 0, 0x02),
+    LC(0x89, 0, 0x05),
+    LC(0x8A, 0, 0x01),
+    LC(0xFF, 0, 0x98, 0x81, 0x04),
+    LC(0x38, 0, 0x01),
+    LC(0x39, 0, 0x00),
+    LC(0x6C, 0, 0x15),
+    LC(0x6E, 0, 0x1A),
+    LC(0x6F, 0, 0x25),
+    LC(0x3A, 0, 0xA4),
+    LC(0x8D, 0, 0x20),
+    LC(0x87, 0, 0xBA),
+    LC(0x3B, 0, 0x98),
+    LC(0xFF, 0, 0x98, 0x81, 0x01),
+    LC(0x22, 0, 0x0A),
+    LC(0x31, 0, 0x00),
+    LC(0x50, 0, 0x6B),
+    LC(0x51, 0, 0x66),
+    LC(0x53, 0, 0x73),
+    LC(0x55, 0, 0x8B),
+    LC(0x60, 0, 0x1B),
+    LC(0x61, 0, 0x01),
+    LC(0x62, 0, 0x0C),
+    LC(0x63, 0, 0x00),
+    LC(0xA0, 0, 0x00),
+    LC(0xA1, 0, 0x15),
+    LC(0xA2, 0, 0x1F),
+    LC(0xA3, 0, 0x13),
+    LC(0xA4, 0, 0x11),
+    LC(0xA5, 0, 0x21),
+    LC(0xA6, 0, 0x17),
+    LC(0xA7, 0, 0x1B),
+    LC(0xA8, 0, 0x6B),
+    LC(0xA9, 0, 0x1E),
+    LC(0xAA, 0, 0x2B),
+    LC(0xAB, 0, 0x5D),
+    LC(0xAC, 0, 0x19),
+    LC(0xAD, 0, 0x14),
+    LC(0xAE, 0, 0x4B),
+    LC(0xAF, 0, 0x1D),
+    LC(0xB0, 0, 0x27),
+    LC(0xB1, 0, 0x49),
+    LC(0xB2, 0, 0x5D),
+    LC(0xB3, 0, 0x39),
+    LC(0xC0, 0, 0x00),
+    LC(0xC1, 0, 0x01),
+    LC(0xC2, 0, 0x0C),
+    LC(0xC3, 0, 0x11),
+    LC(0xC4, 0, 0x15),
+    LC(0xC5, 0, 0x28),
+    LC(0xC6, 0, 0x1B),
+    LC(0xC7, 0, 0x1C),
+    LC(0xC8, 0, 0x62),
+    LC(0xC9, 0, 0x1C),
+    LC(0xCA, 0, 0x29),
+    LC(0xCB, 0, 0x60),
+    LC(0xCC, 0, 0x16),
+    LC(0xCD, 0, 0x17),
+    LC(0xCE, 0, 0x4A),
+    LC(0xCF, 0, 0x23),
+    LC(0xD0, 0, 0x24),
+    LC(0xD1, 0, 0x4F),
+    LC(0xD2, 0, 0x5F),
+    LC(0xD3, 0, 0x39),
+    LC(0xFF, 0, 0x98, 0x81, 0x00),
+    {0x35, 0, 0, NULL},
+    {0xFE, 0, 0, NULL},
+    {0x29, 0, 0, NULL},
+};
+
+static esp_err_t ili9881c_init_cmds(esp_lcd_panel_io_handle_t io)
+{
+    static const uint8_t page1[] = {0x98, 0x81, 0x01};
+    static const uint8_t page0[] = {0x98, 0x81, 0x00};
+    static const uint8_t lanes2 = 0x03, madctl = 0x00, colmod = 0x55;
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, 0x01, NULL, 0), TAG,
+                        "swreset");
+    vTaskDelay(pdMS_TO_TICKS(20));
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, 0xFF, page1, 3), TAG, "page1");
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, 0xB7, &lanes2, 1), TAG, "lanes");
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, 0xFF, page0, 3), TAG, "page0");
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, 0x11, NULL, 0), TAG, "slpout");
+    vTaskDelay(pdMS_TO_TICKS(120));
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, 0x36, &madctl, 1), TAG, "madctl");
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, 0x3A, &colmod, 1), TAG, "colmod");
+    for (size_t i = 0; i < sizeof ili9881c_init / sizeof ili9881c_init[0]; i++) {
+        const lcd_cmd_t *c = &ili9881c_init[i];
+        ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(io, c->cmd, c->data, c->len),
+                            TAG, "ili9881c 0x%02x", c->cmd);
+        if (c->delay_ms)
+            vTaskDelay(pdMS_TO_TICKS(c->delay_ms));
+    }
+    /* INVOFF: the BSP's esp_lcd_panel_invert_color(false) */
+    return esp_lcd_panel_io_tx_param(io, 0x20, NULL, 0);
+}
+
+/* WHICH TAB5 THIS IS, decided by what answers once the panel and touch
+ * resets are released. Polled to a deadline, because neither controller
+ * answers the instant it leaves reset, and timing out is not a degraded
+ * answer but the wrong panel brought up in silence -- tulipcc's Tab5
+ * port learned both halves of that. The ST712x is asked for its touch
+ * firmware version rather than probed: a cold ST712x does not ACK a
+ * zero-length write, but it does answer a read, and the version is how
+ * M5's own BSP tells the ST7121 (1) from the ST7123. */
+static int tab5_detect(void)
+{
+    i2c_master_dev_handle_t st = NULL, gt = NULL;
+    i2c_device_config_t cfg = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .scl_speed_hz = 400000,
+    };
+    cfg.device_address = ST712X_ADDR;
+    i2c_master_bus_add_device(P.bus, &cfg, &st);
+    cfg.device_address = GT911_ADDR_ALT;
+    i2c_master_bus_add_device(P.bus, &cfg, &gt);
+    int rev = 0;
+    int64_t deadline = esp_timer_get_time() + 3000000;
+    while (!rev && esp_timer_get_time() < deadline) {
+        uint8_t fw = 0;
+        if (st && reg16_read(st, 0x0000, &fw, 1) == ESP_OK) {
+            rev = fw == 1 ? TAB5_V2_ST7121 : TAB5_V2_ST7123;
+            ESP_LOGI(TAG, "tab5: ST712x touch firmware %u", fw);
+        } else if (gt && shell_i2c_ping(gt, 20) == ESP_OK) {
+            rev = TAB5_V1_GT911;
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(25));
+        }
+    }
+    if (st) i2c_master_bus_rm_device(st);
+    if (gt) i2c_master_bus_rm_device(gt);
+    static const char *names[] = {"nothing answered", "v1 (ILI9881C + GT911)",
+                                  "v2 (ST7123)", "v2 (ST7121)"};
+    ESP_LOGI(TAG, "tab5: %s", names[rev]);
+    if (rev == TAB5_V2_ST7123)
+        ESP_LOGE(TAG, "tab5: the ST7123 panel is not brought up by this "
+                      "build; this one will stay blank");
+    return rev;
+}
+
+#endif /* TULIP_BOARD_TAB5 */
+
 static esp_err_t display_init(void)
 {
-#if TULIP_PANEL == TULIP_WIDE
+#if TULIP_BOARD_TAB5
+    /* i2c first here too: the panel's reset and the radio's, speaker's
+     * and USB's power are all on the IO expanders, and which panel this
+     * is can only be asked over the bus once its reset is released */
+    ESP_RETURN_ON_ERROR(disp_i2c_init(), TAG, "i2c bus");
+    ESP_RETURN_ON_ERROR(tab5_io_init(), TAG, "io expanders");
+    ESP_RETURN_ON_ERROR(tab5_panel_reset(), TAG, "panel reset");
+    P.tab5_rev = tab5_detect();
+#elif TULIP_PANEL == TULIP_WIDE
     /* i2c first: this panel is switched on before there is any DSI */
     ESP_RETURN_ON_ERROR(ota7290b_power_on(), TAG, "panel power");
 #endif
@@ -471,10 +945,25 @@ static esp_err_t display_init(void)
      * _LEGACY (PLL_F20M), which is not a legal reference on v3.x silicon:
      * it compiles fine and then abort()s inside the HAL switch at boot,
      * with no error message because the board logs at ERROR level. */
+    int lane_mbps = DSI_LANE_MBPS, dpi_mhz = DPI_CLK_MHZ;
+    int hpw = TIM_HPW, hbp = TIM_HBP, hfp = TIM_HFP;
+    int vpw = TIM_VPW, vbp = TIM_VBP, vfp = TIM_VFP;
+#if TULIP_BOARD_TAB5
+    /* THE v1 TAB5's ILI9881C, at M5's BSP numbers: 1 Gbps lanes, 60 MHz,
+     * 940 x 1324 total = 48.2 Hz. Slower than the v2's 57.3, and left
+     * there -- the frame rate is measured, never assumed, and these are
+     * the numbers the panel is known to lock to. */
+    if (P.tab5_rev == TAB5_V1_GT911) {
+        lane_mbps = 1000;
+        dpi_mhz = 60;
+        hpw = 40; hbp = 140; hfp = 40;
+        vpw = 4;  vbp = 20;  vfp = 20;
+    }
+#endif
     esp_lcd_dsi_bus_config_t bus_cfg = {
         .bus_id = 0,
         .num_data_lanes = DSI_LANES,
-        .lane_bit_rate_mbps = DSI_LANE_MBPS,
+        .lane_bit_rate_mbps = lane_mbps,
     };
     ESP_RETURN_ON_ERROR(esp_lcd_new_dsi_bus(&bus_cfg, &bus), TAG, "dsi bus");
 
@@ -497,7 +986,7 @@ static esp_err_t display_init(void)
     gpio_set_level(BOARD_LCD_BL_POWER, 1);
 #endif
 
-#if TULIP_PANEL == TULIP_NORMAL
+#if TULIP_PANEL == TULIP_NORMAL && !TULIP_BOARD_TAB5
     /* hardware reset, active low */
     gpio_config_t rst = {
         .mode = GPIO_MODE_OUTPUT,
@@ -520,24 +1009,29 @@ static esp_err_t display_init(void)
     esp_lcd_dpi_panel_config_t dpi_cfg = {
         .virtual_channel = 0,
         .dpi_clk_src = MIPI_DSI_DPI_CLK_SRC_DEFAULT,
-        .dpi_clock_freq_mhz = DPI_CLK_MHZ,
+        .dpi_clock_freq_mhz = dpi_mhz,
         .pixel_format = LCD_COLOR_PIXEL_FORMAT_RGB565,
         .num_fbs = 3,
         .video_timing = {
             .h_size = LCD_W,
             .v_size = LCD_H,
-            .hsync_pulse_width = TIM_HPW,
-            .hsync_back_porch = TIM_HBP,
-            .hsync_front_porch = TIM_HFP,
-            .vsync_pulse_width = TIM_VPW,
-            .vsync_back_porch = TIM_VBP,
-            .vsync_front_porch = TIM_VFP,
+            .hsync_pulse_width = hpw,
+            .hsync_back_porch = hbp,
+            .hsync_front_porch = hfp,
+            .vsync_pulse_width = vpw,
+            .vsync_back_porch = vbp,
+            .vsync_front_porch = vfp,
         },
         .flags = {.use_dma2d = true},
     };
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_dpi(bus, &dpi_cfg, &P.panel), TAG, "dpi");
 
-#if TULIP_PANEL == TULIP_WIDE
+#if TULIP_BOARD_TAB5
+    if (P.tab5_rev == TAB5_V1_GT911)
+        ESP_RETURN_ON_ERROR(ili9881c_init_cmds(io), TAG, "panel cmds");
+    else
+        ESP_RETURN_ON_ERROR(st7121_init_cmds(io), TAG, "panel cmds");
+#elif TULIP_PANEL == TULIP_WIDE
     ESP_RETURN_ON_ERROR(ota7290b_init_cmds(io), TAG, "panel cmds");
 #else
     ESP_RETURN_ON_ERROR(ek79007_init_cmds(io), TAG, "panel cmds");
@@ -548,19 +1042,17 @@ static esp_err_t display_init(void)
     return ESP_OK;
 }
 
+/* the touch stretch (see tcal_axis): raw screen coordinates that land
+ * on the screen's edges. Applied on the Tab5 (both panels; the v1 starts unstretched); read and set
+ * through c_panel.touch_cal() everywhere, so the binding's QSTR exists
+ * whatever the board (the QSTR scan does not see the board define). */
+static int16_t tcal[4] = {0, TULIP_BOARD_TAB5 ? 40 : 0, SCREEN_W - 1, SCREEN_H - 1};
+
 /* ---- GT911, minimal register reads (16-bit big-endian addressing) ---- */
 
 static esp_err_t gt911_read(uint16_t reg, uint8_t *buf, size_t len)
 {
-    uint8_t addr[2] = {(uint8_t)(reg >> 8), (uint8_t)reg};
-#if BOARD_TOUCH_ON_SHELL
-    /* the shell bus's interrupt is on SHELL_I2C_CORE and this runs on
-     * the MicroPython task's -- i2c_shell.c's post-before-drain race,
-     * so the read goes round by a worker on the right core */
-    return shell_i2c_read(P.touch, addr, 2, buf, len, 50);
-#else
-    return i2c_master_transmit_receive(P.touch, addr, 2, buf, len, 50);
-#endif
+    return reg16_read(P.touch, reg, buf, len);
 }
 
 static esp_err_t gt911_write0(uint16_t reg)
@@ -577,6 +1069,51 @@ static esp_err_t touch_init(void)
      * the first boot is still on the bus, and re-adding it leaks one */
     if (P.touch)
         return ESP_OK;
+
+#if TULIP_BOARD_TAB5
+    /* An ST712x is touch and display on one die, at 0x55; display_init
+     * has already said which Tab5 this is. Its report block is a fixed
+     * number of slots (register 0x0009), read whole every poll. */
+    if (P.tab5_rev == TAB5_V2_ST7121 || P.tab5_rev == TAB5_V2_ST7123) {
+        i2c_device_config_t st_cfg = {
+            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+            .device_address = ST712X_ADDR,
+            .scl_speed_hz = 400000,
+        };
+        i2c_master_dev_handle_t dev;
+        ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(P.bus, &st_cfg, &dev),
+                            TAG, "st712x dev");
+        uint8_t slots = 0;
+        if (reg16_read(dev, 0x0009, &slots, 1) != ESP_OK || slots == 0) {
+            i2c_master_bus_rm_device(dev);
+            ESP_LOGW(TAG, "ST712x touch not answering -- touch disabled");
+            return ESP_ERR_NOT_FOUND;
+        }
+        P.touch = dev;
+        P.touch_addr = ST712X_ADDR;
+        P.touch_slots = slots > MAX_CONTACTS ? MAX_CONTACTS : slots;
+        ESP_LOGI(TAG, "ST712x touch at 0x55, %u slots", slots);
+        return ESP_OK;
+    }
+    if (P.tab5_rev != TAB5_V1_GT911)
+        return ESP_ERR_NOT_FOUND;
+    /* v1: a GT911, latched to 0x14 by the pull-up on its INT line when
+     * tab5_panel_reset released it. That same pull-up then stops it
+     * answering (M5's BSP: "there is resistor to 3V3 on interrupt pin
+     * which is blocking GT911 touch"), so INT is held LOW as an output
+     * from here on, which costs the interrupt -- touch is polled anyway.
+     * The edge stretch is the ST7121's; this one starts unstretched. */
+    {
+        gpio_config_t ic = {
+            .mode = GPIO_MODE_OUTPUT,
+            .pull_up_en = GPIO_PULLUP_ENABLE,
+            .pin_bit_mask = 1ULL << BOARD_TOUCH_INT,
+        };
+        gpio_config(&ic);
+        gpio_set_level(BOARD_TOUCH_INT, 0);
+        tcal[1] = 0;
+    }
+#endif
 
 #ifdef BOARD_TOUCH_RST
     /* This board wires the GT911's RESET and INT to GPIOs, and the
@@ -601,7 +1138,11 @@ static esp_err_t touch_init(void)
      * i2c_master_probe -- which leaves the last read's cursor behind and
      * lets the completion ISR store through its stack; i2c_shell.c has
      * the story. */
+#if TULIP_BOARD_TAB5
+    const uint16_t addrs[] = {GT911_ADDR_ALT, GT911_ADDR};
+#else
     const uint16_t addrs[] = {GT911_ADDR, GT911_ADDR_ALT};
+#endif
     for (size_t i = 0; i < 2; i++) {
         i2c_device_config_t dev_cfg = {
             .dev_addr_length = I2C_ADDR_BIT_LEN_7,
@@ -634,7 +1175,6 @@ static esp_err_t touch_init(void)
  * five, and reachable with a sixth finger on the 8.8"'s GT9271, which
  * does ten. Size the buffer to what the register can say, not to what
  * the panel we happened to have could produce. */
-#define MAX_CONTACTS 10
 
 /* PANEL COORDINATES IN, SCREEN COORDINATES OUT — the inverse of whatever
  * the hal is doing to the picture, in one place, because a display and a
@@ -669,10 +1209,76 @@ static void touch_map(int16_t px, int16_t py, int16_t *x, int16_t *y)
 #endif
 }
 
+#if TULIP_BOARD_TAB5
+/* ST712x: register 0x0010's bit 3 says the report block holds
+ * coordinates; each slot is 7 bytes at 0x0014 -- valid in bit 7 of the
+ * first, 14-bit x and 16-bit y big-endian, then area and intensity
+ * (espressif/esp_lcd_touch_st7123). The slot number is the track id:
+ * the controller keeps a finger in its slot for as long as it is down. */
+static void touch_map(int16_t px, int16_t py, int16_t *x, int16_t *y);
+
+/* THE TOP EDGE READS 5 mm LOW, AND A LINEAR STRETCH IS THE FIX.
+ * Measured 2026-12-18 on a v2 ST7121 Tab5, landscape, by a finger run
+ * along each edge of the glass: left x 19, right 1279, bottom y 704 --
+ * all at the edge -- and TOP y 60. A finger cannot get its centre
+ * nearer the top than that (the bezel, or the sensor pulling the
+ * centroid inward there), so a 44 px toolbar along the top of the
+ * screen was all but unreachable: twelve taps on such buttons gave one
+ * hit. Crosshairs gave the same picture -- (640,12) read y 53,
+ * (640,360) read 380, (640,708) read 692.
+ *
+ * So reported screen coordinates are stretched linearly so that the
+ * raw edge values land on the screen's edges: [left, right] onto
+ * [0, W-1] and [top, bottom] onto [0, H-1]. Only y needs it by default.
+ * The four numbers are SCREEN pixels as the controller reports them,
+ * and c_panel.touch_cal() reads and sets them: a different panel batch
+ * or a different hand is a call, not a rebuild. */
+static int16_t tcal_axis(int16_t v, int16_t lo, int16_t hi, int16_t n)
+{
+    if (hi <= lo)
+        return v;
+    int32_t r = ((int32_t)(v - lo) * (n - 1) + (hi - lo) / 2) / (hi - lo);
+    if (r < 0) r = 0;
+    if (r > n - 1) r = n - 1;
+    return (int16_t)r;
+}
+
+static int st712x_poll_multi(surf_touch_pt *out, int max)
+{
+    uint8_t adv = 0;
+    if (gt911_read(0x0010, &adv, 1) != ESP_OK)
+        return -1;
+    if (!(adv & 0x08))
+        return 0;
+    uint8_t r[MAX_CONTACTS * 7];
+    int n = P.touch_slots;
+    if (gt911_read(0x0014, r, (size_t)n * 7) != ESP_OK)
+        return -1;
+    int wrote = 0;
+    for (int i = 0; i < n && wrote < max; i++) {
+        const uint8_t *e = r + i * 7;
+        if (!(e[0] & 0x80))
+            continue;
+        int16_t px = (int16_t)(((e[0] & 0x3f) << 8) | e[1]);
+        int16_t py = (int16_t)((e[2] << 8) | e[3]);
+        int16_t sx, sy;
+        touch_map(px, py, &sx, &sy);
+        sx = tcal_axis(sx, tcal[0], tcal[2], SCREEN_W);
+        sy = tcal_axis(sy, tcal[1], tcal[3], SCREEN_H);
+        out[wrote++] = (surf_touch_pt){sx, sy, (uint8_t)i};
+    }
+    return wrote;
+}
+#endif
+
 static int touch_poll_multi(surf_touch_pt *out, int max)
 {
     if (!P.touch)
         return 0;
+#if TULIP_BOARD_TAB5
+    if (P.touch_slots)
+        return st712x_poll_multi(out, max);
+#endif
     uint8_t status = 0;
     if (gt911_read(GT911_REG_STATUS, &status, 1) != ESP_OK)
         return -1;                    /* i2c hiccup: keep previous state */
@@ -691,6 +1297,10 @@ static int touch_poll_multi(surf_touch_pt *out, int max)
                 int16_t ry = (int16_t)(r[3] | (r[4] << 8));
                 int16_t sx, sy;
                 touch_map(rx, ry, &sx, &sy);
+#if TULIP_BOARD_TAB5
+                sx = tcal_axis(sx, tcal[0], tcal[2], SCREEN_W);
+                sy = tcal_axis(sy, tcal[1], tcal[3], SCREEN_H);
+#endif
                 out[wrote++] = (surf_touch_pt){sx, sy, r[0]};
             }
         }
@@ -767,6 +1377,16 @@ static bool touch_poll(int16_t *x, int16_t *y)
 {
     if (!P.touch)
         return false;
+#if TULIP_BOARD_TAB5
+    if (P.touch_slots) {
+        surf_touch_pt pt;
+        if (st712x_poll_multi(&pt, 1) != 1)
+            return false;
+        *x = pt.x;
+        *y = pt.y;
+        return true;
+    }
+#endif
     uint8_t status = 0;
     if (gt911_read(GT911_REG_STATUS, &status, 1) != ESP_OK)
         return false;
@@ -985,11 +1605,87 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_pwm_obj, c_panel_pwm);
  * it wrong is not a layout bug here, it is the heap smash the guard in
  * surfer_port_init exists to shout about. So the machine that KNOWS
  * answers, and everyone else keeps the default. */
+/* c_panel.touch_cal()                  -> (left, top, right, bottom)
+ * c_panel.touch_cal((l, t, r, b))      -> sets them, returns the new four
+ * The raw screen coordinates that should land on the screen's edges;
+ * (0, 0, W-1, H-1) is no correction, and is the default everywhere
+ * but the Tab5, the one board that applies it. See tcal_axis. */
+static mp_obj_t c_panel_touch_cal(size_t n_args, const mp_obj_t *args)
+{
+    if (n_args) {
+        size_t n;
+        mp_obj_t *v;
+        mp_obj_get_array(args[0], &n, &v);
+        if (n != 4)
+            mp_raise_ValueError(MP_ERROR_TEXT("touch_cal wants (left, top, right, bottom)"));
+        int16_t c[4];
+        for (int i = 0; i < 4; i++)
+            c[i] = (int16_t)mp_obj_get_int(v[i]);
+        if (c[2] <= c[0] || c[3] <= c[1])
+            mp_raise_ValueError(MP_ERROR_TEXT("touch_cal: right/bottom must exceed left/top"));
+        for (int i = 0; i < 4; i++)
+            tcal[i] = c[i];
+    }
+    mp_obj_t t[4];
+    for (int i = 0; i < 4; i++)
+        t[i] = MP_OBJ_NEW_SMALL_INT(tcal[i]);
+    return mp_obj_new_tuple(4, t);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_panel_touch_cal_obj, 0, 1,
+                                           c_panel_touch_cal);
+
+/* c_panel.charge()        -> True/False, or None on a board without one
+ * c_panel.charge(on)      -> sets it, returns what it is now
+ * The Tab5's battery charger. See the Tab5 section of CLAUDE.md for why
+ * the machine switches it itself. */
+static mp_obj_t c_panel_charge(size_t n_args, const mp_obj_t *args)
+{
+    if (n_args && tab5_charge(mp_obj_is_true(args[0])) != ESP_OK)
+        return mp_const_none;
+    if (!TULIP_BOARD_TAB5)
+        return mp_const_none;
+    return mp_obj_new_bool(tab5_charge_get());
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_panel_charge_obj, 0, 1,
+                                           c_panel_charge);
+
+/* c_panel.keyboard() -> (docked, events, errors, drops, ((mod, usage), ...))
+ * The Tab5's docked keyboard, and the last events it sent as read --
+ * what to look at when a key types the wrong thing. (False, 0, 0, 0, ())
+ * on every other board. */
+static mp_obj_t c_panel_keyboard(void)
+{
+    uint32_t ev, er, dr;
+    tab5_kbd_stats(&ev, &er, &dr);
+    uint8_t pairs[32];
+    int n = tab5_kbd_recent(pairs, 16);
+    mp_obj_t items[16];
+    for (int i = 0; i < n; i++) {
+        mp_obj_t t[2] = {MP_OBJ_NEW_SMALL_INT(pairs[2 * i]),
+                         MP_OBJ_NEW_SMALL_INT(pairs[2 * i + 1])};
+        items[i] = mp_obj_new_tuple(2, t);
+    }
+    mp_obj_t r[5] = {mp_obj_new_bool(tab5_kbd_connected()),
+                     mp_obj_new_int_from_uint(ev), mp_obj_new_int_from_uint(er),
+                     mp_obj_new_int_from_uint(dr), mp_obj_new_tuple((size_t)n, items)};
+    return mp_obj_new_tuple(5, r);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_keyboard_obj, c_panel_keyboard);
+
 static mp_obj_t c_panel_size(void)
 {
+#ifdef PANEL_DPI
+    /* (w, h, dpi): ui.py takes the third element as the panel's density
+     * when it is there, and the 7"'s 169 when it is not */
+    mp_obj_t t[3] = {MP_OBJ_NEW_SMALL_INT(SCREEN_W),
+                     MP_OBJ_NEW_SMALL_INT(SCREEN_H),
+                     MP_OBJ_NEW_SMALL_INT(PANEL_DPI)};
+    return mp_obj_new_tuple(3, t);
+#else
     mp_obj_t t[2] = {MP_OBJ_NEW_SMALL_INT(SCREEN_W),
                      MP_OBJ_NEW_SMALL_INT(SCREEN_H)};
     return mp_obj_new_tuple(2, t);
+#endif
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_size_obj, c_panel_size);
 
@@ -1348,6 +2044,9 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_panel_ppa_lastop_obj, c_panel_ppa_lastop);
 static const mp_rom_map_elem_t c_panel_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_c_panel)},
     {MP_ROM_QSTR(MP_QSTR_brightness), MP_ROM_PTR(&c_panel_brightness_obj)},
+    {MP_ROM_QSTR(MP_QSTR_touch_cal), MP_ROM_PTR(&c_panel_touch_cal_obj)},
+    {MP_ROM_QSTR(MP_QSTR_charge), MP_ROM_PTR(&c_panel_charge_obj)},
+    {MP_ROM_QSTR(MP_QSTR_keyboard), MP_ROM_PTR(&c_panel_keyboard_obj)},
     {MP_ROM_QSTR(MP_QSTR_pwm), MP_ROM_PTR(&c_panel_pwm_obj)},
     {MP_ROM_QSTR(MP_QSTR_size), MP_ROM_PTR(&c_panel_size_obj)},
     {MP_ROM_QSTR(MP_QSTR_touch), MP_ROM_PTR(&c_panel_touch_obj)},

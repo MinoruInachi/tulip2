@@ -171,7 +171,7 @@ class Info(Page):
         panel = _try(c_panel.size) if c_panel else None
         rows.append("screen: %dx%d framebuffer%s" % (
             ui.W, ui.H, "" if panel is None else
-            ", panel reports %dx%d" % tuple(panel)))
+            ", panel reports %dx%d" % tuple(panel[:2])))
         mac = None
         try:
             import network

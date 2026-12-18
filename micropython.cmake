@@ -124,6 +124,12 @@ if(MICROPY_BOARD STREQUAL "ELECROW_V1")
     # Delete this when Elecrow fits the right part.
     set(TULIP_AUDIO_RATE 48000)
 endif()
+# M5Stack Tab5: drivers/board.h's TAB5 pins, drivers/tab5.c's expanders and
+# codec, the panel and touch in port_p4.c. The ES8388 is a slave on the
+# P4's own clocks, so 44.1 kHz is exact here.
+if(MICROPY_BOARD STREQUAL "TAB5")
+    target_compile_definitions(usermod_surfer INTERFACE TULIP_BOARD_TAB5=1)
+endif()
 if(TULIP_AUDIO_RATE)
     target_compile_definitions(usermod_surfer INTERFACE
         AMY_SAMPLE_RATE=${TULIP_AUDIO_RATE}
@@ -181,6 +187,8 @@ target_sources(usermod_surfer INTERFACE
     ${DRIVERS_DIR}/ble_p4.c       # the C6's Bluetooth, and NimBLE's restart
     ${DRIVERS_DIR}/hosted_mem.c   # the radio link's packet memory -- see the file
     ${DRIVERS_DIR}/sdcard_p4.c    # the card slot's power rail -- see the file
+    ${DRIVERS_DIR}/tab5.c         # M5Stack Tab5: IO expanders + ES8388 (no-op elsewhere)
+    ${DRIVERS_DIR}/tab5_kbd.c     # M5Stack Tab5 Keyboard over I2C (no-op elsewhere)
     # ---- AMY: the synth + the AMYboard-shell driver / c_amy module ----
     ${DRIVERS_DIR}/amy_p4.c
     ${DRIVERS_DIR}/amy_i2s.c

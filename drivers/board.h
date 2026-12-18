@@ -24,8 +24,66 @@
 #ifndef TULIP_BOARD_ELECROW_V1
 #define TULIP_BOARD_ELECROW_V1 0
 #endif
+#ifndef TULIP_BOARD_TAB5
+#define TULIP_BOARD_TAB5 0
+#endif
 
-#if TULIP_BOARD_ELECROW_V1
+#if TULIP_BOARD_TAB5
+
+/* M5Stack Tab5: ESP32-P4 rev v1.x (P4NRW32, 16 MB flash, 32 MB PSRAM),
+ * a 5" 720x1280 MIPI-DSI panel scanned portrait and run landscape, an
+ * ES8388 codec + ES7210 mic ADC, an ESP32-C6 over SDIO, a USB-A host
+ * port on the HIGH-SPEED controller, and the USB-C on USB-Serial-JTAG.
+ * Pins from M5Stack's Tab5 BSP (espressif/m5stack_tab5) and from what
+ * tulipcc's Tab5 port measured on hardware. drivers/tab5.c owns the
+ * board-only parts: the two IO expanders and the codec. */
+#define TULIP_BOARD_NAME       "TAB5"
+
+/* ONE internal I2C bus: touch (ST712x at 0x55, or GT911 at 0x14 on the
+ * first units), the two PI4IOE5V6408 expanders (0x43, 0x44), ES8388
+ * (0x10), ES7210 (0x40), BMI270 (0x68) and an INA226 somewhere in
+ * 0x40..0x4F. Port A (the Grove socket, 53/54) is a separate bus and is
+ * not driven here. */
+#define BOARD_I2C_SDA          31
+#define BOARD_I2C_SCL          32
+#define BOARD_TOUCH_ON_SHELL   1
+#define BOARD_TOUCH_INT        23    /* polled; not used */
+
+#define BOARD_LCD_BL_PWM       22    /* LEDA: the backlight driver's enable */
+/* the duty at brightness 1.0: 100% with wifi transmitting browns the P4
+ * out (see BL_TOP in port_p4.c) */
+#define BOARD_BL_DUTY_CAP      0.75f
+
+/* The P4 is I2S MASTER and emits MCLK (256fs) for the ES8388, which is
+ * a slave; DIN is the ES7210's output. */
+#define BOARD_I2S_MCLK         30
+#define BOARD_I2S_BCLK         27
+#define BOARD_I2S_LRCLK        29
+#define BOARD_I2S_DOUT         26
+#define BOARD_I2S_DIN          28
+
+/* No DIN/TRS MIDI and no CV or gate jacks on this machine. MIDI is the
+ * USB-A host port's (usb_input.c), or BLE. -1 everywhere says so. */
+#define BOARD_MIDI_IN          -1
+#define BOARD_MIDI_OUT         -1
+#define BOARD_MIDI_OUT_HIGH    -1
+#define BOARD_GATE_OUT         -1
+#define BOARD_GATE_IN          -1
+
+/* The microSD is on the EV boards' pins (39-44, LDO channel 4). */
+#define BOARD_SD_WIDTH         4
+#define BOARD_SD_DRIVE         3
+
+/* No CV in; these only keep c_amy.pins() arithmetic defined. */
+#define BOARD_CV_IN_ZERO       20080
+#define BOARD_CV_IN_PER_VOLT   2003
+
+/* USB-A is the High-Speed controller (peripheral 0), run as a Full-Speed
+ * host so a hub enumerates without a transaction translator, and its
+ * VBUS is a switch on IO expander 0x44 (drivers/tab5.c). */
+#define BOARD_USB_HOST_HS      1
+
+#elif TULIP_BOARD_ELECROW_V1
 
 #define TULIP_BOARD_NAME       "ELECROW_V1"
 
@@ -111,4 +169,10 @@
 #define BOARD_CV_IN_ZERO       20080   /* amy_p4.c's cv_read_task says how */
 #define BOARD_CV_IN_PER_VOLT   2003
 
+#endif
+
+/* What only one board has, defaulted off for the rest, so an #if on it
+ * means the same thing everywhere. */
+#ifndef BOARD_USB_HOST_HS
+#define BOARD_USB_HOST_HS      0   /* USB host on the FS controller */
 #endif
