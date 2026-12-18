@@ -36,6 +36,11 @@
 #include "usb/usb_host.h"
 #include "driver/gpio.h"
 #include "board.h"
+#if BOARD_USB_HOST_HS
+#include "soc/usb_dwc_struct.h"   /* USB_DWC_HS: force_fs() */
+#include "tab5.h"                 /* the connector's VBUS switch */
+#endif
+#include "tab5_kbd.h"             /* the Tab5's docked keyboard */
 
 #include "surfer.h"       /* surf_key_* + surf_pad_* feed API */
 #include "usb_input.h"
@@ -105,6 +110,12 @@ static struct {
     uint8_t                  retry_addr;   /* a claim to try again once a drop has freed channels */
 } K = {.reg_mux = portMUX_INITIALIZER_UNLOCKED, .oring_mux = portMUX_INITIALIZER_UNLOCKED,
        .mx = 512, .my = 300, .mw = 1024, .mh = 600};
+
+/* THE TAB5'S DOCKED KEYBOARD IS A KEYBOARD SLOT WITH NO USB DEVICE
+ * BEHIND IT. tab5_kbd.c reads it over I2C and hands over boot reports;
+ * they go through keyboard_report() like any USB keyboard's, so chords,
+ * ^C, ^Tab, the held set and the repeat are the same code. */
+static hid_dev_t kbd_dock;
 
 void usb_input_mouse_bounds(int w, int h)
 {
@@ -395,9 +406,9 @@ static void push_held(void)
 {
     surfer_key held[8];
     int n = 0;
-    for (int d = 0; d < MAX_HID_DEV && n < 8; d++) {
-        hid_dev_t *hd = &K.devs[d];
-        if (!hd->dev || hd->gamepad)
+    for (int d = 0; d <= MAX_HID_DEV && n < 8; d++) {
+        hid_dev_t *hd = d < MAX_HID_DEV ? &K.devs[d] : &kbd_dock;
+        if ((d < MAX_HID_DEV && !hd->dev) || hd->gamepad)
             continue;
         for (int i = 0; i < 6 && n < 8; i++)
             if (hd->prev[i] >= 4 && usage_to_key(hd->prev[i], hd->mods, &held[n]))
@@ -980,9 +991,9 @@ static void client_cb(const usb_host_client_event_msg_t *msg, void *arg)
 static void pump_repeats(void)
 {
     int64_t now = esp_timer_get_time();
-    for (int d = 0; d < MAX_HID_DEV; d++) {
-        hid_dev_t *hd = &K.devs[d];
-        if (!hd->dev || hd->gamepad || !hd->held_usage)
+    for (int d = 0; d <= MAX_HID_DEV; d++) {
+        hid_dev_t *hd = d < MAX_HID_DEV ? &K.devs[d] : &kbd_dock;
+        if ((d < MAX_HID_DEV && !hd->dev) || hd->gamepad || !hd->held_usage)
             continue;
         if (now - hd->held_since_us > KBD_REPEAT_DELAY_US &&
             now - hd->last_rep_us > KBD_REPEAT_RATE_US) {
@@ -1107,6 +1118,19 @@ uint32_t usb_input_hub_recoveries(void) { return 0; }
 uint32_t usb_input_hub_power_fails(void) { return 0; }
 #endif
 
+#if BOARD_USB_HOST_HS
+/* FSLSSupp in HCFG must be set before every port reset, and a core soft
+ * reset (the root port's recovery after a disconnect) clears it -- so it
+ * is put back whenever the port is not enabled, which is cheap and is
+ * what IDF's newer HAL does for its fsls_only flag (that flag needs a
+ * HAL hook IDF 5.5 does not have). tulipcc's Tab5 port, verbatim. */
+static void force_fs(void)
+{
+    if (!USB_DWC_HS.hprt_reg.prtena && !USB_DWC_HS.hcfg_reg.fslssupp)
+        USB_DWC_HS.hcfg_reg.fslssupp = 1;
+}
+#endif
+
 static void usb_task(void *arg)
 {
     (void)arg;
@@ -1115,9 +1139,34 @@ static void usb_task(void *arg)
     for (const char **t = (const char *[]){"USBH", "ENUM", "HUB", "EXT_HUB", "EXT_PORT", "HCD DWC", "USB HOST", TAG, NULL}; *t; t++)
         esp_log_level_set(*t, ESP_LOG_DEBUG);
 #endif
+#if BOARD_USB_HOST_HS
+    /* THE TAB5'S USB-A IS THE HIGH-SPEED CONTROLLER (peripheral 0, the
+     * UTMI PHY) -- its FS PHY pins are the codec's I2S -- and its 5V is a
+     * switch on an IO expander. Two things follow, both from tulipcc's
+     * Tab5 port, which measured them:
+     *
+     * - VBUS OFF FIRST, for a second, and on only once the host is
+     *   listening. A device plugged in before boot announces itself once,
+     *   when VBUS arrives; into a port not yet installed that edge is
+     *   lost and the device never enumerates. A KORG microKEY-37 also
+     *   rode out 130 and 300 ms off and came back half-initialised; 1000
+     *   worked.
+     * - THE PORT RUNS FULL-SPEED ONLY (force_fs below): IDF's hub driver
+     *   has no transaction translator, so a keyboard behind a hub that
+     *   came up at High Speed is refused. With FSLSSupp set a hub falls
+     *   back to Full Speed and needs no TT. */
+    tab5_usb_vbus(false);
+    int64_t vbus_off_at = esp_timer_get_time();
+    /* NOT force_fs() yet: until usb_host_install has clocked the
+     * controller, touching HCFG/HPRT is a load access fault (measured:
+     * MTVAL 0x50000440, the HPRT register). It goes on before VBUS does,
+     * which is before any device can connect and be reset. */
+    usb_host_config_t host_cfg = {.intr_flags = 0, .peripheral_map = BIT0};
+#else
     /* peripheral 1 = the P4's Full-Speed OTG, internal PHY on GPIO
      * 26/27 (LCD backlight/reset are on GPIO 4/5 to free them). */
     usb_host_config_t host_cfg = {.intr_flags = 0, .peripheral_map = BIT1};
+#endif
     if (usb_host_install(&host_cfg) != ESP_OK) {
         ESP_LOGE(TAG, "usb_host_install failed");
         vTaskDelete(NULL);
@@ -1132,7 +1181,16 @@ static void usb_task(void *arg)
         vTaskDelete(NULL);
         return;
     }
+#if BOARD_USB_HOST_HS
+    int64_t off_for = esp_timer_get_time() - vbus_off_at;
+    if (off_for < 1000000)
+        vTaskDelay(pdMS_TO_TICKS((1000000 - off_for) / 1000));
+    force_fs();
+    tab5_usb_vbus(true);
+    ESP_LOGI(TAG, "USB host up (HS peripheral 0, run Full-Speed)");
+#else
     ESP_LOGI(TAG, "USB host up (FS peripheral 1)");
+#endif
 #ifdef BOARD_HUB_RST
     /* the hub's reset line was left floating (it read low); drive it
      * high so the hub is out of reset on purpose, not by luck */
@@ -1143,6 +1201,9 @@ static void usb_task(void *arg)
 #endif
     for (;;) {
         uint32_t flags;
+#if BOARD_USB_HOST_HS
+        force_fs();
+#endif
         usb_host_lib_handle_events(1, &flags);
         usb_host_client_handle_events(K.client, 1);
         finish_drops();
@@ -1150,6 +1211,11 @@ static void usb_task(void *arg)
             uint8_t a = K.addr_q[K.addr_head];
             K.addr_head = (uint8_t)((K.addr_head + 1) % 8);
             open_device(a);
+        }
+        {
+            uint8_t r[8];
+            while (tab5_kbd_take(r))
+                keyboard_report(&kbd_dock, r);
         }
         pump_repeats();
         pump_midi_out();
@@ -1182,4 +1248,5 @@ void usb_input_init(void)
         return;
     started = true;
     xTaskCreate(usb_task, "tulip_usb", 4096, NULL, 5, NULL);
+    tab5_kbd_start();             /* a no-op on every other board */
 }

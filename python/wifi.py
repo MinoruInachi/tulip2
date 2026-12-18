@@ -46,6 +46,26 @@ try:
 except ImportError:                  # a build with no networking at all
     network = None
 
+try:
+    import c_panel
+except ImportError:                  # desktop, web: no panel driver
+    c_panel = None
+
+# THE RADIO AND THE BATTERY CHARGER DO NOT FIT IN ONE USB PORT AT ONCE,
+# on the Tab5. Powered from a USB hub's port (500 mA), the charger takes
+# about half of it (258 mA at 7.9 V into the pack, measured) and the C6
+# coming up and associating takes the rest and more: the 3.3 V rail
+# fell below the P4's 2.6 V brownout level and the machine reset, one to
+# three times every boot, in a loop (measured 2026-12-18, boot sound and
+# boot screen off made no difference). With the charger held off at boot
+# the same three boots had no brownout at all. So the machine pauses the
+# charger while the radio is busy -- a join or a scan -- and lets it run
+# again CHARGE_SETTLE_MS after, which is what unplugging the cable for
+# the join used to do by hand. The charger starts OFF (drivers/tab5.c)
+# and this module is what turns it on; c_panel.charge() answers None and
+# does nothing on every other board.
+CHARGE_SETTLE_MS = 3000
+
 # How long to give an association before calling it failed. Long enough
 # for a slow AP and a DHCP lease, short enough that a typo in the
 # password does not look like a hardware problem.
@@ -75,7 +95,33 @@ RETRY_MS = 500          # first retry, doubling
 RETRY_MAX_MS = 2000     # ...capped low enough to fit ~10 tries in the deadline
 
 _state = {"want": None, "status": "off", "since": 0, "done": None,
-          "error": None, "pw": "", "next_try": 0, "backoff": RETRY_MS}
+          "error": None, "pw": "", "next_try": 0, "backoff": RETRY_MS,
+          "charge_at": 0}
+
+
+def _charge(on):
+    """Pause the charger now, or let it run again after the settle time.
+    Never raises: a charger that cannot be reached is not a wifi error."""
+    if c_panel is None or not hasattr(c_panel, "charge"):
+        return
+    if on:
+        _state["charge_at"] = time.ticks_add(_now(), CHARGE_SETTLE_MS) or 1
+        return
+    _state["charge_at"] = 0
+    try:
+        c_panel.charge(False)
+    except Exception:          # noqa: BLE001
+        pass
+
+
+def _charge_poll():
+    at = _state["charge_at"]
+    if at and time.ticks_diff(_now(), at) >= 0:
+        _state["charge_at"] = 0
+        try:
+            c_panel.charge(True)
+        except Exception:      # noqa: BLE001
+            pass
 _wlan = [None]
 
 
@@ -113,6 +159,16 @@ def scan():
     sta = _sta()
     if sta is None:
         return []
+    _charge(False)
+    try:
+        return _scan(sta)
+    finally:
+        # a join in progress keeps the charger paused until it resolves
+        if _state["status"] != "connecting":
+            _charge(True)
+
+
+def _scan(sta):
     if not sta.active():
         sta.active(True)
     out = []
@@ -153,6 +209,7 @@ def connect(ssid, password="", done=None):
     _state["status"] = "connecting"
     _state["backoff"] = RETRY_MS
     _state["next_try"] = 0        # first attempt is now, not in 500 ms
+    _charge(False)                # until the join resolves; see above
     _try_associate()
     # True means "started trying", which is all this call has ever
     # promised — the answer arrives through status()/done().
@@ -192,6 +249,7 @@ def forget():
     _state["want"] = None
     _state["done"] = None
     _state["status"] = "off"
+    _charge(True)
     sta = _sta()
     if sta is not None:
         try:
@@ -236,6 +294,7 @@ def poll():
     midi.py drops one: this runs inside the host's tick, and throwing
     sixty times a second would bury the console and take the frame with
     it."""
+    _charge_poll()
     if _state["status"] != "connecting" or not supported():
         return
     # A FEW TIMES A SECOND, NOT EVERY FRAME. `isconnected()` is an RPC
@@ -274,6 +333,7 @@ def poll():
     if ok is None:
         return
     _state["status"] = "on" if ok else "failed"
+    _charge(True)
     cb, _state["done"] = _state["done"], None
     if cb:
         try:
@@ -290,10 +350,12 @@ def start():
     there is no radio or no saved network, which is the usual case and
     not worth a message."""
     if not supported():
+        _charge(True)
         return False
     import prefs
     ssid = prefs.get("wifi_ssid")
     if not ssid:
+        _charge(True)            # the charger starts off; see CHARGE_SETTLE_MS
         return False
     return connect(ssid, prefs.get("wifi_password") or "")
 

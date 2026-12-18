@@ -61,6 +61,7 @@
 #include "usb_input.h"     /* the FS host port: MIDI in and out */
 #include "amy.h"
 #include "i2c_shell.h"
+#include "tab5.h"          /* the Tab5's ES8388 (a no-op elsewhere) */
 
 /* ---- pins: board.h, by board. On the EV boards (header J1) they are
  * the same numbers in both bench setups; on the shell, MCLK is an INPUT
@@ -916,6 +917,11 @@ static bool tulip_amy_start(void)
     cv_dac = cv_adc = true; /* the shell always carries both CV chips */
     if (!gp8413_init())
         printf("amy: gp8413 range write failed, CV out will be half scale\n");
+#elif TULIP_BOARD_TAB5
+    /* No CV chips, and no probing for them either: the Tab5's internal
+     * bus carries an INA226 whose address is somewhere in 0x40..0x4F,
+     * so an ACK at 0x48 would be the battery monitor read as a CV ADC. */
+    cv_dac = cv_adc = false;
 #else
     /* AMY_PROTO: audio needs no bus, but the AMYboard shell's I2C can
      * be jacked in for its CV DAC/ADC. Probe, never gate: a missing
@@ -952,10 +958,17 @@ static bool tulip_amy_start(void)
     c.features.audio_in = 0;
 #endif
 
+#if BOARD_MIDI_IN >= 0
     c.midi = AMY_MIDI_IS_UART;
     c.midi_uart = 1;
     c.midi_in = AMY_PIN_MIDI_IN;
     c.midi_out = AMY_PIN_MIDI_OUT;
+#else
+    /* no DIN/TRS jack (the Tab5): MIDI is the USB host port's and BLE's,
+     * both of which reach amy through amy_event_midi_message_received
+     * and its output hook, with no UART for amy to own */
+    c.midi = AMY_MIDI_IS_NONE;
+#endif
 #if BOARD_MIDI_OUT_HIGH >= 0
     /* the TRS leg the UART is NOT driving is the loop's current source,
      * held high -- AMYboard's two-leg MIDI out (board.h) */
@@ -1059,6 +1072,12 @@ static bool tulip_amy_start(void)
     audio_tap_install();  /* ...and the output tap, for the same reason */
     usb_gadget_amy_up();  /* ...and the USB gadget's MIDI-out and audio hooks */
     usb_input_amy_up();   /* ...and the HOST port's MIDI, in and out */
+#if TULIP_BOARD_TAB5
+    /* the ES8388 last: it is a slave on the clocks amy_start just began,
+     * and its state machine restarts against them */
+    if (tab5_codec_init() != ESP_OK)
+        printf("amy: ES8388 did not answer -- no sound from the speaker\n");
+#endif
 
     if (cv_dac) {
         cv_map = malloc_caps(c.max_oscs, MALLOC_CAP_INTERNAL);

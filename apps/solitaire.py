@@ -271,14 +271,36 @@ class Solitaire(ui.App):
             root.add(sprites[c])
 
         # ---- chrome
-        root.add(surfer.label("Solitaire", LEFT, 12, INK, FONT_BIG))
-        status = surfer.label("", LEFT + 170, 20, DIM, FONT_MID)
+        title = surfer.label("Solitaire", LEFT, 12, INK, FONT_BIG)
+        root.add(title)
+        # THE STATUS GOES AFTER THE TITLE AS DRAWN, and the buttons end
+        # where the last column of cards ends, so the header lines up with
+        # the table under it. Both used to be fixed x's laid out for 1024
+        # -- buttons at 450..856 -- while the table centres on whatever
+        # width it is given, so on a 1280-wide screen (the Tab5) the
+        # status slid under the buttons and could not be read.
+        status = surfer.label("", LEFT + title.w + 16, 20, DIM, FONT_MID)
         root.add(status)
-        # the row has to end clear of x=874, where tulip's switch/quit live
-        new_b = surfer.button(450, 8, 96, 26, "new game")
-        undo_b = surfer.button(554, 8, 70, 26, "undo")
-        game_b = surfer.button(632, 8, 132, 26, "game: klondike")
-        draw_b = surfer.button(772, 8, 84, 26, "draw 3")
+        # Each button is as wide as its longest legend plus a margin,
+        # measured in the chrome face, rather than a fixed width: fixed
+        # widths left the row 406 px long, and golf's status line (220 px
+        # in ui16) then ran under it at both 1024 and 1280.
+        meas = surfer.label("", 0, 0, INK, FONT_SMALL)
+
+        def bw(text):
+            meas.set_text(text)
+            return meas.w + 24
+        x = LEFT + 7 * CARD_W + 6 * GAP
+        made = []
+        # each legend here is the longest its button shows ("game: golf"
+        # and "draw 1" are no wider)
+        for text in ("draw 3", "game: klondike", "undo", "new game"):
+            w = bw(text)
+            x -= w
+            made.append(surfer.button(x, 8, w, 26, text))
+            x -= 8
+        meas.destroy()
+        draw_b, game_b, undo_b, new_b = made
         for b in (new_b, undo_b, game_b, draw_b):
             root.add(b)
         found_lbl = surfer.label("foundation", LEFT + STEP, TOP + CARD_H + 4,

@@ -88,7 +88,10 @@ PAGE_W = _px(52)                # the >> button: 7.8 mm on the panel
 # _button): a button that draws 40 tall in a 54 bar is still 8.1 mm to a
 # finger, and the 14px it does not draw into is margin nobody has to aim
 # around.
-BTN_H = _px(40)
+# ...and never taller than the bar leaves room for: 3 points of margin
+# above and below. 40 on every bar of 46 points or more, which is all of
+# them but the Tab5's (ui._BAR_PT).
+BTN_H = min(_px(40), ui.BAR_H - _px(6))
 # One line of the chrome face, for the optional second line on a slot
 # (UIScreen.subtitle). 40 tall takes two 14s with 12 left over, which is
 # why the subtitle is affordable at all — it needs no more bar.
@@ -138,7 +141,7 @@ _ctrl_w = [0]
 # a mouse pointer and the two things you reach for most should not need
 # aiming. That extra margin is why the bar is 40 rather than the 34 it
 # was when everything on it was a text button.
-SQ = _px(40)                  # drawn (was 32: 4.8 mm, too small to aim at)
+SQ = BTN_H                    # drawn (was 32: 4.8 mm, too small to aim at)
 SQ_PAD = _px(8)                # dead space around it, still tappable -> 56 wide
 # NOT scaled: this is the BAKED art's own size (it matches ICON in
 # tools/gen_taskbar_icons.py), and a constant that describes a file on

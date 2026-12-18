@@ -99,6 +99,7 @@ web web-run web-deploy: BUILD_LABEL := web
 esp32-p4 esp32-p4-flash: BUILD_LABEL := TULIP_P4
 esp32-p4x esp32-p4x-flash: BUILD_LABEL := TULIP_P4X
 elecrow-v1 elecrow-v1-flash elecrow-v1-image: BUILD_LABEL := ELECROW_V1
+tab5 tab5-flash: BUILD_LABEL := TAB5
 
 BUILD_INFO := build/gen/build_info.py
 
@@ -399,6 +400,7 @@ linux-appimage: $(BUILD_INFO)
         esp32-p4 esp32-p4-flash \
         esp32-p4x esp32-p4x-flash esp32-p4-drums esp32-p4x-drums clean \
         elecrow-v1 elecrow-v1-flash elecrow-v1-image \
+        tab5 tab5-flash \
         serial-log serial-log-install serial-log-uninstall \
         serial-log-pause serial-log-resume
 
@@ -1448,6 +1450,33 @@ elecrow-v1-image: elecrow-v1 $(AMY)/build/drums.bin
 		esptool.py --chip esp32p4 merge_bin -o $(abspath $(ELECROW_IMAGE)) \
 		@flash_args 0xC10000 $(abspath $(AMY_DRUMS))"
 	@echo "→ $(ELECROW_IMAGE)  (esptool.py --chip esp32p4 write_flash 0x0 it)"
+
+# ---- TAB5: M5Stack Tab5 ----------------------------------------------
+#
+# ESP32-P4 rev v1.x, so the v1.x toolchain (IDF_V1X) and TULIP_P4's
+# config; its pins are drivers/board.h, its radio's are boards/TAB5/
+# sdkconfig.tab5, its panel/touch/codec are port_p4.c and tab5.c. Two
+# knobs are pinned rather than chosen: PANEL (the Tab5 brings its own
+# 720x1280 panel, which port_p4.c selects on the board, not on PANEL) and
+# USB -- the High-Speed controller is the USB-A HOST on this machine, so
+# there is no gadget to build.
+#
+#   make tab5                     build
+#   make tab5-flash PORT=...      build + flash the app (no drums)
+#   make esp32-p4-drums PORT=...  the drum banks, once (same 0xC10000)
+tab5 tab5-flash: BOARD := TAB5
+tab5 tab5-flash: IDF_EXPORT := $(IDF_V1X)
+tab5 tab5-flash: PANEL := normal
+tab5 tab5-flash: USB := none
+
+tab5: $(PANEL_H) $(USB_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP) mpy-patches
+	$(call device_build,)
+	@echo "→ $(MPY)/ports/esp32/build-$(BOARD)/  (make tab5-flash PORT=...)"
+
+tab5-flash: $(PANEL_H) $(USB_H) $(BUILD_INFO) mpy-patches
+	@touch $(SERIAL_PAUSE); sleep 1
+	$(call device_build,PORT=$(PORT) deploy)
+	@rm -f $(SERIAL_PAUSE)
 
 # ---- the always-on serial log ---------------------------------------
 #

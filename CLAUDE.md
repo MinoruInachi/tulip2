@@ -11000,6 +11000,134 @@ opens when a plug goes in. Line in/out had L on the ring. All of it is
 a board fix, and if a board arrives without it, no firmware can route
 around it.
 
+## TAB5 — the M5Stack Tab5
+
+`make tab5` / `make tab5-flash PORT=...` builds for M5Stack's Tab5, and
+`make esp32-p4-drums PORT=...` writes its drum banks, same partition
+table as the EV boards. Its P4 is **rev v1.3**, so it is TULIP_P4's
+config and the v1.x toolchain (`IDF_V1X`; brought up on v5.5.5, the
+only IDF on that machine) with `boards/TAB5/sdkconfig.tab5` for the
+radio. `drivers/board.h` holds its pins under `TULIP_BOARD_TAB5`,
+which micropython.cmake sets from the board NAME (ELECROW_V1's
+reasoning). Brought up 2026-12-18 on a v2 board with the keyboard
+accessory attached. M5's BSP and tulipcc's `dev_tab5` port were the
+references for every pin and register below.
+
+- **TWO PI4IOE5V6408 EXPANDERS DO WHAT GPIOs DO ELSEWHERE** (0x43,
+  0x44 on the one I2C bus, SDA 31 / SCL 32): speaker enable, the panel's
+  and touch's resets, the C6's power, USB-A's 5 V, the charger.
+  `drivers/tab5.c` sets them up before the panel is reset. 0x44 P4 is
+  the power-off pulse and must stay low.
+- **THE PANEL IS 720x1280 PORTRAIT, SHOWN AS 1280x720** through the
+  hal's `PANEL_ROT 90` (the 8.8"'s mechanism), 294 dpi, so
+  `ui.SCALE` is 1.75 and `ui.APP_H` 625. Three panels have shipped in
+  Tab5s and this build drives TWO of them, chosen at boot by what
+  answers on I2C (`tab5_detect()`): the **v2 ST7121**, panel and touch
+  on one die at 0x55, init table vendored from espressif/esp_lcd_st7121;
+  and the **v1 ILI9881C + GT911** (touch at 0x14), M5's BSP table
+  converted row for row by a script, at the BSP's 1 Gbps / 60 MHz =
+  48.2 Hz. The DSI numbers are therefore RUNTIME on this board, not
+  defines. A v2 ST7123 prints an error and stays dark. Two v1 facts:
+  the GT911's INT pin (GPIO 23) must be driven LOW as an output after
+  the reset, or its pull-up stops the chip answering (the BSP's own
+  workaround), so v1 touch is polled; and its edges reach the glass, so
+  it gets NO stretch -- on the first v1 tested (2026-12-19) taps landed
+  2-3 mm down-right of the target, the ordinary finger offset, and the
+  top row read y 10.
+- **THE TASK BAR IS 36 POINTS HERE, NOT 54.** 54 points is 95 px of a
+  720-row screen, 13% of the glass against 9% on the 7", and beside text
+  that does not scale it read as far too thick. It went to 44 and then,
+  asked for thinner, to 36: 5.7 mm, 63 px, under Apple's 6.9 mm floor,
+  and approved on the glass (launcher and tray both answer). The buttons
+  it draws shrink with it -- `taskbar.BTN_H` is `min(40 pt, bar - 6 pt)`,
+  which is 40 on every other board -- and every hit box is still the
+  full strip. `ui._BAR_PT` is the per-board table, keyed on
+  `c_amy.pins()["board"]`.
+- **THE CONSOLE HAS PAPER UNDER IT.** The grid is whole cells and stops
+  short of the bar by what APP_H leaves after the last row (16 px here);
+  that strip showed the screen's black and read as part of the bar. A
+  rect in the console colour (`Console.paper`) fills it on every target,
+  and `Console.set_colors` recolours both, which settings now calls.
+- **TOUCH IS THE SAME CHIP AT 0x55**, on the shared bus, so it reads
+  through `shell_i2c_read` (BOARD_TOUCH_ON_SHELL): a status word at
+  0x0010, seven bytes a slot from 0x0014, the slot count at 0x0009.
+- **ITS TOP EDGE READS 5 mm LOW, SO Y IS STRETCHED.** A finger run
+  along each edge of the glass reads left x 19, right 1279, bottom y 704
+  and TOP y 60, and a crosshair at (640,12) read y 53: no finger centre
+  gets nearer the top than that. Twelve taps on 44 px buttons along the
+  top of the screen hit 1; with the stretch they hit 12 of 12. The
+  ST7121 path maps raw screen y [40, 719] onto [0, 719] (`tcal_axis` in
+  port_p4.c), and `c_panel.touch_cal()` reads and sets the four edge
+  values -- a different panel or hand is a call, not a rebuild. The
+  controller's own resolution registers (0x0005..0x0008) say 720x1280,
+  so this is not a scaling mistake; and the binding exists on every
+  board because the QSTR scan does not see the board define.
+- **AUDIO IS AN ES8388 at 0x10**, the P4 the I2S master with MCLK on
+  (`TULIP_AMY_AUDIO_IN`, since the codec runs off it), left-justified
+  24-bit; `tab5_codec_init()` runs once AMY is up. The ES7210 mic ADC
+  (0x40) is NOT initialised yet. No MIDI, no gate, no CV: the CV probe is
+  skipped outright because the INA226 battery monitor sits at 0x41 in
+  the range the ADS1015 probe would poke.
+- **USB-A IS THE HIGH-SPEED CONTROLLER**, as a host (the FS PHY's pins
+  are the codec's I2S), so there is no USB gadget (`USB=none`) and the
+  host is forced Full-Speed (`force_fs()` in usb_input.c, because IDF's
+  hub driver has no transaction translator). VBUS is held off for a
+  second at boot and switched on once the host listens, or a device
+  plugged in before boot is never seen. `force_fs()` may only run after
+  `usb_host_install()`: before it, HPRT is an access fault.
+- **THE C6 IS ON SDIO SLOT 1 WITH ITS OWN PINS** (CLK 12, CMD 13, D0-D3
+  11/10/9/8, reset 15). Its first scans after `active(True)` come back
+  empty for a few seconds; that is the radio starting, not a fault.
+- **THE CHARGER IS PAUSED WHILE THE RADIO IS BUSY.** On USB from a
+  hub's port (500 mA) the IP2326 took about half of it -- 258 mA into
+  the pack at 7.9 V, measured on the INA226 at 0x41 -- and the C6 coming
+  up and joining took the rest and more: the machine browned out one to
+  three times every boot, in a loop, whether or not the boot sound and
+  screen ran. The same three boots with the charger held off had none.
+  So the charger starts OFF (`TAB5_CHARGE_AT_BOOT`, drivers/tab5.c),
+  `python/wifi.py` pauses it for every join and scan and lets it run
+  again 3 s after (`CHARGE_SETTLE_MS`), and `c_panel.charge()` is the
+  switch (None on every other board). Ten boots after: no brownout,
+  wifi joined, charging resumed at 124 mA. The by-hand version of this
+  was unplugging the cable for the join.
+- **THE DOCKED KEYBOARD IS A USB KEYBOARD WITH NO USB.** M5's Tab5
+  Keyboard is an STM32 at 0x6D on its own bus (controller 1, SDA 0,
+  SCL 1, interrupt GPIO 50), read in its HID mode by `drivers/tab5_kbd.c`
+  -- registers from tulipcc's port. It sends (modifier, usage) per press
+  and (modifier, 0) per release, standard usages (the arrows are 0x4F..
+  0x52), so the reader keeps the held set and hands BOOT REPORTS to
+  usb_input.c, whose `keyboard_report()` decodes them into a slot of
+  their own (`kbd_dock`): ctrl+letter, ^C, ^Tab, the held set and the
+  repeat are the USB keyboard's code, not a copy. The reader is its own
+  task pinned to core 0 and makes its own bus there (the ISR-core rule
+  i2c_shell.c measured); reports cross to the USB task through a ring.
+  A release names no key, so the newest press is taken to be the one
+  that came up. `c_panel.keyboard()` is (docked, events, errors, drops,
+  last 16 (mod, usage) pairs) -- what to read when a key types the wrong
+  thing. Verified on the glass: typing, Enter, the arrows, autorepeat
+  and ^C.
+- **AMY IS PINNED AT b2f9928 FOR A BOOT CRASH**, six commits past the
+  2ca613a this repo carried: shorepine/amy#1190, which stops
+  `amy_event_to_deltas_queue` allocating oscs on the SENDING thread while
+  the render thread frees them. Once the brownouts were gone the Tab5
+  panicked in 4 boots of 10 -- `reset_osc` storing through a NULL
+  `synth[i]` under a patch load, the race that PR describes -- and in 0
+  of 10 after the bump. Nothing in it is Tab5's; the Tab5 just loses the
+  race often.
+- **FULL BACKLIGHT PLUS WIFI BROWNS THE P4 OUT.** At 100% duty a scan
+  tripped the brownout detector 3 times in 3, measured on USB power from
+  a Mac with the battery charging or not; 79% duty (level 0.9) never did.
+  So the board caps the duty (`BOARD_BL_DUTY_CAP` 0.75, `BL_TOP` in
+  port_p4.c) and brightness 1.0 means the cap; 1.0 then scanned 8 times
+  in 8 with no reset.
+
+Verified on the glass (v2 ST7121, and on a v1 ILI9881C unit 2026-12-19: display, touch, speaker, wifi scan, BLE): display (right way up), single-finger touch,
+the speaker, wifi scan, BLE scan, soft reset. NOT verified: USB-A
+devices, multi-finger touch, the mics, the headphone jack, running on
+battery alone. Not done: the INA226 battery reading into
+`tulip.battery()`, the keyboard accessory's LED level as a setting, and fonts, which stay at
+their pixel sizes and read small at 294 dpi.
+
 ## Current state
 
 tulip2 owns the **ESP32-P4 device layer**. `make esp32-p4` builds it here

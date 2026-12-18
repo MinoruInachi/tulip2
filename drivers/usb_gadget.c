@@ -1821,6 +1821,12 @@ void usb_gadget_amy_up(void) {}
 
 #endif /* TULIP_USB_GADGET */
 
+/* c_usb.start()'s default below is spelled on every build, the gadget
+ * built out (USB=none, the Tab5) included */
+#ifndef UVC_QUALITY_DEFAULT
+#define UVC_QUALITY_DEFAULT 75
+#endif
+
 /* ------------------------------------------------------------------ */
 /* c_usb: what Python can ask                                         */
 

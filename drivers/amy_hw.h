@@ -47,6 +47,11 @@
  * nothing on the other end. */
 #if TULIP_AMY_HW_SHELL
 #define TULIP_AMY_AUDIO_IN 1        /* the shell's codec is always there */
+#elif TULIP_BOARD_TAB5
+/* The Tab5 is AMY_PROTO's topology (P4 is master) with a codec that
+ * NEEDS MCLK -- the ES8388 has no BCLK-derived clock -- and MCLK is only
+ * emitted with an input configured. DIN is the ES7210's output. */
+#define TULIP_AMY_AUDIO_IN 1
 #else
 #define TULIP_AMY_AUDIO_IN 0        /* PCM5101 out only; no 1808 wired */
 #endif

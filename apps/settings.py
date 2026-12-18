@@ -458,7 +458,7 @@ class Settings(ui.App):
                         say("colour: console is tulip's (standalone run)")
                         return
                     host.CONSOLE_BG = col
-                    host.console.grid.set_colors(surfer.rgb(255, 255, 255), col)
+                    host.console.set_colors(surfer.rgb(255, 255, 255), col)
                 else:
                     import taskbar
                     taskbar.set_color(col)

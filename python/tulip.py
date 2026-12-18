@@ -138,6 +138,14 @@ class Console:
         self.cols, self.rows = cols, rows
         self.fg = surfer.rgb(255, 255, 255)   # white on purple — BigBlue terminal
         self.bg = CONSOLE_BG
+        # THE PAPER UNDER THE GRID. The grid is whole cells, so it stops
+        # short of the task bar by whatever APP_H leaves after the last
+        # row -- 16 px on the Tab5 -- and that strip showed the screen's
+        # black, a dark band that read as part of the bar. A rect in the
+        # console's own colour fills it; the grid is opaque, so the rect
+        # costs only the strip it shows.
+        self.paper = surfer.rect(x, y, W - x, ui.APP_H - y, self.bg)
+        (parent or surfer.screen()).add(self.paper)
         self.grid = surfer.textgrid(cols, rows, self.fg, self.bg, font)
         # which characters this face draws two cells wide — see write()
         import vt
@@ -178,6 +186,13 @@ class Console:
         # explicit stdout prints (banner, tracebacks) are that
         # contract's own mirror there.
         self.mirror = False
+
+
+    def set_colors(self, fg, bg):
+        """Recolour the text and its paper together."""
+        self.fg, self.bg = fg, bg
+        self.grid.set_colors(fg, bg)
+        self.paper.set_color(bg)
 
     def _mir(self, s):
         if self.mirror:
