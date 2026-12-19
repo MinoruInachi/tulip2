@@ -1,5 +1,5 @@
 diff --git a/src/amy.h b/src/amy.h
-index 836149cd..6bc48241 100644
+index ab324cba..8f2ba897 100644
 --- a/src/amy.h
 +++ b/src/amy.h
 @@ -99,7 +99,10 @@ extern const uint32_t pcm_wavetable_len;
@@ -14,16 +14,3 @@ index 836149cd..6bc48241 100644
  #define AMY_SAMPLE_RATE 48000
  #elif defined __EMSCRIPTEN__
  #define AMY_SAMPLE_RATE 48000
-diff --git a/src/oscillators.c b/src/oscillators.c
-index be690604..46eb0569 100644
---- a/src/oscillators.c
-+++ b/src/oscillators.c
-@@ -814,7 +814,7 @@ void partial_note_off(uint16_t osc) {
- }
- 
- 
--#define MAX_KS_BUFFER_LEN 802 // 44100/55  -- 55Hz (A1) lowest we can go for KS
-+#define MAX_KS_BUFFER_LEN (AMY_SAMPLE_RATE / 55 + 1) // 802 at 44100 -- 55Hz (A1) lowest we can go for KS
- SAMPLE ** ks_buffer;
- uint8_t ks_polyphony_index;
- 

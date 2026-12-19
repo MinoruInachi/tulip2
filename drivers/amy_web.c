@@ -62,7 +62,7 @@
  * Those primitives live in -sWASM_WORKERS=1, which is the flag that
  * drags in SharedArrayBuffer and the COOP/COEP headers this build exists
  * to avoid, so they are simply not linked here and the build fails on
- * two undefined symbols.
+ * undefined symbols.
  *
  * On the ScriptProcessorNode path there is no second thread: the audio
  * callback, the VM and tulip's frame loop are all the browser's one
@@ -83,6 +83,13 @@ bool emscripten_lock_busyspin_wait_acquire(volatile uint32_t *lock,
 }
 
 void emscripten_lock_release(volatile uint32_t *lock)
+{
+    (void)lock;
+}
+
+/* amy 1.2.187 added a render lock beside the queue's and initialises
+ * both; the same argument covers it. */
+void emscripten_lock_init(volatile uint32_t *lock)
 {
     (void)lock;
 }
