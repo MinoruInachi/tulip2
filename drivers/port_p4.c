@@ -1649,6 +1649,31 @@ static mp_obj_t c_panel_charge(size_t n_args, const mp_obj_t *args)
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_panel_charge_obj, 0, 1,
                                            c_panel_charge);
 
+/* c_panel.power() -> (vbat_mv, shunt_uv, (exp43_out, exp43_in,
+ * exp44_out, exp44_in)), or None on a board without them. What to read
+ * when the USB-A port or the keyboard connector goes dark: whether the
+ * 5V enables are set, and what the pack has left.
+ * c_panel.power(usb=bool) switches USB-A's 5V first. */
+static mp_obj_t c_panel_power(size_t n_args, const mp_obj_t *args, mp_map_t *kw)
+{
+    (void)n_args; (void)args;
+    if (!TULIP_BOARD_TAB5)
+        return mp_const_none;
+    mp_map_elem_t *u = mp_map_lookup(kw, MP_OBJ_NEW_QSTR(MP_QSTR_usb), MP_MAP_LOOKUP);
+    if (u)
+        tab5_usb_vbus(mp_obj_is_true(u->value));
+    int mv, uv, regs[4];
+    if (tab5_power(&mv, &uv, regs) != ESP_OK)
+        return mp_const_none;
+    mp_obj_t r[4];
+    for (int i = 0; i < 4; i++)
+        r[i] = MP_OBJ_NEW_SMALL_INT(regs[i]);
+    mp_obj_t t[3] = {MP_OBJ_NEW_SMALL_INT(mv), MP_OBJ_NEW_SMALL_INT(uv),
+                     mp_obj_new_tuple(4, r)};
+    return mp_obj_new_tuple(3, t);
+}
+static MP_DEFINE_CONST_FUN_OBJ_KW(c_panel_power_obj, 0, c_panel_power);
+
 /* c_panel.keyboard() -> (docked, events, errors, drops, ((mod, usage), ...))
  * The Tab5's docked keyboard, and the last events it sent as read --
  * what to look at when a key types the wrong thing. (False, 0, 0, 0, ())
@@ -2046,6 +2071,7 @@ static const mp_rom_map_elem_t c_panel_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_brightness), MP_ROM_PTR(&c_panel_brightness_obj)},
     {MP_ROM_QSTR(MP_QSTR_touch_cal), MP_ROM_PTR(&c_panel_touch_cal_obj)},
     {MP_ROM_QSTR(MP_QSTR_charge), MP_ROM_PTR(&c_panel_charge_obj)},
+    {MP_ROM_QSTR(MP_QSTR_power), MP_ROM_PTR(&c_panel_power_obj)},
     {MP_ROM_QSTR(MP_QSTR_keyboard), MP_ROM_PTR(&c_panel_keyboard_obj)},
     {MP_ROM_QSTR(MP_QSTR_pwm), MP_ROM_PTR(&c_panel_pwm_obj)},
     {MP_ROM_QSTR(MP_QSTR_size), MP_ROM_PTR(&c_panel_size_obj)},

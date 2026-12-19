@@ -28,6 +28,11 @@ bool tab5_charge_get(void);
 /* The USB-A connector's 5V (expander 0x44 P3). */
 esp_err_t tab5_usb_vbus(bool on);
 
+/* The pack's voltage and shunt off the INA226, and the two expanders'
+ * OUT and INPUT registers read back: regs = {0x43 out, 0x43 in, 0x44
+ * out, 0x44 in}. -1 where nothing answered. */
+esp_err_t tab5_power(int *vbat_mv, int *shunt_uv, int regs[4]);
+
 /* ES8388 to a slave on the I2S amy is already clocking: left-justified,
  * 24 of the 32 bit slot, 256fs, DAC to LOUT1/ROUT1 and LOUT2/ROUT2. Call
  * after amy_start(), so MCLK is running when the state machine restarts. */

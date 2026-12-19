@@ -39,6 +39,8 @@ uint32_t usb_input_hub_recoveries(void);
 uint32_t usb_input_hub_power_fails(void);
 void usb_input_midi_stats(uint32_t *in, uint32_t *sysex_dropped,
                           uint32_t *out, uint32_t *out_dropped);
+/* the host port as text: interfaces of every device, reports per slot */
+int usb_input_debug(char *buf, int len);
 
 /* EVERYTHING ON THE HOST PORT, driven or not. The driver only DRIVES a
  * boot keyboard, an XInput pad and a USB-MIDI device, but it keeps every
