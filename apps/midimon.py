@@ -31,8 +31,9 @@ import midi
 import ui
 
 W, H = ui.W, ui.APP_H
+F = ui.fit        # a length from the 1024x546 layout, on this screen
 
-BAR_H = 40
+BAR_H = F(40)
 C_BG = surfer.rgb(16, 17, 22)
 C_BAR = surfer.rgb(40, 43, 52)
 C_INK = surfer.rgb(226, 229, 236)
@@ -184,11 +185,13 @@ class Midimon(ui.App):
         self.n = 0
         self.t0 = None
 
-        self.count = surfer.label("0 messages", 12, 12, C_INK, ui.FONT_SMALL)
+        self.count = surfer.label("0 messages", F(12), F(12), C_INK,
+                                  ui.FONT_SMALL)
         scr.add(self.count)
 
-        self.pause_b = surfer.button(W - 210, 5, 96, 30, "Pause")
-        clear_b = surfer.button(W - 106, 5, 96, 30, "Clear")
+        self.pause_b = surfer.button(W - F(210), F(5), F(96), F(30),
+                                     "Pause")
+        clear_b = surfer.button(W - F(106), F(5), F(96), F(30), "Clear")
         scr.add(self.pause_b)
         scr.add(clear_b)
         self.pause_b.callback = self.on_pause

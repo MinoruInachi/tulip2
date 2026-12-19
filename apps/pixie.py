@@ -181,43 +181,44 @@ except ImportError:              # generator — text labels without it,
     pixie_icons = None           # the taskbar's fallback rule
 
 W, H = ui.W, ui.APP_H
+F = ui.fit        # a length from the 1024x546 layout, on this screen
 
-BAR_H = 44
+BAR_H = F(44)
 
 # THE LEFT COLUMN SITS UNDER TABS — Frame (the whole-cel view and the
 # strip) and Edit (the tool palette) — and the STRIP ROW SIZED IT:
 # `< [cel][cel] > [new copy][delete]` with no whitespace to spare is
 # 332 px, and the grid got back everything the column gave up. The
 # picture being edited is worth more room than the reference view.
-TAB_X, TAB_Y = 8, BAR_H + 4
-TAB_H = 32
-PG = 44                  # a strip stepper: 6.6 mm on the panel
-CELW = 56                # a cel button, and the two word buttons
-GAP = 4
+TAB_X, TAB_Y = F(8), BAR_H + F(4)
+TAB_H = F(32)
+PG = F(44)                 # a strip stepper: 6.6 mm on the panel
+CELW = F(56)               # a cel button, and the two word buttons
+GAP = F(4)
 NAT_W = 2 * PG + 4 * CELW + 5 * GAP     # 332 — the strip row IS the width
-LEFT_W = NAT_W + 4
-PAGE_H = H - TAB_Y - TAB_H - 4
+LEFT_W = NAT_W + F(4)
+PAGE_H = H - TAB_Y - TAB_H - F(4)
 # A tabs page is a group at (TAB_X, TAB_Y + TAB_H); everything inside
 # is PAGE-RELATIVE, and this pair is how a recorded control rect gets
 # back to screen coordinates for a test's finger.
 PAGE_OX, PAGE_OY = TAB_X, TAB_Y + TAB_H
 
-BOX_X, BOX_Y = TAB_X + LEFT_W + 8, BAR_H
+BOX_X, BOX_Y = TAB_X + LEFT_W + F(8), BAR_H
 BOX_W, BOX_H = W - BOX_X, H - BAR_H
 
 # The Animation page: the native pane, a Play/Cels row, the strip,
 # then two caption lines. The strip is 60 px because a thumbnail you
 # pick a cel with is a button: 9.0 mm on the 169 dpi panel, past
 # Google's floor.
-STRIP_H = 60
-CAP_H = 42
-ROW_H = 40               # the Play / Cels row between pane and strip
-NAT_X, NAT_Y = 2, 4
-NAT_H = PAGE_H - NAT_Y - ROW_H - 4 - STRIP_H - CAP_H - 12
-ROW_Y = NAT_Y + NAT_H + 4
-STRIP_Y = ROW_Y + ROW_H + 4
-CAP_Y = STRIP_Y + STRIP_H + 2   # the caption sits UNDER the strip
-THUMB = 44               # the picture inside a strip button
+STRIP_H = F(60)
+CAP_H = F(42)
+ROW_H = F(40)              # the Play / Cels row between pane and strip
+NAT_X, NAT_Y = F(2), F(4)
+NAT_H = PAGE_H - NAT_Y - ROW_H - F(4) - STRIP_H - CAP_H - F(12)
+ROW_Y = NAT_Y + NAT_H + F(4)
+STRIP_Y = ROW_Y + ROW_H + F(4)
+CAP_Y = STRIP_Y + STRIP_H + F(2)  # the caption sits UNDER the strip
+THUMB = F(44)              # the picture inside a strip button
 
 # The Canvas page: a document is resized, rotated and mirrored as a
 # WHOLE — every cel of it — so the controls live on their own tab
@@ -237,9 +238,9 @@ UNDO_MAX = 12
 # the 169 dpi panel, the editor dialog's row and rally's badge. A plate
 # that changed height with its contents would mean two of them, since a
 # rect cannot be resized.
-NOTE_H = 48
-NOTE_BTN = 42            # the X and the Revert, inside it
-NOTE_REV_W = 104
+NOTE_H = F(48)
+NOTE_BTN = F(42)           # the X and the Revert, inside it
+NOTE_REV_W = F(104)
 NOTE_MS = 3500           # ...and how long a timed message stays up
 
 # A cell you can hit. The panel is 1024x600 over 7 inches — 169 dpi, so a
@@ -261,9 +262,9 @@ MAX_FRAMES = 24
 # writes never carries more than art.node() can apply.
 HB_TAB = 3
 MAX_HB = 32
-HB_ROW_H = 34            # a list row — full column width, so the touch
+HB_ROW_H = F(34)           # a list row — full column width, so the touch
 HB_SHOW = 6              # target is the 328 px of the row, not its height
-HB_ROWS_Y = 46
+HB_ROWS_Y = F(46)
 
 C_BG = surfer.rgb(18, 22, 30)
 C_TOP = surfer.rgb(38, 48, 66)
@@ -505,16 +506,16 @@ class Pixie(ui.App):
         root.add(surfer.rect(0, 0, W, H, C_BG))
         root.add(surfer.rect(0, 0, W, BAR_H, C_TOP))
 
-        nw = surfer.button(10, 6, 70, 32, "New")
+        nw = surfer.button(F(10), F(6), F(70), F(32), "New")
         nw.callback = lambda _v: self.ask("new")
         root.add(nw)
-        files = surfer.button(88, 6, 110, 32, "Files")
+        files = surfer.button(F(88), F(6), F(110), F(32), "Files")
         files.callback = lambda _v: self.ask_files()
         root.add(files)
-        sv = surfer.button(206, 6, 80, 32, "Save")
+        sv = surfer.button(F(206), F(6), F(80), F(32), "Save")
         sv.callback = lambda _v: self.ask("save")
         root.add(sv)
-        sa = surfer.button(294, 6, 96, 32, "Save as")
+        sa = surfer.button(F(294), F(6), F(96), F(32), "Save as")
         sa.callback = lambda _v: self.ask("saveas")
         root.add(sa)
         # REVERT IS RED AND IT IS LAST, after the three that WRITE. It
@@ -522,10 +523,10 @@ class Pixie(ui.App):
         # rather than a surfer button (whose style is baked art and has
         # no colour) and it asks before it acts — the only control in
         # this bar that can lose work rather than keep it.
-        self._flat_btn(root, 398, 6, 96, 32, "Revert", C_WARN, "revert",
-                       ctl=self.bar_ctl)
+        self._flat_btn(root, F(398), F(6), F(96), F(32), "Revert", C_WARN,
+                       "revert", ctl=self.bar_ctl)
 
-        self.head = surfer.label("pixie", 506, 12, C_TEXT, ui.FONT_MID)
+        self.head = surfer.label("pixie", F(506), F(12), C_TEXT, ui.FONT_MID)
         root.add(self.head)
 
         # THE LEFT COLUMN IS TABS — Animation, Edit, Canvas. The widget
@@ -569,16 +570,16 @@ class Pixie(ui.App):
         # page — between the pane they act on and the strip they serve —
         # rather than in the top bar among the file operations.
         self.anim_ctl = {}
-        pl = surfer.button(NAT_X, ROW_Y, 120, ROW_H, "Play")
+        pl = surfer.button(NAT_X, ROW_Y, F(120), ROW_H, "Play")
         pl.callback = lambda _v: self.ask("play")
         fp.add(pl)
         self.anim_ctl["play"] = (PAGE_OX + NAT_X, PAGE_OY + ROW_Y,
-                                 120, ROW_H)
-        cl = surfer.button(NAT_X + 128, ROW_Y, 120, ROW_H, "Cels")
+                                 F(120), ROW_H)
+        cl = surfer.button(NAT_X + F(128), ROW_Y, F(120), ROW_H, "Cels")
         cl.callback = lambda _v: self.ask("cels")
         fp.add(cl)
-        self.anim_ctl["cels"] = (PAGE_OX + NAT_X + 128, PAGE_OY + ROW_Y,
-                                 120, ROW_H)
+        self.anim_ctl["cels"] = (PAGE_OX + NAT_X + F(128), PAGE_OY + ROW_Y,
+                                 F(120), ROW_H)
 
         self.cap = surfer.label("nothing open", NAT_X, CAP_Y,
                                 C_DIM, ui.FONT_SMALL)
@@ -593,7 +594,7 @@ class Pixie(ui.App):
         # devices only, so a mac trackpad is a mouse and a wheel and a
         # pinch there can never arrive. Its own line, under the caption
         # — the column is too narrow to share one.
-        self.hint = surfer.label("", NAT_X, CAP_Y + 20, C_DIM,
+        self.hint = surfer.label("", NAT_X, CAP_Y + F(20), C_DIM,
                                  ui.FONT_SMALL)
         fp.add(self.hint)
 
@@ -621,14 +622,17 @@ class Pixie(ui.App):
         # AFTER the box so they draw over it; the repaint they cost the
         # box is two small rects, not the bar's every-frame tax.
         self.zoom_ctl = {}
-        zo = surfer.button(W - 108, H - 48, 46, 40, "-")
+        zw, zh = F(46), F(40)
+        zx, zy = W - F(108), H - F(48)
+        zo = surfer.button(zx, zy, zw, zh, "-")
         zo.callback = lambda _v: self.nudge(-1)
         root.add(zo)
-        self.zoom_ctl["-"] = (W - 108, H - 48, 46, 40)
-        zi = surfer.button(W - 56, H - 48, 46, 40, "+")
+        self.zoom_ctl["-"] = (zx, zy, zw, zh)
+        zx = W - F(56)
+        zi = surfer.button(zx, zy, zw, zh, "+")
         zi.callback = lambda _v: self.nudge(1)
         root.add(zi)
-        self.zoom_ctl["+"] = (W - 56, H - 48, 46, 40)
+        self.zoom_ctl["+"] = (zx, zy, zw, zh)
 
         # THE STATUS LINE SITS ON A PLATE, because it sits OVER THE
         # PICTURE: dim grey straight onto the grid disappears the moment
@@ -638,11 +642,12 @@ class Pixie(ui.App):
         # it — and it hides ITSELF a few seconds later (`ui.after`, so
         # it freezes backgrounded like everything else). `hold=True`
         # keeps the ones that are the screen's only guidance.
-        self.note_g = surfer.group(BOX_X + 12, BOX_Y + 12)
-        self.note_g.set_clip(BOX_W - 24, NOTE_H)
-        self.note_g.add(surfer.rect(0, 0, BOX_W - 24, NOTE_H, C_GRID))
-        self.note_g.add(surfer.rect(1, 1, BOX_W - 26, NOTE_H - 2, C_TOP))
-        self.note = surfer.label("", 10, (NOTE_H - 22) // 2, C_TEXT,
+        self.note_g = surfer.group(BOX_X + F(12), BOX_Y + F(12))
+        self.note_g.set_clip(BOX_W - F(24), NOTE_H)
+        self.note_g.add(surfer.rect(0, 0, BOX_W - F(24), NOTE_H, C_GRID))
+        self.note_g.add(surfer.rect(1, 1, BOX_W - F(24) - 2, NOTE_H - 2,
+                                    C_TOP))
+        self.note = surfer.label("", F(10), (NOTE_H - F(22)) // 2, C_TEXT,
                                  ui.FONT_MID)
         self.note_g.add(self.note)
         # ...AND A DESTRUCTIVE OP GETS TWO BUTTONS ON IT. They are built
@@ -650,14 +655,14 @@ class Pixie(ui.App):
         # so what is up is remembered rather than read back), because a
         # plate rebuilt per message is node churn on something that
         # appears on every save.
-        pw = BOX_W - 24
-        self.note_x = self._note_btn(pw - NOTE_BTN - 3, "x", NOTE_BTN,
+        pw = BOX_W - F(24)
+        self.note_x = self._note_btn(pw - NOTE_BTN - F(3), "x", NOTE_BTN,
                                      C_PANE, "note_dismiss")
         # "Undo Rotate" rather than "Revert", because the top bar has a
         # Revert and it means something much bigger — the whole file,
         # back to its last save. Two red buttons on one screen must not
         # both be called the same thing.
-        self.note_rev = self._note_btn(pw - NOTE_BTN - 7 - NOTE_REV_W,
+        self.note_rev = self._note_btn(pw - NOTE_BTN - F(7) - NOTE_REV_W,
                                        "Undo Rotate", NOTE_REV_W, C_WARN,
                                        "note_revert")
         self.note_g.hidden = True
@@ -696,7 +701,7 @@ class Pixie(ui.App):
         g = surfer.group(x, y)
         g.set_clip(w, h)
         g.add(surfer.rect(0, 0, w, h, col))
-        t = surfer.label(lbl, 0, (h - 17) // 2, C_TEXT, ui.FONT_SMALL)
+        t = surfer.label(lbl, 0, (h - F(17)) // 2, C_TEXT, ui.FONT_SMALL)
         t.x_pos = (w - t.w) // 2
         g.add(t)
 
@@ -713,8 +718,8 @@ class Pixie(ui.App):
         """One of the status plate's two, hidden until an op offers it."""
         g = self._flat_btn(self.note_g, x, (NOTE_H - NOTE_BTN) // 2,
                            w, NOTE_BTN, lbl, col, ask,
-                           ctl=self.note_ctl, ox=BOX_X + 12,
-                           oy=BOX_Y + 12)
+                           ctl=self.note_ctl, ox=BOX_X + F(12),
+                           oy=BOX_Y + F(12))
         g.hidden = True
         return g
 
@@ -1075,7 +1080,7 @@ class Pixie(ui.App):
         self.strip_shown = []
         self.strip_ctl = {}
         host = self.fpage
-        bh = STRIP_H - 4
+        bh = STRIP_H - F(4)
 
         def ctl(name, x, w):
             # SCREEN coordinates: the page is a group at (PAGE_OX,
@@ -1128,7 +1133,8 @@ class Pixie(ui.App):
         g.set_clip(CELW, bh)
         g.add(surfer.rect(0, 0, CELW, bh, C_PANE))
         for k, word in enumerate(("new", "copy")):
-            lb = surfer.label(word, 0, 11 + k * 18, C_TEXT, ui.FONT_SMALL)
+            lb = surfer.label(word, 0, F(11 + k * 18), C_TEXT,
+                              ui.FONT_SMALL)
             lb.x_pos = (CELW - lb.w) // 2
             g.add(lb)
         down = [0, 0]
@@ -1181,21 +1187,22 @@ class Pixie(ui.App):
             # ONE decode for the whole palette — a sprite is an image
             # plus a set_src rectangle, appicon's rule.
             self.icon_img = surfer.image(pixie_icons.ATLAS)
-        un = surfer.button(252, 4, 78, 36, "undo")
+        un = surfer.button(F(252), F(4), F(78), F(36), "undo")
         un.callback = lambda _v: self.ask("undo")
         ep.add(un)
-        self.tool_ctl["undo"] = (PAGE_OX + 252, PAGE_OY + 4, 78, 36)
-        ep.add(surfer.label("size", 6, 12, C_DIM, ui.FONT_SMALL))
+        self.tool_ctl["undo"] = (PAGE_OX + F(252), PAGE_OY + F(4),
+                                 F(78), F(36))
+        ep.add(surfer.label("size", F(6), F(12), C_DIM, ui.FONT_SMALL))
         # The size buttons are SQUARES OF INK, not numerals: a brush is
         # a picture of itself, and the squares wear the selected colour
         # so they double as a swatch you cannot miss.
         for i in range(4):
-            bx, bw2, bh2 = 56 + i * 48, 42, 36
-            g = surfer.group(bx, 4)
+            bx, bw2, bh2 = F(56 + i * 48), F(42), F(36)
+            g = surfer.group(bx, F(4))
             g.set_clip(bw2, bh2)
             r = surfer.rect(0, 0, bw2, bh2, C_PANE)
             g.add(r)
-            side = 6 * (i + 1)
+            side = F(6 * (i + 1))
             dot = surfer.rect((bw2 - side) // 2, (bh2 - side) // 2,
                               side, side, self._sw(self.ink))
             g.add(dot)
@@ -1212,7 +1219,7 @@ class Pixie(ui.App):
             g.on_touch = _sz_touch
             ep.add(g)
             self.size_rects[i + 1] = r
-            self.tool_ctl[i + 1] = (PAGE_OX + bx, PAGE_OY + 4, bw2, bh2)
+            self.tool_ctl[i + 1] = (PAGE_OX + bx, PAGE_OY + F(4), bw2, bh2)
         tools = (("pen", "pen", "pen"), ("mirror", "mirr", "mirror"),
                  ("fill", "fill", "fill"), ("erase", "erase", "erase"),
                  ("line", "line", "line"), ("rect", "rect", "rect"),
@@ -1221,45 +1228,49 @@ class Pixie(ui.App):
                  ("select", "sel", "select_rect"),
                  ("lasso", "lasso", "select_lasso"))
         for k, (name, lbl, ick) in enumerate(tools):
-            bx = 2 + (k % 4) * 84
-            by = 48 + (k // 4) * 54
-            self._pal_btn(ep, bx, by, 80, 50, lbl, ("tool", name),
+            bx = F(2 + (k % 4) * 84)
+            by = F(48 + (k // 4) * 54)
+            self._pal_btn(ep, bx, by, F(80), F(50), lbl, ("tool", name),
                           self.tool_rects, name, icon=ick)
         # The clipboard row. Paste lands at the SELECTION's top-left,
         # which is how a paste is aimed: select the destination first.
         for k, (lbl, want) in enumerate((("cut", "cut"), ("copy", "copy"),
                                          ("paste", "paste"))):
-            b = surfer.button(2 + k * 112, 212, 106, 38, lbl)
+            bx = F(2 + k * 112)
+            b = surfer.button(bx, F(212), F(106), F(38), lbl)
             b.callback = lambda _v, w=want: self.ask(w)
             ep.add(b)
-            self.tool_ctl[lbl] = (PAGE_OX + 2 + k * 112, PAGE_OY + 212,
-                                  106, 38)
+            self.tool_ctl[lbl] = (PAGE_OX + bx, PAGE_OY + F(212),
+                                  F(106), F(38))
         # THE COLOUR IS A PERMANENT PICKER, not a popup: the page has
         # the room, and a control that is always there needs no second
         # modal system. It sets the PRIMARY ink; `swap` exchanges the
         # pair, `no ink` makes the primary transparent (drawing
         # transparent IS erasing, which is what makes the shape tools
         # able to erase too).
-        cp = surfer.colorpicker(2, 258, 130)
+        cp = surfer.colorpicker(F(2), F(258), F(130))
         cp.callback = self._ink_picked
         ep.add(cp)
         # Everything beside the picker is placed from what the picker
         # MEASURED, ui.py's rule for a neighbour whose size you did not
         # choose — the first cut eyeballed it and the buttons landed on
         # the picker's own face.
-        cx = 2 + cp.node.w + 14
-        self.sw_b = surfer.rect(cx + 20, 274, 44, 44, self._sw(self.ink2))
-        self.sw_a = surfer.rect(cx, 258, 44, 44, self._sw(self.ink))
+        cx = F(2) + cp.node.w + F(14)
+        self.sw_b = surfer.rect(cx + F(20), F(274), F(44), F(44),
+                                self._sw(self.ink2))
+        self.sw_a = surfer.rect(cx, F(258), F(44), F(44), self._sw(self.ink))
         ep.add(self.sw_b)
         ep.add(self.sw_a)
-        sw = surfer.button(cx, 330, 120, 36, "swap")
+        sw = surfer.button(cx, F(330), F(120), F(36), "swap")
         sw.callback = lambda _v: self.ask("swap")
         ep.add(sw)
-        self.tool_ctl["swap"] = (PAGE_OX + cx, PAGE_OY + 330, 120, 36)
-        ni = surfer.button(cx, 372, 120, 36, "no ink")
+        self.tool_ctl["swap"] = (PAGE_OX + cx, PAGE_OY + F(330),
+                                 F(120), F(36))
+        ni = surfer.button(cx, F(372), F(120), F(36), "no ink")
         ni.callback = lambda _v: self.ask("noink")
         ep.add(ni)
-        self.tool_ctl["noink"] = (PAGE_OX + cx, PAGE_OY + 372, 120, 36)
+        self.tool_ctl["noink"] = (PAGE_OX + cx, PAGE_OY + F(372),
+                                  F(120), F(36))
         self._retool()
 
     def _pal_btn(self, host, x, y, w, h, lbl, askargs, registry, key,
@@ -1279,7 +1290,8 @@ class Pixie(ui.App):
             g.add(sp)
             self.icon_sprites.append(sp)
         else:
-            t = surfer.label(lbl, 0, (h - 17) // 2, C_TEXT, ui.FONT_SMALL)
+            t = surfer.label(lbl, 0, (h - F(17)) // 2, C_TEXT,
+                             ui.FONT_SMALL)
             t.x_pos = (w - t.w) // 2
             g.add(t)
         down = [0, 0]
@@ -1338,11 +1350,14 @@ class Pixie(ui.App):
         self.cv_ctl = {}
 
         def field(label, y):
-            cp_.add(surfer.label(label, 6, y + 6, C_DIM, ui.FONT_MID))
-            cp_.add(surfer.rect(70, y, 100, 34, C_VOID))
-            ti = surfer.textinput(78, y + 6, 84, C_TEXT, ui.FONT_MID)
+            y = F(y)
+            cp_.add(surfer.label(label, F(6), y + F(6), C_DIM, ui.FONT_MID))
+            cp_.add(surfer.rect(F(70), y, F(100), F(34), C_VOID))
+            ti = surfer.textinput(F(78), y + F(6), F(84), C_TEXT,
+                                  ui.FONT_MID)
             cp_.add(ti)
-            self.cv_ctl[label] = (PAGE_OX + 70, PAGE_OY + y, 100, 34)
+            self.cv_ctl[label] = (PAGE_OX + F(70), PAGE_OY + y,
+                                  F(100), F(34))
 
             def tap(phase, _x, _y, _ti=ti):
                 if phase == surfer.TOUCH_UP:
@@ -1352,48 +1367,51 @@ class Pixie(ui.App):
 
         self.cv_w = field("width", 8)
         self.cv_h = field("height", 50)
-        rs = surfer.button(176, 8, 148, 34, "resize")
+        bx, bw, bh = F(176), F(148), F(34)
+        rs = surfer.button(bx, F(8), bw, bh, "resize")
         rs.callback = lambda _v: self.ask("cv_resize")
         cp_.add(rs)
-        self.cv_ctl["resize"] = (PAGE_OX + 176, PAGE_OY + 8, 148, 34)
-        sc = surfer.button(176, 50, 148, 34, "scale + resize")
+        self.cv_ctl["resize"] = (PAGE_OX + bx, PAGE_OY + F(8), bw, bh)
+        sc = surfer.button(bx, F(50), bw, bh, "scale + resize")
         sc.callback = lambda _v: self.ask("cv_resize", 1)
         cp_.add(sc)
-        self.cv_ctl["scale"] = (PAGE_OX + 176, PAGE_OY + 50, 148, 34)
+        self.cv_ctl["scale"] = (PAGE_OX + bx, PAGE_OY + F(50), bw, bh)
         # TRIM sits with the other two because it is the same KIND of
         # thing — a new width and height for every cel — and the fields
         # above it are where the answer shows up afterwards. It is a
         # button rather than something the asset service did on the way
         # here: the crop is a decision about the document, so it belongs
         # where it can be seen, refused and taken back.
-        cp_.add(surfer.label("crop the empty edges", 6, 100, C_DIM,
+        cp_.add(surfer.label("crop the empty edges", F(6), F(100), C_DIM,
                              ui.FONT_SMALL))
-        tr = surfer.button(176, 92, 148, 34, "trim to ink")
+        tr = surfer.button(bx, F(92), bw, bh, "trim to ink")
         tr.callback = lambda _v: self.ask("cv_trim")
         cp_.add(tr)
-        self.cv_ctl["trim"] = (PAGE_OX + 176, PAGE_OY + 92, 148, 34)
-        cp_.add(surfer.label("rotate this frame", 6, 150, C_DIM,
+        self.cv_ctl["trim"] = (PAGE_OX + bx, PAGE_OY + F(92), bw, bh)
+        cp_.add(surfer.label("rotate this frame", F(6), F(150), C_DIM,
                              ui.FONT_SMALL))
         for k, deg in enumerate((90, 180, 270)):
-            b = surfer.button(6 + k * 82, 172, 76, 40, str(deg))
+            x = F(6 + k * 82)
+            b = surfer.button(x, F(172), F(76), F(40), str(deg))
             b.callback = lambda _v, d=deg: self.ask("cv_rot", d)
             cp_.add(b)
-            self.cv_ctl[str(deg)] = (PAGE_OX + 6 + k * 82, PAGE_OY + 172,
-                                     76, 40)
+            self.cv_ctl[str(deg)] = (PAGE_OX + x, PAGE_OY + F(172),
+                                     F(76), F(40))
         # THE DESTRUCTIVE GROUP, and the name is the documentation: a
         # 45-degree turn of a raster is nearest-neighbour — no blur,
         # but pixels drop and double (the rotated lattice sits at root-2
         # pitch against the grid), and two 45s do not make a clean 90.
         # A one-shot effect you clean up by hand, not an operation you
         # round-trip.
-        cp_.add(surfer.label("destructive rotate - any angle", 6, 226,
+        cp_.add(surfer.label("destructive rotate - any angle", F(6), F(226),
                              C_DIM, ui.FONT_SMALL))
         for k, (lbl, deg) in enumerate((("45", 45), ("-45", -45))):
-            b = surfer.button(6 + k * 82, 248, 76, 40, lbl)
+            x = F(6 + k * 82)
+            b = surfer.button(x, F(248), F(76), F(40), lbl)
             b.callback = lambda _v, d=deg: self.ask("cv_rot", d)
             cp_.add(b)
-            self.cv_ctl[lbl] = (PAGE_OX + 6 + k * 82, PAGE_OY + 248,
-                                76, 40)
+            self.cv_ctl[lbl] = (PAGE_OX + x, PAGE_OY + F(248),
+                                F(76), F(40))
         # ...AND ANY OTHER ANGLE, typed. It sits in the DESTRUCTIVE row
         # rather than beside the quarter turns because that is what it
         # is: everything off a right angle is nearest-neighbour, and a
@@ -1401,32 +1419,35 @@ class Pixie(ui.App):
         # have two answers of different quality for one number. This
         # one routes a right angle to the exact path itself, so typing
         # 90 is the 90 BUTTON rather than a worse version of it.
-        cp_.add(surfer.rect(170, 248, 72, 40, C_VOID))
-        ang = surfer.textinput(176, 257, 60, C_TEXT, ui.FONT_SMALL)
+        cp_.add(surfer.rect(F(170), F(248), F(72), F(40), C_VOID))
+        ang = surfer.textinput(F(176), F(257), F(60), C_TEXT, ui.FONT_SMALL)
         cp_.add(ang)
         self.cv_ang = ang
-        self.cv_ctl["angle"] = (PAGE_OX + 170, PAGE_OY + 248, 72, 40)
+        self.cv_ctl["angle"] = (PAGE_OX + F(170), PAGE_OY + F(248),
+                                F(72), F(40))
 
         def ang_tap(phase, _x, _y, _ti=ang):
             if phase == surfer.TOUCH_UP:
                 self.ask("cv_focus", _ti)
         ang.on_touch = ang_tap           # the binding CHAINS after the caret
-        fb = surfer.button(246, 248, 78, 40, "turn")
+        fb = surfer.button(F(246), F(248), F(78), F(40), "turn")
         fb.callback = lambda _v: self.ask("cv_free")
         cp_.add(fb)
-        self.cv_ctl["turn"] = (PAGE_OX + 246, PAGE_OY + 248, 78, 40)
-        cp_.add(surfer.label("mirror this frame", 6, 302, C_DIM,
+        self.cv_ctl["turn"] = (PAGE_OX + F(246), PAGE_OY + F(248),
+                               F(78), F(40))
+        cp_.add(surfer.label("mirror this frame", F(6), F(302), C_DIM,
                              ui.FONT_SMALL))
         for k, (lbl, ax) in enumerate((("flip h", "h"), ("flip v", "v"))):
-            b = surfer.button(6 + k * 130, 324, 124, 40, lbl)
+            x = F(6 + k * 130)
+            b = surfer.button(x, F(324), F(124), F(40), lbl)
             b.callback = lambda _v, ax=ax: self.ask("cv_flip", ax)
             cp_.add(b)
-            self.cv_ctl[lbl] = (PAGE_OX + 6 + k * 130, PAGE_OY + 324,
-                                124, 40)
+            self.cv_ctl[lbl] = (PAGE_OX + x, PAGE_OY + F(324),
+                                F(124), F(40))
         cp_.add(surfer.label("resize and trim change every frame - the",
-                             6, 378, C_DIM, ui.FONT_SMALL))
+                             F(6), F(378), C_DIM, ui.FONT_SMALL))
         cp_.add(surfer.label("rest act on the frame you stand on",
-                             6, 398, C_DIM, ui.FONT_SMALL))
+                             F(6), F(398), C_DIM, ui.FONT_SMALL))
         self._cv_fields()
 
     def _cv_fields(self):
@@ -1779,13 +1800,14 @@ class Pixie(ui.App):
         that sticks out of the picture — which is why the outlines ride
         the screen-space overlay and never flat."""
         hp = self.hpage
-        hp.add(surfer.label("drag on the grid to draw a box", 6, 4,
+        hp.add(surfer.label("drag on the grid to draw a box", F(6), F(4),
                             C_DIM, ui.FONT_SMALL))
-        self.hb_count = surfer.label("", 6, 24, C_TEXT, ui.FONT_SMALL)
+        self.hb_count = surfer.label("", F(6), F(24), C_TEXT, ui.FONT_SMALL)
         hp.add(self.hb_count)
         self.hb_ctl = {}
 
         def btn(name, x, y, w, h, lbl, *want):
+            x, y, w, h = F(x), y, F(w), F(h)
             b = surfer.button(x, y, w, h, lbl)
             b.callback = lambda _v, a=want: self.ask(*a)
             hp.add(b)
@@ -1793,16 +1815,18 @@ class Pixie(ui.App):
 
         # The steppers are the door to a row past the window — the
         # strip's rule: a tap only reaches the rows drawn.
-        yb = HB_ROWS_Y + HB_SHOW * HB_ROW_H + 6
+        yb = HB_ROWS_Y + HB_SHOW * HB_ROW_H + F(6)
         btn("prev", 4, yb, 100, 38, "prev", "hb_step", -1)
         btn("next", 112, yb, 100, 38, "next", "hb_step", 1)
         for k, (lbl, dx, dy) in enumerate((("x-", -1, 0), ("x+", 1, 0),
                                            ("y-", 0, -1), ("y+", 0, 1))):
-            btn(lbl, 4 + k * 82, yb + 46, 78, 40, lbl, "hb_move", (dx, dy))
+            btn(lbl, 4 + k * 82, yb + F(46), 78, 40, lbl, "hb_move",
+                (dx, dy))
         for k, (lbl, dw, dh) in enumerate((("w-", -1, 0), ("w+", 1, 0),
                                            ("h-", 0, -1), ("h+", 0, 1))):
-            btn(lbl, 4 + k * 82, yb + 92, 78, 40, lbl, "hb_size", (dw, dh))
-        btn("delete", 4, yb + 138, 160, 40, "delete box", "hb_del")
+            btn(lbl, 4 + k * 82, yb + F(92), 78, 40, lbl, "hb_size",
+                (dw, dh))
+        btn("delete", 4, yb + F(138), 160, 40, "delete box", "hb_del")
         self.build_hb_rows()
 
     def build_hb_rows(self):
@@ -1830,20 +1854,21 @@ class Pixie(ui.App):
             elif self.hb_sel >= self.hb_first + HB_SHOW:
                 self.hb_first = self.hb_sel - HB_SHOW + 1
         self.hb_first = max(0, min(self.hb_first, max(0, n - HB_SHOW)))
-        rw, rh = LEFT_W - 8, HB_ROW_H - 2
+        rw, rh = LEFT_W - F(8), HB_ROW_H - F(2)
         for k in range(HB_SHOW):
             i = self.hb_first + k
             if i >= n:
                 break
             b = self.hbs[i]
             y = HB_ROWS_Y + k * HB_ROW_H
-            g = surfer.group(4, y)
+            g = surfer.group(F(4), y)
             g.set_clip(rw, rh)
             g.add(surfer.rect(0, 0, rw, rh,
                               C_SEL if i == self.hb_sel else C_PANE))
             g.add(surfer.label("%d   at %d,%d   %dx%d"
                                % (i + 1, b[0], b[1], b[2], b[3]),
-                               10, (rh - 17) // 2, C_TEXT, ui.FONT_SMALL))
+                               F(10), (rh - F(17)) // 2, C_TEXT,
+                               ui.FONT_SMALL))
             down = [0, 0]
 
             def _tap(phase, tx, ty, _i=i, _d=down):
@@ -1859,7 +1884,7 @@ class Pixie(ui.App):
             self.hpage.add(g)
             self.hb_rows.append(g)
             self.hb_shown.append(i)
-            self.hb_row_ctl.append((i, PAGE_OX + 4, PAGE_OY + y, rw, rh))
+            self.hb_row_ctl.append((i, PAGE_OX + F(4), PAGE_OY + y, rw, rh))
 
     def hb_active(self):
         """Is a one-finger drag on the grid drawing a HITBOX right now?"""
@@ -2740,13 +2765,13 @@ class Pixie(ui.App):
             return
         counts = self.sheet_counts()
         cols = 3
-        bw, bh, gap = 148, 40, 8
+        bw, bh, gap = F(148), F(40), F(8)
         rows = (len(counts) + cols - 1) // cols
-        pw = cols * bw + (cols - 1) * gap + 28
-        fy = 44 + rows * (bh + gap) + 4
-        ph = fy + bh + 12
+        pw = cols * bw + (cols - 1) * gap + F(28)
+        fy = F(44) + rows * (bh + gap) + F(4)
+        ph = fy + bh + F(12)
         px = (W - pw) // 2
-        py = max(BAR_H + 8, (H - ph) // 2)
+        py = max(BAR_H + F(8), (H - ph) // 2)
 
         scrim = surfer.group(0, 0)
         scrim.set_clip(W, H)
@@ -2760,44 +2785,45 @@ class Pixie(ui.App):
         panel = surfer.group(px, py)
         panel.add(surfer.rect(0, 0, pw, ph, C_GRID))
         panel.add(surfer.rect(2, 2, pw - 4, ph - 4, C_TOP))
-        title = surfer.label("cels", 14, 10, C_TEXT, ui.FONT_MID)
+        title = surfer.label("cels", F(14), F(10), C_TEXT, ui.FONT_MID)
         panel.add(title)
         # Measured, never estimated — ui.py's rule for a label whose
         # neighbour depends on how wide it came out.
         panel.add(surfer.label("counts that cut %d px evenly"
                                % self.art.w,
-                               14 + title.w + 12, 14, C_DIM,
+                               F(14) + title.w + F(12), F(14), C_DIM,
                                ui.FONT_SMALL))
         self.sheet_rows = []
         for k, n in enumerate(counts):
-            bx = 14 + (k % cols) * (bw + gap)
-            by = 44 + (k // cols) * (bh + gap)
+            bx = F(14) + (k % cols) * (bw + gap)
+            by = F(44) + (k // cols) * (bh + gap)
             legend = ("1  (whole picture)" if n == 1 else
                       "%d  -  %dx%d" % (n, self.art.w // n, self.art.h))
             b = surfer.button(bx, by, bw, bh, legend)
             b.callback = lambda _v, n=n: self.ask("slice", n)
             panel.add(b)
             self.sheet_rows.append((n, px + bx, py + by, bw, bh))
-        panel.add(surfer.label("fps", 14, fy + 9, C_DIM, ui.FONT_MID))
-        down = surfer.button(60, fy, 48, bh, "-")
+        panel.add(surfer.label("fps", F(14), fy + F(9), C_DIM, ui.FONT_MID))
+        fbw = F(48)
+        down = surfer.button(F(60), fy, fbw, bh, "-")
         down.callback = lambda _v: self.ask("fps", -1)
         panel.add(down)
-        up = surfer.button(178, fy, 48, bh, "+")
+        up = surfer.button(F(178), fy, fbw, bh, "+")
         up.callback = lambda _v: self.ask("fps", 1)
         panel.add(up)
-        self.sheet_fps_cx = 143           # between the - and the +
+        self.sheet_fps_cx = F(143)        # between the - and the +
         self.sheet_fps = surfer.label("%d" % (self.meta.get("fps") or 10),
-                                      0, fy + 9, C_ACC, ui.FONT_MID)
+                                      0, fy + F(9), C_ACC, ui.FONT_MID)
         self.sheet_fps.x_pos = self.sheet_fps_cx - self.sheet_fps.w // 2
         panel.add(self.sheet_fps)
-        done = surfer.button(pw - 114, fy, 100, bh, "done")
+        done = surfer.button(pw - F(114), fy, F(100), bh, "done")
         done.callback = lambda _v: self.ask("sheet_off")
         panel.add(done)
         self.ui.add(panel)
         self.sheet = [scrim, panel]
-        self.sheet_ctl = {"fps-": (px + 60, py + fy, 48, bh),
-                          "fps+": (px + 178, py + fy, 48, bh),
-                          "done": (px + pw - 114, py + fy, 100, bh)}
+        self.sheet_ctl = {"fps-": (px + F(60), py + fy, fbw, bh),
+                          "fps+": (px + F(178), py + fy, fbw, bh),
+                          "done": (px + pw - F(114), py + fy, F(100), bh)}
 
     def close_sheet(self):
         # Called from frame(), never from a handler: the buttons live in
@@ -2882,9 +2908,9 @@ class Pixie(ui.App):
         if self.art is None:
             self.say("open a picture first")
             return
-        pw, ph = 560, 240
+        pw, ph = F(560), F(240)
         px = (W - pw) // 2
-        py = max(BAR_H + 8, (H - ph) // 2)
+        py = max(BAR_H + F(8), (H - ph) // 2)
 
         scrim = surfer.group(0, 0)
         scrim.set_clip(W, H)
@@ -2907,36 +2933,40 @@ class Pixie(ui.App):
         panel = surfer.group(px, py)
         panel.add(surfer.rect(0, 0, pw, ph, C_GRID))
         panel.add(surfer.rect(2, 2, pw - 4, ph - 4, C_TOP))
-        panel.add(surfer.label("save as", 14, 10, C_TEXT, ui.FONT_MID))
-        panel.add(surfer.label("name", 14, 58, C_DIM, ui.FONT_MID))
-        panel.add(surfer.rect(84, 52, pw - 98, 34, C_VOID))
-        self.sas_name = surfer.textinput(92, 58, pw - 114, C_TEXT,
+        panel.add(surfer.label("save as", F(14), F(10), C_TEXT,
+                               ui.FONT_MID))
+        panel.add(surfer.label("name", F(14), F(58), C_DIM, ui.FONT_MID))
+        panel.add(surfer.rect(F(84), F(52), pw - F(98), F(34), C_VOID))
+        self.sas_name = surfer.textinput(F(92), F(58), pw - F(114), C_TEXT,
                                          ui.FONT_MID)
         self.sas_name.text = (p.rsplit("/", 1)[-1] if p
                               else (self.name or "picture.png"))
         self.sas_name.focus(True)
         panel.add(self.sas_name)
-        panel.add(surfer.label("into", 14, 106, C_DIM, ui.FONT_MID))
-        self.sas_where = surfer.label(self.sas_dir, 84, 110, C_DIM,
+        panel.add(surfer.label("into", F(14), F(106), C_DIM, ui.FONT_MID))
+        self.sas_where = surfer.label(self.sas_dir, F(84), F(110), C_DIM,
                                       ui.FONT_SMALL)
         panel.add(self.sas_where)
-        fold = surfer.button(84, 136, 150, 40, "folder...")
+        fold = surfer.button(F(84), F(136), F(150), F(40), "folder...")
         fold.callback = lambda _v: self.ask("sas_pick")
         panel.add(fold)
-        self.sas_note = surfer.label("", 14, ph - 42, C_ACC, ui.FONT_SMALL)
+        self.sas_note = surfer.label("", F(14), ph - F(42), C_ACC,
+                                     ui.FONT_SMALL)
         panel.add(self.sas_note)
-        sv = surfer.button(pw - 244, ph - 52, 110, 40, "save")
+        bw, bh, by = F(110), F(40), ph - F(52)
+        sv = surfer.button(pw - F(244), by, bw, bh, "save")
         sv.callback = lambda _v: self.ask("saveas_go")
         panel.add(sv)
-        cn = surfer.button(pw - 124, ph - 52, 110, 40, "cancel")
+        cn = surfer.button(pw - F(124), by, bw, bh, "cancel")
         cn.callback = lambda _v: self.ask("sheet_off")
         panel.add(cn)
         self.ui.add(panel)
         self.sheet = [scrim, panel]
-        self.sheet_ctl = {"save": (px + pw - 244, py + ph - 52, 110, 40),
-                          "cancel": (px + pw - 124, py + ph - 52, 110, 40),
-                          "folder": (px + 84, py + 136, 150, 40),
-                          "name": (px + 84, py + 52, pw - 98, 34)}
+        self.sheet_ctl = {"save": (px + pw - F(244), py + by, bw, bh),
+                          "cancel": (px + pw - F(124), py + by, bw, bh),
+                          "folder": (px + F(84), py + F(136), F(150), F(40)),
+                          "name": (px + F(84), py + F(52), pw - F(98),
+                                   F(34))}
 
     # ---- New: a blank 32x32
     def new_doc(self):
@@ -2953,9 +2983,9 @@ class Pixie(ui.App):
         tapped — the editor's quit dialog's reasoning, for New."""
         if self.sheet:
             return
-        pw, ph = 460, 140
+        pw, ph = F(460), F(140)
         px = (W - pw) // 2
-        py = max(BAR_H + 8, (H - ph) // 2)
+        py = max(BAR_H + F(8), (H - ph) // 2)
         scrim = surfer.group(0, 0)
         scrim.set_clip(W, H)
 
@@ -2967,19 +2997,20 @@ class Pixie(ui.App):
         panel = surfer.group(px, py)
         panel.add(surfer.rect(0, 0, pw, ph, C_GRID))
         panel.add(surfer.rect(2, 2, pw - 4, ph - 4, C_TOP))
-        panel.add(surfer.label("unsaved changes", 14, 12, C_TEXT,
+        panel.add(surfer.label("unsaved changes", F(14), F(12), C_TEXT,
                                ui.FONT_MID))
         panel.add(surfer.label("%s has edits nothing has saved"
                                % (self.name or "this picture"),
-                               14, 44, C_DIM, ui.FONT_SMALL))
+                               F(14), F(44), C_DIM, ui.FONT_SMALL))
         for k, (lbl, want) in enumerate((("cancel", "sheet_off"),
                                          ("discard", "new_go"),
                                          ("save + new", "new_save"))):
-            b = surfer.button(14 + k * 148, ph - 52, 140, 40, lbl)
+            bx = F(14 + k * 148)
+            b = surfer.button(bx, ph - F(52), F(140), F(40), lbl)
             b.callback = lambda _v, w=want: self.ask(w)
             panel.add(b)
-            self.sheet_ctl[lbl] = (px + 14 + k * 148, py + ph - 52,
-                                   140, 40)
+            self.sheet_ctl[lbl] = (px + bx, py + ph - F(52),
+                                   F(140), F(40))
         self.ui.add(panel)
         self.sheet = [scrim, panel]
 
@@ -2993,9 +3024,9 @@ class Pixie(ui.App):
         afterwards, so the question is the whole feature."""
         if self.sheet:
             return
-        pw, ph = 460, 140
+        pw, ph = F(460), F(140)
         px = (W - pw) // 2
-        py = max(BAR_H + 8, (H - ph) // 2)
+        py = max(BAR_H + F(8), (H - ph) // 2)
         scrim = surfer.group(0, 0)
         scrim.set_clip(W, H)
 
@@ -3007,23 +3038,24 @@ class Pixie(ui.App):
         panel = surfer.group(px, py)
         panel.add(surfer.rect(0, 0, pw, ph, C_GRID))
         panel.add(surfer.rect(2, 2, pw - 4, ph - 4, C_TOP))
-        panel.add(surfer.label("Are you sure?", 14, 12, C_TEXT,
+        panel.add(surfer.label("Are you sure?", F(14), F(12), C_TEXT,
                                ui.FONT_MID))
         panel.add(surfer.label("This will revert to your last save.",
-                               14, 44, C_DIM, ui.FONT_SMALL))
+                               F(14), F(44), C_DIM, ui.FONT_SMALL))
         # THE FILE IS NAMED, because "your last save" is a promise about
         # a particular one and the bar's title is the only other place
         # it appears.
-        panel.add(surfer.label(self.path or "", 14, 66, C_DIM,
+        panel.add(surfer.label(self.path or "", F(14), F(66), C_DIM,
                                ui.FONT_SMALL))
-        cn = surfer.button(14, ph - 52, 140, 40, "cancel")
+        bw, bh, by = F(140), F(40), ph - F(52)
+        cn = surfer.button(F(14), by, bw, bh, "cancel")
         cn.callback = lambda _v: self.ask("sheet_off")
         panel.add(cn)
-        self.sheet_ctl["cancel"] = (px + 14, py + ph - 52, 140, 40)
+        self.sheet_ctl["cancel"] = (px + F(14), py + by, bw, bh)
         # ...and the one that acts is RED here too, the same red as the
         # button that opened it: a confirm whose yes looks like its no
         # is a confirm nobody reads.
-        self._flat_btn(panel, pw - 154, ph - 52, 140, 40, "revert",
+        self._flat_btn(panel, pw - F(154), by, bw, bh, "revert",
                        C_WARN, "revert_go", ctl=self.sheet_ctl,
                        ox=px, oy=py)
         self.ui.add(panel)

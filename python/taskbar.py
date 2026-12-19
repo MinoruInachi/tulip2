@@ -49,9 +49,10 @@ import ui
 # The bar's own face, which has to grow with it: ui12 in an 81px strip is
 # a caption on a billboard. The clock keeps FONT_MID at 1x because it is
 # the one thing here you read from across the room, and goes BIG with the
-# rest.
-FACE = ui.FONT_MID if ui.SCALE > 1 else ui.FONT_SMALL
-CLOCK_FACE = ui.FONT_BIG if ui.SCALE > 1 else ui.FONT_MID
+# rest. ui.unfit: the bar is sized in points, so a house face that
+# ui.FIT grew for the apps' layouts would size it twice.
+FACE = ui.unfit(ui.FONT_MID if ui.SCALE > 1 else ui.FONT_SMALL)
+CLOCK_FACE = ui.unfit(ui.FONT_BIG if ui.SCALE > 1 else ui.FONT_MID)
 
 # EVERY DRAWN NUMBER BELOW IS IN POINTS, so the mm reasoning in each
 # comment stays true on a screen whose pixels are a different size. 1

@@ -46,6 +46,7 @@ import synth
 import ui
 
 W, H = ui.W, ui.APP_H
+F = ui.fit        # a length from the 1024x546 layout, on this screen
 C_BG = surfer.rgb(18, 20, 26)
 C_HEAD = surfer.rgb(120, 200, 255)
 C_INK = surfer.rgb(228, 230, 236)
@@ -81,9 +82,9 @@ _tulip = sys.modules.get("tulip")
 class Cvnote(ui.App):
     def build(self):
         self.ui.add(surfer.rect(0, 0, W, H, C_BG))
-        self.ui.add(surfer.label("cvnote", 16, 10, C_HEAD, ui.FONT_BIG))
+        self.ui.add(surfer.label("cvnote", F(16), F(10), C_HEAD, ui.FONT_BIG))
         self.ui.add(surfer.label("a scale to CV out and gate out, driven "
-                                 "by AMY's own note_output", 165, 22,
+                                 "by AMY's own note_output", F(165), F(22),
                                  C_DIM, ui.FONT_SMALL))
 
         self.root = 2                    # index into ROOTS
@@ -99,62 +100,63 @@ class Cvnote(ui.App):
         self.seq = None
 
         # -- what it is doing, in amy's own terms --------------------
-        self.ui.add(surfer.label("note_output", 16, 74, C_INK, ui.FONT_MID))
-        self.cfg_lbl = surfer.label("", 16, 104, C_HEAD, ui.FONT_MID)
+        self.ui.add(surfer.label("note_output", F(16), F(74), C_INK,
+                                 ui.FONT_MID))
+        self.cfg_lbl = surfer.label("", F(16), F(104), C_HEAD, ui.FONT_MID)
         self.ui.add(self.cfg_lbl)
-        self.map_lbl = surfer.label("", 16, 134, C_DIM, ui.FONT_SMALL)
+        self.map_lbl = surfer.label("", F(16), F(134), C_DIM, ui.FONT_SMALL)
         self.ui.add(self.map_lbl)
 
-        self.ui.add(surfer.label("root", 470, 74, C_INK, ui.FONT_MID))
-        self.root_lbl = surfer.label("", 470, 104, C_HEAD, ui.FONT_BIG)
+        self.ui.add(surfer.label("root", F(470), F(74), C_INK, ui.FONT_MID))
+        self.root_lbl = surfer.label("", F(470), F(104), C_HEAD, ui.FONT_BIG)
         self.ui.add(self.root_lbl)
-        self.volts_lbl = surfer.label("", 470, 150, C_DIM, ui.FONT_MID)
+        self.volts_lbl = surfer.label("", F(470), F(150), C_DIM, ui.FONT_MID)
         self.ui.add(self.volts_lbl)
 
-        self.ui.add(surfer.label("step", 760, 74, C_INK, ui.FONT_MID))
-        self.step_lbl = surfer.label("", 760, 104, C_HEAD, ui.FONT_MID)
+        self.ui.add(surfer.label("step", F(760), F(74), C_INK, ui.FONT_MID))
+        self.step_lbl = surfer.label("", F(760), F(104), C_HEAD, ui.FONT_MID)
         self.ui.add(self.step_lbl)
-        self.gate_lbl = surfer.label("", 760, 134, C_DIM, ui.FONT_MID)
+        self.gate_lbl = surfer.label("", F(760), F(134), C_DIM, ui.FONT_MID)
         self.ui.add(self.gate_lbl)
 
         # -- controls -------------------------------------------------
-        y = 208
-        b = surfer.button(16, y, 150, 44, "run / stop")
+        y = F(208)
+        b = surfer.button(F(16), y, F(150), F(44), "run / stop")
         b.callback = lambda _v: self._toggle()
         self.ui.add(b)
-        b = surfer.button(180, y, 130, 44, "octave -")
+        b = surfer.button(F(180), y, F(130), F(44), "octave -")
         b.callback = lambda _v: self._octave(-1)
         self.ui.add(b)
-        b = surfer.button(324, y, 130, 44, "octave +")
+        b = surfer.button(F(324), y, F(130), F(44), "octave +")
         b.callback = lambda _v: self._octave(1)
         self.ui.add(b)
-        b = surfer.button(468, y, 130, 44, "slower")
+        b = surfer.button(F(468), y, F(130), F(44), "slower")
         b.callback = lambda _v: self._rate(1)
         self.ui.add(b)
-        b = surfer.button(612, y, 130, 44, "faster")
+        b = surfer.button(F(612), y, F(130), F(44), "faster")
         b.callback = lambda _v: self._rate(-1)
         self.ui.add(b)
-        b = surfer.button(756, y, 150, 44, "gate length")
+        b = surfer.button(F(756), y, F(150), F(44), "gate length")
         b.callback = lambda _v: self._gatelen()
         self.ui.add(b)
 
-        y = 272
-        b = surfer.button(16, y, 210, 44, "internal sound")
+        y = F(272)
+        b = surfer.button(F(16), y, F(210), F(44), "internal sound")
         b.callback = lambda _v: self._internal()
         self.ui.add(b)
-        b = surfer.button(240, y, 130, 44, "tempo -")
+        b = surfer.button(F(240), y, F(130), F(44), "tempo -")
         b.callback = lambda _v: self._tempo(-6)
         self.ui.add(b)
-        b = surfer.button(384, y, 130, 44, "tempo +")
+        b = surfer.button(F(384), y, F(130), F(44), "tempo +")
         b.callback = lambda _v: self._tempo(6)
         self.ui.add(b)
-        self.bpm_lbl = surfer.label("", 530, y + 12, C_INK, ui.FONT_MID)
+        self.bpm_lbl = surfer.label("", F(530), y + F(12), C_INK, ui.FONT_MID)
         self.ui.add(self.bpm_lbl)
 
         self.ui.add(surfer.label("amy drives the jacks from its render "
                                  "thread -- nothing in Python is in the "
-                                 "path", 16, 340, C_DIM, ui.FONT_SMALL))
-        self.note = surfer.label("", 16, H - 42, C_WARN, ui.FONT_MID)
+                                 "path", F(16), F(340), C_DIM, ui.FONT_SMALL))
+        self.note = surfer.label("", F(16), H - F(42), C_WARN, ui.FONT_MID)
         self.ui.add(self.note)
 
         self._setup()

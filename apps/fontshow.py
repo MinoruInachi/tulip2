@@ -25,24 +25,27 @@ import ui
 # ui.BAR_H of it permanently, and anything drawn below APP_H is behind
 # it. surfer.init() below still takes the physical ui.H.
 W, H = ui.W, ui.APP_H
-TOP = 46
-PAD = 12
-GAP = 6
-NAME_X, META_X, SAMP_X = 0, 104, 272
+# a length from the 1024x546 layout, on this screen. The CHROME scales;
+# the specimens are faces at their own sizes, which is the whole sheet
+F = ui.fit
+TOP = F(46)
+PAD = F(12)
+GAP = F(6)
+NAME_X, META_X, SAMP_X = 0, F(104), F(272)
 SAMP_W = W - 2 * PAD - SAMP_X
-UI = "helvR08"                # tulip2's small face; the list is set in it
-UI_H = 12
+UI = ui.face("helvR08")       # tulip2's small face; the list is set in it
+UI_H = F(12)
 
 # ---- tabs (the specimen list, and the glyph table) ----
-TAB_H = 32
+TAB_H = F(32)
 TAB_Y = TOP
 PAGE_Y = TAB_Y + TAB_H
 PAGE_H = H - PAGE_Y
 BODY_H = PAGE_H - 2 * PAD
 
 # glyph tab: a font list down the left, the table filling the rest
-LIST_W = 168
-ROW_H = 22                    # 3.3mm on the panel -- see the note in pick()
+LIST_W = F(168)
+ROW_H = F(22)                 # 3.3mm on the panel -- see the note in pick()
 GLYPH_X = LIST_W + 2 * PAD
 GLYPH_W = W - GLYPH_X - PAD
 
@@ -61,15 +64,15 @@ GLYPH_W = W - GLYPH_X - PAD
 # `arrow_upper_` — two of which are the same string, which is worse than
 # a smaller sheet.
 E_COLS = 10
-E_CELL_W = 96
-E_CELL_H = 62                 # picture + its name under it
+E_CELL_W = F(96)
+E_CELL_H = F(62)              # picture + its name under it
 # FOUR rows, where the standalone app had five. A page here is PAGE_H
 # rather than the whole screen, and the console strip below is not
 # optional — it is the OTHER paint path and the only thing that would
 # catch a textgrid regression. Forty per page against fifty is the
 # cheaper half of that trade.
 E_ROWS = 4
-E_SHEET_Y = 68
+E_SHEET_Y = F(68)
 E_SHEET_H = E_ROWS * E_CELL_H
 E_GRID_COLS = 58
 E_GRID_ROWS = 4
@@ -188,13 +191,13 @@ class Fontshow(ui.App):
         root = self.ui
         root.add(surfer.rect(0, 0, W, H, C_BG))
         root.add(surfer.rect(0, 0, W, TOP, C_TOP))
-        root.add(surfer.label("Fontshow", 16, 6, C_TEXT, ui.FONT_BIG))
+        root.add(surfer.label("Fontshow", F(16), F(6), C_TEXT, ui.FONT_BIG))
 
         self.fonts = collect()
         root.add(surfer.label("%d fonts, %d mono"
                               % (len(self.fonts),
                                  sum(1 for f in self.fonts if f[1])),
-                              330, 14, C_DIM, UI))
+                              F(330), F(14), C_DIM, UI))
 
         # The current tab is drawn in the PAGE's colour, settings' rule —
         # its foot is flat and the join disappears.
@@ -226,10 +229,12 @@ class Fontshow(ui.App):
 
         # The pager belongs to THIS page, not to the title bar: a control
         # that only acts on one tab reads as broken while another is up.
-        self.page_lbl = surfer.label("", PAD, PAGE_H - 22, C_DIM, UI)
+        self.page_lbl = surfer.label("", PAD, PAGE_H - F(22), C_DIM, UI)
         page.add(self.page_lbl)
-        prev_b = surfer.button(W - 350, PAGE_H - 34, 80, 28, "< prev")
-        next_b = surfer.button(W - 260, PAGE_H - 34, 80, 28, "next >")
+        prev_b = surfer.button(W - F(350), PAGE_H - F(34), F(80), F(28),
+                               "< prev")
+        next_b = surfer.button(W - F(260), PAGE_H - F(34), F(80), F(28),
+                               "next >")
         page.add(prev_b)
         page.add(next_b)
         prev_b.callback = lambda _v: self.show(self.page - 1)
@@ -260,10 +265,11 @@ class Fontshow(ui.App):
             # between rows clickable.
             g = surfer.group(0, i * ROW_H)
             g.set_clip(LIST_W, ROW_H)
-            bar = surfer.rect(0, 0, LIST_W, ROW_H - 1, C_PANEL)
+            bar = surfer.rect(0, 0, LIST_W, ROW_H - F(1), C_PANEL)
             g.add(bar)
             self.row_bars.append(bar)
-            g.add(surfer.label(name, 6, 3, C_MONO if mono else C_TITLE, UI))
+            g.add(surfer.label(name, F(6), F(3), C_MONO if mono else C_TITLE,
+                               UI))
             g.on_touch = self._picker(i)
             sv.add(g)
         self.rows = sv
@@ -273,8 +279,8 @@ class Fontshow(ui.App):
         # Clipped, because a proportional face's rows are measured from a
         # sample and still vary -- better a clipped tail than a glyph
         # drawn over the picker.
-        self.glyph_box = surfer.group(GLYPH_X, PAD + 18)
-        self.glyph_box.set_clip(GLYPH_W, BODY_H - 18)
+        self.glyph_box = surfer.group(GLYPH_X, PAD + F(18))
+        self.glyph_box.set_clip(GLYPH_W, BODY_H - F(18))
         page.add(self.glyph_box)
         self.glyph_page = page
 
@@ -329,11 +335,11 @@ class Fontshow(ui.App):
         self.sel = i
         name, mono = self.fonts[i]
         self.glyph_box.destroy()
-        self.glyph_box = surfer.group(GLYPH_X, PAD + 18)
-        self.glyph_box.set_clip(GLYPH_W, BODY_H - 18)
+        self.glyph_box = surfer.group(GLYPH_X, PAD + F(18))
+        self.glyph_box.set_clip(GLYPH_W, BODY_H - F(18))
         self.glyph_page.add(self.glyph_box)
 
-        rows = glyph_rows(name, GLYPH_W - 44)
+        rows = glyph_rows(name, GLYPH_W - F(44))
         n = sum(len(t) for _cp, t in rows)
         f = surfer.font(name)
         self.glyph_head.set_text(
@@ -343,12 +349,12 @@ class Fontshow(ui.App):
 
         y = 0
         drawn = 0
-        step = max(UI_H, f.cell_h) + 2
+        step = max(UI_H, f.cell_h) + F(2)
         for cp, text in rows:
-            if y + step > BODY_H - 18:
+            if y + step > BODY_H - F(18):
                 break                       # the tail is clipped, not drawn
             self.glyph_box.add(surfer.label("%04X" % cp, 0, y, C_DIM, UI))
-            self.glyph_box.add(surfer.label(text, 44, y, C_TEXT, name))
+            self.glyph_box.add(surfer.label(text, F(44), y, C_TEXT, name))
             y += step
             drawn += 1
 
@@ -378,28 +384,29 @@ class Fontshow(ui.App):
         self.e_want_pick = None
         self.e_want_close = False
 
-        page.add(surfer.label("the set", PAD, 14, C_DIM, UI))
+        page.add(surfer.label("the set", PAD, F(14), C_DIM, UI))
         # search: one field, focused whenever this tab is up. A textinput
         # draws text and a caret and nothing else, and the caret is gated
         # on focus — atlas's note, and the reason this is not a tap away.
-        page.add(surfer.rect(120, 8, 240, 28, C_BG))
-        self.e_q = surfer.textinput(128, 13, 224, C_TEXT, ui.FONT_SMALL)
+        page.add(surfer.rect(F(120), F(8), F(240), F(28), C_BG))
+        self.e_q = surfer.textinput(F(128), F(13), F(224), C_TEXT,
+                                    ui.FONT_SMALL)
         page.add(self.e_q)
 
-        self.e_count = surfer.label("", 372, 14, C_DIM, ui.FONT_SMALL)
+        self.e_count = surfer.label("", F(372), F(14), C_DIM, ui.FONT_SMALL)
         page.add(self.e_count)
 
-        prev = surfer.button(W - 210, 6, 44, 30, "<")
+        prev = surfer.button(W - F(210), F(6), F(44), F(30), "<")
         prev.callback = lambda _v: self.e_turn(-1)
         page.add(prev)
-        nxt = surfer.button(W - 160, 6, 44, 30, ">")
+        nxt = surfer.button(W - F(160), F(6), F(44), F(30), ">")
         nxt.callback = lambda _v: self.e_turn(1)
         page.add(nxt)
 
         # what a tap reports. A label's text cannot be read back, so the
         # app keeps its own copy — taskbar.layout()'s answer.
         self.e_pick_text = ""
-        self.e_pick = surfer.label("", PAD, 42, C_TITLE, ui.FONT_MID)
+        self.e_pick = surfer.label("", PAD, F(42), C_TITLE, ui.FONT_MID)
         page.add(self.e_pick)
 
         # ---- the sheet: one group per cell, so the TAP has something to
@@ -408,12 +415,12 @@ class Fontshow(ui.App):
         # font-list bug, which is the easiest mistake here to make twice.
         self.e_cells = []
         for i in range(E_COLS * E_ROWS):
-            gx = 16 + (i % E_COLS) * E_CELL_W
+            gx = F(16) + (i % E_COLS) * E_CELL_W
             gy = E_SHEET_Y + (i // E_COLS) * E_CELL_H
             g = surfer.group(gx, gy)
-            g.set_clip(E_CELL_W - 6, E_CELL_H - 6)
-            pic = surfer.label("", 4, 2, C_TEXT, ui.FONT_BIG)
-            nm = surfer.label("", 2, 38, C_DIM, ui.FONT_SMALL)
+            g.set_clip(E_CELL_W - F(6), E_CELL_H - F(6))
+            pic = surfer.label("", F(4), F(2), C_TEXT, ui.FONT_BIG)
+            nm = surfer.label("", F(2), F(38), C_DIM, ui.FONT_SMALL)
             g.add(pic)
             g.add(nm)
             g.on_touch = self.e_tapper(i)
@@ -425,13 +432,13 @@ class Fontshow(ui.App):
         # composer, where an emoji owns two cells because it is square
         # and a cell is not). They are separate pieces of C and they fail
         # separately, which is why both are on screen.
-        gy = E_SHEET_Y + E_SHEET_H + 8
+        gy = E_SHEET_Y + E_SHEET_H + F(8)
         page.add(surfer.label(
             "a textgrid — an emoji owns two cells, so it can be square",
             PAD, gy, C_DIM, ui.FONT_SMALL))
         self.e_grid = surfer.textgrid(E_GRID_COLS, E_GRID_ROWS, C_TEXT,
                                       C_BG, ui.FONT_MONO)
-        self.e_grid.x_pos, self.e_grid.y_pos = PAD, gy + 20
+        self.e_grid.x_pos, self.e_grid.y_pos = PAD, gy + F(20)
         page.add(self.e_grid)
 
         self._build_specimen_pop()
@@ -463,8 +470,8 @@ class Fontshow(ui.App):
         want = ("helvR08", "ui12", "ui16", "ui23", "ui28", "ui36", "ui48")
         self.e_spec_prop = by_size([f for f in want if surfer.font(f)])
 
-        pw, ph = 764, 396
-        px, py = (W - pw) // 2, (H - ph) // 2 - 10
+        pw, ph = F(764), F(396)
+        px, py = (W - pw) // 2, (H - ph) // 2 - F(10)
 
         # The scrim is a clipped GROUP with a handler, not a rect: a
         # group draws nothing, so the sheet stays visible behind the
@@ -473,22 +480,22 @@ class Fontshow(ui.App):
         self.e_pop.set_clip(W, H)
         self.e_pop.on_touch = self.e_scrim_tap
         self.e_pop.add(surfer.rect(px, py, pw, ph, C_TOP))
-        self.e_pop.add(surfer.rect(px, py, pw, 34, C_PANEL))
+        self.e_pop.add(surfer.rect(px, py, pw, F(34), C_PANEL))
 
-        self.e_spec_title = surfer.label("", px + 12, py + 7, C_TEXT,
+        self.e_spec_title = surfer.label("", px + F(12), py + F(7), C_TEXT,
                                          ui.FONT_MID)
         self.e_spec_title_text = ""
         self.e_pop.add(self.e_spec_title)
-        close = surfer.button(px + pw - 44, py + 4, 36, 26, "x")
+        close = surfer.button(px + pw - F(44), py + F(4), F(36), F(26), "x")
         close.callback = lambda _v: self.e_close_specimen()
         self.e_pop.add(close)
 
-        cy = py + 44
+        cy = py + F(44)
         self.e_pop.add(surfer.label("fixed width — a textgrid cell",
-                                    px + 14, cy, C_DIM, ui.FONT_SMALL))
+                                    px + F(14), cy, C_DIM, ui.FONT_SMALL))
         self.e_pop.add(surfer.label("proportional — a label",
-                                    px + 400, cy, C_DIM, ui.FONT_SMALL))
-        cy += 20
+                                    px + F(400), cy, C_DIM, ui.FONT_SMALL))
+        cy += F(20)
 
         # left: one small grid per mono face, showing the emoji BETWEEN
         # two letters, because "does it fit the cell" is a question about
@@ -498,12 +505,12 @@ class Fontshow(ui.App):
         for n in self.e_spec_mono:
             f = surfer.font(n)
             self.e_pop.add(surfer.label("%s %dx%d" % (n, f.cell_w, f.cell_h),
-                                        px + 14, y, C_DIM, UI))
+                                        px + F(14), y, C_DIM, UI))
             g = surfer.textgrid(5, 1, C_TEXT, C_BG, n)
-            g.x_pos, g.y_pos = px + 150, y
+            g.x_pos, g.y_pos = px + F(150), y
             self.e_pop.add(g)
             self.e_spec_grids.append(g)
-            y += max(f.cell_h, 12) + 5
+            y += max(f.cell_h, F(12)) + F(5)
 
         # right: one label per face
         self.e_spec_labels = []
@@ -511,11 +518,11 @@ class Fontshow(ui.App):
         for n in self.e_spec_prop:
             f = surfer.font(n)
             self.e_pop.add(surfer.label("%s  %dpx line" % (n, f.cell_h),
-                                        px + 400, y + 2, C_DIM, UI))
-            lab = surfer.label("", px + 510, y, C_TEXT, n)
+                                        px + F(400), y + F(2), C_DIM, UI))
+            lab = surfer.label("", px + F(510), y, C_TEXT, n)
             self.e_pop.add(lab)
             self.e_spec_labels.append(lab)
-            y += f.cell_h + 6
+            y += f.cell_h + F(6)
 
         # The ceiling is worth SAYING, because the panel shows it and
         # nothing else explains it: every face takes the largest emoji
@@ -525,7 +532,7 @@ class Fontshow(ui.App):
         self.e_pop.add(surfer.label(
             "emoji are baked at 12 and 16px — a face takes the largest that "
             "fits its line, so everything above ui16 wears a 16",
-            px + 14, py + ph - 22, C_DIM, UI))
+            px + F(14), py + ph - F(22), C_DIM, UI))
 
         self.e_pop.hidden = True
         self.e_pop_open = False

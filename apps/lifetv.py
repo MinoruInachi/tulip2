@@ -29,12 +29,13 @@ import surfer
 import ui
 
 W, H = ui.W, ui.APP_H
+F = ui.fit        # a length from the 1024x546 layout, on this screen
 FONT_SMALL, FONT_MID, FONT_BIG = ui.FONT_SMALL, ui.FONT_MID, ui.FONT_BIG
 
-VW, VH = 320, 240              # the camera window, in pixels
-CELL = 8
+VW, VH = 320, 240              # the camera window, in pixels -- the
+CELL = 8                       # computer's picture, so it never scales
 COLS, ROWS = VW // CELL, VH // CELL
-VX, VY = 40, 80                # where the window sits on the screen
+VX, VY = F(40), F(80)          # where the window sits on the screen
 
 BG = surfer.rgb(18, 18, 24)
 INK = surfer.rgb(230, 230, 236)
@@ -56,12 +57,15 @@ def _tulip():
 class Lifetv(ui.App):
     def build(self):
         self.ui.add(surfer.rect(0, 0, W, H, BG))
-        self.ui.add(surfer.label("lifetv", 24, 14, INK, FONT_BIG))
+        self.ui.add(surfer.label("lifetv", F(24), F(14), INK, FONT_BIG))
         self.ui.add(surfer.label("the orange box is the USB camera; nothing else on this "
-                                 "screen goes out", 24, 52, DIM, FONT_SMALL))
+                                 "screen goes out", F(24), F(52), DIM,
+                                 FONT_SMALL))
         # the window's frame, drawn just OUTSIDE the camera's rectangle so
         # the picture the computer gets has no border in it
-        self.ui.add(surfer.rect(VX - 3, VY - 3, VW + 6, VH + 6, FRAME))
+        fw = F(3)
+        self.ui.add(surfer.rect(VX - fw, VY - fw, VW + 2 * fw, VH + 2 * fw,
+                                FRAME))
         self.img = surfer.image_new(VW, VH)
         self.img.fill(DEAD, 0, 0, VW, VH)
         self.spr = surfer.sprite(self.img, VX, VY)
@@ -77,21 +81,22 @@ class Lifetv(ui.App):
         self.n = 0
 
         # controls, to the right of the window
-        cx = VX + VW + 40
+        cx = VX + VW + F(40)
         self.ui.add(surfer.label("speed", cx, VY, DIM, FONT_SMALL))
-        sl = surfer.slider(cx, VY + 22, 300, 36)
+        sl = surfer.slider(cx, VY + F(22), F(300), F(36))
         sl.value = 0.6
         sl.callback = self.set_speed
         self.ui.add(sl)
-        b = surfer.button(cx, VY + 80, 120, 36, "reseed")
+        b = surfer.button(cx, VY + F(80), F(120), F(36), "reseed")
         b.callback = lambda *_a: self.ui.soon(self.reseed)
         self.ui.add(b)
-        b = surfer.button(cx + 140, VY + 80, 120, 36, "pause / run")
+        b = surfer.button(cx + F(140), VY + F(80), F(120), F(36),
+                          "pause / run")
         b.callback = lambda *_a: self.toggle()
         self.ui.add(b)
-        self.status = surfer.label("", cx, VY + 140, INK, FONT_SMALL)
+        self.status = surfer.label("", cx, VY + F(140), INK, FONT_SMALL)
         self.ui.add(self.status)
-        self.cam = surfer.label("", 24, VY + VH + 20, DIM, FONT_SMALL)
+        self.cam = surfer.label("", F(24), VY + VH + F(20), DIM, FONT_SMALL)
         self.ui.add(self.cam)
         self.reseed()                           # the labels exist: say() may speak
 

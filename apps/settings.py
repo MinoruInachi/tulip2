@@ -70,6 +70,7 @@ ABOUT_MAX = _wn.MAX_ABOUT
 # ui.BAR_H of it permanently, and anything drawn below APP_H is behind
 # it. surfer.init() below still takes the physical ui.H.
 W, H = ui.W, ui.APP_H
+F = ui.fit        # a length from the 1024x546 layout, on this screen
 
 FONT_SMALL, FONT_MID, FONT_BIG = ui.FONT_SMALL, ui.FONT_MID, ui.FONT_BIG
 
@@ -83,15 +84,15 @@ SEL_INK = surfer.rgb(24, 24, 30)     # ...and readable lettering on it
 ACC = surfer.rgb(120, 200, 255)
 OK = surfer.rgb(90, 230, 130)
 WARN = surfer.rgb(240, 150, 120)
-ROWH = 26
+ROWH = F(26)
 REBOOT_ARM = 240      # frames the reboot button stays armed (~4s at 60)
 
 # the category column down the left, and the page beside it
-SIDE_X, SIDE_Y = 16, 60
-SIDE_W = 172
-SIDE_ROW = 40                 # 6.0 mm on the panel: a row a finger can pick
-PAGE_X, PAGE_Y = SIDE_X + SIDE_W + 8, SIDE_Y
-PAGE_W, PAGE_H = W - PAGE_X - 16, H - PAGE_Y - 12
+SIDE_X, SIDE_Y = F(16), F(60)
+SIDE_W = F(172)
+SIDE_ROW = F(40)              # 6.0 mm on the panel: a row a finger can pick
+PAGE_X, PAGE_Y = SIDE_X + SIDE_W + F(8), SIDE_Y
+PAGE_W, PAGE_H = W - PAGE_X - F(16), H - PAGE_Y - F(12)
 CATEGORIES = ("Fonts", "Colours", "Startup", "WiFi & Time",
               "World", "Taskbar", "Update", "Devices")
 
@@ -127,9 +128,9 @@ class Sidebar:
             g.set_clip(SIDE_W, SIDE_ROW)
             bg = surfer.rect(0, 0, SIDE_W, SIDE_ROW, TAB_DIM)
             g.add(bg)
-            mark = surfer.rect(0, 0, 5, SIDE_ROW, ACC)
+            mark = surfer.rect(0, 0, F(5), SIDE_ROW, ACC)
             g.add(mark)
-            lb = surfer.label(name, 18, 0, INK, FONT_MID)
+            lb = surfer.label(name, F(18), 0, INK, FONT_MID)
             lb.y_pos = (SIDE_ROW - lb.h) // 2
             g.add(lb)
             g.on_touch = self._tap(i)
@@ -186,8 +187,8 @@ class Settings(ui.App):
     def build(self):
         root = self.ui
         root.add(surfer.rect(0, 0, W, H, BG))
-        root.add(surfer.label("Settings", 24, 12, INK, FONT_BIG))
-        note = surfer.label("", 200, 22, DIM, FONT_SMALL)
+        root.add(surfer.label("Settings", F(24), F(12), INK, FONT_BIG))
+        note = surfer.label("", F(200), F(22), DIM, FONT_SMALL)
         root.add(note)
 
         def say(msg):
@@ -198,9 +199,10 @@ class Settings(ui.App):
         # Reboot / defaults / save, top right and OUTSIDE the tabs: they act
         # on every page at once. Reboot keeps its distance from the other two
         # because it is the one button here you cannot take back.
-        reboot_b = surfer.button(W - 380, 14, 110, 32, "reboot")
-        reset_b = surfer.button(W - 244, 14, 110, 32, "defaults")
-        save_b = surfer.button(W - 124, 14, 110, 32, "save")
+        reboot_b = surfer.button(W - F(380), F(14), F(110), F(32), "reboot")
+        reset_b = surfer.button(W - F(244), F(14), F(110), F(32),
+                                "defaults")
+        save_b = surfer.button(W - F(124), F(14), F(110), F(32), "save")
         for b in (reboot_b, reset_b, save_b):
             root.add(b)
 
@@ -255,10 +257,10 @@ class Settings(ui.App):
 
         def field_at(parent, x, y, w, text="", mask=None):
             g = surfer.group(x, y)
-            g.set_clip(w, 30)
-            bg = surfer.rect(0, 0, w, 30, FIELD)
+            g.set_clip(w, F(30))
+            bg = surfer.rect(0, 0, w, F(30), FIELD)
             g.add(bg)
-            ti = surfer.textinput(6, 6, w - 12, INK, FONT_SMALL)
+            ti = surfer.textinput(F(6), F(6), w - F(12), INK, FONT_SMALL)
             ti.text = text
             if mask:
                 ti.mask = mask
@@ -286,17 +288,17 @@ class Settings(ui.App):
         # pick a font — and four slot buttons saying where the next pick
         # goes. Four dropdowns would have been the obvious build, but the
         # registry has 44 faces and a 44-item popup is taller than the screen.
-        fonts_p.add(surfer.label("pick a slot, then a face", 20, 14, DIM,
-                                 FONT_SMALL))
+        fonts_p.add(surfer.label("pick a slot, then a face", F(20), F(14),
+                                 DIM, FONT_SMALL))
 
         armed = ["font_small"]
         slot_btns = {}
         for i, (key, label) in enumerate(SLOTS):
-            b = surfer.button(20 + i * 116, 36, 108, 28, "")
+            b = surfer.button(F(20 + i * 116), F(36), F(108), F(28), "")
             fonts_p.add(b)
             slot_btns[key] = b
 
-        slot_now = surfer.label("", 20, 72, INK, FONT_SMALL)
+        slot_now = surfer.label("", F(20), F(72), INK, FONT_SMALL)
         fonts_p.add(slot_now)
 
         def slot_text():
@@ -307,18 +309,18 @@ class Settings(ui.App):
             slot_now.set_text("  ".join("%s %s" % (lab, prefs.get(k))
                                         for k, lab in SLOTS))
 
-        mono_only = surfer.label("", 20, 90, DIM, FONT_SMALL)
+        mono_only = surfer.label("", F(20), F(90), DIM, FONT_SMALL)
         fonts_p.add(mono_only)
         SEL_BG = surfer.rgb(52, 84, 120)
         SEL_EDGE = surfer.rgb(120, 200, 255)
 
         # A page is as wide as the screen now, so the list is too: the
         # specimen has room to be a sentence rather than a word.
-        LIST_W = PAGE_W - 60
-        LIST_H = PAGE_H - 120
-        sv = surfer.scrollview(16, 110, LIST_W, LIST_H)
+        LIST_W = PAGE_W - F(60)
+        LIST_H = PAGE_H - F(120)
+        sv = surfer.scrollview(F(16), F(110), LIST_W, LIST_H)
         fonts_p.add(sv)
-        bar = surfer.scrollbar(PAGE_W - 36, 110, LIST_H)
+        bar = surfer.scrollbar(PAGE_W - F(36), F(110), LIST_H)
         fonts_p.add(bar)
         rows = []
         row_of = {}          # face name -> (background rect, its plain colour)
@@ -340,7 +342,7 @@ class Settings(ui.App):
                 # the row is as tall as the face needs: ui48 has a 65px line
                 # and a fixed row height had it writing over its neighbours
                 try:
-                    h = max(ROWH, surfer.font(name).cell_h + 4)
+                    h = max(ROWH, surfer.font(name).cell_h + F(4))
                 except Exception:
                     continue                  # a face the binding will not take
                 plain = (surfer.rgb(44, 44, 54) if i % 2
@@ -352,18 +354,24 @@ class Settings(ui.App):
                 # the rect's SIBLINGS, so tapping the text finds nobody. You
                 # end up hunting for the bare strip between them.
                 row = surfer.group(0, y)
-                row.set_clip(LIST_W - 16, h)  # a group needs a size to be hit
+                row.set_clip(LIST_W - F(16), h)  # a group needs a size
                 sv.add(row)
                 rows.append(row)
-                bgr = surfer.rect(0, 0, LIST_W - 16, h - 2, plain)
+                bgr = surfer.rect(0, 0, LIST_W - F(16), h - F(2), plain)
                 row.add(bgr)
                 row_of[name] = (bgr, plain)
-                edge = surfer.rect(0, 0, 4, h - 2, SEL_EDGE)
+                edge = surfer.rect(0, 0, F(4), h - F(2), SEL_EDGE)
                 edge.hidden = True
                 row.add(edge)
                 edges.append((name, edge))
-                row.add(surfer.label(name, 10, h // 2 - 6, DIM, FONT_SMALL))
-                row.add(surfer.label("Handgloves 123", 120, 2, INK, name))
+                nl = surfer.label(name, F(10), h // 2 - F(6), DIM,
+                                  FONT_SMALL)
+                if ui.FIT != 1.0:
+                    nl.y_pos = (h - nl.h) // 2   # centred, past the design
+                row.add(nl)
+
+                row.add(surfer.label("Handgloves 123", F(120), F(2), INK,
+                                     name))
                 tap(row, name)
                 y += h
             bar.set_range(y, LIST_H, 0)
@@ -421,15 +429,17 @@ class Settings(ui.App):
         # beside it; it stays one now that there is room, because the two
         # buttons under it say which pref is being edited and a screen with
         # two identical pickers on it asks you to work out which is which.
-        col_head = surfer.label("console background", 20, 14, ACC, FONT_MID)
+        col_head = surfer.label("console background", F(20), F(14), ACC,
+                                FONT_MID)
         colour_p.add(col_head)
-        cp = surfer.colorpicker(20, 48, 200)
+        cp = surfer.colorpicker(F(20), F(48), F(200))
         colour_p.add(cp)
         # the picker is size + 6 + hue strip wide (231 for a 200 square), so
         # the swatch starts clear of it rather than on top of it
-        swatch = surfer.rect(280, 48, 300, 200, surfer.rgb(36, 26, 62))
+        swatch = surfer.rect(F(280), F(48), F(300), F(200),
+                             surfer.rgb(36, 26, 62))
         colour_p.add(swatch)
-        swatch_lbl = surfer.label("", 280, 256, DIM, FONT_SMALL)
+        swatch_lbl = surfer.label("", F(280), F(256), DIM, FONT_SMALL)
         colour_p.add(swatch_lbl)
 
         # which pref the picker writes: "console_bg" or "taskbar_bg"
@@ -479,10 +489,10 @@ class Settings(ui.App):
             swatch.set_color(cur)
             swatch_lbl.set_text("0x%04x" % cur)
 
-        con_btn = surfer.button(20, 264, 100, 30, "console")
+        con_btn = surfer.button(F(20), F(264), F(100), F(30), "console")
         colour_p.add(con_btn)
         con_btn.callback = lambda _v: col_arm("console_bg", "console background")
-        tb_btn = surfer.button(128, 264, 100, 30, "taskbar")
+        tb_btn = surfer.button(F(128), F(264), F(100), F(30), "taskbar")
         colour_p.add(tb_btn)
         tb_btn.callback = lambda _v: col_arm("taskbar_bg", "taskbar colour")
 
@@ -493,31 +503,32 @@ class Settings(ui.App):
         # it" runs the whole startup over this app with the switches as
         # they stand, from frame() -- it adds a group over everything,
         # which a touch handler may not.
-        start_p.add(surfer.label("startup", 20, 14, ACC, FONT_MID))
-        start_p.add(surfer.label("what Tulip 2 does as it comes up", 120, 18,
-                                 DIM, FONT_SMALL))
+        start_p.add(surfer.label("startup", F(20), F(14), ACC, FONT_MID))
+        start_p.add(surfer.label("what Tulip 2 does as it comes up", F(120),
+                                 F(18), DIM, FONT_SMALL))
         self.boot_boxes = {}
-        by = 52
+        by = F(52)
         for key, text in (("boot_sound", "play the startup sound"),
                           ("boot_screen", "show the startup screen")):
-            cb = surfer.checkbox(20, by)
+            cb = surfer.checkbox(F(20), by)
             start_p.add(cb)
-            start_p.add(surfer.label(text, 56, by + 2, INK, FONT_SMALL))
+            start_p.add(surfer.label(text, F(56), by + F(2), INK, FONT_SMALL))
 
             def on_boot(v, key=key):
                 prefs.set(key, bool(v))
             cb.callback = on_boot
             cb.value = bool(prefs.get(key, True))
             self.boot_boxes[key] = cb
-            by += 34
+            by += F(34)
         start_p.add(surfer.label("the sound is the '%s' sting (python/stings.py) "
                                  "and the screen draws the tulip in time with it"
-                                 % stings.STARTUP, 20, by + 6, DIM, FONT_SMALL))
+                                 % stings.STARTUP, F(20), by + F(6), DIM,
+                                 FONT_SMALL))
         start_p.add(surfer.label("tune the sting in the sting app, in the Dev "
                                  "folder; its splash button runs the whole thing",
-                                 20, by + 26, DIM, FONT_SMALL))
+                                 F(20), by + F(26), DIM, FONT_SMALL))
         self.try_boot = False
-        try_b = surfer.button(20, by + 56, 110, 34, "try it")
+        try_b = surfer.button(F(20), by + F(56), F(110), F(34), "try it")
 
         def ask_try(_v):
             self.try_boot = True
@@ -533,21 +544,22 @@ class Settings(ui.App):
         # DEVICE ONLY, and it says so rather than offering a dead control:
         # a laptop's screen belongs to the host OS and a browser has no
         # such notion. Same shape the wifi and timezone rows use.
-        colour_p.add(surfer.label("screen brightness", 20, 308, ACC, FONT_MID))
+        colour_p.add(surfer.label("screen brightness", F(20), F(308), ACC,
+                                  FONT_MID))
         if not panel.supported():
             colour_p.add(surfer.label(
                 "this screen is the host's to dim, not Tulip's",
-                20, 342, DIM, FONT_SMALL))
+                F(20), F(342), DIM, FONT_SMALL))
         else:
-            bri_lbl = surfer.label("", 250, 312, DIM, FONT_SMALL)
+            bri_lbl = surfer.label("", F(250), F(312), DIM, FONT_SMALL)
             colour_p.add(bri_lbl)
-            bri = surfer.slider(20, 340, 420, 44)
+            bri = surfer.slider(F(20), F(340), F(420), F(44))
             colour_p.add(bri)
             colour_p.add(surfer.label(
                 "the slider runs from the dimmest this panel can light to "
                 "full — it never goes dark, because a screen you cannot "
                 "read is one you cannot find this control on",
-                20, 396, DIM, FONT_SMALL))
+                F(20), F(396), DIM, FONT_SMALL))
 
             def set_bri(v):
                 # THE SLIDER'S TRAVEL IS THE USABLE RANGE, not 0..1. The
@@ -578,8 +590,8 @@ class Settings(ui.App):
         # wrong. The device keeps UTC and has no tz database, so its zone is
         # a number: minutes east, stepped in half hours because Kolkata and
         # Adelaide are not on the hour. See python/clock.py.
-        net_p.add(surfer.label("time", 20, 14, ACC, FONT_MID))
-        tz_lbl = surfer.label("", 90, 18, DIM, FONT_SMALL)
+        net_p.add(surfer.label("time", F(20), F(14), ACC, FONT_MID))
+        tz_lbl = surfer.label("", F(90), F(18), DIM, FONT_SMALL)
         net_p.add(tz_lbl)
 
         def _bar_refresh():
@@ -609,9 +621,9 @@ class Settings(ui.App):
                 tz_show()
                 _bar_refresh()
 
-            tz_minus = surfer.button(430, 10, 44, 30, "-")
-            tz_plus = surfer.button(480, 10, 44, 30, "+")
-            tz_sync = surfer.button(534, 10, 110, 30, "sync now")
+            tz_minus = surfer.button(F(430), F(10), F(44), F(30), "-")
+            tz_plus = surfer.button(F(480), F(10), F(44), F(30), "+")
+            tz_sync = surfer.button(F(534), F(10), F(110), F(30), "sync now")
             for b in (tz_minus, tz_plus, tz_sync):
                 net_p.add(b)
             tz_minus.callback = lambda _v: tz_bump(-30)
@@ -628,22 +640,23 @@ class Settings(ui.App):
 
         # ------------------------------------------------------------- wifi
         _wifi_msg = [None]      # last string drawn; a label costs a repaint
-        y = 70
-        net_p.add(surfer.label("wifi", 20, y, ACC, FONT_MID))
+        y = F(70)
+        net_p.add(surfer.label("wifi", F(20), y, ACC, FONT_MID))
         if prefs.wifi_supported():
             # Live status, polled in frame() below. It is polled rather than
             # pushed because associating happens over SECONDS in wifi.poll()
             # on the host's tick, and a callback into a screen that may have
             # been quit by then is a worse bargain than reading a string.
-            wstat = surfer.label("", 90, y + 4, DIM, FONT_SMALL)
+            wstat = surfer.label("", F(90), y + F(4), DIM, FONT_SMALL)
             net_p.add(wstat)
             fields = {}
             for i, (key, label, mask) in enumerate((("wifi_ssid", "network", None),
                                                     ("wifi_password", "password",
                                                      "*"))):
-                ry = y + 40 + i * 40
-                net_p.add(surfer.label(label, 20, ry + 6, DIM, FONT_SMALL))
-                fields[key] = field_at(net_p, 120, ry, 500,
+                ry = y + F(40 + i * 40)
+                net_p.add(surfer.label(label, F(20), ry + F(6), DIM,
+                                       FONT_SMALL))
+                fields[key] = field_at(net_p, F(120), ry, F(500),
                                        text=prefs.get(key) or "", mask=mask)
 
             def join(_pressed):
@@ -655,10 +668,10 @@ class Settings(ui.App):
                 prefs.save()
                 wifi.connect(prefs.get("wifi_ssid"), prefs.get("wifi_password"))
 
-            b = surfer.button(120, y + 130, 120, 30, "connect")
+            b = surfer.button(F(120), y + F(130), F(120), F(30), "connect")
             b.callback = join
             net_p.add(b)
-            b2 = surfer.button(250, y + 130, 120, 30, "forget")
+            b2 = surfer.button(F(250), y + F(130), F(120), F(30), "forget")
             b2.callback = lambda _p: wifi.forget()
             net_p.add(b2)
 
@@ -677,7 +690,8 @@ class Settings(ui.App):
                     wstat.set_text(msg)
         else:
             net_p.add(surfer.label("device-only: this build uses the host's own "
-                                   "networking", 90, y + 4, DIM, FONT_SMALL))
+                                   "networking", F(90), y + F(4), DIM,
+                                   FONT_SMALL))
             fields = {}
 
             def wifi_frame():
@@ -700,9 +714,9 @@ class Settings(ui.App):
         # tulip_settings.py. The token lands in prefs by worldnet's own
         # hand, on a successful answer, and only the token.
         import worldnet
-        world_p.add(surfer.label("tulip world account", 20, 14, ACC,
+        world_p.add(surfer.label("tulip world account", F(20), F(14), ACC,
                                  FONT_MID))
-        self.w_who = surfer.label("", 260, 18, DIM, FONT_SMALL)
+        self.w_who = surfer.label("", F(260), F(18), DIM, FONT_SMALL)
         self.w_who_text = ""
         world_p.add(self.w_who)
 
@@ -720,23 +734,30 @@ class Settings(ui.App):
         # copy of this number and silently started tapping the wrong
         # field the moment the page was re-laid-out.
         self.world_tis = []
-        wy = 48
+        # The label column is MEASURED past FIT 1.0: "about you (public)"
+        # in the scaled face is wider than the 1024 column, so the
+        # fields move right by what it needs. 0 at FIT 1.0.
+        about_l = surfer.label("about you (public)", F(20), 0, DIM,
+                               FONT_SMALL)
+        WX = 0 if ui.FIT == 1.0 else max(0, F(30) + about_l.w - F(120))
+        wy = F(48)
         self.world_field_y = []
         for key, label, mask in (("name", "username", None),
                                  ("pw", "password", "*"),
                                  ("email", "e-mail", None)):
-            world_p.add(surfer.label(label, 20, wy + 6, DIM, FONT_SMALL))
-            ti = field_at(world_p, 120, wy, 500, mask=mask)
+            world_p.add(surfer.label(label, F(20), wy + F(6), DIM,
+                                     FONT_SMALL))
+            ti = field_at(world_p, WX + F(120), wy, F(500), mask=mask)
             setattr(self, "w_" + key, ti)
             self.world_tis.append(ti)
             self.world_field_y.append(wy)
-            wy += 36
+            wy += F(36)
 
-        self.w_mail = surfer.checkbox(120, wy)
+        self.w_mail = surfer.checkbox(WX + F(120), wy)
         world_p.add(self.w_mail)
         world_p.add(surfer.label("send me the occasional tulip e-mail",
-                                 156, wy + 2, DIM, FONT_SMALL))
-        wy += 38
+                                 WX + F(156), wy + F(2), DIM, FONT_SMALL))
+        wy += F(38)
 
         # ABOUT: THE PUBLIC HALF OF AN ACCOUNT, and the counterweight to
         # the e-mail two rows up. That address is private and stays
@@ -746,22 +767,23 @@ class Settings(ui.App):
         # address included, if they want it known: theirs to write and
         # theirs to delete. "(public)" is in the LABEL because that is
         # the fact somebody needs before they type, not after.
-        world_p.add(surfer.label("about you (public)", 20, wy + 6, DIM,
-                                 FONT_SMALL))
+        about_l.y_pos = wy + F(6)
+        world_p.add(about_l)
         # `surfer.textarea` — a REAL multiline field, proportional and
         # wrapped by the same layout walker every label uses. This was a
         # textgrid with a caret painted into it by hand, which is
         # monospaced by construction and re-wrapped in Python on every
         # keystroke; it came back from the bench as "a bit nasty" and it
         # was.
-        self.w_about = surfer.textarea(126, wy + 4, 488, 5, INK, FONT_SMALL)
+        self.w_about = surfer.textarea(WX + F(126), wy + F(4), F(488), 5,
+                                       INK, FONT_SMALL)
         # MEASURED, NOT ASSUMED: the box is five lines of whatever face
         # this build's FONT_SMALL is, and a face is a PREFERENCE. Every
         # row below is placed from what it turned out to be, which is
         # what stops this page running off the bottom again the next
         # time somebody changes the house font.
-        abh = self.w_about.h + 8
-        abg = surfer.rect(120, wy, 500, abh, FIELD)
+        abh = self.w_about.h + F(8)
+        abg = surfer.rect(WX + F(120), wy, F(500), abh, FIELD)
         world_p.add(abg)
         world_p.add(self.w_about)
         self.ring.add(self.w_about, plate=abg, live=on_page(world_p))
@@ -775,13 +797,13 @@ class Settings(ui.App):
         # first, so the plate only ever catches the margins.
         self.w_about.on_touch = about_tap
         abg.on_touch = about_tap
-        wy += abh + 10
+        wy += abh + F(10)
 
         # Mirrored beside the node, the world app's rule: a surfer label
         # is write-only, so the sentence somebody actually reads has to
         # be kept where a test can read it too.
         self.w_note_text = ""
-        self.w_note = surfer.label("", 20, wy, WARN, FONT_SMALL)
+        self.w_note = surfer.label("", F(20), wy, WARN, FONT_SMALL)
         world_p.add(self.w_note)
 
         def wnote(s):
@@ -874,20 +896,20 @@ class Settings(ui.App):
         self.w_do_register, self.w_do_login, self.w_do_logout = (
             w_register, w_login, w_logout)
 
-        wy += 26
-        wb = surfer.button(120, wy, 160, 34, "make an account")
+        wy += F(26)
+        wb = surfer.button(WX + F(120), wy, F(160), F(34), "make an account")
         wb.callback = w_register
         world_p.add(wb)
-        wb2 = surfer.button(290, wy, 110, 34, "sign in")
+        wb2 = surfer.button(WX + F(290), wy, F(110), F(34), "sign in")
         wb2.callback = w_login
         world_p.add(wb2)
-        wb3 = surfer.button(410, wy, 110, 34, "sign out")
+        wb3 = surfer.button(WX + F(410), wy, F(110), F(34), "sign out")
         wb3.callback = w_logout
         world_p.add(wb3)
         # `save about` on the SAME ROW as the rest, because it is the
         # fourth thing you can do to an account and a button on a row of
         # its own reads as belonging to whatever is above it.
-        wb4 = surfer.button(530, wy, 120, 34, "save about")
+        wb4 = surfer.button(WX + F(530), wy, F(120), F(34), "save about")
         wb4.callback = lambda _v: self._w_do_about()
         world_p.add(wb4)
         world_show()
@@ -911,13 +933,14 @@ class Settings(ui.App):
 
         def tb_scan():
             return [n for n in ui.modules() if ui.is_app(n)]
-        TB_X, TB_Y = 14, 14
-        COL_W = (PAGE_W - 2 * TB_X - 8) // len(TB_TITLES)
-        TB_ROW = 26
+        TB_X, TB_Y = F(14), F(14)
+        COL_W = (PAGE_W - 2 * TB_X - F(8)) // len(TB_TITLES)
+        TB_ROW = F(26)
         PG_OX, PG_OY = PAGE_X, PAGE_Y        # page origin, screen coords
+        TB_FOOT = F(34)                      # the hint line under the columns
         tb_p.add(surfer.label("tap an app, then tap the column it should "
                               "live in - save makes it stick", TB_X,
-                              PAGE_H - 26, DIM, ui.FONT_SMALL))
+                              PAGE_H - F(26), DIM, ui.FONT_SMALL))
 
         def tb_move(name, title):
             place = ui.launcher_place(tb_scan())
@@ -942,38 +965,40 @@ class Settings(ui.App):
                 # group with the handler, rows added after so a tap on
                 # a row finds the row first (siblings, topmost wins).
                 col = surfer.group(x, TB_Y)
-                col.set_clip(COL_W - 8, PAGE_H - TB_Y - 34)
-                col.add(surfer.rect(0, 0, COL_W - 8, PAGE_H - TB_Y - 34,
+                cw = COL_W - F(8)
+                col.set_clip(cw, PAGE_H - TB_Y - TB_FOOT)
+                col.add(surfer.rect(0, 0, cw, PAGE_H - TB_Y - TB_FOOT,
                                     TAB_DIM))
-                col.add(surfer.rect(0, 0, COL_W - 8, TB_ROW + 4,
+                col.add(surfer.rect(0, 0, cw, TB_ROW + F(4),
                                     PANEL if tb["sel"] else TAB_DIM))
-                hd = surfer.label(title or "Root", 0, 8,
+                hd = surfer.label(title or "Root", 0, F(8),
                                   INK if tb["sel"] else DIM, ui.FONT_SMALL)
-                hd.x_pos = (COL_W - 8 - hd.w) // 2
+                hd.x_pos = (cw - hd.w) // 2
                 col.add(hd)
                 col.on_touch = (lambda ph, _x, _y, t=title:
                                 tb_tap_col(ph, t))
                 tb_p.add(col)
                 tb["nodes"].append(col)
                 tb["cols"][title] = (PG_OX + x, PG_OY + TB_Y,
-                                     COL_W - 8, PAGE_H - TB_Y - 34)
-                y = TB_ROW + 8
+                                     cw, PAGE_H - TB_Y - TB_FOOT)
+                y = TB_ROW + F(8)
                 for name in sorted(n for n, t in place.items()
                                    if t == title):
-                    row = surfer.group(x + 2, TB_Y + y)
-                    row.set_clip(COL_W - 12, TB_ROW - 2)
-                    row.add(surfer.rect(0, 0, COL_W - 12, TB_ROW - 2,
+                    rw, rh = COL_W - F(12), TB_ROW - F(2)
+                    row = surfer.group(x + F(2), TB_Y + y)
+                    row.set_clip(rw, rh)
+                    row.add(surfer.rect(0, 0, rw, rh,
                                         ACCENT if name == tb["sel"]
                                         else PANEL))
-                    row.add(surfer.label(name[:14], 8, 5,
+                    row.add(surfer.label(name[:14], F(8), F(5),
                                          SEL_INK if name == tb["sel"]
                                          else INK, ui.FONT_SMALL))
                     row.on_touch = (lambda ph, _x, _y, n=name:
                                     tb_tap_row(ph, n))
                     tb_p.add(row)
                     tb["nodes"].append(row)
-                    tb["rows"][name] = (PG_OX + x + 2, PG_OY + TB_Y + y,
-                                        COL_W - 12, TB_ROW - 2)
+                    tb["rows"][name] = (PG_OX + x + F(2), PG_OY + TB_Y + y,
+                                        rw, rh)
                     y += TB_ROW
 
         def tb_tap_row(phase, name):
@@ -1003,26 +1028,28 @@ class Settings(ui.App):
         # zip with a progress bar and swaps itself, and everything else
         # is told the honest sentence instead (a checkout git-pulls, a
         # board flashes over USB, an iPhone waits on TestFlight).
-        UP_X = 24
-        upd_p.add(surfer.label("this tulip", UP_X, 22, DIM, FONT_SMALL))
-        upd_p.add(surfer.label(update.build_line(), UP_X, 44, INK, FONT_MID))
-        upd_chk = surfer.button(UP_X, 90, 210, 38, "check for updates")
+        UP_X = F(24)
+        upd_p.add(surfer.label("this tulip", UP_X, F(22), DIM, FONT_SMALL))
+        upd_p.add(surfer.label(update.build_line(), UP_X, F(44), INK,
+                               FONT_MID))
+        upd_chk = surfer.button(UP_X, F(90), F(210), F(38),
+                                "check for updates")
         upd_p.add(upd_chk)
-        upd_act = surfer.button(UP_X + 230, 90, 310, 38, "")
+        upd_act = surfer.button(UP_X + F(230), F(90), F(310), F(38), "")
         upd_act.node.hidden = True
         upd_p.add(upd_act)
-        upd_note = surfer.label("checks %s" % update.ORIGIN, UP_X, 150,
+        upd_note = surfer.label("checks %s" % update.ORIGIN, UP_X, F(150),
                                 DIM, FONT_SMALL)
         upd_p.add(upd_note)
         # THE PROGRESS BAR IS ONE IMAGE, REPAINTED — a rect cannot be
         # resized (rally's note) and this changes at percent rate, not
         # frame rate. gamma9001's capsule, straightened out.
-        UPD_BAR_W, UPD_BAR_H = 500, 14
+        UPD_BAR_W, UPD_BAR_H = F(500), F(14)
         upd_bar = surfer.image_new(UPD_BAR_W, UPD_BAR_H, 0)
         upd_bar.fill(FIELD, 0, 0, UPD_BAR_W, UPD_BAR_H)
         # In the PAGE group, so the tabs widget hides it with the page —
         # a bar on root would ride over every other tab.
-        upd_bar_sp = surfer.sprite(upd_bar, UP_X, 180)
+        upd_bar_sp = surfer.sprite(upd_bar, UP_X, F(180))
         upd_bar_sp.hidden = True
         upd_p.add(upd_bar_sp)
         upd = {"man": None, "req": None, "latest": "", "pct": -1, "armed": 0}
@@ -1251,31 +1278,33 @@ class Settings(ui.App):
         # None of it exists on the desktop or the web, and every section
         # says so rather than drawing dead controls. The gadget column is
         # the left half, the two reports the right.
-        DV_X, DR_X = 24, PAGE_W // 2 + 44    # the two columns of the page
-        dev_p.add(surfer.label("Tulip USB devices", DV_X, 8, INK, FONT_MID))
+        DV_X, DR_X = F(24), PAGE_W // 2 + F(44)   # the page's two columns
+        dev_p.add(surfer.label("Tulip USB devices", DV_X, F(8), INK,
+                               FONT_MID))
         usb_rows = (("usb_cdc", "Serial (CDC) - REPL"),
                     ("usb_midi", "MIDI: Your computer sees Tulip MIDI ports"),
                     ("usb_audio_out", "Audio out from Tulip to your computer"),
                     ("usb_audio_in", "Audio in from your computer to Tulip"),
                     ("usb_msc", "Mount your Tulip SD card on your computer"))
         self.usb_boxes = {}
-        uy = 40
+        uy = F(40)
         for key, text in usb_rows:
             cb = surfer.checkbox(DV_X, uy)
             dev_p.add(cb)
-            dev_p.add(surfer.label(text, DV_X + 36, uy + 2, INK, FONT_SMALL))
+            dev_p.add(surfer.label(text, DV_X + F(36), uy + F(2), INK,
+                                   FONT_SMALL))
 
             def on_box(v, key=key):
                 prefs.set(key, bool(v))
             cb.callback = on_box
             self.usb_boxes[key] = cb
-            uy += 30
+            uy += F(30)
         # THE CAMERA IS NOT HERE, on purpose: it is an app's request for
         # a window of its own screen (tulip.usb_display), not a setting
         # about the machine -- whole-screen mirroring costs half a frame
         # and a computer that wants Tulip can run Tulip.
         dev_p.add(surfer.label("video: an app asks for it (tulip.usb_display)",
-                               DV_X, uy + 2, DIM, FONT_SMALL))
+                               DV_X, uy + F(2), DIM, FONT_SMALL))
 
         # ---- Bluetooth: a keyboard over the C6's radio (python/bt.py).
         # The switch is a pref applied LIVE -- the host stack comes up or
@@ -1293,16 +1322,22 @@ class Settings(ui.App):
         # switch and its status. The status used to share a row with
         # `forget` and ran under it. COL_CH is what fits the column in
         # the small face before the right-hand column starts.
-        BT_Y = uy + 28
+        BT_Y = uy + F(28)
         COL_CH = 50
+        bt_l = surfer.label("Keyboard and mouse (LE only)", DV_X + F(36),
+                            BT_Y + F(30), INK, FONT_SMALL)
+        # the buttons clear the label in the scaled face; 0 at FIT 1.0
+        BT_DX = 0 if ui.FIT == 1.0 else max(0, F(44) + bt_l.w - F(244))
         dev_p.add(surfer.label("Bluetooth", DV_X, BT_Y, INK, FONT_MID))
-        bt_cb = surfer.checkbox(DV_X, BT_Y + 28)
+        bt_cb = surfer.checkbox(DV_X, BT_Y + F(28))
         dev_p.add(bt_cb)
-        dev_p.add(surfer.label("Keyboard and mouse (LE only)", DV_X + 36,
-                               BT_Y + 30, INK, FONT_SMALL))
-        bt_pair = surfer.button(DV_X + 244, BT_Y + 26, 76, 28, "pair...")
-        bt_forget = surfer.button(DV_X + 326, BT_Y + 26, 76, 28, "forget")
-        bt_status = surfer.label("", DV_X + 36, BT_Y + 58, DIM, FONT_SMALL)
+        dev_p.add(bt_l)
+        bt_pair = surfer.button(DV_X + F(244) + BT_DX, BT_Y + F(26), F(76),
+                                F(28), "pair...")
+        bt_forget = surfer.button(DV_X + F(326) + BT_DX, BT_Y + F(26), F(76),
+                                  F(28), "forget")
+        bt_status = surfer.label("", DV_X + F(36), BT_Y + F(58), DIM,
+                                 FONT_SMALL)
         dev_p.add(bt_status)
         dev_p.add(bt_pair)
         dev_p.add(bt_forget)
@@ -1310,11 +1345,12 @@ class Settings(ui.App):
         # Bluetooth MIDI (python/btmidi.py): the Tulip as a BLE MIDI
         # device for a Mac, iPhone or iPad. Its own pref, applied live
         # the same way; the two share the one radio.
-        bt_midi_cb = surfer.checkbox(DV_X, BT_Y + 84)
+        bt_midi_cb = surfer.checkbox(DV_X, BT_Y + F(84))
         dev_p.add(bt_midi_cb)
         dev_p.add(surfer.label('MIDI: a Mac, iPhone or iPad connects to "Tulip 2"',
-                               DV_X + 36, BT_Y + 86, INK, FONT_SMALL))
-        bt_midi_status = surfer.label("", DV_X + 36, BT_Y + 114, DIM, FONT_SMALL)
+                               DV_X + F(36), BT_Y + F(86), INK, FONT_SMALL))
+        bt_midi_status = surfer.label("", DV_X + F(36), BT_Y + F(114), DIM,
+                                      FONT_SMALL)
         dev_p.add(bt_midi_status)
         self.bt_midi_text = ""
 
@@ -1384,7 +1420,7 @@ class Settings(ui.App):
         bt_midi_cb.value = bool(prefs.get("bt_midi"))
         bt_show()
         self.bt_show = bt_show
-        uy = BT_Y + 114
+        uy = BT_Y + F(114)
 
         # ---- the disks: share / unshare, and which state they are in.
         # An ACTION, not a pref -- it happens on the tap, and the label
@@ -1399,20 +1435,21 @@ class Settings(ui.App):
         # drawer is LittleFS so it survives a crash, and no computer
         # mounts that (python/usbdisk.py). A row rather than a lone
         # button so a second disk, if one ever comes, has its place.
-        DK_Y = uy + 30
+        DK_Y = uy + F(30)
         dev_p.add(surfer.label("Disks", DV_X, DK_Y, INK, FONT_MID))
         DISKS = (("sd", "SD card"),)
-        BTN_X = DV_X + 272
+        BTN_X = DV_X + F(272)
         self.disk_text = {}
+
         disk_rows = {}
         for i, (key, name) in enumerate(DISKS):
-            ry = DK_Y + 30 + i * 38
-            lbl = surfer.label("", DV_X, ry + 8, INK, FONT_SMALL)
+            ry = DK_Y + F(30 + i * 38)
+            lbl = surfer.label("", DV_X, ry + F(8), INK, FONT_SMALL)
             dev_p.add(lbl)
             sh = un = None
             if usbdisk is not None:
-                sh = surfer.button(BTN_X, ry, 150, 30, "share")
-                un = surfer.button(BTN_X, ry, 150, 30, "unshare")
+                sh = surfer.button(BTN_X, ry, F(150), F(30), "share")
+                un = surfer.button(BTN_X, ry, F(150), F(30), "unshare")
                 dev_p.add(sh)
                 dev_p.add(un)
             disk_rows[key] = (name, lbl, sh, un)
@@ -1425,11 +1462,11 @@ class Settings(ui.App):
             # BESIDE share, not under it: a second row ran off the foot
             # of the page. It reaches into the right-hand column, which
             # is clear this far down (the I2C list ends above it).
-            fy = DK_Y + 30
-            FX = BTN_X + 158
-            fmt_b = surfer.button(FX, fy, 150, 30, "format...")
-            no_b = surfer.button(FX, fy, 150, 30, "cancel")
-            yes_b = surfer.button(BTN_X, fy, 150, 30, "erase it all")
+            fy = DK_Y + F(30)
+            FX = BTN_X + F(158)
+            fmt_b = surfer.button(FX, fy, F(150), F(30), "format...")
+            no_b = surfer.button(FX, fy, F(150), F(30), "cancel")
+            yes_b = surfer.button(BTN_X, fy, F(150), F(30), "erase it all")
             for b in (fmt_b, no_b, yes_b):
                 dev_p.add(b)
 
@@ -1522,9 +1559,9 @@ class Settings(ui.App):
         self.usb_apply = usb_apply
 
         # ---- the HOST port: read only
-        dev_p.add(surfer.label("Tulip USB host", DR_X, 8, INK, FONT_MID))
+        dev_p.add(surfer.label("Tulip USB host", DR_X, F(8), INK, FONT_MID))
         HOST_ROWS = 4
-        host_lbls = [surfer.label("", DR_X, 44 + i * 20, INK, FONT_SMALL)
+        host_lbls = [surfer.label("", DR_X, F(44 + i * 20), INK, FONT_SMALL)
                      for i in range(HOST_ROWS)]
         for l in host_lbls:
             dev_p.add(l)
@@ -1548,11 +1585,13 @@ class Settings(ui.App):
                 l.set_text(rows[i] if i < len(rows) else "")
 
         # ---- i2c: read only, scanned when the tab is opened
-        I2C_Y = 44 + HOST_ROWS * 20 + 16
+        I2C_Y = F(44 + HOST_ROWS * 20 + 16)
         dev_p.add(surfer.label("I2C", DR_X, I2C_Y, INK, FONT_MID))
         I2C_ROWS = 9
-        i2c_lbls = [surfer.label("", DR_X, I2C_Y + 36 + i * 20, INK, FONT_SMALL)
+        i2c_lbls = [surfer.label("", DR_X, I2C_Y + F(36 + i * 20), INK,
+                                 FONT_SMALL)
                     for i in range(I2C_ROWS)]
+
         for l in i2c_lbls:
             dev_p.add(l)
         I2C_NAMES = {0x40: "PCM9211 codec (AMYboard shell)", 0x48: "ADS1015 CV ADC",

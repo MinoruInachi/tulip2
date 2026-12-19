@@ -116,14 +116,18 @@ MID = ui.FONT_MID
 # into grey edges — the one thing a pixel display must not look like.
 # The board at 3x dominated a page whose other half is the library, and
 # the 128 px it gives back all go to the sketch list.
+# On a bigger screen everything else grows by ui.FIT and the board does
+# NOT: 2.4x is not a whole number, and 2 is nearer it than 3. The browser
+# column takes the width the board leaves.
+F = ui.fit                           # a length from the 1024x546 layout
 OLED_SCALE = 2                       # WHOLE pixels: see amyoled
 OLED_PX = 128 * OLED_SCALE           # 256
-LEFT = 16
-LEFT_W = OLED_PX + 12                # the board column: bezel-wide, 268
-RIGHT = LEFT + LEFT_W + 16           # where the browser column starts
-COL_W = 1024 - RIGHT - 16
-ROW_H = 46                           # a list row: 6.9 mm on the panel
-CHIP_GAP = 6
+LEFT = F(16)
+LEFT_W = OLED_PX + F(12)             # the board column: bezel-wide, 268
+RIGHT = LEFT + LEFT_W + F(16)        # where the browser column starts
+COL_W = (ui.W if ui.FIT > 1.0 else 1024) - RIGHT - F(16)
+ROW_H = F(46)                        # a list row: 6.9 mm on the panel
+CHIP_GAP = F(6)
 CHIP_W = (COL_W - CHIP_GAP * (len(TAGS) - 1)) // len(TAGS)
 TAP_SLOP = 6                         # under surfer's 8px scroll steal
 
@@ -861,12 +865,13 @@ class World:
         # the OLED at whole-pixel 2x is 256. Anything drawn past it is
         # behind the task bar, which is the trap CLAUDE.md's task-bar
         # section describes and it is just as easy to fall into here.
-        parent.add(surfer.rect(LEFT - 6, top + 2, LEFT_W, LEFT_W, C_BEZEL))
-        self.display = Display(parent, LEFT, top + 8, OLED_SCALE)
+        parent.add(surfer.rect(LEFT - F(6), top + F(2), LEFT_W, LEFT_W,
+                               C_BEZEL))
+        self.display = Display(parent, LEFT, top + F(8), OLED_SCALE)
         self.encoder = Encoder()
 
-        ey = top + OLED_PX + 16              # 324: clear of the bezel
-        bw = (LEFT_W - 12 - 2 * 6) // 3      # three across the column
+        ey = top + OLED_PX + F(16)           # 324: clear of the bezel
+        bw = (LEFT_W - F(12) - 2 * F(6)) // 3  # three across the column
         for i, (label, fn) in enumerate((
                 ("< turn", lambda: self.encoder.turn(-1)),
                 ("click", self.encoder.click),
@@ -875,7 +880,7 @@ class World:
             # guideline there is — this is the control you press over and
             # over while a sketch is running, so it is sized off the
             # COLUMN rather than given a number of its own.
-            b = surfer.button(LEFT + i * (bw + 6), ey, bw, 44, label)
+            b = surfer.button(LEFT + i * (bw + F(6)), ey, bw, F(44), label)
             b.callback = lambda _v, f=fn: f()
             parent.add(b)
 
@@ -884,12 +889,13 @@ class World:
         # app's pattern, not only the sketch's. That is the button
         # AMYboard has and the one that makes a sketch stop, since the
         # loop is fed from the tick counter that goes with it.
-        ty = ey + 54                         # 378, ending at 416
+        ty = ey + F(54)                         # 378, ending at 416
         self.running = True
-        self.run_b = surfer.button(LEFT, ty, 90, 38, "Stop")
+        self.run_b = surfer.button(LEFT, ty, F(90), F(38), "Stop")
         self.run_b.callback = lambda _v: self.transport(not self.running)
         parent.add(self.run_b)
-        self.tempo_k = surfer.knob(LEFT + 100, ty - 3, 44)
+        self.tempo_k = surfer.knob(LEFT + F(100) + (F(40) - 40) // 2,
+                                   ty - F(3) + (F(40) - 40) // 2, 44)
         parent.add(self.tempo_k)
         self.tempo_k.color = surfer.rgb(210, 214, 226)
         # ADOPT the machine's tempo rather than asserting one: there is
@@ -898,43 +904,47 @@ class World:
         self.bpm = synth.tempo()
         self.tempo_k.value = self.knob_of(self.bpm)
         self.tempo_k.callback = self.set_tempo
-        self.tempo_out = surfer.label("", LEFT + 154, ty + 10, C_INK, MID)
+        self.tempo_out = surfer.label("", LEFT + F(154), ty + F(10), C_INK,
+                                      MID)
         parent.add(self.tempo_out)
         self.show_tempo()
         # ITS OWN ROW, not beside the tempo: the board column is 268 wide
         # and the transport already fills it. There is room below now
         # that the OLED is 2x.
-        self.enc_out = surfer.label("", LEFT, ty + 50, C_DIM, UI)
+        self.enc_out = surfer.label("", LEFT, ty + F(50), C_DIM, UI)
         parent.add(self.enc_out)
         self._enc_shown = None
 
         # ---- the library. Widths are DERIVED from the column, which is
         # what a 2x board gave 128 px of: the two buttons are pinned to
         # its right edge and the box takes what is left.
-        qw = COL_W - 2 * 84 - 3 * 8
-        parent.add(surfer.rect(RIGHT, top + 8, qw, 30, C_WELL))
-        self.q = surfer.textinput(RIGHT + 8, top + 13, qw - 16, C_INK, UI)
+        qw = COL_W - 2 * F(84) - 3 * F(8)
+        parent.add(surfer.rect(RIGHT, top + F(8), qw, F(30), C_WELL))
+        self.q = surfer.textinput(RIGHT + F(8), top + F(13), qw - F(16),
+                                  C_INK, UI)
         parent.add(self.q)
         # A textinput draws text and a caret and nothing else, and the
         # caret is gated on focus — there is one field here, so it holds
         # focus for the life of the page.
         self.q.focus(True)
-        go = surfer.button(RIGHT + COL_W - 176, top + 8, 84, 30, "Search")
+        go = surfer.button(RIGHT + COL_W - F(176), top + F(8), F(84), F(30),
+                           "Search")
         go.callback = lambda _v: self.search()
         parent.add(go)
-        rec = surfer.button(RIGHT + COL_W - 84, top + 8, 84, 30, "Recent")
+        rec = surfer.button(RIGHT + COL_W - F(84), top + F(8), F(84), F(30),
+                            "Recent")
         rec.callback = lambda _v: self.recent()
         parent.add(rec)
 
         self.chips = []
-        cy = top + 46
+        cy = top + F(46)
         for i, name in enumerate(TAGS):
             x = RIGHT + i * (CHIP_W + CHIP_GAP)
             g = surfer.group(x, cy)
-            g.set_clip(CHIP_W, 28)      # a group is hittable only with one
-            plate = surfer.rect(0, 0, CHIP_W, 28, C_PANEL)
+            g.set_clip(CHIP_W, F(28))   # a group is hittable only with one
+            plate = surfer.rect(0, 0, CHIP_W, F(28), C_PANEL)
             g.add(plate)
-            lab = surfer.label("#" + name, 0, 5, C_INK, UI)
+            lab = surfer.label("#" + name, 0, F(5), C_INK, UI)
             lab.x_pos = (CHIP_W - lab.w) // 2
             g.add(lab)
             g.on_touch = self.chipper(name)
@@ -948,14 +958,14 @@ class World:
         # same trick a third time.
         self.says = []
         for col in (C_DIM, C_OK, C_WARN):
-            lab = surfer.label("", RIGHT, top + 82, col, UI)
+            lab = surfer.label("", RIGHT, top + F(82), col, UI)
             lab.hidden = col != C_DIM
             parent.add(lab)
             self.says.append((col, lab))
         # down to ten pixels short of the task bar: ui.APP_H is the
         # screen an app gets, and anything past it is behind the strip
-        self.list = surfer.scrollview(RIGHT, top + 104, COL_W,
-                                      ui.APP_H - (top + 104) - 10)
+        self.list = surfer.scrollview(RIGHT, top + F(104), COL_W,
+                                      ui.APP_H - (top + F(104)) - F(10))
         parent.add(self.list)
 
         self.runner = Runner(self.display, self.encoder, self.say)
@@ -1114,20 +1124,20 @@ class World:
         y = 0
         for i, it in enumerate(self.items):
             g = surfer.group(0, y)
-            g.set_clip(COL_W - 12, ROW_H)
-            g.add(surfer.rect(0, 0, COL_W - 12, ROW_H - 2, C_PANEL))
+            g.set_clip(COL_W - F(12), ROW_H)
+            g.add(surfer.rect(0, 0, COL_W - F(12), ROW_H - 2, C_PANEL))
             name = it["filename"][:-3]
-            g.add(surfer.label(name, 10, 5, C_INK, MID))
+            g.add(surfer.label(name, F(10), F(5), C_INK, MID))
             tags = [t for t in (it.get("tags") or []) if t]
             sub = "by %s" % (it.get("username") or "?")
             if tags:
                 sub += "   " + " ".join("#" + str(t) for t in tags[:3])
-            g.add(surfer.label(sub[:64], 10, 26, C_DIM, UI))
+            g.add(surfer.label(sub[:64], F(10), F(26), C_DIM, UI))
             kb = surfer.label("%.1fK" % ((it.get("size") or 0) / 1024.0),
-                              0, 15, C_DIM, UI)
+                              0, F(15), C_DIM, UI)
             # right-aligned inside the ROW's own width, by MEASURING the
             # label rather than counting characters
-            kb.x_pos = (COL_W - 12) - 10 - kb.w
+            kb.x_pos = (COL_W - F(12)) - F(10) - kb.w
             g.add(kb)
             g.on_touch = self.tapper(i)
             self.list.add(g)

@@ -103,11 +103,12 @@ import net
 import ui
 
 W, H = ui.W, ui.APP_H
+F = ui.fit        # a length from the 1024x546 layout, on this screen
 SERVER = "https://asset-search-production-a7df.up.railway.app"
 
-TOP = 44
-FILTERS_H = 38           # the size-slider row, under the title bar
-PAD = 12
+TOP = F(44)
+FILTERS_H = F(38)        # the size-slider row, under the title bar
+PAD = F(12)
 TILE = 48                # the CEILING the server scales down to, not a
                          # target: anything smaller arrives at its own size
 # ...and TILE IS THE GRID'S NUMBER, nobody else's. Save asks for the
@@ -116,8 +117,8 @@ TILE = 48                # the CEILING the server scales down to, not a
 # Saving at TILE was the grid's tile size leaking into somebody's app
 # folder: a 50x50 sprite arrived there resampled to 48x48.
 SRC_MAX = 256
-CELL_W, CELL_H = 132, 96      # one result: art, name, size
-ART_H = 54               # the art band inside a cell
+CELL_W, CELL_H = F(132), F(96)  # one result: art, name, size
+ART_H = F(54)            # the art band inside a cell
 
 # How fast a result plays. Kenney's cycles are mostly two to five frames
 # and were drawn for a platformer, so this is the rate they read at
@@ -165,14 +166,14 @@ SWATCHES = (
     ("pink",   (240, 118, 178)),
 )
 
-SW_BOX = 28              # the whole chip: plate, ring, colour
-SW_PITCH = 30
-SW_X = 416               # ...to the right of the search box
+SW_BOX = F(28)           # the whole chip: plate, ring, colour
+SW_PITCH = F(30)
+SW_X = F(416)            # ...to the right of the search box
 
-PG_W, PG_H = 38, 34      # a paging button
+PG_W, PG_H = F(38), F(34)  # a paging button
 ZOOM_SRC = 128           # the inspector's source sprite, capped to fit
-ZBOX = 40                # the + badge's HIT box: 6.0 mm on the panel
-ZPLATE = 22              # ...and the plate it draws, inset in the corner
+ZBOX = F(40)             # the + badge's HIT box: 6.0 mm on the panel
+ZPLATE = F(22)           # ...and the plate it draws, inset in the corner
 
 # The save dialog. ROW HEIGHT FIRST, panel second — the editor's Files
 # dialog learned this: at fifteen rows they were 20px, which is 3.0 mm on
@@ -234,7 +235,8 @@ state = {
 PER_PAGE_3D = 28
 GLB_CHUNK = 10
 TILT3D, YAW3D = 22.0, -35.0    # the tile's fixed three-quarter view
-ZOOM3D = 200                   # the inspector's render target; scale x2
+ZOOM3D = 200                   # the inspector's render target...
+Z3S = 2.0 * ui.FIT             # ...and the sprite's scale over it
 
 
 # ------------------------------------------------------------- the drawer
@@ -553,16 +555,18 @@ def got_glbs(r):
             data = binascii.a2b_base64(b64)
             # textured: a painted model's detail lives inside faces,
             # and a one-shot tile render can afford the per-pixel path
+            # rendered HERE, so at this screen's tile size: the grid's
+            # 48 is the server's ceiling, and nothing here is the server
+            t = F(TILE)
             m = surfer.mesh(data, None, True)
-            img = surfer.image_new(TILE, TILE, 0, True)
+            img = surfer.image_new(t, t, 0, True)
             img.fill(C_BG)
-            m.render(img, TILT3D, YAW3D, 0, TILE * 0.46,
-                     TILE / 2, TILE / 2, True)
+            m.render(img, TILT3D, YAW3D, 0, t * 0.46, t / 2, t / 2, True)
             img.flush()
             m.destroy()
             state["glbs"][path] = data
             state["imgs"][path] = img
-            state["dims"][path] = [TILE, TILE, 0, 0]
+            state["dims"][path] = [t, t, 0, 0]
             state["glb_got"] += 1
         except Exception:      # noqa: BLE001 — one bad model, not a page
             state["glb_miss"] += 1
@@ -581,15 +585,15 @@ class Atlas(ui.App):
         root = self.ui
         root.add(surfer.rect(0, 0, W, H, C_BG))
         root.add(surfer.rect(0, 0, W, TOP, C_TOP))
-        root.add(surfer.label("Atlas", 16, 10, C_TEXT, ui.FONT_BIG))
+        root.add(surfer.label("Atlas", F(16), F(10), C_TEXT, ui.FONT_BIG))
 
         # NARROWER than it was, because the twelve colour chips have to
         # sit beside it and a search is usually two words — and narrower
         # again for the 2d/3d toggle, which lives IN the search row
         # because it changes what the box means.
-        self.box = surfer.rect(100, 8, 180, 28, C_PANEL)
+        self.box = surfer.rect(F(100), F(8), F(180), F(28), C_PANEL)
         root.add(self.box)
-        self.q = surfer.textinput(108, 13, 164, C_TEXT, UI)
+        self.q = surfer.textinput(F(108), F(13), F(164), C_TEXT, UI)
         root.add(self.q)
         # BLANK, not a canned "space ship": the box is yours, and an
         # empty Search is a real answer now — it browses the whole
@@ -605,18 +609,18 @@ class Atlas(ui.App):
         # button whose label IS the state, flipped by a tap — always
         # live, and its two labels get set_text'd on the flip (a label's
         # TEXT can change; only its colour cannot).
-        self.mode_b = self.flat(root, 286, 8, 44, 28, "2d",
+        self.mode_b = self.flat(root, F(286), F(8), F(44), F(28), "2d",
                                 self.toggle_mode, UI)
         self.set_live(self.mode_b, True)
 
-        go = surfer.button(336, 8, 56, 28, "Search")
+        go = surfer.button(F(336), F(8), F(56), F(28), "Search")
         go.callback = lambda _v: search(self.query())
         root.add(go)
 
         self.chips = []
         for i, (name, rgb) in enumerate(SWATCHES):
             x = SW_X + i * SW_PITCH
-            g = surfer.group(x, 8)
+            g = surfer.group(x, F(8))
             g.set_clip(SW_BOX, SW_BOX)     # a group is hittable only with one
             # THREE RECTS, and the middle one is the reason. The ring
             # contrasts with the CHIP, so selecting white shows a black
@@ -627,8 +631,9 @@ class Atlas(ui.App):
             # is. Every rect is set_color'd rather than made and
             # destroyed: a tap must never free the node it is running in.
             plate = surfer.rect(0, 0, SW_BOX, SW_BOX, C_TOP)
-            ring = surfer.rect(2, 2, SW_BOX - 4, SW_BOX - 4, C_TOP)
-            chip = surfer.rect(5, 5, SW_BOX - 10, SW_BOX - 10,
+            ring = surfer.rect(F(2), F(2), SW_BOX - F(4), SW_BOX - F(4),
+                               C_TOP)
+            chip = surfer.rect(F(5), F(5), SW_BOX - F(10), SW_BOX - F(10),
                                surfer.rgb(*rgb))
             g.add(plate)
             g.add(ring)
@@ -641,9 +646,9 @@ class Atlas(ui.App):
         # Edit and Save, where the folder-cycling button used to be. Both
         # act on the SELECTED sprite, so both are dead until there is
         # one — `flat`, not `surfer.button`, for exactly that reason.
-        self.edit_b = self.flat(root, 838, 8, 80, 28, "Edit",
+        self.edit_b = self.flat(root, F(838), F(8), F(80), F(28), "Edit",
                                 lambda: self.want("edit"), UI)
-        self.save_b = self.flat(root, 928, 8, 80, 28, "Save",
+        self.save_b = self.flat(root, F(928), F(8), F(80), F(28), "Save",
                                 lambda: self.want("save"), UI)
 
         # ---- the size filters, as sliders --------------------------
@@ -663,21 +668,21 @@ class Atlas(ui.App):
         sx = PAD
         for key, cap in (("minw", "min w"), ("maxw", "max w"),
                          ("minh", "min h"), ("maxh", "max h")):
-            cl = surfer.label(cap, sx, TOP + 8, C_DIM, UI)
+            cl = surfer.label(cap, sx, TOP + F(8), C_DIM, UI)
             root.add(cl)
             self.f2d.append(cl)
             # 24 IS THE FLOOR, not a taste: surf_slider_new refuses a
             # horizontal slider shorter than its own cap, and the cap is
             # 24 tall. 22 raises `slider create failed` at build time.
-            sl = surfer.slider(sx + 44, TOP + 6, 128, 24)
+            sl = surfer.slider(sx + F(44), TOP + F(6), F(128), F(24))
             sl.callback = self.slid(key)
             root.add(sl)
             self.sliders[key] = sl
-            self.slabels[key] = surfer.label("any", sx + 178, TOP + 8,
-                                             C_TEXT, UI)
+            self.slabels[key] = surfer.label("any", sx + F(178),
+                                             TOP + F(8), C_TEXT, UI)
             root.add(self.slabels[key])
             self.f2d.append(self.slabels[key])
-            sx += 232
+            sx += F(232)
 
         # ...AND THE ONE FILTER THAT IS NOT A NUMBER. 177 animations out
         # of 39,713 is a needle nobody would find by typing, and it is
@@ -686,7 +691,7 @@ class Atlas(ui.App):
         # query word people would have to be told about. It appends
         # `animated` to whatever was typed, exactly as the sliders append
         # theirs, so the box stays the whole truth of what was sent.
-        self.anim_cb = surfer.checkbox(sx + 6, TOP + 7)
+        self.anim_cb = surfer.checkbox(sx + F(6), TOP + F(7))
         # SEARCHES AT ONCE, like the colour chips and unlike the
         # sliders: a filter you have to press Search after is a filter
         # you tap twice. (`want()` is the Edit/Save route and refuses
@@ -699,7 +704,7 @@ class Atlas(ui.App):
         # whole reason for the control.
         self.anim_cb.callback = lambda _v: search(self.query())
         root.add(self.anim_cb)
-        anim_l = surfer.label("anim", sx + 34, TOP + 8, C_DIM, UI)
+        anim_l = surfer.label("anim", sx + F(34), TOP + F(8), C_DIM, UI)
         self.f2d.append(anim_l)
         # `anim`, not `animated`: the four slider columns leave about
         # 84px at the end of the row and the longer word ran off it.
@@ -708,19 +713,22 @@ class Atlas(ui.App):
         # shorter.
         root.add(anim_l)
 
-        self.dot = surfer.rect(PAD, TOP + FILTERS_H + 8, 6, 6, C_DIM)
+        self.dot = surfer.rect(PAD, TOP + FILTERS_H + F(8), F(6), F(6),
+                               C_DIM)
         root.add(self.dot)
-        self.msg = surfer.label("", PAD + 12, TOP + FILTERS_H + 4, C_DIM, UI)
+        self.msg = surfer.label("", PAD + F(12), TOP + FILTERS_H + F(4),
+                                C_DIM, UI)
         root.add(self.msg)
 
         # the results grid: one group per cell, built once and re-pointed
         self.cells = []
-        gy = TOP + FILTERS_H + 26
+        gy = TOP + FILTERS_H + F(26)
+        cw, ch = CELL_W - F(6), CELL_H - F(6)    # a cell's own plate
         for i in range(PER_PAGE):
             g = surfer.group(PAD + (i % COLS) * CELL_W,
                              gy + (i // COLS) * CELL_H)
-            g.set_clip(CELL_W - 6, CELL_H - 6)      # hittable, and bounded
-            bg = surfer.rect(0, 0, CELL_W - 6, CELL_H - 6, C_PANEL)
+            g.set_clip(cw, ch)                      # hittable, and bounded
+            bg = surfer.rect(0, 0, cw, ch, C_PANEL)
             g.add(bg)
             # The badge is a CHILD OF THE CELL and drawn last, so a tap
             # finds it before the cell's own handler on the way up —
@@ -737,18 +745,18 @@ class Atlas(ui.App):
             # the plate drawn inset; the art band only ever reaches
             # x=87 in a 126px cell, so the group covers art by at most
             # a pixel and costs the select tap nothing.
-            zg = surfer.group(CELL_W - 6 - ZBOX, 0)
+            zg = surfer.group(cw - ZBOX, 0)
             zg.set_clip(ZBOX, ZBOX)
-            zg.add(surfer.rect(ZBOX - ZPLATE - 2, 4, ZPLATE, ZPLATE,
-                               C_ZOOM))
-            zplus = surfer.label("+", 0, 6, C_BG, UI)
-            zplus.x_pos = ZBOX - ZPLATE - 2 + (ZPLATE - zplus.w) // 2
+            zx = ZBOX - ZPLATE - F(2)
+            zg.add(surfer.rect(zx, F(4), ZPLATE, ZPLATE, C_ZOOM))
+            zplus = surfer.label("+", 0, F(6), C_BG, UI)
+            zplus.x_pos = zx + (ZPLATE - zplus.w) // 2
             zg.add(zplus)
             zg.on_touch = self.zoomer(i)
             zg.hidden = True
-            nm = surfer.label("", 4, CELL_H - 34, C_TEXT, UI)
+            nm = surfer.label("", F(4), CELL_H - F(34), C_TEXT, UI)
             g.add(nm)
-            sz = surfer.label("", 4, CELL_H - 20, C_DIM, UI)
+            sz = surfer.label("", F(4), CELL_H - F(20), C_DIM, UI)
             g.add(sz)
             # THE ID, sharing the size row rather than taking a third
             # line — a cell is 96px and the art already has 54 of them,
@@ -759,7 +767,7 @@ class Atlas(ui.App):
             # why it is not dim. The name above it is `TILE_0106` for
             # thirty-one different pictures; this is the one that says
             # WHICH.
-            cid = surfer.label("", 78, CELL_H - 20, C_OK, UI)
+            cid = surfer.label("", F(78), CELL_H - F(20), C_OK, UI)
             g.add(cid)
             g.add(zg)
             g.on_touch = self.picker(i)
@@ -773,14 +781,14 @@ class Atlas(ui.App):
         # to the next screenful of pictures" as far from the pictures as
         # the screen allows. Here it is at the bottom right corner of the
         # grid, where the last thing you read is.
-        py = gy + ROWS * CELL_H + 4
-        grid_r = PAD + COLS * CELL_W - 6            # the last cell's edge
-        self.pglabel = surfer.label("", PAD, py + 9, C_DIM, UI)
+        py = gy + ROWS * CELL_H + F(4)
+        grid_r = PAD + COLS * CELL_W - F(6)         # the last cell's edge
+        self.pglabel = surfer.label("", PAD, py + F(9), C_DIM, UI)
         root.add(self.pglabel)
         self.next_p = self.flat(root, grid_r - PG_W, py, PG_W, PG_H, ">",
                                 lambda: self.page(1))
-        self.prev_p = self.flat(root, grid_r - PG_W * 2 - 6, py, PG_W, PG_H,
-                                "<", lambda: self.page(-1))
+        self.prev_p = self.flat(root, grid_r - PG_W * 2 - F(6), py, PG_W,
+                                PG_H, "<", lambda: self.page(-1))
 
         # the two "a handler asked, the tick does it" slots
         self.pending = None
@@ -814,8 +822,8 @@ class Atlas(ui.App):
         g.set_clip(w, h)               # a group is hittable only with one
         bg = surfer.rect(0, 0, w, h, C_PANEL)
         g.add(bg)
-        on = surfer.label(text, 0, (h - 20) // 2, C_TEXT, font)
-        off = surfer.label(text, 0, (h - 20) // 2, C_OFF, font)
+        on = surfer.label(text, 0, (h - F(20)) // 2, C_TEXT, font)
+        off = surfer.label(text, 0, (h - F(20)) // 2, C_OFF, font)
         # Centred by MEASURING — a label carries the width of its own text
         # once built, so this stays right when the house face changes.
         on.x_pos = (w - on.w) // 2
@@ -905,7 +913,7 @@ class Atlas(ui.App):
         # re-centre by measuring, the house rule
         for lab in (self.mode_b["on"], self.mode_b["off"]):
             lab.set_text(m)
-            lab.x_pos = (44 - lab.w) // 2
+            lab.x_pos = (F(44) - lab.w) // 2
         if self.lb_open:
             self.close_zoom()
         # no hint sentence: the toggle's label says which library, and
@@ -1031,9 +1039,9 @@ class Atlas(ui.App):
         self.lb.add(surfer.rect(0, 0, W, H, C_BG))
         self.lb.on_touch = lambda ph, x, y: None
         self.lb_img = None
-        self.lb_cap = surfer.label("", PAD, 14, C_TEXT, ui.FONT_MID)
+        self.lb_cap = surfer.label("", PAD, F(14), C_TEXT, ui.FONT_MID)
         self.lb.add(self.lb_cap)
-        x_btn = surfer.button(W - 60, 10, 44, 30, "X")
+        x_btn = surfer.button(W - F(60), F(10), F(44), F(30), "X")
         x_btn.callback = lambda _v: self.close_zoom()
         self.lb.add(x_btn)
 
@@ -1043,23 +1051,24 @@ class Atlas(ui.App):
         # 4x means — and clipping is the honest way to show it.
         self.panes = []
         for i in range(len(SCALES)):
-            self.panes.append(self.pane(16 + i * 168, 54, 160, 190,
-                                        SCALE_CAPS[i]))
+            self.panes.append(self.pane(F(16 + i * 168), F(54), F(160),
+                                        F(190), SCALE_CAPS[i]))
         # the original, in a WHITE box that says so: the reference every
         # other pane on this screen is a transform of.
-        self.orig = self.pane(16, 256, 232, 274, "original", frame=C_PAPER)
+        self.orig = self.pane(F(16), F(256), F(232), F(274), "original",
+                              frame=C_PAPER)
         for i in range(len(TURNS)):
-            self.panes.append(self.pane(264 + (i % 3) * 152,
-                                        256 + (i // 3) * 140, 144, 130,
-                                        TURN_CAPS[i]))
-        self.bounce = self.pane(736, 256, 272, 274, "bounce")
+            self.panes.append(self.pane(F(264 + (i % 3) * 152),
+                                        F(256 + (i // 3) * 140), F(144),
+                                        F(130), TURN_CAPS[i]))
+        self.bounce = self.pane(F(736), F(256), F(272), F(274), "bounce")
         # ...in the HEADER, because the panes fill the rest. They sat at
         # (264, 400) first, which is exactly where the second row of
         # transform panes starts — two lines of grey text printed across
         # the mirrored sprites.
-        self.lb_detail = surfer.label("", 300, 18, C_DIM, UI)
+        self.lb_detail = surfer.label("", F(300), F(18), C_DIM, UI)
         self.lb.add(self.lb_detail)
-        self.lb_detail2 = surfer.label("", 660, 18, C_DIM, UI)
+        self.lb_detail2 = surfer.label("", F(660), F(18), C_DIM, UI)
         self.lb.add(self.lb_detail2)
         self.bx = self.by = 8
         self.bvx, self.bvy = 3, 2
@@ -1068,7 +1077,7 @@ class Atlas(ui.App):
         # own argument. It shares the lightbox with the 2D panes and the
         # open puts up whichever set the selection is; scale panes and
         # mirrors mean nothing on a thing you can simply turn.
-        self.pane3 = self.pane(300, 54, 424, 476, "")
+        self.pane3 = self.pane(F(300), F(54), F(424), F(476), "")
         self.z3 = None      # {"mesh","img","spr","angle"} while open
         self.lb_3d = False
         self.lb.hidden = True
@@ -1083,15 +1092,15 @@ class Atlas(ui.App):
         g.set_clip(w, h)
         if frame is not None:
             g.add(surfer.rect(0, 0, w, h, frame))
-            g.add(surfer.rect(3, 3, w - 6, h - 6, C_BG))
+            g.add(surfer.rect(F(3), F(3), w - F(6), h - F(6), C_BG))
         else:
             g.add(surfer.rect(0, 0, w, h, C_PANEL))
             g.add(surfer.rect(1, 1, w - 2, h - 2, C_BG))
-        lab = surfer.label(cap, 6, h - 20, C_DIM if frame is None else C_PAPER,
-                           UI)
+        lab = surfer.label(cap, F(6), h - F(20),
+                           C_DIM if frame is None else C_PAPER, UI)
         g.add(lab)
         self.lb.add(g)
-        return {"g": g, "w": w, "h": h, "art": h - 26, "sprite": None,
+        return {"g": g, "w": w, "h": h, "art": h - F(26), "sprite": None,
                 "lab": lab}
 
     def zoomer(self, i):
@@ -1241,9 +1250,10 @@ class Atlas(ui.App):
         except Exception as e:             # noqa: BLE001
             say("could not load it: %s" % e, C_WARN)
             return
-        sp = surfer.sprite(img, (self.pane3["w"] - ZOOM3D * 2) // 2,
-                           (self.pane3["art"] - ZOOM3D * 2) // 2)
-        sp.scale = 2.0
+        side = int(ZOOM3D * Z3S)
+        sp = surfer.sprite(img, (self.pane3["w"] - side) // 2,
+                           (self.pane3["art"] - side) // 2)
+        sp.scale = Z3S
         self.pane3["g"].add(sp)
         self.pane3["lab"].detach()          # the caption stays on top
         self.pane3["g"].add(self.pane3["lab"])
@@ -1551,12 +1561,12 @@ class Atlas(ui.App):
                 nfr = h.get("frames") or 0
                 if nfr > 1:
                     sp = surfer.filmstrip(img, dw, dh,
-                                          (CELL_W - 6 - dw) // 2,
-                                          6 + (ART_H - dh) // 2)
+                                          (CELL_W - F(6) - dw) // 2,
+                                          F(6) + (ART_H - dh) // 2)
                     sp.fps = ANIM_FPS
                 else:
-                    sp = surfer.sprite(img, (CELL_W - 6 - dw) // 2,
-                                       6 + (ART_H - dh) // 2)
+                    sp = surfer.sprite(img, (CELL_W - F(6) - dw) // 2,
+                                       F(6) + (ART_H - dh) // 2)
                 c["g"].add(sp)
                 c["sprite"] = sp
                 # THE BADGE IS ON EVERY PICTURE NOW. It used to appear

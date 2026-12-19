@@ -67,6 +67,7 @@ import ui
 import patches as patchlib
 
 W, H = ui.W, ui.APP_H
+F = ui.fit        # a length from the 1024x546 layout, on this screen
 FONT_SMALL, FONT_BIG = ui.FONT_SMALL, ui.FONT_BIG
 
 NUM_STEPS = 64               # 4 bars of 1/16th notes
@@ -79,21 +80,33 @@ LOOP = NUM_STEPS * TICK
 # divides its axis exactly, so the window always holds whole cells.
 NOTE_MIN = 24                # C1
 NOTE_MAX = 108               # C8
-ROLL_Y = 140                 # the top quarter above is the voice strip
-ROLL_H = 396
-KEY_W = 64                   # the piano-key gutter on the left
+ROLL_Y = F(140)              # the top quarter above is the voice strip
+ROLL_H = F(396) // 12 * 12   # 396; scaled, a height with divisors
+KEY_W = F(64)                # the piano-key gutter on the left
 GW = W - KEY_W               # 960 of grid
 ZX_LEVELS = (15, 16, 20, 24, 30, 32, 40, 48, 60)   # divisors of 960
 ZY_LEVELS = (6, 9, 12, 18, 22, 33, 44, 66)         # divisors of 396
-ZX_DEF = 30                  # 32 steps visible
-ZY_DEF = 33                  # 12 rows visible
+if ui.FIT != 1.0:
+    # Off the 1024 design GW is no multiple of 960, so x takes the
+    # scaled levels, the smallest one showing all 64 steps -- the last
+    # column may then be a partial cell, which draw_roll knows -- and y
+    # snaps each scaled level to the nearest divisor of the roll's
+    # height, so rows stay whole
+    ZX_LEVELS = tuple(sorted({max(F(z), -(-GW // NUM_STEPS))
+                              for z in ZX_LEVELS}))
+    _divs = [d for d in range(4, ROLL_H + 1) if ROLL_H % d == 0]
+    ZY_LEVELS = tuple(sorted({
+        min(_divs, key=lambda d, t=z * ui.FIT: (abs(d - t), -d))
+        for z in ZY_LEVELS}))
+ZX_DEF = min(ZX_LEVELS, key=lambda z: abs(z - 30 * ui.FIT))  # 32 steps
+ZY_DEF = min(ZY_LEVELS, key=lambda z: abs(z - 33 * ui.FIT))  # 12 rows
 
 # the tool pill, in CANVAS coordinates (it is drawn into the image)
 TOOLS = ("move", "pen", "trash")
-PILL_W = 168
-PILL_H = 44
-PILL_X = W - PILL_W - 12
-PILL_Y = ROLL_H - PILL_H - 12
+PILL_W = F(168)
+PILL_H = F(44)
+PILL_X = W - PILL_W - F(12)
+PILL_Y = ROLL_H - PILL_H - F(12)
 
 # ---- CONTROL MODE: a one-segment pill (bar-graph icon) left of the
 # tools. Selected, the roll's bottom half becomes a per-tick control
@@ -102,8 +115,8 @@ PILL_Y = ROLL_H - PILL_H - 12
 # axis is always the full half), the same pen draws, the same trash
 # deletes, and the hand pans both halves at once. A tick's default is
 # NOT SET — nothing is sent — never 0.
-CPILL_W = 56
-CPILL_X = PILL_X - CPILL_W - 10
+CPILL_W = F(56)
+CPILL_X = PILL_X - CPILL_W - F(10)
 PIANO_SPLIT = ROLL_H // 2                    # piano above, graph below
 GRAPH_H = ROLL_H - PIANO_SPLIT
 
@@ -132,16 +145,16 @@ PARAM_MAP = ((False, 0.0, 1.0, 0.0),
 # starts at C4, nothing lands on B3) and the intervals go up from
 # there. The drag stretches every note of it at once; trash and a
 # resize of an existing note stay one note at a time.
-CH_W = 56
-CH_Y = 12
-CH_X = W - 12 - CH_W
-TYPE_W = 100
-TYPE_X = CH_X - 10 - TYPE_W
-ROOT_W = 70
-ROOT_X = TYPE_X - 10 - ROOT_W
-CPOP_ROW = 27                # 12 roots at 27px squeeze inside the roll
-CPOP_Y = CH_Y + PILL_H + 4
-TPOP_ROW = 30
+CH_W = F(56)
+CH_Y = F(12)
+CH_X = W - F(12) - CH_W
+TYPE_W = F(100)
+TYPE_X = CH_X - F(10) - TYPE_W
+ROOT_W = F(70)
+ROOT_X = TYPE_X - F(10) - ROOT_W
+CPOP_ROW = F(27)             # 12 roots at 27px squeeze inside the roll
+CPOP_Y = CH_Y + PILL_H + F(4)
+TPOP_ROW = F(30)
 CHORD_TYPES = (("Major", (0, 4, 7)), ("Minor", (0, 3, 7)),
                ("7th", (0, 4, 7, 10)), ("Maj7", (0, 4, 7, 11)),
                ("Min7", (0, 3, 7, 10)), ("Dim", (0, 3, 6)),
@@ -173,23 +186,23 @@ PROGS = (("I-IV-V", ("I", "IV", "V")),
                      "V", "IV", "I", "V")))
 # ...one line, left to right: [<-] [progression] [->] [root] [type]
 # [chord pill] — the whole chord row reads as a sentence
-PMIN_W = 44
-PDD_W = 108
-PPLUS_X = ROOT_X - 10 - PMIN_W
-PDD_X = PPLUS_X - 8 - PDD_W
-PMIN_X = PDD_X - 8 - PMIN_W
-PPOP_ROW = 30
+PMIN_W = F(44)
+PDD_W = F(108)
+PPLUS_X = ROOT_X - F(10) - PMIN_W
+PDD_X = PPLUS_X - F(8) - PDD_W
+PMIN_X = PDD_X - F(8) - PMIN_W
+PPOP_ROW = F(30)
 
 # the param chooser: a plate above the pills, a popup of four rows —
 # drawn in the canvas and routed by the polled machine, so no widget
 # fights the roll's gesture ownership
-PBTN_W = 150
-PBTN_H = 30
+PBTN_W = F(150)
+PBTN_H = F(30)
 PBTN_X = PILL_X + PILL_W - PBTN_W
-PBTN_Y = PILL_Y - PBTN_H - 8
-POP_ROW = 30
-POP_H = len(PARAMS) * POP_ROW + 6
-POP_Y = PBTN_Y - POP_H - 4
+PBTN_Y = PILL_Y - PBTN_H - F(8)
+POP_ROW = F(30)
+POP_H = len(PARAMS) * POP_ROW + F(6)
+POP_Y = PBTN_Y - POP_H - F(4)
 
 
 def ctrl_value(prm, val):
@@ -206,17 +219,19 @@ def ctrl_value(prm, val):
 # the minimap: 2px a step, 1px a semitone — C1..C8 is exactly 85 rows
 MAP_W = NUM_STEPS * 2
 MAP_H = NOTE_MAX - NOTE_MIN + 1
-MAP_X = 894
-MAP_Y = 52
+# ...drawn at its native size (the 2px arithmetic), centred in the
+# design's slot (an offset that is 0 at 1024x600)
+MAP_X = F(894) + (F(MAP_W) - MAP_W) // 2
+MAP_Y = F(52) + (F(MAP_H) - MAP_H) // 2
 
 # the pattern-length stepper: [<-] [n steps] [->] beside the minimap,
 # whose cyan end line it drives. Not gamma's capsule strip — this
 # roll's columns pan and zoom, so a fixed-scale strip could never sit
 # over the space it names; the cyan line in the roll and on the map is
 # where the loop actually is.
-LEN_X = MAP_X - 2 - 166
-LEN_Y = 104
-LEN_H = 30
+LEN_X = F(894) - F(2) - F(166)
+LEN_Y = F(104)
+LEN_H = F(30)
 
 _NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 _BLACK = (1, 3, 6, 8, 10)
@@ -371,6 +386,12 @@ def vis_steps():
 
 def vis_rows():
     return piano_h() // state["zy"]
+
+
+def vis_cols():
+    """The columns DRAWN: vis_steps(), plus a partial cell at the right
+    where the zoom level does not divide the grid (never at 1024x600)."""
+    return (GW + state["zx"] - 1) // state["zx"]
 
 
 # ------------------------------------------------------------------ sound
@@ -655,14 +676,18 @@ class GKnob:
         self.lo, self.hi, self.default = lo, hi, default
         self.fmt = fmt
         self.on = on
-        self.k = surfer.knob(x, y, 40)
+        # the knob art is 40 px whatever the screen: centred in its
+        # scaled slot (an offset that is 0 at 1024x600)
+        ko = (F(40) - 40) // 2
+        self.k = surfer.knob(x + ko, y + ko, 40)
         parent.add(self.k)
-        self.name = surfer.label(label, x - 8, y + 42, C_DIM, FONT_SMALL)
-        self.name.set_wrap(56)
+        self.name = surfer.label(label, x - F(8), y + F(42), C_DIM,
+                                 FONT_SMALL)
+        self.name.set_wrap(F(56))
         self.name.set_align(surfer.ALIGN_CENTER)
         parent.add(self.name)
-        self.val = surfer.label("", x - 8, y + 58, C_VAL, FONT_SMALL)
-        self.val.set_wrap(56)
+        self.val = surfer.label("", x - F(8), y + F(58), C_VAL, FONT_SMALL)
+        self.val.set_wrap(F(56))
         self.val.set_align(surfer.ALIGN_CENTER)
         parent.add(self.val)
         tappable(self.val, self.reset)
@@ -692,20 +717,25 @@ class Pattern(ui.App):
         root.add(surfer.rect(0, 0, W, H, C_BG))
 
         # ---------------- top bar (gamma9001's, retitled)
-        root.add(surfer.rect(0, 0, W, 48, C_TOP))
-        root.add(surfer.label("pattern", 16, 8, C_TITLE, FONT_BIG))
+        root.add(surfer.rect(0, 0, W, F(48), C_TOP))
+        root.add(surfer.label("pattern", F(16), F(8), C_TITLE, FONT_BIG))
+        # the line heights the labels below are centred by
+        sm_h = surfer.font(FONT_SMALL).cell_h
+        mid_h = surfer.font(ui.FONT_MID).cell_h
 
         # on the title's own line: the measure counter used to sit 6px
         # lower than everything else and read as a typo
-        pos_lbl = surfer.label("1.1", 420, 8, C_TEXT, FONT_BIG)
+        pos_lbl = surfer.label("1.1", F(420), F(8), C_TEXT, FONT_BIG)
         root.add(pos_lbl)
 
-        play = surfer.button(230, 9, 48, 30, surfer.emoji("play"))
-        stop = surfer.button(282, 9, 48, 30, surfer.emoji("stop_button"))
+        play = surfer.button(F(230), F(9), F(48), F(30),
+                             surfer.emoji("play"))
+        stop = surfer.button(F(282), F(9), F(48), F(30),
+                             surfer.emoji("stop_button"))
         root.add(play)
         root.add(stop)
         # the panic: silence THIS app dead, tails included
-        panic = surfer.button(724, 9, 120, 30, "all notes off")
+        panic = surfer.button(F(724), F(9), F(120), F(30), "all notes off")
         root.add(panic)
         panic.callback = lambda _v: snd_panic()
 
@@ -717,14 +747,14 @@ class Pattern(ui.App):
             except NameError:
                 pass                      # the knob fires once during build
 
-        bpm = GKnob(root, 530, 3, "", 60, 240, 120,
+        bpm = GKnob(root, F(530), F(3), "", 60, 240, 120,
                     lambda v: "bpm %d" % int(v), bpm_changed)
-        bpm.val.x_pos = 578
-        bpm.val.y_pos = 16
-        bpm.val.set_wrap(90)
+        bpm.val.x_pos = F(578)
+        bpm.val.y_pos = F(16)
+        bpm.val.set_wrap(F(90))
         bpm.val.set_align(surfer.ALIGN_LEFT)
 
-        page_btn = surfer.button(852, 9, 128, 30, "controls >")
+        page_btn = surfer.button(F(852), F(9), F(128), F(30), "controls >")
         root.add(page_btn)
 
         # ---------------- page 1: the voice strip + the roll
@@ -748,25 +778,25 @@ class Pattern(ui.App):
                 draw_roll()        # the graph shows THIS voice's lane
 
         for v in range(NUM_VOICES):
-            cx = 12 + v * 222
-            chip = surfer.group(cx, 56)
-            ring = surfer.rect(0, 0, 48, 48, C_BG)
+            cx = F(12) + v * F(222)
+            chip = surfer.group(cx, F(56))
+            ring = surfer.rect(0, 0, F(48), F(48), C_BG)
             chip.add(ring)
             rings.append(ring)
-            chip.add(surfer.rect(4, 4, 40, 40, VOICE_COL[v]))
-            chip.set_clip(48, 48)
+            chip.add(surfer.rect(F(4), F(4), F(40), F(40), VOICE_COL[v]))
+            chip.set_clip(F(48), F(48))
             tappable(chip, lambda vv=v: select_voice(vv))
             page1.add(chip)
 
-            pg = surfer.group(cx + 56, 56)
-            bl = surfer.label("", 0, 2, C_DIM, FONT_SMALL)
+            pg = surfer.group(cx + F(56), F(56))
+            bl = surfer.label("", 0, F(2), C_DIM, FONT_SMALL)
             pg.add(bl)
             bank_lbls.append(bl)
-            nl = surfer.label("", 0, 22, C_TEXT, FONT_SMALL)
-            nl.set_wrap(158)
+            nl = surfer.label("", 0, F(22), C_TEXT, FONT_SMALL)
+            nl.set_wrap(F(158))
             pg.add(nl)
             name_lbls.append(nl)
-            pg.set_clip(158, 48)
+            pg.set_clip(F(158), F(48))
             tappable(pg, lambda vv=v: open_chooser(vv))
             page1.add(pg)
 
@@ -839,19 +869,19 @@ class Pattern(ui.App):
         # slider. The steppers say the number, and the CYAN END LINE in
         # the roll (at zoom precision) and on the minimap is where the
         # loop actually falls.
-        len_dec = surfer.button(LEN_X, LEN_Y + 2, 40, LEN_H,
+        len_dec = surfer.button(LEN_X, LEN_Y + F(2), F(40), LEN_H,
                                 surfer.emoji("arrow_left"))
         page1.add(len_dec)
-        len_lbl = surfer.label("", 0, LEN_Y + 9, C_DIM, FONT_SMALL)
+        len_lbl = surfer.label("", 0, LEN_Y + F(9), C_DIM, FONT_SMALL)
         page1.add(len_lbl)
-        len_inc = surfer.button(LEN_X + 118, LEN_Y + 2, 40, LEN_H,
+        len_inc = surfer.button(LEN_X + F(118), LEN_Y + F(2), F(40), LEN_H,
                                 surfer.emoji("arrow_right"))
         page1.add(len_inc)
 
         def len_redraw():
             len_lbl.set_text("%d steps" % cur_len())
             # centred between the arrows, by measuring (the house rule)
-            len_lbl.x_pos = LEN_X + 79 - len_lbl.w // 2
+            len_lbl.x_pos = LEN_X + F(79) - len_lbl.w // 2
 
         def set_length(n):
             n = min(NUM_STEPS, max(1, n))
@@ -877,11 +907,11 @@ class Pattern(ui.App):
         self.roll_spr, self.roll_img = spr, img       # for closing()
         key_lbls = []
         for _ in range(8):                # at most 8 Cs in C1..C8
-            kl = surfer.label("", 8, 0, C_KEYW_INK, FONT_SMALL)
+            kl = surfer.label("", F(8), 0, C_KEYW_INK, FONT_SMALL)
             kl.hidden = True
             roll.add(kl)
             key_lbls.append(kl)
-        ph = surfer.rect(KEY_W, 0, 2, ROLL_H, C_PLAY)
+        ph = surfer.rect(KEY_W, 0, F(2), ROLL_H, C_PLAY)
         ph.hidden = True
         roll.add(ph)
         # control-mode chrome text: the param button's name and the
@@ -900,18 +930,18 @@ class Pattern(ui.App):
                            ("pencil", PILL_X + sw_seg + sw_seg // 2),
                            ("trash", PILL_X + 2 * sw_seg + sw_seg // 2)):
             el = surfer.label(surfer.emoji(ename), 0,
-                              PILL_Y + (PILL_H - 22) // 2,
+                              PILL_Y + (PILL_H - mid_h) // 2,
                               C_TEXT, ui.FONT_MID)
             el.x_pos = ecx - el.w // 2
             roll.add(el)
-        param_lbl = surfer.label("", PBTN_X + 14, PBTN_Y + 7,
+        param_lbl = surfer.label("", PBTN_X + F(14), PBTN_Y + F(7),
                                  C_TEXT, FONT_SMALL)
         param_lbl.hidden = True
         roll.add(param_lbl)
         pop_lbls = []
         for i in range(len(PARAMS)):
-            pl = surfer.label(PARAMS[i], PBTN_X + 14,
-                              POP_Y + 4 + i * POP_ROW + 7,
+            pl = surfer.label(PARAMS[i], PBTN_X + F(14),
+                              POP_Y + F(4) + i * POP_ROW + F(7),
                               C_TEXT, FONT_SMALL)
             pl.hidden = True
             roll.add(pl)
@@ -930,52 +960,52 @@ class Pattern(ui.App):
         # dropdowns' current values, and their popup rows
         chordui = {"pop": None}            # None | "root" | "type"
         chp_lbl = surfer.label(surfer.emoji("piano"), 0,
-                               CH_Y + (PILL_H - 22) // 2, C_TEXT,
+                               CH_Y + (PILL_H - mid_h) // 2, C_TEXT,
                                ui.FONT_MID)
         chp_lbl.x_pos = CH_X + CH_W // 2 - chp_lbl.w // 2
         roll.add(chp_lbl)
-        root_lbl = surfer.label("", ROOT_X + 14,
-                                CH_Y + (PILL_H - 17) // 2, C_TEXT,
+        root_lbl = surfer.label("", ROOT_X + F(14),
+                                CH_Y + (PILL_H - sm_h) // 2, C_TEXT,
                                 FONT_SMALL)
         roll.add(root_lbl)
-        type_lbl = surfer.label("", TYPE_X + 14,
-                                CH_Y + (PILL_H - 17) // 2, C_TEXT,
+        type_lbl = surfer.label("", TYPE_X + F(14),
+                                CH_Y + (PILL_H - sm_h) // 2, C_TEXT,
                                 FONT_SMALL)
         roll.add(type_lbl)
         rootpop_lbls = []
         for i in range(12):
-            rl = surfer.label(_NAMES[i], ROOT_X + 14,
-                              CPOP_Y + 3 + i * CPOP_ROW + 5, C_TEXT,
+            rl = surfer.label(_NAMES[i], ROOT_X + F(14),
+                              CPOP_Y + F(3) + i * CPOP_ROW + F(5), C_TEXT,
                               FONT_SMALL)
             rl.hidden = True
             roll.add(rl)
             rootpop_lbls.append(rl)
         typepop_lbls = []
         for i in range(len(CHORD_TYPES)):
-            tl = surfer.label(CHORD_TYPES[i][0], TYPE_X + 14,
-                              CPOP_Y + 3 + i * TPOP_ROW + 7, C_TEXT,
+            tl = surfer.label(CHORD_TYPES[i][0], TYPE_X + F(14),
+                              CPOP_Y + F(3) + i * TPOP_ROW + F(7), C_TEXT,
                               FONT_SMALL)
             tl.hidden = True
             roll.add(tl)
             typepop_lbls.append(tl)
-        prog_lbl = surfer.label("", PDD_X + 12,
-                                CH_Y + (PILL_H - 17) // 2, C_TEXT,
+        prog_lbl = surfer.label("", PDD_X + F(12),
+                                CH_Y + (PILL_H - sm_h) // 2, C_TEXT,
                                 FONT_SMALL)
         roll.add(prog_lbl)
         larrow_lbl = surfer.label(surfer.emoji("arrow_left"), 0,
-                                  CH_Y + (PILL_H - 22) // 2, C_TEXT,
+                                  CH_Y + (PILL_H - mid_h) // 2, C_TEXT,
                                   ui.FONT_MID)
         larrow_lbl.x_pos = PMIN_X + PMIN_W // 2 - larrow_lbl.w // 2
         roll.add(larrow_lbl)
         rarrow_lbl = surfer.label(surfer.emoji("arrow_right"), 0,
-                                  CH_Y + (PILL_H - 22) // 2, C_TEXT,
+                                  CH_Y + (PILL_H - mid_h) // 2, C_TEXT,
                                   ui.FONT_MID)
         rarrow_lbl.x_pos = PPLUS_X + PMIN_W // 2 - rarrow_lbl.w // 2
         roll.add(rarrow_lbl)
         progpop_lbls = []
         for i in range(len(PROGS)):
-            pgl = surfer.label(PROGS[i][0], PDD_X + 12,
-                               CPOP_Y + 3 + i * PPOP_ROW + 7, C_TEXT,
+            pgl = surfer.label(PROGS[i][0], PDD_X + F(12),
+                               CPOP_Y + F(3) + i * PPOP_ROW + F(7), C_TEXT,
                                FONT_SMALL)
             pgl.hidden = True
             roll.add(pgl)
@@ -1013,7 +1043,7 @@ class Pattern(ui.App):
             12px rows the text is bigger than the row: hidden."""
             zy = state["zy"]
             li = 0
-            if zy >= 12:
+            if zy >= F(12):
                 for r in range(vis_rows()):
                     p = state["view_top"] - r
                     if p % 12:
@@ -1023,7 +1053,7 @@ class Pattern(ui.App):
                     kl = key_lbls[li]
                     li += 1
                     kl.set_text(note_name(p))
-                    kl.y_pos = r * zy + max(0, (zy - 17) // 2)
+                    kl.y_pos = r * zy + max(0, (zy - sm_h) // 2)
                     kl.hidden = False
             for j in range(li, len(key_lbls)):
                 key_lbls[j].hidden = True
@@ -1038,18 +1068,20 @@ class Pattern(ui.App):
             sw = PILL_W // 3
             sx = PILL_X + seg * sw
             if seg == 0:
-                img.circle(PILL_X + rr, cy, rr - 3, C_PILL_ON)
-                img.fill(C_PILL_ON, PILL_X + rr, PILL_Y + 3,
-                         sw - rr, PILL_H - 6)
+                img.circle(PILL_X + rr, cy, rr - F(3), C_PILL_ON)
+                img.fill(C_PILL_ON, PILL_X + rr, PILL_Y + F(3),
+                         sw - rr, PILL_H - F(6))
             elif seg == 2:
-                img.circle(PILL_X + PILL_W - rr, cy, rr - 3, C_PILL_ON)
-                img.fill(C_PILL_ON, sx, PILL_Y + 3,
-                         sw - rr, PILL_H - 6)
+                img.circle(PILL_X + PILL_W - rr, cy, rr - F(3), C_PILL_ON)
+                img.fill(C_PILL_ON, sx, PILL_Y + F(3),
+                         sw - rr, PILL_H - F(6))
             else:
-                img.fill(C_PILL_ON, sx + 2, PILL_Y + 3, sw - 4, PILL_H - 6)
-            img.fill(C_PILL_DIV, PILL_X + sw, PILL_Y + 8, 1, PILL_H - 16)
-            img.fill(C_PILL_DIV, PILL_X + 2 * sw, PILL_Y + 8, 1,
-                     PILL_H - 16)
+                img.fill(C_PILL_ON, sx + F(2), PILL_Y + F(3), sw - F(4),
+                         PILL_H - F(6))
+            img.fill(C_PILL_DIV, PILL_X + sw, PILL_Y + F(8), 1,
+                     PILL_H - F(16))
+            img.fill(C_PILL_DIV, PILL_X + 2 * sw, PILL_Y + F(8), 1,
+                     PILL_H - F(16))
         def rpill(x, w, on):
             """One rounded pill plate at the chord row."""
             rr = PILL_H // 2
@@ -1058,10 +1090,10 @@ class Pattern(ui.App):
             img.circle(x + w - rr, cy, rr, C_PILL)
             img.fill(C_PILL, x + rr, CH_Y, w - 2 * rr, PILL_H)
             if on:
-                img.circle(x + rr, cy, rr - 3, C_PILL_ON)
-                img.circle(x + w - rr, cy, rr - 3, C_PILL_ON)
-                img.fill(C_PILL_ON, x + rr, CH_Y + 3, w - 2 * rr,
-                         PILL_H - 6)
+                img.circle(x + rr, cy, rr - F(3), C_PILL_ON)
+                img.circle(x + w - rr, cy, rr - F(3), C_PILL_ON)
+                img.fill(C_PILL_ON, x + rr, CH_Y + F(3), w - 2 * rr,
+                         PILL_H - F(6))
 
         def draw_chord_chrome():
             """PEN ONLY: the chord toggle, and while it is on the two
@@ -1077,27 +1109,27 @@ class Pattern(ui.App):
             rpill(PPLUS_X, PMIN_W, False)
             rpill(ROOT_X, ROOT_W, False)
             rpill(TYPE_X, TYPE_W, False)
-            img.fill(C_TEXT, PDD_X + PDD_W - 18, CH_Y + 21, 8, 2)
-            img.fill(C_TEXT, ROOT_X + ROOT_W - 20, CH_Y + 21, 8, 2)
-            img.fill(C_TEXT, TYPE_X + TYPE_W - 20, CH_Y + 21, 8, 2)
+            for cx_ in (PDD_X + PDD_W - F(18), ROOT_X + ROOT_W - F(20),
+                        TYPE_X + TYPE_W - F(20)):       # the carets
+                img.fill(C_TEXT, cx_, CH_Y + F(21), F(8), F(2))
             if chordui["pop"] == "prog":
                 img.fill(C_PILL, PDD_X, CPOP_Y, PDD_W,
-                         len(PROGS) * PPOP_ROW + 6)
-                img.fill(C_PILL_ON, PDD_X + 2,
-                         CPOP_Y + 3 + state["prog"] * PPOP_ROW,
-                         PDD_W - 4, PPOP_ROW - 2)
+                         len(PROGS) * PPOP_ROW + F(6))
+                img.fill(C_PILL_ON, PDD_X + F(2),
+                         CPOP_Y + F(3) + state["prog"] * PPOP_ROW,
+                         PDD_W - F(4), PPOP_ROW - F(2))
             if chordui["pop"] == "root":
                 img.fill(C_PILL, ROOT_X, CPOP_Y, ROOT_W,
-                         12 * CPOP_ROW + 6)
-                img.fill(C_PILL_ON, ROOT_X + 2,
-                         CPOP_Y + 3 + state["root"] * CPOP_ROW,
-                         ROOT_W - 4, CPOP_ROW - 2)
+                         12 * CPOP_ROW + F(6))
+                img.fill(C_PILL_ON, ROOT_X + F(2),
+                         CPOP_Y + F(3) + state["root"] * CPOP_ROW,
+                         ROOT_W - F(4), CPOP_ROW - F(2))
             elif chordui["pop"] == "type":
                 img.fill(C_PILL, TYPE_X, CPOP_Y, TYPE_W,
-                         len(CHORD_TYPES) * TPOP_ROW + 6)
-                img.fill(C_PILL_ON, TYPE_X + 2,
-                         CPOP_Y + 3 + state["ctype"] * TPOP_ROW,
-                         TYPE_W - 4, TPOP_ROW - 2)
+                         len(CHORD_TYPES) * TPOP_ROW + F(6))
+                img.fill(C_PILL_ON, TYPE_X + F(2),
+                         CPOP_Y + F(3) + state["ctype"] * TPOP_ROW,
+                         TYPE_W - F(4), TPOP_ROW - F(2))
 
         def draw_ctrl_chrome():
             """The control pill (one segment, selected = control mode),
@@ -1111,23 +1143,25 @@ class Pattern(ui.App):
             img.fill(C_PILL, CPILL_X + rr, PILL_Y, CPILL_W - 2 * rr,
                      PILL_H)
             if on:
-                img.circle(CPILL_X + rr, cy, rr - 3, C_PILL_ON)
-                img.circle(CPILL_X + CPILL_W - rr, cy, rr - 3, C_PILL_ON)
-                img.fill(C_PILL_ON, CPILL_X + rr, PILL_Y + 3,
-                         CPILL_W - 2 * rr, PILL_H - 6)
+                img.circle(CPILL_X + rr, cy, rr - F(3), C_PILL_ON)
+                img.circle(CPILL_X + CPILL_W - rr, cy, rr - F(3),
+                           C_PILL_ON)
+                img.fill(C_PILL_ON, CPILL_X + rr, PILL_Y + F(3),
+                         CPILL_W - 2 * rr, PILL_H - F(6))
             if not on:
                 return
             img.fill(C_PILL, PBTN_X, PBTN_Y, PBTN_W, PBTN_H)
-            img.fill(VOICE_COL[state["voice"]], PBTN_X, PBTN_Y, 4,
+            img.fill(VOICE_COL[state["voice"]], PBTN_X, PBTN_Y, F(4),
                      PBTN_H)                       # whose lane this is
-            img.fill(C_TEXT, PBTN_X + PBTN_W - 18, PBTN_Y + 13, 8, 2)
+            img.fill(C_TEXT, PBTN_X + PBTN_W - F(18), PBTN_Y + F(13),
+                     F(8), F(2))
             if ctrlui["pop"]:
                 img.fill(C_PILL, PBTN_X, POP_Y, PBTN_W, POP_H)
                 for i in range(len(PARAMS)):
                     if i == state["param"]:
-                        img.fill(C_PILL_ON, PBTN_X + 2,
-                                 POP_Y + 3 + i * POP_ROW, PBTN_W - 4,
-                                 POP_ROW - 2)
+                        img.fill(C_PILL_ON, PBTN_X + F(2),
+                                 POP_Y + F(3) + i * POP_ROW, PBTN_W - F(4),
+                                 POP_ROW - F(2))
 
         def draw_roll():
             vx = state["view_x"]
@@ -1139,6 +1173,8 @@ class Pattern(ui.App):
             # rows split at the length: normal lanes inside the loop,
             # dimmed past it (kept, not played — gamma9001's rule)
             w_in = min(max(L - vx, 0), vis_steps()) * zx
+            if L - vx > vis_steps():
+                w_in = GW          # ...through a partial last cell too
             img.fill(C_SEP, 0, 0, W, ROLL_H)
             for r in range(vis_rows()):
                 # a partial row at the split draws its visible sliver
@@ -1147,7 +1183,7 @@ class Pattern(ui.App):
                     break
                 black = (vt - r) % 12 in _BLACK
                 img.fill(C_KEYB if black else C_KEYW,
-                         0, r * zy, KEY_W - 2, rh)
+                         0, r * zy, KEY_W - F(2), rh)
                 if w_in:
                     img.fill(C_ROWB if black else C_ROWW,
                              KEY_W, r * zy, w_in, rh)
@@ -1158,13 +1194,13 @@ class Pattern(ui.App):
                 # the control graph: the bottom half, ALWAYS full height
                 # — zoom is horizontal-only down here. 0 at the floor,
                 # 127 at the split, quarter guides for the eye.
-                img.fill(C_KEYB, 0, PIANO_SPLIT, KEY_W - 2, GRAPH_H)
+                img.fill(C_KEYB, 0, PIANO_SPLIT, KEY_W - F(2), GRAPH_H)
                 if w_in:
                     img.fill(C_MAP_BG, KEY_W, PIANO_SPLIT, w_in, GRAPH_H)
                 if w_in < GW:
                     img.fill(C_MAP_OUT, KEY_W + w_in, PIANO_SPLIT,
                              GW - w_in, GRAPH_H)
-            for i in range(1, vis_steps()):
+            for i in range(1, vis_cols()):
                 s = vx + i
                 if s % 16 == 0:
                     c = C_BAR
@@ -1177,8 +1213,8 @@ class Pattern(ui.App):
                 for q in (1, 2, 3):        # 32 / 64 / 96 guides
                     img.fill(C_CELL, KEY_W,
                              ROLL_H - 1 - (GRAPH_H - 2) * q // 4, GW, 1)
-                img.fill(C_MARK, 0, PIANO_SPLIT - 2, W, 2)   # the split
-            if 0 < w_in < GW:
+                img.fill(C_MARK, 0, PIANO_SPLIT - F(2), W, F(2))  # split
+            if 0 < w_in < GW and L < NUM_STEPS:
                 # the loop point, at the roll's own zoom — the strip's
                 # capsule end tied to the columns it names
                 img.fill(C_TITLE, KEY_W + w_in - 1, 0, 1, ROLL_H)
@@ -1192,10 +1228,10 @@ class Pattern(ui.App):
             # with the row, and when the lanes would be under 2px they
             # collapse to overpainting — at that size you are looking
             # at shape, not voices.
-            if zy >= 24:
-                pad = 3
-            elif zy >= 14:
-                pad = 2
+            if zy >= F(24):
+                pad = F(3)
+            elif zy >= F(14):
+                pad = F(2)
             else:
                 pad = 1
             ih = zy - 1 - 2 * pad
@@ -1204,7 +1240,7 @@ class Pattern(ui.App):
                 r = vt - p
                 if r < 0 or r >= vis_rows():
                     continue
-                for cidx in range(max(s, vx), min(s + ln, vx + vis_steps())):
+                for cidx in range(max(s, vx), min(s + ln, vx + vis_cols())):
                     occ.setdefault((r, cidx), []).append((v, cidx == s))
             for (r, cidx), vs in occ.items():
                 vs.sort()
@@ -1224,7 +1260,7 @@ class Pattern(ui.App):
                              bx, ly, zx, hh)
                     if is_start:
                         img.fill(VOICE_DIM[v] if bright else C_SEP,
-                                 bx, ly, 2, hh)
+                                 bx, ly, F(2), hh)
             if state["ctrl"]:
                 # the selected voice's selected lane, a bar per set tick
                 # — an unset tick draws nothing, which is the point
@@ -1232,9 +1268,9 @@ class Pattern(ui.App):
                 if lane:
                     vsel = state["voice"]
                     for st, val in lane.items():
-                        if st < vx or st >= vx + vis_steps():
+                        if st < vx or st >= vx + vis_cols():
                             continue
-                        bh = 2 + (GRAPH_H - 4) * val // 127
+                        bh = F(2) + (GRAPH_H - F(4)) * val // 127
                         img.fill(VOICE_COL[vsel] if st < L
                                  else VOICE_DIM[vsel],
                                  KEY_W + (st - vx) * zx,
@@ -1313,9 +1349,9 @@ class Pattern(ui.App):
             if ctrlui["pop"]:
                 drag["mode"] = "pill"
                 if PBTN_X <= x < PBTN_X + PBTN_W and \
-                        POP_Y + 3 <= gy < POP_Y + 3 + \
+                        POP_Y + F(3) <= gy < POP_Y + F(3) + \
                         len(PARAMS) * POP_ROW:
-                    state["param"] = (gy - POP_Y - 3) // POP_ROW
+                    state["param"] = (gy - POP_Y - F(3)) // POP_ROW
                 ctrlui["pop"] = False
                 sync_ctrl_labels()
                 draw_roll()
@@ -1325,16 +1361,17 @@ class Pattern(ui.App):
                 drag["mode"] = "pill"
                 if chordui["pop"] == "root" and \
                         ROOT_X <= x < ROOT_X + ROOT_W and \
-                        CPOP_Y + 3 <= gy < CPOP_Y + 3 + 12 * CPOP_ROW:
-                    state["root"] = (gy - CPOP_Y - 3) // CPOP_ROW
+                        CPOP_Y + F(3) <= gy < CPOP_Y + F(3) + \
+                        12 * CPOP_ROW:
+                    state["root"] = (gy - CPOP_Y - F(3)) // CPOP_ROW
                     # a HAND-picked root is also the progression's KEY
                     state["key"] = state["root"]
                     state["pstep"] = -1
                 elif chordui["pop"] == "type" and \
                         TYPE_X <= x < TYPE_X + TYPE_W and \
-                        CPOP_Y + 3 <= gy < CPOP_Y + 3 + \
+                        CPOP_Y + F(3) <= gy < CPOP_Y + F(3) + \
                         len(CHORD_TYPES) * TPOP_ROW:
-                    state["ctype"] = (gy - CPOP_Y - 3) // TPOP_ROW
+                    state["ctype"] = (gy - CPOP_Y - F(3)) // TPOP_ROW
                     # a HAND-picked quality is also the key's MODE: C
                     # Minor here means the progression walks C minor
                     state["kmode"] = 1 if state["ctype"] in _MINORISH \
@@ -1342,9 +1379,9 @@ class Pattern(ui.App):
                     state["pstep"] = -1
                 elif chordui["pop"] == "prog" and \
                         PDD_X <= x < PDD_X + PDD_W and \
-                        CPOP_Y + 3 <= gy < CPOP_Y + 3 + \
+                        CPOP_Y + F(3) <= gy < CPOP_Y + F(3) + \
                         len(PROGS) * PPOP_ROW:
-                    state["prog"] = (gy - CPOP_Y - 3) // PPOP_ROW
+                    state["prog"] = (gy - CPOP_Y - F(3)) // PPOP_ROW
                     state["pstep"] = -1     # a fresh walk; -> starts it
                 chordui["pop"] = None
                 sync_chord_labels()
@@ -1446,6 +1483,8 @@ class Pattern(ui.App):
                 return
             p = state["view_top"] - row
             col = state["view_x"] + (x - KEY_W) // state["zx"]
+            if col >= NUM_STEPS:           # a partial cell past the end
+                return
             if state["tool"] == "trash":
                 # the SELECTED voice's note only: on a shared cell,
                 # trash with blue picked takes the blue and leaves the
@@ -1653,18 +1692,20 @@ class Pattern(ui.App):
         chooser_for = [0]
         chooser_title = [None]
         chooser_bar = [None, 0]
-        ROWH = 30
+        ROWH = F(30)
 
         def build_chooser():
-            chooser.add(surfer.rect(160, 30, 704, 508, C_PANEL))
-            title = surfer.label("pick a patch", 180, 42, C_TITLE, FONT_BIG)
+            cx = (W - F(704)) // 2        # 160 on the 1024 design
+            chooser.add(surfer.rect(cx, F(30), F(704), F(508), C_PANEL))
+            title = surfer.label("pick a patch", cx + F(20), F(42), C_TITLE,
+                                 FONT_BIG)
             chooser.add(title)
-            close = surfer.button(770, 40, 80, 30, "close")
+            close = surfer.button(cx + F(610), F(40), F(80), F(30), "close")
             chooser.add(close)
             close.callback = lambda _v: close_chooser()
-            lsv = surfer.scrollview(170, 118, 684, 410)
+            lsv = surfer.scrollview(cx + F(10), F(118), F(684), F(410))
             chooser.add(lsv)
-            lbar = surfer.scrollbar(846, 118, 410)
+            lbar = surfer.scrollbar(cx + F(686), F(118), F(410))
             chooser.add(lbar)
             lbar.callback = lambda pos: lsv.scroll_to(0, int(pos))
             chooser_bar[0] = (lbar, lsv)
@@ -1675,13 +1716,13 @@ class Pattern(ui.App):
                     hdr = ("Juno", "DX7", "extras")[
                         0 if idx == 0 else (1 if idx == 128 else 2)]
                     banks.append((hdr, y))
-                    lsv.add(surfer.label(hdr, 16, y + 8, C_TITLE,
+                    lsv.add(surfer.label(hdr, F(16), y + F(8), C_TITLE,
                                          FONT_SMALL))
                     y += ROWH
-                r = surfer.rect(8, y + 2, 650, ROWH - 4, C_LIST)
+                r = surfer.rect(F(8), y + F(2), F(650), ROWH - F(4), C_LIST)
                 lsv.add(r)
                 lb = surfer.label(patch_line(idx) + "  " + PNAMES[idx],
-                                  20, y + 8, C_TEXT, FONT_SMALL)
+                                  F(20), y + F(8), C_TEXT, FONT_SMALL)
                 lsv.add(lb)
 
                 def pick(i=idx):
@@ -1698,9 +1739,10 @@ class Pattern(ui.App):
                 tappable(lb, pick)    # the label eats the hit otherwise
                 y += ROWH
             chooser_bar[1] = y
-            bw = 684 // max(1, len(banks))
+            bw = F(684) // max(1, len(banks))
             for i, (bname, by) in enumerate(banks):
-                b = surfer.button(170 + i * bw, 82, bw - 6, 28, bname)
+                b = surfer.button(cx + F(10) + i * bw, F(82), bw - F(6),
+                                  F(28), bname)
                 chooser.add(b)
                 b.callback = lambda _v, yy=by: lsv.scroll_to(0, yy)
             return title
@@ -1718,35 +1760,37 @@ class Pattern(ui.App):
             chooser.detach()
 
         # ---------------- page 2: patterns + fx (gamma9001's layout)
-        page2 = surfer.group(0, 52)
+        page2 = surfer.group(0, F(52))
 
         def panel(x, w, title):
-            page2.add(surfer.rect(x, 0, w, H - 60, C_PANEL))
-            page2.add(surfer.label(title, x + 10, 8, C_TITLE, FONT_SMALL))
+            page2.add(surfer.rect(x, 0, w, H - F(60), C_PANEL))
+            page2.add(surfer.label(title, x + F(10), F(8), C_TITLE,
+                                   FONT_SMALL))
             return x
 
-        px = panel(8, 300, "pattern")
-        pat_mark = surfer.rect(px + 8, 38, 54, 32, C_SEL)
+        px = panel(F(8), F(300), "pattern")
+        pat_mark = surfer.rect(px + F(8), F(38), F(54), F(32), C_SEL)
         page2.add(pat_mark)
 
         def select_pattern(idx):
             state["pattern"] = idx
-            pat_mark.x_pos = px + 8 + (idx % 4) * 56
-            pat_mark.y_pos = 38 + (idx // 4) * 36
+            pat_mark.x_pos = px + F(8) + (idx % 4) * F(56)
+            pat_mark.y_pos = F(38) + (idx // 4) * F(36)
             len_redraw()           # the length is the pattern's own
             draw_roll()
             draw_map()
             snd_pattern()
 
         for i in range(NUM_PATTERNS):
-            b = surfer.button(px + 10 + (i % 4) * 56, 40 + (i // 4) * 36,
-                              50, 28, str(i + 1))
+            b = surfer.button(px + F(10) + (i % 4) * F(56),
+                              F(40) + (i // 4) * F(36), F(50), F(28),
+                              str(i + 1))
             page2.add(b)
             b.callback = lambda _v, idx=i: select_pattern(idx)
 
-        copy_b = surfer.button(px + 10, 196, 62, 26, "copy")
-        paste_b = surfer.button(px + 78, 196, 62, 26, "paste")
-        clear_b = surfer.button(px + 146, 196, 62, 26, "clear")
+        copy_b = surfer.button(px + F(10), F(196), F(62), F(26), "copy")
+        paste_b = surfer.button(px + F(78), F(196), F(62), F(26), "paste")
+        clear_b = surfer.button(px + F(146), F(196), F(62), F(26), "clear")
         for b in (copy_b, paste_b, clear_b):
             page2.add(b)
         clipboard = [[]]
@@ -1851,7 +1895,7 @@ class Pattern(ui.App):
             exp_say("exported - import %s; %s.start()" % (nm, nm))
 
         def build_export():
-            pw, ph = 560, 250
+            pw, ph = F(560), F(250)
             exx = (W - pw) // 2
             exy = (H - ph) // 2
             scrim = surfer.group(0, 0)
@@ -1863,37 +1907,44 @@ class Pattern(ui.App):
             scrim.on_touch = scrim_touch
             g = surfer.group(exx, exy)
             g.add(surfer.rect(0, 0, pw, ph, C_TOP))
-            g.add(surfer.rect(2, 2, pw - 4, ph - 4, C_PANEL))
-            g.add(surfer.label("export the song as python", 14, 10,
+            g.add(surfer.rect(F(2), F(2), pw - F(4), ph - F(4), C_PANEL))
+            g.add(surfer.label("export the song as python", F(14), F(10),
                                C_TITLE, FONT_BIG))
-            g.add(surfer.label("name", 14, 64, C_DIM, FONT_SMALL))
-            g.add(surfer.rect(84, 56, pw - 98, 34, C_LIST))
-            ti = surfer.textinput(92, 62, pw - 114, C_TEXT, ui.FONT_MID)
+            g.add(surfer.label("name", F(14), F(64), C_DIM, FONT_SMALL))
+            g.add(surfer.rect(F(84), F(56), pw - F(98), F(34), C_LIST))
+            ti = surfer.textinput(F(92), F(62), pw - F(114), C_TEXT,
+                                  ui.FONT_MID)
             ti.text = "tune"
             g.add(ti)
             export_view["name_ti"] = ti
-            g.add(surfer.label("into", 14, 120, C_DIM, FONT_SMALL))
-            exp_where[0] = surfer.label("", 84, 120, C_DIM, FONT_SMALL)
+            g.add(surfer.label("into", F(14), F(120), C_DIM, FONT_SMALL))
+            exp_where[0] = surfer.label("", F(84), F(120), C_DIM,
+                                        FONT_SMALL)
             g.add(exp_where[0])
-            fold = surfer.button(84, 146, 150, 36, "folder...")
+            fold = surfer.button(F(84), F(146), F(150), F(36), "folder...")
             fold.callback = lambda _v: ui.pick(
                 set_export_dir, title="Export into which folder?",
                 ok="Export here", exts=(), dirs=True,
                 start=export_view["dir"])
             g.add(fold)
-            exp_note[0] = surfer.label("", 14, ph - 44, C_VAL, FONT_SMALL)
+            exp_note[0] = surfer.label("", F(14), ph - F(44), C_VAL,
+                                       FONT_SMALL)
             g.add(exp_note[0])
-            go = surfer.button(pw - 244, ph - 48, 110, 36, "export")
+            go = surfer.button(pw - F(244), ph - F(48), F(110), F(36),
+                               "export")
             go.callback = lambda _v: export_go()
             g.add(go)
-            cn = surfer.button(pw - 124, ph - 48, 110, 36, "close")
+            cn = surfer.button(pw - F(124), ph - F(48), F(110), F(36),
+                               "close")
             cn.callback = lambda _v: close_export()
             g.add(cn)
             export_view["layout"].update({
-                "name": (exx + 84, exy + 56, pw - 98, 34),
-                "folder": (exx + 84, exy + 146, 150, 36),
-                "export": (exx + pw - 244, exy + ph - 48, 110, 36),
-                "close": (exx + pw - 124, exy + ph - 48, 110, 36)})
+                "name": (exx + F(84), exy + F(56), pw - F(98), F(34)),
+                "folder": (exx + F(84), exy + F(146), F(150), F(36)),
+                "export": (exx + pw - F(244), exy + ph - F(48), F(110),
+                           F(36)),
+                "close": (exx + pw - F(124), exy + ph - F(48), F(110),
+                          F(36))})
             exp_parts.append(scrim)
             exp_parts.append(g)
 
@@ -1915,13 +1966,14 @@ class Pattern(ui.App):
             for n in exp_parts:
                 root.add(n)
 
-        exp_b = surfer.button(px + 214, 196, 62, 26, "export")
+        exp_b = surfer.button(px + F(214), F(196), F(62), F(26), "export")
         page2.add(exp_b)
         exp_b.callback = lambda _v: open_export()
-        export_view["layout"]["button"] = (px + 214, 52 + 196, 62, 26)
+        export_view["layout"]["button"] = (px + F(214), F(52) + F(196),
+                                           F(62), F(26))
         # import: the other direction of the same file, through the one
         # picker. load_song is defined by the time a finger gets here.
-        imp_b = surfer.button(px + 10, 228, 62, 26, "import")
+        imp_b = surfer.button(px + F(10), F(228), F(62), F(26), "import")
         page2.add(imp_b)
         imp_b.callback = lambda _v: ui.pick(
             load_song, title="Import a song", ok="Import", exts=(".py",))
@@ -1929,7 +1981,7 @@ class Pattern(ui.App):
         # editor's bargain with pye's prompts, one field wide
         root.holds_quit_key = lambda: export_view["open"]
 
-        px = panel(320, 560, "effects")
+        px = panel(F(320), F(560), "effects")
         fx_defs = [
             ("Reverb", "reverb", 0.0, 1.0, 0.0, lambda v: "%.2f" % v),
             ("Livens", "liveness", 0.0, 1.0, 0.85, lambda v: "%.2f" % v),
@@ -1951,16 +2003,16 @@ class Pattern(ui.App):
             snd_fx()
 
         for i, (name, key, lo, hi, dv, fmt) in enumerate(fx_defs):
-            kx = px + 44 + (i % 5) * 104
-            ky = 40 + (i // 5) * 104
+            kx = px + F(44) + (i % 5) * F(104)
+            ky = F(40) + (i // 5) * F(104)
             fx_knobs[key] = GKnob(page2, kx, ky, name, lo, hi, dv, fmt,
                                   lambda v, k=key: fx_changed(k, v))
 
         ECHO_SYNCS = [("1/4", 1), ("1/8", 2), ("1/16", 4), ("1/32", 8)]
-        sync_mark = surfer.rect(px + 40, 252, 62, 30, C_MARK)
+        sync_mark = surfer.rect(px + F(40), F(252), F(62), F(30), C_MARK)
         sync_mark.hidden = True
         page2.add(sync_mark)
-        page2.add(surfer.label("echo sync", px + 320, 260, C_DIM,
+        page2.add(surfer.label("echo sync", px + F(320), F(260), C_DIM,
                                FONT_SMALL))
 
         def echo_sync_ms(div):
@@ -1973,7 +2025,7 @@ class Pattern(ui.App):
                 return
             for i, (_lbl, d) in enumerate(ECHO_SYNCS):
                 if d == div:
-                    sync_mark.x_pos = px + 40 + i * 70
+                    sync_mark.x_pos = px + F(40) + i * F(70)
                     sync_mark.hidden = False
             state["fx"]["echoDelay"] = echo_sync_ms(div)
             fx_knobs["echoDelay"].set(state["fx"]["echoDelay"], fire=False)
@@ -1984,19 +2036,20 @@ class Pattern(ui.App):
                 set_echo_sync(state["fx"]["echoSync"])
 
         for i, (lbl, div) in enumerate(ECHO_SYNCS):
-            b = surfer.button(px + 42 + i * 70, 254, 58, 26, lbl)
+            b = surfer.button(px + F(42) + i * F(70), F(254), F(58), F(26),
+                              lbl)
             page2.add(b)
             b.callback = lambda _v, d=div: set_echo_sync(
                 None if state["fx"]["echoSync"] == d else d)
 
-        px = panel(900, 116, "global")
+        px = panel(F(900), F(116), "global")
 
         def master_changed(v):
             # pattern's own level in the mix — its bus, not the
             # machine's master, so the rest of the machine is untouched
             state["master"] = v
             snd.volume(v)
-        vol_knob = GKnob(page2, px + 40, 44, "Volume", 0.0, 10.0, 1.0,
+        vol_knob = GKnob(page2, px + F(40), F(44), "Volume", 0.0, 10.0, 1.0,
                          lambda v: "%.1f" % v, master_changed)
 
         # ---------------- import: a song .py read back in
@@ -2156,7 +2209,7 @@ class Pattern(ui.App):
             if col == last_ph[0] and vx == last_ph[1] and zx == last_ph[2]:
                 return
             last_ph[0], last_ph[1], last_ph[2] = col, vx, zx
-            if vx <= col < vx + vis_steps():
+            if vx <= col < vx + vis_cols():
                 ph.x_pos = KEY_W + (col - vx) * zx
                 ph.hidden = False
             else:
@@ -2211,7 +2264,7 @@ class Pattern(ui.App):
                 bpm.set(state["bpm"], fire=False)
             if chooser_bar[0] is not None and chooser_title[0] is not None:
                 cbar, csv = chooser_bar[0]
-                cbar.set_range(chooser_bar[1], 410, csv.scroll_offset()[1])
+                cbar.set_range(chooser_bar[1], F(410), csv.scroll_offset()[1])
             if state["playing"]:
                 # the loop is the pattern's LENGTH, not 64: the events
                 # were written with that period, so the playhead has to

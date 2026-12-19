@@ -94,6 +94,7 @@ except ImportError:
     c_amy = None
 
 W, H = ui.W, ui.APP_H
+F = ui.fit        # a length from the 1024x546 layout, on this screen
 C_BG = surfer.rgb(18, 20, 26)
 C_HEAD = surfer.rgb(120, 200, 255)
 C_INK = surfer.rgb(228, 230, 236)
@@ -121,8 +122,8 @@ MAX_ROWS = 200                   # kept in memory; the grid shows the tail
 CLOSE_FRAMES = 6                 # ~100 ms: a press missing a stamp by then is partial
 HEAR = ("both", "midi only", "cv only", "neither")
 
-BTN_Y = 60
-BTN_H = 40
+BTN_Y = F(60)
+BTN_H = F(40)
 
 
 def _ms(us):
@@ -132,10 +133,10 @@ def _ms(us):
 class Cvbench(ui.App):
     def build(self):
         self.ui.add(surfer.rect(0, 0, W, H, C_BG))
-        self.ui.add(surfer.label("cvbench", 16, 10, C_HEAD, ui.FONT_BIG))
+        self.ui.add(surfer.label("cvbench", F(16), F(10), C_HEAD, ui.FONT_BIG))
         self.ui.add(surfer.label("gate in + CV in 1 playing a synth, timed "
                                  "against the same key over USB MIDI",
-                                 190, 22, C_DIM, ui.FONT_SMALL))
+                                 F(190), F(22), C_DIM, ui.FONT_SMALL))
 
         self.err = None
         saved = self.ui.load_data({})
@@ -157,7 +158,7 @@ class Cvbench(ui.App):
         self.midi = None
         self.cv = None
 
-        x = 16
+        x = F(16)
         for legend, fn in (("hear", self._hear),
                            ("echo out", self._echo),
                            ("oct -", lambda: self._offset(-12)),
@@ -166,19 +167,19 @@ class Cvbench(ui.App):
                            ("semi +", lambda: self._offset(1)),
                            ("cal", self._calibrate),
                            ("clear", self._clear)):
-            b = surfer.button(x, BTN_Y, 96, BTN_H, legend)
+            b = surfer.button(x, BTN_Y, F(96), BTN_H, legend)
             b.callback = (lambda f: (lambda _v: f()))(fn)
             self.ui.add(b)
-            x += 106
+            x += F(106)
         # a button's legend is baked, so what `hear` picked is a label
-        self.hear_lbl = surfer.label("hearing: both", x + 8, BTN_Y + 11,
+        self.hear_lbl = surfer.label("hearing: both", x + F(8), BTN_Y + F(11),
                                      C_INK, ui.FONT_MID)
         self.ui.add(self.hear_lbl)
         self.dirty = True
 
         cell = surfer.font(ui.FONT_MONO)
         self.cols = W // cell.cell_w
-        top = BTN_Y + BTN_H + 12
+        top = BTN_Y + BTN_H + F(12)
         self.grows = (H - top) // cell.cell_h
         self.grid = surfer.textgrid(self.cols, self.grows, C_INK, C_GRID_BG,
                                     ui.FONT_MONO)

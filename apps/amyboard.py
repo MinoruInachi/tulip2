@@ -79,6 +79,7 @@ import synth
 import ui
 
 W, H = ui.W, ui.APP_H
+F = ui.fit          # a length from the 1024x546 layout, on this screen
 
 # ---- the wire table, from amyboardweb's amy_parameters.js ----
 # The K257 patch's own convention for which osc is which.
@@ -163,7 +164,7 @@ TAP_TOP = 0.34          # the top third of a knob opens its settings
 # only one, and why the box is the full width of the cell rather than
 # the width of the word. It stops exactly where the knob starts: two
 # pixels of overlap would put a dead band on the knob's own rim.
-LABEL_HIT_H = 20
+LABEL_HIT_H = F(20)
 
 # where each section lives, and the colour its knobs wear. The hues are
 # the web editor's section backgrounds, brought up to something that
@@ -196,14 +197,15 @@ C_DIM = surfer.rgb(150, 155, 168)
 C_WELL = surfer.rgb(12, 13, 17)
 
 # ---- geometry ----
-BAR_H = 52
-GRP_W, GRP_H = 500, 138
-GRP_GAP = 6
+BAR_H = F(52)
+GRP_W, GRP_H = F(500), F(138)
+GRP_GAP = F(6)
 GRID_X = (W - GRP_W * 2 - GRP_GAP) // 2
-GRID_Y = BAR_H + 6
-TITLE_H = 20
-KNOB_PX = 64
-CELL_W = 100
+GRID_Y = BAR_H + F(6)
+TITLE_H = F(20)
+KNOB_PX = 64            # the art: surfer bakes 40 and 64, nothing between
+KNOB_SLOT = F(64)       # ...and the room it gets, the art centred in it
+CELL_W = F(100)
 
 
 def _panel(section, cols):
@@ -288,7 +290,7 @@ class _KnobCC:
     you want and having it claim the next CC that moves is how this is
     actually used."""
 
-    W_, H_ = 460, 208
+    W_, H_ = F(460), F(208)
 
     def __init__(self, parent, assign, clear):
         self.assign = assign
@@ -307,35 +309,41 @@ class _KnobCC:
         self.g.add(scrim)
         self.g.add(surfer.rect(x - 2, y - 2, self.W_ + 4, self.H_ + 4, C_DIM))
         self.g.add(surfer.rect(x, y, self.W_, self.H_, C_BAR))
-        self.title = surfer.label("", x + 16, y + 12, C_INK, ui.FONT_MID)
+        self.title = surfer.label("", x + F(16), y + F(12), C_INK,
+                                  ui.FONT_MID)
         self.g.add(self.title)
-        self.range = surfer.label("", x + 16, y + 42, C_DIM, ui.FONT_SMALL)
+        self.range = surfer.label("", x + F(16), y + F(42), C_DIM,
+                                  ui.FONT_SMALL)
         self.g.add(self.range)
 
-        self.g.add(surfer.label("MIDI CC", x + 16, y + 78, C_DIM,
+        self.g.add(surfer.label("MIDI CC", x + F(16), y + F(78), C_DIM,
                                 ui.FONT_SMALL))
-        self.g.add(surfer.rect(x + 84, y + 72, 70, 26, C_WELL))
-        self.ccl = surfer.label("", x + 100, y + 77, C_INK, ui.FONT_MID)
+        self.g.add(surfer.rect(x + F(84), y + F(72), F(70), F(26), C_WELL))
+        self.ccl = surfer.label("", x + F(100), y + F(77), C_INK,
+                                ui.FONT_MID)
         self.g.add(self.ccl)
-        dn = surfer.button(x + 164, y + 71, 36, 28, "-")
-        up = surfer.button(x + 204, y + 71, 36, 28, "+")
+        dn = surfer.button(x + F(164), y + F(71), F(36), F(28), "-")
+        up = surfer.button(x + F(204), y + F(71), F(36), F(28), "+")
         self.g.add(dn)
         self.g.add(up)
         dn.callback = lambda _v: self.nudge(-1)
         up.callback = lambda _v: self.nudge(1)
-        self.learn_b = surfer.button(x + 252, y + 71, 90, 28, "Learn")
+        self.learn_b = surfer.button(x + F(252), y + F(71), F(90), F(28),
+                                     "Learn")
         self.g.add(self.learn_b)
         self.learn_b.callback = lambda _v: self.learn()
-        none_b = surfer.button(x + 350, y + 71, 90, 28, "None")
+        none_b = surfer.button(x + F(350), y + F(71), F(90), F(28), "None")
         self.g.add(none_b)
         none_b.callback = lambda _v: self.set_cc(None)
 
-        self.chl = surfer.label("", x + 84, y + 104, C_DIM, ui.FONT_SMALL)
+        self.chl = surfer.label("", x + F(84), y + F(104), C_DIM,
+                                ui.FONT_SMALL)
         self.g.add(self.chl)
-        self.hint = surfer.label("", x + 16, y + 132, C_DIM, ui.FONT_SMALL)
+        self.hint = surfer.label("", x + F(16), y + F(132), C_DIM,
+                                 ui.FONT_SMALL)
         self.g.add(self.hint)
-        close = surfer.button(x + self.W_ - 104, y + self.H_ - 44, 90, 32,
-                              "Close")
+        close = surfer.button(x + self.W_ - F(104), y + self.H_ - F(44),
+                              F(90), F(32), "Close")
         self.g.add(close)
         close.callback = lambda _v: self.close()
 
@@ -437,14 +445,14 @@ class _Presets:
     background never sees a tap that landed on the text. That mistake has
     been made in three files in this repo already."""
 
-    ROW_H = 34
+    ROW_H = F(34)
     ROWS = 11
-    W_ = 420
+    W_ = F(420)
 
     def __init__(self, parent, on_pick):
         self.on_pick = on_pick
         self.up = False
-        h = 34 + self.ROWS * self.ROW_H + 46
+        h = F(34) + self.ROWS * self.ROW_H + F(46)
         x = (W - self.W_) // 2
         y = (H - h) // 2
         self.g = surfer.group(0, 0)
@@ -456,12 +464,13 @@ class _Presets:
         self.g.add(scrim)
         self.g.add(surfer.rect(x - 2, y - 2, self.W_ + 4, h + 4, C_DIM))
         self.g.add(surfer.rect(x, y, self.W_, h, C_BAR))
-        self.g.add(surfer.label("Juno-6 presets", x + 12, y + 9, C_INK,
+        self.g.add(surfer.label("Juno-6 presets", x + F(12), y + F(9), C_INK,
                                 ui.FONT_MID))
-        self.rows = surfer.scrollview(x + 8, y + 34, self.W_ - 16,
+        self.rows = surfer.scrollview(x + F(8), y + F(34), self.W_ - F(16),
                                       self.ROWS * self.ROW_H)
         self.g.add(self.rows)
-        b = surfer.button(x + self.W_ - 96, y + h - 38, 84, 30, "Cancel")
+        b = surfer.button(x + self.W_ - F(96), y + h - F(38), F(84), F(30),
+                          "Cancel")
         self.g.add(b)
         b.callback = lambda _v: self.close()
         self.built = False
@@ -470,11 +479,13 @@ class _Presets:
         yy = 0
         for num, nm in juno_names():
             row = surfer.group(0, yy)
-            row.set_clip(self.W_ - 20, self.ROW_H)
+            row.set_clip(self.W_ - F(20), self.ROW_H)
             self.rows.add(row)
-            row.add(surfer.rect(0, 0, self.W_ - 20, self.ROW_H - 2, C_WELL))
-            row.add(surfer.label("%3d" % num, 8, 9, C_DIM, ui.FONT_SMALL))
-            row.add(surfer.label(nm, 46, 9, C_INK, ui.FONT_SMALL))
+            row.add(surfer.rect(0, 0, self.W_ - F(20), self.ROW_H - 2,
+                                C_WELL))
+            row.add(surfer.label("%3d" % num, F(8), F(9), C_DIM,
+                                 ui.FONT_SMALL))
+            row.add(surfer.label(nm, F(46), F(9), C_INK, ui.FONT_SMALL))
             self._tap(row, num)
             yy += self.ROW_H
         self.built = True
@@ -565,8 +576,9 @@ class Amyboard(ui.App):
                 gx = GRID_X + col * (GRP_W + GRP_GAP)
                 gy = GRID_Y + row * (GRP_H + GRP_GAP)
                 g.add(surfer.rect(gx, gy, GRP_W, GRP_H, _panel(section, 0)))
-                g.add(surfer.rect(gx + 4, gy + 4, GRP_W - 8, TITLE_H, C_TITLE))
-                t = surfer.label(section, 0, gy + 7, C_INK, ui.FONT_SMALL)
+                g.add(surfer.rect(gx + F(4), gy + F(4), GRP_W - F(8), TITLE_H,
+                                  C_TITLE))
+                t = surfer.label(section, 0, gy + F(7), C_INK, ui.FONT_SMALL)
                 # centred by MEASURING: a label knows its own width once
                 # built, and estimating px-per-glyph drifts the moment the
                 # house font changes (CLAUDE.md, Fonts).
@@ -594,17 +606,18 @@ class Amyboard(ui.App):
                 # what you can hit should be bigger than what you can see —
                 # the name is 8px of glyph in a 62px cell and aiming at it is
                 # not the point of it being tappable.
-                lg = surfer.group(cx, gy + TITLE_H + 4)
+                lg = surfer.group(cx, gy + TITLE_H + F(4))
                 lg.set_clip(CELL_W, LABEL_HIT_H)
                 g.add(lg)
-                lab = surfer.label(nm, 0, 4, C_DIM, ui.FONT_SMALL)
+                lab = surfer.label(nm, 0, F(4), C_DIM, ui.FONT_SMALL)
                 lab.x_pos = (CELL_W - lab.w) // 2
                 lg.add(lab)
-                ky = gy + TITLE_H + 24
+                ky = gy + TITLE_H + F(24)
                 if log is None:
                     build_wave(g, section, nm, wire, cx, ky, dflt)
                     continue
-                k = surfer.knob(cx + (CELL_W - KNOB_PX) // 2, ky, KNOB_PX)
+                k = surfer.knob(cx + (CELL_W - KNOB_PX) // 2,
+                                ky + (KNOB_SLOT - KNOB_PX) // 2, KNOB_PX)
                 k.color = hue
                 g.add(k)
                 knobs[(section, nm)] = k
@@ -636,9 +649,11 @@ class Amyboard(ui.App):
                 vals[key(self.chan, section, nm)] = v0
                 # the readout, in a well the way the web editor's number
                 # boxes are — read-only until the type-a-number popups land
-                ry = ky + KNOB_PX + 4
-                g.add(surfer.rect(cx + 12, ry, CELL_W - 24, 18, C_WELL))
-                out = surfer.label(fmt(dflt), 0, ry + 3, C_INK, ui.FONT_SMALL)
+                ry = ky + KNOB_SLOT + F(4)
+                g.add(surfer.rect(cx + F(12), ry, CELL_W - F(24), F(18),
+                                  C_WELL))
+                out = surfer.label(fmt(dflt), 0, ry + F(3), C_INK,
+                                   ui.FONT_SMALL)
                 out.x_pos = cx + CELL_W // 2 - out.w // 2
                 g.add(out)
                 readouts[(section, nm)] = (out, cx)
@@ -654,7 +669,8 @@ class Amyboard(ui.App):
             up/down spinner: nine waves is a long way to walk one press at a
             time, and the name has to be READABLE — a selector knob reports
             an index and draws no text at all."""
-            d = surfer.dropdown(cx + 6, ky + 14, CELL_W - 12, list(WAVES))
+            d = surfer.dropdown(cx + F(6), ky + F(14), CELL_W - F(12),
+                                list(WAVES))
             g.add(d)
             try:
                 idx = list(WAVE_VALUES).index(dflt)
@@ -715,46 +731,51 @@ class Amyboard(ui.App):
         pages.append(("World", world_g))
 
         # ---- the bar
-        x = 8
-        chan_dd = surfer.dropdown(x, 12, 110,
+        x = F(8)
+        chan_dd = surfer.dropdown(x, F(12), F(110),
                                   ["Channel %d" % (i + 1) for i in range(CHANNELS)])
         self.ui.add(chan_dd)
-        x += 118
-        act = surfer.checkbox(x, 13)
+        x += F(118)
+        kc = (F(28) - 28) // 2      # the fixed box, centred in its slot
+        act = surfer.checkbox(x + kc, F(13) + kc)
         self.ui.add(act)
         act.value = True
-        self.ui.add(surfer.label("Active", x + 32, 19, C_INK, ui.FONT_SMALL))
-        x += 92
-        preset_b = surfer.button(x, 12, 104, 28, "Load Preset")
+        self.ui.add(surfer.label("Active", x + F(32), F(19), C_INK,
+                                 ui.FONT_SMALL))
+        x += F(92)
+        preset_b = surfer.button(x, F(12), F(104), F(28), "Load Preset")
         self.ui.add(preset_b)
-        x += 112
-        clear_b = surfer.button(x, 12, 60, 28, "Clear")
+        x += F(112)
+        clear_b = surfer.button(x, F(12), F(60), F(28), "Clear")
         self.ui.add(clear_b)
-        x += 68
-        self.ui.add(surfer.label("Level", x, 19, C_DIM, ui.FONT_SMALL))
+        x += F(68)
+        self.ui.add(surfer.label("Level", x, F(19), C_DIM, ui.FONT_SMALL))
         # 40, not 32: the track art is 36 tall and the fader cap lying down
         # is 30, so anything shorter squeezes the 9-patch and clips the cap.
         # The bar grew to 52 to hold it.
-        lvl = surfer.slider(x + 40, 6, 150, 40)
+        lvl = surfer.slider(x + F(40), F(6), F(150), F(40))
         self.ui.add(lvl)
         lvl.color = surfer.rgb(210, 214, 226)
-        x += 200
-        self.ui.add(surfer.label("Bus", x, 19, C_DIM, ui.FONT_SMALL))
-        bus_dd = surfer.dropdown(x + 30, 12, 62, [str(i) for i in range(BUSES)])
+        x += F(200)
+        self.ui.add(surfer.label("Bus", x, F(19), C_DIM, ui.FONT_SMALL))
+        bus_dd = surfer.dropdown(x + F(30), F(12), F(62),
+                                 [str(i) for i in range(BUSES)])
         self.ui.add(bus_dd)
 
         # The bus's master level, on the FX page where the web editor puts
         # it — the FX column's header. It is the bus's mixdown gain, not the
         # channel's, which is why it does not live in the channel strip.
         fx_page = pages[1][1]
-        fxy = GRID_Y + 2 * (GRP_H + GRP_GAP) + 10
-        fx_page.add(surfer.label("FX", GRID_X + 8, fxy + 8, C_INK, ui.FONT_MID))
-        fx_page.add(surfer.label("Level", GRID_X + 44, fxy + 10, C_DIM,
+        fxy = GRID_Y + 2 * (GRP_H + GRP_GAP) + F(10)
+        fx_page.add(surfer.label("FX", GRID_X + F(8), fxy + F(8), C_INK,
+                                 ui.FONT_MID))
+        fx_page.add(surfer.label("Level", GRID_X + F(44), fxy + F(10), C_DIM,
                                  ui.FONT_SMALL))
-        fxl = surfer.slider(GRID_X + 92, fxy, 220, 40)
+        fxl = surfer.slider(GRID_X + F(92), fxy, F(220), F(40))
         fx_page.add(fxl)
         fxl.color = surfer.rgb(210, 214, 226)
-        fx_out = surfer.label("", GRID_X + 324, fxy + 10, C_INK, ui.FONT_SMALL)
+        fx_out = surfer.label("", GRID_X + F(324), fxy + F(10), C_INK,
+                              ui.FONT_SMALL)
         fx_page.add(fx_out)
 
         def set_bus_level(v):
@@ -773,9 +794,9 @@ class Amyboard(ui.App):
         # PAGES: World is built beside them rather than out of the knob
         # table, so the count that matters is how many there ARE.
         page_bs = []
-        px = W - 8 - len(pages) * 76
+        px = W - F(8) - len(pages) * F(76)
         for i, (nm, _g) in enumerate(pages):
-            b = surfer.button(px + i * 76, 12, 70, 28, nm)
+            b = surfer.button(px + i * F(76), F(12), F(70), F(28), nm)
             self.ui.add(b)
             page_bs.append(b)
 
