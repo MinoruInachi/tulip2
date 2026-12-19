@@ -194,8 +194,17 @@ def _board():
     None where there is no board (desktop, web)."""
     try:
         import c_amy
-        return c_amy.pins().get("board")
+        b = c_amy.pins().get("board")
+        if b:
+            return b
     except Exception:           # noqa: BLE001 — no c_amy, or no pins()
+        pass
+    # the desktop has no board; TULIP_BOARD=TAB5 beside TULIP_SCREEN and
+    # TULIP_DPI pretends to be one, the way those two pretend a screen
+    try:
+        import os
+        return os.getenv("TULIP_BOARD")
+    except Exception:           # noqa: BLE001 — os.getenv is unix-only
         return None
 
 
@@ -213,6 +222,77 @@ BAR_H = px(_BAR_PT.get(_board(), 54))
 # target, so this is simply what is left. Apps lay out against it and
 # need know nothing else.
 APP_H = H - BAR_H
+
+# ---- FIT: an app laid out for 1024x546, on a bigger screen -----------
+#
+# Every app here was laid out by eye on the 7" panel: 1024 wide, 546 of
+# app above the bar. SCALE (above) cannot carry that layout anywhere,
+# because it is a statement about FINGERS: the Tab5's 1280x720 is 294 dpi,
+# SCALE 1.75, and a 1024-wide design at 1.75 is 1792 px. What a design in
+# pixels wants on a bigger screen is the other number -- how much bigger
+# the ROOM is -- so the panel that filled the 7" fills this one too, with
+# its parts the same fraction of it instead of a 1024x546 island in the
+# top-left corner and a fifth of the glass left empty.
+#
+#   1024x600 (546 of app)          1.0   unchanged, by construction
+#   1280x720 (657 of app, Tab5)    1.2   min(1.25, 1.203)
+#   1920x480, a phone              1.0   never SHRINK: under 1.0 a
+#                                        layout is a different design
+#
+# Quantised DOWN to a twentieth, so the room is never overfilled and two
+# things sized off one constant cannot round a pixel apart.
+#
+#   ui.fit(396)       a coordinate or a size from the 1024 design
+#   ui.face(name)     the face that is the same size at FIT
+#
+# fit(n) is n exactly at FIT 1.0, which is the contract every app leans
+# on: a 1024x600 machine draws the same pixels it always did.
+DESIGN_W, DESIGN_H = 1024, 546
+FIT = max(1.0, int(min(W / DESIGN_W, APP_H / DESIGN_H) * 20) / 20.0)
+
+
+def fit(n):
+    """A length from the 1024x546 design, on this screen. Rounded half
+    away from zero, so fit(-n) == -fit(n)."""
+    if FIT == 1.0:
+        return int(n)
+    v = n * FIT
+    return int(v + 0.5) if v >= 0 else -int(-v + 0.5)
+
+
+# Faces come in a few sizes and nothing in between, so a face is matched
+# by LINE HEIGHT (what a layout reserves for it) to the nearest one in
+# the same family. Measured off surfer's registry: a ui16 line is 22 px,
+# and 22 x 1.2 is 26.4, which is nearer ui16's 22 than ui23's 32 -- so at
+# FIT 1.2 ui12 -> ui16, ui16 stays, ui28 -> ui36. A face in no family
+# here (the bitmap monos, whose cell IS the layout) is left alone.
+_FACE_FAMILIES = (
+    (("ui12", 17), ("ui16", 22), ("ui23", 32), ("ui28", 38), ("ui36", 48),
+     ("ui48", 65)),
+    (("helvR08", 12), ("helvR10", 16), ("helvR12", 18), ("helvR14", 20),
+     ("helvR18", 27), ("helvR24", 35)),
+    (("helvB08", 12), ("helvB10", 16), ("helvB12", 18), ("helvB14", 21),
+     ("helvB18", 27), ("helvB24", 35)),
+    (("ncenR08", 12), ("ncenR10", 16), ("ncenR12", 17), ("ncenR14", 20),
+     ("ncenR18", 26), ("ncenR24", 36)),
+    (("kpixel16", 12), ("kpixel32", 24), ("kpixel48", 36), ("kpixel64", 48)),
+    (("kmini16", 20), ("kmini32", 40)),
+)
+
+
+def face(name, k=None):
+    """The face in `name`'s family nearest `name`'s size times FIT (or
+    times `k`). `name` itself where FIT is 1.0 or it has no family."""
+    k = FIT if k is None else k
+    if k == 1.0 or not name:
+        return name
+    for fam in _FACE_FAMILIES:
+        for n, lh in fam:
+            if n == name:
+                want = lh * k
+                best = min(fam, key=lambda e: (abs(e[1] - want), e[1]))
+                return best[0]
+    return name
 
 # What the host loop paces itself to when no app has asked for something
 # else. NOT a preference: surfer.frame_rate(0) means UNCAPPED, and with
@@ -475,6 +555,45 @@ C_ROW = surfer.rgb(23, 16, 43)
 # ...and the user can change them: prefs holds what they picked (and the
 # same defaults), read from their own file at boot. tulip.py loads it
 # before anything draws.
+#
+# ON A SCREEN WITH ROOM (FIT > 1) THE DEFAULTS GROW WITH THE LAYOUT:
+# ui12/ui16/ui28 become face()'s answer (ui16/ui16/ui36 at 1.2). A slot
+# that still holds the 1024 default is read as "the default" -- prefs
+# saves every key, so a machine that ever pressed save holds "ui12"
+# without anybody having CHOSEN it -- and anything else is a choice and
+# stays. prefs.DEFAULTS follows, so settings' `defaults` button and the
+# next save both agree with what is on the glass. Mono is left alone: a
+# textgrid that gets more columns is already using the room, and the
+# only bigger monos are bitmap faces of a different design.
+_FONT_BASE = dict((k, prefs.DEFAULTS.get(k))
+                  for k in ("font_small", "font_mid", "font_big"))
+
+
+def fit_fonts():
+    """Scale the house-font defaults to FIT. Idempotent; tulip.py calls it
+    again straight after prefs.load(), which replaces what import read."""
+    if FIT == 1.0:
+        return
+    for k, base in _FONT_BASE.items():
+        big = face(base)
+        if prefs.get(k) == base:
+            prefs.set(k, big)
+        prefs.DEFAULTS[k] = big
+
+
+fit_fonts()
+
+
+def unfit(name):
+    """The 1024 face behind a house face fit_fonts() grew, else `name`.
+    For chrome sized in POINTS (the task bar), which SCALE already sizes
+    and FIT must not size twice."""
+    if name in _FONT_BASE.values():     # ui16 is mid's base AND small's
+        return name                     # growth: a base is never grown
+    for base in _FONT_BASE.values():
+        if name == face(base):
+            return base
+    return name
 FONT_SMALL = prefs.get("font_small")
 FONT_MID = prefs.get("font_mid")
 FONT_BIG = prefs.get("font_big")
@@ -2747,7 +2866,7 @@ _px = px
 
 # The launcher's own face, up with everything else — a 12px name in a
 # 72px row is the same mismatch the bar had.
-ROW_FACE = FONT_MID if SCALE > 1 else FONT_SMALL
+ROW_FACE = unfit(FONT_MID if SCALE > 1 else FONT_SMALL)
 
 PANEL_W = _px(240)
 # 48, not 28. 28px is 4.2 mm on the panel and the list is the one place
@@ -3300,7 +3419,7 @@ an invisible tab INTO the wifi password). This is the one answer:
 # There is exactly one at a time — a second `alert` replaces the first,
 # because a queue of these is a machine arguing with itself.
 _alert = [None, None, False]     # [group, image, dismiss asked for]
-ALERT_W, ALERT_H = 520, 170
+ALERT_W, ALERT_H = fit(520), fit(170)
 
 
 def alert(text, ok="OK"):
@@ -3326,11 +3445,11 @@ def alert(text, ok="OK"):
     img = _bar().panel_skin(ALERT_W, ALERT_H)
     _alert[1] = img
     g.add(surfer.sprite(img, x0, y0))
-    lb = surfer.label(text, 0, y0 + 46, p.text, FONT_MID)
-    lb.x_pos = x0 + max(12, (ALERT_W - lb.w) // 2)   # centred by MEASURING
+    lb = surfer.label(text, 0, y0 + fit(46), p.text, FONT_MID)
+    lb.x_pos = x0 + max(fit(12), (ALERT_W - lb.w) // 2)   # centred by MEASURING
     g.add(lb)
-    b = surfer.button(x0 + (ALERT_W - 110) // 2, y0 + ALERT_H - 62, 110, 40,
-                      ok)
+    b = surfer.button(x0 + (ALERT_W - fit(110)) // 2, y0 + ALERT_H - fit(62),
+                      fit(110), fit(40), ok)
     b.callback = lambda _v: _ask_dismiss()
     g.add(b)
     g.on_touch = lambda _phase, _x, _y: _ask_dismiss()
@@ -3430,10 +3549,10 @@ def alert_tick():
 # drive its tick, which is a rule that gets forgotten once and then
 # silently does nothing.
 
-PICK_W, PICK_H = 560, 468
-PICK_ROW_H = 40                  # 6.0mm on the 169dpi panel; 20 was 3.0
+PICK_W, PICK_H = fit(560), fit(468)
+PICK_ROW_H = fit(40)                 # 6.0mm on the 169dpi panel; 20 was 3.0
 PICK_ROWS = 9
-PICK_TITLE_H = 52
+PICK_TITLE_H = fit(52)
 PICK_ICON = 16
 # A selection needs a colour the bar's palette has not got — face/dim/
 # text are the only shades it derives, and none of them says "this one".
@@ -3566,16 +3685,17 @@ def pick(on_ok, title="Open a file", ok="Open", exts=None, dirs=False,
     _pick[1] = img
     g.add(surfer.sprite(img, x0, y0))
 
-    g.add(surfer.label(title, x0 + 14, y0 + 8, p.text, FONT_MID))
-    st["path_lb"] = surfer.label("", x0 + 14, y0 + 32, p.dim, FONT_SMALL)
+    g.add(surfer.label(title, x0 + fit(14), y0 + fit(8), p.text, FONT_MID))
+    st["path_lb"] = surfer.label("", x0 + fit(14), y0 + fit(32), p.dim,
+                                  FONT_SMALL)
     g.add(st["path_lb"])
 
-    st["view"] = surfer.scrollview(x0 + 8, y0 + PICK_TITLE_H,
-                                   PICK_W - 16, PICK_ROWS * PICK_ROW_H)
+    st["view"] = surfer.scrollview(x0 + fit(8), y0 + PICK_TITLE_H,
+                                   PICK_W - fit(16), PICK_ROWS * PICK_ROW_H)
     g.add(st["view"])
 
-    fy = y0 + PICK_H - 50
-    cancel = surfer.button(x0 + 14, fy, 110, 38, "Cancel")
+    fy = y0 + PICK_H - fit(50)
+    cancel = surfer.button(x0 + fit(14), fy, fit(110), fit(38), "Cancel")
     cancel.callback = lambda _v: _pick_ask(("close", None))
     g.add(cancel)
     # TWO BUTTONS, ONE SHOWING. `ok` may be a single legend or the PAIR
@@ -3590,10 +3710,12 @@ def pick(on_ok, title="Open a file", ok="Open", exts=None, dirs=False,
     # the FOLDER, and with a file picked it sends the FILE. One legend
     # for two acts is how somebody ends up uploading the wrong thing.
     ok_dir, ok_file = (ok, ok) if isinstance(ok, str) else (ok[0], ok[1])
-    st["ok_btn"] = surfer.button(x0 + PICK_W - 154, fy, 140, 38, ok_file)
+    st["ok_btn"] = surfer.button(x0 + PICK_W - fit(154), fy, fit(140),
+                                 fit(38), ok_file)
     st["ok_btn"].callback = lambda _v: _pick_ask(("ok", None))
     g.add(st["ok_btn"])
-    st["ok_dir_btn"] = surfer.button(x0 + PICK_W - 154, fy, 140, 38, ok_dir)
+    st["ok_dir_btn"] = surfer.button(x0 + PICK_W - fit(154), fy, fit(140),
+                                     fit(38), ok_dir)
     st["ok_dir_btn"].callback = lambda _v: _pick_ask(("ok", None))
     g.add(st["ok_dir_btn"])
     st["ok_labels"] = (ok_dir, ok_file)
@@ -3678,18 +3800,19 @@ def _pick_fill():
         # background rect leaves the name itself dead and only the gap
         # around it live — the settings font-list bug, which is the
         # easiest mistake in this repo to make twice.
-        row.set_clip(PICK_W - 20, PICK_ROW_H - 2)
+        row.set_clip(PICK_W - fit(20), PICK_ROW_H - 2)
         # zebra, because nine identical plates read as a wall and the eye
         # has nothing to track along. The shade is derived from the bar's
         # own face so it follows the colour pref like everything else.
-        bg = surfer.rect(0, 0, PICK_W - 20, PICK_ROW_H - 3,
+        bg = surfer.rect(0, 0, PICK_W - fit(20), PICK_ROW_H - 3,
                          p.face if i % 2 else p.bar)
         row.add(bg)
         img = folder_img if is_dir else page_img
-        tx = 8
+        tx = fit(8)
         if img is not None:
-            row.add(surfer.sprite(img, 6, (PICK_ROW_H - PICK_ICON) // 2))
-            tx = PICK_ICON + 14
+            row.add(surfer.sprite(img, fit(6),
+                                  (PICK_ROW_H - PICK_ICON) // 2))
+            tx = PICK_ICON + fit(14)
         row.add(surfer.label(name if img is not None or not is_dir
                              else "[%s]" % name,
                              tx, (PICK_ROW_H - 22) // 2,
@@ -3829,7 +3952,7 @@ def pick_layout():
         return None
     x0, y0 = (W - PICK_W) // 2, (APP_H - PICK_H) // 2
     return (x0, y0, PICK_W, PICK_H,
-            x0 + 8, y0 + PICK_TITLE_H, PICK_ROW_H)
+            x0 + fit(8), y0 + PICK_TITLE_H, PICK_ROW_H)
 
 
 def pick_rows():

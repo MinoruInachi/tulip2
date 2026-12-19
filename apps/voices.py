@@ -18,11 +18,12 @@ import ui
 # ui.BAR_H of it permanently, and anything drawn below APP_H is behind
 # it. surfer.init() below still takes the physical ui.H.
 W, H = ui.W, ui.APP_H
+F = ui.fit          # a length from the 1024x546 layout, on this screen
 
 # tulip2's UI faces, surfer built-ins by name (see tulip.py): Adobe X11
 # Helvetica, a real bitmap face at each designed size.
 FONT_SMALL, FONT_BIG = ui.FONT_SMALL, ui.FONT_BIG
-KB_Y = 380                    # keyboard occupies KB_Y..H
+KB_Y = F(380)                 # keyboard occupies KB_Y..H
 KB_H = H - KB_Y
 NWHITE = 21                   # 3 octaves
 BLACK_H = int(KB_H * 0.58)
@@ -199,20 +200,21 @@ def tappable(node, fn):
     node.on_touch = touch
 
 
-ROWH = 30
+ROWH = F(30)
 
 
 def patch_list(root, x, w, title, base, count, on_pick):
     """One scrolling patch bank; returns the select-highlight setter."""
-    root.add(surfer.rect(x, 52, w, KB_Y - 60, C_PANEL))
-    root.add(surfer.label(title, x + 12, 60, C_TITLE, FONT_SMALL))
-    sv = surfer.scrollview(x + 6, 86, w - 12, KB_Y - 100)
+    root.add(surfer.rect(x, F(52), w, KB_Y - F(60), C_PANEL))
+    root.add(surfer.label(title, x + F(12), F(60), C_TITLE, FONT_SMALL))
+    sv = surfer.scrollview(x + F(6), F(86), w - F(12), KB_Y - F(100))
     root.add(sv)
     rows = []
     for i in range(count):
-        r = surfer.rect(2, i * ROWH + 1, w - 32, ROWH - 2, C_LIST)
+        r = surfer.rect(F(2), i * ROWH + 1, w - F(32), ROWH - 2, C_LIST)
         sv.add(r)
-        lb = surfer.label(PATCHES[base + i][:24], 12, i * ROWH + 8, C_TEXT,
+        lb = surfer.label(PATCHES[base + i][:24], F(12), i * ROWH + F(8),
+                          C_TEXT,
                          FONT_SMALL)
         sv.add(lb)
         rows.append(r)
@@ -231,40 +233,45 @@ class Voices(ui.App):
     def build(self):
         root = self.ui
         root.add(surfer.rect(0, 0, W, H, C_BG))
-        root.add(surfer.rect(0, 0, W, 48, C_TOP))
-        root.add(surfer.label("Voices", 16, 8, C_TEXT, FONT_BIG))
-        self.patch_lbl = surfer.label(PATCHES[0][:32], 140, 14, C_TITLE,
+        root.add(surfer.rect(0, 0, W, F(48), C_TOP))
+        root.add(surfer.label("Voices", F(16), F(8), C_TEXT, FONT_BIG))
+        self.patch_lbl = surfer.label(PATCHES[0][:32], F(140), F(14),
+                                      C_TITLE,
                                       FONT_SMALL)
         root.add(self.patch_lbl)
 
         self.kb = Keyboard(root)
         self.marks = []
-        self.marks.append(patch_list(root, 8, 330, "Juno-6", 0, 128,
+        self.marks.append(patch_list(root, F(8), F(330), "Juno-6", 0, 128,
                                      self.pick))
-        self.marks.append(patch_list(root, 346, 330, "DX7", 128, 128,
+        self.marks.append(patch_list(root, F(346), F(330), "DX7", 128, 128,
                                      self.pick))
 
         # ---- right panel: MIDI channel + octave
-        px = self.px = 684
-        root.add(surfer.rect(px, 52, W - px - 8, KB_Y - 60, C_PANEL))
-        root.add(surfer.label("MIDI channel", px + 12, 60, C_TITLE,
+        px = self.px = F(684)
+        root.add(surfer.rect(px, F(52), W - px - F(8), KB_Y - F(60),
+                             C_PANEL))
+        root.add(surfer.label("MIDI channel", px + F(12), F(60), C_TITLE,
                               FONT_SMALL))
-        self.ch_mark = surfer.rect(px + 10, 86, 74, 32, C_MARK)
+        self.ch_mark = surfer.rect(px + F(10), F(86), F(74), F(32), C_MARK)
         root.add(self.ch_mark)
 
         for i in range(16):
-            b = surfer.button(px + 12 + (i % 4) * 78, 88 + (i // 4) * 40,
-                              70, 28, str(i + 1) + (" dr" if i + 1 == 10
+            b = surfer.button(px + F(12 + (i % 4) * 78),
+                              F(88 + (i // 4) * 40),
+                              F(70), F(28), str(i + 1) + (" dr" if i + 1 == 10
                                                     else ""))
             root.add(b)
             b.callback = lambda _v, c=i + 1: self.set_channel(c)
 
-        root.add(surfer.label("octave", px + 12, 262, C_DIM, FONT_SMALL))
-        self.oct_lbl = surfer.label("C3", px + 150, 288, C_TEXT, FONT_BIG)
+        root.add(surfer.label("octave", px + F(12), F(262), C_DIM,
+                              FONT_SMALL))
+        self.oct_lbl = surfer.label("C3", px + F(150), F(288), C_TEXT,
+                                    FONT_BIG)
         root.add(self.oct_lbl)
 
-        down_b = surfer.button(px + 12, 284, 60, 30, "oct -")
-        up_b = surfer.button(px + 210, 284, 60, 30, "oct +")
+        down_b = surfer.button(px + F(12), F(284), F(60), F(30), "oct -")
+        up_b = surfer.button(px + F(210), F(284), F(60), F(30), "oct +")
         root.add(down_b)
         root.add(up_b)
         down_b.callback = lambda _v: self.shift_oct(-1)
@@ -290,8 +297,8 @@ class Voices(ui.App):
     def set_channel(self, ch):
         self.kb.silence()
         state["channel"] = ch
-        self.ch_mark.x_pos = self.px + 10 + ((ch - 1) % 4) * 78
-        self.ch_mark.y_pos = 86 + ((ch - 1) // 4) * 40
+        self.ch_mark.x_pos = self.px + F(10 + ((ch - 1) % 4) * 78)
+        self.ch_mark.y_pos = F(86 + ((ch - 1) // 4) * 40)
         apply_patch()
 
     def shift_oct(self, d):

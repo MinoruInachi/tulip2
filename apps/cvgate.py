@@ -68,6 +68,7 @@ import task
 import ui
 
 W, H = ui.W, ui.APP_H
+F = ui.fit        # a length from the 1024x546 layout, on this screen
 C_BG = surfer.rgb(18, 20, 26)
 C_HEAD = surfer.rgb(120, 200, 255)
 C_INK = surfer.rgb(228, 230, 236)
@@ -134,10 +135,10 @@ def _ahead(a, b):
 class Cvgate(ui.App):
     def build(self):
         self.ui.add(surfer.rect(0, 0, W, H, C_BG))
-        self.ui.add(surfer.label("cvgate", 16, 10, C_HEAD, ui.FONT_BIG))
+        self.ui.add(surfer.label("cvgate", F(16), F(10), C_HEAD, ui.FONT_BIG))
         self.ui.add(surfer.label("a scale or a ramp on CV out, a gate on "
-                                 "every step -- both booked in C", 150, 22,
-                                 C_DIM, ui.FONT_SMALL))
+                                 "every step -- both booked in C",
+                                 F(150), F(22), C_DIM, ui.FONT_SMALL))
 
         self.channel = 0                 # CV out 1
         self.rate = 1                    # index into RATES
@@ -153,20 +154,24 @@ class Cvgate(ui.App):
         self.shown = {}                  # what each label last drew
 
         # -- the two jacks, each with its own readout ------------------
-        self.ui.add(surfer.label("CV out 1", 16, 74, C_INK, ui.FONT_MID))
-        self.cv_lbl = surfer.label("", 16, 104, C_HEAD, ui.FONT_BIG)
+        self.ui.add(surfer.label("CV out 1", F(16), F(74), C_INK, ui.FONT_MID))
+        self.cv_lbl = surfer.label("", F(16), F(104), C_HEAD, ui.FONT_BIG)
         self.ui.add(self.cv_lbl)
-        self.note_lbl = surfer.label("", 16, 150, C_DIM, ui.FONT_MID)
+        self.note_lbl = surfer.label("", F(16), F(150), C_DIM, ui.FONT_MID)
         self.ui.add(self.note_lbl)
 
-        self.ui.add(surfer.label("gate out", 330, 74, C_INK, ui.FONT_MID))
-        self.led = surfer.led(334, 112, C_GATE)
+        self.ui.add(surfer.label("gate out", F(330), F(74), C_INK,
+                                 ui.FONT_MID))
+        self.led = surfer.led(F(334), F(112), C_GATE)
+        # the art does not grow, so its MIDDLE is what scales
+        hh = self.led.node.h // 2
+        self.led.node.y_pos = F(112 + hh) - hh
         self.ui.add(self.led)
-        self.gate_lbl = surfer.label("", 366, 104, C_HEAD, ui.FONT_BIG)
+        self.gate_lbl = surfer.label("", F(366), F(104), C_HEAD, ui.FONT_BIG)
         self.ui.add(self.gate_lbl)
         self.pin_lbl = surfer.label("GPIO %d out, GPIO %d in"
                                     % (gate.PIN_OUT, gate.PIN_IN),
-                                    330, 150, C_DIM, ui.FONT_MID)
+                                    F(330), F(150), C_DIM, ui.FONT_MID)
         self.ui.add(self.pin_lbl)
 
         # -- gate IN, and it is OFF until asked for -------------------
@@ -178,60 +183,62 @@ class Cvgate(ui.App):
         # one scheduling a Python handler, which is a way to make the
         # machine crawl while looking like the app is broken. So it
         # stays unconfigured until somebody with a cable says so.
-        self.ui.add(surfer.label("gate in", 330, 190, C_INK, ui.FONT_MID))
-        self.in_lbl = surfer.label("not watching", 410, 190, C_DIM, ui.FONT_MID)
+        self.ui.add(surfer.label("gate in", F(330), F(190), C_INK,
+                                 ui.FONT_MID))
+        self.in_lbl = surfer.label("not watching", F(410), F(190), C_DIM, ui.FONT_MID)
         self.ui.add(self.in_lbl)
         self.watching = False
 
         # -- what the JACK did, which is the experiment ---------------
-        self.ui.add(surfer.label("gate period", 640, 74, C_INK, ui.FONT_MID))
-        self.per_lbl = surfer.label("", 640, 104, C_HEAD, ui.FONT_MID)
+        self.ui.add(surfer.label("gate period", F(640), F(74), C_INK,
+                                 ui.FONT_MID))
+        self.per_lbl = surfer.label("", F(640), F(104), C_HEAD, ui.FONT_MID)
         self.ui.add(self.per_lbl)
-        self.jit_lbl = surfer.label("", 640, 132, C_DIM, ui.FONT_MID)
+        self.jit_lbl = surfer.label("", F(640), F(132), C_DIM, ui.FONT_MID)
         self.ui.add(self.jit_lbl)
         self.ui.add(surfer.label("asked, then measured on the pin -- "
-                                 "in C, not here", 640, 158, C_DIM,
+                                 "in C, not here", F(640), F(158), C_DIM,
                                  ui.FONT_SMALL))
 
         # -- controls -------------------------------------------------
-        y = 220
-        b = surfer.button(16, y, 150, 44, "run / stop")
+        y = F(220)
+        b = surfer.button(F(16), y, F(150), F(44), "run / stop")
         b.callback = lambda _v: self._toggle()
         self.ui.add(b)
-        b = surfer.button(180, y, 110, 44, "slower")
+        b = surfer.button(F(180), y, F(110), F(44), "slower")
         b.callback = lambda _v: self._rate(-1)
         self.ui.add(b)
-        b = surfer.button(300, y, 110, 44, "faster")
+        b = surfer.button(F(300), y, F(110), F(44), "faster")
         b.callback = lambda _v: self._rate(1)
         self.ui.add(b)
-        b = surfer.button(424, y, 170, 44, "watch gate in")
+        b = surfer.button(F(424), y, F(170), F(44), "watch gate in")
         b.callback = lambda _v: self._watch()
         self.ui.add(b)
-        b = surfer.button(608, y, 110, 44, "CV range")
+        b = surfer.button(F(608), y, F(110), F(44), "CV range")
         b.callback = lambda _v: self._range()
         self.ui.add(b)
 
         self.ui.add(surfer.label("stopped, these are yours -- a held level "
                                  "is what a meter reads",
-                                 16, 290, C_DIM, ui.FONT_SMALL))
-        y = 316
-        b = surfer.button(16, y, 150, 44, "gate high")
+                                 F(16), F(290), C_DIM, ui.FONT_SMALL))
+        y = F(316)
+        b = surfer.button(F(16), y, F(150), F(44), "gate high")
         b.callback = lambda _v: self._hold(True)
         self.ui.add(b)
-        b = surfer.button(180, y, 150, 44, "gate low")
+        b = surfer.button(F(180), y, F(150), F(44), "gate low")
         b.callback = lambda _v: self._hold(False)
         self.ui.add(b)
-        b = surfer.button(344, y, 110, 44, "CV -1 V")
+        b = surfer.button(F(344), y, F(110), F(44), "CV -1 V")
         b.callback = lambda _v: self._nudge(-1.0)
         self.ui.add(b)
-        b = surfer.button(468, y, 110, 44, "CV +1 V")
+        b = surfer.button(F(468), y, F(110), F(44), "CV +1 V")
         b.callback = lambda _v: self._nudge(1.0)
         self.ui.add(b)
-        b = surfer.button(592, y, 110, 44, "CV 0 V")
+        b = surfer.button(F(592), y, F(110), F(44), "CV 0 V")
         b.callback = lambda _v: self._set_cv(0.0)
         self.ui.add(b)
 
-        self.note = surfer.label("", 16, H - 42, C_WARN, ui.FONT_MID)
+        self.note = surfer.label("", F(16), H - F(42), C_WARN, ui.FONT_MID)
         self.ui.add(self.note)
 
         # Neither jack is assumed: this app is what tells you one of

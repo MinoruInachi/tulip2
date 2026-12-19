@@ -60,6 +60,7 @@ except ImportError:                    # a build with no AMY at all
     c_amy = None
 
 W, H = ui.W, ui.APP_H
+F = ui.fit        # a length from the 1024x546 layout, on this screen
 
 BG = surfer.rgb(8, 9, 12)
 PANE_BG = surfer.rgb(14, 16, 22)
@@ -70,15 +71,15 @@ TRACE_R = surfer.rgb(140, 255, 170)
 GRID = surfer.rgb(30, 34, 44)
 
 VIEWS = ("Scope", "Wave", "Spectrum", "Spectrogram")
-TAB_H = 30
+TAB_H = F(30)
 # The top row carries three things now: the tabs, the SOURCE switch and
 # the readout. The tabs gave up the width — four of them at 130 is still
 # 19 mm a tab on the panel, well past a fingertip — because a radio has
 # to be as wide as its labels and the readout has to stay readable.
-TAB_W = 520
-SRC_X = TAB_W + 24
-PANE_Y = (TAB_H + 6, TAB_H + 6 + (H - TAB_H - 12) // 2 + 2)
-PANE_H = (H - TAB_H - 12) // 2
+TAB_W = F(520)
+SRC_X = TAB_W + F(24)
+PANE_H = (H - TAB_H - F(12)) // 2
+PANE_Y = (TAB_H + F(6), TAB_H + F(6) + PANE_H + F(2))
 MID = PANE_H // 2              # the zero line, in every view that has one
 
 # THE BLOCK IS ASKED FOR, NEVER WRITTEN DOWN: it is a build flag
@@ -230,11 +231,11 @@ class Audioview(ui.App):
         # THE SOURCE: what amy rendered, or what came in the ADC. A radio
         # rather than two checkboxes, because it is one choice with two
         # answers -- which is the whole distinction the widget exists for.
-        self.src = surfer.radio(SRC_X, 4, ("AMY out", "Audio in"), False)
+        self.src = surfer.radio(SRC_X, F(4), ("AMY out", "Audio in"), False)
         root.add(self.src)
         self.src.callback = self.source
-        self.stat = surfer.label("", SRC_X + self.src.node.w + 20, 9, DIM,
-                                 ui.FONT_SMALL)
+        self.stat = surfer.label("", SRC_X + self.src.node.w + F(20), F(9),
+                                 DIM, ui.FONT_SMALL)
         root.add(self.stat)
 
         # ONE image per channel, shared by every view: 1024 x 250 is half a
@@ -249,8 +250,8 @@ class Audioview(ui.App):
             root.add(lay)
             self.imgs.append(img)
             self.layers.append(lay)
-        root.add(surfer.label("L", 8, PANE_Y[0] + 4, DIM, ui.FONT_SMALL))
-        root.add(surfer.label("R", 8, PANE_Y[1] + 4, DIM, ui.FONT_SMALL))
+        root.add(surfer.label("L", F(8), PANE_Y[0] + F(4), DIM, ui.FONT_SMALL))
+        root.add(surfer.label("R", F(8), PANE_Y[1] + F(4), DIM, ui.FONT_SMALL))
 
         self.view, self.cursor, self.acc = 0, 0, 0.0
         self.ms, self.blocks, self.dsum, self.rate = 0.0, 0, 0, 0.0

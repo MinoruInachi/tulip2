@@ -30,6 +30,7 @@ import ui
 # ui.BAR_H of it permanently, and anything drawn below APP_H is behind
 # it. surfer.init() below still takes the physical ui.H.
 W, H = ui.W, ui.APP_H
+F = ui.fit        # a length from the 1024x546 layout, on this screen
 # The rows run to the bottom of the app's screen. They used to stop 36px
 # short, on a static black strip, because tulip's `apps` button then
 # FLOATED OVER the app at y 566..594 and a button sitting on a
@@ -49,7 +50,7 @@ FONT_SMALL, FONT_BIG = ui.FONT_SMALL, ui.FONT_BIG
 NUM_CH = 8
 NUM_STEPS = 16
 NUM_PATTERNS = 16
-ROW_H = 92
+ROW_H = F(92)
 
 TICK = 12                    # 48 PPQ -> a 16th is 12 ticks
 LOOP = NUM_STEPS * TICK      # the 16-step loop; a short pattern loops
@@ -57,11 +58,11 @@ LOOP = NUM_STEPS * TICK      # the 16-step loop; a short pattern loops
 
 # Pad column geometry — one source for the rows AND the length strip
 # above them, or the strip's taps drift off the columns they name.
-PAD_X = 396
-PAD_PITCH = 38
-PAD_W = 34
-LEN_Y = 52                   # the strip: between the top bar and the rows
-LEN_H = 30
+PAD_X = F(396)
+PAD_PITCH = F(38)
+PAD_W = F(34)
+LEN_Y = F(52)                # the strip: between the top bar and the rows
+LEN_H = F(30)
 LEN_W = (NUM_STEPS - 1) * PAD_PITCH + PAD_W
 
 # The AMY numbers this app plays on are ALLOCATED, not picked. One synth
@@ -523,14 +524,18 @@ class GKnob:
         self.lo, self.hi, self.default = lo, hi, default
         self.fmt = fmt
         self.on = on
-        self.k = surfer.knob(x, y, 40)
+        # the knob art is 40 px whatever the screen: centred in its
+        # scaled slot (an offset that is 0 at 1024x600)
+        ko = (F(40) - 40) // 2
+        self.k = surfer.knob(x + ko, y + ko, 40)
         parent.add(self.k)
-        self.name = surfer.label(label, x - 8, y + 42, C_DIM, FONT_SMALL)
-        self.name.set_wrap(56)
+        self.name = surfer.label(label, x - F(8), y + F(42), C_DIM,
+                                 FONT_SMALL)
+        self.name.set_wrap(F(56))
         self.name.set_align(surfer.ALIGN_CENTER)
         parent.add(self.name)
-        self.val = surfer.label("", x - 8, y + 58, C_VAL, FONT_SMALL)
-        self.val.set_wrap(56)
+        self.val = surfer.label("", x - F(8), y + F(58), C_VAL, FONT_SMALL)
+        self.val.set_wrap(F(56))
         self.val.set_align(surfer.ALIGN_CENTER)
         parent.add(self.val)
         tappable(self.val, self.reset)
@@ -561,7 +566,7 @@ class Pad:
     def __init__(self, parent, x, y, ch, step):
         self.ch, self.step = ch, step
         self.lit = False
-        self.node = surfer.rect(x, y, 34, 44, C_PAD[0])
+        self.node = surfer.rect(x, y, PAD_W, F(44), C_PAD[0])
         parent.add(self.node)
         tappable(self.node, self.cycle)
         self.refresh()
@@ -603,18 +608,21 @@ class Gamma9001(ui.App):
         root.add(surfer.rect(0, 0, W, H, C_BG))
 
         # ---------------- top bar
-        root.add(surfer.rect(0, 0, W, 48, C_TOP))
+        root.add(surfer.rect(0, 0, W, F(48), C_TOP))
         # two labels, one word: the second is placed from the FIRST's
         # measured width, so the wordmark survives a change of face
-        g1 = surfer.label("Gamma", 16, 8, C_TEXT, FONT_BIG)
+        g1 = surfer.label("Gamma", F(16), F(8), C_TEXT, FONT_BIG)
         root.add(g1)
-        root.add(surfer.label("9001", 16 + g1.w + 8, 8, C_TITLE, FONT_BIG))
+        root.add(surfer.label("9001", F(16) + g1.w + F(8), F(8), C_TITLE,
+                              FONT_BIG))
 
-        pos_lbl = surfer.label("1.1", 420, 14, C_TEXT, FONT_BIG)
+        pos_lbl = surfer.label("1.1", F(420), F(14), C_TEXT, FONT_BIG)
         root.add(pos_lbl)
 
-        play = surfer.button(230, 9, 48, 30, surfer.emoji("play"))
-        stop = surfer.button(282, 9, 48, 30, surfer.emoji("stop_button"))
+        play = surfer.button(F(230), F(9), F(48), F(30),
+                             surfer.emoji("play"))
+        stop = surfer.button(F(282), F(9), F(48), F(30),
+                             surfer.emoji("stop_button"))
         root.add(play)
         root.add(stop)
 
@@ -626,15 +634,15 @@ class Gamma9001(ui.App):
             except NameError:
                 pass                      # bpm knob fires once during build
 
-        bpm = GKnob(root, 530, 3, "", 60, 240, 120,
+        bpm = GKnob(root, F(530), F(3), "", 60, 240, 120,
                     lambda v: "bpm %d" % int(v), bpm_changed)
-        bpm.val.x_pos = 578
-        bpm.val.y_pos = 16
-        bpm.val.set_wrap(90)
+        bpm.val.x_pos = F(578)
+        bpm.val.y_pos = F(16)
+        bpm.val.set_wrap(F(90))
         bpm.val.set_align(surfer.ALIGN_LEFT)
 
         # left of the task bar (switch/quit live at the top right now)
-        page_btn = surfer.button(720, 9, 128, 30, "controls >")
+        page_btn = surfer.button(F(720), F(9), F(128), F(30), "controls >")
         root.add(page_btn)
 
         # ---------------- page 1: channel rows
@@ -659,8 +667,8 @@ class Gamma9001(ui.App):
         # the scroll: it is chrome about the whole pattern, and anything
         # overlapping a fast_scroll view is repaired at scroll rate
         # (surf_damage_above) — above it, nothing intersects the shift.
-        rows_top = LEN_Y + LEN_H + 2
-        sv = surfer.scrollview(0, rows_top, W - 16, ROWS_BOT - rows_top)
+        rows_top = LEN_Y + LEN_H + F(2)
+        sv = surfer.scrollview(0, rows_top, W - F(16), ROWS_BOT - rows_top)
         root.add(sv)
         sv.fast_scroll(True)
         # the rows already leave a 16px gutter on the right (they are W - 16
@@ -679,25 +687,26 @@ class Gamma9001(ui.App):
         ch_knobs = []      # per channel, by knob name — import sets them
         for ch in range(NUM_CH):
             y = ch * ROW_H
-            sv.add(surfer.rect(0, y, W - 16, ROW_H - 4, C_ROW[ch % 2]))
+            sv.add(surfer.rect(0, y, W - F(16), ROW_H - F(4),
+                               C_ROW[ch % 2]))
             nm = surfer.label(SOUNDS[state["channels"][ch]["sample"]][0][:14],
-                              10, y + 36, C_TITLE, FONT_SMALL)
+                              F(10), y + F(36), C_TITLE, FONT_SMALL)
             sv.add(nm)
             name_lbls.append(nm)
             tappable(nm, lambda c=ch: open_chooser(c))
             row_knobs = {}
             for i, (lbl, lo, hi, dv, fmt) in enumerate(CH_KNOB_DEFS):
-                kx = 130 + i * 50
+                kx = F(130) + i * F(50)
 
                 def on_change(v, c=ch, key=CH_KNOB_DEFS[i][0]):
                     state["channels"][c][key] = v
                     snd_channel(c)
-                row_knobs[lbl] = GKnob(sv, kx, y + 2, lbl, lo, hi, dv,
+                row_knobs[lbl] = GKnob(sv, kx, y + F(2), lbl, lo, hi, dv,
                                        fmt, on_change)
             ch_knobs.append(row_knobs)
             row_pads = []
             for st in range(NUM_STEPS):
-                row_pads.append(Pad(sv, PAD_X + st * PAD_PITCH, y + 22,
+                row_pads.append(Pad(sv, PAD_X + st * PAD_PITCH, y + F(22),
                                     ch, st))
             pads.append(row_pads)
 
@@ -709,7 +718,7 @@ class Gamma9001(ui.App):
         # rate, not frame rate), opaque over C_BG so "rounded" is just
         # drawing the background back (rally's un-draw rule).
         len_strip = surfer.group(0, LEN_Y)
-        len_lbl = surfer.label("length 16", 10, 7, C_DIM, FONT_SMALL)
+        len_lbl = surfer.label("length 16", F(10), F(7), C_DIM, FONT_SMALL)
         len_strip.add(len_lbl)
         len_img = surfer.image_new(LEN_W, LEN_H)
         len_img.fill(C_BG, 0, 0, LEN_W, LEN_H)
@@ -720,10 +729,10 @@ class Gamma9001(ui.App):
         def len_redraw():
             n = cur_len()
             cy = LEN_H // 2
-            r = 6
+            r = F(6)
             end = (n - 1) * PAD_PITCH + PAD_W
             len_img.fill(C_BG, 0, 0, LEN_W, LEN_H)
-            len_img.fill(C_PAD_BEAT, 0, cy - 2, LEN_W, 4)   # the track
+            len_img.fill(C_PAD_BEAT, 0, cy - F(2), LEN_W, F(4))  # the track
             len_img.circle(r, cy, r, C_PAD[1])
             len_img.circle(end - r, cy, r, C_PAD[1])
             len_img.fill(C_PAD[1], r, cy - r, end - 2 * r, 2 * r)
@@ -753,7 +762,7 @@ class Gamma9001(ui.App):
                 if dx * dx + dy * dy < 36 and x >= PAD_X:
                     set_length(min(NUM_STEPS,
                                    (x - PAD_X) // PAD_PITCH + 1))
-        len_strip.set_clip(W - 16, LEN_H)   # a group needs a clip to be hit
+        len_strip.set_clip(W - F(16), LEN_H)   # a group needs a clip to be hit
         len_strip.on_touch = len_touch
         root.add(len_strip)
         len_redraw()
@@ -778,22 +787,23 @@ class Gamma9001(ui.App):
         # ---------------- sound chooser overlay (scrolling list of all 155)
         chooser = surfer.group(0, 0)
         chooser_for = [0]
-        ROWH = 30
+        ROWH = F(30)
 
         def build_chooser():
-            chooser.add(surfer.rect(160, 30, 704, 540, C_PANEL))
-            title = surfer.label("pick a sound", 180, 42, C_TITLE,
+            cx = (W - F(704)) // 2        # 160 on the 1024 design
+            chooser.add(surfer.rect(cx, F(30), F(704), F(540), C_PANEL))
+            title = surfer.label("pick a sound", cx + F(20), F(42), C_TITLE,
                                  FONT_BIG)
             chooser.add(title)
-            close = surfer.button(770, 40, 80, 30, "close")
+            close = surfer.button(cx + F(610), F(40), F(80), F(30), "close")
             chooser.add(close)
             close.callback = lambda _v: close_chooser()
-            lsv = surfer.scrollview(170, 118, 684, 442)
+            lsv = surfer.scrollview(cx + F(10), F(118), F(684), F(442))
             chooser.add(lsv)
             # a bar for the 155-sound list. Same widget the console and the
             # editor use; here the unit is pixels rather than rows or lines,
             # which is the point of it not knowing what it scrolls.
-            lbar = surfer.scrollbar(846, 118, 442)
+            lbar = surfer.scrollbar(cx + F(686), F(118), F(442))
             chooser.add(lbar)
             lbar.callback = lambda pos: lsv.scroll_to(0, int(pos))
             chooser_bar[0] = (lbar, lsv)
@@ -802,12 +812,13 @@ class Gamma9001(ui.App):
             for idx, (name, preset, root_n, hdr) in enumerate(SOUNDS):
                 if name is None:
                     banks.append((hdr, y))
-                    lsv.add(surfer.label(hdr, 16, y + 8, C_TITLE, FONT_SMALL))
+                    lsv.add(surfer.label(hdr, F(16), y + F(8), C_TITLE,
+                                         FONT_SMALL))
                     y += ROWH
                     continue
-                r = surfer.rect(8, y + 2, 650, ROWH - 4, C_LIST)
+                r = surfer.rect(F(8), y + F(2), F(650), ROWH - F(4), C_LIST)
                 lsv.add(r)
-                lb = surfer.label(name, 20, y + 8, C_TEXT, FONT_SMALL)
+                lb = surfer.label(name, F(20), y + F(8), C_TEXT, FONT_SMALL)
                 lsv.add(lb)
 
                 def pick(i=idx, rr=r):
@@ -823,10 +834,11 @@ class Gamma9001(ui.App):
                 y += ROWH
             # kit shortcuts: one button per bank, jump the list to its header
             chooser_bar[1] = y                # total list height, in pixels
-            bw = 684 // max(1, len(banks))
+            bw = F(684) // max(1, len(banks))
             for i, (bname, by) in enumerate(banks):
                 short = bname.replace("Roland ", "")[:9]
-                b = surfer.button(170 + i * bw, 82, bw - 6, 28, short)
+                b = surfer.button(cx + F(10) + i * bw, F(82), bw - F(6),
+                                  F(28), short)
                 chooser.add(b)
                 b.callback = lambda _v, yy=by: lsv.scroll_to(0, yy)
             return title
@@ -846,21 +858,22 @@ class Gamma9001(ui.App):
             chooser.detach()
 
         # ---------------- page 2: patterns + fx
-        page2 = surfer.group(0, 52)
+        page2 = surfer.group(0, F(52))
 
         def panel(x, w, title):
-            page2.add(surfer.rect(x, 0, w, H - 60, C_PANEL))
-            page2.add(surfer.label(title, x + 10, 8, C_TITLE, FONT_SMALL))
+            page2.add(surfer.rect(x, 0, w, H - F(60), C_PANEL))
+            page2.add(surfer.label(title, x + F(10), F(8), C_TITLE,
+                                   FONT_SMALL))
             return x
 
-        px = panel(8, 300, "pattern")
-        pat_mark = surfer.rect(px + 8, 38, 54, 32, C_SEL)
+        px = panel(F(8), F(300), "pattern")
+        pat_mark = surfer.rect(px + F(8), F(38), F(54), F(32), C_SEL)
         page2.add(pat_mark)
 
         def select_pattern(idx):
             state["pattern"] = idx
-            pat_mark.x_pos = px + 8 + (idx % 4) * 56
-            pat_mark.y_pos = 38 + (idx // 4) * 36
+            pat_mark.x_pos = px + F(8) + (idx % 4) * F(56)
+            pat_mark.y_pos = F(38) + (idx // 4) * F(36)
             len_redraw()           # the length is the pattern's own
             for row in pads:
                 for p in row:
@@ -868,14 +881,15 @@ class Gamma9001(ui.App):
             snd_pattern()
 
         for i in range(NUM_PATTERNS):
-            b = surfer.button(px + 10 + (i % 4) * 56, 40 + (i // 4) * 36, 50, 28,
+            b = surfer.button(px + F(10) + (i % 4) * F(56),
+                              F(40) + (i // 4) * F(36), F(50), F(28),
                               str(i + 1))
             page2.add(b)
             b.callback = lambda _v, idx=i: select_pattern(idx)
 
-        copy_b = surfer.button(px + 10, 196, 62, 26, "copy")
-        paste_b = surfer.button(px + 78, 196, 62, 26, "paste")
-        clear_b = surfer.button(px + 146, 196, 62, 26, "clear")
+        copy_b = surfer.button(px + F(10), F(196), F(62), F(26), "copy")
+        paste_b = surfer.button(px + F(78), F(196), F(62), F(26), "paste")
+        clear_b = surfer.button(px + F(146), F(196), F(62), F(26), "clear")
         for b in (copy_b, paste_b, clear_b):
             page2.add(b)
         clipboard = [[0] * NUM_STEPS for _ in range(NUM_CH)]
@@ -981,7 +995,7 @@ class Gamma9001(ui.App):
             exp_say("exported - import %s; %s.start()" % (nm, nm))
 
         def build_export():
-            pw, ph = 560, 250
+            pw, ph = F(560), F(250)
             exx = (W - pw) // 2
             exy = (H - ph) // 2
             scrim = surfer.group(0, 0)
@@ -993,37 +1007,44 @@ class Gamma9001(ui.App):
             scrim.on_touch = scrim_touch
             g = surfer.group(exx, exy)
             g.add(surfer.rect(0, 0, pw, ph, C_TOP))
-            g.add(surfer.rect(2, 2, pw - 4, ph - 4, C_PANEL))
-            g.add(surfer.label("export the pattern as python", 14, 10,
-                               C_TITLE, FONT_BIG))
-            g.add(surfer.label("name", 14, 64, C_DIM, FONT_SMALL))
-            g.add(surfer.rect(84, 56, pw - 98, 34, C_LIST))
-            ti = surfer.textinput(92, 62, pw - 114, C_TEXT, ui.FONT_MID)
+            g.add(surfer.rect(F(2), F(2), pw - F(4), ph - F(4), C_PANEL))
+            g.add(surfer.label("export the pattern as python", F(14),
+                               F(10), C_TITLE, FONT_BIG))
+            g.add(surfer.label("name", F(14), F(64), C_DIM, FONT_SMALL))
+            g.add(surfer.rect(F(84), F(56), pw - F(98), F(34), C_LIST))
+            ti = surfer.textinput(F(92), F(62), pw - F(114), C_TEXT,
+                                  ui.FONT_MID)
             ti.text = "beats"
             g.add(ti)
             export_view["name_ti"] = ti
-            g.add(surfer.label("into", 14, 120, C_DIM, FONT_SMALL))
-            exp_where[0] = surfer.label("", 84, 120, C_DIM, FONT_SMALL)
+            g.add(surfer.label("into", F(14), F(120), C_DIM, FONT_SMALL))
+            exp_where[0] = surfer.label("", F(84), F(120), C_DIM,
+                                        FONT_SMALL)
             g.add(exp_where[0])
-            fold = surfer.button(84, 146, 150, 36, "folder...")
+            fold = surfer.button(F(84), F(146), F(150), F(36), "folder...")
             fold.callback = lambda _v: ui.pick(
                 set_export_dir, title="Export into which folder?",
                 ok="Export here", exts=(), dirs=True,
                 start=export_view["dir"])
             g.add(fold)
-            exp_note[0] = surfer.label("", 14, ph - 44, C_VAL, FONT_SMALL)
+            exp_note[0] = surfer.label("", F(14), ph - F(44), C_VAL,
+                                       FONT_SMALL)
             g.add(exp_note[0])
-            go = surfer.button(pw - 244, ph - 48, 110, 36, "export")
+            go = surfer.button(pw - F(244), ph - F(48), F(110), F(36),
+                               "export")
             go.callback = lambda _v: export_go()
             g.add(go)
-            cn = surfer.button(pw - 124, ph - 48, 110, 36, "close")
+            cn = surfer.button(pw - F(124), ph - F(48), F(110), F(36),
+                               "close")
             cn.callback = lambda _v: close_export()
             g.add(cn)
             export_view["layout"].update({
-                "name": (exx + 84, exy + 56, pw - 98, 34),
-                "folder": (exx + 84, exy + 146, 150, 36),
-                "export": (exx + pw - 244, exy + ph - 48, 110, 36),
-                "close": (exx + pw - 124, exy + ph - 48, 110, 36)})
+                "name": (exx + F(84), exy + F(56), pw - F(98), F(34)),
+                "folder": (exx + F(84), exy + F(146), F(150), F(36)),
+                "export": (exx + pw - F(244), exy + ph - F(48), F(110),
+                           F(36)),
+                "close": (exx + pw - F(124), exy + ph - F(48), F(110),
+                          F(36))})
             exp_parts.append(scrim)
             exp_parts.append(g)
 
@@ -1045,13 +1066,14 @@ class Gamma9001(ui.App):
             for n in exp_parts:
                 root.add(n)
 
-        exp_b = surfer.button(px + 214, 196, 62, 26, "export")
+        exp_b = surfer.button(px + F(214), F(196), F(62), F(26), "export")
         page2.add(exp_b)
         exp_b.callback = lambda _v: open_export()
-        export_view["layout"]["button"] = (px + 214, 52 + 196, 62, 26)
+        export_view["layout"]["button"] = (px + F(214), F(52) + F(196),
+                                           F(62), F(26))
         # import: the other direction of the same file, through the one
         # picker. load_song is defined by the time a finger gets here.
-        imp_b = surfer.button(px + 10, 228, 62, 26, "import")
+        imp_b = surfer.button(px + F(10), F(228), F(62), F(26), "import")
         page2.add(imp_b)
         imp_b.callback = lambda _v: ui.pick(
             lambda pth: load_song(pth), title="Import a beat",
@@ -1063,10 +1085,10 @@ class Gamma9001(ui.App):
         def shuffle_changed(v):
             state["shuffle"] = v
             snd_pattern()
-        shuf_knob = GKnob(page2, px + 34, 260, "shuffle", 0.0, 0.6, 0.0,
+        shuf_knob = GKnob(page2, px + F(34), F(260), "shuffle", 0.0, 0.6, 0.0,
                           lambda v: "%d%%" % int(v * 100), shuffle_changed)
 
-        px = panel(320, 560, "effects")
+        px = panel(F(320), F(560), "effects")
         # (label, fx key, lo, hi, default, fmt) — exactly the web app's defs
         fx_defs = [
             ("Reverb", "reverb", 0.0, 1.0, 0.0, lambda v: "%.2f" % v),
@@ -1088,18 +1110,19 @@ class Gamma9001(ui.App):
             snd_fx()
 
         for i, (name, key, lo, hi, dv, fmt) in enumerate(fx_defs):
-            kx = px + 44 + (i % 5) * 104
-            ky = 40 + (i // 5) * 104
+            kx = px + F(44) + (i % 5) * F(104)
+            ky = F(40) + (i // 5) * F(104)
             fx_knobs[key] = GKnob(page2, kx, ky, name, lo, hi, dv, fmt,
                                   lambda v, k=key: fx_changed(k, v))
 
         # echo tempo sync (the web's 1/4..1/32 buttons): re-tap unsyncs,
         # manual Time knob moves unsync, bpm changes retune a synced delay
         ECHO_SYNCS = [("1/4", 1), ("1/8", 2), ("1/16", 4), ("1/32", 8)]
-        sync_mark = surfer.rect(px + 40, 252, 62, 30, C_MARK)
+        sync_mark = surfer.rect(px + F(40), F(252), F(62), F(30), C_MARK)
         sync_mark.hidden = True
         page2.add(sync_mark)
-        page2.add(surfer.label("echo sync", px + 320, 260, C_DIM, FONT_SMALL))
+        page2.add(surfer.label("echo sync", px + F(320), F(260), C_DIM,
+                               FONT_SMALL))
 
         def echo_sync_ms(div):
             return min(743, int(60000 / state["bpm"] / div))
@@ -1111,7 +1134,7 @@ class Gamma9001(ui.App):
                 return
             for i, (_lbl, d) in enumerate(ECHO_SYNCS):
                 if d == div:
-                    sync_mark.x_pos = px + 40 + i * 70
+                    sync_mark.x_pos = px + F(40) + i * F(70)
                     sync_mark.hidden = False
             state["fx"]["echoDelay"] = echo_sync_ms(div)
             fx_knobs["echoDelay"].set(state["fx"]["echoDelay"], fire=False)
@@ -1122,23 +1145,24 @@ class Gamma9001(ui.App):
                 set_echo_sync(state["fx"]["echoSync"])
 
         for i, (lbl, div) in enumerate(ECHO_SYNCS):
-            b = surfer.button(px + 42 + i * 70, 254, 58, 26, lbl)
+            b = surfer.button(px + F(42) + i * F(70), F(254), F(58), F(26),
+                              lbl)
             page2.add(b)
             b.callback = lambda _v, d=div: set_echo_sync(
                 None if state["fx"]["echoSync"] == d else d)
 
-        px = panel(900, 116, "global")
+        px = panel(F(900), F(116), "global")
 
         def master_changed(v):
             # gamma's own level in the mix — its bus, not the machine's
             # master, so cranking a drum machine leaves the rest alone
             state["master"] = v
             snd.volume(v)
-        vol_knob = GKnob(page2, px + 40, 44, "Volume", 0.0, 10.0, 1.0,
+        vol_knob = GKnob(page2, px + F(40), F(44), "Volume", 0.0, 10.0, 1.0,
                          lambda v: "%.1f" % v, master_changed)
         page2.add(surfer.label("%d\nsounds" %
                                sum(1 for s_ in SOUNDS if s_[0]),
-                               px + 16, 160, C_DIM, FONT_SMALL))
+                               px + F(16), F(160), C_DIM, FONT_SMALL))
 
         # ---------------- import: a beat .py read back in
         # The exported module IS the document format, both directions —
@@ -1342,7 +1366,7 @@ class Gamma9001(ui.App):
                 # NOT `bar, sv = ...`: assigning sv here would make it local to
                 # _step and shadow the rows scrollview read just above
                 cbar, csv = chooser_bar[0]
-                cbar.set_range(chooser_bar[1], 442, csv.scroll_offset()[1])
+                cbar.set_range(chooser_bar[1], F(442), csv.scroll_offset()[1])
             if state["playing"]:
                 if SND:
                     # the loop is the pattern's LENGTH, not 16: the events

@@ -175,6 +175,20 @@ W, H = ui.W, ui.APP_H     # every app starts like this
 Use these names rather than the numbers. In a browser the screen is
 scaled to fit the window, but your app always sees 1024x600.
 
+A port to a bigger screen (the M5Stack Tab5 is 1280x720) runs the same
+apps. Lay yours out for 1024x546 and pass each length through
+`ui.fit()`, and it fills the bigger screen too:
+
+```python
+ui.FIT            # 1.0 at 1024x600; 1.2 on the Tab5
+ui.fit(40)        # a length from the 1024 layout, on this screen
+ui.face("ui12")   # the face that size becomes, for a face named by hand
+```
+
+At 1024x600 `ui.fit(n)` is `n` and `ui.face(f)` is `f`, so nothing
+changes there. `ui.FONT_SMALL`, `ui.FONT_MID` and `ui.FONT_BIG` are
+already the right size for the screen.
+
 ---
 
 ## The filesystem and the shell

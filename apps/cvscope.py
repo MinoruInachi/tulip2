@@ -65,6 +65,7 @@ import gate
 import ui
 
 W, H = ui.W, ui.APP_H
+F = ui.fit        # a length from the 1024x546 layout, on this screen
 
 BG = surfer.rgb(18, 20, 26)
 PLOT_BG = surfer.rgb(12, 14, 20)
@@ -108,10 +109,10 @@ ADC_LO, ADC_HI = _adc_range()
 
 SECONDS = (2, 5, 10, 30)   # the window, fastest first
 
-PLOT_X = 56
-PLOT_Y = 92
-PLOT_W = max(64, W - PLOT_X - 16)
-PLOT_H = max(80, H - PLOT_Y - 150)
+PLOT_X = F(56)
+PLOT_Y = F(92)
+PLOT_W = max(64, W - PLOT_X - F(16))
+PLOT_H = max(80, H - PLOT_Y - F(150))
 MID = PLOT_H // 2
 
 # A vertical rule every second.
@@ -136,9 +137,9 @@ class Cvscope(ui.App):
     def build(self):
         root = self.ui
         root.add(surfer.rect(0, 0, W, H, BG))
-        root.add(surfer.label("cvscope", 16, 10, C_HEAD, ui.FONT_BIG))
+        root.add(surfer.label("cvscope", F(16), F(10), C_HEAD, ui.FONT_BIG))
         root.add(surfer.label("CV in 1, CV in 2 and gate in on one axis",
-                              170, 22, C_DIM, ui.FONT_SMALL))
+                              F(170), F(22), C_DIM, ui.FONT_SMALL))
 
         self.vmax = AXES[0]
         self.span = 2                  # index into SECONDS
@@ -154,16 +155,17 @@ class Cvscope(ui.App):
         self.gate_on = False
 
         # -- the readouts, one per trace, in the trace's own colour ----
-        self.ui.add(surfer.label("CV in 1", 16, 56, C_CV1, ui.FONT_MID))
-        self.v1 = surfer.label("", 110, 56, C_CV1, ui.FONT_MID)
+        self.ui.add(surfer.label("CV in 1", F(16), F(56), C_CV1, ui.FONT_MID))
+        self.v1 = surfer.label("", F(110), F(56), C_CV1, ui.FONT_MID)
         self.ui.add(self.v1)
-        self.ui.add(surfer.label("CV in 2", 250, 56, C_CV2, ui.FONT_MID))
-        self.v2 = surfer.label("", 344, 56, C_CV2, ui.FONT_MID)
+        self.ui.add(surfer.label("CV in 2", F(250), F(56), C_CV2, ui.FONT_MID))
+        self.v2 = surfer.label("", F(344), F(56), C_CV2, ui.FONT_MID)
         self.ui.add(self.v2)
-        self.ui.add(surfer.label("gate in", 484, 56, C_GATE, ui.FONT_MID))
-        self.vg = surfer.label("", 566, 56, C_GATE, ui.FONT_MID)
+        self.ui.add(surfer.label("gate in", F(484), F(56), C_GATE,
+                                 ui.FONT_MID))
+        self.vg = surfer.label("", F(566), F(56), C_GATE, ui.FONT_MID)
         self.ui.add(self.vg)
-        self.span_lbl = surfer.label("", W - 200, 56, C_INK, ui.FONT_MID)
+        self.span_lbl = surfer.label("", W - F(200), F(56), C_INK, ui.FONT_MID)
         self.ui.add(self.span_lbl)
 
         # -- the axis, which does NOT scroll --------------------------
@@ -174,7 +176,7 @@ class Cvscope(ui.App):
         # edge with the data it names.
         self.axis_lbls = []
         for v in self._grid():
-            n = surfer.label(self._volts(v), 12, PLOT_Y + self._y(v) - 8,
+            n = surfer.label(self._volts(v), F(12), PLOT_Y + self._y(v) - F(8),
                              C_DIM, ui.FONT_SMALL)
             root.add(n)
             self.axis_lbls.append(n)
@@ -187,24 +189,24 @@ class Cvscope(ui.App):
         root.add(self.layer)
 
         # -- controls -------------------------------------------------
-        y = PLOT_Y + PLOT_H + 20
-        b = surfer.button(16, y, 110, 44, "slower")
+        y = PLOT_Y + PLOT_H + F(20)
+        b = surfer.button(F(16), y, F(110), F(44), "slower")
         b.callback = lambda _v: self._span(1)
         self.ui.add(b)
-        b = surfer.button(136, y, 110, 44, "faster")
+        b = surfer.button(F(136), y, F(110), F(44), "faster")
         b.callback = lambda _v: self._span(-1)
         self.ui.add(b)
-        b = surfer.button(256, y, 150, 44, "watch edges")
+        b = surfer.button(F(256), y, F(150), F(44), "watch edges")
         b.callback = lambda _v: self._watch()
         self.ui.add(b)
-        b = surfer.button(536, y, 110, 44, "+/- 5 / 10")
+        b = surfer.button(F(536), y, F(110), F(44), "+/- 5 / 10")
         b.callback = lambda _v: self._axis()
         self.ui.add(b)
-        b = surfer.button(416, y, 110, 44, "clear")
+        b = surfer.button(F(416), y, F(110), F(44), "clear")
         b.callback = lambda _v: self._clear()
         self.ui.add(b)
 
-        self.note = surfer.label("", 16, H - 42, C_WARN, ui.FONT_MID)
+        self.note = surfer.label("", F(16), H - F(42), C_WARN, ui.FONT_MID)
         self.ui.add(self.note)
 
         # Neither jack is assumed: this app is what tells you one of

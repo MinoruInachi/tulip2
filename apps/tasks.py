@@ -47,6 +47,7 @@ except ImportError:
     c_panel = None
 
 W, H = ui.W, ui.APP_H
+F = ui.fit        # a length from the 1024x546 layout, on this screen
 
 C_BG = surfer.rgb(14, 16, 22)
 C_PANEL = surfer.rgb(20, 23, 32)
@@ -67,7 +68,7 @@ PERIOD_MS = 500          # a sample every half second
 PX_PER_SAMPLE = 4        # so a 1000 px graph holds ~2 minutes
 LINES = 6                # tasks drawn and named, the busiest first
 STATE = {0: "run", 1: "ready", 2: "block", 3: "susp", 4: "gone"}
-PAD = 10
+PAD = F(10)
 
 
 class Tasks(ui.App):
@@ -75,7 +76,7 @@ class Tasks(ui.App):
         self.ui.add(surfer.rect(0, 0, W, H, C_BG))
         cell = surfer.font(ui.FONT_MONO)
         cw, ch = cell.cell_w, cell.cell_h
-        top = PAD + 28
+        top = PAD + F(28)
 
         # LEFT: the apps. A third of the width, the bar name and the
         # second line side by side.
@@ -97,15 +98,15 @@ class Tasks(ui.App):
         self.ui.add(self.tgrid)
 
         # BELOW: the graph, a RING image behind a wrap-scrolling layer.
-        gy = top + rows * ch + PAD + 22
+        gy = top + rows * ch + PAD + F(22)
         self.gw, self.gh = W - 2 * PAD, max(60, H - gy - PAD)
         self.gw -= self.gw % PX_PER_SAMPLE          # whole columns, so the wrap lands on one
         self.ui.add(surfer.label("CPU  white: cores busy %   colours: the busiest tasks",
-                                 PAD, gy - 22, C_HEAD, ui.FONT_MID))
+                                 PAD, gy - F(22), C_HEAD, ui.FONT_MID))
         # the cores' own busy figure, retitled per sample: a label rather
         # than a grid column, because it is one number per core and the
         # task grid's header has no room to spare on a narrow screen
-        self.busy = surfer.label("", PAD + self.gw - 260, gy - 22, C_INK, ui.FONT_MID)
+        self.busy = surfer.label("", PAD + self.gw - F(260), gy - F(22), C_INK, ui.FONT_MID)
         self.ui.add(self.busy)
         self.img = surfer.image_new(self.gw, self.gh, 0)
         self.img.fill(C_BG)
@@ -122,10 +123,12 @@ class Tasks(ui.App):
         # the right edge and are what you are watching. Rects recolour
         # and labels retitle; nothing is rebuilt.
         self.legend = []
-        lx = PAD + 8
+        lx = PAD + F(8)
         for i in range(LINES):
-            r = surfer.rect(lx, gy + 6 + i * 18, 12, 12, C_PANEL)
-            l = surfer.label("", lx + 18, gy + 4 + i * 18, C_INK, ui.FONT_SMALL)
+            r = surfer.rect(lx, gy + F(6) + i * F(18), F(12), F(12),
+                            C_PANEL)
+            l = surfer.label("", lx + F(18), gy + F(4) + i * F(18), C_INK,
+                             ui.FONT_SMALL)
             self.ui.add(r)
             self.ui.add(l)
             self.legend.append((r, l))

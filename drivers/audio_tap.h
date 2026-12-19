@@ -350,7 +350,9 @@ static void audio_tap_install(void)
  * s a frame the first time music went into it (2026-12-10). This is a
  * few thousand pixels whatever the signal. `gain` is pixels per full
  * scale; the peak is 0..32768. The caller damages whatever shows it. */
-#define SCOPE_W 1024
+/* the widest screen any target has (the 8.8" strip): the Tab5's 1280
+ * stopped its trace at 1024. 2 x 2 x 1920 x 2 bytes, 15 KB, at first use. */
+#define SCOPE_W 1920
 static uint16_t (*scope_lo)[SCOPE_W], (*scope_hi)[SCOPE_W];   /* [2], at first use */
 
 static mp_obj_t c_amy_scope_draw(size_t n_args, const mp_obj_t *args)

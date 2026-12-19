@@ -84,6 +84,7 @@ import cc
 import fs
 
 W, H = ui.W, ui.APP_H
+F = ui.fit        # a length from the 1024x546 layout, on this screen
 
 BG = surfer.rgb(10, 10, 12)
 INK = surfer.rgb(232, 230, 228)
@@ -100,13 +101,13 @@ SEL = surfer.rgb(60, 60, 96)
 # below is the knob that decides whether a demo moves at all.
 #
 # `+` and `-` walk it; the default is the rung where most of these run.
-VIEW_W, VIEW_H = 512, 336
-VIEW_X, VIEW_Y = 210, 64
+VIEW_W, VIEW_H = F(512), F(336)
+VIEW_X, VIEW_Y = F(210), F(64)
 
 SIZES = ((128, 84), (192, 126), (256, 168), (384, 252), (512, 336))
 SIZE_DEFAULT = 1
 
-LIST_X, LIST_W, ROW_H = 12, 184, 30
+LIST_X, LIST_W, ROW_H = F(12), F(184), F(30)
 
 # name, kind, id, four knob labels ("" = knob unused)
 #
@@ -162,9 +163,9 @@ class Shaders(ui.App):
         self.last_ms = time.ticks_ms()
         self.t0 = time.ticks_ms()
 
-        self.title = surfer.label("shaders", 12, 8, INK, ui.FONT_MID)
+        self.title = surfer.label("shaders", F(12), F(8), INK, ui.FONT_MID)
         self.ui.add(self.title)
-        self.status = surfer.label("", 210, 40, DIM, ui.FONT_SMALL)
+        self.status = surfer.label("", F(210), F(40), DIM, ui.FONT_SMALL)
         self.ui.add(self.status)
 
         # fast=True is the right ask even where it cannot be met: 344 KB
@@ -192,10 +193,10 @@ class Shaders(ui.App):
         self.user_p = array.array("i", [0] * 6)
         # two labels because a label's colour is baked: one says how to
         # change the program, the other says why it did not compile
-        self.hint = surfer.label("", VIEW_X, VIEW_Y + VIEW_H + 10, DIM,
+        self.hint = surfer.label("", VIEW_X, VIEW_Y + VIEW_H + F(10), DIM,
                                  ui.FONT_SMALL)
         self.ui.add(self.hint)
-        self.err = surfer.label("", VIEW_X, VIEW_Y + VIEW_H + 32, BAD,
+        self.err = surfer.label("", VIEW_X, VIEW_Y + VIEW_H + F(32), BAD,
                                 ui.FONT_SMALL)
         self.ui.add(self.err)
 
@@ -247,10 +248,10 @@ class Shaders(ui.App):
         for i, d in enumerate(DEMOS):
             y = VIEW_Y + i * ROW_H
             g = surfer.group(LIST_X, y)
-            g.set_clip(LIST_W, ROW_H - 2)
-            bg = surfer.rect(0, 0, LIST_W, ROW_H - 2, PANEL)
+            g.set_clip(LIST_W, ROW_H - F(2))
+            bg = surfer.rect(0, 0, LIST_W, ROW_H - F(2), PANEL)
             g.add(bg)
-            g.add(surfer.label(d[0], 10, (ROW_H - 2) // 2 - 9, INK,
+            g.add(surfer.label(d[0], F(10), (ROW_H - F(2)) // 2 - F(9), INK,
                                ui.FONT_SMALL))
 
             def pick(phase, _x, _y, i=i):
@@ -266,9 +267,9 @@ class Shaders(ui.App):
             self.rows.append(bg)
 
     def _controls(self):
-        x0 = VIEW_X + VIEW_W + 20
+        x0 = VIEW_X + VIEW_W + F(20)
         self.ui.add(surfer.label("tint", x0, VIEW_Y, DIM, ui.FONT_SMALL))
-        cp = surfer.colorpicker(x0, VIEW_Y + 20, 150)
+        cp = surfer.colorpicker(x0, VIEW_Y + F(20), F(150))
         cp.value = self.tint
 
         def picked(v):
@@ -281,12 +282,12 @@ class Shaders(ui.App):
         self.knob_lbl = []
         self.knobs = []
         for i in range(4):
-            ky = VIEW_Y + 200 + (i // 2) * 84
-            kx = x0 + (i % 2) * 96
+            ky = VIEW_Y + F(200) + (i // 2) * F(84)
+            kx = x0 + (i % 2) * F(96)
             l = surfer.label("", kx, ky, DIM, ui.FONT_SMALL)
             self.ui.add(l)
             self.knob_lbl.append(l)
-            k = surfer.knob(kx, ky + 20, 56)
+            k = surfer.knob(kx, ky + F(20), F(56))
             self.ui.add(k)
             k.value = 0.5
 
@@ -296,16 +297,16 @@ class Shaders(ui.App):
             k.callback = moved
             self.knobs.append(k)
 
-        sy = VIEW_Y + 200 + 2 * 84
+        sy = VIEW_Y + F(200) + 2 * F(84)
         self.ui.add(surfer.label("speed", x0, sy, DIM, ui.FONT_SMALL))
-        sk = surfer.knob(x0, sy + 20, 56)
+        sk = surfer.knob(x0, sy + F(20), F(56))
         self.ui.add(sk)
         sk.value = (self.speed - 1) / 59.0
 
         def sped(_v, k=sk):
             self.speed = 1 + int(k.value * 59 + 0.5)
         sk.callback = sped
-        self.ui.add(surfer.label("+/- resolution, ^Q quit", x0, H - 26,
+        self.ui.add(surfer.label("+/- resolution, ^Q quit", x0, H - F(26),
                                  DIM, ui.FONT_SMALL))
 
     def _user_load(self):

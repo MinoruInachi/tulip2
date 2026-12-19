@@ -27,6 +27,7 @@ CHORDS = (                          # D minor, Bb, F, C -- low and wide
     (36, 48, 55, 60, 64),
 )
 snd = synth.Group("oscdemo")
+F = ui.fit        # a length from the 1024x546 layout, on this screen
 
 
 class Oscdemo(ui.App):
@@ -38,12 +39,12 @@ class Oscdemo(ui.App):
         ink = surfer.rgb(230, 232, 240)
         dim = surfer.rgb(150, 154, 168)
         self.ui.add(surfer.rect(0, 0, ui.W, ui.APP_H, surfer.rgb(24, 22, 40)))
-        self.ui.add(surfer.label("a choir, sung by examples/osc.c", 30, 30, ink,
-                                 ui.FONT_BIG))
+        self.ui.add(surfer.label("a choir, sung by examples/osc.c",
+                                 F(30), F(30), ink, ui.FONT_BIG))
         self.ui.add(surfer.label(
             "space pauses.  edit(\"examples/osc.c\"), save, come back, press r.",
-            30, 80, dim, ui.FONT_MID))
-        self.status = surfer.label(" " * 70, 30, 120, ink, ui.FONT_MID)
+            F(30), F(80), dim, ui.FONT_MID))
+        self.status = surfer.label(" " * 70, F(30), F(120), ink, ui.FONT_MID)
         self.ui.add(self.status)
         self.compile()
         if self.voice is not None:

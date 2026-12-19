@@ -34,6 +34,7 @@ import midi
 import ui
 
 W, H = ui.W, ui.APP_H
+F = ui.fit          # a length from the 1024x546 layout, on this screen
 
 # ---- ONE APP, TWO SHAPES ---------------------------------------------
 #
@@ -57,7 +58,7 @@ W, H = ui.W, ui.APP_H
 WIDE = ui.WIDE
 
 N = 16 if WIDE else 10              # columns
-MARGIN = 12 if WIDE else 16
+MARGIN = 12 if WIDE else F(16)
 PITCH = (W - 2 * MARGIN) // N       # 99 px of screen per column (118 wide)
 
 # The LCD face. A DESIGNED bitmap terminal font rather than the house
@@ -72,25 +73,28 @@ PITCH = (W - 2 * MARGIN) // N       # 99 px of screen per column (118 wide)
 # buy five more characters and cost the readout looking like one thing —
 # two typefaces 12 px apart read as two panels, not two lines.
 LCD_FONT = "bigblue12"
-LCD_W = 92
-LCD_H = 48
+# a bigger screen takes a bigger LCD face, chosen in build() by MEASURING
+# which fits ten cells across the readout; the first that does wins
+LCD_BIGGER = ("toshiba9x16", "robotron8x16")
+LCD_W = F(92)
+LCD_H = F(48)
 NAME_MAX = 10                       # characters, and it is a WIDTH
 
 # vertical plan for one column, all of it inside APP_H
-Y_SLIDER_LCD = 56
-Y_SLIDER = 112
-SLIDER_H = 258
+Y_SLIDER_LCD = F(56)
+Y_SLIDER = F(112)
+SLIDER_H = F(258)
 # The readout sits ABOVE the row it names, both times: label, faders,
 # label, knobs. A readout under its own control and above the next one is
 # ambiguous the moment there are two rows — it has to touch the thing it
 # is talking about on one side and nothing on the other.
-Y_KNOB_LCD = 378
-Y_KNOB = 434
+Y_KNOB_LCD = F(378)
+Y_KNOB = F(434)
 # The knob got the room the sixteenth column gave back: 40 px is 6.0 mm
 # on the 169 dpi panel, under Apple's 6.9 floor, and it is the same
 # mistake the faders were reported for. 56 is 8.4 mm and matches them.
-KNOB = 56
-Y_COLNUM = 504
+KNOB = F(56)                        # the slot; the art is 64 either way
+Y_COLNUM = F(504)
 
 # A fader is 56 of the column's 62, and that is a TOUCH number, not a
 # drawing one: the widget clips its group to the size it is asked for, so
@@ -111,7 +115,7 @@ Y_COLNUM = 504
 # centred in the 56 — the widget keeps the art's own width and stretches
 # only along its length — so what you see is a fader and what you hit is
 # a little wider still.
-SLIDER_W = 56
+SLIDER_W = F(56)
 
 if WIDE:
     # THE WHOLE HEIGHT, and the numbers fall out of that: no header to
@@ -149,7 +153,7 @@ PANEL_BG = surfer.rgb(34, 39, 50)
 PANEL_EDGE = surfer.rgb(70, 78, 96)
 
 # the edit window
-PW, PH = 560, 452
+PW, PH = F(560), F(452)
 PX, PY = (W - PW) // 2, (H - PH) // 2
 
 
@@ -248,6 +252,12 @@ class Midicontrol(ui.App):
         scr.add(surfer.rect(0, 0, W, H, BG))
 
         font = LCD_FONT if LCD_FONT in surfer.fonts(True) else ui.FONT_MONO
+        if ui.FIT > 1.0:
+            monos = surfer.fonts(True)
+            for f in LCD_BIGGER:
+                if f in monos and 10 * surfer.font(f).cell_w <= LCD_W - 12:
+                    font = f
+                    break
         cell = surfer.font(font).cell_w
 
         # ------------------------------------------------------------ header
@@ -257,7 +267,8 @@ class Midicontrol(ui.App):
         # be written into and never read.
         status = None
         if not WIDE:
-            scr.add(surfer.label("midi control", 20, 8, INK, ui.FONT_BIG))
+            scr.add(surfer.label("midi control", F(20), F(8), INK,
+                                 ui.FONT_BIG))
 
             # A checkbox EACH, because they are two independent
             # destinations and not two settings of one. The wire is on by
@@ -265,17 +276,20 @@ class Midicontrol(ui.App):
             # asymmetry the app is for: a control surface exists to reach
             # something else, and playing the Tulip you are holding is
             # the special case you ask for.
-            wire_box = surfer.checkbox(470, 14)
+            kc = (F(28) - 28) // 2       # the fixed box, centred in its slot
+            wire_box = surfer.checkbox(F(470) + kc, F(14) + kc)
             wire_box.value = state["to_midi"]
             scr.add(wire_box)
-            scr.add(surfer.label("to MIDI out", 506, 18, INK, ui.FONT_MID))
+            scr.add(surfer.label("to MIDI out", F(506), F(18), INK,
+                                  ui.FONT_MID))
 
-            apps_box = surfer.checkbox(660, 14)
+            apps_box = surfer.checkbox(F(660) + kc, F(14) + kc)
             apps_box.value = state["to_apps"]
             scr.add(apps_box)
-            scr.add(surfer.label("to Tulip apps", 696, 18, INK, ui.FONT_MID))
+            scr.add(surfer.label("to Tulip apps", F(696), F(18), INK,
+                                  ui.FONT_MID))
 
-            status = surfer.label("", 850, 18, ACC, ui.FONT_MID)
+            status = surfer.label("", F(850), F(18), ACC, ui.FONT_MID)
             scr.add(status)
 
             def toggled(key):
@@ -306,12 +320,15 @@ class Midicontrol(ui.App):
             g = surfer.group(x, y)
             g.set_clip(LCD_W, LCD_H)
             g.add(surfer.rect(0, 0, LCD_W, LCD_H, CARD))
-            g.add(surfer.rect(3, 3, LCD_W - 6, LCD_H - 6, LCD_BG))
-            l1 = surfer.label("", (LCD_W - 10 * cell) // 2, 8, LCD_INK, font)
-            l2 = surfer.label("", 4, 24, LCD_INK, font)
+            g.add(surfer.rect(F(3), F(3), LCD_W - F(6), LCD_H - F(6),
+                              LCD_BG))
+            l1 = surfer.label("", (LCD_W - 10 * cell) // 2, F(8), LCD_INK,
+                              font)
+            l2 = surfer.label("", F(4), F(24), LCD_INK, font)
             g.add(l1)
             g.add(l2)
-            stripe = surfer.rect(6, LCD_H - 10, LCD_W - 12, 4, cfg["color"])
+            stripe = surfer.rect(F(6), LCD_H - F(10), LCD_W - F(12), F(4),
+                                 cfg["color"])
             g.add(stripe)
 
             down = [0, 0]
@@ -338,7 +355,7 @@ class Midicontrol(ui.App):
             # carries the width of its own text once built, and this one's
             # text changes under it. An estimate would drift the moment the
             # name font changed.
-            name.x_pos = max(2, (LCD_W - name.w) // 2)
+            name.x_pos = max(F(2), (LCD_W - name.w) // 2)
             c["lcd"]["stripe"].set_color(cfg["color"])
             c["w"].color = cfg["color"]
 
@@ -421,33 +438,33 @@ class Midicontrol(ui.App):
         panel.hidden = True
         panel.add(surfer.rect(0, 0, PW, PH, PANEL_EDGE))
         panel.add(surfer.rect(2, 2, PW - 4, PH - 4, PANEL_BG))
-        e_title = surfer.label("", 24, 18, INK, ui.FONT_BIG)
+        e_title = surfer.label("", F(24), F(18), INK, ui.FONT_BIG)
         panel.add(e_title)
         panel.add(surfer.label("what this control sends, and what colour it is",
-                               24, 56, DIM, ui.FONT_SMALL))
+                               F(24), F(56), DIM, ui.FONT_SMALL))
 
-        panel.add(surfer.label("controller", 24, 96, INK, ui.FONT_MID))
-        cc_slider = surfer.slider(24, 124, 250, 24)
+        panel.add(surfer.label("controller", F(24), F(96), INK, ui.FONT_MID))
+        cc_slider = surfer.slider(F(24), F(124), F(250), F(24))
         panel.add(cc_slider)
-        cc_minus = surfer.button(24, 160, 56, 40, "-")
-        cc_plus = surfer.button(88, 160, 56, 40, "+")
+        cc_minus = surfer.button(F(24), F(160), F(56), F(40), "-")
+        cc_plus = surfer.button(F(88), F(160), F(56), F(40), "+")
         panel.add(cc_minus)
         panel.add(cc_plus)
-        cc_read = surfer.label("", 160, 168, LCD_INK, font)
+        cc_read = surfer.label("", F(160), F(168), LCD_INK, font)
         panel.add(cc_read)
 
-        panel.add(surfer.label("channel", 24, 220, INK, ui.FONT_MID))
-        ch_minus = surfer.button(24, 248, 56, 40, "-")
-        ch_plus = surfer.button(88, 248, 56, 40, "+")
+        panel.add(surfer.label("channel", F(24), F(220), INK, ui.FONT_MID))
+        ch_minus = surfer.button(F(24), F(248), F(56), F(40), "-")
+        ch_plus = surfer.button(F(88), F(248), F(56), F(40), "+")
         panel.add(ch_minus)
         panel.add(ch_plus)
-        ch_read = surfer.label("", 160, 256, LCD_INK, font)
+        ch_read = surfer.label("", F(160), F(256), LCD_INK, font)
         panel.add(ch_read)
 
-        panel.add(surfer.label("colour", 330, 96, INK, ui.FONT_MID))
-        picker = surfer.colorpicker(330, 124, 150)
+        panel.add(surfer.label("colour", F(330), F(96), INK, ui.FONT_MID))
+        picker = surfer.colorpicker(F(330), F(124), F(150))
         panel.add(picker)
-        swatch = surfer.rect(330, 292, 190, 26, INK)
+        swatch = surfer.rect(F(330), F(292), F(190), F(26), INK)
         panel.add(swatch)
 
         # The NAME. surfer.textinput draws the text and nothing else — no
@@ -456,15 +473,16 @@ class Midicontrol(ui.App):
         # up (see frame() below). It is focused on open, because a dialog you
         # have to tap a second time before you can type is a dialog that has
         # asked you the same question twice.
-        panel.add(surfer.label("name", 24, 316, INK, ui.FONT_MID))
+        panel.add(surfer.label("name", F(24), F(316), INK, ui.FONT_MID))
         panel.add(surfer.label("shows under the numbers; up to %d characters"
-                               % NAME_MAX, 90, 322, DIM, ui.FONT_SMALL))
-        panel.add(surfer.rect(24, 346, PW - 48, 34, LCD_BG))
-        name_in = surfer.textinput(32, 352, PW - 64, LCD_INK, ui.FONT_MID)
+                               % NAME_MAX, F(90), F(322), DIM, ui.FONT_SMALL))
+        panel.add(surfer.rect(F(24), F(346), PW - F(48), F(34), LCD_BG))
+        name_in = surfer.textinput(F(32), F(352), PW - F(64), LCD_INK,
+                                   ui.FONT_MID)
         panel.add(name_in)
 
-        b_cancel = surfer.button(300, 392, 110, 44, "cancel")
-        b_save = surfer.button(430, 392, 110, 44, "save")
+        b_cancel = surfer.button(F(300), F(392), F(110), F(44), "cancel")
+        b_save = surfer.button(F(430), F(392), F(110), F(44), "save")
         panel.add(b_cancel)
         panel.add(b_save)
         scr.add(panel)

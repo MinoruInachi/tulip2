@@ -24,6 +24,7 @@ import synth
 import ui
 
 W, H = ui.W, ui.APP_H
+F = ui.fit        # a length from the 1024x546 layout, on this screen
 
 BG = surfer.rgb(18, 20, 28)
 SIDE = surfer.rgb(30, 34, 46)
@@ -35,11 +36,11 @@ BAD = surfer.rgb(235, 70, 60)
 NONE = surfer.rgb(80, 86, 100)
 BUSY = surfer.rgb(240, 190, 60)
 
-SIDE_W = 220
-ROW_H = 37
-PX = SIDE_W + 14             # the page's left edge
-PW = W - PX - 12
-BTN_H = 40
+SIDE_W = F(220)
+ROW_H = F(37)
+PX = SIDE_W + F(14)          # the page's left edge
+PW = W - PX - F(12)
+BTN_H = F(40)
 
 # I2C addresses this board should answer at, and what each one is
 I2C_WANT = {0x40: "PCM9211 audio codec", 0x48: "ADS1015 CV in",
@@ -94,25 +95,25 @@ class Page:
     def __init__(self, app):
         self.app = app
         self.g = surfer.group(PX, 0)
-        self.g.add(surfer.label(self.title, 0, 12, INK, ui.FONT_BIG))
-        y = 56
+        self.g.add(surfer.label(self.title, 0, F(12), INK, ui.FONT_BIG))
+        y = F(56)
         for line in self.help:
             self.g.add(surfer.label(line, 0, y, DIM, ui.FONT_SMALL))
-            y += 20
-        self.top = y + 10
-        self.buttons_y = H - BTN_H - 10
-        self.status = surfer.label("", 0, self.buttons_y - 30, INK,
+            y += F(20)
+        self.top = y + F(10)
+        self.buttons_y = H - BTN_H - F(10)
+        self.status = surfer.label("", 0, self.buttons_y - F(30), INK,
                                    ui.FONT_MID)
         self.g.add(self.status)
         x = 0
         if hasattr(self, "auto"):
-            self.button(x, self.buttons_y, 170, "Run test",
+            self.button(x, self.buttons_y, F(170), "Run test",
                         lambda: app.run(self))
-            x += 184
+            x += F(184)
         if self.manual:
-            self.button(x, self.buttons_y, 110, "PASS",
+            self.button(x, self.buttons_y, F(110), "PASS",
                         lambda: app.judge(self.key, True, "operator"))
-            self.button(x + 124, self.buttons_y, 110, "FAIL",
+            self.button(x + F(124), self.buttons_y, F(110), "FAIL",
                         lambda: app.judge(self.key, False, "operator"))
         self.build()
 
@@ -152,7 +153,7 @@ class Info(Page):
     manual = False
 
     def build(self):
-        self.lines = [self.line(0, self.top + i * 28) for i in range(9)]
+        self.lines = [self.line(0, self.top + i * F(28)) for i in range(9)]
 
     def enter(self):
         rows = []
@@ -222,15 +223,15 @@ class Screen(Page):
             "Then judge the backlight at each brightness.")
 
     def build(self):
-        y = self.top + 10
-        self.button(0, y, 260, "Show test patterns", self.app.show_patterns)
-        y += 64
-        self.line(0, y + 10, "Backlight:", DIM)
+        y = self.top + F(10)
+        self.button(0, y, F(260), "Show test patterns", self.app.show_patterns)
+        y += F(64)
+        self.line(0, y + F(10), "Backlight:", DIM)
         for i, (lab, v) in enumerate((("10%", 0.1), ("50%", 0.5),
                                       ("100%", 1.0))):
-            self.button(120 + i * 110, y, 96, lab,
+            self.button(F(120) + i * F(110), y, F(96), lab,
                         lambda v=v: self.bright(v))
-        self.now = self.line(470, y + 10, "", DIM)
+        self.now = self.line(F(470), y + F(10), "", DIM)
 
     def bright(self, v):
         if c_panel and hasattr(c_panel, "brightness"):
@@ -255,7 +256,7 @@ class Patterns:
         self.g.set_clip(ui.W, ui.H)
         self.spr = surfer.sprite(self.img, 0, 0)
         self.g.add(self.spr)
-        self.cap = surfer.label("", 40, 40, INK, ui.FONT_BIG)
+        self.cap = surfer.label("", F(40), F(40), INK, ui.FONT_BIG)
         self.g.add(self.cap)
         self.g.on_touch = self.touch
         surfer.screen().add(self.g)
@@ -321,7 +322,7 @@ class Patterns:
 
 # --------------------------------------------------------------- touch
 
-TOUCH_BOX = 90
+TOUCH_BOX = F(90)
 
 
 class Touch(Page):
@@ -333,7 +334,7 @@ class Touch(Page):
     manual = False
 
     def build(self):
-        self.button(0, self.top + 10, 260, "Start touch test",
+        self.button(0, self.top + F(10), F(260), "Start touch test",
                     self.app.show_touch)
 
 
@@ -353,16 +354,17 @@ class TouchOverlay:
                 r = surfer.rect(x, y, b, b, BAD)
                 self.g.add(r)
                 self.boxes.append([x, y, r, False])
-        self.info = surfer.label("", w // 2 - 200, h // 2 - 60, INK,
+        self.info = surfer.label("", w // 2 - F(200), h // 2 - F(60), INK,
                                  ui.FONT_MID)
         self.g.add(self.info)
         self.dots = []
         for _ in range(10):
-            d = surfer.rect(0, 0, 24, 24, BUSY)
+            d = surfer.rect(0, 0, F(24), F(24), BUSY)
             d.hidden = True
             self.g.add(d)
             self.dots.append(d)
-        done = surfer.button(w // 2 - 70, h // 2 + 10, 140, 48, "done")
+        done = surfer.button(w // 2 - F(70), h // 2 + F(10), F(140), F(48),
+                             "done")
         done.callback = lambda _v: app.todo.append(self.finish)
         self.g.add(done)
         self.g.on_touch = lambda *_a: None
@@ -374,7 +376,7 @@ class TouchOverlay:
         self.most = max(self.most, len(ts))
         for i, d in enumerate(self.dots):
             if i < len(ts):
-                d.x_pos, d.y_pos = ts[i][1] - 12, ts[i][2] - 12
+                d.x_pos, d.y_pos = ts[i][1] - F(12), ts[i][2] - F(12)
                 d.hidden = False
             else:
                 d.hidden = True
@@ -414,11 +416,11 @@ class Audio(Page):
             "The meters below show what LINE IN hears, live.")
 
     def build(self):
-        y = self.top + 10
-        self.button(0, y, 150, "Left tone", lambda: self.tone(0))
-        self.button(164, y, 150, "Right tone", lambda: self.tone(1))
-        self.button(328, y, 110, "Stop", self.quiet)
-        self.meter = self.line(0, y + 70, "")
+        y = self.top + F(10)
+        self.button(0, y, F(150), "Left tone", lambda: self.tone(0))
+        self.button(F(164), y, F(150), "Right tone", lambda: self.tone(1))
+        self.button(F(328), y, F(110), "Stop", self.quiet)
+        self.meter = self.line(0, y + F(70), "")
         self.osc = None
 
     def oscs(self):
@@ -507,10 +509,10 @@ class Gate(Page):
             "the TIP.")
 
     def build(self):
-        y = self.top + 10
-        self.button(0, y, 150, "Gate on", lambda: self.set(True))
-        self.button(164, y, 150, "Gate off", lambda: self.set(False))
-        self.live = self.line(0, y + 70, "")
+        y = self.top + F(10)
+        self.button(0, y, F(150), "Gate on", lambda: self.set(True))
+        self.button(F(164), y, F(150), "Gate off", lambda: self.set(False))
+        self.live = self.line(0, y + F(70), "")
         self.gate = _c("gate")
 
     def set(self, on):
@@ -581,11 +583,11 @@ class CV(Page):
             "TIP.")
 
     def build(self):
-        y = self.top + 10
+        y = self.top + F(10)
         for i, v in enumerate((-10, -5, 0, 5, 10)):
-            self.button(i * 112, y, 100, "%+d V" % v if v else "0 V",
+            self.button(i * F(112), y, F(100), "%+d V" % v if v else "0 V",
                         lambda v=v: self.hold(v))
-        self.live = self.line(0, y + 70, "")
+        self.live = self.line(0, y + F(70), "")
 
     def hold(self, v):
         try:
@@ -648,9 +650,9 @@ class Midi(Page):
             "notes below; MIDI OUT into a synth plays a note on Send note.")
 
     def build(self):
-        y = self.top + 10
-        self.button(0, y, 180, "Send note", self.send_note)
-        self.log = [self.line(0, y + 64 + i * 24, "", DIM, ui.FONT_SMALL)
+        y = self.top + F(10)
+        self.button(0, y, F(180), "Send note", self.send_note)
+        self.log = [self.line(0, y + F(64) + i * F(24), "", DIM, ui.FONT_SMALL)
                     for i in range(8)]
         self.got = []
         self.shown = []
@@ -712,12 +714,12 @@ class UsbHost(Page):
 
     def build(self):
         y = self.top
-        self.devs = [self.line(0, y + i * 24, "", DIM, ui.FONT_SMALL)
+        self.devs = [self.line(0, y + i * F(24), "", DIM, ui.FONT_SMALL)
                      for i in range(5)]
-        y += 5 * 24 + 16
+        y += 5 * F(24) + F(16)
         self.typed = self.line(0, y, "typed: ")
-        self.mouse = self.line(0, y + 34, "mouse: none")
-        self.pad = self.line(0, y + 68, "gamepad: -")
+        self.mouse = self.line(0, y + F(34), "mouse: none")
+        self.pad = self.line(0, y + F(68), "gamepad: -")
         self.text = ""
         self.clicks = 0
 
@@ -777,7 +779,7 @@ class UsbDev(Page):
     manual = False
 
     def build(self):
-        self.live = self.line(0, self.top + 10, "")
+        self.live = self.line(0, self.top + F(10), "")
 
     def tick(self, n):
         if n % 15:
@@ -847,7 +849,7 @@ class Wifi(Page):
     manual = False
 
     def build(self):
-        self.nets = [self.line(0, self.top + 40 + i * 24, "", DIM,
+        self.nets = [self.line(0, self.top + F(40) + i * F(24), "", DIM,
                                ui.FONT_SMALL) for i in range(6)]
 
     def auto(self):
@@ -875,7 +877,7 @@ class I2C(Page):
     manual = False
 
     def build(self):
-        self.rows = [self.line(0, self.top + 30 + i * 26, "", DIM)
+        self.rows = [self.line(0, self.top + F(30) + i * F(26), "", DIM)
                      for i in range(8)]
 
     def auto(self):
@@ -923,15 +925,15 @@ class Report(Page):
     manual = False
 
     def build(self):
-        y = self.top + 4
-        self.button(0, y, 170, "Save report", self.save)
-        self.button(184, y, 170, "Clear all", self.app.clear)
+        y = self.top + F(4)
+        self.button(0, y, F(170), "Save report", self.save)
+        self.button(F(184), y, F(170), "Clear all", self.app.clear)
         self.rows = []
         for i in range(12):
-            ry = y + 58 + i * 22
+            ry = y + F(58) + i * F(22)
             self.rows.append((self.line(0, ry, "", INK, ui.FONT_SMALL),
-                              self.line(56, ry, "", DIM, ui.FONT_SMALL),
-                              self.line(260, ry, "", DIM, ui.FONT_SMALL)))
+                              self.line(F(56), ry, "", DIM, ui.FONT_SMALL),
+                              self.line(F(260), ry, "", DIM, ui.FONT_SMALL)))
 
     def text(self):
         out = ["Tulip 2 hardware test", "chip id: " + chip_id()]
@@ -1000,7 +1002,8 @@ class Hwtest(ui.App):
         self.results = self.ui.load_data({})
         self.ui.add(surfer.rect(0, 0, W, H, BG))
         self.ui.add(surfer.rect(0, 0, SIDE_W, H, SIDE))
-        self.ui.add(surfer.label("Hardware test", 14, 10, INK, ui.FONT_MID))
+        self.ui.add(surfer.label("Hardware test", F(14), F(10), INK,
+                                 ui.FONT_MID))
         self.sel = surfer.rect(0, 0, SIDE_W, ROW_H, SEL)
         self.ui.add(self.sel)
         self.pages, self.dots = [], []
@@ -1009,12 +1012,12 @@ class Hwtest(ui.App):
             p.g.hidden = True
             self.ui.add(p.g)
             self.pages.append(p)
-            y = 44 + i * ROW_H
+            y = F(44) + i * ROW_H
             row = surfer.group(0, y)
             row.set_clip(SIDE_W, ROW_H)
-            d = surfer.rect(14, (ROW_H - 14) // 2, 14, 14, NONE)
+            d = surfer.rect(F(14), (ROW_H - F(14)) // 2, F(14), F(14), NONE)
             row.add(d)
-            row.add(surfer.label(p.title, 38, 8, INK, ui.FONT_SMALL))
+            row.add(surfer.label(p.title, F(38), F(8), INK, ui.FONT_SMALL))
             row.on_touch = (lambda i: lambda ph, _x, _y: (
                 ph == surfer.TOUCH_UP and self.todo.append(
                     lambda: self.show(i))))(i)
@@ -1033,7 +1036,7 @@ class Hwtest(ui.App):
         self.cur = i
         p = self.pages[i]
         p.g.hidden = False
-        self.sel.y_pos = 44 + i * ROW_H
+        self.sel.y_pos = F(44) + i * ROW_H
         r = self.results.get(p.key)
         p.say("" if r is None else "%s - %s" % ("PASS" if r[0] else "FAIL",
                                                 r[1]))

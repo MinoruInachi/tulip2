@@ -25,6 +25,9 @@ from card_assets import ATLAS, CARD_W, CARD_H
 # ui.BAR_H of it permanently, and anything drawn below APP_H is behind
 # it. surfer.init() below still takes the physical ui.H.
 W, H = ui.W, ui.APP_H
+# a length from the 1024x546 layout, on this screen. The cards are one
+# baked atlas and keep their size; the table spreads and centres instead
+F = ui.fit
 
 FONT_SMALL, FONT_MID, FONT_BIG = ui.FONT_SMALL, ui.FONT_MID, ui.FONT_BIG
 
@@ -38,13 +41,14 @@ INK = surfer.rgb(236, 240, 236)
 DIM = surfer.rgb(150, 190, 165)
 GOLD = surfer.rgb(255, 214, 120)
 
-GAP = 22
+GAP = F(22)
 STEP = CARD_W + GAP                    # column pitch
 LEFT = (W - (7 * CARD_W + 6 * GAP)) // 2
-TOP = 44                               # clear of tulip's chrome
-TABLEAU_Y = TOP + CARD_H + 20
-FAN_DOWN, FAN_UP = 12, 24              # preferred fan; squeezed if needed
-BOTTOM = 566                           # keep clear of the launcher button
+TOP = F(44)                            # clear of tulip's chrome
+TABLEAU_Y = TOP + CARD_H + F(20)
+FAN_DOWN, FAN_UP = F(12), F(24)        # preferred fan; squeezed if needed
+WASTE_STEP = F(20)                     # the waste's packet, fanned across
+BOTTOM = F(566)                        # keep clear of the launcher button
 TAP_SLOP = 8                           # px of wobble a tap is allowed
 
 RED = (1, 2)                           # diamonds and hearts, by atlas row
@@ -271,7 +275,7 @@ class Solitaire(ui.App):
             root.add(sprites[c])
 
         # ---- chrome
-        title = surfer.label("Solitaire", LEFT, 12, INK, FONT_BIG)
+        title = surfer.label("Solitaire", LEFT, F(12), INK, FONT_BIG)
         root.add(title)
         # THE STATUS GOES AFTER THE TITLE AS DRAWN, and the buttons end
         # where the last column of cards ends, so the header lines up with
@@ -279,7 +283,8 @@ class Solitaire(ui.App):
         # -- buttons at 450..856 -- while the table centres on whatever
         # width it is given, so on a 1280-wide screen (the Tab5) the
         # status slid under the buttons and could not be read.
-        status = surfer.label("", LEFT + title.w + 16, 20, DIM, FONT_MID)
+        status = surfer.label("", LEFT + title.w + F(16), F(20), DIM,
+                              FONT_MID)
         root.add(status)
         # Each button is as wide as its longest legend plus a margin,
         # measured in the chrome face, rather than a fixed width: fixed
@@ -289,7 +294,7 @@ class Solitaire(ui.App):
 
         def bw(text):
             meas.set_text(text)
-            return meas.w + 24
+            return meas.w + F(24)
         x = LEFT + 7 * CARD_W + 6 * GAP
         made = []
         # each legend here is the longest its button shows ("game: golf"
@@ -297,17 +302,19 @@ class Solitaire(ui.App):
         for text in ("draw 3", "game: klondike", "undo", "new game"):
             w = bw(text)
             x -= w
-            made.append(surfer.button(x, 8, w, 26, text))
-            x -= 8
+            made.append(surfer.button(x, F(8), w, F(26), text))
+            x -= F(8)
         meas.destroy()
         draw_b, game_b, undo_b, new_b = made
         for b in (new_b, undo_b, game_b, draw_b):
             root.add(b)
-        found_lbl = surfer.label("foundation", LEFT + STEP, TOP + CARD_H + 4,
+        found_lbl = surfer.label("foundation", LEFT + STEP,
+                                 TOP + CARD_H + F(4),
                                  DIM, FONT_SMALL)
         found_lbl.hidden = True
         root.add(found_lbl)
-        banner_bg = surfer.rect(W // 2 - 180, H // 2 - 54, 360, 76, FELT_D)
+        banner_bg = surfer.rect(W // 2 - F(180), H // 2 - F(54), F(360),
+                                F(76), FELT_D)
         banner_bg.hidden = True
         root.add(banner_bg)
         banner = surfer.label("", 0, 0, GOLD, FONT_BIG)
@@ -336,7 +343,7 @@ class Solitaire(ui.App):
             wins_lbl.set_text("world wins:  " + "   ".join(
                 "%s %d" % (n, c) for n, c in b))
             wins_lbl.x_pos = W // 2 - wins_lbl.w // 2
-            wins_lbl.y_pos = H // 2 + 2
+            wins_lbl.y_pos = H // 2 + F(2)
             wins_lbl.hidden = False
 
         def record_win():
@@ -384,7 +391,7 @@ class Solitaire(ui.App):
                     for i, c in enumerate(col):
                         sprites[c].hidden = c not in vis
                         if c in vis:
-                            sprites[c].x_pos = x + vis.index(c) * 20
+                            sprites[c].x_pos = x + vis.index(c) * WASTE_STEP
                             sprites[c].y_pos = y
                             face(c, True)
                             order.append(c)
@@ -435,7 +442,8 @@ class Solitaire(ui.App):
                         banner.set_text("Stuck  -  %d left"
                                         % sum(len(piles[P_TAB + i])
                                               for i in range(7)))
-                        banner.x_pos, banner.y_pos = W // 2 - 110, H // 2 - 34
+                        banner.x_pos = W // 2 - F(110)
+                        banner.y_pos = H // 2 - F(34)
                         banner_bg.hidden = False
                         banner.hidden = False
                         click(30, 0.3)
@@ -443,7 +451,7 @@ class Solitaire(ui.App):
                 stats["won"] = True
                 record_win()
                 banner.set_text("Round complete!  %d moves" % stats["moves"])
-                banner.x_pos, banner.y_pos = W // 2 - 160, H // 2 - 34
+                banner.x_pos, banner.y_pos = W // 2 - F(160), H // 2 - F(34)
                 banner_bg.hidden = False
                 banner.hidden = False
                 for i in range(4):
@@ -490,7 +498,7 @@ class Solitaire(ui.App):
                 sprites[f[0]].hidden = True
             self.flyers = []
             banner.set_text("You win!  %d moves" % stats["moves"])
-            banner.x_pos, banner.y_pos = W // 2 - 120, H // 2 - 34
+            banner.x_pos, banner.y_pos = W // 2 - F(120), H // 2 - F(34)
             banner_bg.hidden = False
             banner.hidden = False
 
@@ -779,7 +787,7 @@ class Solitaire(ui.App):
                 # showing only to tell you what went by, and every solitaire
                 # ever written lets you grab the pile rather than aim at it
                 wx = pile_x(P_WASTE)
-                span = (waste_fan() - 1) * 20 + CARD_W
+                span = (waste_fan() - 1) * WASTE_STEP + CARD_W
                 if wx <= x < wx + span:
                     return P_WASTE, len(waste) - 1
             for p in (P_STOCK, P_FOUND, P_FOUND + 1, P_FOUND + 2, P_FOUND + 3):

@@ -81,6 +81,7 @@ import ui
 import worldnet
 
 W, H = ui.W, ui.APP_H
+F = ui.fit        # a length from the 1024x546 layout, on this screen
 
 # DARK, with white type on it. It was near-white paper, which on a panel
 # in a dim room was the brightest thing in it.
@@ -139,26 +140,26 @@ C_FIELD_ON = surfer.rgb(50, 78, 138)   # a focused field, visibly so
 C_WHO = surfer.rgb(200, 166, 255)   # light purple: who said it
 C_AGE = surfer.rgb(255, 178, 98)    # light orange: how long ago
 
-FIELD_H = 30
+FIELD_H = F(30)
 
 # TALLER THAN A BUTTON, on purpose: these are the two halves of the app
 # and the strip is the only thing saying which one you are in. 56px is
 # 8.4 mm on the panel, past every thumb guideline there is.
-TAB_H = 56
+TAB_H = F(56)
 PAGE_Y = TAB_H
-PAGE_H = H - TAB_H - 4
+PAGE_H = H - TAB_H - F(4)
 
-ROW_H = 46                     # 6.9 mm on the panel -- the touch floor
-NOTE_H = 22                    # the count under the list
-ROW_ICON = 26                  # the folder mark, inside a row
+ROW_H = F(46)                  # 6.9 mm on the panel -- the touch floor
+NOTE_H = F(22)                 # the count under the list
+ROW_ICON = F(26)               # the folder mark, inside a row
 
-PILL_W, PILL_H = 38, 18        # "app", and nothing longer will go in it
+PILL_W, PILL_H = F(38), F(18)  # "app", and nothing longer will go in it
 
 # HOW STILL A FINGER HAS TO BE FOR A RELEASE TO COUNT AS A TAP. Under
 # surfer's own 8 px steal, deliberately — the launcher's lesson: a
 # gesture the scrollview has already taken must never also read as a
 # tap, or scrolling past a name opens that person's card.
-TAP_SLOP = 6
+TAP_SLOP = F(6)
 
 # THE ROW WHERE THE SD TOGGLE WOULD BE, on hardware with no card in.
 NO_SD = "Please use an SD card to store programs"
@@ -174,9 +175,9 @@ NO_SD = "Please use an SD card to store programs"
 # band on a clamped panel draws the picture straight through the note
 # and the buttons under it, which is what the first cut did on a 546-row
 # app area.
-SHOT_BAND = 280
-SHOT_TOP = 140      # under a two-line description
-SHOT_FOOT = 126     # ...and clear of the note at dh - 120
+SHOT_BAND = F(280)
+SHOT_TOP = F(140)   # under a two-line description
+SHOT_FOOT = F(126)  # ...and clear of the note at dh - 120
 
 POLL_FRAMES = 90               # ~1.5 s between chat polls at 60 fps
 
@@ -188,7 +189,7 @@ POLL_FRAMES = 90               # ~1.5 s between chat polls at 60 fps
 # upright is 402.
 NARROW = W < 640
 TOOL_ROWS = 2 if NARROW else 1
-TOOL_H = 42 * TOOL_ROWS          # what the toolbar takes off the list
+TOOL_H = F(42) * TOOL_ROWS       # what the toolbar takes off the list
 
 # HOW FAR BACK THE ROOM GOES, in screenfuls. The REPL keeps ten; a chat
 # is a conversation rather than a log and four is what you scroll back
@@ -206,9 +207,11 @@ CHAT_AGE_W = 0 if NARROW else 15
 # is right for one screen and one font. mono16 gives 92 columns at 1024
 # and 37 on a phone.
 _cell = surfer.font(ui.FONT_MONO)
-SAY_H = 44                     # the line you type in, on the task bar
-CHAT_COLS = max(20, (W - 24) // max(1, _cell.cell_w))
-CHAT_ROWS = max(4, (PAGE_H - 10 - SAY_H) // max(1, _cell.cell_h))
+SAY_H = F(44)                  # the line you type in, on the task bar
+CHAT_X, CHAT_Y = F(12), F(10)  # where the grid sits on its page
+
+CHAT_COLS = max(20, (W - F(24)) // max(1, _cell.cell_w))
+CHAT_ROWS = max(4, (PAGE_H - F(10) - SAY_H) // max(1, _cell.cell_h))
 
 # THE GAMES TAB IS THE THIRD, not the middle, and that is an address
 # rather than a ranking: the chat tab has been index 1 since the app was
@@ -226,7 +229,7 @@ TAB_GAMES = 2
 # 44 px icon-and-name band and a little ground.
 GAME_COLS = 1 if NARROW else 2
 GAME_TOP = 3
-GAME_ROW_H = 44 + GAME_TOP * _cell.cell_h + 10
+GAME_ROW_H = F(44) + GAME_TOP * _cell.cell_h + F(10)
 GAME_ICON = 32                 # appicon's own size; drawn as baked
 
 # The per-game chat, the leaderboard app's shelf shape verbatim so
@@ -235,7 +238,7 @@ GAME_ICON = 32                 # appicon's own size; drawn as baked
 SCORES_KEY = "high_scores"
 COMMENT_KEY = "comments"
 COMMENT_MAX = 30
-GM_CROW = 20                   # a comment row's pitch, FONT_SMALL + air
+GM_CROW = F(20)                # a comment row's pitch, FONT_SMALL + air
 
 # THE BUILT-IN GAMES SHOW BESIDE THE BOARD'S — solitaire, rally,
 # parallax, the NES — read off the launcher's own Games folder rather
@@ -257,9 +260,9 @@ def _panel(want_w, want_h):
     The margin is 8 and the box never exceeds the screen, so the worst
     case is a panel as wide as the machine rather than one nobody can
     see."""
-    w = min(want_w, W - 16)
-    h = min(want_h, H - 16)
-    return (W - w) // 2, max(8, (H - h) // 3), w, h
+    w = min(want_w, W - F(16))
+    h = min(want_h, H - F(16))
+    return (W - w) // 2, max(F(8), (H - h) // 3), w, h
 
 
 def _fit(s, n):
@@ -424,7 +427,7 @@ class World(ui.App):
         # The strip says "leaderboard" — what the page IS — while the
         # code keeps saying games (TAB_GAMES, refresh_games, ...): the
         # label is for a person choosing a tab, the names are addresses.
-        tabs = surfer.tabs(0, 0, W, H - 4,
+        tabs = surfer.tabs(0, 0, W, H - F(4),
                            (_tab("folder", "files"), _tab("speech", "chat"),
                             _tab("trophy", "leaderboard")),
                            TAB_H, C_BG, C_TAB, C_DIM, C_INK)
@@ -457,42 +460,44 @@ class World(ui.App):
         # THE TOOLBAR IS ONE ROW OR TWO, decided by the room there is.
         # Everything here used to sit at a written-down x — the search
         # box at 278, `go` at 530 — which on a phone ran off the edge.
-        up = surfer.button(10, 8, 100, 32, "upload")
+        up = surfer.button(F(10), F(8), F(100), F(32), "upload")
         up.callback = lambda _v: self._ask("upload")
         page.add(up)
 
-        rf = surfer.button(118, 8, 90, 32, "refresh")
+        rf = surfer.button(F(118), F(8), F(90), F(32), "refresh")
         rf.callback = lambda _v: self._ask("refresh")
         page.add(rf)
 
         if NARROW:
             # A row of its own, and the box takes what the `go` button
             # leaves.
-            qy, qx, gw = 50, 10, 66
-            qw = W - qx - gw - 20
-            gx = W - gw - 10
+            qy, qx, gw = F(50), F(10), F(66)
+            qw = W - qx - gw - F(20)
+            gx = W - gw - F(10)
         else:
             # The box takes what the two buttons and `go` leave.
-            qy, qx, gw = 8, 278, 70
-            gx = W - gw - 10
-            qw = gx - qx - 8
-            page.add(surfer.label("search", 224, 15, C_DIM, ui.FONT_SMALL))
+            qy, qx, gw = F(8), F(278), F(70)
+            gx = W - gw - F(10)
+            qw = gx - qx - F(8)
+            page.add(surfer.label("search", F(224), F(15), C_DIM,
+                                  ui.FONT_SMALL))
         self.q = self._field(page, qx, qy, qw, submit="refresh",
                              live=lambda: self.tabs.value == 0
                              and not self._modal())
-        go = surfer.button(gx, qy, gw, 32, "go")
+        go = surfer.button(gx, qy, gw, F(32), "go")
         go.callback = lambda _v: self._ask("refresh")
         page.add(go)
 
         # THE LIST TAKES EVERYTHING BETWEEN THE TOOLBAR AND THE COUNT,
         # and the count sits on the task bar. It was a whole number of
         # rows from the top, which left a row's worth of nothing under it.
-        ly = 8 + TOOL_H
-        self.list = surfer.scrollview(10, ly, W - 20, PAGE_H - ly - NOTE_H)
+        ly = F(8) + TOOL_H
+        self.list = surfer.scrollview(F(10), ly, W - F(20),
+                                      PAGE_H - ly - NOTE_H)
         page.add(self.list)
 
         self.note_text = ""
-        self.note_l = surfer.label("", 10, PAGE_H - NOTE_H + 3,
+        self.note_l = surfer.label("", F(10), PAGE_H - NOTE_H + F(3),
                                    C_DIM, ui.FONT_SMALL)
         page.add(self.note_l)
 
@@ -524,8 +529,8 @@ class World(ui.App):
         del self.rows[:]
         for i, it in enumerate(self.items):
             row = surfer.group(0, i * ROW_H)
-            row.set_clip(W - 20, ROW_H - 4)
-            row.add(surfer.rect(0, 0, W - 20, ROW_H - 4,
+            row.set_clip(W - F(20), ROW_H - F(4))
+            row.add(surfer.rect(0, 0, W - F(20), ROW_H - F(4),
                                 C_ROW if i % 2 else C_ROW2))
             # EVERY ROW GETS A PICTURE, and an app's OWN one wins.
             #
@@ -541,11 +546,11 @@ class World(ui.App):
             # An emoji is not an option here: surfer's faces are
             # Latin-1/CP437 and carry no emoji at all, which is what the
             # `[]` this replaced actually was.
-            ic = self._row_icon(it, 8, (ROW_H - 4 - ROW_ICON) // 2)
-            nx = 10
+            ic = self._row_icon(it, F(8), (ROW_H - F(4) - ROW_ICON) // 2)
+            nx = F(10)
             if ic is not None:
                 row.add(ic)
-                nx = 8 + ROW_ICON + 8
+                nx = F(8) + ROW_ICON + F(8)
             # THE RIGHT-HAND COLUMNS ARE THE FIRST THING A NARROW ROW
             # LOSES. Size, age, owner and the download count sat at
             # W-240 and W-160, which on a phone is on top of the name
@@ -555,7 +560,7 @@ class World(ui.App):
             # detail panel a tap away.
             wide = not NARROW
             row.add(surfer.label(_fit(it["name"], 30 if wide else 20),
-                                 nx, 5, C_INK, ui.FONT_SMALL))
+                                 nx, F(5), C_INK, ui.FONT_SMALL))
             # THE DESCRIPTION RUNS TO THE PILL'S COLUMN, measured. It was
             # cut at 46 characters, a number from before the right-hand
             # columns moved, and a proportional face makes a character
@@ -563,8 +568,8 @@ class World(ui.App):
             # beside a description ending in "..". The room is from here
             # to where an `app` pill would start, pill or no pill, so
             # the cut lands in one column down the list.
-            room = ((W - 300 if wide else W - 108) - PILL_W - 12) - 14 - nx
-            row.add(_fit_px(it["descr"] or "-", room, nx, 25, C_DIM))
+            room = (W - F(300 if wide else 108) - PILL_W - F(12)) - F(14) - nx
+            row.add(_fit_px(it["descr"] or "-", room, nx, F(25), C_DIM))
             # W-300, NOT W-240: the age used to be "just now" and is
             # "13 minutes ago" since the room learned to say seconds and
             # minutes, which is 90 px of type where 50 was budgeted. It
@@ -572,7 +577,7 @@ class World(ui.App):
             # overlapping, reported by the eye rather than by any test,
             # since both labels drew perfectly and simply sat on each
             # other.
-            sx = W - 300 if wide else W - 108
+            sx = W - F(300 if wide else 108)
             # THE `app` PILL, immediately left of the size column, which
             # is the one place free on BOTH shapes: the right-hand
             # columns are what a narrow row drops, and the name and
@@ -596,18 +601,18 @@ class World(ui.App):
                 # draw in the order they were added and the plate would
                 # otherwise cover the word — atlas's caption bug.
                 lab = surfer.label(tag, 0, 0, C_PILL_INK, ui.FONT_SMALL)
-                pw = max(PILL_W, lab.w + 16)
-                ph = max(PILL_H, lab.h + 6)
-                px = sx - pw - 12
-                py = (ROW_H - 4 - ph) // 2
+                pw = max(PILL_W, lab.w + F(16))
+                ph = max(PILL_H, lab.h + F(6))
+                px = sx - pw - F(12)
+                py = (ROW_H - F(4) - ph) // 2
                 row.add(surfer.rect(px, py, pw, ph,
                                     C_PILL_TX if tag == "tx" else C_PILL))
                 lab.x_pos = px + (pw - lab.w) // 2
                 lab.y_pos = py + (ph - lab.h) // 2
                 row.add(lab)
-            row.add(surfer.label(_size(it["bytes"]), sx, 5, C_DIM,
+            row.add(surfer.label(_size(it["bytes"]), sx, F(5), C_DIM,
                                  ui.FONT_SMALL))
-            row.add(surfer.label(_ago(it.get("ts", 0)), sx, 25, C_DIM,
+            row.add(surfer.label(_ago(it.get("ts", 0)), sx, F(25), C_DIM,
                                  ui.FONT_SMALL))
             if wide:
                 # THE OWNER'S NAME IS ITS OWN BUTTON — a GROUP with the
@@ -625,15 +630,15 @@ class World(ui.App):
                 # entirely. The download count lives inside it now, so
                 # what you can hit is the column rather than one line
                 # of type: the task bar's rule.
-                og = surfer.group(W - 164, 0)
-                og.set_clip(120, ROW_H - 4)
-                og.add(surfer.label(_fit(it["owner"], 14), 4, 5, C_WHO,
-                                    ui.FONT_SMALL))
+                og = surfer.group(W - F(164), 0)
+                og.set_clip(F(120), ROW_H - F(4))
+                og.add(surfer.label(_fit(it["owner"], 14), F(4), F(5),
+                                    C_WHO, ui.FONT_SMALL))
                 if it["gets"]:
                     og.add(surfer.label("%d get%s"
                                         % (it["gets"],
                                            "" if it["gets"] == 1 else "s"),
-                                        4, 25, C_DIM, ui.FONT_SMALL))
+                                        F(4), F(25), C_DIM, ui.FONT_SMALL))
 
                 og.on_touch = self._tap("who", it["owner"])
                 row.add(og)
@@ -778,12 +783,12 @@ class World(ui.App):
         # down with an error about something else entirely. A field too
         # narrow to type in is a bad layout; a field that cannot be
         # built is a bad app.
-        w = max(48, w)
+        w = max(F(48), w)
         g = surfer.group(x, y)
         g.set_clip(w, FIELD_H)
         bg = surfer.rect(0, 0, w, FIELD_H, C_FIELD)
         g.add(bg)
-        ti = surfer.textinput(6, 5, w - 12, C_INK, ui.FONT_SMALL)
+        ti = surfer.textinput(F(6), F(5), w - F(12), C_INK, ui.FONT_SMALL)
         if mask:
             ti.mask = mask
         g.add(ti)
@@ -851,12 +856,15 @@ class World(ui.App):
         # 330 tall, not 290: the sd toggle has its own row above the
         # buttons — its first placement shared the button row and sat
         # exactly under `close`
-        x0, y0, dw, dh = _panel(640, 330 + (SHOT_BAND if with_shot else 0))
+        x0, y0, dw, dh = _panel(F(640),
+                                F(330) + (SHOT_BAND if with_shot else 0))
         g.add(surfer.rect(x0, y0, dw, dh, C_PANEL))
-        g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BOX))
-        self.d_name = surfer.label("", x0 + 16, y0 + 14, C_INK, ui.FONT_BIG)
+        g.add(surfer.rect(x0 + F(2), y0 + F(2), dw - F(4), dh - F(4), C_BOX))
+        self.d_name = surfer.label("", x0 + F(16), y0 + F(14), C_INK,
+                                   ui.FONT_BIG)
         g.add(self.d_name)
-        self.d_meta = surfer.label("", x0 + 16, y0 + 54, C_DIM, ui.FONT_SMALL)
+        self.d_meta = surfer.label("", x0 + F(16), y0 + F(54), C_DIM,
+                                   ui.FONT_SMALL)
         # Mirrored for the reason every line in this app is: a label is
         # write-only from Python. This one leads with `app` or `folder`,
         # which is the item's KIND as the panel states it.
@@ -869,7 +877,7 @@ class World(ui.App):
         # phrase ("problabably", "a game"), so what is lost is slack.
         self.d_desc = []
         for i in range(2 if with_shot else 4):
-            l = surfer.label("", x0 + 16, y0 + 100 + i * 20, C_INK,
+            l = surfer.label("", x0 + F(16), y0 + F(100 + i * 20), C_INK,
                              ui.FONT_SMALL)
             g.add(l)
             self.d_desc.append(l)
@@ -886,7 +894,7 @@ class World(ui.App):
         # 610 asked for above comes back as 530 — and a band drawn at
         # its full nominal height would run straight through the note
         # and the buttons under it.
-        self.d_shot_box = (x0 + 16, y0 + SHOT_TOP, dw - 32,
+        self.d_shot_box = (x0 + F(16), y0 + SHOT_TOP, dw - F(32),
                            (dh - SHOT_TOP - SHOT_FOOT) if with_shot else 0)
         sg = surfer.group(self.d_shot_box[0], self.d_shot_box[1])
         sg.set_clip(max(1, self.d_shot_box[2]), max(1, self.d_shot_box[3]))
@@ -896,7 +904,7 @@ class World(ui.App):
         self.d_shot_drawn = None    # the item id whose picture is up
         self.detail_has_shot = with_shot
 
-        self.d_note = surfer.label("", x0 + 16, y0 + dh - 120, C_OK,
+        self.d_note = surfer.label("", x0 + F(16), y0 + dh - F(120), C_OK,
                                    ui.FONT_SMALL)
         self.d_note_text = ""
         g.add(self.d_note)
@@ -909,12 +917,13 @@ class World(ui.App):
         # contract): a board full of warnings about old uploads is
         # noise, and a wrong warning teaches people to ignore the
         # real one.
-        self.d_newer = surfer.label("", x0 + 16, y0 + dh - 140, C_WARN,
+        self.d_newer = surfer.label("", x0 + F(16), y0 + dh - F(140), C_WARN,
                                     ui.FONT_SMALL)
         self.d_newer_text = ""
         g.add(self.d_newer)
 
-        dl = surfer.button(x0 + 16, y0 + dh - 56, 130, 38, "download")
+        bty = y0 + dh - F(56)              # the button row
+        dl = surfer.button(x0 + F(16), bty, F(130), F(38), "download")
         dl.callback = lambda _v: self._ask("download")
         g.add(dl)
         self.d_dl = dl
@@ -922,14 +931,15 @@ class World(ui.App):
         # app, and downloading one and then going to find it in the
         # launcher is two acts for one intention. It is the same download
         # — the overwrite question included — with a `run` on the end.
-        self.d_run = surfer.button(x0 + 156, y0 + dh - 56, 180, 38,
+        self.d_run = surfer.button(x0 + F(156), bty, F(180), F(38),
                                    "download and run")
         self.d_run.callback = lambda _v: self._ask("download_run")
         g.add(self.d_run)
-        self.d_del = surfer.button(x0 + 346, y0 + dh - 56, 110, 38, "delete")
+        self.d_del = surfer.button(x0 + F(346), bty, F(110), F(38),
+                                   "delete")
         self.d_del.callback = lambda _v: self._ask("delete")
         g.add(self.d_del)
-        cl = surfer.button(x0 + dw - 116, y0 + dh - 56, 100, 38, "close")
+        cl = surfer.button(x0 + dw - F(116), bty, F(100), F(38), "close")
         cl.callback = lambda _v: self._ask("close_detail")
         g.add(cl)
         self.d_close = cl
@@ -939,9 +949,9 @@ class World(ui.App):
         # copy sitting after it, which is also the only way the name can
         # be a different colour at all: a label's colour is baked when
         # the node is made (rally's rule).
-        self.d_by = surfer.group(x0 + 16, y0 + 74)
-        self.d_by.set_clip(220, 22)
-        self.d_by_label = surfer.label("", 0, 3, C_WHO, ui.FONT_SMALL)
+        self.d_by = surfer.group(x0 + F(16), y0 + F(74))
+        self.d_by.set_clip(F(220), F(22))
+        self.d_by_label = surfer.label("", 0, F(3), C_WHO, ui.FONT_SMALL)
         self.d_by.add(self.d_by_label)
         self.d_by.on_touch = lambda ph, _x, _y: (
             self._ask("who", self.d_by_name) if ph == surfer.TOUCH_DOWN
@@ -960,15 +970,16 @@ class World(ui.App):
         # filling its settings flash with programs deserves a sentence.
         # Both are built and one is shown per open (`_sd_row`), because
         # a card can come and go (`share`) while the panel exists.
-        self.dl_sd = surfer.checkbox(x0 + 16, y0 + dh - 92)
+        self.dl_sd = surfer.checkbox(x0 + F(16), y0 + dh - F(92))
         self.dl_sd.value = self._sd_on()
         self.dl_sd.callback = self._sd_toggled
         g.add(self.dl_sd)
-        self.dl_sd_label = surfer.label("download to sd card", x0 + 52,
-                                        y0 + dh - 88, C_DIM, ui.FONT_SMALL)
+        self.dl_sd_label = surfer.label("download to sd card", x0 + F(52),
+                                        y0 + dh - F(88), C_DIM,
+                                        ui.FONT_SMALL)
         g.add(self.dl_sd_label)
-        self.d_nosd = surfer.label(NO_SD, x0 + 16, y0 + dh - 88, C_WARN,
-                                   ui.FONT_SMALL)
+        self.d_nosd = surfer.label(NO_SD, x0 + F(16), y0 + dh - F(88),
+                                   C_WARN, ui.FONT_SMALL)
         g.add(self.d_nosd)
         self.d_nosd_text = ""       # what the warning row says, for tests
         self._sd_row()
@@ -1080,7 +1091,7 @@ class World(ui.App):
         img = self.shots.get(it["id"])
         if img is None:
             self.shot_note = "loading the picture ..."
-            self._add_shot_kid(surfer.label(self.shot_note, 0, 6, C_DIM,
+            self._add_shot_kid(surfer.label(self.shot_note, 0, F(6), C_DIM,
                                             ui.FONT_SMALL))
             # ONE IN FLIGHT. Tapping down a list of apps starts a
             # request per row otherwise, and the answers come back in
@@ -1129,7 +1140,8 @@ class World(ui.App):
                 del self.d_shot_kids[:]
                 self.shot_note = "no picture: %s" % worldnet.why(r)
                 self._add_shot_kid(surfer.label(_fit(self.shot_note, 60),
-                                                0, 6, C_DIM, ui.FONT_SMALL))
+                                                0, F(6), C_DIM,
+                                                ui.FONT_SMALL))
             return
         try:
             img = surfer.image(r.data)
@@ -1472,16 +1484,17 @@ class World(ui.App):
         g = surfer.group(0, 0)
         g.set_clip(W, H)
         g.on_touch = lambda ph, x, y: None
-        x0, y0, dw, dh = _panel(624, 330)
+        x0, y0, dw, dh = _panel(F(624), F(330))
         g.add(surfer.rect(x0, y0, dw, dh, C_PANEL))
-        g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BOX))
-        g.add(surfer.label("about this upload", x0 + 16, y0 + 12, C_INK,
-                           ui.FONT_MID))
-        self.u_what = surfer.label("", x0 + 16, y0 + 44, C_OK, ui.FONT_SMALL)
+        g.add(surfer.rect(x0 + F(2), y0 + F(2), dw - F(4), dh - F(4), C_BOX))
+        g.add(surfer.label("about this upload", x0 + F(16), y0 + F(12),
+                           C_INK, ui.FONT_MID))
+        self.u_what = surfer.label("", x0 + F(16), y0 + F(44), C_OK,
+                                   ui.FONT_SMALL)
         g.add(self.u_what)
-        g.add(surfer.label("what is it?", x0 + 16, y0 + 78, C_DIM,
+        g.add(surfer.label("what is it?", x0 + F(16), y0 + F(78), C_DIM,
                            ui.FONT_SMALL))
-        self.u_desc = self._field(g, x0 + 12, y0 + 96, dw - 24,
+        self.u_desc = self._field(g, x0 + F(12), y0 + F(96), dw - F(24),
                                   submit="send",
                                   live=lambda: self.upload_open)
         # NO `picture...` BUTTON. It used to be here, taking any PNG at
@@ -1491,7 +1504,7 @@ class World(ui.App):
         # `worldnet.upload` without anybody being asked; this line says
         # so, because a folder that arrives without one should look like
         # a thing you can fix rather than a thing that went wrong.
-        self.u_img = surfer.label("", x0 + 16, y0 + 146, C_DIM,
+        self.u_img = surfer.label("", x0 + F(16), y0 + F(146), C_DIM,
                                   ui.FONT_SMALL)
         # MIRRORED, like every other line this app draws. A surfer label
         # is write-only from Python, and this one now carries real news
@@ -1500,14 +1513,16 @@ class World(ui.App):
         # the sentence anybody reads.
         self.u_img_text = ""
         g.add(self.u_img)
-        self.u_note = surfer.label("", x0 + 16, y0 + 190, C_WARN,
+        self.u_note = surfer.label("", x0 + F(16), y0 + F(190), C_WARN,
                                    ui.FONT_SMALL)
         self.u_note_text = ""
         g.add(self.u_note)
-        send = surfer.button(x0 + 16, y0 + dh - 56, 120, 38, "send it")
+        send = surfer.button(x0 + F(16), y0 + dh - F(56), F(120), F(38),
+                             "send it")
         send.callback = lambda _v: self._ask("send")
         g.add(send)
-        no = surfer.button(x0 + dw - 106, y0 + dh - 56, 90, 38, "cancel")
+        no = surfer.button(x0 + dw - F(106), y0 + dh - F(56), F(90), F(38),
+                           "cancel")
         no.callback = lambda _v: self._ask("close_upload")
         g.add(no)
         g.hidden = True
@@ -1712,19 +1727,20 @@ class World(ui.App):
         g = surfer.group(0, 0)
         g.set_clip(W, H)
         g.on_touch = lambda ph, x, y: None
-        x0, y0, dw, dh = _panel(600, 360)
+        x0, y0, dw, dh = _panel(F(600), F(360))
         g.add(surfer.rect(x0, y0, dw, dh, C_PANEL))
-        g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BOX))
-        self.k_name = surfer.label("", x0 + 16, y0 + 14, C_WHO, ui.FONT_BIG)
+        g.add(surfer.rect(x0 + F(2), y0 + F(2), dw - F(4), dh - F(4), C_BOX))
+        self.k_name = surfer.label("", x0 + F(16), y0 + F(14), C_WHO,
+                                   ui.FONT_BIG)
         g.add(self.k_name)
         # THE COUNT IS A BUTTON: "7 things up here" is a question
         # somebody is already asking by reading it, and the answer is a
         # search this app can run. A GROUP with the handler on it, this
         # file's rule everywhere — a handler on the label would be dead
         # on the gaps between words and identical in a screenshot.
-        self.k_meta_g = surfer.group(x0 + 16, y0 + 48)
-        self.k_meta_g.set_clip(dw - 32, 26)
-        self.k_meta = surfer.label("", 0, 6, C_WHO, ui.FONT_SMALL)
+        self.k_meta_g = surfer.group(x0 + F(16), y0 + F(48))
+        self.k_meta_g.set_clip(dw - F(32), F(26))
+        self.k_meta = surfer.label("", 0, F(6), C_WHO, ui.FONT_SMALL)
         self.k_meta_text = ""
         self.k_meta_g.add(self.k_meta)
         self.k_meta_g.on_touch = lambda ph, _x, _y: (
@@ -1742,12 +1758,13 @@ class World(ui.App):
         # feeds cannot be typed into. This app routes keys to its own
         # fields by name and this one is not among them.
         line_h = surfer.font(ui.FONT_SMALL).cell_h or 16
-        rows = max(3, (dh - 200) // line_h)
-        self.k_about = surfer.textarea(x0 + 16, y0 + 84, dw - 32, rows,
-                                       C_INK, ui.FONT_SMALL)
+        rows = max(3, (dh - F(200)) // line_h)
+        self.k_about = surfer.textarea(x0 + F(16), y0 + F(84), dw - F(32),
+                                       rows, C_INK, ui.FONT_SMALL)
         g.add(self.k_about)
         self.k_about_text = ""
-        cl = surfer.button(x0 + dw - 116, y0 + dh - 56, 100, 38, "close")
+        cl = surfer.button(x0 + dw - F(116), y0 + dh - F(56), F(100), F(38),
+                           "close")
         cl.callback = lambda _v: self._ask("close_who")
         g.add(cl)
         g.hidden = True
@@ -1828,9 +1845,9 @@ class World(ui.App):
         g = surfer.group(0, 0)
         g.set_clip(W, H)
         g.on_touch = lambda ph, x, y: None
-        x0, y0, dw, dh = _panel(504, 176)
+        x0, y0, dw, dh = _panel(F(504), F(176))
         g.add(surfer.rect(x0, y0, dw, dh, C_PANEL))
-        g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BOX))
+        g.add(surfer.rect(x0 + F(2), y0 + F(2), dw - F(4), dh - F(4), C_BOX))
         # TWO LINES, because one was a CEILING ON WHAT COULD BE ASKED.
         # The question was a single label cut at 60 characters, so a
         # confirm could not afford to name the thing it was about AND
@@ -1840,15 +1857,17 @@ class World(ui.App):
         # place and everybody loses it.
         self.c_lines = []
         for i in range(2):
-            l = surfer.label("", x0 + 16, y0 + 20 + i * 22, C_INK,
+            l = surfer.label("", x0 + F(16), y0 + F(20 + i * 22), C_INK,
                              ui.FONT_SMALL)
             g.add(l)
             self.c_lines.append(l)
         self.c_text = self.c_lines[0]      # the first line, for `set_text`
-        self.c_yes = surfer.button(x0 + 16, y0 + dh - 54, 120, 38, "replace")
+        self.c_yes = surfer.button(x0 + F(16), y0 + dh - F(54), F(120), F(38),
+                                   "replace")
         self.c_yes.callback = lambda _v: self._ask("confirm_yes")
         g.add(self.c_yes)
-        self.c_no = surfer.button(x0 + dw - 106, y0 + dh - 54, 90, 38, "keep")
+        self.c_no = surfer.button(x0 + dw - F(106), y0 + dh - F(54), F(90),
+                                  F(38), "keep")
         self.c_no.callback = lambda _v: self._ask("confirm_no")
         g.add(self.c_no)
         g.hidden = True
@@ -1922,14 +1941,15 @@ class World(ui.App):
         page.add(surfer.rect(0, 0, W, PAGE_H, C_BG_CHAT))
         self.grid = surfer.textgrid(CHAT_COLS, CHAT_ROWS, C_INK, C_BG_CHAT,
                                     ui.FONT_MONO)
-        self.grid.x_pos, self.grid.y_pos = 12, 10
+        self.grid.x_pos, self.grid.y_pos = CHAT_X, CHAT_Y
         self.grid.on_touch = self._chat_drag
         page.add(self.grid)
-        self.say_in = self._field(page, 8, PAGE_H - SAY_H + 4, W - 132,
-                                  submit="say",
+        self.say_in = self._field(page, F(8), PAGE_H - SAY_H + F(4),
+                                  W - F(132), submit="say",
                                   live=lambda: self.tabs.value == TAB_CHAT
                                   and not self._modal())
-        sb = surfer.button(W - 118, PAGE_H - SAY_H + 4, 100, 34, "say")
+        sb = surfer.button(W - F(118), PAGE_H - SAY_H + F(4), F(100), F(34),
+                           "say")
         sb.callback = lambda _v: self._ask("say")
         page.add(sb)
 
@@ -2147,7 +2167,7 @@ class World(ui.App):
             # in Python can walk up to add the rest — so a handler that
             # treated them as node-local would read the name column at
             # whatever x the page happens to start at.
-            gx, gy = 12, PAGE_Y + 10
+            gx, gy = CHAT_X, PAGE_Y + CHAT_Y
             if (moved <= TAP_SLOP
                     and x - gx < _cell.cell_w * self.CHAT_NAME_W):
                 self._ask("who", self._who_at(y - gy))
@@ -2174,10 +2194,12 @@ class World(ui.App):
         page.add(surfer.rect(0, 0, W, PAGE_H, C_BG_GAMES))
         # No header line: the tab already says leaderboard, and the row
         # the sentence took is another half-cell of games.
-        self.game_list = surfer.scrollview(10, 8, W - 20, PAGE_H - 8 - NOTE_H)
+        self.game_list = surfer.scrollview(F(10), F(8), W - F(20),
+                                           PAGE_H - F(8) - NOTE_H)
         page.add(self.game_list)
         self.g_note_text = ""
-        self.g_note = surfer.label("", 10, PAGE_H - NOTE_H + 3, C_DIM, ui.FONT_SMALL)
+        self.g_note = surfer.label("", F(10), PAGE_H - NOTE_H + F(3), C_DIM,
+                                   ui.FONT_SMALL)
         page.add(self.g_note)
 
     def gnote(self, s):
@@ -2324,33 +2346,34 @@ class World(ui.App):
         for n in self.game_rows:
             n.destroy()             # freed, not parked: _fill_rows' rule
         del self.game_rows[:]
-        cw = (W - 20 - 8 * (GAME_COLS - 1)) // GAME_COLS
+        gap = F(8)
+        cw = (W - F(20) - gap * (GAME_COLS - 1)) // GAME_COLS
         for i, g in enumerate(self.games):
             col, rw = i % GAME_COLS, i // GAME_COLS
-            cell = surfer.group(col * (cw + 8), rw * GAME_ROW_H)
-            cell.set_clip(cw, GAME_ROW_H - 6)
-            cell.add(surfer.rect(0, 0, cw, GAME_ROW_H - 6,
+            cell = surfer.group(col * (cw + gap), rw * GAME_ROW_H)
+            cell.set_clip(cw, GAME_ROW_H - F(6))
+            cell.add(surfer.rect(0, 0, cw, GAME_ROW_H - F(6),
                                  C_ROW if (rw + col) % 2 else C_ROW2))
-            ic = self._game_icon(g["app"], 10, 6)
+            ic = self._game_icon(g["app"], F(10), F(6))
             if ic is not None:
                 cell.add(ic)
-            cell.add(surfer.label(_fit(g["app"], 22), 52, 4, C_INK,
+            cell.add(surfer.label(_fit(g["app"], 22), F(52), F(4), C_INK,
                                   ui.FONT_MID))
             age = _ago(g["ts"])
             if age:
-                cell.add(surfer.label("last score " + age, 52, 26, C_DIM,
-                                      ui.FONT_SMALL))
-            y = 44
+                cell.add(surfer.label("last score " + age, F(52), F(26),
+                                      C_DIM, ui.FONT_SMALL))
+            y = F(44)
             if not g["top"]:
                 cell.add(surfer.label("no scores yet -- be the first",
-                                      20, y + 2, C_DIM, ui.FONT_SMALL))
+                                      F(20), y + F(2), C_DIM, ui.FONT_SMALL))
             for j, (nm, sc) in enumerate(g["top"]):
                 # THE MONO FACE, the leaderboard app's own lesson: the
                 # hand-spaced columns only land in columns under a face
                 # whose cells agree.
                 cell.add(surfer.label("%2d. %-12s %8d"
                                       % (j + 1, _fit(nm, 12), int(sc)),
-                                      20, y, C_INK, ui.FONT_MONO))
+                                      F(20), y, C_INK, ui.FONT_MONO))
                 y += _cell.cell_h
 
             # ON THE GROUP — this file's rule everywhere.
@@ -2367,17 +2390,23 @@ class World(ui.App):
         g = surfer.group(0, 0)
         g.set_clip(W, H)
         g.on_touch = lambda ph, x, y: None      # modal: swallow the misses
-        x0, y0, dw, dh = _panel(640, 440)
+        x0, y0, dw, dh = _panel(F(640), F(440))
         g.add(surfer.rect(x0, y0, dw, dh, C_PANEL))
-        g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BOX))
+        g.add(surfer.rect(x0 + F(2), y0 + F(2), dw - F(4), dh - F(4), C_BOX))
         self.gm_root = g
         self.gm_box = (x0, y0, dw, dh)
         self.gm_icon = None        # the title icon, swapped per open
-        self.gm_name = surfer.label("", x0 + 60, y0 + 14, C_INK, ui.FONT_BIG)
+        self.gm_name = surfer.label("", x0 + F(60), y0 + F(14), C_INK,
+                                    ui.FONT_BIG)
         g.add(self.gm_name)
         self.gm_name_text = ""
-        self.gm_meta = surfer.label("", x0 + 60, y0 + 48, C_DIM,
+        # under the title, which the scaled FONT_BIG makes a few rows
+        # taller than F(38); 0 at FIT 1.0
+        drop = 0 if ui.FIT == 1.0 else F(4) + max(
+            0, surfer.font(ui.FONT_BIG).cell_h - F(38))
+        self.gm_meta = surfer.label("", x0 + F(60), y0 + F(48) + drop, C_DIM,
                                     ui.FONT_SMALL)
+
         self.gm_meta_text = ""
         g.add(self.gm_meta)
         # THE TRANSCRIPT: a scrollview of labels, newest first — the
@@ -2386,36 +2415,37 @@ class World(ui.App):
         # sits UNDER the (transparent) scrollview, so "loading" and "no
         # comments yet" show exactly while there are no rows to cover
         # them.
-        self.gm_cnote = surfer.label("", x0 + 16, y0 + 78, C_DIM,
+        self.gm_cnote = surfer.label("", x0 + F(16), y0 + F(78), C_DIM,
                                      ui.FONT_SMALL)
         self.gm_cnote_text = ""
         g.add(self.gm_cnote)
-        self.gm_chat_w = dw - 32
-        self.gm_list = surfer.scrollview(x0 + 16, y0 + 76, dw - 32,
-                                         dh - 204)
+        self.gm_chat_w = dw - F(32)
+        self.gm_list = surfer.scrollview(x0 + F(16), y0 + F(76), dw - F(32),
+                                         dh - F(204))
         g.add(self.gm_list)
         self.gm_rows = []
         self.gm_lines = []         # "who: text", what was drawn, for tests
-        fy = y0 + dh - 120
-        self.gm_in = self._field(g, x0 + 12, fy, dw - 24 - 104,
+        fy = y0 + dh - F(120)
+        self.gm_in = self._field(g, x0 + F(12), fy, dw - F(24) - F(104),
                                  submit="game_post",
                                  live=lambda: self.game_open)
-        post = surfer.button(x0 + dw - 104, fy, 92, FIELD_H, "post")
+        post = surfer.button(x0 + dw - F(104), fy, F(92), FIELD_H, "post")
         post.callback = lambda _v: self._ask("game_post")
         g.add(post)
-        self.gm_note = surfer.label("", x0 + 16, y0 + dh - 78, C_OK,
+        self.gm_note = surfer.label("", x0 + F(16), y0 + dh - F(78), C_OK,
                                     ui.FONT_SMALL)
         self.gm_note_text = ""
         g.add(self.gm_note)
-        dl = surfer.button(x0 + 16, y0 + dh - 56, 130, 38, "download")
+        bty = y0 + dh - F(56)              # the button row
+        dl = surfer.button(x0 + F(16), bty, F(130), F(38), "download")
         dl.callback = lambda _v: self._ask("game_download")
         g.add(dl)
         self.gm_buttons = [dl]
-        run = surfer.button(x0 + 156, y0 + dh - 56, 100, 38, "run")
+        run = surfer.button(x0 + F(156), bty, F(100), F(38), "run")
         run.callback = lambda _v: self._ask("game_run")
         g.add(run)
         self.gm_buttons.append(run)
-        cl = surfer.button(x0 + dw - 116, y0 + dh - 56, 100, 38, "close")
+        cl = surfer.button(x0 + dw - F(116), bty, F(100), F(38), "close")
         cl.callback = lambda _v: self._ask("close_game")
         g.add(cl)
         self.gm_buttons.append(cl)
@@ -2447,8 +2477,8 @@ class World(ui.App):
         if self.gm_icon is not None:
             self.gm_icon.destroy()      # the sprite only; the image is
             #                             the icon cache's and lives on
-        self.gm_icon = self._game_icon(app, self.gm_box[0] + 16,
-                                       self.gm_box[1] + 14)
+        self.gm_icon = self._game_icon(app, self.gm_box[0] + F(16),
+                                       self.gm_box[1] + F(14))
         if self.gm_icon is not None:
             self.gm_root.add(self.gm_icon)
         # NO CLAIM ABOUT THE BOARD HERE: the listing may still be in the
@@ -2495,18 +2525,19 @@ class World(ui.App):
         for i, c in enumerate(reversed(got)):
             who = _fit(c.get("who", "?"), 12)
             text = str(c.get("text", ""))
-            y = i * GM_CROW + 2
+            y = i * GM_CROW + F(2)
             # TWO LABELS, because a label has one colour (rally's rule)
             # and the name should read as the chat tab's name column
             # does. The text starts where the name MEASURED to, and is
             # cut to the pixels left at ~7 px a SMALL glyph — the same
             # guess open_detail's wrap makes.
-            wl = surfer.label(who, 4, y, C_WHO, ui.FONT_SMALL)
+            wl = surfer.label(who, F(4), y, C_WHO, ui.FONT_SMALL)
             self.gm_list.add(wl)
             self.gm_rows.append(wl)
-            left = max(8, (self.gm_chat_w - wl.w - 20) // 7)
-            tl = surfer.label(_fit(text, left), 4 + wl.w + 10, y, C_INK,
-                              ui.FONT_SMALL)
+            left = max(8, (self.gm_chat_w - wl.w - F(20)) // F(7))
+            tl = surfer.label(_fit(text, left), F(4) + wl.w + F(10), y,
+                              C_INK, ui.FONT_SMALL)
+
             self.gm_list.add(tl)
             self.gm_rows.append(tl)
             self.gm_lines.append("%s: %s" % (who, text))

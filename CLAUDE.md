@@ -708,6 +708,39 @@ had a WIDTH written into it —
   tagline now draws whole or not at all, and the legend takes whole
   items while they fit.
 
+**FIT IS THE OTHER NUMBER, AND IT IS ABOUT THE ROOM, NOT THE FINGER.**
+Every app was laid out by eye in PIXELS for 1024x546, and SCALE cannot
+carry that layout anywhere bigger: the Tab5's 1280x720 is 294 dpi, SCALE
+1.75, and a 1024-wide design at 1.75 is 1792 px. What a pixel layout
+wants on a bigger screen is how much bigger the ROOM is, so the panel
+that filled the 7" fills that one too instead of sitting as a 1024x546
+island in its top-left corner. `ui.FIT` is min(W/1024, APP_H/546),
+quantised DOWN to a twentieth and never below 1.0 (under 1 a layout is
+a different design, so the 8.8" strip and a phone keep 1.0): **1.2** on
+the Tab5. An app wraps its design numbers in `ui.fit(n)` and hand-named
+faces in `ui.face(name)`, both identities at FIT 1.0 -- so a 1024x600
+machine draws THE SAME PIXELS, which every conversion was checked
+against by a pixel diff of before and after.
+
+- **Faces are matched by LINE HEIGHT, to the nearest in the family**
+  (measured: ui12 17, ui16 22, ui23 32, ui28 38, ui36 48), so at 1.2
+  ui12 -> ui16, ui16 stays, ui28 -> ui36. The house defaults follow
+  (`ui.fit_fonts()`, at import and again after `prefs.load()`): a slot
+  still holding its 1024 default is taken as the default and grown,
+  because prefs saves every key and "ui12" in the file is not a choice;
+  anything else is the user's and stays. prefs.DEFAULTS follows, so the
+  settings app's `defaults` and `save` agree with the glass. Mono is not
+  scaled: a textgrid already uses the room by getting more columns.
+- **The task bar and the launcher are NOT fitted**: they are sized in
+  points and SCALE already sizes them, so `ui.unfit()` hands them the
+  1024 face behind a grown house face.
+- **Knobs, selectors, checkboxes and leds do not scale**: surfer's
+  binding rounds a knob to its 40 or 64 px art and the others are fixed
+  (art.c would bake any size; widening the binding is a surfer change
+  and was declined). Apps give them fitted slots instead.
+- `TULIP_SCREEN=1280x720 TULIP_DPI=294 TULIP_BOARD=TAB5` is the Tab5 on
+  the desktop -- `TULIP_BOARD` because the bar's height is per board.
+
 Still wrong on a phone and knowingly so: **files** puts two panels side
 by side, which is 20 columns each, and its row of operations runs off
 the edge. That wants one panel on a narrow screen, which is a redesign
@@ -11129,8 +11162,10 @@ scroll). `c_panel.power()` reads the pack (INA226) and both expanders'
 registers back, for when USB-A or the keyboard connector goes dark.
 NOT verified: other USB-A devices, multi-finger touch, the mics, the headphone jack, running on
 battery alone. Not done: the INA226 battery reading into
-`tulip.battery()`, the keyboard accessory's LED level as a setting, and fonts, which stay at
-their pixel sizes and read small at 294 dpi.
+`tulip.battery()`, the keyboard accessory's LED level as a setting, and
+the console's mono16, which reads small at 294 dpi (the only bigger
+monos are bitmap faces). The apps and their UI faces scale with
+`ui.FIT` (1.2 here); see "FIT" under "One machine, several screens".
 
 ## Current state
 
@@ -11157,6 +11192,36 @@ pure library plus tulip2's own hardware drivers in `drivers/`:
   the hotspot so the click's own pixel is never the arrow's (a hit
   walks up from the topmost node, and a handlerless sprite under the
   finger would swallow the tap). `c_panel.mouse()` is the read.
+  **A MOUSE IS READ IN REPORT PROTOCOL, LAID OUT BY ITS OWN REPORT
+  DESCRIPTOR**, what an OS does. A 3151:3020 wireless receiver
+  (2026-12-19, Tab5) accepted SET_PROTOCOL(boot) and then sent NOTHING
+  -- the IN armed, the channel scheduled every other frame, zero
+  completions -- and its reports, once left in report protocol, are
+  `id 1, buttons, X int16, Y int16, wheel, pan`, which the boot decode
+  would have misread anyway. So a mouse gets SET_IDLE(0) and
+  GET_DESCRIPTOR(report); `mouse_layout()` finds the Button page and
+  Generic Desktop X/Y/Wheel in the report that carries X, and reports
+  are dropped until it lands. A mouse with no readable descriptor falls
+  back to SET_PROTOCOL(boot) and the 3-byte layout. **AND A DESCRIPTOR
+  CAN LIE**: a 05ac:0257 keyboard-and-touchpad receiver declares report
+  id 1 with 16-bit X/Y and sends 4-byte BOOT reports with no id at all.
+  So every input report id the descriptor declares is kept, and the
+  first report whose first byte is none of them switches that mouse to
+  the boot layout for good (0 is never an id, so the first report with
+  no button down decides it). Keyboards still get
+  SET_PROTOCOL(boot). **ONE DEVICE CAN BE A KEYBOARD AND A MOUSE**, and
+  both halves are claimed, a slot each on one handle: that receiver,
+  like many mice with macro keys, offers a boot keyboard on interface 0
+  and the mouse on 1, and with one interface per device, keyboard first,
+  it was a keyboard that never typed. A disconnect releases every slot
+  on the handle and closes it once; a dropped mouse half leaves the
+  keyboard half driving the row. **A WHEEL NOTCH IS 48 PIXELS**
+  (`MOUSE_WHEEL_PX`, the SDL hal's `WHEEL_PX`, same sign), for the USB
+  and the Bluetooth mouse alike: the notch count went to
+  `surf_input_wheel` raw, a pixel a click. `c_usb.stats()['host_debug']`
+  is the host port as text -- every interface of every device, and each
+  driven slot's reports in and the last one raw -- which is what found
+  all three.
   **THE POINTER LEFT COPIES OF ITSELF ALONG THE LAUNCHER PANEL'S
   EDGE, and that is a P4 hal cache bug, not the mouse's.** Reproduced
   with a driven sprite (re-fronted every move, down the panel's right
@@ -11192,36 +11257,6 @@ pure library plus tulip2's own hardware drivers in `drivers/`:
   `idle: the host port is out of channels` as the fifth element of its
   `c_usb.host()` row, which the Devices tab prints, and its pointer
   goes. A keyboard is never dropped. Verified on the bench: keyboard,
-  **A MOUSE IS READ IN REPORT PROTOCOL, LAID OUT BY ITS OWN REPORT
-  DESCRIPTOR**, what an OS does. A 3151:3020 wireless receiver
-  (2026-12-19, Tab5) accepted SET_PROTOCOL(boot) and then sent NOTHING
-  -- the IN armed, the channel scheduled every other frame, zero
-  completions -- and its reports, once left in report protocol, are
-  `id 1, buttons, X int16, Y int16, wheel, pan`, which the boot decode
-  would have misread anyway. So a mouse gets SET_IDLE(0) and
-  GET_DESCRIPTOR(report); `mouse_layout()` finds the Button page and
-  Generic Desktop X/Y/Wheel in the report that carries X, and reports
-  are dropped until it lands. A mouse with no readable descriptor falls
-  back to SET_PROTOCOL(boot) and the 3-byte layout. **AND A DESCRIPTOR
-  CAN LIE**: a 05ac:0257 keyboard-and-touchpad receiver declares report
-  id 1 with 16-bit X/Y and sends 4-byte BOOT reports with no id at all.
-  So every input report id the descriptor declares is kept, and the
-  first report whose first byte is none of them switches that mouse to
-  the boot layout for good (0 is never an id, so the first report with
-  no button down decides it). Keyboards still get
-  SET_PROTOCOL(boot). **ONE DEVICE CAN BE A KEYBOARD AND A MOUSE**, and
-  both halves are claimed, a slot each on one handle: that receiver,
-  like many mice with macro keys, offers a boot keyboard on interface 0
-  and the mouse on 1, and with one interface per device, keyboard first,
-  it was a keyboard that never typed. A disconnect releases every slot
-  on the handle and closes it once; a dropped mouse half leaves the
-  keyboard half driving the row. **A WHEEL NOTCH IS 48 PIXELS**
-  (`MOUSE_WHEEL_PX`, the SDL hal's `WHEEL_PX`, same sign), for the USB
-  and the Bluetooth mouse alike: the notch count went to
-  `surf_input_wheel` raw, a pixel a click. `c_usb.stats()['host_debug']`
-  is the host port as text -- every interface of every device, and each
-  driven slot's reports in and the last one raw -- which is what found
-  all three.
   mouse and Minilab on one hub, the Minilab plays. Runs on the P4's **Full-Speed OTG** (peripheral 1, GPIO 26/27) so a
   hub enumerates at FS with no Transaction Translator — keyboard + joystick
   through one hub (see [[p4-usb-host]]; needs the bench rewire: LCD

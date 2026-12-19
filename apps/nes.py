@@ -40,6 +40,7 @@ import ui
 import c_nes
 
 W, H = ui.W, ui.APP_H
+F = ui.fit        # a length from the 1024x546 layout, on this screen
 
 BG = surfer.rgb(12, 12, 16)
 INK = surfer.rgb(224, 228, 236)
@@ -108,16 +109,18 @@ MIX_NO_PITCH = 3
 
 # 44 is 6.6 mm on the 169 dpi panel -- the task bar's own hit-box size,
 # and the floor this repo is willing to go to.
-KNOB_D = 44
-MIX_X, MIX_Y = 16, 56     # under the top bar, in the margin left of the game
-MIX_NAME_W = 44           # the channel name, left of its row
-MIX_COL_W = 48            # knob column pitch
-MIX_ROW_H = 54
+# Capped under 52, where surfer switches to its 64 px art: the slot
+# grows with the screen, the 40 px knob the design chose stays.
+KNOB_D = min(F(44), 51)
+MIX_X, MIX_Y = F(16), F(56)  # under the top bar, left of the game
+MIX_NAME_W = F(44)        # the channel name, left of its row
+MIX_COL_W = F(48)         # knob column pitch
+MIX_ROW_H = F(54)
 MIX_W = MIX_NAME_W + len(MIX_COLS) * MIX_COL_W
 # a `defaults` button under the noise row, full width so it is unmissable,
 # in a 44px hit band with its skin drawn inset -- the task bar's rule
-MIX_BTN_TOP = 22 + 4 * MIX_ROW_H
-MIX_BTN_H = 44
+MIX_BTN_TOP = F(22) + 4 * MIX_ROW_H
+MIX_BTN_H = F(44)
 MIX_H = MIX_BTN_TOP + MIX_BTN_H
 
 # Knob 0..1 -> filter. Cutoff is logarithmic because pitch is: a linear
@@ -187,13 +190,13 @@ PITCH_OCT = 1.0
 # cell is still 8.4 mm on the 169 dpi panel -- comfortably past Google's
 # 9.0 mm guidance once the whole 3x3 is counted, and past Apple's 6.9 mm
 # per cell. Shrinking it further would start costing thumbs.
-PAD_GRID = (16, 346, 168, 168)          # x, y, w, h -- 3x3 of PAD_CELL
-PAD_CELL = 56
+PAD_CELL = F(56)
+PAD_GRID = (F(16), F(346), 3 * PAD_CELL, 3 * PAD_CELL)   # x, y, w, h
 TOUCH_BTNS = (                          # x, y, w, h, pad bit, legend
-    (782, 350, 106, 106, c_nes.B, "B"),
-    (902, 350, 106, 106, c_nes.A, "A"),
-    (782, 476, 106, 48, c_nes.SELECT, "select"),
-    (902, 476, 106, 48, c_nes.START, "start"),
+    (F(782), F(350), F(106), F(106), c_nes.B, "B"),
+    (F(902), F(350), F(106), F(106), c_nes.A, "A"),
+    (F(782), F(476), F(106), F(48), c_nes.SELECT, "select"),
+    (F(902), F(476), F(106), F(48), c_nes.START, "start"),
 )
 BTN_BG = surfer.rgb(38, 42, 52)
 
@@ -260,9 +263,9 @@ class Nes(ui.App):
         self.fps = 0.0
         self.cfps = 0.0
 
-        self.title = surfer.label("nes", 12, 8, INK, ui.FONT_MID)
+        self.title = surfer.label("nes", F(12), F(8), INK, ui.FONT_MID)
         self.ui.add(self.title)
-        self.status = surfer.label("", 12, H - 26, DIM, ui.FONT_SMALL)
+        self.status = surfer.label("", F(12), H - F(26), DIM, ui.FONT_SMALL)
         self.ui.add(self.status)
 
         # No .nes anywhere is the commonest first-run state there is, so
@@ -333,12 +336,13 @@ class Nes(ui.App):
         # `carts` at the top right opens the picker. Drawn inset in a hit
         # group taller than itself, the task bar's rule. The tap only asks
         # (pick_choice); frame() does the showing.
-        bw, bh = 120, 36
-        bx, by = W - bw - 16, 2
+        bw, bh = F(120), F(36)
+        bx, by = W - bw - F(16), F(2)
         g = surfer.group(bx, by)
-        g.set_clip(bw, 44)
-        g.add(surfer.rect(0, 4, bw, bh, BTN_BG))
-        l = surfer.label("carts", 0, 4 + (bh - 19) // 2, INK, ui.FONT_SMALL)
+        g.set_clip(bw, F(44))
+        g.add(surfer.rect(0, F(4), bw, bh, BTN_BG))
+        l = surfer.label("carts", 0, F(4) + (bh - F(19)) // 2, INK,
+                         ui.FONT_SMALL)
         g.add(l)
         l.x_pos = (bw - l.w) // 2
 
@@ -347,7 +351,7 @@ class Nes(ui.App):
                 self.pick_choice = ("open",)
         g.on_touch = carts_tap
         self.ui.add(g)
-        self.carts_btn = (bx, by, bw, 44)
+        self.carts_btn = (bx, by, bw, F(44))
         # One image, made once, written every frame. RGB565 because that is
         # what the framebuffer is and what c_nes writes; anything else would
         # mean a conversion nobody asked for.
@@ -411,15 +415,16 @@ class Nes(ui.App):
         # something still playing behind a menu. The scrim draws nothing by
         # design -- it is a hit-catcher, not a sheet of colour -- so the
         # covering is the panel's job.
-        pw, ph = 560, 474
-        px, py = (W - pw) // 2, 30
+        pw, ph = F(560), F(474)
+        px, py = (W - pw) // 2, F(30)
         panel = surfer.group(px, py)
         panel.add(surfer.rect(0, 0, pw, ph, surfer.rgb(60, 64, 78)))
-        panel.add(surfer.rect(2, 2, pw - 4, ph - 4, surfer.rgb(24, 26, 34)))
-        panel.add(surfer.label("pick a cart", 20, 14, INK, ui.FONT_MID))
+        panel.add(surfer.rect(F(2), F(2), pw - F(4), ph - F(4),
+                              surfer.rgb(24, 26, 34)))
+        panel.add(surfer.label("pick a cart", F(20), F(14), INK, ui.FONT_MID))
         panel.add(surfer.label("tap to load -- anywhere else closes",
-                               20, 40, DIM, ui.FONT_SMALL))
-        sv = surfer.scrollview(12, 68, pw - 24, ph - 80)
+                               F(20), F(40), DIM, ui.FONT_SMALL))
+        sv = surfer.scrollview(F(12), F(68), pw - F(24), ph - F(80))
         panel.add(sv)
         panel.hidden = True
         self.ui.add(panel)
@@ -450,16 +455,16 @@ class Nes(ui.App):
             entries.append((self._fallback_name(), True))
 
         px, py, pw, _ph = self.pick_geom
-        ROW_H, ROW_W = 44, pw - 24
+        ROW_H, ROW_W = F(44), pw - F(24)
         for i, (name, builtin) in enumerate(entries):
             g = surfer.group(0, i * ROW_H)
             g.set_clip(ROW_W, ROW_H)
             current = (name == self.rom_path and builtin == self.builtin)
             bg = (surfer.rgb(58, 76, 104) if current else
                   surfer.rgb(40, 42, 52) if i % 2 else surfer.rgb(32, 34, 44))
-            g.add(surfer.rect(0, 1, ROW_W, ROW_H - 2, bg))
+            g.add(surfer.rect(0, F(1), ROW_W, ROW_H - F(2), bg))
             label = name + ("   (built-in)" if builtin else "")
-            g.add(surfer.label(label, 16, (ROW_H - 19) // 2, INK,
+            g.add(surfer.label(label, F(16), (ROW_H - F(19)) // 2, INK,
                                ui.FONT_SMALL))
 
             def tap(phase, x, y, choice=(name, builtin), down=[0, 0]):
@@ -575,16 +580,17 @@ class Nes(ui.App):
         gx, gy, gw, gh = PAD_GRID
         c = PAD_CELL
         # the d-pad's plus: two bars, meeting on the centre cell
-        self.ui.add(surfer.rect(gx + c, gy + 8, c, gh - 16, BTN_BG))
-        self.ui.add(surfer.rect(gx + 8, gy + c, gw - 16, c, BTN_BG))
+        self.ui.add(surfer.rect(gx + c, gy + F(8), c, gh - F(16), BTN_BG))
+        self.ui.add(surfer.rect(gx + F(8), gy + c, gw - F(16), c, BTN_BG))
         for x, y, w, h, _bit, name in TOUCH_BTNS:
-            self.ui.add(surfer.rect(x + 4, y + 4, w - 8, h - 8, BTN_BG))
+            self.ui.add(surfer.rect(x + F(4), y + F(4), w - F(8), h - F(8),
+                                    BTN_BG))
             l = surfer.label(name, x, y, DIM, ui.FONT_SMALL)
             self.ui.add(l)
             # centred by MEASURING (n.w exists once built) -- the house rule,
             # because an estimate drifts the day the font changes
             l.x_pos = x + (w - l.w) // 2
-            l.y_pos = y + (h - 19) // 2
+            l.y_pos = y + (h - F(19)) // 2
 
     def _touch_bits(self, pts):
         """Contacts -> controller bits, polled per frame. A NES pad is a
@@ -629,17 +635,18 @@ class Nes(ui.App):
         the settings-font-list bug -- and the full 44px of the bar, which
         is 6.6 mm on the panel: what you can hit is bigger than the led you
         look at."""
-        cell, rh = 112, 44
-        x = W - 136 - 16 - 2 * cell          # just left of the carts button
-        y = 2
-        self.ui.add(surfer.rect(x, y + 4, 2 * cell, rh - 8, BTN_BG))
+        cell, rh = F(112), F(44)
+        x = W - F(136) - F(16) - 2 * cell    # just left of the carts button
+        y = F(2)
+        self.ui.add(surfer.rect(x, y + F(4), 2 * cell, rh - F(8), BTN_BG))
         for i, (mode, name) in enumerate((("direct", "direct"),
                                           ("amy", "AMY sim"))):
             g = surfer.group(x + i * cell, y)
             g.set_clip(cell, rh)
-            led = surfer.led(12, rh // 2 - 8, surfer.rgb(120, 220, 120))
+            led = surfer.led(F(12), rh // 2 - 8, surfer.rgb(120, 220, 120))
             g.add(led)
-            g.add(surfer.label(name, 36, rh // 2 - 9, INK, ui.FONT_SMALL))
+            g.add(surfer.label(name, F(36), rh // 2 - F(9), INK,
+                               ui.FONT_SMALL))
 
             def pick(phase, _x, _y, m=mode):
                 # Selecting only ever touches osc parameters, led brightness
@@ -804,8 +811,8 @@ class Nes(ui.App):
             l.x_pos = MIX_NAME_W + c * MIX_COL_W + (KNOB_D - l.w) // 2
 
         for ch, ch_name in enumerate(MIX_CH):
-            top = 22 + ch * MIX_ROW_H
-            g.add(surfer.label(ch_name, 0, top + KNOB_D // 2 - 9, INK,
+            top = F(22) + ch * MIX_ROW_H
+            g.add(surfer.label(ch_name, 0, top + KNOB_D // 2 - F(9), INK,
                                ui.FONT_SMALL))
             row = {}
             for c, col in enumerate(MIX_COLS):
@@ -829,8 +836,8 @@ class Nes(ui.App):
         # transparent by hand is a chore, and this panel is for experimenting.
         b = surfer.group(0, MIX_BTN_TOP)
         b.set_clip(MIX_W, MIX_BTN_H)
-        b.add(surfer.rect(0, 5, MIX_W, MIX_BTN_H - 10, BTN_BG))
-        bl = surfer.label("defaults", 0, MIX_BTN_H // 2 - 9, INK,
+        b.add(surfer.rect(0, F(5), MIX_W, MIX_BTN_H - F(10), BTN_BG))
+        bl = surfer.label("defaults", 0, MIX_BTN_H // 2 - F(9), INK,
                           ui.FONT_SMALL)
         b.add(bl)
         bl.x_pos = (MIX_W - bl.w) // 2
@@ -1086,8 +1093,9 @@ class Nes(ui.App):
         what to do about it, and ^Q or the red x closes it like anything
         else."""
         self.rom_path = None
-        self.ui.add(surfer.label(msg, 12, H // 2 - 10, WARN, ui.FONT_MID))
-        self.ui.add(surfer.label("^Q to quit", 12, H // 2 + 20, DIM,
+        self.ui.add(surfer.label(msg, F(12), H // 2 - F(10), WARN,
+                                 ui.FONT_MID))
+        self.ui.add(surfer.label("^Q to quit", F(12), H // 2 + F(20), DIM,
                                  ui.FONT_SMALL))
 
     def _place(self):
@@ -1095,11 +1103,11 @@ class Nes(ui.App):
         rather than written down, so 256 and 224 live in exactly one place."""
         w, h = c_nes.W * self.zoom, c_nes.H * self.zoom
         self.spr.scale = float(self.zoom)
-        top = 36
+        top = F(36)
         # x_pos / y_pos, not x / y: surfer keeps the short names for a node's
         # own geometry read-outs (.w/.h) and spells the writable position out.
         self.spr.x_pos = (W - w) // 2
-        self.spr.y_pos = top + (H - top - 30 - h) // 2
+        self.spr.y_pos = top + (H - top - F(30) - h) // 2
         # zoom decides whether the mixer has room to exist
         if self.mix_group is not None:
             self._mix_show()

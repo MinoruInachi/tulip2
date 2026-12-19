@@ -21,6 +21,7 @@ import ui
 # ui.BAR_H of it permanently, and anything drawn below APP_H is behind
 # it. surfer.init() below still takes the physical ui.H.
 W, H = ui.W, ui.APP_H
+F = ui.fit        # a length from the 1024x546 layout, on this screen
 
 try:
     import forest_assets as _FA
@@ -70,12 +71,12 @@ class Pulse(ui.App):
 
         # treeline: a slow sunset sweep, each tree a step behind the last
         for i in range(6):
-            self.add(mask("FOLIAGETREE_GREEN"), 90 + i * 170, H - 90,
+            self.add(mask("FOLIAGETREE_GREEN"), F(90) + i * F(170), H - F(90),
                      0.05, i * 0.07, sat=0.85)
 
         # rocks as dim embers between the trees
         for i in range(5):
-            self.add(mask("ROCK"), 175 + i * 170, H - 52, 0.05,
+            self.add(mask("ROCK"), F(175) + i * F(170), H - F(52), 0.05,
                      0.5 + i * 0.07, sat=0.9, breathe=0.35)
 
         # the marquee: 10 slimes chasing one hue around a ring
@@ -84,12 +85,12 @@ class Pulse(ui.App):
         for i in range(10):
             a = i * 2 * math.pi / 10
             self.add(mask(slime[i % 3]),
-                     int(W // 2 + 300 * math.cos(a)),
-                     int(230 + 130 * math.sin(a)),
+                     int(W // 2 + F(300) * math.cos(a)),
+                     int(F(230) + F(130) * math.sin(a)),
                      0.25, i / 10.0, breathe=0.25)
 
         # centerpiece: the ship, breathing hard through the full spectrum
-        self.add(mask("SHIP"), W // 2, 230, 0.12, 0.0, breathe=0.55)
+        self.add(mask("SHIP"), W // 2, F(230), 0.12, 0.0, breathe=0.55)
 
         self.frames = 0
         self.t0 = time.ticks_ms()

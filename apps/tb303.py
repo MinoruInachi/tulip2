@@ -41,6 +41,7 @@ import ui
 # ui.BAR_H of it permanently, and anything drawn below APP_H is behind
 # it. surfer.init() below still takes the physical ui.H.
 W, H = ui.W, ui.APP_H
+F = ui.fit          # a length from the 1024x546 layout, on this screen
 
 FONT_SMALL, FONT_BIG = ui.FONT_SMALL, ui.FONT_BIG
 FONT_MID = ui.FONT_MID
@@ -315,28 +316,39 @@ class Tb303(ui.App):
             return n
 
         # tulip's own chrome owns the top right, so the machine starts below it
-        TOP = 36
+        TOP = F(36)
+        # the fixed-size art (a knob's frames, a selector's, a lamp) sits
+        # centred in its slot when the slot grows; 0 on a 1024 screen
+        K40 = (F(40) - 40) // 2
+        K64 = (F(64) - 64) // 2
+        KSEL = (F(56) - 56) // 2
+        KLED = (F(16) - 16) // 2
+        # a nudge where the bigger face outgrew a gap the 1024 panel
+        # already ran tight; 0 on a 1024 screen
+        def X(n):
+            return n if ui.FIT > 1.0 else 0
 
         # ============================================== band 1: the sound
-        root.add(surfer.rect(10, TOP, W - 20, 104, SILVER))
-        lab("Roland", 24, TOP + 32, INK, FONT_BIG)
-        lab("Bass Line", 796, TOP + 58, INK, FONT_BIG)
-        root.add(surfer.rect(132, TOP, 1, 104, SILVER_D))
-        root.add(surfer.rect(728, TOP, 1, 104, SILVER_D))
+        root.add(surfer.rect(F(10), TOP, W - F(20), F(104), SILVER))
+        lab("Roland", F(24), TOP + F(32), INK, FONT_BIG)
+        lab("Bass Line", F(796), TOP + F(58), INK, FONT_BIG)
+        root.add(surfer.rect(F(132), TOP, 1, F(104), SILVER_D))
+        root.add(surfer.rect(F(728), TOP, 1, F(104), SILVER_D))
 
         for i, s in enumerate(("MIX IN", "WAVEFORM", "SYNC IN")):
-            clab(s, 156 + i * 66, TOP + 8)
+            clab(s, F(156 + i * 66), TOP + F(8))
         for i, s in enumerate(("CV", "GATE", "PHONE", "OUT", "DC 9V")):
-            clab(s, 758 + i * 46, TOP + 8)
-            root.add(surfer.rect(752 + i * 46, TOP + 22, 12, 12, surfer.rgb(70, 70, 74)))
+            clab(s, F(758 + i * 46), TOP + F(8))
+            root.add(surfer.rect(F(752 + i * 46), TOP + F(22), F(12), F(12),
+                                 surfer.rgb(70, 70, 74)))
 
         # WAVEFORM is a two-position switch on the hardware; here it is the
         # new detented selector, which is exactly the thing it is for
-        wave_sel = surfer.selector(194, TOP + 30, 2)
+        wave_sel = surfer.selector(F(194) + KSEL, TOP + F(30) + KSEL, 2)
         wave_sel.color = KNOB_DK
         root.add(wave_sel)
-        lab("saw", 168, TOP + 84)
-        lab("sqr", 246, TOP + 84)
+        lab("saw", F(168), TOP + F(84))
+        lab("sqr", F(246), TOP + F(84))
 
         # "CUT OFF FREQ" is wider than the knob pitch in any face big enough
         # to read comfortably, so it wraps — the one legend that has to
@@ -345,73 +357,75 @@ class Tb303(ui.App):
                  ("DECAY", "decay"), ("ACCENT", "accent"))
         knob_w = {}
         for i, (name, key) in enumerate(KNOBS):
-            x = 322 + i * 72
+            x = F(322 + i * 72)
             for k, part in enumerate(name.split("|")):
-                clab(part, x + 20, TOP + 2 + k * 12)
-            root.add(surfer.rect(x + 19, TOP + 22, 2, 6, SILVER_D))
-            k = surfer.knob(x, TOP + 32, 40)
+                clab(part, x + F(20), TOP + F(2 + k * 12))
+            root.add(surfer.rect(x + F(19), TOP + F(22), 2, F(6), SILVER_D))
+            k = surfer.knob(x + K40, TOP + F(32) + K40, 40)
             root.add(k)
             k.value = state[key]
             knob_w[key] = k
 
         # ============================================= band 2: the transport
-        B2 = TOP + 110
-        root.add(surfer.rect(10, B2, W - 20, 108, SILVER))
+        B2 = TOP + F(110)
+        root.add(surfer.rect(F(10), B2, W - F(20), F(108), SILVER))
 
-        def arc_labels(cx, cy, n, texts, r=40):
+        def arc_labels(cx, cy, n, texts, r=F(40)):
             """Position legends around a selector the way they are silkscreened
             on the panel: one per detent, over the sweep the knob actually
             travels (-135 to +135 degrees)."""
             for i, t in enumerate(texts):
                 a = math.radians(-135.0 + 270.0 * i / max(1, n - 1))
-                clab(t, cx + math.sin(a) * r, cy - math.cos(a) * r - 4)
+                clab(t, cx + math.sin(a) * r, cy - math.cos(a) * r - F(4))
 
-        clab("TEMPO", 124, B2 + 6, INK, FONT_MID)
-        tempo_k = surfer.knob(92, B2 + 26, 64)
+        clab("TEMPO", F(124), B2 + F(6), INK, FONT_MID)
+        tempo_k = surfer.knob(F(92) + K64, B2 + F(26) + K64, 64)
         tempo_k.color = KNOB_DK
         root.add(tempo_k)
         tempo_k.value = (state["bpm"] - 40.0) / 160.0
-        lab("SLOW", 62, B2 + 88)
-        lab("FAST", 148, B2 + 88)
+        lab("SLOW", F(62), B2 + F(88))
+        lab("FAST", F(148), B2 + F(88))
 
-        root.add(surfer.rect(226, B2 + 4, 50, 16, INK))
-        lab("TRACK", 230, B2 + 5, INK_L)
-        clab("PATT. GROUP", 352, B2 + 5, INK, FONT_MID)
-        group_sel = surfer.selector(272, B2 + 28, NUM_PATTERNS)
+        root.add(surfer.rect(F(226), B2 + F(4), F(50), F(16), INK))
+        lab("TRACK", F(230), B2 + F(5), INK_L)
+        clab("PATT. GROUP", F(352), B2 + F(5), INK, FONT_MID)
+        group_sel = surfer.selector(F(272) + KSEL, B2 + F(28) + KSEL,
+                                    NUM_PATTERNS)
         group_sel.color = KNOB_DK
         root.add(group_sel)
-        arc_labels(300, B2 + 56, NUM_PATTERNS,
-                   [str(i + 1) for i in range(NUM_PATTERNS)], 42)
+        arc_labels(F(300), B2 + F(56), NUM_PATTERNS,
+                   [str(i + 1) for i in range(NUM_PATTERNS)], F(42))
 
-        clab("MODE", 500, B2 + 5, INK, FONT_MID)
-        mode_sel = surfer.selector(472, B2 + 28, 4)
+        clab("MODE", F(500), B2 + F(5), INK, FONT_MID)
+        mode_sel = surfer.selector(F(472) + KSEL, B2 + F(28) + KSEL, 4)
         mode_sel.color = KNOB_DK
         root.add(mode_sel)
         mode_sel.value = state["mode"]
-        arc_labels(500, B2 + 56, 4, ("TRK W", "TRK P", "PAT P", "PAT W"), 44)
+        arc_labels(F(500), B2 + F(56), 4,
+                   ("TRK W", "TRK P", "PAT P", "PAT W"), F(44))
 
-        lab("TB-303", 690, B2 + 26, INK, FONT_BIG)
-        root.add(surfer.rect(690, B2 + 56, 172, 1, INK))
-        lab("Computer Controlled", 690, B2 + 60, INK, FONT_MID)
+        lab("TB-303", F(690), B2 + F(26), INK, FONT_BIG)
+        root.add(surfer.rect(F(690), B2 + F(56), F(172), 1, INK))
+        lab("Computer Controlled", F(690), B2 + F(60), INK, FONT_MID)
 
-        clab("VOLUME", 954, B2 + 5, INK, FONT_MID)
-        vol_k = surfer.knob(922, B2 + 26, 64)
+        clab("VOLUME", F(954), B2 + F(5), INK, FONT_MID)
+        vol_k = surfer.knob(F(922) + K64, B2 + F(26) + K64, 64)
         vol_k.color = KNOB_DK
         root.add(vol_k)
         vol_k.value = state["volume"]
-        lab("OFF", 900, B2 + 88)
-        lab("MAX", 976, B2 + 88)
+        lab("OFF", F(900), B2 + F(88))
+        lab("MAX", F(976), B2 + F(88))
 
         # ========================================== band 3: the key section
-        B3 = B2 + 114
+        B3 = B2 + F(114)
         # 254, not 282. The panel used to run to y=542 of the 546 an app
         # gets, which left the two lines under it nowhere to go: the readout
         # sat at 548, entirely behind the task bar, and the help line was cut
         # through the middle by it. The numbers below are MEASURED — a MID
         # label is 22px tall and a SMALL one 17 — rather than eyeballed,
         # which is how they ended up off the bottom in the first place.
-        root.add(surfer.rect(10, B3, W - 20, 254, SILVER_D))
-        root.add(surfer.rect(18, B3 + 6, W - 36, 268, BLACK))
+        root.add(surfer.rect(F(10), B3, W - F(20), F(254), SILVER_D))
+        root.add(surfer.rect(F(18), B3 + F(6), W - F(36), F(268), BLACK))
 
         def tan_button(x, y, w, h, text=""):
             b = surfer.button(x, y, w, h, text)
@@ -419,29 +433,29 @@ class Tb303(ui.App):
             return b
 
         def lamp(x, y, color=LAMP):
-            l = surfer.led(x, y, color)
+            l = surfer.led(x + KLED, y + KLED, color)
             root.add(l)
             return l
 
         # ---- left column
-        lab("D.C.  BAR RESET", 30, B3 + 14, INK_L)
-        lab("PATTERN CLEAR", 30, B3 + 28, INK_L)
-        clear_b = tan_button(30, B3 + 42, 106, 26, "CLEAR")
-        lab("RUN", 34, B3 + 78, INK_L)
-        run_led = lamp(60, B3 + 72)
-        lab("BATTERY", 80, B3 + 78, INK_L)
-        run_b = tan_button(30, B3 + 94, 106, 42, "RUN/STOP")
-        lab("FUNCTION", 30, B3 + 148, INK_L)
-        func_b = tan_button(30, B3 + 162, 46, 26, "FN")
-        func_led = lamp(86, B3 + 164)
-        lab("PITCH MODE", 30, B3 + 198, INK_L)
-        pitch_b = tan_button(30, B3 + 212, 46, 26, "PM")
-        pitch_led = lamp(86, B3 + 214)
+        lab("D.C.  BAR RESET", F(30), B3 + F(14) - X(3), INK_L)
+        lab("PATTERN CLEAR", F(30), B3 + F(28) - X(3), INK_L)
+        clear_b = tan_button(F(30), B3 + F(42), F(106), F(26), "CLEAR")
+        lab("RUN", F(34), B3 + F(78), INK_L)
+        run_led = lamp(F(60), B3 + F(72))
+        lab("BATTERY", F(80), B3 + F(78), INK_L)
+        run_b = tan_button(F(30), B3 + F(94), F(106), F(42), "RUN/STOP")
+        lab("FUNCTION", F(30), B3 + F(148), INK_L)
+        func_b = tan_button(F(30), B3 + F(162), F(46), F(26), "FN")
+        func_led = lamp(F(86), B3 + F(164))
+        lab("PITCH MODE", F(30), B3 + F(198) - X(6), INK_L)
+        pitch_b = tan_button(F(30), B3 + F(212), F(46), F(26), "PM")
+        pitch_led = lamp(F(86), B3 + F(214))
 
         # ---- the keyboard: white columns, black keys on the joins
-        KX, KY = 152, B3 + 52
-        WW, WH = 54, 150          # white key column
-        BW, BH = 34, 88           # black key
+        KX, KY = F(152), B3 + F(52)
+        WW, WH = F(54), F(150)    # white key column
+        BW, BH = F(34), F(88)     # black key
         white_x, x = [], KX
         for i in range(13):
             if IS_BLACK[i]:
@@ -456,7 +470,7 @@ class Tb303(ui.App):
                 r = surfer.rect(wx + 1, KY, WW - 2, WH, KEY_W)
                 root.add(r)
                 keys.append(r)
-                key_leds.append(lamp(wx + WW // 2 - 8, KY + BH + 14))
+                key_leds.append(lamp(wx + WW // 2 - F(8), KY + BH + F(14)))
             else:
                 keys.append(None)
                 key_leds.append(None)
@@ -466,55 +480,57 @@ class Tb303(ui.App):
                 r = surfer.rect(bx, KY, BW, BH, KEY_B)
                 root.add(r)
                 keys[i] = r
-                key_leds[i] = lamp(bx + BW // 2 - 8, KY - 20)
+                key_leds[i] = lamp(bx + BW // 2 - F(8), KY - F(20))
             clab(NOTES[i], (white_x[i] + WW // 2) if not IS_BLACK[i]
-                           else white_x[i + 1], KY - 38, INK_L)
+                           else white_x[i + 1], KY - F(38), INK_L)
 
         # the step numbers, in the 303's orange-red, under the white keys
         for i, wx in enumerate([w for w in white_x if w]):
-            clab("%d" % (i + 1), wx + WW // 2, KY + WH + 6, RED, FONT_MID)
-        lab("PATTERN", 104, KY + WH + 4, RED)
-        lab("SELECTOR", 104, KY + WH + 18, INK_L)
+            clab("%d" % (i + 1), wx + WW // 2, KY + WH + F(6), RED, FONT_MID)
+        lab("PATTERN", F(104), KY + WH + F(4), RED)
+        lab("SELECTOR", F(104), KY + WH + F(18), INK_L)
 
         # ---- right column
-        RX = 620
-        clab("TIME MODE", RX + 96, B3 + 14, INK_L, FONT_MID)
-        time_led = lamp(RX + 88, B3 + 32)
+        RX = F(620)
+        clab("TIME MODE", RX + F(96), B3 + F(14), INK_L, FONT_MID)
+        time_led = lamp(RX + F(88), B3 + F(32))
         for i, t in enumerate(("16th", "8th", "trip")):
-            clab(t, RX + 40 + i * 56, B3 + 56, INK_L)
-            root.add(surfer.rect(RX + 26 + i * 56, B3 + 70, 28, 2, INK_L))
-        lab("TRANSPOSE", RX + 6, B3 + 92, INK_L)
-        root.add(surfer.rect(RX + 2, B3 + 106, 92, 1, INK_L))
-        lab("DOWN", RX + 4, B3 + 110, INK_L)
-        lab("UP", RX + 58, B3 + 110, INK_L)
-        lab("ACCENT", RX + 96, B3 + 110, RED)
-        lab("SLIDE", RX + 150, B3 + 110, RED)
-        down_led = lamp(RX + 14, B3 + 128)
-        up_led = lamp(RX + 62, B3 + 128)
-        acc_led = lamp(RX + 110, B3 + 128)
-        sld_led = lamp(RX + 158, B3 + 128)
-        down_b = tan_button(RX + 4, B3 + 148, 40, 40, "DN")
-        up_b = tan_button(RX + 52, B3 + 148, 40, 40, "UP")
-        acc_b = tan_button(RX + 100, B3 + 148, 40, 40, "AC")
-        sld_b = tan_button(RX + 148, B3 + 148, 40, 40, "SL")
-        lab("STEP", RX + 4, B3 + 194, INK_L)
-        lab("A", RX + 114, B3 + 194, RED)
-        lab("B", RX + 162, B3 + 194, RED)
+            clab(t, RX + F(40 + i * 56), B3 + F(56), INK_L)
+            root.add(surfer.rect(RX + F(26 + i * 56), B3 + F(70), F(28), 2,
+                                 INK_L))
+        lab("TRANSPOSE", RX + F(6), B3 + F(92), INK_L)
+        root.add(surfer.rect(RX + F(2), B3 + F(106), F(92), 1, INK_L))
+        lab("DOWN", RX + F(4), B3 + F(110), INK_L)
+        lab("UP", RX + F(58), B3 + F(110), INK_L)
+        lab("ACCENT", RX + F(96), B3 + F(110), RED)
+        lab("SLIDE", RX + F(150) + X(6), B3 + F(110), RED)
+        down_led = lamp(RX + F(14), B3 + F(128))
+        up_led = lamp(RX + F(62), B3 + F(128))
+        acc_led = lamp(RX + F(110), B3 + F(128))
+        sld_led = lamp(RX + F(158), B3 + F(128))
+        down_b = tan_button(RX + F(4), B3 + F(148), F(40), F(40), "DN")
+        up_b = tan_button(RX + F(52), B3 + F(148), F(40), F(40), "UP")
+        acc_b = tan_button(RX + F(100), B3 + F(148), F(40), F(40), "AC")
+        sld_b = tan_button(RX + F(148), B3 + F(148), F(40), F(40), "SL")
+        lab("STEP", RX + F(4), B3 + F(194) - X(3), INK_L)
+        lab("A", RX + F(114), B3 + F(194) - X(3), RED)
+        lab("B", RX + F(162), B3 + F(194) - X(3), RED)
         for i, t in enumerate(("9", "0", "100", "200")):
-            clab(t, RX + 24 + i * 48, B3 + 208, INK_L)
-        step_b = tan_button(RX + 4, B3 + 222, 40, 26, "9")
-        tie_b = tan_button(RX + 52, B3 + 222, 40, 26, "0")
-        secA_b = tan_button(RX + 100, B3 + 222, 40, 26, "A")
-        secB_b = tan_button(RX + 148, B3 + 222, 40, 26, "B")
+            clab(t, RX + F(24 + i * 48), B3 + F(208) - X(3), INK_L)
+        step_b = tan_button(RX + F(4), B3 + F(222), F(40), F(26), "9")
+        tie_b = tan_button(RX + F(52), B3 + F(222), F(40), F(26), "0")
+        secA_b = tan_button(RX + F(100), B3 + F(222), F(40), F(26), "A")
+        secB_b = tan_button(RX + F(148), B3 + F(222), F(40), F(26), "B")
 
-        NX = RX + 216
-        root.add(surfer.rect(NX - 10, B3 + 14, 100, 234, surfer.rgb(18, 18, 20)))
-        clab("D.S.", NX + 40, B3 + 20, INK_L)
-        clab("BACK", NX + 40, B3 + 36, INK_L, FONT_MID)
-        back_b = tan_button(NX, B3 + 54, 80, 34, "<")
-        clab("WRITE/NEXT", NX + 40, B3 + 158, INK_L, FONT_MID)
-        next_b = tan_button(NX, B3 + 176, 80, 44, ">")
-        clab("TAP", NX + 40, B3 + 226, INK_L)
+        NX = RX + F(216)
+        root.add(surfer.rect(NX - F(10), B3 + F(14), F(100), F(234),
+                             surfer.rgb(18, 18, 20)))
+        clab("D.S.", NX + F(40), B3 + F(20), INK_L)
+        clab("BACK", NX + F(40), B3 + F(36), INK_L, FONT_MID)
+        back_b = tan_button(NX, B3 + F(54), F(80), F(34), "<")
+        clab("WRITE/NEXT", NX + F(40), B3 + F(158), INK_L, FONT_MID)
+        next_b = tan_button(NX, B3 + F(176), F(80), F(44), ">")
+        clab("TAP", NX + F(40), B3 + F(226), INK_L)
 
         # ---- the one thing a 303 has not got: a readout. So it lives OUTSIDE
         # the panel, in tulip's furniture rather than Roland's.
@@ -523,8 +539,8 @@ class Tb303(ui.App):
         # PATTERN WRITE STEP 16 C#4 AC SL 240 BPM T+12 STOP"), so the hint
         # starts clear of that rather than under it. Both bottoms land at
         # 544 of 546.
-        disp = lab("", 16, H - 24, INK_L, FONT_MID)
-        help_l = lab("", 548, H - 22, surfer.rgb(146, 146, 154))
+        disp = lab("", F(16), H - F(24), INK_L, FONT_MID)
+        help_l = lab("", F(548), H - F(22), surfer.rgb(146, 146, 154))
 
         # the keys are rects, so the playhead can light the KEY itself and not
         # just its lamp — which is what you actually watch while it runs

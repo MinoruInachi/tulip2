@@ -69,6 +69,7 @@ except ImportError:
     c_usb = None
 
 W, H = ui.W, ui.APP_H
+F = ui.fit        # a length from the 1024x546 layout, on this screen
 amy = synth.amy
 
 C_BG = surfer.rgb(24, 22, 28)
@@ -81,10 +82,10 @@ PEDAL_COLOURS = (surfer.rgb(96, 160, 255), surfer.rgb(120, 200, 120),
                  surfer.rgb(210, 120, 255), surfer.rgb(255, 150, 90),
                  surfer.rgb(240, 210, 80))
 
-KNOB = 52              # the knob's size; 7.8 mm on the panel
-GAP = 20               # between knobs in a pedal
-SWITCH_W = 74          # a column of checkboxes beside a pedal's knobs
-PAD = 10
+KNOB = F(52)             # the knob's size; 7.8 mm on the panel
+GAP = F(20)              # between knobs in a pedal
+SWITCH_W = F(74)         # a column of checkboxes beside a pedal's knobs
+PAD = F(10)
 
 dry = synth.Group("pedals dry")
 wet = synth.Group("pedals wet")
@@ -138,7 +139,7 @@ class Pedals(ui.App):
         self.ui.add(surfer.rect(0, 0, W, H, C_BG))
         self.ui.add(surfer.label("pedals", PAD, PAD, C_HEAD, ui.FONT_BIG))
         self.ui.add(surfer.label("the audio input, through a pedalboard",
-                                 PAD + 130, PAD + 12, C_DIM, ui.FONT_SMALL))
+                                 PAD + F(130), PAD + F(12), C_DIM, ui.FONT_SMALL))
         self.monitor_was = False               # what activate found the direct path at
         self.vals = {}                         # key -> mapped value
         self.outs = {}                         # key -> the label under the knob
@@ -161,19 +162,19 @@ class Pedals(ui.App):
             blk.send(1, wave=amy.AUDIO_IN1, vel=1.0, amp=10.0, pan=1.0)
 
         # the dry/wet slider, horizontal, the width of the board
-        sy = PAD + 50
-        self.ui.add(surfer.label("dry", PAD, sy + 2, C_INK, ui.FONT_MID))
-        self.ui.add(surfer.label("wet", W - PAD - 34, sy + 2, C_INK, ui.FONT_MID))
-        self.mix = surfer.slider(PAD + 44, sy, W - 2 * PAD - 88, 24)
+        sy = PAD + F(50)
+        self.ui.add(surfer.label("dry", PAD, sy + F(2), C_INK, ui.FONT_MID))
+        self.ui.add(surfer.label("wet", W - PAD - F(34), sy + F(2), C_INK, ui.FONT_MID))
+        self.mix = surfer.slider(PAD + F(44), sy, W - 2 * PAD - F(88), F(24))
         self.mix.callback = self.on_mix
         self.ui.add(self.mix)
-        self.mix_out = surfer.label("", W // 2 - 60, sy + 28, C_DIM, ui.FONT_SMALL)
+        self.mix_out = surfer.label("", W // 2 - F(60), sy + F(28), C_DIM, ui.FONT_SMALL)
         self.ui.add(self.mix_out)
 
         # the pedals: one plate each, knobs in a row, laid out from the
         # widest so the row of five fits the width whatever the font
-        top = sy + 60
-        plate_h = KNOB + 74
+        top = sy + F(60)
+        plate_h = KNOB + F(74)
         x = PAD
         self.knobs = {}
         self.switches = {}
@@ -184,27 +185,27 @@ class Pedals(ui.App):
                 x = PAD
                 top += plate_h + PAD
             self.ui.add(surfer.rect(x, top, pw, plate_h, C_PEDAL))
-            self.ui.add(surfer.rect(x, top, pw, 4, PEDAL_COLOURS[pi % len(PEDAL_COLOURS)]))
-            self.ui.add(surfer.label(name, x + 10, top + 8, C_HEAD, ui.FONT_MID))
+            self.ui.add(surfer.rect(x, top, pw, F(4), PEDAL_COLOURS[pi % len(PEDAL_COLOURS)]))
+            self.ui.add(surfer.label(name, x + F(10), top + F(8), C_HEAD, ui.FONT_MID))
             kx = x + GAP
             for kname, key, fn, init, show in knobs:
-                self.ui.add(surfer.label(kname, kx, top + 34, C_DIM, ui.FONT_SMALL))
-                k = surfer.knob(kx, top + 52, KNOB)
+                self.ui.add(surfer.label(kname, kx, top + F(34), C_DIM, ui.FONT_SMALL))
+                k = surfer.knob(kx, top + F(52), KNOB)
                 k.value = init
                 k.callback = self._turned(key, fn, show)
                 self.ui.add(k)
-                out = surfer.label(show(fn(init)), kx, top + 52 + KNOB + 2, C_INK, ui.FONT_SMALL)
+                out = surfer.label(show(fn(init)), kx, top + F(52) + KNOB + F(2), C_INK, ui.FONT_SMALL)
                 self.ui.add(out)
                 self.knobs[key] = k
                 self.outs[key] = out
                 self.vals[key] = fn(init)
                 kx += KNOB + GAP
             for si, (sname, skey) in enumerate(sw):
-                sy_ = top + 44 + si * 40
+                sy_ = top + F(44) + si * F(40)
                 cb = surfer.checkbox(kx, sy_)
                 cb.callback = self._switched(skey)
                 self.ui.add(cb)
-                self.ui.add(surfer.label(sname, kx + 34, sy_ + 6, C_INK, ui.FONT_SMALL))
+                self.ui.add(surfer.label(sname, kx + F(34), sy_ + F(6), C_INK, ui.FONT_SMALL))
                 self.switches[skey] = cb
                 self.vals[skey] = 0
             x += pw + PAD
@@ -218,7 +219,7 @@ class Pedals(ui.App):
         self.host_mic = c_amy is not None and hasattr(c_amy, "audio_in")
         self.mic_on = False
         if self.host_mic:
-            self.mic_btn = surfer.button(W - PAD - 150, note_y - 4, 150, 40, "mic: off")
+            self.mic_btn = surfer.button(W - PAD - F(150), note_y - F(4), F(150), F(40), "mic: off")
             self.mic_btn.callback = self.toggle_mic
             self.ui.add(self.mic_btn)
             self.note.set_text("the input here is the microphone")

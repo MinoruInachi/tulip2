@@ -2089,6 +2089,7 @@ def main():
         c_usb.start(**_usb_classes())
     except Exception:          # noqa: BLE001 -- see above
         pass
+    ui.fit_fonts()              # a 1024 default grows on a bigger screen
     ui.FONT_SMALL = prefs.get("font_small")
     ui.FONT_MID = prefs.get("font_mid")
     ui.FONT_BIG = prefs.get("font_big")

@@ -38,6 +38,7 @@ import synth
 import ui
 
 W, H = ui.W, ui.APP_H
+F = ui.fit          # a length from the 1024x546 layout, on this screen
 
 C_BG = surfer.rgb(22, 18, 34)
 C_PLATE = surfer.rgb(40, 32, 60)
@@ -48,13 +49,13 @@ C_ACCENT = (surfer.rgb(122, 44, 226), surfer.rgb(230, 98, 212),
             surfer.rgb(96, 160, 255), surfer.rgb(120, 200, 120),
             surfer.rgb(255, 196, 96))
 
-KNOB = 52
-GAP = 18
-DD_W = 140              # a dropdown's width, inside a plate. With GAP the
+KNOB = F(52)
+GAP = F(18)
+DD_W = F(140)           # a dropdown's width, inside a plate. With GAP the
                         # five plates make exactly two rows at 1024 wide;
                         # a third row puts the readout under the task bar
-PAD = 10
-PLATE_H = KNOB + 74
+PAD = F(10)
+PLATE_H = KNOB + F(74)
 
 snd = synth.Group("sting")
 
@@ -113,7 +114,8 @@ class Sting(ui.App):
         self.ui.add(surfer.rect(0, 0, W, H, C_BG))
         self.ui.add(surfer.label("sting", PAD, PAD, C_HEAD, ui.FONT_BIG))
         self.ui.add(surfer.label("the startup sound, on the bench",
-                                 PAD + 92, PAD + 12, C_DIM, ui.FONT_SMALL))
+                                 PAD + F(92), PAD + F(12), C_DIM,
+                                 ui.FONT_SMALL))
         self.p = stings.clamp(self.ui.load_data(stings.preset(stings.STARTUP)))
         self.knobs = {}
         self.outs = {}
@@ -128,35 +130,36 @@ class Sting(ui.App):
         self.pad_patch = pad
 
         # play, random, print -- top right
-        bx = W - PAD - 150
-        b = surfer.button(bx, PAD, 150, 44, "play")
+        bx = W - PAD - F(150)
+        b = surfer.button(bx, PAD, F(150), F(44), "play")
         b.callback = lambda _v: self.play()
         self.ui.add(b)
-        b = surfer.button(bx - 110, PAD, 100, 44, "random")
+        b = surfer.button(bx - F(110), PAD, F(100), F(44), "random")
         b.callback = lambda _v: self.ask(stings.random_params(random))
         self.ui.add(b)
-        b = surfer.button(bx - 210, PAD, 90, 44, "print")
+        b = surfer.button(bx - F(210), PAD, F(90), F(44), "print")
         b.callback = lambda _v: self.dump()
         self.ui.add(b)
         # the startup screen over this app, in time with these parameters:
         # splash owns its own synths for that, so the knobs' voices here
         # are untouched and a second press restarts it cleanly
-        b = surfer.button(bx - 310, PAD, 90, 44, "splash")
+        b = surfer.button(bx - F(310), PAD, F(90), F(44), "splash")
         b.callback = lambda _v: self.ask_splash()
         self.ui.add(b)
 
         # the presets, a row of buttons
-        py = PAD + 58
-        self.ui.add(surfer.label("presets", PAD, py + 10, C_DIM, ui.FONT_SMALL))
-        px = PAD + 70
+        py = PAD + F(58)
+        self.ui.add(surfer.label("presets", PAD, py + F(10), C_DIM,
+                                 ui.FONT_SMALL))
+        px = PAD + F(70)
         for i, (name, _over) in enumerate(stings.PRESETS):
-            b = surfer.button(px, py, 118, 40, "%d %s" % (i + 1, name))
+            b = surfer.button(px, py, F(118), F(40), "%d %s" % (i + 1, name))
             b.callback = self._preset(name)
             self.ui.add(b)
-            px += 128
+            px += F(128)
 
         # the plates, laid out from the left and wrapped to a second row
-        top = py + 54
+        top = py + F(54)
         x = PAD
         for pi, (name, items) in enumerate(PLATES):
             pw = GAP
@@ -166,13 +169,15 @@ class Sting(ui.App):
                 x = PAD
                 top += PLATE_H + PAD
             self.ui.add(surfer.rect(x, top, pw, PLATE_H, C_PLATE))
-            self.ui.add(surfer.rect(x, top, pw, 4, C_ACCENT[pi % len(C_ACCENT)]))
-            self.ui.add(surfer.label(name, x + 10, top + 8, C_HEAD, ui.FONT_MID))
+            self.ui.add(surfer.rect(x, top, pw, F(4),
+                                    C_ACCENT[pi % len(C_ACCENT)]))
+            self.ui.add(surfer.label(name, x + F(10), top + F(8), C_HEAD,
+                                     ui.FONT_MID))
             kx = x + GAP
             for it in items:
                 if it[0] == "dropdown":
                     _d, key, names = it
-                    dd = surfer.dropdown(kx, top + 52, DD_W, names)
+                    dd = surfer.dropdown(kx, top + F(52), DD_W, names)
                     dd.value = self.p[key]
                     dd.callback = self._picked(key)
                     self.ui.add(dd)
@@ -180,12 +185,14 @@ class Sting(ui.App):
                     kx += DD_W + GAP
                     continue
                 label, key, show = it
-                self.ui.add(surfer.label(label, kx, top + 34, C_DIM, ui.FONT_SMALL))
-                k = surfer.knob(kx, top + 52, KNOB)
+                self.ui.add(surfer.label(label, kx, top + F(34), C_DIM,
+                                         ui.FONT_SMALL))
+                k = surfer.knob(kx, top + F(52), KNOB)
                 k.value = self._pos(key)
                 k.callback = self._turned(key, show)
                 self.ui.add(k)
-                out = surfer.label(show(self.p[key]), kx, top + 52 + KNOB + 2,
+                out = surfer.label(show(self.p[key]), kx,
+                                   top + F(52) + KNOB + F(2),
                                    C_INK, ui.FONT_SMALL)
                 self.ui.add(out)
                 self.knobs[key] = k
@@ -193,12 +200,12 @@ class Sting(ui.App):
                 kx += KNOB + GAP
             x += pw + PAD
 
-        ny = top + PLATE_H + PAD + 4
+        ny = top + PLATE_H + PAD + F(4)
         self.note = surfer.label("", PAD, ny, C_INK, ui.FONT_MID)
         self.ui.add(self.note)
         self.ui.add(surfer.label("space plays, s runs the whole startup, 1-7 pick "
                                  "a preset, r is random, p prints the parameters",
-                                 PAD, ny + 28, C_DIM, ui.FONT_SMALL))
+                                 PAD, ny + F(28), C_DIM, ui.FONT_SMALL))
         self.apply_fx()
         self.retell()
 

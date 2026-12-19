@@ -70,17 +70,18 @@ except ImportError:
 # stays 0 rather than going away because the grid's right edge is a thing
 # `make test-edit` checks and a named zero says the gutter was a decision.
 BAR_W = 0
-TOOL_H = 36                     # the toolbar strip along the top
-TOOL_BTN_H = 28
+F = ui.fit                      # the 1024x546 layout, on this screen
+TOOL_H = F(36)                    # the toolbar strip along the top
+TOOL_BTN_H = F(28)
 # The toolbar is a GRID: every button the same width, on one pitch. Sized
 # to the legend it used to be — max(64, 9*len+16) — which put Files at 64
 # and Save As at 79 and left them jostling 4px apart, so the row read as
 # one long smear rather than seven things you can hit. Uniform and spaced
 # is what makes a row of buttons scannable, and 132px is 19.8mm on the
 # panel against a fingertip's 8-10.
-TOOL_BTN_W = 132
-TOOL_GAP = 14
-TOOL_X0 = 8
+TOOL_BTN_W = F(132)
+TOOL_GAP = F(14)
+TOOL_X0 = F(8)
 GRID_X = 0
 GRID_W = ui.W - BAR_W
 GRID_Y = TOOL_H
@@ -105,7 +106,7 @@ TEXT_EXT = (".py", ".txt", ".json", ".md", ".csv", ".cfg", ".ini", ".toml",
 C_PANEL = surfer.rgb(30, 30, 38)
 C_INK = surfer.rgb(228, 230, 236)
 C_DIM = surfer.rgb(130, 134, 146)
-CONF_W, CONF_H = 520, 168
+CONF_W, CONF_H = F(520), F(168)
 CONF_X = (ui.W - CONF_W) // 2
 CONF_Y = (ui.APP_H - CONF_H) // 2
 
@@ -326,16 +327,16 @@ class _Confirm:
         self.g.add(surfer.rect(CONF_X - 2, CONF_Y - 2, CONF_W + 4,
                                CONF_H + 4, C_DIM))
         self.g.add(surfer.rect(CONF_X, CONF_Y, CONF_W, CONF_H, C_PANEL))
-        self.title = surfer.label("", CONF_X + 24, CONF_Y + 30, C_INK,
+        self.title = surfer.label("", CONF_X + F(24), CONF_Y + F(30), C_INK,
                                   ui.FONT_MID)
         self.g.add(self.title)
         self.g.add(surfer.label("Unsaved changes will be lost.",
-                                CONF_X + 24, CONF_Y + 60, C_DIM,
+                                CONF_X + F(24), CONF_Y + F(60), C_DIM,
                                 ui.FONT_SMALL))
 
-        bw, bh, gap = 150, 40, 12
+        bw, bh, gap = F(150), F(40), F(12)
         bx = CONF_X + (CONF_W - (3 * bw + 2 * gap)) // 2
-        by = CONF_Y + CONF_H - bh - 22
+        by = CONF_Y + CONF_H - bh - F(22)
         self.buttons = []
         for label, act in (("Cancel", None), ("Quit", on_quit),
                            ("Save and Quit", on_save_quit)):
