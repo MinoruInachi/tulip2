@@ -32,7 +32,8 @@ if ! git merge-base --is-ancestor "$SHA" "origin/$BRANCH"; then
 fi
 
 make tab5-image IDF_V1X="$IDF_V1X"
-VERSION=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' build/gen/build_info.py)
+VERSION=$(sed -n "s/^VERSION = [\"']\(.*\)[\"']$/\1/p" build/gen/build_info.py)
+[ -n "$VERSION" ] || { echo "tab5_release: no VERSION in build_info" >&2; exit 1; }
 cp amy/build/drums.bin build/drums.bin
 
 NOTES=$(mktemp)
