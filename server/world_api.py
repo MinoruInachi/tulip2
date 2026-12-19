@@ -75,6 +75,7 @@ from pydantic import BaseModel
 from pathlib import Path
 
 import adminauth
+import worlddiscord
 import worldstore as ws
 
 # Caps. Each is an env var because the right number is a property of the
@@ -454,8 +455,19 @@ async def upload(request: Request, name: str = "", kind: str = "file",
     item_id = ws.add_item(who["id"], safe, kind, (descr or "")[:MAX_DESCR],
                           data, is_app=_flag(app),
                           built_on=(built_on or "").strip()[:20])
+    worlddiscord.upload(item_id, _discord_item)
     return {"ok": True, "id": item_id, "name": safe, "bytes": len(data),
             "app": _flag(app)}
+
+
+def _discord_item(item_id: int) -> tuple:
+    """What worlddiscord posts for an upload, read when it is ready to
+    post rather than when the file landed: the icon and the screenshot
+    are later requests."""
+    def blob(path):
+        return path.read_bytes() if path.exists() else None
+    return (ws.item(item_id), blob(ws.icon_path(item_id)),
+            blob(ws.shot_path(item_id)))
 
 
 @app.post("/api/world/admin/upload")
@@ -634,6 +646,7 @@ async def put_shot(item_id: int, request: Request) -> dict:
     if not data.startswith(b"\x89PNG\r\n\x1a\n"):
         raise HTTPException(status_code=400, detail="Screenshots are PNG.")
     ws.set_shot(item_id, data)
+    worlddiscord.shot(item_id, _discord_item)
     return {"ok": True}
 
 
@@ -804,7 +817,9 @@ def kv_set(request: Request, body: dict, app: str = "",
         raise HTTPException(status_code=409,
                             detail="That app already holds %d keys."
                                    % MAX_KV_KEYS)
+    was = ws.kv_get(a, key)
     ws.kv_set(a, key, raw, who["id"])
+    worlddiscord.kv(a, key, was, raw, who["name"])
     return {"ok": True}
 
 
@@ -856,7 +871,9 @@ def say(body: Said, request: Request) -> dict:
     # Newlines collapse: the client draws this into a textgrid row, and a
     # message that can span lines can also draw itself over the room.
     text = " ".join(text.split())[:MAX_MSG]
-    return {"ok": True, "id": ws.say(who["id"], text)}
+    msg_id = ws.say(who["id"], text)
+    worlddiscord.chat(who["name"], text)
+    return {"ok": True, "id": msg_id}
 
 
 # ====================================================================
