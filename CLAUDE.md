@@ -11122,8 +11122,12 @@ references for every pin and register below.
   in 8 with no reset.
 
 Verified on the glass (v2 ST7121, and on a v1 ILI9881C unit 2026-12-19: display, touch, speaker, wifi scan, BLE): display (right way up), single-finger touch,
-the speaker, wifi scan, BLE scan, soft reset. NOT verified: USB-A
-devices, multi-finger touch, the mics, the headphone jack, running on
+the speaker, wifi scan, BLE scan, soft reset, and on the v1 unit a USB
+mouse on USB-A (a 3151:3020 wireless receiver: move, click, wheel) and
+a 05ac:0257 keyboard-and-touchpad receiver (typing, pointer, click,
+scroll). `c_panel.power()` reads the pack (INA226) and both expanders'
+registers back, for when USB-A or the keyboard connector goes dark.
+NOT verified: other USB-A devices, multi-finger touch, the mics, the headphone jack, running on
 battery alone. Not done: the INA226 battery reading into
 `tulip.battery()`, the keyboard accessory's LED level as a setting, and fonts, which stay at
 their pixel sizes and read small at 294 dpi.
@@ -11188,6 +11192,36 @@ pure library plus tulip2's own hardware drivers in `drivers/`:
   `idle: the host port is out of channels` as the fifth element of its
   `c_usb.host()` row, which the Devices tab prints, and its pointer
   goes. A keyboard is never dropped. Verified on the bench: keyboard,
+  **A MOUSE IS READ IN REPORT PROTOCOL, LAID OUT BY ITS OWN REPORT
+  DESCRIPTOR**, what an OS does. A 3151:3020 wireless receiver
+  (2026-12-19, Tab5) accepted SET_PROTOCOL(boot) and then sent NOTHING
+  -- the IN armed, the channel scheduled every other frame, zero
+  completions -- and its reports, once left in report protocol, are
+  `id 1, buttons, X int16, Y int16, wheel, pan`, which the boot decode
+  would have misread anyway. So a mouse gets SET_IDLE(0) and
+  GET_DESCRIPTOR(report); `mouse_layout()` finds the Button page and
+  Generic Desktop X/Y/Wheel in the report that carries X, and reports
+  are dropped until it lands. A mouse with no readable descriptor falls
+  back to SET_PROTOCOL(boot) and the 3-byte layout. **AND A DESCRIPTOR
+  CAN LIE**: a 05ac:0257 keyboard-and-touchpad receiver declares report
+  id 1 with 16-bit X/Y and sends 4-byte BOOT reports with no id at all.
+  So every input report id the descriptor declares is kept, and the
+  first report whose first byte is none of them switches that mouse to
+  the boot layout for good (0 is never an id, so the first report with
+  no button down decides it). Keyboards still get
+  SET_PROTOCOL(boot). **ONE DEVICE CAN BE A KEYBOARD AND A MOUSE**, and
+  both halves are claimed, a slot each on one handle: that receiver,
+  like many mice with macro keys, offers a boot keyboard on interface 0
+  and the mouse on 1, and with one interface per device, keyboard first,
+  it was a keyboard that never typed. A disconnect releases every slot
+  on the handle and closes it once; a dropped mouse half leaves the
+  keyboard half driving the row. **A WHEEL NOTCH IS 48 PIXELS**
+  (`MOUSE_WHEEL_PX`, the SDL hal's `WHEEL_PX`, same sign), for the USB
+  and the Bluetooth mouse alike: the notch count went to
+  `surf_input_wheel` raw, a pixel a click. `c_usb.stats()['host_debug']`
+  is the host port as text -- every interface of every device, and each
+  driven slot's reports in and the last one raw -- which is what found
+  all three.
   mouse and Minilab on one hub, the Minilab plays. Runs on the P4's **Full-Speed OTG** (peripheral 1, GPIO 26/27) so a
   hub enumerates at FS with no Transaction Translator — keyboard + joystick
   through one hub (see [[p4-usb-host]]; needs the bench rewire: LCD

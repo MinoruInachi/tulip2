@@ -267,6 +267,36 @@ esp_err_t tab5_codec_volume(float level)
 
 float tab5_codec_volume_get(void) { return codec_level; }
 
+/* WHAT THE POWER SIDE IS DOING, for when something on the 5V rails goes
+ * dark: both expanders' OUT and INPUT registers read back from the
+ * chips (not the shadows), and the INA226 at 0x41 -- bus voltage in mV
+ * (the pack) and the shunt in uV (signed; charging is one sign). A
+ * field that did not answer reads -1. */
+static i2c_master_dev_handle_t ina;
+
+esp_err_t tab5_power(int *vbat_mv, int *shunt_uv, int regs[4])
+{
+    ESP_RETURN_ON_ERROR(tab5_io_init(), TAG, "io");
+    uint8_t r, v[2];
+    i2c_master_dev_handle_t e[2] = {exp0, exp1};
+    for (int i = 0; i < 2; i++) {
+        r = PI4IO_OUT;
+        regs[2 * i] = shell_i2c_read(e[i], &r, 1, v, 1, 50) == ESP_OK ? v[0] : -1;
+        r = 0x0F;                          /* input status */
+        regs[2 * i + 1] = shell_i2c_read(e[i], &r, 1, v, 1, 50) == ESP_OK ? v[0] : -1;
+    }
+    *vbat_mv = *shunt_uv = -1;
+    if (add_dev(0x41, &ina) != ESP_OK)
+        return ESP_OK;
+    r = 0x02;                              /* bus voltage, 1.25 mV */
+    if (shell_i2c_read(ina, &r, 1, v, 2, 50) == ESP_OK)
+        *vbat_mv = ((v[0] << 8) | v[1]) * 5 / 4;
+    r = 0x01;                              /* shunt voltage, 2.5 uV, signed */
+    if (shell_i2c_read(ina, &r, 1, v, 2, 50) == ESP_OK)
+        *shunt_uv = (int16_t)((v[0] << 8) | v[1]) * 5 / 2;
+    return ESP_OK;
+}
+
 #else  /* not a Tab5 */
 
 esp_err_t tab5_io_init(void) { return ESP_ERR_NOT_SUPPORTED; }
@@ -274,6 +304,11 @@ esp_err_t tab5_panel_reset(void) { return ESP_ERR_NOT_SUPPORTED; }
 esp_err_t tab5_usb_vbus(bool on) { (void)on; return ESP_ERR_NOT_SUPPORTED; }
 esp_err_t tab5_charge(bool on) { (void)on; return ESP_ERR_NOT_SUPPORTED; }
 bool tab5_charge_get(void) { return false; }
+esp_err_t tab5_power(int *vbat_mv, int *shunt_uv, int regs[4])
+{
+    (void)vbat_mv; (void)shunt_uv; (void)regs;
+    return ESP_ERR_NOT_SUPPORTED;
+}
 esp_err_t tab5_codec_init(void) { return ESP_ERR_NOT_SUPPORTED; }
 esp_err_t tab5_codec_volume(float l) { (void)l; return ESP_ERR_NOT_SUPPORTED; }
 float tab5_codec_volume_get(void) { return 0.0f; }

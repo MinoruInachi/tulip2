@@ -23,6 +23,7 @@
  * a full ring drops and counts. Sysex is dropped both ways, midi_q.h's
  * line. */
 #include <string.h>
+#include <stdio.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -52,6 +53,7 @@ extern void mp_sched_keyboard_interrupt(void);
 
 #define TAG "tulip_usb"
 #define MAX_HID_DEV 4
+#define MOUSE_WHEEL_PX 48       /* one wheel notch, in pixels: surfer SDL hal's WHEEL_PX */
 
 #define MIDI_ORING 256            /* bytes: 64 packets of MIDI out, waiting for the wire */
 
@@ -64,6 +66,23 @@ typedef struct {
     bool                midi;     /* ...or a USB-MIDI streaming interface */
     bool                mouse;    /* ...or a boot-protocol mouse */
     uint8_t             drop;     /* giving its channels up: 1 flushing, 2 cancelled, release me */
+    uint32_t            reports;  /* completed IN transfers, and the last one raw */
+    uint8_t             last[8], last_n;
+    /* A MOUSE'S REPORT LAYOUT, read off its report descriptor: where the
+     * buttons, X, Y and the wheel sit, in bits after the report id. A
+     * mouse is left in REPORT protocol, what an OS does, because some
+     * take SET_PROTOCOL(boot) and then send nothing at all (a 3151:3020
+     * wireless receiver, 2026-12-19). boot=1 is the fallback for a mouse
+     * whose descriptor could not be read: SET_PROTOCOL(boot) after all,
+     * and the 3-byte boot layout. Until one or the other, reports are
+     * dropped. */
+    struct {
+        uint8_t  ok, boot, id;               /* id 0: reports carry none */
+        uint16_t btn, x, y, w;               /* bit offsets */
+        uint8_t  btn_n, x_sz, y_sz, w_sz;    /* w_sz 0: no wheel */
+        uint8_t  len;                        /* the X report's bytes, id included */
+        uint8_t  ids[32];                    /* every input report id it declares */
+    } ml;
     /* MIDI out: one bulk OUT transfer in flight at a time, fed from a
      * ring the output hook fills from whichever task AMY is on */
     usb_transfer_t     *out_xfer;
@@ -154,13 +173,74 @@ static void mouse_apply(int dx, int dy, uint8_t buttons, int wheel)
     K.mx = x;
     K.my = y;
     K.mbuttons = buttons & 0x07;
-    if (wheel != 0)
-        surf_input_wheel((int16_t)x, (int16_t)y, 0, (int16_t)wheel);
+    if (wheel != 0) {
+        /* A MOUSE REPORTS NOTCHES AND surf_input_wheel TAKES PIXELS: a
+         * notch is MOUSE_WHEEL_PX, and positive (rolled away) scrolls the
+         * content down the way the SDL hal's WHEEL_PX does, so a wheel
+         * means the same on the desktop and the board. Passing the
+         * notch count through moved a list one pixel a click. */
+        int px = -wheel * MOUSE_WHEEL_PX;
+        if (px > 32767) px = 32767;
+        if (px < -32767) px = -32767;
+        surf_input_wheel((int16_t)x, (int16_t)y, 0, (int16_t)px);
+    }
 }
 
 void usb_input_mouse_move(int dx, int dy, uint8_t buttons, int wheel)
 {
     mouse_apply(dx, dy, buttons, wheel);
+}
+
+/* A TEXT DUMP OF THE HOST PORT for when a device does not do what it
+ * should: every interface of every listed device (number, class,
+ * subclass, protocol, interrupt/bulk endpoints), then every driven slot
+ * with its reports in and the last one raw. */
+int usb_input_debug(char *buf, int len)
+{
+    int o = 0;
+#define P(...) do { if (o < len) o += snprintf(buf + o, len - o, __VA_ARGS__); } while (0)
+    for (int i = 0; i < USB_INPUT_MAX_DEVS; i++) {
+        usb_device_handle_t dev = K.reg[i].dev;
+        const usb_config_desc_t *cfg;
+        if (!dev || usb_host_get_active_config_descriptor(dev, &cfg) != ESP_OK)
+            continue;
+        P("dev %u %04x:%04x\n", K.reg[i].info.addr, K.reg[i].info.vid, K.reg[i].info.pid);
+        int off = 0;
+        const usb_standard_desc_t *d = (const usb_standard_desc_t *)cfg;
+        while ((d = usb_parse_next_descriptor(d, cfg->wTotalLength, &off)) != NULL) {
+            if (d->bDescriptorType == USB_B_DESCRIPTOR_TYPE_INTERFACE) {
+                const usb_intf_desc_t *f = (const usb_intf_desc_t *)d;
+                P(" if%u.%u %02x/%02x/%02x", f->bInterfaceNumber, f->bAlternateSetting,
+                  f->bInterfaceClass, f->bInterfaceSubClass, f->bInterfaceProtocol);
+            } else if (d->bDescriptorType == USB_B_DESCRIPTOR_TYPE_ENDPOINT) {
+                const usb_ep_desc_t *e = (const usb_ep_desc_t *)d;
+                P(" ep%02x/%u/%u", e->bEndpointAddress,
+                  e->bmAttributes & USB_BM_ATTRIBUTES_XFERTYPE_MASK, e->wMaxPacketSize);
+            } else if (d->bDescriptorType == 0x21) {
+                const uint8_t *h = (const uint8_t *)d;
+                if (h[0] >= 9)
+                    P(" rd%u", h[7] | (h[8] << 8));
+            }
+        }
+        P("\n");
+    }
+    for (int i = 0; i < MAX_HID_DEV; i++) {
+        hid_dev_t *hd = &K.devs[i];
+        if (!hd->dev)
+            continue;
+        P("slot %d addr %u if%u %s n=%lu last=", i, hd->addr, hd->iface,
+          hd->midi ? "midi" : hd->mouse ? "mouse" : hd->gamepad ? "pad" : "kbd",
+          (unsigned long)hd->reports);
+        for (int j = 0; j < hd->last_n; j++)
+            P("%02x", hd->last[j]);
+        if (hd->mouse)
+            P(" ml ok%u boot%u id%u len%u btn%u@%u x%u@%u y%u@%u w%u@%u", hd->ml.ok, hd->ml.boot,
+              hd->ml.id, hd->ml.len, hd->ml.btn_n, hd->ml.btn, hd->ml.x_sz, hd->ml.x, hd->ml.y_sz,
+              hd->ml.y, hd->ml.w_sz, hd->ml.w);
+        P("\n");
+    }
+#undef P
+    return o < len ? o : len;
 }
 
 void usb_input_midi_stats(uint32_t *in, uint32_t *sysex_dropped,
@@ -449,13 +529,187 @@ static void gamepad_report(const uint8_t *r)
     surf_pad_set_axis(0, 1, 1, (int32_t)(-ry) * 2);
 }
 
-/* boot mouse report: buttons, dx, dy, and a wheel where the mouse has
- * one -- deltas into the held position, clamped to the screen; the
- * wheel goes straight to surfer's wheel feed (what a scrollview and
- * pixie's zoom already read from the SDL hal's trackpad) */
-static void mouse_report(const uint8_t *r, int n)
+/* n bits at bit offset off of a little-endian report, sign-extended */
+static int report_bits(const uint8_t *r, int len, int off, int n)
 {
-    mouse_apply((int8_t)r[1], (int8_t)r[2], r[0], n > 3 ? (int8_t)r[3] : 0);
+    uint32_t v = 0;
+    for (int i = 0; i < n; i++) {
+        int b = off + i;
+        if ((b >> 3) < len && (r[b >> 3] >> (b & 7)) & 1)
+            v |= 1u << i;
+    }
+    if (n > 0 && n < 32 && (v >> (n - 1)) & 1)
+        v |= ~0u << n;
+    return (int)v;
+}
+
+/* a mouse report -> deltas into the held position, clamped to the
+ * screen; the wheel goes straight to surfer's wheel feed (what a
+ * scrollview and pixie's zoom already read from the SDL hal's trackpad).
+ * Laid out by the report descriptor (hd->ml), or the 3-byte boot report:
+ * buttons, dx, dy, and a wheel where the mouse has one. */
+static void mouse_report(hid_dev_t *hd, const uint8_t *r, int n)
+{
+    if (hd->ml.boot) {
+        if (n >= 3)
+            mouse_apply((int8_t)r[1], (int8_t)r[2], r[0], n > 3 ? (int8_t)r[3] : 0);
+        return;
+    }
+    if (!hd->ml.ok)
+        return;                           /* the descriptor is still on its way */
+    if (hd->ml.id) {
+        if (n < 1)
+            return;
+        if (!(hd->ml.ids[r[0] >> 3] & (1u << (r[0] & 7)))) {
+            /* A FIRST BYTE THAT IS NO REPORT ID: the mouse is sending
+             * the boot layout whatever its descriptor says (a 05ac:0257
+             * keyboard-and-touchpad receiver, 2026-12-19, declares id 1
+             * with 16-bit X/Y and sends 4-byte boot reports). 0 is never
+             * an id, so the first report with no button down settles it. */
+            ESP_LOGI(TAG, "mouse %u: reports carry no id, reading the boot layout", hd->addr);
+            hd->ml.boot = 1;
+            mouse_report(hd, r, n);
+            return;
+        }
+        if (r[0] != hd->ml.id || n < hd->ml.len)
+            return;                       /* another report: consumer keys, a battery */
+        r++;
+        n--;
+    }
+    uint8_t b = 0;
+    for (int i = 0; i < hd->ml.btn_n && i < 8; i++)
+        if (report_bits(r, n, hd->ml.btn + i, 1) & 1)
+            b |= 1 << i;
+    mouse_apply(report_bits(r, n, hd->ml.x, hd->ml.x_sz),
+                report_bits(r, n, hd->ml.y, hd->ml.y_sz), b,
+                hd->ml.w_sz ? report_bits(r, n, hd->ml.w, hd->ml.w_sz) : 0);
+}
+
+/* WHERE A MOUSE'S FIELDS ARE, from its HID report descriptor. Only what
+ * a pointer needs: the Button page's first buttons, Generic Desktop X,
+ * Y and Wheel, all in the one report that carries X. Offsets count per
+ * report id. Push/pop and long items are stepped over. */
+static bool mouse_layout(const uint8_t *d, int len, hid_dev_t *hd)
+{
+    uint32_t page = 0, rsize = 0, rcount = 0;
+    uint8_t rid = 0;
+    uint32_t usages[16];
+    int nu = 0;
+    uint32_t umin = 0, umax = 0;
+    bool have_range = false;
+    uint8_t ids[16] = {0};
+    uint16_t offs[16] = {0};
+    int nids = 1;                          /* ids[0] = 0: no report id */
+    int xid = -1;
+    uint16_t btn = 0, x = 0, y = 0, w = 0;
+    uint8_t btn_n = 0, x_sz = 0, y_sz = 0, w_sz = 0;
+    bool got_btn = false, got_y = false, got_w = false;
+    for (int i = 0; i < len;) {
+        uint8_t p = d[i];
+        if (p == 0xfe) {                   /* long item */
+            i += 3 + (i + 1 < len ? d[i + 1] : 0);
+            continue;
+        }
+        int sz = p & 3;
+        if (sz == 3)
+            sz = 4;
+        if (i + 1 + sz > len)
+            break;
+        uint32_t u = 0;
+        for (int k = 0; k < sz; k++)
+            u |= (uint32_t)d[i + 1 + k] << (8 * k);
+        int type = (p >> 2) & 3, tag = p >> 4;
+        i += 1 + sz;
+        if (type == 1) {                   /* global */
+            if (tag == 0)
+                page = u;
+            else if (tag == 7)
+                rsize = u;
+            else if (tag == 9)
+                rcount = u;
+            else if (tag == 8)
+                rid = (uint8_t)u;
+        } else if (type == 2) {            /* local */
+            if (tag == 0) {
+                if (nu < 16)
+                    usages[nu++] = sz == 4 ? u : (page << 16) | u;
+            } else if (tag == 1) {
+                umin = sz == 4 ? u : (page << 16) | u;
+                have_range = true;
+            } else if (tag == 2) {
+                umax = sz == 4 ? u : (page << 16) | u;
+            }
+        } else if (type == 0) {            /* main */
+            if (tag == 8) {                /* Input */
+                int slot = 0;
+                while (slot < nids && ids[slot] != rid)
+                    slot++;
+                if (slot == nids) {
+                    if (nids == 16)
+                        return false;
+                    ids[nids] = rid;
+                    offs[nids] = 0;
+                    nids++;
+                }
+                uint16_t off = offs[slot];
+                if (!(u & 1) && (u & 2)) { /* data, variable */
+                    for (uint32_t k = 0; k < rcount; k++) {
+                        uint32_t us = 0;
+                        if ((int)k < nu)
+                            us = usages[k];
+                        else if (have_range && umin + k <= umax)
+                            us = umin + k;
+                        else if (nu)
+                            us = usages[nu - 1];
+                        uint16_t at = off + k * rsize;
+                        uint16_t pg = us >> 16, id16 = us & 0xffff;
+                        if (pg == 0x09 && id16 == 1 && !got_btn) {
+                            btn = at;
+                            btn_n = rcount - k > 8 ? 8 : rcount - k;
+                            got_btn = true;
+                        } else if (pg == 0x01 && id16 == 0x30 && xid < 0) {
+                            x = at;
+                            x_sz = rsize;
+                            xid = rid;
+                        } else if (pg == 0x01 && id16 == 0x31 && rid == xid && !got_y) {
+                            y = at;
+                            y_sz = rsize;
+                            got_y = true;
+                        } else if (pg == 0x01 && id16 == 0x38 && rid == xid && !got_w) {
+                            w = at;
+                            w_sz = rsize;
+                            got_w = true;
+                        }
+                    }
+                }
+                offs[slot] = off + rsize * rcount;
+            }
+            nu = 0;                        /* locals end with any main item */
+            have_range = false;
+        }
+    }
+    if (xid < 0 || !got_y || x_sz == 0 || x_sz > 32 || y_sz == 0 || y_sz > 32)
+        return false;
+    memset(hd->ml.ids, 0, sizeof hd->ml.ids);
+    for (int k = 0; k < nids; k++) {
+        if (ids[k])
+            hd->ml.ids[ids[k] >> 3] |= 1u << (ids[k] & 7);
+        if (ids[k] == xid) {
+            int bytes = (offs[k] + 7) / 8 + (xid ? 1 : 0);
+            hd->ml.len = bytes > 255 ? 255 : (uint8_t)bytes;
+        }
+    }
+    hd->ml.id = (uint8_t)xid;
+    hd->ml.btn = btn;
+    hd->ml.btn_n = got_btn ? btn_n : 0;
+    hd->ml.x = x;
+    hd->ml.x_sz = x_sz;
+    hd->ml.y = y;
+    hd->ml.y_sz = y_sz;
+    hd->ml.w = w;
+    hd->ml.w_sz = got_w && w_sz <= 32 ? w_sz : 0;
+    hd->ml.ok = 1;
+    return true;
 }
 
 /* boot keyboard report -> key events + held snapshot */
@@ -619,11 +873,13 @@ static void report_cb(usb_transfer_t *t)
     hid_dev_t *hd = t->context;
     if (t->status == USB_TRANSFER_STATUS_COMPLETED) {
         const uint8_t *r = t->data_buffer;
+        hd->reports++;
+        hd->last_n = t->actual_num_bytes > 8 ? 8 : t->actual_num_bytes;
+        memcpy(hd->last, r, hd->last_n);
         if (hd->midi) {
             midi_report(r, t->actual_num_bytes);
         } else if (hd->mouse) {
-            if (t->actual_num_bytes >= 3)
-                mouse_report(r, t->actual_num_bytes);
+            mouse_report(hd, r, t->actual_num_bytes);
         } else if (hd->gamepad) {
             if (t->actual_num_bytes >= 14 && r[0] == 0x00)
                 gamepad_report(r);
@@ -754,7 +1010,13 @@ static void finish_drops(void)
         usb_host_transfer_free(hd->xfer);
         reg_dev_t *r = reg_find(hd->dev);
         if (r) {
-            r->driven = false;
+            /* still driven if the device's other half (the keyboard of
+             * a keyboard-and-mouse receiver) holds the handle */
+            bool other = false;
+            for (int j = 0; j < MAX_HID_DEV; j++)
+                if (j != i && K.devs[j].dev == hd->dev)
+                    other = true;
+            r->driven = other;
             r->info.idle = 1;
         }
         bool was_mouse = hd->mouse;
@@ -775,6 +1037,173 @@ static void finish_drops(void)
             K.retry_addr = 0;
         }
     }
+}
+
+/* Claim one interface of an open device into a free slot and start its
+ * IN: 1 claimed, 0 not (logged), -1 deferred -- a MIDI claim waiting for
+ * a mouse to give its channels up, which finish_drops retries. The
+ * handle is the caller's either way. */
+/* a control request on endpoint 0; cb frees the transfer (ctrl_done_cb
+ * when nothing comes back worth reading). An IN's buffer is rounded up
+ * to whole 64-byte packets. */
+static void ctrl_send(usb_device_handle_t dev, uint8_t type, uint8_t req,
+                      uint16_t value, uint16_t index, uint16_t len,
+                      usb_transfer_cb_t cb, void *ctx)
+{
+    usb_transfer_t *ctrl;
+    size_t sz = sizeof(usb_setup_packet_t) + ((len + 63) & ~63);
+    if (usb_host_transfer_alloc(sz, 0, &ctrl) != ESP_OK)
+        return;
+    usb_setup_packet_t *s = (usb_setup_packet_t *)ctrl->data_buffer;
+    s->bmRequestType = type;
+    s->bRequest = req;
+    s->wValue = value;
+    s->wIndex = index;
+    s->wLength = len;
+    ctrl->num_bytes = sizeof *s + len;
+    ctrl->device_handle = dev;
+    ctrl->bEndpointAddress = 0;
+    ctrl->callback = cb;
+    ctrl->context = ctx;
+    if (usb_host_transfer_submit_control(K.client, ctrl) != ESP_OK)
+        usb_host_transfer_free(ctrl);
+}
+
+#define SET_PROTOCOL_BOOT(dev, iface) \
+    ctrl_send(dev, 0x21, 0x0b /* SET_PROTOCOL */, 0 /* boot */, iface, 0, ctrl_done_cb, NULL)
+
+/* a mouse's report descriptor has landed: lay its reports out, or fall
+ * back to asking for the boot protocol */
+static void rd_done_cb(usb_transfer_t *t)
+{
+    hid_dev_t *hd = t->context;
+    if (hd->dev == t->device_handle && hd->mouse && !hd->ml.ok && !hd->ml.boot) {
+        int n = t->actual_num_bytes - (int)sizeof(usb_setup_packet_t);
+        if (t->status == USB_TRANSFER_STATUS_COMPLETED && n > 0 &&
+            mouse_layout(t->data_buffer + sizeof(usb_setup_packet_t), n, hd)) {
+            ESP_LOGI(TAG, "mouse %u: report %u, buttons %u@%u, x %u@%u, y %u@%u, wheel %u@%u",
+                     hd->addr, hd->ml.id, hd->ml.btn_n, hd->ml.btn, hd->ml.x_sz, hd->ml.x,
+                     hd->ml.y_sz, hd->ml.y, hd->ml.w_sz, hd->ml.w);
+        } else {
+            ESP_LOGW(TAG, "mouse %u: no usable report descriptor, asking for boot", hd->addr);
+            hd->ml.boot = 1;
+            SET_PROTOCOL_BOOT(hd->dev, hd->iface);
+        }
+    }
+    usb_host_transfer_free(t);
+}
+
+/* the length of an interface's HID report descriptor, from the HID
+ * descriptor that follows it in the configuration; 0 if there is none */
+static uint16_t hid_rd_len(const usb_config_desc_t *cfg, uint8_t iface)
+{
+    int off = 0;
+    bool in = false;
+    const usb_standard_desc_t *d = (const usb_standard_desc_t *)cfg;
+    while ((d = usb_parse_next_descriptor(d, cfg->wTotalLength, &off)) != NULL) {
+        if (d->bDescriptorType == USB_B_DESCRIPTOR_TYPE_INTERFACE) {
+            if (in)
+                break;
+            in = ((const usb_intf_desc_t *)d)->bInterfaceNumber == iface;
+        } else if (in && d->bDescriptorType == 0x21) {
+            const uint8_t *h = (const uint8_t *)d;
+            return h[0] >= 9 && h[6] == 0x22 ? (uint16_t)(h[7] | (h[8] << 8)) : 0;
+        }
+    }
+    return 0;
+}
+
+static int claim_one(usb_device_handle_t dev, uint8_t addr, reg_dev_t *reg,
+                     const usb_config_desc_t *cfg, const usb_intf_desc_t *intf, const usb_ep_desc_t *ep,
+                     const usb_ep_desc_t *out_ep, bool gamepad, bool midi, bool mouse)
+{
+    hid_dev_t *hd = NULL;
+    for (int i = 0; i < MAX_HID_DEV; i++)
+        if (!K.devs[i].dev) {
+            hd = &K.devs[i];
+            break;
+        }
+    if (!hd) {
+        ESP_LOGW(TAG, "device %u: no free slot for iface %u", addr, intf->bInterfaceNumber);
+        return 0;
+    }
+    uint8_t iface = intf->bInterfaceNumber;
+    if (usb_host_interface_claim(K.client, dev, iface, 0) != ESP_OK) {
+        /* almost always "No more HCD channels available" (see above) */
+        hid_dev_t *m = midi ? mouse_to_drop() : NULL;
+        if (m && reg) {
+            ESP_LOGW(TAG, "midi %u: no channel left, dropping the mouse for it", addr);
+            K.retry_addr = addr;
+            begin_drop(m);
+            return -1;
+        }
+        ESP_LOGW(TAG, "device %u: iface %u claim failed (host port out of channels?)",
+                 addr, iface);
+        return 0;
+    }
+
+    uint16_t rd_len = mouse ? hid_rd_len(cfg, iface) : 0;
+    /* a bulk IN must be asked for in whole packets, so the buffer IS
+     * the endpoint's packet size (64 at Full Speed) */
+    uint16_t mps = ep->wMaxPacketSize;
+    usb_transfer_t *xfer;
+    if (usb_host_transfer_alloc(mps < 8 ? 8 : mps, 0, &xfer) != ESP_OK) {
+        usb_host_interface_release(K.client, dev, iface);
+        return 0;
+    }
+    usb_transfer_t *out_xfer = NULL;
+    if (midi && out_ep && usb_host_transfer_alloc(64, 0, &out_xfer) != ESP_OK)
+        out_xfer = NULL;              /* a keyboard that cannot be written to still plays */
+    memset(hd, 0, sizeof *hd);
+    hd->dev = dev;
+    hd->addr = addr;
+    hd->iface = iface;
+    hd->xfer = xfer;
+    hd->gamepad = gamepad;
+    hd->midi = midi;
+    hd->mouse = mouse;
+    hd->out_xfer = out_xfer;
+    if (out_xfer) {
+        hd->out_ep = out_ep->bEndpointAddress;
+        out_xfer->device_handle = dev;
+        out_xfer->bEndpointAddress = hd->out_ep;
+        out_xfer->callback = midi_out_cb;
+        out_xfer->context = hd;
+        out_xfer->timeout_ms = 100;
+    }
+    xfer->device_handle = dev;
+    xfer->bEndpointAddress = ep->bEndpointAddress;
+    xfer->num_bytes = mps;
+    xfer->callback = report_cb;
+    xfer->context = hd;
+    xfer->timeout_ms = 0;
+    if (usb_host_transfer_submit(xfer) == ESP_OK) {
+        if (mouse) {
+            K.mbuttons = 0;
+            K.mice++;
+            /* report protocol, laid out by the descriptor (see ml) */
+            ctrl_send(dev, 0x21, 0x0a /* SET_IDLE */, 0, iface, 0, ctrl_done_cb, NULL);
+            if (rd_len) {
+                ctrl_send(dev, 0x81, 0x06 /* GET_DESCRIPTOR */, 0x2200 /* report */,
+                          iface, rd_len, rd_done_cb, hd);
+            } else {
+                hd->ml.boot = 1;
+                SET_PROTOCOL_BOOT(dev, iface);
+            }
+        } else if (!gamepad && !midi) {
+            SET_PROTOCOL_BOOT(dev, iface);    /* a keyboard: the boot report */
+        }
+        ESP_LOGI(TAG, "%s connected (addr %u, iface %u%s)",
+                 midi ? "midi" : mouse ? "mouse" : gamepad ? "gamepad" : "keyboard",
+                 addr, iface, midi ? (out_xfer ? ", in+out" : ", in only") : "");
+        return 1;
+    }
+    usb_host_transfer_free(xfer);
+    if (out_xfer)
+        usb_host_transfer_free(out_xfer);
+    usb_host_interface_release(K.client, dev, iface);
+    memset(hd, 0, sizeof *hd);
+    return 0;
 }
 
 static void open_device(uint8_t addr)
@@ -817,123 +1246,53 @@ static void open_device(uint8_t addr)
     if (!reg)
         reg = reg_add(dev, addr, cfg);
 
-    /* boot keyboard (HID/1/1), else boot mouse (HID/1/2), else XInput
-     * gamepad (ff/5d, any proto), else a USB-MIDI streaming interface
-     * (audio/3) */
+    /* A DEVICE CAN BE A KEYBOARD AND A MOUSE AT ONCE, and both halves
+     * are driven: a wireless receiver carries the two, and many mice
+     * carry a keyboard interface for their extra buttons. One interface
+     * per device, keyboard first, made such a mouse a keyboard that
+     * never typed. So the boot keyboard (HID/1/1) and the boot mouse
+     * (HID/1/2) are each claimed into a slot of their own, sharing the
+     * handle; failing both, an XInput gamepad (ff/5d), else a USB-MIDI
+     * streaming interface (audio/3). */
+    int got = 0;
     const usb_ep_desc_t *ep = NULL, *out_ep = NULL;
-    const usb_intf_desc_t *intf = find_iface(cfg, USB_CLASS_HID, 1, 1, &ep);
-    bool gamepad = false, midi = false, mouse = false;
-    if (!intf) {
-        intf = find_iface(cfg, USB_CLASS_HID, 1, 2, &ep);
-        mouse = intf != NULL;
-    }
-    if (!intf) {
-        intf = find_iface(cfg, 0xff, 0x5d, -1, &ep);
+    const usb_intf_desc_t *kbd = find_iface(cfg, USB_CLASS_HID, 1, 1, &ep);
+    if (kbd && claim_one(dev, addr, reg, cfg, kbd, ep, NULL, false, false, false) > 0)
+        got++;
+    const usb_ep_desc_t *mep = NULL;
+    const usb_intf_desc_t *mse = find_iface(cfg, USB_CLASS_HID, 1, 2, &mep);
+    if (mse && claim_one(dev, addr, reg, cfg, mse, mep, NULL, false, false, true) > 0)
+        got++;
+    if (!kbd && !mse) {
+        bool gamepad = false, midi = false;
+        const usb_intf_desc_t *intf = find_iface(cfg, 0xff, 0x5d, -1, &ep);
         gamepad = intf != NULL;
-    }
-    if (!intf) {
-        intf = find_midi(cfg, &ep, &out_ep);
-        midi = intf != NULL;
-    }
-    if (!intf) {
-        ESP_LOGW(TAG, "device %u: no keyboard, mouse, XInput or MIDI interface", addr);
-        if (!reg)
-            usb_host_device_close(K.client, dev);   /* no row to remember it by */
-        return;
-    }
-    uint8_t iface = intf->bInterfaceNumber;
-    if (usb_host_interface_claim(K.client, dev, iface, 0) != ESP_OK) {
-        /* almost always "No more HCD channels available" (see above) */
-        hid_dev_t *m = midi ? mouse_to_drop() : NULL;
-        if (m && reg) {
-            ESP_LOGW(TAG, "midi %u: no channel left, dropping the mouse for it", addr);
-            K.retry_addr = addr;
-            begin_drop(m);
+        if (!intf) {
+            intf = find_midi(cfg, &ep, &out_ep);
+            midi = intf != NULL;
+        }
+        if (!intf) {
+            ESP_LOGW(TAG, "device %u: no keyboard, mouse, XInput or MIDI interface", addr);
+            if (!reg)
+                usb_host_device_close(K.client, dev);   /* no row to remember it by */
+            return;
+        }
+        int r = claim_one(dev, addr, reg, cfg, intf, ep, out_ep, gamepad, midi, false);
+        if (r < 0)
             return;                       /* finish_drops re-queues this address */
+        if (r > 0)
+            got++;
+    }
+    if (got) {
+        if (reg) {
+            reg->driven = true;
+            reg->info.idle = 0;
         }
-        ESP_LOGW(TAG, "device %u: interface claim failed (host port out of channels?)", addr);
-        if (reg)
-            reg->info.idle = 1;
-        else
-            usb_host_device_close(K.client, dev);
-        return;
-    }
-    if (reg) {
-        reg->driven = true;
-        reg->info.idle = 0;
-    }
-
-    if (!gamepad && !midi) {
-        /* SET_PROTOCOL(boot): fire and forget */
-        usb_transfer_t *ctrl;
-        if (usb_host_transfer_alloc(sizeof(usb_setup_packet_t), 0, &ctrl) == ESP_OK) {
-            usb_setup_packet_t *s = (usb_setup_packet_t *)ctrl->data_buffer;
-            s->bmRequestType = 0x21;
-            s->bRequest = 0x0b;   /* SET_PROTOCOL */
-            s->wValue = 0;        /* boot */
-            s->wIndex = iface;
-            s->wLength = 0;
-            ctrl->num_bytes = sizeof *s;
-            ctrl->device_handle = dev;
-            ctrl->bEndpointAddress = 0;
-            ctrl->callback = ctrl_done_cb;
-            ctrl->context = NULL;
-            if (usb_host_transfer_submit_control(K.client, ctrl) != ESP_OK)
-                usb_host_transfer_free(ctrl);
-        }
-    }
-
-    /* a bulk IN must be asked for in whole packets, so the buffer IS
-     * the endpoint's packet size (64 at Full Speed) */
-    uint16_t mps = ep->wMaxPacketSize;
-    usb_transfer_t *xfer;
-    if (usb_host_transfer_alloc(mps < 8 ? 8 : mps, 0, &xfer) != ESP_OK) {
-        usb_host_interface_release(K.client, dev, iface);
+    } else if (reg) {
+        reg->info.idle = 1;
+    } else {
         usb_host_device_close(K.client, dev);
-        return;
     }
-    usb_transfer_t *out_xfer = NULL;
-    if (midi && out_ep && usb_host_transfer_alloc(64, 0, &out_xfer) != ESP_OK)
-        out_xfer = NULL;              /* a keyboard that cannot be written to still plays */
-    memset(hd, 0, sizeof *hd);
-    hd->dev = dev;
-    hd->addr = addr;
-    hd->iface = iface;
-    hd->xfer = xfer;
-    hd->gamepad = gamepad;
-    hd->midi = midi;
-    hd->mouse = mouse;
-    hd->out_xfer = out_xfer;
-    if (out_xfer) {
-        hd->out_ep = out_ep->bEndpointAddress;
-        out_xfer->device_handle = dev;
-        out_xfer->bEndpointAddress = hd->out_ep;
-        out_xfer->callback = midi_out_cb;
-        out_xfer->context = hd;
-        out_xfer->timeout_ms = 100;
-    }
-    xfer->device_handle = dev;
-    xfer->bEndpointAddress = ep->bEndpointAddress;
-    xfer->num_bytes = mps;
-    xfer->callback = report_cb;
-    xfer->context = hd;
-    xfer->timeout_ms = 0;
-    if (usb_host_transfer_submit(xfer) == ESP_OK) {
-        if (mouse) {
-            K.mbuttons = 0;
-            K.mice++;
-        }
-        ESP_LOGI(TAG, "%s connected (addr %u, iface %u%s)",
-                 midi ? "midi" : mouse ? "mouse" : gamepad ? "gamepad" : "keyboard",
-                 addr, iface, midi ? (out_xfer ? ", in+out" : ", in only") : "");
-        return;
-    }
-    usb_host_transfer_free(xfer);
-    if (out_xfer)
-        usb_host_transfer_free(out_xfer);
-    usb_host_interface_release(K.client, dev, iface);
-    usb_host_device_close(K.client, dev);
-    memset(hd, 0, sizeof *hd);
 }
 
 static void client_cb(const usb_host_client_event_msg_t *msg, void *arg)
@@ -957,12 +1316,15 @@ static void client_cb(const usb_host_client_event_msg_t *msg, void *arg)
                 return;                       /* nothing below holds it */
             }
         }
+        /* a keyboard-and-mouse device holds two slots on one handle:
+         * release every interface, close the handle once */
+        bool held = false;
         for (int i = 0; i < MAX_HID_DEV; i++) {
             hid_dev_t *hd = &K.devs[i];
             if (hd->dev != msg->dev_gone.dev_hdl)
                 continue;
+            held = true;
             usb_host_interface_release(K.client, hd->dev, hd->iface);
-            usb_host_device_close(K.client, hd->dev);
             if (hd->xfer)
                 usb_host_transfer_free(hd->xfer);
             if (hd->out_xfer)
@@ -981,8 +1343,9 @@ static void client_cb(const usb_host_client_event_msg_t *msg, void *arg)
             } else if (!was_midi) {
                 push_held();
             }
-            break;
         }
+        if (held)
+            usb_host_device_close(K.client, msg->dev_gone.dev_hdl);
     }
 }
 
