@@ -99,7 +99,7 @@ web web-run web-deploy: BUILD_LABEL := web
 esp32-p4 esp32-p4-flash: BUILD_LABEL := TULIP_P4
 esp32-p4x esp32-p4x-flash: BUILD_LABEL := TULIP_P4X
 elecrow-v1 elecrow-v1-flash elecrow-v1-image: BUILD_LABEL := ELECROW_V1
-tab5 tab5-flash: BUILD_LABEL := TAB5
+tab5 tab5-flash tab5-image: BUILD_LABEL := TAB5
 
 BUILD_INFO := build/gen/build_info.py
 
@@ -400,7 +400,7 @@ linux-appimage: $(BUILD_INFO)
         esp32-p4 esp32-p4-flash \
         esp32-p4x esp32-p4x-flash esp32-p4-drums esp32-p4x-drums clean \
         elecrow-v1 elecrow-v1-flash elecrow-v1-image \
-        tab5 tab5-flash \
+        tab5 tab5-flash tab5-image \
         serial-log serial-log-install serial-log-uninstall \
         serial-log-pause serial-log-resume
 
@@ -1464,10 +1464,10 @@ elecrow-v1-image: elecrow-v1 $(AMY)/build/drums.bin
 #   make tab5                     build
 #   make tab5-flash PORT=...      build + flash the app (no drums)
 #   make esp32-p4-drums PORT=...  the drum banks, once (same 0xC10000)
-tab5 tab5-flash: BOARD := TAB5
-tab5 tab5-flash: IDF_EXPORT := $(IDF_V1X)
-tab5 tab5-flash: PANEL := normal
-tab5 tab5-flash: USB := none
+tab5 tab5-flash tab5-image: BOARD := TAB5
+tab5 tab5-flash tab5-image: IDF_EXPORT := $(IDF_V1X)
+tab5 tab5-flash tab5-image: PANEL := normal
+tab5 tab5-flash tab5-image: USB := none
 
 tab5: $(PANEL_H) $(USB_H) $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS) $(LOWPOLY_MODELS) $(ISOSTAGE_MODELS) $(NES_FALLBACK) $(BUILD_INFO) $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS) $(EDITOR_ASSETS) $(AMY_KWMAP) mpy-patches
 	$(call device_build,)
@@ -1477,6 +1477,22 @@ tab5-flash: $(PANEL_H) $(USB_H) $(BUILD_INFO) mpy-patches
 	@touch $(SERIAL_PAUSE); sleep 1
 	$(call device_build,PORT=$(PORT) deploy)
 	@rm -f $(SERIAL_PAUSE)
+
+# The release files (tools/tab5_release.sh publishes them). TWO, because
+# merge_bin pads the gap between the app and the drum banks with 0xFF and
+# that gap IS the user drawer (vfs, 0x710000): the merged image is for a
+# fresh or wiped Tab5, the app alone (at 0x10000) updates one in place.
+#   esptool.py --chip esp32p4 write_flash 0x0 tulip2-tab5.bin
+#   esptool.py --chip esp32p4 write_flash 0x10000 tulip2-tab5-app.bin
+TAB5_IMAGE := build/tulip2-tab5.bin
+TAB5_APP := build/tulip2-tab5-app.bin
+tab5-image: tab5 $(AMY)/build/drums.bin
+	bash -c "source $(IDF_EXPORT) >/dev/null 2>&1 && \
+		cd $(MPY)/ports/esp32/build-$(BOARD) && \
+		esptool.py --chip esp32p4 merge_bin -o $(abspath $(TAB5_IMAGE)) \
+		@flash_args 0xC10000 $(abspath $(AMY_DRUMS))"
+	cp $(MPY)/ports/esp32/build-$(BOARD)/micropython.bin $(TAB5_APP)
+	@echo "→ $(TAB5_IMAGE) (0x0, wipes the drawer)  $(TAB5_APP) (0x10000)"
 
 # ---- the always-on serial log ---------------------------------------
 #
