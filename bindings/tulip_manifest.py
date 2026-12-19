@@ -81,6 +81,7 @@ module("wifi.py", base_path=PY)
 # `bluetooth` inside a try, so it freezes everywhere and says
 # supported() False where there is no BLE host (desktop, web).
 module("bt.py", base_path=PY)
+module("btmidi.py", base_path=PY)
 module("task.py", base_path=PY)
 module("net.py", base_path=PY)
 module("clock.py", base_path=PY)

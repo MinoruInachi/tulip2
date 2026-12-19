@@ -1540,6 +1540,33 @@ doesn't intercept.
 plays it and every subscriber hears it. `midicontrol`'s "to Tulip apps"
 checkbox does exactly this.
 
+**Which port.** Every message says where it came in, and a send can
+name one port:
+
+| | |
+|---|---|
+| `midi.TRS` | the MIDI jack. On the desktop and the web, the MIDI port you picked |
+| `midi.USB` | USB on the hardware: the computer on the Tulip's USB port, and a controller plugged into the Tulip |
+| `midi.LOCAL` | made on this machine with `midi.inject()` |
+| `midi.BLE` | [Bluetooth MIDI](#bluetooth-midi) |
+
+```python
+midi.add(fn, port=midi.USB)              # only what came in over USB
+midi.add(fn, port=(midi.TRS, midi.BLE))  # or several
+midi.add(lambda m: print(m.port, m))     # m.port is always there
+midi.add(fn, with_port=True)             # calls fn(m, port)
+
+midi.send(data)                          # out every port
+midi.send(data, port=midi.TRS)           # out the jack only
+midi.send(data, port=midi.USB)           # False if this machine has no such port
+
+midi.to_synth(midi.USB, False)           # USB still reaches your app, but stops playing AMY
+midi.to_synth(midi.USB)                  # -> False
+```
+
+The names and numbers match Tulip CC's and AMYboard's. The desktop and
+the web have one MIDI port, which counts as `midi.TRS`.
+
 **Picking ports.** On a Mac the menu bar has a **Devices** menu for MIDI
 in and out and the audio devices. On the web the page draws menus under
 the screen (and the browser asks permission first); `midi.ports()`
@@ -1724,7 +1751,7 @@ Nine pages:
 | **World** | your TULIP WORLD account and public "about" |
 | **Taskbar** | which launcher folder each app goes in |
 | **Update** | is there a newer Tulip, and how to get it on this machine |
-| **Devices** | USB, the SD card, a Bluetooth keyboard and mouse, what is plugged in (mostly for the hardware) |
+| **Devices** | USB, the SD card, a Bluetooth keyboard and mouse, Bluetooth MIDI, what is plugged in (mostly for the hardware) |
 
 Fonts apply to anything drawn after the change; colours, brightness and
 volume apply at once. Save writes the file.
@@ -1889,6 +1916,28 @@ bt.forget()         # everything; or forget("mouse")
 ```
 
 Once paired, a device reconnects by itself.
+
+### Bluetooth MIDI
+
+Turn on **Bluetooth MIDI** in settings' Devices page and the hardware
+shows up as a Bluetooth MIDI device called `Tulip 2`. It uses the
+standard Bluetooth LE MIDI that macOS, iOS and iPadOS have built in.
+
+- **Mac:** open Audio MIDI Setup, choose Window > Show MIDI Studio, press
+  the Bluetooth button and connect to `Tulip 2`.
+- **iPhone or iPad:** use an app's Bluetooth MIDI devices screen
+  (GarageBand has one under Settings > Advanced).
+
+After that it is a MIDI port both ways. Notes from the computer or phone
+play AMY and reach `midi.add` tagged `midi.BLE`; `midi.send()` goes to it
+too, and `midi.send(data, port=midi.BLE)` goes to it alone. One computer
+or phone at a time, and no sysex.
+
+```python
+import btmidi
+btmidi.status()
+btmidi.stats()      # messages in and out, and whether something is connected
+```
 
 ### The SD card
 

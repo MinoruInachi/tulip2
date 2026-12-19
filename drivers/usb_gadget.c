@@ -794,7 +794,8 @@ void tud_midi_rx_cb(uint8_t itf)
         }
         S.midi_in++;
         if (amy_up)
-            amy_event_midi_message_received(pkt + 1, len, 0);
+            amy_event_midi_message_received_port(pkt + 1, len, 0,
+                                                 AMY_MIDI_PORT_USB);
     }
 }
 
@@ -813,10 +814,14 @@ static uint8_t midi_tx_ring[MIDI_TX_RING];
 static volatile uint16_t midi_tx_head, midi_tx_tail;
 static portMUX_TYPE midi_tx_mux = portMUX_INITIALIZER_UNLOCKED;
 
+extern volatile void *tulip_midi_usb_skip_task;   /* usb_input.c */
+
 static void midi_out_hook(uint8_t *bytes, uint16_t len)
 {
     if (midi_out_prev)
         midi_out_prev(bytes, len);
+    if (tulip_midi_usb_skip_task == (void *)xTaskGetCurrentTaskHandle())
+        return;
     if (!tud_midi_mounted())
         return;
     portENTER_CRITICAL(&midi_tx_mux);

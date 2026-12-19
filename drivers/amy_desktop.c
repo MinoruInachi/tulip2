@@ -365,16 +365,8 @@ static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_send_wire_from_sysex_obj,
  * handler, and our ring — which is how the hook chain can be tested
  * without a controller plugged in. It is also how a soft keyboard or a
  * pattern generator would play the machine. */
-static mp_obj_t c_amy_midi_bytes(mp_obj_t buf_in)
-{
-    mp_buffer_info_t bi;
-    mp_get_buffer_raise(buf_in, &bi, MP_BUFFER_READ);
-    if (bi.len == 0)
-        return mp_const_none;
-    amy_event_midi_message_received((uint8_t *)bi.buf, (uint32_t)bi.len, 0);
-    return mp_const_none;
-}
-static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_midi_bytes_obj, c_amy_midi_bytes);
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_midi_bytes_obj, 1, 2, midi_q_py_bytes);
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_midi_to_synth_obj, 1, 2, midi_q_py_to_synth);
 
 /* c_amy.midi_out(b"...") — send a MIDI message OUT of the machine.
  *
@@ -387,16 +379,23 @@ static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_midi_bytes_obj, c_amy_midi_bytes);
  * this (amy_midi.c, "for external programs to send MIDI data OUT using
  * AMY"), and it lands on whatever midi_out() is for the platform: the
  * UART on the P4, CoreMIDI here, WebMIDI in a browser. */
-static mp_obj_t c_amy_midi_out(mp_obj_t buf_in)
+/* With a port: a desktop has one MIDI out, the one chosen in the Devices
+ * menu, and amy counts it as AMY_MIDI_PORT_UART. Any other port sends
+ * nothing. */
+static mp_obj_t c_amy_midi_out(size_t n, const mp_obj_t *args)
 {
     mp_buffer_info_t bi;
-    mp_get_buffer_raise(buf_in, &bi, MP_BUFFER_READ);
+    mp_get_buffer_raise(args[0], &bi, MP_BUFFER_READ);
     if (bi.len == 0)
         return mp_const_none;
-    amy_external_midi_output((uint8_t *)bi.buf, (uint32_t)bi.len);
+    if (n < 2 || args[1] == mp_const_none)
+        amy_external_midi_output((uint8_t *)bi.buf, (uint32_t)bi.len);
+    else
+        amy_external_midi_output_port((uint8_t)mp_obj_get_int(args[1]),
+                                      (uint8_t *)bi.buf, (uint32_t)bi.len);
     return mp_const_none;
 }
-static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_midi_out_obj, c_amy_midi_out);
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_midi_out_obj, 1, 2, c_amy_midi_out);
 
 /* c_amy.midi_hook() — (re)take amy's external MIDI hook and report the
  * ring state. Exposed because the hook is a single slot that anything in
@@ -415,11 +414,7 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_midi_noteon_obj, c_amy_midi_noteon);
 
 /* One queued MIDI message, or None. Filled by midi_input_hook from
  * CoreMIDI's thread; drained here from the frame loop. */
-static mp_obj_t c_amy_midi_in(void)
-{
-    return midi_q_take();
-}
-static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_midi_in_obj, c_amy_midi_in);
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_midi_in_obj, 0, 1, midi_q_py_in);
 
 static mp_obj_t c_amy_set_cv_from_osc(mp_obj_t ch_in, mp_obj_t osc_in)
 {
@@ -584,6 +579,7 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_midi_port), MP_ROM_PTR(&c_amy_midi_port_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_in), MP_ROM_PTR(&c_amy_midi_in_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_bytes), MP_ROM_PTR(&c_amy_midi_bytes_obj)},
+    {MP_ROM_QSTR(MP_QSTR_midi_to_synth), MP_ROM_PTR(&c_amy_midi_to_synth_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_out), MP_ROM_PTR(&c_amy_midi_out_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_debug), MP_ROM_PTR(&c_amy_midi_debug_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_noteon), MP_ROM_PTR(&c_amy_midi_noteon_obj)},

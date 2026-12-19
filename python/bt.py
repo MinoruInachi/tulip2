@@ -521,6 +521,11 @@ def _mouse_count(p, on):
 
 # ---- the IRQ: NimBLE's task, GIL held ---------------------------------
 def _irq(ev, data):
+    if ev <= 3:                      # a central: that is Bluetooth MIDI
+        if _st.get("midi"):
+            import btmidi
+            btmidi.irq(ev, data)
+        return
     if ev == _IRQ_SCAN_RESULT:
         addr_type, addr, adv_type, rssi, adv = data
         addr = bytes(addr)
@@ -792,7 +797,7 @@ def _save_bonds():
         ident = _identity(p)
         if ident and ident[0] != p.addr and p.conn is None:
             p.addr, p.addr_type = ident
-    if not _peers:
+    if not _peers and not _secrets:
         appdata.forget("bt")
         return
     appdata.save("bt", {"devices": [p.record() for p in _peers],
@@ -807,18 +812,37 @@ def start():
     if not supported():
         return False
     import prefs
-    if not prefs.get("bt_enabled"):
+    if not (prefs.get("bt_enabled") or prefs.get("bt_midi")):
         return False
     return enable()
+
+
+def apply():
+    """Make the radio match the two prefs: bt_enabled (keyboards and
+    mice) and bt_midi (Bluetooth MIDI, btmidi.py). The host is cycled,
+    because the MIDI service can only be registered on a host with
+    nothing connected; a remembered keyboard reconnects on its own."""
+    if not supported():
+        return False
+    import prefs
+    disable()
+    if prefs.get("bt_enabled") or prefs.get("bt_midi"):
+        return enable()
+    return False
 
 
 def enable():
     global _ble
     if not supported():
         return False
+    import prefs
     if _ble is None:
         _ble = bluetooth.BLE()
     _load_bonds()
+    # the bonds are loaded either way (saving must not forget them); the
+    # keyboard and mouse work in poll() only runs with its pref on
+    _st["hid"] = bool(prefs.get("bt_enabled"))
+    _st["midi"] = bool(prefs.get("bt_midi"))
     _st["status"], _st["why"], _st["next_try"] = "starting", "", 0
     return True
 
@@ -835,6 +859,9 @@ def disable():
             pass
         _mouse_count(p, False)
         p.conn, p.step, p.wait, p.enc, p.status = None, None, None, False, "idle"
+    if _st.get("midi"):
+        import btmidi
+        btmidi.down()
     try:
         _ble.active(False)
     except Exception as e:
@@ -850,6 +877,7 @@ def pair(seconds=None):
     that one: one keyboard and one mouse."""
     if _st["status"] == "off":
         enable()
+    _st["hid"] = True
     _st["pairing"] = True
     _st["pair_until"] = time.ticks_add(time.ticks_ms(), int((seconds or PAIR_SCAN_MS / 1000) * 1000))
     _st["found"] = {}
@@ -997,7 +1025,16 @@ def poll():
             _st["next_try"] = time.ticks_add(_now(), 1000)
             return
         _st["status"], _st["why"] = "on", ""
+        if _st.get("midi"):
+            import btmidi
+            btmidi.up(_ble)
         return
+
+    if _st.get("midi"):
+        import btmidi
+        btmidi.poll()
+    if not _st.get("hid", True):
+        return                       # MIDI only: no keyboards, no scans
 
     # each peer's own work: its setup ladder, or noticing it went away
     for p in _peers:

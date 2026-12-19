@@ -5,6 +5,25 @@
     midi.send(midi.cc_bytes(74, 100, chan=1))     # out of the machine
     midi.inject(midi.cc_bytes(74, 100, chan=1))   # ...as if it came IN
 
+EVERY MESSAGE SAYS WHICH PORT IT CAME IN ON, and a send can name one:
+
+    midi.TRS     the DIN/TRS jack (on a desktop or in a browser: the
+                 MIDI port chosen in the Devices menu or on the page)
+    midi.USB     USB: the computer on the Tulip's USB port, and a
+                 controller plugged into the Tulip's own host port
+    midi.LOCAL   made on this machine with midi.inject()
+    midi.BLE     Bluetooth MIDI (settings, Devices)
+
+    midi.add(fn, port=midi.USB)             # only what came in over USB
+    midi.add(fn, port=(midi.TRS, midi.BLE)) # ...or several
+    midi.add(lambda m: print(m.port, m))    # m.port, always there
+    midi.add(fn, with_port=True)            # fn(m, port), tulipcc's shape
+    midi.send(data, port=midi.TRS)          # out the jack and nowhere else
+    midi.to_synth(midi.USB, False)          # USB reaches apps, not AMY
+
+The names and numbers are tulipcc's and amy's (AMY_MIDI_PORT_*); BLE is
+tulip2's own, one past amy's three.
+
 A message arrives on somebody else's thread — a FreeRTOS task on the P4,
 a CoreMIDI callback on macOS — and MicroPython is not reentrant, so the
 driver cannot call Python from there. It writes bytes into a ring
@@ -63,6 +82,14 @@ except ImportError:
 _SPLIT = _amy is not None and _port is not None and _amy is not _port
 
 
+# the ports: amy's AMY_MIDI_PORT_UART / _USB / _LOCAL, tulipcc's names for
+# them, and one of tulip2's own past the end
+TRS = 0
+USB = 1
+LOCAL = 2
+BLE = 3
+PORT_NAMES = ("TRS", "USB", "local", "Bluetooth")
+
 # status nibbles, as they come off the wire
 NOTE_OFF = 0x80
 NOTE_ON = 0x90
@@ -81,8 +108,9 @@ class Message:
     voices are built on. `a` and `b` are the two data bytes; `b` is None
     for the two-byte messages (program change, channel pressure)."""
 
-    def __init__(self, data):
+    def __init__(self, data, port=TRS):
         self.data = data
+        self.port = port              # midi.TRS / USB / LOCAL / BLE
         st = data[0]
         self.kind = st & 0xF0
         self.chan = (st & 0x0F) + 1
@@ -124,29 +152,85 @@ def cc_bytes(controller, value, chan=1):
     return bytes((CC | ((chan - 1) & 0x0F), controller & 0x7F, value & 0x7F))
 
 
-def send(data):
-    """Put a message on the WIRE — the UART on the P4, CoreMIDI on the
-    mac, WebMIDI in a browser, whichever this build has. A no-op on a
-    build with no AMY, since AMY owns the port.
+# Bluetooth MIDI is Python (btmidi.py), so it is not behind amy's output
+# the way the jack and USB are: btmidi puts its sender here while a
+# computer or phone is connected, and takes it away when it leaves.
+_ble_send = None
+
+
+def send(data, port=None):
+    """Put a message on the WIRE. With no `port` it goes out every one
+    this machine has: the jack, USB and Bluetooth on a board, the chosen
+    MIDI port on a desktop or in a browser. With one, it goes out that
+    port only — midi.TRS, midi.USB or midi.BLE — and the answer is False
+    when this machine has no such port (USB on a desktop, Bluetooth with
+    nothing connected). midi.LOCAL is inject().
 
     The counterpart of inject() below, and they are separate on purpose:
     one leaves the machine and the other never does. A control surface
     wants both and wants to choose."""
+    data = bytes(data)
+    if port == LOCAL:
+        return inject(data)
+    if port == BLE:
+        return bool(_ble_send and _ble_send(data))
+    if port is None and _ble_send:
+        _ble_send(data)
     if _port is None or not hasattr(_port, "midi_out"):
         return False
-    _port.midi_out(bytes(data))
+    if port is None:
+        _port.midi_out(data)
+        return True
+    if _SPLIT or _amy is None:        # a browser: one out, and it is TRS
+        if port != TRS:
+            return False
+        _port.midi_out(data)
+        return True
+    if port == USB and not _HAS_USB:
+        return False
+    _amy.midi_out(data, port)
     return True
 
 
-def inject(data):
+# Only a board has USB MIDI; a desktop's one port counts as TRS.
+try:
+    import c_usb as _c_usb
+    _HAS_USB = True
+except ImportError:
+    _HAS_USB = False
+
+# Which ports play AMY. amy keeps this for its own three; the browser
+# (where this file is what hands a message to AMY) and Bluetooth (which
+# arrives in Python) are kept here.
+_synth_on = [True, True, True, True]
+
+
+def to_synth(port, on=None):
+    """Does MIDI in from `port` play AMY? to_synth(midi.USB, False) keeps
+    a USB controller for your app alone: its messages still reach every
+    subscriber and no longer play notes, change patches or move mapped
+    controls. Returns the setting; all ports start on."""
+    if on is not None:
+        _synth_on[port] = bool(on)
+        if port != BLE and not _SPLIT and _amy is not None \
+                and hasattr(_amy, "midi_to_synth"):
+            _amy.midi_to_synth(port, bool(on))
+    return _synth_on[port]
+
+
+_local = []          # web: what inject() queued, so _take can tag it
+
+
+def inject(data, port=LOCAL):
     """Feed a message in AS IF IT HAD ARRIVED — the same entry point the
     UART and CoreMIDI paths use, so everything downstream sees it: AMY's
     own note handling first, then poll() and every subscriber.
 
     That is what makes an on-screen control surface play the machine, and
     it is also how anything here is testable with no controller plugged
-    in. Nothing distinguishes an injected message from a real one, which
-    is the point and also the hazard: a subscriber that sends what it
+    in. It is tagged midi.LOCAL, or whichever `port` you say it came
+    from; otherwise nothing distinguishes it from a real one, which is
+    the point and also the hazard: a subscriber that sends what it
     receives will do so forever."""
     # ONE path each, and on web that path is the QUEUE. On device and
     # desktop a single call does everything, because amy's receive path
@@ -155,16 +239,25 @@ def inject(data):
     # only, and poll() hands it to AMY on the way past (see _take).
     # Feeding both here instead would play every injected note TWICE,
     # once now and once when it is drained.
+    data = bytes(data)
     if _SPLIT and hasattr(_port, "midi_bytes"):
-        _port.midi_bytes(bytes(data))
+        _local.append((data, port))
+        _port.midi_bytes(data)
         return True
     if _amy is not None and hasattr(_amy, "midi_bytes"):
-        _amy.midi_bytes(bytes(data))
+        if port >= BLE and not _synth_on[port]:
+            _dispatch(data, port)     # to the apps, round AMY
+            return True
+        try:
+            _amy.midi_bytes(data, port)
+        except TypeError:             # a c_amy from before ports
+            _amy.midi_bytes(data)
         return True
     return False
 
 
 _subs = []
+_opts = {}           # fn -> (ports it wants or None, called with the port)
 
 
 def take_hook():
@@ -186,13 +279,20 @@ def take_hook():
         _amy.midi_hook()
 
 
-def add(fn):
+def add(fn, port=None, with_port=False):
     """Call fn(Message) for every message from now on. Returns fn, so it
-    works as a decorator."""
+    works as a decorator.
+
+    `port` keeps it to one port (midi.USB) or several (a tuple); the
+    message carries `m.port` either way. `with_port=True` calls
+    fn(message, port) instead, which is tulipcc's shape."""
     if not _subs:
         take_hook()          # nobody was listening; make sure we can hear
     if fn not in _subs:
         _subs.append(fn)
+    if port is not None and not isinstance(port, (tuple, list, set)):
+        port = (port,)
+    _opts[fn] = (port, with_port)
     return fn
 
 
@@ -202,6 +302,7 @@ def remove(fn):
         _subs.remove(fn)
     except ValueError:
         pass
+    _opts.pop(fn, None)
 
 
 def subscribers():
@@ -209,18 +310,29 @@ def subscribers():
 
 
 def _take():
-    """One message off the driver, or None — and on web, the thing that
+    """(message, port) off the driver, or None — and on web, the thing that
     hands it to AMY (see _SPLIT at the top). That is what makes a
     plugged-in keyboard play the machine with no app running, the way it
     does on every other target."""
     if _port is None or not hasattr(_port, "midi_in"):
         return None
-    data = _port.midi_in()
-    if not data:
-        return None
-    if _SPLIT:
-        _amy.midi_bytes(bytes(data))
-    return data
+    if _SPLIT or _amy is None:
+        data = _port.midi_in()
+        if not data:
+            return None
+        data = bytes(data)
+        port = TRS
+        if _local and _local[0][0] == data:
+            port = _local.pop(0)[1]
+        if _SPLIT and _synth_on[port]:
+            _amy.midi_bytes(data)
+        return data, port
+    try:
+        got = _port.midi_in(True)
+    except TypeError:                 # a c_amy from before ports
+        got = _port.midi_in()
+        got = (got, TRS) if got else None
+    return got or None
 
 
 def poll():
@@ -240,20 +352,32 @@ def poll():
         _drain()
         return
     while True:
-        data = _take()
-        if not data:
+        got = _take()
+        if not got:
             return
-        if len(data) < 2 and (data[0] & 0xF0) != SYSTEM:
-            continue                  # a runt: nothing to report
-        m = Message(data)
-        for fn in list(_subs):
-            try:
+        _dispatch(got[0], got[1])
+
+
+def _dispatch(data, port):
+    if not _subs:
+        return
+    if len(data) < 2 and (data[0] & 0xF0) != SYSTEM:
+        return                        # a runt: nothing to report
+    m = Message(data, port)
+    for fn in list(_subs):
+        want, with_port = _opts.get(fn, (None, False))
+        if want is not None and port not in want:
+            continue
+        try:
+            if with_port:
+                fn(m, port)
+            else:
                 fn(m)
-            except Exception as e:
-                remove(fn)
-                print("midi: callback removed after %r" % (e,))
-                import sys
-                sys.print_exception(e)
+        except Exception as e:
+            remove(fn)
+            print("midi: callback removed after %r" % (e,))
+            import sys
+            sys.print_exception(e)
 
 
 def _drain():

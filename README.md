@@ -57,7 +57,7 @@ tulip button at the bottom left lists everything.
 | **Speed when you need it** | Python | Python, plus a C compiler on the machine |
 | **Ports** | USB serial, USB host, I2C, audio out, MIDI in and out | USB serial, USB gadget, two USB host, I2C, microSD, audio in and out, MIDI in and out, CV in and out, gate in and out. On internal headers: S/PDIF, a second CV in and out, USB host 3 and 4 |
 | **What USB does** | keyboard, mouse and MIDI | those, and it plugs into a computer as a serial port, MIDI interface, sound card, SD card reader and camera |
-| **Bluetooth** | no | Bluetooth LE keyboards and mice, with MIDI coming soon |
+| **Bluetooth** | no | Bluetooth LE keyboards and mice, and Bluetooth MIDI |
 | **Off the hardware** | web, Mac, Linux, WSL | web, Mac, Windows, Linux |
 
 What that means when you use it:

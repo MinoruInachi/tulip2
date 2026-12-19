@@ -498,7 +498,8 @@ static void midi_report(const uint8_t *r, int n)
         }
         K.midi_in++;
         if (K.amy_up)
-            amy_event_midi_message_received((uint8_t *)pkt + 1, len, 0);
+            amy_event_midi_message_received_port((uint8_t *)pkt + 1, len, 0,
+                                                 AMY_MIDI_PORT_USB);
     }
 }
 
@@ -532,10 +533,20 @@ static int midi_pack(const uint8_t *m, int len, uint8_t pkt[4])
  * critical section, the wire is the driver task's. */
 static void (*midi_out_prev)(uint8_t *bytes, uint16_t len);
 
+/* A send meant for the DIN jack alone. amy's per-port send still calls
+ * the output hook, which is how both USB paths get their bytes and which
+ * carries no port, so c_amy.midi_out(b, TRS) names its own task here for
+ * the length of the call and the two USB hooks stand aside for that task
+ * only. A task rather than a flag: the hook also runs on AMY's render
+ * task, whose MIDI must not be dropped because a send was in flight. */
+volatile void *tulip_midi_usb_skip_task;
+
 static void midi_out_hook(uint8_t *bytes, uint16_t len)
 {
     if (midi_out_prev)
         midi_out_prev(bytes, len);
+    if (tulip_midi_usb_skip_task == (void *)xTaskGetCurrentTaskHandle())
+        return;
     uint8_t pkt[4];
     int i = 0;
     while (i < len) {

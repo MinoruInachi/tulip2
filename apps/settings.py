@@ -1470,6 +1470,16 @@ class Settings(ui.App):
         dev_p.add(bt_pair)
         dev_p.add(bt_forget)
         self.bt_text = ""
+        # Bluetooth MIDI (python/btmidi.py): the Tulip as a BLE MIDI
+        # device for a Mac, iPhone or iPad. Its own pref, applied live
+        # the same way; the two share the one radio.
+        bt_midi_cb = surfer.checkbox(DV_X, BT_Y + 90)
+        dev_p.add(bt_midi_cb)
+        dev_p.add(surfer.label('Bluetooth MIDI (connect to "Tulip 2" from a Mac, iPhone or iPad)',
+                               DV_X + 36, BT_Y + 92, INK, FONT_SMALL))
+        bt_midi_status = surfer.label("", DV_X + 36, BT_Y + 114, DIM, FONT_SMALL)
+        dev_p.add(bt_midi_status)
+        self.bt_midi_text = ""
 
         def bt_show():
             if bt is None or not bt.supported():
@@ -1486,14 +1496,22 @@ class Settings(ui.App):
                     text += " (remembers %s)" % (", ".join(d[0] for d in st.get("devices", ())) or "a device")
             self.bt_text = text
             bt_status.set_text(text)
+            if bt is None or not bt.supported():
+                mtext = "not on this build"
+            elif not prefs.get("bt_midi"):
+                mtext = "off"
+            else:
+                import btmidi
+                mtext = btmidi.status()
+                if mtext == "off":
+                    mtext = "starting"
+            self.bt_midi_text = mtext
+            bt_midi_status.set_text(mtext)
 
         def on_bt_box(v):
             prefs.set("bt_enabled", bool(v))
             if bt is not None and bt.supported():
-                if v:
-                    bt.enable()
-                else:
-                    bt.disable()
+                bt.apply()
             bt_show()
         bt_cb.callback = on_bt_box
         bt_cb.value = bool(prefs.get("bt_enabled"))
@@ -1504,6 +1522,7 @@ class Settings(ui.App):
             if not prefs.get("bt_enabled"):
                 prefs.set("bt_enabled", True)
                 bt_cb.value = True
+                bt.apply()
             bt.pair()
             bt_show()
         bt_pair.callback = on_pair
@@ -1513,9 +1532,17 @@ class Settings(ui.App):
                 bt.forget()
             bt_show()
         bt_forget.callback = on_forget
+
+        def on_bt_midi_box(v):
+            prefs.set("bt_midi", bool(v))
+            if bt is not None and bt.supported():
+                bt.apply()
+            bt_show()
+        bt_midi_cb.callback = on_bt_midi_box
+        bt_midi_cb.value = bool(prefs.get("bt_midi"))
         bt_show()
         self.bt_show = bt_show
-        uy = BT_Y + 60
+        uy = BT_Y + 118
 
         # ---- the disks: share / unshare, and which state they are in.
         # An ACTION, not a pref -- it happens on the tap, and the label
