@@ -119,7 +119,7 @@ def frame(data, ms=None):
 
 def _advertise():
     ble = _s["ble"]
-    if ble is None or _s["conn"] is not None:
+    if ble is None or _s["conn"] is not None or _s.get("closing"):
         return
     uuid = bytes(bluetooth.UUID(SERVICE))
     name = NAME.encode()
@@ -156,8 +156,31 @@ def up(ble):
     return True
 
 
+def hangup():
+    """The first half of going down: stop advertising and ask whoever is
+    connected to leave. bt.py waits for connected() to go False (the
+    disconnect arrives as an event) before it takes the host down --
+    powering the host off under a live connection reset the board."""
+    ble = _s["ble"]
+    if ble is None:
+        return
+    _s["closing"] = True
+    _unhook()
+    try:
+        ble.gap_advertise(None)
+    except Exception:
+        pass
+    _s["adv"] = False
+    if _s["conn"] is not None:
+        try:
+            ble.gap_disconnect(_s["conn"])
+        except Exception:
+            _s["conn"] = None
+    _s["status"] = "stopping"
+
+
 def down():
-    """bt.py calls this before it takes the host down."""
+    """bt.py calls this just before it takes the host down."""
     ble = _s["ble"]
     if ble is not None:
         try:
@@ -167,6 +190,7 @@ def down():
     _unhook()
     _s["ble"], _s["handle"], _s["conn"], _s["adv"] = None, None, None, False
     _s["status"] = "off"
+    _s["closing"] = False
     del _rx[:]
 
 
@@ -196,7 +220,8 @@ def irq(ev, data):
     elif ev == _IRQ_CENTRAL_DISCONNECT:
         if data[0] == _s["conn"]:
             _s["conn"] = None
-            _s["status"] = "waiting for a computer or phone"
+            if not _s.get("closing"):
+                _s["status"] = "waiting for a computer or phone"
             _unhook()
     elif ev == _IRQ_GATTS_WRITE:
         if data[1] == _s["handle"]:

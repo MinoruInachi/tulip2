@@ -825,10 +825,11 @@ def apply():
     if not supported():
         return False
     import prefs
-    disable()
-    if prefs.get("bt_enabled") or prefs.get("bt_midi"):
-        return enable()
-    return False
+    want = bool(prefs.get("bt_enabled") or prefs.get("bt_midi"))
+    if _ble is None or _st["status"] == "off":
+        return enable() if want else False
+    disable(restart=want)
+    return want
 
 
 def enable():
@@ -847,10 +848,33 @@ def enable():
     return True
 
 
-def disable():
-    """Off: drop the connections and the host. The bonds are kept."""
-    if _ble is None:
+STOP_MS = 1500              # how long a shutdown waits for goodbyes
+STOP_SETTLE_MS = 300        # ...and the least it waits after asking
+
+
+def disable(restart=False):
+    """Off: drop the connections and the host. The bonds are kept.
+
+    IN TWO STEPS, the second from poll(): everything connected is asked
+    to leave here, and the host is only powered off once the MIDI
+    central has gone (or STOP_MS has passed). Powering it off in the
+    same breath, under a live connection, reset the board -- reported
+    as "I unchecked Bluetooth MIDI and Tulip rebooted". `restart` brings
+    it straight back up afterwards, which is how apply() changes what
+    the host is carrying."""
+    if _ble is None or _st["status"] == "off":
+        if restart:
+            enable()
         return
+    if _st["status"] == "stopping":
+        _st["restart"] = restart
+        return
+    had = _st["status"] != "starting"     # was the host ever up?
+    if _st["scan"] is not None:
+        try:
+            _ble.gap_scan(None)
+        except Exception:
+            pass
     for p in _peers:
         try:
             if p.conn is not None:
@@ -861,14 +885,38 @@ def disable():
         p.conn, p.step, p.wait, p.enc, p.status = None, None, None, False, "idle"
     if _st.get("midi"):
         import btmidi
+        btmidi.hangup()
+    _st["scan"], _st["busy"] = None, None
+    _st["found"] = {}
+    _st["pairing"] = False
+    _st["restart"] = restart
+    _st["was_up"] = had
+    _st["stop_asked"] = _now()
+    _st["status"] = "stopping"
+
+
+def _stop_poll():
+    """poll()'s half of disable()."""
+    waited = time.ticks_diff(_now(), _st["stop_asked"])
+    if _st["was_up"]:
+        if waited < STOP_SETTLE_MS:
+            return
+        if _st.get("midi") and waited < STOP_MS:
+            import btmidi
+            if btmidi.connected():
+                return
+    if _st.get("midi"):
+        import btmidi
         btmidi.down()
     try:
         _ble.active(False)
     except Exception as e:
         print("bt: off: %s" % e)
-    _st["status"], _st["scan"], _st["busy"] = "off", None, None
-    _st["found"] = {}
-    _st["pairing"] = False
+    _st["status"] = "off"
+    if _st.get("restart"):
+        _st["restart"] = False
+        enable()
+        _st["next_try"] = time.ticks_add(_now(), 500)
 
 
 def pair(seconds=None):
@@ -877,6 +925,9 @@ def pair(seconds=None):
     that one: one keyboard and one mouse."""
     if _st["status"] == "off":
         enable()
+    elif _st["status"] == "stopping":
+        _st["restart"] = True
+        return False
     _st["hid"] = True
     _st["pairing"] = True
     _st["pair_until"] = time.ticks_add(time.ticks_ms(), int((seconds or PAIR_SCAN_MS / 1000) * 1000))
@@ -1002,6 +1053,9 @@ def _repeat():
 def poll():
     """One frame of the state machine. Nothing here blocks."""
     if _ble is None or _st["status"] == "off":
+        return
+    if _st["status"] == "stopping":
+        _stop_poll()
         return
     if _dirty[0] and _st["busy"] is None:
         _save_bonds()
