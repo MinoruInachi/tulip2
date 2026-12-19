@@ -1427,7 +1427,7 @@ class Settings(ui.App):
                     ("usb_audio_in", "Audio in from your computer to Tulip"),
                     ("usb_msc", "Mount your Tulip SD card on your computer"))
         self.usb_boxes = {}
-        uy = 44
+        uy = 40
         for key, text in usb_rows:
             cb = surfer.checkbox(DV_X, uy)
             dev_p.add(cb)
@@ -1443,7 +1443,7 @@ class Settings(ui.App):
         # about the machine -- whole-screen mirroring costs half a frame
         # and a computer that wants Tulip can run Tulip.
         dev_p.add(surfer.label("video: an app asks for it (tulip.usb_display)",
-                               DV_X, uy + 6, DIM, FONT_SMALL))
+                               DV_X, uy + 2, DIM, FONT_SMALL))
 
         # ---- Bluetooth: a keyboard over the C6's radio (python/bt.py).
         # The switch is a pref applied LIVE -- the host stack comes up or
@@ -1456,27 +1456,32 @@ class Settings(ui.App):
             import bt
         except ImportError:
             bt = None
-        BT_Y = uy + 36
-        BTN_X = DV_X + 272
+        # LAID OUT IN ROWS OF ITS OWN: a switch and its two buttons, the
+        # status under them the full width of the column, then the MIDI
+        # switch and its status. The status used to share a row with
+        # `forget` and ran under it. COL_CH is what fits the column in
+        # the small face before the right-hand column starts.
+        BT_Y = uy + 28
+        COL_CH = 50
         dev_p.add(surfer.label("Bluetooth", DV_X, BT_Y, INK, FONT_MID))
-        bt_cb = surfer.checkbox(DV_X, BT_Y + 30)
+        bt_cb = surfer.checkbox(DV_X, BT_Y + 28)
         dev_p.add(bt_cb)
-        dev_p.add(surfer.label("Bluetooth keyboard and mouse (BLE only)", DV_X + 36,
-                               BT_Y + 32, INK, FONT_SMALL))
-        bt_status = surfer.label("", DV_X, BT_Y + 62, DIM, FONT_SMALL)
+        dev_p.add(surfer.label("Keyboard and mouse (LE only)", DV_X + 36,
+                               BT_Y + 30, INK, FONT_SMALL))
+        bt_pair = surfer.button(DV_X + 244, BT_Y + 26, 76, 28, "pair...")
+        bt_forget = surfer.button(DV_X + 326, BT_Y + 26, 76, 28, "forget")
+        bt_status = surfer.label("", DV_X + 36, BT_Y + 58, DIM, FONT_SMALL)
         dev_p.add(bt_status)
-        bt_pair = surfer.button(BTN_X, BT_Y + 26, 150, 30, "pair...")
-        bt_forget = surfer.button(BTN_X, BT_Y + 60, 150, 30, "forget")
         dev_p.add(bt_pair)
         dev_p.add(bt_forget)
         self.bt_text = ""
         # Bluetooth MIDI (python/btmidi.py): the Tulip as a BLE MIDI
         # device for a Mac, iPhone or iPad. Its own pref, applied live
         # the same way; the two share the one radio.
-        bt_midi_cb = surfer.checkbox(DV_X, BT_Y + 90)
+        bt_midi_cb = surfer.checkbox(DV_X, BT_Y + 84)
         dev_p.add(bt_midi_cb)
-        dev_p.add(surfer.label('Bluetooth MIDI (connect to "Tulip 2" from a Mac, iPhone or iPad)',
-                               DV_X + 36, BT_Y + 92, INK, FONT_SMALL))
+        dev_p.add(surfer.label('MIDI: a Mac, iPhone or iPad connects to "Tulip 2"',
+                               DV_X + 36, BT_Y + 86, INK, FONT_SMALL))
         bt_midi_status = surfer.label("", DV_X + 36, BT_Y + 114, DIM, FONT_SMALL)
         dev_p.add(bt_midi_status)
         self.bt_midi_text = ""
@@ -1493,7 +1498,12 @@ class Settings(ui.App):
                     text += " - seen: " + ", ".join(
                         n or a.hex() for a, n, r, t in st["found"][:3])
                 elif st["bond"]["addr"] and st["status"] != "ready":
-                    text += " (remembers %s)" % (", ".join(d[0] for d in st.get("devices", ())) or "a device")
+                    # only where the status has not already named them
+                    names = [d[0] for d in st.get("devices", ()) if d[0] not in text]
+                    if names:
+                        text += " (remembers %s)" % ", ".join(names)
+            if len(text) > COL_CH:
+                text = text[:COL_CH - 3] + "..."
             self.bt_text = text
             bt_status.set_text(text)
             if bt is None or not bt.supported():
@@ -1542,7 +1552,7 @@ class Settings(ui.App):
         bt_midi_cb.value = bool(prefs.get("bt_midi"))
         bt_show()
         self.bt_show = bt_show
-        uy = BT_Y + 118
+        uy = BT_Y + 114
 
         # ---- the disks: share / unshare, and which state they are in.
         # An ACTION, not a pref -- it happens on the tap, and the label
@@ -1557,14 +1567,14 @@ class Settings(ui.App):
         # drawer is LittleFS so it survives a crash, and no computer
         # mounts that (python/usbdisk.py). A row rather than a lone
         # button so a second disk, if one ever comes, has its place.
-        DK_Y = uy + 40
+        DK_Y = uy + 30
         dev_p.add(surfer.label("Disks", DV_X, DK_Y, INK, FONT_MID))
         DISKS = (("sd", "SD card"),)
         BTN_X = DV_X + 272
         self.disk_text = {}
         disk_rows = {}
         for i, (key, name) in enumerate(DISKS):
-            ry = DK_Y + 32 + i * 38
+            ry = DK_Y + 30 + i * 38
             lbl = surfer.label("", DV_X, ry + 8, INK, FONT_SMALL)
             dev_p.add(lbl)
             sh = un = None
@@ -1580,10 +1590,14 @@ class Settings(ui.App):
         self.fmt_arm = False
         fmt_b = yes_b = no_b = None
         if usbdisk is not None:
-            fy = DK_Y + 32 + len(DISKS) * 38
-            fmt_b = surfer.button(BTN_X, fy, 150, 30, "format...")
-            no_b = surfer.button(BTN_X, fy, 150, 30, "cancel")
-            yes_b = surfer.button(BTN_X, DK_Y + 32, 150, 30, "erase it all")
+            # BESIDE share, not under it: a second row ran off the foot
+            # of the page. It reaches into the right-hand column, which
+            # is clear this far down (the I2C list ends above it).
+            fy = DK_Y + 30
+            FX = BTN_X + 158
+            fmt_b = surfer.button(FX, fy, 150, 30, "format...")
+            no_b = surfer.button(FX, fy, 150, 30, "cancel")
+            yes_b = surfer.button(BTN_X, fy, 150, 30, "erase it all")
             for b in (fmt_b, no_b, yes_b):
                 dev_p.add(b)
 
@@ -1712,7 +1726,7 @@ class Settings(ui.App):
                      0x58: "GP8413 CV DAC", 0x21: "Qw/ST Pad (slot 1)",
                      0x23: "Qw/ST Pad (slot 2)", 0x25: "Qw/ST Pad (slot 3)",
                      0x27: "Qw/ST Pad (slot 4)", 0x5a: "mini-joystick (nulllab)",
-                     0x5d: "GT911 touch",
+                     0x5d: "GT911 touch", 0x2f: "battery monitor (STC8)",
                      0x14: "GT9271 touch"}
 
         def i2c_show():
@@ -1721,13 +1735,13 @@ class Settings(ui.App):
                 import c_amy
                 found = c_amy.i2c_scan()
                 if len(found) > 20:
-                    rows.append("shell bus (SDA 32 / SCL 33): floating, nothing on it")
+                    rows.append("shell bus: floating, nothing on it")
                 elif found:
-                    rows.append("shell bus (SDA 32 / SCL 33):")
+                    rows.append("shell bus:")
                     for a in found:
                         rows.append("    0x%02x  %s" % (a, I2C_NAMES.get(a, "unknown")))
                 else:
-                    rows.append("shell bus (SDA 32 / SCL 33): nothing")
+                    rows.append("shell bus: nothing")
             except Exception as e:      # noqa: BLE001 -- the reason is the row
                 # an AttributeError is a c_amy without the probe: a build
                 # with no shell bus, which is a sentence and not a traceback
@@ -1738,8 +1752,10 @@ class Settings(ui.App):
             try:
                 import c_panel
                 a = c_panel.touch()
-                rows.append("panel bus: 0x%02x  %s" % (a, I2C_NAMES.get(a, "touch"))
-                            if a else "panel bus: no touch controller answered")
+                # a board with ONE bus has already listed the touch above
+                if not (a and any(r.startswith("    0x%02x" % a) for r in rows)):
+                    rows.append("panel bus: 0x%02x  %s" % (a, I2C_NAMES.get(a, "touch"))
+                                if a else "panel bus: no touch controller answered")
             except Exception:           # noqa: BLE001 -- desktop
                 rows.append("panel bus: not on this build")
             self.i2c_rows = rows
