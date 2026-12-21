@@ -1,20 +1,20 @@
 # Exclusive apps: a design
 
-Status: partly built, 2026-12-20. Where a claim was read out of source
+Status: mostly built, 2026-12-21. Where a claim was read out of source
 rather than run on a board, it says so.
 
 | | |
 |---|---|
 | the BIOS table | `drivers/tulip_bios.h`, version 0.1: video, keys, pads, touch, AMY, time, memory, exit, log |
-| takeover and return | `python/exclusive.py`, `drivers/exec.c`. Runs on the Mac build. Compiles for the board, **not yet run on one** |
+| takeover and return | `python/exclusive.py`, `drivers/exec.c`. Runs on the Mac build and on the Elecrow board |
 | a program compiled in | `tulip.exclusive("demo")`, `drivers/exec_demo.c` |
 | building a file | `python3 tools/mktx.py game.c -o game.tx`, with the ESP toolchain |
-| loading a file | `tulip.exclusive("game.tx")`, board only, **not yet run**. `psram=True` loads into PSRAM, which is the PSRAM test below |
+| loading a file | `tulip.exclusive("game.tx")`. Run on the board 2026-12-21: code goes to PSRAM and runs at full speed there. The low-power RAM that `MALLOC_CAP_EXEC` also hands out ran it 40 times slower and is refused (`drivers/exec_mem.h`) |
 | ctrl-Q, and stopping a program that hangs | built; the forced stop is the board's alone |
-| the real framebuffer | built: surfer's direct mode (`surf_direct_begin`, `surfer.direct`). The program is handed the panel's three buffers in turn and a frame costs no copy. Runs on the Mac build; the board's half (the flip with no forward copy, the cache drop on the way out) is **not yet run** |
+| the real framebuffer | built: surfer's direct mode (`surf_direct_begin`, `surfer.direct`). The program is handed the panel's three buffers in turn and a frame costs no copy. Runs on the Mac build and the board. A full-screen CPU fill is 24 ms there, so `scale=` draws small and the hardware enlarges it (`surf_direct_scale`): the demo is 26 fps at full size, 54 at half |
 | files, network, CV, MIDI, a sample callback | not in the table yet |
-| the interpreter for desktop and web | not built. A `.tx` is refused there with a sentence; Windows and web cannot run even the compiled-in demo, which needs a thread |
-| TULIP WORLD's marking | not built |
+| the interpreter for desktop and web | first version, `drivers/exec_rv.h`: RV32IMAFC, every access checked. No thread: `c_exec.wait()` is the program running, which is what lets a browser step it a frame at a time (`exclusive.begin` / `pump`, driven from tulip.py's frame). The demo's `.tx` runs on the Mac build (46 fps headless) and in Chrome (about 30). Not built for Windows yet, and the compiled-in demo still needs a thread, so it does not run in a browser |
+| TULIP WORLD's marking | a `.tx` gets its own tag and runs from the board (`apps/world.py`), decided by the file name |
 
 The call is `tulip.exclusive()`, not the `tulip.exec()` this document
 first proposed: a module attribute named `exec` shadows the builtin for

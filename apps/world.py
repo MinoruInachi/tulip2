@@ -1020,7 +1020,7 @@ class World(ui.App):
         # is the more useful of the two: "folder" says how it is stored
         # and "app" says what it IS.
         self.d_meta_text = ("%s  -  %s  -  %d download%s%s"
-                            % ("exclusive app (hardware only)" if _is_tx(it)
+                            % ("exclusive app" if _is_tx(it)
                                else "app" if it.get("app") else it["kind"],
                                _size(it["bytes"]),
                                it["gets"], "" if it["gets"] == 1 else "s",
@@ -1227,11 +1227,15 @@ class World(ui.App):
         try:
             import exclusive
             if not exclusive.supported():
-                return report("downloaded - exclusive apps run on the "
-                              "Tulip hardware, not on this one")
+                return report("downloaded - this Tulip cannot run "
+                              "exclusive apps")
             host = sys.modules.get("tulip")
             run = getattr(host, "exclusive", None) or exclusive.run
             code = run(path)
+            if code is None and exclusive.live():
+                # a browser: started, and the host runs it from here on
+                return report("running %s"
+                              % _fit(path.rsplit("/", 1)[-1], 24))
         except Exception as e:
             return report("downloaded, but it will not run: %s" % e)
         report("%s finished (%s)" % (_fit(path.rsplit("/", 1)[-1], 24), code))

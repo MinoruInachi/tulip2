@@ -1483,6 +1483,16 @@ def exclusive(name="demo", psram=False, scale=1):
         wifi.poll()
         bt.poll()
         clock.poll()
+    if sys.platform == "webassembly":
+        # The browser owns the frame loop, so this cannot block: the
+        # program is started and _frame() pumps it, a frame at a time.
+        # Returns None at once; the exit code is printed when it ends.
+        def done(code):
+            c = globals().get("console")
+            if c is not None:
+                c.write("%s finished (%s)\n" % (name, code))
+        _x.begin(name, polls, psram, scale, done)
+        return None
     return _x.run(name, polls, psram, scale)
 
 
@@ -2512,6 +2522,18 @@ def main():
         """One tick of Tulip 2; False when the host wants to quit."""
         if not ui.due():
             return True          # web: a rAF the frame rate did not want
+        # AN EXCLUSIVE APP STARTED WITH begin() HAS THE FRAME (the web,
+        # where tulip.exclusive cannot block): pump it and do nothing
+        # else, which is what "every other app is suspended" means when
+        # the host loop is not one call deep inside the runner.
+        xmod = sys.modules.get("exclusive")
+        if xmod is not None and xmod.live():
+            try:
+                xmod.pump()
+            except Exception as e:
+                _crash(e)
+            state["frames"] += 1
+            return True
         try:
             alive = _tick()
         except Exception as e:

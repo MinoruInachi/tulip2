@@ -58,7 +58,7 @@ Tulip. Start at the first and move down only when it cannot do the job.
 |---|---|---|---|---|
 | 1. A Python app | Python | on every Tulip 2: hardware, desktop, web | yes | yes |
 | 2. Python with C on the machine | Python, plus small `.c` files | on every Tulip 2: hardware, desktop, web | yes | yes |
-| 3. An exclusive app | C, compiled on your computer | on the hardware today; the desktop and web later | no, it takes all of it | no, it is a binary |
+| 3. An exclusive app | C, compiled on your computer | on the hardware at full speed; interpreted, slower, on the desktop and web | no, it takes all of it | no, it is a binary |
 | 4. Your own firmware | anything | on the hardware | Tulip is gone | not through Tulip |
 
 **1. A Python app. This is the default, and the right answer for nearly
@@ -86,8 +86,8 @@ stops, the task bar goes away, and your loop owns the frame. Tulip gives
 it a small "BIOS": the screen as a raw framebuffer, AMY, the keyboard,
 joypads and touch, a clock and memory. Think of running a DOS game from
 Windows 3.11. What you give up: it cannot share anything with other apps
-(no shared sequencer, no running beside a drum machine), today it runs
-on the hardware only, and it ships as a binary, so nobody can learn from it or
+(no shared sequencer, no running beside a drum machine), it runs at
+full speed on the hardware only, and it ships as a binary, so nobody can learn from it or
 change it in the editor. See [Exclusive apps](#exclusive-apps), and read
 what is not built yet before choosing it.
 
@@ -1581,8 +1581,14 @@ itself, straight into the panel's own buffers, and calls AMY directly.
 [Which kind of app to build](#which-kind-of-app-to-build) says when this
 is the right choice. Most of the time it is not.
 
-**This is new.** The contract below is version 0.1 and will grow. It has
-been run on the desktop; on the hardware it is still being brought up.
+**This is new.** The contract below is version 0.1 and will grow.
+
+The same `.tx` file runs everywhere. On the hardware it is the
+processor's own code. On the desktop and in a browser Tulip interprets
+it, an instruction at a time: slower (the built-in demo's file runs at
+about 30 frames a second in a browser), but with nothing rebuilt, and
+with every memory access checked, so a bad pointer ends the program with
+a message instead of a crash. Try a program there first.
 
 ```python
 tulip.exclusive("demo")            # the one built into Tulip
@@ -1692,13 +1698,13 @@ the joypad, a bass line it times itself.
 
 ### What is not there yet
 
-- **It runs `.tx` files on the hardware only, for now.** The plan is for
-  the desktop and web versions to run the same `.tx` file through an
-  interpreter, slower than the hardware but with no rebuild, which is why
-  the table has no floats in it. That is not built. Today the desktop
-  runs the built-in demo and nothing from a file, and the web and Windows
-  versions run neither. `exclusive.supported()` says whether this Tulip
-  can.
+- **The interpreter is a first version.** It covers what the C compiler
+  emits (integers, single floats, the compressed instructions) and has
+  run the demo and little else. `scale=` works with it. On the web
+  `tulip.exclusive()` returns at once and the program runs from the next
+  frame; its exit code is printed when it ends. The built-in `demo` runs
+  on the hardware and the desktop but not in a browser, where only a
+  `.tx` file does.
 - **C only.** Anything that can produce the same kind of binary would
   work (Rust, Zig, C++ without exceptions), but `tools/mktx.py` drives the
   C compiler alone today.
@@ -1708,8 +1714,8 @@ the joypad, a bass line it times itself.
   `scale=` is the one piece of hardware drawing help so far.
 - **TULIP WORLD knows them by the file name.** Upload a `.tx` from the
   `world` app like any file and its row gets an orange `tx` tag. On the
-  hardware, **download and run** starts it. Elsewhere it downloads and
-  says it cannot run here. There is no screenshot or icon for one yet.
+  **Download and run** starts it, at full speed on the hardware and
+  interpreted elsewhere. There is no screenshot or icon for one yet.
 
 ---
 

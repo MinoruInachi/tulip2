@@ -76,7 +76,8 @@ def _maps():
 
 
 def supported():
-    """Can this build run one at all?"""
+    """Can this build run one at all? Every build runs a .tx file now:
+    the device natively, the rest through drivers/exec_rv.h."""
     try:
         import c_exec
     except ImportError:
@@ -152,7 +153,84 @@ def _program(name):
 
 
 def run(name="demo", polls=None, psram=False, scale=1):
-    """Run the exclusive app `name` and return its exit code.
+    """Run the exclusive app `name` and return its exit code. Blocks
+    until the program has gone; `_session` is what it does."""
+    out = [None]
+    for _ in _session(name, polls, psram, scale, WAIT_MS, out):
+        pass
+    return out[0]
+
+
+# ---- a frame at a time, for a host that cannot block ------------------
+#
+# A browser owns the frame loop: Python is called once a frame and must
+# return, so run() above -- one call that lasts as long as the program --
+# would freeze the tab. There the host calls begin() and then pump()
+# from each of its frames instead of doing its own work. It is the same
+# session, stepped from outside: an interpreted .tx has no thread, so
+# "wait for the program" IS the program running, a slice at a time.
+_live = None
+PUMP_MS = 12                 # of interpreting per host frame, at most
+
+
+def live():
+    """Is a program running under begin()?"""
+    return _live is not None
+
+
+def begin(name="demo", polls=None, psram=False, scale=1, done=None):
+    """Start `name` and return at once. The host must call pump() every
+    frame until live() is False. `done(code)` is called at the end."""
+    global _live
+    if _live is not None:
+        raise OSError("an exclusive app is already running")
+    out = [None]
+    gen = _session(name, polls, psram, scale, 4, out)
+    req = next(gen)          # set up, started: raises here if it cannot
+    _live = (gen, out, done, req)
+
+
+def pump():
+    """One host frame's worth: run the program until it has shown a
+    frame, or PUMP_MS is up. False once it has ended."""
+    global _live
+    if _live is None:
+        return False
+    import c_exec
+    gen, out, done, _req = _live
+    t0 = time.ticks_ms()
+    try:
+        while True:
+            req = next(gen)
+            if req == c_exec.PRESENT:
+                break
+            if time.ticks_diff(time.ticks_ms(), t0) >= PUMP_MS:
+                break
+    except StopIteration:
+        _live = None
+        if done is not None:
+            done(out[0])
+        return False
+    except BaseException:
+        _live = None
+        raise
+    return True
+
+
+def stop():
+    """End a begin()-started program now."""
+    global _live
+    if _live is not None:
+        gen = _live[0]
+        _live = None
+        gen.close()
+
+
+def _session(name, polls, psram, scale, wait_ms, out):
+    """The whole life of one run, as a generator: it yields what the
+    program last asked for, once per turn of the service loop, and
+    leaves the exit code in out[0]. run() drains it in one call; pump()
+    takes a few turns a frame.
 
     `name` is a program compiled into this build (`programs()`) or a
     .tx file built by tools/mktx.py. `psram=True` loads a file into
@@ -236,8 +314,9 @@ def run(name="demo", polls=None, psram=False, scale=1):
         last = time.ticks_ms()   # the last present()
         c_exec.start(program, target, 2 if psram else 0)
         program = None           # the driver has its own copy
+        yield 0                  # started: begin() returns here
         while True:
-            req = c_exec.wait(WAIT_MS)
+            req = c_exec.wait(wait_ms)
             now = time.ticks_ms()
             if req == c_exec.EXIT:
                 break
@@ -279,6 +358,7 @@ def run(name="demo", polls=None, psram=False, scale=1):
                 if time.ticks_diff(now, asked) > 4 * GRACE_MS:
                     asked = now          # still there; say so once a while
                     print("exclusive: %s is not answering" % name)
+            yield req
     except BaseException:
         # ^C at the terminal, or anything of ours going wrong: the
         # program must not be left running under a machine that thinks
@@ -313,4 +393,4 @@ def run(name="demo", polls=None, psram=False, scale=1):
         surfer.keys()                    # nothing typed in there is ours
         for s in lines:
             print(s)
-    return code
+        out[0] = code

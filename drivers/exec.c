@@ -35,6 +35,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
+#include <stdio.h>
 
 #include "py/runtime.h"
 #include "py/mphal.h"
@@ -104,7 +105,10 @@ static struct {
     char text[200];
     void *code;                 /* a loaded program's memory, or NULL */
     uint32_t code_size;
-    int code_where;             /* 0 compiled in, 1 internal RAM, 2 PSRAM */
+    int code_where;             /* 0 compiled in, 1 internal RAM, 2 PSRAM,
+                                 * 3 interpreted */
+    int interp;                 /* the program is running in exec_rv.h */
+    int interp_end;             /* ...and ends once its last line is read */
 
 #if EXEC_RTOS
     TaskHandle_t task;
@@ -417,12 +421,279 @@ static const char *tx_load(const uint8_t *d, size_t n, int where)
 }
 #endif
 
+/* ---- a program from a file, INTERPRETED ------------------------------
+ *
+ * Everywhere but the device a .tx runs in exec_rv.h: no thread, and so
+ * no semaphores. c_exec.wait() IS the program running -- it interprets
+ * until the program asks for something (a frame shown, a line logged,
+ * the end) or the time it was given is up, and returns what a thread
+ * would have signalled. That is also what lets a browser run one: there
+ * is nothing to block on, only a call that returns.
+ *
+ * The BIOS calls are served here from the registers. The table the
+ * program sees is a copy in ITS memory with ITS addresses in it: the
+ * screen at RV_FB wherever ours really is, and each call an address in
+ * RV_TRAP's range.
+ */
+#if !EXEC_RTOS
+#include "exec_rv.h"
+
+#define INTERP_STACK   (256u * 1024u)
+#define INTERP_SLICE   200000u          /* instructions between clock reads */
+
+static rv_vm *VM;
+static uint32_t vm_bios[32];            /* the program's copy of the table */
+
+static void interp_fb(void)
+{
+    if (VM == NULL)
+        return;
+    rv_region *r = &VM->rg[RV_RG_FB];
+    r->base = RV_FB;
+    r->writable = 1;
+    r->host = (uint8_t *)X.bios.fb;
+    r->size = X.bios.fb ? (uint32_t)X.bios.stride * (uint32_t)X.bios.height : 0;
+    vm_bios[2] = RV_FB;
+    vm_bios[5] = (uint32_t)X.bios.stride;
+}
+
+static void interp_free(void)
+{
+    if (VM == NULL)
+        return;
+    free(VM->rg[RV_RG_IMAGE].host);
+    free(VM->rg[RV_RG_STACK].host);
+    for (int i = 0; i < RV_HEAPS; i++)
+        free(VM->rg[RV_RG_HEAP0 + i].host);
+    free(VM);
+    VM = NULL;
+}
+
+/* -> NULL, or a sentence. The caller has set X.bios's screen fields. */
+static const char *interp_load(const uint8_t *d, size_t n)
+{
+    const char *bad = tx_check(d, n);
+    if (bad)
+        return bad;
+    uint32_t image = rd32(d + 8), mem = rd32(d + 12), entry = rd32(d + 16);
+    uint32_t nrel = rd32(d + 20);
+    interp_free();
+    VM = calloc(1, sizeof(*VM));
+    uint8_t *im = calloc(1, mem + 8);
+    uint8_t *st = calloc(1, INTERP_STACK);
+    if (VM == NULL || im == NULL || st == NULL) {
+        free(im);
+        free(st);
+        free(VM);
+        VM = NULL;
+        return "no memory to load the program into";
+    }
+    memcpy(im, d + TX_HEADER, image);
+    const uint8_t *rel = d + TX_HEADER + image;
+    for (uint32_t i = 0; i < nrel; i++) {
+        uint32_t off = rd32(rel + i * 4);
+        uint32_t v = rd32(im + off) + RV_IMAGE;
+        memcpy(im + off, &v, 4);
+    }
+    VM->rg[RV_RG_IMAGE] = (rv_region){ RV_IMAGE, mem, im, 1 };
+    VM->rg[RV_RG_STACK] = (rv_region){ RV_STACK - INTERP_STACK, INTERP_STACK, st, 1 };
+    VM->rg[RV_RG_BIOS] = (rv_region){ RV_BIOS, sizeof(vm_bios), (uint8_t *)vm_bios, 0 };
+    VM->last_r = RV_RG_IMAGE;
+    VM->last_w = RV_RG_STACK;
+    VM->reserved = 0xffffffffu;
+
+    /* the table as a 32-bit program lays it out: six words of screen,
+     * then one word a call, in tulip_bios.h's order */
+    memset(vm_bios, 0, sizeof(vm_bios));
+    vm_bios[0] = TULIP_BIOS_VERSION;
+    vm_bios[1] = (6 + 13) * 4;
+    vm_bios[3] = (uint32_t)X.bios.width;
+    vm_bios[4] = (uint32_t)X.bios.height;
+    for (int i = 0; i < 13; i++)
+        vm_bios[6 + i] = RV_TRAP + (uint32_t)i * 4;
+    interp_fb();
+
+    VM->x[2] = RV_STACK - 16;           /* sp */
+    VM->x[1] = RV_RETURN;               /* ra: tx_main's return */
+    VM->x[10] = RV_BIOS;                /* a0: the table */
+    VM->pc = RV_IMAGE + entry;
+    X.code = im;
+    X.code_size = mem;
+    X.code_where = 3;
+    return NULL;
+}
+
+static void interp_done(int code)
+{
+    X.exit_code = code;
+    X.state = ST_DONE;
+    X.req = REQ_EXIT;
+}
+
+/* One BIOS call. 1 when Python has something to do before the program
+ * runs on. */
+static int interp_call(void)
+{
+    uint32_t *x = VM->x;
+    uint32_t a0 = x[10], a1 = x[11];
+    switch (VM->call) {
+    case 0:                                     /* present */
+        X.req = REQ_PRESENT;
+        return 1;
+    case 1:                                     /* key */
+        if (X.key_r == X.key_w) {
+            x[10] = 0;
+        } else {
+            if (a0)
+                memcpy(rv_mem(VM, a0, sizeof(tulip_key_t), 1),
+                       &X.keys[X.key_r], sizeof(tulip_key_t));
+            X.key_r = (X.key_r + 1) % KEYS_N;
+            x[10] = 1;
+        }
+        return 0;
+    case 2: {                                   /* pad */
+        tulip_pad_t none;
+        memset(&none, 0, sizeof(none));
+        if (a1)
+            memcpy(rv_mem(VM, a1, sizeof(tulip_pad_t), 1),
+                   a0 < 4 ? &X.pads[a0] : &none, sizeof(tulip_pad_t));
+        return 0;
+    }
+    case 3: {                                   /* touches */
+        int n = X.ntouch < (int)a1 ? X.ntouch : (int)a1;
+        if (n <= 0 || !a0) {
+            x[10] = 0;
+            return 0;
+        }
+        memcpy(rv_mem(VM, a0, (uint32_t)n * sizeof(tulip_touch_t), 1),
+               X.touch, (size_t)n * sizeof(tulip_touch_t));
+        x[10] = (uint32_t)n;
+        return 0;
+    }
+    case 4:                                     /* amy */
+    case 12: {                                  /* log */
+        /* a string in the program's memory: a byte at a time, since
+         * nothing says where it ends until the zero is found */
+        char buf[256];
+        size_t cap = VM->call == 4 ? sizeof(buf) : sizeof(X.text);
+        size_t k = 0;
+        while (a0 && k < cap - 1) {
+            char c = (char)*rv_mem(VM, a0 + (uint32_t)k, 1, 0);
+            if (c == 0 || VM->fault)
+                break;
+            buf[k++] = c;
+        }
+        buf[k] = 0;
+        if (VM->call == 4) {
+            if (k)
+                amy_add_message(buf);
+            return 0;
+        }
+        memcpy(X.text, buf, k + 1);
+        X.req = REQ_LOG;
+        return 1;
+    }
+    case 5: x[10] = amy_sysclock(); return 0;
+    case 6: x[10] = (uint32_t)(mp_hal_ticks_us() / 1000u); return 0;
+    case 7: x[10] = (uint32_t)mp_hal_ticks_us(); return 0;
+    case 8:                                     /* alloc */
+        x[10] = 0;
+        if (a0 == 0 || a0 > RV_SLOT)
+            return 0;
+        for (int i = 0; i < RV_HEAPS; i++) {
+            rv_region *r = &VM->rg[RV_RG_HEAP0 + i];
+            if (r->size == 0) {
+                r->host = calloc(1, a0);
+                if (r->host == NULL)
+                    return 0;
+                r->base = RV_HEAP + (uint32_t)i * RV_SLOT;
+                r->size = a0;
+                r->writable = 1;
+                x[10] = r->base;
+                return 0;
+            }
+        }
+        return 0;
+    case 9:                                     /* release */
+        for (int i = 0; i < RV_HEAPS; i++) {
+            rv_region *r = &VM->rg[RV_RG_HEAP0 + i];
+            if (r->size && r->base == a0) {
+                free(r->host);
+                r->host = NULL;
+                r->size = 0;
+                VM->last_r = VM->last_w = RV_RG_STACK;
+            }
+        }
+        return 0;
+    case 10: x[10] = (uint32_t)(X.want_exit || X.kill); return 0;
+    case 11:                                    /* exit */
+        interp_done((int)a0);
+        return 1;
+    default:
+        VM->fault = "called something this Tulip's BIOS has not got";
+        VM->fault_at = (uint32_t)VM->call;
+        return 0;
+    }
+}
+
+/* Run the program for up to `ms`. 1 when X.req says what it wants. */
+static int interp_wait(int ms)
+{
+    if (X.state != ST_RUNNING)
+        return 1;
+    if (X.req != REQ_NONE)
+        return 1;                       /* asked, and not yet answered */
+    if (X.interp_end) {                 /* its last words have been read */
+        interp_done(X.exit_code);
+        return 1;
+    }
+    uint32_t t0 = (uint32_t)mp_hal_ticks_us();
+    for (;;) {
+        int why = rv_run(VM, INTERP_SLICE);
+        if (why == RV_CALL && VM->fault == NULL) {
+            if (interp_call())
+                return 1;
+            if (VM->fault == NULL)
+                continue;
+            why = RV_FAULT;
+            VM->fault_pc = VM->pc;
+        }
+        if (why == RV_DONE) {
+            interp_done((int)VM->x[10]);
+            return 1;
+        }
+        if (why == RV_FAULT || VM->fault != NULL) {
+            /* said as a line first, so whoever ran it reads why */
+            snprintf(X.text, sizeof(X.text),
+                     "stopped: the program %s (0x%08x, at +0x%x)",
+                     VM->fault, (unsigned)VM->fault_at,
+                     (unsigned)(VM->fault_pc - RV_IMAGE));
+            X.exit_code = -2;
+            X.interp_end = 1;
+            X.req = REQ_LOG;
+            return 1;
+        }
+        if ((uint32_t)mp_hal_ticks_us() - t0 >= (uint32_t)ms * 1000u)
+            return 0;
+    }
+}
+#endif /* !EXEC_RTOS */
+
 /* ---- what Python calls ---------------------------------------------- */
 
+/* c_exec.supported() -- can this build run a .tx at all? Yes, now:
+ * natively on the device and interpreted everywhere else.
+ * c_exec.native() is whether the programs compiled IN can run, which
+ * wants a thread. */
 static mp_obj_t c_exec_supported(void)
+{
+    return mp_const_true;
+}
+static mp_obj_t c_exec_native(void)
 {
     return mp_obj_new_bool(EXEC_HAVE);
 }
+static MP_DEFINE_CONST_FUN_OBJ_0(c_exec_native_obj, c_exec_native);
 static MP_DEFINE_CONST_FUN_OBJ_0(c_exec_supported_obj, c_exec_supported);
 
 static mp_obj_t c_exec_programs(void)
@@ -445,11 +716,6 @@ static mp_obj_t c_exec_start(size_t n_args, const mp_obj_t *args)
     mp_obj_t name_in = args[0], img = args[1];
     int where = n_args > 2 ? mp_obj_get_int(args[2]) : 0;
     (void)where;
-#if !EXEC_HAVE
-    (void)name_in; (void)img;
-    mp_raise_msg(&mp_type_OSError,
-                 MP_ERROR_TEXT("exclusive apps do not run on this build yet"));
-#else
     if (X.state != ST_IDLE)
         mp_raise_msg(&mp_type_OSError,
                      MP_ERROR_TEXT("an exclusive app is already running"));
@@ -463,17 +729,15 @@ static mp_obj_t c_exec_start(size_t n_args, const mp_obj_t *args)
                 entry = builtins[i].entry;
         if (entry == NULL)
             mp_raise_msg(&mp_type_ValueError, MP_ERROR_TEXT("no such program"));
+#if !EXEC_HAVE
+        mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT(
+            "the built-in programs do not run on this build; a .tx file does"));
+#endif
     } else {
         mp_get_buffer_raise(name_in, &file, MP_BUFFER_READ);
         const char *bad = tx_check(file.buf, file.len);
         if (bad)
             mp_raise_msg_varg(&mp_type_ValueError, MP_ERROR_TEXT("%s"), bad);
-#if !EXEC_RTOS
-        /* RISC-V code. Here it wants the interpreter the design
-         * describes, and that is not built. */
-        mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT(
-            "a .tx file runs on a Tulip board; this build cannot run one yet"));
-#endif
     }
 
     /* WHERE IT DRAWS. A (w, h) tuple is surfer's direct mode, which the
@@ -537,6 +801,7 @@ static mp_obj_t c_exec_start(size_t n_args, const mp_obj_t *args)
     X.code = NULL;
     X.code_size = 0;
     X.code_where = 0;
+    X.interp = X.interp_end = 0;
 #if EXEC_RTOS
     if (file.buf != NULL) {
         const char *bad = tx_load(file.buf, file.len, where);
@@ -553,6 +818,18 @@ static mp_obj_t c_exec_start(size_t n_args, const mp_obj_t *args)
     b->width = w;
     b->height = h;
     b->stride = stride;
+#if !EXEC_RTOS
+    if (file.buf != NULL) {
+        /* interpreted: no thread, and the table it sees is its own */
+        const char *bad = interp_load(file.buf, file.len);
+        if (bad)
+            mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("%s"), bad);
+        X.interp = 1;
+        X.state = ST_RUNNING;
+        return mp_const_none;
+    }
+#endif
+#if EXEC_HAVE
     b->present = b_present;
     b->key = b_key;
     b->pad = b_pad;
@@ -588,8 +865,8 @@ static mp_obj_t c_exec_start(size_t n_args, const mp_obj_t *args)
         mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("no thread for the program"));
     }
 #endif
+#endif /* EXEC_HAVE */
     return mp_const_none;
-#endif
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_exec_start_obj, 2, 3, c_exec_start);
 
@@ -600,6 +877,10 @@ static mp_obj_t c_exec_wait(mp_obj_t ms_in)
     int ms = mp_obj_get_int(ms_in);
     if (X.state == ST_IDLE)
         return MP_OBJ_NEW_SMALL_INT(REQ_EXIT);
+#if !EXEC_RTOS
+    if (X.interp)
+        return MP_OBJ_NEW_SMALL_INT(interp_wait(ms) ? X.req : REQ_NONE);
+#endif
     /* Without the GIL: on the device a Bluetooth keyboard's reports are
      * Python, and they would wait out the whole of the program's frame. */
 #if EXEC_HAVE
@@ -617,6 +898,13 @@ static MP_DEFINE_CONST_FUN_OBJ_1(c_exec_wait_obj, c_exec_wait);
 /* c_exec.ack() -- the request is served; the program runs on. */
 static mp_obj_t c_exec_ack(void)
 {
+#if !EXEC_RTOS
+    if (X.interp) {
+        if (X.state == ST_RUNNING)
+            X.req = REQ_NONE;           /* the next wait() runs it on */
+        return mp_const_none;
+    }
+#endif
 #if EXEC_HAVE
     if (X.state == ST_RUNNING)
         give_ack();
@@ -708,6 +996,14 @@ static mp_obj_t c_exec_kill(void)
         return mp_const_true;
     X.kill = 1;
     X.want_exit = 1;
+#if !EXEC_RTOS
+    if (X.interp) {
+        /* it only ever runs inside wait(): not running it again is the
+         * whole of stopping it */
+        interp_done(-1);
+        return mp_const_true;
+    }
+#endif
 #if EXEC_RTOS
     vTaskSuspend(X.task);
     if (X.state != ST_RUNNING) {
@@ -747,6 +1043,16 @@ static mp_obj_t c_exec_finish(void)
         mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("still running"));
     if (X.state == ST_IDLE)
         return mp_const_none;
+#if !EXEC_RTOS
+    if (X.interp) {
+        interp_free();
+        X.code = NULL;
+        X.interp = X.interp_end = 0;
+        X.bios.fb = NULL;
+        X.state = ST_IDLE;
+        return MP_OBJ_NEW_SMALL_INT(X.exit_code);
+    }
+#endif
 #if EXEC_PTHREAD
     if (!X.joined) {
         pthread_join(X.thread, NULL);
@@ -794,6 +1100,10 @@ static mp_obj_t c_exec_frame(void)
     if (fb != NULL && X.state == ST_RUNNING) {
         X.bios.fb = (uint16_t *)fb;
         X.bios.stride = stride;
+#if !EXEC_RTOS
+        if (X.interp)
+            interp_fb();
+#endif
     }
     return mp_const_none;
 }
@@ -817,6 +1127,7 @@ static const mp_rom_map_elem_t c_exec_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_frame), MP_ROM_PTR(&c_exec_frame_obj) },
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_c_exec) },
     { MP_ROM_QSTR(MP_QSTR_supported), MP_ROM_PTR(&c_exec_supported_obj) },
+    { MP_ROM_QSTR(MP_QSTR_native), MP_ROM_PTR(&c_exec_native_obj) },
     { MP_ROM_QSTR(MP_QSTR_programs), MP_ROM_PTR(&c_exec_programs_obj) },
     { MP_ROM_QSTR(MP_QSTR_start), MP_ROM_PTR(&c_exec_start_obj) },
     { MP_ROM_QSTR(MP_QSTR_wait), MP_ROM_PTR(&c_exec_wait_obj) },
