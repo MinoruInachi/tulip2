@@ -50,6 +50,7 @@
 #if defined(__riscv) && (__riscv_xlen == 32)
 #define CC_NATIVE 1
 #include "esp_heap_caps.h"
+#include "exec_mem.h"
 #else
 #define CC_NATIVE 0
 #endif
@@ -366,10 +367,11 @@ static const mp_obj_type_t cc_prog_type;
 static uint8_t *cc_image_alloc(size_t n)
 {
 #if CC_NATIVE
-    /* MicroPython's own native emitter gets its memory this way on this
-     * port (esp_native_code_commit): internal RAM, executable while
-     * ESP_SYSTEM_PMP_IDRAM_SPLIT is off, which sdkconfig.base sets. */
-    return heap_caps_malloc(n, MALLOC_CAP_EXEC);
+    /* exec_mem.h: fast internal RAM if there is any, else PSRAM. Never
+     * the low-power RAM a bare MALLOC_CAP_EXEC falls through to, where
+     * code runs 40 times slower. */
+    int where = 0;
+    return exec_mem_alloc(&n, 0, &where);
 #else
     return malloc(n);
 #endif
@@ -835,6 +837,10 @@ static mp_obj_t c_cc_compile(mp_obj_t src_in)
         free(stack);
         mp_raise_msg_varg(&mp_type_ValueError, MP_ERROR_TEXT("%s"), err);
     }
+#if CC_NATIVE
+    /* the image is complete: tell the cache before anything jumps in */
+    exec_mem_ready(image, ((size ? size : 4) + 63u) & ~(size_t)63u);
+#endif
     p->image = image;
     p->stack = stack;
     p->size = (uint32_t)size;

@@ -52,6 +52,7 @@
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "esp_cache.h"
+#include "exec_mem.h"
 #elif !defined(__EMSCRIPTEN__) && !defined(_WIN32)
 #define EXEC_PTHREAD 1
 #include <pthread.h>
@@ -339,15 +340,13 @@ static void *program_thread(void *arg)
  * words. Nothing is looked up by name: the program reaches the machine
  * through the BIOS table it is handed and through nothing else.
  *
- * WHERE IT GOES. Internal executable RAM first (MALLOC_CAP_EXEC, what
- * the on-device compiler uses), which is small. PSRAM second, or first
- * when asked: IDF's protection setup leaves that range executable and
- * its XIP option runs the whole firmware from it, so it should work --
- * and as of 2026-12-20 NOBODY HAS RUN IT. What is unproven is the cache:
- * the copy went through the data cache and the fetch comes through the
- * instruction cache, so the bytes are written back and the range
- * invalidated before the jump. If those two calls are the wrong pair
- * the symptom is an illegal-instruction reset on the first call.
+ * WHERE IT GOES (exec_mem.h has the measurement). Fast internal RAM if
+ * there is any, which on a running Tulip there is not; otherwise PSRAM,
+ * which runs code at full speed. RUN ON THE ELECROW BOARD 2026-12-21:
+ * a program in PSRAM works, and the cache pair below (write back the
+ * data cache, invalidate the instruction cache) is the right one. What
+ * must never be used is the low-power RAM that MALLOC_CAP_EXEC also
+ * hands out: code there ran 40 times slower.
  */
 #define TX_HEADER   32
 #define TX_MAX_MEM  (8u * 1024u * 1024u)
@@ -393,17 +392,12 @@ static const char *tx_load(const uint8_t *d, size_t n, int where)
         return bad;
     uint32_t image = rd32(d + 8), mem = rd32(d + 12), entry = rd32(d + 16);
     uint32_t nrel = rd32(d + 20);
-    uint32_t size = (mem + 63u) & ~63u;
-    uint8_t *p = NULL;
+    size_t size = mem;
     int got = 0;
-    if (where != 2) {
-        p = heap_caps_malloc(size, MALLOC_CAP_EXEC);
-        got = 1;
-    }
-    if (p == NULL && where != 1) {
-        p = heap_caps_aligned_alloc(64, size, MALLOC_CAP_SPIRAM);
-        got = 2;
-    }
+    /* exec_mem.h: internal RAM only when it is the fast kind, PSRAM
+     * otherwise. In practice that is PSRAM, since a running Tulip has
+     * almost no internal RAM free. */
+    uint8_t *p = exec_mem_alloc(&size, where == 2, &got);
     if (p == NULL)
         return "no memory to load the program into";
     memcpy(p, d + TX_HEADER, image);
@@ -414,12 +408,7 @@ static const char *tx_load(const uint8_t *d, size_t n, int where)
         uint32_t v = rd32(p + off) + (uint32_t)(uintptr_t)p;
         memcpy(p + off, &v, 4);
     }
-    if (got == 2) {
-        esp_cache_msync(p, size, ESP_CACHE_MSYNC_FLAG_DIR_C2M
-                        | ESP_CACHE_MSYNC_FLAG_TYPE_DATA);
-        esp_cache_msync(p, size, ESP_CACHE_MSYNC_FLAG_DIR_M2C
-                        | ESP_CACHE_MSYNC_FLAG_TYPE_INST);
-    }
+    exec_mem_ready(p, size);
     X.code = p;
     X.code_size = size;
     X.code_where = got;
