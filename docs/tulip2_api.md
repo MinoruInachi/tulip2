@@ -1593,7 +1593,7 @@ a message instead of a crash. Try a program there first.
 ```python
 tulip.exclusive("demo")            # the one built into Tulip
 tulip.exclusive("game.tx")         # one you built, from a file
-tulip.exclusive("game.tx", scale=2)  # draw at half size, scaled up to fill
+tulip.exclusive("game.tx", scale=2)  # override the size it draws at
 ```
 
 The call returns the program's exit code when it ends. **Ctrl-Q** asks
@@ -1666,11 +1666,19 @@ Writing every pixel of the 1024x600 screen takes the processor about 24
 ms, so a program that redraws the whole screen each frame tops out near
 38 frames a second, and the built-in demo runs at 26.
 
-`scale=2` gives the program a screen half the size each way (512x300),
-and the display hardware enlarges it to fill the panel. That is a quarter
-of the pixels to draw. The program does not change: it sees a smaller
-`width` and `height`, and touch positions arrive in its own pixels. The
-enlarging smooths, so edges are soft rather than blocky.
+A program can ask for a smaller screen, which the display hardware
+enlarges to fill the panel. One line at the top of its source:
+
+```c
+#include "tulip_bios.h"
+TULIP_TX_SCALE(2);          /* draw 512x300; the hardware doubles it */
+```
+
+That is a quarter of the pixels to draw. Nothing else changes: the
+program sees a smaller `width` and `height`, and touch positions arrive
+in its own pixels. The enlarging smooths, so edges are soft rather than
+blocky. The number (1 to 8) is stored in the `.tx` file, so it applies
+wherever the file is run from: the prompt, the launcher, TULIP WORLD.
 
 | the demo, on the hardware | frames a second |
 |---|---|
@@ -1678,8 +1686,9 @@ enlarging smooths, so edges are soft rather than blocky.
 | `scale=2`, 512x300 | 54 |
 | `scale=3`, 341x200 | 60 |
 
-The person starting the program picks the scale. A program cannot ask
-for one itself yet.
+`tulip.exclusive(name, scale=n)` overrides what the file asks for, and
+`python3 tools/mktx.py game.c --scale 2` sets it without touching the
+source. The built-in `demo` has no file, so it takes `scale=` only.
 
 ### Building one
 

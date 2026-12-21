@@ -143,6 +143,27 @@ typedef struct tulip_bios {
     void (*log)(const char *line);
 } tulip_bios_t;
 
+/* ---- asking for a smaller screen ------------------------------------
+ * Writing every pixel of the panel costs about 24 ms a frame on the
+ * hardware. A program that says
+ *
+ *     TULIP_TX_SCALE(2);
+ *
+ * at file scope, once, is given a screen half the size each way and the
+ * display hardware enlarges it: a quarter of the pixels to draw. `width`
+ * and `height` are then the small screen's, and touches arrive in its
+ * pixels. 1 to 8. It is a note in the .tx file's header, put there by
+ * tools/mktx.py, so nobody has to remember it when starting the
+ * program; `tulip.exclusive(name, scale=n)` still overrides it. A
+ * program compiled INTO the firmware has no header and the line does
+ * nothing there. */
+#ifdef TULIP_TX
+#define TULIP_TX_SCALE(n) \
+    __asm__(".globl tulip_tx_scale\n.set tulip_tx_scale, " #n)
+#else
+#define TULIP_TX_SCALE(n) struct tulip_tx_scale_unused
+#endif
+
 /* What the firmware calls. */
 typedef int (*tulip_main_t)(const tulip_bios_t *b);
 

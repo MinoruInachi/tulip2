@@ -1465,7 +1465,7 @@ def _usb_display_poll():
         usb_display()
 
 
-def exclusive(name="demo", psram=False, scale=1):
+def exclusive(name="demo", psram=False, scale=None):
     """Run an EXCLUSIVE APP: a C program that takes the whole machine
     until it exits (docs/exec_design.md, python/exclusive.py). Returns
     its exit code. `tulip.exclusive("demo")` is the one compiled in;

@@ -652,6 +652,47 @@ def modules():
         return e.value
 
 
+# EXCLUSIVE APPS IN THE DRAWER: name ("game.tx") -> its path, as the
+# last scan found them. A .tx is not a module -- nothing imports it --
+# but it is something the launcher can start, so the scan that already
+# lists the drawer notes them on the way past rather than listing a
+# slow card a second time. The launcher files them under Yours.
+_tx_found = {}
+
+
+def tx_apps():
+    """The exclusive apps (.tx files) the last scan found, sorted."""
+    return sorted(_tx_found.keys())
+
+
+def tx_path(name):
+    """Where a .tx the launcher listed lives; the name itself if this
+    scan never saw it (a path typed at the prompt)."""
+    return _tx_found.get(name, name)
+
+
+def is_tx(name):
+    return isinstance(name, str) and name.lower().endswith(".tx")
+
+
+def _start_tx(name):
+    """Run an exclusive app. Through the HOST where there is one, which
+    keeps the radio and Bluetooth polled and, in a browser, hands the
+    program to the frame loop instead of blocking; never `import
+    tulip`, which boots a second machine."""
+    path = tx_path(name)
+    host = sys.modules.get("tulip")
+    run_ = getattr(host, "exclusive", None)
+    try:
+        if run_ is not None:
+            return run_(path)
+        import exclusive
+        return exclusive.run(path)
+    except Exception as e:           # noqa: BLE001 -- said, not raised:
+        alert("%s will not run: %s" % (name, e))   # a tap has no prompt
+        return None
+
+
 def _modules_steps():
     """modules() as a generator: it yields after each directory listing
     and after each entry it had to stat, and RETURNS the sorted names.
@@ -660,6 +701,7 @@ def _modules_steps():
     card the listing is slow and each stat is tens of milliseconds."""
     import os
     names = {}
+    found = {}
     if sys.platform in ("webassembly", "win32"):
         # frozen into the .wasm / the .exe: the same list, nothing extra
         for n in FROZEN_MODULES:
@@ -688,6 +730,10 @@ def _modules_steps():
         for e in entries:
             if hidden_name(e):
                 continue            # `._foo.py` is macOS, not a module
+            if is_tx(e):
+                if e not in found:  # the first drawer on the path wins
+                    found[e] = p.rstrip("/") + "/" + e
+                continue
             if e.endswith(".py"):
                 n = e[:-3]
             else:
@@ -716,6 +762,8 @@ def _modules_steps():
                     data = True
             if not data:
                 names[n] = True
+    _tx_found.clear()
+    _tx_found.update(found)
     return sorted(names.keys())
 
 
@@ -1590,6 +1638,8 @@ def start(name):
 
     A module only executes on FIRST import, so an app that has quit has
     to be dropped from sys.modules before it will run again."""
+    if is_tx(name):
+        return _start_tx(name)       # an exclusive app: no screen of ours
     scr = running.get(name)
     if scr is not None and not scr.multi:
         return scr.present()
@@ -1621,6 +1671,8 @@ def run(name):
 
     Takes a name or a module."""
     name = getattr(name, "__name__", name)
+    if is_tx(name):
+        return _start_tx(name)
     scr = running.get(name)
     if scr is not None and not scr.multi:
         return scr.present()
@@ -2836,6 +2888,7 @@ def _rescan_steps():
             out.append(n)
         if not known:
             yield                 # that one read a file
+    out += tx_apps()              # exclusive apps, after the Python ones
     if _scan[0] is not None and out != _scan[0] and _popup[0] is not None:
         _stale[0] = True
     _scan[0] = out
@@ -2858,7 +2911,7 @@ def launcher_names():
     """The apps the launcher lists: the last scan's, or a full scan now
     when there has not been one."""
     if _scan[0] is None:
-        _scan[0] = [n for n in modules() if is_app(n)]
+        _scan[0] = [n for n in modules() if is_app(n)] + tx_apps()
     return _scan[0]
 
 
@@ -2992,8 +3045,22 @@ def _launch_row(parent, x, y, name, kind, p):
             ico.scale = SCALE
         row.add(ico)
         ind = _px(8) + isz + _px(10)
-    row.add(surfer.label(name[:24], ind, (ROW_H - _px(12)) // 2, p.text,
-                         ROW_FACE))
+    tx = kind == "app" and is_tx(name)
+    row.add(surfer.label((name[:-3] if tx else name)[:24], ind,
+                         (ROW_H - _px(12)) // 2, p.text, ROW_FACE))
+    if tx:
+        # AN EXCLUSIVE APP WEARS A TAG, World's own orange one: tapping
+        # it takes the whole machine, which is not what the rows around
+        # it do. Measured round its word (world's pill, and its rule),
+        # the word built first and added after the plate.
+        lab = surfer.label("tx", 0, 0, surfer.rgb(255, 255, 255), FONT_SMALL)
+        pw, ph = lab.w + _px(12), lab.h + _px(4)
+        px = PANEL_W - 14 - pw - _px(8)
+        py = (ROW_H - ph) // 2
+        row.add(surfer.rect(px, py, pw, ph, surfer.rgb(196, 84, 20)))
+        lab.x_pos = px + (pw - lab.w) // 2
+        lab.y_pos = py + (ph - lab.h) // 2
+        row.add(lab)
     if kind == "folder":
         # Windows 95's arrow: the row says a cascade comes out of it.
         row.add(surfer.label(">", PANEL_W - _px(32), (ROW_H - _px(12)) // 2,

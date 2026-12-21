@@ -152,7 +152,7 @@ def _program(name):
     return data
 
 
-def run(name="demo", polls=None, psram=False, scale=1):
+def run(name="demo", polls=None, psram=False, scale=None):
     """Run the exclusive app `name` and return its exit code. Blocks
     until the program has gone; `_session` is what it does."""
     out = [None]
@@ -178,7 +178,7 @@ def live():
     return _live is not None
 
 
-def begin(name="demo", polls=None, psram=False, scale=1, done=None):
+def begin(name="demo", polls=None, psram=False, scale=None, done=None):
     """Start `name` and return at once. The host must call pump() every
     frame until live() is False. `done(code)` is called at the end."""
     global _live
@@ -237,6 +237,8 @@ def _session(name, polls, psram, scale, wait_ms, out):
     PSRAM even when it would fit internal RAM, which is how running
     code from PSRAM gets tested.
 
+    `scale` None is what the program asked for itself (TULIP_TX_SCALE
+    in its source, kept in the .tx header), and a number overrides that.
     `scale` above 1 gives the program a screen that many times smaller
     each way, which the display hardware enlarges to fill the panel:
     `scale=2` is a quarter of the pixels to draw. The program draws into
@@ -291,7 +293,12 @@ def _session(name, polls, psram, scale, wait_ms, out):
         # WHERE IT DRAWS: the panel's own buffers when surfer can hand
         # them over (direct mode), which costs a frame no copy at all;
         # otherwise an image behind a sprite, which costs one.
-        scale = max(1, int(scale))
+        if scale is None:
+            # the program's own wish, out of the file's header
+            scale = 1
+            if not isinstance(program, str) and len(program) >= 28:
+                scale = program[24]
+        scale = min(8, max(1, int(scale)))
         direct = hasattr(surfer, "direct") and surfer.direct(True)
         if direct and scale == 1:
             target = (W, H)
