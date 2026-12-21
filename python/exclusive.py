@@ -1,0 +1,297 @@
+"""exclusive.py -- running an EXCLUSIVE APP (docs/exec_design.md).
+
+    tulip.exclusive("demo")
+
+An exclusive app is a C program that takes the whole machine until it
+exits: no task bar, no other app, no compositor. `drivers/exec.c` runs
+it on a thread of its own and `drivers/tulip_bios.h` is everything it
+may call. This module is the MicroPython half, the part that is the
+"system" the program asks things of:
+
+  - THE TAKEOVER. The host loop is one Python call deep in here for as
+    long as the program runs, so nothing else is called: every other
+    app is suspended exactly as it is when it is in the background, by
+    its frame not running. AMY is reset to a silent synth with every
+    oscillator free, which is what the program is promised.
+  - THE FRAME. The program draws a whole screen and calls present();
+    that arrives here, where it is `surfer.direct_tick()` -- the flip,
+    the wait for the panel, the window's event pump on a desktop --
+    and then this frame's keys, pads and touches are written into the
+    program's snapshot before it runs on.
+  - THE RETURN. AMY is reset again, its own standing synths are put
+    back, `synth.resync()` rebuilds every app's instruments and
+    patterns from the registry (the path AMY's overload reset already
+    uses), and the screen that was up is repainted.
+
+THE PROGRAM DRAWS STRAIGHT INTO THE PANEL'S BUFFERS where surfer can
+hand them over (`surfer.direct`, its direct mode): no compositor and no
+copy, and a different buffer every frame, which is why a program must
+read `b->fb` again after each present(). Where surfer cannot, the
+program draws into an image behind a full-screen sprite instead and a
+frame costs one screen copy; the program cannot tell which it got.
+
+A PROGRAM THAT STOPS PRESENTING is not left with the machine. ctrl-Q
+asks it to leave (should_exit() turns true); one that has not gone
+`GRACE_MS` later, or that has presented nothing for `HUNG_MS`, is
+stopped. On the device that is a task deleted. On a desktop a thread
+running somebody's loop cannot safely be killed, so there the polite
+stop is the only one and a program that never calls the BIOS again
+keeps the window: say so rather than pretend.
+"""
+
+import time
+
+import surfer
+
+GRACE_MS = 1500          # between asking and stopping
+HUNG_MS = 2000           # no present() for this long: start looking for ^Q
+WAIT_MS = 100            # one wait for the program, so the polls keep turning
+
+# what a reset to "a silent synth, every oscillator free" is: amy's own
+# overload reset, by number, since `amy` names them and this module must
+# not care whether the package is importable
+_RESET = 131072 | 8192 | 4096    # RESET_ALL_NOTES | RESET_ALL_OSCS | RESET_SEQUENCER
+
+_KEYS = None             # surfer.KEY_* -> TULIP_KEY_*, built on first use
+_PADS = None             # (surfer mask, in dpad?, TULIP_PAD_*)
+
+
+def _maps():
+    global _KEYS, _PADS
+    if _KEYS is not None:
+        return
+    base = 0x110000
+    names = ("LEFT", "RIGHT", "UP", "DOWN", "PGUP", "PGDN", "HOME", "END",
+             "BACKSPACE", "DELETE", "ENTER", "ESC")
+    _KEYS = {}
+    for i, n in enumerate(names):
+        k = getattr(surfer, "KEY_" + n, None)
+        if k is not None:
+            _KEYS[k] = base + i
+    _PADS = []
+    for i, n in enumerate(("UP", "DOWN", "LEFT", "RIGHT")):
+        _PADS.append((getattr(surfer, "DPAD_" + n), True, 1 << i))
+    for i, n in enumerate(("A", "B", "X", "Y", "L", "R", "START", "SELECT")):
+        _PADS.append((getattr(surfer, "BTN_" + n), False, 0x10 << i))
+
+
+def supported():
+    """Can this build run one at all?"""
+    try:
+        import c_exec
+    except ImportError:
+        return False
+    return c_exec.supported()
+
+
+def programs():
+    """The programs compiled into this build."""
+    import c_exec
+    return c_exec.programs()
+
+
+def _input(c_exec, pads, state):
+    """This frame's input into the program's snapshot. Only ever called
+    while the program is blocked in present(). Returns True on ctrl-Q."""
+    quit_ = False
+    for ev in surfer.keys():
+        kind, text = ev[0], ev[1]
+        shift = ev[2] if len(ev) > 2 else False
+        ctrl = ev[3] if len(ev) > 3 else False
+        mods = (1 if shift else 0) | (2 if ctrl else 0)
+        if kind == surfer.KEY_TEXT:
+            if text == "\x11":               # ctrl-Q, the machine's quit key
+                quit_ = True
+                continue
+            for ch in text:
+                c_exec.key(ord(ch), mods)
+        else:
+            code = _KEYS.get(kind)
+            if code is not None:
+                c_exec.key(code, mods)
+    for i, p in enumerate(pads):
+        d, b = p.dpad, p.buttons
+        bits = 0
+        if d or b:
+            for mask, is_dpad, out in _PADS:
+                if (d if is_dpad else b) & mask:
+                    bits |= out
+        sticks = (int(p.lx * 32767), int(p.ly * 32767),
+                  int(p.rx * 32767), int(p.ry * 32767))
+        cur = (bits,) + sticks
+        if state[i] != cur:                  # a resting pad costs nothing
+            state[i] = cur
+            c_exec.pad(i, bits, sticks[0], sticks[1], sticks[2], sticks[3])
+    c_exec.touches(surfer.touches())
+    return quit_
+
+
+def _program(name):
+    """What c_exec.start() takes for `name`: the name itself when it is
+    one compiled in, the bytes of the file when it is a .tx."""
+    import c_exec
+    if not name.endswith(".tx"):
+        if name in c_exec.programs():
+            return name
+        name = name + ".tx"
+    try:
+        with open(name, "rb") as f:
+            data = f.read()
+    except OSError:
+        raise OSError("no program called %s" % name)
+    import binascii
+    if len(data) < 32 or data[:4] != b"TTX1":
+        raise ValueError("%s is not a .tx file" % name)
+    want = int.from_bytes(data[28:32], "little")
+    if binascii.crc32(data[32:]) & 0xffffffff != want:
+        raise ValueError("%s is damaged (checksum)" % name)
+    return data
+
+
+def run(name="demo", polls=None, psram=False):
+    """Run the exclusive app `name` and return its exit code.
+
+    `name` is a program compiled into this build (`programs()`) or a
+    .tx file built by tools/mktx.py. `psram=True` loads a file into
+    PSRAM even when it would fit internal RAM, which is how running
+    code from PSRAM gets tested.
+
+    `polls` is a callable the host loop gives so the machine's own
+    housekeeping (the radio, Bluetooth, MIDI) keeps turning while the
+    program has the screen. Blocks until the program has gone and the
+    machine is back as it was."""
+    import c_exec
+    if not c_exec.supported():
+        raise OSError("exclusive apps do not run on this build yet")
+    try:
+        import synth
+    except ImportError:
+        synth = None
+    try:
+        import ui
+        W, H = ui.W, ui.H
+    except ImportError:
+        ui = None
+        W, H = surfer.screen().w, surfer.screen().h
+    _maps()
+    program = _program(name)
+
+    img = spr = None
+    direct = False
+    send = synth.amy.send if synth is not None else None
+    lines = []
+    code = None
+    # MIDI IN STOPS PLAYING AMY while the program has it. The reset just
+    # below forgets the synths a keyboard would play, and a note for a
+    # synth that is not there is a line printed from the audio path --
+    # on the device, a dropout. Put back as found on the way out.
+    try:
+        import midi
+        ports = [(p, midi.to_synth(p)) for p in (midi.TRS, midi.USB,
+                                                 midi.LOCAL, midi.BLE)]
+        for p, _on in ports:
+            midi.to_synth(p, False)
+    except Exception:
+        midi, ports = None, []
+    try:
+        if send is not None:
+            send(reset=_RESET)
+        # Drop what was typed to get here (the Enter of the prompt, the
+        # tap on the launcher): it is not the program's.
+        surfer.tick()
+        surfer.keys()
+
+        # WHERE IT DRAWS: the panel's own buffers when surfer can hand
+        # them over (direct mode), which costs a frame no copy at all;
+        # otherwise an image behind a sprite, which costs one.
+        direct = hasattr(surfer, "direct") and surfer.direct(True)
+        if direct:
+            target = (W, H)
+        else:
+            img = surfer.image_new(W, H, 0)
+            spr = surfer.sprite(img, 0, 0)
+            surfer.screen().add(spr)
+            target = img
+
+        pads = [surfer.pad(i) for i in range(4)]
+        state = [None] * 4
+        asked = None             # when ctrl-Q was pressed
+        last = time.ticks_ms()   # the last present()
+        c_exec.start(program, target, 2 if psram else 0)
+        program = None           # the driver has its own copy
+        while True:
+            req = c_exec.wait(WAIT_MS)
+            now = time.ticks_ms()
+            if req == c_exec.EXIT:
+                break
+            if req == c_exec.PRESENT:
+                if direct:
+                    alive = surfer.direct_tick()
+                    c_exec.frame()           # its next buffer
+                else:
+                    img.flush()
+                    spr.damage()
+                    alive = surfer.tick()
+                if not alive:                # the window was closed
+                    asked = asked or now
+                    c_exec.ask_exit()
+                if _input(c_exec, pads, state) and asked is None:
+                    asked = now
+                    c_exec.ask_exit()
+                last = now
+                c_exec.ack()
+            elif req == c_exec.LOG:
+                lines.append(c_exec.text())
+                c_exec.ack()
+            elif time.ticks_diff(now, last) > HUNG_MS:
+                # It has stopped presenting. Nobody is reading the keys,
+                # so read them here, for the one that means "get me out".
+                surfer.tick()
+                for ev in surfer.keys():
+                    if ev[0] == surfer.KEY_TEXT and ev[1] == "\x11":
+                        asked = asked or now
+                        c_exec.ask_exit()
+            if polls is not None:
+                polls()
+            if asked is not None and time.ticks_diff(now, asked) > GRACE_MS:
+                if c_exec.kill():
+                    lines.append("%s: stopped" % name)
+                    break
+                if time.ticks_diff(now, asked) > 4 * GRACE_MS:
+                    asked = now          # still there; say so once a while
+                    print("exclusive: %s is not answering" % name)
+    except BaseException:
+        # ^C at the terminal, or anything of ours going wrong: the
+        # program must not be left running under a machine that thinks
+        # it has gone.
+        deadline = time.ticks_add(time.ticks_ms(), 3000)
+        while not c_exec.kill():
+            c_exec.wait(20)
+            if time.ticks_diff(time.ticks_ms(), deadline) > 0:
+                break
+        raise
+    finally:
+        if not c_exec.running():
+            code = c_exec.finish()
+        # the sound first, so nothing the program left ringing outlasts it
+        if send is not None:
+            send(reset=_RESET)
+            c_exec.amy_defaults()
+            try:
+                synth.resync()
+            except Exception as e:
+                print("exclusive: sound not restored:", e)
+        for p, on in ports:
+            midi.to_synth(p, on)
+        if direct:
+            surfer.direct(False)         # damages the whole screen
+        if spr is not None:
+            # sprites before images: a sprite that outlives its image
+            # draws freed memory (art.py's rule)
+            spr.destroy()
+            if not c_exec.running():
+                img.destroy()            # ...and never under a live program
+        surfer.keys()                    # nothing typed in there is ours
+        for s in lines:
+            print(s)
+    return code

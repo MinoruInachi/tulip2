@@ -1465,6 +1465,27 @@ def _usb_display_poll():
         usb_display()
 
 
+def exclusive(name="demo", psram=False):
+    """Run an EXCLUSIVE APP: a C program that takes the whole machine
+    until it exits (docs/exec_design.md, python/exclusive.py). Returns
+    its exit code. `tulip.exclusive("demo")` is the one compiled in;
+    `tulip.exclusive("game.tx")` loads one built by tools/mktx.py.
+
+    Not `tulip.exec`, which is what the design first called it: a module
+    attribute named `exec` shadows the builtin for every line of this
+    file, and the prompt is built on that builtin."""
+    import exclusive as _x
+
+    def polls():
+        # the radio and Bluetooth keep turning (a Bluetooth keyboard has
+        # to be able to reconnect, and to reach ctrl-Q); nothing that
+        # could call into another app's code does
+        wifi.poll()
+        bt.poll()
+        clock.poll()
+    return _x.run(name, polls, psram)
+
+
 def screenshot(path=None, app=False, max_w=None, max_h=None, replace=False):
     """Save a PNG of the screen. Returns the path it wrote.
 

@@ -1,0 +1,853 @@
+/* exec.c -- `c_exec`: running an EXCLUSIVE APP (docs/exec_design.md).
+ *
+ * An exclusive app is a C program that owns the machine until it exits.
+ * This file is the half of that which has to be C: the program's own
+ * thread, the BIOS table it is handed (drivers/tulip_bios.h), and the
+ * handshake with the MicroPython task that is waiting on it.
+ * python/exclusive.py is the other half -- the takeover, the frame it
+ * presents, the input it brings in, and putting the machine back.
+ *
+ * THE PROGRAM RUNS ON A THREAD OF ITS OWN and the MicroPython task
+ * SERVES it. That is the DOS arrangement: the program loops, and when
+ * it wants something only the system can do it asks and waits. Three
+ * things follow from the split:
+ *
+ *   - present() can be Python. Showing a frame is `img.flush()`,
+ *     `sprite.damage()` and `surfer.tick()`, which already exist, pump
+ *     the window on a desktop and read the keyboard everywhere. The
+ *     program blocks in present() while the MicroPython task does it.
+ *   - the input the program reads is a SNAPSHOT taken during that
+ *     service, written while the program is blocked. Nothing here is
+ *     shared between two running threads, so nothing here is locked.
+ *   - a program that hangs is one that stopped asking, which the
+ *     waiting side can see (wait() times out) and act on.
+ *
+ * WHAT A PROGRAM IS: a function compiled into the firmware and named
+ * in `builtins[]` below, or a .tx FILE built on a computer by
+ * tools/mktx.py and loaded here (device only; see tx_load). Both are
+ * handed the same table and neither can tell which it is.
+ *
+ * THREADS: FreeRTOS on the device, pthreads on macOS and Linux. Web has
+ * no threads and Windows is not wired yet; there supported() is False
+ * and start() says so. (The design's answer for those is the
+ * interpreter, which needs no thread at all.)
+ */
+#include <stdint.h>
+#include <string.h>
+#include <stdlib.h>
+
+#include "py/runtime.h"
+#include "py/mphal.h"
+#include "py/mpthread.h"
+
+#include "tulip_bios.h"
+#include "amy.h"
+#include "surfer.h"
+
+#if defined(ESP_PLATFORM)
+#define EXEC_RTOS 1
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
+#include "esp_timer.h"
+#include "esp_heap_caps.h"
+#include "esp_cache.h"
+#elif !defined(__EMSCRIPTEN__) && !defined(_WIN32)
+#define EXEC_PTHREAD 1
+#include <pthread.h>
+#include <time.h>
+#include <errno.h>
+#endif
+
+#ifndef EXEC_RTOS
+#define EXEC_RTOS 0
+#endif
+#ifndef EXEC_PTHREAD
+#define EXEC_PTHREAD 0
+#endif
+#define EXEC_HAVE (EXEC_RTOS || EXEC_PTHREAD)
+
+/* what the program is asking for; wait() hands these to Python */
+enum { REQ_NONE = 0, REQ_PRESENT = 1, REQ_EXIT = 2, REQ_LOG = 3 };
+enum { ST_IDLE = 0, ST_RUNNING = 1, ST_DONE = 2 };
+
+#define KEYS_N    64
+#define TOUCH_N   10
+#define ALLOCS_N  64
+
+/* ---- the programs compiled in ------------------------------------- */
+extern int tx_demo_main(const tulip_bios_t *b);
+
+static const struct { const char *name; tulip_main_t entry; } builtins[] = {
+    { "demo", tx_demo_main },
+};
+#define BUILTINS_N ((int)(sizeof(builtins) / sizeof(builtins[0])))
+
+static struct {
+    volatile int state;
+    volatile int req;
+    volatile int kill;          /* the program is to stop at its next call */
+    volatile int want_exit;     /* the person asked; should_exit() says so */
+    volatile int in_bios;       /* inside a call that may hold a lock */
+    int exit_code;
+    tulip_main_t entry;
+    tulip_bios_t bios;
+
+    tulip_key_t keys[KEYS_N];
+    int key_r, key_w;
+    tulip_pad_t pads[4];
+    tulip_touch_t touch[TOUCH_N];
+    int ntouch;
+
+    void *allocs[ALLOCS_N];
+    char text[200];
+    void *code;                 /* a loaded program's memory, or NULL */
+    uint32_t code_size;
+    int code_where;             /* 0 compiled in, 1 internal RAM, 2 PSRAM */
+
+#if EXEC_RTOS
+    TaskHandle_t task;
+    SemaphoreHandle_t s_req, s_ack;
+#elif EXEC_PTHREAD
+    pthread_t thread;
+    int joined;
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    int req_ready, ack_ready;
+#endif
+} X;
+
+/* ---- the two semaphores, per platform ------------------------------ */
+#if EXEC_RTOS
+
+static void give_req(void) { xSemaphoreGive(X.s_req); }
+static void give_ack(void) { xSemaphoreGive(X.s_ack); }
+static void take_ack(void) { xSemaphoreTake(X.s_ack, portMAX_DELAY); }
+static int take_req(int ms)
+{
+    TickType_t t = pdMS_TO_TICKS(ms);
+    if (ms > 0 && t == 0)
+        t = 1;
+    return xSemaphoreTake(X.s_req, t) == pdTRUE;
+}
+static void thread_end(void) { vTaskDelete(NULL); for (;;) { } }
+static uint32_t now_us(void) { return (uint32_t)esp_timer_get_time(); }
+
+#elif EXEC_PTHREAD
+
+static void give_req(void)
+{
+    pthread_mutex_lock(&X.mu);
+    X.req_ready = 1;
+    pthread_cond_broadcast(&X.cv);
+    pthread_mutex_unlock(&X.mu);
+}
+static void give_ack(void)
+{
+    pthread_mutex_lock(&X.mu);
+    X.ack_ready = 1;
+    pthread_cond_broadcast(&X.cv);
+    pthread_mutex_unlock(&X.mu);
+}
+static void take_ack(void)
+{
+    pthread_mutex_lock(&X.mu);
+    while (!X.ack_ready)
+        pthread_cond_wait(&X.cv, &X.mu);
+    X.ack_ready = 0;
+    pthread_mutex_unlock(&X.mu);
+}
+static int take_req(int ms)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_sec += ms / 1000;
+    ts.tv_nsec += (long)(ms % 1000) * 1000000L;
+    if (ts.tv_nsec >= 1000000000L) {
+        ts.tv_sec += 1;
+        ts.tv_nsec -= 1000000000L;
+    }
+    int got = 0;
+    pthread_mutex_lock(&X.mu);
+    while (!X.req_ready) {
+        if (pthread_cond_timedwait(&X.cv, &X.mu, &ts) == ETIMEDOUT)
+            break;
+    }
+    if (X.req_ready) {
+        X.req_ready = 0;
+        got = 1;
+    }
+    pthread_mutex_unlock(&X.mu);
+    return got;
+}
+static void thread_end(void) { pthread_exit(NULL); }
+static uint32_t now_us(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)((uint64_t)ts.tv_sec * 1000000u + ts.tv_nsec / 1000);
+}
+
+#endif
+
+/* ---- the program's side -------------------------------------------- */
+#if EXEC_HAVE
+
+/* The one way a program's thread ends, whether it returned, called
+ * exit() or was told to stop. Never returns. */
+static void leave(int code)
+{
+    X.exit_code = code;
+    X.state = ST_DONE;
+    X.req = REQ_EXIT;
+    give_req();
+    thread_end();
+}
+
+/* Ask the MicroPython task for something and wait for it. */
+static void request(int code)
+{
+    X.in_bios = 1;
+    X.req = code;
+    give_req();
+    take_ack();
+    X.in_bios = 0;
+    if (X.kill)
+        leave(-1);
+}
+
+static void b_present(void) { request(REQ_PRESENT); }
+
+static int32_t b_key(tulip_key_t *out)
+{
+    if (X.key_r == X.key_w)
+        return 0;
+    if (out)
+        *out = X.keys[X.key_r];
+    X.key_r = (X.key_r + 1) % KEYS_N;
+    return 1;
+}
+
+static void b_pad(int32_t slot, tulip_pad_t *out)
+{
+    if (!out)
+        return;
+    if (slot < 0 || slot > 3) {
+        memset(out, 0, sizeof(*out));
+        return;
+    }
+    *out = X.pads[slot];
+}
+
+static int32_t b_touches(tulip_touch_t *out, int32_t max)
+{
+    int n = X.ntouch < max ? X.ntouch : max;
+    if (n < 0 || !out)
+        return 0;
+    memcpy(out, X.touch, (size_t)n * sizeof(tulip_touch_t));
+    return n;
+}
+
+static void b_amy(const char *wire)
+{
+    /* amy_add_message wants a buffer it may write to, and takes a lock
+     * of its own: in_bios is what keeps a forced stop from landing
+     * while that lock is held. */
+    char buf[256];
+    size_t n = wire ? strlen(wire) : 0;
+    if (n == 0 || n >= sizeof(buf))
+        return;
+    memcpy(buf, wire, n + 1);
+    X.in_bios = 1;
+    amy_add_message(buf);
+    X.in_bios = 0;
+    if (X.kill)
+        leave(-1);
+}
+
+static uint32_t b_amy_ms(void) { return amy_sysclock(); }
+static uint32_t b_micros(void) { return now_us(); }
+static uint32_t b_millis(void) { return now_us() / 1000u; }
+
+static void *b_alloc(uint32_t bytes)
+{
+    for (int i = 0; i < ALLOCS_N; i++) {
+        if (X.allocs[i] == NULL) {
+            void *p;
+#if EXEC_RTOS
+            p = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
+            if (p == NULL)
+                p = malloc(bytes);
+#else
+            p = malloc(bytes);
+#endif
+            X.allocs[i] = p;
+            return p;
+        }
+    }
+    return NULL;                    /* the table of them is full */
+}
+
+static void b_release(void *p)
+{
+    if (p == NULL)
+        return;
+    for (int i = 0; i < ALLOCS_N; i++) {
+        if (X.allocs[i] == p) {
+            X.allocs[i] = NULL;
+            free(p);
+            return;
+        }
+    }
+}
+
+static int32_t b_should_exit(void) { return X.want_exit || X.kill; }
+static void b_exit(int32_t code) { leave(code); }
+
+static void b_log(const char *line)
+{
+    size_t n = line ? strlen(line) : 0;
+    if (n >= sizeof(X.text))
+        n = sizeof(X.text) - 1;
+    memcpy(X.text, line ? line : "", n);
+    X.text[n] = 0;
+    request(REQ_LOG);
+}
+
+#if EXEC_RTOS
+static void program_thread(void *arg)
+{
+    (void)arg;
+    leave(X.entry(&X.bios));
+}
+#elif EXEC_PTHREAD
+static void *program_thread(void *arg)
+{
+    (void)arg;
+    leave(X.entry(&X.bios));
+    return NULL;
+}
+#endif
+
+#endif /* EXEC_HAVE */
+
+/* ---- a program from a file ------------------------------------------
+ *
+ * tools/mktx.py's format: a 32-byte header, one position-independent
+ * image, and a list of the words in it that hold an address. Loading is
+ * a copy, a zeroed tail, and adding the load address to each of those
+ * words. Nothing is looked up by name: the program reaches the machine
+ * through the BIOS table it is handed and through nothing else.
+ *
+ * WHERE IT GOES. Internal executable RAM first (MALLOC_CAP_EXEC, what
+ * the on-device compiler uses), which is small. PSRAM second, or first
+ * when asked: IDF's protection setup leaves that range executable and
+ * its XIP option runs the whole firmware from it, so it should work --
+ * and as of 2026-12-20 NOBODY HAS RUN IT. What is unproven is the cache:
+ * the copy went through the data cache and the fetch comes through the
+ * instruction cache, so the bytes are written back and the range
+ * invalidated before the jump. If those two calls are the wrong pair
+ * the symptom is an illegal-instruction reset on the first call.
+ */
+#define TX_HEADER   32
+#define TX_MAX_MEM  (8u * 1024u * 1024u)
+
+static inline uint32_t rd32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16)
+           | ((uint32_t)p[3] << 24);
+}
+
+/* Checks a .tx and says why not; NULL when it is sound. */
+__attribute__((unused)) static const char *tx_check(const uint8_t *d, size_t n)
+{
+    if (n < TX_HEADER || memcmp(d, "TTX1", 4) != 0)
+        return "not a .tx file";
+    uint32_t major = d[4] | (d[5] << 8), minor = d[6] | (d[7] << 8);
+    uint32_t image = rd32(d + 8), mem = rd32(d + 12), entry = rd32(d + 16);
+    uint32_t nrel = rd32(d + 20);
+    if (major != TULIP_BIOS_MAJOR)
+        return "built for a different Tulip BIOS";
+    if (minor > TULIP_BIOS_MINOR)
+        return "built for a newer Tulip: update this one";
+    if (image == 0 || (image & 3) || mem < image || mem > TX_MAX_MEM
+        || entry >= image || nrel > image / 4
+        || (size_t)TX_HEADER + image + (size_t)nrel * 4 != n)
+        return "damaged .tx file";
+    const uint8_t *rel = d + TX_HEADER + image;
+    for (uint32_t i = 0; i < nrel; i++) {
+        uint32_t off = rd32(rel + i * 4);
+        if (off > image - 4 || rd32(d + TX_HEADER + off) > mem)
+            return "damaged .tx file";
+    }
+    return NULL;
+}
+
+#if EXEC_RTOS
+/* -> NULL, or a sentence. On success X.code / code_size / code_where /
+ * entry are set. `where`: 0 wherever it fits, 1 internal only, 2 PSRAM. */
+static const char *tx_load(const uint8_t *d, size_t n, int where)
+{
+    const char *bad = tx_check(d, n);
+    if (bad)
+        return bad;
+    uint32_t image = rd32(d + 8), mem = rd32(d + 12), entry = rd32(d + 16);
+    uint32_t nrel = rd32(d + 20);
+    uint32_t size = (mem + 63u) & ~63u;
+    uint8_t *p = NULL;
+    int got = 0;
+    if (where != 2) {
+        p = heap_caps_malloc(size, MALLOC_CAP_EXEC);
+        got = 1;
+    }
+    if (p == NULL && where != 1) {
+        p = heap_caps_aligned_alloc(64, size, MALLOC_CAP_SPIRAM);
+        got = 2;
+    }
+    if (p == NULL)
+        return "no memory to load the program into";
+    memcpy(p, d + TX_HEADER, image);
+    memset(p + image, 0, size - image);
+    const uint8_t *rel = d + TX_HEADER + image;
+    for (uint32_t i = 0; i < nrel; i++) {
+        uint32_t off = rd32(rel + i * 4);
+        uint32_t v = rd32(p + off) + (uint32_t)(uintptr_t)p;
+        memcpy(p + off, &v, 4);
+    }
+    if (got == 2) {
+        esp_cache_msync(p, size, ESP_CACHE_MSYNC_FLAG_DIR_C2M
+                        | ESP_CACHE_MSYNC_FLAG_TYPE_DATA);
+        esp_cache_msync(p, size, ESP_CACHE_MSYNC_FLAG_DIR_M2C
+                        | ESP_CACHE_MSYNC_FLAG_TYPE_INST);
+    }
+    X.code = p;
+    X.code_size = size;
+    X.code_where = got;
+    X.entry = (tulip_main_t)(uintptr_t)(p + entry);
+    return NULL;
+}
+#endif
+
+/* ---- what Python calls ---------------------------------------------- */
+
+static mp_obj_t c_exec_supported(void)
+{
+    return mp_obj_new_bool(EXEC_HAVE);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_exec_supported_obj, c_exec_supported);
+
+static mp_obj_t c_exec_programs(void)
+{
+    mp_obj_t t[BUILTINS_N];
+    for (int i = 0; i < BUILTINS_N; i++)
+        t[i] = mp_obj_new_str(builtins[i].name, strlen(builtins[i].name));
+    return mp_obj_new_tuple(BUILTINS_N, t);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_exec_programs_obj, c_exec_programs);
+
+/* c_exec.start(program, target[, where]) -- run a program, drawing into
+ * `target`: (w, h) for surfer's direct mode, or a surfer Image (anything
+ * with the buffer protocol and .w/.h/.stride). `program` is the NAME of one compiled in, or the
+ * BYTES of a .tx file (copied; the caller may drop them). `where`
+ * picks a loaded program's memory: 0 wherever it fits, 1 internal RAM
+ * only, 2 PSRAM. The caller keeps the image alive until finish(). */
+static mp_obj_t c_exec_start(size_t n_args, const mp_obj_t *args)
+{
+    mp_obj_t name_in = args[0], img = args[1];
+    int where = n_args > 2 ? mp_obj_get_int(args[2]) : 0;
+    (void)where;
+#if !EXEC_HAVE
+    (void)name_in; (void)img;
+    mp_raise_msg(&mp_type_OSError,
+                 MP_ERROR_TEXT("exclusive apps do not run on this build yet"));
+#else
+    if (X.state != ST_IDLE)
+        mp_raise_msg(&mp_type_OSError,
+                     MP_ERROR_TEXT("an exclusive app is already running"));
+    /* a NAME is a program compiled in; BYTES are a .tx file's contents */
+    tulip_main_t entry = NULL;
+    mp_buffer_info_t file = { NULL, 0, 0 };
+    if (mp_obj_is_str(name_in)) {
+        const char *name = mp_obj_str_get_str(name_in);
+        for (int i = 0; i < BUILTINS_N; i++)
+            if (strcmp(builtins[i].name, name) == 0)
+                entry = builtins[i].entry;
+        if (entry == NULL)
+            mp_raise_msg(&mp_type_ValueError, MP_ERROR_TEXT("no such program"));
+    } else {
+        mp_get_buffer_raise(name_in, &file, MP_BUFFER_READ);
+        const char *bad = tx_check(file.buf, file.len);
+        if (bad)
+            mp_raise_msg_varg(&mp_type_ValueError, MP_ERROR_TEXT("%s"), bad);
+#if !EXEC_RTOS
+        /* RISC-V code. Here it wants the interpreter the design
+         * describes, and that is not built. */
+        mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT(
+            "a .tx file runs on a Tulip board; this build cannot run one yet"));
+#endif
+    }
+
+    /* WHERE IT DRAWS. A (w, h) tuple is surfer's direct mode, which the
+     * caller has already switched on: the panel's own buffer, a new one
+     * every frame (frame() below). Anything else is an image the caller
+     * shows behind a sprite, for a backend with no direct mode. */
+    void *fb;
+    int w, h;
+    int32_t stride;
+    if (mp_obj_is_type(img, &mp_type_tuple)) {
+        size_t tn;
+        mp_obj_t *t;
+        mp_obj_get_array(img, &tn, &t);
+        if (tn != 2)
+            mp_raise_msg(&mp_type_ValueError, MP_ERROR_TEXT("want (w, h)"));
+        w = mp_obj_get_int(t[0]);
+        h = mp_obj_get_int(t[1]);
+        fb = surf_direct_fb(&stride);
+        if (fb == NULL)
+            mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("direct mode is not on"));
+    } else {
+        mp_buffer_info_t buf;
+        mp_get_buffer_raise(img, &buf, MP_BUFFER_WRITE);
+        w = mp_obj_get_int(mp_load_attr(img, MP_QSTR_w));
+        h = mp_obj_get_int(mp_load_attr(img, MP_QSTR_h));
+        stride = mp_obj_get_int(mp_load_attr(img, MP_QSTR_stride));
+        fb = buf.buf;
+        if (w > 0 && h > 0 && (size_t)stride * h > buf.len)
+            mp_raise_msg(&mp_type_ValueError, MP_ERROR_TEXT("bad image"));
+    }
+    if (w <= 0 || h <= 0 || stride < w * 2)
+        mp_raise_msg(&mp_type_ValueError, MP_ERROR_TEXT("bad image"));
+
+#if EXEC_RTOS
+    if (X.s_req == NULL) {
+        X.s_req = xSemaphoreCreateBinary();
+        X.s_ack = xSemaphoreCreateBinary();
+    }
+    xSemaphoreTake(X.s_req, 0);         /* nothing left over from last time */
+    xSemaphoreTake(X.s_ack, 0);
+#elif EXEC_PTHREAD
+    static int made;
+    if (!made) {
+        pthread_mutex_init(&X.mu, NULL);
+        pthread_cond_init(&X.cv, NULL);
+        made = 1;
+    }
+    X.req_ready = X.ack_ready = 0;
+    X.joined = 0;
+#endif
+
+    X.req = REQ_NONE;
+    X.kill = X.want_exit = X.in_bios = 0;
+    X.exit_code = 0;
+    X.key_r = X.key_w = 0;
+    X.ntouch = 0;
+    memset(X.pads, 0, sizeof(X.pads));
+    memset(X.allocs, 0, sizeof(X.allocs));
+    X.text[0] = 0;
+    X.entry = entry;
+    X.code = NULL;
+    X.code_size = 0;
+    X.code_where = 0;
+#if EXEC_RTOS
+    if (file.buf != NULL) {
+        const char *bad = tx_load(file.buf, file.len, where);
+        if (bad)
+            mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("%s"), bad);
+    }
+#endif
+
+    tulip_bios_t *b = &X.bios;
+    memset(b, 0, sizeof(*b));
+    b->version = TULIP_BIOS_VERSION;
+    b->size = sizeof(*b);
+    b->fb = (uint16_t *)fb;
+    b->width = w;
+    b->height = h;
+    b->stride = stride;
+    b->present = b_present;
+    b->key = b_key;
+    b->pad = b_pad;
+    b->touches = b_touches;
+    b->amy = b_amy;
+    b->amy_ms = b_amy_ms;
+    b->millis = b_millis;
+    b->micros = b_micros;
+    b->alloc = b_alloc;
+    b->release = b_release;
+    b->should_exit = b_should_exit;
+    b->exit = b_exit;
+    b->log = b_log;
+
+    X.state = ST_RUNNING;
+#if EXEC_RTOS
+    /* The MicroPython task's own core and priority: while it waits the
+     * program has the core, and while it serves the program is blocked,
+     * so the two never compete. */
+    if (xTaskCreatePinnedToCore(program_thread, "tulip_tx", 16384, NULL,
+                                uxTaskPriorityGet(NULL), &X.task,
+                                xPortGetCoreID()) != pdPASS) {
+        X.state = ST_IDLE;
+        if (X.code != NULL) {
+            heap_caps_free(X.code);
+            X.code = NULL;
+        }
+        mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("no task for the program"));
+    }
+#elif EXEC_PTHREAD
+    if (pthread_create(&X.thread, NULL, program_thread, NULL) != 0) {
+        X.state = ST_IDLE;
+        mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("no thread for the program"));
+    }
+#endif
+    return mp_const_none;
+#endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_exec_start_obj, 2, 3, c_exec_start);
+
+/* c_exec.wait(ms) -> what the program wants: 0 nothing yet, 1 a frame
+ * presented, 2 it has ended, 3 a line for the console (text()). */
+static mp_obj_t c_exec_wait(mp_obj_t ms_in)
+{
+    int ms = mp_obj_get_int(ms_in);
+    if (X.state == ST_IDLE)
+        return MP_OBJ_NEW_SMALL_INT(REQ_EXIT);
+    /* Without the GIL: on the device a Bluetooth keyboard's reports are
+     * Python, and they would wait out the whole of the program's frame. */
+#if EXEC_HAVE
+    MP_THREAD_GIL_EXIT();
+    int got = take_req(ms);
+    MP_THREAD_GIL_ENTER();
+#else
+    int got = 0;
+    (void)ms;
+#endif
+    return MP_OBJ_NEW_SMALL_INT(got ? X.req : REQ_NONE);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_exec_wait_obj, c_exec_wait);
+
+/* c_exec.ack() -- the request is served; the program runs on. */
+static mp_obj_t c_exec_ack(void)
+{
+#if EXEC_HAVE
+    if (X.state == ST_RUNNING)
+        give_ack();
+#endif
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_exec_ack_obj, c_exec_ack);
+
+static mp_obj_t c_exec_text(void)
+{
+    return mp_obj_new_str(X.text, strlen(X.text));
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_exec_text_obj, c_exec_text);
+
+/* The three below write the program's input. ONLY between wait()
+ * returning a request and ack(): the program is blocked then, which is
+ * the whole of the locking. */
+static mp_obj_t c_exec_key(mp_obj_t code_in, mp_obj_t mods_in)
+{
+    int next = (X.key_w + 1) % KEYS_N;
+    if (next != X.key_r) {              /* full: the newest is dropped */
+        X.keys[X.key_w].code = (uint32_t)mp_obj_get_int(code_in);
+        X.keys[X.key_w].mods = (uint32_t)mp_obj_get_int(mods_in);
+        X.key_w = next;
+    }
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(c_exec_key_obj, c_exec_key);
+
+/* c_exec.pad(slot, buttons, lx, ly, rx, ry) */
+static mp_obj_t c_exec_pad(size_t n, const mp_obj_t *a)
+{
+    (void)n;
+    int slot = mp_obj_get_int(a[0]);
+    if (slot < 0 || slot > 3)
+        return mp_const_none;
+    tulip_pad_t *p = &X.pads[slot];
+    p->buttons = (uint32_t)mp_obj_get_int(a[1]);
+    p->lx = mp_obj_get_int(a[2]);
+    p->ly = mp_obj_get_int(a[3]);
+    p->rx = mp_obj_get_int(a[4]);
+    p->ry = mp_obj_get_int(a[5]);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_exec_pad_obj, 6, 6, c_exec_pad);
+
+/* c_exec.touches(seq of (id, x, y)) -- surfer.touches()'s own shape */
+static mp_obj_t c_exec_touches(mp_obj_t seq)
+{
+    size_t n;
+    mp_obj_t *items;
+    mp_obj_get_array(seq, &n, &items);
+    int k = 0;
+    for (size_t i = 0; i < n && k < TOUCH_N; i++) {
+        size_t m;
+        mp_obj_t *t;
+        mp_obj_get_array(items[i], &m, &t);
+        if (m < 3)
+            continue;
+        X.touch[k].id = mp_obj_get_int(t[0]);
+        X.touch[k].x = mp_obj_get_int(t[1]);
+        X.touch[k].y = mp_obj_get_int(t[2]);
+        k++;
+    }
+    X.ntouch = k;
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_exec_touches_obj, c_exec_touches);
+
+/* c_exec.ask_exit() -- the person wants out; should_exit() turns true. */
+static mp_obj_t c_exec_ask_exit(void)
+{
+    X.want_exit = 1;
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_exec_ask_exit_obj, c_exec_ask_exit);
+
+/* c_exec.kill() -> True once the program is stopped or stopping.
+ *
+ * The polite half works everywhere: the flag makes the program's next
+ * BIOS call its last. The forced half is the device's alone -- a task
+ * can be deleted, a pthread running somebody's loop cannot safely be --
+ * and it will not land while the program is inside a call that may
+ * hold one of AMY's locks, which would leave the synth wedged for
+ * everybody. False means "not yet, ask again". */
+static mp_obj_t c_exec_kill(void)
+{
+    if (X.state != ST_RUNNING)
+        return mp_const_true;
+    X.kill = 1;
+    X.want_exit = 1;
+#if EXEC_RTOS
+    vTaskSuspend(X.task);
+    if (X.state != ST_RUNNING) {
+        /* it ended by itself in the meantime, or is ending in leave() */
+        vTaskResume(X.task);
+        return mp_const_true;
+    }
+    if (X.in_bios) {
+        vTaskResume(X.task);
+        give_ack();                 /* if it is waiting on us, let it see the flag */
+        return mp_const_false;
+    }
+    vTaskDelete(X.task);
+    X.exit_code = -1;
+    X.state = ST_DONE;
+    return mp_const_true;
+#elif EXEC_PTHREAD
+    give_ack();
+    return mp_const_false;
+#else
+    return mp_const_true;
+#endif
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_exec_kill_obj, c_exec_kill);
+
+static mp_obj_t c_exec_running(void)
+{
+    return mp_obj_new_bool(X.state == ST_RUNNING);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_exec_running_obj, c_exec_running);
+
+/* c_exec.finish() -> the program's exit code, with everything it took
+ * through the BIOS handed back. Only once it has ended. */
+static mp_obj_t c_exec_finish(void)
+{
+    if (X.state == ST_RUNNING)
+        mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("still running"));
+    if (X.state == ST_IDLE)
+        return mp_const_none;
+#if EXEC_PTHREAD
+    if (!X.joined) {
+        pthread_join(X.thread, NULL);
+        X.joined = 1;
+    }
+#endif
+    for (int i = 0; i < ALLOCS_N; i++) {
+        if (X.allocs[i] != NULL) {
+            free(X.allocs[i]);
+            X.allocs[i] = NULL;
+        }
+    }
+#if EXEC_RTOS
+    if (X.code != NULL) {
+        heap_caps_free(X.code);
+        X.code = NULL;
+    }
+#endif
+    X.bios.fb = NULL;
+    X.state = ST_IDLE;
+    return MP_OBJ_NEW_SMALL_INT(X.exit_code);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_exec_finish_obj, c_exec_finish);
+
+/* c_exec.loaded() -> (where, address, bytes) of the running program:
+ * where is 0 compiled in, 1 internal RAM, 2 PSRAM. */
+static mp_obj_t c_exec_loaded(void)
+{
+    mp_obj_t t[3] = {
+        MP_OBJ_NEW_SMALL_INT(X.code_where),
+        mp_obj_new_int_from_uint((mp_uint_t)(uintptr_t)X.code),
+        mp_obj_new_int_from_uint(X.code_size),
+    };
+    return mp_obj_new_tuple(3, t);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_exec_loaded_obj, c_exec_loaded);
+
+/* c_exec.frame() -- direct mode: the frame just shown is gone to the
+ * panel, and the program draws its next one into whatever surfer says
+ * is the buffer now. Between the present and ack(), like the input. */
+static mp_obj_t c_exec_frame(void)
+{
+    int32_t stride = 0;
+    void *fb = surf_direct_fb(&stride);
+    if (fb != NULL && X.state == ST_RUNNING) {
+        X.bios.fb = (uint16_t *)fb;
+        X.bios.stride = stride;
+    }
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_exec_frame_obj, c_exec_frame);
+
+/* c_exec.amy_defaults() -- put AMY's own standing synths back (the
+ * channel-1 Juno a plugged-in keyboard plays, the drums on 10). The
+ * reset an exclusive app is given and leaves behind forgets them, and
+ * nothing in Python can rebuild them: they are amy's, not synth.py's. */
+extern void amy_default_synths(void);
+static mp_obj_t c_exec_amy_defaults(void)
+{
+    amy_default_synths();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_exec_amy_defaults_obj, c_exec_amy_defaults);
+
+static const mp_rom_map_elem_t c_exec_globals_table[] = {
+    { MP_ROM_QSTR(MP_QSTR_amy_defaults), MP_ROM_PTR(&c_exec_amy_defaults_obj) },
+    { MP_ROM_QSTR(MP_QSTR_loaded), MP_ROM_PTR(&c_exec_loaded_obj) },
+    { MP_ROM_QSTR(MP_QSTR_frame), MP_ROM_PTR(&c_exec_frame_obj) },
+    { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_c_exec) },
+    { MP_ROM_QSTR(MP_QSTR_supported), MP_ROM_PTR(&c_exec_supported_obj) },
+    { MP_ROM_QSTR(MP_QSTR_programs), MP_ROM_PTR(&c_exec_programs_obj) },
+    { MP_ROM_QSTR(MP_QSTR_start), MP_ROM_PTR(&c_exec_start_obj) },
+    { MP_ROM_QSTR(MP_QSTR_wait), MP_ROM_PTR(&c_exec_wait_obj) },
+    { MP_ROM_QSTR(MP_QSTR_ack), MP_ROM_PTR(&c_exec_ack_obj) },
+    { MP_ROM_QSTR(MP_QSTR_text), MP_ROM_PTR(&c_exec_text_obj) },
+    { MP_ROM_QSTR(MP_QSTR_key), MP_ROM_PTR(&c_exec_key_obj) },
+    { MP_ROM_QSTR(MP_QSTR_pad), MP_ROM_PTR(&c_exec_pad_obj) },
+    { MP_ROM_QSTR(MP_QSTR_touches), MP_ROM_PTR(&c_exec_touches_obj) },
+    { MP_ROM_QSTR(MP_QSTR_ask_exit), MP_ROM_PTR(&c_exec_ask_exit_obj) },
+    { MP_ROM_QSTR(MP_QSTR_kill), MP_ROM_PTR(&c_exec_kill_obj) },
+    { MP_ROM_QSTR(MP_QSTR_running), MP_ROM_PTR(&c_exec_running_obj) },
+    { MP_ROM_QSTR(MP_QSTR_finish), MP_ROM_PTR(&c_exec_finish_obj) },
+    { MP_ROM_QSTR(MP_QSTR_PRESENT), MP_ROM_INT(REQ_PRESENT) },
+    { MP_ROM_QSTR(MP_QSTR_EXIT), MP_ROM_INT(REQ_EXIT) },
+    { MP_ROM_QSTR(MP_QSTR_LOG), MP_ROM_INT(REQ_LOG) },
+};
+static MP_DEFINE_CONST_DICT(c_exec_globals, c_exec_globals_table);
+
+const mp_obj_module_t c_exec_module = {
+    .base = { &mp_type_module },
+    .globals = (mp_obj_dict_t *)&c_exec_globals,
+};
+MP_REGISTER_MODULE(MP_QSTR_c_exec, c_exec_module);

@@ -1,7 +1,25 @@
 # Exclusive apps: a design
 
-Status: a proposal. None of this is built. Where a claim was read out of
-source rather than run on a board, it says so.
+Status: partly built, 2026-12-20. Where a claim was read out of source
+rather than run on a board, it says so.
+
+| | |
+|---|---|
+| the BIOS table | `drivers/tulip_bios.h`, version 0.1: video, keys, pads, touch, AMY, time, memory, exit, log |
+| takeover and return | `python/exclusive.py`, `drivers/exec.c`. Runs on the Mac build. Compiles for the board, **not yet run on one** |
+| a program compiled in | `tulip.exclusive("demo")`, `drivers/exec_demo.c` |
+| building a file | `python3 tools/mktx.py game.c -o game.tx`, with the ESP toolchain |
+| loading a file | `tulip.exclusive("game.tx")`, board only, **not yet run**. `psram=True` loads into PSRAM, which is the PSRAM test below |
+| ctrl-Q, and stopping a program that hangs | built; the forced stop is the board's alone |
+| the real framebuffer | built: surfer's direct mode (`surf_direct_begin`, `surfer.direct`). The program is handed the panel's three buffers in turn and a frame costs no copy. Runs on the Mac build; the board's half (the flip with no forward copy, the cache drop on the way out) is **not yet run** |
+| files, network, CV, MIDI, a sample callback | not in the table yet |
+| the interpreter for desktop and web | not built. A `.tx` is refused there with a sentence; Windows and web cannot run even the compiled-in demo, which needs a thread |
+| TULIP WORLD's marking | not built |
+
+The call is `tulip.exclusive()`, not the `tulip.exec()` this document
+first proposed: a module attribute named `exec` shadows the builtin for
+all of `tulip.py`, and the prompt is built on that builtin. Read
+`tulip.exec` below as `tulip.exclusive`.
 
 ## Why
 
@@ -84,7 +102,7 @@ older.
 
 | group | calls | backed by |
 |---|---|---|
-| video | framebuffer pointer, width, height, stride, format; `present()`; `wait_vsync()` | surfer's P4 hal. Needs a small addition there: the hal owns the buffers and does not hand them out today |
+| video | framebuffer pointer, width, height, stride; `present()` | surfer's direct mode. The pointer changes at every `present()` and the buffer it names holds an older frame, so a program redraws everything |
 | keys | next key event; held keys | surfer's key queue (`surf_key_*`) |
 | pads | state of pads 0..3 | `surf_pad_*`, so a USB pad, a Qw/ST Pad and the keyboard map all arrive the same way |
 | touch | contacts with ids | the hal's touch feed, mouse included |
