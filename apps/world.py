@@ -636,18 +636,12 @@ class World(ui.App):
                                            "" if it["gets"] == 1 else "s"),
                                         4, 25, C_DIM, ui.FONT_SMALL))
 
-                def whotap(phase, _x, _y, who=it["owner"]):
-                    if phase == surfer.TOUCH_DOWN:
-                        self._ask("who", who)
-                og.on_touch = whotap
+                og.on_touch = self._tap("who", it["owner"])
                 row.add(og)
 
             # ON THE GROUP. A handler on the background rect leaves every
             # label above it dead and only the gaps tappable.
-            def pick(phase, _x, _y, i=i):
-                if phase == surfer.TOUCH_DOWN:
-                    self._ask("detail", i)
-            row.on_touch = pick
+            row.on_touch = self._tap("detail", i)
             self.list.add(row)
             self.rows.append(row)
 
@@ -2266,10 +2260,7 @@ class World(ui.App):
                 y += _cell.cell_h
 
             # ON THE GROUP — this file's rule everywhere.
-            def pick(phase, _x, _y, i=i):
-                if phase == surfer.TOUCH_DOWN:
-                    self._ask("game", i)
-            cell.on_touch = pick
+            cell.on_touch = self._tap("game", i)
             self.game_list.add(cell)
             self.game_rows.append(cell)
 
@@ -2528,6 +2519,28 @@ class World(ui.App):
             return False
 
     # ------------------------------------------------------------ hooks
+    def _tap(self, *ask):
+        """A touch handler for something INSIDE A SCROLLVIEW: asks for
+        `ask` on a release that went nowhere, and never on the press.
+
+        The rows used to act on TOUCH_DOWN, so every drag to scroll the
+        list opened the row it started on -- with a mouse, every time.
+        A press cannot know whether it is the start of a scroll. A
+        release can: when the scrollview takes a drag over it hands the
+        row an UP at wherever the finger has got to, which is more than
+        TAP_SLOP from where it went down and so is not a tap."""
+        down = [None]
+
+        def handler(phase, x, y):
+            if phase == surfer.TOUCH_DOWN:
+                down[0] = (x, y)
+            elif phase == surfer.TOUCH_UP:
+                at, down[0] = down[0], None
+                if at is not None and \
+                        abs(x - at[0]) + abs(y - at[1]) <= TAP_SLOP:
+                    self._ask(*ask)
+        return handler
+
     def _ask(self, what, arg=None):
         """A handler's whole vocabulary. See the module docstring."""
         self.todo = (what, arg)
