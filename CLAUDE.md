@@ -11154,6 +11154,15 @@ references for every pin and register below.
   `synth[i]` under a patch load, the race that PR describes -- and in 0
   of 10 after the bump. Nothing in it is Tab5's; the Tab5 just loses the
   race often.
+- **THE BROWNOUT DETECTOR IS ONE LEVEL LESS SENSITIVE HERE** (7 -> 6,
+  `boards/TAB5/sdkconfig.tab5`). With the codec format right and the
+  charger paused for the join, the Tab5 still browned out about once in
+  a hundred boots (1 in 105, timed stage by stage, 2026-12-21) -- during
+  the boot sting with the C6 joining -- and always came back on the next
+  boot. Level 6 stops a dip that short from resetting the chip (20 boots
+  clean after). It HIDES the dip rather than removing it: if brownouts
+  come back on this board, the loads to look at are the speaker and the
+  radio starting together.
 - **FULL BACKLIGHT PLUS WIFI BROWNS THE P4 OUT.** At 100% duty a scan
   tripped the brownout detector 3 times in 3, measured on USB power from
   a Mac with the battery charging or not; 79% duty (level 0.9) never did.
