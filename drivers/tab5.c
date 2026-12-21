@@ -172,12 +172,15 @@ esp_err_t tab5_usb_vbus(bool on)
 /* ---- ES8388 -----------------------------------------------------------
  *
  * esp_codec_dev's es8388_open + es8388_start for a DAC-only slave, which
- * is what the BSP asks for, with ONE change: the format. amy's master I2S
- * path (amy/src/i2s.c, the non-AMYBOARD branch) sends 32-bit slots,
- * MSB-justified, where the BSP's own I2S is 16-bit Philips. So the codec
- * is told left-justified, 24-bit word (the top 24 bits of each slot),
- * rather than amy being bent to the BSP's format. A format mismatch here
- * is not silence, it is a one-bit shift: loud, harsh, and plausible. */
+ * is what the BSP asks for, with ONE change: the word length. amy's
+ * master I2S path (amy/src/i2s.c, the non-AMYBOARD branch) sends 32-bit
+ * Philips slots, where the BSP's own I2S is 16-bit Philips, so the codec
+ * is told I2S format with a 24-bit word (the top 24 bits of each slot).
+ * A format mismatch here is not silence, it is a one-bit shift: loud,
+ * harsh, and plausible -- and on the Tab5 loud enough to brown the board
+ * out. amy sent MSB-justified slots until 1.2.203 (39eb9bd, "Philips
+ * framing for ESP I2S"), and this register said left-justified to match;
+ * left there, every boot sting browned the Tab5 out in a loop. */
 #define ES8388_ADDR   0x10
 
 #define ES_CONTROL1   0x00
@@ -229,7 +232,7 @@ esp_err_t tab5_codec_init(void)
         {ES_MASTERMODE, 0x00},  /* slave: the P4 clocks it */
         {ES_DACPOWER, 0xC0},
         {ES_CONTROL1, 0x12},
-        {ES_DACCTL1, 0x02},     /* 24-bit word, LEFT-JUSTIFIED (see above) */
+        {ES_DACCTL1, 0x00},     /* 24-bit word, I2S (Philips) format (see above) */
         {ES_DACCTL2, 0x02},     /* single speed, MCLK = 256fs */
         {ES_DACCTL16, 0x00},
         {ES_DACCTL17, 0x90},    /* left DAC to left mixer, 0 dB */

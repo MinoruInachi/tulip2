@@ -11096,8 +11096,15 @@ references for every pin and register below.
   so this is not a scaling mistake; and the binding exists on every
   board because the QSTR scan does not see the board define.
 - **AUDIO IS AN ES8388 at 0x10**, the P4 the I2S master with MCLK on
-  (`TULIP_AMY_AUDIO_IN`, since the codec runs off it), left-justified
-  24-bit; `tab5_codec_init()` runs once AMY is up. The ES7210 mic ADC
+  (`TULIP_AMY_AUDIO_IN`, since the codec runs off it), I2S (Philips)
+  format with a 24-bit word; `tab5_codec_init()` runs once AMY is up.
+  **THE CODEC'S FORMAT MUST MATCH amy's I2S FRAMING**, and amy changed
+  it: until 1.2.203 its ESP path sent MSB-justified slots and the
+  ES8388 was told left-justified to match; shorepine/amy 39eb9bd moved
+  every ESP target to Philips. Left at left-justified, the one-bit
+  shift played the boot sting as near-full-scale noise and the speaker
+  browned the Tab5 out within 0.2 s of the prompt, every boot, in a
+  loop (found by bisecting amy, 2026-12-21). The ES7210 mic ADC
   (0x40) is NOT initialised yet. No MIDI, no gate, no CV: the CV probe is
   skipped outright because the INA226 battery monitor sits at 0x41 in
   the range the ADS1015 probe would poke.
@@ -11139,8 +11146,8 @@ references for every pin and register below.
   last 16 (mod, usage) pairs) -- what to read when a key types the wrong
   thing. Verified on the glass: typing, Enter, the arrows, autorepeat
   and ^C.
-- **AMY IS PINNED AT b2f9928 FOR A BOOT CRASH**, six commits past the
-  2ca613a this repo carried: shorepine/amy#1190, which stops
+- **AMY MUST BE AT LEAST b2f9928 FOR A BOOT CRASH** (1.2.226 and up
+  contain it): shorepine/amy#1190, which stops
   `amy_event_to_deltas_queue` allocating oscs on the SENDING thread while
   the render thread frees them. Once the brownouts were gone the Tab5
   panicked in 4 boots of 10 -- `reset_osc` storing through a NULL
