@@ -45,7 +45,6 @@ says so.
 - [Hardware only](#hardware-only)
 - [Building and testing](#building-and-testing)
 - [The apps that ship](#the-apps-that-ship)
-- [Still to come](#still-to-come)
 
 ---
 
@@ -805,6 +804,7 @@ n.destroy()
 n.damage()                # repaint it (after you drew into its image, say)
 n.hits(other)             # do they overlap where the pixels are drawn?
 n.on_touch = fn           # fn(phase, x, y), screen coordinates
+n.on_finger = fn          # fn(phase, x, y, id): the same, per finger
 n.set_color(c)            # rects only: silently ignored on anything else
 n.set_text("...")         # labels
 ```
@@ -1295,8 +1295,19 @@ node.on_touch = on_touch
 ```
 
 Widgets are multitouch: three fingers on three sliders are three
-separate drags. For several fingers in your own code, read
-`surfer.touches()` each frame.
+separate drags. For several fingers on one node of your own, set
+`on_finger`, which is the same callback with the finger's id on the end:
+
+```python
+def on_finger(phase, x, y, id):     # id stays the same from DOWN to UP
+    ...
+node.on_finger = on_finger
+```
+
+Each finger that lands on the node is followed until it lifts. A node can
+have both callbacks; `on_touch` hears the same events without the id.
+`surfer.touches()` is still there for reading every finger on the screen
+each frame.
 
 **Gamepads** (USB, the i2c Qw/ST Pad) and the keyboard share four pad
 slots, so one read serves both:
@@ -1899,8 +1910,8 @@ task.run(load())
   servers.
 - **Header names are lower case** in `r.headers`. On the web only
   content-type and content-length come through.
-- **The DNS lookup still blocks**, once per host per session: a frame
-  or three on the hardware.
+- **Nothing blocks, the name lookup included.** It runs on a thread and
+  is remembered per host for the session.
 - **Certificates are not checked**: the connection is encrypted but the
   server is not authenticated.
 - **On the web** a relative URL (`net.get("/x.json")`) always works; an
@@ -2239,14 +2250,3 @@ one tap away in the `world` app. [Pictures of all of them](gallery.md).
 | **sting** | the startup sound, with a knob for everything |
 | **hwtest** | a hardware test, one page per part of the board |
 | **cvscope**, **cvgate**, **cvnote**, **cvbench** | see, drive and time the CV and gate jacks (hardware only) |
-
----
-
-## Still to come
-
-- **Non-blocking DNS**: the one step of a fetch that still costs a frame
-  or three.
-- **Per-finger `on_touch`**: widgets are multitouch, but the Python
-  callback gets one finger; read `surfer.touches()` for more.
-- **The gamma drum banks on the web**: presets 256 and up are silent in
-  a browser.

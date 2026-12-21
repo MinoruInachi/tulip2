@@ -22,13 +22,14 @@ than waited on, and each `poll()` does whatever will not block and
 returns. A Request has `done()` and `value()`, which is task.py's entire
 yieldable protocol, so it drops straight into a generator.
 
-**WHAT STILL BLOCKS, and it is one thing: DNS.** `getaddrinfo` is a
-blocking C call with no incremental form in MicroPython, so a lookup
-costs its 41 ms in one frame. That is under three frames rather than
-twenty-three, and the cache below makes it once per host per session
-rather than once per request. Worth knowing; not worth a thread. (The
-41 ms is the P4X's; a desktop resolver answers fast enough that the
-cache makes no measurable difference there.)
+**DNS DOES NOT BLOCK EITHER, and it took a thread.** `getaddrinfo` is a
+blocking C call with no incremental form in MicroPython, and a lookup
+measured 41 ms on the P4X: two or three dropped frames, once per host.
+So `lookup()` below runs it on a `_thread` and the request waits in its
+"dns" state, polled like every other. It is the one thread in this
+module and it touches nothing but its own three-slot list. Where there
+is no `_thread`, or one will not start, the call is made in line as it
+always was.
 
 WHY IT LOOKS LIKE THIS. tulipcc solved the same problem for WEB, where
 there is no choice at all — a browser has no sockets, only `fetch`, and
@@ -84,6 +85,76 @@ CHUNK = 4096                 # bytes per read; recv drains a bounded LOOP
 RECV_BUDGET_US = 8000        # per poll: a download may not hold the frame
 
 _dns = {}                    # (host, port) -> sockaddr, for the session
+_looking = {}                # (host, port) -> a lookup in flight
+DNS_STACK = 8192             # the resolver thread's: lwip's getaddrinfo
+                             # under MicroPython's call into it
+
+try:
+    import _thread
+except ImportError:          # web, windows: neither resolves here anyway
+    _thread = None
+
+# A lookup is a LIST, [done, addr, error], and not an object: the unix
+# port runs threads with no GIL, and a store into a list slot that
+# already exists is one pointer write, where a new attribute on an
+# instance can grow its table under the reader.
+_DONE, _ADDR, _ERR = 0, 1, 2
+
+
+def _resolve(lk, host, port, how):
+    try:
+        lk[_ADDR] = how(host, port)[0][-1]
+    except Exception as e:           # noqa: BLE001 -- reported, not raised
+        lk[_ERR] = repr(e)
+    lk[_DONE] = True                 # last: the reader tests this one
+
+
+def lookup(host, port, how=None):
+    """Start resolving, or join the lookup already running for this
+    host. Returns at once with a handle for `lookup_poll()`. An address
+    already known this session comes back finished. `how` is the
+    getaddrinfo to call, for a caller with its own socket module."""
+    if how is None:
+        how = socket.getaddrinfo
+    key = (host, port)
+    addr = _dns.get(key)
+    if addr is not None:
+        return [True, addr, None]
+    lk = _looking.get(key)
+    if lk is not None:
+        return lk
+    lk = [False, None, None]
+    started = False
+    if _thread is not None:
+        try:
+            old = _thread.stack_size(DNS_STACK)
+            try:
+                _thread.start_new_thread(_resolve, (lk, host, port, how))
+                started = True
+            finally:
+                _thread.stack_size(old)
+        except Exception:            # noqa: BLE001 -- no thread to be had
+            started = False
+    if not started:
+        _resolve(lk, host, port, how)    # in line, the way it always was
+    else:
+        _looking[key] = lk
+    if lk[_DONE] and lk[_ADDR] is not None:
+        _dns[key] = lk[_ADDR]
+    return lk
+
+
+def lookup_poll(lk, host, port):
+    """None while it is still looking; then (addr, None) or
+    (None, error). Remembers a good answer for the session."""
+    if not lk[_DONE]:
+        return None
+    key = (host, port)
+    if _looking.get(key) is lk:
+        del _looking[key]
+    if lk[_ADDR] is not None:
+        _dns[key] = lk[_ADDR]
+    return lk[_ADDR], lk[_ERR]
 
 
 class Request:
@@ -289,17 +360,29 @@ def _start(r):
         return
     r._secure, r._host = secure, host
 
-    # DNS: the one blocking step. Cached per session, so a poller that
-    # talks to one host pays it once.
-    key = (host, port)
-    try:
-        addr = _dns.get(key)
-        if addr is None:
-            addr = socket.getaddrinfo(host, port)[0][-1]
-            _dns[key] = addr
-    except Exception as e:
-        r._fail("dns: %r" % (e,))
+    r._port, r._path = port, path
+    # DNS runs on a thread (lookup(), above) and the request waits in
+    # its "dns" state. A host already resolved this session, or a build
+    # with no threads, has its answer here and goes straight on.
+    r._lookup = lookup(host, port)
+    _dns_step(r)
+
+
+def _dns_step(r):
+    """The "dns" state: move on to connecting once the lookup lands."""
+    got = lookup_poll(r._lookup, r._host, r._port)
+    if got is None:
         return
+    r._lookup = None
+    addr, err = got
+    if addr is None:
+        r._fail("dns: %s" % (err,))
+        return
+    _connect(r, addr)
+
+
+def _connect(r, addr):
+    host, path = r._host, r._path
 
     # CONTENT-LENGTH IS BYTES, NOT CHARACTERS, and the difference is a
     # truncated request that nobody can debug from either end.
@@ -544,6 +627,10 @@ def _pump(r):
     """Whatever will not block, then return. Never loops to completion."""
     if time.ticks_diff(time.ticks_ms(), r._deadline) > 0:
         r._fail("timed out (%d bytes in)" % (r._got or len(r._buf)))
+        return
+
+    if r._state == "dns":
+        _dns_step(r)
         return
 
     if r._state == "connect":

@@ -31,7 +31,7 @@ THE SYNC IS NON-BLOCKING, for `net.py`'s reason and by the same means.
 one line — and it BLOCKS on a UDP round trip, up to its socket timeout,
 inside whatever frame called it. This module sends the packet, returns,
 and reads the reply on a later tick. One UDP datagram out, 48 bytes
-back; the only part that still blocks is `getaddrinfo`, which is net.py's
+back, and the name lookup runs on net.py's resolver thread (`net.lookup`), net.py's
 documented residue and costs ~41 ms once per boot here.
 
 It fires ITSELF when wifi comes up, which is the point: a board that
@@ -116,7 +116,7 @@ def local():
 
 # --------------------------------------------------------------- syncing
 _state = {"sock": None, "deadline": 0, "next": 0, "error": None,
-          "synced": False, "wifi": False, "then": []}
+          "synced": False, "wifi": False, "then": [], "lookup": None}
 
 
 def synced():
@@ -140,10 +140,31 @@ def sync(done=None):
     if host_zone() or socket is None:
         _finish(True)                # nothing to do, and it is not a failure
         return
-    if _state["sock"] is not None:
+    if _state["sock"] is not None or _state["lookup"] is not None:
         return                       # already asking
+    # the name is looked up on net.py's resolver thread; poll() sends
+    # the datagram when the address lands
+    import net
+    _state["lookup"] = net.lookup(HOST, PORT, socket.getaddrinfo)
+    _state["error"] = None
+    _state["deadline"] = time.ticks_add(time.ticks_ms(), TIMEOUT_MS)
+    _ask()
+
+
+def _ask():
+    """Send the request once the address is known. True when the name is
+    still being looked up."""
+    import net
+    got = net.lookup_poll(_state["lookup"], HOST, PORT)
+    if got is None:
+        return True
+    _state["lookup"] = None
+    addr, err = got
+    if addr is None:
+        _state["error"] = "dns: %s" % (err,)
+        _finish(False)
+        return False
     try:
-        addr = socket.getaddrinfo(HOST, PORT)[0][-1]
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.setblocking(False)
         pkt = bytearray(48)
@@ -152,10 +173,10 @@ def sync(done=None):
     except Exception as e:           # no route, no DNS, no radio
         _state["error"] = repr(e)
         _finish(False)
-        return
+        return False
     _state["sock"] = s
-    _state["error"] = None
     _state["deadline"] = time.ticks_add(time.ticks_ms(), TIMEOUT_MS)
+    return False
 
 
 def _finish(ok):
@@ -208,6 +229,14 @@ def poll():
     if on and not _state["wifi"]:
         _state["next"] = 0           # ask now
     _state["wifi"] = on
+
+    if _state["lookup"] is not None:
+        if _ask() and time.ticks_diff(time.ticks_ms(),
+                                      _state["deadline"]) >= 0:
+            _state["lookup"] = None
+            _state["error"] = "no address for %s" % HOST
+            _finish(False)
+        return
 
     s = _state["sock"]
     if s is None:

@@ -5508,11 +5508,14 @@ midicontrol's faders is three independent drags — the panel follows five
 at once. Nothing in tulip2 had to change for it: the widgets are C and
 dispatch routes each finger to whichever one captured it.
 
-What an app does NOT get is a per-finger `on_touch`. The Python callback
-is still `fn(phase, x, y)`, because adding an id would break every
-handler in this repo and MicroPython cannot ask a callable its arity. An
-app with a real per-finger need reads `surfer.touches()` — every contact
-with its id — which is what `paint` and `voices`' keyboard already do.
+`on_touch` is still `fn(phase, x, y)`, because adding an id would break
+every handler in this repo and MicroPython cannot ask a callable its
+arity. The id has its own attribute instead: **`node.on_finger =
+fn(phase, x, y, id)`**, the same event per contact, added to surfer's
+binding 2026-12-21 (dispatch already captured per contact, so the core
+did not change). No app here uses it yet; `paint` and `voices`'
+keyboard still read `surfer.touches()`, which reports every contact on
+the screen with its id.
 `surfer._touch(x, y, phase, id)` drives a contact from a test.
 
 surfer's CLAUDE.md has the design; the part worth knowing here is that a
@@ -6780,8 +6783,24 @@ than a clock that has to be set again.
 **The sync is non-blocking, for net.py's reason.** `ntptime.settime()` is
 frozen into the esp32 port and would do this in one line — and it blocks
 on a UDP round trip inside whatever frame called it. `clock.poll()` sends
-one datagram and reads the reply on a later tick; `getaddrinfo` is the
-one part that still blocks, which is net.py's documented residue.
+one datagram and reads the reply on a later tick, and the name lookup
+runs on net.py's resolver thread (`net.lookup(HOST, PORT,
+socket.getaddrinfo)`, the last argument being the seam `make test-clock`
+fakes through; the test sets `net._thread = None` so the lookup is made
+in line).
+
+**DNS IS ON A THREAD NOW (2026-12-21), in net.py.** `getaddrinfo` has no
+incremental form and cost 41 ms in one frame on the P4X, once per host.
+`net.lookup(host, port)` starts a `_thread` that makes the call and a
+request waits in its "dns" state until `lookup_poll` answers; a second
+request for the same host joins the lookup in flight. The esp32 port's
+getaddrinfo releases the GIL, which is what makes the thread worth
+having. The handle is a three-slot LIST and not an object, because the
+unix port runs threads with no GIL and a store into an existing list
+slot is one pointer write. No `_thread` (web, Windows, neither of which
+resolves here) or a thread that will not start falls back to the call
+in line. Measured on the desktop: the call returns in 19 us against a
+54 ms lookup. NOT run on a board yet.
 
 **It fires itself when wifi comes up**, on the rising edge, because a
 board that joins a network should not need telling to find out what time
@@ -7463,12 +7482,12 @@ stale `import repl` branch that made it unimportable in a browser at
 all. That went when the web smoke test found it, so it ships now.
 
 The 3.7 MB drum banks are linked in (see the note above);
-`amy/build/drums_bin.c` is 17 MB of C, and gamma9001 plays its baked
-TR-808 kit while the gamma banks (presets 256+)
-fall through to sample 0 rather than sounding — worth revisiting as a
-blob fetched on demand, which is what `net.py` is now for. That
-fall-through is amy's, not this build's: the device does the same with
-an unflashed `drums` partition.
+`amy/build/drums_bin.c` is 17 MB of C, and `amy_web.c` hands amy the
+blob at start (`amy_set_gamma9001_pcm`), so the gamma banks (presets
+256+) sound in a browser; `make test-web` asserts it by sample length
+(`c_amy.pcm_len(256)` is 18889). A build WITHOUT the blob does not go
+silent, it falls through to sample 0, which is amy's behaviour and what
+a device with an unflashed `drums` partition does.
 
 **WHICH ROM BANK amy bakes is a compile-time flag, and getting it wrong
 is audible and nothing else can see it.** `-DGAMMA9001=1` makes `amy.c`

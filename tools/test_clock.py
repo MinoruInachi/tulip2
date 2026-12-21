@@ -92,6 +92,11 @@ class FakeSocket:
 
 
 clock.socket = FakeSocket
+# the name lookup runs on net.py's resolver thread; with no thread it
+# is made in line, which is what lets this test stay one call deep
+import net
+net._thread = None
+net._dns.clear()
 _set = []
 clock._settime = lambda secs: (_set.append(secs), True)[1]
 
