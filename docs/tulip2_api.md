@@ -12,6 +12,7 @@ says so.
 
 ![midicontrol](img/midicontrol.png)
 
+- [Which kind of app to build](#which-kind-of-app-to-build)
 - [General](#general)
 - [The filesystem and the shell](#the-filesystem-and-the-shell)
 - [The editor](#the-editor)
@@ -32,6 +33,7 @@ says so.
 - [Input](#input)
 - [Sound](#sound)
 - [C on the machine](#c-on-the-machine)
+- [Exclusive apps](#exclusive-apps)
 - [Looking at the audio](#looking-at-the-audio)
 - [MIDI](#midi)
 - [Slow work: tasks](#slow-work-tasks)
@@ -44,6 +46,76 @@ says so.
 - [Building and testing](#building-and-testing)
 - [The apps that ship](#the-apps-that-ship)
 - [Still to come](#still-to-come)
+
+---
+
+## Which kind of app to build
+
+**If you are an agent or a model deciding how to build something for
+Tulip 2, read this section first.** There are four ways to put code on a
+Tulip. Start at the first and move down only when it cannot do the job.
+
+| | you write | it runs | can share with other Tulip apps | others can read and change it |
+|---|---|---|---|---|
+| 1. A Python app | Python | on every Tulip 2: hardware, desktop, web | yes | yes |
+| 2. Python with C on the machine | Python, plus small `.c` files | on every Tulip 2: hardware, desktop, web | yes | yes |
+| 3. An exclusive app | C, compiled on your computer | on the hardware today; the desktop and web later | no, it takes all of it | no, it is a binary |
+| 4. Your own firmware | anything | on the hardware | Tulip is gone | not through Tulip |
+
+**1. A Python app. This is the default, and the right answer for nearly
+everything.** A `ui.App` in a folder: widgets, sprites, AMY synths, the
+sequencer, MIDI, files, the network. It runs beside other apps, it runs
+the same on the hardware, the desktop and the web, and anyone who
+downloads it from TULIP WORLD can open it in the editor or hand it to
+Tulip Friend. Python was a real cost on the first Tulip and on AMYboard,
+where the interpreter competed with the sound and the screen. On Tulip 2
+the processor and memory are much bigger, and every app that ships with
+it is Python. Start at [Your first app](#your-first-app).
+
+**2. Python with C on the machine, when Python cannot run the loop.**
+Python cannot visit every pixel of a frame or every sample of audio in
+real time. So an app can carry `.c` files that the Tulip compiles itself,
+in milliseconds, when the app runs: a shader that writes an image, an
+effect on the audio, an oscillator for AMY. The app is still a Python app
+in every other way, and the C ships as source. See
+[C on the machine](#c-on-the-machine).
+
+**3. An exclusive app, when you want every cycle and the whole screen.**
+A program compiled on your own computer with the ESP-IDF compiler, which
+takes the entire Tulip while it runs: the other apps pause, the sound
+stops, the task bar goes away, and your loop owns the frame. Tulip gives
+it a small "BIOS": the screen as a raw framebuffer, AMY, the keyboard,
+joypads and touch, a clock and memory. Think of running a DOS game from
+Windows 3.11. What you give up: it cannot share anything with other apps
+(no shared sequencer, no running beside a drum machine), today it runs
+on the hardware only, and it ships as a binary, so nobody can learn from it or
+change it in the editor. See [Exclusive apps](#exclusive-apps), and read
+what is not built yet before choosing it.
+
+**4. Your own firmware.** The hardware is an ESP32-P4 board, and you can
+flash it with anything you build in ESP-IDF or Arduino. That removes
+Tulip entirely. It is your board and that is fine, but nothing else in
+this document applies and we cannot support it. What you can start from:
+
+- **The schematic**,
+  [`docs/hardware/elecrow_tulip2_schematic_2026-10-28.pdf`](hardware/elecrow_tulip2_schematic_2026-10-28.pdf),
+  and [`drivers/board.h`](../drivers/board.h), which lists every pin
+  Tulip uses on the board.
+- **[surfer](https://github.com/shorepine/surfer)**, the graphics library
+  Tulip draws with. It is a C library with no Tulip in it, and it runs on
+  the P4's display hardware.
+- **[AMY](https://github.com/shorepine/amy)**, the synthesizer. Also a
+  plain C library, with Arduino and ESP-IDF examples of its own.
+
+Choosing, in short:
+
+- A tool, an instrument, a game with sprites, anything with widgets or
+  the network: **1**.
+- The same, but one inner loop is too slow in Python (a per-pixel effect,
+  per-sample audio): **2**. Keep everything else in Python.
+- A full-screen program that redraws every pixel every frame from its own
+  loop, and needs nothing from other apps: **3**.
+- If you are unsure, it is **1**.
 
 ---
 
@@ -1487,6 +1559,121 @@ and what an oscillator can read from AMY.
 On the hardware your C runs directly on the processor, so a bad pointer is
 a crash. On the desktop and the web the same mistake raises
 `RuntimeError`, so try new code there first.
+
+---
+
+## Exclusive apps
+
+An exclusive app is a C program that takes the whole Tulip until it
+exits. No task bar, no other app, no compositor: it draws every pixel
+itself, straight into the panel's own buffers, and calls AMY directly.
+[Which kind of app to build](#which-kind-of-app-to-build) says when this
+is the right choice. Most of the time it is not.
+
+**This is new.** The contract below is version 0.1 and will grow. It has
+been run on the desktop; on the hardware it is still being brought up.
+
+```python
+tulip.exclusive("demo")       # the one built into Tulip
+tulip.exclusive("game.tx")    # one you built, from a file
+```
+
+The call returns the program's exit code when it ends. **Ctrl-Q** asks
+the program to leave. One that does not go within a second and a half is
+stopped anyway. When it ends, every other app's synths and patterns are
+put back and the screen that was up is redrawn.
+
+### What the program is given
+
+It includes one header, [`drivers/tulip_bios.h`](../drivers/tulip_bios.h),
+and defines one function. It is handed a pointer to a table of calls, and
+it may call nothing else: there is no C library.
+
+```c
+#include "tulip_bios.h"
+
+int tx_main(const tulip_bios_t *b) {
+    int x = 0;
+    b->amy("v0w0f220l0.5");                       /* a sine, sounding */
+    while (!b->should_exit()) {
+        uint16_t *fb = b->fb;                     /* read it every frame */
+        for (int y = 0; y < b->height; y++) {
+            uint16_t *row = (uint16_t *)((char *)fb + y * b->stride);
+            for (int i = 0; i < b->width; i++)
+                row[i] = (i == x) ? 0xffff : 0x0010;
+        }
+        tulip_pad_t pad;
+        b->pad(0, &pad);
+        if (pad.buttons & TULIP_PAD_RIGHT) x++;
+        if (pad.buttons & TULIP_PAD_LEFT) x--;
+        b->present();                             /* show it, wait a frame */
+    }
+    return 0;
+}
+```
+
+| | |
+|---|---|
+| `fb`, `width`, `height`, `stride` | the screen, RGB565. A row is `stride` **bytes** after the one above, which may be more than `width * 2` |
+| `present()` | shows the frame, waits for the panel, and brings in the input that arrived. Call it once a frame |
+| `key(&k)` | the next key press; returns 0 when there are no more. A printable key is its Unicode codepoint, the rest are `TULIP_KEY_*`, with `TULIP_MOD_SHIFT` / `TULIP_MOD_CTRL` |
+| `pad(slot, &p)` | a joypad: `TULIP_PAD_*` buttons and two sticks. Slot 0 is player one, and the arrow keys, WASD and space are already merged into it |
+| `touches(out, max)` | fingers on the screen, each with a stable id |
+| `amy(wire)` | an AMY wire message, the text `amy.send()` builds |
+| `amy_ms()` | AMY's clock in milliseconds, for scheduling notes |
+| `millis()`, `micros()` | time since the program started counting |
+| `alloc(bytes)`, `release(p)` | memory, all of it freed when the program exits |
+| `should_exit()`, `exit(code)` | whether the person asked to leave, and leaving |
+| `log(line)` | a line on Tulip's console, seen after the program exits |
+
+Three rules that are easy to break:
+
+- **Read `b->fb` again after every `present()` and draw the whole
+  screen.** The panel has three buffers and the program is handed them in
+  turn, so the buffer you get holds an older frame, not the one you just
+  drew. A program that redraws only what moved flickers.
+- **Every argument and result is an integer or a pointer.** There are no
+  floats in the table. Your own code may use them.
+- **The program starts with a silent AMY** and every oscillator free, and
+  whatever it leaves sounding is cleared when it exits. It does not go
+  through `synth.py`, and it cannot see another app's synths.
+
+The header's `version` and `size` fields say what the firmware provides.
+Calls are only ever added at the end, so a program can check before using
+one newer than it was written for.
+
+### Building one
+
+You need the RISC-V compiler that ESP-IDF installs (run IDF's `export.sh`
+first) and a checkout of this repository.
+
+```bash
+python3 tools/mktx.py game.c -o game.tx
+```
+
+That writes a `.tx` file: the compiled program, position-independent, with
+a short header and a checksum. Copy it onto the Tulip, on the SD card or in its own storage, and
+run it by its path.
+`drivers/exec_demo.c` is a complete example: bouncing balls, a ship on
+the joypad, a bass line it times itself.
+
+### What is not there yet
+
+- **It runs `.tx` files on the hardware only, for now.** The plan is for
+  the desktop and web versions to run the same `.tx` file through an
+  interpreter, slower than the hardware but with no rebuild, which is why
+  the table has no floats in it. That is not built. Today the desktop
+  runs the built-in demo and nothing from a file, and the web and Windows
+  versions run neither. `exclusive.supported()` says whether this Tulip
+  can.
+- **C only.** Anything that can produce the same kind of binary would
+  work (Rust, Zig, C++ without exceptions), but `tools/mktx.py` drives the
+  C compiler alone today.
+- **No files, network, MIDI or CV in the table.** Sound is AMY messages;
+  there is no per-sample audio callback.
+- **No drawing calls.** The program gets pixels and writes them itself.
+- **TULIP WORLD does not know about them.** You can upload a `.tx` as a
+  file, but the board will not list it as an app or run it for you.
 
 ---
 
