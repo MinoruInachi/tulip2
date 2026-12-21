@@ -1465,7 +1465,7 @@ def _usb_display_poll():
         usb_display()
 
 
-def exclusive(name="demo", psram=False):
+def exclusive(name="demo", psram=False, scale=1):
     """Run an EXCLUSIVE APP: a C program that takes the whole machine
     until it exits (docs/exec_design.md, python/exclusive.py). Returns
     its exit code. `tulip.exclusive("demo")` is the one compiled in;
@@ -1483,7 +1483,7 @@ def exclusive(name="demo", psram=False):
         wifi.poll()
         bt.poll()
         clock.poll()
-    return _x.run(name, polls, psram)
+    return _x.run(name, polls, psram, scale)
 
 
 def screenshot(path=None, app=False, max_w=None, max_h=None, replace=False):

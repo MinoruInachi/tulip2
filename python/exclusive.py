@@ -90,7 +90,7 @@ def programs():
     return c_exec.programs()
 
 
-def _input(c_exec, pads, state):
+def _input(c_exec, pads, state, scale=1):
     """This frame's input into the program's snapshot. Only ever called
     while the program is blocked in present(). Returns True on ctrl-Q."""
     quit_ = False
@@ -122,7 +122,10 @@ def _input(c_exec, pads, state):
         if state[i] != cur:                  # a resting pad costs nothing
             state[i] = cur
             c_exec.pad(i, bits, sticks[0], sticks[1], sticks[2], sticks[3])
-    c_exec.touches(surfer.touches())
+    t = surfer.touches()
+    if scale > 1:                # fingers are in the program's own pixels
+        t = tuple((i, x // scale, y // scale) for (i, x, y) in t)
+    c_exec.touches(t)
     return quit_
 
 
@@ -148,13 +151,19 @@ def _program(name):
     return data
 
 
-def run(name="demo", polls=None, psram=False):
+def run(name="demo", polls=None, psram=False, scale=1):
     """Run the exclusive app `name` and return its exit code.
 
     `name` is a program compiled into this build (`programs()`) or a
     .tx file built by tools/mktx.py. `psram=True` loads a file into
     PSRAM even when it would fit internal RAM, which is how running
     code from PSRAM gets tested.
+
+    `scale` above 1 gives the program a screen that many times smaller
+    each way, which the display hardware enlarges to fill the panel:
+    `scale=2` is a quarter of the pixels to draw. The program draws into
+    a small image and the scaler enlarges it straight into the panel's
+    buffer, one hardware pass a frame.
 
     `polls` is a callable the host loop gives so the machine's own
     housekeeping (the radio, Bluetooth, MIDI) keeps turning while the
@@ -204,12 +213,20 @@ def run(name="demo", polls=None, psram=False):
         # WHERE IT DRAWS: the panel's own buffers when surfer can hand
         # them over (direct mode), which costs a frame no copy at all;
         # otherwise an image behind a sprite, which costs one.
+        scale = max(1, int(scale))
         direct = hasattr(surfer, "direct") and surfer.direct(True)
-        if direct:
+        if direct and scale == 1:
             target = (W, H)
+        elif direct:
+            # a small image the scaler enlarges straight into the
+            # panel's buffer: no compositor, one hardware pass a frame
+            img = surfer.image_new(W // scale, H // scale, 0)
+            target = img
         else:
-            img = surfer.image_new(W, H, 0)
+            img = surfer.image_new(W // scale, H // scale, 0)
             spr = surfer.sprite(img, 0, 0)
+            if scale > 1:
+                spr.scale = scale
             surfer.screen().add(spr)
             target = img
 
@@ -225,7 +242,9 @@ def run(name="demo", polls=None, psram=False):
             if req == c_exec.EXIT:
                 break
             if req == c_exec.PRESENT:
-                if direct:
+                if direct and img is not None:
+                    alive = surfer.direct_tick(img)
+                elif direct:
                     alive = surfer.direct_tick()
                     c_exec.frame()           # its next buffer
                 else:
@@ -235,7 +254,7 @@ def run(name="demo", polls=None, psram=False):
                 if not alive:                # the window was closed
                     asked = asked or now
                     c_exec.ask_exit()
-                if _input(c_exec, pads, state) and asked is None:
+                if _input(c_exec, pads, state, scale) and asked is None:
                     asked = now
                     c_exec.ask_exit()
                 last = now
@@ -289,8 +308,8 @@ def run(name="demo", polls=None, psram=False):
             # sprites before images: a sprite that outlives its image
             # draws freed memory (art.py's rule)
             spr.destroy()
-            if not c_exec.running():
-                img.destroy()            # ...and never under a live program
+        if img is not None and not c_exec.running():
+            img.destroy()                # never under a live program
         surfer.keys()                    # nothing typed in there is ours
         for s in lines:
             print(s)

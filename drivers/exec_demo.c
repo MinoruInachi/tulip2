@@ -147,6 +147,10 @@ int TX_MAIN(const tulip_bios_t *b)
     int px = W / 2, py = H * 2 / 3;         /* the ship, in pixels */
     int palette = 0, flash = 0, step = 0;
     uint32_t frames = 0, fps = 0, fps_frames = 0;
+    /* the lettering is sized for a 1024-wide screen; halve it on a
+     * smaller one so the same words still fit */
+    const int big = W >= 800 ? 4 : 2, mid = W >= 800 ? 3 : 2, small = W >= 800 ? 2 : 1;
+    const uint32_t t_start = b->millis();
 
     rng ^= b->micros();
     for (int i = 0; i < BALLS; i++) {
@@ -263,11 +267,12 @@ int TX_MAIN(const tulip_bios_t *b)
         /* ---- words ---- */
         char line[24] = "FPS ";
         number(line + 4, fps);
-        text(b, 22, 22, "TULIP 2 EXCLUSIVE", 4, 0);
-        text(b, 20, 20, "TULIP 2 EXCLUSIVE", 4, 0xffff);
-        text(b, 20, 60, line, 3, 0xffff);
-        text(b, 20, H - 34, "ARROWS OR PAD MOVE   A FIRES   B COLOURS   CTRL-Q LEAVES",
-             2, 0xffff);
+        text(b, 5 * big + big / 2, 5 * big + big / 2, "TULIP 2 EXCLUSIVE", big, 0);
+        text(b, 5 * big, 5 * big, "TULIP 2 EXCLUSIVE", big, 0xffff);
+        text(b, 5 * big, 15 * big, line, mid, 0xffff);
+        text(b, 10 * small, H - 17 * small,
+             "ARROWS OR PAD MOVE   A FIRES   B COLOURS   CTRL-Q LEAVES",
+             small, 0xffff);
 
         b->present();
 
@@ -281,6 +286,18 @@ int TX_MAIN(const tulip_bios_t *b)
         }
     }
     b->amy("v0l0");
-    b->log("demo: left by request");
+    {
+        /* the whole run's average, for whoever is measuring */
+        /* copied by hand: an initialised array this size is a call
+         * to memset, and a .tx links no C library */
+        static const char head[] = "demo: frames per second ";
+        char m[48];
+        int k = 0;
+        for (; head[k]; k++)
+            m[k] = head[k];
+        uint32_t ms = b->millis() - t_start;
+        number(m + k, ms ? frames * 1000u / ms : 0);
+        b->log(m);
+    }
     return 0;
 }
