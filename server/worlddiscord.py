@@ -1,6 +1,6 @@
 """TULIP WORLD's mirror into a Discord channel: every chat line, every
 upload (with its description and picture), every leaderboard comment
-and every new high score.
+and each score that takes the top of a game's table.
 
 ONE WAY, AND BEST EFFORT. Nothing here may fail or slow a request: a
 caller hands over a few values and returns, and one worker thread does
@@ -225,15 +225,24 @@ def kv(app: str, key: str, old_raw, new_raw: str, who: str) -> None:
         was = old if isinstance(old, dict) else {}
         table = key[len("high_scores"):].strip("_")
         where = game + (" (%s)" % _clip(table, 40) if table else "")
-        n = 0
+        # ONLY A SCORE THAT TAKES THE TOP OF THE TABLE is news. The table
+        # is name -> that person's best, so every game anybody improves
+        # on changes a row, and announcing each row was a message per
+        # game of solitaire won (its score is a count of wins: 1, 2, 3).
+        # Higher is better on every table there is; a game that ranks
+        # the other way would need to say so in its key.
+        def num(v):
+            return (not isinstance(v, bool)) and isinstance(v, (int, float))
+        top = max([v for v in was.values() if num(v)], default=None)
+        best = None
         for name, v in new.items():
-            if isinstance(v, bool) or not isinstance(v, (int, float)):
+            if not num(v) or not v or was.get(name) == v:
                 continue
-            if not v or was.get(name) == v:
+            if top is not None and v <= top:
                 continue
-            _post({"content": "\U0001F3C6 **%s** has a new high score "
-                              "in **%s**: **%s**" % (_clip(name, 60),
-                                                     where, _num(v))})
-            n += 1
-            if n >= MAX_PER_WRITE:
-                break
+            if best is None or v > best[1]:
+                best = (name, v)
+        if best is not None:
+            _post({"content": "\U0001F3C6 **%s** has the new high score "
+                              "in **%s**: **%s**" % (_clip(best[0], 60),
+                                                     where, _num(best[1]))})
