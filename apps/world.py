@@ -71,6 +71,7 @@ dialog.
 """
 
 import os
+import sys
 import time
 
 import appicon
@@ -122,6 +123,11 @@ PAGE_DIM = (C_TAB,
 # no-op on one (rally's rule), so the tag's colour lives in the plate
 # and the word stays paper-white on top of it.
 C_PILL = surfer.rgb(22, 128, 62)
+# ...and an EXCLUSIVE APP's, a .tx file (docs/tulip2_api.md): a compiled
+# program that takes the whole machine and runs on the hardware only.
+# A different colour because it is a different promise: it has no
+# source to read, and it will not start on a desktop or in a browser.
+C_PILL_TX = surfer.rgb(196, 84, 20)
 C_PILL_INK = surfer.rgb(255, 255, 255)
 C_FIELD = surfer.rgb(255, 255, 255)
 C_FIELD_ON = surfer.rgb(214, 226, 252)   # a focused field, visibly so
@@ -284,6 +290,12 @@ def _tab(emoji, word):
     nothing downstream could detect."""
     ch = surfer.emoji(emoji)
     return ("%s %s" % (ch, word)) if ch else word
+
+
+def _is_tx(it):
+    """Is this board item an exclusive app: a single .tx file?"""
+    return (it.get("kind") == "file"
+            and str(it.get("name", "")).lower().endswith(".tx"))
 
 
 def _size(n):
@@ -602,7 +614,8 @@ class World(ui.App):
                 ph = max(PILL_H, lab.h + 6)
                 px = sx - pw - 12
                 py = (ROW_H - 4 - ph) // 2
-                row.add(surfer.rect(px, py, pw, ph, C_PILL))
+                row.add(surfer.rect(px, py, pw, ph,
+                                    C_PILL_TX if tag == "tx" else C_PILL))
                 lab.x_pos = px + (pw - lab.w) // 2
                 lab.y_pos = py + (ph - lab.h) // 2
                 row.add(lab)
@@ -658,6 +671,8 @@ class World(ui.App):
         "apps / everything else" is not the last cut anybody will ask
         for.
         """
+        if _is_tx(it):
+            return "tx"
         return "app" if it.get("app") else None
 
     def detail_shot(self):
@@ -1005,7 +1020,8 @@ class World(ui.App):
         # is the more useful of the two: "folder" says how it is stored
         # and "app" says what it IS.
         self.d_meta_text = ("%s  -  %s  -  %d download%s%s"
-                            % ("app" if it.get("app") else it["kind"],
+                            % ("exclusive app (hardware only)" if _is_tx(it)
+                               else "app" if it.get("app") else it["kind"],
                                _size(it["bytes"]),
                                it["gets"], "" if it["gets"] == 1 else "s",
                                ("  -  " + ago) if ago else ""))
@@ -1194,7 +1210,31 @@ class World(ui.App):
         # in this file already obeys.
         if ok and self._dl_run:
             self._dl_run = False
-            self.todo = ("run", worldnet.safe_name(it["name"]))
+            name = worldnet.safe_name(it["name"])
+            if _is_tx(it) and self._dl_dest:
+                # a .tx is run by its PATH, and the card is not the cwd
+                name = self._dl_dest.rstrip("/") + "/" + name
+            self.todo = ("run", name)
+
+    def do_run_tx(self, path, report):
+        """Run a downloaded exclusive app. It takes the whole machine
+        until it exits, so this call does not return until then; that is
+        legal here because `do_run` is only ever reached from `frame()`.
+
+        Through the HOST's `exclusive` where there is one (it keeps the
+        radio and Bluetooth polled while the program runs), and never
+        `import tulip`, which boots a second machine."""
+        try:
+            import exclusive
+            if not exclusive.supported():
+                return report("downloaded - exclusive apps run on the "
+                              "Tulip hardware, not on this one")
+            host = sys.modules.get("tulip")
+            run = getattr(host, "exclusive", None) or exclusive.run
+            code = run(path)
+        except Exception as e:
+            return report("downloaded, but it will not run: %s" % e)
+        report("%s finished (%s)" % (_fit(path.rsplit("/", 1)[-1], 24), code))
 
     def do_run(self, name, report=None):
         """Start what was just downloaded, by name. `report` is where
@@ -1215,6 +1255,8 @@ class World(ui.App):
         or a folder of pictures, and getting no app and no complaint.
         """
         report = report or self.dnote
+        if name.lower().endswith(".tx"):
+            return self.do_run_tx(name, report)
         if not self._runnable(name):
             return report("downloaded - but %s is not an app, so there "
                           "is nothing to run" % _fit(name, 30))

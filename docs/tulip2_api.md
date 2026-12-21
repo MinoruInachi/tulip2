@@ -1585,8 +1585,9 @@ is the right choice. Most of the time it is not.
 been run on the desktop; on the hardware it is still being brought up.
 
 ```python
-tulip.exclusive("demo")       # the one built into Tulip
-tulip.exclusive("game.tx")    # one you built, from a file
+tulip.exclusive("demo")            # the one built into Tulip
+tulip.exclusive("game.tx")         # one you built, from a file
+tulip.exclusive("game.tx", scale=2)  # draw at half size, scaled up to fill
 ```
 
 The call returns the program's exit code when it ends. **Ctrl-Q** asks
@@ -1653,6 +1654,27 @@ The header's `version` and `size` fields say what the firmware provides.
 Calls are only ever added at the end, so a program can check before using
 one newer than it was written for.
 
+### Frame rate, and `scale=`
+
+Writing every pixel of the 1024x600 screen takes the processor about 24
+ms, so a program that redraws the whole screen each frame tops out near
+38 frames a second, and the built-in demo runs at 26.
+
+`scale=2` gives the program a screen half the size each way (512x300),
+and the display hardware enlarges it to fill the panel. That is a quarter
+of the pixels to draw. The program does not change: it sees a smaller
+`width` and `height`, and touch positions arrive in its own pixels. The
+enlarging smooths, so edges are soft rather than blocky.
+
+| the demo, on the hardware | frames a second |
+|---|---|
+| full size | 26 |
+| `scale=2`, 512x300 | 54 |
+| `scale=3`, 341x200 | 60 |
+
+The person starting the program picks the scale. A program cannot ask
+for one itself yet.
+
 ### Building one
 
 You need the RISC-V compiler that ESP-IDF installs (run IDF's `export.sh`
@@ -1683,8 +1705,11 @@ the joypad, a bass line it times itself.
 - **No files, network, MIDI or CV in the table.** Sound is AMY messages;
   there is no per-sample audio callback.
 - **No drawing calls.** The program gets pixels and writes them itself.
-- **TULIP WORLD does not know about them.** You can upload a `.tx` as a
-  file, but the board will not list it as an app or run it for you.
+  `scale=` is the one piece of hardware drawing help so far.
+- **TULIP WORLD knows them by the file name.** Upload a `.tx` from the
+  `world` app like any file and its row gets an orange `tx` tag. On the
+  hardware, **download and run** starts it. Elsewhere it downloads and
+  says it cannot run here. There is no screenshot or icon for one yet.
 
 ---
 
