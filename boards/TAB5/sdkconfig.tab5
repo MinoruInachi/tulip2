@@ -31,3 +31,15 @@ CONFIG_ESP_HOSTED_SDIO_GPIO_RESET_SLAVE=15
 
 # Bluetooth's advertised name
 CONFIG_BT_NIMBLE_SVC_GAP_DEVICE_NAME="Tulip 2 Tab5"
+
+# BROWNOUT DETECTOR ONE LEVEL LESS SENSITIVE (7 -> 6), the Tab5 only.
+# With the codec format right and the charger paused while the radio
+# joins, the Tab5 still browned out about once in a hundred boots,
+# always as the boot sting, the C6 coming up and the backlight overlap,
+# and always came straight back on the next boot. Level 7 is the most
+# sensitive the P4 offers; one step down stops a dip that short from
+# resetting the chip. It hides the dip rather than removing it -- if
+# brownouts come back on this board, the load to look at is still the
+# speaker and the radio starting together.
+CONFIG_ESP_BROWNOUT_DET_LVL_SEL_7=n
+CONFIG_ESP_BROWNOUT_DET_LVL_SEL_6=y
