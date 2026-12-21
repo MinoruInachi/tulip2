@@ -260,6 +260,23 @@ def _fit(s, n):
     return s if len(s) <= n else s[:n - 2] + ".."
 
 
+def _fit_px(s, room, x, y, color):
+    """A FONT_SMALL label of `s` no wider than `room` pixels, cut with
+    ".." when it has to be. Measured, since a label carries the width of
+    its own text: one guess from the ratio, then a character at a time."""
+    s = " ".join(str(s).split())            # a description may hold newlines
+    lab = surfer.label(s, x, y, color, ui.FONT_SMALL)
+    if lab.w <= room or len(s) < 4:
+        return lab
+    n = max(1, len(s) * room // lab.w)
+    while n > 1:
+        lab.set_text(s[:n].rstrip() + "..")
+        if lab.w <= room:
+            break
+        n -= 1
+    return lab
+
+
 def _tab(emoji, word):
     """A tab's legend: the picture and the word, or the word alone on a
     build whose emoji set does not carry it. Never a placeholder -- a
@@ -541,8 +558,15 @@ class World(ui.App):
             wide = not NARROW
             row.add(surfer.label(_fit(it["name"], 30 if wide else 20),
                                  nx, 5, C_INK, ui.FONT_SMALL))
-            row.add(surfer.label(_fit(it["descr"] or "-", 46 if wide else 24),
-                                 nx, 25, C_DIM, ui.FONT_SMALL))
+            # THE DESCRIPTION RUNS TO THE PILL'S COLUMN, measured. It was
+            # cut at 46 characters, a number from before the right-hand
+            # columns moved, and a proportional face makes a character
+            # count the wrong unit anyway: most of the row sat empty
+            # beside a description ending in "..". The room is from here
+            # to where an `app` pill would start, pill or no pill, so
+            # the cut lands in one column down the list.
+            room = ((W - 300 if wide else W - 108) - PILL_W - 12) - 14 - nx
+            row.add(_fit_px(it["descr"] or "-", room, nx, 25, C_DIM))
             # W-300, NOT W-240: the age used to be "just now" and is
             # "13 minutes ago" since the room learned to say seconds and
             # minutes, which is 90 px of type where 50 was budgeted. It
