@@ -473,7 +473,7 @@ def _discord_item(item_id: int) -> tuple:
 @app.post("/api/world/admin/upload")
 async def admin_upload(request: Request, owner: str = "", name: str = "",
                        kind: str = "file", descr: str = "", app: str = "",
-                       built_on: str = "") -> dict:
+                       built_on: str = "", quiet: str = "") -> dict:
     """Upload AS somebody, for the operator. The body is the file and the
     metadata is in the query string — `upload`'s own split, deliberately,
     so the two cannot drift about what a folder or an app flag means.
@@ -525,6 +525,13 @@ async def admin_upload(request: Request, owner: str = "", name: str = "",
                           is_app=_flag(app),
                           built_on=(built_on or "").strip()[:20],
                           by_admin=True)
+    # IT IS ANNOUNCED LIKE ANY OTHER UPLOAD, unless asked not to be. This
+    # route predates the Discord feed and was simply never wired to it,
+    # so an app published under the house account appeared on the board
+    # and nowhere else. `quiet=1` is for the bulk case: republishing
+    # every app in worldapps/ is twenty rows changing and no news.
+    if not _flag(quiet):
+        worlddiscord.upload(item_id, _discord_item)
     return {"ok": True, "id": item_id, "name": safe, "owner": owner,
             "bytes": len(data), "app": _flag(app), "by_admin": True}
 

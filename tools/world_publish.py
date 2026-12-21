@@ -3,6 +3,9 @@
     make world-publish                        # dry run: build, shoot, print
     make world-publish ARGS=--apply           # ...and upload
     python3 tools/world_publish.py --apply rally tracker    # just these
+                # ...which are also posted in the Discord channel; a
+                # bare run is not, unless --announce (and --quiet stops
+                # a named one)
     python3 tools/world_publish.py --register               # once, ever
 
 worldapps/ is where the apps that used to ship in the launcher live now:
@@ -59,6 +62,7 @@ STAGE = os.path.join(ROOT, "build/worldpub")
 
 # What each app says on the board. Short: the board shows a line.
 DESCR = {
+    "xmas":      "a drive through the snow at night, to Jingle Bells",
     "amyload":   "a sprite on the move beside a rising Juno chord, and "
                  "what every step of it costs the machine",
     "nodes":     "a touch node editor: oscillators, a mixer and patch cords",
@@ -77,6 +81,10 @@ DESCR = {
 
 # Generated tables an app imports, which nothing ships any more.
 EXTRAS = {
+    "xmas": ["assets/xmas/%s.glb" % m for m in (
+        "tree-snow-a", "tree-snow-b", "tree-snow-c", "tree-decorated-snow",
+        "snowman-hat", "present-a-cube", "reindeer", "lantern", "sled",
+        "train-locomotive", "snowflake-a")],
     "pipes": ["build/gen/pipes_assets.py"],
     "track": ["build/gen/track_models.py"],
     "space": ["surfer/bindings/surfer/examples/space_assets.py"],
@@ -234,11 +242,13 @@ def version():
         return ""
 
 
-def upload(server, token, name, rec):
+def upload(server, token, name, rec, quiet=False):
     hdr = {"X-Admin-Token": token, "Content-Type": "application/octet-stream"}
-    q = urllib.parse.urlencode({"owner": OWNER, "name": name,
-                                "kind": "folder", "descr": DESCR.get(name, ""),
-                                "app": "1", "built_on": version()})
+    q = {"owner": OWNER, "name": name, "kind": "folder",
+         "descr": DESCR.get(name, ""), "app": "1", "built_on": version()}
+    if quiet:
+        q["quiet"] = "1"            # no post in the Discord channel
+    q = urllib.parse.urlencode(q)
     code, said = post("%s/api/world/admin/upload?%s" % (server, q),
                       tar_folder(name), hdr)
     if code != 200:
@@ -264,6 +274,10 @@ def main():
                                                   DEFAULT_SERVER))
     ap.add_argument("--apply", action="store_true",
                     help="upload (default is a dry run)")
+    ap.add_argument("--quiet", action="store_true",
+                    help="do not post the uploads in the Discord channel")
+    ap.add_argument("--announce", action="store_true",
+                    help="post them even when publishing everything")
     ap.add_argument("--register", action="store_true",
                     help="make the shorepine account, once")
     args = ap.parse_args()
@@ -288,6 +302,12 @@ def main():
     if not os.path.exists(MPY):
         sys.exit("no micropython here -- run `make mac` first")
 
+    # THE DISCORD CHANNEL HEARS ABOUT APPS YOU NAMED, and not about a
+    # bare run: publishing everything is a refresh of twenty rows, which
+    # is no news, where `world_publish.py --apply xmas` is somebody
+    # putting one thing up. --quiet and --announce override either way.
+    quiet = args.quiet or (not args.apps and not args.announce)
+
     stage(names)
     print("running %d apps on a Tulip ...\n" % len(names))
     found = shoot(names)
@@ -306,7 +326,8 @@ def main():
         return
     print("\npublishing to %s as %s\n" % (args.server, OWNER))
     for n in ok:
-        print("  %-10s %s" % (n, upload(args.server, token, n, found[n])))
+        print("  %-10s %s" % (n, upload(args.server, token, n, found[n],
+                                         quiet)))
     bad = [n for n in names if n not in ok]
     if bad:
         print("\nNOT uploaded (did not run): %s" % " ".join(bad))

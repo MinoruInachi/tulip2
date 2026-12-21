@@ -258,10 +258,27 @@ def draw_pedals():
     return n, n, bytes(px)
 
 
+def draw_xmas():
+    n = FRIEND_N
+    px = bytearray(n * n * 4)
+    _fill(px, n, [(440, 820), (560, 820), (560, 960), (440, 960)], (150, 90, 50))
+    for top, bot, half in ((120, 420, 210), (290, 640, 290), (480, 850, 370)):
+        _fill(px, n, [(500, top), (500 + half, bot), (500 - half, bot)],
+              (30, 140, 80))
+        _fill(px, n, [(500, top), (500 + half * 0.55, top + (bot - top) * 0.55),
+                      (500 - half * 0.55, top + (bot - top) * 0.55)],
+              (236, 242, 255))                      # snow on each tier
+    _fill(px, n, _circle(500, 110, 70), (255, 210, 60))   # the star
+    for cx, cy in ((430, 560), (590, 500), (520, 760), (380, 780), (640, 770)):
+        _fill(px, n, _circle(cx, cy, 34), (220, 50, 50))
+    return n, n, bytes(px)
+
+
 # art values that are drawn rather than read; the loop dispatches on the
 # prefix so a pick and a drawing sit in the same list.
 DRAWN = {"draw:terminal": draw_terminal, "draw:friend": draw_friend,
-         "draw:pattern": draw_pattern, "draw:pedals": draw_pedals}
+         "draw:pattern": draw_pattern, "draw:pedals": draw_pedals,
+         "draw:xmas": draw_xmas}
 
 # app -> (art, why). The WHY is not decoration: the next person to look
 # at this will want to know whether a pick was considered or arbitrary,
@@ -328,6 +345,8 @@ PICKS = [
 # own (`--png`), which the publish script puts in the folder as icon.png:
 # appicon's one path for an app that is not built in.
 WORLD_PICKS = [
+    ("xmas",        "draw:xmas", "a snowy tree with a star: drawn, since "
+                             "the picks hold nothing wintry"),
     ("paint",       G % 31,  "a palette"),
     ("pipes",       "2d/Puzzle Pack 2/Pipes/Green/pipeGreen_01.png",
                              "a green pipe elbow, out of the game's own "
