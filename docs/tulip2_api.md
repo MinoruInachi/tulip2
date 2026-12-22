@@ -1581,7 +1581,7 @@ itself, straight into the panel's own buffers, and calls AMY directly.
 [Which kind of app to build](#which-kind-of-app-to-build) says when this
 is the right choice. Most of the time it is not.
 
-**This is new.** The contract below is version 0.1 and will grow.
+**This is new.** The contract below is version 0.2 and will grow.
 
 The same `.tx` file runs everywhere. On the hardware it is the
 processor's own code. On the desktop and in a browser Tulip interprets
@@ -1639,6 +1639,8 @@ int tx_main(const tulip_bios_t *b) {
 | `touches(out, max)` | fingers on the screen, each with a stable id |
 | `amy(wire)` | an AMY wire message, the text `amy.send()` builds |
 | `amy_ms()` | AMY's clock in milliseconds, for scheduling notes |
+| `audio_write(frames, n)`, `audio_queued()`, `audio_rate()` | play samples of your own ([below](#your-own-samples)) |
+| `audio_read(frames, n)` | the audio input, as samples |
 | `millis()`, `micros()` | time since the program started counting |
 | `alloc(bytes)`, `release(p)` | memory, all of it freed when the program exits |
 | `should_exit()`, `exit(code)` | whether the person asked to leave, and leaving |
@@ -1659,6 +1661,63 @@ Three rules that are easy to break:
 The header's `version` and `size` fields say what the firmware provides.
 Calls are only ever added at the end, so a program can check before using
 one newer than it was written for.
+
+### Your own samples
+
+A program can use AMY, write its own audio, or do both at once.
+
+```c
+static int16_t buf[512 * 2];                /* left, right, left, right... */
+
+/* once a frame: keep about 45 ms queued */
+while (b->audio_queued() < 2048) {
+    fill(buf, 512);                         /* your synth, decoder, mixer */
+    b->audio_write(buf, 512);
+}
+```
+
+Samples are 16-bit stereo and full scale in is full scale out. **Ask
+`b->audio_rate()` how many there are in a second.** It is 44100 on some
+Tulips and 48000 on others, the web among them, and a program that assumes
+one plays out of tune on the other. `audio_write()` never waits: it returns how
+many frames it took, fewer when the queue (8192 frames) is full. If the
+queue runs dry you hear a gap, so keep more queued than your slowest frame
+lasts. What is queued is also the delay before a new sample is heard.
+
+**What you write is an AMY oscillator.** The first write starts a pair,
+1000 for the left and 1001 for the right (`TULIP_AUDIO_OSC`), on bus 1
+(`TULIP_AUDIO_BUS`). They mix with whatever else AMY is playing and take
+its filters and effects:
+
+```c
+b->amy("v1000G4F800R2");                    /* low-pass the left */
+b->amy("v1001G4F800R2");                    /* and the right */
+b->amy("y1M0.6,300,,0.5");                  /* an echo on your samples only */
+b->amy("y1V0.5");                           /* their level */
+```
+
+Send those after the first write. Bus 0, where AMY's other sounds play
+unless you move them, is not touched. Oscillators 1000 and 1001 are taken
+only if you write samples.
+
+**The input** is `audio_read()`, which gives whatever has arrived since
+you last asked:
+
+```c
+int n;
+while ((n = b->audio_read(buf, 512)) > 0)
+    listen(buf, n);
+```
+
+The first call starts it and returns 0. Read all there is every frame; a
+program about 160 ms behind loses the oldest. On the hardware the input is
+line in, or on a board without one the computer's audio over USB. On the
+desktop and in a browser it is silence until an input is chosen (the
+Devices menu on a Mac, the checkbox under the page on the web). To hear
+the input through AMY without touching the samples, play its input
+oscillators: `b->amy("v10w12a10Q0l1")` is the left and `w13` the right.
+
+`tools/tx/samples.c` is a complete example of all of it.
 
 ### Frame rate, and `scale=`
 
@@ -1717,8 +1776,10 @@ the joypad, a bass line it times itself.
 - **C only.** Anything that can produce the same kind of binary would
   work (Rust, Zig, C++ without exceptions), but `tools/mktx.py` drives the
   C compiler alone today.
-- **No files, network, MIDI or CV in the table.** Sound is AMY messages;
-  there is no per-sample audio callback.
+- **No files, network, MIDI or CV in the table.**
+- **No audio callback.** Samples go through a queue the program fills once
+  a frame, so a sound that has to answer an input in a few milliseconds is
+  better played as an AMY note.
 - **No drawing calls.** The program gets pixels and writes them itself.
   `scale=` is the one piece of hardware drawing help so far.
 - **TULIP WORLD knows them by the file name.** Upload a `.tx` from the

@@ -5,14 +5,15 @@ rather than run on a board, it says so.
 
 | | |
 |---|---|
-| the BIOS table | `drivers/tulip_bios.h`, version 0.1: video, keys, pads, touch, AMY, time, memory, exit, log |
+| the BIOS table | `drivers/tulip_bios.h`, version 0.2: video, keys, pads, touch, AMY, time, memory, exit, log, samples in and out |
 | takeover and return | `python/exclusive.py`, `drivers/exec.c`. Runs on the Mac build and on the Elecrow board |
 | a program compiled in | `tulip.exclusive("demo")`, `drivers/exec_demo.c` |
 | building a file | `python3 tools/mktx.py game.c -o game.tx`, with the ESP toolchain |
 | loading a file | `tulip.exclusive("game.tx")`. Run on the board 2026-12-21: code goes to PSRAM and runs at full speed there. The low-power RAM that `MALLOC_CAP_EXEC` also hands out ran it 40 times slower and is refused (`drivers/exec_mem.h`) |
 | ctrl-Q, and stopping a program that hangs | built; the forced stop is the board's alone |
 | the real framebuffer | built: surfer's direct mode (`surf_direct_begin`, `surfer.direct`). The program is handed the panel's three buffers in turn and a frame costs no copy. Runs on the Mac build and the board. A full-screen CPU fill is 24 ms there, so `scale=` draws small and the hardware enlarges it (`surf_direct_scale`): the demo is 26 fps at full size, 54 at half |
-| files, network, CV, MIDI, a sample callback | not in the table yet |
+| the program's own samples | `drivers/exec_audio.h`: a queue each way, not a callback, so nothing of the program's ever runs on the audio thread. What it writes is AMY's `AUDIO_EXT0/1` oscillators, on a bus of their own, so AMY can filter and mix it. Run on the Mac build; not yet on a board or in a browser |
+| files, network, CV, MIDI | not in the table yet |
 | the interpreter for desktop and web | first version, `drivers/exec_rv.h`: RV32IMAFC, every access checked. No thread: `c_exec.wait()` is the program running, which is what lets a browser step it a frame at a time (`exclusive.begin` / `pump`, driven from tulip.py's frame). The demo's `.tx` runs on the Mac build (46 fps headless) and in Chrome (about 30). Not built for Windows yet, and the compiled-in demo still needs a thread, so it does not run in a browser |
 | TULIP WORLD's marking | a `.tx` gets its own tag and runs from the board (`apps/world.py`), decided by the file name |
 

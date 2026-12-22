@@ -189,6 +189,9 @@ static uint16_t nes_aud_osc = 0xffff;
 
 #ifdef __EMSCRIPTEN__
 static uint8_t (*nes_aud_prev_render)(uint16_t, SAMPLE *, uint16_t);
+/* exec_audio.h: an exclusive program is playing its own samples through
+ * AUDIO_EXT0, and a NES left in the background must not silence them. */
+extern volatile int tulip_exec_audio_on;
 
 /* One block of the NES straight into the EXT0 oscillator's buffer.
  *
@@ -204,7 +207,7 @@ static uint8_t (*nes_aud_prev_render)(uint16_t, SAMPLE *, uint16_t);
  * "not handled", which is what makes amy mix the buffer normally. */
 static uint8_t nes_aud_render(uint16_t osc, SAMPLE *buf, uint16_t len)
 {
-    if (nes_aud_osc == 0xffff || osc >= AMY_OSCS
+    if (tulip_exec_audio_on || nes_aud_osc == 0xffff || osc >= AMY_OSCS
         || synth[osc] == NULL || synth[osc]->wave != AUDIO_EXT0)
         return nes_aud_prev_render ? nes_aud_prev_render(osc, buf, len) : 0;
 

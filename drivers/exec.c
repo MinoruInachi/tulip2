@@ -69,6 +69,8 @@
 #endif
 #define EXEC_HAVE (EXEC_RTOS || EXEC_PTHREAD)
 
+#include "exec_audio.h"
+
 /* what the program is asking for; wait() hands these to Python */
 enum { REQ_NONE = 0, REQ_PRESENT = 1, REQ_EXIT = 2, REQ_LOG = 3 };
 enum { ST_IDLE = 0, ST_RUNNING = 1, ST_DONE = 2 };
@@ -270,6 +272,36 @@ static void b_amy(const char *wire)
         leave(-1);
 }
 
+/* in_bios for b_amy's reason: the first call of each sends AMY messages
+ * or takes memory, both under a lock. */
+static int32_t b_audio_write(const int16_t *frames, int32_t n)
+{
+    X.in_bios = 1;
+    int32_t k = xa_write(frames, n);
+    X.in_bios = 0;
+    if (X.kill)
+        leave(-1);
+    return k;
+}
+
+static int32_t b_audio_read(int16_t *frames, int32_t n)
+{
+    X.in_bios = 1;
+    int32_t k = xa_read(frames, n);
+    X.in_bios = 0;
+    if (X.kill)
+        leave(-1);
+    return k;
+}
+
+static int32_t b_audio_queued(void)
+{
+    if (X.kill)
+        leave(-1);
+    return (int32_t)xa_queued();
+}
+
+static int32_t b_audio_rate(void) { return AMY_SAMPLE_RATE; }
 static uint32_t b_amy_ms(void) { return amy_sysclock(); }
 static uint32_t b_micros(void) { return now_us(); }
 static uint32_t b_millis(void) { return now_us() / 1000u; }
@@ -439,6 +471,7 @@ static const char *tx_load(const uint8_t *d, size_t n, int where)
 #include "exec_rv.h"
 
 #define INTERP_STACK   (256u * 1024u)
+#define INTERP_CALLS   17               /* tulip_bios.h's function pointers */
 #define INTERP_SLICE   200000u          /* instructions between clock reads */
 
 static rv_vm *VM;
@@ -506,10 +539,10 @@ static const char *interp_load(const uint8_t *d, size_t n)
      * then one word a call, in tulip_bios.h's order */
     memset(vm_bios, 0, sizeof(vm_bios));
     vm_bios[0] = TULIP_BIOS_VERSION;
-    vm_bios[1] = (6 + 13) * 4;
+    vm_bios[1] = (6 + INTERP_CALLS) * 4;
     vm_bios[3] = (uint32_t)X.bios.width;
     vm_bios[4] = (uint32_t)X.bios.height;
-    for (int i = 0; i < 13; i++)
+    for (int i = 0; i < INTERP_CALLS; i++)
         vm_bios[6 + i] = RV_TRAP + (uint32_t)i * 4;
     interp_fb();
 
@@ -629,6 +662,22 @@ static int interp_call(void)
     case 11:                                    /* exit */
         interp_done((int)a0);
         return 1;
+    case 13:                                    /* audio_write */
+    case 14: {                                  /* audio_read */
+        int32_t n = (int32_t)a1;
+        x[10] = 0;
+        if (a0 == 0 || n <= 0)
+            return 0;
+        if (n > (int32_t)XA_RING)
+            n = (int32_t)XA_RING;
+        int reading = VM->call == 14;
+        int16_t *p = (int16_t *)(void *)rv_mem(VM, a0, (uint32_t)n * 4, reading);
+        if (VM->fault == NULL)
+            x[10] = (uint32_t)(reading ? xa_read(p, n) : xa_write(p, n));
+        return 0;
+    }
+    case 15: x[10] = xa_queued(); return 0;
+    case 16: x[10] = AMY_SAMPLE_RATE; return 0;
     default:
         VM->fault = "called something this Tulip's BIOS has not got";
         VM->fault_at = (uint32_t)VM->call;
@@ -843,6 +892,10 @@ static mp_obj_t c_exec_start(size_t n_args, const mp_obj_t *args)
     b->should_exit = b_should_exit;
     b->exit = b_exit;
     b->log = b_log;
+    b->audio_write = b_audio_write;
+    b->audio_read = b_audio_read;
+    b->audio_queued = b_audio_queued;
+    b->audio_rate = b_audio_rate;
 
     X.state = ST_RUNNING;
 #if EXEC_RTOS
@@ -1043,6 +1096,7 @@ static mp_obj_t c_exec_finish(void)
         mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("still running"));
     if (X.state == ST_IDLE)
         return mp_const_none;
+    xa_stop();
 #if !EXEC_RTOS
     if (X.interp) {
         interp_free();

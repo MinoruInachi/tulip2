@@ -32,7 +32,7 @@
 #include <stdint.h>
 
 #define TULIP_BIOS_MAJOR 0
-#define TULIP_BIOS_MINOR 1
+#define TULIP_BIOS_MINOR 2
 #define TULIP_BIOS_VERSION ((TULIP_BIOS_MAJOR << 16) | TULIP_BIOS_MINOR)
 
 /* ---- keys ----------------------------------------------------------
@@ -82,6 +82,24 @@ typedef struct {
     uint32_t buttons;           /* TULIP_PAD_* */
     int32_t lx, ly, rx, ry;     /* sticks, -32767..32767, up negative */
 } tulip_pad_t;
+
+/* ---- your own samples -----------------------------------------------
+ * What audio_write() and audio_read() below move: FRAMES, each a left
+ * and a right int16_t, audio_rate() of them a second. ASK: it is 44100
+ * on some Tulips and 48000 on others, and the same .tx runs on both.
+ *
+ * What you write is played by a pair of ordinary AMY oscillators,
+ * TULIP_AUDIO_OSC (left) and the one after it (right), on a bus of their
+ * own. So amy() can treat it like any other sound:
+ *
+ *     b->amy("v1000F800G1R3");         a low-pass on the left
+ *     b->amy("v1001F800G1R3");         and on the right
+ *     b->amy("y1M0.5,250,,0.5");       echo on that bus only
+ *     b->amy("y1V0.5");                that bus's level
+ *
+ * The first write is what starts the pair, so send those after it. */
+#define TULIP_AUDIO_OSC  1000
+#define TULIP_AUDIO_BUS  1
 
 /* ---- touch --------------------------------------------------------- */
 typedef struct {
@@ -141,6 +159,23 @@ typedef struct tulip_bios {
 
     /* A line on Tulip's console, seen after the program exits. */
     void (*log)(const char *line);
+
+    /* ---- your own samples (0.2) -------------------------------------
+     * None of the three waits. audio_write() queues up to `n` frames and
+     * returns how many it took: fewer when the queue (8192 frames) is
+     * full. audio_queued() is how many are still waiting to be heard,
+     * which is both the delay before a new one sounds and how long you
+     * may be away before there is a gap. Top it up every frame to more
+     * than your slowest frame lasts; 2048 is about 45 ms.
+     *
+     * audio_read() gives up to `n` frames of the audio input, oldest
+     * first, and returns how many there were. The first call starts the
+     * listening and returns 0. Read all there is each frame: one that
+     * falls about 160 ms behind loses the oldest. */
+    int32_t (*audio_write)(const int16_t *frames, int32_t n);
+    int32_t (*audio_read)(int16_t *frames, int32_t n);
+    int32_t (*audio_queued)(void);
+    int32_t (*audio_rate)(void);    /* frames a second, both ways */
 } tulip_bios_t;
 
 /* ---- asking for a smaller screen ------------------------------------

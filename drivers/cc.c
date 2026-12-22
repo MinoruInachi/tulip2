@@ -400,6 +400,7 @@ static struct {
     volatile uint32_t calls;
     const char *volatile fault;
     void (*prev)(uint16_t, SAMPLE *, uint16_t);
+    int hooked;
 } FX;
 
 #if !CC_NATIVE
@@ -912,7 +913,11 @@ static mp_obj_t c_cc_effect(size_t n_args, const mp_obj_t *args)
     FX.image = p->image;
     /* claimed on use and chained, like every other holder of an AMY hook:
      * amy_start() and a default config both overwrite the slot */
-    if (amy_global.config.amy_external_bus_postprocess_hook != cc_bus_hook) {
+    /* ...and claimed ONCE: exec_audio.h chains onto the same slot, and
+     * taking it again from on top of us would make the chain a circle.
+     * Only an empty slot means it was really taken away. */
+    if (!FX.hooked || amy_global.config.amy_external_bus_postprocess_hook == NULL) {
+        FX.hooked = 1;
         FX.prev = amy_global.config.amy_external_bus_postprocess_hook;
         amy_global.config.amy_external_bus_postprocess_hook = cc_bus_hook;
     }
