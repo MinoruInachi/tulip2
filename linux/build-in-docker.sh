@@ -23,9 +23,19 @@ mkdir -p "$SRC/build/gen"
 cp build/gen/build_info.py "$SRC/build/gen/"      # gen_build_info keeps it
 
 docker build -q --platform "linux/$ARCH" -t "tulip2-linux:$ARCH" linux >/dev/null
-docker run --rm --platform "linux/$ARCH" -v "$(pwd)/$SRC:/w" -w /w \
-    "tulip2-linux:$ARCH" \
-    make appimage
+# COPIED IN AND OUT, NEVER BIND-MOUNTED. CI's checkout deletes build/ and
+# makes it again every run, and Docker Desktop's file sharing went on
+# serving the OLD one: every mount under it failed with "error while
+# creating mount source path ... no such file or directory" on a folder
+# that was there (2026-12-21, until the VM restarts). docker cp goes
+# through the daemon and has no shared folder to go stale.
+C=$(docker create --platform "linux/$ARCH" -w /w "tulip2-linux:$ARCH" \
+    make appimage)
+trap 'docker rm -f "$C" >/dev/null' EXIT
+docker cp "$SRC/." "$C:/w" >/dev/null
+docker start -a "$C"
+rm -rf "$SRC/build/appimage"
+docker cp "$C:/w/build/appimage" "$SRC/build/appimage" >/dev/null
 mkdir -p build/appimage
 cp "$SRC"/build/appimage/Tulip_2-*.AppImage build/appimage/
 ls -la build/appimage/Tulip_2-*.AppImage

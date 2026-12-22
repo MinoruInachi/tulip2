@@ -18,8 +18,13 @@ cp build/gen/build_info.py "$SRC/build/gen/"      # gen_build_info keeps it
 [ -d build/windows ] && mkdir -p "$SRC/build/windows" && \
     cp -R build/windows/SDL2-* "$SRC/build/windows/" 2>/dev/null || true
 docker build -q -t tulip2-windows windows >/dev/null
-docker run --rm -v "$(pwd)/$SRC:/w" -w /w \
-    tulip2-windows sh windows/build.sh
+# copied in and out, never bind-mounted: linux/build-in-docker.sh says why
+C=$(docker create -w /w tulip2-windows sh windows/build.sh)
+trap 'docker rm -f "$C" >/dev/null' EXIT
+docker cp "$SRC/." "$C:/w" >/dev/null
+docker start -a "$C"
+rm -rf "$SRC/build/windows"
+docker cp "$C:/w/build/windows" "$SRC/build/windows" >/dev/null
 mkdir -p build/windows
 cp -R "$SRC/build/windows/SDL2-"* build/windows/ 2>/dev/null || true
 cp "$SRC/build/windows/Tulip-2-windows.zip" build/windows/
