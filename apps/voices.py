@@ -23,10 +23,13 @@ F = ui.fit          # a length from the 1024x546 layout, on this screen
 # tulip2's UI faces, surfer built-ins by name (see tulip.py): Adobe X11
 # Helvetica, a real bitmap face at each designed size.
 FONT_SMALL, FONT_BIG = ui.FONT_SMALL, ui.FONT_BIG
-KB_Y = F(380)                 # keyboard occupies KB_Y..H
+# keyboard occupies KB_Y..H. The white keys' black-free strip is what a
+# finger aims at, and it ends on the task bar: at 380 and 58% it was
+# 70 px on the 7" and a finger reaching for it often landed on the bar.
+KB_Y = F(340)
 KB_H = H - KB_Y
 NWHITE = 21                   # 3 octaves
-BLACK_H = int(KB_H * 0.58)
+BLACK_H = int(KB_H * 0.54)
 VEL = 0.9
 NUM_VOICES = 8
 
@@ -266,9 +269,14 @@ class Voices(ui.App):
 
         root.add(surfer.label("octave", px + F(12), F(262), C_DIM,
                               FONT_SMALL))
-        self.oct_lbl = surfer.label("C3", px + F(150), F(288), C_TEXT,
+        # the octave sits centred between its two buttons, by measuring
+        # the label (its width changes with the text and the face)
+        self.oct_cx = px + (F(12) + F(60) + F(210)) // 2
+        self.oct_cy = F(284) + F(30) // 2
+        self.oct_lbl = surfer.label("C%d" % state["octave"], 0, 0, C_TEXT,
                                     FONT_BIG)
         root.add(self.oct_lbl)
+        self._place_oct()
 
         down_b = surfer.button(px + F(12), F(284), F(60), F(30), "oct -")
         up_b = surfer.button(px + F(210), F(284), F(60), F(30), "oct +")
@@ -307,6 +315,12 @@ class Voices(ui.App):
             self.kb.silence()
             state["octave"] = o
             self.oct_lbl.set_text("C%d" % o)
+            self._place_oct()
+
+    def _place_oct(self):
+        n = self.oct_lbl
+        n.x_pos = self.oct_cx - n.w // 2
+        n.y_pos = self.oct_cy - n.h // 2
 
     def silence(self, release=False):
         """deactivate: stop the notes. quit: hand the voices back too —
