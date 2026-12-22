@@ -1717,7 +1717,10 @@ Devices menu on a Mac, the checkbox under the page on the web). To hear
 the input through AMY without touching the samples, play its input
 oscillators: `b->amy("v10w12a10Q0l1")` is the left and `w13` the right.
 
-`tools/tx/samples.c` is a complete example of all of it.
+`tools/tx/samples.c` is a complete example of all of it, and
+`tools/tx/strings.c` is one to play: plucked strings the program makes
+itself, over a bass and chords from AMY. It is on TULIP WORLD as
+`strings.tx`.
 
 ### Frame rate, and `scale=`
 
@@ -1773,6 +1776,7 @@ the joypad, a bass line it times itself.
   frame; its exit code is printed when it ends. The built-in `demo` runs
   on the hardware and the desktop but not in a browser, where only a
   `.tx` file does.
+- **No 64-bit division.** It does not link; keep the sums in 32 bits.
 - **C only.** Anything that can produce the same kind of binary would
   work (Rust, Zig, C++ without exceptions), but `tools/mktx.py` drives the
   C compiler alone today.
