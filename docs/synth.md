@@ -296,7 +296,7 @@ tag so the app never threads `tag=` through anything.
 | `.adopt(number)` | → `Adopted` |
 | `.bus()` | this group's bus number (allocated on first ask; None if pool dry) |
 | `.volume(v)` | this app's level in the final mix (its bus volume, under master) |
-| `.fx(reverb=[...], chorus=[...], echo=[...], eq=[...])` | this app's private effects rack |
+| `.fx(reverb=[...], chorus=[...], echo=[...], eq=[...])` | this app's private effects rack. `echo`: level, delay ms, max delay ms, feedback, filter. `reverb`: level, liveness, damping, crossover Hz. `chorus`: level, max delay in samples, LFO Hz, depth. `eq`: low, mid, high dB |
 | `.fade(ms, to=0.0)` | ramp the bus volume over ms, **scheduled into the C sequencer** (8 steps) — keeps fading backgrounded, no per-frame Python. Group's volume is `to` afterward |
 | `.owned()` | its allocations |
 | `.mute()` / `.unmute()` | = `mute_tag`/`unmute_tag` on its name |

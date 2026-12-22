@@ -77,7 +77,9 @@ real time. So an app can carry `.c` files that the Tulip compiles itself,
 in milliseconds, when the app runs: a shader that writes an image, an
 effect on the audio, an oscillator for AMY. The app is still a Python app
 in every other way, and the C ships as source. See
-[C on the machine](#c-on-the-machine).
+[C on the machine](#c-on-the-machine). For sound, look at
+[what AMY can already make](#making-a-sound-of-your-own) first: plucked
+strings, FM, samples, filters and echo need no C.
 
 **3. An exclusive app, when you want every cycle and the whole screen.**
 A program compiled on your own computer with the ESP-IDF compiler, which
@@ -923,7 +925,7 @@ sp.scale = 2.0             # 1/16 .. 16; whole numbers stay crisp
 sp.rot = 90                # quarter turns only; anything else raises
 sp.mirror_x = True
 sp.mirror_y = True
-sp.set_image(other_img)
+sp.set_image(other_img)    # shows all of it: call set_src again after this
 ```
 
 `scale`, `rot` and the mirrors are for sprites and filmstrips; setting
@@ -1407,7 +1409,7 @@ oscs.send(0, wave=synth.amy.NOISE, freq=200)
 oscs.off(0)
 
 snd.volume(0.6)                            # this app's level in the mix
-snd.fx(reverb=[...], chorus=[...], echo=[...], eq=[...])   # this app's own effects
+snd.fx(echo=[0.4, 300, 500, 0.5])          # this app's own effects (all of them below)
 snd.fade(2000, to=0.0)                     # a volume ramp
 ```
 
@@ -1419,6 +1421,81 @@ name or preset number); `synth.drum_hit_banks()` and
 which is right for a keyboard or a MIDI file. A drum machine with a
 track per sound wants `DrumHitSynth`: the channel picks the sound and
 the note is its pitch.
+
+### Making a sound of your own
+
+When no patch is right, build the sound from AMY's oscillators. A
+plucked string takes one:
+
+```python
+amy = synth.amy                            # AMY's names: amy.KS, amy.SAW_DOWN...
+
+string = snd.Synth(polyphony=4, patch_string=synth.patch(
+    dict(osc=0, wave=amy.KS, feedback=0.996)))
+string.send(note=57, vel=1)
+```
+
+`snd.Synth` with a `patch_string` gives you voices to play by note.
+`snd.Oscs(n)` takes the same keywords and gives you `n` separate
+oscillators, for when each has its own settings (its own pan, say).
+
+**`wave`** is the kind of oscillator:
+
+| | |
+|---|---|
+| `amy.SINE`, `TRIANGLE`, `SAW_DOWN`, `SAW_UP` | the plain shapes |
+| `amy.PULSE` | a square; `duty=0.5` is its width |
+| `amy.NOISE` | wind, hats, explosions |
+| `amy.KS` | a plucked string. `feedback` is how long it rings (0.9 is a thud, 0.996 a guitar), and `duty` moves the pick: 0.5 is plain, 0.4 near the bridge, 0 the middle of the string. Its lowest note is 33 |
+| `amy.AUDIO_IN0`, `AUDIO_IN1` | the audio input, left and right |
+| `amy.CUSTOM` | [one you wrote in C](#c-on-the-machine) |
+
+**`bp0`** is the volume envelope: pairs of *milliseconds, level*, one
+after another, each time counted from the point before. The last pair is
+the release, after the note off.
+
+```python
+bp0="0,1,150,0,10,0"           # instantly loud, gone in 150 ms: needs no note off
+bp0="500,1,2000,0.4,600,0"     # half a second in, settling to 0.4, 600 ms out
+```
+
+**A filter** is `filter_type`, `filter_freq` in Hz and `resonance` (0.7 is
+none, up to 16). The types are `amy.FILTER_LPF`, `FILTER_LPF24` (steeper),
+`FILTER_BPF`, `FILTER_HPF`, `FILTER_NOTCH` and `FILTER_PHASER`. To make the
+filter move with each note, give a dict and a second envelope, `bp1`,
+which adds **octaves**:
+
+```python
+bass = snd.Synth(polyphony=1, patch_string=synth.patch(
+    dict(osc=0, wave=amy.SAW_DOWN, bp0="4,1,500,0.35,300,0",
+         filter_type=amy.FILTER_LPF24, resonance=1.5,
+         filter_freq={"const": 180, "eg1": 3},     # opens 3 octaves, then closes
+         bp1="0,1,350,0,0,0")))
+```
+
+`pan` runs from 0 (left) to 1 (right). `freq`, `amp`, `pan` and `duty` take
+the same kind of dict as `filter_freq`.
+
+**Effects** go on the whole Group, each as a list. Leave values off the
+end to keep the defaults, and send a level of 0 to turn one off:
+
+```python
+snd.fx(echo=[0.4, 300, 500, 0.5, 0])    # level, delay ms, longest delay ms, feedback, tone
+                                        #   tone: -1 thin, 0 as it is, 1 dark
+snd.fx(reverb=[0.5, 0.85, 0.5, 3000])   # level, liveness, damping, crossover Hz
+snd.fx(chorus=[1, 512, 0.5, 0.5])       # level, longest delay in samples, speed Hz, depth
+snd.fx(eq=[3, 0, -3])                   # dB at 800, 2500 and 7000 Hz, -15 to 15
+```
+
+One Group is one set of effects. To echo the strings and not the bass, use
+two Groups.
+
+A complete example is [`docs/strings.py`](strings.py): twelve strings to
+strum, over a bass and chords the sequencer plays. Put it in your user
+directory and type `run("strings")`. AMY can do a lot more, FM and
+sampling included: [its reference](https://github.com/shorepine/amy/blob/main/docs/api.md)
+lists every keyword, and [its synthesis guide](https://github.com/shorepine/amy/blob/main/docs/synth.md)
+explains them.
 
 ### Playing in time
 
@@ -1530,7 +1607,9 @@ synth.adopt(1)             # share one of AMY's standing synths
 synth.limits()             # oscs, voices, synths, slots, buses, pcm, block, audio_in
 ```
 
-[`docs/synth.md`](synth.md) is the complete reference.
+[`docs/synth.md`](synth.md) is the complete reference to `synth.py`, and
+[AMY's own](https://github.com/shorepine/amy/blob/main/docs/api.md) is the
+reference to the keywords `send` takes.
 
 ---
 
@@ -1565,7 +1644,9 @@ kind.
 
 It is a small C: 32-bit integers only, no floats, structs or preprocessor.
 [C on the machine](c_cc.md) has the whole language, the function shapes
-and what an oscillator can read from AMY.
+and what an oscillator can read from AMY. [`docs/formant`](formant/main.py)
+is an app with its own oscillator: a singing voice, and a pad that moves
+its mouth.
 
 On the hardware your C runs directly on the processor, so a bad pointer is
 a crash. On the desktop and the web the same mistake raises

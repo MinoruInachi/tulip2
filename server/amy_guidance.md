@@ -33,7 +33,8 @@ pitch_bend filter_freq resonance bp0 bp1 eg0 eg1 eg0_type eg1_type
 chained_osc mod_source eq filter_type ratio algorithm algo_source
 chorus reverb echo patch portamento tempo synth pedal synth_flags
 num_voices oscs_per_voice synth_level grab_midi_notes preset mode
-midi_cc load_sample start_sample stop_sample
+midi_cc load_sample start_sample stop_sample ticks patch_string
+dist_clip dist_fold dist_crush dist_drive dist_mix unison
 ```
 
 If a name is not in that list it does not exist — there is no
@@ -49,42 +50,29 @@ not interchangeable.
 - **0–127**: Juno-6 analog presets (subtractive, warm)
 - **128–255**: DX7 FM presets (bells, electric pianos, metallic)
 - **256**: grand piano
-- **384–390**: General MIDI drum KITS (384 TR-808, 385 TR-909, 386
-  Linn, 389 gated-reverb 80s kit, 390 latin percussion)
+- **384–390**: drum KITS, which are not for `Synth(patch=)`: see below
 
 To pick a patch by NAME, read `python/patches.py` (`lib`) — it lists
 all 257 melodic names — or search `music` for a sketch that wanted the
 same kind of sound.
 
-## Drum kits: `Synth(patch=384+)` for your own, `adopt(10)` to share
-
-A kit is not really an instrument — it is a table of MIDI note
-commands, one per drum, which AMY plays by routing the note back
-through the synth's own number. That used to cap kits at the 16 MIDI
-channels, so an allocated synth (17+) played the wrong thing or nothing
-at all, silently, and `adopt(10)` was the only way. **AMY fixed this**:
-a kit now sounds on any synth number, and several kits play at once.
-Older tulip2 docs and sketches still say otherwise — they are stale.
+## Drums: `DrumSynth` for a kit, `DrumHitSynth` for one sound
 
 ```python
 snd  = synth.Group("myapp")
-kit  = snd.Synth(polyphony=1, patch=385)   # a 909 of your own
-perc = snd.Synth(polyphony=1, patch=390)   # ...latin percussion beside it
-kit.send(note=36, vel=1.0)    # kick; 38 snare, 42 closed hat, 46 open, 49 crash
-perc.send(note=63, vel=0.8)
-
-drums = snd.adopt(10)              # ...or the MACHINE's kit, shared
-drums.send(note=36, vel=1)
+kit  = snd.DrumSynth(kit=1)               # a whole kit: 0 TR-808, 1 TR-909, 2 Linn, 5 80s, 6 latin
+kit.send(note=36, vel=1.0)                # the NOTE picks the drum: 36 kick, 38 snare,
+                                          # 42 closed hat, 46 open hat, 49 crash
+clap = snd.DrumHitSynth("TR-808 Clap")    # one sample, by name
+clap.hit(vel=0.8, pan=-0.4, pitch=-5)     # pitch is semitones off its own
 ```
 
-ALLOCATE when the kit is the app's own: `patch=` on it disturbs
-nobody, and two kits at once is two synths. **`adopt(10)`** when you
-want the kit the machine already has (no patch to send, it is set up at
-boot) or several of your own parts deliberately on ONE kit — a `patch=`
-there changes it for every app on channel 10.
-
-`polyphony` is INERT on a kit: the patch carries its own voices, so
-three drums at once sound with `polyphony=1` (measured). Pass 1.
+**Never `snd.Synth(patch=384)` for a kit.** It loads and then loses the
+flags that make it one: every note plays the first drum at the wrong
+pitch, with no error. A drum machine with a row per sound wants a
+`DrumHitSynth` per row, never a sample number sent as a kit's `note`.
+In a `Seq`, a kit is `synth=kit.number, note=36`; a sample is
+`synth=clap.number, note=clap.note()`.
 
 ## `vel` is a NOTE-ON edge; `amp` is a level
 
@@ -126,7 +114,7 @@ An LFO is another osc with `vel=0` (it never sounds) named by
 ```python
 oscs.send(1, wave=amy.SINE, freq=0.5, vel=0)            # the LFO, silent
 oscs.send(0, wave=amy.PULSE, duty={"const": 0.5, "mod": 0.4},
-          mod_source=oscs.osc(1))
+          mod_source=1)          # an index in the same Oscs block
 ```
 
 ## SFX recipes that ship in this repo — copy these shapes
@@ -142,13 +130,14 @@ oscs.send(0, wave=amy.PULSE, duty={"const": 0.5, "mod": 0.4},
   `DX7 TUB BELLS`, 152 `DX7 ORCH-CHIME`) then `bell.send(note=88,
   vel=0.7)`. Two notes a fifth apart, the second a frame later, reads
   as "collect".
-- **Thud / splat / impact**: one PCM drum hit off a kit —
-  `drums.send(note=36, vel=1)` (kick) or 49 (crash) — or ONE SAMPLE as
-  its own instrument, which is what gamma9001 does per channel:
-  `snd.Synth(polyphony=1, patch_string="v0w7p10Z")`, where 10 is the PCM
-  preset (0–18 are the baked TR-808 bank) and `note=` re-pitches it off
-  the sample's own root. Reach for that when you want a specific sample
-  rather than whichever drum a kit put on a note.
+- **Thud / splat / impact**: a drum. `kit.send(note=36, vel=1)` (kick) or
+  49 (crash), or one sample of its own, pitched down for weight:
+  `thud = snd.DrumHitSynth("TR-808 Bass Drum 1")`, `thud.hit(pitch=-7)`.
+- **Harp / guitar / anything plucked**: AMY has a string built in,
+  `wave=amy.KS`. `feedback` is how long it rings (0.9 a thud, 0.996 a
+  guitar); its lowest note is 33.
+  `harp = snd.Synth(polyphony=6, patch_string=synth.patch(dict(osc=0,
+  wave=amy.KS, feedback=0.996)))`, then `harp.send(note=57, vel=1)`.
 - **Alarm / siren**: a SINE or SAW osc whose `freq` you move per frame,
   or the LFO idiom above with a slow triangle into `freq`.
 
@@ -160,11 +149,12 @@ note at the machine's tempo:
 
 ```python
 song = snd.Seq(16)                       # slots are scarce; ask small
-song.set(0, tick=0,  period=192, synth=10, note=36, vel=1)   # kick, 1 bar
-song.set(1, tick=96, period=192, synth=10, note=38, vel=1)   # snare on 3
-song.set_many(2, [dict(note=48, vel=0.8),                    # ONE slot,
-                  dict(note=55, vel=0.8)],                   # a chord
-              tick=0, period=192, synth=bass.number)
+at = synth.downbeat()                    # the bar every app shares
+song.set(0, tick=at,      period=192, synth=kit.number, note=36, vel=1)  # kick, 1 bar
+song.set(1, tick=at + 96, period=192, synth=kit.number, note=38, vel=1)  # snare on 3
+song.set_many(2, [dict(synth=bass.number, note=48, vel=0.8),   # ONE slot,
+                  dict(synth=bass.number, note=55, vel=0.8)],  # a chord
+              tick=at, period=192)
 ```
 
 `period` is the loop length in ticks (192 = one 4/4 bar), `tick` the
@@ -183,9 +173,15 @@ other app's music too. There is ONE tempo: read it with
 - A MUSIC app (drum machine, song player): no mute in `deactivate` —
   playing while backgrounded is the point. Still `release()` in
   `closing`.
-- Effects are MACHINE-WIDE: `synth.send(reverb=0.3)` /
-  `chorus` / `echo` colour every app's sound. Prefer none, or restore
-  in `closing`.
+- **Effects belong to your Group**, never to `synth.send(reverb=...)`,
+  which colours every app's sound. Each is a LIST, level first, and a
+  level of 0 is off:
+  `snd.fx(echo=[0.4, 300, 500, 0.5])` (level, delay ms, longest delay
+  ms, feedback), `snd.fx(reverb=[0.5, 0.85, 0.5, 3000])` (level,
+  liveness, damping, crossover Hz), `snd.fx(chorus=[1, 512, 0.5, 0.5])`,
+  `snd.fx(eq=[low_db, mid_db, high_db])`. `snd.volume(0.6)` is the app's
+  level. One Group is one set of effects: to echo one part only, give it
+  a second Group and release both.
 - Keep polyphony small — 2–6 voices. Voices are a shared machine pool.
 
 ## The `music` reference sketches are AMYboard dialect — translate
@@ -198,7 +194,7 @@ their plumbing is another machine's. The mapping:
 |---|---|
 | `amy.send(synth=1, patch=P, num_voices=V)` | `s = snd.Synth(polyphony=V, patch=P)` |
 | `amy.send(synth=1, note=n, vel=v)` | `s.send(note=n, vel=v)` |
-| `amy.send(synth=10, ...)` (drums) | `snd.adopt(10).send(...)`, or a `Synth(patch=384+)` of your own |
+| `amy.send(synth=10, ...)` (drums) | `kit = snd.DrumSynth(kit=0)`, `kit.send(...)` |
 | `def loop(step):` per 32nd note | `Seq` slots (preferred), or `frame()` + `synth.seq_tick()` |
 | `sequencer.tempo(bpm)` | `synth.tempo(bpm)` — only from a tempo control |
 | `import amyboard` (CV, encoders, OLED) | no equivalent — drop it |

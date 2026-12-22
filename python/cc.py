@@ -33,6 +33,7 @@ import c_cc
 
 native = c_cc.native
 helpers = c_cc.helpers
+params = c_cc.params
 compile = c_cc.compile
 
 _fx = None      # the Program behind the running effect, held so it lives

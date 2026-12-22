@@ -5,6 +5,10 @@ sample. For that there is a small C compiler on the Tulip itself: write a
 `.c` file in the editor, and the machine compiles it in milliseconds and
 runs it.
 
+(For a new sound, check [what AMY already
+makes](tulip2_api.md#making-a-sound-of-your-own) before writing an
+oscillator.)
+
 ```python
 import cc
 
@@ -62,12 +66,13 @@ whole folder and the set comes back at the next boot.
 | `p.close()` | free it now (it is also freed when collected) |
 | `cc.effect(path, bus=0, name="process")` | compile and run on an AMY bus; replaces the running effect |
 | `cc.effect_off()` / `cc.effect_stats()` | remove it / `(running, blocks processed, fault)` |
-| `cc.osc(path, slot=0, name="render")` | compile and install as an oscillator. Four slots, 0..3 |
+| `cc.osc(path, slot=0, name="render")` | compile and install as an oscillator; returns the Program. Four slots, 0..3 |
 | `cc.osc_off(slot=0)` / `cc.osc_stats(slot=0)` | remove it / `(running, blocks rendered, fault)` |
 | `cc.patch(slot=0, **kw)` | the AMY patch string for one oscillator playing that slot; extra keywords are AMY's (`bp0`, `filter_freq`, `filter_type`, `resonance`) |
 | `cc.voice(polyphony=4, slot=0, **kw)` | a `synth.Synth` on that patch |
 | `cc.native()` | True where the code runs as machine code (see below) |
 | `cc.helpers()` | the functions a program may call that it did not define |
+| `cc.params()` | the names of what an oscillator can read, in order |
 
 ## The C you can write
 
@@ -202,6 +207,42 @@ Two rules:
   frees its voice.
 - **Per-note state goes in `p[P_STATE..]`, not in a `static`.** A static
   is shared by every voice playing the program.
+
+## An oscillator in an app
+
+Keep the `.c` file in the app's folder, beside `main.py`. A bare file name
+is looked for in the current directory, which is not that folder, so build
+the path:
+
+```python
+path = __file__.rsplit("/", 1)[0] + "/voice.c"
+self.prog = cc.osc(path, slot=1)
+self.voice = snd.Synth(polyphony=6, patch_string=cc.patch(1, bp0="60,1,400,0.8,350,0"))
+```
+
+Making the synth with your own `snd.Synth` (rather than `cc.voice()`) puts
+it on your app's bus, with its effects and its volume. The slots are shared
+by every app, so use one other than 0, where `cc.osc()` at the prompt and
+the oscdemo app go, and call `cc.osc_off(1)` in `closing`.
+
+**To change the sound while it plays, call the program.** `cc.osc()` hands
+it back, and its globals are shared with the oscillator that is sounding:
+
+```c
+int want1;
+int mouth(int f1) { want1 = f1; return 0; }     // render() reads want1
+```
+
+```python
+self.prog.call("mouth", 730)
+```
+
+Every note hears it, on its next block. Glide toward the new value inside
+`render()` rather than jumping to it, or it clicks.
+
+[`docs/formant`](formant/main.py) is a complete app built this way: a
+singing voice whose vowel you change by dragging. Copy the folder into your
+user directory and type `run("formant")`.
 
 ## Native on the board, interpreted elsewhere
 
