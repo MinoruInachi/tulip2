@@ -81,6 +81,8 @@ class Calls:
         that goes wrong is an answer, not the end of the program."""
         self.kind = kind                 # http_post's content type
         try:
+            if op >= 100:                # what a jack needs of Python
+                return (self.ble_send, self.gate_setup)[op - 100](a, buf)
             return self.ops[op - 17](name, a, buf)
         except Exception as e:           # noqa: BLE001
             self.note("%s" % e)
@@ -105,6 +107,20 @@ class Calls:
             self.unsynced = False
             import fs
             fs.sync()
+
+    # ------------------------------------------------------------- jacks
+    def ble_send(self, _a, buf):
+        import midi
+        send = midi._ble_send
+        return 1 if send and send(bytes(buf)) else 0
+
+    def gate_setup(self, inp, _buf):
+        import gate
+        if inp:
+            gate._in_pin()
+        else:
+            gate._route()
+        return 1
 
     # ------------------------------------------------------------- files
     def path(self, name):

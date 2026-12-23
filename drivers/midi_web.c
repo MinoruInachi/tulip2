@@ -30,6 +30,7 @@
 #include "emscripten.h"
 #include "py/obj.h"
 #include "py/runtime.h"
+#include "py/mphal.h"
 
 #define MIDI_WEB_MSG 8
 
@@ -204,6 +205,21 @@ EM_JS(int, midi_web_err_js, (char *buf, int max), {
 });
 
 /* ------------------------------------------------------------------ */
+
+/* The same two for an exclusive app (exec_jacks.h). The queue has no
+ * times in it, so a message is stamped when it is read. */
+int tulip_midi_take(uint8_t *out, uint8_t *port, uint32_t *us)
+{
+    *port = 0;
+    *us = (uint32_t)mp_hal_ticks_us();
+    return midi_web_take_js(out, 8);
+}
+void tulip_midi_put(const uint8_t *bytes, int n, uint8_t port)
+{
+    (void)port;
+    midi_web_push_js(bytes, n);
+}
+void tulip_midi_web_out(const uint8_t *bytes, int n) { midi_web_out_js(bytes, n); }
 
 static mp_obj_t c_midi_start(void)
 {

@@ -1664,7 +1664,7 @@ itself, straight into the panel's own buffers, and calls AMY directly.
 [Which kind of app to build](#which-kind-of-app-to-build) says when this
 is the right choice. Most of the time it is not.
 
-**This is new.** The contract below is version 0.4 and will grow.
+**This is new.** The contract below is version 0.5 and will grow.
 
 The same `.tx` file runs everywhere. On the hardware it is the
 processor's own code. On the desktop and in a browser Tulip interprets
@@ -1728,6 +1728,7 @@ int tx_main(const tulip_bios_t *b) {
 | `file_read`, `file_write`, ... | the program's own files ([below](#files)) |
 | `high_scores(score)`, `kv_get`, `kv_set`, `poll`, `user` | TULIP WORLD's shared store ([below](#high-scores-and-the-shared-store)) |
 | `http_get(url)`, `http_post(url, type, data, n)` | any web server ([below](#pages-off-the-web)) |
+| `midi_read`, `midi_write`, `cv_out`, `cv_in`, `gate_out`, `gate_in` | the jacks ([below](#midi-cv-and-gate)) |
 | `alloc(bytes)`, `release(p)` | memory, all of it freed when the program exits |
 | `should_exit()`, `exit(code)` | whether the person asked to leave, and leaving |
 | `log(line)` | a line on Tulip's console, seen after the program exits |
@@ -1930,9 +1931,66 @@ if (ticket > 0) {
 
 There are no raw sockets: a browser has none, and a `.tx` runs there too.
 
-Files and the store came with version 0.3 of the table, the web with 0.4.
+Files and the store came with version 0.3 of the table, the web with 0.4,
+MIDI, CV and gate with 0.5.
 A program is built for the version in the header it includes, and a Tulip
 older than that says to update instead of running it.
+
+### MIDI, CV and gate
+
+A program reads and writes the jacks directly, whenever it likes, without
+waiting for a frame.
+
+```c
+tulip_midi_t m;
+while (b->midi_read(&m)) {                      /* every message waiting */
+    if ((m.bytes[0] & 0xf0) == 0x90 && m.bytes[2]) {
+        b->cv_out(0, (m.bytes[1] - 36) * 1000 / 12, 0);  /* CV 1, 1V/oct */
+        b->gate_out(1, 0);
+    }
+}
+
+static const uint8_t note[] = {0x90, 60, 100};
+b->midi_write(note, 3, TULIP_MIDI_ALL);
+
+/* a gate 20 ms long, a tenth of a second from now, to the millisecond */
+uint32_t at = b->amy_ms() + 100;
+b->gate_out(1, at);
+b->gate_out(0, at + 20);
+```
+
+| | |
+|---|---|
+| `jacks()` | what this Tulip has: `TULIP_HAS_MIDI(port)`, `TULIP_HAS_CV_OUT`, `TULIP_HAS_CV_IN`, `TULIP_HAS_GATE` |
+| `midi_read(&m)` | the next message in: 1, or 0 when there are no more. `m.bytes` and `m.n`, the `m.port` it came in on, and `m.us`, when it did |
+| `midi_write(bytes, n, port)` | one message or several, to `TULIP_MIDI_TRS`, `_USB`, `_BLE` or `_ALL`. Returns how many bytes went |
+| `cv_out(jack, mv, when)` | -10000 to 10000 millivolts on jack 0 or 1, which are CV 1 and CV 2 |
+| `cv_in(jack)` | the millivolts there now |
+| `gate_out(on, when)` | high or low |
+| `gate_in(&g)` | the level, with every rise counted (`g.rises`) and timed (`g.rise_us`) |
+
+- **`when` is 0 for now, or a moment on `b->amy_ms()`.** A booked change
+  lands within about a millisecond and a half of it, however slowly the
+  program is drawing, so book anything that has to keep time. Up to 64 can
+  be waiting, and one cannot be taken back.
+- **Times in.** `m.us` and `g.rise_us` are on `b->micros()`'s clock, and
+  are when the thing happened rather than when you looked.
+- **Only the hardware has CV and gate.** A computer or a browser has MIDI
+  alone: the other calls return `TULIP_NO_JACK`, and `cv_in` returns
+  `TULIP_NO_JACK_CV`. Check `jacks()`.
+- CV in follows the jack about 250 times a second. How far it can read
+  depends on the board: about -5 to +5 V on Tulip 2's own.
+- MIDI in comes from every port, always as whole messages with their
+  status byte. System exclusive does not arrive, though you can send it.
+  MIDI clock (`0xF8`) arrives over USB and in a browser, but **not from
+  the TRS jack**, where AMY keeps it.
+- While the program runs, MIDI in plays nothing by itself and reaches no
+  other app.
+- **When it ends**, the gate goes low, anything still booked is dropped,
+  and notes it left on are turned off. CV stays where it was.
+
+`tools/tx/jacks.c` is a MIDI to CV converter with a clock, in about a
+hundred lines.
 
 ### Frame rate, and `scale=`
 
@@ -2002,7 +2060,8 @@ the joypad, a bass line it times itself.
 - **C only.** Anything that can produce the same kind of binary would
   work (Rust, Zig, C++ without exceptions), but `tools/mktx.py` drives the
   C compiler alone today.
-- **No MIDI or CV in the table**, and no raw sockets.
+- **No raw sockets**, no MIDI clock in from the TRS jack, and no system
+  exclusive in.
 - **No audio callback.** Samples go through a queue the program fills once
   a frame, so a sound that has to answer an input in a few milliseconds is
   better played as an AMY note.

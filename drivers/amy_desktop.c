@@ -366,6 +366,7 @@ static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_send_wire_from_sysex_obj,
  * without a controller plugged in. It is also how a soft keyboard or a
  * pattern generator would play the machine. */
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_midi_bytes_obj, 1, 2, midi_q_py_bytes);
+static MP_DEFINE_CONST_FUN_OBJ_2(c_amy_midi_queue_obj, midi_q_py_queue);
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_midi_to_synth_obj, 1, 2, midi_q_py_to_synth);
 
 /* c_amy.midi_out(b"...") — send a MIDI message OUT of the machine.
@@ -579,6 +580,7 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_midi_port), MP_ROM_PTR(&c_amy_midi_port_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_in), MP_ROM_PTR(&c_amy_midi_in_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_bytes), MP_ROM_PTR(&c_amy_midi_bytes_obj)},
+    {MP_ROM_QSTR(MP_QSTR_midi_queue), MP_ROM_PTR(&c_amy_midi_queue_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_to_synth), MP_ROM_PTR(&c_amy_midi_to_synth_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_out), MP_ROM_PTR(&c_amy_midi_out_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_debug), MP_ROM_PTR(&c_amy_midi_debug_obj)},

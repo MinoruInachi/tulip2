@@ -218,6 +218,32 @@ def to_synth(port, on=None):
     return _synth_on[port]
 
 
+_held = False        # an exclusive app is reading the queue
+
+
+def hold(on):
+    """MIDI in belongs to an exclusive app from here to hold(False): it
+    reads the driver's queue itself (drivers/exec_jacks.h). What was
+    waiting at either end is dropped, since it was played to somebody
+    else. exclusive.py's, and nobody else's."""
+    global _held
+    take_hook()
+    for _ in range(256):             # deeper than any backend's queue
+        if _port is None or not hasattr(_port, "midi_in") \
+                or not _port.midi_in():
+            break
+    del _local[:]
+    _held = bool(on)
+
+
+def port_mask():
+    """The ports a message can go out of now, a bit each (1 << midi.USB)."""
+    if _port is None:
+        return 0
+    return (1 << TRS) | ((1 << USB) if _HAS_USB else 0) \
+        | ((1 << BLE) if _ble_send else 0)
+
+
 _local = []          # web: what inject() queued, so _take can tag it
 
 
@@ -245,6 +271,9 @@ def inject(data, port=LOCAL):
         _port.midi_bytes(data)
         return True
     if _amy is not None and hasattr(_amy, "midi_bytes"):
+        if port >= BLE and _held and hasattr(_amy, "midi_queue"):
+            _amy.midi_queue(data, port)      # an exclusive app's
+            return True
         if port >= BLE and not _synth_on[port]:
             _dispatch(data, port)     # to the apps, round AMY
             return True
@@ -381,7 +410,7 @@ def _dispatch(data, port):
 
 
 def _drain():
-    for _ in range(32):               # the ring's depth: never spin
+    for _ in range(128):              # the ring's depth: never spin
         if not _take():
             return
 

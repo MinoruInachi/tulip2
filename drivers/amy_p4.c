@@ -53,6 +53,7 @@
  * below stamp with, so the bench compares four numbers off ONE clock */
 #define MIDI_Q_NOW_US() ((uint64_t)esp_timer_get_time())
 #include "midi_q.h"
+#include "tulip_bios.h"         /* TULIP_HAS_*, for the exclusive apps */
 #include "audio_tap.h"
 #include "usb_gadget.h"    /* the HS port as a device: MIDI-out + audio hooks */
 #include "usb_input.h"     /* the FS host port: MIDI in and out */
@@ -1157,6 +1158,7 @@ static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_send_wire_from_sysex_obj,
  * without a controller plugged in. It is also how a soft keyboard or a
  * pattern generator would play the machine. */
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_midi_bytes_obj, 1, 2, midi_q_py_bytes);
+static MP_DEFINE_CONST_FUN_OBJ_2(c_amy_midi_queue_obj, midi_q_py_queue);
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_midi_to_synth_obj, 1, 2, midi_q_py_to_synth);
 
 /* c_amy.midi_out(b"...") — send a MIDI message OUT of the machine.
@@ -1176,6 +1178,14 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_midi_to_synth_obj, 1, 2, midi_q
  * ride amy's output hook, which every send calls; see usb_input.c for
  * how a jack-only send keeps them out. */
 extern volatile void *tulip_midi_usb_skip_task;
+/* Also an exclusive app's (exec_jacks.h), from its own task. */
+void tulip_midi_out_port(uint8_t port, uint8_t *bytes, uint32_t n)
+{
+    if (port == AMY_MIDI_PORT_UART)
+        tulip_midi_usb_skip_task = (void *)xTaskGetCurrentTaskHandle();
+    amy_external_midi_output_port(port, bytes, n);
+    tulip_midi_usb_skip_task = NULL;
+}
 
 static mp_obj_t c_amy_midi_out(size_t n, const mp_obj_t *args)
 {
@@ -1188,10 +1198,7 @@ static mp_obj_t c_amy_midi_out(size_t n, const mp_obj_t *args)
         return mp_const_none;
     }
     uint8_t port = (uint8_t)mp_obj_get_int(args[1]);
-    if (port == AMY_MIDI_PORT_UART)
-        tulip_midi_usb_skip_task = (void *)xTaskGetCurrentTaskHandle();
-    amy_external_midi_output_port(port, (uint8_t *)bi.buf, (uint32_t)bi.len);
-    tulip_midi_usb_skip_task = NULL;
+    tulip_midi_out_port(port, (uint8_t *)bi.buf, (uint32_t)bi.len);
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_midi_out_obj, 1, 2, c_amy_midi_out);
@@ -1525,6 +1532,40 @@ static mp_obj_t c_amy_cv_gate_clear(void)
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_cv_gate_clear_obj, c_amy_cv_gate_clear);
+
+/* ---- the same jacks for an exclusive app (exec_jacks.h) -------------
+ * Called from the program's own task while the MicroPython task waits on
+ * it, so there is still one booker at a time. */
+int tulip_jacks_have(void)
+{
+    return (cv_dac ? TULIP_HAS_CV_OUT : 0) | (cv_adc ? TULIP_HAS_CV_IN : 0)
+           | TULIP_HAS_GATE;
+}
+void tulip_cv_now(int ch, float volts) { cv_post((uint8_t)ch, volts / 10.0f); }
+int tulip_cv_gate_book(int is_gate, int ch, uint32_t when, float v)
+{
+    return cvq_book(is_gate ? CVQ_GATE : CVQ_CV, (uint8_t)ch, when,
+                    is_gate ? v : v / 10.0f);
+}
+float tulip_cv_read(int ch) { return cv_cached[ch & 1]; }
+void tulip_gate_now(int on) { gate_write(0, on != 0); }
+int tulip_gate_ready(int input)
+{
+    return input ? gate_in_gpio >= 0 : gate_gpio[0] >= 0;
+}
+void tulip_gate_read(int *on, uint32_t *rises, uint32_t *rise_us, uint32_t *edge_us)
+{
+    *on = gate_in_read();
+    *rises = gate_in_rises;
+    *rise_us = (uint32_t)gate_in_rise_us;
+    *edge_us = (uint32_t)gate_in_edge_us;
+}
+void tulip_cv_gate_stop(void)
+{
+    for (int i = 0; i < CVQ_SLOTS; i++)
+        cvq[i].kind = CVQ_FREE;
+    gate_write(0, false);
+}
 
 static mp_obj_t c_amy_ticks_ms(void)
 {
@@ -2072,6 +2113,7 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
 #endif
     {MP_ROM_QSTR(MP_QSTR_midi_in), MP_ROM_PTR(&c_amy_midi_in_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_bytes), MP_ROM_PTR(&c_amy_midi_bytes_obj)},
+    {MP_ROM_QSTR(MP_QSTR_midi_queue), MP_ROM_PTR(&c_amy_midi_queue_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_to_synth), MP_ROM_PTR(&c_amy_midi_to_synth_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_out), MP_ROM_PTR(&c_amy_midi_out_obj)},
     {MP_ROM_QSTR(MP_QSTR_midi_debug), MP_ROM_PTR(&c_amy_midi_debug_obj)},

@@ -71,6 +71,7 @@
 #define EXEC_HAVE (EXEC_RTOS || EXEC_PTHREAD)
 
 #include "exec_audio.h"
+#include "exec_jacks.h"
 
 /* what the program is asking for; wait() hands these to Python */
 enum { REQ_NONE = 0, REQ_PRESENT = 1, REQ_EXIT = 2, REQ_LOG = 3,
@@ -82,6 +83,10 @@ enum { REQ_NONE = 0, REQ_PRESENT = 1, REQ_EXIT = 2, REQ_LOG = 3,
 enum { OP_FILE_SIZE = 17, OP_FILE_READ, OP_FILE_WRITE, OP_FILE_APPEND,
        OP_FILE_DELETE, OP_FILE_LIST, OP_HIGH_SCORES, OP_KV_GET, OP_KV_SET,
        OP_POLL, OP_USER, OP_HTTP_GET, OP_HTTP_POST, OP_END };
+/* answered here (exec_jacks.h), and two things Python does for them */
+enum { BIOS_JACKS = OP_END, BIOS_MIDI_READ, BIOS_MIDI_WRITE, BIOS_CV_OUT,
+       BIOS_CV_IN, BIOS_GATE_OUT, BIOS_GATE_IN, BIOS_END };
+enum { OP_BLE_SEND = 100, OP_GATE_SETUP = 101 };
 enum { ST_IDLE = 0, ST_RUNNING = 1, ST_DONE = 2 };
 
 #define KEYS_N    64
@@ -209,9 +214,8 @@ static int take_req(int ms)
 static void thread_end(void) { pthread_exit(NULL); }
 static uint32_t now_us(void)
 {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint32_t)((uint64_t)ts.tv_sec * 1000000u + ts.tv_nsec / 1000);
+    /* the clock midi_q.h stamps with, so the two can be compared */
+    return (uint32_t)mp_hal_ticks_us();
 }
 
 #endif
@@ -418,6 +422,96 @@ static int32_t b_http_post(const char *url, const char *type, const void *d, int
     return ask(OP_HTTP_POST, url, 0, d, n, 0);
 }
 
+/* in_bios for b_amy's reason: a driver's lock may be held in any of these */
+static void kept(void)
+{
+    X.in_bios = 0;
+    if (X.kill)
+        leave(-1);
+}
+
+static int32_t b_jacks(void) { return xj_have(); }
+
+static int32_t b_midi_read(tulip_midi_t *out)
+{
+    tulip_midi_t m;
+    X.in_bios = 1;
+    int32_t got = xj_midi_read(&m);
+    kept();
+    if (out)
+        *out = m;
+    return got;
+}
+
+static int32_t b_midi_write(const uint8_t *p, int32_t n, int32_t port)
+{
+    if (port >= 0 && (port > 3 || !(J.midi >> port & 1)))
+        return TULIP_NO_JACK;
+    int32_t at = 0, k;
+    while (p && at < n && J.midi && (k = xj_midi_len(p + at, n - at)) > 0) {
+        X.in_bios = 1;
+        xj_midi_send((uint8_t *)(uintptr_t)p + at, k, port);
+        kept();
+        if ((port < 0 || port == TULIP_MIDI_BLE)
+            && (J.midi & TULIP_HAS_MIDI(TULIP_MIDI_BLE)))
+            ask(OP_BLE_SEND, NULL, 0, p + at, k, 0);
+        at += k;
+    }
+    return at;
+}
+
+static int32_t b_cv_out(int32_t ch, int32_t mv, uint32_t when)
+{
+    X.in_bios = 1;
+    int32_t r = xj_cv_out(ch, mv, when);
+    kept();
+    return r;
+}
+
+static int32_t b_cv_in(int32_t ch)
+{
+    if (X.kill)
+        leave(-1);
+    return xj_cv_in(ch);
+}
+
+/* gate.py configures the pin, once, the first time a program wants it */
+static int gate_there(int input)
+{
+    if (!(xj_have() & TULIP_HAS_GATE))
+        return 0;
+#if defined(ESP_PLATFORM)
+    if (!tulip_gate_ready(input))
+        ask(OP_GATE_SETUP, NULL, input, NULL, 0, 0);
+    return tulip_gate_ready(input);
+#else
+    (void)input;
+    return 1;
+#endif
+}
+
+static int32_t b_gate_out(int32_t on, uint32_t when)
+{
+    if (!gate_there(0))
+        return TULIP_NO_JACK;
+    X.in_bios = 1;
+    int32_t r = xj_gate_out(on, when);
+    kept();
+    return r;
+}
+
+static int32_t b_gate_in(tulip_gate_t *out)
+{
+    if (X.kill)
+        leave(-1);
+    if (!gate_there(1)) {
+        if (out)
+            memset(out, 0, sizeof(*out));
+        return TULIP_NO_JACK;
+    }
+    return xj_gate_in(out);
+}
+
 #if EXEC_RTOS
 static void program_thread(void *arg)
 {
@@ -538,11 +632,11 @@ static const char *tx_load(const uint8_t *d, size_t n, int where)
 #include "exec_rv.h"
 
 #define INTERP_STACK   (256u * 1024u)
-#define INTERP_CALLS   (OP_END)               /* tulip_bios.h's function pointers */
+#define INTERP_CALLS   BIOS_END               /* tulip_bios.h's function pointers */
 #define INTERP_SLICE   200000u          /* instructions between clock reads */
 
 static rv_vm *VM;
-static uint32_t vm_bios[40];            /* the program's copy of the table */
+static uint32_t vm_bios[64];            /* the program's copy of the table */
 
 static void interp_fb(void)
 {
@@ -816,6 +910,50 @@ static int interp_call(void)
     }
     case 15: x[10] = xa_queued(); return 0;
     case 16: x[10] = AMY_SAMPLE_RATE; return 0;
+    case BIOS_JACKS: x[10] = (uint32_t)xj_have(); return 0;
+    case BIOS_MIDI_READ: {
+        tulip_midi_t m;
+        x[10] = (uint32_t)xj_midi_read(&m);
+        if (a0)
+            memcpy(rv_mem(VM, a0, sizeof(m), 1), &m, sizeof(m));
+        return 0;
+    }
+    case BIOS_MIDI_WRITE: {
+        int32_t n = (int32_t)a1, port = (int32_t)x[12], at = 0, k;
+        x[10] = 0;
+        if (port >= 0 && (port > 3 || !(J.midi >> port & 1))) {
+            x[10] = (uint32_t)TULIP_NO_JACK;
+            return 0;
+        }
+        if (a0 == 0 || n <= 0 || !J.midi)
+            return 0;
+        uint8_t *p = rv_mem(VM, a0, (uint32_t)n, 0);
+        if (VM->fault != NULL)
+            return 0;
+        while (at < n && (k = xj_midi_len(p + at, n - at)) > 0) {
+            xj_midi_send(p + at, k, port);
+            at += k;
+        }
+        x[10] = (uint32_t)at;
+        return 0;
+    }
+    case BIOS_CV_OUT:
+        x[10] = (uint32_t)xj_cv_out((int32_t)a0, (int32_t)a1, x[12]);
+        return 0;
+    case BIOS_CV_IN: x[10] = (uint32_t)xj_cv_in((int32_t)a0); return 0;
+    case BIOS_GATE_OUT:
+        x[10] = (uint32_t)(xj_have() & TULIP_HAS_GATE
+                           ? xj_gate_out((int32_t)a0, a1) : TULIP_NO_JACK);
+        return 0;
+    case BIOS_GATE_IN: {
+        tulip_gate_t g;
+        memset(&g, 0, sizeof(g));
+        x[10] = (uint32_t)(xj_have() & TULIP_HAS_GATE
+                           ? xj_gate_in(&g) : TULIP_NO_JACK);
+        if (a0)
+            memcpy(rv_mem(VM, a0, sizeof(g), 1), &g, sizeof(g));
+        return 0;
+    }
     default:
         if (VM->call >= OP_FILE_SIZE && VM->call < OP_END)
             return interp_ask(VM->call, a0, a1, x[12], x[13]);
@@ -978,6 +1116,8 @@ static mp_obj_t c_exec_start(size_t n_args, const mp_obj_t *args)
     X.joined = 0;
 #endif
 
+    memset(J.on, 0, sizeof(J.on));
+    J.used = 0;
     X.req = REQ_NONE;
     X.kill = X.want_exit = X.in_bios = 0;
     X.exit_code = 0;
@@ -1049,6 +1189,13 @@ static mp_obj_t c_exec_start(size_t n_args, const mp_obj_t *args)
     b->user = b_user;
     b->http_get = b_http_get;
     b->http_post = b_http_post;
+    b->jacks = b_jacks;
+    b->midi_read = b_midi_read;
+    b->midi_write = b_midi_write;
+    b->cv_out = b_cv_out;
+    b->cv_in = b_cv_in;
+    b->gate_out = b_gate_out;
+    b->gate_in = b_gate_in;
 
     X.state = ST_RUNNING;
 #if EXEC_RTOS
@@ -1152,6 +1299,48 @@ static mp_obj_t c_exec_reply(mp_obj_t n_in)
     return c_exec_ack();
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(c_exec_reply_obj, c_exec_reply);
+
+/* c_exec.jacks(midi_ports, cv_gate) -- what the program may use: a bit
+ * per MIDI port (1 << port), and whether CV and gate are to be touched
+ * at all. Before start(), and again when Bluetooth comes or goes. */
+static mp_obj_t c_exec_jacks(mp_obj_t midi_in, mp_obj_t hw_in)
+{
+    J.midi = mp_obj_get_int(midi_in);
+    J.hw = mp_obj_is_true(hw_in);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(c_exec_jacks_obj, c_exec_jacks);
+
+/* c_exec.midi_held() -> [(channel, note), ...] it turned on and not off,
+ * the channel from 0. */
+static mp_obj_t c_exec_midi_held(void)
+{
+    mp_obj_t l = mp_obj_new_list(0, NULL);
+    for (int ch = 0; ch < 16; ch++)
+        for (int n = 0; n < 128; n++)
+            if (J.on[ch][n >> 3] >> (n & 7) & 1) {
+                mp_obj_t t[2] = { MP_OBJ_NEW_SMALL_INT(ch), MP_OBJ_NEW_SMALL_INT(n) };
+                mp_obj_list_append(l, mp_obj_new_tuple(2, t));
+            }
+    return l;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_exec_midi_held_obj, c_exec_midi_held);
+
+/* c_exec.jacks_loop(on) -> [(jack, value, when), ...] asked for since the
+ * last call: jack 0 and 1 are CV, 2 the gate. For tests, off the board. */
+static mp_obj_t c_exec_jacks_loop(mp_obj_t on)
+{
+    mp_obj_t l = mp_obj_new_list(0, NULL);
+    for (int i = 0; i < L.n; i++) {
+        mp_obj_t t[3] = { mp_obj_new_int(L.log[i].what), mp_obj_new_int(L.log[i].value),
+                          mp_obj_new_int_from_uint(L.log[i].when) };
+        mp_obj_list_append(l, mp_obj_new_tuple(3, t));
+    }
+    memset(&L, 0, sizeof(L));
+    L.on = mp_obj_is_true(on);
+    return l;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_exec_jacks_loop_obj, c_exec_jacks_loop);
 
 static mp_obj_t c_exec_text(void)
 {
@@ -1284,6 +1473,7 @@ static mp_obj_t c_exec_finish(void)
     if (X.state == ST_IDLE)
         return mp_const_none;
     xa_stop();
+    xj_stop();
 #if !EXEC_RTOS
     if (X.interp) {
         interp_free();
@@ -1373,6 +1563,9 @@ static const mp_rom_map_elem_t c_exec_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_start), MP_ROM_PTR(&c_exec_start_obj) },
     { MP_ROM_QSTR(MP_QSTR_wait), MP_ROM_PTR(&c_exec_wait_obj) },
     { MP_ROM_QSTR(MP_QSTR_ack), MP_ROM_PTR(&c_exec_ack_obj) },
+    { MP_ROM_QSTR(MP_QSTR_jacks), MP_ROM_PTR(&c_exec_jacks_obj) },
+    { MP_ROM_QSTR(MP_QSTR_midi_held), MP_ROM_PTR(&c_exec_midi_held_obj) },
+    { MP_ROM_QSTR(MP_QSTR_jacks_loop), MP_ROM_PTR(&c_exec_jacks_loop_obj) },
     { MP_ROM_QSTR(MP_QSTR_call), MP_ROM_PTR(&c_exec_call_obj) },
     { MP_ROM_QSTR(MP_QSTR_reply), MP_ROM_PTR(&c_exec_reply_obj) },
     { MP_ROM_QSTR(MP_QSTR_text), MP_ROM_PTR(&c_exec_text_obj) },

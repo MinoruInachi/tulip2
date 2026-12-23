@@ -81,6 +81,66 @@ static void web(const tulip_bios_t *b)
     say(!bad, "six at once, and not seven");
 }
 
+static int same_n(const uint8_t *a, const char *w, int n)
+{
+    for (int i = 0; i < n; i++)
+        if (a[i] != (uint8_t)w[i]) return 0;
+    return 1;
+}
+
+/* the file "jacks" is 1 when the driver has patched every output into its
+ * input (c_exec.jacks_loop), 0 for a computer as it is */
+static void jacks(const tulip_bios_t *b, int loop)
+{
+    tulip_midi_t m;
+    tulip_gate_t g;
+    if (!loop) {
+        say((b->jacks() & ~TULIP_HAS_MIDI(0)) == 0, "a computer has MIDI at most");
+        say(b->cv_out(0, 1000, 0) == TULIP_NO_JACK && b->cv_in(0) == TULIP_NO_JACK_CV
+            && b->gate_out(1, 0) == TULIP_NO_JACK && b->gate_in(&g) == TULIP_NO_JACK
+            && g.rises == 0, "...and says so for the rest");
+        return;
+    }
+    say(b->jacks() == (TULIP_HAS_MIDI(0) | TULIP_HAS_CV_OUT | TULIP_HAS_CV_IN
+                       | TULIP_HAS_GATE), "jacks() says what is there");
+    say(b->midi_read(&m) == 0 && b->midi_read(&m) == 0, "MIDI from before it began is gone");
+    uint32_t t0 = b->micros();
+    b->file_write("ready", "1", 1);         /* the driver sends a note */
+    while (!b->midi_read(&m) && b->micros() - t0 < 3000000) b->present();
+    say(m.n == 3 && same_n(m.bytes, "\x92\x40\x50", 3) && m.port == 2, "MIDI comes in");
+    say(m.us - t0 < 3000000, "...with when it did");
+    static const uint8_t four[] = {0x90, 60, 100, 0x80, 60, 0, 0xf8, 0xc0, 5};
+    int32_t n = b->midi_write(four, 9, TULIP_MIDI_ALL);
+    int ok = n == 9;
+    static const uint8_t len[] = {3, 3, 1, 2};
+    for (int i = 0, k = 0; i < 4; k += len[i++])
+        ok &= b->midi_read(&m) == 1 && m.n == len[i] && same_n(m.bytes, (const char *)four + k, m.n);
+    say(ok && b->midi_read(&m) == 0, "several messages go out as themselves");
+    static const uint8_t junk[] = {60, 0x90, 60, 100, 62, 100};
+    say(b->midi_write(junk, 6, -1) == 0 && b->midi_write(junk + 1, 5, -1) == 3
+        && b->midi_write(junk + 1, 2, -1) == 0 && b->midi_write(0, 3, -1) == 0
+        && b->midi_write(four, -1, -1) == 0, "what is not a message does not go");
+    static const uint8_t sx[] = {0xf0, 0x7d, 1, 0xf7};
+    say(b->midi_write(sx, 4, 0) == 4 && b->midi_write(sx, 3, 0) == 0, "a whole sysex does");
+    say(b->midi_write(four, 3, TULIP_MIDI_USB) == TULIP_NO_JACK
+        && b->midi_write(four, 3, 9) == TULIP_NO_JACK, "no port, no jack");
+    static const uint8_t off[] = {0x80, 60, 0};
+    b->midi_write(off, 3, -1);
+    say(b->cv_out(0, 1250, 0) == 0 && b->cv_in(0) == 1250, "CV 1");
+    say(b->cv_out(1, -2500, 0) == 0 && b->cv_in(1) == -2500 && b->cv_in(0) == 1250, "CV 2");
+    say(b->cv_out(0, 99999, 0) == 0 && b->cv_in(0) == 10000, "no more than 10 V");
+    say(b->cv_out(2, 0, 0) == TULIP_NO_JACK && b->cv_in(-1) == TULIP_NO_JACK_CV, "no CV 3");
+    say(b->gate_in(0) == 0 && b->gate_out(1, 0) == 0 && b->gate_out(1, 0) == 0
+        && b->gate_in(&g) == 1 && g.on == 1 && g.rises == 1, "the gate, up once");
+    b->gate_out(0, 0);
+    b->gate_out(1, 0);
+    say(b->gate_in(&g) == 1 && g.rises == 2 && g.rise_us == g.edge_us, "...and again");
+    b->cv_out(1, 500, 123456);
+    b->gate_out(0, 123476);
+    static const uint8_t left[] = {0x93, 77, 90};
+    b->midi_write(left, 3, -1);             /* on, and never off */
+}
+
 int tx_main(const tulip_bios_t *b)
 {
     B = b;
@@ -107,9 +167,9 @@ int tx_main(const tulip_bios_t *b)
     say(!bad, "...and reads the same ones back");
     say(b->file_delete("big.bin") == 0 && b->file_size("big.bin") == TULIP_NOT_FOUND
         && b->file_delete("big.bin") == TULIP_NOT_FOUND, "deletes, once");
-    say(b->file_list(buf, sizeof(buf)) == 23 && same(buf, "deep\nmode\nsave.dat\nurl\n"),
+    say(b->file_list(buf, sizeof(buf)) == 29 && same(buf, "deep\njacks\nmode\nsave.dat\nurl\n"),
         "lists its folder");
-    say(b->file_list(buf, 6) == 23 && same(buf, "deep\n"), "...or what of it fits");
+    say(b->file_list(buf, 6) == 29 && same(buf, "deep\n"), "...or what of it fits");
     static const char *no[] = {"../secret", "/etc/passwd", "a/../../secret", "", ".",
                                "a//b", "C:\\x", "deep/..", 0};
     bad = 0;
@@ -120,6 +180,10 @@ int tx_main(const tulip_bios_t *b)
                || b->file_append(no[i], "x", 1) != TULIP_BAD_NAME
                || b->file_delete(no[i]) != TULIP_BAD_NAME;
     say(!bad && b->file_size(0) == TULIP_BAD_NAME, "no name leaves the folder");
+
+    char loop = 0;
+    b->file_read("jacks", &loop, 1, 0);
+    jacks(b, loop == '1');
 
     int32_t n = b->user(buf, sizeof(buf));
     say(mode == 'o' ? n == 0 : n > 0, "user() is who is signed in");

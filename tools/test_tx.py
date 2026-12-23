@@ -110,7 +110,7 @@ try:
     open(work + "/home/secret", "w").write("keep out")
     driver = work + "/drive.py"
     open(driver, "w").write('''
-import sys, prefs, net, worldnet, exclusive, tulip
+import os, sys, prefs, net, worldnet, exclusive, tulip, midi, c_exec
 W = sys.stdout.write
 worldnet.SERVER = %r
 real = worldnet._offline
@@ -126,6 +126,22 @@ for mode in "sox":
             pass
     with open("games/calls/mode", "w") as f:
         f.write(mode)
+    with open("games/calls/jacks", "w") as f:
+        f.write("1" if mode == "s" else "0")
+    # MIDI: a note before it starts, which it must not see, one while it
+    # runs, and what is sent for it once it has gone. No real port is used.
+    heard, sent = [], []
+    midi.add(heard.append)
+    midi.inject(b"\\x90\\x01\\x01")
+    midi.send = lambda d, port=None: sent.append(d)
+    c_exec.jacks_loop(mode == "s")
+    def polls():
+        try:
+            os.remove("games/calls/ready")
+        except OSError:
+            return
+        midi.inject(b"\\x92\\x40\\x50")
+    tulip._exclusive_polls = polls
     W("== mode %%s\\n" %% mode)
     if mode == "s":           # somebody else's request, already in the air
         net.get(%r + "/health", done=lambda r: other.append(exclusive_on[0]))
@@ -135,6 +151,9 @@ for mode in "sox":
     code = tulip.exclusive("games/calls.tx")
     exclusive_on[0] = False
     W("exit %%s\\n" %% code)
+    midi.poll()
+    W("jacks %%s %%s %%s\\n" %% (c_exec.jacks_loop(False)[-2:], sent, heard))
+    midi.remove(heard.append)
     if mode == "s":           # what was in the air when it left lands now
         for _ in range(300):
             net.poll()
@@ -157,6 +176,12 @@ W("DRIVER DONE\\n")
     check("the driver finished", "DRIVER DONE" in out)
     check("nothing the program checked failed", "FAIL" not in out)
     check("it ran to its end all three times", out.count("exit 7") == 3)
+    check("the moment a jack is booked for gets through",
+          "jacks [(1, 500, 123456), (2, 0, 123476)]" in out)
+    check("a note it left on is turned off, once",
+          out.count("[b'\\x83M\\x00']") == 1)
+    check("another app hears none of its MIDI",
+          out.count("'\\x83M\\x00'] []\n") == 1 and out.count("[] [] []\n") == 2)
     check("another app's request waited for the program to go",
           "other [False]" in out)
     home = work + "/home/"

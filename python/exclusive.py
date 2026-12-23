@@ -381,8 +381,12 @@ def _session(name, polls, psram, scale, wait_ms, out, watch=None):
                                                  midi.LOCAL, midi.BLE)]
         for p, _on in ports:
             midi.to_synth(p, False)
+        midi.hold(True)
     except Exception:
         midi, ports = None, []
+    # A picture run (watch) reaches no instrument and no rack.
+    mask = midi.port_mask() if midi is not None and watch is None else 0
+    c_exec.jacks(mask, watch is None)
     try:
         if send is not None:
             send(reset=_RESET)
@@ -469,6 +473,10 @@ def _session(name, polls, psram, scale, wait_ms, out, watch=None):
                 c_exec.ask_exit()
             if polls is not None:
                 polls()
+            if midi is not None and watch is None \
+                    and mask != midi.port_mask():
+                mask = midi.port_mask()      # Bluetooth came, or went
+                c_exec.jacks(mask, True)
             calls.pump()
             if asked is not None and time.ticks_diff(now, asked) > GRACE_MS:
                 if c_exec.kill():
@@ -491,6 +499,10 @@ def _session(name, polls, psram, scale, wait_ms, out, watch=None):
     finally:
         if not c_exec.running():
             code = c_exec.finish()
+        if midi is not None:
+            for ch, n in c_exec.midi_held():     # on somebody else's synth
+                midi.send(bytes((0x80 | ch, n, 0)))
+            midi.hold(False)
         # the sound first, so nothing the program left ringing outlasts it
         if send is not None:
             send(reset=_RESET)

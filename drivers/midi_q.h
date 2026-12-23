@@ -28,7 +28,7 @@
 #include "py/obj.h"
 #include "py/runtime.h"
 
-#define MIDI_Q_DEPTH 32
+#define MIDI_Q_DEPTH 128      /* a frame of a busy wire, for a slow frame */
 #define MIDI_Q_MSG   8
 
 static uint8_t midi_q[MIDI_Q_DEPTH][MIDI_Q_MSG];
@@ -36,6 +36,7 @@ static uint8_t midi_q_len[MIDI_Q_DEPTH];
 /* which port each message came in on: AMY_MIDI_PORT_UART / _USB / _LOCAL,
  * or a number of tulip2's own past those (python/midi.py's BLE) */
 static uint8_t midi_q_port[MIDI_Q_DEPTH];
+static uint32_t midi_q_us[MIDI_Q_DEPTH];   /* when it arrived, for an exclusive app */
 static volatile int16_t midi_q_head, midi_q_tail;
 
 /* WHEN THE LAST NOTE-ON ARRIVED, stamped in the hook itself -- on the
@@ -63,6 +64,20 @@ static volatile uint8_t  midi_q_noteon_note, midi_q_noteon_chan;
 static void (*midi_prev_hook)(uint8_t *bytes, uint16_t len, uint8_t is_sysex,
                               uint8_t port);
 
+static void midi_q_push(const uint8_t *bytes, uint16_t len, uint8_t port)
+{
+    if (len > MIDI_Q_MSG)
+        len = MIDI_Q_MSG;
+    memcpy(midi_q[midi_q_tail], bytes, len);
+    midi_q_len[midi_q_tail] = (uint8_t)len;
+    midi_q_port[midi_q_tail] = port;
+    midi_q_us[midi_q_tail] = (uint32_t)MIDI_Q_NOW_US();
+    int16_t next = (int16_t)((midi_q_tail + 1) % MIDI_Q_DEPTH);
+    midi_q_tail = next;
+    if (next == midi_q_head)          /* full: drop the OLDEST */
+        midi_q_head = (int16_t)((midi_q_head + 1) % MIDI_Q_DEPTH);
+}
+
 /* amy_config.amy_external_midi_input_port_hook */
 static void midi_input_hook(uint8_t *bytes, uint16_t len, uint8_t is_sysex,
                             uint8_t port)
@@ -77,15 +92,7 @@ static void midi_input_hook(uint8_t *bytes, uint16_t len, uint8_t is_sysex,
         midi_q_noteon_chan = (uint8_t)((bytes[0] & 0x0F) + 1);
         midi_q_noteon_n++;            /* last: a reader keys on the count */
     }
-    if (len > MIDI_Q_MSG)
-        len = MIDI_Q_MSG;
-    memcpy(midi_q[midi_q_tail], bytes, len);
-    midi_q_len[midi_q_tail] = (uint8_t)len;
-    midi_q_port[midi_q_tail] = port;
-    int16_t next = (int16_t)((midi_q_tail + 1) % MIDI_Q_DEPTH);
-    midi_q_tail = next;
-    if (next == midi_q_head)          /* full: drop the OLDEST */
-        midi_q_head = (int16_t)((midi_q_head + 1) % MIDI_Q_DEPTH);
+    midi_q_push(bytes, len, port);
 }
 
 /* Take the hook. MUST be called AFTER amy_start(), and that is the whole
@@ -110,6 +117,40 @@ static void midi_q_install(void)
         return;
     midi_prev_hook = cur;
     amy_global.config.amy_external_midi_input_port_hook = midi_input_hook;
+}
+
+/* The same ring for an exclusive app (exec_jacks.h), which is a thread
+ * and has no VM to be handed an object by. -> the message's length, or 0.
+ * Not static: one driver a build includes this file, and exec.c calls it. */
+int tulip_midi_take(uint8_t *out, uint8_t *port, uint32_t *us)
+{
+    int16_t h = midi_q_head;
+    if (h == midi_q_tail)
+        return 0;
+    int n = midi_q_len[h];
+    memcpy(out, midi_q[h], (size_t)n);
+    *port = midi_q_port[h];
+    *us = midi_q_us[h];
+    midi_q_head = (int16_t)((h + 1) % MIDI_Q_DEPTH);
+    return n;
+}
+
+void tulip_midi_put(const uint8_t *bytes, int n, uint8_t port)
+{
+    midi_q_push(bytes, (uint16_t)n, port);
+}
+
+/* c_amy.midi_queue(b"...", port): into the ring and nowhere else. For
+ * Bluetooth, which arrives in Python, while an exclusive app is the one
+ * reading it. */
+static mp_obj_t midi_q_py_queue(mp_obj_t data, mp_obj_t port)
+{
+    mp_buffer_info_t bi;
+    mp_get_buffer_raise(data, &bi, MP_BUFFER_READ);
+    if (bi.len)
+        midi_q_push((const uint8_t *)bi.buf, (uint16_t)bi.len,
+                    (uint8_t)mp_obj_get_int(port));
+    return mp_const_none;
 }
 
 /* c_amy.midi_in() -> bytes, or None when the ring is empty. One message

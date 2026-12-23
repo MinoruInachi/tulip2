@@ -32,7 +32,7 @@
 #include <stdint.h>
 
 #define TULIP_BIOS_MAJOR 0
-#define TULIP_BIOS_MINOR 4
+#define TULIP_BIOS_MINOR 5
 #define TULIP_BIOS_VERSION ((TULIP_BIOS_MAJOR << 16) | TULIP_BIOS_MINOR)
 
 /* ---- keys ----------------------------------------------------------
@@ -115,6 +115,35 @@ typedef struct {
 /* http_get() and http_post(): the server answered, and not with a 2xx.
  * TULIP_HTTP(404) is what "no such page" comes back as. */
 #define TULIP_HTTP(status) (-1000 - (status))
+
+/* ---- MIDI, CV and gate ----------------------------------------------
+ * jacks() says what this Tulip has, as these bits. A desktop or a
+ * browser has MIDI and no CV or gate. */
+#define TULIP_MIDI_ALL   (-1)   /* midi_write(): out of every port */
+#define TULIP_MIDI_TRS   0      /* the jack; the chosen port on a computer */
+#define TULIP_MIDI_USB   1
+#define TULIP_MIDI_BLE   3      /* Bluetooth, while something is connected */
+#define TULIP_HAS_MIDI(port) (1 << (port))
+#define TULIP_HAS_CV_OUT 0x100
+#define TULIP_HAS_CV_IN  0x200
+#define TULIP_HAS_GATE   0x400  /* in and out */
+
+#define TULIP_NO_JACK    (-20)  /* this Tulip has not got one */
+#define TULIP_NO_JACK_CV (-2147483647)  /* cv_in(), where -20 is a voltage */
+
+typedef struct {
+    int32_t n;                  /* bytes in the message: 1 to 3 */
+    int32_t port;               /* TULIP_MIDI_* it came in on */
+    uint32_t us;                /* when it came in, on micros()'s clock */
+    uint8_t bytes[8];           /* the status byte first, always */
+} tulip_midi_t;
+
+typedef struct {
+    int32_t on;                 /* the level now */
+    uint32_t rises;             /* how many times it has gone high */
+    uint32_t rise_us;           /* when it last did, on micros()'s clock */
+    uint32_t edge_us;           /* ...and when it last changed at all */
+} tulip_gate_t;
 
 /* ---- touch --------------------------------------------------------- */
 typedef struct {
@@ -259,6 +288,37 @@ typedef struct tulip_bios {
     int32_t (*http_get)(const char *url);
     int32_t (*http_post)(const char *url, const char *type,
                          const void *data, int32_t n);
+
+    /* ---- MIDI, CV and gate (0.5) ------------------------------------
+     * None of these waits for a frame. Call them whenever you like, and
+     * read the inputs as often as you need to.
+     *
+     *   midi_read   the next message that came in, 1; or 0 when there are
+     *               no more. Whole messages, never running status. System
+     *               exclusive does not arrive, and clock (0xF8) arrives
+     *               over USB and in a browser but not on the TRS jack
+     *   midi_write  one message or several, whole; how many bytes went,
+     *               which stops short at anything that is not one. Notes
+     *               still on when the program ends are turned off for it
+     *   cv_out      `mv` millivolts, -10000 to 10000, on jack 0 or 1 (CV 1
+     *               and CV 2)
+     *   cv_in       the millivolts there now, or TULIP_NO_JACK_CV. Fresh
+     *               about every 4 ms
+     *   gate_out    high or low. Low again when the program ends
+     *   gate_in     the level, and in `out` (or 0) the edges: counted and
+     *               timed as they happen, so none is missed between looks
+     *
+     * `when` is 0 for now, or a moment on amy_ms()'s clock, which is hit
+     * to about a millisecond and a half whatever the frame rate is. Book
+     * a little ahead: up to 64 moments, CV and gate together. A gate and
+     * a voltage for the same moment move in that order. */
+    int32_t (*jacks)(void);
+    int32_t (*midi_read)(tulip_midi_t *out);
+    int32_t (*midi_write)(const uint8_t *bytes, int32_t n, int32_t port);
+    int32_t (*cv_out)(int32_t jack, int32_t mv, uint32_t when);
+    int32_t (*cv_in)(int32_t jack);
+    int32_t (*gate_out)(int32_t on, uint32_t when);
+    int32_t (*gate_in)(tulip_gate_t *out);
 } tulip_bios_t;
 
 /* ---- asking for a smaller screen ------------------------------------
