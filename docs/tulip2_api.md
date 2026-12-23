@@ -435,6 +435,7 @@ Everything the machine gives your app is on `self.ui`:
 | `self.ui.active` / `running` | on screen now? / still alive? |
 | `self.ui.holds_quit_key` | a function; while it returns True, `^Q` goes to your app instead of quitting it (for a dialog where `^Q` means cancel) |
 | `self.ui.wants_interrupt` | True: a single `^C` arrives as a key (`"\x03"`) instead of interrupting. Pressing it twice quickly still interrupts |
+| `self.ui.on_paste` | a function given pasted text whole (cmd-V on the web). Return True if you used it, or a string to be typed instead. Without one, a paste arrives as typing |
 
 **One copy, unless you say otherwise.** Launching an app that is already
 running brings the running one forward. An app that can hold several

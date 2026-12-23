@@ -402,6 +402,7 @@ class Editor:
     syntax = True          # TULIP: syntax highlighting on/off
     tab_width = 4          # TULIP: default indent; self.tab_size is live
     yank_buffer = []
+    paste_end = False  # TULIP: leave the caret after the next paste
     find_pattern = ""
     case = "n"
     autoindent = "y"
@@ -1477,6 +1478,13 @@ class Editor:
                 ] = Editor.yank_buffer
                 Editor.yank_buffer[-1], Editor.yank_buffer[0] = tail, head
                 self.total_lines = len(self.content)
+                # TULIP: a paste from outside is something you carry on
+                # typing after; pye's own leaves the caret where it was
+                if Editor.paste_end:
+                    n = len(Editor.yank_buffer)
+                    self.cur_line += n - 1
+                    self.col = len(tail) + (self.col if n == 1 else 0)
+            Editor.paste_end = False
         elif key == KEY_READ:
             # TULIP: read a file IN at the caret. pye's ^O opens a file in
             # a new slot, which is the other question — this is "paste

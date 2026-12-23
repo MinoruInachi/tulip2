@@ -1766,6 +1766,62 @@ def seconds():
     return ticks_ms() / 1000.0
 
 
+# The terminal's keyboard (_Stdin), which is also where pasted text
+# waits its turn. main() makes it, on every target.
+_typed = None
+
+
+def paste(text=None):
+    """Type `text` into whatever is on screen, as a paste.
+
+    On the web cmd-V does this (ctrl+shift+V off a Mac): the page leaves
+    the clipboard's text in `__tulip_paste` and calls with no argument.
+    It is a page global rather than an argument because the call is
+    Python SOURCE, and a clipboard is no place to be escaping quotes.
+
+    It goes through the key queue, metered, for _Stdin's reasons. A
+    screen can have it whole instead, by setting `on_paste`: a function
+    that is given the text and returns True once it has dealt with it, or
+    a string to be typed in its place."""
+    if text is None:
+        import js
+        text = js.__tulip_paste
+        js.__tulip_paste = None
+    if not text or _typed is None:
+        return
+    # no escapes: _Stdin would read them as arrow keys
+    text = "".join([c for c in text.replace("\r\n", "\n").replace("\r", "\n")
+                    if c in "\n\t" or (c >= " " and c != "\x7f")])
+    cur = ui.current()
+    hook = getattr(cur, "on_paste", None)
+    took = hook(text) if hook is not None else None
+    if took is True:
+        return
+    if isinstance(took, str):
+        text = took
+    elif cur is repl_screen:
+        text = _for_prompt(text)
+    else:
+        # A line copied whole brings its newline, and Enter is "send" in
+        # most places text goes.
+        text = text.rstrip("\n")
+    # a Tab would complete a name at the prompt and leave a field elsewhere
+    _typed.pending += text.replace("\t", "    ")
+
+
+def _for_prompt(text):
+    """A blank line ends a block at the prompt, so one INSIDE a pasted
+    function would run the first half of it and choke on the second."""
+    lines, out = text.split("\n"), []
+    for i, ln in enumerate(lines):
+        if not ln.strip():
+            after = [x for x in lines[i + 1:i + 20] if x.strip()]
+            if after and after[0][0] in " \t":
+                continue
+        out.append(ln)
+    return "\n".join(out)
+
+
 def drops():
     """Take in whatever was dragged onto the window, and SAY SO.
 
@@ -2259,17 +2315,17 @@ def main():
     # THE TERMINAL IS A KEYBOARD, on the targets that have one. Off with
     # TULIP_STDIN=0 — a desktop where something else wants stdin, or a
     # harness that would rather this stayed out of the way.
-    host_keys = None
-    if env("TULIP_STDIN") != "0":
-        host_keys = _Stdin()
-        if not host_keys.ready():
-            host_keys = None
-        else:
-            # TO STDOUT, where the person who could use it is looking.
-            # Nobody discovers this by staring at the window, and the
-            # window is the only place the banner goes.
-            print("stdin: this terminal is a keyboard too - type or "
-                  "paste, Enter sends")
+    # Made everywhere all the same: it is where paste() puts its text.
+    global _typed
+    host_keys = _typed = _Stdin()
+    if env("TULIP_STDIN") == "0":
+        host_keys.poll = None
+    elif host_keys.ready():
+        # TO STDOUT, where the person who could use it is looking.
+        # Nobody discovers this by staring at the window, and the
+        # window is the only place the banner goes.
+        print("stdin: this terminal is a keyboard too - type or "
+              "paste, Enter sends")
 
     feed = env("SURF_REPL_FEED")
     shot = env("SURF_SHOT")
@@ -2420,8 +2476,7 @@ def main():
         # the one with a clipboard behind it. Same shape as every poll
         # above: take what is there, never wait for what is not. See
         # _Stdin for why it is metered rather than shovelled in.
-        if host_keys is not None:
-            host_keys.tick()
+        host_keys.tick()
         # ...and a disk the computer has EJECTED, which is the moment it
         # is this machine's again: usbdisk mounts it back and says so.
         if usbdisk is not None:
@@ -2552,6 +2607,7 @@ def main():
         xmod = sys.modules.get("exclusive")
         if xmod is not None and xmod.live():
             try:
+                host_keys.tick()     # a paste, while it has the keys
                 xmod.pump()
             except Exception as e:
                 _crash(e)

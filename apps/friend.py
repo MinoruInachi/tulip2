@@ -2444,6 +2444,8 @@ class Friend(ui.App):
     def build(self):
         global grid
         scr = self.ui
+        # one request, however many lines were copied: Enter is "send"
+        scr.on_paste = lambda text: " ".join(text.split("\n")).strip()
         scr.add(surfer.rect(0, 0, W, H, C_BG))
         grid = surfer.textgrid(COLS, GROWS, C_INK, C_BG, ui.FONT_MONO)
         grid.x_pos, grid.y_pos = GX, GY

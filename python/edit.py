@@ -392,6 +392,23 @@ class Edit(ui.App):
         # Double-^C within 1.5s still bails to the serial REPL,
         # unconditionally: the panic button outranks the claim.
         scr.wants_interrupt = True
+
+        # PASTED TEXT GOES IN WHOLE, through pye's own paste: typed, every
+        # line would be auto-indented on top of the indent it brought. It
+        # is one undo step too. A prompt wants one line, typed.
+        def pasted(text):
+            ed = io.editor
+            if ed is None:
+                return None
+            if getattr(ed, "prompting", False):
+                return text.split("\n")[0]
+            if text:
+                ed.__class__.yank_buffer = [ed.expandtabs(ln)
+                                            for ln in text.split("\n")]
+                ed.__class__.paste_end = True
+                io.pending += "\x16"
+            return True
+        scr.on_paste = pasted
         term = vt.Terminal(GRID_W, GRID_H, parent=scr.group)
         term.grid.x_pos = GRID_X
         term.grid.y_pos = GRID_Y

@@ -881,6 +881,33 @@
     field.addEventListener("blur", () => show(false));
   };
 
+  // ---- paste ------------------------------------------------------
+  //
+  // cmd-V, or ctrl+shift+V where ctrl+V is a key Tulip's own programs
+  // use, or a phone's Paste menu over the soft keyboard. The browser
+  // turns each into a `paste` event, which is the one way to read the
+  // clipboard without asking permission; tulip.paste() types it.
+  //
+  // SDL must not see the V: it would call preventDefault on the ctrl
+  // form, which cancels the paste, and on a Mac the V's keyup never
+  // comes while cmd is down, so it would be held for ever. Hence the
+  // capture phase, which runs before SDL's listeners on the window.
+  const pasting = () => {
+    addEventListener("keydown", (e) => {
+      if (e.code !== "KeyV" && e.key !== "v" && e.key !== "V") return;
+      if (e.metaKey || (e.ctrlKey && e.shiftKey)) e.stopImmediatePropagation();
+    }, true);
+    // Safari offers paste outside a text field only if this is claimed
+    addEventListener("beforepaste", (e) => e.preventDefault());
+    addEventListener("paste", (e) => {
+      const text = e.clipboardData && e.clipboardData.getData("text/plain");
+      if (!text) return;
+      e.preventDefault();
+      globalThis.__tulip_paste = text;
+      run("import tulip; tulip.paste()");
+    });
+  };
+
   // ---- the virtual pad: a d-pad and four buttons for a machine with
   // no arrow keys. It feeds `surfer.pad(0)` through Python — the MIDI
   // menus' split: the page reads the browser (a finger on a div), Tulip
@@ -1075,6 +1102,7 @@
 
       hardware();
       softkeys();
+      pasting();
       vpad();
       dropzone();
 
