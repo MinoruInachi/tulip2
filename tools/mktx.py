@@ -24,7 +24,9 @@ THE FILE. Little-endian:
     16  u32 entry point, an offset into the image
     20  u32 number of relocations
     24  u32 flags: the low byte is the screen scale the program asked
-        for with TULIP_TX_SCALE(n), 0 or 1 for the whole screen
+        for with TULIP_TX_SCALE(n), 0 or 1 for the whole screen. The
+        upper 24 bits are where its icon (--icon) is, in words from the
+        start of the image, 0 for none: a PNG, linked in as data
     28  u32 CRC-32 of everything after the header
     32  the image
     ..  one u32 per relocation: an offset into the image of a word to
@@ -129,10 +131,37 @@ def read_elf(path):
     return bytes(image), max(mem, len(image)), e_entry, sorted(relocs)
 
 
-def asked_scale(cc, elf):
-    """The n of the program's TULIP_TX_SCALE(n), or 0. The macro makes an
-    absolute symbol, so the number is the symbol's value and costs the
-    program no memory; nm is the tool that reads it back."""
+ICON_MAX = 64 * 1024            # python/exclusive.py reads no further
+
+
+def icon_source(path, tmp):
+    """An assembler file that links the PNG at `path` in as data. In the
+    image rather than after it, because every loader so far refuses a
+    file longer than its header says."""
+    try:
+        d = open(path, "rb").read()
+    except OSError as e:
+        sys.exit("mktx: cannot read the icon: %s" % e)
+    if d[:8] != b"\x89PNG\r\n\x1a\n" or d[12:16] != b"IHDR":
+        sys.exit("mktx: %s is not a PNG" % path)
+    w, h = struct.unpack(">II", d[16:24])
+    if w != h or w > 256 or len(d) > ICON_MAX:
+        sys.exit("mktx: an icon is a square PNG, 32x32 is best, at most "
+                 "256x256 and %d KB (this is %dx%d, %d KB)"
+                 % (ICON_MAX // 1024, w, h, (len(d) + 1023) // 1024))
+    out = os.path.join(tmp, "icon.s")
+    open(os.path.join(tmp, "icon.png"), "wb").write(d)
+    open(out, "w").write('.section .rodata.tulip_tx_icon,"a"\n.balign 4\n'
+                         ".hidden tulip_tx_icon\n.globl tulip_tx_icon\n"
+                         'tulip_tx_icon:\n.incbin "%s"\n'
+                         % os.path.join(tmp, "icon.png"))
+    return out
+
+
+def symbol(cc, elf, name):
+    """A symbol's value out of the ELF, or 0. TULIP_TX_SCALE(n) makes an
+    absolute symbol, so its value is n and it costs the program no
+    memory; the icon's is where it was put. nm reads both."""
     nm = cc[:-3] + "nm" if cc.endswith("gcc") else "riscv32-esp-elf-nm"
     try:
         r = subprocess.run([nm, elf], capture_output=True, text=True)
@@ -140,7 +169,7 @@ def asked_scale(cc, elf):
         return 0
     for line in r.stdout.splitlines():
         p = line.split()
-        if len(p) == 3 and p[2] == "tulip_tx_scale":
+        if len(p) == 3 and p[2] == name:
             return int(p[0], 16)
     return 0
 
@@ -162,6 +191,9 @@ def main():
     ap.add_argument("--scale", type=int, default=None,
                     help="the screen scale to ask for, over the program's "
                          "own TULIP_TX_SCALE")
+    ap.add_argument("--icon", default=None,
+                    help="a square PNG, 32x32 is best: the program's "
+                         "picture in the launcher and on TULIP WORLD")
     ap.add_argument("--keep-elf", action="store_true",
                     help="leave the ELF beside the output, to disassemble")
     a, extra = ap.parse_known_args()        # anything else is the compiler's
@@ -174,16 +206,22 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         elf = (os.path.splitext(out)[0] + ".elf") if a.keep_elf \
             else os.path.join(tmp, "p.elf")
-        compile_elf(a.cc, a.sources, elf, extra)
+        srcs = a.sources + ([icon_source(a.icon, tmp)] if a.icon else [])
+        compile_elf(a.cc, srcs, elf, extra)
         image, mem, entry, relocs = read_elf(elf)
-        scale = a.scale if a.scale is not None else asked_scale(a.cc, elf)
+        scale = a.scale if a.scale is not None else symbol(a.cc, elf, "tulip_tx_scale")
+        icon = symbol(a.cc, elf, "tulip_tx_icon") if a.icon else 0
     if not 0 <= scale <= 8:
         sys.exit("mktx: a scale is 1 to 8, not %d" % scale)
-    open(out, "wb").write(pack(image, mem, entry, relocs, scale))
+    if a.icon and (icon == 0 or icon % 4 or icon >> 2 >= 1 << 24):
+        sys.exit("mktx: the icon did not make it into the program")
+    open(out, "wb").write(pack(image, mem, entry, relocs,
+                               scale | (icon >> 2) << 8))
     print("%s: %d bytes of program, %d of memory, %d relocation%s, "
           "entry 0x%x%s" % (out, len(image), mem, len(relocs),
                             "" if len(relocs) == 1 else "s", entry,
-                            ", scale %d" % scale if scale > 1 else ""))
+                            (", scale %d" % scale if scale > 1 else "")
+                            + (", with an icon" if icon else "")))
 
 
 if __name__ == "__main__":

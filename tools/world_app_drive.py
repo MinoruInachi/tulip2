@@ -465,6 +465,31 @@ spin(2)
 app._ask("close_detail")
 spin(2)
 
+# ---- an exclusive app goes up with its icon and a picture of its screen -
+app._chose_upload("probe.tx")
+check("a .tx is known for what it is before it is sent",
+      app.u_tx and not app.u_app and "exclusive app" in app.u_img_text,
+      app.u_img_text)
+app.do_send()
+_tx = lambda: [i for i in app.items if i["name"] == "probe.tx"]
+
+
+def _tx_up():
+    if app.todo == ("uploaded", None) or not _tx():
+        return False
+    return _tx()[0]["id"] in app.icons
+
+
+check("...and lands with an icon, a screenshot and no `app` tag",
+      settle(_tx_up) and _tx()[0]["icon"] and _tx()[0]["shot"]
+      and not _tx()[0]["app"] and app._row_tag(_tx()[0]) == "tx",
+      str(_tx()))
+app.open_detail(app.items.index(_tx()[0]))
+check("...which the detail panel draws",
+      settle(lambda: app.detail_shot()[0] == _tx()[0]["id"]),
+      str(app.detail_shot()))
+app.close_detail()
+
 # ---- uploading it AGAIN asks before it replaces -------------------------
 # The board shows one row per (name, owner) and the second upload really
 # does replace the first, so this is the question that must not be

@@ -83,6 +83,22 @@ try:
     if r.returncode:
         sys.exit(r.returncode)
 
+    # An exclusive app for the driver to send, assembled by hand so this
+    # needs no RISC-V compiler: it calls present() for ever, and carries
+    # an icon the way mktx.py --icon packs one.
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import struct
+    import mktx
+    code = struct.pack("<4I", 0x00050413,       # mv   s0, a0   (the table)
+                       0x01842283,              # lw   t0, 24(s0)  present
+                       0x000280e7,              # jalr t0
+                       0xff9ff06f)              # j    -8
+    pic = open(os.path.join(
+        ROOT, "surfer/assets/kenney/playerShip1_blue.png"), "rb").read()
+    img = code + pic + bytes(-len(pic) % 4)
+    with open(os.path.join(work, "probe.tx"), "wb") as fh:
+        fh.write(mktx.pack(img, len(img), 0, [], (len(code) >> 2) << 8))
+
     # Stage two: the app, booted for real. It runs from surfer/ because
     # that is where the SDL host expects to find its assets, and it feeds
     # the driver through the REPL so tulip.py owns the boot -- importing

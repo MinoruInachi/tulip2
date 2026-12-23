@@ -124,9 +124,8 @@ PAGE_DIM = (C_TAB,
 # and the word stays paper-white on top of it.
 C_PILL = surfer.rgb(22, 128, 62)
 # ...and an EXCLUSIVE APP's, a .tx file (docs/tulip2_api.md): a compiled
-# program that takes the whole machine and runs on the hardware only.
-# A different colour because it is a different promise: it has no
-# source to read, and it will not start on a desktop or in a browser.
+# program that takes the whole machine. A different colour because it is
+# a different promise: it has no source to read.
 C_PILL_TX = surfer.rgb(196, 84, 20)
 C_PILL_INK = surfer.rgb(255, 255, 255)
 C_FIELD = surfer.rgb(255, 255, 255)
@@ -373,6 +372,7 @@ class World(ui.App):
         self.shots = {}            # item id -> Image, one per opened detail
         self.shot_req = None
         self.shot_note = ""        # what the picture area is saying
+        self.u_tx = False          # ...or an exclusive app, a .tx
         self.u_app = False         # does the folder being sent look like one
         self.u_shot = None         # ...and the PNG we took of it running
         # --- the games tab
@@ -1503,6 +1503,7 @@ class World(ui.App):
         # asked for, because starting an app takes over the screen and
         # nobody pressed anything yet.
         self.u_app = appshot.looks_like_app(path)
+        self.u_tx = appshot.looks_like_tx(path)
         self.u_shot = None
         self.u_what.set_text("%s   (sizing ...)" % _fit(path, 44))
         # Say which of the two it will be BEFORE it is sent. Whether a
@@ -1555,6 +1556,10 @@ class World(ui.App):
         like it has gone wrong.
         """
         if not worldnet._isdir(path):
+            if self.u_tx:
+                return ("an exclusive app -- it will be run for a moment "
+                        "for a picture" + ("" if worldnet._icon_bytes(path)
+                                           else ". No icon in it"))
             return "a file -- TULIP WORLD shows these with a page icon"
         if self.u_app:
             return ("a Tulip app -- it will be run once for a picture, "
@@ -1634,6 +1639,10 @@ class World(ui.App):
         if self.u_app and self.u_shot is None:
             self.unote("running it for a picture ...")
             self.u_shot, note = appshot.shoot(self.upload_path)
+            if self.u_shot is None:
+                self.unote(note)
+        elif self.u_tx and self.u_shot is None:
+            self.u_shot, note = appshot.shoot_tx(self.upload_path)
             if self.u_shot is None:
                 self.unote(note)
         self.unote("sending ...")
@@ -2663,7 +2672,7 @@ class World(ui.App):
         elif job == "close_upload":
             self.upload.hidden = True
             self.upload_open = False
-            self.u_app, self.u_shot = False, None
+            self.u_app, self.u_tx, self.u_shot = False, False, None
         elif job == "send":
             self.do_send()
         elif job == "send_now":
@@ -2681,7 +2690,7 @@ class World(ui.App):
             # and holding one until the next upload is a screenful of
             # heap kept for nothing; it also has to be cleared or the
             # NEXT folder would be sent with this one's picture.
-            self.u_app, self.u_shot = False, None
+            self.u_app, self.u_tx, self.u_shot = False, False, None
             self.refresh()
         elif job == "confirm_yes":
             cb = self.confirm_cb

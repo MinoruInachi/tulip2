@@ -9,7 +9,7 @@ ENTRY(tx_main)
 SECTIONS {
   . = 0;
   .text : { *(.text .text.*) }
-  .rodata : { *(.rodata .rodata.* .srodata .srodata.*) }
+  .rodata : { KEEP(*(.rodata.tulip_tx_icon)) *(.rodata .rodata.* .srodata .srodata.*) }
   .data : { *(.data.rel.ro .data.rel.ro.*) *(.got .got.*) *(.data .data.* .sdata .sdata.*) }
   .dynamic : { *(.dynamic) }
   .rela.dyn : { *(.rela.*) }

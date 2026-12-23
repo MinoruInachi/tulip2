@@ -1845,6 +1845,16 @@ python3 tools/mktx.py game.c -o game.tx
 That writes a `.tx` file: the compiled program, position-independent, with
 a short header and a checksum. Copy it onto the Tulip, on the SD card or in its own storage, and
 run it by its path.
+
+**Give it an icon** with `--icon`, a square PNG (32x32 is best):
+
+```bash
+python3 tools/mktx.py game.c --icon icon.png -o game.tx
+```
+
+The picture is built into the file. The launcher and TULIP WORLD both show
+it, and a Tulip too old to know about icons still runs the program.
+
 `drivers/exec_demo.c` is a complete example: bouncing balls, a ship on
 the joypad, a bass line it times itself.
 
@@ -1868,9 +1878,11 @@ the joypad, a bass line it times itself.
 - **No drawing calls.** The program gets pixels and writes them itself.
   `scale=` is the one piece of hardware drawing help so far.
 - **TULIP WORLD knows them by the file name.** Upload a `.tx` from the
-  `world` app like any file and its row gets an orange `tx` tag. On the
+  `world` app like any file and its row gets an orange `tx` tag.
   **Download and run** starts it, at full speed on the hardware and
-  interpreted elsewhere. There is no screenshot or icon for one yet.
+  interpreted elsewhere. Uploading runs the program for a second or two
+  first, takes a picture of its screen and sends that along, with the
+  icon if it was built with one.
 
 ---
 

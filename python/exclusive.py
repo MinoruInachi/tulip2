@@ -46,6 +46,10 @@ import surfer
 GRACE_MS = 1500          # between asking and stopping
 HUNG_MS = 2000           # no present() for this long: start looking for ^Q
 WAIT_MS = 100            # one wait for the program, so the polls keep turning
+SHOT_MS = 1500           # photograph(): this long after its first frame
+SHOT_FRAMES = 8          # ...and at least this many of them
+SHOT_LIMIT_MS = 8000     # ...or give up on it
+ICON_MAX = 64 * 1024     # tools/mktx.py refuses a bigger one
 
 # what a reset to "a silent synth, every oscillator free" is: amy's own
 # overload reset, by number, since `amy` names them and this module must
@@ -152,6 +156,91 @@ def _program(name):
     return data
 
 
+def icon(path):
+    """The PNG a .tx carries as its icon, or None.
+
+    `tools/mktx.py --icon` links it into the program as data and puts
+    where it is in the header: flags bits 8 and up, in words from the
+    start of the image, 0 for none. It is inside the program rather than
+    after it because the loader refuses a file with anything extra on
+    the end, and this way a Tulip from before icons still runs it.
+
+    Read from the file piece by piece: the launcher asks this of every
+    .tx it lists, and a program can be megabytes on a slow card."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(32)
+            if len(head) < 32 or head[:4] != b"TTX1":
+                return None
+            size = int.from_bytes(head[8:12], "little")
+            at = (int.from_bytes(head[24:28], "little") >> 8) * 4
+            if not at or at + 8 > size:
+                return None
+            f.seek(32 + at)
+            sig = f.read(8)
+            if sig != b"\x89PNG\r\n\x1a\n":
+                return None
+            # a PNG says where it ends: walk its chunks to IEND
+            out = [sig]
+            left = min(size - at, ICON_MAX) - 8
+            while left >= 12:
+                h = f.read(8)
+                n = int.from_bytes(h[:4], "big") + 4     # data and CRC
+                left -= 8 + n
+                if len(h) < 8 or left < 0:
+                    return None
+                out.append(h)
+                out.append(f.read(n))
+                if h[4:] == b"IEND":
+                    return b"".join(out)
+    except OSError:
+        pass
+    return None
+
+
+def photograph(name, polls=None):
+    """Run a program just long enough for a picture of it, end it, and
+    return the picture as PNG bytes -- None if it never drew.
+
+    It is a real run: the program has the screen, and is heard, for
+    about a second and a half. What is waited for is SHOT_MS after its
+    FIRST frame rather than after the start, since loading is not
+    drawing, and SHOT_FRAMES of them, so a slow program has got past
+    whatever it shows first. One that has not drawn by SHOT_LIMIT_MS is
+    ended without.
+
+    A program that asked for a smaller screen (TULIP_TX_SCALE) is
+    pictured at the size it draws, not enlarged."""
+    got = []
+    st = {"t0": time.ticks_ms(), "first": None, "n": 0}
+
+    def watch(shown, img):
+        now = time.ticks_ms()
+        if shown:
+            st["n"] += 1
+            if st["first"] is None:
+                st["first"] = now
+        late = time.ticks_diff(now, st["t0"]) > SHOT_LIMIT_MS
+        if shown and ((st["n"] >= SHOT_FRAMES
+                       and time.ticks_diff(now, st["first"]) >= SHOT_MS)
+                      or (late and st["n"] >= 4)):
+            if img is not None:
+                got.append(surfer.write_png(img))
+            else:
+                full = surfer.fb_image()
+                try:
+                    got.append(surfer.write_png(full))
+                finally:
+                    full.destroy()
+            return True
+        return late
+
+    out = [None]
+    for _ in _session(name, polls, False, None, WAIT_MS, out, watch):
+        pass
+    return got[0] if got else None
+
+
 def run(name="demo", polls=None, psram=False, scale=None):
     """Run the exclusive app `name` and return its exit code. Blocks
     until the program has gone; `_session` is what it does."""
@@ -226,7 +315,7 @@ def stop():
         gen.close()
 
 
-def _session(name, polls, psram, scale, wait_ms, out):
+def _session(name, polls, psram, scale, wait_ms, out, watch=None):
     """The whole life of one run, as a generator: it yields what the
     program last asked for, once per turn of the service loop, and
     leaves the exit code in out[0]. run() drains it in one call; pump()
@@ -248,7 +337,14 @@ def _session(name, polls, psram, scale, wait_ms, out):
     `polls` is a callable the host loop gives so the machine's own
     housekeeping (the radio, Bluetooth, MIDI) keeps turning while the
     program has the screen. Blocks until the program has gone and the
-    machine is back as it was."""
+    machine is back as it was.
+
+    `watch(shown, img)` is photograph()'s: called after each frame has
+    been shown, and with shown=False on a turn that brought none. True
+    ends the program, as ctrl-Q does. AFTER the frame, because on the
+    board reading the panel's buffer drops whatever the CPU has not
+    written back yet; once a frame is shown, the buffer on offer is one
+    from a frame or two earlier, whole and in memory."""
     import c_exec
     if not c_exec.supported():
         raise OSError("exclusive apps do not run on this build yet")
@@ -343,6 +439,9 @@ def _session(name, polls, psram, scale, wait_ms, out):
                 if _input(c_exec, pads, state, scale) and asked is None:
                     asked = now
                     c_exec.ask_exit()
+                if watch is not None and asked is None and watch(True, img):
+                    asked = time.ticks_ms()
+                    c_exec.ask_exit()
                 last = now
                 c_exec.ack()
             elif req == c_exec.LOG:
@@ -356,6 +455,10 @@ def _session(name, polls, psram, scale, wait_ms, out):
                     if ev[0] == surfer.KEY_TEXT and ev[1] == "\x11":
                         asked = asked or now
                         c_exec.ask_exit()
+            if (watch is not None and asked is None
+                    and req != c_exec.PRESENT and watch(False, img)):
+                asked = now
+                c_exec.ask_exit()
             if polls is not None:
                 polls()
             if asked is not None and time.ticks_diff(now, asked) > GRACE_MS:

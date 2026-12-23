@@ -175,6 +175,38 @@ def capture(x=0, y=0, w=None, h=None, max_w=MAX_W, max_h=MAX_H):
             small.destroy()
 
 
+def looks_like_tx(path):
+    """Is this FILE an exclusive app (a .tx, docs/exec_design.md)? By its
+    name and its first four bytes, never by running it."""
+    if not ui.is_tx(path):
+        return False
+    try:
+        with open(path, "rb") as f:
+            return f.read(4) == b"TTX1"
+    except OSError:
+        return False
+
+
+def shoot_tx(path):
+    """`shoot()` for an exclusive app: (png_or_None, note), and the same
+    bargain -- nothing raises, because the upload is what was asked for
+    and the picture is a bonus. It takes the whole machine for a second
+    or two (exclusive.photograph) and is only legal from an app's
+    frame(), like shoot()."""
+    try:
+        import exclusive
+        if not exclusive.supported():
+            return None, "no picture - this Tulip cannot run exclusive apps"
+        host = sys.modules.get("tulip")
+        png = exclusive.photograph(path, getattr(host, "_exclusive_polls",
+                                                 None))
+    except Exception as e:              # noqa: BLE001
+        return None, "no picture - it did not run (%s)" % e
+    if png is None:
+        return None, "no picture - it did not draw anything"
+    return png, "ran it and took a picture"
+
+
 def _same_folder(a, b):
     """Are these two paths the same main.py? By IDENTITY where the
     filesystem gives one (edit.reload's lesson: on macOS /tmp is a

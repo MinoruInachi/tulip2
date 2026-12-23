@@ -481,7 +481,7 @@ def _payload(path, name=None):
     shown = name or path.rstrip("/").split("/")[-1]
     data = (tar_dir(path, root=safe_name(shown)) if kind == "folder"
             else _read(path))
-    icon = _icon_bytes(path) if kind == "folder" else None
+    icon = _icon_bytes(path)
     return data, kind, shown, icon
 
 
@@ -652,7 +652,14 @@ def _png_ok(data, cap):
 
 
 def _icon_bytes(path):
-    """`<folder>/icon.png` if there is one, else None."""
+    """An app's own icon, or None: `<folder>/icon.png`, or for an
+    exclusive app the one built into the .tx file."""
+    if not _isdir(path):
+        if not path.lower().endswith(".tx"):
+            return None
+        import exclusive
+        data = exclusive.icon(path)
+        return data if _png_ok(data, MAX_ICON) else None
     try:
         data = _read(path.rstrip("/") + "/icon.png")
     except OSError:

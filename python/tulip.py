@@ -1465,6 +1465,16 @@ def _usb_display_poll():
         usb_display()
 
 
+def _exclusive_polls():
+    """What keeps turning while an exclusive app has the machine: the
+    radio and Bluetooth (a Bluetooth keyboard has to be able to
+    reconnect, and to reach ctrl-Q). Nothing that could call into
+    another app's code. appshot.shoot_tx uses it too."""
+    wifi.poll()
+    bt.poll()
+    clock.poll()
+
+
 def exclusive(name="demo", psram=False, scale=None):
     """Run an EXCLUSIVE APP: a C program that takes the whole machine
     until it exits (docs/exec_design.md, python/exclusive.py). Returns
@@ -1475,14 +1485,6 @@ def exclusive(name="demo", psram=False, scale=None):
     attribute named `exec` shadows the builtin for every line of this
     file, and the prompt is built on that builtin."""
     import exclusive as _x
-
-    def polls():
-        # the radio and Bluetooth keep turning (a Bluetooth keyboard has
-        # to be able to reconnect, and to reach ctrl-Q); nothing that
-        # could call into another app's code does
-        wifi.poll()
-        bt.poll()
-        clock.poll()
     if sys.platform == "webassembly":
         # The browser owns the frame loop, so this cannot block: the
         # program is started and _frame() pumps it, a frame at a time.
@@ -1491,9 +1493,9 @@ def exclusive(name="demo", psram=False, scale=None):
             c = globals().get("console")
             if c is not None:
                 c.write("%s finished (%s)\n" % (name, code))
-        _x.begin(name, polls, psram, scale, done)
+        _x.begin(name, _exclusive_polls, psram, scale, done)
         return None
-    return _x.run(name, polls, psram, scale)
+    return _x.run(name, _exclusive_polls, psram, scale)
 
 
 def screenshot(path=None, app=False, max_w=None, max_h=None, replace=False):

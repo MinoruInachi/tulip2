@@ -8,6 +8,8 @@ while its icon always does.
 WHERE ONE COMES FROM, and **there is exactly one place to put one**:
 
   1. `<app>/icon.png` — the app's own FOLDER, beside its `main.py`.
+     An exclusive app is one file with no folder, so its icon is inside
+     the .tx (`tools/mktx.py --icon`; `exclusive.icon` reads it).
   2. the BAKED ATLAS (`build/gen/app_icons.py`), which is where the
      shipped apps' icons live and which nobody outside this repo writes.
   3. nothing — and the caller draws no icon rather than a placeholder,
@@ -84,15 +86,24 @@ def _file_image(app):
     if app in _missing:
         return None
     p = path(app)
-    try:
-        f = open(p, "rb")
-    except OSError:
-        _missing[app] = True
-        return None
-    try:
-        data = f.read()
-    finally:
-        f.close()
+    if app.lower().endswith(".tx"):
+        import exclusive
+        import ui
+        p = ui.tx_path(app)
+        data = exclusive.icon(p)
+        if data is None:
+            _missing[app] = True
+            return None
+    else:
+        try:
+            f = open(p, "rb")
+        except OSError:
+            _missing[app] = True
+            return None
+        try:
+            data = f.read()
+        finally:
+            f.close()
     try:
         img = surfer.image(data)
     except Exception as e:
