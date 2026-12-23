@@ -136,7 +136,6 @@ static int rcc_isspace(int c) { return c == ' ' || c == '\t' || c == '\n' || c =
 static int rcc_isalnum(int c) { return rcc_isdigit(c) || rcc_isalpha(c); }
 
 static void put32(uint8_t *b, uint32_t v) { b[0]=(uint8_t)v; b[1]=(uint8_t)(v>>8); b[2]=(uint8_t)(v>>16); b[3]=(uint8_t)(v>>24); }
-static void put16(uint8_t *b, uint32_t v) { b[0]=(uint8_t)v; b[1]=(uint8_t)(v>>8); }
 static uint32_t get32(const uint8_t *b) { return (uint32_t)b[0] | ((uint32_t)b[1]<<8) | ((uint32_t)b[2]<<16) | ((uint32_t)b[3]<<24); }
 static int align4(int x) { return (x + 3) & ~3; }
 
