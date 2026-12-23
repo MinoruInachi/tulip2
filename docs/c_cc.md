@@ -89,10 +89,8 @@ compound assignments; `x++` and `x--` as statements, `++x` anywhere; casts;
 `unsigned`; `#define` or any preprocessor; initialised globals (they start
 at zero).
 
-Four things that differ from the C you know:
+Three things that differ from the C you know:
 
-- **`&&` and `||` evaluate both sides.** `if (p && p[0])` reads `p[0]` even
-  when `p` is zero. Nest the `if`s instead.
 - **Pointer arithmetic is in bytes.** `p + 1` adds one byte whatever `p`
   points at. Index instead: `p[i]` scales by the element size.
 - **A `short` or `char` scalar is an int.** The narrow types matter for
@@ -256,5 +254,19 @@ On the board there is no such net. A bad pointer in a shader or an effect
 is a crash, as it would be in any C. Try a new program on the desktop
 first if it does anything clever with pointers.
 
-The code it makes is simple, not optimised: every expression goes through
-the stack. Render shaders small and let the sprite scale them up.
+The compiler keeps the variables a function uses most in registers, loops
+first, so a loop over a dozen or so `int`s rarely touches memory. A
+variable whose address you take with `&` stays in memory, and a value kept
+in a global is read and written every time: copy it to a local for the
+loop. It does not move work out of loops or reuse a repeated
+subexpression, so do that yourself. Render shaders small and let the
+sprite scale them up.
+
+[`docs/mandel`](mandel/mandel.c) is one mandelbrot run both ways: as a
+shader compiled here, and as an exclusive app compiled by GCC on a
+computer. On the hardware, averaged over the same 64 frames:
+
+| | shader | exclusive app |
+|---|---|---|
+| 128x68 | 18.4 fps, 22 ms of C a frame | 47.9 fps, 14 ms |
+| 256x136 | 8.5 fps, 85 ms | 15.7 fps, 56 ms |

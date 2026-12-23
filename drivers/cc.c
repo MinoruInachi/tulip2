@@ -246,6 +246,10 @@ static int32_t cc_run(cc_vm *vm, uint32_t pc, const int32_t *args, int nargs,
             if (t >= CC_MAGIC_HOST && t < CC_MAGIC_HOST + 4u * CC_N_HELPERS) {
                 x[10] = (uint32_t)cc_helpers[(t - CC_MAGIC_HOST) / 4].fn(
                     (int32_t)x[10], (int32_t)x[11], (int32_t)x[12], (int32_t)x[13]);
+                /* what a real call may leave in the registers it owns */
+                for (int i = 5; i < 32; i++)
+                    if (i < 8 || (i > 10 && i < 18) || i > 27)
+                        x[i] = 0xdeadbeefu;
                 next_pc = pc + 4;
             } else
                 next_pc = t;
@@ -797,6 +801,10 @@ static mp_obj_t c_cc_compile(mp_obj_t src_in)
         mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("no memory to compile"));
     memcpy(full, cc_prelude, sizeof(cc_prelude) - 1);
     memcpy(full + sizeof(cc_prelude) - 1, source, slen + 1);
+#if CC_NATIVE
+    /* MicroPython's own limit for this task's stack, and 2 KB for a message */
+    stack_low = (char *)MP_STATE_THREAD(stack_top) - MP_STATE_THREAD(stack_limit) + 2048;
+#endif
     int bad = rcc_compile(full, err, sizeof(err));
     free(full);
     if (bad != 0)

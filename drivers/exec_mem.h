@@ -16,9 +16,12 @@
  *
  * So: internal RAM only if it really is the fast internal RAM,
  * otherwise PSRAM, which runs code at full speed through the cache.
- * PSRAM needs the cache told once the bytes are in (exec_mem_ready):
+ * BOTH KINDS need the cache told once the bytes are in (exec_mem_ready):
  * they were written through the data cache and are fetched through the
- * instruction cache.
+ * instruction cache. Internal RAM too, on this chip
+ * (SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE). It was skipped until 2026-12-23,
+ * and a small program loaded where an earlier one had been ran the
+ * earlier one's instructions: a load fault in the middle of nowhere.
  */
 #ifndef TULIP_EXEC_MEM_H
 #define TULIP_EXEC_MEM_H
@@ -48,7 +51,8 @@ static inline void *exec_mem_alloc(size_t *size, int psram_only, int *where)
     void *p = NULL;
     *size = n;
     if (!psram_only) {
-        p = heap_caps_malloc(n, MALLOC_CAP_EXEC);
+        /* whole cache lines, or the sync would throw a neighbour's away */
+        p = heap_caps_aligned_alloc(64, n, MALLOC_CAP_EXEC);
         if (p != NULL && exec_mem_is_lp(p)) {
             heap_caps_free(p);
             p = NULL;
@@ -66,12 +70,11 @@ static inline void *exec_mem_alloc(size_t *size, int psram_only, int *where)
 /* Call once the image is written and before the first jump into it. */
 static inline void exec_mem_ready(void *p, size_t size)
 {
-    if (!esp_ptr_external_ram(p))
-        return;
     esp_cache_msync(p, size, ESP_CACHE_MSYNC_FLAG_DIR_C2M
                     | ESP_CACHE_MSYNC_FLAG_TYPE_DATA);
     esp_cache_msync(p, size, ESP_CACHE_MSYNC_FLAG_DIR_M2C
                     | ESP_CACHE_MSYNC_FLAG_TYPE_INST);
+    __asm__ volatile("fence.i");
 }
 
 #endif

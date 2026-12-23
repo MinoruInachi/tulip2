@@ -498,6 +498,21 @@ else:
     check("closing the program frees its slot", c_cc.osc_stats(1)[0], False)
     synth.release_tag("cctest")
 
+# what the register allocator could get wrong
+check("&& stops at a zero", run("int f(int *p) { if (p && p[0]) return 1; return 0; }", "f", 0), 0)
+check("x + ++x goes left to right",
+      run("int f(int a) { int b = 0; while (++a < 10) b += --a + ++a; return b * 100 + a; }", "f", 0), 8110)
+check("& keeps a variable in memory",
+      run("void set(int *p, int v) { *p = v; } int f(int a) { int x = 1; int y = a;"
+          " set(&x, y + 4); set(&y, x * 2); return x * 100 + y; }", "f", 3), 714)
+check("values waiting over calls",
+      run("int h(int a, int b, int c, int d, int e, int g) { return a + b * 2 + c * 3 + d * 4 + e * 5 + g * 6; }"
+          " int f(int n) { return h(n, h(n, 1, 1, 1, 1, 1), n + 1, isqrt(n * n), -n, h(1, 2, 3, 4, 5, 6))"
+          " * (n + isqrt(81)); }", "f", 5), 8596)
+check("a loop too long for a branch",
+      run("int g[9]; int f(int n) { int c = 0; for (int k = 0; k < n; k++) { if (k & 1) { "
+          + "g[k & 7] = g[k & 7] * 3001 + 5000; " * 300 + "} else c++; } return c * 10 + (g[3] != 0); }", "f", 7), 41)
+
 # the C in what Tulip Friend is taught (server/c_guidance.md)
 with open(__file__.rsplit("/", 2)[0] + "/server/c_guidance.md") as f:
     doc = f.read().split('"""')

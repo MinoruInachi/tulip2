@@ -7935,8 +7935,7 @@ The fork's header lists the changes; the ones that matter:
   statement, `short` pointers (RGB565 pixels are 16 bits), casts,
   `static` locals (an effect's state) and `/* */`, because those are
   what a person or a model writes without thinking. Still integers
-  only, no structs, no `break`; `&&` and `||` evaluate BOTH sides and
-  pointer arithmetic is in BYTES. The lexer refuses `float`, `#define`,
+  only, no structs, no `break`, and pointer arithmetic is in BYTES. The lexer refuses `float`, `#define`,
   `break` and friends BY NAME, since "expected token 59" teaches nobody.
 - **The tables are allocated per compile**, not ~26 KB of permanent
   .bss, and errors longjmp out with `line N: reason`.
@@ -7954,12 +7953,12 @@ call was handed and a call has an instruction budget, so a wild write
 or an endless loop is a `RuntimeError`. On the device there is no net:
 it is native code with real pointers.
 
-**THE NATIVE PATH HAS NEVER RUN ON HARDWARE** (2026-12-14: written and
-cross-compiled with no board on the bench). What the desktop cannot
-check is the jump into executable RAM and whether that RAM wants a
-cache sync after the copy; MicroPython's emitter does none on this
-port, which is the evidence it is not needed and not proof. First thing
-to do with a board: `make test-cc`'s script over the serial port.
+**THE NATIVE PATH NEEDS A CACHE SYNC, INTERNAL RAM INCLUDED.** The
+desktop cannot check the jump into executable RAM, and the sync was
+skipped for internal RAM until 2026-12-23: a small program loaded where
+an earlier one had been ran the earlier one's instructions. After a
+change here run `make test-cc`'s checks on a board as well: many small
+programs one after another, and one nested too deep.
 
 **THE EFFECT SLOT HOLDS C STATICS, NEVER THE PYTHON OBJECT**, because a
 soft reset wipes the heap while AMY carries on rendering. The image is
@@ -8010,9 +8009,21 @@ on a second), so it is registered at first use and never handed back.
 
 Measured on the desktop, interpreted: the starter shader at 192x126 is
 11.9 ms a frame (0.49 us a pixel), 822 bytes of code; the starter
-effect runs every block (692 a second) with no fault. NOT measured:
-anything on the P4. The code is unoptimised stack-machine output, so
-expect it well behind `c_shade`'s gcc numbers above and render small.
+effect runs every block (692 a second) with no fault. On the Elecrow
+(2026-12-23) docs/mandel at 256x136 is 85 ms of C a frame, 434 before
+the register allocator and 55 from GCC -O2. The code generator
+is ours, not rcc700's (2026-12-23): each function is parsed
+twice, the first time only to count uses weighted by loop depth, then the
+busiest variables get registers. In a leaf those are the argument
+registers, which cost nothing; otherwise s0..s11, saved and restored,
+since AMY's render task calls this code too. 3.7x faster than before on
+the desktop's interpreter for docs/mandel. The check that matters is
+random programs against clang; **the generator must not write what C
+leaves open** (`g |= f()` where f changes g), or it reports clang's order
+as our bug. Two things only the board showed: the parser recurses on
+mp_task's 16 KB stack (small `val`, no name buffers in recursive
+functions, and `stack_low` turns too deep into an error), and internal
+RAM is behind the instruction cache too (exec_mem.h).
 
 ## lowpoly — spinning glTF models, and where 3D rendering lives
 

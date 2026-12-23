@@ -25,12 +25,14 @@
 //     cast changes the element size, an int cast is accepted and ignored),
 //     `static` locals (function-scoped zeroed bss: how a DSP function keeps
 //     state between calls), `const` skipped, /* */ comments
+//   - the code generator is ours: variables live in registers, constants
+//     fold, a comparison is a branch (see "HOW THE CODE IS MADE")
 //   - main() is not required: every function defined is an export
 //
 // What it still is NOT: no floats, structs, break/continue, switch,
-// initialised globals, unsigned, preprocessor; && and || evaluate BOTH
-// sides; postfix ++ is a statement, not an expression. Integers are 32-bit
-// and signed, >> is arithmetic.
+// initialised globals, unsigned, preprocessor; postfix ++ is
+// a statement, not an expression. Integers are 32-bit and signed, >> is
+// arithmetic. Pointer arithmetic is in bytes.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -77,11 +79,33 @@ static int *var_name_off; static int *var_offsets; static int *var_types;
 static int n_vars;
 static int n_globals; static int bss_size;
 static int locals; static int esp;
-static int expr_type;
+static int *var_info; // which info[] a visible variable is
 static int *lit_vals; static int *lit_types; static int n_lits;
 static int *patch_offs; static int *patch_lits; static int n_patches;
-static int frame_max; static int prologue_off; static int n_epi;
+static int frame_max; static int n_epi;
 static int epi_offs[MAX_EPI];
+
+// The function being compiled. Every local it declares, in the order it does
+// (the same on every pass), and every global whose address it needs.
+typedef struct {
+    int uses;       // weighted by loop depth
+    int from, end;  // when it is in scope
+    int reg;        // the register it lives in; negative, the frame
+    int addr;       // & was applied: it must be in memory
+    int arg;        // which argument, or -1
+    int mid;        // ++ or -- in the middle of an expression
+} info_t;
+static info_t *info; static int n_decl; static int clock_now;
+enum { MAX_GADDR = 32 };
+static struct { int off, uses, reg; } gaddr[MAX_GADDR];
+static int n_gaddr;
+static int pass; static int loop_depth;
+static int leaf, has_call, no_frame, use_long, need_long;
+static int func_start, last_label; static uint32_t tused; // temps in use
+static const char *tok_start; static int tok_line; // the token last read
+static char *stack_low; // how far down the C stack may go, or NULL
+static uint32_t mid_regs; // registers of variables with .mid set
+static int own_fxmul; // the source defines a fxmul of its own
 
 static void rcc_fail(const char *fmt, ...) {
     if (rcc_err != NULL && rcc_errcap > 0) {
@@ -98,11 +122,11 @@ static void rcc_fail(const char *fmt, ...) {
 static void rcc_free(void) {
     free(code_data); free(rodata); free(name_buf);
     free(func_name_off); free(func_addrs);
-    free(var_name_off); free(var_offsets); free(var_types);
+    free(var_name_off); free(var_offsets); free(var_types); free(var_info); free(info);
     free(lit_vals); free(lit_types); free(patch_offs); free(patch_lits);
     code_data = NULL; rodata = NULL; name_buf = NULL;
     func_name_off = NULL; func_addrs = NULL;
-    var_name_off = NULL; var_offsets = NULL; var_types = NULL;
+    var_name_off = NULL; var_offsets = NULL; var_types = NULL; var_info = NULL; info = NULL;
     lit_vals = NULL; lit_types = NULL; patch_offs = NULL; patch_lits = NULL;
 }
 
@@ -139,6 +163,7 @@ static void next(void) {
         if (*src == '#') rcc_fail("no preprocessor: use enum { NAME = 1 }; for constants");
         break;
     }
+    tok_start = src; tok_line = line;
     if (!*src) { token = T_EOF; return; }
     // three-character operators first, then op= forms, then the pairs
     if (src[0]=='.' && src[1]=='.' && src[2]=='.') { token=T_ELLIPSIS; src+=3; return; }
@@ -216,14 +241,19 @@ static void expect(int tok) {
     next();
 }
 
-// --- Code Emitter (RV32IM + the two compressed sp-relative word moves) ---
+// --- Code Emitter (RV32IM, every instruction four bytes) ---
+//
+// HOW THE CODE IS MADE. Each function is parsed two or more times. The first
+// pass emits code nobody keeps and COUNTS: how often each variable is used,
+// weighted by loop depth, whose address is taken, whether anything is
+// called. Then alloc_regs() gives the busiest variables a register for as
+// long as they are in scope, and the last pass emits the real thing. An
+// expression is a `val`, which is WHERE a value is (a constant, a register, a
+// comparison not yet made) and not a value already in a0, so `x + 1` is one
+// instruction and a loop's test is one branch.
 static void emit32(uint32_t v) {
     if (code_size + 4 > RCC_CODE_CAP) rcc_fail("program too big");
     put32(code_data + code_size, v); code_size += 4;
-}
-static void emit16(uint32_t v) {
-    if (code_size + 2 > RCC_CODE_CAP) rcc_fail("program too big");
-    put16(code_data + code_size, v); code_size += 2;
 }
 static void emit_r(int f7, int rs2, int rs1, int f3, int rd, int op) {
     emit32(((uint32_t)f7<<25)|((uint32_t)rs2<<20)|((uint32_t)rs1<<15)|((uint32_t)f3<<12)|((uint32_t)rd<<7)|(uint32_t)op);
@@ -240,55 +270,42 @@ static uint32_t enc_b(int o, int rs2, int rs1, int f3) {
     return (((off>>12)&1)<<31)|(((off>>5)&0x3f)<<25)|((uint32_t)rs2<<20)|((uint32_t)rs1<<15)|((uint32_t)f3<<12)|(((off>>1)&0xf)<<8)|(((off>>11)&1)<<7)|0x63;
 }
 static void emit_addi(int rd, int rs1, int imm) { emit_i(imm, rs1, 0, rd, 0x13); }
-static int sp_word(int base, int off) { return base == SP && (off & 3) == 0 && off >= 0 && off < 256; }
-static void emit_lw(int rd, int base, int off) {
-    if (sp_word(base, off)) emit16(0x4002u | ((uint32_t)rd<<7) | ((((uint32_t)off>>5)&1)<<12) | ((((uint32_t)off>>2)&7)<<4) | ((((uint32_t)off>>6)&3)<<2)); // c.lwsp
-    else emit_i(off, base, 2, rd, 3);
-}
+static void emit_lw(int rd, int base, int off) { emit_i(off, base, 2, rd, 3); }
 static void emit_s(int rs2, int base, int off, int f3) {
     emit32(((((uint32_t)off>>5)&0x7f)<<25)|((uint32_t)rs2<<20)|((uint32_t)base<<15)|((uint32_t)f3<<12)|(((uint32_t)off&0x1f)<<7)|0x23);
 }
-static void emit_sw(int rs2, int base, int off) {
-    if (sp_word(base, off)) emit16(0xC002u | ((uint32_t)rs2<<2) | ((((uint32_t)off>>2)&0xf)<<9) | ((((uint32_t)off>>6)&3)<<7)); // c.swsp
-    else emit_s(rs2, base, off, 2);
-}
+static void emit_sw(int rs2, int base, int off) { emit_s(rs2, base, off, 2); }
 // Load/store one ELEMENT of the type: byte (lbu/sb), short (lh/sh), int.
 static void emit_load(int ty, int rd, int base, int off) {
-    if (ty & TF_BYTE) emit_i(off, base, 4, rd, 3);
-    else if (ty & TF_SHORT) emit_i(off, base, 1, rd, 3);
-    else emit_lw(rd, base, off);
+    emit_i(off, base, ty & TF_BYTE ? 4 : ty & TF_SHORT ? 1 : 2, rd, 3);
 }
 static void emit_store(int ty, int rs2, int base, int off) {
-    if (ty & TF_BYTE) emit_s(rs2, base, off, 0);
-    else if (ty & TF_SHORT) emit_s(rs2, base, off, 1);
-    else emit_sw(rs2, base, off);
+    emit_s(rs2, base, off, ty & TF_BYTE ? 0 : ty & TF_SHORT ? 1 : 2);
 }
+static int fits12(int v) { return v >= -2048 && v < 2048; }
 static void emit_li(int rd, int v) {
-    if (v >= -2048 && v < 2048) emit_addi(rd, ZERO, v);
+    if (fits12(v)) emit_addi(rd, ZERO, v);
     else {
         uint32_t hi = ((uint32_t)v + 0x800u) >> 12;
+        int lo = (int)((uint32_t)v - (hi<<12));
         emit32(((hi&0xfffff)<<12)|((uint32_t)rd<<7)|0x37);
-        emit_addi(rd, rd, (int)((uint32_t)v - (hi<<12)));
+        if (lo) emit_addi(rd, rd, lo);
     }
 }
-static void emit_ret(void) { emit_i(0, RA, 0, ZERO, 0x67); }
-static void emit_beqz(int rs, int off) { emit32(enc_b(off, ZERO, rs, 0)); }
-static void emit_j(int off) { emit32(enc_j(off, ZERO)); }
+static int emit_j(int off) { emit32(enc_j(off, ZERO)); return code_size - 4; }
 
-static void patch(int addr, int is_j) {
+static void label_here(void) { last_label = code_size; }
+// Point the jump or branch at `addr` here. A branch reaches 4 KB; one that
+// does not makes the function compile again with long ones.
+static void patch(int addr) {
+    if (addr < 0) return;
     int off = code_size - addr;
-    put32(code_data + addr, get32(code_data + addr) | (is_j ? enc_j(off, ZERO) : enc_b(off, 0, 0, 0)));
+    uint32_t in = get32(code_data + addr);
+    label_here();
+    if ((in & 0x7f) == 0x6f) put32(code_data + addr, in | enc_j(off, ZERO));
+    else if (off > 4094) need_long = 1;
+    else put32(code_data + addr, in | (enc_b(off, 0, 0, 0) & ~0x63u));
 }
-static void patch_frame(int addr, int imm) {
-    put32(code_data + addr, get32(code_data + addr) | (((uint32_t)imm & 0xfff) << 20));
-}
-
-static void push(void) {
-    if (locals + esp >= MAXFRAME) rcc_fail("expression too deep");
-    emit_sw(A0, SP, locals + esp); esp += 4;
-    if (locals + esp > frame_max) frame_max = locals + esp;
-}
-static void pop(int r) { esp -= 4; emit_lw(r, SP, locals + esp); }
 
 // --- Symbols & patches ---
 static int add_name(const char *s) {
@@ -315,29 +332,272 @@ static int get_lit(int val, int type) {
     }
     return i;
 }
-// rd = pool[lit], pc-relative: auipc rd, hi; lw rd, lo(rd). The immediates
-// are filled in by rcc_link, once the pool's size is known.
-static void emit_pool_lw(int rd, int lit) {
+// rd = what the literal stands for, pc-relative. rcc_link fills it in: an
+// address inside the image is auipc + addi, one outside is loaded from the
+// pool with auipc + lw.
+static void emit_pool(int rd, int lit) {
     if (n_patches >= MAX_PATCHES) rcc_fail("program too big (patches)");
     patch_offs[n_patches] = code_size; patch_lits[n_patches] = lit; ++n_patches;
     emit32(((uint32_t)rd << 7) | 0x17);
-    emit_i(0, rd, 2, rd, 3); // always the 4-byte lw: the link patches it
-}
-static void emit_call(const char *name) {
-    emit_pool_lw(T0, get_lit(get_func(name), L_FUNC));
-    emit_i(0, T0, 0, RA, 0x67);
-}
-static void emit_load_str(void) {
-    if (rodata_sz + str_len + 1 > RCC_RODATA_CAP) rcc_fail("too many strings");
-    emit_pool_lw(A0, get_lit(rodata_sz, L_STR));
-    memcpy(rodata + rodata_sz, str_val, (size_t)str_len + 1);
-    rodata_sz += str_len + 1;
+    emit_i(0, rd, 2, rd, 3);
 }
 
-// --- Parser ---
-static void parse_expr(int limit);
-static void parse_factor(void);
+// --- Values ---
+enum { V_CONST, V_REG, V_STK, V_CMP, V_FRAME };
+typedef struct {
+    signed char k;       // V_*
+    signed char r, own;  // V_REG, V_CMP: the register, and whether it is a temp
+    signed char r2, own2;// V_CMP: the right side, or r2 < 0 for the constant n
+    signed char f3;      // V_CMP: 0 ==, 1 !=, 4 <, 5 >=  (a branch's own code)
+    int n;               // the constant; V_STK, V_FRAME: the offset from sp
+    int ty;
+} val;
 
+static const uint8_t temps[] = { 5, 6, 7, 28, 29, 30, 31, 16, 17 };
+
+static val v_const(int n) { val v = { V_CONST, 0, 0, -1, 0, 0, n, TY_INT }; return v; }
+static val v_reg(int r, int own, int ty) { val v = { V_REG, (signed char)r, (signed char)own, -1, 0, 0, 0, ty }; return v; }
+static int n_temps(void) { return leaf ? 7 : 9; } // a6, a7 are for variables in a leaf
+static int n_free(void) {
+    int n = 0;
+    for (int i = 0; i < n_temps(); i++) n += !(tused >> temps[i] & 1);
+    return n;
+}
+static int tmp(void) {
+    for (int i = 0; i < n_temps(); i++)
+        if (!(tused >> temps[i] & 1)) { tused |= 1u << temps[i]; return temps[i]; }
+    rcc_fail("expression too deep");
+    return 0;
+}
+static void drop(val *v) { // done with it
+    if (v->own) tused &= ~(1u << v->r);
+    if (v->own2) tused &= ~(1u << v->r2);
+    if (v->k == V_STK) esp -= 4;
+    v->own = v->own2 = 0;
+}
+static int slot(int n) { // n bytes of frame above whatever is there
+    int off = locals + esp;
+    if (off + n > MAXFRAME) rcc_fail("expression too deep");
+    if (off + n > frame_max) frame_max = off + n;
+    return off;
+}
+
+// If the last instruction made register r and nothing jumps to here, it is
+// where r's value came from: its opcode, or 0.
+static int last_made(int r) {
+    if (code_size - 4 < func_start || last_label == code_size) return 0;
+    uint32_t in = get32(code_data + code_size - 4);
+    int op = (int)(in & 0x7f);
+    if (op != 0x33 && op != 0x13 && op != 0x37 && op != 0x03) return 0;
+    return (int)(in >> 7 & 31) == r ? op : 0;
+}
+
+static void cmp_to(val *v, int rd) { // rd = the comparison, 0 or 1
+    int f3 = v->f3, src = rd;
+    if (v->r2 < 0 && f3 < 4 && v->n == 0) src = v->r;
+    else if (v->r2 < 0 && f3 < 4 && fits12(-v->n)) emit_addi(rd, v->r, -v->n);
+    else if (v->r2 < 0 && f3 >= 4 && fits12(v->n)) emit_i(v->n, v->r, 2, rd, 0x13);
+    else {
+        int r2 = v->r2;
+        if (r2 < 0) { r2 = v->r2 = tmp(); v->own2 = 1; emit_li(r2, v->n); }
+        emit_r(0, r2, v->r, f3 < 4 ? 4 : 2, rd, 0x33);
+    }
+    if (f3 == 0) emit_i(1, src, 3, rd, 0x13);
+    else if (f3 == 1) emit_r(0, src, ZERO, 3, rd, 0x33);
+    else if (f3 == 5) emit_i(1, rd, 4, rd, 0x13);
+    drop(v);
+}
+
+// Put it in register rd. A temp the last instruction made is made in rd
+// instead, which is most assignments.
+static void to_reg(val *v, int rd) {
+    if (v->k == V_CONST) emit_li(rd, v->n);
+    else if (v->k == V_STK) emit_lw(rd, SP, v->n);
+    else if (v->k == V_FRAME) emit_addi(rd, SP, v->n);
+    else if (v->k == V_CMP) { cmp_to(v, rd); return; }
+    else if (v->r != rd) {
+        if (v->own && last_made(v->r)) {
+            uint32_t in = (get32(code_data + code_size - 4) & ~0xf80u) | ((uint32_t)rd << 7);
+            if (in == (((uint32_t)rd << 15) | ((uint32_t)rd << 7) | 0x13)) code_size -= 4; // mv rd, rd
+            else put32(code_data + code_size - 4, in);
+        } else emit_addi(rd, v->r, 0);
+    }
+    drop(v);
+}
+// Make it a register, whichever is easiest, and say which.
+static int reg(val *v) {
+    if (v->k == V_REG) return v->r;
+    int ty = v->ty;
+    if (v->k == V_CONST && v->n == 0) { *v = v_reg(ZERO, 0, ty); return ZERO; }
+    int r;
+    if (v->k == V_CMP && v->own) { // reuse its own
+        r = v->r; v->own = 0; cmp_to(v, r);
+    } else { r = tmp(); to_reg(v, r); }
+    *v = v_reg(r, 1, ty);
+    return r;
+}
+static void own(val *v);
+// It is about to wait while something else is worked out: finish it, and
+// if registers are short, put it in the frame.
+static void pend(val *v) {
+    if (v->k == V_CMP) reg(v);
+    if (v->k == V_REG && !v->own && (mid_regs >> v->r & 1)) own(v); // x + ++x
+    if (v->k == V_REG && v->own && n_free() < 4) {
+        int off = slot(4), ty = v->ty;
+        emit_sw(v->r, SP, off); drop(v); esp += 4;
+        v->k = V_STK; v->n = off; v->ty = ty;
+    }
+}
+// A register of its own, so that it can be written again
+static void own(val *v) {
+    if (v->k == V_REG && v->own) return;
+    int r = tmp(), ty = v->ty;
+    to_reg(v, r); *v = v_reg(r, 1, ty);
+}
+
+static void set_cmp(val *v) { // as a comparison: what it is, or v != 0
+    if (v->k == V_CMP) return;
+    int r = reg(v);
+    v->k = V_CMP; v->r = r; v->r2 = -1; v->n = 0; v->f3 = 1; v->ty = TY_INT;
+}
+// Branch if (v is true) == sense: to `target`, or with -1 to somewhere
+// patch() will be told of. Returns what to patch, or -1.
+static int branch(val v, int sense, int target) {
+    if (v.k == V_CONST) {
+        if ((v.n != 0) != sense) return -1;
+        int at = emit_j(target < 0 ? 0 : target - code_size);
+        return target < 0 ? at : -1;
+    }
+    set_cmp(&v);
+    int f3 = v.f3 ^ !sense, r2 = v.r2;
+    if (r2 < 0 && v.n == 0) r2 = ZERO;
+    else if (r2 < 0) { r2 = v.r2 = tmp(); v.own2 = 1; emit_li(r2, v.n); }
+    drop(&v);
+    if (target >= 0 ? target - code_size >= -4096 : !use_long) {
+        emit32(enc_b(target < 0 ? 0 : target - code_size, r2, v.r, f3));
+        return target < 0 ? code_size - 4 : -1;
+    }
+    emit32(enc_b(8, r2, v.r, f3 ^ 1));
+    int at = emit_j(target < 0 ? 0 : target - code_size);
+    return target < 0 ? at : -1;
+}
+
+static int fold(int op, int a, int b) {
+    uint32_t x = (uint32_t)a, y = (uint32_t)b;
+    switch (op) {
+    case '+': return (int)(x + y);
+    case '-': return (int)(x - y);
+    case '*': return (int)(x * y);
+    case '/': return b == 0 ? -1 : b == -1 ? (int)(0 - x) : a / b;
+    case '%': return b == 0 ? a : b == -1 ? 0 : a % b;
+    case '&': return a & b;
+    case '|': return a | b;
+    case '^': return a ^ b;
+    case T_SHL: return (int)(x << (y & 31));
+    case T_SHR: return a >> (y & 31);
+    case '<': return a < b;
+    case '>': return a > b;
+    case T_LE: return a <= b;
+    case T_GE: return a >= b;
+    case T_EQ: return a == b;
+    default: return a != b;
+    }
+}
+static int log2_of(int n) { // k where n == 1 << k, or -1
+    if (n <= 0 || (n & (n - 1))) return -1;
+    int k = 0;
+    while ((1 << k) != n) ++k;
+    return k;
+}
+static val op_rr(int f7, int f3, val *a, val *b) {
+    int ra = reg(a), rb = reg(b);
+    drop(a); drop(b);
+    int rd = tmp(); emit_r(f7, rb, ra, f3, rd, 0x33);
+    return v_reg(rd, 1, TY_INT);
+}
+static val op_ri(int f3, val *a, int imm) {
+    int ra = reg(a); drop(a);
+    int rd = tmp(); emit_i(imm, ra, f3, rd, 0x13);
+    return v_reg(rd, 1, TY_INT);
+}
+static val v_cmp(int f3, val *a, val *b) { // b may be a constant
+    val v = v_const(0);
+    v.k = V_CMP; v.f3 = f3;
+    if (b->k == V_CONST) v.n = b->n; else { v.r2 = reg(b); v.own2 = b->own; }
+    v.r = reg(a); v.own = a->own;
+    return v;
+}
+
+static val binop(int op, val a, val b) {
+    if (a.k == V_CONST && b.k == V_CONST) return v_const(fold(op, a.n, b.n));
+    if (a.k == V_CONST) { // the constant goes on the right where it can
+        int flip = op == '<' ? '>' : op == '>' ? '<' : op == T_LE ? T_GE : op == T_GE ? T_LE :
+            op == '+' || op == '*' || op == '&' || op == '|' || op == '^' || op == T_EQ || op == T_NE ? op : 0;
+        if (flip) { val t = a; a = b; b = t; op = flip; }
+    }
+    if (b.k == V_CONST) {
+        int n = b.n, k = log2_of(n);
+        if (op == '-') { op = '+'; n = b.n = (int)(0u - (uint32_t)n); }
+        switch (op) {
+        case '+':
+            if (a.k == V_FRAME && fits12(a.n + n) && fits12(n)) { a.n += n; a.ty = TY_INT; return a; }
+            if (n == 0) { a.ty = TY_INT; return a; }
+            if (fits12(n)) return op_ri(0, &a, n);
+            break;
+        case '&': if (fits12(n)) return op_ri(7, &a, n); break;
+        case '|': if (fits12(n)) return op_ri(6, &a, n); break;
+        case '^': if (fits12(n)) return op_ri(4, &a, n); break;
+        case T_SHL: return op_ri(1, &a, n & 31);
+        case T_SHR: return op_ri(5, &a, (n & 31) | 0x400);
+        case '*': if (k >= 0) return op_ri(1, &a, k); break;
+        case '/': case '%':
+            if (k == 0 && op == '/') { a.ty = TY_INT; return a; }
+            if (k == 0) { drop(&a); return v_const(0); }
+            if (k > 0 && (op == '/' || k <= 11)) {
+                // toward zero: a negative number is first moved up by 2^k - 1
+                int ra = reg(&a), t = tmp();
+                emit_i(31 | 0x400, ra, 5, t, 0x13);
+                emit_i(32 - k, t, 5, t, 0x13);
+                val v = v_reg(tmp(), 1, TY_INT);
+                emit_r(0, ra, t, 0, v.r, 0x33);
+                if (op == '/') emit_i(k | 0x400, v.r, 5, v.r, 0x13);
+                else { emit_i(n - 1, v.r, 7, v.r, 0x13); emit_r(0x20, t, v.r, 0, v.r, 0x33); }
+                drop(&a); tused &= ~(1u << t);
+                return v;
+            }
+            break;
+        case '<': return v_cmp(4, &a, &b);
+        case T_GE: return v_cmp(5, &a, &b);
+        case '>': case T_LE:
+            if (n == 0x7fffffff) { drop(&a); return v_const(op == T_LE); }
+            b.n = n + 1; return v_cmp(op == '>' ? 5 : 4, &a, &b);
+        case T_EQ: return v_cmp(0, &a, &b);
+        case T_NE: return v_cmp(1, &a, &b);
+        }
+    }
+    switch (op) {
+    case '+': return op_rr(0, 0, &a, &b);
+    case '-': return op_rr(0x20, 0, &a, &b);
+    case '*': return op_rr(1, 0, &a, &b);
+    case '/': return op_rr(1, 4, &a, &b);
+    case '%': return op_rr(1, 6, &a, &b);
+    case '&': return op_rr(0, 7, &a, &b);
+    case '|': return op_rr(0, 6, &a, &b);
+    case '^': return op_rr(0, 4, &a, &b);
+    case T_SHL: return op_rr(0, 1, &a, &b);
+    case T_SHR: return op_rr(0x20, 5, &a, &b);
+    case '<': return v_cmp(4, &a, &b);
+    case '>': return v_cmp(4, &b, &a);
+    case T_GE: return v_cmp(5, &a, &b);
+    case T_LE: return v_cmp(5, &b, &a);
+    case T_EQ: return v_cmp(0, &a, &b);
+    case T_NE: return v_cmp(1, &a, &b);
+    }
+    rcc_fail("unknown operator");
+    return a;
+}
+
+// --- Variables ---
 static int find_var(const char *name) {
     int i = n_vars;
     while (i > 0) { --i; if (!strcmp(name_buf + var_name_off[i], name)) return i; }
@@ -348,6 +608,29 @@ static int need_var(const char *name) {
     if (i < 0) rcc_fail("undefined variable: %s", name);
     return i;
 }
+static int new_var(const char *name) {
+    if (n_vars >= MAX_VARS || n_decl >= MAX_VARS) rcc_fail("too many variables");
+    var_name_off[n_vars] = add_name(name);
+    var_info[n_vars] = n_decl;
+    if (pass == 0) { info_t z = { 0, ++clock_now, 0x7fffffff, -1, 0, -1, 0 }; info[n_decl] = z; }
+    ++n_decl; ++n_vars;
+    return n_vars - 1;
+}
+static void end_scope(int keep) { // variables past `keep` are gone
+    if (pass == 0) {
+        ++clock_now;
+        for (int i = keep; i < n_vars; i++) info[var_info[i]].end = clock_now;
+    }
+    n_vars = keep;
+}
+static int weight(void) { return 1 << (3 * (loop_depth > 6 ? 6 : loop_depth)); }
+// the register a local lives in, or -1; and count the use
+static int var_reg(int i) {
+    info_t *p = &info[var_info[i]];
+    if (pass == 0) p->uses += weight();
+    return p->reg;
+}
+static int is_scalar_byte(int ty) { return (ty & ~TF_GLOBAL) == TY_BYTE; }
 static int is_type_tok(int t) { return t == T_INT || t == T_CHAR || t == T_SHORT || t == T_VOID; }
 // the element flag (TF_BYTE / TF_SHORT / 0) a type keyword stands for
 static int elem_of(int t) { return t == T_CHAR ? TF_BYTE : t == T_SHORT ? TF_SHORT : 0; }
@@ -355,6 +638,74 @@ static int elem_of(int t) { return t == T_CHAR ? TF_BYTE : t == T_SHORT ? TF_SHO
 static int arr_bytes(int elem, int n) {
     if (n < 0 || n > (1 << 24)) rcc_fail("bad array size");
     return elem & TF_BYTE ? align4(n) : elem & TF_SHORT ? align4(n * 2) : n * 4;
+}
+
+static val global_addr(int i) { // held in a register if it is used enough
+    int off = var_offsets[i], g = 0;
+    while (g < n_gaddr && gaddr[g].off != off) ++g;
+    if (g == n_gaddr && pass == 0 && g < MAX_GADDR) {
+        gaddr[g].off = off; gaddr[g].uses = 0; gaddr[g].reg = -1; ++n_gaddr;
+    }
+    if (g < n_gaddr) {
+        if (pass == 0) gaddr[g].uses += weight();
+        if (gaddr[g].reg >= 0) return v_reg(gaddr[g].reg, 0, TY_INT);
+    }
+    int r = tmp(); emit_pool(r, get_lit(off, L_BSS));
+    return v_reg(r, 1, TY_INT);
+}
+static val v_frame(int off, int ty) { val v = v_const(off); v.k = V_FRAME; v.ty = ty; return v; }
+
+static val load_var(int i) { // arrays decay to a pointer
+    int ty = var_types[i];
+    if (ty & TF_CONST) return v_const(var_offsets[i]);
+    if (ty & TF_ARR) {
+        int pt = TF_PTR | (ty & (TF_BYTE | TF_SHORT));
+        if (!(ty & TF_GLOBAL)) return v_frame(var_offsets[i], pt);
+        val a = global_addr(i); a.ty = pt; return a;
+    }
+    int sc = is_scalar_byte(ty) ? TF_BYTE : 0, base = SP, off = 0;
+    if (ty & TF_GLOBAL) { val a = global_addr(i); base = a.r; drop(&a); }
+    else {
+        int r = var_reg(i);
+        if (r >= 0) return v_reg(r, 0, ty);
+        off = var_offsets[i];
+    }
+    int r = tmp(); emit_load(sc, r, base, off);
+    return v_reg(r, 1, ty & ~TF_GLOBAL);
+}
+static void store_var(int i, val v) {
+    int ty = var_types[i];
+    int sc = is_scalar_byte(ty) ? TF_BYTE : 0;
+    if (ty & (TF_CONST | TF_ARR)) rcc_fail("cannot assign to %s", name_buf + var_name_off[i]);
+    if (ty & TF_GLOBAL) {
+        int r = reg(&v); val a = global_addr(i);
+        emit_store(sc, r, a.r, 0); drop(&a); drop(&v); return;
+    }
+    int r = var_reg(i);
+    if (r < 0) { r = reg(&v); emit_store(sc, r, SP, var_offsets[i]); drop(&v); }
+    else if (sc && v.k != V_CMP) {
+        if (v.k == V_CONST) emit_li(r, v.n & 255);
+        else { int s = reg(&v); emit_i(255, s, 7, r, 0x13); drop(&v); }
+    } else to_reg(&v, r);
+}
+
+// --- Parser ---
+static val parse_expr(int limit);
+static val parse_factor(void);
+
+// Go back to a token already read. Loops are parsed out of order.
+typedef struct { const char *src; int line; } pos_t;
+static pos_t here(void) { pos_t p = { tok_start, tok_line }; return p; }
+static void go(pos_t p) { src = p.src; line = p.line; next(); }
+// The name that starts there. THE PARSER RECURSES ON A 16 KB STACK, so it
+// keeps a pointer to a name and not a copy, and `val` is small.
+static const char *name_at(const char *id) {
+    static char buf[64]; int n = 0;
+    while (n < 63 && (rcc_isalnum(id[n]) || id[n] == '_')) { buf[n] = id[n]; ++n; }
+    buf[n] = 0; return buf;
+}
+static void deep(void) {
+    if ((char *)__builtin_frame_address(0) < stack_low) rcc_fail("nested too deep: split it up");
 }
 
 static int get_prec(int t) {
@@ -372,166 +723,251 @@ static int get_prec(int t) {
     return 0;
 }
 
-static void emit_binop(int op) { // a0 = t0 op a0  (t0 = lhs, a0 = rhs)
-    if (op == '+') emit_r(0, A0, T0, 0, A0, 0x33);
-    else if (op == '-') emit_r(0x20, A0, T0, 0, A0, 0x33);
-    else if (op == '*') emit_r(1, A0, T0, 0, A0, 0x33);
-    else if (op == '/') emit_r(1, A0, T0, 4, A0, 0x33);
-    else if (op == '%') emit_r(1, A0, T0, 6, A0, 0x33);
-    else if (op == '&') emit_r(0, A0, T0, 7, A0, 0x33);
-    else if (op == '|') emit_r(0, A0, T0, 6, A0, 0x33);
-    else if (op == '^') emit_r(0, A0, T0, 4, A0, 0x33);
-    else if (op == T_SHL) emit_r(0, A0, T0, 1, A0, 0x33);
-    else if (op == T_SHR) emit_r(0x20, A0, T0, 5, A0, 0x33);
-    else if (op == '<') emit_r(0, A0, T0, 2, A0, 0x33);
-    else if (op == '>') emit_r(0, T0, A0, 2, A0, 0x33);
-    else if (op == T_GE) { emit_r(0, A0, T0, 2, A0, 0x33); emit_i(1, A0, 4, A0, 0x13); }
-    else if (op == T_LE) { emit_r(0, T0, A0, 2, A0, 0x33); emit_i(1, A0, 4, A0, 0x13); }
-    else if (op == T_EQ) { emit_r(0, A0, T0, 4, A0, 0x33); emit_i(1, A0, 3, A0, 0x13); }
-    else if (op == T_NE) { emit_r(0, A0, T0, 4, A0, 0x33); emit_r(0, A0, ZERO, 3, A0, 0x33); }
-    else if (op == T_LAND || op == T_LOR) { // 0/1; NOT short-circuit
-        emit_r(0, T0, ZERO, 3, T0, 0x33);
-        emit_r(0, A0, ZERO, 3, A0, 0x33);
-        emit_r(0, A0, T0, op == T_LAND ? 7 : 6, A0, 0x33);
+// `(x + 3)` as part of an address: undo the addi just made and carry the 3,
+// times 1 << sh, in the load or store's own offset.
+static void peel(val *v, int sh, int *off) {
+    if (v->k != V_REG || !v->own || last_made(v->r) != 0x13) return;
+    uint32_t in = get32(code_data + code_size - 4);
+    int rs = (int)(in >> 15 & 31), n = (int32_t)in >> 20;
+    if ((in >> 12 & 7) != 0 || n == 0 || rs == ZERO || rs == SP || !fits12(*off + n * (1 << sh))) return;
+    code_size -= 4;
+    *off += n * (1 << sh);
+    if (rs == v->r) return;
+    int ty = v->ty, is_tmp = 0;
+    for (int i = 0; i < n_temps(); i++) is_tmp |= temps[i] == rs;
+    drop(v);
+    if (is_tmp) tused |= 1u << rs;
+    *v = v_reg(rs, is_tmp, ty);
+}
+
+// base[index], '[' current -> the address, less *off to go in the access
+static val parse_index(val base, int *off) {
+    int ty = base.ty, sh = ty & TF_BYTE ? 0 : ty & TF_SHORT ? 1 : 2;
+    *off = 0;
+    next(); pend(&base);
+    val ix = parse_expr(1); expect(']');
+    if (base.k == V_FRAME) { *off = base.n; base = v_reg(SP, 0, ty); }
+    if (ix.k == V_CONST && ix.n > -4096 && ix.n < 4096 && fits12(*off + ix.n * (1 << sh))) {
+        *off += ix.n * (1 << sh);
+        reg(&base); base.ty = ty; return base;
     }
-    else rcc_fail("unknown operator");
-    expr_type = TY_INT;
+    if (ix.k == V_CMP) reg(&ix);
+    peel(&ix, sh, off);
+    if (sh) ix = binop(T_SHL, ix, v_const(sh));
+    val a = op_rr(0, 0, &base, &ix); a.ty = ty;
+    return a;
+}
+static val load_elem(val a, int off, int ty) {
+    int r = reg(&a); drop(&a);
+    int rd = tmp(); emit_load(ty, rd, r, off);
+    return v_reg(rd, 1, ty & TF_BYTE ? TY_BYTE : TY_INT);
 }
 
-static int is_scalar_byte(int ty) { return (ty & ~TF_GLOBAL) == TY_BYTE; }
-
-static void load_var_address(int i) {
-    if (var_types[i] & TF_GLOBAL) emit_pool_lw(A0, get_lit(var_offsets[i], L_BSS));
-    else emit_addi(A0, SP, var_offsets[i]);
-}
-static void load_var(int i) { // a0 = var (arrays decay to a pointer)
-    int ty = var_types[i];
-    int sc = is_scalar_byte(ty) ? TF_BYTE : 0;
-    if (ty & TF_CONST) { emit_li(A0, var_offsets[i]); expr_type = TY_INT; }
-    else if (ty & TF_ARR) { load_var_address(i); expr_type = TF_PTR | (ty & (TF_BYTE | TF_SHORT)); }
-    else if (ty & TF_GLOBAL) {
-        load_var_address(i);
-        emit_load(sc, A0, A0, 0);
-        expr_type = ty & ~TF_GLOBAL;
-    } else {
-        emit_load(sc, A0, SP, var_offsets[i]);
-        expr_type = ty;
+static val parse_call(const char *id) {
+    val v[6]; int n = 0; next();
+    if (token != ')') for (;;) {
+        val a = parse_expr(1);
+        if (n == 6) rcc_fail("more than 6 arguments");
+        pend(&a); v[n++] = a;
+        if (token != ',') break;
+        next();
     }
-}
-static void store_var(int i) { // var = a0 (clobbers t0 for a global)
-    int ty = var_types[i];
-    int sc = is_scalar_byte(ty) ? TF_BYTE : 0;
-    if (ty & (TF_CONST | TF_ARR)) rcc_fail("cannot assign to %s", name_buf + var_name_off[i]);
-    if (ty & TF_GLOBAL) {
-        emit_pool_lw(T0, get_lit(var_offsets[i], L_BSS));
-        emit_store(sc, A0, T0, 0);
-    } else emit_store(sc, A0, SP, var_offsets[i]);
-}
-
-static void parse_index(int base_type) { // a0 = a0 + index (scaled); '[' current
-    next(); push();
-    parse_expr(1); expect(']');
-    if (base_type & TF_SHORT) emit_i(1, A0, 1, A0, 0x13);
-    else if (!(base_type & TF_BYTE)) emit_i(2, A0, 1, A0, 0x13);
-    pop(T0); emit_r(0, A0, T0, 0, A0, 0x33);
-}
-
-static void parse_call(const char *name) {
-    int arg_cnt = 0; next();
-    if (token != ')') {
-        parse_expr(1); push(); ++arg_cnt;
-        while (token == ',') { next(); parse_expr(1); push(); ++arg_cnt; }
-        if (arg_cnt > 6) rcc_fail("more than 6 arguments");
-        while (arg_cnt > 0) { --arg_cnt; pop(A0 + arg_cnt); }
+    expect(')');
+    if (own_fxmul == 0 && n == 3 && v[2].k == V_CONST && !strcmp(name_at(id), "fxmul")) {
+        // the fixed-point multiply everything uses, in place of a call
+        int s = v[2].n & 63, a = reg(&v[0]), b = reg(&v[1]), hi = tmp();
+        if (s) emit_r(1, b, a, 1, hi, 0x33);
+        if (s < 32) {
+            drop(&v[1]); drop(&v[0]);
+            int lo = tmp(); emit_r(1, b, a, 0, lo, 0x33);
+            if (s == 0) { tused &= ~(1u << hi); return v_reg(lo, 1, TY_INT); }
+            emit_i(s, lo, 5, lo, 0x13);
+            emit_i(32 - s, hi, 1, hi, 0x13);
+            tused &= ~(1u << lo);
+            emit_r(0, lo, hi, 6, hi, 0x33);
+        } else {
+            drop(&v[1]); drop(&v[0]);
+            if (s > 32) emit_i((s - 32) | 0x400, hi, 5, hi, 0x13);
+        }
+        return v_reg(hi, 1, TY_INT);
     }
-    expect(')'); emit_call(name);
+    has_call = 1;
+    // temps somebody is still waiting on do not survive a call
+    uint32_t live = tused;
+    for (int j = 0; j < n; j++) if (v[j].own) live &= ~(1u << v[j].r);
+    int cnt = 0, base = 0;
+    for (int r = 0; r < 32; r++) cnt += (int)(live >> r & 1);
+    if (cnt) base = slot(cnt * 4);
+    for (int r = 0, k = 0; r < 32; r++) if (live >> r & 1) emit_sw(r, SP, base + 4 * k++);
+    for (int j = 0; j < n; j++) to_reg(&v[j], A0 + j);
+    emit_pool(T0, get_lit(get_func(name_at(id)), L_FUNC));
+    emit_i(0, T0, 0, RA, 0x67);
+    for (int r = 0, k = 0; r < 32; r++) if (live >> r & 1) emit_lw(r, SP, base + 4 * k++);
+    int rd = tmp(); emit_addi(rd, A0, 0);
+    return v_reg(rd, 1, TY_INT);
 }
 
-static void parse_factor(void) { // result in a0
+static val parse_factor(void) {
+    deep();
     if (token == T_INC || token == T_DEC) { // prefix ++/--
         int diff = (token == T_INC) ? 1 : -1; next();
-        char name[64]; strcpy(name, str_val); expect(T_IDENT);
-        int i = need_var(name);
-        load_var(i); emit_addi(A0, A0, diff); store_var(i);
-        expr_type = TY_INT;
-    }
-    else if (token == '!' || token == '~' || token == '-') {
-        int op = token; next(); parse_factor();
-        if (op == '-') emit_r(0x20, A0, ZERO, 0, A0, 0x33);
-        else if (op == '~') emit_i(-1, A0, 4, A0, 0x13);
-        else emit_i(1, A0, 3, A0, 0x13);
-        expr_type = TY_INT;
-    }
-    else if (token == T_NUM) { emit_li(A0, num_val); expr_type = TY_INT; next(); }
-    else if (token == T_STR) { emit_load_str(); expr_type = TY_BYTEPTR; next(); }
-    else if (token == '*') {
-        next(); parse_factor(); int pt = expr_type;
-        emit_load(pt, A0, A0, 0);
-        expr_type = pt & TF_BYTE ? TY_BYTE : TY_INT;
-    }
-    else if (token == '&') {
-        next(); char name[64]; strcpy(name, str_val); expect(T_IDENT);
-        int i = need_var(name);
-        if (var_types[i] & TF_CONST) rcc_fail("cannot take the address of a constant");
-        load_var_address(i);
-        if (token == '[') { // &arr[i]
-            int bt = TF_PTR | (var_types[i] & (TF_BYTE | TF_SHORT));
-            if (!(var_types[i] & TF_ARR)) { load_var(i); bt = expr_type; }
-            parse_index(bt); expr_type = bt;
-        } else expr_type = TF_PTR | (var_types[i] & (TF_BYTE | TF_SHORT));
-    }
-    else if (token == T_IDENT) {
-        char name[64]; strcpy(name, str_val); next();
-        if (token == '(') { parse_call(name); expr_type = TY_INT; }
-        else {
-            int i = need_var(name);
-            load_var(i);
-            if (token == '[') {
-                int bt = expr_type;
-                if (!(bt & (TF_PTR | TF_ARR))) rcc_fail("%s is not an array or pointer", name);
-                parse_index(bt);
-                emit_load(bt, A0, A0, 0);
-                expr_type = bt & TF_BYTE ? TY_BYTE : TY_INT;
-            }
-            if (token == T_INC || token == T_DEC)
-                rcc_fail("postfix ++/-- only as a statement; use ++%s", name);
+        const char *id = tok_start; expect(T_IDENT);
+        int i = need_var(name_at(id));
+        if (pass == 0 && (tused || esp)) info[var_info[i]].mid = 1;
+        val v = binop('+', load_var(i), v_const(diff));
+        if (v.k == V_CONST) store_var(i, v); // says it cannot
+        if (!(var_types[i] & (TF_GLOBAL | TF_ARR)) && var_reg(i) >= 0) {
+            store_var(i, v); return v_reg(var_reg(i), 0, TY_INT);
         }
+        int r = reg(&v); store_var(i, v_reg(r, 0, TY_INT));
+        v.ty = TY_INT; return v;
     }
-    else if (token == '(') {
+    if (token == '!' || token == '~' || token == '-') {
+        int op = token; next(); val v = parse_factor();
+        if (op == '-') return binop('-', v_const(0), v);
+        if (op == '~') return binop('^', v, v_const(-1));
+        if (v.k == V_CONST) return v_const(!v.n);
+        set_cmp(&v); v.f3 ^= 1; return v;
+    }
+    if (token == T_NUM) { val v = v_const(num_val); next(); return v; }
+    if (token == T_STR) {
+        if (rodata_sz + str_len + 1 > RCC_RODATA_CAP) rcc_fail("too many strings");
+        int r = tmp(); emit_pool(r, get_lit(rodata_sz, L_STR));
+        memcpy(rodata + rodata_sz, str_val, (size_t)str_len + 1);
+        rodata_sz += str_len + 1;
+        next(); return v_reg(r, 1, TY_BYTEPTR);
+    }
+    if (token == '*') {
+        next(); val a = parse_factor(); int off = 0, ty = a.ty;
+        if (a.k == V_FRAME) { off = a.n; a = v_reg(SP, 0, ty); }
+        peel(&a, 0, &off);
+        return load_elem(a, off, ty);
+    }
+    if (token == '&') {
+        next(); const char *id = tok_start; expect(T_IDENT);
+        int i = need_var(name_at(id)), ty = var_types[i];
+        if (ty & TF_CONST) rcc_fail("cannot take the address of a constant");
+        if (token == '[') { // &arr[i]
+            int off; val b = load_var(i); int bt = b.ty;
+            val a = parse_index(b, &off);
+            if (a.k == V_REG && a.r == SP) return v_frame(off, bt);
+            a = binop('+', a, v_const(off)); a.ty = bt; return a;
+        }
+        int pt = TF_PTR | (ty & (TF_BYTE | TF_SHORT));
+        if (ty & TF_GLOBAL) { val a = global_addr(i); a.ty = pt; return a; }
+        info[var_info[i]].addr = 1; // it has to be in memory
+        return v_frame(var_offsets[i], pt);
+    }
+    if (token == T_IDENT) {
+        const char *id = tok_start; next();
+        if (token == '(') return parse_call(id);
+        val v = load_var(need_var(name_at(id)));
+        if (token == '[') {
+            int bt = v.ty, off;
+            if (!(bt & (TF_PTR | TF_ARR))) rcc_fail("%s is not an array or pointer", name_at(id));
+            val a = parse_index(v, &off);
+            v = load_elem(a, off, bt);
+        }
+        if (token == T_INC || token == T_DEC)
+            rcc_fail("postfix ++/-- only as a statement; use ++%s", name_at(id));
+        return v;
+    }
+    if (token == '(') {
         next();
         if (is_type_tok(token)) { // a cast
             int elem = elem_of(token); next();
             int is_ptr = 0; while (token == '*') { is_ptr = 1; next(); }
-            expect(')'); parse_factor();
-            expr_type = is_ptr ? (TF_PTR | elem) : TY_INT;
-        } else { parse_expr(1); expect(')'); }
+            expect(')'); val v = parse_factor();
+            v.ty = is_ptr ? (TF_PTR | elem) : TY_INT;
+            return v;
+        }
+        val v = parse_expr(1); expect(')'); return v;
     }
-    else unsupported("expected an expression");
+    unsupported("expected an expression");
+    return v_const(0);
 }
 
-static void parse_expr(int limit) {
-    parse_factor();
+// Two ways round to one value: h is where the first put it.
+static void to_home(val *v, val *h) {
+    if (h->k == V_STK) { int r = reg(v); emit_sw(r, SP, h->n); drop(v); }
+    else to_reg(v, h->r);
+}
+static void as_bool(val *v) {
+    if (v->k == V_CONST) v->n = v->n != 0;
+    else set_cmp(v);
+}
+
+static val parse_expr(int limit) {
+    val a = parse_factor();
     while (get_prec(token) >= limit) {
         int op = token; next();
         if (op == '?') {
-            int p1 = code_size; emit_beqz(A0, 0);
-            parse_expr(2);
-            int p2 = code_size; emit_j(0);
-            expect(':'); patch(p1, 0);
-            parse_expr(1);
-            patch(p2, 1);
+            int p1 = branch(a, 0, -1);
+            val h = parse_expr(2); own(&h); pend(&h);
+            int p2 = emit_j(0);
+            expect(':'); patch(p1);
+            val b = parse_expr(1); h.ty = b.ty;
+            to_home(&b, &h); patch(p2);
+            a = h;
+        } else if (op == T_LAND || op == T_LOR) { // 0 or 1, and the right only if it matters
+            as_bool(&a); own(&a);
+            int r = a.r; pend(&a);
+            int p = branch(v_reg(r, 0, TY_INT), op == T_LOR, -1);
+            val b = parse_expr(get_prec(op) + 1);
+            as_bool(&b); to_home(&b, &a); patch(p);
+            a.ty = TY_INT;
         } else {
-            push(); parse_expr(get_prec(op) + 1);
-            pop(T0); emit_binop(op);
+            pend(&a);
+            val b = parse_expr(get_prec(op) + 1);
+            a = binop(op, a, b);
         }
+    }
+    return a;
+}
+
+// Jumps waiting for the same place: a list through one pool. 0 is empty.
+typedef uint8_t jumps_t;
+static struct { int at; jumps_t next; } jump[128]; static int n_jumps;
+static jumps_t free_jumps;
+static void add_jump(jumps_t *j, int at) {
+    if (at < 0) return;
+    int i = free_jumps;
+    if (i) free_jumps = jump[i].next;
+    else if ((i = ++n_jumps) >= 128) rcc_fail("condition too long");
+    jump[i].at = at; jump[i].next = *j; *j = (jumps_t)i;
+}
+static void patch_all(jumps_t *j) {
+    while (*j) {
+        int i = *j; *j = jump[i].next;
+        patch(jump[i].at);
+        jump[i].next = free_jumps; free_jumps = (jumps_t)i;
     }
 }
 
-static void emit_epilogue(void) {
-    emit_lw(RA, SP, 0);
-    if (n_epi >= MAX_EPI) rcc_fail("too many returns in one function");
-    epi_offs[n_epi] = code_size; ++n_epi;
-    emit_addi(SP, SP, 0); emit_ret();
+// A whole condition, up to its ')' or ';'. With loop_to < 0 it falls
+// through when true and its jumps for false go in *no. Otherwise it jumps
+// back to loop_to when true and falls through when not.
+static void parse_cond(jumps_t *no, int loop_to) {
+    esp = 0; tused = 0;
+    jumps_t yes = 0;
+    pos_t start = here();
+    int s_code = code_size, s_lits = n_lits, s_patches = n_patches, s_rodata = rodata_sz, s_label = last_label;
+    val v;
+    for (;;) {
+        v = parse_expr(4);
+        if (token == T_LAND) { add_jump(no, branch(v, 0, -1)); next(); }
+        else if (token == T_LOR) {
+            add_jump(&yes, branch(v, 1, loop_to)); next();
+            patch_all(no);
+        } else break;
+    }
+    if (token == '?') { // rare, and it owns everything before it: start over
+        drop(&v); *no = yes = 0;
+        code_size = s_code; n_lits = s_lits; n_patches = s_patches; rodata_sz = s_rodata; last_label = s_label;
+        go(start); v = parse_expr(1);
+    }
+    if (loop_to >= 0) branch(v, 1, loop_to);
+    else { add_jump(no, branch(v, 0, -1)); patch_all(&yes); }
 }
 
 static int const_size(void) { // array size: a number or an enum constant
@@ -545,63 +981,76 @@ static int const_size(void) { // array size: a number or an enum constant
     return sz;
 }
 
-static int new_var(const char *name) {
-    if (n_vars >= MAX_VARS) rcc_fail("too many variables");
-    var_name_off[n_vars] = add_name(name);
-    ++n_vars;
-    return n_vars - 1;
-}
-
-// `a op= e` and `a++` with the ADDRESS of a already pushed and its type
-// known: a0 = *addr; a0 = a0 op e; *addr = a0.
-static void elem_update(int bt) {
-    emit_lw(A0, SP, locals + esp - 4);       // a0 = the address just pushed
-    emit_load(bt, A0, A0, 0);
+// What follows an element's address: `= e`, `op= e`, `++` or `--`.
+static void elem_stmt(val a, int off, int ty) {
+    int op;
     if (token == T_INC || token == T_DEC) {
-        emit_addi(A0, A0, token == T_INC ? 1 : -1); next();
-    } else {
-        int op = assign_op; next();
-        push(); parse_expr(1); pop(T0); emit_binop(op);
+        int r = reg(&a);
+        val v = binop('+', load_elem(v_reg(r, 0, ty), off, ty), v_const(token == T_INC ? 1 : -1));
+        next(); emit_store(ty, reg(&v), r, off);
+        drop(&v); drop(&a); return;
     }
-    pop(T0); emit_store(bt, A0, T0, 0);
+    op = token == T_ASSIGN_OP ? assign_op : 0;
+    if (op) next(); else expect('=');
+    val old = v_const(0);
+    if (op) { int r = reg(&a); old = load_elem(v_reg(r, 0, ty), off, ty); }
+    pend(&a);
+    if (op) pend(&old);
+    val v = parse_expr(1);
+    if (op) v = binop(op, old, v);
+    int r = reg(&v); emit_store(ty, r, reg(&a), off);
+    drop(&v); drop(&a);
 }
 
 static void parse_stmt(void) {
-    esp = 0;
+    deep();
+    esp = 0; tused = 0;
     if (token == T_WHILE) {
-        next(); int loop_start = code_size;
-        expect('('); parse_expr(1); expect(')');
-        int exit_patch = code_size; emit_beqz(A0, 0);
+        // the test is written twice, before the loop and after the body, so
+        // going round is one branch
+        jumps_t no = 0;
+        next(); ++loop_depth;
+        expect('('); pos_t cond = here();
+        parse_cond(&no, -1); expect(')');
+        int top = code_size; label_here();
         parse_stmt();
-        emit_j(loop_start - code_size);
-        patch(exit_patch, 0);
+        pos_t end = here();
+        jumps_t no2 = 0;
+        go(cond); parse_cond(&no2, top); patch_all(&no2);
+        patch_all(&no); go(end); --loop_depth;
     } else if (token == T_FOR) {
-        // init; Lcond: cond, beqz exit, j Lbody; Lstep: step, j Lcond;
-        // Lbody: body, j Lstep; exit:   -- one pass, so the step is
-        // emitted before the body and jumped over.
+        jumps_t no = 0, no2 = 0;
+        int scope = n_vars, open = 0;
         next(); expect('(');
         if (token == ';') next(); else parse_stmt();
-        int l_cond = code_size;
-        if (token == ';') emit_li(A0, 1); else parse_expr(1);
+        esp = 0; tused = 0; ++loop_depth;
+        pos_t cond = here();
+        if (token != ';') parse_cond(&no, -1);
         expect(';');
-        int exit_patch = code_size; emit_beqz(A0, 0);
-        int body_patch = code_size; emit_j(0);
-        int l_step = code_size;
-        if (token == ')') next();
-        else { stmt_term = ')'; parse_stmt(); stmt_term = ';'; }
-        emit_j(l_cond - code_size);
-        patch(body_patch, 1);
+        pos_t step = here(); // read past it for now
+        while (token != ')' || open) {
+            if (token == T_EOF) expect(')');
+            open += token == '(' ? 1 : token == ')' ? -1 : 0; next();
+        }
+        next();
+        int top = code_size; label_here();
         parse_stmt();
-        emit_j(l_step - code_size);
-        patch(exit_patch, 0);
+        pos_t end = here();
+        go(step);
+        if (token != ')') { stmt_term = ')'; parse_stmt(); stmt_term = ';'; }
+        esp = 0; tused = 0;
+        go(cond);
+        if (token == ';') emit_j(top - code_size); else parse_cond(&no2, top);
+        patch_all(&no2); patch_all(&no);
+        go(end); --loop_depth; end_scope(scope);
     } else if (token == T_IF) {
-        next(); expect('('); parse_expr(1); expect(')');
-        int p1 = code_size; emit_beqz(A0, 0);
+        jumps_t no = 0;
+        next(); expect('('); parse_cond(&no, -1); expect(')');
         parse_stmt();
         if (token == T_ELSE) {
-            int p2 = code_size; emit_j(0);
-            patch(p1, 0); next(); parse_stmt(); patch(p2, 1);
-        } else patch(p1, 0);
+            int p2 = emit_j(0);
+            patch_all(&no); next(); parse_stmt(); patch(p2);
+        } else patch_all(&no);
     } else if (token == T_STATIC) {
         // a function-scoped global: zeroed once, kept between calls
         next();
@@ -632,10 +1081,11 @@ static void parse_stmt(void) {
                 locals += arr_bytes(elem, sz);
             } else {
                 var_types[v] = is_ptr ? (TF_PTR | elem) : (elem & TF_BYTE);
-                locals += 4;
-                if (token == '=') { next(); parse_expr(1); }
-                else emit_li(A0, 0); // an uninitialised local is zero here
-                store_var(v);
+                if (info[var_info[v]].reg < 0) locals += 4;
+                if (locals >= MAXFRAME) rcc_fail("too many locals (a big array wants to be static)");
+                val e = v_const(0); // an uninitialised local is zero here
+                if (token == '=') { next(); e = parse_expr(1); }
+                store_var(v, e);
             }
             if (locals >= MAXFRAME) rcc_fail("too many locals (a big array wants to be static)");
             if (locals > frame_max) frame_max = locals;
@@ -645,51 +1095,133 @@ static void parse_stmt(void) {
         expect(stmt_term);
     } else if (token == T_RETURN) {
         next();
-        if (token != ';') parse_expr(1); else emit_li(A0, 0);
-        emit_epilogue(); expect(';');
+        val v = v_const(0);
+        if (token != ';') v = parse_expr(1);
+        to_reg(&v, A0);
+        if (n_epi >= MAX_EPI) rcc_fail("too many returns in one function");
+        epi_offs[n_epi++] = emit_j(0);
+        expect(';');
     } else if (token == '{') {
-        next(); while (token != '}' && token != T_EOF) parse_stmt(); expect('}');
+        int scope = n_vars;
+        next(); while (token != '}' && token != T_EOF) parse_stmt();
+        expect('}'); end_scope(scope);
     } else if (token == ';') {
         next();
     } else if (token == T_IDENT) {
-        char name[64]; strcpy(name, str_val); next();
-        if (token == '(') { parse_call(name); expect(stmt_term); }
-        else {
-            int i = need_var(name);
+        const char *id = tok_start; next();
+        if (token == '(') {
+            val v = parse_call(id);
+            if (last_made(v.r)) code_size -= 4; // nobody wants the answer
+            expect(stmt_term);
+        } else {
+            int i = need_var(name_at(id));
             if (token == '[') { // arr[idx] = e;  arr[idx] += e;  arr[idx]++;
-                load_var(i);
-                int bt = expr_type;
-                if (!(bt & (TF_PTR | TF_ARR))) rcc_fail("%s is not an array or pointer", name);
-                parse_index(bt); push();
-                if (token == T_ASSIGN_OP || token == T_INC || token == T_DEC) elem_update(bt);
-                else {
-                    expect('='); parse_expr(1);
-                    pop(T0); emit_store(bt, A0, T0, 0);
-                }
+                val b = load_var(i);
+                int bt = b.ty, off;
+                if (!(bt & (TF_PTR | TF_ARR))) rcc_fail("%s is not an array or pointer", name_at(id));
+                val a = parse_index(b, &off);
+                elem_stmt(a, off, bt);
             } else if (token == T_INC || token == T_DEC) { // x++;
-                load_var(i); emit_addi(A0, A0, token == T_INC ? 1 : -1); next();
-                store_var(i);
+                int d = token == T_INC ? 1 : -1; next();
+                store_var(i, binop('+', load_var(i), v_const(d)));
             } else if (token == T_ASSIGN_OP) { // x += e;
                 int op = assign_op; next();
-                load_var(i); push(); parse_expr(1); pop(T0); emit_binop(op);
-                store_var(i);
+                val a = load_var(i); pend(&a);
+                val b = parse_expr(1);
+                store_var(i, binop(op, a, b));
             } else { // x = e;
-                expect('='); parse_expr(1);
-                store_var(i);
+                expect('='); store_var(i, parse_expr(1));
             }
             expect(stmt_term);
         }
     } else if (token == '*') { // *ptr = e;  *ptr += e;
-        next(); parse_factor();
-        int pt = expr_type;
-        push();
-        if (token == T_ASSIGN_OP || token == T_INC || token == T_DEC) elem_update(pt);
-        else {
-            expect('='); parse_expr(1);
-            pop(T0); emit_store(pt, A0, T0, 0);
-        }
+        next(); val a = parse_factor();
+        int ty = a.ty, off = 0;
+        if (a.k == V_FRAME) { off = a.n; a = v_reg(SP, 0, ty); }
+        peel(&a, 0, &off);
+        elem_stmt(a, off, ty);
         expect(stmt_term);
-    } else { parse_expr(1); expect(stmt_term); }
+    } else { val v = parse_expr(1); drop(&v); expect(stmt_term); }
+}
+
+// --- Which variables get a register ---
+static int reg_busy(int r, int from, int to) {
+    for (int i = 0; i < n_decl; i++)
+        if (info[i].reg == r && info[i].from < to && from < info[i].end) return 1;
+    for (int g = 0; g < n_gaddr; g++) if (gaddr[g].reg == r) return 1;
+    return 0;
+}
+static int pick_reg(int uses, int from, int to) {
+    static const uint8_t saved[] = { 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27 };
+    if (leaf) for (int r = 17; r >= 10; r--) if (!reg_busy(r, from, to)) return r; // costs nothing
+    if (uses < 3) return -1; // ...where one of these is a save and a restore
+    for (int i = 0; i < 12; i++) if (!reg_busy(saved[i], from, to)) return saved[i];
+    return -1;
+}
+static void alloc_regs(void) {
+    if (leaf) for (int i = 0; i < n_decl; i++) // an argument is best where it arrives
+        if (info[i].arg >= 0 && info[i].uses && !info[i].addr) info[i].reg = A0 + info[i].arg;
+    for (;;) { // the busiest first
+        int best = 0, at = -1, is_g = 0;
+        for (int i = 0; i < n_decl; i++)
+            if (info[i].reg == -1 && !info[i].addr && info[i].uses > best) { best = info[i].uses; at = i; }
+        for (int g = 0; g < n_gaddr; g++)
+            if (gaddr[g].reg == -1 && gaddr[g].uses > best) { best = gaddr[g].uses; at = g; is_g = 1; }
+        if (at < 0) break;
+        if (is_g) {
+            int r = best < 3 ? -1 : pick_reg(best, 0, 0x7fffffff);
+            gaddr[at].reg = r < 0 ? -2 : r;
+        } else {
+            int r = pick_reg(best, info[at].from, info[at].end);
+            info[at].reg = r < 0 ? -2 : r; // -2: asked and refused
+        }
+    }
+    for (int i = 0; i < n_decl; i++) if (info[i].mid && info[i].reg >= 0) mid_regs |= 1u << info[i].reg;
+}
+
+static void parse_body(int n_args, int fixed_vars) {
+    uint32_t saves = 0;
+    if (pass) for (int r = 8; r < 28; r++)
+        if ((r < 10 || r > 17) && reg_busy(r, 0, 0x7fffffff)) saves |= 1u << r;
+    esp = 0; tused = 0; loop_depth = 0; n_epi = 0; last_label = -1;
+    n_jumps = 0; free_jumps = 0;
+    n_decl = n_args; n_vars = fixed_vars;
+    locals = 4;
+    func_start = code_size;
+    if (!no_frame) { emit_addi(SP, SP, 0); if (has_call) emit_sw(RA, SP, 0); }
+    has_call = 0;
+    for (int r = 8; r < 28; r++) if (saves >> r & 1) { emit_sw(r, SP, locals); locals += 4; }
+    for (int j = 0; j < n_args; j++) {
+        int v = fixed_vars - n_args + j, r = info[j].reg;
+        if (r < 0) { // -1 in the counting pass, -2 after: it lives in the frame
+            var_offsets[v] = locals; locals += 4;
+            if (info[j].uses || info[j].addr || pass == 0) emit_sw(A0 + j, SP, var_offsets[v]);
+        } else if (r != A0 + j) emit_addi(r, A0 + j, 0);
+    }
+    for (int g = 0; g < n_gaddr; g++) if (gaddr[g].reg >= 0) emit_pool(gaddr[g].reg, get_lit(gaddr[g].off, L_BSS));
+    frame_max = locals;
+    func_start = code_size; // peepholes stop here
+    expect('{');
+    while (token != '}' && token != T_EOF) parse_stmt();
+    if (token != '}') expect('}');
+    // every return comes here; one that is already here just carries on
+    if (n_epi && epi_offs[n_epi - 1] == code_size - 4 && last_label != code_size) { --n_epi; code_size -= 4; }
+    else emit_li(A0, 0);
+    while (n_epi > 0) patch(epi_offs[--n_epi]);
+    if (!no_frame) {
+        int off = 4;
+        if (has_call) emit_lw(RA, SP, 0);
+        for (int r = 8; r < 28; r++) if (saves >> r & 1) { emit_lw(r, SP, off); off += 4; }
+        emit_addi(SP, SP, (frame_max + 15) & ~15);
+    }
+    emit_i(0, RA, 0, ZERO, 0x67);
+    if (frame_max > 2016) rcc_fail("too many locals (a big array wants to be static)");
+}
+
+// The frame's size is known only at the end: fill it in at the start.
+static void patch_frame(int addr) {
+    if (no_frame) return;
+    put32(code_data + addr, get32(code_data + addr) | (((uint32_t)-((frame_max + 15) & ~15) & 0xfff) << 20));
 }
 
 static void parse_func(void) {
@@ -735,8 +1267,8 @@ static void parse_func(void) {
         expect(';'); return;
     }
 
-    expect('('); n_vars = n_globals; locals = 4; int n_args = 0;
-    frame_max = 4; n_epi = 0;
+    expect('('); n_vars = n_globals; int n_args = 0;
+    pass = 0; n_decl = 0; clock_now = 0;
     while (token != ')' && token != T_EOF) { // parameters
         int pelem = 0; int ptr_count = 0; char pname[64]; pname[0] = 0;
         while (token != ',' && token != ')' && token != T_EOF) {
@@ -749,30 +1281,39 @@ static void parse_func(void) {
         }
         if (pname[0]) {
             int v = new_var(pname);
-            var_offsets[v] = locals;
+            info[var_info[v]].arg = n_args;
             // a char/short PARAMETER that is not a pointer is an int
             var_types[v] = ptr_count >= 2 ? TY_INTPTR : ptr_count ? (TF_PTR | pelem) : TY_INT;
-            locals += 4; ++n_args;
+            ++n_args;
         }
         if (token == ',') next();
     }
     expect(')');
     if (token == ';') { next(); get_func(name); n_vars = n_globals; return; } // prototype
     if (n_args > 6) rcc_fail("more than 6 parameters");
-    if (locals > frame_max) frame_max = locals;
     int f = get_func(name);
     if (func_addrs[f] >= 0) rcc_fail("function defined twice: %s", name);
-    func_addrs[f] = code_size;
-    prologue_off = code_size; emit_addi(SP, SP, 0); emit_sw(RA, SP, 0);
-    int first = n_vars - n_args;
-    for (int j = 0; j < n_args; j++) emit_sw(A0 + j, SP, var_offsets[first + j]);
-    expect('{');
-    while (token != '}' && token != T_EOF) parse_stmt();
-    expect('}');
-    emit_li(A0, 0); emit_epilogue(); // implicit return 0
-    int fsz = (frame_max + 15) & ~15;
-    patch_frame(prologue_off, -fsz);
-    for (int k = 0; k < n_epi; k++) patch_frame(epi_offs[k], fsz);
+
+    // Count, choose registers, then compile it for real; and once more if
+    // that showed it needs no frame, or that a branch had too far to go.
+    pos_t body = here();
+    int s_code = code_size, s_rodata = rodata_sz, s_lits = n_lits, s_patches = n_patches;
+    int s_bss = bss_size, s_names = name_sz, s_funcs = n_funcs, s_vars = n_vars;
+    n_gaddr = 0; mid_regs = 0; leaf = 0; no_frame = 0; use_long = 0; has_call = 1;
+    for (;; ++pass) {
+        if (pass) {
+            code_size = s_code; rodata_sz = s_rodata; n_lits = s_lits; n_patches = s_patches;
+            bss_size = s_bss; name_sz = s_names; n_funcs = s_funcs; go(body);
+        }
+        need_long = 0; func_addrs[f] = code_size;
+        parse_body(n_args, s_vars);
+        if (pass == 0) { leaf = !has_call; alloc_regs(); continue; }
+        int bare = leaf && frame_max == 4;
+        if (bare == no_frame && !need_long) break;
+        no_frame = bare; use_long |= need_long;
+    }
+    patch_frame(s_code);
+    next(); // the closing brace
     // statics declared inside stay allocated in bss but leave scope with
     // the function, like the locals
     n_vars = n_globals;
@@ -794,16 +1335,18 @@ static int rcc_compile(const char *source, char *err, int errlen) {
     name_buf = malloc(NAMES);
     func_name_off = malloc(sizeof(int) * MAX_FUNCS); func_addrs = malloc(sizeof(int) * MAX_FUNCS);
     var_name_off = malloc(sizeof(int) * MAX_VARS); var_offsets = malloc(sizeof(int) * MAX_VARS);
-    var_types = malloc(sizeof(int) * MAX_VARS);
+    var_types = malloc(sizeof(int) * MAX_VARS); var_info = malloc(sizeof(int) * MAX_VARS);
+    info = malloc(sizeof(info_t) * MAX_VARS);
     lit_vals = malloc(sizeof(int) * MAX_LITS); lit_types = malloc(sizeof(int) * MAX_LITS);
     patch_offs = malloc(sizeof(int) * MAX_PATCHES); patch_lits = malloc(sizeof(int) * MAX_PATCHES);
     if (!code_data || !rodata || !name_buf || !func_name_off || !func_addrs || !var_name_off ||
-            !var_offsets || !var_types || !lit_vals || !lit_types || !patch_offs || !patch_lits) {
+            !var_offsets || !var_types || !var_info || !info || !lit_vals || !lit_types || !patch_offs || !patch_lits) {
         rcc_free();
         if (err != NULL && errlen > 0) snprintf(err, errlen, "out of memory");
         return -1;
     }
     if (setjmp(rcc_jmp)) { rcc_free(); return -1; }
+    own_fxmul = strstr(source, "int fxmul") != NULL;
     src = source;
     next();
     while (token != T_EOF) parse_func();
@@ -839,14 +1382,21 @@ static int rcc_link(uint8_t *dst, uint32_t base, int (*resolve)(const char *, ui
         }
         put32(dst + i * 4, val);
     }
-    // point each auipc+lw pair at its slot, now the distances are known
+    // point each pair at its target, now the distances are known: the
+    // address itself if it is in the image, else the pool slot holding it
     for (int i = 0; i < n_patches; i++) {
-        int off = patch_offs[i];
-        int delta = patch_lits[i] * 4 - (pool_sz + off);
+        int off = patch_offs[i], lit = patch_lits[i], val = lit_vals[lit], at = lit * 4, in = 1;
+        if (lit_types[lit] == L_STR) at = rcc_rodata_off() + val;
+        else if (lit_types[lit] == L_BSS) at = rcc_bss_off() + val;
+        else if (func_addrs[val] >= 0) at = pool_sz + func_addrs[val];
+        else in = 0;
+        int delta = at - (pool_sz + off);
         uint32_t hi = ((uint32_t)delta + 0x800u) >> 12;
         uint32_t lo = (uint32_t)delta - (hi << 12);
+        uint32_t second = get32(code_data + off + 4);
+        if (in) second = (second & ~0x707fu) | 0x13; // lw -> addi
         put32(code_data + off, (get32(code_data + off) & 0xfffu) | ((hi & 0xfffff) << 12));
-        put32(code_data + off + 4, (get32(code_data + off + 4) & 0xfffffu) | ((lo & 0xfff) << 20));
+        put32(code_data + off + 4, (second & 0xfffffu) | ((lo & 0xfff) << 20));
     }
     memcpy(dst + pool_sz, code_data, (size_t)code_size);
     memcpy(dst + rcc_rodata_off(), rodata, (size_t)rodata_sz);
