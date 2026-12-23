@@ -599,6 +599,7 @@ DEVICE_MODULES = ("amybench", "bench", "framebench")
 # its tests, and the generated data/asset tables that apps import
 _NOT_MODULES = ("tulip", "repl", "main", "boot", "setup", "test_surfer",
                 "fs", "pysh", "vt", "edit", "hexdump", "tulip_pye", "ui",
+                "txcalls",
                 "wifi",
                 "task", "net", "clock", "amyoled", "amyworld",
                 "patches",            # a data table, like voices_patches

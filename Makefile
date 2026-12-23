@@ -933,6 +933,13 @@ test-hexdump: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 		$(MPY_RUN) $(abspath tools/test_hexdump.py)
 .PHONY: test-hexdump
 
+# an exclusive app's files and its shelf on TULIP WORLD, against a real
+# world_api on this machine. Runs the committed tools/tx/calls.tx, so it
+# needs no RISC-V compiler.
+test-tx: mac $(FRIEND_VENV)/bin/uvicorn
+	$(FRIEND_PY) tools/test_tx.py
+.PHONY: test-tx
+
 # pixie's viewer: which SOURCE PIXEL landed in which cell, read back out
 # of the grid box's own canvas and out of the framebuffer -- the two draw
 # paths (a scaled sprite under BAKE_CELL, a fill per pixel at or above

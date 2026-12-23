@@ -1260,7 +1260,7 @@ class World(ui.App):
         """
         report = report or self.dnote
         if name.lower().endswith(".tx"):
-            return self.do_run_tx(name, report)
+            return self.do_run_tx(ui.tx_path(name), report)
         if not self._runnable(name):
             return report("downloaded - but %s is not an app, so there "
                           "is nothing to run" % _fit(name, 30))
@@ -2566,6 +2566,8 @@ class World(ui.App):
         the last is what `do_run`'s own check misses, and a games tab
         full of shipped games (rally, solitaire) is exactly where it
         matters."""
+        if ui.is_tx(name):               # an exclusive app keeping scores
+            return self._exists(ui.tx_path(name))
         if ui.app_folder(name) is not None or self._exists(name + ".py"):
             return True
         try:

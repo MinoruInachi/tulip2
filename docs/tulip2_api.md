@@ -86,7 +86,8 @@ A program compiled on your own computer with the ESP-IDF compiler, which
 takes the entire Tulip while it runs: the other apps pause, the sound
 stops, the task bar goes away, and your loop owns the frame. Tulip gives
 it a small "BIOS": the screen as a raw framebuffer, AMY, the keyboard,
-joypads and touch, a clock and memory. Think of running a DOS game from
+joypads and touch, a clock, memory, a folder for its files and a high
+score table on TULIP WORLD. Think of running a DOS game from
 Windows 3.11. What you give up: it cannot share anything with other apps
 (no shared sequencer, no running beside a drum machine), it runs at
 full speed on the hardware only, and it ships as a binary, so nobody can learn from it or
@@ -1663,7 +1664,7 @@ itself, straight into the panel's own buffers, and calls AMY directly.
 [Which kind of app to build](#which-kind-of-app-to-build) says when this
 is the right choice. Most of the time it is not.
 
-**This is new.** The contract below is version 0.2 and will grow.
+**This is new.** The contract below is version 0.3 and will grow.
 
 The same `.tx` file runs everywhere. On the hardware it is the
 processor's own code. On the desktop and in a browser Tulip interprets
@@ -1724,6 +1725,8 @@ int tx_main(const tulip_bios_t *b) {
 | `audio_write(frames, n)`, `audio_queued()`, `audio_rate()` | play samples of your own ([below](#your-own-samples)) |
 | `audio_read(frames, n)` | the audio input, as samples |
 | `millis()`, `micros()` | time since the program started counting |
+| `file_read`, `file_write`, ... | the program's own files ([below](#files)) |
+| `high_scores(score)`, `kv_get`, `kv_set`, `poll`, `user` | TULIP WORLD's shared store ([below](#high-scores-and-the-shared-store)) |
 | `alloc(bytes)`, `release(p)` | memory, all of it freed when the program exits |
 | `should_exit()`, `exit(code)` | whether the person asked to leave, and leaving |
 | `log(line)` | a line on Tulip's console, seen after the program exits |
@@ -1804,6 +1807,91 @@ oscillators: `b->amy("v10w12a10Q0l1")` is the left and `w13` the right.
 itself, over a bass and chords from AMY. It is on TULIP WORLD as
 `strings.tx`.
 
+### Files
+
+A program has one folder, named after it and beside it: `game.tx` keeps
+its files in `game/`, on the SD card if that is where the program is. Put
+levels and pictures in there, and save into it. Names are relative to it
+(`"save.dat"`, `"levels/one.bin"`), and one that would lead anywhere else
+is refused.
+
+```c
+static uint8_t level[4096];
+int32_t n = b->file_read("levels/one.bin", level, sizeof(level), 0);
+if (n < 0) { /* TULIP_NOT_FOUND */ }
+
+b->file_write("save.dat", &state, sizeof(state));    /* the whole file */
+```
+
+| | |
+|---|---|
+| `file_size(name)` | bytes, or `TULIP_NOT_FOUND` |
+| `file_read(name, out, max, offset)` | reads from `offset`; returns how many bytes it got, 0 at the end |
+| `file_write(name, data, n)` | replaces the whole file, making it and any folders it needs |
+| `file_append(name, data, n)` | adds to the end |
+| `file_delete(name)` | |
+| `file_list(out, max)` | the names in the folder, one a line |
+
+These wait for the disk, and a write can take longer than a frame: save
+between levels, not in the middle of one. Errors are negative:
+`TULIP_NOT_FOUND`, `TULIP_BAD_NAME`, or `TULIP_FAILED` when the disk is
+full or read only.
+
+A `.tx` on TULIP WORLD is one file, so a folder of levels does not travel
+with it. Build what a program cannot run without into the program.
+
+### High scores and the shared store
+
+A program can post to the same store Python apps do
+([Shared data](#shared-data-the-tulip-world-kv-store)). It has no network
+of its own: it asks, Tulip makes the request, and TULIP WORLD is the only
+place a request can go. The answer takes a moment, so asking gives you a
+**ticket**, and you check it once a frame while your loop carries on.
+
+```c
+static char table[1024];
+static int32_t ticket;
+
+/* at game over: post it if it is this player's best, and get the table */
+ticket = b->high_scores(score);
+
+/* once a frame */
+if (ticket > 0) {
+    int32_t n = b->poll(ticket, table, sizeof(table));
+    if (n != TULIP_PENDING) {
+        ticket = 0;
+        if (n >= 0) { /* table is "4200 brian\n3100 douglas\n", best first */ }
+        else        { /* TULIP_OFFLINE, TULIP_SIGNED_OUT, TULIP_REFUSED */ }
+    }
+}
+```
+
+`high_scores(0)` only fetches the table. Those scores are what TULIP
+WORLD's leaderboard shows for the program.
+
+| | |
+|---|---|
+| `high_scores(score)` | posts and fetches, as above |
+| `kv_get(key)`, `kv_set(key, json)` | any other value, as JSON text up to 16 KB. `kv_get` answers with empty text when nobody has written it |
+| `poll(ticket, out, max)` | `TULIP_PENDING`, an error, or the length of the answer. `max` or more means it did not all fit: ask again with a bigger buffer |
+| `user(out, max)` | the name signed in; returns 0 when nobody is |
+
+- **Reading needs no account. Writing does**, and signing in happens in
+  settings, outside the program. Play on without it.
+- **The shelf is named after the file.** `game.tx` and `game2.tx` are two
+  tables, so do not rename one people are playing.
+- **Writes are limited to 240 an hour.** Post at game over, not as the
+  score goes up.
+- **You can post and leave.** What is still on its way when the program
+  ends is finished after it.
+- While TULIP WORLD is running a program to take its picture, every one
+  of these answers `TULIP_OFFLINE`, so an upload cannot post a score.
+
+`tools/tx/scores.c` is a small game that does all of this.
+
+These calls came with version 0.3. A program built with them needs a Tulip
+at least that new, and an older one says to update.
+
 ### Frame rate, and `scale=`
 
 Writing every pixel of the 1024x600 screen takes the processor about 24
@@ -1872,7 +1960,8 @@ the joypad, a bass line it times itself.
 - **C only.** Anything that can produce the same kind of binary would
   work (Rust, Zig, C++ without exceptions), but `tools/mktx.py` drives the
   C compiler alone today.
-- **No files, network, MIDI or CV in the table.**
+- **No MIDI or CV in the table**, and no network beyond the store on
+  TULIP WORLD.
 - **No audio callback.** Samples go through a queue the program fills once
   a frame, so a sound that has to answer an input in a few milliseconds is
   better played as an AMY note.

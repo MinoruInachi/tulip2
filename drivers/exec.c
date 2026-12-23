@@ -38,6 +38,7 @@
 #include <stdio.h>
 
 #include "py/runtime.h"
+#include "py/objarray.h"
 #include "py/mphal.h"
 #include "py/mpthread.h"
 
@@ -72,7 +73,15 @@
 #include "exec_audio.h"
 
 /* what the program is asking for; wait() hands these to Python */
-enum { REQ_NONE = 0, REQ_PRESENT = 1, REQ_EXIT = 2, REQ_LOG = 3 };
+enum { REQ_NONE = 0, REQ_PRESENT = 1, REQ_EXIT = 2, REQ_LOG = 3,
+       REQ_CALL = 4 };
+
+/* the calls Python answers (files and TULIP WORLD), numbered as they
+ * come in the table: c_exec.call() hands one over, reply() answers it.
+ * python/txcalls.py has the same list. */
+enum { OP_FILE_SIZE = 17, OP_FILE_READ, OP_FILE_WRITE, OP_FILE_APPEND,
+       OP_FILE_DELETE, OP_FILE_LIST, OP_HIGH_SCORES, OP_KV_GET, OP_KV_SET,
+       OP_POLL, OP_USER, OP_END };
 enum { ST_IDLE = 0, ST_RUNNING = 1, ST_DONE = 2 };
 
 #define KEYS_N    64
@@ -105,6 +114,15 @@ static struct {
 
     void *allocs[ALLOCS_N];
     char text[200];
+    struct {                    /* REQ_CALL: what was asked, and the answer */
+        int op;
+        const char *name;       /* or NULL */
+        int32_t a;              /* the offset, score or ticket */
+        void *buf;              /* the program's own memory, or NULL */
+        int32_t n;
+        int w;                  /* ...which the answer goes into */
+        int32_t ret;
+    } c;
     void *code;                 /* a loaded program's memory, or NULL */
     uint32_t code_size;
     int code_where;             /* 0 compiled in, 1 internal RAM, 2 PSRAM,
@@ -351,6 +369,47 @@ static void b_log(const char *line)
     request(REQ_LOG);
 }
 
+static int32_t ask(int op, const char *name, int32_t a, const void *buf,
+                   int32_t n, int w)
+{
+    X.c.op = op;
+    X.c.name = name;
+    X.c.a = a;
+    X.c.buf = buf && n > 0 ? (void *)(uintptr_t)buf : NULL;
+    X.c.n = n > 0 ? n : 0;
+    X.c.w = w;
+    X.c.ret = TULIP_FAILED;
+    request(REQ_CALL);
+    return X.c.ret;
+}
+
+static int32_t b_file_size(const char *f) { return ask(OP_FILE_SIZE, f, 0, NULL, 0, 0); }
+static int32_t b_file_read(const char *f, void *out, int32_t max, int32_t off)
+{
+    return ask(OP_FILE_READ, f, off, out, max, 1);
+}
+static int32_t b_file_write(const char *f, const void *d, int32_t n)
+{
+    return ask(OP_FILE_WRITE, f, 0, d, n, 0);
+}
+static int32_t b_file_append(const char *f, const void *d, int32_t n)
+{
+    return ask(OP_FILE_APPEND, f, 0, d, n, 0);
+}
+static int32_t b_file_delete(const char *f) { return ask(OP_FILE_DELETE, f, 0, NULL, 0, 0); }
+static int32_t b_file_list(char *out, int32_t max) { return ask(OP_FILE_LIST, NULL, 0, out, max, 1); }
+static int32_t b_high_scores(int32_t score) { return ask(OP_HIGH_SCORES, NULL, score, NULL, 0, 0); }
+static int32_t b_kv_get(const char *k) { return ask(OP_KV_GET, k, 0, NULL, 0, 0); }
+static int32_t b_kv_set(const char *k, const char *json)
+{
+    return ask(OP_KV_SET, k, 0, json, json ? (int32_t)strlen(json) : 0, 0);
+}
+static int32_t b_poll(int32_t t, char *out, int32_t max)
+{
+    return ask(OP_POLL, NULL, t, out, max, 1);
+}
+static int32_t b_user(char *out, int32_t max) { return ask(OP_USER, NULL, 0, out, max, 1); }
+
 #if EXEC_RTOS
 static void program_thread(void *arg)
 {
@@ -471,11 +530,11 @@ static const char *tx_load(const uint8_t *d, size_t n, int where)
 #include "exec_rv.h"
 
 #define INTERP_STACK   (256u * 1024u)
-#define INTERP_CALLS   17               /* tulip_bios.h's function pointers */
+#define INTERP_CALLS   (OP_END)               /* tulip_bios.h's function pointers */
 #define INTERP_SLICE   200000u          /* instructions between clock reads */
 
 static rv_vm *VM;
-static uint32_t vm_bios[32];            /* the program's copy of the table */
+static uint32_t vm_bios[40];            /* the program's copy of the table */
 
 static void interp_fb(void)
 {
@@ -561,6 +620,65 @@ static void interp_done(int code)
     X.exit_code = code;
     X.state = ST_DONE;
     X.req = REQ_EXIT;
+}
+
+static char interp_name[160];           /* the file or key named in a call */
+
+/* Room for one of those calls' buffers in the program's memory, checked
+ * here so Python is handed a plain pointer. */
+static void interp_buf(uint32_t at, int32_t n, int w)
+{
+    X.c.w = w;
+    X.c.n = 0;
+    X.c.buf = NULL;
+    if (at == 0 || n <= 0)
+        return;
+    X.c.buf = rv_mem(VM, at, (uint32_t)n, w);
+    X.c.n = n;
+}
+
+/* The length of the string at `at`, no more than `cap`. */
+static int32_t interp_strlen(uint32_t at, int32_t cap)
+{
+    int32_t k = 0;
+    while (at && k < cap && *rv_mem(VM, at + (uint32_t)k, 1, 0) != 0
+           && VM->fault == NULL)
+        k++;
+    return k;
+}
+
+/* Files and TULIP WORLD: laid out for Python to answer. */
+static int interp_ask(int op, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)
+{
+    X.c.op = op;
+    X.c.name = NULL;
+    X.c.a = 0;
+    X.c.ret = TULIP_FAILED;
+    interp_buf(0, 0, 0);
+    if ((op >= OP_FILE_SIZE && op <= OP_FILE_DELETE)
+        || op == OP_KV_GET || op == OP_KV_SET) {
+        int32_t k = interp_strlen(a0, (int32_t)sizeof(interp_name) - 1);
+        for (int32_t i = 0; i < k; i++)
+            interp_name[i] = (char)*rv_mem(VM, a0 + (uint32_t)i, 1, 0);
+        interp_name[k] = 0;
+        if (a0)
+            X.c.name = interp_name;
+    }
+    switch (op) {
+    case OP_FILE_READ:   interp_buf(a1, (int32_t)a2, 1); X.c.a = (int32_t)a3; break;
+    case OP_FILE_WRITE:
+    case OP_FILE_APPEND: interp_buf(a1, (int32_t)a2, 0); break;
+    case OP_FILE_LIST:
+    case OP_USER:        interp_buf(a0, (int32_t)a1, 1); break;
+    case OP_HIGH_SCORES: X.c.a = (int32_t)a0; break;
+    case OP_KV_SET:      interp_buf(a1, interp_strlen(a1, 65536), 0); break;
+    case OP_POLL:  X.c.a = (int32_t)a0; interp_buf(a1, (int32_t)a2, 1); break;
+    default: break;
+    }
+    if (VM->fault != NULL)
+        return 0;
+    X.req = REQ_CALL;
+    return 1;
 }
 
 /* One BIOS call. 1 when Python has something to do before the program
@@ -679,6 +797,8 @@ static int interp_call(void)
     case 15: x[10] = xa_queued(); return 0;
     case 16: x[10] = AMY_SAMPLE_RATE; return 0;
     default:
+        if (VM->call >= OP_FILE_SIZE && VM->call < OP_END)
+            return interp_ask(VM->call, a0, a1, x[12], x[13]);
         VM->fault = "called something this Tulip's BIOS has not got";
         VM->fault_at = (uint32_t)VM->call;
         return 0;
@@ -896,6 +1016,17 @@ static mp_obj_t c_exec_start(size_t n_args, const mp_obj_t *args)
     b->audio_read = b_audio_read;
     b->audio_queued = b_audio_queued;
     b->audio_rate = b_audio_rate;
+    b->file_size = b_file_size;
+    b->file_read = b_file_read;
+    b->file_write = b_file_write;
+    b->file_append = b_file_append;
+    b->file_delete = b_file_delete;
+    b->file_list = b_file_list;
+    b->high_scores = b_high_scores;
+    b->kv_get = b_kv_get;
+    b->kv_set = b_kv_set;
+    b->poll = b_poll;
+    b->user = b_user;
 
     X.state = ST_RUNNING;
 #if EXEC_RTOS
@@ -924,7 +1055,8 @@ static mp_obj_t c_exec_start(size_t n_args, const mp_obj_t *args)
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_exec_start_obj, 2, 3, c_exec_start);
 
 /* c_exec.wait(ms) -> what the program wants: 0 nothing yet, 1 a frame
- * presented, 2 it has ended, 3 a line for the console (text()). */
+ * presented, 2 it has ended, 3 a line for the console (text()), 4 a
+ * call for Python to answer (call(), then reply() instead of ack()). */
 static mp_obj_t c_exec_wait(mp_obj_t ms_in)
 {
     int ms = mp_obj_get_int(ms_in);
@@ -965,6 +1097,37 @@ static mp_obj_t c_exec_ack(void)
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_exec_ack_obj, c_exec_ack);
+
+/* c_exec.call() -> (op, name, a, buf): what a CALL request asks. `name`
+ * is bytes or None; `buf` is a memoryview of the PROGRAM'S OWN MEMORY or
+ * None, good only until reply(): never keep it. */
+static mp_obj_t c_exec_call(void)
+{
+    mp_obj_t t[4] = {
+        MP_OBJ_NEW_SMALL_INT(X.c.op),
+        X.c.name ? mp_obj_new_bytes((const byte *)X.c.name, strlen(X.c.name))
+                 : mp_const_none,
+        mp_obj_new_int(X.c.a),
+        X.c.buf ? mp_obj_new_memoryview(
+                      (byte)('B' | (X.c.w ? MP_OBJ_ARRAY_TYPECODE_FLAG_RW : 0)),
+                      (size_t)X.c.n, X.c.buf)
+                : mp_const_none,
+    };
+    return mp_obj_new_tuple(4, t);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_exec_call_obj, c_exec_call);
+
+/* c_exec.reply(n) -- its answer, and the program runs on. */
+static mp_obj_t c_exec_reply(mp_obj_t n_in)
+{
+    X.c.ret = (int32_t)mp_obj_get_int(n_in);
+#if !EXEC_RTOS
+    if (X.interp && VM != NULL)
+        VM->x[10] = (uint32_t)X.c.ret;
+#endif
+    return c_exec_ack();
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_exec_reply_obj, c_exec_reply);
 
 static mp_obj_t c_exec_text(void)
 {
@@ -1186,6 +1349,8 @@ static const mp_rom_map_elem_t c_exec_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_start), MP_ROM_PTR(&c_exec_start_obj) },
     { MP_ROM_QSTR(MP_QSTR_wait), MP_ROM_PTR(&c_exec_wait_obj) },
     { MP_ROM_QSTR(MP_QSTR_ack), MP_ROM_PTR(&c_exec_ack_obj) },
+    { MP_ROM_QSTR(MP_QSTR_call), MP_ROM_PTR(&c_exec_call_obj) },
+    { MP_ROM_QSTR(MP_QSTR_reply), MP_ROM_PTR(&c_exec_reply_obj) },
     { MP_ROM_QSTR(MP_QSTR_text), MP_ROM_PTR(&c_exec_text_obj) },
     { MP_ROM_QSTR(MP_QSTR_key), MP_ROM_PTR(&c_exec_key_obj) },
     { MP_ROM_QSTR(MP_QSTR_pad), MP_ROM_PTR(&c_exec_pad_obj) },
@@ -1197,6 +1362,7 @@ static const mp_rom_map_elem_t c_exec_globals_table[] = {
     { MP_ROM_QSTR(MP_QSTR_PRESENT), MP_ROM_INT(REQ_PRESENT) },
     { MP_ROM_QSTR(MP_QSTR_EXIT), MP_ROM_INT(REQ_EXIT) },
     { MP_ROM_QSTR(MP_QSTR_LOG), MP_ROM_INT(REQ_LOG) },
+    { MP_ROM_QSTR(MP_QSTR_CALL), MP_ROM_INT(REQ_CALL) },
 };
 static MP_DEFINE_CONST_DICT(c_exec_globals, c_exec_globals_table);
 

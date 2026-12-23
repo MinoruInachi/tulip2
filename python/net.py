@@ -843,12 +843,18 @@ def post(url, body=None, headers=None, done=None, timeout_ms=None):
                    timeout_ms=timeout_ms)
 
 
-def poll():
+def poll(only=None):
     """One frame's worth. tulip.py calls this from its tick, beside
-    task.poll(); nothing else needs to."""
+    task.poll(); nothing else needs to.
+
+    `only` is a list of requests, and just those move: an exclusive
+    app's own (txcalls.py), while every other app is suspended and must
+    not have a callback run under it."""
     if not _live:
         return
     for r in list(_live):
+        if only is not None and r not in only:
+            continue
         # On web there is nothing to pump: the browser owns the transfer
         # and calls us back. poll() still runs, because it is what reaps
         # finished requests — and because a caller should not have to

@@ -360,6 +360,11 @@ def _session(name, polls, psram, scale, wait_ms, out, watch=None):
         W, H = surfer.screen().w, surfer.screen().h
     _maps()
     program = _program(name)
+    import txcalls
+    # a picture run (watch) must not write to a board nobody is playing on
+    calls = txcalls.Calls(name if isinstance(program, str)
+                          or name.endswith(".tx") else name + ".tx",
+                          offline=watch is not None)
 
     img = spr = None
     direct = False
@@ -444,6 +449,9 @@ def _session(name, polls, psram, scale, wait_ms, out, watch=None):
                     c_exec.ask_exit()
                 last = now
                 c_exec.ack()
+                calls.flush()
+            elif req == c_exec.CALL:
+                c_exec.reply(calls.answer(*c_exec.call()))
             elif req == c_exec.LOG:
                 lines.append(c_exec.text())
                 c_exec.ack()
@@ -461,6 +469,7 @@ def _session(name, polls, psram, scale, wait_ms, out, watch=None):
                 c_exec.ask_exit()
             if polls is not None:
                 polls()
+            calls.pump()
             if asked is not None and time.ticks_diff(now, asked) > GRACE_MS:
                 if c_exec.kill():
                     lines.append("%s: stopped" % name)
@@ -501,6 +510,7 @@ def _session(name, polls, psram, scale, wait_ms, out, watch=None):
         if img is not None and not c_exec.running():
             img.destroy()                # never under a live program
         surfer.keys()                    # nothing typed in there is ours
-        for s in lines:
+        calls.flush()
+        for s in lines + calls.notes:
             print(s)
         out[0] = code

@@ -1,0 +1,133 @@
+"""`make test-tx`: an exclusive app's files and TULIP WORLD, for real.
+
+calls.tx (tools/tx/calls.c) makes every call and logs what came of it;
+this runs it signed in, signed out and offline against a world_api on
+this machine, and looks at what it left on the disk and the server.
+"""
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+try:
+    import fastapi                                   # noqa: F401
+except ImportError:
+    print("test-tx: no fastapi here -- pip install -r server/requirements.txt")
+    sys.exit(0)
+with socket.socket() as s:
+    s.bind(("127.0.0.1", 0))
+    PORT = s.getsockname()[1]
+URL = "http://127.0.0.1:%d" % PORT
+work = tempfile.mkdtemp(prefix="tulip_tx_")
+srv = subprocess.Popen(
+    [sys.executable, "-m", "uvicorn", "world_api:app", "--host", "127.0.0.1",
+     "--port", str(PORT)], cwd=os.path.join(ROOT, "server"),
+    env=dict(os.environ, WORLD_DIR=work + "/store", WORLD_PBKDF2_ROUNDS="1000"),
+    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def get(path, body=None):
+    r = urllib.request.Request(URL + path, body and json.dumps(body).encode(),
+                               {"Content-Type": "application/json"})
+    return json.loads(urllib.request.urlopen(r, timeout=5).read())
+
+
+fails = []
+
+
+def check(what, ok, detail=""):
+    print("%-58s %s%s" % (what, "ok" if ok else "FAIL",
+                          "" if ok else "  %s" % (detail,)))
+    if not ok:
+        fails.append(what)
+
+
+try:
+    for _ in range(80):
+        try:
+            get("/health")
+            break
+        except Exception:                            # noqa: BLE001
+            time.sleep(0.25)
+    token = get("/api/world/register", {"name": "callsdriver",
+                                        "password": "a-good-password"})["token"]
+    os.makedirs(work + "/home/games/calls")
+    shutil.copy(ROOT + "/tools/tx/calls.tx", work + "/home/games/calls.tx")
+    open(work + "/home/secret", "w").write("keep out")
+    driver = work + "/drive.py"
+    open(driver, "w").write('''
+import sys, prefs, net, worldnet, exclusive, tulip
+W = sys.stdout.write
+worldnet.SERVER = %r
+real = worldnet._offline
+other = []
+for mode in "sox":
+    prefs.set("world_token", "" if mode == "o" else %r)
+    prefs.set("world_name", "" if mode == "o" else "callsdriver")
+    worldnet._offline = (lambda: True) if mode == "x" else real
+    for n in ("save.dat", "deep/er/x"):
+        try:
+            __import__("os").remove("games/calls/" + n)
+        except OSError:
+            pass
+    with open("games/calls/mode", "w") as f:
+        f.write(mode)
+    W("== mode %%s\\n" %% mode)
+    if mode == "s":           # somebody else's request, already in the air
+        net.get(%r + "/health", done=lambda r: other.append(exclusive_on[0]))
+    exclusive_on = [True]
+    real_print = exclusive.print if hasattr(exclusive, "print") else None
+    exclusive.print = lambda *a: W(" ".join([str(x) for x in a]) + "\\n")
+    code = tulip.exclusive("games/calls.tx")
+    exclusive_on[0] = False
+    W("exit %%s\\n" %% code)
+    if mode == "s":           # what was in the air when it left lands now
+        for _ in range(300):
+            net.poll()
+            __import__("time").sleep_ms(5)
+        W("other %%s\\n" %% other)
+W("DRIVER DONE\\n")
+''' % (URL, token, URL))
+    path = ":".join([".frozen"] + [ROOT + p for p in (
+        "/amy", "/python", "/apps", "/build/gen", "/surfer/bindings/surfer",
+        "/surfer/bindings/surfer/examples")])
+    r = subprocess.run(
+        [ROOT + "/micropython/ports/unix/build-standard/micropython", "-X",
+         "heapsize=64m", "-c", "import tulip"], cwd=ROOT + "/surfer",
+        env=dict(os.environ, MICROPYPATH=path, TULIP_HOME=work + "/home",
+                 TULIP_STDIN="0", SURF_SHOT=work + "/s.ppm", SURF_SHOT_FRAME="20",
+                 SURF_REPL_FEED="exec(open(%r).read())\n" % driver),
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90)
+    out = r.stdout.decode("utf-8", "replace")
+    print(out)
+    check("the driver finished", "DRIVER DONE" in out)
+    check("nothing the program checked failed", "FAIL" not in out)
+    check("it ran to its end all three times", out.count("exit 7") == 3)
+    check("another app's request waited for the program to go",
+          "other [False]" in out)
+    home = work + "/home/"
+    check("its files are in its own folder",
+          open(home + "games/calls/save.dat").read() == "bye")
+    check("nothing was written anywhere else",
+          open(home + "secret").read() == "keep out"
+          and sorted(os.listdir(home + "games")) == ["calls", "calls.tx"],
+          os.listdir(home + "games"))
+    kv = {k["k"]: k for k in get("/api/world/kv/all")["kv"]}
+    check("its shelf is its own name", {k["app"] for k in kv.values()}
+          == {"calls.tx"}, kv)
+    check("the score is in the leaderboard's shape",
+          kv["high_scores"]["value"] == {"callsdriver": 120}, kv)
+    check("what it sent as it left arrived", kv.get("parting", {}).get("value")
+          is True, kv)
+finally:
+    srv.terminate()
+    srv.wait()
+    shutil.rmtree(work, ignore_errors=True)
+print("%d FAILED" % len(fails) if fails else "test-tx: all good")
+sys.exit(1 if fails else 0)

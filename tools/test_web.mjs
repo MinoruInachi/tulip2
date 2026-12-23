@@ -26,7 +26,7 @@
  */
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { accessSync } from "node:fs";
+import { accessSync, readFileSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -761,6 +761,30 @@ async function main() {
     // fail in a way that reads as unrelated.
     check(await page.eval(`document.getElementById("drop") !== null`),
       "...and the browser did not navigate away to it");
+
+    // AN EXCLUSIVE APP'S FILES. Here a program is stepped a frame at a
+    // time by the page's own loop, not run to its end in one call, so
+    // this is a different path from the one make test-tx takes. Offline,
+    // because there is no TULIP WORLD to ask from this page.
+    page.console.length = 0;
+    const tx = readFileSync(join(ROOT, "tools/tx/calls.tx")).toString("base64");
+    await page.py(
+      "import os, binascii, worldnet, tulip\n"
+      + "worldnet._offline = lambda: True\n"
+      + "import prefs\n"
+      + "prefs.set('world_token', 't'); prefs.set('world_name', 'webby')\n"
+      + "open('calls.tx', 'wb').write(binascii.a2b_base64('" + tx + "'))\n"
+      + "try:\n    os.mkdir('calls')\nexcept OSError:\n    pass\n"
+      + "open('calls/mode', 'w').write('x')\n"
+      + "tulip.exclusive('calls.tx')\n");
+    for (let i = 0; i < 60; i++) {
+      await sleep(250);
+      if (page.console.some((l) => /offline: a read/.test(l))) break;
+    }
+    const oks = page.console.filter((l) => /^ok /.test(l)).length;
+    const nos = page.console.filter((l) => /^FAIL /.test(l));
+    check(oks === 22 && nos.length === 0,
+      "an exclusive app reads and writes its files", nos[0] || oks + " of 22");
 
     await page.py("import tulip; tulip.frame()");
     await sleep(200);

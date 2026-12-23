@@ -32,7 +32,7 @@
 #include <stdint.h>
 
 #define TULIP_BIOS_MAJOR 0
-#define TULIP_BIOS_MINOR 2
+#define TULIP_BIOS_MINOR 3
 #define TULIP_BIOS_VERSION ((TULIP_BIOS_MAJOR << 16) | TULIP_BIOS_MINOR)
 
 /* ---- keys ----------------------------------------------------------
@@ -100,6 +100,17 @@ typedef struct {
  * The first write is what starts the pair, so send those after it. */
 #define TULIP_AUDIO_OSC  1000
 #define TULIP_AUDIO_BUS  1
+
+/* ---- files and TULIP WORLD: what can go wrong ----------------------
+ * Every one of those calls answers with one of these when it cannot do
+ * what was asked, and with 0 or more when it can. */
+#define TULIP_NOT_FOUND  (-1)   /* no such file */
+#define TULIP_BAD_NAME   (-2)   /* not a name a program may use */
+#define TULIP_FAILED     (-3)   /* the disk would not: full, or read only */
+#define TULIP_PENDING    (-10)  /* the answer has not come yet: ask again */
+#define TULIP_OFFLINE    (-11)  /* TULIP WORLD cannot be reached */
+#define TULIP_SIGNED_OUT (-12)  /* writing needs an account: settings, World */
+#define TULIP_REFUSED    (-13)  /* it said no; the console says why, after */
 
 /* ---- touch --------------------------------------------------------- */
 typedef struct {
@@ -176,6 +187,59 @@ typedef struct tulip_bios {
     int32_t (*audio_read)(int16_t *frames, int32_t n);
     int32_t (*audio_queued)(void);
     int32_t (*audio_rate)(void);    /* frames a second, both ways */
+
+    /* ---- files (0.3) ------------------------------------------------
+     * A program has ONE FOLDER, named after it and beside it: game.tx
+     * keeps its files in game/, on the card if that is where it is.
+     * Names are relative to that ("save.dat", "levels/one.bin") and
+     * cannot leave it. Put what the program loads there, and it finds
+     * its saves there next time. The folder is made by the first write.
+     *
+     * These wait for the disk. A read is quick; a write can take longer
+     * than a frame, so save between levels rather than in the middle.
+     *
+     *   file_size    how many bytes, or TULIP_NOT_FOUND
+     *   file_read    up to `max` bytes from `offset` on; how many it got,
+     *                0 at the end
+     *   file_write   the whole file, replacing any there was. The old one
+     *                is kept until the new one is safely written
+     *   file_append  onto the end, making the file if need be
+     *   file_list    the names in the folder, one a line; the length of
+     *                the text, as poll() below counts it */
+    int32_t (*file_size)(const char *name);
+    int32_t (*file_read)(const char *name, void *out, int32_t max, int32_t offset);
+    int32_t (*file_write)(const char *name, const void *data, int32_t n);
+    int32_t (*file_append)(const char *name, const void *data, int32_t n);
+    int32_t (*file_delete)(const char *name);
+    int32_t (*file_list)(char *out, int32_t max);
+
+    /* ---- TULIP WORLD (0.3) ------------------------------------------
+     * The shared store every player's Tulip reads and writes, under this
+     * program's own name (game.tx). It is a request to a server, so none
+     * of these waits: the first three return a TICKET, and poll()
+     * says TULIP_PENDING until its answer is in. Ask once a frame and
+     * carry on drawing. Tulip makes the request; a program has no other
+     * way onto the network.
+     *
+     *   high_scores  post `score` for the person signed in if it is their
+     *                best, and fetch the table. The answer is a line a
+     *                player, best first: "4200 brian\n". Zero or less
+     *                only fetches, which needs no account. It is the table
+     *                TULIP WORLD's leaderboard shows
+     *   kv_get       a value, as JSON text; an empty answer if nobody has
+     *                written it
+     *   kv_set       write one, JSON text of up to 16 KB ("[1,2]", "7",
+     *                "\"hi\""). The answer is empty
+     *   poll         TULIP_PENDING, another error, or the length of the
+     *                answer, which is put in `out` with a zero after it. A
+     *                length of `max` or more means it did not all fit:
+     *                ask again with a bigger one
+     *   user         the name signed in, and its length: 0 for nobody */
+    int32_t (*high_scores)(int32_t score);
+    int32_t (*kv_get)(const char *key);
+    int32_t (*kv_set)(const char *key, const char *json);
+    int32_t (*poll)(int32_t ticket, char *out, int32_t max);
+    int32_t (*user)(char *out, int32_t max);
 } tulip_bios_t;
 
 /* ---- asking for a smaller screen ------------------------------------
