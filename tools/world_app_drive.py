@@ -462,8 +462,67 @@ check("...and after answering, the run really was attempted",
 check("...and it stayed on world rather than half-starting something",
       ui.current().name == "world", ui.current().name)
 spin(2)
+
+# ---- a big download says how far it is, and holds its popup open -------
+class _Slow:
+    """A request that moves when the test says."""
+    ok, status, error, into, data = True, 200, None, None, None
+    at, cancelled = 0, False
+
+    def progress(self):
+        return self.at, 9 * 1048576 + 104858
+
+    def cancel(self):
+        self.cancelled = True
+
+
+_slow, _fetch, _save = _Slow(), worldnet.fetch, worldnet.save
+_done = []
+
+
+def _slow_fetch(item_id, done=None, **k):
+    _done.append(done)
+    return _slow
+
+
+worldnet.fetch = _slow_fetch
+worldnet.save = lambda *a, **k: (True, "expanded it")
+app.do_download(True)
+spin(2)
+check("before the first byte it says how big",
+      app.d_note_text == "downloading 9.1 MB ...", app.d_note_text)
+_slow.at = 1258292
+spin(2)
+check("then how far", app.d_note_text == "downloading 1.2 of 9.1 MB",
+      app.d_note_text)
 app._ask("close_detail")
 spin(2)
+check("close does nothing meanwhile", app.detail_open)
+app._ask("download")
+spin(2)
+check("nor does a second download", len(_done) == 1, str(len(_done)))
+_done[0](_slow)
+check("a folder says it is unpacking before it does",
+      app.d_note_text == "unpacking ...", app.d_note_text)
+spin(5)
+check("...then that it is done", app.d_note_text == "expanded it",
+      app.d_note_text)
+app.do_download(True)
+_slow.ok, _slow.error = False, "timed out"
+_done[1](_slow)
+spin(2)
+check("a failure says so", app.d_note_text.startswith("could not"),
+      app.d_note_text)
+_slow.ok, _slow.error = True, None
+app.do_download(True)
+app.closing()
+check("quitting cancels it", _slow.cancelled)
+worldnet.fetch, worldnet.save = _fetch, _save
+for _b in (app.d_dl, app.d_run, app.d_close):
+    _b.node.hidden = False
+app._ask("close_detail")
+spin(2)
+check("and the popup closes again", not app.detail_open)
 
 # ---- an exclusive app goes up with its icon and a picture of its screen -
 app._chose_upload("probe.tx")

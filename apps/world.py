@@ -305,6 +305,17 @@ def _size(n):
     return "%.1f M" % (n / 1048576.0)
 
 
+def _of(got, total):
+    """"1.2 of 9.1 MB": how far a download is, in the total's own unit."""
+    if total < 1024 * 1024:
+        return "%d of %d KB" % (got // 1024, (total + 1023) // 1024)
+    return "%.1f of %.1f MB" % (got / 1048576.0, total / 1048576.0)
+
+
+# What a popup may not do while its download is in the air.
+DL_HOLDS = ("detail", "game", "close_detail", "close_game", "download", "download_run",
+            "delete", "who", "game_download", "game_run")
+
 # MicroPython's epoch is 2000 on the device and Unix on the desktop and
 # web; the server's timestamps are Unix ms. One probe settles it.
 _EPOCH_OFF = 946684800 if time.gmtime(0)[0] == 2000 else 0
@@ -365,8 +376,7 @@ class World(ui.App):
         self.u_weigh = None        # a folder waiting to be measured
         self.confirm_cb = None
         self.c_text_text = ""
-        self._dl_replace = False
-        self._dl_run = False
+        self._dl = None            # the download in the air, see _start_dl
         self.icons = {}            # item id -> Image, from one batch call
         self.icons_req = None
         self.shots = {}            # item id -> Image, one per opened detail
@@ -388,8 +398,6 @@ class World(ui.App):
         self.game_app = None       # which game the modal is showing
         self.game_item = None      # ...and its board item, or None
         self.game_comments = []    # the list last read off the kv shelf
-        self._g_dl_run = False     # run it once the download lands
-        self._g_dl_replace = False
 
         self.ui.add(surfer.rect(0, 0, W, H, C_BG))
 
@@ -931,6 +939,7 @@ class World(ui.App):
         dl = surfer.button(x0 + 16, y0 + dh - 56, 130, 38, "download")
         dl.callback = lambda _v: self._ask("download")
         g.add(dl)
+        self.d_dl = dl
         # THE COMMON CASE, ONE TAP. Almost everything on this board is an
         # app, and downloading one and then going to find it in the
         # launcher is two acts for one intention. It is the same download
@@ -945,6 +954,7 @@ class World(ui.App):
         cl = surfer.button(x0 + dw - 116, y0 + dh - 56, 100, 38, "close")
         cl.callback = lambda _v: self._ask("close_detail")
         g.add(cl)
+        self.d_close = cl
         # ...AND THE OWNER'S NAME HERE TOO, in its own colour and its
         # own hit box. The meta line is ONE label — a name inside a
         # sentence cannot be hit-tested — so this is a second, coloured
@@ -1181,40 +1191,112 @@ class World(ui.App):
             return self.ask_confirm(
                 "%s is already there. Replace it?" % _fit(name, 40),
                 lambda: self.do_download(True, run))
-        self.dnote("downloading ..." if not run else "downloading, then run ...")
-        self._dl_replace = replace
-        self._dl_run = run
-        # captured NOW: the answer to "where" is the toggle as it stood
-        # when the download was asked for, not wherever it moves while
-        # the bytes are in the air
-        self._dl_dest = dest
-        worldnet.fetch(self.detail_id, done=self._dl_landed, dest=dest,
-                       size=it.get("bytes"), kind=it["kind"])
+        self._start_dl(it, run, replace, dest, self.dnote,
+                       [self.d_dl, self.d_run, self.d_del, self.d_close], "run")
 
-    def _dl_landed(self, r):
-        it = self._item(self.detail_id)
-        if it is None:
-            worldnet._discard(r)    # nobody left to consume the temp
+    def _start_dl(self, it, run, replace, dest, note, buttons, job):
+        """Fetch `it` into the popup that asked, which stays up until the
+        bytes are on the disk.
+
+        `note` writes that popup's status line and `buttons` are the ones
+        put away meanwhile, close included; `frame()` drops their jobs too
+        (DL_HOLDS). A failure brings them back, and net.py gives up on a
+        silent server after a minute, so a popup cannot be held for good.
+
+        `dest` is the toggle as it stood when the download was asked for,
+        not wherever it moves while the bytes are in the air."""
+        d = {"it": it, "run": run, "replace": replace, "dest": dest,
+             "note": note, "buttons": buttons, "job": job, "req": None,
+             "landed": None, "wait": 0, "shown": None}
+        self._dl = d
+        for b in buttons:
+            b.node.hidden = True
+        self._dl_show(d)
+        # fetch can refuse on the spot, through `done`, before it returns
+        d["req"] = worldnet.fetch(it["id"], dest=dest, size=it.get("bytes"),
+                                  kind=it["kind"],
+                                  done=lambda r: self._dl_landed(r, d))
+
+    def _dl_show(self, d):
+        """The status line, rewritten only when it would read differently."""
+        got, total = d["req"].progress() if d["req"] else (0, None)
+        total = total or d["it"].get("bytes") or 0
+        if got and total:
+            s = "downloading " + _of(min(got, total), total)
+        elif total >= 1024 * 1024:
+            # nothing yet; and all a browser can say until it has the lot
+            s = "downloading %s ..." % worldnet._mb(total)
+        else:
+            s = "downloading ..."
+        if d["run"]:
+            s += "  (then run)"
+        if s != d["shown"]:
+            d["shown"] = s
+            d["note"](s)
+
+    def _dl_landed(self, r, d):
+        """The body is here, or is not coming. A net callback."""
+        if d is not self._dl:
+            worldnet._discard(r)    # the app is on its way out
             return
         if not r.ok:
-            return self.dnote("could not: %s" % worldnet.why(r))
+            return self._dl_done(d, "could not: %s" % worldnet.why(r))
+        d["landed"] = r
+        # Unpacking a big folder stops the frame for seconds, so the line
+        # that says so has to be on the glass first: `frame()` saves it
+        # two frames from now. Behind another app there is no frame.
+        d["note"]("unpacking ..." if d["it"]["kind"] == "folder"
+                  else "saving ...")
+        d["wait"] = 2
+        if ui.current() is not self.ui:
+            self._dl_save(d)
+
+    def _dl_save(self, d):
+        it = d["it"]
         try:
-            ok, msg = worldnet.save(r, it["name"], it["kind"],
-                                    self._dl_replace, dest=self._dl_dest)
+            ok, msg = worldnet.save(d["landed"], it["name"], it["kind"],
+                                    d["replace"], dest=d["dest"])
         except OSError as e:
-            return self.dnote("could not write it: %s" % e)
-        self.dnote(msg)
-        # RUN ON THE NEXT FRAME, never from here. This is a net callback,
-        # and starting an app presents a screen over the one this app is
-        # drawing into -- the launcher's rule, which every other handler
-        # in this file already obeys.
-        if ok and self._dl_run:
-            self._dl_run = False
+            ok, msg = False, "could not write it: %s" % e
+        self._dl_done(d, msg)
+        # RUN ON THE NEXT FRAME, never from here: starting an app presents
+        # a screen over the one this app is drawing into -- the launcher's
+        # rule, which every other handler in this file already obeys.
+        if ok and d["run"]:
             name = worldnet.safe_name(it["name"])
-            if _is_tx(it) and self._dl_dest:
+            if _is_tx(it) and d["dest"]:
                 # a .tx is run by its PATH, and the card is not the cwd
-                name = self._dl_dest.rstrip("/") + "/" + name
-            self.todo = ("run", name)
+                name = d["dest"].rstrip("/") + "/" + name
+            self.todo = (d["job"], name)
+
+    def _dl_done(self, d, msg):
+        self._dl = None
+        for b in d["buttons"]:
+            b.node.hidden = False
+        if self.d_del in d["buttons"]:
+            self.d_del.node.hidden = d["it"]["owner"] != worldnet.whoami()
+        d["note"](msg)
+
+    def _dl_tick(self):
+        d = self._dl
+        if d is None:
+            return
+        if d["landed"] is None:
+            self._dl_show(d)
+        elif d["wait"]:
+            d["wait"] -= 1
+        else:
+            self._dl_save(d)
+
+    def closing(self):
+        """Quitting mid-download gives it up, and its temp with it."""
+        d, self._dl = self._dl, None
+        if d is None:
+            return
+        if d["landed"] is not None:
+            worldnet._discard(d["landed"])
+        elif d["req"] is not None:
+            d["req"].cancel()
 
     def do_run_tx(self, path, report):
         """Run a downloaded exclusive app. It takes the whole machine
@@ -2371,12 +2453,15 @@ class World(ui.App):
         dl = surfer.button(x0 + 16, y0 + dh - 56, 130, 38, "download")
         dl.callback = lambda _v: self._ask("game_download")
         g.add(dl)
+        self.gm_buttons = [dl]
         run = surfer.button(x0 + 156, y0 + dh - 56, 100, 38, "run")
         run.callback = lambda _v: self._ask("game_run")
         g.add(run)
+        self.gm_buttons.append(run)
         cl = surfer.button(x0 + dw - 116, y0 + dh - 56, 100, 38, "close")
         cl.callback = lambda _v: self._ask("close_game")
         g.add(cl)
+        self.gm_buttons.append(cl)
         g.hidden = True
         self.game = g
         self.ui.add(g)
@@ -2523,29 +2608,8 @@ class World(ui.App):
             return self.ask_confirm(
                 "%s is already there. Replace it?" % _fit(name, 40),
                 lambda: self._game_download(True, False))
-        self.gmnote("downloading ..." if not run
-                    else "downloading, then run ...")
-        self._g_dl_replace = replace
-        self._g_dl_run = run
-        self._g_dl_dest = dest
-        worldnet.fetch(it["id"], size=it.get("bytes"), kind=it["kind"],
-                       dest=dest,
-                       done=lambda r, it=it: self._game_dl_landed(r, it))
-
-    def _game_dl_landed(self, r, it):
-        if not r.ok:
-            return self.gmnote("could not: %s" % worldnet.why(r))
-        try:
-            ok, msg = worldnet.save(r, it["name"], it["kind"],
-                                    self._g_dl_replace,
-                                    dest=self._g_dl_dest)
-        except OSError as e:
-            return self.gmnote("could not write it: %s" % e)
-        self.gmnote(msg)
-        # RUN ON THE NEXT FRAME, never from here — `_dl_landed`'s rule.
-        if ok and self._g_dl_run:
-            self._g_dl_run = False
-            self.todo = ("game_run_named", worldnet.safe_name(it["name"]))
+        self._start_dl(it, run, replace, dest, self.gmnote,
+                       self.gm_buttons, "game_run_named")
 
     def do_game_run(self):
         """The modal's run button: start it if this Tulip has it, fetch
@@ -2635,6 +2699,9 @@ class World(ui.App):
                                     if self.u_files > 1 else ""))
         job, arg = self.todo if self.todo else (None, None)
         self.todo = None
+        self._dl_tick()
+        if self._dl is not None and job in DL_HOLDS:
+            job = None
         if job == "refresh":
             self.refresh()
         elif job == "detail":
@@ -2682,7 +2749,7 @@ class World(ui.App):
             # lookup answers from a NET CALLBACK, and `_send_now` runs
             # the app to photograph it — which presents a screen over
             # the one this app is drawing into. Same rule as
-            # `_dl_landed`'s deferred run, and the same reason.
+            # `_dl_save`'s deferred run, and the same reason.
             self._send_now()
         elif job == "uploaded":
             self.upload.hidden = True
@@ -2720,8 +2787,8 @@ class World(ui.App):
         elif job == "game_run":
             self.do_game_run()
         elif job == "game_run_named":
-            # a download-then-run landing — `_game_dl_landed` may not
-            # present from a net callback, so the run is a frame job
+            # a download-then-run landing — `_dl_save` may have run from
+            # a net callback, so the run is a frame job
             self.do_run(arg, report=self.gmnote)
 
         # The room, on its own cadence. ANCHORED to a counter rather than
