@@ -26,6 +26,7 @@
 #include "py/obj.h"
 #include "midi_q.h"
 #include "audio_tap.h"
+#include "pcm_mem.h"
 #include "py/runtime.h"
 
 #include "amy.h"
@@ -599,6 +600,7 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_limits), MP_ROM_PTR(&c_amy_limits_obj)},
     /* the output tap: scope / levels / spectrum / blocks */
     AUDIO_TAP_TABLE_ENTRIES
+    PCM_MEM_TABLE_ENTRIES
     {MP_ROM_QSTR(MP_QSTR_pcm_len), MP_ROM_PTR(&c_amy_pcm_len_obj)},
     {MP_ROM_QSTR(MP_QSTR_get_synth_commands),
      MP_ROM_PTR(&c_amy_get_synth_commands_obj)},

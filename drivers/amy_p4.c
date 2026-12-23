@@ -55,6 +55,7 @@
 #include "midi_q.h"
 #include "tulip_bios.h"         /* TULIP_HAS_*, for the exclusive apps */
 #include "audio_tap.h"
+#include "pcm_mem.h"
 #include "usb_gadget.h"    /* the HS port as a device: MIDI-out + audio hooks */
 #include "usb_input.h"     /* the FS host port: MIDI in and out */
 #include "amy.h"
@@ -2148,6 +2149,7 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_pins), MP_ROM_PTR(&c_amy_pins_obj)},
     /* the output tap: scope / levels / spectrum / blocks */
     AUDIO_TAP_TABLE_ENTRIES
+    PCM_MEM_TABLE_ENTRIES
     {MP_ROM_QSTR(MP_QSTR_pcm_len), MP_ROM_PTR(&c_amy_pcm_len_obj)},
     {MP_ROM_QSTR(MP_QSTR_get_synth_commands),
      MP_ROM_PTR(&c_amy_get_synth_commands_obj)},

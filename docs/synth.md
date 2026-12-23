@@ -231,6 +231,22 @@ dies in.
 | `bus_line(number)` | str | just the `y<bus>...` line from `amy_state()`, or `""` |
 | `fx_level(number, code="k")` | float/None | the level AMY has for one effect on a synth's bus: `k` chorus, `h` reverb, `M` echo |
 
+### Long samples
+
+`amy.load_sample()` sends a file through AMY's wire, which suits a short
+sound. For a recording, fill AMY's memory straight from the file:
+
+| call | notes |
+|---|---|
+| `c_amy.pcm_alloc(preset, frames, rate=44100, note=60)` | a silent mono sample; `MemoryError` if it does not fit |
+| `c_amy.pcm_write(preset, at, buf, channels=1)` | 16-bit frames from any buffer, left channel kept; returns the frames written |
+| `c_amy.pcm_slice(preset, src, at, frames)` | a new preset cut from `src` |
+| `c_amy.pcm_peaks(preset, at, span, out)` | fills an `array("h")` with (low, high) pairs, for drawing |
+
+Play one with `wave=amy.PCM, preset=n, note=60`, and free it with
+`amy.unload_sample(n)`. Pick preset numbers from 1024 up. AMY plays a
+sample at a tenth of its own level, so a lone recording wants `amp=10`.
+
 ### Sending
 
 | call | notes |

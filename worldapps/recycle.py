@@ -10,23 +10,26 @@ to individual samples.
 
 The decisions, each of which earns its keep:
 
-- HITS LOAD LAZILY, on the first tap. A 90-second break is eight
-  megabytes and forty thousand wire messages through AMY's base64
-  transfer path; loading every hit up front stalls the open for
-  seconds, while one hit is a few hundred messages and lands faster
-  than the finger lifts. `_loaded` remembers, so the second tap is
-  free.
-- THE ENVELOPE IS COMPUTED ONCE and serves both jobs: onset detection
-  reads it, and the waveform draws from it at coarse zooms (a column
-  spanning thousands of samples has no business touching them all).
-  Deep zooms read the samples directly, strided — the pixie rule that
-  work must shrink as the window does.
-- ONE SAMPLE ARRAY, no bytes copy. The file reads straight into an
-  array('h') via readinto (an array is a writable buffer), and a hit's
-  bytes for AMY come back out through a memoryview slice. Apache at
-  ninety seconds is 8 MB held once, not twice.
+- PLAY IS THE RECORDING, not its slices in a row. The whole break is one
+  sample and the transport plays it straight through; the hits are marks
+  on it. It used to retrigger each slice from `frame()`, so every hit
+  waited for the next frame and left a hole after the slice before it.
+- ONE COPY, and AMY has it. The file is read a buffer at a time straight
+  into a preset (`c_amy.pcm_write`), and the hit finder and the picture
+  read that same memory (`c_amy.pcm_peaks`), so a ninety second record is
+  eight megabytes once. A Tulip from before those calls keeps its own copy
+  as well and loads over the wire: short breaks work, a long one says it
+  wants a newer Tulip.
+- A TAPPED HIT is a preset of its own, cut from the break on the first
+  tap, because a sample that ends where the hit does is the exact way to
+  stop there.
+- LOUDNESS IS LEVELLED. A break is played so its loudest sample is
+  LEVEL of full scale at the knob's middle. These records are mastered
+  anywhere from half scale down, and AMY plays a sample at a tenth of its
+  own level to leave room for chords (hence the ten).
 - MEMORY-PCM PRESETS ARE A NUMBER SPACE NOBODY ALLOCATES, so this app
-  claims 7000..7000+MAX_HITS and says so here: clear of the ROM bank
+  claims 7000..7000+MAX_HITS, the last one for the break itself, and
+  says so here: clear of the ROM bank
   (0..23), the gamma banks (256+), and anything else in the tree
   today. `closing` unloads every preset it loaded — AMY RAM does not
   come back on its own.
@@ -41,6 +44,7 @@ import struct
 from array import array
 
 import amy
+import c_amy
 import surfer
 import synth
 import ui
@@ -61,8 +65,10 @@ MAX_HITS = 512              # a breakbeat is ~10 hits/sec, so this is a
                             # only two crests in the whole track passed
 PRESET_BASE = 7000          # memorypcm preset numbers: 7000..7511
 MIN_VIEW = 1024             # deepest zoom, in samples across the pane
-VOL_MAX = 3.0               # the knob's top; the group's bus gain
-VOL_DEFAULT = 2.0
+WHOLE = PRESET_BASE + MAX_HITS      # ...and the whole break, 7512
+VOL_MAX = 2.0               # the knob's top; the group's bus gain
+VOL_DEFAULT = 1.0
+LEVEL = 0.8                 # of full scale, for a break's loudest sample
 
 C_BG = surfer.rgb(24, 22, 40)
 C_BG2 = surfer.rgb(34, 30, 56)      # alternate hit shading
@@ -74,51 +80,72 @@ C_TEXT = surfer.rgb(220, 220, 235)
 C_DIM = surfer.rgb(140, 140, 160)
 
 snd = synth.Group("recycle")
+DIRECT = hasattr(c_amy, "pcm_peaks")    # samples straight into AMY's memory
 
 
-def _load_wav(path):
-    """A 16-bit PCM WAV into an array('h'), mono (left channel kept).
+def _find_data(f):
+    """Walk a RIFF file to its samples -> (frames, rate, channels).
 
-    The RIFF walk is by chunk, because afconvert and friends put LIST
-    and fact chunks before data and a reader that assumes offset 44 is
-    a reader that works until the first real file. The samples land in
-    the array THROUGH readinto — an array is a writable buffer, so the
-    file's bytes become int16s with no intermediate copy, which matters
-    at eight megabytes a break."""
-    f = open(path, "rb")
-    try:
-        if f.read(12)[:4] != b"RIFF":
-            raise ValueError("not a wav")
-        rate, chans, bits = 44100, 1, 16
-        while True:
-            hdr = f.read(8)
-            if len(hdr) < 8:
-                raise ValueError("no data chunk")
-            cid, sz = hdr[:4], struct.unpack("<I", hdr[4:])[0]
-            if cid == b"fmt ":
-                fmt = f.read(sz)
-                chans = struct.unpack("<H", fmt[2:4])[0]
-                rate = struct.unpack("<I", fmt[4:8])[0]
-                bits = struct.unpack("<H", fmt[14:16])[0]
-            elif cid == b"data":
-                if bits != 16:
-                    raise ValueError("%d-bit; 16 needed" % bits)
-                n = sz // 2
-                smp = array("h", bytes(2 * n))   # n zeros, then filled
-                got = f.readinto(smp)
-                if got is None or got < 2 * n:
-                    n = (got or 0) // 2
-                if chans == 2:
-                    half = n // 2
-                    mono = array("h", bytes(2 * half))
-                    for i in range(half):
-                        mono[i] = smp[2 * i]
-                    smp = mono
-                return smp, rate
-            else:
-                f.seek(sz + (sz & 1), 1)
-    finally:
-        f.close()
+    By chunk, because afconvert and friends put LIST and fact chunks
+    before data, and a reader that assumes offset 44 works until the
+    first real file."""
+    if f.read(12)[:4] != b"RIFF":
+        raise ValueError("not a wav")
+    rate, chans = 44100, 1
+    while True:
+        hdr = f.read(8)
+        if len(hdr) < 8:
+            raise ValueError("no data chunk")
+        cid, sz = hdr[:4], struct.unpack("<I", hdr[4:])[0]
+        if cid == b"fmt ":
+            fmt = f.read(sz + (sz & 1))
+            chans, rate = struct.unpack("<HI", fmt[2:8])
+            bits = struct.unpack("<H", fmt[14:16])[0]
+            if bits != 16:
+                raise ValueError("%d-bit; 16 needed" % bits)
+        elif cid == b"data":
+            if sz < 2 * chans:
+                raise ValueError("empty")
+            return sz // (2 * chans), rate, chans
+        else:
+            f.seek(sz + (sz & 1), 1)
+
+
+def _load_direct(path):
+    """The file into AMY as preset WHOLE -> (frames, rate)."""
+    with open(path, "rb") as f:
+        n, rate, chans = _find_data(f)
+        c_amy.pcm_alloc(WHOLE, n, rate)
+        buf = bytearray(16384 * chans)
+        mv = memoryview(buf)
+        at = 0
+        while at < n:
+            got = f.readinto(buf)
+            if not got:
+                break               # cut short: the rest is silence
+            at += c_amy.pcm_write(WHOLE, at, mv[:got], chans) or n
+        return n, rate
+
+
+def _load_wire(path):
+    """An older Tulip: the samples in an array('h') of ours, and AMY's
+    copy sent when it is first played -> (samples, rate)."""
+    with open(path, "rb") as f:
+        n, rate, chans = _find_data(f)
+        smp = array("h", bytes(2 * n * chans))
+        f.readinto(smp)
+    if chans > 1:
+        smp = array("h", (smp[i] for i in range(0, n * chans, chans)))
+    return smp, rate
+
+
+def _env_direct(n):
+    """_build_env's answer, read out of AMY's copy in C."""
+    nw = (n + ENV_N - 1) // ENV_N
+    pairs = array("h", bytes(4 * nw))
+    c_amy.pcm_peaks(WHOLE, 0, nw * ENV_N, pairs)
+    return array("H", (max(-pairs[i], pairs[i + 1])
+                       for i in range(0, 2 * nw, 2)))
 
 
 def _build_env(smp):
@@ -201,7 +228,11 @@ class Recycle(ui.App):
         scr.add(surfer.rect(0, 0, W, H, C_BG))
         scr.add(surfer.rect(0, 0, W, BAR_H, C_BAR))
 
-        self.smp = array("h")
+        self.smp = None         # our own samples, on an older Tulip only
+        self.n = 0              # the break's length, in frames
+        self.whole = False      # is it in AMY yet
+        self.amp = 10.0
+        self.cols = array("h", bytes(4 * W))    # the picture's peaks
         self.rate = 44100
         self.hits = []          # sample offsets, ascending, [0] first
         self.hit_windows = []
@@ -214,8 +245,8 @@ class Recycle(ui.App):
         self.pinch = None       # (dist, view_n, mid_sample)
         self.name = ""
         self._loaded = set()    # hit indices already in AMY
-        self._nloaded = 0       # presets to unload on closing
         self.oscs = snd.Oscs(2, oneshot=True)
+        self.track = snd.Oscs(1, oneshot=True)
         self.rr = 0
 
         # ---- the top bar: one button per break, zoom, status -------
@@ -268,9 +299,7 @@ class Recycle(ui.App):
         self.play_t0 = 0        # synth.ticks_ms() at sample 0
 
         # volume is the GROUP's bus level (synth.py's per-app mixing),
-        # so it covers taps and the transport alike. 0..3x with the
-        # default at 2: these are somebody's records, mastered quiet
-        # next to a synth patch, and 1.0 was reported as pretty low.
+        # so it covers taps and the transport alike
         k = surfer.knob(x, (BAR_H - 40) // 2, 40)
         k.value = VOL_DEFAULT / VOL_MAX
         k.callback = self._volume
@@ -324,51 +353,74 @@ class Recycle(ui.App):
         self._say("loading %s..." % name)
 
     def _do_load(self, name):
+        path = self.break_paths.get(name, "breaks/" + name)
+        self._stop_play()       # the hits it was walking are going away
+        self.oscs.all_off()
+        self._unload_all()
+        self.n, self.smp = 0, None
         try:
-            smp, rate = _load_wav(self.break_paths.get(name,
-                                                       "breaks/" + name))
+            if DIRECT:
+                n, rate = _load_direct(path)
+                self.whole = True
+            else:
+                self.smp, rate = _load_wire(path)
+                n = len(self.smp)
+        except MemoryError:
+            self._say("%s is too long for the memory%s" % (
+                name[:-4], "" if DIRECT else " - update this Tulip"))
+            return self._clear()
         except (OSError, ValueError) as e:
             self._say("%s: %s" % (name, e))
-            return
-        self._stop_play()       # the hits it was walking are going away
-        self._unload_all()
-        self.smp, self.rate = smp, rate
+            return self._clear()
+        self.n, self.rate = n, rate
         self.name = name[:-4]
-        self._say("slicing...")
-        self.env = _build_env(smp)
+        self.env = _env_direct(n) if DIRECT else _build_env(self.smp)
+        self.amp = 10.0 * LEVEL * 32767 / max(1000, max(self.env))
         self.hit_windows = _find_hits(self.env, rate)
         self.hits = [w * ENV_N for w in self.hit_windows]
         self._loaded = set()
         self._fit()
-        secs = len(smp) / rate if rate else 0
+        secs = n / rate if rate else 0
         self._say("%s: %.1fs, %d hits" % (self.name, secs, len(self.hits)))
+
+    def _clear(self):
+        self.hits, self.hit_windows = [], []
+        self._unload_all()      # a half-read one
+        self._fit()
 
     def _hit_span(self, i):
         a = self.hits[i]
-        b = self.hits[i + 1] if i + 1 < len(self.hits) else len(self.smp)
+        b = self.hits[i + 1] if i + 1 < len(self.hits) else self.n
         return a, b
 
     def _ensure_loaded(self, i):
         if i in self._loaded:
             return
         a, b = self._hit_span(i)
-        raw = bytes(memoryview(self.smp)[a:b])
-        amy.load_sample_bytes(raw, preset=PRESET_BASE + i,
-                              midinote=60, sr=self.rate)
+        if DIRECT:
+            c_amy.pcm_slice(PRESET_BASE + i, WHOLE, a, b - a)
+        else:
+            self._send(PRESET_BASE + i, a, b)
         self._loaded.add(i)
-        if len(self._loaded) > self._nloaded:
-            self._nloaded = len(self._loaded)
+
+    def _send(self, preset, a, b):
+        """Over the wire, for an older Tulip: base64, 94 frames a go."""
+        amy.load_sample_bytes(memoryview(bytes(memoryview(self.smp)[a:b])),
+                              preset=preset, midinote=60, sr=self.rate)
 
     def _unload_all(self):
         for i in self._loaded:
             amy.unload_sample(PRESET_BASE + i)
         self._loaded = set()
+        if self.whole:
+            amy.unload_sample(WHOLE)
+        self.whole = False
 
     # ---- playback ---------------------------------------------------
     def _play(self, i):
         self._ensure_loaded(i)
         self.oscs.send(self.rr, wave=amy.PCM, preset=PRESET_BASE + i,
-                       note=60, vel=1)
+                       note=60, vel=1, amp=self.amp)
         self.rr = (self.rr + 1) % 2
         a, b = self._hit_span(i)
         self._say("%s: hit %d/%d  (%.0f ms)"
@@ -384,7 +436,13 @@ class Recycle(ui.App):
     def _toggle_play(self):
         if self.playing:
             self._stop_play()
-        elif len(self.smp):
+        elif self.n:
+            if not self.whole:
+                self._send(WHOLE, 0, self.n)
+                self.whole = True
+            self.oscs.all_off()
+            self.track.send(0, wave=amy.PCM, preset=WHOLE, note=60, vel=1,
+                            amp=self.amp)
             self.playing = True
             self.play_i = -1
             self.play_t0 = synth.ticks_ms()
@@ -392,19 +450,20 @@ class Recycle(ui.App):
             self.stop_b.node.hidden = False
 
     def _stop_play(self):
+        if self.playing:
+            self.track.all_off()
         self.playing = False
         self.play_b.node.hidden = False
         self.stop_b.node.hidden = True
         self.ph.hidden = True
 
     def _play_tick(self):
-        """Retrigger each hit as the clock reaches it. The clock is
-        synth.ticks_ms() — audio time, so the slices land where the
-        record put them — and a stalled frame fires the LATEST due hit
-        once rather than the backlog (the timers' no-burst rule: a
-        machine-gun of missed slices is worse than a dropped one)."""
+        """Follow the recording: the playhead, and which hit it is in.
+        AMY is playing it, so a slow frame costs a late line and nothing
+        you can hear. The clock is synth.ticks_ms(), which is audio
+        time."""
         pos = (synth.ticks_ms() - self.play_t0) * self.rate // 1000
-        if pos >= len(self.smp):
+        if pos >= self.n:
             self._stop_play()
             self._say("%s: done" % self.name)
             return
@@ -413,11 +472,8 @@ class Recycle(ui.App):
             nxt += 1
         if nxt != self.play_i:
             self.play_i = nxt
-            self._play(nxt)
-        # one hit of lookahead, so the wire transfer for the NEXT
-        # slice happens while this one sounds instead of late
-        if self.play_i + 1 < len(self.hits):
-            self._ensure_loaded(self.play_i + 1)
+            self._say("%s: hit %d/%d" % (self.name, nxt + 1,
+                                         len(self.hits)))
         x = (pos - self.view_s) * W // self.view_n if self.view_n else -1
         if 0 <= x < W:
             self.ph.x_pos = x
@@ -428,11 +484,11 @@ class Recycle(ui.App):
     # ---- view -------------------------------------------------------
     def _fit(self):
         self.view_s = 0
-        self.view_n = max(len(self.smp), 1)
+        self.view_n = max(self.n, 1)
         self.dirty = True
 
     def _clamp(self):
-        total = max(len(self.smp), 1)
+        total = max(self.n, 1)
         if self.view_n > total:
             self.view_n = total
         if self.view_n < MIN_VIEW:
@@ -453,7 +509,7 @@ class Recycle(ui.App):
 
     # ---- input ------------------------------------------------------
     def _touch(self, phase, x, y):
-        if not len(self.smp):
+        if not self.n:
             return
         if phase == surfer.TOUCH_DOWN:
             self.drag = [x, self.view_s, False]
@@ -511,8 +567,7 @@ class Recycle(ui.App):
     def _redraw(self):
         img = self.img
         img.fill(C_BG, 0, 0, W, WAVE_H)
-        n = len(self.smp)
-        if n:
+        if self.n:
             self._draw_wave()
         img.flush()
         self.spr.damage()
@@ -526,6 +581,9 @@ class Recycle(ui.App):
         half = mid - 2
         spp = vn / W                       # samples per column
         coarse = spp >= ENV_N * 2
+        cols = self.cols if DIRECT else None
+        if cols:
+            c_amy.pcm_peaks(WHOLE, s0, vn, cols)
         hits = self.hits
         hi = 0
         onset_cols = set()
@@ -548,7 +606,12 @@ class Recycle(ui.App):
             bg = C_BG2 if alt else C_BG
             if alt:
                 img.fill(bg, x, 0, 1, WAVE_H)
-            if coarse:
+            if cols:
+                y0 = mid - ((cols[2 * x + 1] * half) >> 15)
+                y1 = mid - ((cols[2 * x] * half) >> 15)
+                img.fill(C_WAVE2 if alt else C_WAVE,
+                         x, y0, 1, max(1, y1 - y0))
+            elif coarse:
                 wa, wb = a // ENV_N, (b + ENV_N - 1) // ENV_N
                 if wb > len(env):
                     wb = len(env)
@@ -599,10 +662,7 @@ class Recycle(ui.App):
         self.status.set_text(s[:44])
 
     def deactivate(self):
-        # an instrument, not a music box: the walk is driven from
-        # frame(), which stops here — but the CLOCK would not, and
-        # coming back to a break that silently skipped ahead reads as
-        # broken. Stop honestly instead.
+        # an instrument, not a music box: it stops when you leave
         self._stop_play()
         snd.mute()
 
@@ -610,6 +670,8 @@ class Recycle(ui.App):
         snd.unmute()
 
     def closing(self):
+        self._stop_play()
+        self.oscs.all_off()
         self._unload_all()
         snd.release()
 
