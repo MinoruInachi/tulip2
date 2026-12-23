@@ -66,6 +66,11 @@ because that is the handshake it already has with atlas: they are
 separate screens with separate lifetimes and a file is the thing both
 can read whichever order they run in.
 
+RUN IS THE ONE BUTTON THAT COMES AND GOES. It is at the end of the row
+while the highlight is something that runs — a Tulip app's folder or a
+.tx — and is not drawn at all otherwise. At the END, so that its coming
+and going never moves another button under a finger.
+
 MARKS, AND WHY THEY ARE WORTH THE TWENTY LINES. Space marks the row and
 moves down, and every operation acts on the marks when there are any and
 on the highlight when there are not. Moving four files is the thing this
@@ -88,6 +93,7 @@ KEYS
     c              copy to the other panel
     m              move to the other panel
     d / del        delete
+    x              run it, when the highlight is an app or a .tx
     esc            answer no to whatever is being asked
 """
 import os
@@ -114,7 +120,7 @@ ICONS = ((".py", "snake"),
          (".png", "art"), (".gif", "art"), (".bmp", "art"),
          (".jpg", "camera"), (".jpeg", "camera"),
          (".wav", "speaker"), (".mp3", "headphones"), (".ogg", "headphones"),
-         (".nes", "video_game"),
+         (".nes", "video_game"), (".tx", "video_game"),
          (".csv", "bar_chart"), (".tsv", "bar_chart"),
          (".tar", "package"), (".zip", "package"), (".gz", "package"),
          (".html", "link"), (".css", "art"), (".js", "page"))
@@ -212,6 +218,7 @@ C_SEP = surfer.rgb(48, 56, 78)
 C_HEAD = surfer.rgb(244, 204, 122)
 C_BTN = surfer.rgb(32, 38, 54)
 C_BTNINK = surfer.rgb(212, 220, 238)
+C_RUN = surfer.rgb(30, 84, 56)           # the run button, green for go
 C_WARN = surfer.rgb(246, 138, 108)
 C_OK = surfer.rgb(140, 226, 168)
 
@@ -606,6 +613,27 @@ def is_up(row):
     return row is not None and row[0] == ".."
 
 
+# path -> does it run. Asking reads the folder's main.py, and the row is
+# redrawn on every move of the highlight, which on a card is too slow to
+# do twice. Any re-read of a panel empties it: that is when it can change.
+_runs = {}
+
+
+def runnable(pn):
+    """Is the highlight something Run can start: a Tulip app's folder, or
+    a .tx? By the tests an upload uses (appshot), which read and never
+    run. Never on a server: what is there is not here to be run."""
+    row = entry(pn)
+    if row is None or is_up(row) or remote(pn) or row[0].startswith("."):
+        return False
+    path = join(pn["path"], row[0])
+    if path not in _runs:
+        import appshot
+        _runs[path] = (appshot.looks_like_app(path) if row[1]
+                       else appshot.looks_like_tx(path))
+    return _runs[path]
+
+
 def targets(pn):
     """What an operation acts on: the marks if there are any, else the
     highlight. `..` is never one of them — the parent directory is a way
@@ -620,6 +648,7 @@ def refill(pn, keep=None):
     """Re-read a panel from the disk, holding the cursor on `keep` if it
     is still there. Marks are dropped, because a mark names a file in a
     listing that no longer exists."""
+    _runs.clear()
     if remote(pn):
         return rrefill(pn, keep)
     try:
@@ -869,7 +898,11 @@ def draw_info():
     if name == "..":
         state["info_text"] = "up to " + parent(pan()["path"])
     elif is_dir:
-        state["info_text"] = "%s   folder" % name
+        state["info_text"] = "%s   %s" % (
+            name, "Tulip app" if runnable(pan()) else "folder")
+    elif runnable(pan()):
+        state["info_text"] = "%s   %s bytes   a program: run starts it" % (
+            name, size)
     else:
         app = opener(name)
         state["info_text"] = "%s   %s bytes   %s" % (
@@ -889,6 +922,7 @@ BROWSE_BTNS = ((ICON_HERE, "open", "open"), (ICON_DIR, "new", "mkdir"),
                ("scissors", "move", "move"), ("trash", "delete", "delete"),
                ("arrows_cw", "reload", "reload"),
                ("globe_with_meridians", "connect", "connect"))
+RUN_BTN = ("play", "run", "run")         # only while runnable()
 YN_BTNS = (("check", "yes", "yes"), ("cross_mark", "no", "no"))
 ASK_BTNS = (("check", "ok", "yes"), ("cross_mark", "cancel", "no"))
 _btn_hits = []
@@ -902,22 +936,37 @@ def buttons():
     return BROWSE_BTNS
 
 
+def btn_w(pic, label):
+    # " <pic> label " — MEASURED, because a build whose emoji set is
+    # missing that name draws nothing at all there and the box would
+    # otherwise be two cells wider than what is in it.
+    return 2 + dwidth(_e(pic)) + len(label)
+
+
+def draw_button(x, pic, label, action, bg=C_BTN):
+    """Draw one at `x`; returns where the next goes."""
+    w = btn_w(pic, label)
+    grid.set_cells(x, R_BTN, " " * w, C_BTNINK, bg)
+    cx = put(x + 1, R_BTN, _e(pic), C_BTNINK, bg)
+    grid.set_cells(cx, R_BTN, label, C_BTNINK, bg)
+    _btn_hits.append((x, x + w, action))
+    return x + w + 1
+
+
 def draw_buttons():
     blank(R_BTN)
     del _btn_hits[:]
     x = 1
+    run = state["mode"] == "browse" and runnable(pan())
+    # A row too narrow for everything gives up its last buttons, never
+    # this one: it is only here because it is what the highlight is for.
+    end = COLS - (btn_w(*RUN_BTN[:2]) + 1 if run else 0)
     for pic, label, action in buttons():
-        # " <pic> label " — MEASURED, because a build whose emoji set is
-        # missing that name draws nothing at all there and the box would
-        # otherwise be two cells wider than what is in it.
-        w = 2 + dwidth(_e(pic)) + len(label)
-        if x + w > COLS:
+        if x + btn_w(pic, label) > end:
             break
-        grid.set_cells(x, R_BTN, " " * w, C_BTNINK, C_BTN)
-        cx = put(x + 1, R_BTN, _e(pic), C_BTNINK, C_BTN)
-        grid.set_cells(cx, R_BTN, label, C_BTNINK, C_BTN)
-        _btn_hits.append((x, x + w, action))
-        x += w + 1
+        x = draw_button(x, pic, label, action)
+    if run:
+        draw_button(x, *RUN_BTN, bg=C_RUN)
 
 
 LEGEND = ("tab panel  enter open  space mark  n new  r rename  "
@@ -1426,6 +1475,9 @@ def do_open():
         say("copy it here first, then open it", True)
         return
     app = opener(name)
+    if app is None and runnable(pn):
+        say("%s is a program: press run to start it" % name)
+        return
     if app is None:
         say("nothing here opens %s" % (ext_of(name) or "that"), True)
         return
@@ -1449,6 +1501,39 @@ def do_open():
         say("too many apps are running — quit one first", True)
     except Exception as e:                       # noqa: BLE001
         say("could not open %s: %s: %s" % (name, type(e).__name__, e), True)
+
+
+# --------------------------------------------------------------- running
+def do_run():
+    """Start the app or .tx that is highlighted. From `frame()` only, for
+    do_open's reason — and a .tx takes the whole machine until it ends."""
+    pn = pan()
+    if not runnable(pn):
+        say("that is not an app or a .tx", True)
+        return
+    name = entry(pn)[0]
+    path = join(pn["path"], name)
+    if not entry(pn)[1]:
+        ui.start(path)            # says for itself why it would not run
+        return
+    # An app starts by NAME, looked for in the working directory and then
+    # along sys.path, so a folder anywhere else is not found, or a
+    # namesake is. Standing beside it for the length of the launch makes
+    # it the one that is; the drawer's own apps are found as they are.
+    cwd = None
+    try:
+        if ui.app_folder(name) != path:
+            cwd = os.getcwd()
+            os.chdir(pn["path"])
+        if ui.start(name) is not None:
+            say("started %s" % name)
+    except ui.TooManyApps:
+        say("too many apps are running — quit one first", True)
+    except Exception as e:                       # noqa: BLE001
+        say("%s did not start: %s: %s" % (name, type(e).__name__, e), True)
+    finally:
+        if cwd is not None:
+            os.chdir(cwd)
 
 
 # ------------------------------------------------------------------ move
@@ -1539,6 +1624,8 @@ def key_letter(txt):
     elif txt in ("g", "G"):
         refill_both()
         say("reloaded")
+    elif txt in ("x", "X"):
+        state["want"] = "run"
     elif txt in ("a", "A"):
         mark_all()
     elif txt in ("s", "S"):
@@ -1598,6 +1685,8 @@ def press(action):
         answer(False)
     elif action == "open":
         state["want"] = "open"
+    elif action == "run":
+        state["want"] = "run"
     elif action == "mkdir":
         do_mkdir()
     elif action == "rename":
@@ -1722,6 +1811,8 @@ class Files(ui.App):
             state["want"] = None
             if want == "open":
                 do_open()
+            elif want == "run":
+                do_run()
         if state["dirty"]:
             state["dirty"] = False
             draw_all()

@@ -382,6 +382,56 @@ press("yes")
 check("a folder deletes with everything in it",
       not there("right/inner") and not there("right/inner/deep.txt"))
 
+# -------------------------------------------------------------------- run
+#
+# The button is there for an app's folder and a .tx and for nothing else,
+# and it starts the one that is HIGHLIGHTED: a namesake in the working
+# directory, which is where a bare name is looked for first, must not win.
+def has_run():
+    files.draw_all()
+    return "run" in [b[2] for b in app.buttons]
+
+
+APP = ("import ui\n\n\nclass Tiny(ui.App):\n    where = %r\n\n\n"
+       "Tiny().present()\n")
+os.mkdir(SCRATCH + "/right/tiny")
+os.mkdir(SCRATCH + "/tiny")
+os.mkdir(SCRATCH + "/right/plain")
+for name, body in (("/right/tiny/main.py", APP % "picked"),
+                   ("/tiny/main.py", APP % "namesake"),
+                   ("/right/plain/main.py", "print(1)\n"),
+                   ("/right/game.tx", "TTX1...."),
+                   ("/right/fake.tx", "not one")):
+    with open(SCRATCH + name, "w") as f:
+        f.write(body)
+files.go(L, SCRATCH + "/right")
+app.state["act"] = 0
+for name, want in (("tiny", True), ("plain", False), ("game.tx", True),
+                   ("fake.tx", False), ("song.trk", False), ("..", False)):
+    L["sel"] = row_of(L, name)
+    check("run is %s for %s" % ("offered" if want else "absent", name),
+          has_run() == want, str(app.buttons))
+files.refill(L, "plain")
+files.draw_all()
+others = [b for b in app.buttons]
+files.refill(L, "tiny")
+files.draw_all()
+check("...and no other button moves when it appears",
+      app.buttons[:len(others)] == others, str(app.buttons))
+press("run")
+step()
+tiny = ui.current()
+check("run starts the app", tiny.app == "tiny", tiny.app)
+check("...the one highlighted, not its namesake",
+      getattr(tiny.owner, "where", None) == "picked")
+check("...leaving the working directory alone", os.getcwd() == SCRATCH,
+      os.getcwd())
+tiny.quit()
+app.present()
+step()
+files.refill(L, "song.trk")
+files.draw_all()
+
 # ------------------------------------------------------------- reporting
 check("the info line names what is highlighted",
       app.state["info_text"] != "", app.state["info_text"])
