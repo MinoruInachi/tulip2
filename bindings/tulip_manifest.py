@@ -132,6 +132,8 @@ package("amy", base_path="../amy")
 # the editor: edit("file.py") — pye on a VT terminal (vt.py) on the glass
 module("vt.py", base_path=PY)
 module("edit.py", base_path=PY)
+# hexdump("x.bin") at the prompt: a file's bytes, read only
+module("hexdump.py", base_path=PY)
 module("tulip_pye.py", base_path=PY)
 module("editor_assets.py", base_path=GEN)
 # settings, and prefs — the file of plain Python behind them that boot

@@ -598,7 +598,8 @@ DEVICE_MODULES = ("amybench", "bench", "framebench")
 # on the path but not things to type at a prompt: the environment itself,
 # its tests, and the generated data/asset tables that apps import
 _NOT_MODULES = ("tulip", "repl", "main", "boot", "setup", "test_surfer",
-                "fs", "pysh", "vt", "edit", "tulip_pye", "ui", "wifi",
+                "fs", "pysh", "vt", "edit", "hexdump", "tulip_pye", "ui",
+                "wifi",
                 "task", "net", "clock", "amyoled", "amyworld",
                 "patches",            # a data table, like voices_patches
                 "prefs", "taskbar")   # plumbing

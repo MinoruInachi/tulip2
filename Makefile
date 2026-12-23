@@ -922,6 +922,17 @@ test-files: mac $(TASKBAR_ASSETS) $(APP_ICONS) $(PIXIE_ICONS)
 		$(MPY_RUN) $(abspath tools/test_files.py)
 .PHONY: test-files
 
+# hexdump("x.bin"): its rows against the real `hexdump -C`, and that a
+# scrolled screen holds what a freshly drawn one would.
+test-hexdump: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+	mkdir -p build/hexdump_test
+	head -c 5003 $(MPY_UNIX) > build/hexdump_test/x.bin
+	hexdump -v -C build/hexdump_test/x.bin > build/hexdump_test/x.txt
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		HEX_TMP="$(abspath build/hexdump_test)" \
+		$(MPY_RUN) $(abspath tools/test_hexdump.py)
+.PHONY: test-hexdump
+
 # pixie's viewer: which SOURCE PIXEL landed in which cell, read back out
 # of the grid box's own canvas and out of the framebuffer -- the two draw
 # paths (a scaled sprite under BAKE_CELL, a fill per pixel at or above

@@ -1648,6 +1648,26 @@ class _Edit:
             return False
 
 
+class _Hexdump:
+    """`hexdump("x.bin")` at the prompt: a file's bytes (hexdump.py).
+    Bare, it says what it wants, since it has nothing to show without a
+    file. A file that will not open is a sentence, not a traceback."""
+
+    def __init__(self, console):
+        self.c = console
+
+    def __repr__(self):
+        self.c.write('hexdump("x.bin") shows what is in a file\n')
+        return ""
+
+    def __call__(self, path):
+        import hexdump
+        try:
+            hexdump.hexdump(path)
+        except (OSError, ui.TooManyApps) as e:
+            self.c.write("hexdump: %s: %s\n" % (path, e))
+
+
 class _Launch:
     """`pixie` bare at the prompt starts pixie — and `atlas`, `files`,
     `voices` and `settings` the same, reboot's idiom applied to the
@@ -2201,6 +2221,7 @@ def main():
     # file, edit("folder") for its main.py — and `editor` is the same
     # word for whoever thinks of the app's name. See _Edit.
     ns["edit"] = ns["editor"] = _Edit(console)
+    ns["hexdump"] = _Hexdump(console)
 
     # `friend` bare at the prompt — the code-writing helper, at the
     # drawer you are standing in.

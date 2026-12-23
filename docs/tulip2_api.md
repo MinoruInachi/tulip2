@@ -142,6 +142,7 @@ no close box because there is nothing to quit to.
 |---|---|
 | `run("name")` | start an app, or bring it forward if it is running. To pick up an edit, quit the app (`^Q`) and run it again |
 | `edit` / `edit("file.py")` | the editor, empty or on a file. `edit("myapp")` opens `myapp/main.py` |
+| `hexdump("x.bin")` | the bytes in a file, in hex and as text, read only. Arrows, PgUp/PgDn, Home/End or a drag to scroll; `q` closes it |
 | `files`, `pixie`, `atlas`, `voices`, `settings` | open those apps. `settings("world")` opens a tab by name |
 | `friend` | the coding assistant. `friend("dir")` changes to that directory first |
 | `fix` | hand the last app crash to friend for repair |
