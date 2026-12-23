@@ -32,7 +32,7 @@
 #include <stdint.h>
 
 #define TULIP_BIOS_MAJOR 0
-#define TULIP_BIOS_MINOR 3
+#define TULIP_BIOS_MINOR 4
 #define TULIP_BIOS_VERSION ((TULIP_BIOS_MAJOR << 16) | TULIP_BIOS_MINOR)
 
 /* ---- keys ----------------------------------------------------------
@@ -108,9 +108,13 @@ typedef struct {
 #define TULIP_BAD_NAME   (-2)   /* not a name a program may use */
 #define TULIP_FAILED     (-3)   /* the disk would not: full, or read only */
 #define TULIP_PENDING    (-10)  /* the answer has not come yet: ask again */
-#define TULIP_OFFLINE    (-11)  /* TULIP WORLD cannot be reached */
+#define TULIP_OFFLINE    (-11)  /* nobody there: no network, or no answer */
 #define TULIP_SIGNED_OUT (-12)  /* writing needs an account: settings, World */
 #define TULIP_REFUSED    (-13)  /* it said no; the console says why, after */
+
+/* http_get() and http_post(): the server answered, and not with a 2xx.
+ * TULIP_HTTP(404) is what "no such page" comes back as. */
+#define TULIP_HTTP(status) (-1000 - (status))
 
 /* ---- touch --------------------------------------------------------- */
 typedef struct {
@@ -240,6 +244,21 @@ typedef struct tulip_bios {
     int32_t (*kv_set)(const char *key, const char *json);
     int32_t (*poll)(int32_t ticket, char *out, int32_t max);
     int32_t (*user)(char *out, int32_t max);
+
+    /* ---- the web (0.4) ----------------------------------------------
+     * A page or a file from any server, http or https. Each returns a
+     * TICKET, or a negative number at once if the request makes no
+     * sense, and poll() above gives the answer: the bytes that came
+     * back, up to 1 MB, whatever they are. (The zero poll() puts after
+     * them is not counted.)
+     *
+     * Redirects are followed for http_get. `type` is the body's, such as
+     * "application/json", or 0 for plain bytes. The console says which
+     * sites a program talked to when it ends. In a browser the other
+     * server has to allow it, as for any web page. */
+    int32_t (*http_get)(const char *url);
+    int32_t (*http_post)(const char *url, const char *type,
+                         const void *data, int32_t n);
 } tulip_bios_t;
 
 /* ---- asking for a smaller screen ------------------------------------

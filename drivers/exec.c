@@ -81,7 +81,7 @@ enum { REQ_NONE = 0, REQ_PRESENT = 1, REQ_EXIT = 2, REQ_LOG = 3,
  * python/txcalls.py has the same list. */
 enum { OP_FILE_SIZE = 17, OP_FILE_READ, OP_FILE_WRITE, OP_FILE_APPEND,
        OP_FILE_DELETE, OP_FILE_LIST, OP_HIGH_SCORES, OP_KV_GET, OP_KV_SET,
-       OP_POLL, OP_USER, OP_END };
+       OP_POLL, OP_USER, OP_HTTP_GET, OP_HTTP_POST, OP_END };
 enum { ST_IDLE = 0, ST_RUNNING = 1, ST_DONE = 2 };
 
 #define KEYS_N    64
@@ -117,6 +117,7 @@ static struct {
     struct {                    /* REQ_CALL: what was asked, and the answer */
         int op;
         const char *name;       /* or NULL */
+        const char *type;       /* http_post's, or NULL */
         int32_t a;              /* the offset, score or ticket */
         void *buf;              /* the program's own memory, or NULL */
         int32_t n;
@@ -374,6 +375,7 @@ static int32_t ask(int op, const char *name, int32_t a, const void *buf,
 {
     X.c.op = op;
     X.c.name = name;
+    X.c.type = op == OP_HTTP_POST ? X.c.type : NULL;
     X.c.a = a;
     X.c.buf = buf && n > 0 ? (void *)(uintptr_t)buf : NULL;
     X.c.n = n > 0 ? n : 0;
@@ -409,6 +411,12 @@ static int32_t b_poll(int32_t t, char *out, int32_t max)
     return ask(OP_POLL, NULL, t, out, max, 1);
 }
 static int32_t b_user(char *out, int32_t max) { return ask(OP_USER, NULL, 0, out, max, 1); }
+static int32_t b_http_get(const char *url) { return ask(OP_HTTP_GET, url, 0, NULL, 0, 0); }
+static int32_t b_http_post(const char *url, const char *type, const void *d, int32_t n)
+{
+    X.c.type = type;
+    return ask(OP_HTTP_POST, url, 0, d, n, 0);
+}
 
 #if EXEC_RTOS
 static void program_thread(void *arg)
@@ -622,7 +630,8 @@ static void interp_done(int code)
     X.req = REQ_EXIT;
 }
 
-static char interp_name[160];           /* the file or key named in a call */
+static char interp_name[1100];          /* the file, key or URL in a call */
+static char interp_type[120];
 
 /* Room for one of those calls' buffers in the program's memory, checked
  * here so Python is handed a plain pointer. */
@@ -647,23 +656,30 @@ static int32_t interp_strlen(uint32_t at, int32_t cap)
     return k;
 }
 
-/* Files and TULIP WORLD: laid out for Python to answer. */
+/* That string, copied out. NULL for a null pointer. */
+static const char *interp_str(uint32_t at, char *out, int32_t cap)
+{
+    if (at == 0)
+        return NULL;
+    int32_t k = interp_strlen(at, cap - 1);
+    for (int32_t i = 0; i < k; i++)
+        out[i] = (char)*rv_mem(VM, at + (uint32_t)i, 1, 0);
+    out[k] = 0;
+    return out;
+}
+
+/* Files, TULIP WORLD and the web: laid out for Python to answer. */
 static int interp_ask(int op, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)
 {
     X.c.op = op;
-    X.c.name = NULL;
+    X.c.name = X.c.type = NULL;
     X.c.a = 0;
     X.c.ret = TULIP_FAILED;
     interp_buf(0, 0, 0);
     if ((op >= OP_FILE_SIZE && op <= OP_FILE_DELETE)
-        || op == OP_KV_GET || op == OP_KV_SET) {
-        int32_t k = interp_strlen(a0, (int32_t)sizeof(interp_name) - 1);
-        for (int32_t i = 0; i < k; i++)
-            interp_name[i] = (char)*rv_mem(VM, a0 + (uint32_t)i, 1, 0);
-        interp_name[k] = 0;
-        if (a0)
-            X.c.name = interp_name;
-    }
+        || op == OP_KV_GET || op == OP_KV_SET
+        || op == OP_HTTP_GET || op == OP_HTTP_POST)
+        X.c.name = interp_str(a0, interp_name, (int32_t)sizeof(interp_name));
     switch (op) {
     case OP_FILE_READ:   interp_buf(a1, (int32_t)a2, 1); X.c.a = (int32_t)a3; break;
     case OP_FILE_WRITE:
@@ -673,6 +689,10 @@ static int interp_ask(int op, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3
     case OP_HIGH_SCORES: X.c.a = (int32_t)a0; break;
     case OP_KV_SET:      interp_buf(a1, interp_strlen(a1, 65536), 0); break;
     case OP_POLL:  X.c.a = (int32_t)a0; interp_buf(a1, (int32_t)a2, 1); break;
+    case OP_HTTP_POST:
+        X.c.type = interp_str(a1, interp_type, (int32_t)sizeof(interp_type));
+        interp_buf(a2, (int32_t)a3, 0);
+        break;
     default: break;
     }
     if (VM->fault != NULL)
@@ -1027,6 +1047,8 @@ static mp_obj_t c_exec_start(size_t n_args, const mp_obj_t *args)
     b->kv_set = b_kv_set;
     b->poll = b_poll;
     b->user = b_user;
+    b->http_get = b_http_get;
+    b->http_post = b_http_post;
 
     X.state = ST_RUNNING;
 #if EXEC_RTOS
@@ -1098,12 +1120,12 @@ static mp_obj_t c_exec_ack(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_exec_ack_obj, c_exec_ack);
 
-/* c_exec.call() -> (op, name, a, buf): what a CALL request asks. `name`
- * is bytes or None; `buf` is a memoryview of the PROGRAM'S OWN MEMORY or
+/* c_exec.call() -> (op, name, a, buf, type): what a CALL request asks.
+ * `name` and `type` are bytes or None; `buf` is a memoryview of the PROGRAM'S OWN MEMORY or
  * None, good only until reply(): never keep it. */
 static mp_obj_t c_exec_call(void)
 {
-    mp_obj_t t[4] = {
+    mp_obj_t t[5] = {
         MP_OBJ_NEW_SMALL_INT(X.c.op),
         X.c.name ? mp_obj_new_bytes((const byte *)X.c.name, strlen(X.c.name))
                  : mp_const_none,
@@ -1112,8 +1134,10 @@ static mp_obj_t c_exec_call(void)
                       (byte)('B' | (X.c.w ? MP_OBJ_ARRAY_TYPECODE_FLAG_RW : 0)),
                       (size_t)X.c.n, X.c.buf)
                 : mp_const_none,
+        X.c.type ? mp_obj_new_bytes((const byte *)X.c.type, strlen(X.c.type))
+                 : mp_const_none,
     };
-    return mp_obj_new_tuple(4, t);
+    return mp_obj_new_tuple(5, t);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_exec_call_obj, c_exec_call);
 

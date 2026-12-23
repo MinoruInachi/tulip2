@@ -1664,7 +1664,7 @@ itself, straight into the panel's own buffers, and calls AMY directly.
 [Which kind of app to build](#which-kind-of-app-to-build) says when this
 is the right choice. Most of the time it is not.
 
-**This is new.** The contract below is version 0.3 and will grow.
+**This is new.** The contract below is version 0.4 and will grow.
 
 The same `.tx` file runs everywhere. On the hardware it is the
 processor's own code. On the desktop and in a browser Tulip interprets
@@ -1727,6 +1727,7 @@ int tx_main(const tulip_bios_t *b) {
 | `millis()`, `micros()` | time since the program started counting |
 | `file_read`, `file_write`, ... | the program's own files ([below](#files)) |
 | `high_scores(score)`, `kv_get`, `kv_set`, `poll`, `user` | TULIP WORLD's shared store ([below](#high-scores-and-the-shared-store)) |
+| `http_get(url)`, `http_post(url, type, data, n)` | any web server ([below](#pages-off-the-web)) |
 | `alloc(bytes)`, `release(p)` | memory, all of it freed when the program exits |
 | `should_exit()`, `exit(code)` | whether the person asked to leave, and leaving |
 | `log(line)` | a line on Tulip's console, seen after the program exits |
@@ -1843,9 +1844,8 @@ with it. Build what a program cannot run without into the program.
 ### High scores and the shared store
 
 A program can post to the same store Python apps do
-([Shared data](#shared-data-the-tulip-world-kv-store)). It has no network
-of its own: it asks, Tulip makes the request, and TULIP WORLD is the only
-place a request can go. The answer takes a moment, so asking gives you a
+([Shared data](#shared-data-the-tulip-world-kv-store)). It asks, and
+Tulip makes the request. The answer takes a moment, so asking gives you a
 **ticket**, and you check it once a frame while your loop carries on.
 
 ```c
@@ -1889,8 +1889,50 @@ WORLD's leaderboard shows for the program.
 
 `tools/tx/scores.c` is a small game that does all of this.
 
-These calls came with version 0.3. A program built with them needs a Tulip
-at least that new, and an older one says to update.
+### Pages off the web
+
+`http_get` and `http_post` reach any server, and work the same way: a
+ticket now, the answer from `poll()` when it is in.
+
+```c
+static char page[8192];
+static int32_t ticket;
+
+ticket = b->http_get("https://example.com/levels.json");
+
+/* or send something */
+ticket = b->http_post("https://example.com/turn", "application/json",
+                      "{\"move\": 7}", 11);
+
+/* once a frame */
+if (ticket > 0) {
+    int32_t n = b->poll(ticket, page, sizeof(page));
+    if (n != TULIP_PENDING) {
+        ticket = 0;
+        if (n == TULIP_HTTP(404)) { /* the server's own error */ }
+        else if (n >= 0)          { /* n bytes in page */ }
+    }
+}
+```
+
+- The answer is bytes, so pictures and other files work too, up to 1 MB.
+  `poll()` returns how many there are; when that is `sizeof(page)` or
+  more it did not all fit, and you can ask again with a bigger buffer.
+- An answer that is not a 2xx is `TULIP_HTTP(status)`, without its page.
+  Nobody there, or nothing back in 15 seconds, is `TULIP_OFFLINE`.
+- Up to six requests at once. Redirects are followed for `http_get`.
+- You cannot set other headers, and nothing about the person using the
+  Tulip is sent.
+- **When the program ends, the console lists the sites it contacted.**
+  A `.tx` is a binary, so this is how anyone running it can tell.
+- In a browser the other server has to allow requests from other sites,
+  the rule any web page lives under.
+
+There are no raw sockets: a browser has none, and a `.tx` runs there too.
+
+Files and the store came with version 0.3 of the table, the web with 0.4.
+A program is built for the version in the header it includes, and a Tulip
+older than that says to update instead of running it.
 
 ### Frame rate, and `scale=`
 
@@ -1960,8 +2002,7 @@ the joypad, a bass line it times itself.
 - **C only.** Anything that can produce the same kind of binary would
   work (Rust, Zig, C++ without exceptions), but `tools/mktx.py` drives the
   C compiler alone today.
-- **No MIDI or CV in the table**, and no network beyond the store on
-  TULIP WORLD.
+- **No MIDI or CV in the table**, and no raw sockets.
 - **No audio callback.** Samples go through a queue the program fills once
   a frame, so a sound that has to answer an input in a few milliseconds is
   better played as an AMY note.

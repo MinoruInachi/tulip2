@@ -775,16 +775,18 @@ async function main() {
       + "prefs.set('world_token', 't'); prefs.set('world_name', 'webby')\n"
       + "open('calls.tx', 'wb').write(binascii.a2b_base64('" + tx + "'))\n"
       + "try:\n    os.mkdir('calls')\nexcept OSError:\n    pass\n"
-      + "open('calls/mode', 'w').write('x')\n"
+      + "open('calls/mode', 'w').write('x'); open('calls/url', 'w').write('')\n"
+      // the browser profile is kept between runs, and so are its files
+      + "for n in ('save.dat', 'deep/er/x'):\n    try:\n        os.remove('calls/' + n)\n    except OSError:\n        pass\n"
       + "tulip.exclusive('calls.tx')\n");
     for (let i = 0; i < 60; i++) {
       await sleep(250);
-      if (page.console.some((l) => /offline: a read/.test(l))) break;
+      if (page.console.some((l) => /offline: so does the web/.test(l))) break;
     }
     const oks = page.console.filter((l) => /^ok /.test(l)).length;
     const nos = page.console.filter((l) => /^FAIL /.test(l));
-    check(oks === 22 && nos.length === 0,
-      "an exclusive app reads and writes its files", nos[0] || oks + " of 22");
+    check(oks === 23 && nos.length === 0,
+      "an exclusive app reads and writes its files", nos[0] || oks + " of 23");
 
     await page.py("import tulip; tulip.frame()");
     await sleep(200);

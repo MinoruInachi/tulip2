@@ -1,5 +1,5 @@
-"""txcalls.py -- what an exclusive app asks Python for: its files, and
-TULIP WORLD's shared store.
+"""txcalls.py -- what an exclusive app asks Python for: its files, TULIP
+WORLD's shared store, and pages off the web.
 
 A program is C with no way to either. It calls (drivers/tulip_bios.h has
 what each promises), drivers/exec.c stops it there and hands the request
@@ -33,6 +33,10 @@ REFUSED = -13
 TICKETS = 16             # answers kept; past that the oldest unread goes
 SCORES = 20              # lines in a high score table
 NAME_MAX = 100
+URL_MAX = 1000
+HTTP_MAX = 1024 * 1024   # bytes in one answer, or one body sent
+HTTP_LIVE = 6            # requests in the air at once
+HOPS = 4                 # redirects followed
 
 _DIR = 0x4000
 
@@ -64,15 +68,18 @@ class Calls:
         self.order = []
         self.next = 1
         self.reqs = []
+        self.sites = []          # hosts it asked, for the console
         self.unsynced = False
         self.ops = (self.file_size, self.file_read, self.file_write,
                     self.file_append, self.file_delete, self.file_list,
                     self.high_scores, self.kv_get, self.kv_set,
-                    self.poll, self.user)       # exec.c's OP_ order
+                    self.poll, self.user,
+                    self.http_get, self.http_post)    # exec.c's OP_ order
 
-    def answer(self, op, name, a, buf):
+    def answer(self, op, name, a, buf, kind=None):
         """The number the program's call returns. Never raises: a call
         that goes wrong is an answer, not the end of the program."""
+        self.kind = kind                 # http_post's content type
         try:
             return self.ops[op - 17](name, a, buf)
         except Exception as e:           # noqa: BLE001
@@ -82,6 +89,15 @@ class Calls:
     def note(self, s):
         if len(self.notes) < 8 and s not in self.notes:
             self.notes.append(s)
+
+    def last_words(self):
+        """What the console says once the program has gone. The sites are
+        said because a .tx is a binary: nobody can read what it does, so
+        the machine says who it talked to."""
+        if self.sites:
+            self.notes.append("%s contacted %s"
+                              % (self.app, ", ".join(self.sites)))
+        return self.notes
 
     def flush(self):
         """On the web a file is not kept until it is synced."""
@@ -219,6 +235,9 @@ class Calls:
         if self.reqs:
             import net
             net.poll(self.reqs)
+            for r in list(self.reqs):
+                if not r.finished and self._size(r) > HTTP_MAX:
+                    r.cancel()           # _web_landed says why
             self.reqs = [r for r in self.reqs if not r.finished]
 
     def _ticket(self):
@@ -346,6 +365,89 @@ class Calls:
     def _forget(self, t):
         self.tickets.pop(t, None)
         self.order.remove(t)
+
+    # ----------------------------------------------------------- the web
+    def _web(self, method, name, body, kind):
+        """A request to anywhere, by ticket. Nothing of the person's goes
+        with it: no account, no name, no headers the program did not
+        give. The URL is checked because it is written into the request
+        line, where a space or a newline would be a header of its own."""
+        try:
+            url = name.decode()
+        except (AttributeError, UnicodeError):
+            return BAD_NAME
+        if not self._url_ok(url):
+            return BAD_NAME
+        if body is not None and len(body) > HTTP_MAX:
+            self.note("http_post: %d bytes is too many to send" % len(body))
+            return REFUSED
+        if len(self.reqs) >= HTTP_LIVE:
+            self.note("more than %d requests at once" % HTTP_LIVE)
+            return REFUSED
+        import worldnet
+        t = self._ticket()
+        if self.offline or worldnet._offline():
+            self._land(t, OFFLINE)
+            return t
+        heads = {"Content-Type": kind} if body is not None else {}
+        self._ask_web(t, method, url, body, heads, HOPS)
+        return t
+
+    def _size(self, r):
+        """How big an answer is, or says it is going to be."""
+        got, total = r.progress()
+        return max(got, total or 0, len(r.data or b""))
+
+    def _url_ok(self, url):
+        rest = url[7:] if url.startswith("http://") else (
+            url[8:] if url.startswith("https://") else "")
+        if not rest or rest[0] in "/:?#" or len(url) > URL_MAX:
+            return False
+        for ch in url:
+            if not 32 < ord(ch) < 127:
+                return False
+        return True
+
+    def _ask_web(self, t, method, url, body, heads, hops):
+        import net
+        host = url.split("/")[2].split("@")[-1]
+        if host not in self.sites and len(self.sites) < 20:
+            self.sites.append(host)
+        self._send(net.Request(
+            method, url, headers=heads, body=body,
+            done=lambda r: self._web_landed(t, r, method, url, hops)))
+
+    def _web_landed(self, t, r, method, url, hops):
+        if self._size(r) > HTTP_MAX:
+            self.note("%s: more than %d KB" % (url, HTTP_MAX // 1024))
+            return self._land(t, REFUSED)
+        if r.error or r.status is None:
+            self.note("%s: %s" % (url, r.error or "no answer"))
+            return self._land(t, OFFLINE)
+        if r.status in (301, 302, 303, 307, 308) and method == "GET" and hops:
+            # a browser has followed these already; the sockets have not
+            to = r.headers.get("location", "")
+            if to.startswith("/") and not to.startswith("//"):
+                to = "/".join(url.split("/")[:3]) + to
+            if self._url_ok(to):
+                return self._ask_web(t, method, to, None, {}, hops - 1)
+        if not 200 <= r.status < 300:
+            return self._land(t, -1000 - r.status)
+        self._land(t, r.data or b"")
+
+    def http_get(self, name, _a, _buf):
+        return self._web("GET", name, None, None)
+
+    def http_post(self, name, _a, buf):
+        try:
+            kind = (self.kind or b"application/octet-stream").decode()
+        except UnicodeError:
+            return BAD_NAME
+        for ch in kind:
+            if not 32 <= ord(ch) < 127:
+                return BAD_NAME
+        # a copy: the program goes on, and may write over its own
+        return self._web("POST", name, bytes(buf or b""), kind)
 
     def user(self, _name, _a, buf):
         import worldnet

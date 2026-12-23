@@ -13,8 +13,8 @@ rather than run on a board, it says so.
 | ctrl-Q, and stopping a program that hangs | built; the forced stop is the board's alone |
 | the real framebuffer | built: surfer's direct mode (`surf_direct_begin`, `surfer.direct`). The program is handed the panel's three buffers in turn and a frame costs no copy. Runs on the Mac build and the board. A full-screen CPU fill is 24 ms there, so `scale=` draws small and the hardware enlarges it (`surf_direct_scale`): the demo is 26 fps at full size, 54 at half |
 | the program's own samples | `drivers/exec_audio.h`: a queue each way, not a callback, so nothing of the program's ever runs on the audio thread. What it writes is AMY's `AUDIO_EXT0/1` oscillators, on a bus of their own, so AMY can filter and mix it. Run on the Mac build and the Elecrow board; not yet in a browser |
-| files, TULIP WORLD | in the table, version 0.3: one folder a program, and the kv store by ticket. `python/txcalls.py` answers them, `make test-tx` runs them. Tested on the Mac build, interpreted and native |
-| CV, MIDI, any other network | not in the table yet |
+| files, TULIP WORLD, the web | in the table, files and the store since 0.3 and `http_get` / `http_post` since 0.4: one folder a program, and everything on the network by ticket. `python/txcalls.py` answers them, `make test-tx` runs them. Tested on the Mac build, interpreted and native |
+| CV, MIDI, raw sockets | not in the table yet |
 | the interpreter for desktop and web | first version, `drivers/exec_rv.h`: RV32IMAFC, every access checked. No thread: `c_exec.wait()` is the program running, which is what lets a browser step it a frame at a time (`exclusive.begin` / `pump`, driven from tulip.py's frame). The demo's `.tx` runs on the Mac build (46 fps headless) and in Chrome (about 30). Not built for Windows yet, and the compiled-in demo still needs a thread, so it does not run in a browser |
 | TULIP WORLD's marking | a `.tx` gets its own tag and runs from the board (`apps/world.py`), decided by the file name |
 

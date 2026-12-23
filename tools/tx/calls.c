@@ -10,6 +10,7 @@
 static const tulip_bios_t *B;
 static char buf[2048];
 static uint8_t big[70000];
+static char url[200];
 
 static void say(int ok, const char *what)
 {
@@ -38,6 +39,48 @@ static int32_t wait(int32_t t)
     return n;
 }
 
+/* the file "url" is a server on this machine; what it serves is in
+ * tools/test_tx.py */
+static const char *at(const char *path)
+{
+    static char u[300];
+    int k = 0;
+    for (const char *p = url; *p;) u[k++] = *p++;
+    while (*path) u[k++] = *path++;
+    u[k] = 0;
+    return u;
+}
+
+static void web(const tulip_bios_t *b)
+{
+    int32_t n = wait(b->http_get(at("/bytes")));
+    say(n == 5 && buf[0] == 'a' && buf[1] == 0 && buf[2] == (char)0xff && buf[4] == 'z',
+        "http_get brings back the bytes, whatever they are");
+    n = wait(b->http_get(at("/moved")));
+    say(n == 5 && buf[0] == 'a', "...from where it was sent on to");
+    say(wait(b->http_get(at("/missing"))) == TULIP_HTTP(404), "a missing page says 404");
+    say(wait(b->http_get(at("/round"))) == TULIP_HTTP(302), "going round in circles stops");
+    n = wait(b->http_post(at("/echo"), "text/x-tulip", "one\0two", 7));
+    say(n == 20 && same(buf, "text/x-tulip") && buf[13] == 'o' && buf[17] == 't',
+        "http_post sends a body and its type");
+    n = wait(b->http_post(at("/echo"), 0, 0, 0));
+    say(n == 25 && same(buf, "application/octet-stream"), "...or neither");
+    say(wait(b->http_get(at("/huge"))) == TULIP_REFUSED, "3 MB is too much");
+    say(wait(b->http_get(at("/huge-unsaid"))) == TULIP_REFUSED, "...said or not");
+    say(wait(b->http_get("http://127.0.0.1:1/")) == TULIP_OFFLINE, "nobody there");
+    static const char *no[] = {"", "ftp://x/", "http://", "http:///x", "file:///etc/passwd",
+                               "http://a b/", "http://a/\r\nX-World-Token: 1", 0};
+    int bad = b->http_get(0) != TULIP_BAD_NAME;
+    for (int i = 0; no[i]; i++) bad |= b->http_get(no[i]) != TULIP_BAD_NAME;
+    bad |= b->http_post(at("/echo"), "a\r\nb: c", "x", 1) != TULIP_BAD_NAME;
+    say(!bad, "what is not a web address is refused at once");
+    int32_t t[7];
+    for (int i = 0; i < 7; i++) t[i] = b->http_get(at("/slow"));
+    bad = t[6] != TULIP_REFUSED;
+    for (int i = 0; i < 6; i++) bad |= wait(t[i]) != 5;
+    say(!bad, "six at once, and not seven");
+}
+
 int tx_main(const tulip_bios_t *b)
 {
     B = b;
@@ -64,9 +107,9 @@ int tx_main(const tulip_bios_t *b)
     say(!bad, "...and reads the same ones back");
     say(b->file_delete("big.bin") == 0 && b->file_size("big.bin") == TULIP_NOT_FOUND
         && b->file_delete("big.bin") == TULIP_NOT_FOUND, "deletes, once");
-    say(b->file_list(buf, sizeof(buf)) == 19 && same(buf, "deep\nmode\nsave.dat\n"),
+    say(b->file_list(buf, sizeof(buf)) == 23 && same(buf, "deep\nmode\nsave.dat\nurl\n"),
         "lists its folder");
-    say(b->file_list(buf, 6) == 19 && same(buf, "deep\n"), "...or what of it fits");
+    say(b->file_list(buf, 6) == 23 && same(buf, "deep\n"), "...or what of it fits");
     static const char *no[] = {"../secret", "/etc/passwd", "a/../../secret", "", ".",
                                "a//b", "C:\\x", "deep/..", 0};
     bad = 0;
@@ -86,6 +129,7 @@ int tx_main(const tulip_bios_t *b)
     if (mode == 'x') {
         say(wait(b->high_scores(5)) == TULIP_OFFLINE, "offline: scores say so");
         say(wait(b->kv_get("k")) == TULIP_OFFLINE, "offline: a read says so");
+        say(wait(b->http_get("http://example.com/")) == TULIP_OFFLINE, "offline: so does the web");
         return 7;
     }
     if (mode == 'o') {
@@ -94,6 +138,8 @@ int tx_main(const tulip_bios_t *b)
         say(wait(b->kv_set("k", "1")) == TULIP_SIGNED_OUT, "signed out: a write says so");
         return 7;
     }
+    n = b->file_read("url", url, sizeof(url) - 1, 0);
+    if (n > 0) web(b);
     say(wait(b->kv_get("nothing")) == 0 && buf[0] == 0, "a key nobody wrote is empty");
     uint32_t t0 = b->millis();
     int32_t t = b->kv_set("k", "[1, \"two\"]");

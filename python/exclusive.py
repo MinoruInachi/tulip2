@@ -511,6 +511,6 @@ def _session(name, polls, psram, scale, wait_ms, out, watch=None):
             img.destroy()                # never under a live program
         surfer.keys()                    # nothing typed in there is ours
         calls.flush()
-        for s in lines + calls.notes:
+        for s in lines + calls.last_words():
             print(s)
         out[0] = code

@@ -4,6 +4,7 @@ calls.tx (tools/tx/calls.c) makes every call and logs what came of it;
 this runs it signed in, signed out and offline against a world_api on
 this machine, and looks at what it left on the disk and the server.
 """
+import http.server
 import json
 import os
 import shutil
@@ -11,6 +12,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 
@@ -25,6 +27,51 @@ with socket.socket() as s:
     PORT = s.getsockname()[1]
 URL = "http://127.0.0.1:%d" % PORT
 work = tempfile.mkdtemp(prefix="tulip_tx_")
+asked = []
+
+
+class Web(http.server.BaseHTTPRequestHandler):
+    """The rest of the internet, as far as calls.tx is concerned."""
+
+    def answer(self, status, body=b"", length=True, **heads):
+        self.send_response(status)
+        for k, v in heads.items():
+            self.send_header(k, v)
+        if length:
+            self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except OSError:
+            pass                                 # it hung up: too much
+
+    def do_GET(self):
+        asked.append(dict(self.headers))
+        if self.path == "/slow":
+            time.sleep(0.5)
+        if self.path in ("/bytes", "/slow"):
+            self.answer(200, b"a\0\xff\nz")
+        elif self.path == "/moved":
+            self.answer(302, Location="/bytes")
+        elif self.path == "/round":
+            self.answer(302, Location="/round")
+        elif self.path.startswith("/huge"):
+            self.answer(200, bytes(3 << 20), length=self.path == "/huge")
+        else:
+            self.answer(404, b"no")
+
+    def do_POST(self):
+        asked.append(dict(self.headers))
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        self.answer(200, self.headers["Content-Type"].encode() + b"\0" + body)
+
+    def log_message(self, *_a):
+        pass
+
+
+web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Web)
+threading.Thread(target=web.serve_forever, daemon=True).start()
+WEB = "http://127.0.0.1:%d" % web.server_port
 srv = subprocess.Popen(
     [sys.executable, "-m", "uvicorn", "world_api:app", "--host", "127.0.0.1",
      "--port", str(PORT)], cwd=os.path.join(ROOT, "server"),
@@ -59,6 +106,7 @@ try:
                                         "password": "a-good-password"})["token"]
     os.makedirs(work + "/home/games/calls")
     shutil.copy(ROOT + "/tools/tx/calls.tx", work + "/home/games/calls.tx")
+    open(work + "/home/games/calls/url", "w").write(WEB)
     open(work + "/home/secret", "w").write("keep out")
     driver = work + "/drive.py"
     open(driver, "w").write('''
@@ -125,7 +173,14 @@ W("DRIVER DONE\\n")
           kv["high_scores"]["value"] == {"callsdriver": 120}, kv)
     check("what it sent as it left arrived", kv.get("parting", {}).get("value")
           is True, kv)
+    check("the web was asked, and told nothing about the person",
+          len(asked) > 15 and token not in str(asked)
+          and "callsdriver" not in str(asked), asked[:1])
+    check("the console says who was asked",
+          "calls.tx contacted 127.0.0.1:%d, 127.0.0.1:1" % web.server_port
+          in out)
 finally:
+    web.shutdown()
     srv.terminate()
     srv.wait()
     shutil.rmtree(work, ignore_errors=True)
