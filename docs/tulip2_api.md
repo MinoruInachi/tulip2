@@ -1645,6 +1645,10 @@ The quickest ways in: the `shaders` app's last row, **your C**, recompiles
 choir. Tulip puts an `examples/` folder in your directory with one of each
 kind.
 
+`friend` writes this kind of C too: ask it for a shader, an oscillator or
+an effect and it puts one in an app. It does not make
+[exclusive apps](#exclusive-apps), which you build on your computer.
+
 It is a small C: 32-bit integers only, no floats, structs or preprocessor.
 [C on the machine](c_cc.md) has the whole language, the function shapes
 and what an oscillator can read from AMY. [`docs/formant`](formant/main.py)

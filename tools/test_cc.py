@@ -498,6 +498,14 @@ else:
     check("closing the program frees its slot", c_cc.osc_stats(1)[0], False)
     synth.release_tag("cctest")
 
+# the C in what Tulip Friend is taught (server/c_guidance.md)
+with open(__file__.rsplit("/", 2)[0] + "/server/c_guidance.md") as f:
+    doc = f.read().split('"""')
+progs = [d for d in doc if d.startswith("\nint ")]
+check("friend's guidance has its three programs", len(progs), 3)
+for src in progs:
+    c_cc.compile(src).close()
+
 print("native" if c_cc.native() else "interpreted")
 if fails:
     print("test_cc: %d FAILED" % len(fails))

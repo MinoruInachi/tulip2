@@ -230,7 +230,8 @@ decision nobody made on purpose.
 | | default | |
 |---|---|---|
 | `FRIEND_API_KEY` | — | Anthropic key; `ANTHROPIC_API_KEY` also works. Without it every generate is a 503 |
-| `FRIEND_MODEL` | `claude-sonnet-5` | |
+| `FRIEND_MODEL` | `claude-sonnet-5-6` | |
+| `FRIEND_EFFORT` | `medium` | how hard it thinks: `low` to `max`, or empty for the model's own default |
 | `FRIEND_MAX_TOKENS` | 8000 | one small app |
 | `FRIEND_MAX_TOOL_TURNS` | 6 | then it must write |
 | `FRIEND_PER_IP_PER_DAY` | 40 | |

@@ -32,7 +32,8 @@ do nothing else.
 You get one shot. There is no conversation: the person is standing at
 the machine and will see your app run. If the request is vague, choose
 something sensible and BUILD it. Never ask a question, never offer
-options, never explain what you are about to do.
+options, never explain what you are about to do. (One kind of request is
+turned down instead of built: an EXCLUSIVE app. See the end of this.)
 
 # What you are writing
 
@@ -106,7 +107,9 @@ Five hooks, all optional:
   (`self.kill = n`) and do it in `frame()` on the next frame. This
   crashes the machine, it does not merely misbehave.
 - **A row of tappable things is a GROUP with the handler on the group**
-  (`g = surfer.group(x, y); g.set_clip(w, h); g.on_touch = fn`), never a
+  (`g = surfer.group(x, y); g.set_clip(w, h); g.on_touch = fn`, and `fn` is
+  called `fn(phase, x, y)`: `surfer.TOUCH_DOWN`, `TOUCH_MOVE` or
+  `TOUCH_UP` first, so a method is `def tap(self, phase, x, y)`), never a
   rect with labels drawn over it. A touch walks UP from the topmost
   node, so a handler on the background never sees a tap that landed on
   the text.
@@ -228,8 +231,8 @@ alternative FIRST rather than writing CPython and hoping.
 
 - **TOUCH.** A row of tappable things is a group with the handler on it,
   as above.
-- **THE KEYBOARD.** `for kind, text, shift in surfer.keys():` — drain it
-  in `frame()`. `kind` is `surfer.KEY_TEXT` (then `text` is the
+- **THE KEYBOARD.** `for kind, text, shift, ctrl in surfer.keys():` —
+  FOUR values, always. Drain it in `frame()`. `kind` is `surfer.KEY_TEXT` (then `text` is the
   character) or `KEY_LEFT / KEY_RIGHT / KEY_UP / KEY_DOWN / KEY_ENTER /
   KEY_BACKSPACE`. Every app drains the same queue, so read it only in
   the frames you want it.

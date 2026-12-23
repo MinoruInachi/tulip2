@@ -1574,7 +1574,11 @@ def landed(r):
         # `while surfer.tick()`"), so show THAT rather than a status.
         why = ""
         try:
-            why = (r.json() or {}).get("detail", "")
+            d = r.json() or {}
+            why = d.get("detail", "")
+            if d.get("declined") and why:
+                say_friend(why)      # an answer, not a failure
+                return
         except Exception:
             why = r.text[:120] if r.text else ""
         if why == "timed out":

@@ -786,6 +786,35 @@ check("...and enough of it for the traceback the client sends",
       friend_api.MAX_REPAIR_CHARS >= 2000 + 200,
       str(friend_api.MAX_REPAIR_CHARS))
 
+def _c(body):
+    return _ex.replace("    int ph = p[P_PHASE];", body
+                       + "\n    int ph = p[P_PHASE];")
+
+
+print("\n== C in an app, and the exclusive apps it turns down")
+_cg = friend_api.c_guidance()
+_ex = max(re.findall(r"```python\n(.*?)```", _cg, re.S), key=len, default="")
+check("the C guidance reaches the prompt", "CANNOT:" in _cg and _ex)
+check("...and its example is an app this server would send",
+      friend_api.validate(_ex)[0], friend_api.validate(_ex)[1])
+for _bad, _say in (("while (1) { break; }", "`break`"),
+                   ("float x;", "`float`"),
+                   ("static int line[N * 2];", "one number"),
+                   ("static int n = 3;", "initialises")):
+    check("C the Tulip would refuse is sent back: %s" % _bad,
+          _say in friend_api.validate(_c("    " + _bad))[1],
+          friend_api.validate(_c("    " + _bad)))
+check("...but not in a comment, an index or an ordinary app",
+      friend_api.validate(_c("    // break, float\n    int q = p[4 * 2];"))[0]
+      and friend_api.bad_c('import ui\nX = "int f() { break; }"') == "")
+check("a CANNOT answer is a refusal, in the characters a Tulip draws",
+      friend_api.declined("CANNOT: I can\u2019t make\nexclusive apps \u2014 sorry")
+      == "I can't make exclusive apps - sorry")
+check("an answer with code in it is not one",
+      friend_api.declined("CANNOT: x\n```python\nimport ui\n```") == ""
+      and friend_api.declined("import ui  # CANNOT: x") == ""
+      and friend_api.declined("") == "")
+
 print()
 if bad:
     sys.exit("FAILED: %d\n  %s" % (len(bad), "\n  ".join(bad)))

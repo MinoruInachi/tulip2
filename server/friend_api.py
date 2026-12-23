@@ -38,7 +38,7 @@ import urllib.request
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -70,7 +70,7 @@ def _key() -> str:
 
 
 API_KEY = _key()
-MODEL = os.getenv("FRIEND_MODEL", "claude-sonnet-5")
+MODEL = os.getenv("FRIEND_MODEL", "claude-sonnet-5-6")
 # AN APP CAN OUTGROW ONE ANSWER, and 8000 was not enough for the apps
 # people are now building. `trippy` is 379 lines and the protocol asks
 # for the WHOLE file every turn, so a one-line change cost a full
@@ -103,6 +103,11 @@ MODEL = os.getenv("FRIEND_MODEL", "claude-sonnet-5")
 # complete and valid 3/3, in 256 characters. Hence `edits=want_edits` on
 # the re-ask below; the budget was never the lever.
 MAX_TOKENS = int(os.getenv("FRIEND_MAX_TOKENS", "16000"))
+# low / medium / high / xhigh / max, or empty for the model's own default
+# (high on Sonnet 5, medium on Sonnet 5.6). Medium was compared with high
+# on twelve requests, 2026-12-23: as good, a third quicker and a fifth
+# cheaper.
+EFFORT = os.getenv("FRIEND_EFFORT", "medium")
 # Over this many lines, an existing file is CHANGED rather than
 # rewritten. Under it, a whole-file rewrite is small enough that the
 # edit protocol's one failure mode — a SEARCH block that does not match
@@ -521,6 +526,8 @@ KNOWN = {
     "random", "sys", "os", "gc", "json", "struct", "array", "micropython",
     # the app's own pictures, and the animated-PNG format under it
     "art", "anim",
+    # the C compiler on the machine (c_guidance.md)
+    "cc", "c_cc",
     # NOT "assets". It was here when the server wrote an assets.py of
     # PNG byte literals beside the app; nothing writes one now, so
     # `import assets` is an ImportError on the first frame. An app
@@ -630,6 +637,49 @@ def unguarded_init(code: str) -> bool:
     return False
 
 
+_C_WORDS = re.compile(r"\b(float|double|struct|break|continue|switch|goto|"
+                      r"unsigned|long|do)\b|#\s*(define|include)")
+_C_SIZED = re.compile(r"\b(?:int|short|char)\s+\w+\s*\[[^\]]*[-+*/<][^\]]*\]")
+_C_PRESET = re.compile(r"\bstatic\s+(?:int|short|char)\s+\w+[^;(]*=")
+
+
+def bad_c(code: str) -> str:
+    """What the Tulip's C compiler would refuse in this app's C, or "".
+
+    The compiler is on the Tulip and not here, so this is only what a
+    model reaches for out of habit, told to c_guidance.md and written
+    anyway: a `break` in a mandelbrot was the first."""
+    if not imported(code) & {"cc", "c_cc"}:
+        return ""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return ""
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)
+                and re.search(r"\b(?:int|void)\s+\w+\s*\([^)]*\)\s*\{",
+                              node.value)):
+            continue
+        src = re.sub(r"//[^\n]*|/\*.*?\*/", " ", node.value, flags=re.S)
+        m = _C_WORDS.search(src)
+        if m:
+            word = " ".join(m.group(0).split())
+            return ("its C uses `%s`, which the C compiler on the Tulip does "
+                    "not have. It is integers only, and has no float, struct, "
+                    "break, continue, switch, do, unsigned, long or #define. "
+                    "End a loop with its condition, and use fixed point for "
+                    "fractions" % word)
+        m = _C_SIZED.search(src)
+        if m:
+            return ("its C declares `%s`: an array's size has to be one "
+                    "number or one enum name, not a sum" % m.group(0))
+        m = _C_PRESET.search(src)
+        if m:
+            return ("its C initialises a static (`%s`). They start at zero "
+                    "and cannot be given a value" % m.group(0).strip())
+    return ""
+
+
 def validate(code: str, also: set[str] | None = None) -> tuple[bool, str]:
     """`also` is what the app being CHANGED already imported.
 
@@ -734,6 +784,9 @@ def validate(code: str, also: set[str] | None = None) -> tuple[bool, str]:
     if unknown:
         return False, ("it imports %s, which this MicroPython does not have"
                        % ", ".join(unknown))
+    why = bad_c(code)
+    if why:
+        return False, why
     return True, ""
 
 
@@ -878,6 +931,36 @@ def amy_guidance() -> str:
             "patterns over what you already believe:\n\n" + body + "\n")
 
 
+def c_guidance() -> str:
+    """C inside an app, and the one kind of app friend turns down.
+    amy_guidance()'s loading rules and reasons."""
+    try:
+        text = (HERE / "c_guidance.md").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    body = text.split("\n---\n", 1)[-1].strip()
+    if not body:
+        return ""
+    return "\n\nC, AND EXCLUSIVE APPS:\n\n" + body + "\n"
+
+
+def declined(raw: str) -> str:
+    """The sentence of a `CANNOT:` answer, or "" for any other.
+
+    Only when it is the WHOLE answer: one with a code block in it is an
+    app, whatever else it says, and judged as one."""
+    m = re.match(r"\s*\**CANNOT:\**\s*(.+)", raw or "", re.S)
+    if not m or "```" in raw:
+        return ""
+    said = " ".join(m.group(1).split())
+    for fancy, plain in (("\u2019", "'"), ("\u2018", "'"), ("\u201c", '"'),
+                         ("\u201d", '"'), ("\u2014", "-"), ("\u2013", "-")):
+        said = said.replace(fancy, plain)
+    # drawn on a Tulip, whose faces are Latin-1
+    said = said.encode("latin-1", "ignore").decode("latin-1")
+    return said if len(said) <= 400 else said[:397] + "..."
+
+
 # The last few failures reported by real machines, newest last. In
 # MEMORY on purpose: this is evidence to read while deciding what to
 # write into pitfalls.md, not a record to keep. Railway's own log has
@@ -894,6 +977,7 @@ def generate(request_text: str, app_name: str,
 
     client = anthropic.Anthropic(api_key=API_KEY)
     system_text = (prompt_mod.SYSTEM + pitfalls() + amy_guidance()
+                   + c_guidance()
                    + reference.TOOL_GUIDANCE + assets.GUIDANCE)
     system = [{"type": "text", "text": system_text,
                "cache_control": {"type": "ephemeral"}}]
@@ -925,8 +1009,16 @@ def generate(request_text: str, app_name: str,
         _roll_cache(messages)
         kw: dict[str, Any] = dict(model=MODEL, max_tokens=MAX_TOKENS,
                                   system=system, messages=messages)
-        if use_tools:
-            kw["tools"] = TOOLS
+        # THE TOOLS ARE ALWAYS SENT, and switched off rather than left
+        # out. They are part of what the model's thinking blocks are tied
+        # to, so a call without them is a 400 on Sonnet 5.5 and later once
+        # it has thought; and they come first in the cached prefix, so
+        # leaving them out also paid for the whole system prompt again.
+        kw["tools"] = TOOLS
+        if not use_tools:
+            kw["tool_choice"] = {"type": "none"}
+        if EFFORT:
+            kw["output_config"] = {"effort": EFFORT}
         r = client.messages.create(**kw)
         u = getattr(r, "usage", None)
         totals["in"] += getattr(u, "input_tokens", 0) or 0
@@ -1023,6 +1115,17 @@ def generate(request_text: str, app_name: str,
         raw = "".join(b.text for b in resp.content
                       if getattr(b, "type", "") == "text")
         stop = getattr(resp, "stop_reason", "")
+
+    # TURNED DOWN, and that is an answer: no retry, no art round. An
+    # exclusive app is built on a computer, and asking the model again
+    # would only talk it into writing something else and calling it one.
+    cannot = declined(raw)
+    if cannot:
+        print("[friend] %s declined: %s" % (app_name, cannot), flush=True)
+        return {"ok": False, "why": cannot, "declined": True, "files": {},
+                "sent": framed, "binaries": {}, "note": "", "assets": [],
+                "problems": [], "tool_calls": tool_calls, "raw_code": "",
+                "answer": raw, "stop": stop, "edits": "", "tokens": totals}
 
     code, manifest, note, edit_why = resolve_answer(raw, base, want_edits)
     # WHAT THE MODEL ACTUALLY SENT, kept for the dashboard. `code` is
@@ -1794,7 +1897,7 @@ def do_stop(body: dict) -> dict:
 
 
 @app.post("/api/friend/generate")
-def do_generate(body: GenerateRequest, request: Request) -> dict:
+def do_generate(body: GenerateRequest, request: Request):
     if not API_KEY:
         raise HTTPException(status_code=503,
                             detail="Tulip Friend is not configured here")
@@ -1916,6 +2019,14 @@ def do_generate(body: GenerateRequest, request: Request) -> dict:
                     sent=result.get("sent"),
                     answer=result.get("answer"), stop=result.get("stop"))
 
+    if result.get("declined"):
+        # STILL A 422 WITH A `detail`: every Tulip already out there
+        # prints that sentence ("no luck: I can't make..."), where a 200
+        # with no files reads "nothing came back". `declined` is for the
+        # ones that know to say it as friend talking.
+        return JSONResponse(status_code=422,
+                            content={"detail": result["why"],
+                                     "declined": True})
     if not result["ok"]:
         raise HTTPException(status_code=422,
                             detail="Could not write that one: %s"
