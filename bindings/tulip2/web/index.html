@@ -891,18 +891,45 @@
   // SDL must not see the V: it would call preventDefault on the ctrl
   // form, which cancels the paste, and on a Mac the V's keyup never
   // comes while cmd is down, so it would be held for ever. Hence the
-  // capture phase, which runs before SDL's listeners on the window.
+  // capture phase, which runs before SDL's listeners on the window. The
+  // KEYPRESS as well: Safari sends one for cmd-V, and SDL types it.
+  //
+  // AND SAFARI ONLY PASTES INTO A TEXT FIELD. With the canvas focused
+  // there is no paste event at all, so the chord moves the focus to a
+  // field of our own for as long as the paste takes.
   const pasting = () => {
-    addEventListener("keydown", (e) => {
-      if (e.code !== "KeyV" && e.key !== "v" && e.key !== "V") return;
-      if (e.metaKey || (e.ctrlKey && e.shiftKey)) e.stopImmediatePropagation();
-    }, true);
-    // Safari offers paste outside a text field only if this is claimed
-    addEventListener("beforepaste", (e) => e.preventDefault());
+    const field = document.createElement("textarea");
+    field.setAttribute("aria-hidden", "true");
+    field.tabIndex = -1;
+    field.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;" +
+      "opacity:0;pointer-events:none;border:0;padding:0;font-size:16px";
+    document.body.appendChild(field);
+    let back = null, timer = 0;
+    const restore = () => {
+      clearTimeout(timer);
+      field.value = "";
+      if (back && document.activeElement === field) back.focus();
+      back = null;
+    };
+    for (const type of ["keydown", "keypress"])
+      addEventListener(type, (e) => {
+        if (e.code !== "KeyV" && e.key !== "v" && e.key !== "V") return;
+        if (!e.metaKey && !(e.ctrlKey && e.shiftKey)) return;
+        e.stopImmediatePropagation();
+        if (type !== "keydown") return;
+        const at = document.activeElement;
+        if (at !== field && at.tagName !== "TEXTAREA") {
+          back = at === document.body ? canvas : at;
+          field.focus({ preventScroll: true });
+        }
+        clearTimeout(timer);
+        timer = setTimeout(restore, 500);    // nothing on the clipboard
+      }, true);
     addEventListener("paste", (e) => {
       const text = e.clipboardData && e.clipboardData.getData("text/plain");
-      if (!text) return;
       e.preventDefault();
+      restore();
+      if (!text) return;
       globalThis.__tulip_paste = text;
       run("import tulip; tulip.paste()");
     });
