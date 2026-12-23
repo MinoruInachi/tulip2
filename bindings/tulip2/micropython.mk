@@ -211,25 +211,24 @@ SRC_USERMOD_C += $(TULIP2_DIR)/drivers/midi_web.c
 
 # ---- AMY in the browser ------------------------------------------
 #
-# The same sources the desktop compiles, on miniaudio's WEB AUDIO
-# backend. Three things had to be true for this to fit tulip2's web
-# variant, and all three were checked rather than hoped:
+# The same sources the desktop compiles, with drivers/amy_web.c in
+# miniaudio's place. Three things had to be true for this to fit tulip2's
+# web variant, and all three were checked rather than hoped:
 #
-#  * NO AudioWorklets. amy's own web build sets MA_ENABLE_AUDIO_WORKLETS
-#    with -sAUDIO_WORKLET=1 -sWASM_WORKERS=1, and WASM_WORKERS means
+#  * AMY RENDERS ON THE MAIN THREAD and an AudioWorklet plays what it is
+#    posted. amy's own web build renders inside the worklet, with
+#    -sAUDIO_WORKLET=1 -sWASM_WORKERS=1, and WASM_WORKERS means
 #    SharedArrayBuffer, which means the page must be served with COOP and
-#    COEP headers. Leaving the define off puts miniaudio on its
-#    ScriptProcessorNode path instead: deprecated, main-thread, and
-#    needing none of that. Worklets are the upgrade, not the entry fee.
+#    COEP headers. Posting finished samples needs none of that.
 #  * NO ASYNCIFY. amy's Makefile passes it, but nothing in amy/src calls
 #    emscripten_sleep — it is miniaudio's device init that wants it, and
-#    the ScriptProcessor path does not. tulip2's variant has ASYNCIFY off
+#    that is not used here. tulip2's variant has ASYNCIFY off
 #    deliberately (a suspend inside the VM wedges it), so this had to be
 #    true and it is.
 #  * NO second main loop. amy_live_start_web() installs
 #    emscripten_set_main_loop(main_loop__em), which would fight tulip's
 #    rAF-driven tulip.frame(). main_loop__em is a three-line pump, so
-#    drivers/amy_web.c calls miniaudio_start() itself and does that work
+#    drivers/amy_web.c opens the output itself and does that work
 #    from tulip's own tick.
 # amy itself is the PRE-BUILT ARCHIVE (tulip2's Makefile builds it with
 # emcc's own flags -- see the long note there for why it cannot be a

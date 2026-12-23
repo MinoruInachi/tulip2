@@ -43,6 +43,7 @@ static struct {
     uint32_t in_r;                      /* the program's */
     volatile int in_on;
     int hooked, was_on;
+    int dry;                            /* blocks since it last had any */
     void (*prev)(uint16_t, SAMPLE *, uint16_t);
 } XA;
 
@@ -62,6 +63,7 @@ static void xa_hook(uint16_t bus, SAMPLE *buf, uint16_t len)
             have = __atomic_load_n(&XA.out_w, __ATOMIC_ACQUIRE) - r;
         if (have > AMY_BLOCK_SIZE)
             have = AMY_BLOCK_SIZE;
+        XA.dry = have ? 0 : XA.dry + 1;
         /* what there is, then silence: AMY plays this block again and
          * again until somebody changes it, so it is never left alone */
         for (uint32_t i = 0; i < AMY_BLOCK_SIZE; i++) {
@@ -114,6 +116,16 @@ static uint32_t xa_queued(void)
     return XA.out_w - __atomic_load_n(&XA.out_r, __ATOMIC_ACQUIRE);
 }
 
+/* For a host that renders AHEAD (amy_web.c): would the next block be a
+ * gap in what the program is playing? Only for a few blocks, since a
+ * program that has stopped writing is quiet on purpose and must not hold
+ * the rest of AMY back. */
+int tulip_exec_audio_starved(void);
+int tulip_exec_audio_starved(void)
+{
+    return tulip_exec_audio_on && XA.dry < 16 && xa_queued() < AMY_BLOCK_SIZE;
+}
+
 /* -> how many frames were taken; never waits. */
 static int32_t xa_write(const int16_t *src, int32_t n)
 {
@@ -124,6 +136,7 @@ static int32_t xa_write(const int16_t *src, int32_t n)
             return 0;
         xa_install();
         XA.out_w = XA.out_r;
+        XA.dry = 0;
         /* TIMES TEN, and the ten is AMY's: every bus is scaled by 0.1 on
          * the way out, headroom for oscillators that sum. This makes the
          * program's full scale full scale (usb_gadget.c does the same). */

@@ -1150,10 +1150,10 @@ WEB_CFLAGS_EXTRA := -std=gnu11 -Wno-macro-redefined -Wno-gnu-folding-constant \
 # override would not save the scan.
 #
 # An archive is compiled on our terms and merely linked, so none of that
-# applies. NO MA_ENABLE_AUDIO_WORKLETS: that would want -sAUDIO_WORKLET
-# -sWASM_WORKERS, hence SharedArrayBuffer, hence COOP/COEP headers on
-# whatever serves the page. Without it miniaudio takes its
-# ScriptProcessorNode path, which needs none of that.
+# applies. NO MA_ENABLE_AUDIO_WORKLETS: miniaudio is not the output here.
+# drivers/amy_web.c renders on the main thread and posts the samples to a
+# worklet of its own, which needs no SharedArrayBuffer and so no COOP/COEP
+# headers on whatever serves the page.
 AMY_WEB_LIB := build/libamy_web.a
 AMY_WEB_SRC := $(addprefix $(AMY)/src/, amy.c api.c algorithms.c custom.c \
 	patches.c instrument.c amy_midi.c parse.c delay.c envelope.c \
@@ -1307,8 +1307,8 @@ web-run: web
 # build step there.
 #
 # NO COOP/COEP HEADERS, unlike tulipcc's page, and that is deliberate:
-# this build takes miniaudio's ScriptProcessorNode path precisely so it
-# needs no SharedArrayBuffer (see drivers/amy_web.c), which is what those
+# this build renders AMY on the main thread precisely so it needs no
+# SharedArrayBuffer (see drivers/amy_web.c), which is what those
 # headers exist to unlock. The only header that matters is the wasm's
 # content type, and the immutable cache on it — it is 8 MB and it only
 # changes when this repo does.
@@ -1339,6 +1339,13 @@ web-deploy: web
 test-web: web
 	node tools/test_web.mjs
 .PHONY: test-web
+
+# Does the web build's sound have holes in it? Records what reaches the
+# speakers under gamma9001 and strings.tx, at full speed and with the page
+# slowed 4x (a phone), side by side. A bench: it prints, it does not fail.
+bench-web-audio:
+	node tools/bench_web_audio.mjs & node tools/bench_web_audio.mjs --slow 4; wait
+.PHONY: bench-web-audio
 
 # ---- esp32-p4 / esp32-p4x: MicroPython esp32 port, TULIP_P4* boards ----
 #

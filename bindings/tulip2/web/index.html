@@ -674,9 +674,8 @@
     inSel.onchange = () => run("import c_midi; c_midi.select(0, " + inSel.value + ")");
     outSel.onchange = () => run("import c_midi; c_midi.select(1, " + outSel.value + ")");
 
-    // The mic. This runs inside the change event on purpose — a duplex
-    // device opened outside a gesture is refused, and miniaudio's refusal
-    // path is exit(1), which takes the tab's VM with it.
+    // The mic. This runs inside the change event on purpose: a browser
+    // refuses a microphone nobody asked for with a gesture.
     const audio = document.getElementById("audio-in");
     audio.onchange = () => {
       run("import c_amy; c_amy.audio_in(" + (audio.checked ? "1" : "0") + ")");

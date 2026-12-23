@@ -1,35 +1,37 @@
-/* AMY in the browser: the same synth, on miniaudio's Web Audio backend.
+/* AMY in the browser: the same synth, played through Web Audio.
  *
  * The third c_amy — drivers/amy_p4.c drives I2S on the device,
- * drivers/amy_desktop.c drives miniaudio on a laptop, and this drives
- * miniaudio in a tab. The Python surface is the same one, because
+ * drivers/amy_desktop.c drives miniaudio on a laptop, and this drives an
+ * AudioContext in a tab. The Python surface is the same one, because
  * python/synth.py and python/midi.py are written against it and neither
  * should learn which target it is on.
  *
  * THREE THINGS ARE DELIBERATELY DIFFERENT FROM amy's OWN WEB BUILD, and
  * each is a constraint tulip2's variant imposes rather than a preference:
  *
- * 1. NO AUDIOWORKLETS. amy's Makefile builds with
- *    MA_ENABLE_AUDIO_WORKLETS + -sAUDIO_WORKLET=1 -sWASM_WORKERS=1.
- *    WASM_WORKERS means SharedArrayBuffer, which means the page must be
- *    served with COOP and COEP headers — a deployment constraint, not a
- *    code one, and one that breaks a plain `python3 -m http.server`.
- *    Without the define miniaudio takes its ScriptProcessorNode path,
- *    which needs none of that. It is deprecated and it runs on the main
- *    thread, so it will glitch under load where a worklet would not.
- *    That is the trade: this works everywhere today; worklets are the
- *    upgrade when the page can carry the headers.
+ * 1. AMY RENDERS ON THE MAIN THREAD, AHEAD OF TIME, and an AudioWorklet
+ *    only PLAYS what it is sent. amy's own build renders inside the
+ *    worklet, which needs -sWASM_WORKERS=1, hence SharedArrayBuffer,
+ *    hence COOP and COEP headers on whatever serves the page. Posting
+ *    samples to a worklet needs none of that.
+ *
+ *    This was miniaudio's ScriptProcessorNode, and it CRACKLED. That
+ *    path was asked for AMY's 64-sample block and gave its minimum, 256:
+ *    5.3 ms of sound per callback, on the thread that also draws the
+ *    frame. Any frame longer than that was a missed buffer, and Chrome
+ *    plays the OLD one again rather than going quiet. Measured with
+ *    tools/bench_web_audio.mjs. See the queue below.
  *
  * 2. NO ASYNCIFY. tulip2's web variant has it off deliberately — a
  *    suspend inside the VM wedges it — and amy needs it only for
- *    miniaudio's worklet init, which the path above does not use.
+ *    miniaudio's worklet init, which is not used here.
  *
  * 3. NO emscripten_set_main_loop. amy_live_start_web() installs one, and
  *    it would fight tulip's rAF-driven tulip.frame(): two loops, one
  *    canvas. What that loop actually does is three lines (replay
  *    sequencer ticks to the page hook, flush outgoing MIDI clock, read
- *    CV globals), so start() does miniaudio's part and c_amy.pump()
- *    does the rest from tulip's own tick.
+ *    CV globals), so start() opens the output and c_amy.pump() does
+ *    the rest from tulip's own tick.
  *
  * AND THE BROWSER WILL NOT MAKE A SOUND UNTIL A HUMAN CLICKS. An
  * AudioContext created without a user gesture starts suspended, which is
@@ -64,14 +66,14 @@
  * to avoid, so they are simply not linked here and the build fails on
  * undefined symbols.
  *
- * On the ScriptProcessorNode path there is no second thread: the audio
- * callback, the VM and tulip's frame loop are all the browser's one
- * thread, and a mutex between a thread and itself protects nothing. So
+ * Here AMY only ever runs on the main thread: the render, the VM and
+ * tulip's frame loop are all the browser's one thread (the worklet is
+ * handed finished samples and never enters the wasm), and a mutex between a thread and itself protects nothing. So
  * these are no-ops, and they are CORRECT no-ops rather than a papering
  * over — the invariant amy's lock defends (only one writer in the delta
  * queue at a time) is already guaranteed by the platform.
  *
- * The day this build moves to worklets, DELETE THESE. They would then be
+ * The day AMY renders INSIDE a worklet, DELETE THESE. They would then be
  * silently wrong in the worst way: a data race in the audio path.
  */
 bool emscripten_lock_busyspin_wait_acquire(volatile uint32_t *lock,
@@ -107,47 +109,211 @@ static bool web_audio_in;
 extern const int16_t gamma9001_pcm_data[];
 #endif
 
-/* miniaudio's own entry points, from amy/src/libminiaudio-audio.c. */
-void miniaudio_start(void);
-void miniaudio_deinit(void);
+/* ------------------------------------------------------------------
+ * The output: AMY rendered ahead, and a queue the audio thread drains.
+ *
+ * `target` is how many frames are kept in front of the speakers, and it
+ * is the whole trade: a main thread busy for longer than that is a hole,
+ * and every note is that much later. 2048 is 43 ms, two and a half frames
+ * at 60 Hz. A machine that runs dry twice in five seconds is given more,
+ * up to 6144; one long stall (an app being imported) is not evidence of a
+ * slow machine and changes nothing. A clean minute gives a step back.
+ *
+ * What asks for more is the WORKLET, a message every 512 frames played,
+ * so a tab in the background goes on sounding with its frame loop asleep.
+ *
+ * Where there is no AudioWorklet (a page on plain http that is not
+ * localhost), the same queue is drained by a ScriptProcessorNode with a
+ * buffer big enough to survive a frame.
+ */
+extern output_sample_type *amy_in_block;
+int tulip_exec_audio_starved(void);          /* exec.c */
 
-/* Is the page's AudioContext actually running? Created without a user
- * gesture it exists but is SUSPENDED, and every render is silently
- * dropped — which looks exactly like a synth that is not working. */
-/* Where miniaudio actually keeps the AudioContext, which took a look at
- * the live object to find: it tracks DEVICES (globalThis.miniaudio.devices),
- * each with a .webaudio AudioContext. There is no `contexts` list and no
- * get_context() — guessing at those reported "no context" while audio was
- * perfectly well set up. */
-EM_JS(int, amy_web_audio_running, (void), {
-    var ma = globalThis.miniaudio;
-    if (!ma || !ma.devices) {
-        return -1;
-    }
-    for (var i = 0; i < ma.devices.length; i++) {
-        var d = ma.devices[i];
-        if (d && d.webaudio) {
-            globalThis.__tulip_audio_ctx = d.webaudio;
-            return d.webaudio.state === "running" ? 1 : 0;
+#define WEB_RENDER_MAX 2048                  /* frames in one go */
+#define WEB_IN_RING    8192                  /* the microphone, frames */
+static float web_out[WEB_RENDER_MAX * AMY_NCHANS];
+static float web_in[WEB_IN_RING];
+static uint32_t web_in_w, web_in_r;
+
+/* Render up to `frames` into web_out, `queued` being what is already
+ * waiting to be heard. -> frames rendered. */
+EMSCRIPTEN_KEEPALIVE int tulip_web_render(int frames, int queued)
+{
+    int done = 0;
+    if (!amy_running)
+        return 0;
+    if (frames > WEB_RENDER_MAX)
+        frames = WEB_RENDER_MAX;
+    while (done + AMY_BLOCK_SIZE <= frames) {
+        /* an exclusive program makes its samples a frame at a time; while
+         * there is still sound in hand, wait for it rather than render
+         * the gap (exec_audio.h) */
+        if (queued + done > 768 && tulip_exec_audio_starved())
+            break;
+        bool mic = web_audio_in && web_in_w - web_in_r >= AMY_BLOCK_SIZE;
+        for (int i = 0; i < AMY_BLOCK_SIZE; i++) {
+            float v = mic ? web_in[(web_in_r + i) % WEB_IN_RING] : 0.0f;
+            v = v > 1.0f ? 1.0f : v < -1.0f ? -1.0f : v;
+            for (int c = 0; c < AMY_NCHANS; c++)
+                amy_in_block[i * AMY_NCHANS + c] = (int16_t)(v * 32767.0f);
         }
+        if (mic)
+            web_in_r += AMY_BLOCK_SIZE;
+        const int16_t *b = amy_simple_fill_buffer();
+        for (int i = 0; i < AMY_BLOCK_SIZE * AMY_NCHANS; i++)
+            web_out[done * AMY_NCHANS + i] = b[i] / 32768.0f;
+        done += AMY_BLOCK_SIZE;
     }
-    return -1;                         /* no device open yet */
+    return done;
+}
+
+/* One mono sample from the microphone; too far behind and the oldest go. */
+EMSCRIPTEN_KEEPALIVE void tulip_web_mic(float v)
+{
+    web_in[web_in_w++ % WEB_IN_RING] = v;
+    if (web_in_w - web_in_r > WEB_IN_RING / 2)
+        web_in_r = web_in_w - WEB_IN_RING / 4;
+}
+
+EM_JS(void, web_audio_open, (int rate, float *out, int most), {
+    var BASE = 2048, TOP = 6144;
+    var ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: rate });
+    var A = globalThis.__tulip_audio = {
+        ctx: ctx, node: null, mic: null, target: BASE,
+        sent: 0, played: 0, dry: 0, dryAt: -1e9, calmAt: 0
+    };
+    A.stats = function () {
+        return { target: A.target, dry: A.dry, queued: A.sent - A.played,
+                 worklet: !!(A.node && A.node.port) };
+    };
+    A.fill = function (put) {
+        while (true) {
+            var queued = A.sent - A.played;
+            var want = Math.min(A.target - queued, most);
+            if (want <= 0) return;
+            var n = _tulip_web_render(want, queued);
+            if (n <= 0) return;
+            A.sent += n;
+            put(HEAPF32.slice(out >> 2, (out >> 2) + n * 2));
+            if (want === most) return;      /* leave the frame loop a turn */
+        }
+    };
+    A.ranDry = function () {
+        var now = performance.now();
+        A.dry++;
+        if (now - A.dryAt < 5000) A.target = Math.min(A.target + 1024, TOP);
+        A.dryAt = A.calmAt = now;
+    };
+    A.calm = function () {
+        if (A.target > BASE && performance.now() - A.calmAt > 60000) {
+            A.target -= 1024;
+            A.calmAt = performance.now();
+        }
+    };
+
+    /* the queue itself, stereo and interleaved. Shared by both nodes. */
+    var Queue = "(class { constructor() { this.q = []; this.at = 0; this.live = false; }" +
+        " take(L, R) { let i = 0; const n = L.length;" +
+        "  while (i < n && this.q.length) { const b = this.q[0];" +
+        "   while (i < n && this.at < b.length) { L[i] = b[this.at++]; R[i++] = b[this.at++]; }" +
+        "   if (this.at >= b.length) { this.q.shift(); this.at = 0; } }" +
+        "  for (let k = i; k < n; k++) L[k] = R[k] = 0;" +
+        "  return i; } })";
+
+    if (ctx.audioWorklet) {
+        var src = "const Queue = " + Queue + ";" +
+            "registerProcessor('tulip-out', class extends AudioWorkletProcessor {" +
+            " constructor() { super(); this.s = new Queue(); this.n = 0; this.played = 0; this.dry = 0; this.live = false;" +
+            "  this.port.onmessage = (e) => { this.s.q.push(e.data); }; }" +
+            " process(_i, o) { const c = o[0], got = this.s.take(c[0], c[1] || c[0]);" +
+            "  this.played += got;" +
+            "  if (got === c[0].length) this.live = true;" +
+            "  else if (this.live) { this.live = false; this.dry = 1; }" +
+            "  if (++this.n >= 4) { this.port.postMessage([this.played, this.dry]); this.n = 0; this.dry = 0; }" +
+            "  return true; } });" +
+            "registerProcessor('tulip-mic', class extends AudioWorkletProcessor {" +
+            " process(i) { if (i[0][0]) this.port.postMessage(i[0][0].slice()); return true; } });";
+        A.url = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
+        ctx.audioWorklet.addModule(A.url).then(function () {
+            var node = A.node = new AudioWorkletNode(ctx, "tulip-out",
+                { numberOfInputs: 0, outputChannelCount: [2] });
+            var put = function (b) { node.port.postMessage(b, [b.buffer]); };
+            node.port.onmessage = function (e) {
+                A.played = e.data[0];
+                if (e.data[1]) A.ranDry(); else A.calm();
+                A.fill(put);
+            };
+            node.connect(ctx.destination);
+            A.fill(put);
+        }).catch(function (e) { console.warn("tulip: no audio output: " + e); });
+    } else {
+        var Q = (0, eval)(Queue), s = new Q();
+        var node = A.node = ctx.createScriptProcessor(2048, 0, 2);
+        var put = function (b) { s.q.push(b); };
+        node.onaudioprocess = function (e) {
+            A.fill(put);
+            A.played += s.take(e.outputBuffer.getChannelData(0),
+                               e.outputBuffer.getChannelData(1));
+        };
+        node.connect(ctx.destination);
+    }
 });
 
-/* Nudge a suspended context. An AudioContext made outside a user gesture
- * starts suspended and every render is silently dropped, so the host page
- * calls this on the first click or keypress. */
-EM_JS(void, amy_web_audio_resume, (void), {
-    var ma = globalThis.miniaudio;
-    if (!ma || !ma.devices) {
+/* The microphone, on a context of its own at whatever rate the hardware
+ * has (Firefox will not join a microphone to a context at another rate),
+ * brought to AMY's by linear interpolation. The output is not touched. */
+EM_JS(void, web_audio_mic, (int on), {
+    var A = globalThis.__tulip_audio;
+    if (!A) return;
+    if (A.mic) {
+        var old = A.mic;
+        A.mic = null;
+        old.off = true;
+        if (old.stream) old.stream.getTracks().forEach(function (t) { t.stop(); });
+        old.ctx.close();
+    }
+    if (!on) return;
+    if (!A.url || !navigator.mediaDevices) {
+        console.warn("tulip: no audio input on this page");
         return;
     }
-    for (var i = 0; i < ma.devices.length; i++) {
-        var d = ma.devices[i];
-        if (d && d.webaudio) {
-            try { d.webaudio.resume(); } catch (e) { }
-        }
-    }
+    var M = A.mic = { ctx: new AudioContext(), stream: null, off: false };
+    Promise.all([navigator.mediaDevices.getUserMedia({ audio: true, video: false }),
+                 M.ctx.audioWorklet.addModule(A.url)]).then(function (r) {
+        M.stream = r[0];
+        if (M.off) { r[0].getTracks().forEach(function (t) { t.stop(); }); return; }
+        var node = M.node = new AudioWorkletNode(M.ctx, "tulip-mic", { numberOfOutputs: 0 });
+        var step = M.ctx.sampleRate / A.ctx.sampleRate, at = 0, last = 0;
+        node.port.onmessage = function (e) {
+            var x = e.data, n = x.length;       /* at: 0 is `last`, 1 is x[0] */
+            for (; at < n; at += step) {
+                var i = Math.floor(at), a = i ? x[i - 1] : last;
+                _tulip_web_mic(a + (x[i] - a) * (at - i));
+            }
+            at -= n;
+            last = x[n - 1];
+        };
+        M.src = M.ctx.createMediaStreamSource(r[0]);
+        M.src.connect(node);
+        M.ctx.resume();
+    }).catch(function (e) { console.warn("tulip: no audio input: " + e); });
+});
+
+/* Is the page's AudioContext actually running? Created without a user
+ * gesture it exists but is SUSPENDED and plays nothing, which looks
+ * exactly like a synth that is not working. */
+EM_JS(int, amy_web_audio_running, (void), {
+    var A = globalThis.__tulip_audio;
+    if (!A) return -1;
+    globalThis.__tulip_audio_ctx = A.ctx;
+    return A.ctx.state === "running" ? 1 : 0;
+});
+
+/* Nudge a suspended context: the host page calls this on the first click
+ * or keypress. */
+EM_JS(void, amy_web_audio_resume, (void), {
+    var A = globalThis.__tulip_audio;
+    if (A) A.ctx.resume().catch(function () { });
 });
 
 static bool web_amy_start(void)
@@ -191,8 +357,9 @@ static bool web_amy_start(void)
 #ifdef GAMMA9001
     amy_set_gamma9001_pcm(gamma9001_pcm_data);
 #endif
-    miniaudio_start();
+    amy_global.running = 1;
     amy_running = true;
+    web_audio_open(AMY_SAMPLE_RATE, web_out, WEB_RENDER_MAX);
     return true;
 }
 
@@ -252,26 +419,12 @@ static mp_obj_t c_amy_resume(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_resume_obj, c_amy_resume);
 
-/* c_amy.audio_in(on) — open the device duplex or playback-only.
- *
- * miniaudio decides playback-vs-duplex when the DEVICE is created, so
- * this cannot be a flag flip: the device has to be torn down and made
- * again. amy ships `amy_live_start_web_audioin()` which does exactly
- * that, and we do not call it for the reason at the top of this file —
- * it also installs an emscripten main loop that would fight tulip's own.
- * So this is its body without that line.
- *
- * `amy_global.running` and the amy graph itself are untouched: only the
- * device moves, so a synth that was sounding keeps its state and picks
- * up again on the new stream.
+/* c_amy.audio_in(on) — open or close the microphone.
  *
  * THE PROMPT IS THE POINT. Turning this on makes the browser ask for the
  * microphone, which is why it is a checkbox on the page and not the
  * default, and why it can only be answered by a user gesture. A refusal
- * is a miniaudio failure, and miniaudio's failure path is exit(1) —
- * which in a tab takes the whole VM down with it. Nothing here can catch
- * that, so the honest thing is to say so rather than pretend a retry
- * would help. */
+ * is a line in the browser's console and silence on the input. */
 static mp_obj_t c_amy_audio_in(mp_obj_t on_in)
 {
     bool want = mp_obj_is_true(on_in);
@@ -280,9 +433,8 @@ static mp_obj_t c_amy_audio_in(mp_obj_t on_in)
     web_audio_in = want;
     if (amy_running) {
         amy_global.config.features.audio_in = want ? 1 : 0;
-        miniaudio_deinit();
-        miniaudio_start();
-        amy_web_audio_resume();
+        web_in_r = web_in_w;
+        web_audio_mic(want);
     }
     return mp_obj_new_bool(web_audio_in);
 }

@@ -19,10 +19,9 @@ JSFLAGS += -s USE_SDL=2 -s ALLOW_MEMORY_GROWTH
 # port's EXPORTED_RUNTIME_METHODS.
 JSFLAGS += -lidbfs.js
 
-# HEAPF32, for AMY. miniaudio's ScriptProcessorNode path writes the
-# render buffer through Module.HEAPF32 from JS, and the webassembly port
-# does not export it — the symptom is not a link error but a RUNTIME
-# abort, once per audio callback: "'HEAPF32' was not exported".
+# HEAPF32 on Module, which the webassembly port does not export. AMY's
+# output (drivers/amy_web.c) reads the heap from inside the module and
+# does not need it; it stays for a page or a test that looks at samples.
 # EXPORTED_RUNTIME_METHODS_EXTRA is the port's own extension point, and
 # it is appended after this file is read, so this adds rather than
 # replaces the port's list.

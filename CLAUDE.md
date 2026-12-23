@@ -7273,14 +7273,20 @@ are on.
 Four constraints the browser imposes, all documented at the head of
 `drivers/amy_web.c` and worth knowing before touching it:
 
-- **No AudioWorklets.** amy's own web build wants `-sWASM_WORKERS=1`,
-  which means SharedArrayBuffer, which means COOP/COEP headers on the
-  server — a deployment constraint that breaks `python3 -m http.server`.
-  Without the define miniaudio takes its ScriptProcessorNode path, which
-  is deprecated and on the main thread: it works everywhere today and
-  will glitch under load. Worklets are the upgrade when the page can
-  carry the headers, and the two `emscripten_lock_*` no-ops in that file
-  must be DELETED the day they arrive — they would be a data race.
+- **AMY renders on the MAIN THREAD, ahead of time, and an AudioWorklet
+  only plays what it is posted.** amy's own web build renders inside the
+  worklet, which wants `-sWASM_WORKERS=1`, hence SharedArrayBuffer, hence
+  COOP/COEP headers; posting finished samples needs none of that. It was
+  miniaudio's ScriptProcessorNode until 2026-12-23 and it CRACKLED: asked
+  for a 64-sample period it gave its minimum, 256, which is 5.3 ms on the
+  thread that also draws the frame, and Chrome plays the OLD buffer again
+  when one is late. `make bench-web-audio` records what reaches the
+  speakers and counts that: strings.tx with the page slowed 4x replayed
+  2.6 s in 6, and 0 now. The queue is 2048 frames (43 ms, which is also
+  how late a note is), and grows to 6144 on a page that keeps running dry.
+  `__tulip_audio.stats()` in the browser console says where it is. The
+  `emscripten_lock_*` no-ops in that file must be DELETED the day AMY
+  renders in a worklet — they would be a data race.
 - **No ASYNCIFY**, so nothing may suspend the VM. That is the same rule
   `task.py` and `net.py` are built around.
 - **No `emscripten_set_main_loop`.** amy installs one and it would fight
