@@ -714,7 +714,7 @@ def check_fonts():
 # that is an app — the launcher's list.
 FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon",
                   "appshot", "art", "atlas", "audioview", "beatexport",
-                  "bt", "btmidi", "cc", "clock", "cvbench", "cvgate", "cvnote", "cvscope", "exclusive",
+                  "bt", "btmidi", "camera", "cc", "clock", "cvbench", "cvgate", "cvnote", "cvscope", "exclusive",
                   "editor", "files", "fontshow", "forest",
                   "friend", "gamma9001", "gate", "hwtest", "isostage", "lifetv",
                   "lowpoly", "midi", "midicontrol", "midimon", "music",
@@ -724,7 +724,7 @@ FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon",
                   "sshclient", "sshcrypt", "sting", "stings", "synth",
                   "task", "tasks",
                   "tb303", "tweens",
-                  "update", "usbdisk", "voices", "vpad", "widgets", "wifi",
+                  "update", "usbdisk", "viewfinder", "voices", "vpad", "widgets", "wifi",
                   "world", "worldnet")
 # ...plus these on the DEVICE only, and they are the only three that
 # differ: two benchmarks and a frame profiler, all of which measure a
@@ -919,8 +919,9 @@ FROZEN_APPS = ("amyboard", "atlas", "audioview", "cvbench", "cvgate",
                "fontshow", "forest", "friend", "gamma9001", "hwtest",
                "isostage", "lifetv", "lowpoly", "midicontrol", "midimon", "nes",
                "oscdemo", "padtest", "parallax", "pattern", "pedals", "pixie",
-               "pulse", "screenshare", "settings", "shaders", "solitaire", "ssh", "sting",
-               "tasks", "tb303", "tweens", "voices", "widgets", "world")
+               "pulse", "screenshare", "settings", "shaders", "solitaire", "ssh",
+               "sting", "tasks", "tb303", "tweens", "viewfinder", "voices",
+               "widgets", "world")
 
 _UTF8_BAD_LEADS = tuple(bytes([c]) for c in (0xc0, 0xc1) + tuple(range(0xf5, 0x100)))
 
@@ -2939,7 +2940,7 @@ LAUNCHER_GROUPS = (
     ("Music", ("amyboard", "audioview", "gamma9001", "midicontrol",
                "midimon", "pattern", "pedals", "tb303", "voices")),
     ("Demos", ("forest", "isostage", "lifetv", "lowpoly", "oscdemo", "pulse",
-               "shaders", "tweens", "widgets", "parallax")),
+               "shaders", "tweens", "viewfinder", "widgets", "parallax")),
     ("Games", ("nes", "solitaire")),
     # friend is deliberately NOT in Dev: writing an app by asking for
     # one is the machine's front door, not a developer tool, so it sits

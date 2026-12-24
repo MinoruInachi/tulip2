@@ -189,6 +189,7 @@ target_sources(usermod_surfer INTERFACE
     ${DRIVERS_DIR}/sdcard_p4.c    # the card slot's power rail -- see the file
     ${DRIVERS_DIR}/tab5.c         # M5Stack Tab5: IO expanders + ES8388 (no-op elsewhere)
     ${DRIVERS_DIR}/tab5_kbd.c     # M5Stack Tab5 Keyboard over I2C (no-op elsewhere)
+    ${DRIVERS_DIR}/tab5_cam.c     # M5Stack Tab5 camera: CSI + ISP (no-op elsewhere)
     # ---- AMY: the synth + the AMYboard-shell driver / c_amy module ----
     ${DRIVERS_DIR}/amy_p4.c
     ${DRIVERS_DIR}/amy_i2s.c
@@ -232,6 +233,8 @@ target_link_libraries(usermod_surfer INTERFACE
     idf::usb
     idf::espressif__esp_hosted   # hosted_mem.c, ble_p4.c
     idf::esp_driver_jpeg     # the UVC camera's encoder (usb_gadget.c)
+    idf::esp_driver_cam      # the Tab5's camera: MIPI CSI (tab5_cam.c)
+    idf::esp_driver_isp      # ...and the ISP that demosaics it
     # AMY: I2S audio + MIDI UART
     idf::esp_driver_i2s
     idf::esp_driver_uart

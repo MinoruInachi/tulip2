@@ -81,6 +81,7 @@ module("wifi.py", base_path=PY)
 # `bluetooth` inside a try, so it freezes everywhere and says
 # supported() False where there is no BLE host (desktop, web).
 module("bt.py", base_path=PY)
+module("camera.py", base_path=PY)
 module("btmidi.py", base_path=PY)
 module("exclusive.py", base_path=PY)
 module("txcalls.py", base_path=PY)
@@ -244,6 +245,7 @@ module("isostage_models.py", base_path=GEN)
 module("shaders.py", base_path=APPS)
 module("lifetv.py", base_path=APPS)
 module("screenshare.py", base_path=APPS)
+module("viewfinder.py", base_path=APPS)
 # Klondike and Golf, with Kenney's deck baked into one atlas
 module("solitaire.py", base_path=APPS)
 module("card_assets.py", base_path=GEN)

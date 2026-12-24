@@ -43,3 +43,10 @@ CONFIG_BT_NIMBLE_SVC_GAP_DEVICE_NAME="Tulip 2 Tab5"
 # speaker and the radio starting together.
 CONFIG_ESP_BROWNOUT_DET_LVL_SEL_7=n
 CONFIG_ESP_BROWNOUT_DET_LVL_SEL_6=y
+
+# The camera (drivers/tab5_cam.c). IDF's CSI controller hands its own
+# context to the DW-GDMA as the callback's user context, and this build's
+# DW_GDMA_OBJ_DRAM_SAFE refuses one outside internal RAM -- which the
+# context is not unless the CSI driver is built cache-safe too:
+# esp_cam_new_csi_ctlr failed with "user context not in internal RAM".
+CONFIG_CAM_CTLR_MIPI_CSI_ISR_CACHE_SAFE=y

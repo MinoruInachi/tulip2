@@ -24,6 +24,7 @@
 #include "driver/i2c_master.h"
 #include "esp_check.h"
 #include "esp_log.h"
+#include "esp_clock_output.h"
 
 #include "i2c_shell.h"
 
@@ -36,7 +37,7 @@
  *   P2 EXT5V_EN Port A / M5-Bus 5V        -> on
  *   P4 LCD_RST  panel reset, active low   -> pulsed by tab5_panel_reset
  *   P5 TP_RST   touch reset, active low   -> pulsed by tab5_panel_reset
- *   P6 CAM_EN   camera power              -> off: nothing here drives it
+ *   P6 CAM_EN   camera power              -> off until tab5_cam_power
  *   P0, P3      outputs, low (M5Unified's state)
  *   P7          input (headphone detect)
  *
@@ -68,6 +69,7 @@
 #define E0_EXT5V (1u << 2)
 #define E0_LCD   (1u << 4)
 #define E0_TP    (1u << 5)
+#define E0_CAM   (1u << 6)
 #define E1_WLAN  (1u << 0)
 #define E1_USB   (1u << 3)
 #define E1_CHG   (1u << 7)
@@ -300,6 +302,81 @@ esp_err_t tab5_power(int *vbat_mv, int *shunt_uv, int regs[4])
     return ESP_OK;
 }
 
+/* ---- the camera: an SC2356 (SmartSens sells it as the SC202CS) -------
+ *
+ * On the shared bus at 0x36, 16-bit register addresses, 8-bit values,
+ * chip ID 0xEB52 at 0x3107/0x3108 (esp_cam_sensor's sc202cs driver,
+ * Apache-2.0, which is where these numbers come from). Its power is the
+ * 0x43 expander's P6, and it wants a 24 MHz master clock on GPIO 36,
+ * made here from the 480 MHz SPLL divided by 20 -- exact, where an LEDC
+ * PWM off the 80 MHz PLL would be a fractional divide with jitter in it.
+ * No reset or power-down pin reaches the P4 (M5's pin map shows none),
+ * so CAM_EN is the reset, and the sensor's own 0x0103 is the soft one. */
+#define CAM_ADDR      0x36
+#define CAM_MCLK_GPIO 36
+#define CAM_MCLK_DIV  20               /* SPLL 480 MHz / 20 = 24 MHz */
+#define CAM_PID       0xEB52
+
+static i2c_master_dev_handle_t cam;
+static esp_clock_output_mapping_handle_t cam_clk;
+
+esp_err_t tab5_cam_power(bool on)
+{
+    ESP_RETURN_ON_ERROR(tab5_io_init(), TAG, "io");
+    if (on) {
+        if (cam_clk == NULL) {
+            ESP_RETURN_ON_ERROR(esp_clock_output_start(CLKOUT_SIG_SPLL,
+                                CAM_MCLK_GPIO, &cam_clk), TAG, "mclk");
+            ESP_RETURN_ON_ERROR(esp_clock_output_set_divider(cam_clk,
+                                CAM_MCLK_DIV), TAG, "mclk div");
+        }
+        if (!(out0 & E0_CAM)) {
+            out0 |= E0_CAM;
+            ESP_RETURN_ON_ERROR(wr(exp0, PI4IO_OUT, out0), TAG, "cam on");
+            vTaskDelay(pdMS_TO_TICKS(20));     /* the driver's 10 + 10 ms */
+        }
+        return ESP_OK;
+    }
+    out0 &= (uint8_t)~E0_CAM;
+    esp_err_t err = wr(exp0, PI4IO_OUT, out0);
+    if (cam_clk != NULL) {
+        esp_clock_output_stop(cam_clk);
+        cam_clk = NULL;
+    }
+    return err;
+}
+
+bool tab5_cam_powered(void) { return (out0 & E0_CAM) != 0; }
+
+esp_err_t tab5_cam_read(uint16_t reg, uint8_t *val)
+{
+    ESP_RETURN_ON_ERROR(add_dev(CAM_ADDR, &cam), TAG, "cam dev");
+    uint8_t a[2] = {(uint8_t)(reg >> 8), (uint8_t)reg};
+    return shell_i2c_read(cam, a, 2, val, 1, 50);
+}
+
+esp_err_t tab5_cam_write(uint16_t reg, uint8_t val)
+{
+    ESP_RETURN_ON_ERROR(add_dev(CAM_ADDR, &cam), TAG, "cam dev");
+    uint8_t b[3] = {(uint8_t)(reg >> 8), (uint8_t)reg, val};
+    return i2c_master_transmit(cam, b, 3, 50);
+}
+
+/* Power it, clock it and ask who it is. -> the 16-bit ID, which is
+ * CAM_PID when the sensor is the one this board was built with. */
+esp_err_t tab5_cam_probe(int *pid)
+{
+    *pid = -1;
+    ESP_RETURN_ON_ERROR(tab5_cam_power(true), TAG, "power");
+    uint8_t hi, lo;
+    ESP_RETURN_ON_ERROR(tab5_cam_read(0x3107, &hi), TAG, "id hi");
+    ESP_RETURN_ON_ERROR(tab5_cam_read(0x3108, &lo), TAG, "id lo");
+    *pid = (hi << 8) | lo;
+    if (*pid != CAM_PID)
+        ESP_LOGW(TAG, "camera id 0x%04x, expected 0x%04x", *pid, CAM_PID);
+    return ESP_OK;
+}
+
 #else  /* not a Tab5 */
 
 esp_err_t tab5_io_init(void) { return ESP_ERR_NOT_SUPPORTED; }
@@ -315,5 +392,18 @@ esp_err_t tab5_power(int *vbat_mv, int *shunt_uv, int regs[4])
 esp_err_t tab5_codec_init(void) { return ESP_ERR_NOT_SUPPORTED; }
 esp_err_t tab5_codec_volume(float l) { (void)l; return ESP_ERR_NOT_SUPPORTED; }
 float tab5_codec_volume_get(void) { return 0.0f; }
+esp_err_t tab5_cam_power(bool on) { (void)on; return ESP_ERR_NOT_SUPPORTED; }
+bool tab5_cam_powered(void) { return false; }
+esp_err_t tab5_cam_read(uint16_t reg, uint8_t *val)
+{
+    (void)reg; (void)val;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+esp_err_t tab5_cam_write(uint16_t reg, uint8_t val)
+{
+    (void)reg; (void)val;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+esp_err_t tab5_cam_probe(int *pid) { *pid = -1; return ESP_ERR_NOT_SUPPORTED; }
 
 #endif

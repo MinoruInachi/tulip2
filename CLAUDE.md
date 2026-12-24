@@ -78,7 +78,7 @@ that our copies of those apps import.
 The launcher is a curated set, `ui.LAUNCHER_GROUPS`: Music (amyboard,
 audioview, gamma9001, midicontrol, midimon, pattern, pedals, tb303,
 voices), Demos (forest, isostage, lifetv, lowpoly, oscdemo, pulse, shaders,
-tweens, widgets, parallax), Games (nes, solitaire), Dev (atlas,
+tweens, viewfinder, widgets, parallax), Games (nes, solitaire), Dev (atlas,
 editor, pixie, ssh, tasks, padtest, fontshow, screenshare, hwtest -- the
 factory hardware test, docs/hardware/elecrow_factory_test.md --
 cvbench, cvgate, cvscope, cvnote, the CV and gate jacks' own apps), and
@@ -11180,6 +11180,57 @@ references for every pin and register below.
   port_p4.c) and brightness 1.0 means the cap; 1.0 then scanned 8 times
   in 8 with no reset.
 
+- **THE CAMERA IS AN SC2356 (SC202CS) ON ONE CSI LANE**, driven by
+  `drivers/tab5_cam.c` and read from Python as `c_panel.camera(img)`
+  (the newest frame scaled into an RGB565 Image; `reg=`/`val=` reach a
+  register, `state=True` reads the loop below, `False` powers it off).
+  Its power is the 0x43 expander's P6 and its 24 MHz clock is the SPLL
+  divided by 20 on GPIO 36 (`esp_clock_output`); the 1280x720 RAW8 mode
+  is esp_cam_sensor's register list, vendored as
+  `drivers/sc202cs_720p.h` (Apache-2.0) because that driver is a
+  managed component and the micropython submodule's component list may
+  not change. CSI and the ISP are IDF's own (`esp_driver_cam`,
+  `esp_driver_isp`), and the CSI driver must be built cache-safe
+  (`sdkconfig.tab5`) or its context lands in PSRAM, which this build's
+  DW-GDMA refuses as a callback context. A RAW sensor has no auto
+  anything, so a task (`cam3a`) samples 64x36 points of the ISP's output
+  every 100 ms and steers exposure x gain to a mean luma of 118 (lines
+  first, up to a whole frame, then analog then digital gain) and the R/B
+  gains of the colour matrix to a grey world; it settles in about a
+  second. The sensor's black pedestal (16 in RAW8, measured) comes off
+  in the per-component GAMMA curves, because IDF refuses the ISP's
+  black-level block on a P4 older than v3.0 -- without it every black
+  is a grey and the picture looks hazy. IDF's log never reaches the
+  serial port in tulip mode, so a failed start reports its step and
+  what IDF said in the OSError.
+  **An app uses `python/camera.py`**: `start()`/`stop()`, `read(img)`
+  (the newest frame into an RGB565 Image, scaled as it copies, or None
+  AT ONCE when no new frame has finished -- it belongs in `frame()`),
+  `photo(q)` (the full frame as JPEG bytes) and `state()`/`auto()`.
+  Capture is TWO buffers: CSI is always handed the one that is not the
+  newest finished frame, or not the one a read is copying, so a copy
+  never tears and the sensor never waits. A stopped and restarted
+  camera starts the 3A loop where it last settled, so coming back from
+  the background is not a second of dark. **A PHOTO IS A JPEG FROM THE
+  P4's HARDWARE ENCODER, NOT A PNG**: `surfer.write_png` of a 1280x720
+  frame wants a 3.7 MB RGBA copy plus zlib's growing buffer, failed
+  with the camera running, and with it stopped stb_image_write's
+  growth hit an `assert` and RESET THE MACHINE (a surfer encoder bug,
+  not fixed here). The JPEG is ~330 KB, encoded straight out of the
+  capture buffer; the engine is made at the first camera start and
+  kept, for usb_gadget.c's internal-RAM reason. **A PREVIEW IS SMALL,
+  AND ENLARGED BY A WHOLE NUMBER**, both measured on the Tab5 with the
+  panel and the camera running. A read costs a cold PSRAM row per row
+  kept (~35 MB/s against the scan-out and the ISP's writes): 320x180
+  13 ms, 640x360 36 ms. The PPA's SRM was tried for that scale and is
+  WORSE, 44-49 ms whatever the output size, because it reads the whole
+  1.8 MB frame in small blocks, so it is not used. And the compose is
+  the bigger bill on this rotated panel: a 320x180 sprite at 2x
+  (640x360 on the glass) composes in 28 ms, at 3x 59 ms, and 640x360
+  at a FRACTIONAL 1.56x in 76 ms. `viewfinder` (Demos) is the app: a
+  320x180 preview at 2x (18 fps) or 3x (`size`, 11 fps), snap (a .jpg
+  on the card, else the drawer), mirror, and auto/held exposure; the
+  camera is powered only while it is on screen.
 Verified on the glass (v2 ST7121, and on a v1 ILI9881C unit 2026-12-19: display, touch, speaker, wifi scan, BLE): display (right way up), single-finger touch,
 the speaker, wifi scan, BLE scan, soft reset, and on the v1 unit a USB
 mouse on USB-A (a 3151:3020 wireless receiver: move, click, wheel) and
