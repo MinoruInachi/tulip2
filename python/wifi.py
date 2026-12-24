@@ -64,6 +64,15 @@ except ImportError:                  # desktop, web: no panel driver
 # the join used to do by hand. The charger starts OFF (drivers/tab5.c)
 # and this module is what turns it on; c_panel.charge() answers None and
 # does nothing on every other board.
+#
+# ...AND WHILE A TRANSFER IS IN FLIGHT. A World download browned the
+# Tab5 out with the battery FULL: the INA226 read no current into the
+# pack, yet with the charger enabled a loop of 380 KB downloads into
+# MEMORY reset the machine on the 1st and the 3rd, and with it disabled
+# ten ran clean (measured 2026-12-24). Writing 24 MB to the SD card with
+# the radio idle never did, so it is the C6's receive current, not the
+# card. poll() pauses the charger whenever net.busy() and lets it run
+# again CHARGE_SETTLE_MS after the last request lands.
 CHARGE_SETTLE_MS = 3000
 
 # How long to give an association before calling it failed. Long enough
@@ -96,7 +105,7 @@ RETRY_MAX_MS = 2000     # ...capped low enough to fit ~10 tries in the deadline
 
 _state = {"want": None, "status": "off", "since": 0, "done": None,
           "error": None, "pw": "", "next_try": 0, "backoff": RETRY_MS,
-          "charge_at": 0}
+          "charge_at": 0, "net_busy": False}
 
 
 def _charge(on):
@@ -105,6 +114,8 @@ def _charge(on):
     if c_panel is None or not hasattr(c_panel, "charge"):
         return
     if on:
+        if _state["net_busy"]:
+            return               # poll() lets it run once the transfer ends
         _state["charge_at"] = time.ticks_add(_now(), CHARGE_SETTLE_MS) or 1
         return
     _state["charge_at"] = 0
@@ -112,6 +123,22 @@ def _charge(on):
         c_panel.charge(False)
     except Exception:          # noqa: BLE001
         pass
+
+
+def _net_poll():
+    """Pause the charger while any request is in flight. Edges only: a
+    resume scheduled every idle frame would never arrive."""
+    n = sys.modules.get("net")
+    busy = bool(n is not None and n.busy())
+    if busy == _state["net_busy"]:
+        return
+    if busy:
+        _charge(False)
+        _state["net_busy"] = True
+    else:
+        _state["net_busy"] = False
+        if _state["status"] != "connecting":
+            _charge(True)
 
 
 def _charge_poll():
@@ -294,6 +321,7 @@ def poll():
     midi.py drops one: this runs inside the host's tick, and throwing
     sixty times a second would bury the console and take the frame with
     it."""
+    _net_poll()
     _charge_poll()
     if _state["status"] != "connecting" or not supported():
         return

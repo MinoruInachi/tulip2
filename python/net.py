@@ -335,6 +335,13 @@ class Request:
 _live = []
 
 
+def busy():
+    """Whether any request is still in flight. wifi.py asks this every
+    frame, because on the Tab5 a transfer and the battery charger do
+    not fit in one USB port at once (see CHARGE_SETTLE_MS there)."""
+    return bool(_live)
+
+
 def _split(url):
     if url.startswith("https://"):
         secure, rest = True, url[8:]

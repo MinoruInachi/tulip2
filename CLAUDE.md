@@ -11130,6 +11130,16 @@ references for every pin and register below.
   switch (None on every other board). Ten boots after: no brownout,
   wifi joined, charging resumed at 124 mA. The by-hand version of this
   was unplugging the cable for the join.
+  **...AND WHILE ANY NETWORK REQUEST IS IN FLIGHT** (`net.busy()`,
+  checked by `wifi.poll()` on its edges). A World download to the SD
+  card browned the Tab5 out with the pack FULL -- the INA226 read no
+  current into it, so "the charger takes half the port" was not the
+  mechanism, yet with the charger enabled a loop of 380 KB downloads
+  into MEMORY reset on the 1st and the 3rd, and with it disabled ten
+  ran clean; 24 MB written to the card with the radio idle never did
+  (2026-12-24). After: twenty downloads, ten of them expanded onto
+  the card, none reset, and the charger back on 3 s after the last.
+  The cost is that a World app polling its chat barely charges.
 - **THE DOCKED KEYBOARD IS A USB KEYBOARD WITH NO USB.** M5's Tab5
   Keyboard is an STM32 at 0x6D on its own bus (controller 1, SDA 0,
   SCL 1, interrupt GPIO 50), read in its HID mode by `drivers/tab5_kbd.c`
