@@ -34,21 +34,18 @@
 #endif
 #endif /* ESP_PLATFORM */
 
-/* ...except for the FRAME BUFFER, which is the one array hot enough to be
-** worth internal SRAM on the P4 -- so it gets an attribute of its own
-** rather than the blanket EXT_RAM_BSS_ATTR the upstream port gave it.
+/* ...and the FRAME BUFFER, the one array hot enough to want internal SRAM
+** on the P4: the PPU writes it per pixel and tulip2's palette blit reads it
+** per pixel. In PSRAM it cost about 4% of a console frame. It was a static
+** array, 64 KB of internal RAM held from boot on a machine where nobody was
+** playing anything; TULIP allocates it with a cart and frees it after
+** (bmp_free_shared), internal if there is room and PSRAM if not.
 **
-** That upstream choice came from an S3, where internal SRAM is 512 KB
-** and 64 KB of it is a lot to spend. The P4 has 768 KB, and the 64 KB
-** buys back real time: this buffer is written per pixel by the PPU and
-** read per pixel by tulip2's palette blit, twice over every frame.
-** Measured on the P4X before the move, per console frame: 6502+PPU
-** 4.64 ms and the blit 2.52 ms, the latter moving 172 KB in and out at
-** an effective 68 MB/s -- about 17 cycles a pixel for a load, a table
-** lookup and a store, which is PSRAM latency and not arithmetic.
-**
-** Empty means "wherever the linker likes", which on ESP_PLATFORM is
-** internal .bss and off-device is the only option anyway. */
-#define NOFRENDO_HOT_BSS
+** nes.c lends the allocator, as it lends the clock: ESP's headers bring in
+** stdbool.h, which fights noftypes.h's own bool, so they cannot come in here.
+** Unset (tools/nes_harness.c) it is calloc. Zeroed; freed with free(). */
+#include <stddef.h>
+extern void *(*nofrendo_calloc)(size_t n, int hot);
+extern void *nofrendo_zalloc(size_t n, int hot);
 
 #endif /* NOFRENDO_COMPAT_H */

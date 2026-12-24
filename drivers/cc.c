@@ -39,6 +39,7 @@
 #include <string.h>
 #include <math.h>
 
+#include "lazy_mem.h"
 #include "py/obj.h"
 #include "py/runtime.h"
 #include "py/mphal.h"
@@ -58,8 +59,7 @@
 /* ---- helpers a program may call --------------------------------------- */
 
 #define CC_SIN_N 1024
-static int16_t cc_sintab[CC_SIN_N];
-static bool cc_sin_ready;
+static int16_t *cc_sintab;      /* made by the first compile(), kept */
 
 /* isin(phase): one cycle is 65536; the answer is -32767..32767 */
 static int32_t h_isin(int32_t ph, int32_t b, int32_t c, int32_t d)
@@ -788,10 +788,12 @@ static mp_obj_t c_cc_compile(mp_obj_t src_in)
     const char *source = mp_obj_str_get_str(src_in);
     char err[160];
 
-    if (!cc_sin_ready) {
+    if (cc_sintab == NULL) {
+        cc_sintab = tulip_ext_calloc(CC_SIN_N * sizeof *cc_sintab);
+        if (cc_sintab == NULL)
+            mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("no room for the sine table"));
         for (int i = 0; i < CC_SIN_N; i++)
             cc_sintab[i] = (int16_t)lrintf(32767.0f * sinf((float)i * (6.2831853f / CC_SIN_N)));
-        cc_sin_ready = true;
     }
     /* every program starts with the oscillator parameter names. No newline
      * in it, so the user's line 1 is still line 1. */

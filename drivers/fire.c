@@ -68,6 +68,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "lazy_mem.h"
 #include "py/obj.h"
 #include "py/mphal.h"
 #include "py/runtime.h"
@@ -436,9 +437,18 @@ void pie_alu_s16(int n);
 /* 16-byte aligned, because esp.vld.128 wants it (soc_caps says the
  * preferred alignment is 16) and an unaligned vector load is the kind of
  * fault that would look like a wrong answer. */
-static __attribute__((aligned(16))) int16_t pie_a[8 * 64];
-static __attribute__((aligned(16))) int16_t pie_b[8 * 64];
-static __attribute__((aligned(16))) int16_t pie_o[8 * 64];
+static int16_t *pie_a, *pie_b, *pie_o;     /* 8 * 64 each, at first use */
+static void pie_up(void)
+{
+    if (pie_a)
+        return;
+    uint8_t *p = tulip_ext_calloc(3 * 1024 + 15);
+    if (p == NULL)
+        mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("no room for the PIE probe"));
+    pie_a = (int16_t *)(((uintptr_t)p + 15) & ~(uintptr_t)15);
+    pie_b = pie_a + 8 * 64;
+    pie_o = pie_b + 8 * 64;
+}
 
 /* c_fire.pie_probe(list_a, list_b) -> list of 8
  *
@@ -448,6 +458,7 @@ static __attribute__((aligned(16))) int16_t pie_o[8 * 64];
  * truncation from saturation and read what came out. */
 static mp_obj_t c_fire_pie_probe(mp_obj_t a_in, mp_obj_t b_in)
 {
+    pie_up();
     for (int i = 0; i < 8; i++) {
         pie_a[i] = (int16_t)mp_obj_get_int(mp_obj_subscr(
             a_in, MP_OBJ_NEW_SMALL_INT(i), MP_OBJ_SENTINEL));
@@ -468,6 +479,7 @@ static MP_DEFINE_CONST_FUN_OBJ_2(c_fire_pie_probe_obj, c_fire_pie_probe);
  * not in question. A wrong answer here is not a misread ISA. */
 static mp_obj_t c_fire_pie_check(void)
 {
+    pie_up();
     for (int i = 0; i < 8 * 64; i++) {
         pie_a[i] = (int16_t)(i * 7 - 300);
         pie_b[i] = (int16_t)(1000 - i * 3);
@@ -487,6 +499,7 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_fire_pie_check_obj, c_fire_pie_check);
  * against one float multiply-add, per ELEMENT, so they are comparable. */
 static mp_obj_t c_fire_pie_bench(size_t n_args, const mp_obj_t *args)
 {
+    pie_up();
     int n = n_args > 0 ? mp_obj_get_int(args[0]) : 20000;
     static volatile float fsink;
     uint32_t t0;

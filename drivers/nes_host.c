@@ -29,6 +29,7 @@
 #include <gui.h>
 #include <log.h>
 #include <nes.h>
+#include <nes6502.h>
 #include <nes_pal.h>
 #include <nesinput.h>
 #include <nofrendo.h>
@@ -505,6 +506,13 @@ void nes_host_stop(void)
     running    = false;
     rom_bytes  = NULL;
     out_pixels = NULL;
+    /* The buffers go back with the cart. Every bitmap points into the one
+     * shared frame buffer, so they are destroyed before it is freed:
+     * nofrendo's own (vid_shutdown, nes_destroy above) and ours. */
+    vid_shutdown();
+    bmp_destroy(&screen_bmp);
+    bmp_free_shared();
+    nes6502_free_shared();
     apu_render = NULL;   /* it points into the context nes_destroy just freed */
 }
 

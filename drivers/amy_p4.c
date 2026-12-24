@@ -56,6 +56,7 @@
 #include "tulip_bios.h"         /* TULIP_HAS_*, for the exclusive apps */
 #include "audio_tap.h"
 #include "pcm_mem.h"
+#include "lazy_mem.h"
 #include "usb_gadget.h"    /* the HS port as a device: MIDI-out + audio hooks */
 #include "usb_input.h"     /* the FS host port: MIDI in and out */
 #include "amy.h"
@@ -1108,17 +1109,26 @@ static mp_obj_t c_amy_start(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_start_obj, c_amy_start);
 
+#define WIRE_N 4096
+static char *wire_buf(void)     /* shared: both callers hold the GIL throughout */
+{
+    static char *buf;
+    if (buf == NULL && (buf = tulip_ext_calloc(WIRE_N)) == NULL)
+        mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("no room for amy's wire buffer"));
+    return buf;
+}
+
 static mp_obj_t c_amy_send_wire(mp_obj_t msg_in)
 {
     /* amy_add_message takes a mutable char*; MP strings are const, and
-     * stored patches can run long — bounce through a static buffer */
-    static char buf[4096];
+     * stored patches can run long — bounce through one buffer */
+    char *buf = wire_buf();
     size_t len;
     const char *s = mp_obj_str_get_data(msg_in, &len);
     if (!amy_running)
         mp_raise_msg(&mp_type_RuntimeError,
                      MP_ERROR_TEXT("amy not running (no AMYboard shell?)"));
-    if (len >= sizeof buf)
+    if (len >= WIRE_N)
         mp_raise_ValueError(MP_ERROR_TEXT("amy message too long"));
     memcpy(buf, s, len);
     buf[len] = 0;
@@ -1134,12 +1144,12 @@ static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_send_wire_obj, c_amy_send_wire);
  * Without it memory-PCM loading raises NotImplementedError. */
 static mp_obj_t c_amy_send_wire_from_sysex(mp_obj_t msg_in)
 {
-    static char buf[4096];
+    char *buf = wire_buf();
     size_t len;
     const char *s = mp_obj_str_get_data(msg_in, &len);
     if (!amy_running)
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("amy not running"));
-    if (len >= sizeof buf)
+    if (len >= WIRE_N)
         mp_raise_ValueError(MP_ERROR_TEXT("amy message too long"));
     memcpy(buf, s, len);
     buf[len] = 0;

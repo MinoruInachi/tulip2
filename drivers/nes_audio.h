@@ -53,6 +53,7 @@
 #ifndef TULIP_NES_AUDIO_H
 #define TULIP_NES_AUDIO_H
 
+#include "lazy_mem.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -89,7 +90,14 @@
 #error "nes_audio: the ring target must be a whole number of AMY blocks"
 #endif
 
-static int16_t          nes_aud_ring[NES_AUD_RING];
+/* The ring, and the producer's scratch behind it, one block: allocated by
+ * nes_aud_start and freed by nes_aud_stop, since 24 KB of internal RAM is a
+ * lot to hold for a console nobody has switched on (lazy_mem.h). The audio
+ * thread reads it, so it is freed only once `busy` says that thread is not
+ * in the middle of a block. */
+#define NES_AUD_TMP 4096
+static int16_t          *nes_aud_ring;
+static volatile bool     nes_aud_busy;   /* the audio thread is reading it */
 static volatile uint32_t nes_aud_w;      /* producer only */
 static volatile uint32_t nes_aud_r;      /* consumer only */
 static volatile bool     nes_aud_on;     /* producing? */
@@ -149,6 +157,8 @@ static void nes_aud_fill(void)
 
     uint32_t have = nes_aud_level();
     nes_aud_demand += AMY_BLOCK_SIZE;   /* asked for, had it or not */
+    nes_aud_busy = true;                /* BEFORE `on` is read; see stop */
+    __sync_synchronize();
     if (!nes_aud_on || have < AMY_BLOCK_SIZE) {
         memset(blk, 0, sizeof blk);
     } else {
@@ -160,6 +170,8 @@ static void nes_aud_fill(void)
         }
         nes_aud_r = r + AMY_BLOCK_SIZE;
     }
+    __sync_synchronize();
+    nes_aud_busy = false;
     amy_set_external_input_buffer(blk);
 }
 
@@ -288,8 +300,14 @@ static void nes_aud_set_osc(int osc)
 
 /* ---- producer: the app's frame ------------------------------------- */
 
-static void nes_aud_start(void)
+/* false when there is no memory for the ring */
+static bool nes_aud_start(void)
 {
+    if (nes_aud_ring == NULL)
+        nes_aud_ring = tulip_ext_calloc((NES_AUD_RING + NES_AUD_TMP)
+                                        * sizeof(int16_t));
+    if (nes_aud_ring == NULL)
+        return false;
     nes_aud_r = nes_aud_w = 0;
     nes_aud_demand = nes_aud_last_demand = 0;
     nes_aud_rate = 0.0f;
@@ -297,11 +315,17 @@ static void nes_aud_start(void)
     nes_aud_stalled = 0;
     nes_aud_on = false;          /* stays quiet until the ring has a cushion */
     nes_aud_install();
+    return true;
 }
 
 static void nes_aud_stop(void)
 {
     nes_aud_on = false;
+    __sync_synchronize();
+    while (nes_aud_busy)         /* one block's copy, microseconds. On web the */
+        ;                        /* consumer is this thread, so never true */
+    free(nes_aud_ring);
+    nes_aud_ring = NULL;
     nes_aud_r = nes_aud_w = 0;
     nes_aud_demand = nes_aud_last_demand = 0;
     nes_aud_rate = 0.0f;
@@ -479,14 +503,14 @@ static int nes_aud_frames_due_wall(uint32_t now_us)
 static void nes_aud_produce(int frames)
 {
     int base = nes_host_audio_frame_samples();
-    if (base <= 0 || frames <= 0)
+    if (base <= 0 || frames <= 0 || nes_aud_ring == NULL)
         return;
 
     int32_t want = frames * base;
 
-    static int16_t tmp[4096];
-    if (want > (int)(sizeof tmp / sizeof tmp[0]))
-        want = (int)(sizeof tmp / sizeof tmp[0]);
+    int16_t *tmp = nes_aud_ring + NES_AUD_RING;
+    if (want > NES_AUD_TMP)
+        want = NES_AUD_TMP;
 
     int got = nes_host_audio(tmp, want);
     if (got <= 0)

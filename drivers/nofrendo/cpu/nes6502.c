@@ -26,6 +26,7 @@
 */
 
 
+#include <stdlib.h>   /* TULIP: free */
 #include <noftypes.h>
 #include "nes6502.h"
 #include "dis6502.h"
@@ -1139,7 +1140,14 @@ nes6502_context cpu;
 static int remaining_cycles = 0; /* so we can release timeslice */
 /* memory region pointers */
 static uint8 *ram = NULL, *stack = NULL;
-static EXT_RAM_BSS_ATTR uint8 null_page[NES6502_BANKSIZE];
+/* TULIP: allocated with the first context and freed by nes6502_free_shared() */
+static uint8 *null_page;
+
+void nes6502_free_shared(void)
+{
+   free(null_page);
+   null_page = NULL;
+}
 
 
 /*
@@ -1269,6 +1277,10 @@ void nes6502_setcontext(nes6502_context *context)
    ASSERT(context);
 
    cpu = *context;
+
+   if (NULL == null_page)
+      null_page = nofrendo_zalloc(NES6502_BANKSIZE, 0);
+   ASSERT(null_page);
 
    /* set dead page for all pages not pointed at anything */
    for (loop = 0; loop < NES6502_NUMBANKS; loop++)

@@ -79,10 +79,26 @@ static bitmap_t *_make_bitmap(uint8 *data_addr, bool hw, int width,
 
 /* Allocate and initialize a bitmap structure */
 #define FRAME_BUFFER_LENGTH ((256 + (2 * 8)) * 240)
-/* INTERNAL SRAM on the P4, not PSRAM -- see NOFRENDO_HOT_BSS. The PPU
-** writes this per pixel and tulip2's blit reads it per pixel, so it is
-** the hottest 64 KB in the emulator. */
-NOFRENDO_HOT_BSS uint8 frameBuffer[FRAME_BUFFER_LENGTH];
+/* ONE buffer, shared by every bitmap this makes. TULIP: allocated by the
+** first of them and given back by bmp_free_shared() when the console stops --
+** see nofrendo_compat.h for where it goes and why. */
+static uint8 *frameBuffer;
+
+void *(*nofrendo_calloc)(size_t n, int hot);
+
+void *nofrendo_zalloc(size_t n, int hot)
+{
+   return nofrendo_calloc ? nofrendo_calloc(n, hot) : calloc(1, n);
+}
+
+/* Every bitmap made by bmp_create() must be destroyed first: they all point
+** in here. */
+void bmp_free_shared(void)
+{
+   free(frameBuffer);
+   frameBuffer = NULL;
+}
+
 bitmap_t *bmp_create(int width, int height, int overdraw)
 {
     printf("bmp_create: width=%d, height=%d, overdraw=%d\n", width, height, overdraw);
@@ -100,9 +116,13 @@ bitmap_t *bmp_create(int width, int height, int overdraw)
         abort();
     }
 
+    if (NULL == frameBuffer)
+        frameBuffer = nofrendo_zalloc(FRAME_BUFFER_LENGTH, 1);
+    if (NULL == frameBuffer)
+        return NULL;
     addr = frameBuffer;
 
-   /* Pass hw=true so bmp_destroy won't try to free() the static frameBuffer */
+   /* Pass hw=true so bmp_destroy won't try to free() the shared frameBuffer */
    return _make_bitmap(addr, true, width, height, width, overdraw);
 }
 

@@ -105,6 +105,8 @@
 #include "esp_heap_caps.h"
 #endif
 
+#include "lazy_mem.h"
+
 #define TAG "tulip_usbd"
 #define UVC_QUALITY_DEFAULT 75
 
@@ -116,13 +118,15 @@
 #include <stdio.h>
 #include "freertos/portmacro.h"
 #define TLOG_N 16384
-static char tlog[TLOG_N];
+static char *tlog;            /* PSRAM, from usb_gadget_init (lazy_mem.h) */
 static volatile uint32_t tlog_w;
 static portMUX_TYPE tlog_mux = portMUX_INITIALIZER_UNLOCKED;
 
 int tulip_tusb_printf(const char *fmt, ...)
 {
     char line[160];
+    if (tlog == NULL)
+        return 0;
     va_list ap;
     va_start(ap, fmt);
     int n = vsnprintf(line, sizeof line, fmt, ap);
@@ -551,6 +555,7 @@ static struct {
                                    full: the host's next packet was dropped, uncounted */
     uint32_t msc_reads, msc_writes;           /* blocks, both LUNs */
     uint32_t uvc_frames, uvc_bytes, uvc_encode_us, uvc_fail;
+    uint32_t uvc_err;     /* the last esp_err_t behind a uvc_fail; 0 = none */
 } S;
 
 static volatile bool amy_up;                 /* usb_gadget_amy_up() ran */
@@ -1490,19 +1495,40 @@ static uint32_t uvc_cap_us;                             /* video_rate(): 0 = the
  * rather than banking a burst. */
 static int64_t uvc_due_us;
 
-static bool uvc_encoder_up(void)
+/* THE ENGINE IS MADE AT BOOT AND KEPT, from usb_gadget_init(). It wants
+ * under a kilobyte of INTERNAL RAM, and a Tulip that has been running a
+ * few apps has none: small mallocs go there first and spill to PSRAM
+ * without anybody noticing, and the pool IDF reserves for DMA does not
+ * count, because the JPEG driver asks for MALLOC_CAP_DEFAULT as well and
+ * that pool is not. Made on the first frame, it failed with NO_MEM on
+ * every frame and the computer saw a black camera (Elecrow, 2026-12-23:
+ * 4 bytes free). The 512 KB output buffer is PSRAM and still waits for
+ * somebody to use the camera. */
+static bool uvc_engine_up(void)
 {
     if (uvc_enc != NULL)
         return true;
     jpeg_encode_engine_cfg_t eng = {.intr_priority = 0, .timeout_ms = 200};
-    if (jpeg_new_encoder_engine(&eng, &uvc_enc) != ESP_OK)
-        return false;
-    jpeg_encode_memory_alloc_cfg_t mem = {.buffer_direction = JPEG_ENC_ALLOC_OUTPUT_BUFFER};
-    uvc_out = jpeg_alloc_encoder_mem(UVC_MAX_FRAME, &mem, &uvc_out_sz);
-    if (uvc_out == NULL) {
-        jpeg_del_encoder_engine(uvc_enc);
+    esp_err_t err = jpeg_new_encoder_engine(&eng, &uvc_enc);
+    if (err != ESP_OK) {
         uvc_enc = NULL;
+        S.uvc_err = (uint32_t)err;
         return false;
+    }
+    return true;
+}
+
+static bool uvc_encoder_up(void)
+{
+    if (!uvc_engine_up())
+        return false;
+    if (uvc_out == NULL) {
+        jpeg_encode_memory_alloc_cfg_t mem = {.buffer_direction = JPEG_ENC_ALLOC_OUTPUT_BUFFER};
+        uvc_out = jpeg_alloc_encoder_mem(UVC_MAX_FRAME, &mem, &uvc_out_sz);
+        if (uvc_out == NULL) {
+            S.uvc_err = ESP_ERR_NO_MEM;
+            return false;
+        }
     }
     return true;
 }
@@ -1568,6 +1594,7 @@ static void uvc_push(void)
                                          uvc_out, (uint32_t)uvc_out_sz, &n);
     S.uvc_encode_us = (uint32_t)(esp_timer_get_time() - t0);
     if (err != ESP_OK || n == 0) {
+        S.uvc_err = (uint32_t)err;
         S.uvc_fail++;
         return;
     }
@@ -1674,7 +1701,14 @@ void usb_gadget_init(void)
 {
     /* Nothing starts here any more: which classes to offer is a
      * preference, and prefs are read by Python after this runs. tulip.py
-     * calls c_usb.start() the moment it has them. */
+     * calls c_usb.start() the moment it has them. The camera's encoder
+     * is the exception, for the memory (uvc_engine_up). */
+#ifdef CFG_TUSB_DEBUG_PRINTF
+    tlog = tulip_ext_calloc(TLOG_N);
+#endif
+#if TULIP_USB_UVC
+    uvc_engine_up();
+#endif
     port_up = true;
 }
 
@@ -1700,6 +1734,15 @@ static bool usb_gadget_start(const gadget_cfg_t *cfg)
 #if TULIP_USB_UVC
     uvc_on = false;
     uvc_in_flight = false;
+    if (!cfg->uvc) {
+        /* the camera is off: give back its 512 KB and the window. We are
+         * off the bus here, so nothing is still being sent from them */
+        free(uvc_out);
+        uvc_out = NULL;
+        free(uvc_stage);
+        uvc_stage = NULL;
+        uvc_stage_sz = 0;
+    }
 #endif
 #if TULIP_USB_CDC
     cdc_dtr = false;
@@ -1910,7 +1953,7 @@ static mp_obj_t c_usb_stats(void)
     S.cap_gap_max_us = 0;
     S.play_peak = 0;
     STAT(msc_reads); STAT(msc_writes);
-    STAT(uvc_frames); STAT(uvc_bytes); STAT(uvc_encode_us); STAT(uvc_fail);
+    STAT(uvc_frames); STAT(uvc_bytes); STAT(uvc_encode_us); STAT(uvc_fail); STAT(uvc_err);
     #undef STAT
 #if TULIP_USB_AUDIO
     /* ...and what the HOST set on the two feature units, because a quiet
@@ -2285,7 +2328,11 @@ static mp_obj_t c_usb_log(void)
 {
 #ifdef CFG_TUSB_DEBUG_PRINTF
     static uint32_t rd;
-    static char out[TLOG_N];     /* NOT on the stack: the MicroPython task's is 16 KB */
+    if (tlog == NULL)
+        return mp_const_empty_bytes;
+    vstr_t v;
+    vstr_init_len(&v, TLOG_N);   /* before the lock: this may collect */
+    char *out = v.buf;
     portENTER_CRITICAL(&tlog_mux);
     uint32_t w = tlog_w;
     if (w - rd > TLOG_N)
@@ -2295,7 +2342,8 @@ static mp_obj_t c_usb_log(void)
         out[i] = tlog[(rd + i) % TLOG_N];
     rd = w;
     portEXIT_CRITICAL(&tlog_mux);
-    return mp_obj_new_bytes((const byte *)out, n);
+    v.len = n;
+    return mp_obj_new_bytes_from_vstr(&v);
 #else
     return mp_obj_new_bytes((const byte *)"", 0);
 #endif

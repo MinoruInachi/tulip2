@@ -40,6 +40,13 @@
 
 /* A microsecond clock for the no-audio path. mp_hal_ticks_us() is
  * MicroPython's own and exists on every port we build. */
+/* ...and where its big buffers come from (nofrendo_compat.h) */
+extern void *(*nofrendo_calloc)(size_t n, int hot);
+static void *nes_calloc(size_t n, int hot)
+{
+    return hot ? tulip_hot_calloc(n) : tulip_ext_calloc(n);
+}
+
 static uint32_t nes_now_us(void) { return (uint32_t)mp_hal_ticks_us(); }
 
 /* Profiling accumulators for the two phases that live on THIS side of the
@@ -123,6 +130,7 @@ static mp_obj_t c_nes_start(size_t n_args, const mp_obj_t *args)
      * themselves (nes_host.h). Installed rather than called, because that
      * file must keep building with no MicroPython in tools/nes_harness.c. */
     nes_host_clock_us = nes_now_us;
+    nofrendo_calloc = nes_calloc;
 
     nes_host_stop();
     nes_aud_stop();
@@ -152,12 +160,17 @@ static mp_obj_t c_nes_start(size_t n_args, const mp_obj_t *args)
     const char *err = nes_host_start(rom_copy, buf.len,
                                      audio ? AMY_SAMPLE_RATE : 0, tv);
     if (err) {
+        nes_host_stop();     /* it may have got as far as its buffers */
         free(rom_copy);
         rom_copy = NULL;
         mp_raise_msg_varg(&mp_type_ValueError, MP_ERROR_TEXT("%s"), err);
     }
-    if (audio)
-        nes_aud_start();
+    if (audio && !nes_aud_start()) {
+        nes_host_stop();
+        free(rom_copy);
+        rom_copy = NULL;
+        mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("no room for NES audio"));
+    }
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_nes_start_obj, 1, 3, c_nes_start);

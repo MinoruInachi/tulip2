@@ -37,6 +37,7 @@
 #include <string.h>
 
 #include "amy.h"
+#include "lazy_mem.h"
 #include "py/obj.h"
 #include "py/runtime.h"
 
@@ -130,13 +131,20 @@ static void tap_grab(void)
  * milliseconds), so an app converts it to sequencer ticks and writes
  * the drum there. Confidence is the autocorrelation peak against the
  * lag-0 energy; it decays to nothing after four seconds without an
- * onset, which is also when the grid stops. */
+ * onset, which is also when the grid stops.
+ *
+ * IT RUNS WHILE SOMEBODY IS ASKING. c_amy.beat() starts it and every call
+ * keeps it going; BT_IDLE_MS without one stops it, from the audio thread.
+ * It used to analyse every block from boot for the one app that reads it. */
+#define BT_IDLE_MS       3000
 #define BT_FRAME_BLOCKS  ((441 / AMY_BLOCK_SIZE) > 0 ? (441 / AMY_BLOCK_SIZE) : 1)
 #define BT_FRAME_MS      ((float)(BT_FRAME_BLOCKS * AMY_BLOCK_SIZE) / (AMY_SAMPLE_RATE / 1000.0f))
 #define BT_FRAMES        640                 /* ~5.6 s of ODF at 8.7 ms */
 #define BT_TEMPO_EVERY   64                  /* frames between tempo passes */
 
-static float    bt_odf[BT_FRAMES];
+static float   *bt_odf;                      /* BT_FRAMES, at the first beat() */
+static volatile bool     bt_on;
+static volatile uint32_t bt_asked_ms;        /* amy_sysclock() at the last beat() */
 static uint16_t bt_w;                        /* next ODF slot */
 static float    bt_acc;                      /* sum of squares this frame */
 static uint8_t  bt_blk;                      /* blocks into this frame */
@@ -151,7 +159,8 @@ static volatile uint32_t bt_last_beat_ms;
 
 static void bt_reset(void)
 {
-    memset(bt_odf, 0, sizeof bt_odf);
+    if (bt_odf)
+        memset(bt_odf, 0, BT_FRAMES * sizeof *bt_odf);
     bt_w = 0; bt_acc = 0; bt_blk = 0; bt_rms_prev = 0; bt_odf_mean = 0;
     bt_frames = 0; bt_last_onset_ms = 0; bt_period_ms = 0; bt_next_ms = 0;
     bt_onsets = bt_beats = 0; bt_bpm = bt_conf = bt_level = 0; bt_last_beat_ms = 0;
@@ -198,8 +207,13 @@ static void bt_tempo(void)
 
 static void bt_block(void)
 {
-    if (amy_in_block == NULL)
+    if (!bt_on || amy_in_block == NULL)
         return;
+    /* signed: the other thread may have stamped it a moment after our now */
+    if ((int32_t)(amy_sysclock() - bt_asked_ms) > BT_IDLE_MS) {
+        bt_on = false;
+        return;
+    }
     const int16_t *in = amy_in_block;
     float acc = 0;
     for (int i = 0; i < AMY_BLOCK_SIZE * AMY_NCHANS; i++) {
@@ -337,7 +351,7 @@ static void audio_tap_install(void)
  * few thousand pixels whatever the signal. `gain` is pixels per full
  * scale; the peak is 0..32768. The caller damages whatever shows it. */
 #define SCOPE_W 1024
-static uint16_t scope_lo[2][SCOPE_W], scope_hi[2][SCOPE_W];
+static uint16_t (*scope_lo)[SCOPE_W], (*scope_hi)[SCOPE_W];   /* [2], at first use */
 
 static mp_obj_t c_amy_scope_draw(size_t n_args, const mp_obj_t *args)
 {
@@ -355,6 +369,12 @@ static mp_obj_t c_amy_scope_draw(size_t n_args, const mp_obj_t *args)
     if (w > SCOPE_W) w = SCOPE_W;
     if (w < 2 || h < 2 || stride < w * 2 || buf.len < (size_t)stride * (size_t)h)
         mp_raise_ValueError(MP_ERROR_TEXT("scope_draw: not an RGB565 image"));
+    if (scope_lo == NULL) {
+        scope_lo = tulip_ext_calloc(4 * sizeof *scope_lo);
+        if (scope_lo == NULL)
+            mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("no room for the scope"));
+        scope_hi = scope_lo + 2;
+    }
     tap_refresh();
     static int16_t s[TAP_N];    /* the window slides under us; look once */
     int peak = 0;
@@ -406,7 +426,7 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_scope_draw_obj, 6, 6, c_amy_sco
  * signal that does not fit the block exactly smears every partial across
  * the spectrum, which on a spectrogram looks like the synth is noisy.
  */
-static float tap_re[TAP_N], tap_im[TAP_N];
+static float *tap_re, *tap_im;           /* tap_tables() makes all three */
 
 /* The Hann window and the per-stage twiddles, TABLED. They were computed
  * per call, which is 512 cosf a spectrum() (two channels) plus one
@@ -414,16 +434,18 @@ static float tap_re[TAP_N], tap_im[TAP_N];
  * kilobyte of static float buys it all back; the comment that used to be
  * here said a table was "no measurable gain", which was measured on a
  * laptop and wrong on the board. */
-static float tap_win[TAP_N];
-static bool tap_win_ready;
+static float *tap_win;
 
 static void tap_tables(void)
 {
-    if (tap_win_ready)
+    if (tap_re)
         return;
+    float *p = tulip_ext_calloc(3 * TAP_N * sizeof *p);
+    if (p == NULL)
+        mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("no room for the spectrum"));
+    tap_re = p; tap_im = p + TAP_N; tap_win = p + 2 * TAP_N;
     for (int i = 0; i < TAP_N; i++)
         tap_win[i] = 0.5f - 0.5f * cosf(6.2831853f * i / (TAP_N - 1));
-    tap_win_ready = true;
 }
 
 static void tap_fft(int chan)
@@ -598,6 +620,16 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_blocks_obj, c_amy_blocks);
  * schedule a drum into the sequencer. c_amy.beat_reset() forgets it all. */
 static mp_obj_t c_amy_beat(void)
 {
+    bt_asked_ms = amy_sysclock();
+    if (!bt_on) {
+        if (bt_odf == NULL)
+            bt_odf = tulip_ext_calloc(BT_FRAMES * sizeof *bt_odf);
+        if (bt_odf == NULL)
+            mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("no room for the beat tracker"));
+        bt_reset();              /* off, so the audio thread is not in it */
+        __sync_synchronize();
+        bt_on = true;
+    }
     mp_obj_t t[8] = {
         mp_obj_new_int_from_uint(bt_beats),
         mp_obj_new_float((mp_float_t)bt_bpm),
