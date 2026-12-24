@@ -11,7 +11,8 @@ the sharing carries on. Come back here to stop it, or quit the app.
   remembered; being on air is not.
 - **The crop** is dragged on the little screen on the left. That picture
   is what was up when you came here, so you can aim at something in it.
-  Tap `whole screen` to share everything again.
+  Tap `whole screen` to share everything again, or `no taskbar` for
+  everything but the strip along the bottom.
 - **The frame rate is a ceiling.** The computer picks its own, at or
   under this one, and the line at the bottom right says what is really
   going out. Encoding costs time in proportion to the pixels, so a whole
@@ -110,8 +111,10 @@ class Screenshare(ui.App):
         add(g)
         self.what = surfer.label("", MAP_X, MAP_Y + MAP_H + 12, C_INK, ui.FONT_MID)
         add(self.what)
-        self._button(MAP_X + MAP_W - 150, MAP_Y + MAP_H + 8, 150, 44, "whole screen",
+        self._button(MAP_X + MAP_W - 268, MAP_Y + MAP_H + 8, 130, 44, "whole screen",
                      lambda: self.ask("whole"))
+        self._button(MAP_X + MAP_W - 130, MAP_Y + MAP_H + 8, 130, 44, "no taskbar",
+                     lambda: self.ask("nobar"))
 
         # the big one
         g, self.big = self._button(COL_X, MAP_Y, COL_W, 150, "", lambda: self.ask("switch"), C_OFF)
@@ -239,8 +242,10 @@ class Screenshare(ui.App):
         m.flush()
         self.spr.damage()
         cx, cy, cw, ch = self.crop
-        self.what.set_text("whole screen, %dx%d" % (cw, ch) if (cw, ch) == (SW, SH)
-                           else "%dx%d at %d, %d" % (cw, ch, cx, cy))
+        if self.crop in (snap(0, 0, SW, SH), snap(0, 0, SW, H)):
+            self.what.set_text("%s, %dx%d" % ("whole screen" if ch > H else "no taskbar", cw, ch))
+        else:
+            self.what.set_text("%dx%d at %d, %d" % (cw, ch, cx, cy))
 
     def show(self):
         self.big.set_color(C_ON if self.on else C_OFF)
@@ -300,6 +305,8 @@ class Screenshare(ui.App):
             self.crop = self.pending
         elif what == "whole":
             self.crop = snap(0, 0, SW, SH)
+        elif what == "nobar":
+            self.crop = snap(0, 0, SW, H)
         elif what[0] == "fps":
             self.fps = what[1]
         self.ui.save_data({"fps": self.fps, "crop": list(self.crop)})
