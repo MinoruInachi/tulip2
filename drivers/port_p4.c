@@ -1674,6 +1674,138 @@ static mp_obj_t c_panel_power(size_t n_args, const mp_obj_t *args, mp_map_t *kw)
 }
 static MP_DEFINE_CONST_FUN_OBJ_KW(c_panel_power_obj, 0, c_panel_power);
 
+/* c_panel.camera()        -> the camera's chip ID (0xEB52 for the SC2356),
+ *                            powering and clocking it first
+ * c_panel.camera(img)     -> copies the newest frame into an RGB565
+ *                            surfer Image, scaled to fill it (the camera
+ *                            is 1280x720), waiting up to a second for one
+ *                            not handed out before; returns its frame
+ *                            number. flush and damage are the caller's
+ * c_panel.camera(img, wait=False) -> the same, or None at once when no
+ *                            new frame has finished: for an app's frame()
+ * c_panel.camera(start=True) -> starts capturing, returns None
+ * c_panel.camera(jpeg=q)  -> the next frame at full size as JPEG bytes,
+ *                            quality q (1..100), by the hardware encoder
+ * c_panel.camera(False)   -> stops it and switches it off, returns None
+ * c_panel.camera(reg=a)   -> one register's value
+ * c_panel.camera(reg=a, val=v) -> writes one register, returns None
+ * c_panel.camera(auto=b)  -> the exposure / white-balance loop on or off
+ * c_panel.camera(black=n) -> the black level the ISP subtracts (RAW8)
+ * c_panel.camera(state=True) -> (lines, gain/128, r_gain/1000,
+ *                            b_gain/1000, mean luma, auto)
+ * c_panel.camera(stats=True) -> (us the last read's copy took, reads)
+ * None on a board without one; raises OSError when it does not answer. */
+static mp_obj_t c_panel_camera(size_t n_args, const mp_obj_t *args, mp_map_t *kw)
+{
+    if (!TULIP_BOARD_TAB5)
+        return mp_const_none;
+    if (n_args && !mp_obj_is_true(args[0])) {
+        tab5_cam_stop();
+        return mp_const_none;
+    }
+    if (n_args && args[0] != mp_const_true) {
+        mp_buffer_info_t buf;
+        mp_get_buffer_raise(args[0], &buf, MP_BUFFER_WRITE);
+        if (mp_obj_get_int(mp_load_attr(args[0], MP_QSTR_format)) != SURF_FMT_RGB565)
+            mp_raise_ValueError(MP_ERROR_TEXT("camera wants an RGB565 image"));
+        int w = mp_obj_get_int(mp_load_attr(args[0], MP_QSTR_w));
+        int h = mp_obj_get_int(mp_load_attr(args[0], MP_QSTR_h));
+        int stride = mp_obj_get_int(mp_load_attr(args[0], MP_QSTR_stride));
+        if ((size_t)stride * h > buf.len || w * 2 > stride)
+            mp_raise_ValueError(MP_ERROR_TEXT("image buffer too small"));
+        mp_map_elem_t *wt = mp_map_lookup(kw, MP_OBJ_NEW_QSTR(MP_QSTR_wait), MP_MAP_LOOKUP);
+        int timeout = wt && !mp_obj_is_true(wt->value) ? 0 : 1000;
+        uint32_t frames = 0;
+        esp_err_t err;
+        MP_THREAD_GIL_EXIT();
+        err = tab5_cam_grab((uint16_t *)buf.buf, w, h, stride, timeout, &frames);
+        MP_THREAD_GIL_ENTER();
+        if (err == ESP_ERR_NOT_FOUND)
+            return mp_const_none;        /* nothing new yet: wait=False */
+        if (err != ESP_OK) {
+            const char *why = tab5_cam_why();
+            mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("camera: %s: %s\n%s"),
+                              why ? why : "grab", esp_err_to_name(err),
+                              tab5_cam_log());
+        }
+        return mp_obj_new_int_from_uint(frames);
+    }
+    if (mp_map_lookup(kw, MP_OBJ_NEW_QSTR(MP_QSTR_start), MP_MAP_LOOKUP)) {
+        esp_err_t e = tab5_cam_start();
+        if (e != ESP_OK) {
+            const char *why = tab5_cam_why();
+            mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("camera: %s: %s\n%s"),
+                              why ? why : "start", esp_err_to_name(e),
+                              tab5_cam_log());
+        }
+        return mp_const_none;
+    }
+    mp_map_elem_t *jq = mp_map_lookup(kw, MP_OBJ_NEW_QSTR(MP_QSTR_jpeg), MP_MAP_LOOKUP);
+    if (jq) {
+        uint8_t *jb = NULL;
+        size_t jn = 0;
+        int q = mp_obj_get_int(jq->value);
+        esp_err_t e;
+        MP_THREAD_GIL_EXIT();
+        e = tab5_cam_jpeg(q, &jb, &jn);
+        MP_THREAD_GIL_ENTER();
+        if (e != ESP_OK)
+            mp_raise_msg_varg(&mp_type_OSError, MP_ERROR_TEXT("camera: jpeg: %s"),
+                              esp_err_to_name(e));
+        mp_obj_t b = mp_obj_new_bytes(jb, jn);
+        heap_caps_free(jb);
+        return b;
+    }
+    mp_map_elem_t *au = mp_map_lookup(kw, MP_OBJ_NEW_QSTR(MP_QSTR_auto), MP_MAP_LOOKUP);
+    if (au) {
+        tab5_cam_auto(mp_obj_is_true(au->value));
+        return mp_const_none;
+    }
+    mp_map_elem_t *bl = mp_map_lookup(kw, MP_OBJ_NEW_QSTR(MP_QSTR_black), MP_MAP_LOOKUP);
+    if (bl) {
+        esp_err_t e = tab5_cam_black(mp_obj_get_int(bl->value));
+        if (e != ESP_OK)
+            mp_raise_OSError(e);
+        return mp_const_none;
+    }
+    if (mp_map_lookup(kw, MP_OBJ_NEW_QSTR(MP_QSTR_stats), MP_MAP_LOOKUP)) {
+        uint32_t us, reads;
+        tab5_cam_stats(&us, &reads);
+        mp_obj_t t[2] = {mp_obj_new_int_from_uint(us), mp_obj_new_int_from_uint(reads)};
+        return mp_obj_new_tuple(2, t);
+    }
+    if (mp_map_lookup(kw, MP_OBJ_NEW_QSTR(MP_QSTR_state), MP_MAP_LOOKUP)) {
+        int v[5];
+        bool on;
+        tab5_cam_state(&v[0], &v[1], &v[2], &v[3], &v[4], &on);
+        mp_obj_t t[6];
+        for (int i = 0; i < 5; i++)
+            t[i] = MP_OBJ_NEW_SMALL_INT(v[i]);
+        t[5] = mp_obj_new_bool(on);
+        return mp_obj_new_tuple(6, t);
+    }
+    mp_map_elem_t *r = mp_map_lookup(kw, MP_OBJ_NEW_QSTR(MP_QSTR_reg), MP_MAP_LOOKUP);
+    esp_err_t err;
+    if (r) {
+        mp_map_elem_t *wv = mp_map_lookup(kw, MP_OBJ_NEW_QSTR(MP_QSTR_val), MP_MAP_LOOKUP);
+        uint16_t reg = (uint16_t)mp_obj_get_int(r->value);
+        uint8_t v = 0;
+        err = tab5_cam_power(true);
+        if (err == ESP_OK)
+            err = wv ? tab5_cam_write(reg, (uint8_t)mp_obj_get_int(wv->value))
+                     : tab5_cam_read(reg, &v);
+        if (err != ESP_OK)
+            mp_raise_OSError(err);
+        return wv ? mp_const_none : MP_OBJ_NEW_SMALL_INT(v);
+    }
+    int pid;
+    err = tab5_cam_probe(&pid);
+    if (err != ESP_OK)
+        mp_raise_OSError(err);
+    return MP_OBJ_NEW_SMALL_INT(pid);
+}
+static MP_DEFINE_CONST_FUN_OBJ_KW(c_panel_camera_obj, 0, c_panel_camera);
+
 /* c_panel.keyboard() -> (docked, events, errors, drops, ((mod, usage), ...))
  * The Tab5's docked keyboard, and the last events it sent as read --
  * what to look at when a key types the wrong thing. (False, 0, 0, 0, ())
@@ -2072,6 +2204,7 @@ static const mp_rom_map_elem_t c_panel_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_touch_cal), MP_ROM_PTR(&c_panel_touch_cal_obj)},
     {MP_ROM_QSTR(MP_QSTR_charge), MP_ROM_PTR(&c_panel_charge_obj)},
     {MP_ROM_QSTR(MP_QSTR_power), MP_ROM_PTR(&c_panel_power_obj)},
+    {MP_ROM_QSTR(MP_QSTR_camera), MP_ROM_PTR(&c_panel_camera_obj)},
     {MP_ROM_QSTR(MP_QSTR_keyboard), MP_ROM_PTR(&c_panel_keyboard_obj)},
     {MP_ROM_QSTR(MP_QSTR_pwm), MP_ROM_PTR(&c_panel_pwm_obj)},
     {MP_ROM_QSTR(MP_QSTR_size), MP_ROM_PTR(&c_panel_size_obj)},
