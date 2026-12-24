@@ -276,9 +276,28 @@ def draw_xmas():
 
 # art values that are drawn rather than read; the loop dispatches on the
 # prefix so a pick and a drawing sit in the same list.
+def draw_onair():
+    """A red screen with a white dot and two waves either side: on air."""
+    w, h = 128, 104
+    px = bytearray(w * h * 4)
+    for y in range(h):
+        for x in range(w):
+            r2 = (x - w / 2) ** 2 + (y - h / 2) ** 2
+            c = (206, 40, 44, 255)
+            wave = abs(y - h / 2) < abs(x - w / 2) * 0.9 and (
+                25 ** 2 < r2 < 33 ** 2 or 42 ** 2 < r2 < 50 ** 2)
+            if r2 < 13 ** 2 or wave:
+                c = (255, 255, 255, 255)
+            dx = max(16 - x, x - (w - 17), 0)
+            dy = max(16 - y, y - (h - 17), 0)
+            if dx * dx + dy * dy <= 256:
+                px[(y * w + x) * 4:(y * w + x) * 4 + 4] = bytes(c)
+    return w, h, bytes(px)
+
+
 DRAWN = {"draw:terminal": draw_terminal, "draw:friend": draw_friend,
          "draw:pattern": draw_pattern, "draw:pedals": draw_pedals,
-         "draw:xmas": draw_xmas}
+         "draw:xmas": draw_xmas, "draw:onair": draw_onair}
 
 # app -> (art, why). The WHY is not decoration: the next person to look
 # at this will want to know whether a pick was considered or arbitrary,
@@ -359,6 +378,7 @@ WORLD_PICKS = [
     ("nodes",       G % 77,  "a card of chips wired together"),
     ("recycle",     G % 134, "a knife: the breakbeat slicer"),
     ("tempo",       G % 87,  "an hourglass"),
+    ("screenshare", "draw:onair", "a red screen, broadcasting: drawn"),
     ("textscale",   G % 57,  "a ruler: text measured"),
     ("track",       "2d/Racing Pack/Cars/car_red_1.png",
                              "the red car, out of the pack the track "

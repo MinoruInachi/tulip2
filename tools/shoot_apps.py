@@ -165,6 +165,7 @@ WORLD_SETUP = {
     "amyload": ("", 60),
     "cvscope": ("", 60),
     "tempo": ("", 45),
+    "screenshare": ("", 45),
     "nodes": ("", 30),
 }
 
