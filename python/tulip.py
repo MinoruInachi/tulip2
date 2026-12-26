@@ -13,6 +13,7 @@ import clock
 import midi
 import net
 import task
+import audiofile
 import wifi
 import bt
 import ui
@@ -2258,6 +2259,9 @@ def main():
     # `shot` at the prompt — a PNG of the screen, into the working
     # directory, saying where it went.
     ns["shot"] = _Shot(console)
+    # `play("song.mp3")`, and `audiofile.stop()` / .pause() / .resume()
+    ns["play"] = audiofile.play
+    ns["audiofile"] = audiofile
     # `run("gamma9001")` — start an app over, every time. See ui.run:
     # `import` only ever runs a module once, so it cannot restart a
     # quitted app or pick up an edit.
@@ -2463,6 +2467,8 @@ def main():
         # instead of as a callback maze, on every target including web.
         if bp:
             bp.append(time.ticks_us())
+        # a sound file: decode a little more of it (audiofile.py)
+        audiofile.poll()
         task.poll()
         # ...and any transfer in flight. net.poll does whatever will not
         # block and returns: a whole HTTPS GET measured 384 ms on the

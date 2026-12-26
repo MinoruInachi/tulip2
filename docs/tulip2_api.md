@@ -1600,6 +1600,40 @@ tk = snd.Ticks(schedule, ahead=48)   # a quarter note of lookahead
 The handler **schedules**; it doesn't play sounds itself. It keeps
 running while your app is in the background.
 
+### Playing an MP3, WAV or AIFF
+
+```python
+import audiofile
+
+self.song = audiofile.play("song.mp3", loop=True, volume=0.8)
+self.song.pause()
+self.song.resume()
+self.song.seek(30)          # seconds
+self.song.volume(0.5)       # 0..2.2, 1 is normal
+self.song.stop()
+self.song.position          # seconds in; .duration, .playing, .live
+```
+
+At the prompt it is `play("song.mp3")`, and `audiofile.stop()`,
+`audiofile.pause()` and `audiofile.resume()`.
+
+The file is read and decoded as it plays, so a long one takes no more
+memory than a short one, and it mixes with every synth. A name is looked
+for in your app's folder. `at=30` starts 30 seconds in, and `done=fn` calls
+`fn()` when the file reaches its end.
+
+- **One file plays at a time**; a second `play()` replaces the first. For
+  short sounds that overlap, use `DrumHitSynth` or `amy.load_sample`.
+- A file your app starts keeps playing in the background and stops when the
+  app quits. Pause it in `deactivate()` if it should not.
+- MP3 plays at any rate, constant or variable. WAV and AIFF play in 8, 16,
+  24 or 32 bits or 32-bit float. Mono and stereo; of more channels, the
+  first two. M4A, Ogg and FLAC do not play, and `play()` raises
+  `AudioFileError` saying so.
+- A seek is exact in a WAV or AIFF and close in an MP3.
+- On the board an MP3 takes about 15% of the core your app runs on. If the
+  main loop stops for more than two and a half seconds, so does the music.
+
 ### Everything else
 
 ```python

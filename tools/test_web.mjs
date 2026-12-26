@@ -415,6 +415,35 @@ async function main() {
     check(page.console.some((l) => l.startsWith("AUDIO")), "audio state readable",
       page.console.join(" | "));
 
+    // A SOUND FILE (audiofile.py), through the page's own loop: a second
+    // of a tone in a WAV, heard at AMY's output and over when it is over.
+    page.console.length = 0;
+    await page.py([
+      // the host's copy: the import sweep above has made a second one
+      "import sys, c_amy, struct, math",
+      "audiofile = sys.modules['tulip'].audiofile",
+      "_d = b''.join(struct.pack('<h', int(12000 * math.sin(i * 0.0627))) for i in range(44100))",
+      "_f = open('t.wav', 'wb')",
+      "_f.write(b'RIFF' + struct.pack('<I', 36 + len(_d)) + b'WAVEfmt ' + struct.pack('<IHHIIHH', 16, 1, 1, 44100, 88200, 2, 16) + b'data' + struct.pack('<I', len(_d)) + _d)",
+      "_f.close()",
+      "_b0 = c_amy.blocks()",
+      "_t = audiofile.play('t.wav')",
+    ].join("\n"));
+    await sleep(600);
+    await page.py("print('FILE', c_amy.blocks() - _b0, _t.position, max(c_amy.levels()), audiofile.stats()['gaps'])");
+    await sleep(1500);
+    await page.py("import os\nprint('OVER', _t.live, audiofile.current())\nos.remove('t.wav')");
+    await sleep(200);
+    const file = (page.console.find((l) => l.startsWith("FILE")) || "").split(" ");
+    if (+file[1] > 0) {
+      check(+file[2] > 0.2 && +file[3] > 0.02, "a sound file plays on web",
+        page.console.join(" | "));
+      check(page.console.some((l) => l.startsWith("OVER False None")),
+        "...and ends", page.console.join(" | "));
+    } else {
+      console.log("  skip a sound file: no audio running " + page.console.join(" | "));
+    }
+
     // DIRECT AUDIO ON WEB. amy never calls the block-done hook in a
     // browser, so the NES fed a ring nothing ever emptied and direct
     // audio was silent here while working on every other target. The

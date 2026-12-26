@@ -798,6 +798,12 @@ def owner(name, retag=None):
     return prev
 
 
+def app():
+    """The app whose code is running, by its name on the bar, or None at
+    the prompt. What an allocation made now would belong to."""
+    return _owner[0]
+
+
 def release_app(name):
     """HOST ONLY: everything one app allocated, however it tagged it.
 

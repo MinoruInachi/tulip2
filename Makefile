@@ -952,6 +952,16 @@ test-tx: mac $(FRIEND_VENV)/bin/uvicorn
 # argument for this container), the frame size is derived rather than
 # stored, re-tagging replaces, and the alignment arithmetic that exists
 # because frames are trimmed to their ink and come in different sizes.
+# audiofile.py: MP3, WAV and AIFF. Decodes a two-tone file in every format
+# and measures it (length, pitch, side, noise), then plays through AMY.
+test-audiofile: mac
+	rm -rf build/audiofile_home && mkdir -p build/audiofile_home
+	cd build/audiofile_home && MICROPYPATH="$(TULIP_PATH)" \
+		TULIP_HOME="$(abspath build/audiofile_home)" \
+		TEST_DATA="$(abspath tools/data)" SDL_VIDEODRIVER=dummy \
+		$(MPY_RUN) $(abspath tools/test_audiofile.py)
+.PHONY: test-audiofile
+
 # c_cc, the on-machine C compiler: the language (the upstream subset plus
 # for, op=, static, short, casts), the helpers, the error messages, and a
 # shader and an audio effect run for real. The desktop INTERPRETS the RV32

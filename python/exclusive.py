@@ -384,6 +384,12 @@ def _session(name, polls, psram, scale, wait_ms, out, watch=None):
         midi.hold(True)
     except Exception:
         midi, ports = None, []
+    # A sound file waits where it is until the program has gone.
+    try:
+        import audiofile
+        audiofile.hold(True)
+    except ImportError:
+        audiofile = None
     # A picture run (watch) reaches no instrument and no rack.
     mask = midi.port_mask() if midi is not None and watch is None else 0
     c_exec.jacks(mask, watch is None)
@@ -511,6 +517,8 @@ def _session(name, polls, psram, scale, wait_ms, out, watch=None):
                 synth.resync()
             except Exception as e:
                 print("exclusive: sound not restored:", e)
+        if audiofile is not None:
+            audiofile.hold(False)
         for p, on in ports:
             midi.to_synth(p, on)
         if direct:

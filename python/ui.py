@@ -576,7 +576,7 @@ def check_fonts():
 # things to type at a prompt. FROZEN_APPS below is the narrower subset
 # that is an app — the launcher's list.
 FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon",
-                  "appshot", "art", "atlas", "audioview", "beatexport",
+                  "appshot", "art", "atlas", "audiofile", "audioview", "beatexport",
                   "bt", "btmidi", "cc", "clock", "cvbench", "cvgate", "cvnote", "cvscope", "exclusive",
                   "editor", "files", "fontshow", "forest",
                   "friend", "gamma9001", "gate", "hwtest", "isostage", "lifetv",

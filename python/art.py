@@ -115,6 +115,12 @@ def _folder(name):
     return None
 
 
+def path(name):
+    """Where a file of the app's is, or None: its folder, then the working
+    directory, then `sys.path`."""
+    return _folder(name)
+
+
 def load(name):
     """The raw bytes of one of the app's pictures. Raises OSError."""
     p = _folder(name)

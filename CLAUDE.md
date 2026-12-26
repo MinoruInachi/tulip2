@@ -6979,6 +6979,35 @@ screen. Ten seconds of audio is a pixels-per-BLOCK sum rather than a
 pixels-per-frame one — a frame loop that drops to 40 fps must not turn
 ten seconds of audio into fifteen seconds of picture.
 
+## Sound files
+
+`play("song.mp3")` at the prompt, `audiofile.play()` in an app
+(`python/audiofile.py` over `drivers/media.c`, 2026-12-26): MP3, WAV and
+AIFF through AMY's external input, on two `Oscs` (AUDIO_EXT0/1). Python
+reads the file and its header; C decodes, resamples to AMY's rate and
+keeps a 2.7 s ring in PSRAM that the bus postprocess hook takes a block
+from (exec_audio.h's hook, the one that runs on web too).
+
+- **NO THREAD: the host tick decodes**, as much as has been PLAYED since
+  the last tick rather than so much a frame. A fixed slice a frame could
+  not keep up under a 13 fps app, and four app launches then made a gap.
+- **Measured on the Elecrow**: MP3 decode and resample 12-13% of the
+  MicroPython core at any bitrate, plus 1-3% reading the card; a 24/96 WAV
+  7% + 31%. No gaps through acid at 13 fps and four launches in a row.
+- **ONE EXTERNAL INPUT, THREE USERS.** An exclusive program has it first
+  (`audiofile.hold()`: the file waits where it was), then a file (`tulip_media_on`, which
+  nes_audio.h checks), then the NES, which plays its simulated APU while a
+  file is up.
+- **The decoder is miniaudio's dr_mp3 with its 16 KB of scratch taken off
+  the stack** (`drivers/dr_mp3/mp3dec.h`): that is mp_task's whole stack.
+- **A volume of 1 is amp 4.5, not 10**: full scale at 10 is over the soft
+  clipper's knee, and most music is mastered to full scale.
+- The name is `audiofile` and not `player`: an app's own `player.py` would
+  lose to a module the host has already imported.
+- `c_media.take()` hands back decoded samples, which is how
+  `make test-audiofile` MEASURES every format (length, pitch, side, noise)
+  instead of asking whether something played.
+
 ## Settings
 
 **It is NINE CATEGORIES DOWN THE LEFT and the page beside them** — Fonts,

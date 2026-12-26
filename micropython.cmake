@@ -193,6 +193,8 @@ target_sources(usermod_surfer INTERFACE
     ${DRIVERS_DIR}/shade.c
     # ---- c_cc: a C compiler on the machine (rcc700t.c rides inside) ----
     ${DRIVERS_DIR}/cc.c
+    # ---- c_media: MP3, WAV and AIFF into AMY's external input ----
+    ${DRIVERS_DIR}/media.c
     # ---- exclusive apps: the BIOS, the program thread, the demo ----
     ${DRIVERS_DIR}/exec.c
     ${DRIVERS_DIR}/exec_demo.c

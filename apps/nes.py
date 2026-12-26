@@ -33,6 +33,7 @@ import math
 import os
 import time
 
+import audiofile
 import surfer
 import synth
 import ui
@@ -327,6 +328,7 @@ class Nes(ui.App):
         # it is what tells c_nes the oscillator number, and a default
         # that skipped it was silent on web while every other route
         # worked. One function, no path that only some builds take.
+        self._lent_input = False    # see frame()
         saved = self.ui.load_data({}).get("audio")
         self._set_audio("amy" if saved == "amy" else "direct", save=False)
 
@@ -1176,6 +1178,16 @@ class Nes(ui.App):
     def frame(self):
         if self.rom_path is None:
             return True                      # the no-cart screen; still quits
+
+        # A sound file (audiofile.py) plays through the same external input
+        # as the direct APU. While one is up the APU is simulated.
+        if audiofile.current() is not None:
+            if self.audio_mode == "direct":
+                self._set_audio("amy", save=False)
+                self._lent_input = True
+        elif self._lent_input:
+            self._lent_input = False
+            self._set_audio("direct", save=False)
 
         # The picker's deferred acts, the launcher's rule: a tap inside
         # surfer's dispatch only ASKS, and this is where the answer runs.
