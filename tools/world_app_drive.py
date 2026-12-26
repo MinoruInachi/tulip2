@@ -116,7 +116,6 @@ def settle(pred, n=400):
 worldnet.register("appdriver", "a-good-password", "a@example.com")
 check("register lands and the app knows who I am",
       settle(lambda: worldnet.whoami() == "appdriver"), worldnet.whoami())
-app._who()
 
 # ---- TYPING, through surfer's own key queue -----------------------------
 # Setting `.text` directly is exactly how the bug this section exists for
@@ -1142,7 +1141,6 @@ check("...spelled out: the key sits under the screen's app name",
 # World tab. The line someone typed STAYS IN THE BOX either way —
 # switching apps must not eat a half-written message.
 worldnet.logout()
-app._who()
 app.say_in.text = "hello unsigned"
 app.do_say()
 check("saying while signed out ASKS instead of failing",

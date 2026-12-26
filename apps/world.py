@@ -82,23 +82,25 @@ import worldnet
 
 W, H = ui.W, ui.APP_H
 
-# LIGHT, deliberately: it came back from the bench as "hard to see
-# there's two tabs" in the old dark scheme, where the selected face and
-# the dim face were four counts of grey apart. Dark ink on light paper,
-# and the two tab states two OBVIOUS shades: the selected tab wears the
-# page's own near-white (the join disappears -- the widget's design) and
-# the unselected ones a clearly darker grey.
-C_BG = surfer.rgb(235, 238, 244)
-C_PANEL = surfer.rgb(120, 128, 148)
-C_ROW = surfer.rgb(250, 251, 253)
-C_ROW2 = surfer.rgb(238, 241, 246)
-C_INK = surfer.rgb(24, 28, 40)
-C_DIM = surfer.rgb(98, 106, 126)
-C_OK = surfer.rgb(22, 128, 62)
-C_WARN = surfer.rgb(186, 74, 40)
-C_TAB = surfer.rgb(176, 182, 196)
+# DARK, with white type on it. It was near-white paper, which on a panel
+# in a dim room was the brightest thing in it.
+#
+# THE TWO TAB STATES HAVE TO BE OBVIOUS. An older dark scheme had them
+# four counts of grey apart and came back as "hard to see there's two
+# tabs", which is what the paper had been for: so the pages are a mid
+# dark with a colour in it and an unselected tab is nearly black.
+C_BG = surfer.rgb(38, 42, 56)
+C_BOX = surfer.rgb(28, 31, 42)       # a dialog, darker than the page
+C_PANEL = surfer.rgb(96, 106, 134)   # ...and its edge
+C_ROW = surfer.rgb(28, 31, 42)
+C_ROW2 = surfer.rgb(22, 24, 33)
+C_INK = surfer.rgb(255, 255, 255)
+C_DIM = surfer.rgb(160, 168, 188)
+C_OK = surfer.rgb(96, 214, 134)
+C_WARN = surfer.rgb(255, 150, 90)
+C_TAB = surfer.rgb(11, 13, 18)
 # EACH TAB'S PAGE HAS ITS OWN PAPER now — files keeps the house grey,
-# the room is a light blue, the games a light green — so which third of
+# the room is a dark blue, the games a dark green — so which third of
 # the app you are in reads from the whole screen and not only from the
 # strip. All three sit at the same luminance as C_BG, because the ink,
 # the rows and the fields on top of them were picked against that.
@@ -108,16 +110,16 @@ C_TAB = surfer.rgb(176, 182, 196)
 # pair for exactly this): the bright face is the tab's own page
 # background, so tab and page join seamlessly on every page without
 # anything following the selection around; the dim face is a darker
-# shade OF THE SAME COLOUR — the same ~2/9 drop C_BG takes to C_TAB —
+# shade OF THE SAME COLOUR — nearly black, as C_TAB is —
 # so an unselected tab still says which page it opens while clearly
 # saying "not this one", the two-OBVIOUS-shades lesson the strip was
 # built on.
-C_BG_CHAT = surfer.rgb(214, 228, 246)    # the room
-C_BG_GAMES = surfer.rgb(214, 240, 220)   # the games
+C_BG_CHAT = surfer.rgb(24, 40, 72)       # the room
+C_BG_GAMES = surfer.rgb(22, 54, 40)      # the games
 PAGE_BG = (C_BG, C_BG_CHAT, C_BG_GAMES)  # indexed by tab: files, chat, games
 PAGE_DIM = (C_TAB,
-            surfer.rgb(160, 178, 200),   # the room's blue, dimmed
-            surfer.rgb(160, 190, 172))   # the games' green, dimmed
+            surfer.rgb(9, 15, 26),    # the room's blue, dimmed
+            surfer.rgb(8, 19, 14))   # the games' green, dimmed
 # THE `app` PILL, and it has to be a RECT with a label on it: a label's
 # colour is baked when the node is made and `set_color` is a silent
 # no-op on one (rally's rule), so the tag's colour lives in the plate
@@ -128,15 +130,14 @@ C_PILL = surfer.rgb(22, 128, 62)
 # a different promise: it has no source to read.
 C_PILL_TX = surfer.rgb(196, 84, 20)
 C_PILL_INK = surfer.rgb(255, 255, 255)
-C_FIELD = surfer.rgb(255, 255, 255)
-C_FIELD_ON = surfer.rgb(214, 226, 252)   # a focused field, visibly so
+C_FIELD = surfer.rgb(12, 14, 20)
+C_FIELD_ON = surfer.rgb(50, 78, 138)   # a focused field, visibly so
 # THE CHAT'S THREE COLUMNS, so the eye can find a name and a time
-# without reading them. Both are DARK, because the transcript sits on
-# this app's near-white paper and the only thing that separates a
-# column from the prose beside it is contrast against the page — a
-# bright purple on white is decoration, a dark one is a column.
-C_WHO = surfer.rgb(96, 48, 140)     # dark purple: who said it
-C_AGE = surfer.rgb(176, 84, 16)     # dark orange: how long ago
+# without reading them. Both are LIGHT, because the only thing that
+# separates a column from the prose beside it is contrast against the
+# page, and the page is dark.
+C_WHO = surfer.rgb(200, 166, 255)   # light purple: who said it
+C_AGE = surfer.rgb(255, 178, 98)    # light orange: how long ago
 
 FIELD_H = 30
 
@@ -148,8 +149,8 @@ PAGE_Y = TAB_H
 PAGE_H = H - TAB_H - 4
 
 ROW_H = 46                     # 6.9 mm on the panel -- the touch floor
+NOTE_H = 22                    # the count under the list
 ROW_ICON = 26                  # the folder mark, inside a row
-ROWS_SHOWN = 8
 
 PILL_W, PILL_H = 38, 18        # "app", and nothing longer will go in it
 
@@ -181,8 +182,8 @@ POLL_FRAMES = 90               # ~1.5 s between chat polls at 60 fps
 
 
 # NARROW IS A SCREEN THIS APP CANNOT LAY OUT IN ONE ROW, and the number
-# is what the toolbar actually needs: two buttons, the search box, `go`,
-# and the sign-in door at the right. Under it the toolbar goes to two
+# is what the toolbar actually needs: two buttons, the search box and
+# `go`. Under it the toolbar goes to two
 # rows and the list rows drop their right-hand columns. A phone held
 # upright is 402.
 NARROW = W < 640
@@ -205,8 +206,9 @@ CHAT_AGE_W = 0 if NARROW else 15
 # is right for one screen and one font. mono16 gives 92 columns at 1024
 # and 37 on a phone.
 _cell = surfer.font(ui.FONT_MONO)
+SAY_H = 44                     # the line you type in, on the task bar
 CHAT_COLS = max(20, (W - 24) // max(1, _cell.cell_w))
-CHAT_ROWS = max(4, (PAGE_H - 80) // max(1, _cell.cell_h))
+CHAT_ROWS = max(4, (PAGE_H - 10 - SAY_H) // max(1, _cell.cell_h))
 
 # THE GAMES TAB IS THE THIRD, not the middle, and that is an address
 # rather than a ranking: the chat tab has been index 1 since the app was
@@ -446,7 +448,6 @@ class World(ui.App):
         self._build_who()
         self._build_game()
 
-        self._who()
         self.refresh()
 
     # ------------------------------------------------------------ files
@@ -455,9 +456,7 @@ class World(ui.App):
 
         # THE TOOLBAR IS ONE ROW OR TWO, decided by the room there is.
         # Everything here used to sit at a written-down x — the search
-        # box at 278, `go` at 530, the sign-in door at W-116 — which on
-        # a phone put four controls in the space of two and drew the
-        # search field underneath the button that signs you out.
+        # box at 278, `go` at 530 — which on a phone ran off the edge.
         up = surfer.button(10, 8, 100, 32, "upload")
         up.callback = lambda _v: self._ask("upload")
         page.add(up)
@@ -473,11 +472,10 @@ class World(ui.App):
             qw = W - qx - gw - 20
             gx = W - gw - 10
         else:
-            # Unchanged: the wide row has a named place for each of
-            # these, and the sign-in door sits at W-116 with the
-            # signed-in-as line before it. Deriving the box's width from
-            # W here put `go` underneath that door.
-            qy, qx, qw, gx, gw = 8, 278, 248, 530, 70
+            # The box takes what the two buttons and `go` leave.
+            qy, qx, gw = 8, 278, 70
+            gx = W - gw - 10
+            qw = gx - qx - 8
             page.add(surfer.label("search", 224, 15, C_DIM, ui.FONT_SMALL))
         self.q = self._field(page, qx, qy, qw, submit="refresh",
                              live=lambda: self.tabs.value == 0
@@ -486,35 +484,15 @@ class World(ui.App):
         go.callback = lambda _v: self._ask("refresh")
         page.add(go)
 
-        # Who I am, and the way in and out. It is on the FILES page rather
-        # than floating over both because the task bar owns the top of the
-        # screen and a second always-there strip would cost a row of list.
-        #
-        # SIGNING IN LIVES IN SETTINGS NOW (its World tab), where the
-        # machine's other credentials live — so the button here is a door
-        # rather than a dialog: signed out it reads "sign in" and goes
-        # there (ui.world_login), signed in it reads "sign out" and does
-        # it in place. The label IS the state, updated by _who().
-        # Between the buttons and the door on a narrow screen, where the
-        # `search` label is not.
-        self.who_l = surfer.label("", 216 if NARROW else 620, 15, C_DIM,
-                                  ui.FONT_SMALL)
-        page.add(self.who_l)
-        self.sign_b = surfer.button(W - 116, 8, 106, 32, "sign in")
-        self.sign_b.callback = lambda _v: self._ask(
-            "logout" if worldnet.signed_in() else "signin")
-        page.add(self.sign_b)
-
-        # AS MANY ROWS AS THERE IS ROOM FOR, under whichever toolbar
-        # this screen got. ROWS_SHOWN was the 1024x600 answer and is the
-        # ceiling now; a phone is taller and fits more.
+        # THE LIST TAKES EVERYTHING BETWEEN THE TOOLBAR AND THE COUNT,
+        # and the count sits on the task bar. It was a whole number of
+        # rows from the top, which left a row's worth of nothing under it.
         ly = 8 + TOOL_H
-        rows = max(3, min(ROWS_SHOWN * 2, (PAGE_H - ly - 44) // ROW_H))
-        self.list = surfer.scrollview(10, ly, W - 20, rows * ROW_H)
+        self.list = surfer.scrollview(10, ly, W - 20, PAGE_H - ly - NOTE_H)
         page.add(self.list)
 
         self.note_text = ""
-        self.note_l = surfer.label("", 10, 50 + ROWS_SHOWN * ROW_H + 6,
+        self.note_l = surfer.label("", 10, PAGE_H - NOTE_H + 3,
                                    C_DIM, ui.FONT_SMALL)
         page.add(self.note_l)
 
@@ -546,8 +524,8 @@ class World(ui.App):
         del self.rows[:]
         for i, it in enumerate(self.items):
             row = surfer.group(0, i * ROW_H)
-            row.set_clip(W - 40, ROW_H - 4)
-            row.add(surfer.rect(0, 0, W - 40, ROW_H - 4,
+            row.set_clip(W - 20, ROW_H - 4)
+            row.add(surfer.rect(0, 0, W - 20, ROW_H - 4,
                                 C_ROW if i % 2 else C_ROW2))
             # EVERY ROW GETS A PICTURE, and an app's OWN one wins.
             #
@@ -875,7 +853,7 @@ class World(ui.App):
         # exactly under `close`
         x0, y0, dw, dh = _panel(640, 330 + (SHOT_BAND if with_shot else 0))
         g.add(surfer.rect(x0, y0, dw, dh, C_PANEL))
-        g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BG))
+        g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BOX))
         self.d_name = surfer.label("", x0 + 16, y0 + 14, C_INK, ui.FONT_BIG)
         g.add(self.d_name)
         self.d_meta = surfer.label("", x0 + 16, y0 + 54, C_DIM, ui.FONT_SMALL)
@@ -1433,32 +1411,11 @@ class World(ui.App):
     # machine that changes apps under a finger without asking is a
     # machine that lost somebody's half-typed message.
 
-    def _who(self):
-        me = worldnet.whoami()
-        # THE NAME ALONE WHERE THERE IS NO ROOM FOR THE SENTENCE. On a
-        # narrow screen this label lives in the gap between `refresh`
-        # and the sign-out button, which is about eight characters — and
-        # "signed in as" spends all of them saying what the button next
-        # to it already says.
-        if me:
-            self.who_l.set_text(_fit(me, 8) if NARROW
-                                else "signed in as %s" % _fit(me, 16))
-        else:
-            self.who_l.set_text("" if NARROW else "not signed in")
-        # The one button is the way in AND the way out; the label is the
-        # only thing saying which it will do.
-        self.sign_b.label = "sign out" if me else "sign in"
-
     def offer_login(self, doing):
         """'Sign in to <do the thing>?' — sure goes to settings, nah
         stays put."""
         self.ask_confirm("sign in to tulip world to %s?" % doing,
                          ui.world_login, yes="sure", no="nah")
-
-    def do_logout(self):
-        worldnet.logout()
-        self._who()
-        self.note("signed out")
 
     # ----------------------------------------------------------- picker
     def open_picker(self, title, cb, dirs_ok=True, only=None):
@@ -1517,7 +1474,7 @@ class World(ui.App):
         g.on_touch = lambda ph, x, y: None
         x0, y0, dw, dh = _panel(624, 330)
         g.add(surfer.rect(x0, y0, dw, dh, C_PANEL))
-        g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BG))
+        g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BOX))
         g.add(surfer.label("about this upload", x0 + 16, y0 + 12, C_INK,
                            ui.FONT_MID))
         self.u_what = surfer.label("", x0 + 16, y0 + 44, C_OK, ui.FONT_SMALL)
@@ -1757,7 +1714,7 @@ class World(ui.App):
         g.on_touch = lambda ph, x, y: None
         x0, y0, dw, dh = _panel(600, 360)
         g.add(surfer.rect(x0, y0, dw, dh, C_PANEL))
-        g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BG))
+        g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BOX))
         self.k_name = surfer.label("", x0 + 16, y0 + 14, C_WHO, ui.FONT_BIG)
         g.add(self.k_name)
         # THE COUNT IS A BUTTON: "7 things up here" is a question
@@ -1873,7 +1830,7 @@ class World(ui.App):
         g.on_touch = lambda ph, x, y: None
         x0, y0, dw, dh = _panel(504, 176)
         g.add(surfer.rect(x0, y0, dw, dh, C_PANEL))
-        g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BG))
+        g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BOX))
         # TWO LINES, because one was a CEILING ON WHAT COULD BE ASKED.
         # The question was a single label cut at 60 characters, so a
         # confirm could not afford to name the thing it was about AND
@@ -1968,11 +1925,11 @@ class World(ui.App):
         self.grid.x_pos, self.grid.y_pos = 12, 10
         self.grid.on_touch = self._chat_drag
         page.add(self.grid)
-        self.say_in = self._field(page, 8, PAGE_H - 56, W - 132,
+        self.say_in = self._field(page, 8, PAGE_H - SAY_H + 4, W - 132,
                                   submit="say",
                                   live=lambda: self.tabs.value == TAB_CHAT
                                   and not self._modal())
-        sb = surfer.button(W - 118, PAGE_H - 56, 100, 34, "say")
+        sb = surfer.button(W - 118, PAGE_H - SAY_H + 4, 100, 34, "say")
         sb.callback = lambda _v: self._ask("say")
         page.add(sb)
 
@@ -2217,10 +2174,10 @@ class World(ui.App):
         page.add(surfer.rect(0, 0, W, PAGE_H, C_BG_GAMES))
         # No header line: the tab already says leaderboard, and the row
         # the sentence took is another half-cell of games.
-        self.game_list = surfer.scrollview(10, 8, W - 20, PAGE_H - 8 - 32)
+        self.game_list = surfer.scrollview(10, 8, W - 20, PAGE_H - 8 - NOTE_H)
         page.add(self.game_list)
         self.g_note_text = ""
-        self.g_note = surfer.label("", 10, PAGE_H - 26, C_DIM, ui.FONT_SMALL)
+        self.g_note = surfer.label("", 10, PAGE_H - NOTE_H + 3, C_DIM, ui.FONT_SMALL)
         page.add(self.g_note)
 
     def gnote(self, s):
@@ -2412,7 +2369,7 @@ class World(ui.App):
         g.on_touch = lambda ph, x, y: None      # modal: swallow the misses
         x0, y0, dw, dh = _panel(640, 440)
         g.add(surfer.rect(x0, y0, dw, dh, C_PANEL))
-        g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BG))
+        g.add(surfer.rect(x0 + 2, y0 + 2, dw - 4, dh - 4, C_BOX))
         self.gm_root = g
         self.gm_box = (x0, y0, dw, dh)
         self.gm_icon = None        # the title icon, swapped per open
@@ -2730,12 +2687,6 @@ class World(ui.App):
             self.do_delete()
         elif job == "focus":
             self._focus(arg)
-        elif job == "signin":
-            # The door, not a dialog: settings' World tab, deferred by
-            # world_login itself so the same call is legal from a button.
-            ui.world_login()
-        elif job == "logout":
-            self.do_logout()
         elif job == "upload":
             self.start_upload()
         elif job == "close_upload":
@@ -2813,7 +2764,6 @@ class World(ui.App):
         return True
 
     def activate(self):
-        self._who()
         self.poll_chat()
         # Coming BACK with the games tab already in front: the frame's
         # edge trigger cannot fire (the tab never changed), and a score
