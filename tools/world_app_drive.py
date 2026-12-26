@@ -1022,24 +1022,32 @@ def _has(x0, x1, y0, y1, rgb, slack=24):
     return False
 
 
-_gx, _gy = 12, world.TAB_H + 10
+def _rgb(c):
+    """A surfer.rgb() value back to (r, g, b), the way fb_read reports it.
+    The colours come FROM the app rather than being written down here: a
+    retheme must not turn this into a test of the old palette, which is
+    how all three of these went red when the app went dark."""
+    return ((c >> 8) & 0xf8, (c >> 3) & 0xfc, (c << 3) & 0xf8)
+
+
+_gx, _gy = world.CHAT_X, world.TAB_H + world.CHAT_Y
 _cw, _ch = world._cell.cell_w, world._cell.cell_h
 _rows = _gy + _ch * min(6, world.CHAT_ROWS)
 check("the name column is drawn in its own colour",
       _has(_gx, _gx + _cw * world.World.CHAT_NAME_W, _gy, _rows,
-           (96, 48, 140)))
+           _rgb(world.C_WHO)))
 check("...and the age column in its own",
       _has(_gx + _cw * (world.CHAT_COLS - world.CHAT_AGE_W),
-           _gx + _cw * world.CHAT_COLS, _gy, _rows, (176, 84, 16)))
+           _gx + _cw * world.CHAT_COLS, _gy, _rows, _rgb(world.C_AGE)))
 check("...while the message between them stays the body ink",
       _has(_gx + _cw * world.World.CHAT_NAME_W,
            _gx + _cw * (world.CHAT_COLS - world.CHAT_AGE_W), _gy, _rows,
-           (24, 28, 40)))
+           _rgb(world.C_INK)))
 # ...and the purple really is only in the name column.
 check("...and the name colour does not leak into the message",
       not _has(_gx + _cw * (world.World.CHAT_NAME_W + 2),
                _gx + _cw * (world.CHAT_COLS - world.CHAT_AGE_W), _gy, _rows,
-               (96, 48, 140), slack=10))
+               _rgb(world.C_WHO), slack=10))
 app.tabs.value = 0
 spin(2)
 
