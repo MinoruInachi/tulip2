@@ -62,6 +62,8 @@ STAGE = os.path.join(ROOT, "build/worldpub")
 
 # What each app says on the board. Short: the board shows a line.
 DESCR = {
+    "acid":      "an acid loop and a picture that dances to it, made for "
+                 "sharing your screen",
     "xmas":      "a drive through the snow at night, to Jingle Bells",
     "amyload":   "a sprite on the move beside a rising Juno chord, and "
                  "what every step of it costs the machine",

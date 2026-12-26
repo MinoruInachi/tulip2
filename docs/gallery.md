@@ -81,6 +81,7 @@ Published by the shorepine account; download them from the `world` app.
 
 | | |
 |---|---|
+| ![acid](img/world/acid.png) | **acid**<br>an acid loop and a picture that dances to it, made for sharing your screen |
 | ![amyload](img/world/amyload.png) | **amyload**<br>a sprite on the move beside a rising Juno chord, and what every step of it costs the machine |
 | ![nodes](img/world/nodes.png) | **nodes**<br>a touch node editor: oscillators, a mixer and patch cords |
 | ![paint](img/world/paint.png) | **paint**<br>a multitouch scribble pad, for looking at the touchscreen |

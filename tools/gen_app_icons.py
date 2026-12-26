@@ -295,9 +295,29 @@ def draw_onair():
     return w, h, bytes(px)
 
 
+def draw_smiley():
+    """The acid house smiley: yellow, black, tall eyes."""
+    n = 112
+    px = bytearray(n * n * 4)
+    c = (n - 1) / 2.0
+    for y in range(n):
+        for x in range(n):
+            dx, dy = x - c, y - c
+            r2 = dx * dx + dy * dy
+            if r2 > 55 ** 2:
+                continue
+            ink = (r2 > 48 ** 2
+                   or ((abs(dx) - 16) / 7.0) ** 2 + ((dy + 14) / 13.0) ** 2 < 1
+                   or (dy > 7 and 27 ** 2 < r2 < 36 ** 2))
+            px[(y * n + x) * 4:(y * n + x) * 4 + 4] = bytes(
+                (18, 14, 6, 255) if ink else (255, 214, 24, 255))
+    return n, n, bytes(px)
+
+
 DRAWN = {"draw:terminal": draw_terminal, "draw:friend": draw_friend,
          "draw:pattern": draw_pattern, "draw:pedals": draw_pedals,
-         "draw:xmas": draw_xmas, "draw:onair": draw_onair}
+         "draw:xmas": draw_xmas, "draw:onair": draw_onair,
+         "draw:smiley": draw_smiley}
 
 # app -> (art, why). The WHY is not decoration: the next person to look
 # at this will want to know whether a pick was considered or arbitrary,
@@ -365,6 +385,7 @@ PICKS = [
 # own (`--png`), which the publish script puts in the folder as icon.png:
 # appicon's one path for an app that is not built in.
 WORLD_PICKS = [
+    ("acid",        "draw:smiley", "the acid house smiley, which the app is about"),
     ("xmas",        "draw:xmas", "a snowy tree with a star: drawn, since "
                              "the picks hold nothing wintry"),
     ("paint",       G % 31,  "a palette"),

@@ -157,6 +157,7 @@ SETUP = {
 
 # worldapps/ that need more than the default
 WORLD_SETUP = {
+    "acid": ("", 240),            # let the tunnel fill
     "rally": ("", 40),            # deals, then the AI takes its turn
     "space": ("", 60),
     "tracker": ("", 30),
