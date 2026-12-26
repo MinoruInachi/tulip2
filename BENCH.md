@@ -7,6 +7,41 @@ the serial REPL. A driver that reopens the port in a loop will also
 strap the board into DOWNLOAD mode; `esptool.py -p <port> run` gets it
 back.
 
+> ### 2026-12-26: tracker at two frames a second
+>
+> Elecrow, straight after a reboot, the demo song playing, 2.5 s each:
+>
+> ```
+>                                             fps   render load
+>   as it was                                 1.9      0.67
+>   each note lets go of the one before       6.8      0.51
+>   ...and the view turns pages              55.8      0.43
+>   stopped                                  60.3      0.08
+> ```
+>
+> Nine voices that never let go left the MicroPython task a fifth of its
+> core, and following the playhead repainted the whole grid every row
+> (50 ms of Python, 52 of compose).
+
+> ### 2026-12-26: sharing the screen over USB crackled the analog output
+>
+> Elecrow, 48 kHz, 64-sample blocks, so 750 blocks a second is no audio
+> lost. 8 held DX7 voices (render load 0.54), tracker's screen in front,
+> 1024x600 at quality 75, QuickTime taking the camera, 4 s each:
+>
+> ```
+>                                       off   15 fps   60 fps asked (20 sent)
+>   as shipped                         750.3   628.7    581.8
+>   tinyusb log at errors only         750.2   698.6    670.1
+>   ...and the USB task under AMY         -    750.3    750.2
+>   the same, load 0.81                749.0   749.7       -
+> ```
+>
+> An idle synth (load 0.08) lost nothing even as shipped. It was
+> the SENDING: the same picture at quality 10 lost 2 blocks a second.
+> Not memory contention (AXI QoS and a rate limit on DMA2D moved
+> nothing) and not the JPEG driver's one long cache flush.
+
 > ### 2026-07-28: the clock cost a third of every frame
 >
 > parallax measured **mean 24.6 fps / 40.64 ms** on main — down 30% from

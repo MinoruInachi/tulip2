@@ -68,12 +68,20 @@
 /* THE STACK'S OWN LOG, INTO A RING PYTHON CAN READ (c_usb.log()). The
  * board's C printf never reaches the serial console in tulip mode, and
  * a host's UVC daemon logs nothing it will show you, so this is the
- * only window onto a control request the class driver refused. Level 2
- * is the video driver's chatter (every control request, by name); the
- * usbd core's per-transfer lines ride at the same level and are the
- * price. Off by default: it costs a vsnprintf per event. */
+ * only window onto a control request the class driver refused.
+ *
+ * LEVEL 1, ERRORS ONLY, AND LEVEL 2 IS FOR A BENCH. At 2 the usbd core
+ * formats about five lines for every packet, and a camera frame going
+ * out is a packet every 125 us, on core 0, above AMY's render: sharing
+ * the whole screen at 15 fps lost 16% of the audio blocks at half
+ * render load (Elecrow, 2026-12-26: 629 of 750 a second), heard as
+ * crackle. It shipped at 2 for as long as the camera has existed. Set
+ * TULIP_USB_LOG to 2 to see the video driver's control requests by name. */
+#ifndef TULIP_USB_LOG
+#define TULIP_USB_LOG           1
+#endif
 #if TULIP_USB_UVC
-#define CFG_TUSB_DEBUG          2
+#define CFG_TUSB_DEBUG          TULIP_USB_LOG
 #define CFG_TUD_LOG_LEVEL       2
 #define CFG_TUD_CDC_LOG_LEVEL   3
 #define CFG_TUD_MIDI_LOG_LEVEL  3

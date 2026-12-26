@@ -10246,9 +10246,14 @@ stale tail of the last one. Capture muted sends silence rather than
 nothing: an isochronous IN with no data is a dropout at the host, not
 quiet.
 
-**One task, on the MicroPython core**, priority 7 — above the
-MicroPython task (2) and the USB host pump (5), well under AMY's render
-and fill tasks — running `tud_task_ext(10 ms)` and then the one thing an
+**One task, on core 0, and its RANK FOLLOWS THE AUDIO STREAMS**
+(`gadget_rank()`, 2026-12-26): at the ceiling, above AMY's render, while
+a USB capture or playback stream is open (a packet a millisecond, or the
+host loses it), and at ESP_TASK_PRIO_MAX - 5, under the render, when
+neither is. A camera frame is a packet every 125 us for as long as it
+takes to send, and above the render that was crackle on the analog
+output. Both at once is the ceiling, and has not been measured. It
+runs `tud_task_ext(10 ms)` and then the one thing an
 event does not cover, the CDC bytes left behind when the stdin ring was
 full. `CFG_TUSB_OS` is FreeRTOS, so the task blocks on the stack's queue
 instead of spinning and the class drivers' endpoint claims take a
@@ -10511,8 +10516,12 @@ encoder and the wire are, and why each part is the way it is:
   Re-enumeration (`tud_disconnect` / `tud_connect`) is what resets the
   slots, which is what makes a runtime interface set possible at all
   without an `edpt_close`.
-- **AND THE STACK'S LOG IS A RING PYTHON CAN READ.** A UVC build sets
-  `CFG_TUSB_DEBUG 2` and routes tinyusb's printf into `c_usb.log()`,
+- **AND THE STACK'S LOG IS A RING PYTHON CAN READ, ERRORS ONLY.** It
+  shipped at `CFG_TUSB_DEBUG 2`, about five `vsnprintf`s a packet, and
+  with the task's rank above that cost 16% of the audio while the screen
+  was shared (BENCH.md, 2026-12-26). `TULIP_USB_LOG` in
+  usb_gadget_cfg.h is the level; 2 is for a bench. A UVC build
+  routes tinyusb's printf into `c_usb.log()`,
   because the board's printf never reaches the console in tulip mode
   and a host's camera daemon logs nothing it will show you — this was
   the ONLY window onto the control request macOS was refusing. It is

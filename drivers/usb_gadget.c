@@ -1643,6 +1643,30 @@ int tud_video_power_mode_cb(uint_fast8_t ctl_idx, uint8_t power_mod)
 /* ------------------------------------------------------------------ */
 /* the task, and bring-up                                             */
 
+/* THE CEILING IS FOR AUDIO OVER USB, AND FOR NOTHING ELSE. A capture or
+ * playback stream needs its packet armed every millisecond, so while one
+ * is open this task sits above AMY's render (usb_gadget_init says why).
+ * With neither open the only heavy traffic is the camera, a packet every
+ * 125 us for as long as a frame takes, and above the render that is
+ * crackle on the analog output: 51 of 750 blocks a second lost with the
+ * whole screen shared at 15 fps. A camera packet that goes out a little
+ * late costs nothing, so then the render comes first. */
+#define GADGET_PRIO_AUDIO (ESP_TASK_PRIO_MAX - 1)
+#define GADGET_PRIO_IDLE  (ESP_TASK_PRIO_MAX - 5)
+static void gadget_rank(void)
+{
+    static UBaseType_t rank = GADGET_PRIO_AUDIO;    /* as created */
+    UBaseType_t want = GADGET_PRIO_IDLE;
+#if TULIP_USB_AUDIO
+    if (cap_on || play_on)
+        want = GADGET_PRIO_AUDIO;
+#endif
+    if (want != rank) {
+        rank = want;
+        vTaskPrioritySet(NULL, want);
+    }
+}
+
 static void gadget_task(void *arg)
 {
     (void)arg;
@@ -1683,6 +1707,7 @@ static void gadget_task(void *arg)
         /* the stack's events, then the one thing an event does not
          * cover: CDC bytes left behind when the stdin ring was full */
         tud_task_ext(10, false);
+        gadget_rank();
 #if TULIP_USB_CDC
         cdc_pump();
         cdc_tx_watch();
@@ -1785,7 +1810,7 @@ static bool usb_gadget_start(const gadget_cfg_t *cfg)
          * micropython.cmake (AMY_*_TASK_PRIORITY), which is what makes
          * the ceiling free to take. */
         xTaskCreatePinnedToCore(gadget_task, "tulip_usbd", 6144, NULL,
-                                ESP_TASK_PRIO_MAX - 1, NULL, 0);
+                                GADGET_PRIO_AUDIO, NULL, 0);
     } else {
         tud_connect();
     }
