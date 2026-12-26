@@ -54,10 +54,13 @@ That has one hard consequence, and it is the design's real constraint:
   does not sound with no explanation is the worst thing a sequencer can
   do.
 
-  NOTE-OFFS ARE NOT AUTOMATIC, for the same reason: one would double the
-  cost of every note. A note sounds until the next note in that channel
-  replaces it, which is what a tracker does anyway, and `1` writes an
-  explicit `===` cut when you want the silence. A cut is one event and
+  A NOTE SOUNDS UNTIL THE NEXT ONE IN ITS CHANNEL, which is what a
+  tracker does: each melodic note carries a let-go of whatever the
+  channel was holding, in the SAME slot (`Seq.set_many`), so it costs no
+  extra tag. It did not at first, and every channel filled to its three
+  voices and kept all three sounding for as long as the song ran: 70% of
+  the P4's render, which left the screen two frames a second. `1` writes
+  an explicit `===` cut when you want the silence. A cut is one event and
   costs one slot like anything else.
 
 REBUILDING THE PATTERN IS ONE REBUILD, not one per keystroke. `Seq.set()`
@@ -94,8 +97,8 @@ lose (see its docstring). So kit columns are independent: kick on one
 column and hats on another can hold different kits, and re-kitting one
 disturbs nobody.
 
-Melodic channels get 3 voices, which is what lets a note ring on under
-the one that follows instead of being cut off by it.
+Melodic channels get 3 voices, which is what lets a note's release ring
+on under the one that follows instead of being cut off by it.
 
 STARTING THE TRANSPORT NEVER TOUCHES THE MACHINE'S CLOCK. "Press play,
 hear row 0" is the whole contract of a pattern editor, and it used to be
@@ -164,8 +167,8 @@ SLOT_LADDER = (256, 192, 128, 96, 64)
 SPEED_DEFAULT = 12
 SPEED_MIN, SPEED_MAX = 3, 32
 
-POLY = 3                      # voices per melodic channel: enough to let
-                              # a note ring under the one that follows it
+POLY = 3                      # voices per melodic channel: enough to let a
+                              # note's release ring under the next one
 # The banks, as the instrument picker offers them: (title, first, count).
 # 256..258 are AMY's odds and ends (a piano, amyboard's default, the MIDI
 # drum map) and are deliberately not on the menu — they are not a bank.
@@ -335,7 +338,14 @@ class Chan:
         defined` three times, which is a complaint about us and not
         about the user's patch."""
         if self.melodic.configured:
-            self.melodic.all_off()
+            # vel=0 with NO NOTE, said here rather than by all_off():
+            # a Tulip older than 2026-12-26 sends note=0, vel=0 there.
+            # On a synth with several voices amy takes note=0, vel=0 as
+            # "forget the notes": it marks every voice free and lets go
+            # of none of them, so they ring for ever and no later
+            # note-off can find them. Measured, a held chord 2.5 s on:
+            # 0.153 after note=0, vel=0 and 0.000 after this.
+            self.melodic.send(vel=0)
 
     def set_patch(self, p):
         """num_voices rides along EVERY time a melodic patch is set.
@@ -363,8 +373,11 @@ class Chan:
             self.melodic.send(patch=p, num_voices=POLY)
 
     def play(self, note, vel):
-        target = self.drums if is_kit(self.patch) else self.melodic
-        target.send(note=note, vel=vel / 127.0)
+        if is_kit(self.patch):
+            self.drums.send(note=note, vel=vel / 127.0)
+        else:
+            self._melodic_off()          # the note before it lets go
+            self.melodic.send(note=note, vel=vel / 127.0)
 
     def all_off(self):
         # Both, always: a channel that has just changed banks may still
@@ -476,12 +489,21 @@ def rebuild():
             if note < 0:
                 # a cut: all notes off on that instrument, which is what
                 # a monophonic tracker channel means by ===
-                seq.set(n, tick=ph + r * spd, period=loop,
-                        synth=chans[c].number(), note=0, vel=0)
+                # (no note, for the reason _melodic_off gives; a kit
+                # takes note 0, since its notes go by way of MIDI)
+                cut = dict(synth=chans[c].number(), vel=0)
+                if is_kit(chans[c].patch):
+                    cut["note"] = 0
+                seq.set(n, tick=ph + r * spd, period=loop, **cut)
             else:
-                seq.set(n, tick=ph + r * spd, period=loop,
-                        synth=chans[c].number(), note=note,
-                        vel=vel / 127.0)
+                hit = dict(synth=chans[c].number(), note=note,
+                           vel=vel / 127.0)
+                if is_kit(chans[c].patch):
+                    seq.set(n, tick=ph + r * spd, period=loop, **hit)
+                else:
+                    # let go of the note before, then play this one
+                    seq.set_many(n, [dict(synth=hit["synth"], vel=0), hit],
+                                 tick=ph + r * spd, period=loop)
             n += 1
     state["events"] = n
     state["over"] = over
@@ -627,7 +649,7 @@ def draw_rule():
 BUTTONS = (("play", "play"), ("stop", "stop"), ("inst", "inst"),
            ("mute", "mute"), ("<pat", "prev"), ("pat>", "next"),
            ("bpm-", "bpmdn"), ("bpm+", "bpmup"), ("save", "save"),
-           ("load", "load"), ("clr", "clear"))
+           ("load", "load"), ("clr", "clear"), ("all notes off", "panic"))
 _btn_hits = []
 
 
@@ -792,6 +814,19 @@ def clamp_cursor():
     state["top"] = max(0, min(state["row"] - VIS // 2, max(0, ROWS - VIS)))
 
 
+def follow(r):
+    """The playhead has reached row r: bring the cursor and the view.
+
+    THE VIEW TURNS A PAGE, it does not scroll. It kept the playhead in
+    the middle, which moves every line on the screen at every row: a
+    whole repaint eight times a second, 50 ms of drawing and 50 more of
+    composing on the P4, for a change of two rows."""
+    state["row"] = r
+    if not state["top"] <= r < state["top"] + VIS:
+        state["top"] = max(0, min(r, ROWS - VIS))
+        dirty()
+
+
 def move_row(by):
     state["row"] = (state["row"] + by) % ROWS
     clamp_cursor()
@@ -881,6 +916,15 @@ def set_pattern(i):
     state["lit"] = -1
     need_rebuild()
     dirty()
+
+
+def all_notes_off():
+    """Let go of every note on every channel, right now. The transport
+    is left alone: a song that is playing carries on from its next note,
+    and the notes it was holding are gone."""
+    for ch in chans:
+        ch.all_off()
+    say("all notes off")
 
 
 def toggle_mute():
@@ -1203,6 +1247,8 @@ def press(action):
         picker_open()
     elif action == "mute":
         toggle_mute()
+    elif action == "panic":
+        all_notes_off()
     elif action == "prev":
         set_pattern(state["pat"] - 1)
     elif action == "next":
@@ -1337,17 +1383,14 @@ class Tracker(ui.App):
                     # behind — but it is only DRAWN over the pattern.
                     if state["mode"] == "pattern":
                         if state["follow"]:
-                            state["row"] = r
-                            clamp_cursor()
-                            dirty()
-                        elif not state["dirty"]:
+                            follow(r)
+                        if not state["dirty"]:
                             # Only the two rows whose background changed, not
                             # the screen: a full repaint eight times a second
                             # is a cost a playhead has no business having.
                             for rr in (old, r):
                                 if 0 <= rr - state["top"] < VIS:
                                     draw_row(rr - state["top"])
-                            draw_title()
             if state["dirty"]:
                 state["dirty"] = False
                 draw_all()

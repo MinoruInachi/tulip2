@@ -281,6 +281,42 @@ x0, _x1, _a = app.buttons[1]
 tap(t.GX + (x0 + 1) * t.CW, t.GY + t.R_BTN * t.CH + t.CH // 2)
 check("the stop button stops", not t.state["playing"], "")
 
+# following the song: the view holds still inside a page and turns one
+# when the playhead leaves it, with the playhead always in the window
+t.state["dirty"] = False
+t.state["top"] = 0
+moved = []
+for r in range(t.ROWS):
+    was = t.state["top"]
+    t.follow(r)
+    if t.state["top"] != was:
+        moved.append(r)
+    if not t.state["top"] <= r < t.state["top"] + t.VIS:
+        check("the playhead stays on the screen", False, "row %d" % r)
+check("following turns pages rather than scrolling",
+      len(moved) <= t.ROWS // t.VIS + 1, str(moved))
+t.follow(0)
+eq("...and goes back to the top with the loop", t.state["top"], 0)
+
+# all notes off: it has to be drawn, and a tap has to reach every channel
+hits = [b for b in app.buttons if b[2] == "panic"]
+check("the all notes off button is on the row", len(hits) == 1,
+      str(app.buttons))
+if hits:
+    let_go = []
+    was = [ch.all_off for ch in t.chans]
+    for i, ch in enumerate(t.chans):
+        ch.all_off = lambda i=i, f=was[i]: (let_go.append(i), f())
+    t.transport(True)
+    del let_go[:]
+    tap(t.GX + (hits[0][0] + 1) * t.CW, t.GY + t.R_BTN * t.CH + t.CH // 2)
+    eq("...and a tap lets go of every channel", let_go,
+       list(range(t.CHANNELS)))
+    check("...without stopping the song", t.state["playing"], "")
+    t.transport(False)
+    for ch, f in zip(t.chans, was):
+        ch.all_off = f
+
 # ---- 12. the budget, filled past its end --------------------------------
 t.state["pat"] = 7
 full = t.pattern(7)
