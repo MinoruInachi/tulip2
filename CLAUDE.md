@@ -4931,6 +4931,19 @@ polling stops with it and the serial REPL is exactly what it always
 was. Verified on the P4X end to end: `1+1` typed over the wire answers
 `2`, and ^C^C still bails.
 
+**mpremote sends ONE ^C, so a ^C with serial bytes right behind it
+bails too.** Its `enter_raw_repl` writes `\r\x03` and then `\r\x01`
+a few ms later, so the double-tap never came: the ^A went into
+`_Stdin` and onto the Tulip prompt, and every `mpremote ls` failed
+with "could not enter raw repl". The ^C handler now asks the poller
+whether a byte is waiting or arrives within 150 ms (`_Stdin.coming`,
+esp32 only) and, if so, leaves the loop WITHOUT reading it, so the
+serial REPL that takes over reads the ^A itself. Peeking is the whole
+trick: Python cannot put a byte back. A person at a serial terminal
+does not type within a tenth of a second of ^C, and a USB keyboard
+never reaches stdin. Verified on the Tab5: `mpremote resume ls`,
+plain `mpremote ls`, and a lone ^C still leaving Tulip running.
+
 A serial terminal SENDS differently from the desktop's canonical tty,
 so the pump speaks both: Enter arrives as `\r` (not `\n`), backspace as
 `\x7f`, arrows and friends as escape sequences that can split across

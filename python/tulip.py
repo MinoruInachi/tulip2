@@ -627,6 +627,17 @@ class _Stdin:
     def ready(self):
         return self.poll is not None
 
+    def coming(self, ms):
+        """Whether a byte is waiting, or arrives within `ms` -- WITHOUT
+        reading it. The ^C handler asks this: whatever comes next has
+        to be left in the stream for the serial REPL to read."""
+        if self.poll is None:
+            return False
+        try:
+            return bool(self.poll.poll(ms))
+        except Exception:      # noqa: BLE001
+            return False
+
     def _drain(self):
         """Take what is there, without waiting for what is not."""
         if self.poll is None:
@@ -2688,6 +2699,19 @@ def main():
             # its own loop can eat re-injected keys for ever, but it
             # cannot eat this.
             if last_int and time.ticks_diff(now, last_int) < 1500:
+                console.write("^C -> serial REPL (Ctrl-D reboots back into tulip)\n")
+                break
+            # ...AND SO IS A ^C THAT SERIAL AUTOMATION FOLLOWS AT ONCE.
+            # mpremote sends ONE "\r\x03" and then "\r\x01" for the raw
+            # REPL a few ms later, so the double-tap never comes and the
+            # ^A used to be typed into the Tulip prompt ("could not
+            # enter raw repl"). Bytes on the serial stdin right behind
+            # the ^C mean a program is talking: leave them UNREAD and
+            # go, so the REPL that takes over reads the ^A itself. A
+            # person at a serial terminal does not type within a tenth
+            # of a second of ^C; a USB keyboard never reaches stdin.
+            if sys.platform == "esp32" and _typed is not None \
+                    and _typed.coming(150):
                 console.write("^C -> serial REPL (Ctrl-D reboots back into tulip)\n")
                 break
             last_int = now
