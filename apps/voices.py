@@ -78,7 +78,8 @@ def note_off(midi):
 
 def all_off():
     if SND:
-        amy.send(synth=state["channel"], note=0, vel=0)
+        # no note: note=0, vel=0 forgets the notes without stopping them
+        amy.send(synth=state["channel"], vel=0)
 
 
 # ------------------------------------------------------------------ keyboard

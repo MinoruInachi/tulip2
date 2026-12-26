@@ -360,6 +360,25 @@ check("releasing one leaves the other ALIVE", s1.live and not s2.live,
 s1.send(note=60, vel=0.5)          # the send that used to raise
 check("...and still playable", True)
 
+# ALL NOTES OFF IS VELOCITY 0 WITH NO NOTE. note=0, vel=0 makes amy
+# forget the notes of a synth with several voices without releasing
+# them, so they ring for ever; every route that silences has to avoid it.
+chord = one.Synth(polyphony=3, patch=1)
+loan = synth.adopt(1, tag="multi")
+real_send, said = synth._send, []
+synth._send = lambda **kw: (said.append(kw), real_send(**kw))
+for what, call in (("all_off", chord.all_off), ("mute", chord._mute),
+                   ("release", chord._release), ("adopted mute", loan._mute),
+                   ("adopted release", loan._release)):
+    del said[:]
+    call()
+    offs = [kw for kw in said if kw.get("vel") == 0]
+    check("%s says vel=0 and names no note" % what,
+          len(offs) == 1 and "note" not in offs[0], str(said))
+synth._send = real_send
+loan.release()
+chord.release()
+
 # ...and the other rule still holds: a name goes FREE when its group
 # does, so an app that quits and restarts takes its own bus back rather
 # than leaking one per cycle.
@@ -520,7 +539,7 @@ RACK = ("h0", "k0", "M0", "x0,0,0")      # a fresh bus's effect-rack clears
 
 def config_only(ms):
     return [m for m in ms if not any(t in RACK for t in toks(m))
-            and not ("n0" in toks(m) and "l0" in toks(m))]   # no note-offs
+            and "l0" not in toks(m)]   # no note-offs
 
 
 rs_g = synth.Group("resync")
@@ -542,7 +561,7 @@ rs_quiet = rs_g.Synth(polyphony=1, patch=1)
 quiet_made = config_only(sent)
 del sent[:]
 rs_quiet.mute()
-quiet_level = [m for m in sent if "n0" not in toks(m)]    # its level-0 wire
+quiet_level = [m for m in sent if "l0" not in toks(m)]    # its level-0 wire
 check("a muted synth's mute sends its level", len(quiet_level) == 1, str(sent))
 del sent[:]
 del calls[:]

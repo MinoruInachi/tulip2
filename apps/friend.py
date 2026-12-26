@@ -653,7 +653,7 @@ def music_stop(flourish=False):
         return
     m["on"] = False
     m["done"] = -1
-    # MUTE, NOT all_off(). `all_off` is note 0 velocity 0, which is a
+    # MUTE, NOT all_off(). `all_off` is velocity 0, which is a
     # note-OFF — it starts a RELEASE, and a chime patch's release plus a
     # reverb tank at 0.9 liveness rings on for ever at about 2% of full
     # scale. Measured: it decayed to 0.019 and then simply stayed there.

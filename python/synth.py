@@ -1218,9 +1218,16 @@ class Synth(_Alloc):
         _send(synth=self.number, **kw)
 
     def all_off(self):
-        """Note 0 velocity 0 is AMY's all-notes-off for an instrument."""
+        """Let go of every note this synth is holding.
+
+        VELOCITY 0 WITH NO NOTE, and never note=0, vel=0, which is what
+        this sent until 2026-12-26. On a synth with several voices amy
+        takes that one as "forget the notes": it marks every voice free
+        and releases none of them, so a held chord rings for ever and no
+        later note-off can find it. Measured, a held Juno chord 2.5 s
+        on: 0.153 after note=0, vel=0 and 0.000 after this."""
         self._check()
-        _send(synth=self.number, note=0, vel=0)
+        _send(synth=self.number, vel=0)
 
     def set_level(self, level):
         self.level = level
@@ -1228,7 +1235,7 @@ class Synth(_Alloc):
             _send(synth=self.number, synth_level=level)
 
     def _mute(self):
-        _send(synth=self.number, note=0, vel=0)     # all notes off
+        _send(synth=self.number, vel=0)     # all notes off
         _send(synth=self.number, synth_level=0)
 
     def _unmute(self):
@@ -1307,7 +1314,7 @@ class Synth(_Alloc):
             self.cv_gate_off()      # a trigger on a freed number plays nothing
         if not self.configured:
             return          # AMY was never told about it; nothing to undo
-        _send(synth=self.number, note=0, vel=0)
+        _send(synth=self.number, vel=0)
         _send(synth=self.number, num_voices=0)
 
     def _resync(self):
@@ -1668,13 +1675,13 @@ class Adopted(Synth):
         # All notes off, but NOT synth_level=0 the way a Synth does it: a
         # level is a persistent property of a synth we are only borrowing,
         # and leaving it at zero would silence whoever else is on it.
-        _send(synth=self.number, note=0, vel=0)
+        _send(synth=self.number, vel=0)
 
     def _unmute(self):
         pass                # nothing was taken away
 
     def _release(self):
-        _send(synth=self.number, note=0, vel=0)     # silence, but keep it
+        _send(synth=self.number, vel=0)     # silence, but keep it
 
     def __repr__(self):
         return "<Adopted %d '%s'>" % (self.number, self.tag)

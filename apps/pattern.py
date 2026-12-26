@@ -456,7 +456,7 @@ def snd_panic():
     synth ready for the next sequenced note. Nothing machine-wide is
     touched — the neighbours keep playing."""
     for v in range(NUM_VOICES):
-        vsyn[v].send(note=0, vel=0)
+        vsyn[v].send(vel=0)
         vsyn[v].send(num_voices=0)
         vsyn[v].send(num_voices=vsyn[v].polyphony,
                      patch=state["voices"][v]["patch"])
