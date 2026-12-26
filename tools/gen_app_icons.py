@@ -355,6 +355,7 @@ PICKS = [
     ("cvgate",      G % 76,  "a memory stick, which is mostly pins"),
     ("cvnote",      G % 108, "a flask: an experiment"),
     ("cvscope",     G % 111, "a microscope: looking at the jacks"),
+    ("screenshare", "draw:onair", "a red screen, broadcasting: drawn"),
 ]
 
 
@@ -378,7 +379,6 @@ WORLD_PICKS = [
     ("nodes",       G % 77,  "a card of chips wired together"),
     ("recycle",     G % 134, "a knife: the breakbeat slicer"),
     ("tempo",       G % 87,  "an hourglass"),
-    ("screenshare", "draw:onair", "a red screen, broadcasting: drawn"),
     ("textscale",   G % 57,  "a ruler: text measured"),
     ("track",       "2d/Racing Pack/Cars/car_red_1.png",
                              "the red car, out of the pack the track "

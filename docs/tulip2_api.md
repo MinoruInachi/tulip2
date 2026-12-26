@@ -2640,6 +2640,7 @@ one tap away in the `world` app. [Pictures of all of them](gallery.md).
 | **[tasks](img/tasks.png)** | what is running and what it costs |
 | **[padtest](img/padtest.png)** | test a gamepad |
 | **[fontshow](img/fontshow.png)** | every font, and the emoji |
+| **[screenshare](img/screenshare.png)** | your screen, or a crop of it, as a USB camera on a computer |
 | **sting** | the startup sound, with a knob for everything |
 | **hwtest** | a hardware test, one page per part of the board |
 | **cvscope**, **cvgate**, **cvnote**, **cvbench** | see, drive and time the CV and gate jacks (hardware only) |

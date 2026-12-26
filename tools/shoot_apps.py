@@ -165,7 +165,6 @@ WORLD_SETUP = {
     "amyload": ("", 60),
     "cvscope": ("", 60),
     "tempo": ("", 45),
-    "screenshare": ("", 45),
     "nodes": ("", 30),
 }
 
@@ -339,6 +338,7 @@ DESCR = {
     "cvbench": "a synth played from gate in and CV in, and its latency",
     "cvgate": "a scale on the CV and gate outputs",
     "cvnote": "AMY's own notes sent out as CV and gate",
+    "screenshare": "your screen, or a crop of it, as a USB camera",
     "cvscope": "CV in 1, CV in 2 and gate in on one scrolling axis",
     "repl": "the prompt Tulip boots into",
     "launcher": "the launcher, from the tulip button on the task bar",

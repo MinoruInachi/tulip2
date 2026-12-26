@@ -79,7 +79,7 @@ The launcher is a curated set, `ui.LAUNCHER_GROUPS`: Music (amyboard,
 audioview, gamma9001, midicontrol, midimon, pattern, pedals, tb303,
 voices), Demos (forest, isostage, lifetv, lowpoly, oscdemo, pulse, shaders,
 tweens, widgets, parallax), Games (nes, solitaire), Dev (atlas,
-editor, pixie, ssh, tasks, padtest, fontshow, hwtest -- the
+editor, pixie, ssh, tasks, padtest, fontshow, screenshare, hwtest -- the
 factory hardware test, docs/hardware/elecrow_factory_test.md --
 cvbench, cvgate, cvscope, cvnote, the CV and gate jacks' own apps), and
 files, friend,

@@ -70,7 +70,6 @@ DESCR = {
     "pipes":     "Pipe Dream: lay the pipe before the water gets there",
     "rally":     "Rally 1000 - Mille Bornes against the Pilot",
     "recycle":   "a 90s breakbeat slicer - put .wav loops in breaks/",
-    "screenshare": "your screen, or a crop of it, as a USB camera on a computer",
     "space":     "the sprite demo: a ship, a starfield, Kenney's art",
     "tempo":     "a light on every beat of the audio input, and a kick "
                  "with it",

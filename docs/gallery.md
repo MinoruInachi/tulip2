@@ -58,6 +58,7 @@ Every app, as the machine draws it. Made by `make shots`.
 | ![tasks](img/tasks.png) | **tasks**<br>what is running, and what it costs |
 | ![padtest](img/padtest.png) | **padtest**<br>try a gamepad |
 | ![fontshow](img/fontshow.png) | **fontshow**<br>every font, and the emoji |
+| ![screenshare](img/screenshare.png) | **screenshare**<br>your screen, or a crop of it, as a USB camera |
 | ![sting](img/sting.png) | **sting**<br>the startup sound, with a knob for everything |
 | ![hwtest](img/hwtest.png) | **hwtest**<br>a hardware test, one page per part of the board |
 | ![cvbench](img/cvbench.png) | **cvbench**<br>a synth played from gate in and CV in, and its latency |
