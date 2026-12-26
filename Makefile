@@ -958,7 +958,7 @@ test-audiofile: mac
 	rm -rf build/audiofile_home && mkdir -p build/audiofile_home
 	cd build/audiofile_home && MICROPYPATH="$(TULIP_PATH)" \
 		TULIP_HOME="$(abspath build/audiofile_home)" \
-		TEST_DATA="$(abspath tools/data)" SDL_VIDEODRIVER=dummy \
+		TEST_DATA="$(abspath tools/testfiles)" SDL_VIDEODRIVER=dummy \
 		$(MPY_RUN) $(abspath tools/test_audiofile.py)
 .PHONY: test-audiofile
 
