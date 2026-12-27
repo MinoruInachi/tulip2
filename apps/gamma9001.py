@@ -1335,8 +1335,8 @@ class Gamma9001(ui.App):
             # there is ONE tempo on the machine and another music app may have
             # moved it — adopt rather than fight, so the readout is not a lie
             # about what this pattern is actually running at
-            if int(synth.tempo()) != state["bpm"]:
-                state["bpm"] = int(synth.tempo())
+            if int(synth.tempo() + 0.5) != state["bpm"]:
+                state["bpm"] = int(synth.tempo() + 0.5)
                 bpm.set(state["bpm"], fire=False)   # adopting, not setting
             if chooser_bar[0] is not None and chooser_title[0] is not None:
                 # NOT `bar, sv = ...`: assigning sv here would make it local to

@@ -7036,13 +7036,18 @@ one block later. Neither AMY nor the source app knows.
 - **A Tap has a beat tracker**, `drivers/beat_track.h`, the one
   `c_amy.beat()` runs on the input: a struct, so there can be several, and
   the autocorrelation is a few lags a frame, since a whole pass is longer
-  than a block. The beat is the strongest place in the bar's folded
-  onsets, not the first onset heard; that sat on the hats half the time.
-- **pedals syncs the sequencer by nudging its tempo**, at most once a
-  second. `sequencer_recompute()` restarts the tick at every change of
-  tempo, half a tick lost each time, so a stream of them is a slow clock.
-  It runs on `task.every`, since `frame()` stops in the background.
-  `make test-beat` measures it against a loop of known tempo.
+  than a block. The grid runs free at the tempo and is kept on the peak of
+  a 20-second histogram of where in the beat the onsets fall; nudged by
+  each onset, it sat still on a drum loop and wandered all over a real
+  song. Weak readings barely move a settled tempo.
+- **pedals holds the sequencer at the exact tempo**, and closes a gap
+  between the beats with one steady push (4% the first time, 1% after),
+  which `synth.tempo(bpm, nudge)` hides from every app that reads the
+  tempo. It was a servo for a day and could be heard hunting between 106
+  and 124. `sequencer_recompute()` also restarts the tick at every change,
+  half a tick lost each time. It runs on `task.every`, since `frame()`
+  stops in the background. `make test-beat` measures it on a loop; try a
+  change on a whole song as well.
 - `SMULR7` and not `MUL8_SS` for the samples: the MULn family keeps only
   12 bits of each.
 

@@ -2206,8 +2206,8 @@ class Pattern(ui.App):
                         zoom_about(-1, KEY_W + GW // 2,
                                    ROLL_Y + ROLL_H // 2)
             # ONE tempo on the machine: adopt what another app set
-            if int(synth.tempo()) != state["bpm"]:
-                state["bpm"] = int(synth.tempo())
+            if int(synth.tempo() + 0.5) != state["bpm"]:
+                state["bpm"] = int(synth.tempo() + 0.5)
                 bpm.set(state["bpm"], fire=False)
             if chooser_bar[0] is not None and chooser_title[0] is not None:
                 cbar, csv = chooser_bar[0]

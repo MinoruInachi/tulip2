@@ -191,19 +191,20 @@ class Board:
 
     def bpm(self):
         """How fast it is, 0 if that is not known. Asked five times a
-        second, and believed once it has said the same for two: the
-        tracker's first guesses at a new song can be anything."""
+        second, and believed once it has said the same for two, or for
+        five when it is not sure: the tracker's first guesses at a new
+        song can be anything."""
         if self.name is not None and synth.sequenced(self.name):
             return synth.tempo()
         _n, bpm, conf = self.beat()[:3]
-        if bpm and conf > 0.35 and abs(bpm - self.guess) < 0.02 * bpm:
+        if bpm and abs(bpm - self.guess) < 0.02 * bpm:
             self.sure += 1
         else:
             self.sure = 0
         self.guess = bpm
         if not bpm:
             self.known = 0
-        elif self.sure >= 9:
+        elif self.sure >= (9 if conf > 0.35 else 25):
             self.known = bpm
         return self.known
 
@@ -441,7 +442,9 @@ class Pedals(ui.App):
         self.seq_from = None            # whose beat it is
         self.seq_menu = None
         self.seq_bpm = 0
-        self.seq_wait = 0
+        self.seq_push = 0.0             # how much off the tempo it is run
+        self.seq_far = 0                # looks in a row the beats were apart
+        self.seq_met = False
         self.beat_y = y
         w, half = W - 2 * PAD, W // 2
         self.ui.add(surfer.rect(PAD, y, w, BEAT_H, C_PEDAL))
@@ -552,7 +555,11 @@ class Pedals(ui.App):
     def set_seq(self, on):
         self.seq_sync = bool(on)
         self.seq_box.value = self.seq_sync
-        self.seq_bpm = self.seq_wait = 0
+        if self.seq_push:
+            synth.tempo(synth.tempo())  # no longer pushed
+        self.seq_bpm = self.seq_far = 0
+        self.seq_push = 0.0
+        self.seq_met = False
         try:
             self._hear()
         except ValueError as e:
@@ -572,10 +579,6 @@ class Pedals(ui.App):
                 continue
             bpm = b.bpm()
             if b.sync:
-                # an app on a sequencer that is itself following: the tempo
-                # it follows, without the nudges that keep it on the beat
-                if self.seq_sync and self.seq_bpm and synth.sequenced(b.name):
-                    bpm = self.seq_bpm
                 moved = (b.follow(bpm) and b is self.board) or moved
         if self.seq_sync:
             self._lead(self.boards[self.seq_from])
@@ -584,31 +587,43 @@ class Pedals(ui.App):
         self._beat_text()
 
     def _lead(self, b):
-        """The sequencer to this board's tempo, and a little either side of
-        it until their beats fall together. No more than once a second:
-        amy starts its tick again at each change of tempo, so a stream of
-        them is a slow clock."""
+        """The sequencer at this board's tempo, exactly, and on its beat.
+        When the two are apart it runs a little fast or slow until they
+        meet, and then at the tempo again: 4% to begin with, and 1% after,
+        which nobody hears. A steady push and not a servo, because amy
+        starts its tick again at every change of tempo -- a stream of them
+        is a slow clock -- and because a song's beat is never quite sure."""
         if b.name is not None and synth.sequenced(b.name):
             return
-        _n, _b, _c, _last, nxt, _o, _l, now = b.beat()
+        _n, heard, _c, _last, nxt, _o, _l, now = b.beat()
         bpm = b.known
-        self.seq_wait -= 1
-        if not bpm or self.seq_wait > 0:
+        if not bpm:
             return
-        if self.seq_bpm and abs(bpm - self.seq_bpm) < 0.001 * bpm:
-            bpm = self.seq_bpm          # it is the tracker that wavers
-        self.seq_bpm = bpm
-        self.seq_wait = 5
+        if not self.seq_bpm or abs(bpm - self.seq_bpm) > 0.001 * bpm:
+            self.seq_bpm = bpm
+        bpm = self.seq_bpm
+        push = self.seq_push
         beat = 60000.0 / bpm
         at = (synth.seq_tick() + 0.5 - synth.downbeat_tick()) % 48
         off = (nxt - now) - (48 - at) / 48.0 * beat     # ms we are early
         off = (off + beat / 2) % beat - beat / 2
-        want = bpm
-        if nxt and abs(off) > 8:
-            # less a tick: this change and the one back lose half of one each
-            want = bpm * (1 - max(-0.08, min(0.08, (off - beat / 48) / 1100.0)))
-        if abs(want - synth.tempo()) > 0.02:
-            synth.tempo(want)
+        if push:
+            if (off < 5 if push < 0 else off > -5) or abs(off) > beat * 0.48:  # there, or past it
+                push = 0.0
+                self.seq_far = 0
+                self.seq_met = True
+        elif abs(heard - bpm) > 0.01 * bpm:
+            self.seq_far = 0            # that is another tempo's beat
+        elif abs(off) > 20:
+            self.seq_far += 1
+            if self.seq_far >= 5:                       # a second of it
+                push = (0.01 if self.seq_met else 0.04) * (-1 if off > 0 else 1)
+        else:
+            self.seq_far = 0
+            self.seq_met = True
+        if push != self.seq_push or synth.tempo() != bpm:
+            self.seq_push = push
+            synth.tempo(bpm, push)
 
     def _echo_time(self):
         """The knob, pointing at the time it has while the tempo sets it."""
@@ -785,6 +800,8 @@ class Pedals(ui.App):
     def closing(self):
         self.shown = False
         task.cancel(self.clock)
+        if self.seq_push:
+            synth.tempo(synth.tempo())
         for b in self.boards.values():
             b.on = {}
             b.sync = b.heard = False

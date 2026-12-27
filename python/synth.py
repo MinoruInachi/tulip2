@@ -304,7 +304,7 @@ def send(**kw):
 _TEMPO = [108.0]
 
 
-def tempo(new=None):
+def tempo(new=None, nudge=0.0):
     """The machine's tempo, in BPM — read it, or set it.
 
     There is only ONE, shared by every app on the clock, which is the
@@ -313,7 +313,11 @@ def tempo(new=None):
     this on activate rather than re-assert its own, or switching windows
     would drag the tempo around."""
     if new is not None:
-        send(tempo=new)
+        # nudge= runs the clock that much fast or slow without saying so:
+        # how something that keeps the sequencer on a beat moves it along
+        # while every app goes on reading the tempo it really is.
+        send(tempo=new * (1.0 + nudge))
+        _TEMPO[0] = float(new)
     return _TEMPO[0]
 
 

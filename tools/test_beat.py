@@ -94,7 +94,18 @@ check("nothing playing: it listens, and changes nothing",
       and app.sync_say == "listening..." == app.seq_say)
 t = audiofile.play("b.wav", loop=True)
 home.present()                          # and pedals goes on in the background
-drive(7)
+sent = []
+real = synth._send
+
+
+def spy(**kw):
+    if "tempo" in kw:
+        sent.append(kw["tempo"])
+    real(**kw)
+
+
+synth._send = spy
+drive(15)
 
 
 def late(n=12):
@@ -116,7 +127,12 @@ check("the echo is a 1/8 note", abs(app.board.val("ec_time") - ms) < 4,
       (ms, app.board.val("ec_time")))
 off = late()
 check("the sequencer is on the kick, not the hat", abs(off) < 45, off)
-check("...at its tempo", abs(synth.tempo() - BPM) < 6, synth.tempo())
+check("...at its tempo", abs(synth.tempo() - BPM) < 0.5, synth.tempo())
+del sent[:]
+drive(6)
+check("and it stays there: no hunting", len(sent) <= 2
+      and all(abs(v - BPM) < 0.015 * BPM for v in sent), sent)
+synth._send = real
 
 app.ui.present()
 host(app.set_note, 0)
