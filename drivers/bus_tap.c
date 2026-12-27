@@ -9,6 +9,12 @@
  *   beat(slot)       the slot's own beat tracker (beat_track.h): (beats, bpm,
  *                    confidence, last_ms, next_ms, onsets, level, now_ms).
  *                    It listens; the slot need not be read.
+ *   meter(mask, before=False)  (left, right), how loud these buses are together: the
+ *                    peak since the last call, after their effects and
+ *                    volumes, where 1 is the most AMY can play. `before`
+ *                    is ahead of the taking, for the app's own buses
+ *                    alone, whatever is being done to them. One meter
+ *                    for the machine, and a new mask starts it again.
  *   stats()          (a mask of the slots being read, blocks taken)
  *
  * AMY has no way to send one bus into another. This is one: the bus
@@ -53,6 +59,10 @@ static uint8_t tap_slot[TAP_BUSES];
 static float tap_base[TAP_BUSES];   /* 0 until it is told: 1 */
 static float tap_heard[TAP_SLOTS];  /* squares, this block */
 static float tap_mix[TAP_BUSES], tap_gain[TAP_BUSES];
+static volatile uint32_t meter_mask;
+static volatile bool meter_before;
+static float meter_sum[AMY_NCHANS][AMY_BLOCK_SIZE];     /* this block */
+static volatile float meter_peak[AMY_NCHANS];
 static void (*tap_prev)(uint16_t, SAMPLE *, uint16_t);
 
 /* cc.c's CUSTOM render hands over presets that are ours. */
@@ -78,10 +88,8 @@ bool tulip_tap_render(SAMPLE *buf, uint16_t osc, SAMPLE *max)
     return true;
 }
 
-static void tap_hook(uint16_t bus, SAMPLE *buf, uint16_t len)
+static void tap_take(uint16_t bus, SAMPLE *buf)
 {
-    if (tap_prev)
-        tap_prev(bus, buf, len);
     if (bus == 0) {
         /* the readers are done with the last block: start this one */
         tap_on = 0;
@@ -151,6 +159,71 @@ static void tap_hook(uint16_t bus, SAMPLE *buf, uint16_t len)
     }
 }
 
+/* After the taking, so a bus somebody has taken is silent here and the one
+ * it comes out of is not: a mask of both is what is heard. */
+static void meter_block(uint16_t bus, const SAMPLE *buf)
+{
+    if (bus == 0)
+        memset(meter_sum, 0, sizeof(meter_sum));
+    if (bus < TAP_BUSES && (meter_mask >> bus & 1)) {
+        float g = 0.1f * amy_global.volume[bus];
+        for (int c = 0; c < AMY_NCHANS; c++)
+            for (int i = 0; i < AMY_BLOCK_SIZE; i++)
+                meter_sum[c][i] += g * S2F(buf[i + c * AMY_BLOCK_SIZE]);
+    }
+    if (bus == amy_global.highest_bus)
+        for (int c = 0; c < AMY_NCHANS; c++) {
+            float p = meter_peak[c];
+            for (int i = 0; i < AMY_BLOCK_SIZE; i++) {
+                float v = meter_sum[c][i] < 0 ? -meter_sum[c][i] : meter_sum[c][i];
+                if (v > p)
+                    p = v;
+            }
+            meter_peak[c] = p;
+        }
+}
+
+static void tap_hook(uint16_t bus, SAMPLE *buf, uint16_t len)
+{
+    if (tap_prev)
+        tap_prev(bus, buf, len);
+    bool before = meter_before;
+    if (meter_mask && before)
+        meter_block(bus, buf);
+    tap_take(bus, buf);
+    if (meter_mask && !before)
+        meter_block(bus, buf);
+}
+
+/* media.c's rule: only an empty slot means it was taken from us */
+static void tap_hook_in(void)
+{
+    if (!tap_hooked || amy_global.config.amy_external_bus_postprocess_hook == NULL) {
+        tap_hooked = true;
+        tap_prev = amy_global.config.amy_external_bus_postprocess_hook;
+        amy_global.config.amy_external_bus_postprocess_hook = tap_hook;
+    }
+}
+
+static mp_obj_t c_bus_meter(size_t n_args, const mp_obj_t *args)
+{
+    uint32_t m = (uint32_t)mp_obj_get_int_truncated(args[0]);
+    bool before = n_args > 1 && mp_obj_is_true(args[1]);
+    if (m)
+        tap_hook_in();
+    float l = meter_peak[0], r = meter_peak[AMY_NCHANS - 1];
+    for (int c = 0; c < AMY_NCHANS; c++)
+        meter_peak[c] = 0;
+    if (m != meter_mask || before != meter_before) {
+        meter_mask = m;
+        meter_before = before;
+        l = r = 0;
+    }
+    mp_obj_t t[2] = {mp_obj_new_float((mp_float_t)l), mp_obj_new_float((mp_float_t)r)};
+    return mp_obj_new_tuple(2, t);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_bus_meter_obj, 1, 2, c_bus_meter);
+
 static mp_obj_t c_bus_tap(mp_obj_t slot, mp_obj_t mask)
 {
     int s = mp_obj_get_int(slot);
@@ -159,12 +232,8 @@ static mp_obj_t c_bus_tap(mp_obj_t slot, mp_obj_t mask)
     uint32_t m = (uint32_t)mp_obj_get_int_truncated(mask);
     if (m && !tulip_custom_install())
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("AMY's custom oscillator is taken"));
-    /* media.c's rule: only an empty slot means it was taken from us */
-    if (m && (!tap_hooked || amy_global.config.amy_external_bus_postprocess_hook == NULL)) {
-        tap_hooked = true;
-        tap_prev = amy_global.config.amy_external_bus_postprocess_hook;
-        amy_global.config.amy_external_bus_postprocess_hook = tap_hook;
-    }
+    if (m)
+        tap_hook_in();
     tap_mask[s] = m;
     if (!m)
         tap_beat[s].on = false;     /* the next app starts afresh */
@@ -204,6 +273,7 @@ static const mp_rom_map_elem_t c_bus_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_tap),      MP_ROM_PTR(&c_bus_tap_obj)},
     {MP_ROM_QSTR(MP_QSTR_base),     MP_ROM_PTR(&c_bus_base_obj)},
     {MP_ROM_QSTR(MP_QSTR_beat),     MP_ROM_PTR(&c_bus_beat_obj)},
+    {MP_ROM_QSTR(MP_QSTR_meter),    MP_ROM_PTR(&c_bus_meter_obj)},
     {MP_ROM_QSTR(MP_QSTR_stats),    MP_ROM_PTR(&c_bus_stats_obj)},
     {MP_ROM_QSTR(MP_QSTR_PRESET),   MP_ROM_INT(TAP_PRESET)},
     {MP_ROM_QSTR(MP_QSTR_SLOTS),    MP_ROM_INT(TAP_SLOTS)},

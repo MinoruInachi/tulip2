@@ -258,6 +258,16 @@ def draw_rack():
     return n, n, bytes(px)
 
 
+# player's is a play sign on a disc
+def draw_player():
+    n = FRIEND_N
+    px = bytearray(n * n * 4)
+    _fill(px, n, _circle(500, 500, 430), (40, 40, 50))
+    _fill(px, n, _circle(500, 500, 380), (240, 150, 40))
+    _fill(px, n, [(390, 270), (760, 500), (390, 730)], (255, 250, 240))
+    return n, n, bytes(px)
+
+
 def draw_xmas():
     n = FRIEND_N
     px = bytearray(n * n * 4)
@@ -316,6 +326,7 @@ def draw_smiley():
 
 DRAWN = {"draw:terminal": draw_terminal, "draw:friend": draw_friend,
          "draw:pattern": draw_pattern, "draw:rack": draw_rack,
+         "draw:player": draw_player,
          "draw:xmas": draw_xmas, "draw:onair": draw_onair,
          "draw:smiley": draw_smiley}
 
@@ -350,7 +361,9 @@ PICKS = [
     ("padtest",     G % 81,  "a gamepad"),
     ("pattern",     "draw:pattern",
                              "drawn: a piano roll — see draw_pattern"),
-    ("rack",      "draw:rack",
+    ("player",      "draw:player",
+                             "drawn: a play sign — see draw_player"),
+    ("rack",        "draw:rack",
                              "drawn: three units — see draw_rack"),
     ("pixie",       G % 27,  "a paintbrush, and the ORANGE one — editor "
                              "carries the marker and paint the palette"),

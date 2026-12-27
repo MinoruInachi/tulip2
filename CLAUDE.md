@@ -76,7 +76,7 @@ that our copies of those apps import.
 ## What ships, and `worldapps/`
 
 The launcher is a curated set, `ui.LAUNCHER_GROUPS`: Music (amyboard,
-audioview, gamma9001, midicontrol, midimon, pattern, rack, tb303,
+audioview, gamma9001, midicontrol, midimon, pattern, player, rack, tb303,
 voices), Demos (forest, isostage, lifetv, lowpoly, oscdemo, pulse, shaders,
 tweens, widgets, parallax), Games (nes, solitaire), Dev (atlas,
 editor, pixie, ssh, tasks, padtest, fontshow, screenshare, hwtest -- the
@@ -7003,6 +7003,9 @@ from (exec_audio.h's hook, the one that runs on web too).
 - **A volume of 1 is amp 4.5, not 10**: full scale at 10 is over the soft
   clipper's knee, and most music is mastered to full scale.
 - **`rack` takes a file like any other sound**, by its bus; see below.
+- **`apps/player.py` is the app over it**: a playlist goes on to the next track
+  from `done`, which the host's loop calls with some other app on screen, so
+  it takes `synth.owner` itself or the track would be that app's.
 - The name is `audiofile` and not `player`: an app's own `player.py` would
   lose to a module the host has already imported.
 - `c_media.take()` hands back decoded samples, which is how
@@ -7037,6 +7040,13 @@ one block later. Neither AMY nor the source app knows.
   an app with nothing ticked costs nothing. The dry half is a second bus,
   made only once the dry/wet knob leaves wet: there are fifteen. It was
   called `pedals` for its first months.
+- **The meter is `synth.meter(app, *groups)`** over `c_bus.meter(mask)`, drawn
+  by `python/vumeter.py` for rack and player:
+  the app's buses and its chain's together, measured after the taking, so
+  whichever is heard is what shows. Its 0 is AMY's full scale, where the
+  clipper is. `before=True` measures ahead of the taking, which is how
+  player shows the file while rack has its sound. The lit row is one picture cropped with `set_src`, so a frame
+  costs nothing until a segment changes.
 - **/2 and x2 are rack's, not the tracker's** (`Board.times`): the tracker
   goes on hearing what it hears, and at half its tempo every other beat of
   it is ours, so the sequencer's offset is measured within one heard beat.
@@ -7060,8 +7070,8 @@ one block later. Neither AMY nor the source app knows.
 
 ## Settings
 
-**It is NINE CATEGORIES DOWN THE LEFT and the page beside them** — Fonts,
-Colours, Synth, Startup, WiFi & Time, World, Taskbar, Update, Devices.
+**It is EIGHT CATEGORIES DOWN THE LEFT and the page beside them** — Fonts,
+Colours, Startup, WiFi & Time, World, Taskbar, Update, Devices.
 Everything used to be four panels tiled into one 1024x546 screen with
 the save row squeezed under them, and every new setting made the fit
 worse: the time row went in at 34 px tall because that was the gap
@@ -7126,7 +7136,7 @@ have to reboot to believe is one you stop trusting:
 |---|---|
 | fonts | for anything drawn AFTER the change (surfer bakes a label's face when the node is made), so the REPL catches up next boot |
 | colour | immediately, via `grid.set_colors()` |
-| volume | immediately, one machine-wide AMY message -- and under it THE MIXER: one row per bus the registry holds (`synth.mixer()`), each with that app's own level under the master (`synth.bus_volume`, `Group.volume()` from a settings page) and a green LED lit while something under the tag LISTENS to the audio input (`synth.listens` -- an Oscs index told `wave=AUDIO_IN0/1`, or a Synth whose patch string carries the code, read off the registry's own record so it answers on web too); bus 0 heads the list with no slider, since the master IS its level, and its LED is the USB monitor (`c_usb.audio_monitor()`), the one input path no tag can own. Polled every 20 frames while the tab is up and on the tab edge, never pushed -- synth.py has no allocation callback and a settings page is no reason to grow one; a change in the SET of (name, bus, muted) rebuilds the rows from `frame()`, anything else is a value written into a widget that exists. `mix["rects"]` reports each slider in screen coords for `make test-settings`, which allocates a Group with an AUDIO_IN osc and drives a row's slider through the touch queue |
+| volume | not here since 2026-12-27: rack has every app's. The master is still a pref (`VOLUME`, sent at boot) and `synth.send(volume=)`, and the defaults button puts it back to 1 |
 | time | the zone is device-only for the reason clock.py gives — where the host owns it the row says so and offers nothing. `sync now` returns at once; the answer lands on a later tick |
 | wifi | device only (`prefs.wifi_supported()`); the fields are what `wifi.start()` reads at boot, so saving them and rebooting is how a board joins a network |
 | world | the machine's TULIP WORLD account, moved here from the world app — the token is a PREF beside the wifi password, so this is its drawer. `ui.world_login()` opens this tab from anywhere (a game's "log in to save your high score!"), via `ui.open_settings(page)`: the ask is consumed in `frame()`, not `activate()`, because `present()` on the app already on screen returns early. The account fields are deliberately NOT in `fields` — that dict is saved to prefs wholesale, and a password does not belong in `tulip_settings.py`. Two textinput facts this tab bought, both now in the app's field helper: **surfer's focus flag only draws the caret** — `ti.key()` types regardless, so "feed every field and let focus sort it out" typed each keystroke into all three boxes at once (the app tracks ONE focused field and feeds it alone); and **a tap on the text row is dispatched to the textinput's own C caret handler**, never to a group underneath, so tap-to-focus goes on the textinput AND its plate group (the binding chains a Python on_touch after the caret move) |

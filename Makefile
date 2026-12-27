@@ -971,6 +971,14 @@ test-rack: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 		$(MPY_RUN) $(abspath tools/test_rack.py)
 .PHONY: test-rack
 
+# the player app: its folders, its playlist, and going on in the background
+test-player: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+	rm -rf build/player_home && mkdir -p build/player_home
+	cd build/player_home && MICROPYPATH="$(TULIP_PATH)" \
+		TULIP_HOME="$(abspath build/player_home)" SDL_VIDEODRIVER=dummy \
+		$(MPY_RUN) $(abspath tools/test_player.py)
+.PHONY: test-player
+
 # the beat tracker, and rack's use of it, on a loop of known tempo
 test-beat: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	rm -rf build/beat_home && mkdir -p build/beat_home

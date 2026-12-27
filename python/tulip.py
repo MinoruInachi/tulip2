@@ -1671,10 +1671,10 @@ class _Hexdump:
 
 class _Launch:
     """`pixie` bare at the prompt starts pixie — and `atlas`, `files`,
-    `voices` and `settings` the same, reboot's idiom applied to the
+    `voices`, `rack` and `settings` the same, reboot's idiom applied to the
     machine's own front doors. `friend`, `world` and `edit` each carry a
     richer object here (a working directory, the board's verbs, a
-    filename); these five just start, and a CALL is the same as the
+    filename); these six just start, and a CALL is the same as the
     word, so a habit of typing `pixie()` is not punished with a repr.
 
     `settings("world")` opens that tab — ui.open_settings, the same door
@@ -2294,7 +2294,7 @@ def main():
     ns["world"] = _World(console)
     # ...and the rest of the machine's front doors, each a bare word.
     # See _Launch; settings also takes a tab name.
-    for _app in ("pixie", "atlas", "settings", "files", "voices"):
+    for _app in ("pixie", "atlas", "settings", "files", "voices", "rack"):
         ns[_app] = _Launch(_app, console)
 
     import os
@@ -2343,7 +2343,7 @@ def main():
 
     # THE STARTUP SCREEN AND THE STING (python/splash.py, python/stings.py),
     # over the REPL that is already up underneath, crossfading into it as
-    # the tail dies. Two prefs, each a switch on settings' Synth tab.
+    # the tail dies. Two prefs, each a switch on settings' Startup tab.
     # Never under the headless harness (a scripted run, SURF_REPL_FEED):
     # a test reading the framebuffer at frame 10 must not find a black
     # screen with a tulip on it. TULIP_SPLASH=1 forces it there, =0 skips

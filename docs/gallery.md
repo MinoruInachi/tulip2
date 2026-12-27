@@ -8,7 +8,7 @@ Every app, as the machine draws it. Made by `make shots`.
 |---|---|
 | ![files](img/files.png) | **files**<br>a two-panel file manager |
 | ![friend](img/friend.png) | **friend**<br>the coding assistant: describe an app and it writes it |
-| ![settings](img/settings.png) | **settings**<br>fonts, colours, the mixer, wifi, your TULIP WORLD account |
+| ![settings](img/settings.png) | **settings**<br>fonts, colours, wifi, your TULIP WORLD account |
 | ![world](img/world.png) | **world**<br>TULIP WORLD: shared apps and files, high scores, and a chat room |
 
 ## Music
@@ -21,6 +21,7 @@ Every app, as the machine draws it. Made by `make shots`.
 | ![midicontrol](img/midicontrol.png) | **midicontrol**<br>ten faders and ten knobs that send MIDI CC |
 | ![midimon](img/midimon.png) | **midimon**<br>incoming MIDI, as hex and in plain English |
 | ![pattern](img/pattern.png) | **pattern**<br>a four-voice piano-roll sequencer |
+| ![player](img/player.png) | **player**<br>sound files: your folders, a playlist and a level meter |
 | ![rack](img/rack.png) | **rack**<br>volume and effects for each app that makes sound, in time with it |
 | ![tb303](img/tb303.png) | **tb303**<br>a Roland TB-303 bass line, panel and all |
 | ![voices](img/voices.png) | **voices**<br>Juno-6 and DX7 patches on a multitouch keyboard |

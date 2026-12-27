@@ -582,12 +582,12 @@ FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon",
                   "friend", "gamma9001", "gate", "hwtest", "isostage", "lifetv",
                   "lowpoly", "midi", "midicontrol", "midimon", "music",
                   "nes", "net", "oscdemo", "padtest", "parallax", "pattern",
-                  "pixie", "prefs", "pulse", "rack", "sd", "sdbench", "servers",
+                  "pixie", "player", "prefs", "pulse", "rack", "sd", "sdbench", "servers",
                   "screenshare", "settings", "shaders", "solitaire", "splash", "ssh",
                   "sshclient", "sshcrypt", "sting", "stings", "synth",
                   "task", "tasks",
                   "tb303", "tweens",
-                  "update", "usbdisk", "voices", "vpad", "widgets", "wifi",
+                  "update", "usbdisk", "voices", "vpad", "vumeter", "widgets", "wifi",
                   "world", "worldnet")
 # ...plus these on the DEVICE only, and they are the only three that
 # differ: two benchmarks and a frame profiler, all of which measure a
@@ -781,7 +781,7 @@ FROZEN_APPS = ("amyboard", "atlas", "audioview", "cvbench", "cvgate",
                "cvnote", "cvscope", "editor", "files",
                "fontshow", "forest", "friend", "gamma9001", "hwtest",
                "isostage", "lifetv", "lowpoly", "midicontrol", "midimon", "nes",
-               "oscdemo", "padtest", "parallax", "pattern", "pixie",
+               "oscdemo", "padtest", "parallax", "pattern", "pixie", "player",
                "pulse", "rack", "screenshare", "settings", "shaders", "solitaire", "ssh", "sting",
                "tasks", "tb303", "tweens", "voices", "widgets", "world")
 
@@ -1867,6 +1867,9 @@ def _run_timers(scr, dt):
             t.cancel()
 
 
+KEYS_KEPT = 40
+
+
 def _take_hotkeys():
     """Pull the host's own chords out of the key queue.
 
@@ -1894,15 +1897,19 @@ def _take_hotkeys():
     hold = getattr(scr, "holds_quit_key", None) if scr else None
     held = hold is not None and hold()
     quit_it = switch = False
+    back = []
     for k in surfer.keys():
         if k[0] == surfer.KEY_TEXT and k[1] == QUIT_KEY and not held:
             quit_it = True
+            if _order and scr is not _order[0]:
+                back = []       # typed at what is going, not at what is next
         elif k[0] == surfer.KEY_TEXT and k[1] == SWITCH_KEY:
             # ...never held back: switching away leaves the app alive and
             # exactly where it was, so there is nothing for an app to
             # protect itself from. A prompt is still open when you come
             # back to it.
             switch = True
+            back = []
         else:
             # PUT BACK EVERY FIELD, including ones this function has no
             # opinion about. The hotkey scan is the one place the whole
@@ -1912,7 +1919,12 @@ def _take_hotkeys():
             # modifier. ctrl was added to the event after this line was
             # written, and re-pushing the first three would have made
             # ctrl+Delete dead everywhere while looking perfectly fine.
-            surfer._key(k[0], k[1], k[2], k[3])
+            back.append(k)
+    # NOT ALL OF THEM: the queue holds 64 and drops what does not fit, so
+    # an app that never reads its keys filled it for good, and then ^Tab
+    # and ^Q were what did not fit.
+    for k in back[:KEYS_KEPT]:
+        surfer._key(k[0], k[1], k[2], k[3])
     return quit_it, switch
 
 
@@ -2800,7 +2812,7 @@ def launcher_sub():
 # print rather than present and were never apps.
 LAUNCHER_GROUPS = (
     ("Music", ("amyboard", "audioview", "gamma9001", "midicontrol",
-               "midimon", "pattern", "rack", "tb303", "voices")),
+               "midimon", "pattern", "player", "rack", "tb303", "voices")),
     ("Demos", ("forest", "isostage", "lifetv", "lowpoly", "oscdemo", "pulse",
                "shaders", "tweens", "widgets", "parallax")),
     ("Games", ("nes", "solitaire")),

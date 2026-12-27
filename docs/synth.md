@@ -216,7 +216,7 @@ dies in.
 |---|---|---|
 | `live()` | bool | always True now — kept as a compat shim for apps that gate on it |
 | `limits()` | dict | running AMY's pools: `oscs, voices, synths, slots, buses, pcm, block, audio_in` (`block` is the real block size in samples, 64 on every build) |
-| `mixer()` | list | one row per bus the registry holds: what settings' Synth tab draws |
+| `mixer()` | list | one row per bus the registry holds |
 | `bus_volume(name, v=None)` | float | read or set one tag's bus level, under master |
 | `listens(alloc)` | bool | does this allocation read the audio input (an `AUDIO_IN0/1` osc)? |
 | `cv_triggers()` | dict | `{synth number: (gate_cv, pitch_cv, scale, offset, high, low, vel, note)}`: who is playing from the jacks |

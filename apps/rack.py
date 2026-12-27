@@ -1,6 +1,6 @@
 """rack — a rack of effects for each app that makes sound.
 
-    run("rack")              # or the launcher's Music folder
+    rack                     # at the prompt, or the launcher's Music folder
 
 Choose a BUS at the top left: any app that makes sound, the REPL, which is
 whatever was played at the prompt, `play("song.mp3")` for one, or the
@@ -20,6 +20,9 @@ DRY/WET is each bus's too. All wet is the effects' output, the sound
 itself included, since amy's effects mix into the bus they are on.
 Anywhere else a second pair of oscillators plays the sound with nothing
 on it, and the two are crossfaded.
+
+THE METER is the bus on screen as it is heard, effects and volume and all.
+0 is the most AMY can play; in the red it is being clipped.
 
 THE BEAT TRACKER (drivers/beat_track.h) listens to the bus on screen and
 says how fast it is and where the next beat falls. It can be out by a
@@ -64,9 +67,11 @@ import math
 
 import surfer
 
+import c_bus
 import synth
 import task
 import ui
+import vumeter
 
 try:
     import c_amy
@@ -438,9 +443,9 @@ class Rack(ui.App):
         if hasattr(c_amy, "audio_in"):
             self.about = ""
         elif self._usb_input():
-            self.about = "the audio input here is the computer's audio, over USB"
+            self.about = "the computer's audio, over USB"
         elif not self._board_has_input():
-            self.about = "this board has no audio input; choose an app instead"
+            self.about = "this board has no audio input"
         else:
             self.about = ""
         self.show()
@@ -459,9 +464,6 @@ class Rack(ui.App):
         self.seq_met = False
         self.ui.add(surfer.rect(PAD, PAD, W - 2 * PAD, TOP_H, C_PLATE))
         self.ui.add(surfer.rect(PAD, PAD, W - 2 * PAD, 4, C_HEAD))
-        self.note = surfer.label("", PAD + 12 + MENU_W + 16, PAD + 28, C_WARN, ui.FONT_SMALL)
-        self.ui.add(self.note)
-
         y = PAD + 82
         self.lead_box = surfer.checkbox(PAD + 12, y)
         self.lead_box.callback = self.set_lead
@@ -479,6 +481,8 @@ class Rack(ui.App):
             b.callback = self._timesed(by)
             self.ui.add(b)
             x += 60
+        self.note = surfer.label("", x + 12, y + 7, C_WARN, ui.FONT_SMALL)
+        self.ui.add(self.note)
 
         self.mains = {}
         x = W - PAD - 12 - 2 * (BIG + 24) + 12
@@ -491,6 +495,9 @@ class Rack(ui.App):
             self.ui.add(out)
             self.mains[name] = (k, out)
             x += BIG + 24
+        x = PAD + 12 + MENU_W + 20
+        self.vu = vumeter.Meter(self.ui, x, PAD + 14,
+                                W - PAD - 12 - 2 * (BIG + 24) - 8 - x, C_PLATE, C_DIM)
 
     def build_sync(self, x, y):
         """The notes the echo's time can be, beside its knobs. The one that
@@ -756,9 +763,9 @@ class Rack(ui.App):
         if self.source is None:
             say = self.about
         elif self.source not in live:
-            say = "%s is not making any sound now" % self.source
+            say = "not making any sound now"
         elif self.board.sequenced():
-            say = "%s plays from the sequencer" % self.source
+            say = "plays from the sequencer"
         else:
             say = ""
         if say != self.said:
@@ -837,6 +844,8 @@ class Rack(ui.App):
     # -- the hooks ------------------------------------------------------
 
     def frame(self):
+        b = self.board
+        self.vu.show(*synth.meter(self.source, b.wet, b.dry))
         return True
 
     def activate(self):
@@ -847,11 +856,13 @@ class Rack(ui.App):
 
     def deactivate(self):
         self.shown = False
+        c_bus.meter(0)
         self._listen()
         self._hear()
 
     def closing(self):
         self.shown = False
+        c_bus.meter(0)
         task.cancel(self.clock)
         self._lost()
         self.lead = None

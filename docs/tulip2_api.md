@@ -144,7 +144,7 @@ no close box because there is nothing to quit to.
 | `run("name")` | start an app, or bring it forward if it is running. To pick up an edit, quit the app (`^Q`) and run it again |
 | `edit` / `edit("file.py")` | the editor, empty or on a file. `edit("myapp")` opens `myapp/main.py` |
 | `hexdump("x.bin")` | the bytes in a file, in hex and as text, read only. Arrows, PgUp/PgDn, Home/End or a drag to scroll; `q` closes it |
-| `files`, `pixie`, `atlas`, `voices`, `settings` | open those apps. `settings("world")` opens a tab by name |
+| `files`, `pixie`, `atlas`, `voices`, `rack`, `settings` | open those apps. `settings("world")` opens a tab by name |
 | `friend` | the coding assistant. `friend("dir")` changes to that directory first |
 | `fix` | hand the last app crash to friend for repair |
 | `world` | TULIP WORLD, the shared board. `world.files()`, `world.download(3)`, `world.upload("myapp")`, `world.say("hi")`, `world.chat()`, `world.login(...)` work without opening the app; answers arrive a moment later |
@@ -1617,8 +1617,9 @@ self.song.position          # seconds in; .duration, .playing, .live
 At the prompt it is `play("song.mp3")`, and `audiofile.stop()`,
 `audiofile.pause()` and `audiofile.resume()`.
 
-To put a file through effects, open the `rack` app, choose REPL in its
-menu (or the app that is playing it) and tick an effect.
+The `player` app does all this with a folder list and a playlist.
+
+To put a file through effects, type `rack`, choose REPL in its menu (or the app that is playing it) and tick an effect.
 
 ### Using another app's sound
 
@@ -1671,6 +1672,7 @@ synth.send(volume=1.0)     # machine-wide: the master volume
 synth.report()             # who holds what
 synth.mixer()              # every app's bus and level
 synth.app_volume("tb303", 0.5)   # a whole app's volume, over its own levels
+synth.meter("tb303")       # how loud it is: (left, right), 1 is full; vumeter draws it
 synth.adopt(1)             # share one of AMY's standing synths
 synth.limits()             # oscs, voices, synths, slots, buses, pcm, block, audio_in
 ```
@@ -2401,7 +2403,6 @@ Nine pages:
 |---|---|
 | **Fonts** | the house faces |
 | **Colours** | the console and task-bar colours, screen brightness |
-| **Synth** | the master volume, and a mixer with each app's level |
 | **Startup** | the startup sound and screen, on or off |
 | **WiFi & Time** | networks, the time zone |
 | **World** | your TULIP WORLD account and public "about" |
@@ -2680,6 +2681,7 @@ one tap away in the `world` app. [Pictures of all of them](gallery.md).
 | **[midicontrol](img/midicontrol.png)** | ten faders and ten knobs sending MIDI CC |
 | **[midimon](img/midimon.png)** | incoming MIDI, as hex beside plain English |
 | **[pattern](img/pattern.png)** | a four-voice piano-roll sequencer |
+| **[player](img/player.png)** | sound files: your folders, a playlist and a level meter |
 | **[rack](img/rack.png)** | volume and effects for each app that makes sound, in time with it |
 | **[tb303](img/tb303.png)** | a Roland TB-303 bass line |
 | **[voices](img/voices.png)** | Juno-6 and DX7 patches on a multitouch keyboard |

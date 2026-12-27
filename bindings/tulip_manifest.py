@@ -101,6 +101,8 @@ module("sdbench.py", base_path=APPS)
 module("tasks.py", base_path=APPS)
 # the audio input through amy's effects, with a dry/wet blend
 module("rack.py", base_path=APPS)
+# sound files: a folder, a playlist and a transport
+module("player.py", base_path=APPS)
 # the CV and gate jacks: a tester, a scope, AMY note outputs, and a
 # synth played from gate in + CV in 1, timed against the same key as USB MIDI
 module("cvgate.py", base_path=APPS)
@@ -122,6 +124,7 @@ module("stings.py", base_path=PY)
 # shaders app's "your C" demo and the prompt's cc.effect() read it
 module("cc.py", base_path=PY)
 module("audiofile.py", base_path=PY)
+module("vumeter.py", base_path=PY)
 # ...and the startup screen that draws the tulip in time with it
 module("splash.py", base_path=PY)
 # the shared runtime of an EXPORTED beat — gamma9001's and pattern's

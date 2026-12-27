@@ -81,6 +81,7 @@ SETUP = {
     "pattern": ("pattern", "", 30),
     "tb303": ("tb303", "", 30),
     "voices": ("voices", "", 25),
+    "player": ("player", "", 30),
     "rack": ("rack", "", 30),
     "tasks": ("tasks", "", 90),              # the graph needs some history
     # an empty grid says nothing: search, through the app's own box
@@ -304,7 +305,7 @@ def world_apps():
 DESCR = {
     "files": "a two-panel file manager",
     "friend": "the coding assistant: describe an app and it writes it",
-    "settings": "fonts, colours, the mixer, wifi, your TULIP WORLD account",
+    "settings": "fonts, colours, wifi, your TULIP WORLD account",
     "world": "TULIP WORLD: shared apps and files, high scores, and a chat room",
     "amyboard": "the AMYboard synth panel, and a page that runs its sketches",
     "audioview": "scope, waveform, spectrum and spectrogram of what AMY plays",
@@ -312,6 +313,7 @@ DESCR = {
     "midicontrol": "ten faders and ten knobs that send MIDI CC",
     "midimon": "incoming MIDI, as hex and in plain English",
     "pattern": "a four-voice piano-roll sequencer",
+    "player": "sound files: your folders, a playlist and a level meter",
     "rack": "volume and effects for each app that makes sound, in time with it",
     "tb303": "a Roland TB-303 bass line, panel and all",
     "voices": "Juno-6 and DX7 patches on a multitouch keyboard",

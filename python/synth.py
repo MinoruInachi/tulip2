@@ -351,7 +351,7 @@ def bus_of(name):
 def bus_volume(name, v=None):
     """A tag's own level in the mix, under the master: read it with no
     argument, set it with one. Group.volume() is this by another name;
-    settings' mixer reaches a bus whose tag has no Group behind it (a
+    something reaches a bus whose tag has no Group behind it (a
     bare Synth(tag=...)) through here."""
     if v is None:
         return _busvols.get(name, 1.0)
@@ -585,11 +585,7 @@ class Tap:
 
     def _aim(self):
         """The buses that are that app's, now."""
-        app = None if self.name == REPL else self.name
-        m = 1 if app is None else 0
-        for n, b in _buses.items():
-            if _bus_owner.get(n) == app:
-                m |= 1 << b
+        m = _mask(self.name)
         if m != self.mask:
             self.mask = m
             c_bus.tap(self.slot, m)
@@ -605,6 +601,30 @@ class Tap:
         if _taps.get(self.slot) is self:
             del _taps[self.slot]
             c_bus.tap(self.slot, 0)
+
+
+def _mask(name):
+    """The buses that are an app's, as bits."""
+    app = None if name == REPL else name
+    m = 1 if app is None else 0
+    for n, b in _buses.items():
+        if _bus_owner.get(n) == app:
+            m |= 1 << b
+    return m
+
+
+def meter(name, *groups, before=False):
+    """How loud an app is, and any Groups with it: (left, right), the peak
+    since the last call, where 1 is the most AMY can play cleanly. After
+    effects and volume, so it is what is heard. None for no app. before=True
+    is the app as it is on its own, ahead of any rack or Tap it goes
+    through. There is one meter for the machine, so it is for whatever is on
+    screen. vumeter.Meter draws it."""
+    m = _mask(name) if name is not None else 0
+    for g in groups:
+        if g is not None and g.bus():
+            m |= 1 << g.bus()
+    return c_bus.meter(m, before)
 
 
 def _retap():

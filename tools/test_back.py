@@ -105,6 +105,23 @@ check("...and going BACK to the first one runs the FIRST one",
 check("...repeatedly, in either direction",
       launched("second") == "second" and launched("first") == "first")
 
+# an app that never reads its keys must not be one you cannot leave
+deaf = ui.UIScreen("deaf"); deaf.present()
+for i in range(200):
+    surfer._key(surfer.KEY_TEXT, "x", False)
+    if i % 10 == 0: ui.tick()
+surfer._key(surfer.KEY_TEXT, ui.SWITCH_KEY, False)
+ui.tick()
+check("^Tab leaves an app that ignores 200 keys", ui.current() is not deaf)
+check("...and they are not typed into the next one", surfer.keys() == [])
+deaf.present()
+for i in range(200):
+    surfer._key(surfer.KEY_TEXT, "x", False)
+    if i % 10 == 0: ui.tick()
+surfer._key(surfer.KEY_TEXT, ui.QUIT_KEY, False)
+ui.tick()
+check("...and ^Q quits it", "deaf" not in ui.running)
+
 print()
 if fails: print("FAIL"); sys.exit(1)
 print("BACK-TO-PREVIOUS OK")

@@ -159,6 +159,38 @@ host(app.on_volume, 0.5)
 shut(False)
 got = level()
 check("...and back", same(got, wide), (wide, got))
+
+
+def lit():
+    drive(0.6)
+    return app.vu.lit[:]
+
+
+was = ui.current()
+app.ui.present()                        # it only looks while it is seen
+drive(0.5)
+one = lit()
+check("the meter moves", 5 < one[0] < 28 and abs(one[0] - one[1]) < 2, one)
+v = drive(0.5)
+check("...and says what comes out", abs(app.vu.db[0] - 20 * math.log10(v)) < 1.5,
+      (app.vu.db, v))
+host(app.on_volume, 0.25)
+drive(1)
+got = lit()
+check("...half as loud is 6 dB, 4 segments", abs(one[0] - got[0] - 4) < 2, (one, got))
+host(app.on_volume, 0.5)
+host(app.tick, "filter", False)
+host(app.tick, "EQ", False)
+drive(0.5)
+got = lit()
+check("...the same with no effects", abs(one[0] - got[0]) < 2, (one, got))
+host(app.on_volume, 0.0)
+drive(2)
+check("...and goes out", lit() == [0, 0], app.vu.lit)
+was.present()
+host(app.on_volume, 0.5)
+host(app.tick, "EQ", True)
+drive(0.5)
 synth.send(volume=0.5)
 got = level()
 check("the master is in it once", 0.45 < got / wide < 0.55, (wide, got))
