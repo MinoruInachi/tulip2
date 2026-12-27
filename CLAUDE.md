@@ -7033,6 +7033,16 @@ one block later. Neither AMY nor the source app knows.
   made when that app's first effect is ticked and freed with the last, so
   an app with nothing ticked costs nothing. The dry half is a second bus,
   made only once the slider leaves wet: there are fifteen.
+- **A Tap has a beat tracker**, `drivers/beat_track.h`, the one
+  `c_amy.beat()` runs on the input: a struct, so there can be several, and
+  the autocorrelation is a few lags a frame, since a whole pass is longer
+  than a block. The beat is the strongest place in the bar's folded
+  onsets, not the first onset heard; that sat on the hats half the time.
+- **pedals syncs the sequencer by nudging its tempo**, at most once a
+  second. `sequencer_recompute()` restarts the tick at every change of
+  tempo, half a tick lost each time, so a stream of them is a slow clock.
+  It runs on `task.every`, since `frame()` stops in the background.
+  `make test-beat` measures it against a loop of known tempo.
 - `SMULR7` and not `MUL8_SS` for the samples: the MULn family keeps only
   12 bits of each.
 

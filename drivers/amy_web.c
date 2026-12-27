@@ -161,6 +161,7 @@ EMSCRIPTEN_KEEPALIVE int tulip_web_render(int frames, int queued)
         if (mic)
             web_in_r += AMY_BLOCK_SIZE;
         const int16_t *b = amy_simple_fill_buffer();
+        bt_in_block();          /* no block-done hook here; see audio_tap.h */
         for (int i = 0; i < AMY_BLOCK_SIZE * AMY_NCHANS; i++)
             web_out[done * AMY_NCHANS + i] = b[i] / 32768.0f;
         done += AMY_BLOCK_SIZE;

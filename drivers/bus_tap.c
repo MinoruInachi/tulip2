@@ -3,6 +3,9 @@
  *   tap(slot, mask)  take these AMY buses out of the mix, for whoever reads
  *                    the slot. SLOTS of them, so several apps can each be
  *                    taken to a different place at once.
+ *   beat(slot)       the slot's own beat tracker (beat_track.h): (beats, bpm,
+ *                    confidence, last_ms, next_ms, onsets, level, now_ms).
+ *                    It listens; the slot need not be read.
  *   stats()          (a mask of the slots being read, blocks taken)
  *
  * AMY has no way to send one bus into another. This is one: the bus
@@ -26,6 +29,7 @@
 #include "py/runtime.h"
 
 #include "amy.h"
+#include "beat_track.h"
 
 #define TAP_PRESET 100          /* cc.c has 0..3 */
 #define TAP_SLOTS  8            /* half a KB each at a 64-sample block */
@@ -38,10 +42,12 @@ static volatile uint32_t tap_mask[TAP_SLOTS];
 static volatile bool tap_read[TAP_SLOTS];   /* somebody rendered this block */
 static uint32_t tap_on;                     /* ...as of the start of the mix */
 static uint32_t tap_blocks;
+static bt_t tap_beat[TAP_SLOTS];
 static bool tap_hooked;
 /* Per bus: where it is going, how much of it (0 or 1, or on its way) and at
  * what gain. */
 static uint8_t tap_slot[TAP_BUSES];
+static float tap_heard[TAP_SLOTS];  /* squares, this block */
 static float tap_mix[TAP_BUSES], tap_gain[TAP_BUSES];
 static void (*tap_prev)(uint16_t, SAMPLE *, uint16_t);
 
@@ -86,10 +92,29 @@ static void tap_hook(uint16_t bus, SAMPLE *buf, uint16_t len)
     }
     if (bus >= TAP_BUSES)
         return;
-    int want = -1;
+    int want = -1, hear = -1;
     for (int s = 0; s < TAP_SLOTS && want < 0; s++)
-        if ((tap_on >> s & 1) && (tap_mask[s] >> bus & 1))
-            want = s;
+        if (tap_mask[s] >> bus & 1) {
+            if (tap_beat[s].on)
+                hear = s;
+            if (tap_on >> s & 1)
+                want = s;
+        }
+    if (hear >= 0) {
+        /* as loud as it is in the mix, where a bus is a tenth of itself */
+        float g = 0.1f * amy_global.volume[bus], acc = 0;
+        for (int i = 0; i < AMY_BLOCK_SIZE * AMY_NCHANS; i++) {
+            float v = S2F(buf[i]);
+            acc += v * v;
+        }
+        tap_heard[hear] += acc * g * g;
+    }
+    if (bus == amy_global.highest_bus)
+        for (int s = 0; s < TAP_SLOTS; s++) {
+            if (tap_beat[s].on)
+                bt_block(&tap_beat[s], tap_heard[s]);
+            tap_heard[s] = 0;
+        }
     float m0 = tap_mix[bus], m1 = want >= 0 ? 1.0f : 0.0f;
     if (m0 == 0.0f && m1 == 0.0f)
         return;
@@ -138,9 +163,20 @@ static mp_obj_t c_bus_tap(mp_obj_t slot, mp_obj_t mask)
         amy_global.config.amy_external_bus_postprocess_hook = tap_hook;
     }
     tap_mask[s] = m;
+    if (!m)
+        tap_beat[s].on = false;     /* the next app starts afresh */
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(c_bus_tap_obj, c_bus_tap);
+
+static mp_obj_t c_bus_beat(mp_obj_t slot)
+{
+    int s = mp_obj_get_int(slot);
+    if (s < 0 || s >= TAP_SLOTS)
+        mp_raise_ValueError(MP_ERROR_TEXT("slot out of range"));
+    return bt_ask(&tap_beat[s]);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_bus_beat_obj, c_bus_beat);
 
 static mp_obj_t c_bus_stats(void)
 {
@@ -153,6 +189,7 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_bus_stats_obj, c_bus_stats);
 static const mp_rom_map_elem_t c_bus_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_c_bus)},
     {MP_ROM_QSTR(MP_QSTR_tap),      MP_ROM_PTR(&c_bus_tap_obj)},
+    {MP_ROM_QSTR(MP_QSTR_beat),     MP_ROM_PTR(&c_bus_beat_obj)},
     {MP_ROM_QSTR(MP_QSTR_stats),    MP_ROM_PTR(&c_bus_stats_obj)},
     {MP_ROM_QSTR(MP_QSTR_PRESET),   MP_ROM_INT(TAP_PRESET)},
     {MP_ROM_QSTR(MP_QSTR_SLOTS),    MP_ROM_INT(TAP_SLOTS)},

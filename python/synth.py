@@ -557,6 +557,13 @@ class Tap:
             self.mask = m
             c_bus.tap(self.slot, m)
 
+    def beat(self):
+        """The app's own beat tracker, c_amy.beat()'s eight: (beats, bpm,
+        confidence, last_ms, next_ms, onsets, level, now_ms). It runs while
+        it is asked, a few times a second at least, whether or not anything
+        is playing the Tap. bpm is 0 until it has heard a few seconds."""
+        return c_bus.beat(self.slot)
+
     def release(self):
         if _taps.get(self.slot) is self:
             del _taps[self.slot]
@@ -744,6 +751,21 @@ def downbeat():
     if _anchor[0] is None or not _seq_playing():
         _anchor[0] = soon()
     return _anchor[0]
+
+
+def sequenced(name):
+    """Is this app playing from AMY's sequencer now? Its tempo is tempo()
+    then, and there is nothing to listen for."""
+    for a in _owned:
+        if a.owner == name and not a.muted and (
+                a.kind == "ticks" or (a.kind == "seq" and a._events)):
+            return True
+    return False
+
+
+def downbeat_tick():
+    """The tick the shared bar counts from, without starting one."""
+    return _anchor[0] or 0
 
 
 def _seq_playing():

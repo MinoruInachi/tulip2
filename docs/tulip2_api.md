@@ -1638,6 +1638,12 @@ effects. The app keeps its own effects and its level in the mixer. Stop
 your oscillators, or quit, and it is heard as it was. `t.release()`
 ends it. You can tap up to eight apps at once, each only once.
 
+`t.beat()` is a beat tracker on that app's sound, the same numbers as
+`c_amy.beat()`. Keep asking, a few times a second, or it stops. It works
+whether or not you play the Tap, and takes nothing if you do not. The
+tempo is 0 for the first few seconds. If `synth.sequenced(name)` is True
+the app plays from the sequencer, so its tempo is `synth.tempo()`.
+
 `"REPL"` is whatever was played at the prompt, and anything on AMY's shared
 bus, which is where a MIDI keyboard plays.
 
@@ -2673,7 +2679,7 @@ one tap away in the `world` app. [Pictures of all of them](gallery.md).
 | **[midicontrol](img/midicontrol.png)** | ten faders and ten knobs sending MIDI CC |
 | **[midimon](img/midimon.png)** | incoming MIDI, as hex beside plain English |
 | **[pattern](img/pattern.png)** | a four-voice piano-roll sequencer |
-| **[pedals](img/pedals.png)** | the audio input through a pedalboard of effects |
+| **[pedals](img/pedals.png)** | a pedalboard of effects for the audio input or any app |
 | **[tb303](img/tb303.png)** | a Roland TB-303 bass line |
 | **[voices](img/voices.png)** | Juno-6 and DX7 patches on a multitouch keyboard |
 | *Demos* | |

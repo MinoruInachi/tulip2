@@ -312,7 +312,7 @@ DESCR = {
     "midicontrol": "ten faders and ten knobs that send MIDI CC",
     "midimon": "incoming MIDI, as hex and in plain English",
     "pattern": "a four-voice piano-roll sequencer",
-    "pedals": "the audio input through a pedalboard of effects",
+    "pedals": "a pedalboard of effects for the audio input or any app",
     "tb303": "a Roland TB-303 bass line, panel and all",
     "voices": "Juno-6 and DX7 patches on a multitouch keyboard",
     "forest": "an elf in a scrolling forest",

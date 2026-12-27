@@ -971,6 +971,14 @@ test-pedals: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 		$(MPY_RUN) $(abspath tools/test_pedals.py)
 .PHONY: test-pedals
 
+# the beat tracker, and pedals' use of it, on a loop of known tempo
+test-beat: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+	rm -rf build/beat_home && mkdir -p build/beat_home
+	cd build/beat_home && MICROPYPATH="$(TULIP_PATH)" \
+		TULIP_HOME="$(abspath build/beat_home)" SDL_VIDEODRIVER=dummy \
+		$(MPY_RUN) $(abspath tools/test_beat.py)
+.PHONY: test-beat
+
 # c_cc, the on-machine C compiler: the language (the upstream subset plus
 # for, op=, static, short, casts), the helpers, the error messages, and a
 # shader and an audio effect run for real. The desktop INTERPRETS the RV32
