@@ -2,33 +2,30 @@
 
     run("pedals")            # or the launcher's Music folder
 
-Five pedals of knobs, one slider, and a menu of WHERE THE SOUND COMES
-FROM: the audio input, or any app that makes sound, or the REPL, which is
-whatever was played at the prompt -- `play("song.mp3")` for one. An app
-is heard only through the pedals while it is chosen (synth.tap), and
-stays on them when you go back to it; quitting pedals plays it plain
-again. The live input is only heard while this app is on screen.
+Choose whose sound in the menu -- the audio input, any app that makes
+sound, or the REPL, which is whatever was played at the prompt,
+`play("song.mp3")` for one -- and tick the effects you want on it. EACH
+HAS A PEDALBOARD OF ITS OWN, and they all run at once: reverb on the REPL
+and a filter on gamma9001, and back and forth between them. They stay on
+when you leave this app; quitting it plays everything plain again. The
+live input is the exception, and is only heard while this is on screen.
 
-The INPUT is amy's own: an oscillator whose wave is `AUDIO_IN0` passes the left ADC channel
-through, `AUDIO_IN1` the right, so the signal path is entirely amy's
-and costs this app nothing per frame. Two copies of it run at once:
+A board with something ticked is a CHAIN: a synth.Tap on the app (or
+amy's own AUDIO_IN0/1), two oscillators playing it into a Group, the
+filter on the oscillators and everything else on the Group's bus. All of
+it is amy's and costs this app nothing per frame. Nothing ticked is no
+chain, and the app is mixed as it always was.
 
-    dry   IN0 / IN1 on a Group with nothing on its bus
-    wet   IN0 / IN1 through a resonant LPF24 (the VCF pedal), on a
-          Group whose bus carries the reverb, chorus, echo and EQ
-
-and the DRY/WET slider is the two buses' volumes, crossfaded -- hard
-left is the input alone, hard right is the effect chain alone, and the
-middle is both at equal level. That is what the slider is FOR: amy's
-effects mix their own wet signal back into the bus they sit on, so the
-wet bus at full is "the pedalboard's output", input included, and the
-dry bus is the way to hear what went in.
+The DRY/WET slider is each board's too. Hard right is the pedals'
+output, the sound itself included, since amy's effects mix into the bus
+they are on. Anywhere else a second pair of oscillators plays the sound
+with nothing on it, and the two are crossfaded.
 
 The knobs are surfer's, one per parameter, each with its name above
 and its value under it, retitled as it moves (a label's text can
 change; its colour cannot). What each one maps to:
 
-    VCF     cutoff 40 Hz..12 kHz (log), resonance 0.5..8
+    filter  cutoff 40 Hz..12 kHz (log), resonance 0.5..8, 24 dB low pass
     drive   amy's distortion, on the wet BUS ahead of the other effects:
             drive 1..16x (log), mix, the bitcrusher's bits (24 = off)
             and sample-hold rate (1 = off), and two switches, clip and
@@ -38,10 +35,9 @@ change; its colour cannot). What each one maps to:
     echo    level, time 20..743 ms, feedback 0..0.95, tone (filter coef)
     EQ      low, mid, high, -15..+15 dB
 
-Every knob starts where the effect is OFF or flat (level 0, EQ 0 dB,
-the filter wide open), so the wet path is the input until you turn
-something. Levels ride to the bus through `Group.fx()` in one message
-per pedal; the VCF rides the wet oscs through `Oscs.send()`.
+Every effect starts switched off, at settings you can hear when it is
+switched on. Levels ride to the bus through `Group.fx()` in one message
+per pedal; the filter rides the oscillators through `Oscs.send()`.
 
 Where the input comes from is the board's business: the ADC on the
 AMYboard shell and the PCM1808 rig, through `TULIP_AMY_AUDIO_IN` in
@@ -92,10 +88,6 @@ GAP = 20               # between knobs in a pedal
 SWITCH_W = 74          # a column of checkboxes beside a pedal's knobs
 PAD = 10
 
-dry = synth.Group("pedals dry")
-wet = synth.Group("pedals wet")
-
-
 def _log(v, lo, hi):
     """a 0..1 knob to a log range"""
     return lo * math.pow(hi / lo, v)
@@ -110,26 +102,26 @@ SWITCHES = {"drive": (("clip", "dr_clip"), ("fold", "dr_fold"))}
 
 # (pedal name, [(knob name, key, 0..1 -> value, initial 0..1, printer)])
 PEDALS = (
-    ("VCF", (("cutoff", "cutoff", lambda v: _log(v, 40.0, 12000.0), 1.0,
+    ("filter", (("cutoff", "cutoff", lambda v: _log(v, 40.0, 12000.0), 0.55,
               lambda x: "%d Hz" % x if x < 1000 else "%.1f kHz" % (x / 1000.0)),
-             ("reso", "reso", lambda v: _lin(v, 0.5, 8.0), 0.0, lambda x: "%.1f" % x))),
-    ("drive", (("drive", "dr_drive", lambda v: _log(v, 1.0, 16.0), 0.0, lambda x: "%.1fx" % x),
+             ("reso", "reso", lambda v: _lin(v, 0.5, 8.0), 0.2, lambda x: "%.1f" % x))),
+    ("drive", (("drive", "dr_drive", lambda v: _log(v, 1.0, 16.0), 0.5, lambda x: "%.1fx" % x),
                ("mix", "dr_mix", lambda v: v, 1.0, lambda x: "%.2f" % x),
                ("bits", "dr_bits", lambda v: int(round(_lin(v, 2.0, 24.0))), 1.0,
                 lambda x: "%d bit" % x if x < 24 else "off"),
                ("rate", "dr_rate", lambda v: int(round(_log(v, 1.0, 64.0))), 0.0,
                 lambda x: "/%d" % x if x > 1 else "off"))),
-    ("reverb", (("level", "rv_level", lambda v: v, 0.0, lambda x: "%.2f" % x),
+    ("reverb", (("level", "rv_level", lambda v: v, 0.5, lambda x: "%.2f" % x),
                 ("liveness", "rv_live", lambda v: v, 0.85, lambda x: "%.2f" % x),
                 ("damping", "rv_damp", lambda v: v, 0.5, lambda x: "%.2f" % x),
                 ("xover", "rv_xover", lambda v: _log(v, 200.0, 8000.0), 0.73,
                  lambda x: "%d Hz" % x if x < 1000 else "%.1f kHz" % (x / 1000.0)))),
-    ("chorus", (("level", "ch_level", lambda v: v, 0.0, lambda x: "%.2f" % x),
+    ("chorus", (("level", "ch_level", lambda v: v, 0.6, lambda x: "%.2f" % x),
                 ("depth", "ch_depth", lambda v: v, 0.5, lambda x: "%.2f" % x),
                 ("lfo", "ch_lfo", lambda v: _log(v, 0.05, 5.0), 0.5, lambda x: "%.2f Hz" % x),
                 ("delay", "ch_delay", lambda v: _lin(v, 40.0, 1200.0), 0.24,
                  lambda x: "%d smp" % x))),
-    ("echo", (("level", "ec_level", lambda v: v, 0.0, lambda x: "%.2f" % x),
+    ("echo", (("level", "ec_level", lambda v: v, 0.4, lambda x: "%.2f" % x),
               ("time", "ec_time", lambda v: _lin(v, 20.0, 743.0), 0.32, lambda x: "%d ms" % x),
               ("feedback", "ec_fb", lambda v: _lin(v, 0.0, 0.95), 0.32, lambda x: "%.2f" % x),
               ("tone", "ec_tone", lambda v: _lin(v, 0.0, 0.95), 0.0, lambda x: "%.2f" % x))),
@@ -139,37 +131,160 @@ PEDALS = (
 )
 
 
+PEDAL_OF = {}           # knob or switch -> its pedal
+KNOB_OF = {}            # knob -> (0..1 -> value, printer)
+for _p, _ks in PEDALS:
+    for _n, _k, _f, _i, _s in _ks:
+        PEDAL_OF[_k] = _p
+        KNOB_OF[_k] = (_f, _s)
+    for _n, _k in SWITCHES.get(_p, ()):
+        PEDAL_OF[_k] = _p
+
+
+class Board:
+    """One source's settings, and its chain while it has one."""
+
+    def __init__(self, name):
+        self.name = name                # an app's, synth.REPL, or None
+        self.on = {}                    # pedal -> True
+        self.pos = {k: i for _p, ks in PEDALS for _n, k, _f, i, _s in ks}
+        self.sw = {"dr_clip": 1, "dr_fold": 0}
+        self.mix = 1.0
+        self.tap = self.wet = self.dry = None
+
+    def ticked(self):
+        return [p for p, _ in PEDALS if self.on.get(p)]
+
+    def _pair(self, what):
+        """Two oscillators playing the source into a Group of their own."""
+        g = synth.Group("pedals %s %s" % (self.name or "input", what))
+        if g.bus() is None:
+            # No bus of its own is AMY's shared one, and that may be the
+            # very sound we are taking: it would go round and round.
+            g.release()
+            raise ValueError("too many apps are making sound for another "
+                             "set of pedals")
+        o = g.Oscs(2)
+        # amp=10 is x10, and the ten is amy's: every bus is scaled by
+        # 0.1 x its volume on the way out (MAX_VOLUME is 11), the headroom
+        # oscillators need to sum, which a pass-through does not. Ten puts
+        # a full-scale input at the machine's full output with the master
+        # at 1 -- the same ten the USB gadget's direct path adds. (On the
+        # P4 that full output is half of int16: amy's ESP output stage
+        # drops a bit after its clipper, for every sound alike.) An app's
+        # sound comes out of the tap as loud as it would have gone into
+        # the mix, so its amp is 1.
+        if self.tap is None:
+            how = [dict(wave=amy.AUDIO_IN0, amp=10.0), dict(wave=amy.AUDIO_IN1, amp=10.0)]
+        else:
+            how = [dict(wave=amy.CUSTOM, preset=self.tap.left, amp=1.0),
+                   dict(wave=amy.CUSTOM, preset=self.tap.right, amp=1.0)]
+        return g, o, how
+
+    def start(self):
+        if self.wet is not None:
+            return
+        if self.name is not None:
+            self.tap = synth.Tap(self.name)
+        try:
+            self.wet, self.oscs, how = self._pair("wet")
+        except Exception:
+            self.stop()
+            raise
+        # the effects first, so the sound arrives into them
+        for p, _ in PEDALS:
+            self.apply(p)
+        self.set_mix()
+        for i in (0, 1):
+            self.oscs.send(i, vel=1.0, pan=float(i), **how[i])
+
+    def stop(self):
+        for g in (self.wet, self.dry):
+            if g is not None:
+                g.fx(dist_clip=0, dist_fold=0, dist_crush=0, reverb=[0],
+                     chorus=[0], echo=[0], eq=[0, 0, 0])
+                g.release()
+        if self.tap is not None:
+            self.tap.release()
+        self.tap = self.wet = self.dry = None
+
+    def val(self, key):
+        return KNOB_OF[key][0](self.pos[key])
+
+    def set_mix(self):
+        if self.wet is None:
+            return
+        v = self.mix
+        if v < 1 and self.dry is None:
+            self.dry, o, how = self._pair("dry")
+            self.dry.volume(0)
+            for i in (0, 1):
+                o.send(i, vel=1.0, pan=float(i), **how[i])
+        # equal-power crossfade, so the middle is not a dip. An app's two
+        # halves add up to one instead: they are nearly the same sound
+        # twice, and it should be no louder in the middle.
+        if self.name is not None:
+            d, w = 1 - v, v
+        else:
+            d = math.cos(v * math.pi / 2)
+            w = math.sin(v * math.pi / 2)
+        self.wet.volume(w)
+        if self.dry is not None:
+            self.dry.volume(d)
+
+    def apply(self, pedal):
+        if self.wet is None:
+            return
+        on, v, fx = self.on.get(pedal), self.val, self.wet.fx
+        if pedal == "filter":
+            for i in (0, 1):
+                if on:
+                    self.oscs.send(i, filter_type=amy.FILTER_LPF24,
+                                   filter_freq=v("cutoff"), resonance=v("reso"))
+                else:
+                    self.oscs.send(i, filter_type=amy.FILTER_NONE)
+        elif pedal == "drive":
+            # bus scope: an event naming the bus and no osc configures the
+            # bus's own stage, ahead of EQ, chorus, echo and reverb. THE
+            # CRUSHER IS OFF UNLESS A KNOB ASKS: enabled at "24 bits, rate
+            # 1" it is not transparent -- measured 2026-09-16 on the bench,
+            # a 0.3 sine through it came out at 0.054, fifteen dB down --
+            # so it is sent as 0 (amy's disable) until bits or rate move.
+            if on:
+                bits, rate = v("dr_bits"), v("dr_rate")
+                fx(dist_clip=self.sw["dr_clip"], dist_fold=self.sw["dr_fold"],
+                   dist_drive=v("dr_drive"), dist_mix=v("dr_mix"),
+                   dist_crush=[bits, rate] if bits < 24 or rate > 1 else 0)
+            else:
+                fx(dist_clip=0, dist_fold=0, dist_crush=0)
+        elif pedal == "reverb":
+            fx(reverb=[v("rv_level"), v("rv_live"), v("rv_damp"), v("rv_xover")]
+               if on else [0])
+        elif pedal == "chorus":
+            fx(chorus=[v("ch_level"), v("ch_delay"), v("ch_lfo"), v("ch_depth")]
+               if on else [0])
+        elif pedal == "echo":
+            fx(echo=[v("ec_level"), v("ec_time"), 743, v("ec_fb"), v("ec_tone")]
+               if on else [0])
+        elif pedal == "EQ":
+            fx(eq=[v("eq_lo"), v("eq_mid"), v("eq_hi")] if on else [0, 0, 0])
+
+
 class Pedals(ui.App):
     def build(self):
         self.ui.add(surfer.rect(0, 0, W, H, C_BG))
         self.ui.add(surfer.label("pedals", PAD, PAD, C_HEAD, ui.FONT_BIG))
-        self.ui.add(surfer.label("the audio input or another app, through a pedalboard",
+        self.ui.add(surfer.label("choose whose sound, and tick the effects you want on it",
                                  PAD + 130, PAD + 12, C_DIM, ui.FONT_SMALL))
         self.monitor_was = None                # the direct path, as we found it
         self.shown = False
         self.source = None                     # an app's name, or the input
         self.menu = None                       # the dropdown, and what is in it
         self.names = []
-        self.said = None
-        self.vals = {}                         # key -> mapped value
+        self.said = self.summed = None
+        self.boards = {None: Board(None)}      # source -> its settings
+        self.ticks = {}                        # pedal -> its checkbox
         self.outs = {}                         # key -> the label under the knob
-
-        # THE INPUT, twice: two oscs each (left and right), one block dry,
-        # one wet with the filter on it. vel is the pass-through gain.
-        self.dry = dry.Oscs(2)
-        self.wet = wet.Oscs(2)
-        # amp=10 is x10, and the ten is amy's: every bus is scaled by
-        # 0.1 x its volume on the way out (MAX_VOLUME is 11), the headroom
-        # oscillators need to sum, which a pass-through does not. Ten puts
-        # a full-scale input at the machine's full output with the master
-        # at 1 -- the same ten the USB gadget's direct path adds, and the
-        # two measure the same on the bench -- so the dry slider hears
-        # the input at the level it came in. (On the P4 that full output
-        # is half of int16: amy's ESP output stage drops a bit after its
-        # clipper, for every sound on the machine alike.)
-        # An app's sound comes out of the tap as loud as it would have gone
-        # into the mix, so its amp is 1.
-        self._point()
 
         # the dry/wet slider, horizontal, the width of the board
         sy = PAD + 50
@@ -184,7 +299,7 @@ class Pedals(ui.App):
         # the pedals: one plate each, knobs in a row, laid out from the
         # widest so the row of five fits the width whatever the font
         top = sy + 60
-        plate_h = KNOB + 74
+        plate_h = KNOB + 82
         x = PAD
         self.knobs = {}
         self.switches = {}
@@ -196,33 +311,43 @@ class Pedals(ui.App):
                 top += plate_h + PAD
             self.ui.add(surfer.rect(x, top, pw, plate_h, C_PEDAL))
             self.ui.add(surfer.rect(x, top, pw, 4, PEDAL_COLOURS[pi % len(PEDAL_COLOURS)]))
-            self.ui.add(surfer.label(name, x + 10, top + 8, C_HEAD, ui.FONT_MID))
+            # the whole top of the plate is the checkbox, as far as a
+            # finger is concerned
+            head = surfer.group(x, top)
+            head.set_clip(pw, 42)
+            head.add(surfer.label(name, 44, 12, C_HEAD, ui.FONT_MID))
+            head.on_touch = self._headed(name)
+            self.ui.add(head)
+            cb = surfer.checkbox(x + 8, top + 8)
+            cb.callback = self._ticked(name)
+            self.ui.add(cb)
+            self.ticks[name] = cb
             kx = x + GAP
             for kname, key, fn, init, show in knobs:
-                self.ui.add(surfer.label(kname, kx, top + 34, C_DIM, ui.FONT_SMALL))
-                k = surfer.knob(kx, top + 52, KNOB)
+                self.ui.add(surfer.label(kname, kx, top + 42, C_DIM, ui.FONT_SMALL))
+                k = surfer.knob(kx, top + 60, KNOB)
                 k.value = init
-                k.callback = self._turned(key, fn, show)
+                k.callback = self._turned(key)
                 self.ui.add(k)
-                out = surfer.label(show(fn(init)), kx, top + 52 + KNOB + 2, C_INK, ui.FONT_SMALL)
+                out = surfer.label(show(fn(init)), kx, top + 60 + KNOB + 2, C_INK, ui.FONT_SMALL)
                 self.ui.add(out)
                 self.knobs[key] = k
                 self.outs[key] = out
-                self.vals[key] = fn(init)
                 kx += KNOB + GAP
             for si, (sname, skey) in enumerate(sw):
-                sy_ = top + 44 + si * 40
+                sy_ = top + 50 + si * 40
                 cb = surfer.checkbox(kx, sy_)
                 cb.callback = self._switched(skey)
                 self.ui.add(cb)
                 self.ui.add(surfer.label(sname, kx + 34, sy_ + 6, C_INK, ui.FONT_SMALL))
                 self.switches[skey] = cb
-                self.vals[skey] = 0
             x += pw + PAD
 
         note_y = top + plate_h + PAD
         self.note = surfer.label("", PAD, note_y, C_WARN, ui.FONT_MID)
         self.ui.add(self.note)
+        self.sum = surfer.label("", PAD, note_y + 40, C_INK, ui.FONT_MID)
+        self.ui.add(self.sum)
         # A desktop's input is the MICROPHONE, and opening it is what
         # makes the OS ask -- so it is a button, not something the app
         # does on its own the moment it appears.
@@ -239,11 +364,9 @@ class Pedals(ui.App):
             self.about = "this board has no audio input; choose an app instead"
         else:
             self.about = ""
+        self.show()
         self.refresh()
         self.ui.every(500, self.refresh)
-        self.mix.value = 0.5
-        self.on_mix(0.5)
-        self.apply_all()
 
     # -- the wiring ---------------------------------------------------
 
@@ -265,26 +388,57 @@ class Pedals(ui.App):
         except Exception:      # noqa: BLE001 — an old driver has no such key
             return True
 
-    def _point(self):
-        """The oscillators, at the source."""
-        if self.source is None:
-            how = [dict(wave=amy.AUDIO_IN0, amp=10.0), dict(wave=amy.AUDIO_IN1, amp=10.0)]
-        else:
-            how = [dict(wave=amy.CUSTOM, preset=synth.TAP_LEFT, amp=1.0),
-                   dict(wave=amy.CUSTOM, preset=synth.TAP_RIGHT, amp=1.0)]
-        for blk in (self.dry, self.wet):
-            for i in (0, 1):
-                blk.send(i, vel=1.0, pan=float(i), **how[i])
-
     def choose(self, name):
-        """Take the sound of this app (synth.REPL for the prompt's), or of
-        the audio input with None."""
+        """Whose pedals are on the glass: an app's by its name,
+        synth.REPL, or None for the audio input."""
         self.source = name
-        synth.tap(name)
-        self._point()
-        self.on_mix(self.mix.value)
+        if name not in self.boards:
+            self.boards[name] = Board(name)
+        self.show()
         self._listen()
         self.ui.soon(self.refresh)      # not from the menu's own handler
+
+    @property
+    def board(self):
+        return self.boards[self.source]
+
+    def show(self):
+        """The widgets, as this board has them. Setting one from here does
+        not call its callback."""
+        b = self.board
+        for key, k in self.knobs.items():
+            k.value = b.pos[key]
+            self.outs[key].set_text(KNOB_OF[key][1](b.val(key)))
+        for key, cb in self.switches.items():
+            cb.value = bool(b.sw[key])
+        for p, cb in self.ticks.items():
+            cb.value = bool(b.on.get(p))
+        self.mix.value = b.mix
+        self._mix_text()
+
+    def tick(self, pedal, on):
+        """Switch one effect on or off, for the board on the glass."""
+        b = self.board
+        b.on[pedal] = on
+        self.ticks[pedal].value = on
+        try:
+            self._listen()
+        except ValueError as e:         # nowhere to put it
+            b.on[pedal] = False
+            self.ticks[pedal].value = False
+            ui.alert(str(e))
+            return
+        b.apply(pedal)
+        self.ui.soon(self.refresh)
+
+    def _ticked(self, pedal):
+        return lambda on: self.tick(pedal, bool(on))
+
+    def _headed(self, pedal):
+        def hit(phase, x, y):
+            if phase == 0:
+                self.tick(pedal, not self.board.on.get(pedal))
+        return hit
 
     def _picked(self, i):
         self.choose(self.names[i])
@@ -308,26 +462,35 @@ class Pedals(ui.App):
             self.menu.value = at
         if self.source is None:
             say = self.about
-        elif self.source in live:
-            say = "%s is playing through the pedals" % self.source
-        else:
+        elif self.source not in live:
             say = "%s is not making any sound now" % self.source
+        else:
+            say = ""
         if say != self.said:
             self.said = say
             self.note.set_text(say)
+        on = "     ".join("%s: %s" % (n or "audio input", ", ".join(b.ticked()))
+                          for n, b in self.boards.items() if b.ticked())
+        if on != self.summed:
+            self.summed = on
+            self.sum.set_text(on)
 
     def _listen(self):
-        """Who is heard: an app until this one quits, the input only while
-        this is on screen. The USB gadget's direct path into the mix stands
-        aside while the input is ours, and comes back as it was found."""
-        for g in (dry, wet):
-            if self.shown or self.source is not None:
-                g.unmute()
+        """Which boards have a chain: an app's while anything on it is
+        ticked, the input's while this app is on screen and it is chosen
+        or has something ticked. The USB gadget's direct path into the mix
+        stands aside while the input is ours, and comes back as it was."""
+        ours = False
+        for name, b in self.boards.items():
+            want = bool(b.ticked())
+            if name is None:
+                want = ours = self.shown and (want or self.source is None)
+            if want:
+                b.start()
             else:
-                g.mute()
+                b.stop()
         if c_usb is None:
             return
-        ours = self.shown and self.source is None
         if ours and self.monitor_was is None:
             self.monitor_was = c_usb.audio_monitor()[0]
             c_usb.audio_monitor(False)
@@ -337,60 +500,32 @@ class Pedals(ui.App):
 
     def _switched(self, key):
         def cb(on):
-            self.vals[key] = 1 if on else 0
-            self.apply(key)
+            self.board.sw[key] = 1 if on else 0
+            self.board.apply(PEDAL_OF[key])
         return cb
 
-    def _turned(self, key, fn, show):
+    def _turned(self, key):
         def cb(v):
-            self.vals[key] = fn(v)
-            self.outs[key].set_text(show(self.vals[key]))
-            self.apply(key)
+            b = self.board
+            b.pos[key] = v
+            self.outs[key].set_text(KNOB_OF[key][1](b.val(key)))
+            b.apply(PEDAL_OF[key])
         return cb
 
-    def on_mix(self, v):
-        # equal-power crossfade, so the middle is not a dip. An app's two
-        # halves add up to one instead: with the pedals flat they are the
-        # same sound twice, and it should come in here no louder than it was.
-        if self.source is not None:
-            d, w = 1 - v, v
-        else:
-            d = math.cos(v * math.pi / 2)
-            w = math.sin(v * math.pi / 2)
-        dry.volume(d)
-        wet.volume(w)
+    def _mix_text(self):
+        v = self.board.mix
         self.mix_out.set_text("dry %3d%%   wet %3d%%" % (round(100 * (1 - v)), round(100 * v)))
 
-    def apply(self, key):
-        v = self.vals
-        if key in ("cutoff", "reso"):
-            for i in range(2):
-                self.wet.send(i, filter_type=amy.FILTER_LPF24,
-                              filter_freq=v["cutoff"], resonance=v["reso"])
-        elif key.startswith("dr_"):
-            # bus scope: an event naming the bus and no osc configures the
-            # bus's own stage, ahead of EQ, chorus, echo and reverb. THE
-            # CRUSHER IS OFF UNLESS A KNOB ASKS: enabled at "24 bits, rate
-            # 1" it is not transparent -- measured 2026-09-16 on the bench,
-            # a 0.3 sine through it came out at 0.054, fifteen dB down --
-            # so it is sent as 0 (amy's disable) until bits or rate move.
-            crush = ([v["dr_bits"], v["dr_rate"]]
-                     if v["dr_bits"] < 24 or v["dr_rate"] > 1 else 0)
-            wet.fx(dist_clip=v["dr_clip"], dist_fold=v["dr_fold"],
-                   dist_drive=v["dr_drive"], dist_mix=v["dr_mix"],
-                   dist_crush=crush)
-        elif key.startswith("rv_"):
-            wet.fx(reverb=[v["rv_level"], v["rv_live"], v["rv_damp"], v["rv_xover"]])
-        elif key.startswith("ch_"):
-            wet.fx(chorus=[v["ch_level"], v["ch_delay"], v["ch_lfo"], v["ch_depth"]])
-        elif key.startswith("ec_"):
-            wet.fx(echo=[v["ec_level"], v["ec_time"], 743, v["ec_fb"], v["ec_tone"]])
-        elif key.startswith("eq_"):
-            wet.fx(eq=[v["eq_lo"], v["eq_mid"], v["eq_hi"]])
-
-    def apply_all(self):
-        for key in ("cutoff", "dr_drive", "rv_level", "ch_level", "ec_level", "eq_lo"):
-            self.apply(key)
+    def on_mix(self, v):
+        b = self.board
+        b.mix = v
+        try:
+            b.set_mix()
+        except ValueError as e:         # no bus for the dry half
+            b.mix = self.mix.value = 1.0
+            b.set_mix()
+            ui.alert(str(e))
+        self._mix_text()
 
     # -- the hooks ------------------------------------------------------
 
@@ -421,17 +556,15 @@ class Pedals(ui.App):
         self._listen()
 
     def closing(self):
-        synth.tap(None)
-        self.source = None
         self.shown = False
         self.set_mic(False)
+        for b in self.boards.values():
+            b.on = {}
         self._listen()
-        dry.release()
-        wet.release()
 
 
 # kept on the module so the prompt can reach the running board:
-# `sys.modules["pedals"].APP.vals`, its knobs, its apply()
+# `sys.modules["pedals"].APP.boards`
 APP = Pedals()
 APP.present()
 if __name__ == "__main__":

@@ -534,7 +534,7 @@ def toks(m):
     return out
 
 
-RACK = ("h0", "k0", "M0", "x0,0,0")      # a fresh bus's effect-rack clears
+RACK = ("h0", "k0", "M0", "x0,0,0", "G")      # a fresh bus's effect-rack clears
 
 
 def config_only(ms):

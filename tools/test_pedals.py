@@ -1,4 +1,4 @@
-"""synth.tap() and pedals: one app's sound through another's effects.
+"""synth.Tap and pedals: one app's sound through another's effects.
 
 An 880 Hz sine from an app, one from the prompt and a WAV, all measured at
 the output: the same level when pedals takes it with everything flat, gone
@@ -58,11 +58,17 @@ def pick(name):
     synth.owner(prev)
 
 
+def host(fn, *args):
+    prev = synth.owner("pedals")
+    fn(*args)
+    synth.owner(prev)
+
+
 def shut(on):
-    app.vals["cutoff"] = 40.0 if on else 12000.0
-    app.apply("cutoff")
-    app.mix.value = 1.0
-    app.on_mix(1.0)
+    """The filter, all the way down or all the way up, and on."""
+    app._turned("cutoff")(0.0 if on else 1.0)
+    app._turned("reso")(0.0)
+    host(app.tick, "filter", True)
 
 
 class Tone(ui.App):
@@ -109,9 +115,18 @@ for y in range(130, 40, -8):
     if app.source:
         break
 check("the menu chooses it", app.source == "tone", app.source)
+check("choosing it takes nothing yet", same(level(), plain)
+      and not c_bus.stats()[0])
+host(app.tick, "EQ", True)              # flat, so it changes nothing
 got = level()
-check("chosen: no louder or softer", same(got, plain), (plain, got))
-check("...and it is the tap that plays it", c_bus.stats()[0])
+check("an effect on it: no louder or softer", same(got, plain), (plain, got))
+check("...and it is the tap that plays it", c_bus.stats()[0] == 1)
+app.mix.value = 0.5
+host(app.on_mix, 0.5)
+got = level()
+check("...half dry as well", same(got, plain), (plain, got))
+app.mix.value = 1.0
+host(app.on_mix, 1.0)
 
 
 shut(True)
@@ -139,13 +154,46 @@ o = extra.Oscs(1)
 o.send(0, wave=amy.SINE, freq=880, vel=1, amp=2)
 got = level()
 check("only that app is taken", same(got, plain), (plain, got))
+host(app.tick, "filter", False)
+host(app.tick, "EQ", False)
 pick(synth.REPL)
+shut(True)
 got = level()
 check("the REPL is the other way about", same(got, plain), (plain, got))
 tone.o.off(0)
 got = level()
 check("...and is what was played at the prompt", got < plain / 20, got)
 extra.release()
+
+# two at once: a filter on the app, reverb on the prompt's
+host(app.tick, "filter", False)
+host(app.tick, "reverb", True)
+pick("tone")
+check("a board remembers its own", not app.ticks["reverb"].value
+      and not app.ticks["filter"].value and app.knobs["cutoff"].value < 0.01)
+tone.o.send(0, wave=amy.SINE, freq=880, vel=1, amp=2)
+shut(True)
+extra = synth.Group("more")
+o = extra.Oscs(1)
+drive(0.3)
+check("two apps, two chains", c_bus.stats()[0] == 3, c_bus.stats())
+check("...the filter is on the one", level() < plain / 20)
+o.send(0, wave=amy.SINE, freq=880, vel=1, amp=2)
+check("...and not on the other", level() > plain * 0.8)
+o.off(0)
+drive(0.1)
+check("...which has the reverb: it rings on", drive(0.15) > plain / 20)
+pick(synth.REPL)
+check("back to the first, as it was left", app.ticks["reverb"].value
+      and not app.ticks["filter"].value)
+app.ui.present()
+check("the glass says who has what", app.summed is not None
+      and drive(0.6) >= 0 and "tone: filter" in app.summed
+      and "REPL: reverb" in app.summed, app.summed)
+host(app.tick, "reverb", False)
+extra.release()
+tone.o.off(0)
+shut(True)
 
 n = 24000
 d = b"".join(struct.pack("<h", int(16000 * math.sin(2 * math.pi * 880 * i / n)))
@@ -156,15 +204,14 @@ with open("t.wav", "wb") as f:
             + b"data" + struct.pack("<I", len(d)) + d)
 t = audiofile.play("t.wav", loop=True)
 check("a file played at the prompt goes through too", level() < plain / 20)
-synth.tap(None)
+host(app.tick, "filter", False)
 got = level()
 check("...and is heard without it", got > 0.05, got)
-pick(synth.REPL)
-for g in ("dry", "wet"):
-    getattr(sys.modules["pedals"], g).mute()
+host(app.tick, "filter", True)
+app.board.wet.mute()
 back = level()
 check("a tap nobody reads takes nothing", same(back, got), (got, back))
-sys.modules["pedals"].wet.unmute()
+app.board.wet.unmute()
 check("...and takes it again when somebody does", level() < plain / 20)
 app.ui.quit()
 back = level()
@@ -175,23 +222,27 @@ t.stop()
 ui.start("pedals")
 app = sys.modules["pedals"].APP
 pick("tone")
+shut(True)
 tone.ui.quit()
 drive(0.6)
 check("an app that quit stays chosen", app.names[-1] == "tone"
       and "not making" in app.said, (app.names, app.said))
-shut(True)
 tone = Tone()
 tone.present()
 check("...and is taken when it comes back", level() < plain / 20)
 app.ui.present()
 pick(None)
+drive(0.1)
+heard = app.board.wet is not None
 home.present()
-got = level()
-check("the input is for pedals on screen only, and the app is let go",
-      app.wet.muted
-      and same(got, plain), (plain, got))
+check("the input is for pedals on screen only",
+      heard and app.board.wet is None)
+check("...and an app is not", level() < plain / 20)
 app.ui.quit()
+got = level()
+check("quit, and the app is plain", same(got, plain), (plain, got))
 tone.ui.quit()
-check("nothing is left", level() < 0.002 and not synth._tapped[0])
+check("nothing is left", level() < 0.002 and not synth._taps
+      and not [n for n in synth._buses if n.startswith("pedals")])
 print("pedals: %s" % ("PASS" if not bad[0] else "%d FAILED" % bad[0]))
 sys.exit(1 if bad[0] else 0)

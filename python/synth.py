@@ -479,7 +479,8 @@ def _bus_for(name):
     # level goes above 0.
     _bus_fx.pop(b, None)
     _send_batch([dict(bus=b, reverb=[0]), dict(bus=b, chorus=[0]),
-                 dict(bus=b, echo=[0]), dict(bus=b, eq=[0, 0, 0])])
+                 dict(bus=b, echo=[0]), dict(bus=b, eq=[0, 0, 0]),
+                 dict(bus=b, dist_clip=0, dist_fold=0, dist_crush=0)])
     _send(bus=b, volume=_MASTER[0] * _busvols[name])
     _retap()
     return b
@@ -494,15 +495,12 @@ def _bus_free(name):
 
 # ------------------------------------------------- another app's sound
 _bus_owner = {}         # tag name -> the app that asked for the bus
-_tap = [False, None]    # whose sound is being taken (False: nobody's), and
-                        # who by
+_taps = {}              # slot number -> the Tap that has it
 REPL = "REPL"
-TAP_LEFT = c_bus.TAP_LEFT
-TAP_RIGHT = c_bus.TAP_RIGHT
 
 
 def sources():
-    """The apps whose sound tap() can take, by their names on the bar.
+    """The apps whose sound a Tap can take, by their names on the bar.
     The REPL is first and always there: it is whatever was played at the
     prompt, a file included, and AMY's shared bus, where a MIDI keyboard
     plays."""
@@ -513,45 +511,61 @@ def sources():
     return out
 
 
-def tap(name):
-    """Take an app's sound as an INPUT, to do something to: pedals does.
+class Tap:
+    """An app's sound as an INPUT, to do something to: pedals does.
 
-        synth.tap("tb303")          # or synth.REPL
+        t = synth.Tap("tb303")          # or synth.REPL
         o = snd.Oscs(2)
-        o.send(0, wave=amy.CUSTOM, preset=synth.TAP_LEFT, vel=1, amp=1, pan=0)
-        o.send(1, wave=amy.CUSTOM, preset=synth.TAP_RIGHT, vel=1, amp=1, pan=1)
+        o.send(0, wave=amy.CUSTOM, preset=t.left, vel=1, amp=1, pan=0)
+        o.send(1, wave=amy.CUSTOM, preset=t.right, vel=1, amp=1, pan=1)
 
     While those play, the app is heard only through them, with its own
     effects and at its own level in the mixer. Stop them and it is heard
-    as it was. One tap for the machine; synth.tap(None) ends it, and so
-    does quitting the app that made it. An app that is not running yet, or
-    quits and comes back, is taken when it plays."""
-    if name is None:
-        _tap[0], _tap[1] = False, None
-    elif name == (_owner[0] or REPL):
-        raise ValueError("an app cannot take its own sound")
-    else:
-        _tap[0], _tap[1] = (None if name == REPL else name), _owner[0]
-    _retap()
+    as it was. release() ends it, and so does quitting the app that made
+    it. An app that is not running yet, or quits and comes back, is taken
+    when it plays. Several apps can be tapped at once, each by one Tap."""
+
+    def __init__(self, name):
+        self.by = _owner[0]
+        self.name = name
+        self.mask = 0
+        if name == (self.by or REPL):
+            raise ValueError("an app cannot take its own sound")
+        for t in _taps.values():
+            if t.name == name:
+                raise ValueError("%s is already going through %s"
+                                 % (name, t.by or REPL))
+        for n in range(c_bus.SLOTS):
+            if n not in _taps:
+                break
+        else:
+            raise ValueError("no more than %d apps can be tapped" % c_bus.SLOTS)
+        self.slot = n
+        self.left = c_bus.PRESET + 2 * n
+        self.right = self.left + 1
+        _taps[n] = self
+        self._aim()
+
+    def _aim(self):
+        """The buses that are that app's, now."""
+        app = None if self.name == REPL else self.name
+        m = 1 if app is None else 0
+        for n, b in _buses.items():
+            if _bus_owner.get(n) == app:
+                m |= 1 << b
+        if m != self.mask:
+            self.mask = m
+            c_bus.tap(self.slot, m)
+
+    def release(self):
+        if _taps.get(self.slot) is self:
+            del _taps[self.slot]
+            c_bus.tap(self.slot, 0)
 
 
 def _retap():
-    """The buses that are the tapped app's, now."""
-    m = 0
-    if _tap[0] is not False:
-        if _tap[0] is None:
-            m = 1
-        for n, b in _buses.items():
-            o = _bus_owner.get(n)
-            # never the taker's own: it would be listening to itself
-            if o == _tap[0] and (o is None or o != _tap[1]):
-                m |= 1 << b
-    if m != _tapped[0]:
-        _tapped[0] = m
-        c_bus.tap(m)
-
-
-_tapped = [0]
+    for t in _taps.values():
+        t._aim()
 
 
 # --------------------------------------------------------------- downbeat
@@ -865,8 +879,9 @@ def owner(name, retag=None):
         for k in _bus_owner:
             if _bus_owner[k] == retag:
                 _bus_owner[k] = name
-        if _tap[1] == retag:
-            _tap[1] = name
+        for t in _taps.values():
+            if t.by == retag:
+                t.by = name
         _retap()
     return prev
 
@@ -887,8 +902,8 @@ def release_app(name):
     apart."""
     if not name:
         return 0
-    if _tap[0] is not False and _tap[1] == name:
-        tap(None)
+    for t in [t for t in _taps.values() if t.by == name]:
+        t.release()
     n = 0
     # Groups first: Group.release frees the group's bus with it and
     # takes the name out of the live-name table.
@@ -2541,9 +2556,9 @@ def reset():
     _bus_owner.clear()
     _busvols.clear()
     _bus_fx.clear()
-    _tap[0], _tap[1] = False, None
-    _tapped[0] = 0
-    c_bus.tap(0)            # C may still hold the last session's
+    _taps.clear()
+    for n in range(c_bus.SLOTS):
+        c_bus.tap(n, 0)         # C may still hold the last session's
     _bus_warned[0] = False
     _MASTER[0] = 1.0
     _anchor[0] = None

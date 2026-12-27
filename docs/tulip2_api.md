@@ -1617,26 +1617,26 @@ self.song.position          # seconds in; .duration, .playing, .live
 At the prompt it is `play("song.mp3")`, and `audiofile.stop()`,
 `audiofile.pause()` and `audiofile.resume()`.
 
-To put a file through effects, open the `pedals` app and choose REPL in its
-menu, or the app that is playing it.
+To put a file through effects, open the `pedals` app, choose REPL in its
+menu (or the app that is playing it) and tick an effect.
 
 ### Using another app's sound
 
-`synth.tap(name)` takes an app's sound as an input for yours. While two of
+`synth.Tap(name)` takes an app's sound as an input for yours. While two of
 your oscillators play it, that app is heard only through them:
 
 ```python
 synth.sources()                  # ["REPL", "tb303", ...]
-synth.tap("tb303")
+t = synth.Tap("tb303")
 o = snd.Oscs(2)
-o.send(0, wave=amy.CUSTOM, preset=synth.TAP_LEFT, vel=1, amp=1, pan=0)
-o.send(1, wave=amy.CUSTOM, preset=synth.TAP_RIGHT, vel=1, amp=1, pan=1)
+o.send(0, wave=amy.CUSTOM, preset=t.left, vel=1, amp=1, pan=0)
+o.send(1, wave=amy.CUSTOM, preset=t.right, vel=1, amp=1, pan=1)
 ```
 
 They are ordinary oscillators, so they take a filter, and your group's
 effects. The app keeps its own effects and its level in the mixer. Stop
-your oscillators, or quit, and it is heard as it was. `synth.tap(None)`
-ends it. Only one app can do this at a time.
+your oscillators, or quit, and it is heard as it was. `t.release()`
+ends it. You can tap up to eight apps at once, each only once.
 
 `"REPL"` is whatever was played at the prompt, and anything on AMY's shared
 bus, which is where a MIDI keyboard plays.

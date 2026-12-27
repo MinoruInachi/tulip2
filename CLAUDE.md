@@ -7012,10 +7012,10 @@ from (exec_audio.h's hook, the one that runs on web too).
 
 ## One app's sound as another's input
 
-`synth.tap(app)` over `drivers/bus_tap.c` (`c_bus`), made for pedals'
+`synth.Tap(app)` over `drivers/bus_tap.c` (`c_bus`), made for pedals'
 source menu, 2026-12-26. AMY cannot send one bus into another, so the bus
 postprocess hook takes the app's buses out of the mix, finished, and an
-oscillator with `wave=CUSTOM, preset=TAP_LEFT/TAP_RIGHT` plays their sum
+oscillator with `wave=CUSTOM` and the Tap's `left` or `right` preset plays their sum
 one block later. Neither AMY nor the source app knows.
 
 - **By APP, not by bus.** An app may hold several Groups; `_bus_owner` in
@@ -7028,7 +7028,11 @@ one block later. Neither AMY nor the source app knows.
 - **The master is divided out** of a tapped bus's volume, since the
   reader's bus has it too.
 - **CUSTOM IS ONE OSCILLATOR FOR THE WHOLE MACHINE**, shared with `cc.osc`
-  by preset: 0..3 are C programs, 100 and 101 these. cc.c registers it.
+  by preset: 0..3 are C programs, 100 up these, two a slot. cc.c registers it.
+- **pedals has one CHAIN per app** (a Tap, two oscillators and a Group),
+  made when that app's first effect is ticked and freed with the last, so
+  an app with nothing ticked costs nothing. The dry half is a second bus,
+  made only once the slider leaves wet: there are fifteen.
 - `SMULR7` and not `MUL8_SS` for the samples: the MULn family keeps only
   12 bits of each.
 
