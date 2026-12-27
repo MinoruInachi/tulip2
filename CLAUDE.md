@@ -11195,6 +11195,18 @@ reasoning). Brought up 2026-12-18 on a v2 board with the keyboard
 accessory attached. M5's BSP and tulipcc's `dev_tab5` port were the
 references for every pin and register below.
 
+**ITS VERSION COUNTS ROLLING RELEASES, NOT COMMITS.** `tools/tab5_release.sh`
+publishes the `tab5-rolling` release, and `tools/tab5_version.sh` names
+it `YYYYMMDD-N` with N the release's place in its UTC day, -0 first.
+The commit-derived version counts the day's commits, and a rebase
+re-dates the whole branch to today, so it read -12 the first time it
+was used. `make tab5`/`tab5-flash` stamp the same name (the build_info
+rule asks the script for a TAB5 label): a build of the released commit
+carries the release's name, a newer one the next release's. A failed
+`gh` says nothing, and the build falls back to the commit's version;
+the release script refuses to publish then. The override reaches
+`gen_build_info.py` as `TULIP_VERSION`.
+
 - **TWO PI4IOE5V6408 EXPANDERS DO WHAT GPIOs DO ELSEWHERE** (0x43,
   0x44 on the one I2C bus, SDA 31 / SCL 32): speaker enable, the panel's
   and touch's resets, the C6's power, USB-A's 5 V, the charger.

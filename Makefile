@@ -152,9 +152,14 @@ USB_H := build/gen/tulip_usb.h
 $(USB_H): FORCE
 	@mkdir -p build/gen
 	@python3 tools/gen_usb.py $@ "$(USB)"
+# THE TAB5 IS NUMBERED BY ITS ROLLING RELEASES (tools/tab5_version.sh),
+# a local build included, so the board says the same name the release
+# page does. A TULIP_VERSION already in the environment (the release
+# script's) wins; an empty answer (no gh, offline) leaves the commit's.
 $(BUILD_INFO): FORCE
 	@mkdir -p build/gen
-	@python3 tools/gen_build_info.py $@ "$(BUILD_LABEL)"
+	@TULIP_VERSION="$${TULIP_VERSION:-$(if $(filter TAB5,$(BUILD_LABEL)),$$(tools/tab5_version.sh))}" \
+		python3 tools/gen_build_info.py $@ "$(BUILD_LABEL)"
 
 # The nes app's fallback cart: Chase (Shiru, public domain -- the
 # provenance is assets/chase/README.md), baked to a frozen module so a

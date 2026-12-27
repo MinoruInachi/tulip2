@@ -38,6 +38,8 @@ the banner falls back to the timestamp alone rather than printing
 something that looks like a sha and is not.
 """
 import datetime
+import os
+import re
 import subprocess
 import sys
 import time
@@ -119,6 +121,14 @@ def main(dst, target=""):
                          % (kept.get("VERSION") or kept.get("COMMIT")))
         return
     version = _version()
+    # A RELEASE MAY NAME ITSELF. tools/tab5_release.sh numbers its
+    # rolling releases per day (the first of a day is -0), which the
+    # commit count above cannot do: a rebase re-dates every commit on
+    # the branch to today, so the first build after one is -12. Only a
+    # well-formed name is taken; anything else is the commit's version.
+    forced = os.environ.get("TULIP_VERSION", "")
+    if re.match(r"^\d{8}-\d+$", forced):
+        version = forced
     if commit is not None:
         # `status --porcelain`, NOT `diff --quiet`: the exit-code test
         # lied in CI (a fresh checkout's unrefreshed index reads as

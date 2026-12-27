@@ -31,9 +31,20 @@ if ! git merge-base --is-ancestor "$SHA" "origin/$BRANCH"; then
     exit 1
 fi
 
+# THE NUMBER COUNTS RELEASES, NOT COMMITS, and starts again at 0 each
+# UTC day: tools/tab5_version.sh has the rule, shared with `make tab5`
+# so a local build carries the same name. A release that cannot name
+# itself does not go out with the commit-derived number instead.
+TULIP_VERSION=$(REPO="$REPO" tools/tab5_version.sh)
+[ -n "$TULIP_VERSION" ] || {
+    echo "tab5_release: could not work out the version (gh?)" >&2; exit 1; }
+export TULIP_VERSION
+
 make tab5-image IDF_V1X="$IDF_V1X"
 VERSION=$(sed -n "s/^VERSION = [\"']\(.*\)[\"']$/\1/p" build/gen/build_info.py)
-[ -n "$VERSION" ] || { echo "tab5_release: no VERSION in build_info" >&2; exit 1; }
+[ "$VERSION" = "$TULIP_VERSION" ] || {
+    echo "tab5_release: build_info says '$VERSION', wanted $TULIP_VERSION" >&2
+    exit 1; }
 cp amy/build/drums.bin build/drums.bin
 
 NOTES=$(mktemp)
