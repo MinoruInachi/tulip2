@@ -559,8 +559,14 @@ static inline int32_t cc_q(float v, float one, float lo, float hi)
     return (int32_t)(v * one);
 }
 
+/* bus_tap.c's presets: another bus, played as an oscillator */
+extern bool tulip_tap_render(SAMPLE *buf, uint16_t osc, SAMPLE *max);
+
 static SAMPLE cc_co_render(SAMPLE *buf, uint16_t osc)
 {
+    SAMPLE tap_max;
+    if (tulip_tap_render(buf, osc, &tap_max))
+        return tap_max;
     struct synthinfo *sy = synth[osc];
     struct mod_synthinfo *ms = msynth[osc];
     int slot = (sy->preset >= 0 && sy->preset < CC_OSC_SLOTS) ? sy->preset : 0;
@@ -887,6 +893,25 @@ static MP_DEFINE_CONST_FUN_OBJ_1(c_cc_compile_obj, c_cc_compile);
 
 /* native() -> True where the program runs as machine code (the P4), False
  * where the interpreter runs it. */
+/* AMY takes ONE custom oscillator, once (amy_set_custom asserts on a
+ * second), so it is registered at first use and never taken back. This one
+ * is C programs and bus_tap.c's both, told apart by the preset. */
+bool tulip_custom_install(void);
+bool tulip_custom_install(void)
+{
+    if (custom_osc == NULL) {
+        cc_custom.init = cc_co_nop;
+        cc_custom.deinit = cc_co_nop;
+        cc_custom.note_on = cc_co_note_on;
+        cc_custom.note_off = cc_co_note_off;
+        cc_custom.mod_trigger = cc_co_osc;
+        cc_custom.render = cc_co_render;
+        cc_custom.compute_mod = cc_co_mod;
+        amy_set_custom(&cc_custom);
+    }
+    return custom_osc == &cc_custom;
+}
+
 static mp_obj_t c_cc_native(void)
 {
     return mp_obj_new_bool(CC_NATIVE);
@@ -974,18 +999,7 @@ static mp_obj_t c_cc_osc(size_t n_args, const mp_obj_t *args)
         cc_osc_n = n;
         cc_osc_st = st;
     }
-    /* AMY takes ONE custom oscillator, once (amy_set_custom asserts on a
-     * second), so it is registered at first use and never taken back */
-    if (custom_osc == NULL) {
-        cc_custom.init = cc_co_nop;
-        cc_custom.deinit = cc_co_nop;
-        cc_custom.note_on = cc_co_note_on;
-        cc_custom.note_off = cc_co_note_off;
-        cc_custom.mod_trigger = cc_co_osc;
-        cc_custom.render = cc_co_render;
-        cc_custom.compute_mod = cc_co_mod;
-        amy_set_custom(&cc_custom);
-    } else if (custom_osc != &cc_custom)
+    if (!tulip_custom_install())
         mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("AMY's custom oscillator is taken"));
 
     OSC[slot].size = p->size;

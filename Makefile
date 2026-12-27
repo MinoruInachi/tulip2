@@ -962,6 +962,15 @@ test-audiofile: mac
 		$(MPY_RUN) $(abspath tools/test_audiofile.py)
 .PHONY: test-audiofile
 
+# synth.tap() and pedals: one app's sound through another's effects,
+# measured at the output. Needs an audio device; skips without one.
+test-pedals: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+	rm -rf build/pedals_home && mkdir -p build/pedals_home
+	cd build/pedals_home && MICROPYPATH="$(TULIP_PATH)" \
+		TULIP_HOME="$(abspath build/pedals_home)" SDL_VIDEODRIVER=dummy \
+		$(MPY_RUN) $(abspath tools/test_pedals.py)
+.PHONY: test-pedals
+
 # c_cc, the on-machine C compiler: the language (the upstream subset plus
 # for, op=, static, short, casts), the helpers, the error messages, and a
 # shader and an audio effect run for real. The desktop INTERPRETS the RV32

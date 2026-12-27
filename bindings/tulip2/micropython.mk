@@ -56,6 +56,8 @@ SRC_USERMOD_C += $(TULIP2_DIR)/drivers/shade.c
 SRC_USERMOD_C += $(TULIP2_DIR)/drivers/cc.c
 # c_media: MP3, WAV and AIFF files into AMY's external input
 SRC_USERMOD_C += $(TULIP2_DIR)/drivers/media.c
+# c_bus: one app's sound as another app's input
+SRC_USERMOD_C += $(TULIP2_DIR)/drivers/bus_tap.c
 
 # exclusive apps (docs/exec_design.md): c_exec, and the program compiled in
 SRC_USERMOD_C += $(TULIP2_DIR)/drivers/exec.c

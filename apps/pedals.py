@@ -1,9 +1,15 @@
-"""pedals — the audio input through a pedalboard, with a dry/wet blend.
+"""pedals — the audio input, or another app, through a pedalboard.
 
     run("pedals")            # or the launcher's Music folder
 
-Five pedals of knobs and one slider. The INPUT is amy's own: an
-oscillator whose wave is `AUDIO_IN0` passes the left ADC channel
+Five pedals of knobs, one slider, and a menu of WHERE THE SOUND COMES
+FROM: the audio input, or any app that makes sound, or the REPL, which is
+whatever was played at the prompt -- `play("song.mp3")` for one. An app
+is heard only through the pedals while it is chosen (synth.tap), and
+stays on them when you go back to it; quitting pedals plays it plain
+again. The live input is only heard while this app is on screen.
+
+The INPUT is amy's own: an oscillator whose wave is `AUDIO_IN0` passes the left ADC channel
 through, `AUDIO_IN1` the right, so the signal path is entirely amy's
 and costs this app nothing per frame. Two copies of it run at once:
 
@@ -137,9 +143,14 @@ class Pedals(ui.App):
     def build(self):
         self.ui.add(surfer.rect(0, 0, W, H, C_BG))
         self.ui.add(surfer.label("pedals", PAD, PAD, C_HEAD, ui.FONT_BIG))
-        self.ui.add(surfer.label("the audio input, through a pedalboard",
+        self.ui.add(surfer.label("the audio input or another app, through a pedalboard",
                                  PAD + 130, PAD + 12, C_DIM, ui.FONT_SMALL))
-        self.monitor_was = False               # what activate found the direct path at
+        self.monitor_was = None                # the direct path, as we found it
+        self.shown = False
+        self.source = None                     # an app's name, or the input
+        self.menu = None                       # the dropdown, and what is in it
+        self.names = []
+        self.said = None
         self.vals = {}                         # key -> mapped value
         self.outs = {}                         # key -> the label under the knob
 
@@ -156,9 +167,9 @@ class Pedals(ui.App):
         # the input at the level it came in. (On the P4 that full output
         # is half of int16: amy's ESP output stage drops a bit after its
         # clipper, for every sound on the machine alike.)
-        for blk in (self.dry, self.wet):
-            blk.send(0, wave=amy.AUDIO_IN0, vel=1.0, amp=10.0, pan=0.0)
-            blk.send(1, wave=amy.AUDIO_IN1, vel=1.0, amp=10.0, pan=1.0)
+        # An app's sound comes out of the tap as loud as it would have gone
+        # into the mix, so its amp is 1.
+        self._point()
 
         # the dry/wet slider, horizontal, the width of the board
         sy = PAD + 50
@@ -221,14 +232,15 @@ class Pedals(ui.App):
             self.mic_btn = surfer.button(W - PAD - 150, note_y - 4, 150, 40, "mic: off")
             self.mic_btn.callback = self.toggle_mic
             self.ui.add(self.mic_btn)
-            self.note.set_text("the input here is the microphone")
+            self.about = "the audio input here is the microphone"
         elif self._usb_input():
-            self.note.set_text("the input here is the computer's audio, "
-                               "over USB")
+            self.about = "the audio input here is the computer's audio, over USB"
         elif not self._board_has_input():
-            self.note.set_text("this build has no audio input "
-                               "(TULIP_AMY_AUDIO_IN is 0): the pedals "
-                               "are here, the signal is not")
+            self.about = "this board has no audio input; choose an app instead"
+        else:
+            self.about = ""
+        self.refresh()
+        self.ui.every(500, self.refresh)
         self.mix.value = 0.5
         self.on_mix(0.5)
         self.apply_all()
@@ -253,6 +265,76 @@ class Pedals(ui.App):
         except Exception:      # noqa: BLE001 — an old driver has no such key
             return True
 
+    def _point(self):
+        """The oscillators, at the source."""
+        if self.source is None:
+            how = [dict(wave=amy.AUDIO_IN0, amp=10.0), dict(wave=amy.AUDIO_IN1, amp=10.0)]
+        else:
+            how = [dict(wave=amy.CUSTOM, preset=synth.TAP_LEFT, amp=1.0),
+                   dict(wave=amy.CUSTOM, preset=synth.TAP_RIGHT, amp=1.0)]
+        for blk in (self.dry, self.wet):
+            for i in (0, 1):
+                blk.send(i, vel=1.0, pan=float(i), **how[i])
+
+    def choose(self, name):
+        """Take the sound of this app (synth.REPL for the prompt's), or of
+        the audio input with None."""
+        self.source = name
+        synth.tap(name)
+        self._point()
+        self.on_mix(self.mix.value)
+        self._listen()
+        self.ui.soon(self.refresh)      # not from the menu's own handler
+
+    def _picked(self, i):
+        self.choose(self.names[i])
+
+    def refresh(self):
+        """The menu: it is made again when an app comes or goes."""
+        live = synth.sources()
+        names = [None] + live
+        if self.source is not None and self.source not in live:
+            names.append(self.source)           # it may come back
+        if names != self.names:
+            if self.menu is not None:
+                self.menu.node.destroy()
+            self.names = names
+            self.menu = surfer.dropdown(W - PAD - 220, PAD, 220,
+                                        [n or "audio input" for n in names])
+            self.menu.callback = self._picked
+            self.ui.add(self.menu)
+        at = names.index(self.source)
+        if self.menu.value != at:
+            self.menu.value = at
+        if self.source is None:
+            say = self.about
+        elif self.source in live:
+            say = "%s is playing through the pedals" % self.source
+        else:
+            say = "%s is not making any sound now" % self.source
+        if say != self.said:
+            self.said = say
+            self.note.set_text(say)
+
+    def _listen(self):
+        """Who is heard: an app until this one quits, the input only while
+        this is on screen. The USB gadget's direct path into the mix stands
+        aside while the input is ours, and comes back as it was found."""
+        for g in (dry, wet):
+            if self.shown or self.source is not None:
+                g.unmute()
+            else:
+                g.mute()
+        if c_usb is None:
+            return
+        ours = self.shown and self.source is None
+        if ours and self.monitor_was is None:
+            self.monitor_was = c_usb.audio_monitor()[0]
+            c_usb.audio_monitor(False)
+        elif not ours and self.monitor_was is not None:
+            c_usb.audio_monitor(self.monitor_was)
+            self.monitor_was = None
+
     def _switched(self, key):
         def cb(on):
             self.vals[key] = 1 if on else 0
@@ -267,9 +349,14 @@ class Pedals(ui.App):
         return cb
 
     def on_mix(self, v):
-        # equal-power crossfade, so the middle is not a dip
-        d = math.cos(v * math.pi / 2)
-        w = math.sin(v * math.pi / 2)
+        # equal-power crossfade, so the middle is not a dip. An app's two
+        # halves add up to one instead: with the pedals flat they are the
+        # same sound twice, and it should come in here no louder than it was.
+        if self.source is not None:
+            d, w = 1 - v, v
+        else:
+            d = math.cos(v * math.pi / 2)
+            w = math.sin(v * math.pi / 2)
         dry.volume(d)
         wet.volume(w)
         self.mix_out.set_text("dry %3d%%   wet %3d%%" % (round(100 * (1 - v)), round(100 * v)))
@@ -324,28 +411,21 @@ class Pedals(ui.App):
             self.note.set_text("no microphone here: %s" % e)
 
     def activate(self):
-        dry.unmute()
-        wet.unmute()
-        if c_usb is not None:
-            # the input is ours while we are up: the gadget's direct path
-            # (off at boot; somebody may have switched it on) stands aside
-            # and comes back as it was found
-            self.monitor_was = c_usb.audio_monitor()[0]
-            c_usb.audio_monitor(False)
-
-    def _hand_back(self):
-        if c_usb is not None:
-            c_usb.audio_monitor(self.monitor_was)
+        self.shown = True
+        self._listen()
+        self.refresh()
 
     def deactivate(self):
-        dry.mute()
-        wet.mute()
+        self.shown = False
         self.set_mic(False)             # nobody listens to a mic they cannot see
-        self._hand_back()
+        self._listen()
 
     def closing(self):
+        synth.tap(None)
+        self.source = None
+        self.shown = False
         self.set_mic(False)
-        self._hand_back()
+        self._listen()
         dry.release()
         wet.release()
 

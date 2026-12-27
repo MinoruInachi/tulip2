@@ -156,6 +156,7 @@ try:
     # it — beats a machine that allocates happily and never sounds,
     # which is what the old degradation path amounted to.
     import c_amy
+    import c_bus
     import amy
 finally:
     if not _tulip_claimed:
@@ -465,6 +466,7 @@ def _bus_for(name):
                   % (total - 1))
         return None
     _buses[name] = b
+    _bus_owner[name] = _owner[0]
     _busvols.setdefault(name, 1.0)
     # Clear the number's effects UNCONDITIONALLY. Within a session a
     # reused number may carry the last holder's rack (_bus_fx used to
@@ -479,12 +481,77 @@ def _bus_for(name):
     _send_batch([dict(bus=b, reverb=[0]), dict(bus=b, chorus=[0]),
                  dict(bus=b, echo=[0]), dict(bus=b, eq=[0, 0, 0])])
     _send(bus=b, volume=_MASTER[0] * _busvols[name])
+    _retap()
     return b
 
 
 def _bus_free(name):
     _buses.pop(name, None)
+    _bus_owner.pop(name, None)
     _busvols.pop(name, None)
+    _retap()
+
+
+# ------------------------------------------------- another app's sound
+_bus_owner = {}         # tag name -> the app that asked for the bus
+_tap = [False, None]    # whose sound is being taken (False: nobody's), and
+                        # who by
+REPL = "REPL"
+TAP_LEFT = c_bus.TAP_LEFT
+TAP_RIGHT = c_bus.TAP_RIGHT
+
+
+def sources():
+    """The apps whose sound tap() can take, by their names on the bar.
+    The REPL is first and always there: it is whatever was played at the
+    prompt, a file included, and AMY's shared bus, where a MIDI keyboard
+    plays."""
+    out = [REPL]
+    for n in _bus_owner.values():
+        if n is not None and n != _owner[0] and n not in out:
+            out.append(n)
+    return out
+
+
+def tap(name):
+    """Take an app's sound as an INPUT, to do something to: pedals does.
+
+        synth.tap("tb303")          # or synth.REPL
+        o = snd.Oscs(2)
+        o.send(0, wave=amy.CUSTOM, preset=synth.TAP_LEFT, vel=1, amp=1, pan=0)
+        o.send(1, wave=amy.CUSTOM, preset=synth.TAP_RIGHT, vel=1, amp=1, pan=1)
+
+    While those play, the app is heard only through them, with its own
+    effects and at its own level in the mixer. Stop them and it is heard
+    as it was. One tap for the machine; synth.tap(None) ends it, and so
+    does quitting the app that made it. An app that is not running yet, or
+    quits and comes back, is taken when it plays."""
+    if name is None:
+        _tap[0], _tap[1] = False, None
+    elif name == (_owner[0] or REPL):
+        raise ValueError("an app cannot take its own sound")
+    else:
+        _tap[0], _tap[1] = (None if name == REPL else name), _owner[0]
+    _retap()
+
+
+def _retap():
+    """The buses that are the tapped app's, now."""
+    m = 0
+    if _tap[0] is not False:
+        if _tap[0] is None:
+            m = 1
+        for n, b in _buses.items():
+            o = _bus_owner.get(n)
+            # never the taker's own: it would be listening to itself
+            if o == _tap[0] and (o is None or o != _tap[1]):
+                m |= 1 << b
+    if m != _tapped[0]:
+        _tapped[0] = m
+        c_bus.tap(m)
+
+
+_tapped = [0]
 
 
 # --------------------------------------------------------------- downbeat
@@ -795,6 +862,12 @@ def owner(name, retag=None):
         for g in _groups.values():
             if g.owner == retag:
                 g.owner = name
+        for k in _bus_owner:
+            if _bus_owner[k] == retag:
+                _bus_owner[k] = name
+        if _tap[1] == retag:
+            _tap[1] = name
+        _retap()
     return prev
 
 
@@ -814,6 +887,8 @@ def release_app(name):
     apart."""
     if not name:
         return 0
+    if _tap[0] is not False and _tap[1] == name:
+        tap(None)
     n = 0
     # Groups first: Group.release frees the group's bus with it and
     # takes the name out of the live-name table.
@@ -2463,8 +2538,12 @@ def reset():
     _owner[0] = None
     _groups.clear()
     _buses.clear()
+    _bus_owner.clear()
     _busvols.clear()
     _bus_fx.clear()
+    _tap[0], _tap[1] = False, None
+    _tapped[0] = 0
+    c_bus.tap(0)            # C may still hold the last session's
     _bus_warned[0] = False
     _MASTER[0] = 1.0
     _anchor[0] = None

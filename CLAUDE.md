@@ -7002,11 +7002,35 @@ from (exec_audio.h's hook, the one that runs on web too).
   the stack** (`drivers/dr_mp3/mp3dec.h`): that is mp_task's whole stack.
 - **A volume of 1 is amp 4.5, not 10**: full scale at 10 is over the soft
   clipper's knee, and most music is mastered to full scale.
+- **`pedals` takes a file like any other sound**, by its bus; see below.
 - The name is `audiofile` and not `player`: an app's own `player.py` would
   lose to a module the host has already imported.
 - `c_media.take()` hands back decoded samples, which is how
   `make test-audiofile` MEASURES every format (length, pitch, side, noise)
   instead of asking whether something played.
+
+
+## One app's sound as another's input
+
+`synth.tap(app)` over `drivers/bus_tap.c` (`c_bus`), made for pedals'
+source menu, 2026-12-26. AMY cannot send one bus into another, so the bus
+postprocess hook takes the app's buses out of the mix, finished, and an
+oscillator with `wave=CUSTOM, preset=TAP_LEFT/TAP_RIGHT` plays their sum
+one block later. Neither AMY nor the source app knows.
+
+- **By APP, not by bus.** An app may hold several Groups; `_bus_owner` in
+  synth.py records which app asked for each, and `_retap()` works out the
+  mask again when one comes or goes. The REPL is every bus the prompt
+  asked for, and bus 0.
+- **NOTHING IS TAKEN UNLESS IT IS BEING READ.** The hook looks at whether
+  a tap oscillator rendered this block, so a reader that is muted, crashed
+  or quit gives the sound back with nobody saying so.
+- **The master is divided out** of a tapped bus's volume, since the
+  reader's bus has it too.
+- **CUSTOM IS ONE OSCILLATOR FOR THE WHOLE MACHINE**, shared with `cc.osc`
+  by preset: 0..3 are C programs, 100 and 101 these. cc.c registers it.
+- `SMULR7` and not `MUL8_SS` for the samples: the MULn family keeps only
+  12 bits of each.
 
 ## Settings
 

@@ -195,6 +195,8 @@ target_sources(usermod_surfer INTERFACE
     ${DRIVERS_DIR}/cc.c
     # ---- c_media: MP3, WAV and AIFF into AMY's external input ----
     ${DRIVERS_DIR}/media.c
+    # ---- c_bus: one app's sound as another app's input ----
+    ${DRIVERS_DIR}/bus_tap.c
     # ---- exclusive apps: the BIOS, the program thread, the demo ----
     ${DRIVERS_DIR}/exec.c
     ${DRIVERS_DIR}/exec_demo.c
