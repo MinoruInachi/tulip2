@@ -891,7 +891,7 @@ static volatile bool play_on;    /* ...the playback stream */
  * the mix only through an AUDIO_IN0/1 oscillator, and the host's
  * playback is on the same footing. c_usb.audio_monitor(True) is the
  * opt-in for a computer that wants to be heard with no app up. An app
- * that takes the input (pedals) turns the monitor off while it is up
+ * that takes the input (rack) turns the monitor off while it is up
  * and puts back what it found, or its dry path would carry the signal
  * twice. */
 static volatile bool play_monitor = false;

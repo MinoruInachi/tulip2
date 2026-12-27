@@ -582,7 +582,7 @@ FROZEN_MODULES = ("amy", "amyboard", "anim", "appdata", "appicon",
                   "friend", "gamma9001", "gate", "hwtest", "isostage", "lifetv",
                   "lowpoly", "midi", "midicontrol", "midimon", "music",
                   "nes", "net", "oscdemo", "padtest", "parallax", "pattern",
-                  "pedals", "pixie", "prefs", "pulse", "sd", "sdbench", "servers",
+                  "pixie", "prefs", "pulse", "rack", "sd", "sdbench", "servers",
                   "screenshare", "settings", "shaders", "solitaire", "splash", "ssh",
                   "sshclient", "sshcrypt", "sting", "stings", "synth",
                   "task", "tasks",
@@ -781,8 +781,8 @@ FROZEN_APPS = ("amyboard", "atlas", "audioview", "cvbench", "cvgate",
                "cvnote", "cvscope", "editor", "files",
                "fontshow", "forest", "friend", "gamma9001", "hwtest",
                "isostage", "lifetv", "lowpoly", "midicontrol", "midimon", "nes",
-               "oscdemo", "padtest", "parallax", "pattern", "pedals", "pixie",
-               "pulse", "screenshare", "settings", "shaders", "solitaire", "ssh", "sting",
+               "oscdemo", "padtest", "parallax", "pattern", "pixie",
+               "pulse", "rack", "screenshare", "settings", "shaders", "solitaire", "ssh", "sting",
                "tasks", "tb303", "tweens", "voices", "widgets", "world")
 
 _UTF8_BAD_LEADS = tuple(bytes([c]) for c in (0xc0, 0xc1) + tuple(range(0xf5, 0x100)))
@@ -2800,7 +2800,7 @@ def launcher_sub():
 # print rather than present and were never apps.
 LAUNCHER_GROUPS = (
     ("Music", ("amyboard", "audioview", "gamma9001", "midicontrol",
-               "midimon", "pattern", "pedals", "tb303", "voices")),
+               "midimon", "pattern", "rack", "tb303", "voices")),
     ("Demos", ("forest", "isostage", "lifetv", "lowpoly", "oscdemo", "pulse",
                "shaders", "tweens", "widgets", "parallax")),
     ("Games", ("nes", "solitaire")),

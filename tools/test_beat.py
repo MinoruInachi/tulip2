@@ -1,8 +1,8 @@
-"""The beat tracker, and pedals' two uses of it, on a loop of known tempo.
+"""The beat tracker, and rack's two uses of it, on a loop of known tempo.
 
 A kick on every beat and a hat between, played at the prompt: the tempo it
 hears, that the beat is the kick and not the hat, the echo's time, and the
-sequencer brought onto the same beat -- with pedals in the background.
+sequencer brought onto the same beat -- with rack in the background.
 Needs an audio device; skips without one.
 """
 import math
@@ -43,7 +43,7 @@ def drive(secs):
 
 
 def host(fn, *args):
-    prev = synth.owner("pedals")
+    prev = synth.owner("rack")
     fn(*args)
     synth.owner(prev)
 
@@ -79,21 +79,20 @@ if c_amy.blocks() - k < 20:
 loop("b.wav", BPM, 32)
 home = ui.UIScreen("home")
 home.present()
-ui.start("pedals")
-app = sys.modules["pedals"].APP
+ui.start("rack")
+app = sys.modules["rack"].APP
 drive(0.7)
-check("both are off to begin with", not app.board.sync and not app.seq_sync
-      and not app.sync_box.value and not app.seq_box.value)
+check("both are off to begin with", not app.board.sync and not app.lead
+      and not app.lead_box.value)
 host(app.choose, "REPL")
 was = app.board.val("ec_time")
-host(app.set_sync, True)
-host(app._seq_picked, app.names.index("REPL"))
-host(app.set_seq, True)
+host(app.set_sync, 1)
+host(app.set_lead, True)
 check("nothing playing: it listens, and changes nothing",
       app.board.val("ec_time") == was and synth.tempo() == 108.0
-      and app.sync_say == "listening..." == app.seq_say)
+      and app.bpm_say == "--- BPM")
 t = audiofile.play("b.wav", loop=True)
-home.present()                          # and pedals goes on in the background
+home.present()                          # and rack goes on in the background
 sent = []
 real = synth._send
 
@@ -135,17 +134,37 @@ check("and it stays there: no hunting", len(sent) <= 2
 synth._send = real
 
 app.ui.present()
-host(app.set_note, 0)
+host(app.set_sync, 0)
 check("a 1/4 note is twice as long", abs(app.board.val("ec_time") - 2 * ms) < 8,
       app.board.val("ec_time"))
-host(app.set_note, 3)
+host(app.set_sync, 3)
 check("...and a 1/32 a quarter", abs(app.board.val("ec_time") - ms / 4) < 2,
       app.board.val("ec_time"))
 host(app.choose, None)
 check("the delay is each sound's own", not app.board.sync
-      and not app.sync_box.value and app.seq_box.value)
+      and not app.lead_box.value and app.lead == ["REPL"])
 host(app.choose, "REPL")
-check("...as it was left", app.sync_box.value and app.notes.value == 3)
+check("...as it was left", app.board.sync and app.board.note == 3
+      and app.lead_box.value)
+check("the readout is this bus's", app.bpm_say == "%.1f BPM" % app.board.known,
+      app.bpm_say)
+host(app._timesed(2.0), True)
+drive(8)
+check("x2: the readout, the echo and the sequencer",
+      app.bpm_say == "%.1f BPM" % (2 * app.board.known)
+      and abs(app.board.val("ec_time") - max(20, ms / 8)) < 6
+      and abs(synth.tempo() - 2 * BPM) < 1,
+      (app.bpm_say, app.board.val("ec_time"), synth.tempo()))
+host(app._timesed(0.5), True)
+host(app._timesed(0.5), True)
+drive(8)
+check("/2, and /2 again", abs(synth.tempo() - BPM / 2) < 0.5, synth.tempo())
+off = (synth.seq_tick() - synth.downbeat_tick()) % 48 / 48.0 * 120000.0 / BPM
+beat = 60000.0 / BPM
+off = (off - t.position * 1000 % beat + beat / 2) % beat - beat / 2
+check("...still on the kick", abs(off) < 60, off)
+host(app._timesed(2.0), True)
+drive(4)
 app._turned("ec_time")(0.5)
 check("turning the time knob takes it back", not app.board.sync
       and app.board.val("ec_time") > 300, app.board.val("ec_time"))
@@ -159,19 +178,15 @@ q.set(0, tick=0, period=48, synth=s.number, note=40, vel=0.1)
 synth.owner(prev)
 drive(0.7)
 host(app.choose, "drums")
-host(app.set_note, 0)
-host(app.set_sync, True)
+host(app.set_sync, 0)
 drive(0.5)
 want = 60000.0 / app.seq_bpm
 check("an app on the synced sequencer has its tempo",
       abs(app.board.val("ec_time") - want) < 8, (want, app.board.val("ec_time")))
-host(app._seq_picked, app.names.index("drums"))
+check("...and says so", app.bpm_say == "%.1f BPM" % synth.tempo(), app.bpm_say)
+host(app.set_lead, True)
+check("...and cannot lead it", app.lead is None and not app.lead_box.value)
 now = synth.tempo()
-drive(1.5)
-check("...and does not lead it", synth.tempo() == now
-      and "already" in app.seq_say, app.seq_say)
-
-host(app.set_seq, False)
 app.ui.quit()
 drive(0.4)
 check("quitting stops it all", not synth._taps and synth.tempo() == now)

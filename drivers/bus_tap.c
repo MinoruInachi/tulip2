@@ -3,6 +3,9 @@
  *   tap(slot, mask)  take these AMY buses out of the mix, for whoever reads
  *                    the slot. SLOTS of them, so several apps can each be
  *                    taken to a different place at once.
+ *   base(bus, v)     what the bus's volume has been multiplied by, on top of
+ *                    its own: the master and its app's level. A reader hears
+ *                    the bus without it, and has its own.
  *   beat(slot)       the slot's own beat tracker (beat_track.h): (beats, bpm,
  *                    confidence, last_ms, next_ms, onsets, level, now_ms).
  *                    It listens; the slot need not be read.
@@ -47,6 +50,7 @@ static bool tap_hooked;
 /* Per bus: where it is going, how much of it (0 or 1, or on its way) and at
  * what gain. */
 static uint8_t tap_slot[TAP_BUSES];
+static float tap_base[TAP_BUSES];   /* 0 until it is told: 1 */
 static float tap_heard[TAP_SLOTS];  /* squares, this block */
 static float tap_mix[TAP_BUSES], tap_gain[TAP_BUSES];
 static void (*tap_prev)(uint16_t, SAMPLE *, uint16_t);
@@ -100,9 +104,14 @@ static void tap_hook(uint16_t bus, SAMPLE *buf, uint16_t len)
             if (tap_on >> s & 1)
                 want = s;
         }
+    /* The bus's own volume, its fades and all. */
+    float base = tap_base[bus] > 0.0f ? tap_base[bus] : 1.0f;
+    float g1 = amy_global.volume[bus] / base;
+    if (g1 > 100.0f)
+        g1 = 100.0f;
     if (hear >= 0) {
-        /* as loud as it is in the mix, where a bus is a tenth of itself */
-        float g = 0.1f * amy_global.volume[bus], acc = 0;
+        /* as loud as it would be in the mix, where a bus is a tenth */
+        float g = 0.1f * g1, acc = 0;
         for (int i = 0; i < AMY_BLOCK_SIZE * AMY_NCHANS; i++) {
             float v = S2F(buf[i]);
             acc += v * v;
@@ -118,12 +127,6 @@ static void tap_hook(uint16_t bus, SAMPLE *buf, uint16_t len)
     float m0 = tap_mix[bus], m1 = want >= 0 ? 1.0f : 0.0f;
     if (m0 == 0.0f && m1 == 0.0f)
         return;
-    /* The gain is the bus's own volume without the master in it: the
-     * reader's bus has the master on it already. */
-    float master = amy_global.volume[0];
-    float g1 = master > 0.0f ? amy_global.volume[bus] / master : 0.0f;
-    if (g1 > 100.0f)
-        g1 = 100.0f;
     float g0 = m0 > 0.0f ? tap_gain[bus] : g1;
     if (m0 == 0.0f)
         tap_slot[bus] = (uint8_t)want;
@@ -169,6 +172,16 @@ static mp_obj_t c_bus_tap(mp_obj_t slot, mp_obj_t mask)
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(c_bus_tap_obj, c_bus_tap);
 
+static mp_obj_t c_bus_base(mp_obj_t bus, mp_obj_t v)
+{
+    int b = mp_obj_get_int(bus);
+    if (b < 0 || b >= TAP_BUSES)
+        mp_raise_ValueError(MP_ERROR_TEXT("bus out of range"));
+    tap_base[b] = (float)mp_obj_get_float(v);
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(c_bus_base_obj, c_bus_base);
+
 static mp_obj_t c_bus_beat(mp_obj_t slot)
 {
     int s = mp_obj_get_int(slot);
@@ -189,6 +202,7 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_bus_stats_obj, c_bus_stats);
 static const mp_rom_map_elem_t c_bus_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_c_bus)},
     {MP_ROM_QSTR(MP_QSTR_tap),      MP_ROM_PTR(&c_bus_tap_obj)},
+    {MP_ROM_QSTR(MP_QSTR_base),     MP_ROM_PTR(&c_bus_base_obj)},
     {MP_ROM_QSTR(MP_QSTR_beat),     MP_ROM_PTR(&c_bus_beat_obj)},
     {MP_ROM_QSTR(MP_QSTR_stats),    MP_ROM_PTR(&c_bus_stats_obj)},
     {MP_ROM_QSTR(MP_QSTR_PRESET),   MP_ROM_INT(TAP_PRESET)},

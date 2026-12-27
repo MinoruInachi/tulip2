@@ -284,7 +284,7 @@ check("...and the app is still up afterwards", ui.current() is scr)
 #
 # The rows come off synth.py's registry, so the test makes an app's
 # worth of sound the way an app would -- a Group, an Oscs block, one
-# index told wave=AUDIO_IN0 (pedals' shape) -- and asks the page what
+# index told wave=AUDIO_IN0 (rack's shape) -- and asks the page what
 # it drew. The slider is driven through surfer's touch queue, because
 # a callback bound to the wrong row looks identical in a screenshot.
 import synth                    # noqa: E402

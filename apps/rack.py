@@ -1,34 +1,34 @@
-"""pedals — the audio input, or another app, through a pedalboard.
+"""rack — a rack of effects for each app that makes sound.
 
-    run("pedals")            # or the launcher's Music folder
+    run("rack")              # or the launcher's Music folder
 
-Choose whose sound in the menu -- the audio input, any app that makes
-sound, or the REPL, which is whatever was played at the prompt,
-`play("song.mp3")` for one -- and tick the effects you want on it. EACH
-HAS A PEDALBOARD OF ITS OWN, and they all run at once: reverb on the REPL
-and a filter on gamma9001, and back and forth between them. They stay on
-when you leave this app; quitting it plays everything plain again. The
-live input is the exception, and is only heard while this is on screen.
+Choose a BUS at the top left: any app that makes sound, the REPL, which is
+whatever was played at the prompt, `play("song.mp3")` for one, or the
+audio input. It has a volume, and effects to tick. EACH BUS HAS A RACK OF
+ITS OWN, and they all run at once: reverb on the REPL and a filter on
+gamma9001, and back and forth between them. They stay on when you leave
+this app; quitting it plays everything plain again. The live input is the
+exception, and is only heard while this is on screen.
 
-A board with something ticked is a CHAIN: a synth.Tap on the app (or
+A bus with something ticked is a CHAIN: a synth.Tap on the app (or
 amy's own AUDIO_IN0/1), two oscillators playing it into a Group, the
 filter on the oscillators and everything else on the Group's bus. All of
 it is amy's and costs this app nothing per frame. Nothing ticked is no
-chain, and the app is mixed as it always was.
+chain, and the app is mixed as it always was, at its volume here.
 
-The DRY/WET slider is each board's too. Hard right is the pedals'
-output, the sound itself included, since amy's effects mix into the bus
-they are on. Anywhere else a second pair of oscillators plays the sound
-with nothing on it, and the two are crossfaded.
+DRY/WET is each bus's too. All wet is the effects' output, the sound
+itself included, since amy's effects mix into the bus they are on.
+Anywhere else a second pair of oscillators plays the sound with nothing
+on it, and the two are crossfaded.
 
-THE BEAT TRACKER (drivers/beat_track.h) listens to a sound and says how
-fast it is and where the next beat falls. Two things use it, both off to
-begin with. `sync delay` is each board's own: the echo's time follows its
-sound's tempo, as a 1/4, 1/8, 1/16 or 1/32 note. `sync sequencer` is the
-machine's, since there is one sequencer: gamma9001, tb303 and the rest
-play at the tempo of the sound chosen beside it, and on its beat. An app
-that plays from the sequencer has the sequencer's tempo and needs no
-listening to; and it cannot lead it, so choosing one does nothing.
+THE BEAT TRACKER (drivers/beat_track.h) listens to the bus on screen and
+says how fast it is and where the next beat falls. It can be out by a
+factor of two, as they all can, and /2 and x2 put that right. Two things
+use it. The echo's time can follow it, as the note picked beside its
+knobs, on as many buses as you like. And ONE bus can lead the sequencer:
+gamma9001, tb303 and the rest then play at its tempo and on its beat. An
+app that plays from the sequencer has the sequencer's tempo and needs no
+listening to, and cannot lead it.
 
 The knobs are surfer's, one per parameter, each with its name above
 and its value under it, retitled as it moves (a label's text can
@@ -46,7 +46,7 @@ change; its colour cannot). What each one maps to:
 
 Every effect starts switched off, at settings you can hear when it is
 switched on. Levels ride to the bus through `Group.fx()` in one message
-per pedal; the filter rides the oscillators through `Oscs.send()`.
+per effect; the filter rides the oscillators through `Oscs.send()`.
 
 Where the input comes from is the board's business: the ADC on the
 AMYboard shell and the PCM1808 rig, through `TULIP_AMY_AUDIO_IN` in
@@ -83,21 +83,26 @@ W, H = ui.W, ui.APP_H
 amy = synth.amy
 
 C_BG = surfer.rgb(24, 22, 28)
-C_PEDAL = surfer.rgb(38, 36, 46)
+C_PLATE = surfer.rgb(38, 36, 46)
 C_INK = surfer.rgb(232, 228, 236)
 C_DIM = surfer.rgb(150, 146, 160)
 C_HEAD = surfer.rgb(255, 196, 96)
 C_WARN = surfer.rgb(255, 140, 80)
-C_BEAT = surfer.rgb(240, 110, 130)
-PEDAL_COLOURS = (surfer.rgb(96, 160, 255), surfer.rgb(120, 200, 120),
+C_ON = surfer.rgb(70, 150, 120)
+C_OFF = surfer.rgb(58, 56, 70)
+COLOURS = (surfer.rgb(96, 160, 255), surfer.rgb(120, 200, 120),
                  surfer.rgb(210, 120, 255), surfer.rgb(255, 150, 90),
                  surfer.rgb(240, 210, 80))
 
 KNOB = 52              # the knob's size; 7.8 mm on the panel
-GAP = 20               # between knobs in a pedal
-SWITCH_W = 74          # a column of checkboxes beside a pedal's knobs
+GAP = 20               # between knobs in a plate
+SWITCH_W = 74          # a column of checkboxes beside an effect's knobs
+SYNC_W = 116           # the note buttons beside the echo's
 PAD = 10
-BEAT_H = 90            # the beat tracker's plate
+MENU_W = 400
+BIG = 64               # volume and dry/wet
+TOP_H = 132            # the bus's own plate, along the top
+
 
 def _log(v, lo, hi):
     """a 0..1 knob to a log range"""
@@ -108,11 +113,11 @@ def _lin(v, lo, hi):
     return lo + (hi - lo) * v
 
 
-# a pedal's SWITCHES, drawn as a column of checkboxes after its knobs
+# a effect's SWITCHES, drawn as a column of checkboxes after its knobs
 SWITCHES = {"drive": (("clip", "dr_clip"), ("fold", "dr_fold"))}
 
-# (pedal name, [(knob name, key, 0..1 -> value, initial 0..1, printer)])
-PEDALS = (
+# (effect name, [(knob name, key, 0..1 -> value, initial 0..1, printer)])
+EFFECTS = (
     ("filter", (("cutoff", "cutoff", lambda v: _log(v, 40.0, 12000.0), 0.55,
               lambda x: "%d Hz" % x if x < 1000 else "%.1f kHz" % (x / 1000.0)),
              ("reso", "reso", lambda v: _lin(v, 0.5, 8.0), 0.2, lambda x: "%.1f" % x))),
@@ -145,14 +150,14 @@ PEDALS = (
 NOTES = ("1/4", "1/8", "1/16", "1/32")      # a beat is a 1/4
 ECHO_MAX = 1360         # ms the delay line holds: a 1/4 note at 44 BPM
 
-PEDAL_OF = {}           # knob or switch -> its pedal
+EFFECT_OF = {}           # knob or switch -> its effect
 KNOB_OF = {}            # knob -> (0..1 -> value, printer)
-for _p, _ks in PEDALS:
+for _p, _ks in EFFECTS:
     for _n, _k, _f, _i, _s in _ks:
-        PEDAL_OF[_k] = _p
+        EFFECT_OF[_k] = _p
         KNOB_OF[_k] = (_f, _s)
     for _n, _k in SWITCHES.get(_p, ()):
-        PEDAL_OF[_k] = _p
+        EFFECT_OF[_k] = _p
 
 
 class Board:
@@ -160,12 +165,14 @@ class Board:
 
     def __init__(self, name):
         self.name = name                # an app's, synth.REPL, or None
-        self.on = {}                    # pedal -> True
-        self.pos = {k: i for _p, ks in PEDALS for _n, k, _f, i, _s in ks}
+        self.on = {}                    # effect -> True
+        self.pos = {k: i for _p, ks in EFFECTS for _n, k, _f, i, _s in ks}
         self.sw = {"dr_clip": 1, "dr_fold": 0}
         self.mix = 1.0
+        self.volume = 1.0
         self.sync = False               # the echo's time follows the tempo
         self.note = 1                   # ...as one of NOTES
+        self.times = 1.0                # /2 and x2: ours, on what is heard
         self.ms = None                  # ...which is this
         self.heard = False              # somebody wants its beat
         self.guess = self.sure = self.known = 0
@@ -185,6 +192,19 @@ class Board:
             self.tap.release()
             self.tap = None
 
+    def sequenced(self):
+        """It plays from AMY's sequencer, so its tempo is no guess."""
+        return self.name is not None and synth.sequenced(self.name)
+
+    def set_volume(self, v):
+        """Of the whole bus. The app's own buses have it for when there is
+        no chain, and the chain has it at its end, where turning a bus
+        down does not change what the drive does to it."""
+        self.volume = v
+        if self.name is not None:
+            synth.app_volume(self.name, v)
+        self.set_mix()
+
     def beat(self):
         """c_amy.beat()'s eight for this sound. Only while listen()ing."""
         return c_amy.beat() if self.name is None else self.tap.beat()
@@ -194,7 +214,7 @@ class Board:
         second, and believed once it has said the same for two, or for
         five when it is not sure: the tracker's first guesses at a new
         song can be anything."""
-        if self.name is not None and synth.sequenced(self.name):
+        if self.sequenced():
             return synth.tempo()
         _n, bpm, conf = self.beat()[:3]
         if bpm and abs(bpm - self.guess) < 0.02 * bpm:
@@ -206,7 +226,7 @@ class Board:
             self.known = 0
         elif self.sure >= (9 if conf > 0.35 else 25):
             self.known = bpm
-        return self.known
+        return self.known * self.times
 
     def follow(self, bpm):
         """The echo at this tempo. -> True if that moved it. Moving it is a
@@ -221,17 +241,24 @@ class Board:
         return True
 
     def ticked(self):
-        return [p for p, _ in PEDALS if self.on.get(p)]
+        return [p for p, _ in EFFECTS if self.on.get(p)]
 
     def _pair(self, what):
         """Two oscillators playing the source into a Group of their own."""
-        g = synth.Group("pedals %s %s" % (self.name or "input", what))
-        if g.bus() is None:
+        # Ours by name: made from the prompt or a timer it would be the
+        # REPL's, and a chain on the REPL would then swallow itself.
+        prev = synth.owner("rack")
+        try:
+            g = synth.Group("rack %s %s" % (self.name or "input", what))
+            bus = g.bus()
+        finally:
+            synth.owner(prev)
+        if bus is None:
             # No bus of its own is AMY's shared one, and that may be the
             # very sound we are taking: it would go round and round.
             g.release()
             raise ValueError("too many apps are making sound for another "
-                             "set of pedals")
+                             "set of effects")
         o = g.Oscs(2)
         # amp=10 is x10, and the ten is amy's: every bus is scaled by
         # 0.1 x its volume on the way out (MAX_VOLUME is 11), the headroom
@@ -259,7 +286,7 @@ class Board:
             self.stop()
             raise
         # the effects first, so the sound arrives into them
-        for p, _ in PEDALS:
+        for p, _ in EFFECTS:
             self.apply(p)
         self.set_mix()
         for i in (0, 1):
@@ -296,22 +323,22 @@ class Board:
         else:
             d = math.cos(v * math.pi / 2)
             w = math.sin(v * math.pi / 2)
-        self.wet.volume(w)
+        self.wet.volume(w * self.volume)
         if self.dry is not None:
-            self.dry.volume(d)
+            self.dry.volume(d * self.volume)
 
-    def apply(self, pedal):
+    def apply(self, effect):
         if self.wet is None:
             return
-        on, v, fx = self.on.get(pedal), self.val, self.wet.fx
-        if pedal == "filter":
+        on, v, fx = self.on.get(effect), self.val, self.wet.fx
+        if effect == "filter":
             for i in (0, 1):
                 if on:
                     self.oscs.send(i, filter_type=amy.FILTER_LPF24,
                                    filter_freq=v("cutoff"), resonance=v("reso"))
                 else:
                     self.oscs.send(i, filter_type=amy.FILTER_NONE)
-        elif pedal == "drive":
+        elif effect == "drive":
             # bus scope: an event naming the bus and no osc configures the
             # bus's own stage, ahead of EQ, chorus, echo and reverb. THE
             # CRUSHER IS OFF UNLESS A KNOB ASKS: enabled at "24 bits, rate
@@ -325,25 +352,22 @@ class Board:
                    dist_crush=[bits, rate] if bits < 24 or rate > 1 else 0)
             else:
                 fx(dist_clip=0, dist_fold=0, dist_crush=0)
-        elif pedal == "reverb":
+        elif effect == "reverb":
             fx(reverb=[v("rv_level"), v("rv_live"), v("rv_damp"), v("rv_xover")]
                if on else [0])
-        elif pedal == "chorus":
+        elif effect == "chorus":
             fx(chorus=[v("ch_level"), v("ch_delay"), v("ch_lfo"), v("ch_depth")]
                if on else [0])
-        elif pedal == "echo":
+        elif effect == "echo":
             fx(echo=[v("ec_level"), v("ec_time"), ECHO_MAX, v("ec_fb"), v("ec_tone")]
                if on else [0])
-        elif pedal == "EQ":
+        elif effect == "EQ":
             fx(eq=[v("eq_lo"), v("eq_mid"), v("eq_hi")] if on else [0, 0, 0])
 
 
-class Pedals(ui.App):
+class Rack(ui.App):
     def build(self):
         self.ui.add(surfer.rect(0, 0, W, H, C_BG))
-        self.ui.add(surfer.label("pedals", PAD, PAD, C_HEAD, ui.FONT_BIG))
-        self.ui.add(surfer.label("choose whose sound, and tick the effects you want on it",
-                                 PAD + 130, PAD + 12, C_DIM, ui.FONT_SMALL))
         self.monitor_was = None                # the direct path, as we found it
         self.shown = False
         self.source = None                     # an app's name, or the input
@@ -351,34 +375,26 @@ class Pedals(ui.App):
         self.names = []
         self.said = self.summed = None
         self.boards = {None: Board(None)}      # source -> its settings
-        self.ticks = {}                        # pedal -> its checkbox
+        self.ticks = {}                        # effect -> its checkbox
         self.outs = {}                         # key -> the label under the knob
 
-        # the dry/wet slider, horizontal, the width of the board
-        sy = PAD + 50
-        self.ui.add(surfer.label("dry", PAD, sy + 2, C_INK, ui.FONT_MID))
-        self.ui.add(surfer.label("wet", W - PAD - 34, sy + 2, C_INK, ui.FONT_MID))
-        self.mix = surfer.slider(PAD + 44, sy, W - 2 * PAD - 88, 24)
-        self.mix.callback = self.on_mix
-        self.ui.add(self.mix)
-        self.mix_out = surfer.label("", W // 2 - 60, sy + 28, C_DIM, ui.FONT_SMALL)
-        self.ui.add(self.mix_out)
+        self.build_bus()
 
-        # the pedals: one plate each, knobs in a row, laid out from the
-        # widest so the row of five fits the width whatever the font
-        top = sy + 60
+        # the effects: one plate each, knobs in a row
+        top = PAD + TOP_H + PAD
         plate_h = KNOB + 82
         x = PAD
         self.knobs = {}
         self.switches = {}
-        for pi, (name, knobs) in enumerate(PEDALS):
+        for pi, (name, knobs) in enumerate(EFFECTS):
             sw = SWITCHES.get(name, ())
-            pw = len(knobs) * (KNOB + GAP) + GAP + (SWITCH_W if sw else 0)
+            pw = (len(knobs) * (KNOB + GAP) + GAP + (SWITCH_W if sw else 0)
+                  + (SYNC_W if name == "echo" else 0))
             if x + pw > W - PAD:            # a second row on a narrow screen
                 x = PAD
                 top += plate_h + PAD
-            self.ui.add(surfer.rect(x, top, pw, plate_h, C_PEDAL))
-            self.ui.add(surfer.rect(x, top, pw, 4, PEDAL_COLOURS[pi % len(PEDAL_COLOURS)]))
+            self.ui.add(surfer.rect(x, top, pw, plate_h, C_PLATE))
+            self.ui.add(surfer.rect(x, top, pw, 4, COLOURS[pi % len(COLOURS)]))
             # the whole top of the plate is the checkbox, as far as a
             # finger is concerned
             head = surfer.group(x, top)
@@ -409,14 +425,13 @@ class Pedals(ui.App):
                 self.ui.add(cb)
                 self.ui.add(surfer.label(sname, kx + 34, sy_ + 6, C_INK, ui.FONT_SMALL))
                 self.switches[skey] = cb
+            if name == "echo":
+                self.build_sync(kx, top + 42)
             x += pw + PAD
 
         note_y = top + plate_h + PAD
-        self.build_beat(note_y)
-        self.sum = surfer.label("", PAD, note_y + BEAT_H + 6, C_INK, ui.FONT_MID)
+        self.sum = surfer.label("", PAD, note_y + 4, C_DIM, ui.FONT_MID)
         self.ui.add(self.sum)
-        self.note = surfer.label("", PAD, note_y + BEAT_H + 28, C_WARN, ui.FONT_MID)
-        self.ui.add(self.note)
         # Where the host has a microphone, turning it on is the host's: the
         # checkbox under the web page's window, the Devices menu on a mac.
         # Off, the input is silence.
@@ -435,42 +450,66 @@ class Pedals(ui.App):
         # to go on following it with this app in the background
         self.clock = task.every(200, self.follow)
 
-    def build_beat(self, y):
-        """The beat tracker's plate: the delay on the left, the sequencer
-        on the right, and what is heard under each."""
-        self.seq_sync = False
-        self.seq_from = None            # whose beat it is
-        self.seq_menu = None
+    def build_bus(self):
+        """The top plate: which bus, how loud, how wet, and its tempo."""
+        self.lead = None                # [the source leading the sequencer]
         self.seq_bpm = 0
         self.seq_push = 0.0             # how much off the tempo it is run
         self.seq_far = 0                # looks in a row the beats were apart
         self.seq_met = False
-        self.beat_y = y
-        w, half = W - 2 * PAD, W // 2
-        self.ui.add(surfer.rect(PAD, y, w, BEAT_H, C_PEDAL))
-        self.ui.add(surfer.rect(PAD, y, w, 4, C_BEAT))
-        self.ui.add(surfer.label("beat tracker", PAD + 10, y + 10, C_HEAD, ui.FONT_MID))
-        cy = y + 38
-        self.sync_box = surfer.checkbox(PAD + 8, cy)
-        self.sync_box.callback = self.set_sync
-        self.ui.add(self.sync_box)
-        lab = surfer.label("sync delay time to tempo", PAD + 44, cy + 7, C_INK, ui.FONT_SMALL)
+        self.ui.add(surfer.rect(PAD, PAD, W - 2 * PAD, TOP_H, C_PLATE))
+        self.ui.add(surfer.rect(PAD, PAD, W - 2 * PAD, 4, C_HEAD))
+        self.note = surfer.label("", PAD + 12 + MENU_W + 16, PAD + 28, C_WARN, ui.FONT_SMALL)
+        self.ui.add(self.note)
+
+        y = PAD + 82
+        self.lead_box = surfer.checkbox(PAD + 12, y)
+        self.lead_box.callback = self.set_lead
+        self.ui.add(self.lead_box)
+        lab = surfer.label("sync this bus's tempo to sequencer", PAD + 50, y + 4,
+                           C_INK, ui.FONT_MID)
         self.ui.add(lab)
-        self.notes = surfer.radio(PAD + 44 + lab.w + 16, cy + 3, list(NOTES), False)
-        self.notes.callback = self.set_note
-        self.ui.add(self.notes)
-        self.sync_out = surfer.label("", PAD + 44, cy + 32, C_DIM, ui.FONT_SMALL)
-        self.ui.add(self.sync_out)
-        self.seq_box = surfer.checkbox(half + 8, cy)
-        self.seq_box.callback = self.set_seq
-        self.ui.add(self.seq_box)
-        lab = surfer.label("sync sequencer to the tempo of", half + 44, cy + 7,
-                           C_INK, ui.FONT_SMALL)
-        self.ui.add(lab)
-        self.seq_menu_x = half + 44 + lab.w + 12
-        self.seq_out = surfer.label("", half + 44, cy + 32, C_DIM, ui.FONT_SMALL)
-        self.ui.add(self.seq_out)
-        self.sync_say = self.seq_say = ""
+        x = PAD + 50 + lab.w + 24
+        self.bpm_out = surfer.label("000.0 BPM", x, y - 3, C_HEAD, ui.FONT_BIG)
+        self.ui.add(self.bpm_out)
+        x += self.bpm_out.w + 16
+        self.bpm_say = None
+        for text, by in (("/2", 0.5), ("x2", 2.0)):
+            b = surfer.button(x, y - 6, 52, 40, text)
+            b.callback = self._timesed(by)
+            self.ui.add(b)
+            x += 60
+
+        self.mains = {}
+        x = W - PAD - 12 - 2 * (BIG + 24) + 12
+        for name, fn in (("volume", self.on_volume), ("dry/wet", self.on_mix)):
+            self.ui.add(surfer.label(name, x + 4, PAD + 14, C_DIM, ui.FONT_SMALL))
+            k = surfer.knob(x, PAD + 32, BIG)
+            k.callback = fn
+            self.ui.add(k)
+            out = surfer.label("", x + 4, PAD + 32 + BIG + 4, C_INK, ui.FONT_SMALL)
+            self.ui.add(out)
+            self.mains[name] = (k, out)
+            x += BIG + 24
+
+    def build_sync(self, x, y):
+        """The notes the echo's time can be, beside its knobs. The one that
+        is lit is the one it follows; press it again to let go."""
+        self.ui.add(surfer.label("sync to tempo", x, y, C_DIM, ui.FONT_SMALL))
+        self.notes = []
+        bw, bh = (SYNC_W - 20) // 2, 31
+        for i, text in enumerate(NOTES):
+            g = surfer.group(x + (i % 2) * (bw + 6), y + 18 + (i // 2) * (bh + 4))
+            g.set_clip(bw, bh)
+            r = surfer.rect(0, 0, bw, bh, C_OFF)
+            g.add(r)
+            lab = surfer.label(text, 0, 0, C_INK, ui.FONT_SMALL)
+            lab.x_pos = (bw - lab.w) // 2
+            lab.y_pos = (bh - lab.h) // 2
+            g.add(lab)
+            g.on_touch = self._noted(i)
+            self.ui.add(g)
+            self.notes.append(r)
 
     # -- the wiring ---------------------------------------------------
 
@@ -493,11 +532,12 @@ class Pedals(ui.App):
             return True
 
     def choose(self, name):
-        """Whose pedals are on the glass: an app's by its name,
+        """Whose rack are on the glass: an app's by its name,
         synth.REPL, or None for the audio input."""
         self.source = name
         if name not in self.boards:
             self.boards[name] = Board(name)
+        self._hear()
         self.show()
         self._listen()
         self.ui.soon(self.refresh)      # not from the menu's own handler
@@ -518,58 +558,81 @@ class Pedals(ui.App):
             cb.value = bool(b.sw[key])
         for p, cb in self.ticks.items():
             cb.value = bool(b.on.get(p))
-        self.mix.value = b.mix
-        self._mix_text()
-        self.sync_box.value = b.sync
-        self.notes.value = b.note
-        self._beat_text()
+        self._mains()
+        for i, r in enumerate(self.notes):
+            r.set_color(C_ON if b.sync and b.note == i else C_OFF)
+        self.lead_box.value = self.lead == [self.source]
+        self._bpm_text()
 
     # -- the beat tracker -----------------------------------------------
 
     def _hear(self):
-        """Who has to be listened to: the boards whose delay is synced, and
-        the sound the sequencer follows."""
-        if self.seq_from not in self.boards:
-            self.boards[self.seq_from] = Board(self.seq_from)
+        """Who has to be listened to: the bus on screen, for its readout,
+        the buses whose echo follows it, and the one that leads."""
         for name, b in self.boards.items():
-            b.listen(b.sync or (self.seq_sync and name == self.seq_from))
+            need = b.sync or self.lead == [name]
+            try:
+                b.listen(need or (self.shown and name == self.source))
+            except ValueError:
+                if need:
+                    raise               # else it is a readout that is missing
 
-    def set_sync(self, on):
+    def set_sync(self, note):
+        """The echo's time as NOTES[note] at this bus's tempo, or None."""
         b = self.board
-        b.sync, b.ms = bool(on), None
-        self.sync_box.value = b.sync
+        b.sync, b.ms = note is not None, None
+        if note is not None:
+            b.note = note
         try:
             self._hear()
         except ValueError as e:
-            b.sync = self.sync_box.value = False
+            b.sync = False
             ui.alert(str(e))
+        if b.sync:
+            b.follow(b.bpm())
         b.apply("echo")                 # back to the knob, or on from it
         self.show()
 
-    def set_note(self, i):
-        b = self.board
-        b.note, b.ms = i, None
-        self.follow()
+    def _noted(self, i):
+        def hit(phase, x, y):
+            if phase == 0:
+                b = self.board
+                self.set_sync(None if b.sync and b.note == i else i)
+        return hit
+
+    def set_lead(self, on):
+        """This bus leads the sequencer, or nothing does."""
+        if on and self.board.sequenced():
+            on = False                  # it would be following itself
+        self.lead = [self.source] if on else None
+        self._lost()
+        try:
+            self._hear()
+        except ValueError as e:
+            self.lead = None
+            ui.alert(str(e))
         self.show()
 
-    def set_seq(self, on):
-        self.seq_sync = bool(on)
-        self.seq_box.value = self.seq_sync
+    def _lost(self):
+        """The sequencer starts again at finding the beat."""
         if self.seq_push:
             synth.tempo(synth.tempo())  # no longer pushed
         self.seq_bpm = self.seq_far = 0
         self.seq_push = 0.0
         self.seq_met = False
-        try:
-            self._hear()
-        except ValueError as e:
-            self.seq_sync = self.seq_box.value = False
-            ui.alert(str(e))
-        self._beat_text()
 
-    def _seq_picked(self, i):
-        self.seq_from = self.names[i]
-        self.set_seq(self.seq_sync)
+    def _timesed(self, by):
+        def cb(_on):
+            b = self.board
+            if b.sequenced() or not 0.25 <= b.times * by <= 4:
+                return
+            b.times *= by
+            b.ms = None
+            if self.lead == [self.source]:
+                self._lost()
+            self.follow()
+            self.show()
+        return cb
 
     def follow(self):
         """Five times a second, on screen or not."""
@@ -580,11 +643,11 @@ class Pedals(ui.App):
             bpm = b.bpm()
             if b.sync:
                 moved = (b.follow(bpm) and b is self.board) or moved
-        if self.seq_sync:
-            self._lead(self.boards[self.seq_from])
+        if self.lead:
+            self._lead(self.boards[self.lead[0]])
         if moved:
             self._echo_time()
-        self._beat_text()
+        self._bpm_text()
 
     def _lead(self, b):
         """The sequencer at this board's tempo, exactly, and on its beat.
@@ -593,10 +656,10 @@ class Pedals(ui.App):
         which nobody hears. A steady push and not a servo, because amy
         starts its tick again at every change of tempo -- a stream of them
         is a slow clock -- and because a song's beat is never quite sure."""
-        if b.name is not None and synth.sequenced(b.name):
+        if b.sequenced():
             return
         _n, heard, _c, _last, nxt, _o, _l, now = b.beat()
-        bpm = b.known
+        bpm = b.known * b.times
         if not bpm:
             return
         if not self.seq_bpm or abs(bpm - self.seq_bpm) > 0.001 * bpm:
@@ -606,13 +669,16 @@ class Pedals(ui.App):
         beat = 60000.0 / bpm
         at = (synth.seq_tick() + 0.5 - synth.downbeat_tick()) % 48
         off = (nxt - now) - (48 - at) / 48.0 * beat     # ms we are early
-        off = (off + beat / 2) % beat - beat / 2
+        # at half the tempo heard, every other beat of it is ours, and
+        # either will do
+        lap = min(beat, beat * b.times)
+        off = (off + lap / 2) % lap - lap / 2
         if push:
-            if (off < 5 if push < 0 else off > -5) or abs(off) > beat * 0.48:  # there, or past it
+            if (off < 5 if push < 0 else off > -5) or abs(off) > lap * 0.48:  # there, or past it
                 push = 0.0
                 self.seq_far = 0
                 self.seq_met = True
-        elif abs(heard - bpm) > 0.01 * bpm:
+        elif abs(heard * b.times - bpm) > 0.01 * bpm:
             self.seq_far = 0            # that is another tempo's beat
         elif abs(off) > 20:
             self.seq_far += 1
@@ -632,55 +698,35 @@ class Pedals(ui.App):
         if self.board.sync:
             self.knobs["ec_time"].value = max(0.0, min(1.0, (ms - 20.0) / 723.0))
 
-    def _beat_text(self):
-        b = self.board
-        if not b.sync:
-            say = ""
-        elif not b.ms:
-            say = "listening..."
-        else:
-            say = "%.1f BPM: a %s note is %d ms" % (
-                60000.0 / b.ms / (1 << b.note), NOTES[b.note], b.ms)
-            if not b.on.get("echo"):
-                say += " (echo is off)"
-        if say != self.sync_say:
-            self.sync_say = say
-            self.sync_out.set_text(say)
-        n = self.seq_from
-        if not self.seq_sync:
-            say = ""
-        elif n is not None and synth.sequenced(n):
-            say = "%s plays from the sequencer already" % n
-        elif not self.seq_bpm:
-            say = "listening..."
-        else:
-            say = "%.1f BPM" % self.seq_bpm
-        if say != self.seq_say:
-            self.seq_say = say
-            self.seq_out.set_text(say)
+    def _bpm_text(self):
+        bpm = self.board.bpm() if self.board.heard or self.board.sequenced() else 0
+        say = "%.1f BPM" % bpm if bpm else "--- BPM"
+        if say != self.bpm_say:
+            self.bpm_say = say
+            self.bpm_out.set_text(say)
 
-    def tick(self, pedal, on):
+    def tick(self, effect, on):
         """Switch one effect on or off, for the board on the glass."""
         b = self.board
-        b.on[pedal] = on
-        self.ticks[pedal].value = on
+        b.on[effect] = on
+        self.ticks[effect].value = on
         try:
             self._listen()
         except ValueError as e:         # nowhere to put it
-            b.on[pedal] = False
-            self.ticks[pedal].value = False
+            b.on[effect] = False
+            self.ticks[effect].value = False
             ui.alert(str(e))
             return
-        b.apply(pedal)
+        b.apply(effect)
         self.ui.soon(self.refresh)
 
-    def _ticked(self, pedal):
-        return lambda on: self.tick(pedal, bool(on))
+    def _ticked(self, effect):
+        return lambda on: self.tick(effect, bool(on))
 
-    def _headed(self, pedal):
+    def _headed(self, effect):
         def hit(phase, x, y):
             if phase == 0:
-                self.tick(pedal, not self.board.on.get(pedal))
+                self.tick(effect, not self.board.on.get(effect))
         return hit
 
     def _picked(self, i):
@@ -690,27 +736,20 @@ class Pedals(ui.App):
         """The menu: it is made again when an app comes or goes."""
         live = synth.sources()
         names = [None] + live
-        for n in (self.source, self.seq_from):
+        for n in [self.source] + (self.lead or []):
             if n not in names:
                 names.append(n)                 # it may come back
         if names != self.names:
             if self.menu is not None:
                 self.menu.node.destroy()
             self.names = names
-            self.menu = surfer.dropdown(W - PAD - 220, PAD, 220,
+            # the one thing on the screen everything else is about, so big
+            surfer.widget_font(ui.FONT_BIG)
+            self.menu = surfer.dropdown(PAD + 12, PAD + 18, MENU_W,
                                         [n or "audio input" for n in names])
+            surfer.widget_font(ui.FONT_SMALL)
             self.menu.callback = self._picked
             self.ui.add(self.menu)
-            if self.seq_menu is not None:
-                self.seq_menu.node.destroy()
-            x = self.seq_menu_x
-            self.seq_menu = surfer.dropdown(x, self.beat_y + 40, min(190, W - PAD - 8 - x),
-                                            [n or "audio input" for n in names])
-            self.seq_menu.callback = self._seq_picked
-            self.ui.add(self.seq_menu)
-        at = names.index(self.seq_from)
-        if self.seq_menu.value != at:
-            self.seq_menu.value = at
         at = names.index(self.source)
         if self.menu.value != at:
             self.menu.value = at
@@ -718,6 +757,8 @@ class Pedals(ui.App):
             say = self.about
         elif self.source not in live:
             say = "%s is not making any sound now" % self.source
+        elif self.board.sequenced():
+            say = "%s plays from the sequencer" % self.source
         else:
             say = ""
         if say != self.said:
@@ -755,7 +796,7 @@ class Pedals(ui.App):
     def _switched(self, key):
         def cb(on):
             self.board.sw[key] = 1 if on else 0
-            self.board.apply(PEDAL_OF[key])
+            self.board.apply(EFFECT_OF[key])
         return cb
 
     def _turned(self, key):
@@ -763,14 +804,24 @@ class Pedals(ui.App):
             b = self.board
             b.pos[key] = v
             if key == "ec_time" and b.sync:     # a hand on it has it
-                self.set_sync(False)
+                self.set_sync(None)
             self.outs[key].set_text(KNOB_OF[key][1](b.val(key)))
-            b.apply(PEDAL_OF[key])
+            b.apply(EFFECT_OF[key])
         return cb
 
-    def _mix_text(self):
-        v = self.board.mix
-        self.mix_out.set_text("dry %3d%%   wet %3d%%" % (round(100 * (1 - v)), round(100 * v)))
+    def _mains(self):
+        b = self.board
+        for name, v, pos in (("volume", b.volume, b.volume / 2.0),
+                             ("dry/wet", b.mix, b.mix)):
+            k, out = self.mains[name]
+            k.value = pos
+            out.set_text("%d%%" % round(100 * v))
+
+    def on_volume(self, v):
+        # the middle is as it was, with a notch there to find again
+        v *= 2.0
+        self.board.set_volume(1.0 if abs(v - 1.0) < 0.04 else v)
+        self.mains["volume"][1].set_text("%d%%" % round(100 * self.board.volume))
 
     def on_mix(self, v):
         b = self.board
@@ -778,10 +829,10 @@ class Pedals(ui.App):
         try:
             b.set_mix()
         except ValueError as e:         # no bus for the dry half
-            b.mix = self.mix.value = 1.0
+            b.mix = self.mains["dry/wet"][0].value = 1.0
             b.set_mix()
             ui.alert(str(e))
-        self._mix_text()
+        self.mains["dry/wet"][1].set_text("%d%%" % round(100 * b.mix))
 
     # -- the hooks ------------------------------------------------------
 
@@ -791,26 +842,29 @@ class Pedals(ui.App):
     def activate(self):
         self.shown = True
         self._listen()
+        self._hear()
         self.refresh()
 
     def deactivate(self):
         self.shown = False
         self._listen()
+        self._hear()
 
     def closing(self):
         self.shown = False
         task.cancel(self.clock)
-        if self.seq_push:
-            synth.tempo(synth.tempo())
+        self._lost()
+        self.lead = None
         for b in self.boards.values():
             b.on = {}
             b.sync = b.heard = False
+            b.set_volume(1.0)
         self._listen()
 
 
 # kept on the module so the prompt can reach the running board:
-# `sys.modules["pedals"].APP.boards`
-APP = Pedals()
+# `sys.modules["rack"].APP.boards`
+APP = Rack()
 APP.present()
 if __name__ == "__main__":
     ui.run_standalone()

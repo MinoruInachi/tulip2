@@ -360,7 +360,40 @@ def bus_volume(name, v=None):
     # dragged after its app quit must not hand a dead name a fresh bus
     b = _buses.get(name)
     if b is not None:
-        _send(bus=b, volume=_MASTER[0] * _busvols[name])
+        _volume(b, name)
+
+
+def _factor(app):
+    """What an app's buses are multiplied by, on top of their own volume."""
+    return _MASTER[0] * _applevel.get(app, 1.0)
+
+
+def _volume(b, tag=None):
+    """Tell AMY a bus's volume. Bus 0 is the prompt's and has no tag."""
+    f = _factor(_bus_owner.get(tag))
+    c_bus.base(b, f)
+    _send(bus=b, volume=f * (1.0 if tag is None else _busvols.get(tag, 1.0)))
+
+
+def app_volume(name, v=None):
+    """A whole app's level, over whatever its own buses are at: read it
+    with one argument, set it with two. REPL for the prompt's, a playing
+    file and a MIDI keyboard included. rack's volume knob. It is after any
+    effects a Tap puts the app through, so whoever holds one applies it to
+    the bus the app comes out of."""
+    app = None if name == REPL else name
+    if v is None:
+        return _applevel.get(app, 1.0)
+    if v == 1.0:
+        _applevel.pop(app, None)
+    else:
+        _applevel[app] = max(float(v), 0.0001)  # 0 has no way back out of it
+    if app is None:
+        _volume(0)
+    for tag, b in _buses.items():
+        if _bus_owner.get(tag) == app:
+            _volume(b, tag)
+    return v
 
 
 def _waves_in(patch):
@@ -383,7 +416,7 @@ def _waves_in(patch):
 
 def listens(a):
     """Whether one allocation READS THE AUDIO INPUT: an Oscs index that
-    has been told wave=AUDIO_IN0/1 (pedals' shape), or a Synth whose
+    has been told wave=AUDIO_IN0/1 (rack's shape), or a Synth whose
     patch string carries that wave code. Read off the registry's own
     record rather than asked of amy, so it answers on web too."""
     ins = (amy.AUDIO_IN0, amy.AUDIO_IN1)
@@ -436,10 +469,9 @@ def mixer():
 def _apply_master():
     """Re-derive every bus's mixdown volume from master * its group's
     own level. Bus 0 has no group, so it gets the master straight."""
-    msgs = [dict(bus=0, volume=_MASTER[0])]
+    _volume(0)
     for name, b in _buses.items():
-        msgs.append(dict(bus=b, volume=_MASTER[0] * _busvols.get(name, 1.0)))
-    _send_batch(msgs)
+        _volume(b, name)
 
 
 def _bus_for(name):
@@ -485,7 +517,7 @@ def _bus_for(name):
     _send_batch([dict(bus=b, reverb=[0]), dict(bus=b, chorus=[0]),
                  dict(bus=b, echo=[0]), dict(bus=b, eq=[0, 0, 0]),
                  dict(bus=b, dist_clip=0, dist_fold=0, dist_crush=0)])
-    _send(bus=b, volume=_MASTER[0] * _busvols[name])
+    _volume(b, name)
     _retap()
     return b
 
@@ -498,6 +530,7 @@ def _bus_free(name):
 
 
 # ------------------------------------------------- another app's sound
+_applevel = {}          # app -> its level, where that is not 1
 _bus_owner = {}         # tag name -> the app that asked for the bus
 _taps = {}              # slot number -> the Tap that has it
 REPL = "REPL"
@@ -516,7 +549,7 @@ def sources():
 
 
 class Tap:
-    """An app's sound as an INPUT, to do something to: pedals does.
+    """An app's sound as an INPUT, to do something to: rack does.
 
         t = synth.Tap("tb303")          # or synth.REPL
         o = snd.Oscs(2)
@@ -905,6 +938,9 @@ def owner(name, retag=None):
         for k in _bus_owner:
             if _bus_owner[k] == retag:
                 _bus_owner[k] = name
+        for t in _bus_owner:
+            if _bus_owner[t] == name and name in _applevel:
+                _volume(_buses[t], t)
         for t in _taps.values():
             if t.by == retag:
                 t.by = name
@@ -2413,7 +2449,7 @@ class Group:
             f = (k + 1.0) / _FADE_STEPS
             self._fadeseq.oneshot(
                 k, now + _LEAD + int(total * f),
-                bus=b, volume=_MASTER[0] * (frm + (float(to) - frm) * f))
+                bus=b, volume=_factor(_bus_owner.get(self.name)) * (frm + (float(to) - frm) * f))
 
     def Synth(self, polyphony=1, patch=None, **kw):
         return Synth(polyphony, patch, tag=self.name, **kw)
@@ -2582,6 +2618,9 @@ def reset():
     _bus_owner.clear()
     _busvols.clear()
     _bus_fx.clear()
+    _applevel.clear()
+    for n in range(_LIMITS.get("buses", 16)):
+        c_bus.base(n, 1.0)
     _taps.clear()
     for n in range(c_bus.SLOTS):
         c_bus.tap(n, 0)         # C may still hold the last session's

@@ -242,19 +242,19 @@ def draw_pattern():
     return n, n, bytes(px)
 
 
-# pedals' icon is DRAWN as well: a guitar stompbox — a red box, two
-# knobs, a lamp and the footswitch — which is the app's own metaphor.
-def draw_pedals():
+# rack's icon is DRAWN as well: three units in a rack, a row of knobs and
+# a lamp on each.
+def draw_rack():
     n = FRIEND_N
     px = bytearray(n * n * 4)
-    _fill(px, n, _rrect(210, 60, 790, 940, 80), (48, 30, 30))
-    _fill(px, n, _rrect(240, 90, 760, 910, 60), (220, 50, 40))
-    for cx in (360, 640):                         # the two knobs
-        _fill(px, n, _circle(cx, 260, 92), (40, 40, 48))
-        _fill(px, n, _circle(cx, 260, 70), (240, 236, 224))
-    _fill(px, n, _circle(500, 450, 38), (255, 230, 60))   # the lamp
-    _fill(px, n, _circle(500, 720, 130), (80, 80, 88))    # footswitch
-    _fill(px, n, _circle(500, 720, 100), (200, 204, 212))
+    _fill(px, n, _rrect(90, 110, 910, 890, 60), (40, 40, 50))
+    for i, c in enumerate(((220, 50, 40), (60, 140, 230), (90, 180, 90))):
+        y = 160 + i * 240
+        _fill(px, n, _rrect(150, y, 850, y + 200, 30), c)
+        for cx in (270, 440, 610):
+            _fill(px, n, _circle(cx, y + 100, 66), (40, 40, 48))
+            _fill(px, n, _circle(cx, y + 100, 46), (240, 236, 224))
+        _fill(px, n, _circle(760, y + 100, 34), (255, 230, 60))
     return n, n, bytes(px)
 
 
@@ -315,7 +315,7 @@ def draw_smiley():
 
 
 DRAWN = {"draw:terminal": draw_terminal, "draw:friend": draw_friend,
-         "draw:pattern": draw_pattern, "draw:pedals": draw_pedals,
+         "draw:pattern": draw_pattern, "draw:rack": draw_rack,
          "draw:xmas": draw_xmas, "draw:onair": draw_onair,
          "draw:smiley": draw_smiley}
 
@@ -350,8 +350,8 @@ PICKS = [
     ("padtest",     G % 81,  "a gamepad"),
     ("pattern",     "draw:pattern",
                              "drawn: a piano roll — see draw_pattern"),
-    ("pedals",      "draw:pedals",
-                             "drawn: a stompbox — see draw_pedals"),
+    ("rack",      "draw:rack",
+                             "drawn: three units — see draw_rack"),
     ("pixie",       G % 27,  "a paintbrush, and the ORANGE one — editor "
                              "carries the marker and paint the palette"),
     ("parallax",    "2d/Space Shooter Remastered/playerShip1_blue.png",

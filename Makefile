@@ -962,16 +962,16 @@ test-audiofile: mac
 		$(MPY_RUN) $(abspath tools/test_audiofile.py)
 .PHONY: test-audiofile
 
-# synth.tap() and pedals: one app's sound through another's effects,
+# synth.tap() and rack: one app's sound through another's effects,
 # measured at the output. Needs an audio device; skips without one.
-test-pedals: mac $(TASKBAR_ASSETS) $(APP_ICONS)
-	rm -rf build/pedals_home && mkdir -p build/pedals_home
-	cd build/pedals_home && MICROPYPATH="$(TULIP_PATH)" \
-		TULIP_HOME="$(abspath build/pedals_home)" SDL_VIDEODRIVER=dummy \
-		$(MPY_RUN) $(abspath tools/test_pedals.py)
-.PHONY: test-pedals
+test-rack: mac $(TASKBAR_ASSETS) $(APP_ICONS)
+	rm -rf build/rack_home && mkdir -p build/rack_home
+	cd build/rack_home && MICROPYPATH="$(TULIP_PATH)" \
+		TULIP_HOME="$(abspath build/rack_home)" SDL_VIDEODRIVER=dummy \
+		$(MPY_RUN) $(abspath tools/test_rack.py)
+.PHONY: test-rack
 
-# the beat tracker, and pedals' use of it, on a loop of known tempo
+# the beat tracker, and rack's use of it, on a loop of known tempo
 test-beat: mac $(TASKBAR_ASSETS) $(APP_ICONS)
 	rm -rf build/beat_home && mkdir -p build/beat_home
 	cd build/beat_home && MICROPYPATH="$(TULIP_PATH)" \

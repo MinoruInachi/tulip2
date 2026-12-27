@@ -76,7 +76,7 @@ that our copies of those apps import.
 ## What ships, and `worldapps/`
 
 The launcher is a curated set, `ui.LAUNCHER_GROUPS`: Music (amyboard,
-audioview, gamma9001, midicontrol, midimon, pattern, pedals, tb303,
+audioview, gamma9001, midicontrol, midimon, pattern, rack, tb303,
 voices), Demos (forest, isostage, lifetv, lowpoly, oscdemo, pulse, shaders,
 tweens, widgets, parallax), Games (nes, solitaire), Dev (atlas,
 editor, pixie, ssh, tasks, padtest, fontshow, screenshare, hwtest -- the
@@ -3803,7 +3803,7 @@ chosen -- tulip.py's boot, through synth.py. Keeping the plan out of
 the app is what lets the boot play exactly what the bench auditioned.
 
 `sting` is the bench, in the launcher's Dev folder: a knob for every
-parameter in pedals' shape, a dropdown for each of the three tables
+parameter in rack's shape, a dropdown for each of the three tables
 (chord shape, bell patch, pad patch), the presets as buttons, PLAY,
 `random` and `print` -- which writes the dict as a PRESETS line to
 paste in. The figure plays through the C sequencer from ONE reading of
@@ -7002,7 +7002,7 @@ from (exec_audio.h's hook, the one that runs on web too).
   the stack** (`drivers/dr_mp3/mp3dec.h`): that is mp_task's whole stack.
 - **A volume of 1 is amp 4.5, not 10**: full scale at 10 is over the soft
   clipper's knee, and most music is mastered to full scale.
-- **`pedals` takes a file like any other sound**, by its bus; see below.
+- **`rack` takes a file like any other sound**, by its bus; see below.
 - The name is `audiofile` and not `player`: an app's own `player.py` would
   lose to a module the host has already imported.
 - `c_media.take()` hands back decoded samples, which is how
@@ -7012,7 +7012,7 @@ from (exec_audio.h's hook, the one that runs on web too).
 
 ## One app's sound as another's input
 
-`synth.Tap(app)` over `drivers/bus_tap.c` (`c_bus`), made for pedals'
+`synth.Tap(app)` over `drivers/bus_tap.c` (`c_bus`), made for rack's
 source menu, 2026-12-26. AMY cannot send one bus into another, so the bus
 postprocess hook takes the app's buses out of the mix, finished, and an
 oscillator with `wave=CUSTOM` and the Tap's `left` or `right` preset plays their sum
@@ -7025,14 +7025,21 @@ one block later. Neither AMY nor the source app knows.
 - **NOTHING IS TAKEN UNLESS IT IS BEING READ.** The hook looks at whether
   a tap oscillator rendered this block, so a reader that is muted, crashed
   or quit gives the sound back with nobody saying so.
-- **The master is divided out** of a tapped bus's volume, since the
-  reader's bus has it too.
+- **The master and the app's own level are divided out** of a tapped bus's
+  volume (`c_bus.base(bus, v)`), since the reader's bus has them. That is
+  what lets `synth.app_volume(name, v)`, rack's volume knob, work with a
+  chain and without one: it multiplies the app's buses, and rack multiplies
+  the chain's end by the same number, after the drive.
 - **CUSTOM IS ONE OSCILLATOR FOR THE WHOLE MACHINE**, shared with `cc.osc`
   by preset: 0..3 are C programs, 100 up these, two a slot. cc.c registers it.
-- **pedals has one CHAIN per app** (a Tap, two oscillators and a Group),
+- **rack has one CHAIN per app** (a Tap, two oscillators and a Group),
   made when that app's first effect is ticked and freed with the last, so
   an app with nothing ticked costs nothing. The dry half is a second bus,
-  made only once the slider leaves wet: there are fifteen.
+  made only once the dry/wet knob leaves wet: there are fifteen. It was
+  called `pedals` for its first months.
+- **/2 and x2 are rack's, not the tracker's** (`Board.times`): the tracker
+  goes on hearing what it hears, and at half its tempo every other beat of
+  it is ours, so the sequencer's offset is measured within one heard beat.
 - **A Tap has a beat tracker**, `drivers/beat_track.h`, the one
   `c_amy.beat()` runs on the input: a struct, so there can be several, and
   the autocorrelation is a few lags a frame, since a whole pass is longer
@@ -7040,7 +7047,7 @@ one block later. Neither AMY nor the source app knows.
   a 20-second histogram of where in the beat the onsets fall; nudged by
   each onset, it sat still on a drum loop and wandered all over a real
   song. Weak readings barely move a settled tempo.
-- **pedals holds the sequencer at the exact tempo**, and closes a gap
+- **rack holds the sequencer at the exact tempo**, and closes a gap
   between the beats with one steady push (4% the first time, 1% after),
   which `synth.tempo(bpm, nudge)` hides from every app that reads the
   tempo. It was a servo for a day and could be heard hunting between 106
@@ -10234,10 +10241,10 @@ USB or from an ADC -- amy's own input block reaches the mix only
 through an `AUDIO_IN0/1` oscillator (the I2S read fills it and nothing
 else touches it), and the host's playback is on exactly that footing,
 so an app that wants the computer heard makes an oscillator of it, the
-way pedals does, and a computer that wants to be heard with no app up
+way rack does, and a computer that wants to be heard with no app up
 is `c_usb.audio_monitor(True)` at the prompt. An app that has taken
 the input turns the monitor off while it is up and puts back what it
-found as it leaves, or its own dry path carries the signal twice. `pedals` is that app: the input
+found as it leaves, or its own dry path carries the signal twice. `rack` is that app: the input
 through a resonant LPF24 and amy's bus distortion, reverb, chorus,
 echo and EQ, each a pedal of knobs (a switch where a stage is on or
 off), and a dry/wet slider that is the two Groups' bus volumes in an
@@ -10254,7 +10261,7 @@ right for a synth -- and it meant a computer's audio at full scale
 could never leave above 0.1 x master. Spotify's -10 dB peaks landed
 near -27 dBFS and were reported as "incredibly quiet, I have to turn
 the drive up to hear it". Both external-audio paths compensate exactly
-that ten now: the gadget's direct add is x10, and pedals' AUDIO_IN oscs
+that ten now: the gadget's direct add is x10, and rack's AUDIO_IN oscs
 carry `amp=10` over `vel=1`, and the two paths measure the same. **WHAT
 UNITY MEANS ON THE P4 IS HALF OF INT16**: amy's ESP output stage drops a
 bit after its soft clipper (`uintval >>= 1` under ESP_PLATFORM in
@@ -10272,7 +10279,7 @@ material into the clipper -- the knob's own meaning. `c_usb.stats()['play_peak']
 the loudest int16 the host sent since the last read, so "what arrives"
 is a number rather than a guess. And **amy's bitcrusher is NOT
 transparent at 24 bits, rate 1**: enabled there it took the same sine
-to 0.054, fifteen dB down, which is what made pedals' whole wet path
+to 0.054, fifteen dB down, which is what made rack's whole wet path
 read a fifth of unity until the crusher was sent as 0 (amy's disable)
 unless a knob asks for it. The filter wide open, EQ at 0 dB and the
 three time effects at level 0 all pass within measurement noise.

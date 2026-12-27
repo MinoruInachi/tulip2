@@ -100,7 +100,7 @@ module("sdbench.py", base_path=APPS)
 # what is running and who has the CPU: the apps, the FreeRTOS tasks, a graph
 module("tasks.py", base_path=APPS)
 # the audio input through amy's effects, with a dry/wet blend
-module("pedals.py", base_path=APPS)
+module("rack.py", base_path=APPS)
 # the CV and gate jacks: a tester, a scope, AMY note outputs, and a
 # synth played from gate in + CV in 1, timed against the same key as USB MIDI
 module("cvgate.py", base_path=APPS)

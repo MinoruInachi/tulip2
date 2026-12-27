@@ -81,7 +81,7 @@ SETUP = {
     "pattern": ("pattern", "", 30),
     "tb303": ("tb303", "", 30),
     "voices": ("voices", "", 25),
-    "pedals": ("pedals", "", 30),
+    "rack": ("rack", "", 30),
     "tasks": ("tasks", "", 90),              # the graph needs some history
     # an empty grid says nothing: search, through the app's own box
     "atlas": ("atlas", "import atlas\natlas.search('space ship')\n", 150),
@@ -312,7 +312,7 @@ DESCR = {
     "midicontrol": "ten faders and ten knobs that send MIDI CC",
     "midimon": "incoming MIDI, as hex and in plain English",
     "pattern": "a four-voice piano-roll sequencer",
-    "pedals": "a pedalboard of effects for the audio input or any app",
+    "rack": "volume and effects for each app that makes sound, in time with it",
     "tb303": "a Roland TB-303 bass line, panel and all",
     "voices": "Juno-6 and DX7 patches on a multitouch keyboard",
     "forest": "an elf in a scrolling forest",

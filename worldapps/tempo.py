@@ -24,7 +24,7 @@ app reads that clock once a frame and does two things with it:
 
 The input is the board's -- the ADC, or the computer's audio over USB
 (the gadget writes the host's playback into amy's input block on a
-board with no ADC; see pedals). On the desktop the microphone is the
+board with no ADC; see rack). On the desktop the microphone is the
 input once the Devices menu has opened it. It was written to show what a 64-sample block buys:
 an onset reaches the tracker 1.45 ms after it reaches the input.
 """

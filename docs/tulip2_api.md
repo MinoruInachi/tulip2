@@ -1617,7 +1617,7 @@ self.song.position          # seconds in; .duration, .playing, .live
 At the prompt it is `play("song.mp3")`, and `audiofile.stop()`,
 `audiofile.pause()` and `audiofile.resume()`.
 
-To put a file through effects, open the `pedals` app, choose REPL in its
+To put a file through effects, open the `rack` app, choose REPL in its
 menu (or the app that is playing it) and tick an effect.
 
 ### Using another app's sound
@@ -1670,6 +1670,7 @@ for in your app's folder. `at=30` starts 30 seconds in, and `done=fn` calls
 synth.send(volume=1.0)     # machine-wide: the master volume
 synth.report()             # who holds what
 synth.mixer()              # every app's bus and level
+synth.app_volume("tb303", 0.5)   # a whole app's volume, over its own levels
 synth.adopt(1)             # share one of AMY's standing synths
 synth.limits()             # oscs, voices, synths, slots, buses, pcm, block, audio_in
 ```
@@ -2475,7 +2476,7 @@ in settings' Devices tab.
   `midi.send()` goes to the computer too.
 - **Audio**: the computer records the Tulip's output. What the computer
   plays arrives as the Tulip's audio input, heard through an app that
-  listens to the input (like `pedals`), or directly with
+  listens to the input (like `rack`), or directly with
   `c_usb.audio_monitor(True)`.
 - **Disk**: `share` hands the SD card to the computer. While it is
   shared, `/sd` is read-only here, and files the computer saves appear
@@ -2679,7 +2680,7 @@ one tap away in the `world` app. [Pictures of all of them](gallery.md).
 | **[midicontrol](img/midicontrol.png)** | ten faders and ten knobs sending MIDI CC |
 | **[midimon](img/midimon.png)** | incoming MIDI, as hex beside plain English |
 | **[pattern](img/pattern.png)** | a four-voice piano-roll sequencer |
-| **[pedals](img/pedals.png)** | a pedalboard of effects for the audio input or any app |
+| **[rack](img/rack.png)** | volume and effects for each app that makes sound, in time with it |
 | **[tb303](img/tb303.png)** | a Roland TB-303 bass line |
 | **[voices](img/voices.png)** | Juno-6 and DX7 patches on a multitouch keyboard |
 | *Demos* | |

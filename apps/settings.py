@@ -552,7 +552,7 @@ class Settings(ui.App):
         # draws. A slider per row is that app's own level under the
         # master above -- Group.volume() from a settings page -- and the
         # LED on the left is green while something under the tag LISTENS
-        # to the audio input (pedals' AUDIO_IN0/1 oscs), which is the one
+        # to the audio input (rack's AUDIO_IN0/1 oscs), which is the one
         # fact about a bus you cannot hear: a silent pedalboard and a
         # quiet one look the same.
         #

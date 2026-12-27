@@ -21,7 +21,7 @@ timing whatever the frame loop is doing. The reverb, chorus and echo
 sit on this app's OWN bus (`Group.fx()`), so turning the tail up here
 touches nothing else on the machine.
 
-The knobs are pedals' shape: a name above, the value under, retitled
+The knobs are rack's shape: a name above, the value under, retitled
 as it moves. A preset or a random throw sets every knob (setting
 `.value` fires no callback, so the readouts are refreshed by hand) and
 plays. `print` writes the dict as a line you can paste into
