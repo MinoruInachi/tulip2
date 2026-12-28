@@ -375,8 +375,9 @@ bool seq_message_hook(char *message, bool from_sysex) {
     uint32_t v[4] = {0, 0, 0, 0};
     int n = 0;
     char *p = message + 1;
-    while (n < 4 && isdigit((unsigned char)*p)) {
-        v[n++] = (uint32_t)strtoul(p, &p, 10);
+    while (n < 4) {
+        /* An empty field is 0: ticks=",,5" is the tag-clear form. */
+        v[n++] = isdigit((unsigned char)*p) ? (uint32_t)strtoul(p, &p, 10) : 0;
         if (*p != ',') break;
         ++p;
     }

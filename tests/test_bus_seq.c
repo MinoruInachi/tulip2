@@ -206,6 +206,9 @@ static void test_wire(void) {
     CHECK(osc_wave(0) == SAW_UP && osc_wave(1) == TRIANGLE, "both played");
     msg("H0,0,5,3Z");
     CHECK(seq_count(3) == 0, "H0,0,tag,bus clears the tag on that bus");
+    msg("H0,48,6v1l1Z");
+    msg("H,,6Z");
+    CHECK(seq_count(0) == 0, "empty fields are 0: H,,tag clears too");
     snprintf(m, sizeof(m), "v4w%dZ", SAW_UP);
     msg(m);
     amy_simple_fill_buffer();
