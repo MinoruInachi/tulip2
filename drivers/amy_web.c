@@ -55,6 +55,7 @@
 #include "amy.h"
 #include "audio_tap.h"
 #include "pcm_mem.h"
+#include "bus_seq_mp.h"
 
 /* ------------------------------------------------------------------
  * The lock amy asks for, which this configuration does not need.
@@ -354,6 +355,7 @@ static bool web_amy_start(void)
      * only when switched on. */
     c.max_buses = 16;
 
+    bus_seq_install(&c);   /* the sequencers, one a bus: bus_seq.h */
     amy_start(c);
     audio_tap_install();   /* the output tap; see audio_tap.h */
 #ifdef GAMMA9001
@@ -407,12 +409,6 @@ static mp_obj_t c_amy_ticks_ms(void)
     return mp_obj_new_int_from_uint(amy_sysclock());
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_ticks_ms_obj, c_amy_ticks_ms);
-
-static mp_obj_t c_amy_seq_tick(void)
-{
-    return mp_obj_new_int_from_uint(amy_global.sequencer_tick_count);
-}
-static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_seq_tick_obj, c_amy_seq_tick);
 
 static mp_obj_t c_amy_resume(void)
 {
@@ -572,10 +568,10 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
     /* the output tap: scope / levels / spectrum / blocks */
     AUDIO_TAP_TABLE_ENTRIES
     PCM_MEM_TABLE_ENTRIES
+    BUS_SEQ_TABLE_ENTRIES
     {MP_ROM_QSTR(MP_QSTR_pcm_len), MP_ROM_PTR(&c_amy_pcm_len_obj)},
     {MP_ROM_QSTR(MP_QSTR_audio_state), MP_ROM_PTR(&c_amy_audio_state_obj)},
     {MP_ROM_QSTR(MP_QSTR_ticks_ms), MP_ROM_PTR(&c_amy_ticks_ms_obj)},
-    {MP_ROM_QSTR(MP_QSTR_seq_tick), MP_ROM_PTR(&c_amy_seq_tick_obj)},
     {MP_ROM_QSTR(MP_QSTR_resume), MP_ROM_PTR(&c_amy_resume_obj)},
     {MP_ROM_QSTR(MP_QSTR_audio_in), MP_ROM_PTR(&c_amy_audio_in_obj)},
     {MP_ROM_QSTR(MP_QSTR_pump), MP_ROM_PTR(&c_amy_pump_obj)},

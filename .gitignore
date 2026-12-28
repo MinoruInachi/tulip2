@@ -24,3 +24,6 @@ server/kenney_labels.tsv
 
 # commercial ROMs never go in the repo
 /*.nes
+
+# make -C tests
+tests/test_bus_seq

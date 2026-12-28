@@ -27,6 +27,7 @@
 #include "midi_q.h"
 #include "audio_tap.h"
 #include "pcm_mem.h"
+#include "bus_seq_mp.h"
 #include "py/runtime.h"
 
 #include "amy.h"
@@ -126,6 +127,7 @@ static bool desktop_amy_start(void)
      * idle; its effects allocate only when switched on. */
     c.max_buses = 16;
 
+    bus_seq_install(&c);   /* the sequencers, one a bus: bus_seq.h */
     amy_start(c);
     midi_q_install();   /* AFTER start: see midi_q.h */
     audio_tap_install();  /* ...and the output tap, for the same reason */
@@ -447,13 +449,6 @@ static mp_obj_t c_amy_ticks_ms(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_ticks_ms_obj, c_amy_ticks_ms);
 
-/* current sequencer tick (48 PPQ) — UIs derive their playhead from it */
-static mp_obj_t c_amy_seq_tick(void)
-{
-    return mp_obj_new_int_from_uint(amy_global.sequencer_tick_count);
-}
-static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_seq_tick_obj, c_amy_seq_tick);
-
 static mp_obj_t c_amy_render_load(void)
 {
     return mp_obj_new_float(amy_get_render_load());
@@ -591,7 +586,6 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_cv_out), MP_ROM_PTR(&c_amy_cv_out_obj)},
     {MP_ROM_QSTR(MP_QSTR_cv_in), MP_ROM_PTR(&c_amy_cv_in_obj)},
     {MP_ROM_QSTR(MP_QSTR_ticks_ms), MP_ROM_PTR(&c_amy_ticks_ms_obj)},
-    {MP_ROM_QSTR(MP_QSTR_seq_tick), MP_ROM_PTR(&c_amy_seq_tick_obj)},
     {MP_ROM_QSTR(MP_QSTR_render_load), MP_ROM_PTR(&c_amy_render_load_obj)},
     {MP_ROM_QSTR(MP_QSTR_set_render_load_threshold),
      MP_ROM_PTR(&c_amy_set_render_load_threshold_obj)},
@@ -601,6 +595,7 @@ static const mp_rom_map_elem_t c_amy_globals_table[] = {
     /* the output tap: scope / levels / spectrum / blocks */
     AUDIO_TAP_TABLE_ENTRIES
     PCM_MEM_TABLE_ENTRIES
+    BUS_SEQ_TABLE_ENTRIES
     {MP_ROM_QSTR(MP_QSTR_pcm_len), MP_ROM_PTR(&c_amy_pcm_len_obj)},
     {MP_ROM_QSTR(MP_QSTR_get_synth_commands),
      MP_ROM_PTR(&c_amy_get_synth_commands_obj)},

@@ -84,6 +84,7 @@ AMY_SRC := \
 # the QSTR scan.
 SRC_USERMOD_C += $(addprefix $(AMY)/src/, $(AMY_SRC))
 SRC_USERMOD_C += $(TULIP2)/drivers/amy_desktop.c
+SRC_USERMOD_C += $(TULIP2)/drivers/bus_seq.c
 SRC_USERMOD_C += $(AMY)/build/drums_bin.c
 
 # -DMACOS is amy_midi.h's switch to the HOST MIDI layer (macos_midi.m,

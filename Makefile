@@ -792,6 +792,13 @@ test-synth: mac $(GAMMA_SOUNDS) $(VOICES_PATCHES) $(CARD_ASSETS) $(TWEENS_ASSETS
 	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
 		$(MPY_RUN) $(abspath tools/test_synth.py)
 
+# The per-bus sequencer in the real build, audio running: tools/test_bus_seq.py.
+# The sequencer alone, against amy with no MicroPython: make -C tests.
+.PHONY: test-bus-seq
+test-bus-seq: mac
+	cd $(SURFER) && MICROPYPATH="$(TULIP_PATH)" \
+		$(MPY_RUN) $(abspath tools/test_bus_seq.py)
+
 # gamma9001's export: a beat as a self-contained .py module. The module
 # it writes is imported from a scratch dir and driven for real against
 # the same allocator gamma9001 holds — collisions are the whole point —

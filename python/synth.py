@@ -883,9 +883,13 @@ def ticks_ms():
     return c_amy.ticks_ms()
 
 
-def seq_tick():
-    """The C sequencer's current tick (48 PPQ) — where a playhead goes."""
-    return c_amy.seq_tick()
+def seq_tick(bus=0):
+    """The C sequencer's current tick (48 PPQ) — where a playhead goes.
+
+    There is a sequencer for every bus (drivers/bus_seq.h). Bus 0's is
+    the machine's, the one `ticks=` schedules on; another bus's count
+    differs only once it has been given a tempo of its own."""
+    return c_amy.seq_tick(bus)
 
 
 # ---------------------------------------------------------------- registry

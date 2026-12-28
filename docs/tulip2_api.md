@@ -1529,6 +1529,30 @@ synth.ticks_ms()
 - **Slots are the scarce thing.** One slot can play several messages at
   once (`set_many`), so a chord costs one slot, not three.
 
+#### A sequencer for every bus
+
+The sequencer is Tulip's own (`drivers/bus_seq.c`), not AMY's, and there
+is one for every bus, each with its own tempo, transport and tick count.
+Everything above is bus 0's, the machine's. The others follow the
+machine's tempo until one is given a tempo of its own, and from then on
+it runs alongside at that tempo; `fit` samples on that bus follow it too.
+This is the low-level door, in `c_amy`; `Seq` and `Group` do not use it
+yet.
+
+```python
+c_amy.seq_tempo(3, 75)             # bus 3 runs at 75 from now on
+c_amy.seq_tempo(3)                 # read it
+c_amy.seq_tick(3)                  # its own count
+c_amy.seq_add(3, tick, period, tag, amy.message(synth=n, note=36, vel=1))
+c_amy.seq_clear(3, tag)            # one tag; seq_clear(3) for the whole bus
+c_amy.seq_run(3, False)            # stop bus 3 only
+c_amy.seq_tempo(-1, 108)           # the machine's tempo, every bus back on it
+```
+
+`tick`, `period` and `tag` mean what they do in `ticks=`; `tag` may be
+`None`. On the wire a fourth number names the bus:
+`ticks=[tick, period, tag, bus]`.
+
 ### A sound effect
 
 A coin, a laser, a door: a `Synth` subclass with a `play()`.
