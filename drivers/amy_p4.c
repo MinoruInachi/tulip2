@@ -992,40 +992,6 @@ static bool tulip_amy_start(void)
     c.max_oscs = 1024;
     c.max_voices = 192;
 
-    /* 1024 addressable sequencer tags, four times amy's default of 256.
-     *
-     * The TABLE is cheap: sequence_info_t is 12 bytes, so this is 3 KB
-     * -> 12 KB, and on the P4 it lands in PSRAM with everything else
-     * under ram_caps_synth. What is not free is the per-tick scan --
-     * sequencer_process_tick sweeps 0..highest_tag, and highest_tag is a
-     * HIGH-WATER MARK that never comes down when a sequence is cleared.
-     * So the ceiling costs nothing by itself; using a high tag costs for
-     * the rest of the session.
-     *
-     * Two things make 1024 safe anyway. synth.py packs Seq blocks from
-     * the BOTTOM, so highest_tag tracks what is actually allocated
-     * rather than the ceiling. And the number that bounds the worst case
-     * is the catch-up burst: sequencer_check_and_fill drains every
-     * elapsed tick in one call inside the render path, skipping ahead
-     * only past a full second of backlog, so at 240 BPM that is 192
-     * ticks x 1024 entries ~= 2 ms -- inside a 5.8 ms audio block. At
-     * 4096 the same burst is ~8 ms, longer than a block, which is where
-     * this stops being free and starts clicking.
-     *
-     * AMY 1.2.111 adds 256 ANONYMOUS slots PAST this number, for the 1-
-     * and 2-value ticks= forms that carry no tag, so the table is really
-     * 1280 entries.
-     *
-     * THE SCAN CAVEAT ABOVE IS HISTORY as of 1.2.115: shorepine/amy#1017
-     * threads the occupied slots through the table as an ascending list,
-     * so a tick costs what is scheduled NOW rather than the high-water
-     * mark, and a cleared sequence really goes away. The anonymous pool
-     * is what made that urgent -- an untagged event lands at index 1024+
-     * and used to pin the sweep at the top of the table for the rest of
-     * the session. Kept here because the old shape is a mistake that is
-     * easy to reintroduce, not because it still bites. */
-    c.max_sequencer_tags = 1024;
-
     /* 16 FX buses -- bus 0 is the machine's shared default, 1..15 are
      * handed out per app by synth.py so each gets its own volume and
      * effects. Same number on every target for the pool-size rule. A
@@ -1647,7 +1613,7 @@ static mp_obj_t c_amy_limits(void)
     mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_synths),
                       MP_OBJ_NEW_SMALL_INT(amy_global.config.max_synths));
     mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_slots),
-                      MP_OBJ_NEW_SMALL_INT(amy_global.config.max_sequencer_tags));
+                      MP_OBJ_NEW_SMALL_INT(BUS_SEQ_SLOTS));
     /* How many samples are in the ROM bank amy was BAKED with, which is
      * a build-time choice (-DGAMMA9001 picks the TR-808 set over amy's
      * tiny one) and not a config field. It is here because it is the

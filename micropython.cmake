@@ -62,7 +62,6 @@ set(AMY_SOURCES
     ${AMY_DIR}/src/filters.c
     ${AMY_DIR}/src/oscillators.c
     ${AMY_DIR}/src/transfer.c
-    ${AMY_DIR}/src/sequencer.c
     ${AMY_DIR}/src/pcm.c
     ${AMY_DIR}/src/log2_exp2.c
     ${AMY_DIR}/src/interp_partials.c

@@ -346,7 +346,6 @@ static bool web_amy_start(void)
      * "it worked on the desktop" means nothing. */
     c.max_oscs = 1024;
     c.max_voices = 192;
-    c.max_sequencer_tags = 1024;
 
     /* 16 FX buses -- bus 0 is the machine's shared default, 1..15 are
      * handed out per app by synth.py so each gets its own volume and
@@ -438,13 +437,12 @@ static mp_obj_t c_amy_audio_in(mp_obj_t on_in)
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(c_amy_audio_in_obj, c_amy_audio_in);
 
-/* What amy's own main_loop__em does, minus the CV globals this build has
- * no hardware for. tulip.py calls it once a frame. */
+/* tulip.py calls this once a frame. It used to run amy's sequencer tick
+ * hook for the page; amy has no sequencer now and ours (bus_seq.c) counts
+ * on the render thread, so there is nothing left to pump. Kept so the
+ * frame loop's call is harmless. */
 static mp_obj_t c_amy_pump(void)
 {
-    if (amy_running) {
-        sequencer_check_and_call_js_hook();
-    }
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_pump_obj, c_amy_pump);
@@ -535,7 +533,7 @@ static mp_obj_t c_amy_limits(void)
     mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_synths),
                       MP_OBJ_NEW_SMALL_INT(amy_global.config.max_synths));
     mp_obj_dict_store(d, MP_ROM_QSTR(MP_QSTR_slots),
-                      MP_OBJ_NEW_SMALL_INT(amy_global.config.max_sequencer_tags));
+                      MP_OBJ_NEW_SMALL_INT(BUS_SEQ_SLOTS));
     /* How many samples are in the ROM bank amy was BAKED with, which is
      * a build-time choice (-DGAMMA9001 picks the TR-808 set over amy's
      * tiny one) and not a config field. It is here because it is the

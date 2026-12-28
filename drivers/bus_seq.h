@@ -1,7 +1,5 @@
 /* bus_seq.h -- Tulip 2's sequencer: one per AMY bus.
  *
- * (Not sequencer.h: AMY has a header of that name on the same include path.)
- *
  * AMY plays a message at a time it is given and nothing more; repeating
  * patterns, tags, transport and tempo-per-pattern live here. There is one
  * sequencer for every AMY bus, each with its own tempo, transport and tick

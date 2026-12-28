@@ -142,7 +142,38 @@ static mp_obj_t c_amy_pcm_peaks(size_t n, const mp_obj_t *a)
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_pcm_peaks_obj, 4, 4, c_amy_pcm_peaks);
 
+/* AMY's own pair, for the amy package: amy.load_sample() and
+ * load_sample_bytes() make a preset and copy PCM into it through these, now
+ * that amy takes no sample over the wire. Their arguments are amy's, not the
+ * ones above, so they have their own names (amy_pcm_alloc, amy_pcm_write)
+ * and synth.py hands them to the package. */
+static mp_obj_t c_amy_capi_pcm_alloc(size_t n, const mp_obj_t *a)
+{
+    uint16_t preset = (uint16_t)mp_obj_get_int(a[0]);
+    uint32_t frames = (uint32_t)mp_obj_get_int(a[1]);
+    uint32_t rate = n > 2 ? (uint32_t)mp_obj_get_int(a[2]) : 44100u;
+    uint8_t channels = n > 3 ? (uint8_t)mp_obj_get_int(a[3]) : 1;
+    float note = n > 4 ? (float)mp_obj_get_float(a[4]) : 60.0f;
+    uint32_t loopstart = n > 5 ? (uint32_t)mp_obj_get_int(a[5]) : 0;
+    uint32_t loopend = n > 6 ? (uint32_t)mp_obj_get_int(a[6]) : 0;
+    return mp_obj_new_int(amy_pcm_alloc(preset, frames, rate, channels, note,
+                                        loopstart, loopend));
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_capi_pcm_alloc_obj, 2, 7, c_amy_capi_pcm_alloc);
+
+static mp_obj_t c_amy_capi_pcm_write(size_t n, const mp_obj_t *a)
+{
+    mp_buffer_info_t b;
+    mp_get_buffer_raise(a[0], &b, MP_BUFFER_READ);
+    uint16_t preset = (uint16_t)mp_obj_get_int(a[1]);
+    uint32_t at = n > 2 ? (uint32_t)mp_obj_get_int(a[2]) : 0;
+    return mp_obj_new_int(amy_pcm_write((const uint8_t *)b.buf, (uint32_t)b.len, preset, at));
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_capi_pcm_write_obj, 2, 3, c_amy_capi_pcm_write);
+
 #define PCM_MEM_TABLE_ENTRIES \
+    {MP_ROM_QSTR(MP_QSTR_amy_pcm_alloc), MP_ROM_PTR(&c_amy_capi_pcm_alloc_obj)}, \
+    {MP_ROM_QSTR(MP_QSTR_amy_pcm_write), MP_ROM_PTR(&c_amy_capi_pcm_write_obj)}, \
     {MP_ROM_QSTR(MP_QSTR_pcm_alloc), MP_ROM_PTR(&c_amy_pcm_alloc_obj)}, \
     {MP_ROM_QSTR(MP_QSTR_pcm_write), MP_ROM_PTR(&c_amy_pcm_write_obj)}, \
     {MP_ROM_QSTR(MP_QSTR_pcm_slice), MP_ROM_PTR(&c_amy_pcm_slice_obj)}, \

@@ -1199,7 +1199,7 @@ WEB_CFLAGS_EXTRA := -std=gnu11 -Wno-macro-redefined -Wno-gnu-folding-constant \
 AMY_WEB_LIB := build/libamy_web.a
 AMY_WEB_SRC := $(addprefix $(AMY)/src/, amy.c api.c algorithms.c custom.c \
 	patches.c instrument.c amy_midi.c parse.c delay.c envelope.c \
-	filters.c oscillators.c transfer.c sequencer.c pcm.c log2_exp2.c \
+	filters.c oscillators.c transfer.c pcm.c log2_exp2.c \
 	interp_partials.c midi_mappings.c cv_trigger.c note_output.c libminiaudio-audio.c)
 
 # ...and the Gamma 9001 drum banks, LINKED IN, which is what amy's own

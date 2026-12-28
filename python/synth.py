@@ -158,6 +158,18 @@ try:
     import c_amy
     import c_bus
     import amy
+    # The sequencer is Tulip's (drivers/bus_seq.c), not AMY's, and so are its
+    # wire codes. Teach amy.send() the keywords; ticks leads the message, as
+    # it schedules everything after it. Keep in step with HOST_LEADING and
+    # HOST_CODES in tools/gen_amy_kwmap.py, the C copy of the map.
+    amy.add_wire_codes([("ticks", "HL")], leading=True)
+    amy.add_wire_codes([("sequencer_run", "zYI")])
+    # amy.load_sample() copies PCM into AMY through its C API. The package
+    # finds that by name in c_amy, but c_amy.pcm_alloc / pcm_write are
+    # Tulip's own (drivers/pcm_mem.h) and take other arguments, so hand it
+    # AMY's pair.
+    amy._pcm_alloc = c_amy.amy_pcm_alloc
+    amy._pcm_write = c_amy.amy_pcm_write
 finally:
     if not _tulip_claimed:
         del sys.modules["tulip"]
@@ -2206,10 +2218,10 @@ class Seq(_Alloc):
 # line being improvised. `Seq` answers "play this pattern"; this answers
 # "ask me what to play, in time, for ever".
 #
-# WHY THERE IS NO C IN IT, since amy offers some and the obvious move is
-# to take it. `amy_external_sequencer_hook` exists (amy.h) and fires per
-# tick — from `sequencer_process_tick`, inside `sequencer_check_and_fill`,
-# inside `amy_execute_deltas`, which is THE RENDER PATH. MicroPython is
+# WHY THERE IS NO C IN IT, though the sequencer is ours now and the
+# obvious move is a callback from it. The sequencer (drivers/bus_seq.c)
+# counts ticks in `seq_block_start`, amy's block-start hook, which is THE
+# RENDER PATH. MicroPython is
 # not reentrant, so nothing there may touch the VM: it would have to be a
 # ring in C drained from the host tick, midi_q.h's shape. And having done
 # that, what the drain knows is "the tick count is now N" — which is

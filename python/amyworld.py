@@ -16,7 +16,7 @@ WHAT MAKES A SKETCH RUN HERE IS FOUR THINGS, and each is a decision:
   `loop()` once per 6 ticks elapsed. That is the same clock the notes are
   on, so a sketch stays in time with anything else the machine is
   playing, and it also means **Stop really stops it**: the tick counter
-  only advances while the transport runs (amy's `sequencer_check_and_fill`),
+  only advances while the transport runs (bus_seq.c's `seq_block_start`),
   so a stopped sequencer is a stopped sketch with nothing here to
   arrange. Falling behind SKIPS rather than bursting — a frame that took
   200 ms must not then fire three loops back to back.

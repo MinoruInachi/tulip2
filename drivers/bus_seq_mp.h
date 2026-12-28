@@ -31,6 +31,9 @@
 /* What amy's own table held (1024 tags + 256 untagged), rounded up. An
  * event is 24 bytes and its wire string. */
 #define BUS_SEQ_MAX_EVENTS 2048
+/* How many tags synth.py's Seq blocks are handed out of (c_amy.limits()
+ * "slots"). A tag is only a label here, so this bounds nothing in C. */
+#define BUS_SEQ_SLOTS 1024
 
 static void bus_seq_install(amy_config_t *c)
 {
