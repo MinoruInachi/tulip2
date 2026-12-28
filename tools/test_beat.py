@@ -88,10 +88,13 @@ host(app.choose, "REPL")
 was = app.board.val("ec_time")
 host(app.set_sync, 1)
 host(app.set_lead, True)
-check("nothing playing: it listens, and changes nothing",
+drive(2.6)
+check("nothing playing: it says so, and changes nothing",
       app.board.val("ec_time") == was and synth.tempo() == 108.0
-      and app.bpm_say == "--- BPM")
+      and app.bpm_say == "no audio..." and app.row == "free", app.bpm_say)
 t = audiofile.play("b.wav", loop=True)
+drive(0.5)
+check("something is: it is listening", app.bpm_say == "listening...", app.bpm_say)
 home.present()                          # and rack goes on in the background
 sent = []
 real = synth._send
@@ -129,8 +132,7 @@ check("the sequencer is on the kick, not the hat", abs(off) < 45, off)
 check("...at its tempo", abs(synth.tempo() - BPM) < 0.5, synth.tempo())
 del sent[:]
 drive(6)
-check("and it stays there: no hunting", len(sent) <= 2
-      and all(abs(v - BPM) < 0.015 * BPM for v in sent), sent)
+check("and it stays there: no hunting", all(abs(v - BPM) < 0.006 * BPM for v in sent), sent)
 synth._send = real
 
 app.ui.present()
@@ -180,16 +182,13 @@ synth.owner(prev)
 app.refresh()
 host(app.choose, "game")
 drive(0.5)
-check("one of its own: its tempo is known at once", app.bpm_say == "132.0 BPM"
-      and app.said == "has a sequencer of its own", (app.bpm_say, app.said))
+check("one of its own: its row, and its tempo at once",
+      app.row == "own" and app.bpm_say == "132.0 BPM", (app.row, app.bpm_say))
 host(app.set_lead, True)
-drive(12)
-off = (synth.seq_tick() / 1.0 - synth.downbeat_tick() - g.sequencer.tick()) % 48
-check("...and the common one can be put on its beat", synth.tempo() == 132
-      and min(off, 48 - off) <= 4, (synth.tempo(), off))
-host(app.choose, "REPL")
-host(app.set_lead, True)            # the song again, for what follows
+check("...and it does not lead", app.lead is None)
 g.release()
+host(app.choose, "REPL")
+host(app.set_lead, True)
 drive(4)
 
 # an app on the sequencer: its tempo is known, and it cannot lead
@@ -206,9 +205,32 @@ drive(0.5)
 want = 60000.0 / app.seq_bpm
 check("an app on the synced sequencer has its tempo",
       abs(app.board.val("ec_time") - want) < 8, (want, app.board.val("ec_time")))
-check("...and says so", app.bpm_say == "%.1f BPM" % synth.tempo(), app.bpm_say)
+check("...and says so", app.row == "common"
+      and app.bpm_say == "%.1f BPM" % synth.tempo(), app.bpm_say)
 host(app.set_lead, True)
 check("...and cannot lead it", app.lead is None and not app.lead_box.value)
+synth.tempo(97.2)
+host(app._stepped(1), True)
+a1 = synth.tempo()
+host(app._stepped(1), True)
+a2 = synth.tempo()
+host(app._stepped(-1), True)
+check("- and + go by halves", (a1, a2, synth.tempo()) == (97.5, 98.0, 97.5)
+      and app.bpm_say == "97.5 BPM", (a1, a2, synth.tempo(), app.bpm_say))
+host(app.choose, "REPL")
+host(app.set_lead, True)
+host(app.choose, "drums")
+host(app._stepped(1), True)
+drive(1)
+check("...and whatever led it lets go", app.lead is None and synth.tempo() == 98.0,
+      (app.lead, synth.tempo()))
+# a finger on +, where it is drawn
+_g, out = app.rows["common"]
+x, y = _g.x_pos + out.x_pos + out.w + 12 + 60 + 40, _g.y_pos + 14
+for ph in (0, 2):
+    surfer._touch(x, y, ph)
+    drive(0.1)
+check("...by hand as well", synth.tempo() == 98.5, (synth.tempo(), x, y))
 now = synth.tempo()
 app.ui.quit()
 drive(0.4)

@@ -31,8 +31,8 @@ use it. The echo's time can follow it, as the note picked beside its
 knobs, on as many buses as you like. And ONE bus can lead the sequencer:
 gamma9001, tb303 and the rest then play at its tempo and on its beat. An
 app that plays from the sequencer has the sequencer's tempo and needs no
-listening to, and cannot lead it. One with a sequencer of its own, parallax
-say, needs no listening to either, and can.
+listening to; - and + change it. One with a sequencer of its own, parallax
+say, keeps to that, and neither of them can lead.
 
 The knobs are surfer's, one per parameter, each with its name above
 and its value under it, retitled as it moves (a label's text can
@@ -153,6 +153,7 @@ EFFECTS = (
 )
 
 
+QUIET = 10             # looks, five a second, before it is not just a rest
 NOTES = ("1/4", "1/8", "1/16", "1/32")      # a beat is a 1/4
 ECHO_MAX = 1360         # ms the delay line holds: a 1/4 note at 44 BPM
 
@@ -181,6 +182,7 @@ class Board:
         self.times = 1.0                # /2 and x2: ours, on what is heard
         self.ms = None                  # ...which is this
         self.heard = False              # somebody wants its beat
+        self.quiet = 0                  # looks in a row there was no sound
         self.guess = self.sure = self.known = 0
         self.tap = self.wet = self.dry = None
 
@@ -226,14 +228,15 @@ class Board:
         song can be anything."""
         s = self.sequencer()
         if s is not None:
-            return s.tempo() * (1 if s is synth.common else self.times)
-        _n, bpm, conf = self.beat()[:3]
+            return s.tempo()
+        _n, bpm, conf, _l, _x, _o, level, _t = self.beat()
+        self.quiet = 0 if level > 0.0005 else self.quiet + 1
         if bpm and abs(bpm - self.guess) < 0.02 * bpm:
             self.sure += 1
         else:
             self.sure = 0
         self.guess = bpm
-        if not bpm:
+        if not bpm or self.quiet >= QUIET:
             self.known = 0
         elif self.sure >= (9 if conf > 0.35 else 25):
             self.known = bpm
@@ -443,6 +446,8 @@ class Rack(ui.App):
         note_y = top + plate_h + PAD
         self.sum = surfer.label("", PAD, note_y + 4, C_DIM, ui.FONT_MID)
         self.ui.add(self.sum)
+        self.note = surfer.label("", PAD + 12 + MENU_W + 20, PAD + 60, C_WARN, ui.FONT_SMALL)
+        self.ui.add(self.note)
         # Where the host has a microphone, turning it on is the host's: the
         # checkbox under the web page's window, the Devices menu on a mac.
         # Off, the input is silence.
@@ -470,25 +475,7 @@ class Rack(ui.App):
         self.seq_met = False
         self.ui.add(surfer.rect(PAD, PAD, W - 2 * PAD, TOP_H, C_PLATE))
         self.ui.add(surfer.rect(PAD, PAD, W - 2 * PAD, 4, C_HEAD))
-        y = PAD + 82
-        self.lead_box = surfer.checkbox(PAD + 12, y)
-        self.lead_box.callback = self.set_lead
-        self.ui.add(self.lead_box)
-        lab = surfer.label("sync this bus's tempo to sequencer", PAD + 50, y + 4,
-                           C_INK, ui.FONT_MID)
-        self.ui.add(lab)
-        x = PAD + 50 + lab.w + 24
-        self.bpm_out = surfer.label("000.0 BPM", x, y - 3, C_HEAD, ui.FONT_BIG)
-        self.ui.add(self.bpm_out)
-        x += self.bpm_out.w + 16
-        self.bpm_say = None
-        for text, by in (("/2", 0.5), ("x2", 2.0)):
-            b = surfer.button(x, y - 6, 52, 40, text)
-            b.callback = self._timesed(by)
-            self.ui.add(b)
-            x += 60
-        self.note = surfer.label("", x + 12, y + 7, C_WARN, ui.FONT_SMALL)
-        self.ui.add(self.note)
+        self.build_tempo(PAD + 82)
 
         self.mains = {}
         x = W - PAD - 12 - 2 * (BIG + 24) + 12
@@ -504,6 +491,41 @@ class Rack(ui.App):
         x = PAD + 12 + MENU_W + 20
         self.vu = vumeter.Meter(self.ui, x, PAD + 14,
                                 W - PAD - 12 - 2 * (BIG + 24) - 8 - x, C_PLATE, C_DIM)
+
+    def build_tempo(self, y):
+        """The row about tempo. Which of the three it is depends on what the
+        bus plays from: nothing we know of, so it is listened to, the common
+        sequencer, or one of its own."""
+        self.rows = {}
+        self.row = self.bpm_say = None
+        for kind, text, wide in (
+                ("free", "use this bus's tempo for the common sequencer:", "000.0 BPM"),
+                ("common", "Bus synced to common sequencer:", "000.0 BPM"),
+                ("own", "Bus synced to their own sequencer:", "000.0 BPM")):
+            g = surfer.group(PAD + 12, y)
+            x = 0
+            if kind == "free":
+                self.lead_box = surfer.checkbox(0, 0)
+                self.lead_box.callback = self.set_lead
+                g.add(self.lead_box)
+                x = 38
+            lab = surfer.label(text, x, 4, C_INK, ui.FONT_MID)
+            g.add(lab)
+            x += lab.w + 16
+            out = surfer.label(wide, x, -3, C_HEAD, ui.FONT_BIG)
+            g.add(out)
+            x += out.w + 12
+            out.set_text("")
+            for t, cb in {"free": (("/2", self._timesed(0.5)), ("x2", self._timesed(2.0))),
+                          "common": (("-", self._stepped(-1)), ("+", self._stepped(1)))
+                          }.get(kind, ()):
+                b = surfer.button(x, -6, 52, 40, t)
+                b.callback = cb
+                g.add(b)
+                x += 60
+            g.hidden = True
+            self.ui.add(g)
+            self.rows[kind] = (g, out)
 
     def build_sync(self, x, y):
         """The notes the echo's time can be, beside its knobs. The one that
@@ -587,6 +609,7 @@ class Rack(ui.App):
             try:
                 b.listen(need or (self.shown and name == self.source))
             except ValueError:
+                b.heard = False         # there was no Tap to be had
                 if need:
                     raise               # else it is a readout that is missing
 
@@ -615,8 +638,8 @@ class Rack(ui.App):
 
     def set_lead(self, on):
         """This bus leads the sequencer, or nothing does."""
-        if on and self.board.sequenced():
-            on = False                  # it would be following itself
+        if on and self.board.sequencer() is not None:
+            on = False                  # it has a tempo, and is not asked
         self.lead = [self.source] if on else None
         self._lost()
         try:
@@ -630,20 +653,34 @@ class Rack(ui.App):
         """The sequencer starts again at finding the beat."""
         if self.seq_push:
             synth.tempo(synth.tempo())  # no longer pushed
-        self.seq_bpm = self.seq_far = 0
+        self.seq_bpm = self.seq_far = self.seq_err = 0
         self.seq_push = 0.0
         self.seq_met = False
 
     def _timesed(self, by):
         def cb(_on):
             b = self.board
-            if b.sequenced() or not 0.25 <= b.times * by <= 4:
+            if b.sequencer() is not None or not 0.25 <= b.times * by <= 4:
                 return
             b.times *= by
             b.ms = None
             if self.lead == [self.source]:
                 self._lost()
             self.follow()
+            self.show()
+        return cb
+
+    def _stepped(self, way):
+        """The common tempo to the next half BPM. Whatever was leading it
+        has let go: this is somebody saying what it should be."""
+        def cb(_on):
+            half = synth.tempo() * 2
+            half = math.floor(half + 0.01) + 1 if way > 0 else math.ceil(half - 0.01) - 1
+            if self.lead:
+                self.lead = None
+                self._lost()
+                self._hear()
+            synth.tempo(max(40.0, min(240.0, half / 2)))
             self.show()
         return cb
 
@@ -664,21 +701,13 @@ class Rack(ui.App):
 
     def _lead(self, b):
         """The sequencer at this board's tempo, exactly, and on its beat.
-        When the two are apart it runs a little fast or slow until they
-        meet, and then at the tempo again: 4% to begin with, and 1% after,
-        which nobody hears. A steady push and not a servo, because a
-        song's beat is never quite sure and following it can be heard."""
-        s = b.sequencer()
-        if s is synth.common:
+        When they do not agree yet it runs 4% fast or slow until they do.
+        After that it is held there, by so little that nobody hears it: half
+        a percent at most, and a hundredth is usual."""
+        if b.sequencer() is not None:
             return
-        if s is not None:               # one of its own: nothing to guess
-            heard = known = s.tempo()
-            gone = (s.tick() + 0.5 - s.downbeat_tick()) % 48
-            left = (48 - gone) / 48.0 * 60000.0 / heard
-        else:
-            _n, heard, _c, _last, nxt, _o, _l, now = b.beat()
-            known, left = b.known, nxt - now
-        bpm = known * b.times
+        _n, heard, _c, _last, nxt, _o, _l, now = b.beat()
+        bpm = b.known * b.times
         if not bpm:
             return
         if not self.seq_bpm or abs(bpm - self.seq_bpm) > 0.001 * bpm:
@@ -687,25 +716,28 @@ class Rack(ui.App):
         push = self.seq_push
         beat = 60000.0 / bpm
         at = (synth.seq_tick() + 0.5 - synth.downbeat_tick()) % 48
-        off = left - (48 - at) / 48.0 * beat     # ms we are early
+        off = (nxt - now) - (48 - at) / 48.0 * beat     # ms we are early
         # at half the tempo heard, every other beat of it is ours, and
         # either will do
         lap = min(beat, beat * b.times)
         off = (off + lap / 2) % lap - lap / 2
-        if push:
-            if (off < 5 if push < 0 else off > -5) or abs(off) > lap * 0.48:  # there, or past it
-                push = 0.0
-                self.seq_far = 0
-                self.seq_met = True
-        elif abs(heard * b.times - bpm) > 0.01 * bpm:
-            self.seq_far = 0            # that is another tempo's beat
-        elif abs(off) > 20:
-            self.seq_far += 1
-            if self.seq_far >= 5:                       # a second of it
-                push = (0.01 if self.seq_met else 0.04) * (-1 if off > 0 else 1)
+        if abs(heard * b.times - bpm) > 0.01 * bpm:
+            pass                        # that is another tempo's beat
+        elif not self.seq_met:
+            if abs(off) < 6 or push * off > 0:          # there, or past it
+                self.seq_met, self.seq_err, push = True, 0.0, 0.0
+            elif not push:
+                push = -0.04 if off > 0 else 0.04
         else:
-            self.seq_far = 0
-            self.seq_met = True
+            # a tick is 10 ms and so is a look at it: go by several
+            self.seq_err += 0.15 * (off - self.seq_err)
+            self.seq_far = self.seq_far + 1 if abs(off) > 60 else 0
+            e = self.seq_err
+            push = 0.0 if abs(e) < 2 else max(-0.005, min(0.005, -e / 4000.0))
+            if abs(push - self.seq_push) < 0.0003 and push:
+                push = self.seq_push
+            if self.seq_far >= 10:                      # two seconds of it
+                self.seq_far, self.seq_met, push = 0, False, 0.0
         if push != self.seq_push or synth.tempo() != bpm:
             self.seq_push = push
             synth.tempo(bpm, push)
@@ -718,11 +750,21 @@ class Rack(ui.App):
             self.knobs["ec_time"].value = max(0.0, min(1.0, (ms - 20.0) / 723.0))
 
     def _bpm_text(self):
-        bpm = self.board.bpm() if self.board.heard or self.board.sequencer() else 0
-        say = "%.1f BPM" % bpm if bpm else "--- BPM"
+        b = self.board
+        q = b.sequencer()
+        row = "free" if q is None else "common" if q is synth.common else "own"
+        bpm = q.tempo() if q else b.known * b.times
+        if bpm:
+            say = "%.1f BPM" % bpm
+        else:
+            say = "listening..." if b.heard and b.quiet < QUIET else "no audio..."
+        if row != self.row:
+            for kind, (g, _out) in self.rows.items():
+                g.hidden = kind != row
+            self.row, self.bpm_say = row, None
         if say != self.bpm_say:
             self.bpm_say = say
-            self.bpm_out.set_text(say)
+            self.rows[row][1].set_text(say)
 
     def tick(self, effect, on):
         """Switch one effect on or off, for the board on the glass."""
@@ -772,16 +814,11 @@ class Rack(ui.App):
         at = names.index(self.source)
         if self.menu.value != at:
             self.menu.value = at
-        if self.source is None:
-            say = self.about
-        elif self.source not in live:
-            say = "not making any sound now"
-        elif self.board.sequenced():
-            say = "plays from the sequencer"
-        elif self.board.sequencer() is not None:
-            say = "has a sequencer of its own"
-        else:
-            say = ""
+        if self.source is not None and self.source not in live:
+            self.board.quiet = QUIET    # it is not there to be heard
+            self.board.known = 0
+            self._bpm_text()
+        say = self.about if self.source is None else ""
         if say != self.said:
             self.said = say
             self.note.set_text(say)

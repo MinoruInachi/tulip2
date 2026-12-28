@@ -106,18 +106,17 @@ static void tap_grab(void)
  * microphone on a desktop and in a browser. An onset lands in it one block
  * after it lands in the input. */
 static bt_t bt_in;
+static bt_ear bt_in_ear;
 
 static void bt_in_block(void)
 {
     if (!bt_in.on || amy_in_block == NULL)
         return;
     const int16_t *in = amy_in_block;
-    float acc = 0;
-    for (int i = 0; i < AMY_BLOCK_SIZE * AMY_NCHANS; i++) {
-        float v = (float)in[i] * (1.0f / 32768.0f);
-        acc += v * v;
-    }
-    bt_block(&bt_in, acc);
+    bt_sum sum = {0, 0, 0};
+    for (int i = 0; i < AMY_BLOCK_SIZE * AMY_NCHANS; i += AMY_NCHANS)
+        bt_hear(&sum, &bt_in_ear, (float)(in[i] + in[i + AMY_NCHANS - 1]) * (0.5f / 32768.0f));
+    bt_block(&bt_in, &sum);
 }
 
 static void tap_block_done(void)

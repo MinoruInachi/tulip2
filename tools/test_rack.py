@@ -281,7 +281,7 @@ shut(True)
 tone.ui.quit()
 drive(0.6)
 check("an app that quit stays chosen", app.names[-1] == "tone"
-      and "not making" in app.said, (app.names, app.said))
+      and app.bpm_say == "no audio...", (app.names, app.bpm_say))
 tone = Tone()
 tone.present()
 check("...and is taken when it comes back", level() < plain / 20)

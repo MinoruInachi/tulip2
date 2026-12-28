@@ -1,13 +1,14 @@
 /* A beat tracker, as many as are wanted: c_amy.beat() has one on the audio
  * input (audio_tap.h) and c_bus.beat() one per tapped app (bus_tap.c).
  *
- * The caller adds up the squares of a block's samples, 1.0 being full
- * scale, and hands them to bt_block() on the audio thread, once a block.
+ * The caller gives a block's samples to bt_hear(), 1.0 being full scale,
+ * and what they add up to to bt_block() on the audio thread, once a block.
  * Three stages:
  *
  *   ONSETS   blocks are summed into ~9 ms FRAMES (441 samples' worth);
- *            each frame's RMS against the last gives a half-wave
- *            rectified onset strength (the ODF), and an onset is an ODF
+ *            each frame's loudness against the last, in dB and in the
+ *            treble as well as the whole, gives a half-wave rectified
+ *            onset strength (the ODF), and an onset is an ODF
  *            value well above its own running mean, at least 100 ms
  *            after the previous one.
  *   TEMPO    every ~half second the last ~5.6 s of ODF is autocorrelated
@@ -19,10 +20,17 @@
  *            has to keep winning for three seconds first: a quiet bar of
  *            any song looks like another tempo. A FEW LAGS A FRAME, over
  *            a copy of the ODF: all of them at once is longer than a block.
+ *   FIT      which is good to a third of a percent, and a third of a
+ *            percent is a drum machine a sixteenth out in half a minute.
+ *            So each half second is also kept as where in the beat its
+ *            onsets fell (a phasor, and two harmonics), up to 71 s of them,
+ *            and the tempo is the one that lines them all up: good to
+ *            0.02 BPM on a record. When the latest stop agreeing with the rest
+ *            the rest is dropped, so a drummer who speeds up is followed.
  *   PHASE    a beat grid at that period, running free. Every frame's ODF
  *            is added to a histogram of where in the beat it fell, with a
  *            memory of BT_MEMORY_S, and the grid is kept on its peak: the
- *            kick and not the hats between, and the beat and not the stab
+ *            kick and not the hats between (the bass counts for more), and the beat and not the stab
  *            before it. It creeps with the peak; it jumps only to one
  *            that has been clearly stronger for BT_JUMP passes. (Nudging
  *            it with each onset was right for a drum loop, and on a real
@@ -59,14 +67,40 @@
 #define BT_LAGS          256
 #define BT_BINS          64                  /* places in a beat */
 #define BT_MEMORY_S      20.0f
+#define BT_BASS          0.5f                /* against the rest, in which is the beat */
 #define BT_JUMP          10                  /* passes, half a second each */
+#define BT_CHUNKS        128                 /* half seconds kept for the fit */
+#define BT_TRIES         BT_TEMPO_EVERY      /* tempos tried, one a frame */
+#define BT_STEP          0.0005f             /* ...this far apart, beats a chunk */
+#define BT_MOVED         0.002f              /* beats a chunk: a fifth of a percent */
+#define BT_SPANS         4                   /* the last 16, 32, 64, 128 of them */
+#define BT_CHUNK_MS      (BT_TEMPO_EVERY * BT_FRAME_MS)
+
+/* What a block is told by: its squares, those of each sample less the one
+ * before (mostly the treble), and those under about 120 Hz. */
+typedef struct { float all, top, low; } bt_sum;
+typedef struct { float prev, lp, lp2; } bt_ear;     /* one for each source */
+
+static inline void bt_hear(bt_sum *s, bt_ear *e, float x)
+{
+    float d = x - e->prev;
+    e->prev = x;
+    e->lp += (6.2831853f * 120.0f / AMY_SAMPLE_RATE) * (x - e->lp);
+    e->lp2 += (6.2831853f * 120.0f / AMY_SAMPLE_RATE) * (e->lp - e->lp2);
+    s->all += x * x;
+    s->top += d * d;
+    s->low += e->lp2 * e->lp2;
+}
 
 typedef struct {
     float odf[BT_FRAMES];                    /* the ring */
+    float beat[BT_FRAMES];                   /* the same with the bass in it */
     float lin[BT_FRAMES];                    /* ...oldest first, mean off */
     float ac[BT_LAGS];
     float hist[BT_BINS];
     float roll[BT_BINS];
+    float ph[BT_CHUNKS][6];                  /* re, im of harmonics 1, 2, 4 */
+    float fit[BT_SPANS][BT_TRIES];
 } bt_mem;
 
 typedef struct {
@@ -74,17 +108,25 @@ typedef struct {
     volatile bool     on;
     volatile uint32_t asked_ms;              /* amy_sysclock() at the last ask */
     uint16_t w;                              /* next ODF slot */
-    float    acc;                            /* sum of squares this frame */
+    bt_sum   acc;                            /* this frame's */
     uint8_t  blk;                            /* blocks into this frame */
-    float    rms_prev, odf_mean;
+    float    prev[3];                        /* the last one's, as loudness */
+    float    odf_mean;
     uint32_t frames;
     int      lag, lmin, lmax;                /* the pass; lag > lmax, none */
     float    e0;
-    uint32_t pass_ms;                        /* when the copy was taken */
     uint8_t  jump;                           /* passes another place has won */
     uint8_t  rival;                          /* passes another tempo has won */
     uint8_t  agreed;                         /* passes that agreed, up to 20 */
     float    rival_ms;
+    float    ref_ms;                         /* the period the phasors are at */
+    uint32_t ref_at;                         /* ...counted from here */
+    uint16_t chunks, cw;                     /* how many, and the next one */
+    float    sum[6];                         /* the one being made */
+    float    fit_ms;                         /* what they say, 0 for nothing yet */
+    float    mid_c, mid_s;                   /* bt_middle()'s */
+    uint8_t  lost;                           /* passes with no best tempo */
+    int8_t   unlike;                         /* passes the latest were to one side */
     int8_t   off;                            /* sure passes to one side of us */
     uint32_t shift_ms;                       /* when the grid last crept */
     uint32_t last_onset_ms;
@@ -134,15 +176,19 @@ static inline void bt_pass_start(bt_t *b)
     for (int i = 0; i < BT_FRAMES; i++)
         mean += m->odf[i];
     mean /= BT_FRAMES;
+    /* each with its neighbours: an onset is one frame wide, and a beat that
+     * is not a whole number of them would lose to one that is */
+    float last = 0, d = m->odf[b->w] - mean;
     for (int i = 0; i < BT_FRAMES; i++) {
-        float d = m->odf[(b->w + i) % BT_FRAMES] - mean;
-        m->lin[i] = d;
-        e0 += d * d;
+        float next = i < BT_FRAMES - 1 ? m->odf[(b->w + i + 1) % BT_FRAMES] - mean : 0;
+        m->lin[i] = 0.25f * last + 0.5f * d + 0.25f * next;
+        e0 += m->lin[i] * m->lin[i];
+        last = d;
+        d = next;
     }
     if (e0 < 1e-9f)
         return;
     b->e0 = e0;
-    b->pass_ms = amy_sysclock();
     b->lmin = (int)(250.0f / BT_FRAME_MS);
     b->lmax = (int)(1500.0f / BT_FRAME_MS);
     if (b->lmax > BT_LAGS - 1)
@@ -163,12 +209,30 @@ static inline void bt_shift(bt_t *b, int bins)
 static inline float bt_bin(const bt_t *b, int i)
 {
     const float *h = b->m->hist;
-    return h[(i + BT_BINS - 1) % BT_BINS] + 2.0f * h[i % BT_BINS]
-        + h[(i + 1) % BT_BINS];
+    float a = 6.2831853f * (float)i / BT_BINS;
+    float near = 0.5f + 0.5f * (cosf(a) * b->mid_c + sinf(a) * b->mid_s);
+    return (h[(i + BT_BINS - 1) % BT_BINS] + 2.0f * h[i % BT_BINS]
+            + h[(i + 1) % BT_BINS]) * (0.25f + 0.75f * near);
 }
 
-static inline int bt_peak(const bt_t *b)
+/* The middle of everything in the beat. A peak near it counts for more: the
+ * loudest one can be a stab that is always a sixteenth ahead of the drums. */
+static inline void bt_middle(bt_t *b)
 {
+    float c = 0, s = 0;
+    for (int i = 0; i < BT_BINS; i++) {
+        float a = 6.2831853f * (float)i / BT_BINS;
+        c += b->m->hist[i] * cosf(a);
+        s += b->m->hist[i] * sinf(a);
+    }
+    float r = sqrtf(c * c + s * s);
+    b->mid_c = r > 0 ? c / r : 0;
+    b->mid_s = r > 0 ? s / r : 0;
+}
+
+static inline int bt_peak(bt_t *b)
+{
+    bt_middle(b);
     int top = 0;
     for (int i = 1; i < BT_BINS; i++)
         if (bt_bin(b, i) > bt_bin(b, top))
@@ -185,23 +249,133 @@ static inline void bt_note(bt_t *b, float at, float v)
     b->m->hist[(int)(p * BT_BINS + 0.5f) % BT_BINS] += v;
 }
 
+static inline void bt_fit_from(bt_t *b, uint32_t now)
+{
+    b->ref_ms = b->period_ms;
+    b->ref_at = now;
+    b->chunks = b->cw = 0;
+    b->unlike = b->lost = 0;
+    b->fit_ms = 0;
+    memset(b->sum, 0, sizeof b->sum);
+    memset(b->m->fit, 0, sizeof b->m->fit);
+}
+
+/* One frame's onset into the half second being made. */
+static inline void bt_fit_note(bt_t *b, uint32_t now, float v)
+{
+    float p = fmodf((float)(now - b->ref_at) - 0.5f * BT_FRAME_MS, b->ref_ms) / b->ref_ms;
+    float c = cosf(6.2831853f * p), s = sinf(6.2831853f * p);
+    for (int h = 0; h < 3; h++) {
+        b->sum[2 * h] += v * c;
+        b->sum[2 * h + 1] += v * s;
+        float c2 = c * c - s * s;           /* the angle doubled */
+        s = 2.0f * c * s;
+        c = c2;
+    }
+}
+
+/* One tempo tried on everything kept, newest first. */
+static inline void bt_fit_try(bt_t *b, int i)
+{
+    /* a faster song's beats come earlier in ours the later they are, so
+     * going back in time they come later: turn them the other way */
+    float a = -6.2831853f * BT_STEP * (float)(i - BT_TRIES / 2);
+    float dc[3], ds[3], c[3] = {1, 1, 1}, s[3] = {0, 0, 0}, sum[6] = {0};
+    for (int h = 0; h < 3; h++) {
+        dc[h] = cosf(a * (float)(1 << h));
+        ds[h] = sinf(a * (float)(1 << h));
+    }
+    int span = 0;
+    for (int n = 0; n < b->chunks; n++) {
+        const float *p = b->m->ph[(b->cw + BT_CHUNKS - 1 - n) % BT_CHUNKS];
+        for (int h = 0; h < 3; h++) {
+            sum[2 * h] += p[2 * h] * c[h] - p[2 * h + 1] * s[h];
+            sum[2 * h + 1] += p[2 * h] * s[h] + p[2 * h + 1] * c[h];
+            float c1 = c[h] * dc[h] - s[h] * ds[h];
+            s[h] = c[h] * ds[h] + s[h] * dc[h];
+            c[h] = c1;
+        }
+        if (n + 1 == 16 << span) {
+            float t = 0;
+            for (int h = 0; h < 3; h++)
+                t += sqrtf(sum[2 * h] * sum[2 * h] + sum[2 * h + 1] * sum[2 * h + 1]);
+            b->m->fit[span++][i] = t;
+        }
+    }
+}
+
+/* What a span says, in beats a chunk off the reference. False if its best is
+ * at the end of what was tried, or there is none. */
+static inline bool bt_fit_top(const bt_t *b, int k, float *x)
+{
+    const float *f = b->m->fit[k];
+    int top = 0;
+    for (int i = 1; i < BT_TRIES; i++)
+        if (f[i] > f[top])
+            top = i;
+    if (f[top] <= 0 || top == 0 || top == BT_TRIES - 1)
+        return false;
+    *x = BT_STEP * ((float)(top - BT_TRIES / 2) + bt_top(f[top - 1], f[top], f[top + 1]));
+    return true;
+}
+
+/* Once all are tried: the period that lines up everything kept. The last 16
+ * seconds have to say much the same; five seconds of their being faster, or
+ * slower, is a tempo that is moving, and it starts again from there. So it
+ * does when the tempo has gone further than what is tried. */
+static inline void bt_fit_done(bt_t *b, uint32_t now)
+{
+    int k = BT_SPANS - 1;
+    float x, y;
+    while (k > 0 && b->chunks < 16 << k)
+        k--;
+    if (b->chunks < 32)
+        return;
+    if (!bt_fit_top(b, k, &x)) {
+        if (++b->lost >= 5)
+            bt_fit_from(b, now);
+        return;
+    }
+    b->lost = 0;
+    if (k > 1 && bt_fit_top(b, 1, &y)) {
+        if (fabsf(y - x) < BT_MOVED)
+            b->unlike = 0;
+        else if ((y > x) != (b->unlike > 0))
+            b->unlike = y > x ? 1 : -1;
+        else
+            b->unlike += y > x ? 1 : -1;
+        if (b->unlike >= 10 || b->unlike <= -10) {
+            b->period_ms = BT_CHUNK_MS / (BT_CHUNK_MS / b->ref_ms + y);
+            bt_fit_from(b, now);
+            return;
+        }
+    }
+    b->fit_ms = BT_CHUNK_MS / (BT_CHUNK_MS / b->ref_ms + x);
+}
+
 /* A new tempo: a new grid, from what is in the window. */
 static inline void bt_new_grid(bt_t *b, uint32_t now)
 {
     memset(b->m->hist, 0, sizeof b->m->hist);
     b->jump = 0;
     b->next_ms = (float)now + b->period_ms;
+    float mean = 0;
     for (int i = 0; i < BT_FRAMES; i++)
-        if (b->m->lin[i] > 0)
-            bt_note(b, (float)b->pass_ms - ((float)(BT_FRAMES - 1 - i) + 0.5f) * BT_FRAME_MS,
-                    b->m->lin[i]);
+        mean += b->m->beat[i] / BT_FRAMES;
+    for (int i = 0; i < BT_FRAMES; i++) {
+        float v = b->m->beat[(b->w + i) % BT_FRAMES] - mean;
+        if (v > 0)
+            bt_note(b, (float)now - ((float)(BT_FRAMES - 1 - i) + 0.5f) * BT_FRAME_MS,
+                    v / (b->odf_mean + 0.02f));
+    }
     bt_shift(b, bt_peak(b));
+    bt_fit_from(b, now);
     while (b->next_ms <= (float)now)
         b->next_ms += b->period_ms;
 }
 
 /* ...and keeping the one there is on the peak, a bin at a time. */
-static inline void bt_keep_grid(bt_t *b)
+static inline void bt_keep_grid(bt_t *b, bool fitted)
 {
     int top = bt_peak(b);
     float here = 0;
@@ -220,7 +394,8 @@ static inline void bt_keep_grid(bt_t *b)
             if (by > 0.0005f)
                 by = 0.0005f;
             b->shift_ms = now;
-            b->period_ms *= 1.0f + (top > 0 ? by : -by);
+            if (!fitted)
+                b->period_ms *= 1.0f + (top > 0 ? by : -by);
             bt_shift(b, top > 0 ? 1 : -1);
         }
     } else if (bt_bin(b, top + BT_BINS) < 1.3f * here) {
@@ -266,6 +441,7 @@ static inline void bt_pass_end(bt_t *b, uint32_t now)
     }
     float period = lag * BT_FRAME_MS;
     float conf = b->m->ac[l];
+    float fit = b->fit_ms;
     if (b->period_ms > 0 && fabsf(period - b->period_ms) < 0.05f * b->period_ms) {
         /* agrees: settle, and the more slowly the longer it has */
         float k = b->agreed < 4 ? 0.3f : b->agreed < 20 ? 0.1f : 0.03f;
@@ -276,22 +452,30 @@ static inline void bt_pass_end(bt_t *b, uint32_t now)
             k *= w * w * w;
         /* Sure readings, all to one side: it is ours that is wrong. */
         float dev = period / b->period_ms - 1.0f;
-        if (conf < 0.4f || fabsf(dev) < 0.004f)
+        if (conf < 0.4f || fabsf(dev) < (fit > 0 ? 0.012f : 0.004f))
             b->off = 0;
         else if ((dev > 0) != (b->off > 0))
             b->off = dev > 0 ? 1 : -1;
         else
             b->off += dev > 0 ? 1 : -1;
         if (b->off >= 5 || b->off <= -5) {
+            if (fit > 0) {              /* the song has changed: fit it anew */
+                b->period_ms = period;
+                bt_new_grid(b, now);
+                fit = 0;
+            }
             k = 0.5f;
             b->agreed = 4;
             b->off = 0;
         }
-        b->period_ms += k * (period - b->period_ms);
+        if (fit > 0)
+            b->period_ms += 0.3f * (fit - b->period_ms);
+        else
+            b->period_ms += k * (period - b->period_ms);
         if (b->agreed < 20)
             b->agreed++;
         b->rival = 0;
-        bt_keep_grid(b);
+        bt_keep_grid(b, fit > 0);
     } else {
         if (b->rival && fabsf(period - b->rival_ms) < 0.05f * b->rival_ms)
             b->rival++;
@@ -301,8 +485,18 @@ static inline void bt_pass_end(bt_t *b, uint32_t now)
         /* nothing yet, or hardly: take it. Otherwise it has to last, and
          * longer when it is not sure of itself. */
         int last = b->agreed < 4 ? 2 : conf > 0.3f ? 6 : 20;
+        /* twice as fast, or half, or by threes, is the same song with other
+         * drums in */
+        float times = b->period_ms > 0 ? period / b->period_ms : 1.0f;
+        if (b->agreed >= 20 && (fabsf(times - 2.0f) < 0.06f || fabsf(times - 0.5f) < 0.015f
+                                || fabsf(times - 1.5f) < 0.045f || fabsf(times - 0.6667f) < 0.02f))
+            last = 120;
         if (b->period_ms > 0 && b->rival < last) {
-            bt_keep_grid(b);
+            if (fit > 0) {
+                b->period_ms += 0.3f * (fit - b->period_ms);
+                b->bpm = 60000.0f / b->period_ms;
+            }
+            bt_keep_grid(b, fit > 0);
             return;
         }
         b->period_ms = period;
@@ -313,8 +507,8 @@ static inline void bt_pass_end(bt_t *b, uint32_t now)
     b->bpm = 60000.0f / b->period_ms;
 }
 
-/* `sum` is the squares of the block's AMY_BLOCK_SIZE * AMY_NCHANS samples. */
-static inline void bt_block(bt_t *b, float sum)
+/* One block, bt_hear()d a sample at a time, left and right together. */
+static inline void bt_block(bt_t *b, const bt_sum *s)
 {
     uint32_t now = amy_sysclock();
     /* signed: the other thread may have stamped it a moment after our now */
@@ -322,22 +516,34 @@ static inline void bt_block(bt_t *b, float sum)
         b->on = false;
         return;
     }
-    b->acc += sum;
+    b->acc.all += s->all;
+    b->acc.top += s->top;
+    b->acc.low += s->low;
     if (++b->blk >= BT_FRAME_BLOCKS) {
         /* a frame is complete */
-        float rms = sqrtf(b->acc / (float)(BT_FRAME_BLOCKS * AMY_BLOCK_SIZE * AMY_NCHANS));
-        b->acc = 0; b->blk = 0;
+        float n = 1.0f / (float)(BT_FRAME_BLOCKS * AMY_BLOCK_SIZE);
+        float rms = sqrtf(b->acc.all * n);
+        float is[3] = {logf(rms + 0.003f), logf(sqrtf(b->acc.top * n) + 0.001f),
+                       logf(sqrtf(b->acc.low * n) + 0.003f)};
+        memset(&b->acc, 0, sizeof b->acc);
+        b->blk = 0;
         b->level = rms;
-        float odf = rms - b->rms_prev;
-        if (odf < 0) odf = 0;
-        b->rms_prev = rms;
+        /* how much louder, not how many more: a hat under a guitar is an
+         * onset in the treble and nothing at all in the whole */
+        float up[3];
+        for (int i = 0; i < 3; i++) {
+            up[i] = is[i] > b->prev[i] ? is[i] - b->prev[i] : 0;
+            b->prev[i] = is[i];
+        }
+        float odf = up[0] + up[1];
         b->m->odf[b->w] = odf;
+        b->m->beat[b->w] = odf + BT_BASS * up[2];
         b->w = (b->w + 1) % BT_FRAMES;
         b->frames++;
         b->odf_mean = 0.98f * b->odf_mean + 0.02f * odf;
         /* an onset: a rise well above the running mean, and not on the
          * heels of the last one */
-        if (odf > 3.0f * b->odf_mean && odf > 0.004f && now - b->last_onset_ms > 100) {
+        if (odf > 3.0f * b->odf_mean && odf > 0.1f && now - b->last_onset_ms > 100) {
             b->last_onset_ms = now;
             b->onsets++;
         }
@@ -346,9 +552,23 @@ static inline void bt_block(bt_t *b, float sum)
             for (int i = 0; i < BT_BINS; i++)
                 b->m->hist[i] *= keep;
             /* against the running mean, or the loud bars are all it knows */
-            if (b->odf_mean > 1e-6f)
-                bt_note(b, (float)now - 0.5f * BT_FRAME_MS,
-                        odf / (b->odf_mean + 0.001f));
+            if (b->odf_mean > 1e-6f) {
+                float v = 1.0f / (b->odf_mean + 0.02f);
+                /* the bass says which of them is the beat: a hat between
+                 * two kicks is as sharp as they are */
+                bt_note(b, (float)now - 0.5f * BT_FRAME_MS, v * (odf + BT_BASS * up[2]));
+                bt_fit_note(b, now, v * odf);
+            }
+            if (b->frames % BT_TEMPO_EVERY == 0) {
+                memcpy(b->m->ph[b->cw], b->sum, sizeof b->sum);
+                memset(b->sum, 0, sizeof b->sum);
+                b->cw = (b->cw + 1) % BT_CHUNKS;
+                if (b->chunks < BT_CHUNKS)
+                    b->chunks++;
+            }
+            bt_fit_try(b, (int)(b->frames % BT_TRIES));
+            if (b->frames % BT_TRIES == BT_TRIES - 1)
+                bt_fit_done(b, now);
         }
         if (b->frames % BT_TEMPO_EVERY == 0)
             bt_pass_start(b);

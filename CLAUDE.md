@@ -7040,19 +7040,28 @@ one block later. Neither AMY nor the source app knows.
   it is ours, so the sequencer's offset is measured within one heard beat.
 - **A Tap has a beat tracker**, `drivers/beat_track.h`, the one
   `c_amy.beat()` runs on the input: a struct, so there can be several, and
-  the autocorrelation is a few lags a frame, since a whole pass is longer
-  than a block. The grid runs free at the tempo and is kept on the peak of
-  a 20-second histogram of where in the beat the onsets fall; nudged by
-  each onset, it sat still on a drum loop and wandered all over a real
-  song. Weak readings barely move a settled tempo.
-- **rack holds the sequencer at the exact tempo**, and closes a gap
-  between the beats with one steady push (4% the first time, 1% after),
-  which `synth.tempo(bpm, nudge)` hides from every app that reads the
-  tempo. It was a servo for a day and could be heard hunting between 106
-  and 124. `sequencer_recompute()` also restarts the tick at every change,
-  half a tick lost each time. It runs on `task.every`, since `frame()`
-  stops in the background. `make test-beat` measures it on a loop; try a
-  change on a whole song as well.
+  the work is spread over the frames, since a whole pass is longer than a
+  block. Its header says how it works. Three things made it hold a real
+  record, 2026-12-28 (a 115.00 BPM song read 114.86 to 115.14, and 229 for
+  half a minute; now 0.03 out at worst once settled):
+  - **It listens to the treble as well as the whole, in dB.** Total level
+    hardly moves when a hat lands under a guitar. Nothing else helped as
+    much.
+  - **The tempo is fitted to over a minute of beats**, not to the last 5.6
+    seconds. A third of a percent is a sixteenth out in half a minute.
+  - **The bass has a say in which hit is the beat**, and only a say: more
+    than about 0.6 and this song's early guitar stab wins.
+  Try a change on whole songs, from several places in them, AND on clicks of
+  a known tempo: the clicks found a sign error the song had hidden. The
+  header builds without MicroPython given a few stub includes, and a song
+  takes a second.
+- **rack holds the common sequencer on the beat all the time**: 4% fast or
+  slow until they first meet, then by its smoothed error, half a percent at
+  most. A tempo reaches bus_seq.c in the next block and applies from the
+  next tick, without moving the phase, so a stream of small changes is
+  free; with AMY's old sequencer each one lost half a tick.
+  `synth.tempo(bpm, nudge)` hides the push from apps that read the tempo. It
+  runs on `task.every`, since `frame()` stops in the background.
 - `SMULR7` and not `MUL8_SS` for the samples: the MULn family keeps only
   12 bits of each.
 

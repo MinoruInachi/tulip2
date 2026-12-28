@@ -57,7 +57,8 @@ static bool tap_hooked;
  * what gain. */
 static uint8_t tap_slot[TAP_BUSES];
 static float tap_base[TAP_BUSES];   /* 0 until it is told: 1 */
-static float tap_heard[TAP_SLOTS];  /* squares, this block */
+static bt_sum tap_heard[TAP_SLOTS]; /* this block's */
+static bt_ear tap_ear[TAP_BUSES];
 static float tap_mix[TAP_BUSES], tap_gain[TAP_BUSES];
 static volatile uint32_t meter_mask;
 static volatile bool meter_before;
@@ -119,18 +120,16 @@ static void tap_take(uint16_t bus, SAMPLE *buf)
         g1 = 100.0f;
     if (hear >= 0) {
         /* as loud as it would be in the mix, where a bus is a tenth */
-        float g = 0.1f * g1, acc = 0;
-        for (int i = 0; i < AMY_BLOCK_SIZE * AMY_NCHANS; i++) {
-            float v = S2F(buf[i]);
-            acc += v * v;
-        }
-        tap_heard[hear] += acc * g * g;
+        float g = 0.05f * g1;
+        for (int i = 0; i < AMY_BLOCK_SIZE; i++)
+            bt_hear(&tap_heard[hear], &tap_ear[bus],
+                    g * (S2F(buf[i]) + S2F(buf[i + (AMY_NCHANS - 1) * AMY_BLOCK_SIZE])));
     }
     if (bus == amy_global.highest_bus)
         for (int s = 0; s < TAP_SLOTS; s++) {
             if (tap_beat[s].on)
-                bt_block(&tap_beat[s], tap_heard[s]);
-            tap_heard[s] = 0;
+                bt_block(&tap_beat[s], &tap_heard[s]);
+            memset(&tap_heard[s], 0, sizeof tap_heard[s]);
         }
     float m0 = tap_mix[bus], m1 = want >= 0 ? 1.0f : 0.0f;
     if (m0 == 0.0f && m1 == 0.0f)
